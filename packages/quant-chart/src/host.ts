@@ -7,7 +7,7 @@ import {
 import { CHART_MANIFEST, DISPLAY_CATALOG, type RendererId } from './catalog.js'
 import { guardPrimitivePaint } from './primitivePaint.js'
 
-export const MAX_AUXILIARY_PANES = 3
+export const MAX_AUXILIARY_PANES = 4
 export type ChartPane = 'main' | 'volume' | { auxiliary: string }
 export type LayerStatus = 'ready' | 'hidden' | 'loading' | 'missing_input' | 'warming'
   | 'invalid_source' | 'compute_error' | 'catalog_mismatch' | 'renderer_failure' | 'retired'

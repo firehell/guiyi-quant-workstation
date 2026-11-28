@@ -787,16 +787,17 @@ function renderSavedReferenceLines(): void {
   }
   if (!lines.length) return
   const barsByTime = new Map(renderedBars.map(bar => [bar.time, bar]))
+  const lastConfirmedTime = lastMatching(renderedBars, bar => bar.confirmed !== false)?.time
   for (const line of lines) {
     let series = savedReferenceSeries.get(line.id)
     const written = host.renderLayer(`saved-reference:${line.id}`, 'saved_reference', 'main', 'line', layer => {
       series ??= layer.line({
-        color: line.color, title: line.label, lineWidth: 1, lastValueVisible: false, priceLineVisible: false,
+        color: line.color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false,
       })
       const style = props.workstationStyles?.[line.id.split(':')[0] as keyof WorkstationStyles]
-      series.applyOptions({ color: line.color, lineWidth: 1, ...style })
       series.setData(chartValues(line.points, barsByTime))
       const cutoff = lastMatching(line.points, point => barsByTime.has(point.time) && Number.isFinite(point.value))?.time ?? null
+      series.applyOptions({ color: line.color, lineWidth: 1, title: cutoff === lastConfirmedTime ? line.label : '', ...style })
       layer.updateDiagnostics({
         status: cutoff ? 'ready' : 'missing_input', frequency: props.period,
         sourceIdentity: cutoff ? line.sourceRevision : null, formulaVersion: cutoff ? line.formulaVersion : null, dataCutoff: cutoff,
