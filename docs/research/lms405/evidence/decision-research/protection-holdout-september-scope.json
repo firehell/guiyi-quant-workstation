@@ -1,0 +1,18 @@
+{
+  "version": "lms405-early-protection-holdout-september-scope-v1",
+  "frozen_at": "2026-11-28T22:20:26+08:00",
+  "rule_sha256": "fec2f637ed661644c38ca3cb85706c3118ce7c6b2da97147d8081181d545c4b4",
+  "reason": "The November prospective archive index exposes plans, while public sections lack physical contracts. Add a separately reported transfer window with pre-open single-contract sources.",
+  "screen": {
+    "first_publication_date": "2026-09-01",
+    "last_publication_date": "2026-09-30",
+    "timezone": "Asia/Shanghai",
+    "publication_local_clock": "[15:00,21:00)",
+    "source_category": "03-单品种分析",
+    "metadata": "exactly one literal physical contract and version text mentioning 4.0.5",
+    "row_identity": "source ID and physical contract. Later simultaneous or overlapping plans require separate resolution before admission.",
+    "role_admission": "explicitly assigned long protection for an original short, pre-open publication and identifiable endpoints; same-date position evidence and causal plan revision are separate gates",
+    "market_cut": "first 35 minutes of the same publication-date night segment, as in frozen rule",
+    "reveal": "Read pre-open plan first. Save market candidates and hashes before reading author action disclosures."
+  }
+}
