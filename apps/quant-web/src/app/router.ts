@@ -25,6 +25,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'market/chart',
         name: 'market-chart',
+        beforeEnter: to => Object.keys(to.query).length === 0 ? lastWorkstationChart() : undefined,
         component: () => import('@/pages/market/chart.vue'),
         meta: { title: '我的看盘' },
       },
