@@ -2,7 +2,7 @@
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
-import { tqChartExecutions, subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
+import { subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
 import { rememberWorkstationChart, rememberWorkstationNewowMode } from '@/utils/workstationRoutes'
 import { archiveReadError, paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
@@ -110,9 +110,9 @@ const chartStudyContext = computed(() => {
 provide(MARKET_CHART_STUDY_CONTEXT, chartStudyContext)
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
 const newowAfterMarketOnly = computed(() => marketFoundation || !!explicitIdentity.value?.newowSource)
-const { rows: accountActivity, recentTqRecords, tq, subing, tqAccount, subingAccount } = useWorkstationAccounts()
+const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts()
 const verifiedAccountSources = computed(() => ({
-  htdy: tq.status.value === 'ready' && tqAccount.value.verified,
+  htdy: false,
   subing: subing.status.value === 'ready' && subingAccount.value.verified,
 }))
 const showExecutions = ref(typeof window !== 'undefined' && window.history.state?.showWorkstationExecutions === true)
@@ -121,10 +121,8 @@ const executions = computed(() => {
   if (!identity || historyMode.value || !showExecutions.value) return []
   const bars = controller.bars.value
   const contracts = new Set(bars.map(bar => bar.physicalContract?.toUpperCase()))
-  const tq = recentTqRecords.status.value === 'ready' && recentTqRecords.value.value?.coverage !== 'unavailable'
-    ? tqChartExecutions(recentTqRecords.value.value?.items ?? [], '快期模拟主账户') : []
   const paper = subing.status.value === 'ready' ? subingChartExecutions(subing.value.value, identity.symbol) : []
-  return [...tq, ...paper].filter(record => contracts.has(record.contract.toUpperCase())
+  return paper.filter(record => contracts.has(record.contract.toUpperCase())
     && (!identity.contract || record.contract.toUpperCase() === identity.contract))
 })
 const positionedExecutions = computed(() => {
@@ -786,11 +784,12 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity" :historical="!!newowHistoricalAsOf" />
         </section>
         </MarketChartDesk>
+        <RouterLink v-if="explicitIdentity?.view === 'newow'" :to="{ name: 'backtests', query: { view: 'archive', product: explicitIdentity.symbol, strategy: explicitIdentity.strategy, frequency: explicitIdentity.frequency } }">牛哇历史实验 P3/P4</RouterLink>
       <section v-if="showExecutions && !historyMode" class="execution-details" aria-label="只读委托与成交">
         <h2>只读委托与成交</h2>
-        <p>□ 快期原生委托　■ 快期原生成交　● 苏冰模型成交。图点按原始时间与价格定位，坐标缺乏依据时保留记录。</p>
-        <p v-if="recentTqRecords.status.value === 'error' || subing.status.value === 'error'" role="status">部分账户记录读取失败。</p>
-        <p>快期活动委托覆盖未核验。苏冰待处理动作按模型原始状态列示。</p>
+        <p>苏冰模型成交。图点按原始时间与价格定位，坐标缺乏依据时保留记录。</p>
+        <p v-if="subing.status.value === 'error'" role="status">部分账户记录读取失败。</p>
+        <p>苏冰待处理动作按模型原始状态列示。</p>
         <ul>
           <li v-for="row in activeOrderRows" :key="row.source + row.contract">
             {{ row.account }} · {{ row.contract }}

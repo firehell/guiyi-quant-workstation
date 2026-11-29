@@ -1,7 +1,6 @@
 from dataclasses import asdict, replace
 import json
 import os
-from pathlib import Path
 import sqlite3
 
 import pytest
@@ -75,6 +74,27 @@ def test_profile_rejects_untrusted_or_extra_settings(tmp_path):
     os.link(p, link)
     with pytest.raises(ValueError, match="PROFILE_INVALID"):
         config.profile(p)
+
+
+def test_archive_profile_is_private_and_leaves_the_rollback_profile_unchanged(tmp_path):
+    home = tmp_path.resolve() / "private"
+    shared = plus() | {config.READER: "simulation-reader"}
+    config.install(write(home / "base-input", shared), home)
+    base_file = home / config.PROFILE
+    original = base_file.read_bytes()
+    archive = {config.ARCHIVE_READER: "archive-reader"}
+    config.install(write(home / "archive-input", archive), home)
+    assert base_file.read_bytes() == original
+    assert config.api_profile(home)[0] == shared | archive
+    assert config.api_profile(home, include_archive=False)[0] == shared
+    with pytest.raises(ValueError, match="PROFILE_CONFLICT"):
+        config.install(write(home / "replacement", {config.ARCHIVE_READER: "shifted-reader"}), home)
+    with pytest.raises(ValueError, match="PROFILE_INVALID"):
+        config.install(write(home / "mixed-input", shared | archive), home)
+    (home / config.ARCHIVE_PROFILE).chmod(0o644)
+    with pytest.raises(ValueError, match="PROFILE_INVALID"):
+        config.api_profile(home)
+    assert config.api_profile(home, include_archive=False)[0] == shared
 
 
 def service(name, root):
@@ -217,7 +237,7 @@ def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "assert_no_unknown_deployment", lambda: None)
     monkeypatch.setattr(release, "isolated_port", lambda _, item, __: inspected.append(item))
     monkeypatch.setattr(runtime_workstation_schema, "verify_installed_schema", lambda *_: None)
-    monkeypatch.setattr(release, "profile", lambda _: ({
+    monkeypatch.setattr(release, "api_profile", lambda *_, **__: ({
         "GUIYI_BACKTEST_PLUS_PYTHON": "/bin/sh",
         "GUIYI_BACKTEST_PLUS_BUNDLE": str(root),
         "GUIYI_BACKTEST_PLUS_COST_PROFILE": str(path),
@@ -249,6 +269,14 @@ def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
     bindings = BindingRegistry(1, {"live": peer, **active_ports})
     with pytest.raises(ValueError, match="WORKSTATION_PORT_GENERATION_DRIFT"):
         release.validate(host, root, tag, "b" * 40)
+
+    active_ports["web"] = replace(active_ports["web"], generation=5)
+    definitions[host.path(active_ports["web"])] = plistlib.dumps(release.expected_definition(host, active_ports["web"]))
+    bindings = BindingRegistry(1, {"live": peer, **active_ports})
+    monkeypatch.setattr(release, "verify_rollback_target", lambda *_: peer.contracts)
+    _, completed, generation, *_ = release.validate(host, root, tag, "b" * 40, rollback=True)
+    assert completed == {"web"}
+    assert generation == 5
 
 
 def test_peer_inventory_allows_only_the_exact_prepared_port(tmp_path, monkeypatch):
@@ -309,10 +337,10 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
         directory = home
 
     host = Host()
-    def validate(*args):
+    def validate(*args, **kwargs):
         registry, _, _ = host.inventory()
         done = {n for n in release.PAIR if registry.services[n].root == str(target)}
-        return registry, done, 2, "market", "profile", {"running": {}}, home / "unused"
+        return registry, done, 2, "market", "profile", {"running": {}}, home / "unused", api.contracts, "exact"
 
     def handover(name, previous, new, *, backend, commit_binding):
         import plistlib
@@ -334,11 +362,98 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
         return {"running": {}}
 
     monkeypatch.setattr(release, "protected", protected)
-    monkeypatch.setattr(release, "profile", lambda _: ({}, "profile"))
+    monkeypatch.setattr(release, "api_profile", lambda *_, **__: ({}, "profile"))
     monkeypatch.setattr(release, "isolated_port", lambda *_: None)
     monkeypatch.setattr(release, "expected_definition", lambda _, item: {"Label": item.label})
+    monkeypatch.setattr(host, "verify_release", lambda *_: None, raising=False)
+    monkeypatch.setattr(host, "contracts", lambda _: api.contracts, raising=False)
+    monkeypatch.setattr(release, "verify_contracts", lambda *_, **__: "exact")
     monkeypatch.setattr(release, "execute_handover", handover)
     assert release.run(host, "apply", target, api.tag, api.commit)["status"] == "switched"
     assert host.inventory()[0].services["api"] == api
     assert release.run(host, "apply", target, api.tag, api.commit)["status"] == "switched"
     assert calls == ["web"]
+
+
+def test_v2_retirement_accepts_only_verified_consumers_and_exact_contracts(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import workstation_port_release as release
+
+    root = tmp_path.resolve()
+    baseline, market, candidate = (root / name for name in ("baseline", "market", "candidate"))
+    for directory in (baseline, market, candidate):
+        directory.mkdir()
+    old = service("api", baseline).contracts
+    new = old | release.V2_RETIREMENT_CONTRACTS
+    tag, commit = "v1.16.168", "c" * 40
+    services = {
+        name: replace(service(name, market), tag=release.V2_MARKET[0], commit=release.V2_MARKET[1])
+        for name in release.LIVE_PEERS
+    } | {
+        name: replace(service(name, baseline), tag=release.V2_ROLLBACK[0], commit=release.V2_ROLLBACK[1])
+        for name in release.PAIR
+    }
+    disk = {baseline: old, market: old, candidate: new}
+    host = SimpleNamespace(verify_release=lambda *_: None, contracts=disk.__getitem__)
+    monkeypatch.setattr(release, "v2_source_fingerprint", lambda _: release.V2_RETIREMENT_SOURCE)
+    monkeypatch.setattr(release, "PROJECT_ROOT", candidate)
+    monkeypatch.setattr(release, "APP_VERSION", tag[1:])
+
+    registry = BindingRegistry(1, services)
+    assert release.verify_contracts(host, registry, candidate, tag, commit, new, rollback=False) == "v2_retirement"
+    for field in CONTRACTS:
+        with pytest.raises(ValueError, match="SHARED_CONTRACT_DRIFT"):
+            release.verify_contracts(host, registry, candidate, tag, commit, new | {field: "f"*64}, rollback=False)
+
+    switched_api = replace(services["api"], root=str(candidate), tag=tag, commit=commit, contracts=new)
+    partial = BindingRegistry(1, services | {"api": switched_api})
+    assert release.verify_contracts(host, partial, baseline, *release.V2_ROLLBACK, old, rollback=True) == "v2_retirement"
+    stale = replace(switched_api, contracts=old)
+    with pytest.raises(ValueError, match="SHARED_CONTRACT_DRIFT"):
+        release.verify_contracts(host, BindingRegistry(1, services | {"api": stale}), baseline,
+                                 *release.V2_ROLLBACK, old, rollback=True)
+
+    monkeypatch.setattr(release, "v2_source_fingerprint", lambda _: "f" * 64)
+    with pytest.raises(ValueError, match="V2_READER_DRIFT"):
+        release.verify_contracts(host, registry, candidate, tag, commit, new, rollback=False)
+
+
+def test_rollback_generation_continues_after_first_port_even_if_other_was_already_on_target(tmp_path):
+    home = tmp_path.resolve()
+    baseline, candidate = (home / name for name in ("baseline", "candidate"))
+    baseline.mkdir()
+    candidate.mkdir()
+    api = replace(service("api", candidate), generation=108, tag="v1.16.168", commit="c" * 40)
+    web = replace(service("web", baseline), generation=107, tag="v1.16.167", commit="b" * 40)
+    original = BindingRegistry(1, {"api": api, "web": web, "live": replace(service("live", home), generation=101)})
+    write(registry_path(home), asdict(original))
+
+    def rollback(item):
+        return replace(item, root=str(baseline), tag=web.tag, commit=web.commit, generation=109,
+                       launchd_label=f"com.guiyi.quant-{item.service}-candidate-" + "b" * 32)
+
+    before, digest, _ = market_start_preimage(home=home)
+    commit_port(before, digest, rollback(api), home=home)
+    partial, digest, _ = market_start_preimage(home=home)
+    with pytest.raises(ValueError, match="GENERATION_DRIFT"):
+        commit_port(partial, digest, replace(rollback(web), generation=108), home=home)
+    commit_port(partial, digest, rollback(web), home=home)
+    current = market_start_preimage(home=home)[0]
+    assert current.services == {**original.services, "api": rollback(api), "web": rollback(web)}
+
+
+def test_rollback_refuses_an_interpreter_in_a_writable_directory(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import workstation_port_release as release
+
+    root = tmp_path.resolve()
+    bin_dir = root / "services/quant-api/.venv/bin"
+    bin_dir.mkdir(parents=True)
+    bin_dir.chmod(0o777)
+    (bin_dir / "python").symlink_to("/bin/sh")
+    host = SimpleNamespace(verify_release=lambda *_: None)
+    monkeypatch.setattr(release, "read_command", lambda *_, **__: pytest.fail("untrusted interpreter was invoked"))
+    with pytest.raises(ValueError, match="WORKSTATION_ROLLBACK_BUILD_UNPROVEN"):
+        release.verify_rollback_target(host, root, *release.V2_ROLLBACK)

@@ -308,7 +308,7 @@ def read_current(home, day, now, *, consumer="all"):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in {
-        "cohort-market-plan", "cohort-market-apply", "cohort-market-recovery", "cohort-market-forward",
+        "cohort-market-recovery",
         "cohort-market-accounts", "cohort-market-first-completed",
     }:
         return _cohort_main(argv)
@@ -331,40 +331,22 @@ def main(argv=None):
 
 
 def _cohort_main(argv):
-    from app.runtime_cohort import _resolution_source, apply_cohort, freeze_cohort, require
+    from app.runtime_cohort import require
     from app.runtime_market_cohort_host import MarketCohortHost
 
     mode, *arguments = argv
     parser = argparse.ArgumentParser(prog=mode)
-    if mode == "cohort-market-plan":
-        parser.add_argument("--candidate-root", type=Path, required=True)
-        parser.add_argument("--tag", required=True)
-        parser.add_argument("--commit", required=True)
-    else:
-        parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--plan", type=Path, required=True)
     args = parser.parse_args(arguments)
     try:
         require(sys.platform == "darwin", "MARKET_HANDOFF_MACOS_REQUIRED")
         host = MarketCohortHost()
-        if mode == "cohort-market-plan":
-            result = freeze_cohort(host, candidate_root=args.candidate_root, tag=args.tag,
-                                   commit=args.commit, market_source=True)
-        elif mode == "cohort-market-recovery":
+        if mode == "cohort-market-recovery":
             result = host.read_market_source_recovery(args.plan)
-        elif mode == "cohort-market-forward":
-            from app.runtime_market_forward_recovery import recover_market_source_forward
-
-            result = recover_market_source_forward(host, args.plan)
         elif mode == "cohort-market-accounts":
             result = host.read_market_source_accounts(args.plan)
         elif mode == "cohort-market-first-completed":
             result = host.read_market_source_first_completed(args.plan)
-        else:
-            _, plan = _resolution_source(args.plan)
-            intent = plan.get("market_source_handover")
-            require(isinstance(intent, dict) and "host_sha256" in intent,
-                    "COHORT_MARKET_SOURCE_PLAN_INVALID")
-            result = apply_cohort(host, plan)
     except Exception as exc:
         code = str(exc) if isinstance(exc, CohortError) else "MARKET_SOURCE_OPERATION_BLOCKED"
         result = {"status": "blocked", "code": code if re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", code)

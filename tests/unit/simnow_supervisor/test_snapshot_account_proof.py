@@ -197,23 +197,3 @@ def test_equal_metadata_still_requires_full_sha_equality(tmp_path, monkeypatch):
                 db.execute("PRAGMA user_version=43")
             binding.existing_account(root, account)
     assert len(calls) == 1
-
-
-def test_mac_snapshot_opens_and_closes_one_internal_proof_scope(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-    from test_trade_switch import m
-
-    root, account, _, calls = fixture(tmp_path, monkeypatch)
-    backend = m.MacBackend.__new__(m.MacBackend)
-    backend.settings = SimpleNamespace(state_root=root, account_id=account)
-
-    def collect():
-        first = binding.existing_account(root, account)
-        assert binding.existing_account(root, account) is first
-        return {"verified": True}
-
-    backend._snapshot = collect
-    assert backend.snapshot() == {"verified": True}
-    assert len(calls) == 1
-    backend.snapshot()
-    assert len(calls) == 2

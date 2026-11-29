@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for the six retained strategies. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/TQKQ and SuBing Portfolio.
+Provide a read-only strategy directory and workspace for the six retained strategies. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/SimNow and SuBing Portfolio.
 
 ## Requirements
 
@@ -89,7 +89,7 @@ The Strategy Center SHALL distinguish catalog registration, supported capability
 
 ### Requirement: Strategy Center adapters preserve domain ownership
 
-The Strategy Center SHALL use one read adapter per retained domain: Newow, HTDY/TQKQ, and SuBing Portfolio. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
+The Strategy Center SHALL use one read adapter per retained domain: Newow, HTDY/SimNow, and SuBing Portfolio. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
 
 #### Scenario: A strategy detail page is opened
 
@@ -121,11 +121,11 @@ Newow SHALL remain the authority for Trend, Oscillation, Main Rise, and Dual Fus
 
 ### Requirement: HTDY remains the owner of its original formula and independent account policy
 
-HTDY SHALL retain the original 60m formula, its repainting/observation-only classification, 1m execution eligibility input, fixed-one-lot policy, account risk policy, TQKQ Controller, Journal, native readback, and recovery contracts. Strategy catalog registration MUST NOT grant backtest, formal Live, order, or auto-order capability that is not independently authorized by the existing contracts.
+HTDY SHALL retain the original 60m formula and retrospective observation classification. The directory displays matching SimNow deployment and observation facts, preserving missing, stale and verified states. Historical TQKQ execution evidence is retained in the Trade Journal.
 
 #### Scenario: HTDY is listed while its account Runtime is unavailable
 
-- **WHEN** the Strategy Center loads the HTDY catalog entry but cannot verify the TQKQ Runtime
+- **WHEN** the Strategy Center loads the HTDY catalog entry but cannot verify the SimNow account binding and readback
 - **THEN** it may display the retained formula and policy identities
 - **AND** it reports account Runtime as unavailable or blocked without implying executable status
 
@@ -208,7 +208,7 @@ The Strategy Center MUST NOT introduce a global strategy worker pool or central 
 #### Scenario: HTDY calculations overlap across products
 
 - **WHEN** independent product signal calculations are prepared concurrently
-- **THEN** account-level risk arbitration, command journal commits, order updates, and recovery remain serialized by the existing TQKQ account owner
+- **THEN** account-level risk arbitration, command journal commits, order updates, and recovery retain their recorded source identity in the historical evidence
 
 #### Scenario: SuBing receives same-time product events
 
@@ -261,7 +261,7 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 #### Scenario: An HTDY detail is opened
 
 - **WHEN** the user opens HTDY
-- **THEN** the page presents the original formula classification, 60m signal/1m eligibility distinction, independent policy references, and TQKQ account facts when readable
+- **THEN** the page presents the original formula classification, 60m signal/1m eligibility distinction, independent policy references, and SimNow account evidence when readable
 - **AND** it labels missing or blocked account facts explicitly
 
 #### Scenario: The SuBing detail is opened

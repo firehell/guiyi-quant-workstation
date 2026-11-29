@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from app.api.subing_portfolio import read_registration, read_status
-from app.new_subing_research.store import _safe_root
+from app.research_result_files import safe_result_root
 from app.subing_portfolio_paths import HISTORY
 from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
 
@@ -73,7 +73,7 @@ def history():
             return projection(HISTORY_SOURCE, "NOT_REGISTERED")
         if re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]) is None:
             raise ValueError("PORTFOLIO_HISTORY_INVALID")
-        _safe_root(Path(entry["path"]).parent)
+        safe_result_root(Path(entry["path"]).parent)
         return projection(HISTORY_SOURCE, "REGISTERED_UNVERIFIED", run_id=entry["sha256"])
     except (KeyError, TypeError, ValueError, OSError):
         return projection(HISTORY_SOURCE, "UNAVAILABLE", diagnostic="PORTFOLIO_HISTORY_UNAVAILABLE")

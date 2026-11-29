@@ -1363,6 +1363,23 @@ class CohortHost(FaultRecoveryHost):
             "COHORT_PROTECTED_FACT_DRIFT",
         )
 
+    def restore_bootout_boundary(self, binding, request, plan, *, deadline):
+        self._await_old_absent(binding, request.get("pid"), deadline=deadline)
+
+    def restored_service_order(self, old):
+        return tuple(old.services)
+
+    def start_restored_service(self, binding, plan):
+        return self.start(binding)
+
+    def cancel_restored_drains(self, preserved):
+        for name, request in getattr(self, "drains", {}).items():
+            if name not in preserved:
+                cancel_drain(name, request_id=request)
+
+    def prepare_restored_service(self, binding, plan):
+        pass
+
     def restore_old(self, plan):
         old = registry(plan["old"])
         require(self.bindings() == old, "COHORT_OLD_RESTORE_REGISTRY_UNKNOWN")
@@ -1378,17 +1395,16 @@ class CohortHost(FaultRecoveryHost):
                 and request.get("label") == old.services[name].label,
                 "COHORT_RESTORE_BOOTOUT_IDENTITY_CHANGED",
             )
-            self._await_old_absent(
-                old.services[name], request.get("pid"), deadline=restore_deadline
+            self.restore_bootout_boundary(
+                old.services[name], request, plan, deadline=restore_deadline
             )
         for name, binding in old.services.items():
             self._replace_plist(
                 self.path(binding), bytes.fromhex(plan["installed"][name]["plist_hex"])
             )
-        for name, request in getattr(self, "drains", {}).items():
-            if name not in preserved:
-                cancel_drain(name, request_id=request)
-        for name, binding in old.services.items():
+        self.cancel_restored_drains(preserved)
+        for name in self.restored_service_order(old):
+            binding = old.services[name]
             preimage = plan["installed"][name]
             require(
                 type(preimage.get("loaded")) is bool, "COHORT_LOADED_PREIMAGE_MISSING"
@@ -1399,12 +1415,13 @@ class CohortHost(FaultRecoveryHost):
                 # old startup can initialize a writer before checking drain.
                 # Keep a surviving owner parked; never restart an exited one.
                 continue
+            self.prepare_restored_service(binding, plan)
             target = f"gui/{os.getuid()}/{binding.label}"
             self.launch("enable" if binding.enabled else "disable", target)
             if preimage["loaded"]:
                 if self.definition_absent(binding):
                     if binding.enabled:
-                        self.start(binding)
+                        self.start_restored_service(binding, plan)
                     else:
                         # Restore a disabled idle registration without enabling
                         # it or kickstarting its scheduled business action.

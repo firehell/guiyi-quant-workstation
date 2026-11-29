@@ -16,10 +16,10 @@ import os
 from app.api.simulation_center import router as simulation_center_router
 from app.api.statistics_research import router as statistics_research_router
 from app.api.trade_journal import router as trade_journal_router
-from app.api.simulation_monitor import router as simulation_monitor_router
 from app.api.alerts import router as alerts_router
 from app.api.market import router as market_router
 from app.api.market_newow import router as market_newow_router
+from app.api.newow_backtests import router as newow_backtests_router
 from app.api.backtest_center import router as backtest_center_router
 from app.api.workstation_settings import api_lifespan
 from app.api.backtest_experiments import router as backtest_experiments_router
@@ -28,8 +28,6 @@ from app.api.market_subing_reference import router as market_subing_reference_ro
 from app.api.market_live import router as market_live_router
 from app.api.runtime import router as runtime_router
 from app.api.reference_trading import router as reference_trading_router
-from app.api.research_new_subing import router as research_new_subing_router
-from app.api.research_subing_decision import router as subing_decision_router
 from app.api.subing_model import router as subing_model_router
 from app.api.subing_portfolio import router as subing_portfolio_router
 from app.middleware.request_timing import RequestTimingMiddleware
@@ -110,10 +108,10 @@ async def isolate_legacy_newow_calculation(request, call_next):
 app.include_router(simulation_center_router)
 app.include_router(trade_journal_router)
 app.include_router(statistics_research_router)
-app.include_router(simulation_monitor_router)
 app.include_router(market_router)
 app.include_router(market_newow_router)
 app.include_router(backtest_center_router)
+app.include_router(newow_backtests_router)
 app.include_router(backtest_experiments_router)
 app.include_router(market_messages_router)
 app.include_router(market_subing_reference_router)
@@ -121,10 +119,8 @@ app.include_router(market_live_router)
 app.include_router(alerts_router)
 app.include_router(runtime_router)
 app.include_router(reference_trading_router)
-app.include_router(subing_decision_router)
 app.include_router(subing_model_router)
 app.include_router(subing_portfolio_router)
-app.include_router(research_new_subing_router)
 
 
 @app.get("/health")

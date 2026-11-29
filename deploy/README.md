@@ -24,7 +24,7 @@ Newow 的 snapshot token、重型门禁与在途去重都由该进程持有；�
 # 已加载进程 commit 身份与本地 HTTP/Runtime health
 ./scripts/ops/macos/local-services-status.sh
 
-# Mac：读回历史审计、行情、提醒、苏冰共享 Paper 和快期的业务状态
+# Mac：读回历史审计、行情、提醒、苏冰共享 Paper 和 SimNow 的业务状态
 ./scripts/ops/macos/local-services-status.sh --business
 
 # Mac：本地端口与 FRPC
@@ -45,8 +45,8 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 
 业务状态从本机既有只读 API 读取，每项独立展示范围、当前进度、受阻原因和可证明的最后成功。
 历史研究行使用独立的周度全历史审计，行情行保留实时覆盖和盘后发布两项进度，提醒行分别列计算成功与服务商接收时间。
-苏冰 Paper 使用已提交观察和组合序号，快期只有当前账户读回经核验时才列入最后成功，并保留范围退出、待处理委托和资金预留的计数。
-字段为空表示现有来源没有对应证据，例如周度审计仅保留当前尝试、过期快期读回无法确认账户，或苏冰尚无正式 run。
+苏冰 Paper 使用已提交观察和组合序号，SimNow 以已核验的原生采样时间作为账户读回证据。
+字段为空表示现有来源没有对应证据，例如周度审计仅保留当前尝试、只有登记的 SimNow 账户没有读回，或苏冰尚无正式 run。
 可以附加 `--research-result /absolute/result.json` 检查 `subing_exit_comparison.py` 已完成的三品种或十四品种历史 A/B 回放结果。
 `offline_replay` 单列结果文件的可读性、范围与字节摘要。它不受实时 API 断连影响，周度历史数据审计状态仍来自既有 Runtime 来源。
 
@@ -99,6 +99,9 @@ umask 077
 `GUIYI_BACKTEST_PLUS_PYTHON`、`GUIYI_BACKTEST_PLUS_BUNDLE`、`GUIYI_BACKTEST_PLUS_COST_PROFILE`、`RQSDK_LICENSE`，
 四项一起提供。已单独核准的只读数据库连接可用 `GUIYI_SIMULATION_READER_DSN` 单独配置。
 将设置放在同等权限的输入文件中，通过应用虚拟环境安装。已有键的值冲突时操作中止，仅输出配置摘要和键组状态。
+牛哇历史回测的 `GUIYI_NEWOW_BACKTEST_READ_DSN` 单独放入一份只含该键的输入 JSON。安装器将其写入
+`workstation-newow-archive.json`，让 `v1.16.167` 回退时继续读取原 `workstation-api.json`。
+跨版本正向检查要求档案角色对正式档案库的四张结果表具备读取权限，并在只读事务中验证表结构和写权限边界。
 
 ```bash
 services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings install --source "$PRIVATE_JSON"
@@ -119,6 +122,16 @@ services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release check 
 
 `check` 输出 `pending`，两项已生效时返回 `switched`。API 交接已结束而 Web 尚未开始时，重新执行同一命令只处理 Web。
 原生交接记录为未知时，先核对 `deployment-outcome.json`、登记、plist、owner 与端口，再决定恢复动作。
+
+现役 V2 的 `v1.16.159` 六项行情与提醒服务可与通过验证的退役候选并行。仅端口交接命令接受这组精确的公式包和启动器指纹变化，
+核对候选读取源码和依赖、六项服务各自的 tag、commit 和登记指纹。候选的真实指纹只写到 API 和 Web 登记。
+可从退役候选的虚拟环境显式检查并回退到已构建的精确 `v1.16.167` 发布树。回退使用相同端口交接与更高代次，
+即使正向只完成一个端口也能恢复配对。历史档案连接只参与正向检查。
+
+```bash
+services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release check-rollback --root "$V167_ROOT" --tag v1.16.167 --commit 625623d9c1eb8ee759656200b4b368b549700454
+services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release rollback --root "$V167_ROOT" --tag v1.16.167 --commit 625623d9c1eb8ee759656200b4b368b549700454
+```
 
 ## 按服务连续交接
 
@@ -387,11 +400,31 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 
 ### 休市窗口整组发布
 
+现役 57 品种 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
+`install-local-services.sh --plan-tick-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
+使用项目锁安装 API 依赖后，安装锁定的 Quant Core wheel，并运行 `scripts/ops/macos/build-market-foundation.sh`
+校验并安装 VeighNa EventEngine 的锁定 wheel 和构建正式行情 Web。
+预检读取注册表、Catalog、Redis、归档、牛哇只读账号及回测队列，只输出 15 分钟有效的计划。
+计划固定六项常驻服务及盘后、晚到恢复、周审计、日志轮转四项日历任务。
+`home-projection` 的绑定一同迁入目标发布树并保持关闭。Paper 与柜台宿主沿用各自的绑定和配置。
+
+获准切换后，`--apply-tick-cohort --plan <absolute-plan>` 在休市窗口内确认旧进程退出，
+校验原始 Tick V2 日志、源和 completed 的身份索引及 Live、Alert 两个 ACK。
+当前 57 品种订阅由 Catalog 的当日 rank1 确认。退役 RS 前留下的 58 品种日志只在原订阅和完整日志一致时接受。
+发现截断、积压、未知混合日志、待提交告警或日历即将触发时停止。注册表一次提交所有绑定，消费者就绪后启动 Feed，
+最后恢复定时注册。首次自然行情、盘后归档和提醒仍按各自的业务证据验收。
+
+异常时先执行 `--read-tick-cohort --plan <absolute-plan>`。精确旧注册表允许
+`--restore-tick-cohort` 读取本次原始定义和停驻记录后恢复。精确新注册表仅使用 `--resume-tick-cohort`
+核对已有进程并向前完成。定义或启动请求无法读回、边界已移动或注册表未知时保留现场。
+旧发布树须等现役绑定与恢复引用解除。此前 Web/API 若使用独立候选 label，核对其卸载和禁用状态，
+按原始 plist 校验值封存旧定义，再按发布工作树清理入口逐棵核对。
+
 当待发布共享合同改变、不能与旧消费者并行时，使用 `install-local-services.sh --plan-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>` 冻结整组计划，再用 `--apply-cohort-plan --plan <absolute-plan>` 单次执行。
 
 Market 跨 Redis 交接前，可在候选代码所在 macOS 宿主运行
 `install-local-services.sh --read-market-account-handover --trading-day YYYY-MM-DD --consumer tqkq`
-和 `--consumer subing`，分别核对正式 bar 源下的快期 H1 账本水位和苏冰 Paper 提交水位。
+和 `--consumer subing` 查询一次性迁移的历史水位。
 该入口仅读取服务绑定、私有设置和账本，输出预检证据。正式跨 Redis apply 仍受独立接管与配置校验保护。
 
 仅支持现有十服务、六常驻全部启用的向前版本；数据库合同默认不变，仅已预装的0052→0053新增接收表可按
@@ -538,11 +571,9 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 开发工作树、现行发布树和 Git tag 保留。
 
 
-## TqKq 快期模拟
+## 模拟账户来源
 
-按 [TQ_SIMULATION](../docs/TQ_SIMULATION.md) 配置、安装、只读预检与启用。独立环境通过 `uv sync --frozen --project services/tq-executor` 构建，launcher 为 `scripts/ops/macos/run-tq-simulation.sh`，唯一 label 为 `com.guiyi.quant-tqkq-simulation`。与标准服务一样，launchd 从 AppSupport 稳定脚本及 HOME 工作目录启动；脚本字节必须与当前 exact-tag 源码相同，环境在脚本内部清理。账户数据位于 AppSupport/tqkq-simulation，凭据位于独立 Keychain 项目，不进入发布树。
-
-清理器检查该 label 的磁盘/现场引用及私有配置；worker 停止时 config 仍固定源码依赖，不能先删树。标准服务切换后再配置同一正式 root、执行新鲜 probe、启用唯一 worker；未通过则保持 observe/暂停。停止不清仓、不清空历史账本。
+工作台通过 [模拟交易中心](../openspec/specs/simulation-center/spec.md) 读取 VeighNa CTP 上报的 SimNow 证据。快期执行已退役，交易复盘通过 `TQKQ_HISTORY` 查询旧证据。历史的账户原件、权限隔离和确切源码引用仍用于审计与部署保留扫描。
 
 ### 苏冰16品种共享 Paper 托管
 

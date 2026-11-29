@@ -43,16 +43,19 @@ case "$MODE" in
   --cancel-uncommitted-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward cancel-uncommitted "$@" ;;
   --resume-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward resume "$@" ;;
   --read-market-account-handover) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos "$@" ;;
-  --plan-market-source-handover) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-market-plan "$@" ;;
-  --apply-market-source-handover) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-market-apply "$@" ;;
   --read-market-source-recovery) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-recovery "$@" ;;
-  --recover-market-source-forward) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-market-forward "$@" ;;
   --read-market-source-accounts) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-accounts "$@" ;;
   --read-market-source-first-completed) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-first-completed "$@" ;;
   --plan-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start plan "$@" ;;
   --apply-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start apply "$@" ;;
   --read-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start read "$@" ;;
   --cancel-uncommitted-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start cancel-uncommitted "$@" ;;
+  --plan-tick-cohort|--apply-tick-cohort|--read-tick-cohort|--resume-tick-cohort|--restore-tick-cohort)
+    operation="${MODE#--}"
+    shift
+    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
+    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort "${operation%-tick-cohort}" "$@"
+    ;;
   --plan-cohort) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-plan "$@" ;;
   --apply-cohort-plan) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-apply "$@" ;;
   --resolve-cohort-restored) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-resolve "$@" ;;

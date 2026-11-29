@@ -269,66 +269,6 @@ def test_v1_grant_readable_but_never_activated(granted):
     assert inbox.conn.execute("SELECT * FROM attempts").fetchall() == []
 
 
-def dynamic_coordinator(granted):
-    """Real private binding on every sample, plus an offline controller backend."""
-    import copy
-    from test_trade_switch import Backend, m
-
-    s, inbox, now, start, intent, record, frozen = granted
-    intent.rename(intent.with_name("fixture-historical-intent.private.json"))
-    b = Backend()
-    historical = dict(
-        policy="simnow_completed_contract_anchor_v1",
-        trading_day="20261030",
-        product_count=60,
-        sha256="a" * 64,
-    )
-    b.value.update(
-        historical_contract_anchor=historical,
-        preimage=dict(historical_contract_anchor=historical),
-    )
-    b.value["host"]["mode"] = "trade"
-    b.value["account"].update(
-        account_id=s.account_id,
-        budget_day="20261102",
-        today_attempts=0,
-        remaining_attempts=3,
-        account_takeover_pending=True,
-        native_account_verified=False,
-        local_obligations_clear=True,
-        unknown_positions=None,
-        unknown_orders=None,
-        unknown_trades=None,
-        account_profile=frozen["profile"],
-    )
-    changing = dict(gap=3600, elapsed=0, hash="c" * 64, present=False)
-
-    def snapshot():
-        value = copy.deepcopy(b.value)
-        window = copy.deepcopy(frozen["window"])
-        window.update(
-            authoritative=True,
-            product_count=60,
-            current_session_absent=not changing["present"],
-            window_open=True,
-            next_session_gap_seconds=changing["gap"],
-            checked_at=(now + timedelta(seconds=changing["elapsed"])).isoformat(),
-        )
-        window["session_facts_sha256"] = changing["hash"]
-        value["window"] = window
-        value["ordinary_permit"] = ordinary.binding(
-            s,
-            s.source_config_path,
-            window,
-            now + timedelta(seconds=changing["elapsed"]),
-        )
-        return value
-
-    b.snapshot = snapshot
-    coordinator = m.Coordinator(
-        b, intent.parent, clock=lambda: now.timestamp() + changing["elapsed"]
-    )
-    return coordinator, b, changing, m
 
 
 def test_real_binding_fresh_accepts_dynamic_gap_decrease_without_caching(granted):

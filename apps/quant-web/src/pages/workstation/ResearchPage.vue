@@ -27,11 +27,11 @@ onScopeDispose(() => controller.abort())
     <main>
       <h1>研究中心</h1>
       <nav aria-label="研究入口">
+        <RouterLink to="/backtests?view=archive"><strong>牛哇历史实验 P3/P4</strong><small>已归档 Run、逐笔和结算权益</small></RouterLink>
         <RouterLink to="/research/statistics?mode=backtest"><strong>回测统计</strong><small>已发布 Run、净收益与逐笔回放</small></RouterLink>
         <RouterLink to="/research/statistics?mode=factor"><strong>因子与事件研究</strong><small>固定窗口、因子分组与事件样本</small></RouterLink>
         <RouterLink to="/research/statistics?mode=case"><strong>交易案例研究</strong><small>关联交易计划、操作与复盘证据</small></RouterLink>
         <RouterLink to="/research/subing-decision?mode=history"><strong>苏冰独立量化回放</strong><small>模型历史运行与物理合约记录</small></RouterLink>
-        <RouterLink to="/research/new-subing"><strong>新苏冰历史研究</strong><small>已登记的历史研究结果</small></RouterLink>
       </nav>
       <section aria-labelledby="newow-research-heading">
         <h2 id="newow-research-heading">牛哇盘后参考</h2>

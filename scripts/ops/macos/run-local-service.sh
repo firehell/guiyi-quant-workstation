@@ -121,6 +121,11 @@ if [[ -z "${REDIS_URL:-}" || "$REDIS_URL" == "redis://127.0.0.1:6379/0" ]]; then
   export REDIS_URL="redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0"
 fi
 case "$SERVICE" in
+  tick-cohort)
+    shift
+    export GUIYI_RUNTIME_HANDOVER_ENABLED=1 GUIYI_OBSERVATION_STREAM_ENABLED=1
+    exec "$PYTHON_BIN" -I -B -m app.runtime_tick_cohort "$@"
+    ;;
   cohort-plan)
     shift
     export GUIYI_RUNTIME_HANDOVER_ENABLED=1 GUIYI_OBSERVATION_STREAM_ENABLED=1
@@ -130,11 +135,6 @@ case "$SERVICE" in
     shift
     export GUIYI_RUNTIME_HANDOVER_ENABLED=1 GUIYI_OBSERVATION_STREAM_ENABLED=1
     exec "$PYTHON_BIN" -m app.runtime_cohort apply-plan "$@"
-    ;;
-  cohort-market-plan|cohort-market-apply|cohort-market-forward)
-    shift
-    export GUIYI_RUNTIME_HANDOVER_ENABLED=1 GUIYI_OBSERVATION_STREAM_ENABLED=1
-    exec "$PYTHON_BIN" -m app.runtime_market_macos "$SERVICE" "$@"
     ;;
   cohort-resolve)
     shift

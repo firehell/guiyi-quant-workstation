@@ -40,6 +40,7 @@ def complete_service_set(names):
 
 CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit", "log-rotate")
 TERMINAL = frozenset({"switched", "cancelled"})
+TICK_COHORT_KIND = "same_redis_tick_cohort_v1"
 WARMUP_SAFE_CODES = frozenset(
     {
         "COHORT_OPERATION_BLOCKED",
@@ -176,12 +177,13 @@ def _require_forward_application_release(tag, previous):
 
 
 
-def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False):
+def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False, same_redis_tick=False):
     from app.market_data.market_foundation_scope import formal_tick_requested
 
     # This existing controller compares old and new stream IDs in one Redis.
     # A source transition crosses instances and needs its own cutoff proof.
-    require(not formal_tick_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+    require(formal_tick_requested() == same_redis_tick and not (same_redis_tick and market_source),
+            "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
     if market_source:
         _market_host(host)
     previous = host.bindings()
@@ -220,7 +222,7 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False):
     now = host.now()
     result = {
         "schema_version": 1,
-        "kind": "stopped_world_release_v1",
+        "kind": TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1",
         "old": asdict(previous),
         "new": asdict(new),
         "registry_sha256": host.binding_hash(),
@@ -242,22 +244,24 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False):
         intent = host.freeze_market_source_handover(previous, new, result["window"])
         require(_valid_market_intent(intent), "COHORT_MARKET_SOURCE_PLAN_INVALID")
         result["market_source_handover"] = intent
-    elif callable(freeze_reference):
+    elif not same_redis_tick and callable(freeze_reference):
         reference_intent = freeze_reference(new)
         if reference_intent is not None:
             result["reference_receiving_handover"] = reference_intent
+    if same_redis_tick:
+        result["tick"] = host.tick_intent(result)
     result["plan_sha256"] = digest(result)
     return result
 
 
 def validate(
     plan, now, *, historical=False, history_directory=None, history_verifier=None,
-    allow_market_source=False,
+    allow_market_source=False, same_redis_tick=False,
 ):
     try:
         require(
             plan["schema_version"] == 1
-            and plan["kind"] == "stopped_world_release_v1"
+            and plan["kind"] == (TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1")
             and plan["plan_sha256"]
             == digest({k: v for k, v in plan.items() if k != "plan_sha256"}),
             "COHORT_PLAN_INVALID",
@@ -287,6 +291,14 @@ def validate(
             set(old.services) == set(new.services) and complete_service_set(old.services),
             "COHORT_SERVICE_SET_INVALID",
         )
+        if same_redis_tick:
+            require(
+                set(old.services) == SERVICES and not old.services["home-projection"].enabled
+                and all(old.services[k].enabled for k in REQUIRED_SERVICES)
+                and isinstance(plan.get("tick"), dict)
+                and not {"schema_compatibility", "reference_receiving_handover", "market_source_handover"} & plan.keys(),
+                "TICK_COHORT_PLAN_INVALID",
+            )
         require(plan["downtime_seconds"] == 600, "COHORT_BUDGET_INVALID")
         require(
             all(old.services[k].enabled for k in CONTINUOUS),
@@ -379,13 +391,16 @@ def _check_reference_handover(host, plan, proof):
         check(plan, proof)
 
 
-def apply_cohort(host, plan):
+def apply_cohort(host, plan, *, same_redis_tick=False):
     from app.market_data.market_foundation_scope import formal_tick_requested
 
-    require(not formal_tick_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+    require(formal_tick_requested() == same_redis_tick, "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
 
     market_source = "market_source_handover" in plan
-    old, _new = validate(plan, host.now(), allow_market_source=market_source)
+    def validate_current():
+        return validate(plan, host.now(), allow_market_source=market_source, same_redis_tick=same_redis_tick)
+
+    old, _new = validate_current()
     if market_source:
         _market_host(host)
     with deployment_lock(runtime_dir=host.directory):
@@ -445,7 +460,7 @@ def apply_cohort(host, plan):
             state["effects"]["prewarm"] = host.prewarm(plan)
             persist("prewarmed")
             host.check_plan(plan)
-            validate(plan, host.now(), allow_market_source=market_source)
+            validate_current()
             host.deadline = monotonic() + plan["downtime_seconds"]
 
             def step(name, action):
@@ -472,7 +487,7 @@ def apply_cohort(host, plan):
                     staged = step("market_source_stage",
                                   lambda: host.stage_market_source(plan, proof, retained))
                 step("install", lambda: host.install(plan, attempt))
-                validate(plan, host.now(), allow_market_source=market_source)
+                validate_current()
                 require(monotonic() < host.deadline, "COHORT_DOWNTIME_EXCEEDED")
                 _check_schema(
                     host, plan
@@ -480,7 +495,7 @@ def apply_cohort(host, plan):
                 _check_reference_handover(host, plan, proof)
                 if market_source:
                     host.check_staged_market_source(plan, proof, retained, staged)
-                validate(plan, host.now(), allow_market_source=market_source)
+                validate_current()
                 require(monotonic() < host.deadline, "COHORT_DOWNTIME_EXCEEDED")
                 persist("committing")
                 committed = True  # Unknown CAS result is never an automatic rollback.
