@@ -578,7 +578,7 @@ onUnmounted(() => chartSession.dispose())
                 @click="workstationLayers = selectPrimaryPane(workstationLayers, option.id)">{{ option.label }}</button>
               <label><select aria-label="添加副图对照" value="" :disabled="workstationLayers.panes.length >= MAX_AUXILIARY_PANES"
                 @change="addComparison(($event.target as HTMLSelectElement).value as PaneId); ($event.target as HTMLSelectElement).value = ''">
-                <option value="" disabled>{{ workstationLayers.panes.length >= MAX_AUXILIARY_PANES ? '已有三个副图' : '＋ 对照' }}</option>
+                <option value="" disabled>{{ workstationLayers.panes.length >= MAX_AUXILIARY_PANES ? `已添加 ${MAX_AUXILIARY_PANES} 个副图` : '＋ 对照' }}</option>
                 <option v-for="option in paneOptions.filter(item => !workstationLayers.panes.some(p => p.id === item.id))" :key="option.id" :value="option.id">{{ option.label }}</option>
               </select></label>
             </div>
