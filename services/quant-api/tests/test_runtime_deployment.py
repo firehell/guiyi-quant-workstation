@@ -284,3 +284,97 @@ def test_apply_rechecks_completed_port_before_preparing_the_remaining_owner(monk
             deployment.apply_plan(plan)
     else:
         assert deployment.apply_plan(plan) == {'api': 'already_switched'}
+
+
+def test_formal_api_waits_for_run_and_experiment_writers(tmp_path):
+    import sqlite3
+
+    from app.runtime_deployment import DeploymentError, _quiet_backtest_port
+
+    path = tmp_path.resolve() / 'research.sqlite3'
+    experiments = path.with_name(path.name + '.experiments.sqlite3')
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE bt_runs (status text)")
+        conn.execute("INSERT INTO bt_runs VALUES ('RUNNING')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_BUSY'):
+        with _quiet_backtest_port(path):
+            pytest.fail('active Run must block the drain')
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE bt_runs SET status='SUCCEEDED'")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_STORE_DRIFT'):
+        with _quiet_backtest_port(path):
+            with sqlite3.connect(experiments) as conn:
+                conn.execute("CREATE TABLE experiments (status text)")
+                conn.execute("INSERT INTO experiments VALUES ('QUEUED')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_BUSY'):
+        with _quiet_backtest_port(path):
+            pytest.fail('active experiment must block the drain')
+    with sqlite3.connect(experiments) as conn:
+        conn.execute("UPDATE experiments SET status='SUCCEEDED'")
+    with _quiet_backtest_port(path):
+        for database, table in ((path, 'bt_runs'), (experiments, 'experiments')):
+            with sqlite3.connect(database, timeout=0) as conn:
+                with pytest.raises(sqlite3.OperationalError, match='locked'):
+                    conn.execute(f"INSERT INTO {table} VALUES ('QUEUED')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_STORE_DRIFT'):
+        with _quiet_backtest_port(path):
+            experiments.rename(experiments.with_suffix('.moved'))
+            experiments.write_bytes(b'replacement')
+
+
+def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment, runtime_identity
+
+    home = tmp_path.resolve()
+    monkeypatch.setenv('HOME', str(home))
+    directory = home / 'settings'
+    directory.mkdir(mode=0o700)
+    project_env = directory / 'project.env'
+    project_env.write_text('# guiyi-market-source: rqdata_tick\n')
+    project_env.chmod(0o600)
+    binding = SimpleNamespace(root=str(home), label='com.guiyi.quant-api')
+    monkeypatch.setattr(deployment, 'runtime_directory', lambda: directory)
+    monkeypatch.setattr(runtime_identity, 'read_launchd_service', lambda _label, *, root: 'loaded')
+    monkeypatch.setattr(runtime_identity, 'launchd_environments', lambda _output: ({},))
+
+    assert deployment._formal_backtest_path(binding) == home / '.local/state/guiyi/backtest-center/research.sqlite3'
+    project_env.write_text('# guiyi-market-source: rqdata_tick\nGUIYI_BACKTEST_STORE=other.sqlite3\n')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    project_env.write_text('# guiyi-market-source: rqdata_tick\nHOME=/different-home\n')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    project_env.write_text('# guiyi-market-source: rqdata_tick\n')
+    dotenv = home / '.env'
+    dotenv.write_text('GUIYI_BACKTEST_STORE=other.sqlite3\n')
+    dotenv.chmod(0o600)
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    dotenv.unlink()
+    project_env.write_text('# legacy application configuration\n')
+    assert deployment._formal_backtest_path(binding) is None
+
+
+def test_formal_api_checks_candidate_store_before_requesting_old_drain(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment
+
+    existing = SimpleNamespace(label='old', generation=9)
+    candidate = SimpleNamespace(label='candidate')
+    backend = deployment.LaunchdBackend()
+    backend.candidates['api'] = candidate
+    monkeypatch.setattr(deployment, '_formal_backtest_path',
+                        lambda binding: tmp_path / binding.label)
+    monkeypatch.setattr(backend, '_drain_bound_owner', lambda *_args: pytest.fail('store drift must block old drain'))
+    monkeypatch.setattr(deployment, 'owner_process_matches', lambda _state, binding: binding is existing)
+    monkeypatch.setattr(deployment, 'owner_lock_available', lambda _service: False)
+    state = {'phase': 'active', 'ready': True, 'generation': 9, 'proof': {}}
+    monkeypatch.setattr(deployment, 'read_service_state', lambda _service: state)
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_OWNER_STORE_UNPROVEN'):
+        backend.drain_owner('api', existing, 'request')
+    state['proof']['backtest_store_path_sha256'] = deployment._backtest_path_fingerprint(tmp_path / 'old')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        backend.drain_owner('api', existing, 'request')

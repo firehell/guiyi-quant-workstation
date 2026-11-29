@@ -6,6 +6,7 @@ Uncertain post-activation results are terminal and are never automatically retri
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 import hashlib
 import json
@@ -13,6 +14,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import sqlite3
+import stat
 import subprocess
 import sys
 import signal
@@ -325,6 +328,14 @@ def port_is_ready(binding: ServiceBinding, owner_pid: int) -> bool:
         client.close()
 
 
+def _backtest_path_fingerprint(path: Path) -> str:
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def _default_backtest_path(home: Path) -> Path:
+    return home / '.local/state/guiyi/backtest-center/research.sqlite3'
+
+
 def _run_port_service(service):
     from app.core.env import PROJECT_ROOT
     from app.runtime_handover import run_supervised
@@ -342,6 +353,13 @@ def _run_port_service(service):
                    'preview', str(PROJECT_ROOT / 'apps/quant-web'), '--host', '127.0.0.1', '--port', '5173', '--strictPort']
     def run(owner):
         owner.assert_owned()
+        proof = {'http_ready': True}
+        if service == 'api':
+            from app.market_data.market_foundation_scope import formal_tick_requested
+
+            proof['formal_tick'] = formal_tick_requested()
+            if not os.path.lexists(PROJECT_ROOT / '.env') and 'GUIYI_BACKTEST_STORE' not in os.environ:
+                proof['backtest_store_path_sha256'] = _backtest_path_fingerprint(_default_backtest_path(Path.home()))
         child = subprocess.Popen(command, cwd=PROJECT_ROOT)
         binding = None
         next_probe = 0.0
@@ -351,7 +369,7 @@ def _run_port_service(service):
                 if monotonic() >= next_probe:
                     binding = binding or resolve_service_binding(service)
                     if binding is not None and port_is_ready(binding, os.getpid()):
-                        owner.mark_ready({'http_ready': True})
+                        owner.mark_ready(proof)
                     else:
                         owner.mark_not_ready({'http_ready': False})
                     next_probe = monotonic() + 3
@@ -392,6 +410,74 @@ def run_candidate(service, request, generation):
         from app.runtime_entry import entrypoint
         sys.argv = [sys.argv[0], service]
         entrypoint()
+
+
+@contextmanager
+def _quiet_backtest_port(path: Path):
+    """Reserve the Run and experiment writers through cooperative API drain."""
+    from app.backtest_center.experiments import _path as experiment_path
+    from app.backtest_center.store import RunStore
+
+    reader = RunStore.open_reader(path)
+    if reader.path != path:
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    experiments = experiment_path(reader)
+    tables = [(path, "SELECT 1 FROM bt_runs WHERE status NOT IN ('SUCCEEDED','FAILED','CANCELED') LIMIT 1")]
+    had_experiments = os.path.lexists(experiments)
+    if had_experiments:
+        tables.append((experiments, "SELECT 1 FROM experiments WHERE status NOT IN ('SUCCEEDED','INSUFFICIENT') LIMIT 1"))
+    with ExitStack() as handles:
+        identities = {}
+        for location, query in tables:
+            before = location.lstat()
+            if (location.resolve(strict=True) != location or not stat.S_ISREG(before.st_mode)
+                    or before.st_uid != os.getuid() or before.st_nlink != 1 or before.st_mode & 0o022):
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+            db = handles.enter_context(closing(sqlite3.connect(
+                location.as_uri() + '?mode=rw', uri=True, isolation_level=None, timeout=3,
+            )))
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute(query).fetchone() is not None:
+                raise DeploymentError('WORKSTATION_BACKTEST_BUSY')
+            if not os.path.samestat(before, location.lstat()):
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+            identities[location] = before
+        yield
+        if had_experiments != os.path.lexists(experiments) or any(
+            not os.path.lexists(location) or not os.path.samestat(before, location.lstat())
+            for location, before in identities.items()
+        ):
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+
+
+def _formal_backtest_path(binding: ServiceBinding) -> Path | None:
+    from app.private_settings import literal_settings, read_private_settings_content
+    from app.runtime_identity import launchd_environments, read_launchd_service
+
+    root, home, directory = Path(binding.root), Path.home(), runtime_directory()
+    output = read_launchd_service(binding.label, root=root)
+    if output is None:
+        raise DeploymentError('PREVIOUS_SERVICE_IDENTITY_UNPROVEN')
+    environments = launchd_environments(output)
+    project_env = directory / 'project.env'
+    permitted = {'HOME': str(home), 'GUIYI_RUNTIME_DIR': str(directory),
+                 'GUIYI_RUNTIME_ENV': str(project_env)}
+    if any(env.get(key, expected) != expected for env in environments for key, expected in permitted.items()):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    dotenv = root / '.env'
+    content = read_private_settings_content(project_env) if os.path.lexists(project_env) else b''
+    fallback = read_private_settings_content(dotenv) if os.path.lexists(dotenv) else b''
+    settings = literal_settings(content)
+    fallback_settings = literal_settings(fallback)
+    marked = b'# guiyi-market-source: rqdata_tick' in (content if content else fallback).splitlines()
+    declared = any(env.get('GUIYI_MARKET_SOURCE') == 'rqdata_tick' for env in environments)
+    if (not marked and not declared
+            and settings.get('GUIYI_MARKET_SOURCE', fallback_settings.get('GUIYI_MARKET_SOURCE')) != 'rqdata_tick'):
+        return None
+    if (os.path.lexists(dotenv) or settings.get('HOME', str(home)) != str(home)
+            or 'GUIYI_BACKTEST_STORE' in settings or any('GUIYI_BACKTEST_STORE' in env for env in environments)):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    return _default_backtest_path(home)
 
 
 class LaunchdBackend:
@@ -449,6 +535,29 @@ class LaunchdBackend:
             return False
 
     def drain_owner(self, service, binding, request):
+        if service == 'api':
+            path = _formal_backtest_path(binding)
+            state = read_service_state(service)
+            proof = (state or {}).get('proof') or {}
+            if path is None and proof.get('formal_tick') is True:
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+            if path is not None:
+                if not (state and state.get('phase') == 'active' and state.get('ready') is True
+                        and state.get('generation') == binding.generation and owner_process_matches(state, binding)
+                        and not owner_lock_available(service)
+                        and proof.get('backtest_store_path_sha256') == _backtest_path_fingerprint(path)):
+                    raise DeploymentError('WORKSTATION_BACKTEST_OWNER_STORE_UNPROVEN')
+                candidate = self.candidates[service]
+                if _formal_backtest_path(candidate) != path:
+                    raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+                with _quiet_backtest_port(path):
+                    drained = self._drain_bound_owner(service, binding)
+                    if drained and any(_formal_backtest_path(port) != path for port in (binding, candidate)):
+                        raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+                    return drained
+        return self._drain_bound_owner(service, binding)
+
+    def _drain_bound_owner(self, service, binding):
         self.boundaries[service] = observation_progress(service)
         self.drains[service] = request_drain(service, generation=binding.generation)
         deadline = monotonic() + 10
