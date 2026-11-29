@@ -85,7 +85,8 @@ class WorkstationHost(MarketDirectStartHost):
         known = self._loaded_inventory(root)
         return disabled, known
 
-    def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None):
+    def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None,
+                 retained_names=frozenset()):
         require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
@@ -120,18 +121,24 @@ class WorkstationHost(MarketDirectStartHost):
                 historic_contracts[key] = contract_fingerprints(root, revision=binding.commit)
             require(binding.contracts == historic_contracts[key], "WORKSTATION_SUPERSEDED_CONTRACT_DRIFT")
             oldroot = Path(binding.root)
+            retained = name in retained_names
             require(
-                not os.path.lexists(oldroot)
+                (retained or not os.path.lexists(oldroot))
                 and not root.is_relative_to(oldroot)
                 and not oldroot.is_relative_to(root),
                 "WORKSTATION_OLD_ROOT_RUNNABLE",
             )
             require(oldroot == oldroot.resolve(), "WORKSTATION_OLD_ROOT_DRIFT")
+            if retained:
+                require(peers_only, "WORKSTATION_RETAINED_PEER_INVALID")
+                self.verify_release(oldroot, binding.tag, binding.commit)
             label = binding.label
             path = self.path(binding)
             raw = file_snapshot(path)[0] if os.path.lexists(path) else None
             output = read_launchd_service(label, root=root)
             require(bool(output) == (label in loaded), "WORKSTATION_LAUNCHD_READBACK_DRIFT")
+            if retained:
+                require(bool(output) == binding.enabled, "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             env = {
                 "GUIYI_PROJECT_ROOT": binding.root,
                 "GUIYI_RUNTIME_COMMIT": binding.commit,
@@ -159,6 +166,8 @@ class WorkstationHost(MarketDirectStartHost):
                 "disabled": disabled.get(label),
                 "plist": sha256(raw).hexdigest() if raw is not None else None,
             }
+            if retained:
+                rows[name]["root_present"] = True
         for label in EXTERNAL:
             output = read_launchd_service(label, root=root)
             path = self.home / "Library/LaunchAgents" / (label + ".plist")

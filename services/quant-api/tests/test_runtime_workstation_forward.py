@@ -276,3 +276,50 @@ def test_resume_parks_exact_idle_target_only_after_both_ports_are_proven(host, m
     assert calls[:2] == [("check", 8000), ("check", 5173)]
     assert [op for op, value in calls[2:]] == ["disable", "bootout"]
     assert disabled == {label: True} and not loaded
+
+
+def test_port_release_can_verify_retained_idle_calendar_without_changing_retirement_contract(host, monkeypatch):
+    import plistlib
+    from app.runtime_bindings import authorized_program_arguments
+
+    previous, _, _ = host.inventory()
+    binding = previous.services["weekly-audit"]
+    Path(binding.root).mkdir()
+    candidate = host.root
+    label = binding.label
+    skip = previous.services.keys() - {binding.service}
+    directory = host.home / "Library/LaunchAgents"
+    directory.mkdir(parents=True)
+    args = authorized_program_arguments(binding, host.home)
+    environment = {
+        "GUIYI_PROJECT_ROOT": binding.root,
+        "GUIYI_RUNTIME_COMMIT": binding.commit,
+        "GUIYI_RUNTIME_TAG": binding.tag,
+        "GUIYI_RUNTIME_GENERATION": str(binding.generation),
+    }
+    (directory / f"{label}.plist").write_bytes(plistlib.dumps({
+        "Label": label, "ProgramArguments": list(args), "EnvironmentVariables": environment,
+    }))
+    monkeypatch.setattr(host, "authorities", lambda _: ({}, {label}))
+    monkeypatch.setattr(forward, "read_command", lambda arguments, **_: "tag" if "cat-file" in arguments else binding.commit)
+    monkeypatch.setattr(forward, "contract_fingerprints", lambda *_, **__: binding.contracts)
+    monkeypatch.setattr(forward, "read_launchd_service", lambda name, **_: "loaded" if name == label else None)
+    monkeypatch.setattr(forward, "same_declarations", lambda output, expected: expected == environment)
+    monkeypatch.setattr(forward, "launchd_arguments", lambda _: args)
+    verified = []
+    monkeypatch.setattr(host, "verify_release", lambda *args: verified.append(args))
+    monkeypatch.setattr(host, "_assert_old_job_idle", lambda item, output: verified.append((item, output)))
+
+    evidence = forward.WorkstationHost.evidence
+    with pytest.raises(CohortError, match="WORKSTATION_OLD_ROOT_RUNNABLE"):
+        evidence(host, previous, candidate, peers_only=True, skip_names=skip)
+    result = evidence(host, previous, candidate, peers_only=True, skip_names=skip,
+                      retained_names={binding.service})
+    assert result[binding.service]["root_present"] is True
+    assert result[binding.service]["loaded"] is True
+    assert verified == [(Path(binding.root), binding.tag, binding.commit), (binding, "loaded")]
+
+    monkeypatch.setattr(host, "authorities", lambda _: ({}, set()))
+    monkeypatch.setattr(forward, "read_launchd_service", lambda *_, **__: None)
+    with pytest.raises(CohortError, match="WORKSTATION_RETAINED_PEER_STATE_DRIFT"):
+        evidence(host, previous, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
