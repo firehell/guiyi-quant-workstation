@@ -195,7 +195,7 @@ case "$SERVICE" in
     if [[ "${GUIYI_RUNTIME_HANDOVER_ENABLED:-0}" == "1" ]]; then
       exec "$PYTHON_BIN" -m app.runtime_deployment port-service web
     fi
-    exec node "$PROJECT_ROOT/apps/quant-web/node_modules/vite/bin/vite.js" preview "$PROJECT_ROOT/apps/quant-web" --host 127.0.0.1 --port 5173
+    exec node "$PROJECT_ROOT/apps/quant-web/node_modules/vite/bin/vite.js" preview "$PROJECT_ROOT/apps/quant-web" --host 127.0.0.1 --port 5173 --strictPort
     ;;
   *)
     printf '[run-local-service] unknown service: %s\n' "$SERVICE" >&2

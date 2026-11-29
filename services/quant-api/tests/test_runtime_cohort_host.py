@@ -400,7 +400,7 @@ def test_session_proof_requires_matching_registered_day_before_consumers_start(
     from app.market_data.aggregation import SessionWindow
     from app.market_data.market_phase import MarketPhase, ProductMarketPhase
 
-    products = tuple(f"p{i}" for i in range(60))
+    products = operational_universe.load_operational_products()
     next_start = NOW + timedelta(hours=2)
 
     class Resolver:
@@ -431,7 +431,7 @@ def test_session_proof_requires_matching_registered_day_before_consumers_start(
     monkeypatch.setattr(
         composition,
         "build_market_feed_service",
-        lambda _: SimpleNamespace(quiescent=lambda _: True),
+        lambda _: SimpleNamespace(_products=products, quiescent=lambda _: True),
     )
     monkeypatch.setattr(market_phase, "MarketPhaseResolver", Resolver)
     monkeypatch.setattr(
@@ -613,6 +613,41 @@ def test_market_source_cutover_preserves_old_archive_without_activating_it(tmp_p
     for path in (status, history, late):
         assert (originals / files[str(path)]).read_bytes() == path.read_bytes()
         assert not (new / ".run" / path.name).exists()
+
+
+@pytest.mark.parametrize("location", ["current", "retained", "retained_with_newer_pass"])
+def test_market_source_rejects_unknown_natural_archive(tmp_path, monkeypatch, location):
+    from app.market_data.after_market_history import make_history, publish_history
+
+    host, plan, attempt, old, new = preserve_host(tmp_path, monkeypatch)
+    plan["market_source_handover"] = {}
+    host._source_products = ("jm",)
+    raw = json.dumps({
+        "schema_version": 3,
+        "current_run": None,
+        "last_run": {"trading_day": "2026-09-30", "status": "failed", "attempts": 1,
+                     "started_at": "2026-09-30T18:05:00+08:00", "finished_at": "2026-09-30T18:11:00+08:00",
+                     "products": ["jm"], "error_code": "COMMIT_OUTCOME_UNKNOWN"},
+        "last_failure": None,
+    }).encode()
+    if location == "current":
+        (old / ".run/after-market-status.json").write_bytes(raw)
+    else:
+        history = make_history(raw, commit="a" * 40, products=("jm",), now=host.now())
+        publish_history(old / ".run/after-market-history.json", history)
+    if location == "retained_with_newer_pass":
+        current = json.loads(raw)
+        current["last_run"].update(
+            trading_day="2026-10-01", status="passed", error_code=None,
+            started_at="2026-10-01T18:05:00+08:00", finished_at="2026-10-01T18:11:00+08:00",
+        )
+        current["last_successful_trading_day"] = "2026-10-01"
+        (old / ".run/after-market-status.json").write_text(json.dumps(current))
+
+    with pytest.raises(CohortError, match="COHORT_AFTER_MARKET_READBACK_REQUIRED"):
+        host.preserve(plan, attempt)
+    assert not (new / ".run/after-market-status.json").exists()
+    assert not (new / ".run/after-market-history.json").exists()
 
 
 def test_preserve_stable_state_busy_fails_without_copying_or_resetting_it(

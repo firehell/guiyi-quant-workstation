@@ -66,7 +66,11 @@ def _run(call):
         raise HTTPException(503, detail={"code": "REFERENCE_SCHEMA_UNAVAILABLE"}) from None
     except OSError:
         raise HTTPException(503, detail={"code": "MARKET_REFERENCE_SECTION_UNAVAILABLE"}) from None
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        code = str(exc)
+        if code in {"MARKET_REFERENCE_RESULT_INVALID", "MARKET_REFERENCE_ACK_INVALID",
+                    "MARKET_ARCHIVE_RECEIPT_INVALID", "MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"}:
+            raise HTTPException(409, detail={"code": code}) from None
         raise HTTPException(422, detail={"code": "QUERY_INVALID"}) from None
 
 

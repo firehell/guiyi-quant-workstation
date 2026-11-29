@@ -36,7 +36,7 @@ Quant Core Compute Registry SHALL own formula identity, inputs, parameters, depe
 
 ### Requirement: CI03 Main, volume and auxiliary panes share a stable chart timeline
 
-The Chart Engine SHALL distinguish Main Price Pane, Volume Track and Auxiliary Pane. Price and same-Bar volume SHALL share the existing main chart/time axis. Auxiliary panes SHALL share the same logical time axis, viewport and crosshair while retaining independent value scales. The engine SHALL support a bounded number of auxiliary panes; the initial UI limit is three. Existing Newow profile SHALL continue to show one selected auxiliary pane by default.
+The Chart Engine SHALL distinguish Main Price Pane, Volume Track and Auxiliary Pane. Price and same-Bar volume SHALL share the existing main chart/time axis. Auxiliary panes SHALL share the same logical time axis, viewport and crosshair while retaining independent value scales. The engine SHALL support up to four auxiliary panes on the same chart. Existing Newow profile SHALL continue to show one selected auxiliary pane by default.
 
 #### Scenario: A user adds a second auxiliary indicator
 

@@ -20,7 +20,8 @@ from app.api.alerts import router as alerts_router
 from app.api.market import router as market_router
 from app.api.market_newow import router as market_newow_router
 from app.api.newow_backtests import router as newow_backtests_router
-from app.api.backtest_center import router as backtest_center_router, workstation_lifespan
+from app.api.backtest_center import router as backtest_center_router
+from app.api.workstation_settings import api_lifespan
 from app.api.backtest_experiments import router as backtest_experiments_router
 from app.api.market_messages import router as market_messages_router
 from app.api.market_subing_reference import router as market_subing_reference_router
@@ -31,7 +32,7 @@ from app.api.subing_model import router as subing_model_router
 from app.api.strategy_center import router as strategy_center_router
 from app.api.subing_portfolio import router as subing_portfolio_router
 from app.middleware.request_timing import RequestTimingMiddleware
-from app.services.newow_reference_mode import market_reference_receipts_only
+from app.services.newow_reference_mode import after_market_only, market_reference_receipts_only
 from app.market_data.market_foundation_scope import formal_tick_requested, require_formal_tick_socket
 from app.version import APP_VERSION
 
@@ -58,7 +59,7 @@ def resolve_cors_origins() -> list[str]:
     return origins
 
 
-app = FastAPI(title="归一量化 API", version=APP_VERSION, lifespan=workstation_lifespan)
+app = FastAPI(title="归一量化 API", version=APP_VERSION, lifespan=api_lifespan)
 
 
 if formal_tick_requested():
@@ -93,9 +94,12 @@ app.add_middleware(
 async def isolate_legacy_newow_calculation(request, call_next):
     path = request.url.path.rstrip("/")
     prefix = "/api/v1/market/newow/"
-    if (market_reference_receipts_only() and path.startswith(prefix)
-            and path not in {prefix + "product-capabilities", prefix + "home-projection"}):
-        return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
+    if market_reference_receipts_only() and path.startswith(prefix):
+        allowed = {prefix + "product-capabilities", prefix + "home-projection"}
+        if not after_market_only():
+            allowed.add(prefix + "historical-chart")
+        if path not in allowed:
+            return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)
 
 

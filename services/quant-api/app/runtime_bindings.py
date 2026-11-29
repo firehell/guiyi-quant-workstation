@@ -15,7 +15,9 @@ import subprocess
 import tempfile
 from typing import Any
 
-from app.market_release_identity import MARKET_SERVICES, MARKET_TAG_PREFIX, market_release_version, valid_release_tag
+from app.market_release_identity import (
+    MARKET_SERVICES, MARKET_VERSION_PATH, declared_market_release_tag, market_release_version, valid_release_tag,
+)
 from app.runtime_contracts import SERVICES
 
 CONTRACTS = frozenset({"db", "live", "input", "formula", "reference", "launcher"})
@@ -289,12 +291,8 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
         raise RuntimeBindingError("RELEASE_IDENTITY_INVALID")
 
     if market_release_version(tag) is not None:
-        identity = _git(root, "show", "HEAD:services/quant-api/app/market_version.py")
-        version = tag.removeprefix(MARKET_TAG_PREFIX)
-        if identity.splitlines() != [
-            '"""Release version for the Market Foundation component."""', "",
-            f'MARKET_RELEASE_VERSION = "{version}"',
-        ]:
+        identity = _git(root, "show", f"HEAD:{MARKET_VERSION_PATH}")
+        if declared_market_release_tag(identity) != tag:
             raise RuntimeBindingError("MARKET_RELEASE_VERSION_MISMATCH")
 
 
@@ -374,7 +372,6 @@ def bootstrap_registry(bindings: list[ServiceBinding]) -> BindingRegistry:
     return BindingRegistry(1, {binding.service: binding for binding in bindings})
 
 
-MARKET_VERSION_PATH = "services/quant-api/app/market_version.py"
 MARKET_IDENTITY_PATH = "services/quant-api/app/market_release_identity.py"
 # These files run behind the existing writer and published wire contracts.
 # Unknown runtime changes require a coordinated application release.
@@ -441,8 +438,34 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
                               "candidate": _digest({key: value for key, value in candidate_files.items() if key in owned})}
         candidates[name] = asdict(ServiceBinding(name, str(candidate_root), tag, commit,
                                 old.generation + 1, old.enabled, candidate_contracts))
-    if affected & {"api", "web"}:
-        affected.update({"api", "web"} & registry.services.keys())
+    ports = {"api", "web"} & registry.services.keys()
+    exact_target = {
+        name for name, binding in registry.services.items()
+        if (binding.root, binding.tag, binding.commit) == (str(candidate_root), tag, commit)
+    }
+    completed_ports = {name for name in ports & exact_target if registry.services[name].enabled}
+    if market_version is None and (affected & ports or completed_ports):
+        if ports != {"api", "web"} or any(not registry.services[name].enabled for name in ports):
+            reasons.append({"code": "WORKSTATION_PORT_SCOPE_INVALID"})
+        unfinished = ports - completed_ports
+        affected.update(unfinished)
+        affected.difference_update(completed_ports)
+        generations = {registry.services[name].generation for name in completed_ports}
+        predecessors = [binding for name, binding in registry.services.items() if name not in exact_target]
+        generation_floor = max((binding.generation for binding in predecessors), default=0)
+        next_generation = max(generations, default=1 + max(
+            binding.generation for binding in registry.services.values()
+        ))
+        if len(generations) > 1 or unfinished and generations and next_generation <= generation_floor:
+            reasons.append({"code": "WORKSTATION_PORT_GENERATION_DRIFT"})
+        version = tuple(map(int, tag[1:].split(".")))
+        if unfinished and any(
+            version <= tuple(map(int, binding.tag[1:].split(".")))
+            for binding in predecessors if market_release_version(binding.tag) is None
+        ):
+            reasons.append({"code": "WORKSTATION_PORT_FORWARD_RELEASE_REQUIRED"})
+        for name in unfinished:
+            candidates[name]["generation"] = next_generation
     # Optional home publishers move under the stopped-world cohort, which
     # carries their activation marker and Disabled lifecycle to the new root.
     if "home-projection" in affected and registry.services["home-projection"].enabled:
@@ -459,7 +482,8 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
     payload = {"schema_version": 1, "readonly": True, "registry_sha256": registry_sha256,
                "candidate": {"root": str(candidate_root), "tag": tag, "commit": commit},
                "previous_bindings": asdict(registry)["services"], "candidate_bindings": candidates,
-               "affected_services": sorted(affected), "fingerprints": fingerprints,
+               "affected_services": sorted(affected), "completed_ports": sorted(completed_ports),
+               "fingerprints": fingerprints,
                "blocked": reasons, "status": "blocked" if reasons else "ready"}
     verify_release(candidate_root, tag, commit)
     for previous_binding in registry.services.values():

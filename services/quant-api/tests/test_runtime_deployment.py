@@ -193,3 +193,188 @@ def test_empty_interrupted_journal_is_not_absent(monkeypatch):
     monkeypatch.setattr(d, '_read', lambda path: {})
     with pytest.raises(d.DeploymentError, match='RECOVERY_READBACK_REQUIRED'):
         d.assert_no_unknown_deployment()
+
+
+@pytest.mark.parametrize(("service", "listener", "parent", "body", "expected"), [
+    ("api", "702", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', True),
+    ("api", "702", "999", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', False),
+    ("api", "702\n703", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', False),
+    ("api", "702", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.2"}', False),
+    ("web", "702", "701", b'<html>expected artifact</html>', True),
+    ("web", "702", "701", b'<html>old content</html>', False),
+    ("web", "702/703", "701", b'<html>expected artifact</html>', False),
+])
+def test_default_port_response_belongs_to_exact_owner(
+    tmp_path, monkeypatch, service, listener, parent, body, expected,
+):
+    from http import client
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment, runtime_identity
+
+    index = tmp_path / 'apps/quant-web/dist/index.html'
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b'<html>expected artifact</html>')
+    binding = SimpleNamespace(service=service, root=str(tmp_path.resolve()), tag='v1.2.3')
+    expected_port = 8000 if service == 'api' else 5173
+    expected_path = '/api/health' if service == 'api' else '/'
+
+    listeners = iter(listener.split('/')) if '/' in listener else None
+
+    def command(arguments, *, root):
+        assert root == tmp_path.resolve()
+        if arguments[0] == '/usr/sbin/lsof':
+            assert f'-iTCP:{expected_port}' in arguments
+            return SimpleNamespace(returncode=0, stdout=next(listeners) if listeners else listener)
+        assert arguments == ['/bin/ps', '-p', arguments[2], '-o', 'ppid=']
+        assert arguments[2] in {'702', '703'}
+        return SimpleNamespace(returncode=0, stdout=parent)
+
+    class Probe:
+        def __init__(self, host, port, timeout):
+            assert (host, port, timeout) == ('127.0.0.1', expected_port, 2)
+
+        def request(self, method, path):
+            assert parent == '701' and listener.split('/')[0] == '702'
+            assert (method, path) == ('GET', expected_path)
+
+        def getresponse(self):
+            return SimpleNamespace(status=200, read=lambda _limit: body)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(runtime_identity, 'command_result', command)
+    monkeypatch.setattr(client, 'HTTPConnection', Probe)
+    assert deployment.port_is_ready(binding, 701) is expected
+
+
+@pytest.mark.parametrize(("readback", "identity", "error"), [
+    (False, "matched", "WORKSTATION_COMPLETED_PORT_UNPROVEN"),
+    (True, "drift", "PREVIOUS_SERVICE_IDENTITY_UNPROVEN"),
+    (True, "matched", None),
+])
+def test_apply_rechecks_completed_port_before_preparing_the_remaining_owner(monkeypatch, readback, identity, error):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment
+    from app.services import deployment_identity
+
+    api = SimpleNamespace(generation=9, root='/fixture', commit='a' * 40, enabled=True)
+    registry = SimpleNamespace(services={'api': api})
+    plan = {'candidate': {'root': '/fixture', 'tag': 'v1.2.3', 'commit': 'a' * 40},
+            'status': 'ready', 'completed_ports': ['api'], 'affected_services': []}
+    monkeypatch.setattr(deployment, 'assert_no_unknown_deployment', lambda: None)
+    monkeypatch.setattr(deployment, 'read_bindings', lambda: registry)
+    monkeypatch.setattr(deployment, 'build_release_plan', lambda *_args, **_kwargs: plan)
+    monkeypatch.setattr(deployment, 'bindings_sha256', lambda: 'preimage')
+    monkeypatch.setattr(deployment, 'read_service_state', lambda _name: {
+        'phase': 'active', 'ready': True, 'generation': 9, 'pid': 701,
+    })
+    monkeypatch.setattr(deployment, 'owner_process_matches', lambda _state, binding: binding is api)
+    monkeypatch.setattr(deployment, 'owner_lock_available', lambda _name: False)
+    monkeypatch.setattr(deployment, 'port_is_ready', lambda _binding, _pid: readback)
+    monkeypatch.setattr(deployment_identity, 'deployment_identity_health', lambda **_kwargs: {
+        'services': {'api': {'status': identity}},
+    })
+    monkeypatch.setattr(deployment, 'execute_handover', lambda *args, **kwargs: pytest.fail('no port requires a switch'))
+
+    if error:
+        with pytest.raises(deployment.DeploymentError, match=f'^{error}$'):
+            deployment.apply_plan(plan)
+    else:
+        assert deployment.apply_plan(plan) == {'api': 'already_switched'}
+
+
+def test_formal_api_waits_for_run_and_experiment_writers(tmp_path):
+    import sqlite3
+
+    from app.runtime_deployment import DeploymentError, _quiet_backtest_port
+
+    path = tmp_path.resolve() / 'research.sqlite3'
+    experiments = path.with_name(path.name + '.experiments.sqlite3')
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE bt_runs (status text)")
+        conn.execute("INSERT INTO bt_runs VALUES ('RUNNING')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_BUSY'):
+        with _quiet_backtest_port(path):
+            pytest.fail('active Run must block the drain')
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE bt_runs SET status='SUCCEEDED'")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_STORE_DRIFT'):
+        with _quiet_backtest_port(path):
+            with sqlite3.connect(experiments) as conn:
+                conn.execute("CREATE TABLE experiments (status text)")
+                conn.execute("INSERT INTO experiments VALUES ('QUEUED')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_BUSY'):
+        with _quiet_backtest_port(path):
+            pytest.fail('active experiment must block the drain')
+    with sqlite3.connect(experiments) as conn:
+        conn.execute("UPDATE experiments SET status='SUCCEEDED'")
+    with _quiet_backtest_port(path):
+        for database, table in ((path, 'bt_runs'), (experiments, 'experiments')):
+            with sqlite3.connect(database, timeout=0) as conn:
+                with pytest.raises(sqlite3.OperationalError, match='locked'):
+                    conn.execute(f"INSERT INTO {table} VALUES ('QUEUED')")
+    with pytest.raises(DeploymentError, match='WORKSTATION_BACKTEST_STORE_DRIFT'):
+        with _quiet_backtest_port(path):
+            experiments.rename(experiments.with_suffix('.moved'))
+            experiments.write_bytes(b'replacement')
+
+
+def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment, runtime_identity
+
+    home = tmp_path.resolve()
+    monkeypatch.setenv('HOME', str(home))
+    directory = home / 'settings'
+    directory.mkdir(mode=0o700)
+    project_env = directory / 'project.env'
+    project_env.write_text('# guiyi-market-source: rqdata_tick\n')
+    project_env.chmod(0o600)
+    binding = SimpleNamespace(root=str(home), label='com.guiyi.quant-api')
+    monkeypatch.setattr(deployment, 'runtime_directory', lambda: directory)
+    monkeypatch.setattr(runtime_identity, 'read_launchd_service', lambda _label, *, root: 'loaded')
+    monkeypatch.setattr(runtime_identity, 'launchd_environments', lambda _output: ({},))
+
+    assert deployment._formal_backtest_path(binding) == home / '.local/state/guiyi/backtest-center/research.sqlite3'
+    project_env.write_text('# guiyi-market-source: rqdata_tick\nGUIYI_BACKTEST_STORE=other.sqlite3\n')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    project_env.write_text('# guiyi-market-source: rqdata_tick\nHOME=/different-home\n')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    project_env.write_text('# guiyi-market-source: rqdata_tick\n')
+    dotenv = home / '.env'
+    dotenv.write_text('GUIYI_BACKTEST_STORE=other.sqlite3\n')
+    dotenv.chmod(0o600)
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding)
+    dotenv.unlink()
+    project_env.write_text('# legacy application configuration\n')
+    assert deployment._formal_backtest_path(binding) is None
+
+
+def test_formal_api_checks_candidate_store_before_requesting_old_drain(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment
+
+    existing = SimpleNamespace(label='old', generation=9)
+    candidate = SimpleNamespace(label='candidate')
+    backend = deployment.LaunchdBackend()
+    backend.candidates['api'] = candidate
+    monkeypatch.setattr(deployment, '_formal_backtest_path',
+                        lambda binding: tmp_path / binding.label)
+    monkeypatch.setattr(backend, '_drain_bound_owner', lambda *_args: pytest.fail('store drift must block old drain'))
+    monkeypatch.setattr(deployment, 'owner_process_matches', lambda _state, binding: binding is existing)
+    monkeypatch.setattr(deployment, 'owner_lock_available', lambda _service: False)
+    state = {'phase': 'active', 'ready': True, 'generation': 9, 'proof': {}}
+    monkeypatch.setattr(deployment, 'read_service_state', lambda _service: state)
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_OWNER_STORE_UNPROVEN'):
+        backend.drain_owner('api', existing, 'request')
+    state['proof']['backtest_store_path_sha256'] = deployment._backtest_path_fingerprint(tmp_path / 'old')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        backend.drain_owner('api', existing, 'request')

@@ -160,7 +160,7 @@ class CohortHost(FaultRecoveryHost):
             readonly_transaction(session, timeout_seconds=20),
         ):
             products = load_operational_products()
-            require(len(products) == 60, "COHORT_SCOPE_INVALID")
+            require(bool(products), "COHORT_SCOPE_INVALID")
             resolver = MarketPhaseResolver(session)
             phases = {p: resolver.resolve(p, now) for p in products}
             require(
@@ -180,6 +180,7 @@ class CohortHost(FaultRecoveryHost):
                 "COHORT_WINDOW_TOO_SHORT_OR_UNKNOWN",
             )
             feed = build_market_feed_service(session)
+            require(tuple(feed._products) == products, "COHORT_SCOPE_INVALID")
             require(feed.quiescent(now), "COHORT_SESSION_GRACE_OR_AUTHORITY_UNKNOWN")
             # Live consumers are started before Feed. Match the exact same
             # Calendar/Session day authority used by JournalLiveMarketService;
@@ -843,6 +844,11 @@ class CohortHost(FaultRecoveryHost):
             products=products,
             now=self.now(),
         )
+        if market_source and history:
+            require(
+                history["status"]["last_run"].get("error_code") != "COMMIT_OUTCOME_UNKNOWN",
+                "COHORT_AFTER_MARKET_READBACK_REQUIRED",
+            )
         if source.exists():
             raw = self.bytes(source)
             if market_source:
@@ -853,6 +859,11 @@ class CohortHost(FaultRecoveryHost):
                 "COHORT_AFTER_MARKET_RUNNING",
             )
             last = public.get("last_run") or {}
+            if market_source:
+                require(
+                    last.get("error_code") != "COMMIT_OUTCOME_UNKNOWN",
+                    "COHORT_AFTER_MARKET_READBACK_REQUIRED",
+                )
             day = public.get("last_successful_trading_day")
             retained_day = (
                 history["status"].get("last_successful_trading_day")

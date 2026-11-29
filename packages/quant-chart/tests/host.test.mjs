@@ -52,12 +52,12 @@ test('layer disposal releases every resource and preserves other layers on a sha
   assert.deepEqual(events.slice(-4), ['unsubscribe-range', 'remove:Histogram', 'remove:Candlestick', 'remove-chart'])
 })
 
-test('three auxiliary panes share one chart and a new identity expires an old generation', () => {
+test('four auxiliary panes share one chart and a new identity expires an old generation', () => {
   const { chart, series, events } = chartAdapter()
   const host = createChartHost(chart)
   const before = host.activate('JM:1d:trend')
   const candles = host.layer('price', 'price', 'main').candles({})
-  for (const [index, id] of ['macd', 'obv', 'atr'].entries()) {
+  for (const [index, id] of ['macd', 'obv', 'atr', 'stddev'].entries()) {
     const pane = host.addAuxiliary(id)
     const layer = host.layer(id, id, pane, true)
     assert.equal(layer.line({}).pane, index + 1)
@@ -69,11 +69,11 @@ test('three auxiliary panes share one chart and a new identity expires an old ge
     assert.equal(layer.inspect().calculationAnchor, '2026-10-30T13:01:00Z')
     assert.deepEqual(layer.inspect().warmup, { available: 8, required: 20 })
   }
-  assert.throws(() => host.addAuxiliary('stddev'), /CHART_AUXILIARY_PANE_LIMIT/)
-  host.orderAuxiliaries(['obv', 'macd', 'atr'])
+  assert.throws(() => host.addAuxiliary('fifth'), /CHART_AUXILIARY_PANE_LIMIT/)
+  host.orderAuxiliaries(['obv', 'macd', 'atr', 'stddev'])
   assert.deepEqual(events, ['swap-panes:1:2'])
   assert.equal(host.paneIndex({ auxiliary: 'obv' }), 1)
-  assert.throws(() => host.orderAuxiliaries(['obv', 'macd', 'macd']), /CHART_AUXILIARY_ORDER_MISMATCH/)
+  assert.throws(() => host.orderAuxiliaries(['obv', 'macd', 'macd', 'stddev']), /CHART_AUXILIARY_ORDER_MISMATCH/)
   host.removeAuxiliary('obv')
   assert.equal(host.paneIndex({ auxiliary: 'atr' }), 2)
   const next = host.activate('JM:1d:oscillation')

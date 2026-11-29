@@ -787,16 +787,17 @@ function renderSavedReferenceLines(): void {
   }
   if (!lines.length) return
   const barsByTime = new Map(renderedBars.map(bar => [bar.time, bar]))
+  const lastConfirmedTime = lastMatching(renderedBars, bar => bar.confirmed !== false)?.time
   for (const line of lines) {
     let series = savedReferenceSeries.get(line.id)
     const written = host.renderLayer(`saved-reference:${line.id}`, 'saved_reference', 'main', 'line', layer => {
       series ??= layer.line({
-        color: line.color, title: line.label, lineWidth: 1, lastValueVisible: false, priceLineVisible: false,
+        color: line.color, lineWidth: 1, lastValueVisible: false, priceLineVisible: false,
       })
       const style = props.workstationStyles?.[line.id.split(':')[0] as keyof WorkstationStyles]
-      series.applyOptions({ color: line.color, lineWidth: 1, ...style })
       series.setData(chartValues(line.points, barsByTime))
       const cutoff = lastMatching(line.points, point => barsByTime.has(point.time) && Number.isFinite(point.value))?.time ?? null
+      series.applyOptions({ color: line.color, lineWidth: 1, title: cutoff === lastConfirmedTime ? line.label : '', ...style })
       layer.updateDiagnostics({
         status: cutoff ? 'ready' : 'missing_input', frequency: props.period,
         sourceIdentity: cutoff ? line.sourceRevision : null, formulaVersion: cutoff ? line.formulaVersion : null, dataCutoff: cutoff,
@@ -1536,6 +1537,9 @@ defineExpose({
     <div v-for="pane in workstationHeaders" :key="pane.id" class="secondary-panel-label" :style="{ top: (pane.top + 3) + 'px' }" :data-workstation-pane="pane.id">
       <button class="pane-size" type="button" :aria-label="(enlargedAuxiliary === pane.component ? '还原' : '放大') + pane.label" :aria-pressed="enlargedAuxiliary === pane.component" @click="toggleAuxiliarySize(pane.component)">{{ enlargedAuxiliary === pane.component ? '还原' : '放大' }}</button>
       {{ pane.label }}<span v-if="pane.retrospective"> · 历史回看，会重绘</span><span v-if="pane.note"> · {{ pane.note }}</span>
+      <span v-if="hoverContext && pane.component !== 'macd'" :data-newow-hover="pane.component">
+        · {{ hoverContext.bar.trading_day }} · {{ hoverContext.bar.physicalContract }} · {{ paneRenderer.readout(pane.component, hoverContext.bar) }}
+      </span>
     </div>
     <component v-if="!workstationPanes"
       :is="allowGenericMacd ? 'button' : 'div'"

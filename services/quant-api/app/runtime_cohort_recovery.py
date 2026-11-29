@@ -2505,6 +2505,7 @@ class ForwardRecoveryHost(CohortHost):
         from app.db.readonly import readonly_transaction
         from app.market_data.composition import build_market_feed_service
         from app.market_data.observation_stream import ObservationStream
+        from app.market_data.operational_universe import load_operational_products
 
         feed = None
         try:
@@ -2516,7 +2517,7 @@ class ForwardRecoveryHost(CohortHost):
                     session
                 )  # Composition only; no poll/provider startup.
                 products = tuple(feed._products)
-                require(len(products) == 60, "COHORT_FORWARD_SCOPE_INVALID")
+                require(bool(products) and products == load_operational_products(), "COHORT_FORWARD_SCOPE_INVALID")
                 source = feed.source_stream
                 completed = ObservationStream(source.redis, kind="completed")
                 day = source.registered_day("live")
@@ -4093,7 +4094,7 @@ class ForwardRecoveryHost(CohortHost):
                         proof=state.get("proof"),
                     ):
                         reason = "progress_pending"
-                    elif name in {"api", "web"} and not port_is_ready(name):
+                    elif name in {"api", "web"} and not port_is_ready(new.services[name], state.get("pid")):
                         reason = "http_unavailable"
                     if reason is not None:
                         _verification_substep(

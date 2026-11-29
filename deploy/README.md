@@ -76,6 +76,19 @@ SimNow v7普通完成记录的发布路径来自冻结的`snapshot.preimage.rele
 只维护当前应用实现，不维护旧版兼容矩阵或常驻回滚源码。修复在开发工作区完成、提交并验证后向前发布；现有工具要求的编号/tag由Codex处理，不单开版本管理任务。正式服务绑定受测commit，不移动旧tag或把dirty源码冒充原版本；必要历史源码从Git恢复。
 安装器的原子失败恢复、preflight、身份校验继续保留；结果不明先停止相关mutation并只读核对，不能因清理而盲目重试。
 
+### 已启用行情工作站的 API 私有配置
+
+正式 API 从当前用户的 `~/Library/Application Support/GuiyiQuant/workstation-api.json` 读取专用设置。
+配置目录权限为 0700，文件权限为 0600，文件和路径必须由当前用户安全持有。JSON 对象支持四项 Plus 设置
+`GUIYI_BACKTEST_PLUS_PYTHON`、`GUIYI_BACKTEST_PLUS_BUNDLE`、`GUIYI_BACKTEST_PLUS_COST_PROFILE`、`RQSDK_LICENSE`，
+四项一起提供。已单独核准的只读数据库连接可用 `GUIYI_SIMULATION_READER_DSN` 单独配置。
+将设置放在同等权限的输入文件中，通过应用虚拟环境安装。已有键的值冲突时操作中止，仅输出配置摘要和键组状态。
+
+```bash
+services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings install --source "$PRIVATE_JSON"
+services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings read
+```
+
 ## 按服务连续交接
 
 新增稳定目录 `~/Library/Application Support/GuiyiQuant/service-bindings.json` 是启用新拓扑后的唯一身份入口。
@@ -106,9 +119,11 @@ API/Web 配套影响；未知依赖按全服务受影响。v1 对共享合同只
 后两项只交接受影响的服务。候选使用临时 label，最多 120 秒纯读取/计算预热。
 旧版停止领取，最多 10 秒收尾并释放 OS 独占锁；超时取消，旧版恢复领取。
 候选取得新代次后，从原提交进度续接。现场核对 plist、loaded PID/env、心跳、实际 ready、冻结输入边界与消费进度；
-API/Web 还读回 HTTP。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
+API/Web 还核对默认端口由已验证 owner 的子进程独占监听，API 读回发布版本，Web 对照构建的首页字节。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
 采集器本身的交接仍限于权威休息段、实际 pending=0 与 source cursor=tail。
 API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live/Alert/Reference。
+正式 Tick 的 API 交接先核对旧 owner 启动时的回测库路径摘要，并确认回测和实验均已结束。排空期间持有默认 SQLite 两库的写入保留锁。旧 owner 缺少启动证明时，端口交接停止在排空前。
+同一工作台版本的 API/Web 使用同一代次。如果只完成其中一个端口，先读取现有交接记录和 owner 事实。终态明确后重建计划，已验证的端口保持原绑定，只交接剩余端口。
 
 交接后的未知结果写入 `deployment-outcome.json` 并请求候选协作停止领取，不恢复旧发送权，不重试 provider。
 全部正式副作用受 OS 锁与新代次二次核对约束；TTL、健康标签或候选预热不授予发送权。

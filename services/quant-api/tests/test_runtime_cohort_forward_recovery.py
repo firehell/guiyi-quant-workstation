@@ -798,7 +798,7 @@ def test_active_capture_calculation_interleave_waits_for_fresh_round_within_budg
 
     current._snapshot = snapshot
     current._fixed = lambda *args: None
-    monkeypatch.setattr(m, "port_is_ready", lambda name: True)
+    monkeypatch.setattr(m, "port_is_ready", lambda _binding, _pid: True)
     monkeypatch.setattr(m, "sleep", lambda seconds: None)
     monkeypatch.setattr(
         liveness, "receiving_sample_is_fresh", lambda *args, **kwargs: True
@@ -1856,7 +1856,7 @@ def await_intake_case(tmp_path, monkeypatch):
 
     current._snapshot = sample
     current._fixed = lambda *args: None
-    monkeypatch.setattr(m, "port_is_ready", lambda name: True)
+    monkeypatch.setattr(m, "port_is_ready", lambda _binding, _pid: True)
     monkeypatch.setattr(m, "sleep", lambda seconds: None)
     monkeypatch.setattr(
         liveness, "receiving_sample_is_fresh", lambda *args, **kwargs: True
@@ -2158,7 +2158,7 @@ def timed_receiving_case(
         return value
 
     current._snapshot = snapshot
-    monkeypatch.setattr(module(), "port_is_ready", lambda name: True)
+    monkeypatch.setattr(module(), "port_is_ready", lambda _binding, _pid: True)
     monkeypatch.setattr(module(), "sleep", lambda seconds: None)
     return current, source, {"receiving_context": context}, samples
 

@@ -204,7 +204,7 @@ def test_wait_timeout_identifies_first_blocking_service_without_raw_details(
     monkeypatch.setattr(
         recovery,
         "port_is_ready",
-        lambda name: not (name == "api" and reason == "http_unavailable"),
+        lambda binding, _pid: not (binding.service == "api" and reason == "http_unavailable"),
     )
     monkeypatch.setattr(recovery, "sleep", lambda _: tick.__setitem__(0, 241))
     with pytest.raises(recovery.CohortError, match="COHORT_FORWARD_READY_TIMEOUT"):

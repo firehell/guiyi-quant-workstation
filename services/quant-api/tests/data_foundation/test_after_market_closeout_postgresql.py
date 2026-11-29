@@ -290,8 +290,37 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
 
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+        from app.api import market_newow
         from app.api.reference_trading import router
+        from app.market_data.newow import workstation_history
         from app.market_data.newow.product_service import NewowProductService
+
+        monkeypatch.setattr(workstation_history, "build_database_coverage_source", coverage_for)
+        from app.main import app as workstation
+
+        def test_session():
+            with factory() as session:
+                yield session
+
+        with monkeypatch.context() as formal:
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
+            client = TestClient(workstation)
+            response = client.get("/api/v1/market/newow/historical-chart", params={
+                "product": "jm", "strategy": "trend", "frequency": "1d", "trading_day": day.isoformat(),
+            })
+            legacy = client.get("/api/v1/market/newow/historical-snapshot")
+            assert legacy.status_code == 409
+            assert legacy.json()["detail"]["code"] == "NEWOW_AFTER_MARKET_ONLY"
+            assert response.status_code == 200, response.json()
+            result = response.json()
+            assert result["source"] == "canonical_recompute"
+            assert result["trading_day"] == day.isoformat()
+            assert {item["meta"]["shared_input_proof"]["market_input_sha256"]
+                    for item in result["auxiliaries"].values()} == {result["revision"]}
+            assert len(result["auxiliaries"]) == 4
+            assert result["chart"]["chart"]["value"]["bars"][-1]["trading_day"] == day.isoformat()
+            assert result["frames"][-1]["physical_contract"] == "JM2701"
 
         def unexpected_calculation(*_args, **_kwargs):
             pytest.fail("archive section GET must only read saved results")
