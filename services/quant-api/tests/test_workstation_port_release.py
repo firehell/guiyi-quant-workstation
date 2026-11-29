@@ -170,7 +170,8 @@ def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
         name: replace(service(name, root), generation=2, launchd_label=f"com.guiyi.quant-{name}-candidate-" + "a" * 32)
         for name in release.PAIR
     }
-    bindings = BindingRegistry(1, old_ports)
+    peer = service("live", root)
+    bindings = BindingRegistry(1, {"live": peer, **old_ports})
     path = root / ".local/state/guiyi/backtest-center/research.sqlite3"
     path.parent.mkdir(parents=True)
     RunStore(path)
@@ -230,6 +231,23 @@ def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
 
     definitions[host.path(old_ports["api"])] = plistlib.dumps({"Label": old_ports["web"].label})
     with pytest.raises(ValueError, match="WORKSTATION_PORT_PLIST_DRIFT"):
+        release.validate(host, root, tag, "b" * 40)
+
+    active_ports = {
+        name: replace(item, generation=3, tag=tag, commit="b" * 40)
+        for name, item in old_ports.items()
+    }
+    for item in active_ports.values():
+        definitions[host.path(item)] = plistlib.dumps(release.expected_definition(host, item))
+    bindings = BindingRegistry(1, {"live": peer, **active_ports})
+    _, completed, generation, *_ = release.validate(host, root, tag, "b" * 40)
+    assert completed == set(release.PAIR)
+    assert generation == 3
+
+    active_ports["web"] = replace(active_ports["web"], generation=4)
+    definitions[host.path(active_ports["web"])] = plistlib.dumps(release.expected_definition(host, active_ports["web"]))
+    bindings = BindingRegistry(1, {"live": peer, **active_ports})
+    with pytest.raises(ValueError, match="WORKSTATION_PORT_GENERATION_DRIFT"):
         release.validate(host, root, tag, "b" * 40)
 
 

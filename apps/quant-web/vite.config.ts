@@ -36,6 +36,9 @@ export default defineConfig(({ mode, command }) => {
       'import.meta.env.VITE_PREVIEW_AS_OF': JSON.stringify(candidate ? cutoff : ''),
       'import.meta.env.VITE_PREVIEW_DEFAULT_WEEKLY': JSON.stringify(defaultWeekly ? '1' : '0'),
       'import.meta.env.VITE_PREVIEW_CODE_SHA': JSON.stringify(codeSha),
+      ...(command === 'build' && mode === 'production' ? {
+        'import.meta.env.VITE_GUIYI_MARKET_FOUNDATION': JSON.stringify('1'),
+      } : {}),
       ...(mode === 'develop' ? {
         'import.meta.env.VITE_API_BASE_URL': JSON.stringify('/api/v1'),
         'import.meta.env.VITE_MARKET_WS_URL': JSON.stringify(''),

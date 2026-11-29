@@ -170,7 +170,10 @@ def validate(host, root, tag, commit):
     if "api" not in completed:
         with quiet_backtest(path, reserve=False):
             pass
-    generation = max(v.generation for v in prior.services.values()) + 1
+    # After both ports switch, their previous generation is no longer in inventory.
+    # Recover the active generation from the two exact port bindings just verified.
+    generation = (previous.services["api"].generation if completed == set(PAIR)
+                  else max(v.generation for v in prior.services.values()) + 1)
     require(all(previous.services[n].generation == generation for n in completed), "WORKSTATION_PORT_GENERATION_DRIFT")
     return previous, completed, generation, market_config, profile_hash, held, path
 
