@@ -1,3 +1,9 @@
+## 2026-11-29｜正式工作台逐页验收
+
+- 正式 Web 和 API 已切换到 [v1.16.166](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.166)，提交 `a42fce225543544a0b1c6b85f9c9eff679062e92`，代次 105。[工作台交互 v0.1.4](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.4) 使用 Quant Chart 0.1.8。切换前后读回六项行情、提醒和盘后服务的绑定与进程证据一致。
+- 正式 Chrome 逐项触发 57 个导航与二级操作，未见异常 HTTP 响应或页面脚本异常。RB 七个周期真实 K 线加载，四副图共用时间轴和十字光标。RB2701 日线 500 根历史输入已核验，抽取一根核对主图 6 项和副图 22 项读数。保存观察 `b76aa8fc-5e43-4a26-9cbb-72cc9944380e`，读回原图、四副图、EMA10/21、画线，并复核 90 根可见 K 线。
+- 正式回测 `d83cd6d092af4577abeb4bc5534e12a8` 成功，14 个权益点、78 笔已平仓，期末 100,683.3475 元。独立验收任务 `404b326872e343c0ae8c364cb05f62b1` 已取消。新建观望计划 `c7481ea7-d2f6-4c91-beca-1a985e3d10c4`、新建并编辑案例 `15386c17-d432-4de1-98fa-e1d743e5c08b` 后刷新读回。SimNow 的 `simnow-first` 已登记，暂无完整柜台读回及权益采样。
+
 ## 2026-11-28 23:36｜正式工作台回测提交与模拟账户选择
 
 - 正式 Web、API 为 [v1.16.162](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.162)，提交 `25c0a11c55ba0cf343d6ac180cce046087fe28f7`、代次 102。与 [工作台 v0.1.2](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.2) 和 [模拟中心 v0.1.1](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.1) 配套。行情、提醒、参考计算及盘后六项仍使用 v1.16.159、代次 101。
