@@ -8,12 +8,13 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import subprocess
 import stat
 from typing import Any
 
 from app.market_release_identity import valid_release_tag
-from app.runtime_bindings import SERVICES, _git, read_bindings, verify_release
+from app.runtime_bindings import SERVICES, RuntimeBindingError, _git, market_start_preimage, read_bindings, verify_release
 
 
 class RetentionError(ValueError):
@@ -499,11 +500,71 @@ class RetentionBackend:
         except (OSError, subprocess.SubprocessError):
             raise RetentionError("CLEANUP_PROBE_UNAVAILABLE") from None
 
+    def _binding_inventory(self):
+        try:
+            return read_bindings(home=self.home), None
+        except RuntimeBindingError:
+            from app.core.env import PROJECT_ROOT
+            from app.runtime_workstation_forward import WorkstationHost
+            from app.workstation_port_release import RETIRED
+
+            registry, digest, _ = market_start_preimage(home=self.home)
+            if registry is None:
+                raise
+            missing = {name for name, binding in registry.services.items() if not os.path.lexists(binding.root)}
+            if not missing or not missing <= RETIRED:
+                raise
+            present = registry.services.keys() - missing
+            if read_bindings(home=self.home, services=present).services != {
+                name: registry.services[name] for name in present
+            }:
+                raise RetentionError("CLEANUP_REGISTRY_DRIFT")
+            host = WorkstationHost()
+            if host.home != self.home:
+                raise RetentionError("CLEANUP_REGISTRY_HOME_UNPROVEN")
+            # The retired job may still be registered. This verifies its exact Git
+            # contracts, installed definition, idle state and free owner lock.
+            retired = host.evidence(registry, PROJECT_ROOT, peers_only=True, skip_names=present)
+            return registry, (digest, retired)
+
     def references_by_root(self, roots: tuple[Path, ...]) -> dict[str, list[str]]:
-        from app.runtime_identity import launchd_arguments as _arguments, launchd_environments as _environments, file_snapshot as _snapshot
+        from app.runtime_identity import (
+            MARKET_TARGET_REDIS_LABEL, SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL,
+            launchd_arguments as _arguments, launchd_environments as _environments,
+            file_snapshot as _snapshot, read_launchd_service as _read_launchd_service,
+        )
         result: dict[str, list[str]] = {str(root): [] for root in roots}
         simnow = _SimNowReferences(roots, result)
-        registry = read_bindings(home=self.home)
+        inventory = self._binding_inventory()
+        registry, _ = inventory
+        redis_snapshot = None
+        redis_root = self.home / "Library/Application Support/GuiyiQuant/market-tick-redis"
+        redis_binary, redis_config = redis_root / "redis-server", redis_root / "redis.conf"
+        redis_command = (str(redis_binary), str(redis_config))
+
+        def redis_paths(arguments):
+            nonlocal redis_snapshot
+            if tuple(arguments) != redis_command or any(
+                path != path.resolve(strict=True) or not path.is_file() for path in (redis_binary, redis_config)
+            ):
+                raise RetentionError("CLEANUP_MARKET_REDIS_CONFIG_UNPROVEN")
+            snapshot = _snapshot(redis_config, private=True, limit=64 * 1024)
+            if redis_snapshot is not None and snapshot != redis_snapshot:
+                raise RetentionError("CLEANUP_MARKET_REDIS_CONFIG_DRIFT")
+            redis_snapshot = snapshot
+            directives = [shlex.split(line, comments=True) for line in snapshot[0].decode().splitlines()]
+            active = [row for row in directives if row]
+            allowed = {"appendfsync", "appendonly", "bind", "daemonize", "dir", "maxmemory-policy",
+                       "port", "protected-mode", "requirepass"}
+            dirs = [row for row in active if row[0].lower() == "dir"]
+            if any(row[0].lower() not in allowed for row in active) or len(dirs) != 1 or len(dirs[0]) != 2:
+                raise RetentionError("CLEANUP_MARKET_REDIS_CONFIG_UNPROVEN")
+            data_root = Path(dirs[0][1])
+            if (not data_root.is_relative_to(redis_root) or data_root != data_root.resolve(strict=True)
+                    or not data_root.is_dir()):
+                raise RetentionError("CLEANUP_MARKET_REDIS_CONFIG_UNPROVEN")
+            return [str(data_root)]
+
         if registry is not None:
             for service, binding in registry.services.items():
                 if binding.root in result:
@@ -530,11 +591,22 @@ class RetentionBackend:
                     simnow.arguments(arguments, label, "plist")
                     if any(not isinstance(value, str) for value in values):
                         raise ValueError
-                    for root in roots:
-                        if any(_references(value, root) for value in values):
-                            result[str(root)].append(f"plist:{label}")
                 except (KeyError, TypeError, ValueError, plistlib.InvalidFileException):
                     raise RetentionError("CLEANUP_PLIST_UNAVAILABLE") from None
+                if label == MARKET_TARGET_REDIS_LABEL:
+                    path_keys = {"WorkingDirectory", "StandardOutPath", "StandardErrorPath"}
+                    known = path_keys | {"Label", "ProgramArguments", "Program", "KeepAlive", "RunAtLoad", "Umask"}
+                    if set(payload) - known or payload.get("Program", str(redis_binary)) != str(redis_binary):
+                        raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                    values.extend(redis_paths(arguments))
+                    for key in path_keys & payload.keys():
+                        path_value = Path(payload[key])
+                        if not path_value.is_absolute():
+                            raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                        values.extend((str(path_value), str(path_value.resolve())))
+                for root in roots:
+                    if any(_references(value, root) for value in values):
+                        result[str(root)].append(f"plist:{label}")
         # Inventory loaded labels as well as installed plists; stale candidate jobs are pins.
         output = self._command(["/bin/launchctl", "list"])
         for line in output.splitlines()[1:]:
@@ -544,14 +616,22 @@ class RetentionBackend:
             if parts[2].startswith("com.guiyi.quant-"):
                 labels.add(parts[2])
         valid_label = re.compile(r"com\.guiyi\.quant-(?:" + "|".join(re.escape(item) for item in (*SERVICES, "simnow", "tqkq-simulation")) + r")(?:-candidate-[0-9a-f]{32})?")
-        from app.runtime_identity import SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, read_launchd_service as _read_launchd_service
         for label in labels:
-            if label not in (SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL) and not valid_label.fullmatch(label):
+            if label not in (SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL) and not valid_label.fullmatch(label):
                 raise RetentionError("CLEANUP_LOADED_LABEL_UNSUPPORTED")
             observed = _read_launchd_service(label, root=self.home)
             if observed is None:
                 continue
             values = list(_arguments(observed))
+            if label == MARKET_TARGET_REDIS_LABEL:
+                programs = re.findall(r"^\tprogram = (.*)$", observed, flags=re.M)
+                if programs != [str(redis_binary)] or re.search(r"^\troot directory = ", observed, flags=re.M):
+                    raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                values.extend(redis_paths(values))
+                for path_value in re.findall(r"^\t(?:working directory|stdout path|stderr path) = (.*)$", observed, flags=re.M):
+                    if not Path(path_value).is_absolute():
+                        raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                    values.extend((path_value, str(Path(path_value).resolve())))
             simnow.arguments(values, label, "loaded")
             values.extend(environment.get(key, "") for environment in _environments(observed)
                           for key in ("GUIYI_PROJECT_ROOT", "PYTHONPATH", "VIRTUAL_ENV"))
@@ -608,7 +688,9 @@ class RetentionBackend:
         from app.core.env import PROJECT_ROOT
         simnow.intents(PROJECT_ROOT, home=self.home)
         simnow.verify()
-        if read_bindings(home=self.home) != registry:
+        if redis_snapshot is not None:
+            redis_paths(redis_command)
+        if self._binding_inventory() != inventory:
             raise RetentionError("CLEANUP_REGISTRY_DRIFT")
         return result
 

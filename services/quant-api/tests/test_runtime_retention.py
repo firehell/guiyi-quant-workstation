@@ -92,6 +92,75 @@ def test_foreign_repository_worktree_is_never_eligible(tmp_path, monkeypatch):
         RetentionBackend().candidate_identity(root)
 
 
+def test_inventory_accepts_only_proven_missing_retired_workstation_roots(tmp_path, monkeypatch):
+    import json
+    from dataclasses import asdict, replace
+    from app.runtime_bindings import CONTRACTS, RuntimeBindingError, ServiceBinding, registry_path
+    from app.runtime_retention import RetentionBackend
+    from app.runtime_workstation_forward import WorkstationHost
+
+    root = tmp_path.resolve()
+    healthy = ServiceBinding("api", str(root), "v1.2.3", "a" * 40, 2, True, dict.fromkeys(CONTRACTS, "c" * 64))
+    retired = replace(healthy, service="weekly-audit")
+    values = {"api": asdict(healthy), "weekly-audit": asdict(retired) | {"root": str(root / "removed")}}
+    path = registry_path(root)
+    path.parent.mkdir(parents=True, mode=0o700)
+    def write():
+        path.write_text(json.dumps({"schema_version": 1, "services": values}))
+        path.chmod(0o600)
+    write()
+
+    def prove(host, registry, _, *, peers_only, skip_names):
+        assert host.home == root and peers_only and skip_names == {"api"}
+        assert registry.services["weekly-audit"].root == str(root / "removed")
+        return {"weekly-audit": {"loaded": False}}
+
+    monkeypatch.setattr(WorkstationHost, "__init__", lambda self: setattr(self, "home", root))
+    monkeypatch.setattr(WorkstationHost, "evidence", prove)
+    backend = RetentionBackend(home=root)
+    registry, evidence = backend._binding_inventory()
+    assert registry.services["api"] == healthy
+    assert evidence[1] == {"weekly-audit": {"loaded": False}}
+    values["api"]["root"] = str(root / "unresolved-live")
+    write()
+    with pytest.raises(RuntimeBindingError, match="INVALID_BINDING_REGISTRY"):
+        backend._binding_inventory()
+
+
+def test_market_redis_definition_requires_stable_private_configuration(tmp_path, monkeypatch):
+    import plistlib
+    from app.runtime_identity import MARKET_TARGET_REDIS_LABEL as label
+    from app.runtime_retention import RetentionBackend
+
+    root = tmp_path.resolve()
+    anchor = root / "Library/Application Support/GuiyiQuant/market-tick-redis"
+    anchor.mkdir(parents=True, mode=0o700)
+    data = anchor / "data"
+    data.mkdir()
+    binary, config = anchor / "redis-server", anchor / "redis.conf"
+    binary.touch()
+    config.write_text(f'dir "{data}"\nrequirepass fixture\n')
+    config.chmod(0o600)
+    agents = root / "Library/LaunchAgents"
+    agents.mkdir()
+    (agents / (label + ".plist")).write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": [str(binary), str(config)]}))
+    backend = RetentionBackend(home=root)
+    monkeypatch.setattr(backend, "_command", lambda args: "PID\tStatus\tLabel\n2\t0\t" + label
+                        if args[0] == "/bin/launchctl" else "p3\nfcwd\nn/unrelated"
+                        if args[0] == "/usr/sbin/lsof" else "3 fixture")
+    monkeypatch.setattr("app.runtime_identity.read_launchd_service", lambda *a, **k:
+                        f"{label} = {{\n\tprogram = {binary}\narguments = {{\n{binary}\n{config}\n}}\nenvironment = {{\n}}\n}}")
+    monkeypatch.setattr("app.core.env.PROJECT_ROOT", root)
+    assert backend.references_by_root((data,))[str(data)] == [f"plist:{label}", f"loaded:{label}"]
+    config.write_text(config.read_text() + "include /unverified.conf\n")
+    with pytest.raises(ValueError, match="CLEANUP_MARKET_REDIS_CONFIG_UNPROVEN"):
+        backend.references_by_root((data,))
+    definition = {"Label": label, "ProgramArguments": [str(binary), str(config)], "Program": str(root / "wrapper")}
+    (agents / (label + ".plist")).write_bytes(plistlib.dumps(definition))
+    with pytest.raises(ValueError, match="CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN"):
+        backend.references_by_root((data,))
+
+
 def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(tmp_path, monkeypatch):
     from app.runtime_retention import RetentionBackend
     monkeypatch.setattr("app.core.env.PROJECT_ROOT", tmp_path)
@@ -112,7 +181,7 @@ def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(t
         backend.references_by_root((root,))
 
 
-@pytest.mark.parametrize("service", ["simnow", "subing-development-model", "subing-paper"])
+@pytest.mark.parametrize("service", ["simnow", "subing-development-model", "subing-paper", "market-target-redis"])
 def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(tmp_path, monkeypatch, service):
     import subprocess
     from app import runtime_identity as identity
