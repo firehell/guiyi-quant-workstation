@@ -32,7 +32,7 @@ from app.api.subing_model import router as subing_model_router
 from app.api.strategy_center import router as strategy_center_router
 from app.api.subing_portfolio import router as subing_portfolio_router
 from app.middleware.request_timing import RequestTimingMiddleware
-from app.services.newow_reference_mode import market_reference_receipts_only
+from app.services.newow_reference_mode import after_market_only, market_reference_receipts_only
 from app.market_data.market_foundation_scope import formal_tick_requested, require_formal_tick_socket
 from app.version import APP_VERSION
 
@@ -94,9 +94,12 @@ app.add_middleware(
 async def isolate_legacy_newow_calculation(request, call_next):
     path = request.url.path.rstrip("/")
     prefix = "/api/v1/market/newow/"
-    if (market_reference_receipts_only() and path.startswith(prefix)
-            and path not in {prefix + "product-capabilities", prefix + "home-projection"}):
-        return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
+    if market_reference_receipts_only() and path.startswith(prefix):
+        allowed = {prefix + "product-capabilities", prefix + "home-projection"}
+        if not after_market_only():
+            allowed.add(prefix + "historical-chart")
+        if path not in allowed:
+            return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)
 
 
