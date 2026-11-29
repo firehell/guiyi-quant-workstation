@@ -129,7 +129,7 @@ def test_inventory_accepts_only_proven_missing_retired_workstation_roots(tmp_pat
 
 def test_market_redis_definition_requires_stable_private_configuration(tmp_path, monkeypatch):
     import plistlib
-    from app.runtime_identity import MARKET_TARGET_REDIS_LABEL as label
+    from app.runtime_retention import MARKET_TARGET_REDIS_LABEL as label
     from app.runtime_retention import RetentionBackend
 
     root = tmp_path.resolve()
@@ -148,7 +148,7 @@ def test_market_redis_definition_requires_stable_private_configuration(tmp_path,
     monkeypatch.setattr(backend, "_command", lambda args: "PID\tStatus\tLabel\n2\t0\t" + label
                         if args[0] == "/bin/launchctl" else "p3\nfcwd\nn/unrelated"
                         if args[0] == "/usr/sbin/lsof" else "3 fixture")
-    monkeypatch.setattr("app.runtime_identity.read_launchd_service", lambda *a, **k:
+    monkeypatch.setattr("app.runtime_retention._read_market_target_redis", lambda *a, **k:
                         f"{label} = {{\n\tprogram = {binary}\narguments = {{\n{binary}\n{config}\n}}\nenvironment = {{\n}}\n}}")
     monkeypatch.setattr("app.core.env.PROJECT_ROOT", root)
     assert backend.references_by_root((data,))[str(data)] == [f"plist:{label}", f"loaded:{label}"]
@@ -181,7 +181,7 @@ def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(t
         backend.references_by_root((root,))
 
 
-@pytest.mark.parametrize("service", ["simnow", "subing-development-model", "subing-paper", "market-target-redis"])
+@pytest.mark.parametrize("service", ["simnow", "subing-development-model", "subing-paper"])
 def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(tmp_path, monkeypatch, service):
     import subprocess
     from app import runtime_identity as identity
@@ -751,3 +751,27 @@ def test_tqkq_config_pins_source_even_when_worker_stopped(tmp_path, monkeypatch)
     write_private(path, {**config, "provider": "UNPROVEN"})
     with pytest.raises(RetentionError, match="TQKQ_CONFIGURATION_UNPROVEN"):
         backend.references_by_root((root,))
+
+
+@pytest.mark.parametrize(("result_code", "status"), [(0, "loaded"), (113, "absent"), (1, "unknown")])
+def test_market_target_redis_read_requires_explicit_absence(tmp_path, monkeypatch, result_code, status):
+    import os
+    import subprocess
+    from app.runtime_retention import MARKET_TARGET_REDIS_LABEL, RetentionError, _read_market_target_redis
+
+    uid = os.getuid()
+    domain = f"gui/{uid}"
+    monkeypatch.setattr("app.runtime_identity.read_command", lambda args, **_: args[-1] == domain)
+
+    def command(args, **kwargs):
+        assert args == ["/bin/launchctl", "print", f"{domain}/{MARKET_TARGET_REDIS_LABEL}"]
+        absence = f'Could not find service "{MARKET_TARGET_REDIS_LABEL}" in domain for user gui: {uid}'
+        return subprocess.CompletedProcess(args, result_code, "definition" if result_code == 0 else "",
+                                           "" if result_code == 0 else absence)
+
+    monkeypatch.setattr("app.runtime_identity.command_result", command)
+    if status == "unknown":
+        with pytest.raises(RetentionError, match="CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN"):
+            _read_market_target_redis(tmp_path)
+    else:
+        assert _read_market_target_redis(tmp_path) == ("definition" if status == "loaded" else None)

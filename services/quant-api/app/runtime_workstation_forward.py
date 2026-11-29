@@ -37,6 +37,7 @@ from app.runtime_identity import (
     launchd_environments,
     read_command,
     read_launchd_service,
+    verify_loaded_service,
 )
 from app.runtime_market_direct_start import MarketDirectStartHost
 from app.runtime_workstation_schema import verify_installed_schema
@@ -85,7 +86,8 @@ class WorkstationHost(MarketDirectStartHost):
         known = self._loaded_inventory(root)
         return disabled, known
 
-    def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None):
+    def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None,
+                 retained_names=frozenset()):
         require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
@@ -120,18 +122,26 @@ class WorkstationHost(MarketDirectStartHost):
                 historic_contracts[key] = contract_fingerprints(root, revision=binding.commit)
             require(binding.contracts == historic_contracts[key], "WORKSTATION_SUPERSEDED_CONTRACT_DRIFT")
             oldroot = Path(binding.root)
+            retained = name in retained_names
             require(
-                not os.path.lexists(oldroot)
+                (retained or not os.path.lexists(oldroot))
                 and not root.is_relative_to(oldroot)
                 and not oldroot.is_relative_to(root),
                 "WORKSTATION_OLD_ROOT_RUNNABLE",
             )
             require(oldroot == oldroot.resolve(), "WORKSTATION_OLD_ROOT_DRIFT")
+            if retained:
+                require(peers_only, "WORKSTATION_RETAINED_PEER_INVALID")
+                self.verify_release(oldroot, binding.tag, binding.commit)
             label = binding.label
             path = self.path(binding)
             raw = file_snapshot(path)[0] if os.path.lexists(path) else None
             output = read_launchd_service(label, root=root)
             require(bool(output) == (label in loaded), "WORKSTATION_LAUNCHD_READBACK_DRIFT")
+            if retained:
+                expected_state = bool(output) if binding.enabled else output is None
+                require(expected_state and disabled.get(label) is not binding.enabled,
+                        "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             env = {
                 "GUIYI_PROJECT_ROOT": binding.root,
                 "GUIYI_RUNTIME_COMMIT": binding.commit,
@@ -147,10 +157,24 @@ class WorkstationHost(MarketDirectStartHost):
                     and all(plist.get("EnvironmentVariables", {}).get(k) == v for k, v in env.items()),
                     "WORKSTATION_INSTALLED_IDENTITY_UNPROVEN",
                 )
+                if retained:
+                    effective_disabled = disabled.get(label, plist.get("Disabled", False))
+                    require(type(effective_disabled) is bool and effective_disabled == (not binding.enabled),
+                            "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
+                    require(plist.get("Program", "/bin/bash") == "/bin/bash", "WORKSTATION_INSTALLED_IDENTITY_UNPROVEN")
             require(raw is not None or not binding.enabled and output is None, "WORKSTATION_PLIST_MISSING")
             if output:
                 self._assert_old_job_idle(binding, output)
-                require(same_declarations(output, env), "WORKSTATION_LOADED_IDENTITY_UNPROVEN")
+                if retained:
+                    verify_loaded_service(output, root=oldroot, commit=binding.commit, allow_idle=True)
+                    scopes = [scope for scope in launchd_environments(output)
+                              if scope.get("GUIYI_PROJECT_ROOT") == binding.root
+                              and scope.get("GUIYI_RUNTIME_COMMIT") == binding.commit]
+                    matches = (re.findall(r"^\tprogram = (.+)$", output, re.M) == ["/bin/bash"]
+                               and len(scopes) == 1 and all(scopes[0].get(k) == v for k, v in env.items()))
+                else:
+                    matches = same_declarations(output, env)
+                require(matches, "WORKSTATION_LOADED_IDENTITY_UNPROVEN")
             if (self.directory / f"{name}.owner.lock").exists():
                 require(owner_lock_available(name, runtime_dir=self.directory), "WORKSTATION_OWNER_BUSY")
             rows[name] = {
@@ -159,6 +183,8 @@ class WorkstationHost(MarketDirectStartHost):
                 "disabled": disabled.get(label),
                 "plist": sha256(raw).hexdigest() if raw is not None else None,
             }
+            if retained:
+                rows[name]["root_present"] = True
         for label in EXTERNAL:
             output = read_launchd_service(label, root=root)
             path = self.home / "Library/LaunchAgents" / (label + ".plist")

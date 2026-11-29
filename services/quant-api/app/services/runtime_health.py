@@ -39,6 +39,7 @@ from app.redis_connections import get_redis_connection
 from app.core.env import PROJECT_ROOT
 from app.runtime_bindings import RuntimeBindingError, resolve_service_binding
 from app.market_data.after_market import public_after_market_status
+from app.market_data.live_market import RedisLiveStore
 from app.market_data.weekly_audit import weekly_audit_health
 from app.runtime_identity import runtime_heartbeat_identity
 from app.market_data.operational_universe import load_operational_products
@@ -188,6 +189,9 @@ def build_runtime_health(
     components["late_provider_recovery"] = (recovery_health(
         recovery_root / ".run" / "late-provider-recovery-status.json", current_time)
         if recovery_root is not None else {"status": "unknown", "error_type": "runtime_binding_registry_invalid"})
+    recovery = components["late_provider_recovery"]
+    if recovery["status"] == "degraded":
+        recovery["error_type"] = recovery.get("error_code", "LATE_RECOVERY_ATTENTION_REQUIRED")
     runtime_identity = None
     declared_commit = os.environ.get("GUIYI_RUNTIME_COMMIT")
     if declared_commit:
@@ -206,6 +210,9 @@ def build_runtime_health(
         )
         if core_identity_unverified and overall != RUNTIME_STATUS_FAILED:
             overall = RUNTIME_STATUS_DEGRADED
+        feed_identity = runtime_identity["services"].get("market-feed")
+        if feed_identity is not None:
+            components["market_feed"] = _collect_market_feed_health(redis_connection, feed_identity, current_time)
     components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
     observed_overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
@@ -223,6 +230,37 @@ def build_runtime_health(
         "would_send_notifications": False,
         "components": components,
     }
+
+
+def _collect_market_feed_health(connection, identity, now):
+    """Project the existing short-lived Feed heartbeat for the verified service."""
+    if identity["status"] == "disabled":
+        return {"status": "disabled"}
+    if identity["status"] != "matched" or identity.get("runtime_generation") is None:
+        return {"status": "unknown", "error_type": "runtime_identity_unavailable"}
+    if connection is None:
+        return {"status": "unknown", "error_type": "market_feed_heartbeat_unavailable"}
+    try:
+        heartbeat = RedisLiveStore(connection).feed_heartbeat()
+        if heartbeat is None:
+            return {"status": "degraded", "error_type": "market_feed_heartbeat_missing"}
+        at = _required_timestamp(heartbeat.get("generated_at"))
+        available = heartbeat.get("available")
+        if type(available) is not bool or type(heartbeat.get("runtime_generation")) is not int:
+            raise ValueError
+    except Exception:
+        return {"status": "unknown", "error_type": "market_feed_heartbeat_unavailable"}
+    if any(heartbeat.get(key) != identity.get(key) for key in (
+        "runtime_root", "runtime_commit", "runtime_tag", "runtime_generation",
+    )):
+        return {"status": "unknown", "error_type": "market_feed_heartbeat_identity_mismatch"}
+    if not timedelta(0) <= now - at <= timedelta(seconds=30):
+        status, error_type = "degraded", "market_feed_heartbeat_stale"
+    elif not available or heartbeat.get("input_failure") is not None:
+        status, error_type = "degraded", "market_feed_input_unavailable"
+    else:
+        status, error_type = "ok", None
+    return {"status": status, "last_heartbeat_at": _iso(at), "error_type": error_type}
 
 
 def _service_health_status(name: str, component: Mapping[str, object]) -> str:
@@ -285,7 +323,8 @@ def _reference_owner_health(binding, identity, state, now):
         return unavailable
     stamp = _optional_timestamp(state.get("at"))
     if stamp is None or stamp > now or now - stamp > timedelta(seconds=300):
-        return {**unavailable, "error_type": "reference_owner_proof_stale"}
+        return {**unavailable, "error_type": "reference_owner_proof_stale",
+                "last_heartbeat_at": _iso(stamp) if stamp is not None and stamp <= now else None}
     outer_proof = state.get("proof")
     if not isinstance(outer_proof, Mapping):
         return unavailable

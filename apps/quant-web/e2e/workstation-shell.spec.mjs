@@ -5,11 +5,12 @@ const pages = [
   ['模拟交易', '/simulations'], ['回测中心', '/backtests'], ['研究中心', '/research'],
   ['交易复盘', '/trade-journal'], ['数据与系统', '/system'],
 ]
-async function mockSources(page) {
+async function mockSources(page, readRuntime) {
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
     if (!path.startsWith('/api/')) return route.continue()
     if (path === '/api/health') return route.fulfill({ json: { status: 'ok', version: 'fixture-api' } })
+    if (path === '/api/runtime/health' && readRuntime) return readRuntime(route)
     if (path === '/api/runtime/health') return route.fulfill({ json: {
       status: 'degraded', generated_at: '2026-11-27T08:00:00Z', components: {
         db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'degraded', error_type: 'live_heartbeat_stale', subscribed_count: 2, operational_count: 3 },
@@ -49,8 +50,9 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
     await expect(system.getByText('fixture-api')).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
     await expect(system.getByText('读取失败', { exact: true })).toBeVisible()
-    await system.getByText('服务部署身份 · 身份一致').click()
+    await system.getByLabel('Quant API 部署身份与诊断').click()
     await expect(system.getByText('fixture-sha')).toBeVisible()
+    await expect(system.getByRole('row', { name: /Quant API.*业务待核验/ })).toBeVisible()
     await nav.getByRole('link', { name: '运行总览' }).click()
     const issue = page.getByRole('link', { name: /盘中行情.*live_heartbeat_stale/ })
     await issue.click()
@@ -58,6 +60,67 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
     expect(failures).toEqual([])
   })
 }
+
+test('system status shows process, business health, deployment, and partial read failures', async ({ page }) => {
+  let reads = 0
+  const commit = 'a'.repeat(40)
+  const runtime = {
+    status: 'degraded',
+    generated_at: '2026-11-27T08:06:00Z',
+    components: {
+      db: { status: 'ok' },
+      redis: { status: 'ok' },
+      live_market: { status: 'degraded', error_type: 'live_heartbeat_stale', last_heartbeat_at: '2026-11-27T07:59:00Z' },
+      after_market: { status: 'ok', last_successful_trading_day: '2026-11-26',
+        last_run: { status: 'passed', trading_day: '2026-11-26', finished_at: '2026-11-26T10:12:00Z' } },
+      alert: { status: 'disabled' },
+    },
+    runtime_identity: { status: 'matched', services: {
+      live_market: { status: 'matched', loaded_pid: 7201, process_state: 'running',
+        runtime_tag: 'v1.2.3', runtime_commit: commit, runtime_generation: 7 },
+      after_market: { status: 'matched', process_state: 'idle', runtime_tag: 'v1.2.2', runtime_generation: 6 },
+      alert: { status: 'disabled' },
+    } },
+  }
+  await mockSources(page, route => {
+    reads += 1
+    expect(route.request().method()).toBe('GET')
+    return reads === 1 ? route.fulfill({ json: runtime }) : route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('/system#runtime')
+  const services = page.getByRole('table', { name: '服务运行情况' })
+  const live = services.getByRole('row', { name: /盘中行情 Runtime/ })
+  await expect(live.getByText('运行中', { exact: true })).toBeVisible()
+  await expect(live.getByText('7201')).toBeVisible()
+  await expect(live.getByText('降级')).toBeVisible()
+  await expect(live.getByText(/2026-11-27 15:59/)).toBeVisible()
+  await live.getByLabel('盘中行情 Runtime 部署身份与诊断').click()
+  await expect(live.getByText(commit)).toBeVisible()
+  await expect(live.getByText('v1.2.3')).toBeVisible()
+  await expect(live.getByText('7', { exact: true })).toBeVisible()
+  await expect(live.getByText('盘中行情心跳已过期', { exact: false })).toBeVisible()
+
+  const archive = services.getByRole('row', { name: /盘后归档/ })
+  await expect(archive.getByText('等待调度')).toBeVisible()
+  await archive.getByLabel('盘后归档 部署身份与诊断').click()
+  await expect(archive.getByText('2026-11-26 · 通过')).toBeVisible()
+  await expect(archive.getByText('v1.2.2')).toBeVisible()
+  await expect(services.getByRole('row', { name: /预警.*已停用/ })).toBeVisible()
+  await expect(page.locator('#quality')).toContainText('2026-11-26')
+  await expect(page.locator('#versions')).toContainText('fixture-api')
+  for (const section of ['quality', 'versions']) {
+    await page.evaluate(id => { window.location.hash = id }, section)
+    await expect(page.locator('#' + section).getByRole('heading')).toBeInViewport()
+  }
+  expect(reads).toBe(1)
+
+  await page.getByRole('button', { name: '刷新读回' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Runtime 快照不可用' })).toBeVisible()
+  await expect(services).toHaveCount(0)
+  await expect(page.locator('#versions')).toContainText('fixture-api')
+  expect(reads).toBe(2)
+})
+
 test('research links retain the selected run and case without starting a task', async ({ page }) => {
   const writes = []
   const reads = []

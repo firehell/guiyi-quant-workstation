@@ -103,8 +103,10 @@ class WorkstationPortBackend(LaunchdBackend):
 
 def protected(host, registry, root, *, prepared_port=None):
     require(registry.services.keys() == MARKET_RECOVERY_SERVICES | RETIRED, "WORKSTATION_PEER_SET_DRIFT")
+    retained = {name for name in RETIRED if os.path.lexists(registry.services[name].root)}
     old_peers = host.evidence(
-        registry, root, peers_only=True, skip_names=MARKET_RECOVERY_SERVICES, prepared_port=prepared_port
+        registry, root, peers_only=True, skip_names=MARKET_RECOVERY_SERVICES, prepared_port=prepared_port,
+        retained_names=retained,
     )
     current_peers = {}
     for name in sorted(LIVE_PEERS):
