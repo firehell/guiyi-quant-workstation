@@ -85,7 +85,10 @@ export async function freezeObservation(product: string, captured: PaneCapture[]
     ctx.fillStyle = '#dee8f5'; ctx.font = '16px sans-serif'
     ctx.fillText([product.toUpperCase(), pane.physical_contract, pane.frequency, pane.source.view, pane.source.strategy].filter(Boolean).join(' · '), x + 8, y + 18)
     ctx.font = '12px sans-serif'
-    ctx.fillText(pane.indicators.map(d => (DISPLAY_CATALOG[d.id]?.label ?? d.id) + (d.source.retrospective ? '（回看重绘）' : '')).join(' · '), x + 8, y + 37, width - 16)
+    const labels = new Set(pane.indicators.filter(indicator => indicator.source.status === 'ready').map(indicator =>
+      (DISPLAY_CATALOG[indicator.id]?.label ?? indicator.id) + (indicator.source.retrospective ? '（回看重绘）' : ''),
+    ))
+    ctx.fillText([...labels].join(' · '), x + 8, y + 37, width - 16)
     ctx.drawImage(image, x, y + header)
     pane.ranges.image_rect = [x * scale / canvas.width, (y + header) * scale / canvas.height,
       image.width * scale / canvas.width, image.height * scale / canvas.height]
