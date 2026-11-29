@@ -1029,7 +1029,9 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
     const facts = derivedData.emaFacts[indicator]
     const last = latestStudyPoint(points, facts)
     const written = host.renderLayer(indicator, indicator, 'main', 'line', layer => {
-      const series = emaLines[indicator] ??= layer.line({ color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 : 1, lastValueVisible: false })
+      const series = emaLines[indicator] ??= layer.line({
+        color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 : 1, lastValueVisible: false, priceLineVisible: false,
+      })
       series.applyOptions({ color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 : 1, ...props.workstationStyles?.[indicator] })
       writeStudyPoints(series, chartValues(points, nativeBars))
       layer.updateDiagnostics(referenceSeries ? { frequency: props.period,
