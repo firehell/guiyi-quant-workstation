@@ -10,6 +10,7 @@ import lms405_research_decision_checkpoints as checkpoints
 from lms405_plan_driven_replay import PlanRevision
 from lms405_portfolio_replay import input_sources
 from lms405_research_decision_checkpoints import is_current, paired_band, public_gate, query, source_at, visible_series
+from lms405_research_protection_wait import contact_status
 from lms405_right_side_study import ONE, US, at
 
 
@@ -91,3 +92,11 @@ def test_band_only_changes_contact_without_granting_protection():
     assert author["first_touch_known_at"] == bars[2].end + US
     assert generated["first_touch_known_at"] == bars[3].end + US
     assert author["first_regular_protection"] is generated["first_regular_protection"] is None
+
+
+def test_wait_proof_does_not_assume_same_bar_invalidation_preceded_contact():
+    contact = at("2026-10-27T21:29") + US
+    assert contact_status(contact, None, None) == "SURVIVES_TO_FIRST_TOUCH"
+    assert contact_status(contact, contact + ONE, None) == "SURVIVES_TO_FIRST_TOUCH"
+    assert contact_status(contact, contact, None) == "CONTACT_AND_INVALIDATION_SAME_BAR"
+    assert contact_status(contact, contact, contact - ONE) == "INVALIDATED_BEFORE_CONTACT"

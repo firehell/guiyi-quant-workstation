@@ -28,6 +28,8 @@
 
 区前候选揭示后补做一跳边界检查。对 P4 四个分歧窗与 10-21 两个区前候选，原价带整体、下沿、上沿分别上移或下移一跳，其他输入固定。10 条输入臂共 60 次扰动。只有 10-26 夜盘玻璃生成带对一跳敏感。下沿从 836 降到 835 时，21:20 从等待变成区内保护。橡胶及两个烧碱分歧的动作与时钟均不变，焦煤、菜油的区前候选也保留。结果在 output/lms405-decision-research-20261128/tick-boundary-a.json，两次只读复算一致，SHA-256 为 8229e4076d007fabedd59983ca70ddc7f67853a1116b7047761f67a0788132b7。
 
+阶段交付后又固定五个区前候选及其形态身份，比较立即观察与等到同一连续夜盘段首触。**只有 10-27 烧碱**从 21:21 保持到 21:29。10-23 橡胶生成带触区前于 21:04 失效，当晚 22:32 才触。10-23 烧碱于 21:17 失效，窗口无触。10-21 焦煤于 21:13 失效，窗口无触。菜油于 21:33 失效，22:51 才触。固定一个区前信号延续到触区会漏掉这四次失效，现场仍需分别验证确认时钟与许可时限。结果在 output/lms405-decision-research-20261128/wait-survival-a.json。26 次可知边界复算，输出 SHA-256 为 8a7bc3daa465c93c4242b36a0e4ff64c022d72933b97cd1b644370444e5732d3。
+
 ## 复算
 
 ~~~sh
@@ -36,4 +38,4 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core:sc
   --env-file .env --mode all --output "$(mktemp -d)/lms405-decision.json"
 ~~~
 
-在仓库根运行。单案用 --mode checkpoints --case JM2701 --at 2026-10-23T10:38:00.000002+08:00，以给定时点作严格上界。合并结果在 output/lms405-decision-research-20261128/verified-a.json，两次只读 MDS 复算逐字节一致。文件 SHA-256 为 1e535ca763650c140c368dd117d5f499db21118ec134b6543a8ad7bdfe9d8f4b。三个检查点共 12 次时钟边界核对，P4 共 88 次，留出行情共 26 次。LMS 测试由 services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/lms405 执行，**791 通过，1 跳过**。Ruff 通过。独立时序复核提出的候选到期、旧腿归属、未公开来源和缺夜盘问题已修正并复跑。
+在仓库根运行。单案用 --mode checkpoints --case JM2701 --at 2026-10-23T10:38:00.000002+08:00，以给定时点作严格上界。合并结果在 output/lms405-decision-research-20261128/verified-a.json，两次只读 MDS 复算逐字节一致。文件 SHA-256 为 1e535ca763650c140c368dd117d5f499db21118ec134b6543a8ad7bdfe9d8f4b。三个检查点共 12 次时钟边界核对，P4 共 88 次，留出行情共 26 次。LMS 测试由 services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/lms405 执行，**792 通过，1 跳过**。Ruff 通过。独立时序复核提出的候选到期、旧腿归属、未公开来源和缺夜盘问题已修正并复跑。
