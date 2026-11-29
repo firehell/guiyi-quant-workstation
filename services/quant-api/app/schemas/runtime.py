@@ -11,6 +11,10 @@ class RuntimeServiceIdentity(BaseModel):
     status: Literal["matched", "mismatch", "unknown", "disabled"]
     runtime_root: str | None = None
     runtime_commit: str | None = None
+    runtime_tag: str | None = None
+    runtime_generation: int | None = None
+    loaded_pid: int | None = None
+    process_state: Literal["running", "idle", "unloaded"] | None = None
     error_type: str | None = None
 
 
@@ -26,6 +30,12 @@ class RuntimeComponentHealth(BaseModel):
     latency_ms: float | None = None
     error_type: str | None = None
     error_message: str | None = None
+
+
+class RuntimeServiceHealthSummary(BaseModel):
+    status: str
+    last_heartbeat_at: str | None = None
+    error_type: str | None = None
 
 
 class RuntimeLiveMarketHealth(BaseModel):
@@ -240,6 +250,9 @@ class RuntimeHealthComponents(BaseModel):
     after_market: RuntimeAfterMarketHealth
     weekly_audit: RuntimeWeeklyAuditHealth | None = None
     alert: RuntimeAlertHealth
+    reference_worker: RuntimeServiceHealthSummary | None = None
+    late_provider_recovery: RuntimeServiceHealthSummary | None = None
+    market_feed: RuntimeServiceHealthSummary | None = None
 
 
 class RuntimeHealthOut(BaseModel):

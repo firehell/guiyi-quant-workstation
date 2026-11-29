@@ -4,7 +4,8 @@ const labels: Record<string, string> = {
   ok: '正常', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
   unverified: '待核验', unknown: '未知', not_due: '未到期', lagging: '滞后', stale: '已过期',
   passed: '通过', findings: '有质量问题', missed: '错过执行', stuck: '停滞', not_run: '尚未运行',
-  running: '运行中', idle: '空闲', matched: '身份一致', invalid: '身份异常', skipped_busy: '资源占用已跳过',
+  running: '运行中', idle: '空闲', matched: '身份一致', mismatch: '身份不一致',
+  invalid: '身份异常', skipped_busy: '资源占用已跳过',
 }
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'
@@ -24,5 +25,5 @@ export function componentRows(health?: RuntimeHealthResponse) {
 }
 
 export function needsAttention(status?: string) {
-  return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid'].includes(status)
+  return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
 }

@@ -108,6 +108,7 @@ export interface RuntimeWeeklyAuditHealth {
   completed: number | null
   total: number | null
   current_symbol: string | null
+  error_type?: string | null
 }
 
 export interface RuntimeAlertNotificationHealth {
@@ -143,22 +144,39 @@ export interface RuntimeAlertHealth {
   coverage?: Record<string, { state: string; symbol?: string; frequency?: string; error_type?: string | null }>
 }
 
+export interface RuntimeServiceIdentity {
+  status: string
+  process_state?: 'running' | 'idle' | 'unloaded' | null
+  loaded_pid?: number | null
+  runtime_tag?: string | null
+  runtime_commit?: string | null
+  runtime_generation?: number | null
+  error_type?: string | null
+}
+
+interface RuntimeServiceHealthSummary {
+  status: string
+  error_type?: string | null
+  last_heartbeat_at?: string | null
+}
+
 export interface RuntimeHealthResponse {
   status: string
-  runtime_identity?: { status: string; services: Record<string, { status: string; runtime_tag?: string; runtime_commit?: string; runtime_generation?: number }> } | null
+  runtime_identity?: { status: string; services: Record<string, RuntimeServiceIdentity> } | null
   generated_at: string
   readonly: boolean
   would_start_services: boolean
   would_enqueue_jobs: boolean
   would_send_notifications: boolean
   components: {
-    reference_worker?: { status: string; error_type?: string | null }
-    late_provider_recovery?: { status: string; error_type?: string | null }
+    reference_worker?: RuntimeServiceHealthSummary | null
+    late_provider_recovery?: RuntimeServiceHealthSummary | null
+    market_feed?: RuntimeServiceHealthSummary | null
     db: RuntimeComponentHealth
     redis: RuntimeComponentHealth
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
-    weekly_audit?: RuntimeWeeklyAuditHealth
+    weekly_audit?: RuntimeWeeklyAuditHealth | null
     alert: RuntimeAlertHealth
   }
 }

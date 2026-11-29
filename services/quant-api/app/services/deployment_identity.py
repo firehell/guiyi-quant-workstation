@@ -25,8 +25,8 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
     reader = _read_launchd_service if service_reader is None else service_reader
     services: dict[str, dict[str, Any]] = {}
     try:
+        registry_digest = bindings_sha256(home=account_home)
         registry = read_bindings(home=account_home)
-        registry_digest = bindings_sha256(home=account_home) if registry is not None else None
     except RuntimeBindingError:
         return {"status": "unknown", "services": {name: {
             "status": "unknown", "error_type": "runtime_binding_registry_invalid"
@@ -108,7 +108,8 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
                 continue
             output = reader(label, root=expected_root)
             if output is None:
-                raise ValueError
+                services[name] = {**result, "process_state": "unloaded"}
+                continue
             working_directory = account_home if binding is not None and service in {"api", "web"} else installed_root
             if payload.get("WorkingDirectory") != str(working_directory):
                 raise ValueError
@@ -127,23 +128,24 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
                 if len(loaded) != 1 or any(loaded[0].get(key) != value for key, value in declarations.items()):
                     raise ValueError
             matched = installed_root == expected_root and installed_commit == expected_commit
+            running = loaded_fields.get("state") == "running"
             result = {"status": "matched" if matched else "mismatch",
                 "runtime_root": str(installed_root), "runtime_commit": installed_commit,
-                "loaded_pid": int(loaded_fields["pid"]) if loaded_fields.get("state") == "running" else None,
+                "loaded_pid": int(loaded_fields["pid"]) if running else None,
+                "process_state": "running" if running else "idle" if "pid" not in loaded_fields else None,
                 "error_type": None if matched else "runtime_identity_mismatch"}
             if binding is not None:
                 result.update(runtime_generation=binding.generation, runtime_tag=binding.tag)
         except (OSError, ValueError, TypeError, KeyError, plistlib.InvalidFileException):
             pass
         services[name] = result
-    if registry is not None:
-        try:
-            if bindings_sha256(home=account_home) != registry_digest:
-                raise RuntimeBindingError("REGISTRY_DRIFT")
-        except RuntimeBindingError:
-            return {"status": "unknown", "services": {name: {
-                "status": "unknown", "error_type": "runtime_binding_registry_drift"
-            } for name in labels}}
+    try:
+        if (registry is None) != (registry_digest is None) or bindings_sha256(home=account_home) != registry_digest:
+            raise RuntimeBindingError("REGISTRY_DRIFT")
+    except RuntimeBindingError:
+        return {"status": "unknown", "services": {name: {
+            "status": "unknown", "error_type": "runtime_binding_registry_drift"
+        } for name in labels}}
     statuses = {item["status"] for item in services.values()}
     status = "mismatch" if "mismatch" in statuses else "unknown" if "unknown" in statuses else "matched"
     return {"status": status, "services": services}
