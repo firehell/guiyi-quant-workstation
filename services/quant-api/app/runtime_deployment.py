@@ -561,8 +561,16 @@ def apply_plan(payload):
                                commit=identity['commit'], registry_sha256=bindings_sha256())
     if fresh != payload or fresh['status'] != 'ready':
         raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
+    for service in fresh['completed_ports']:
+        binding = registry.services[service]
+        state = read_service_state(service)
+        if not (state and state.get('phase') == 'active' and state.get('ready') is True
+                and state.get('generation') == binding.generation
+                and owner_process_matches(state, binding) and not owner_lock_available(service)
+                and port_is_ready(binding, state.get('pid'))):
+            raise DeploymentError('WORKSTATION_COMPLETED_PORT_UNPROVEN')
     backend = LaunchdBackend()
-    results = {}
+    results = {service: 'already_switched' for service in fresh['completed_ports']}
     # Preflight all services before changing any owner, including unimplemented job transitions.
     affected = [s for s in payload['affected_services']
                 if registry.services[s].enabled or s in {'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'}]
@@ -575,7 +583,7 @@ def apply_plan(payload):
     names = {'live': 'live_market', 'reference-worker': 'reference_worker', 'after-market': 'after_market',
              'late-provider-recovery': 'late_provider_recovery', 'weekly-audit': 'weekly_audit'}
     if any(registry.services[s].enabled and identity_rows.get(names.get(s, s), {}).get('status') != 'matched'
-           for s in affected):
+           for s in (*affected, *fresh['completed_ports'])):
         raise DeploymentError('PREVIOUS_SERVICE_IDENTITY_UNPROVEN')
     for service in affected:
         previous = registry.services[service]
@@ -681,7 +689,7 @@ def main(argv=None):
                 if raw is None:
                     raise DeploymentError('RELEASE_PLAN_MISSING')
                 outcomes = apply_plan(json.loads(raw))
-                result = {'status': 'switched' if all(v == 'switched' for v in outcomes.values()) else 'cancelled',
+                result = {'status': 'switched' if all(v in {'switched', 'already_switched'} for v in outcomes.values()) else 'cancelled',
                           'services': outcomes}
         else:
             run_candidate(args.service, args.request, args.generation)

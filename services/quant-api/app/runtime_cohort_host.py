@@ -160,7 +160,7 @@ class CohortHost(FaultRecoveryHost):
             readonly_transaction(session, timeout_seconds=20),
         ):
             products = load_operational_products()
-            require(len(products) == 60, "COHORT_SCOPE_INVALID")
+            require(bool(products), "COHORT_SCOPE_INVALID")
             resolver = MarketPhaseResolver(session)
             phases = {p: resolver.resolve(p, now) for p in products}
             require(
@@ -180,6 +180,7 @@ class CohortHost(FaultRecoveryHost):
                 "COHORT_WINDOW_TOO_SHORT_OR_UNKNOWN",
             )
             feed = build_market_feed_service(session)
+            require(tuple(feed._products) == products, "COHORT_SCOPE_INVALID")
             require(feed.quiescent(now), "COHORT_SESSION_GRACE_OR_AUTHORITY_UNKNOWN")
             # Live consumers are started before Feed. Match the exact same
             # Calendar/Session day authority used by JournalLiveMarketService;

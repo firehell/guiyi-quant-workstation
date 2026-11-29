@@ -122,6 +122,7 @@ API/Web 配套影响；未知依赖按全服务受影响。v1 对共享合同只
 API/Web 还核对默认端口由已验证 owner 的子进程独占监听，API 读回发布版本，Web 对照构建的首页字节。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
 采集器本身的交接仍限于权威休息段、实际 pending=0 与 source cursor=tail。
 API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live/Alert/Reference。
+同一工作台版本的 API/Web 使用同一代次。如果只完成其中一个端口，先读取现有交接记录和 owner 事实。终态明确后重建计划，已验证的端口保持原绑定，只交接剩余端口。
 
 交接后的未知结果写入 `deployment-outcome.json` 并请求候选协作停止领取，不恢复旧发送权，不重试 provider。
 全部正式副作用受 OS 锁与新代次二次核对约束；TTL、健康标签或候选预热不授予发送权。

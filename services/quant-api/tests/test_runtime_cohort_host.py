@@ -400,7 +400,7 @@ def test_session_proof_requires_matching_registered_day_before_consumers_start(
     from app.market_data.aggregation import SessionWindow
     from app.market_data.market_phase import MarketPhase, ProductMarketPhase
 
-    products = tuple(f"p{i}" for i in range(60))
+    products = operational_universe.load_operational_products()
     next_start = NOW + timedelta(hours=2)
 
     class Resolver:
@@ -431,7 +431,7 @@ def test_session_proof_requires_matching_registered_day_before_consumers_start(
     monkeypatch.setattr(
         composition,
         "build_market_feed_service",
-        lambda _: SimpleNamespace(quiescent=lambda _: True),
+        lambda _: SimpleNamespace(_products=products, quiescent=lambda _: True),
     )
     monkeypatch.setattr(market_phase, "MarketPhaseResolver", Resolver)
     monkeypatch.setattr(

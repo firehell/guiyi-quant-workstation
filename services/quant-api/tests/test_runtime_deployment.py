@@ -247,3 +247,40 @@ def test_default_port_response_belongs_to_exact_owner(
     monkeypatch.setattr(runtime_identity, 'command_result', command)
     monkeypatch.setattr(client, 'HTTPConnection', Probe)
     assert deployment.port_is_ready(binding, 701) is expected
+
+
+@pytest.mark.parametrize(("readback", "identity", "error"), [
+    (False, "matched", "WORKSTATION_COMPLETED_PORT_UNPROVEN"),
+    (True, "drift", "PREVIOUS_SERVICE_IDENTITY_UNPROVEN"),
+    (True, "matched", None),
+])
+def test_apply_rechecks_completed_port_before_preparing_the_remaining_owner(monkeypatch, readback, identity, error):
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment
+    from app.services import deployment_identity
+
+    api = SimpleNamespace(generation=9, root='/fixture', commit='a' * 40, enabled=True)
+    registry = SimpleNamespace(services={'api': api})
+    plan = {'candidate': {'root': '/fixture', 'tag': 'v1.2.3', 'commit': 'a' * 40},
+            'status': 'ready', 'completed_ports': ['api'], 'affected_services': []}
+    monkeypatch.setattr(deployment, 'assert_no_unknown_deployment', lambda: None)
+    monkeypatch.setattr(deployment, 'read_bindings', lambda: registry)
+    monkeypatch.setattr(deployment, 'build_release_plan', lambda *_args, **_kwargs: plan)
+    monkeypatch.setattr(deployment, 'bindings_sha256', lambda: 'preimage')
+    monkeypatch.setattr(deployment, 'read_service_state', lambda _name: {
+        'phase': 'active', 'ready': True, 'generation': 9, 'pid': 701,
+    })
+    monkeypatch.setattr(deployment, 'owner_process_matches', lambda _state, binding: binding is api)
+    monkeypatch.setattr(deployment, 'owner_lock_available', lambda _name: False)
+    monkeypatch.setattr(deployment, 'port_is_ready', lambda _binding, _pid: readback)
+    monkeypatch.setattr(deployment_identity, 'deployment_identity_health', lambda **_kwargs: {
+        'services': {'api': {'status': identity}},
+    })
+    monkeypatch.setattr(deployment, 'execute_handover', lambda *args, **kwargs: pytest.fail('no port requires a switch'))
+
+    if error:
+        with pytest.raises(deployment.DeploymentError, match=f'^{error}$'):
+            deployment.apply_plan(plan)
+    else:
+        assert deployment.apply_plan(plan) == {'api': 'already_switched'}
