@@ -15,7 +15,7 @@ from app.main import app
 from app.models import Exchange, Instrument, TradingCalendar
 from app.alerts.runtime import empty_alert_runtime_status
 from app.services.runtime_health import (
-    _collect_alert_health, _collect_live_market_health, _evaluate_alert_coverage,
+    _collect_alert_health, _collect_live_market_health, _collect_market_feed_health, _evaluate_alert_coverage,
     _trading_week_finished, build_runtime_health,
 )
 
@@ -102,6 +102,76 @@ def test_runtime_api_preserves_v3_progress_and_weekly_audit_fields(monkeypatch):
     assert payload["components"]["after_market"]["current_run"] == progress
     assert payload["components"]["weekly_audit"]["status"] == "not_run"
     assert payload["components"]["weekly_audit"]["scope"] == "operational_full_history"
+    assert payload["runtime_identity"] is None
+
+
+def test_runtime_api_exposes_verified_service_identity_and_health_summaries(monkeypatch):
+    from fastapi import FastAPI
+    from app.api.runtime import router
+
+    api = FastAPI()
+    api.include_router(router)
+    api.dependency_overrides[get_db] = lambda: None
+    at = "2026-11-29T12:00:00+00:00"
+    release_fields = {"runtime_commit": "a" * 40, "runtime_tag": "v1.16.166", "runtime_generation": 107}
+    services = {
+        "api": {"status": "matched", "loaded_pid": 42, "process_state": "running", **release_fields},
+        "after_market": {"status": "matched", "process_state": "idle", **release_fields},
+        "alert": {"status": "disabled"},
+        "live_market": {"status": "mismatch", "error_type": "runtime_identity_mismatch"},
+        "market-feed": {"status": "unknown", "error_type": "runtime_binding_registry_drift"},
+    }
+    summaries = {
+        "reference_worker": {"status": "degraded", "last_heartbeat_at": at,
+                             "error_type": "reference_owner_proof_stale"},
+        "late_provider_recovery": {"status": "degraded", "error_type": "LATE_RECOVERY_STATE_INVALID",
+                                   "last_heartbeat_at": None},
+        "market_feed": {"status": "unknown", "error_type": "runtime_identity_unavailable",
+                        "last_heartbeat_at": None},
+    }
+    monkeypatch.setattr("app.api.runtime.build_runtime_health", lambda _: {
+        "status": "degraded", "generated_at": at, "runtime_identity": {"status": "mismatch", "services": services},
+        "components": {
+            "db": {"status": "ok"}, "redis": {"status": "ok"}, "live_market": {"status": "unknown"},
+            "after_market": {"status": "ok"},
+            "alert": {"status": "disabled", "notification": {"transport": "pushplus"}},
+            **summaries,
+        },
+    })
+    response = TestClient(api).get("/api/runtime/health")
+    assert response.status_code == 200
+    result = response.json()
+    for key, service in services.items():
+        actual = result["runtime_identity"]["services"][key]
+        assert {field: actual[field] for field in service} == service
+    assert result["runtime_identity"]["services"]["after_market"]["loaded_pid"] is None
+    assert result["runtime_identity"]["services"]["market-feed"]["runtime_generation"] is None
+    assert {key: result["components"][key] for key in summaries} == summaries
+    assert result["components"]["db"]["status"] == result["components"]["redis"]["status"] == "ok"
+
+
+@pytest.mark.parametrize(("override", "status", "error_type"), [
+    ({}, "ok", None),
+    ({"runtime_generation": 6}, "unknown", "market_feed_heartbeat_identity_mismatch"),
+    ({"generated_at": "2026-11-29T11:59:20+00:00"}, "degraded", "market_feed_heartbeat_stale"),
+    ({"input_failure": "private provider details"}, "degraded", "market_feed_input_unavailable"),
+])
+def test_market_feed_heartbeat_observation_is_bound_to_service_identity(override, status, error_type):
+    now = datetime(2026, 11, 29, 12, tzinfo=UTC)
+    base = {"runtime_root": "/verified-root", "runtime_commit": "a" * 40,
+            "runtime_tag": "v1.2.3", "runtime_generation": 7}
+    heartbeat = {**base, "generated_at": now.isoformat(), "available": True, **override}
+
+    class FeedRedis:
+        def get(self, key):
+            assert key == "live:feed:heartbeat"
+            return json.dumps(heartbeat)
+
+    observed = _collect_market_feed_health(FeedRedis(), {"status": "matched", **base}, now)
+    assert observed["status"] == status
+    assert observed["error_type"] == error_type
+    assert "private provider details" not in str(observed)
+    assert (observed.get("last_heartbeat_at") is None) == (status == "unknown")
 
 
 def test_runtime_health_endpoint_exposes_market_runtime_components(
@@ -155,6 +225,9 @@ def test_runtime_health_endpoint_exposes_market_runtime_components(
         "after_market",
         "weekly_audit",
         "alert",
+        "reference_worker",
+        "late_provider_recovery",
+        "market_feed",
     }
     assert payload["components"]["live_market"] == {
         "status": "disabled",
