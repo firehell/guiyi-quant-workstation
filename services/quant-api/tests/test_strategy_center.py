@@ -114,6 +114,20 @@ def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monk
     assert read["result"] == result
 
 
+def test_invalid_historical_window_preserves_current_publication_status(monkeypatch):
+    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kwargs: None)
+
+    def invalid_window(*args, **kwargs):
+        raise ValueError("MARKET_REFERENCE_RESULT_INVALID")
+
+    monkeypatch.setattr(newow, "latest_reference", invalid_window)
+    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
+    result = adapter.evidence(CATALOG["newow_main_rise"], "rb", "1d")
+    assert result["status"] == "UNAVAILABLE"
+    assert result["diagnostic"] == "MARKET_REFERENCE_RESULT_INVALID"
+    assert result["current_publication"] == "NOT_PUBLISHED"
+
+
 def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client, monkeypatch):
     stalled = Event()
     entered = Event()
