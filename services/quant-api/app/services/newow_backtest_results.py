@@ -10,7 +10,7 @@ from decimal import Decimal
 import json
 import re
 
-from sqlalchemy import Date, Numeric, column, create_engine, func, select, table
+from sqlalchemy import Date, Numeric, column, create_engine, func, select, table, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
@@ -194,6 +194,27 @@ class ResultStore:
         return self._engine.connect().execution_options(
             isolation_level="REPEATABLE READ", postgresql_readonly=True,
         )
+
+    def verify_release_reader(self) -> None:
+        """Prove the archive schema and a reader role before the API port is handed over."""
+        code = "WORKSTATION_NEWOW_ARCHIVE_READER_UNPROVEN"
+        try:
+            with self._reader() as conn:
+                self._verify_database(conn)
+                if (self._database != "guiyi_newow_backtest"
+                        or conn.execute(text("SHOW transaction_read_only")).scalar_one() != "on"):
+                    raise ResultStoreError(code)
+                for relation in (_SERIES, _RUNS, _TRADES, _EQUITY):
+                    readable, writable, column_writable = conn.execute(select(
+                        func.has_table_privilege(relation.name, "SELECT"),
+                        func.has_table_privilege(relation.name, "INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER"),
+                        func.has_any_column_privilege(relation.name, "INSERT,UPDATE"),
+                    )).one()
+                    if not readable or writable or column_writable:
+                        raise ResultStoreError(code)
+                    conn.execute(select(relation).limit(0))
+        except SQLAlchemyError:
+            raise ResultStoreError(code) from None
 
 
     @staticmethod

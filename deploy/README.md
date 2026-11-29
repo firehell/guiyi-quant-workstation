@@ -99,6 +99,9 @@ umask 077
 `GUIYI_BACKTEST_PLUS_PYTHON`、`GUIYI_BACKTEST_PLUS_BUNDLE`、`GUIYI_BACKTEST_PLUS_COST_PROFILE`、`RQSDK_LICENSE`，
 四项一起提供。已单独核准的只读数据库连接可用 `GUIYI_SIMULATION_READER_DSN` 单独配置。
 将设置放在同等权限的输入文件中，通过应用虚拟环境安装。已有键的值冲突时操作中止，仅输出配置摘要和键组状态。
+牛哇历史回测的 `GUIYI_NEWOW_BACKTEST_READ_DSN` 单独放入一份只含该键的输入 JSON。安装器将其写入
+`workstation-newow-archive.json`，让 `v1.16.167` 回退时继续读取原 `workstation-api.json`。
+跨版本正向检查要求档案角色对正式档案库的四张结果表具备读取权限，并在只读事务中验证表结构和写权限边界。
 
 ```bash
 services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings install --source "$PRIVATE_JSON"
@@ -119,6 +122,16 @@ services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release check 
 
 `check` 输出 `pending`，两项已生效时返回 `switched`。API 交接已结束而 Web 尚未开始时，重新执行同一命令只处理 Web。
 原生交接记录为未知时，先核对 `deployment-outcome.json`、登记、plist、owner 与端口，再决定恢复动作。
+
+现役 V2 的 `v1.16.159` 六项行情与提醒服务可与通过验证的退役候选并行。仅端口交接命令接受这组精确的公式包和启动器指纹变化，
+核对候选读取源码和依赖、六项服务各自的 tag、commit 和登记指纹。候选的真实指纹只写到 API 和 Web 登记。
+可从退役候选的虚拟环境显式检查并回退到已构建的精确 `v1.16.167` 发布树。回退使用相同端口交接与更高代次，
+即使正向只完成一个端口也能恢复配对。历史档案连接只参与正向检查。
+
+```bash
+services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release check-rollback --root "$V167_ROOT" --tag v1.16.167 --commit 625623d9c1eb8ee759656200b4b368b549700454
+services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release rollback --root "$V167_ROOT" --tag v1.16.167 --commit 625623d9c1eb8ee759656200b4b368b549700454
+```
 
 ## 按服务连续交接
 

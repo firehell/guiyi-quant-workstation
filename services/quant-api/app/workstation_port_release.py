@@ -13,22 +13,122 @@ import re
 import sqlite3
 import stat
 
-from app.api.workstation_settings import PLUS, PROFILE, READERS, profile
+from app.api.workstation_settings import ARCHIVE_READER, PLUS, READERS, api_profile
 from app.backtest_center.experiments import _path as experiment_path
 from app.backtest_center.store import RunStore
 from app.core.env import PROJECT_ROOT
-from app.runtime_bindings import BindingRegistry, MARKET_RECOVERY_SERVICES, _write_bindings, authorized_program_arguments, market_start_preimage
+from app.runtime_bindings import (
+    BindingRegistry, MARKET_RECOVERY_SERVICES, _digest, _tracked, _write_bindings,
+    authorized_program_arguments, market_start_preimage,
+)
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
 from app.runtime_deployment import LaunchdBackend, assert_no_unknown_deployment, execute_handover
 from app.runtime_handover import deployment_lock
-from app.runtime_identity import file_snapshot, launchd_environments, read_launchd_service
+from app.runtime_identity import launchd_environments, read_command, read_launchd_service
 from app.runtime_market_recovery import RecoveryHost
 from app.runtime_workstation_forward import PAIR
 from app.version import APP_VERSION
 
 LIVE_PEERS = MARKET_RECOVERY_SERVICES - set(PAIR)
 RETIRED = {"log-rotate", "weekly-audit", "home-projection"}
+V2_MARKET = ("v1.16.159", "209a32b679014d511c8b182680c495fce4f4e5e0")
+V2_ROLLBACK = ("v1.16.167", "625623d9c1eb8ee759656200b4b368b549700454")
+V2_RETIREMENT_CONTRACTS = {
+    "formula": "9ab35481e6c71ab1d5048599b0b90fd65b14daa61f3ce0f34a94be6906321b75",
+    "launcher": "13c3e2cf50e65a2a9ab88b34d6cf2eb48066a4e98e80c43eb97b55cc12e24df9",
+}
+# The retirement tree was read against the retained v159 writers and v167 API/Web.
+# Pin application readers too, since some live outside the six shared fingerprint buckets.
+V2_RETIREMENT_SOURCE = "7e56e0801a0b69a654b8231926028f590393094640d0d2561d8832125cfdb333"
+
+
+def v2_source_fingerprint(root):
+    prefixes = ("services/quant-api/app/", "apps/quant-web/src/", "scripts/ops/macos/", "data/universe/")
+    dependencies = {
+        "services/quant-api/uv.lock", "services/quant-api/quant-core-release.toml", "apps/quant-web/package.json",
+        "apps/quant-web/pnpm-lock.yaml", "apps/quant-web/vite.config.ts",
+        "packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz",
+    }
+    release_only = {
+        "services/quant-api/app/workstation_port_release.py", "services/quant-api/app/api/workstation_settings.py",
+        "services/quant-api/app/services/newow_backtest_results.py", "services/quant-api/app/version.py",
+    }
+    return _digest({path: blob for path, blob in _tracked(root).items()
+                    if (path.startswith(prefixes) or path in dependencies) and path not in release_only})
+
+
+def verify_contracts(host, registry, root, tag, commit, contracts, *, rollback):
+    actual = {}
+    for name in sorted(MARKET_RECOVERY_SERVICES):
+        item = registry.services[name]
+        key = (Path(item.root), item.tag, item.commit)
+        if key not in actual:
+            host.verify_release(*key)
+            actual[key] = host.contracts(key[0])
+        require(item.contracts == actual[key], "WORKSTATION_SHARED_CONTRACT_DRIFT")
+    if all(item == contracts for item in actual.values()):
+        return "exact"
+
+    market = registry.services["market-feed"].contracts
+    require(all((registry.services[name].tag, registry.services[name].commit) == V2_MARKET
+                for name in LIVE_PEERS), "WORKSTATION_SHARED_CONTRACT_DRIFT")
+    retirement = market | V2_RETIREMENT_CONTRACTS
+    require(contracts == (market if rollback else retirement), "WORKSTATION_SHARED_CONTRACT_DRIFT")
+    retirement_root = PROJECT_ROOT if rollback else root
+    require(v2_source_fingerprint(retirement_root) == V2_RETIREMENT_SOURCE, "WORKSTATION_V2_READER_DRIFT")
+    for name in PAIR:
+        item = registry.services[name]
+        if (item.tag, item.commit) == V2_ROLLBACK and item.contracts == market:
+            continue
+        expected = ((str(PROJECT_ROOT), "v" + APP_VERSION) if rollback else (str(root), tag))
+        require((item.root, item.tag) == expected and item.contracts == retirement
+                and (rollback or item.commit == commit), "WORKSTATION_SHARED_CONTRACT_DRIFT")
+    return "v2_retirement"
+
+
+def verify_rollback_target(host, root, tag, commit):
+    require((tag, commit) == V2_ROLLBACK, "WORKSTATION_ROLLBACK_TARGET_INVALID")
+    host.verify_release(root, tag, commit)
+    code = "WORKSTATION_ROLLBACK_BUILD_UNPROVEN"
+    python = root / "services/quant-api/.venv/bin/python"
+    try:
+        for directory in (python.parent, *python.parent.parents):
+            info = directory.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022, code)
+            if directory == root:
+                break
+        require(python.is_file() and os.access(python, os.X_OK), code)
+    except OSError:
+        raise CohortError(code) from None
+    # Run the retained tag's own build verifier with its interpreter and no deployment action.
+    command = (
+        "import sys; from pathlib import Path; "
+        "from app.runtime_market_direct_start import MarketDirectStartHost; "
+        "MarketDirectStartHost().verify_application_release(Path(sys.argv[1]), sys.argv[2], sys.argv[3], None); "
+        "print('verified')"
+    )
+    try:
+        proof = read_command([str(python), "-I", "-B", "-c", command, str(root), tag, commit], root=root)
+    except ValueError:
+        raise CohortError(code) from None
+    require(proof == "verified", code)
+    return host.contracts(root)
+
+
+def verify_archive_reader(values, *, required):
+    dsn = values.get(ARCHIVE_READER)
+    require(dsn or not required, "WORKSTATION_NEWOW_ARCHIVE_READER_REQUIRED")
+    if not dsn:
+        return
+    from app.services.newow_backtest_results import ResultStore, ResultStoreError
+
+    try:
+        store = ResultStore(dsn)
+        with closing(store):
+            store.verify_release_reader()
+    except ResultStoreError:
+        raise CohortError("WORKSTATION_NEWOW_ARCHIVE_READER_UNPROVEN") from None
 
 
 @contextmanager
@@ -65,9 +165,13 @@ def commit_port(previous, expected, candidate, *, home):
     require(name in PAIR and candidate.enabled and candidate.launchd_label and previous.services[name].enabled,
             "WORKSTATION_PORT_SCOPE_INVALID")
     candidate.__post_init__()
-    others = [v.generation for k, v in previous.services.items()
-              if k != name and (v.root, v.commit, v.tag) != (candidate.root, candidate.commit, candidate.tag)]
-    require(candidate.generation == max(others + [previous.services[name].generation]) + 1,
+    latest = max(item.generation for item in previous.services.values())
+    other = previous.services.get(next(port for port in PAIR if port != name))
+    continuing = (other is not None and other.enabled and other.launchd_label
+                  and (other.root, other.commit, other.tag, other.contracts) ==
+                  (candidate.root, candidate.commit, candidate.tag, candidate.contracts)
+                  and candidate.generation == other.generation == latest > previous.services[name].generation)
+    require(candidate.generation == latest + 1 or continuing,
             "WORKSTATION_PORT_GENERATION_DRIFT")
     target = BindingRegistry(1, {**previous.services, name: candidate})
 
@@ -134,30 +238,35 @@ def isolated_port(host, item, root):
     require(not any(env.keys() & isolated for env in launchd_environments(output)), "WORKSTATION_PORT_ENV_CONFLICT")
 
 
-def validate(host, root, tag, commit):
+def validate(host, root, tag, commit, *, rollback=False):
     assert_no_unknown_deployment()
     previous, _, _ = host.inventory()
-    require(previous and tag == "v" + APP_VERSION, "WORKSTATION_CANDIDATE_INVALID")
-    require(all(name in previous.services for name in PAIR), "WORKSTATION_PORT_SCOPE_INVALID")
+    require(previous and (rollback or tag == "v" + APP_VERSION), "WORKSTATION_CANDIDATE_INVALID")
+    require(MARKET_RECOVERY_SERVICES <= previous.services.keys(), "WORKSTATION_PORT_SCOPE_INVALID")
     completed = {name for name in PAIR if (previous.services[name].root, previous.services[name].tag,
                  previous.services[name].commit) == (str(root), tag, commit)}
+    if rollback:
+        # A partial forward switch can already have one port on the rollback tag, at an older epoch.
+        # Only a port at the current pair epoch proves this rollback step already completed.
+        epoch = max(previous.services[name].generation for name in PAIR)
+        completed = {name for name in completed if previous.services[name].generation == epoch}
     prior = BindingRegistry(1, {k: v for k, v in previous.services.items() if k not in completed})
-    contracts = host.verify_application_release(root, tag, commit, prior)
-    for name in MARKET_RECOVERY_SERVICES:
-        item = previous.services[name]
-        host.verify_release(Path(item.root), item.tag, item.commit)
-        require(item.contracts == contracts == host.contracts(Path(item.root)), "WORKSTATION_SHARED_CONTRACT_DRIFT")
+    contracts = (verify_rollback_target(host, root, tag, commit) if rollback
+                 else host.verify_application_release(root, tag, commit, prior))
+    contract_mode = verify_contracts(host, previous, root, tag, commit, contracts, rollback=rollback)
     settings, market_config = host.settings()
     from app.runtime_workstation_schema import verify_installed_schema
 
     verify_installed_schema(root, settings["DATABASE_URL"])
     require(host.bytes(host.directory / "run-local-service.sh")
             == host.bytes(root / "scripts/ops/macos/runtime-service-dispatch.sh"), "WORKSTATION_DISPATCHER_DRIFT")
-    values, profile_hash = profile(host.directory / PROFILE)
+    values, profile_hash = api_profile(host.directory, include_archive=not rollback)
     require(PLUS <= values.keys() and Path(values["GUIYI_BACKTEST_PLUS_PYTHON"]).is_file()
             and os.access(values["GUIYI_BACKTEST_PLUS_PYTHON"], os.X_OK)
             and Path(values["GUIYI_BACKTEST_PLUS_BUNDLE"]).is_dir()
             and Path(values["GUIYI_BACKTEST_PLUS_COST_PROFILE"]).is_file(), "WORKSTATION_API_PROFILE_INCOMPLETE")
+    if not rollback:
+        verify_archive_reader(values, required=contract_mode == "v2_retirement")
     held = protected(host, previous, root)
     for name in PAIR:
         item = previous.services[name]
@@ -172,23 +281,33 @@ def validate(host, root, tag, commit):
     if "api" not in completed:
         with quiet_backtest(path, reserve=False):
             pass
-    # After both ports switch, their previous generation is no longer in inventory.
-    # Recover the active generation from the two exact port bindings just verified.
-    generation = (previous.services["api"].generation if completed == set(PAIR)
-                  else max(v.generation for v in prior.services.values()) + 1)
+    previous_max = max((item.generation for item in prior.services.values()), default=0)
+    if completed == set(PAIR):
+        generation = previous.services["api"].generation
+    elif rollback and completed:
+        # The first restored port may have superseded the highest prior generation.
+        generation = epoch
+        require(generation > previous_max, "WORKSTATION_PORT_GENERATION_DRIFT")
+    else:
+        generation = previous_max + 1
     require(all(previous.services[n].generation == generation for n in completed), "WORKSTATION_PORT_GENERATION_DRIFT")
-    return previous, completed, generation, market_config, profile_hash, held, path
+    return previous, completed, generation, market_config, profile_hash, held, path, contracts, contract_mode
 
 
 def run(host, operation, root, tag, commit):
-    previous, completed, generation, market_config, profile_hash, peers, path = validate(host, root, tag, commit)
+    require(operation in {"check", "apply", "check-rollback", "rollback"}, "WORKSTATION_PORT_OPERATION_INVALID")
+    rollback = operation in {"check-rollback", "rollback"}
+    previous, completed, generation, market_config, profile_hash, peers, path, contracts, mode = validate(
+        host, root, tag, commit, rollback=rollback,
+    )
     pending = [name for name in PAIR if name not in completed]
-    if operation == "apply":
+    if operation in {"apply", "rollback"}:
         for name in pending:
             old = previous.services[name]
             require(market_start_preimage(home=host.home)[0] == previous, "WORKSTATION_PORT_INVENTORY_DRIFT")
             expected = host.inventory()[1]
-            new = replace(old, root=str(root), commit=commit, tag=tag, generation=generation, launchd_label=None)
+            new = replace(old, root=str(root), commit=commit, tag=tag, generation=generation,
+                          launchd_label=None, contracts=contracts)
             def check_candidate(candidate):
                 require(
                     candidate.launchd_label is not None and replace(candidate, launchd_label=None) == new,
@@ -198,13 +317,18 @@ def run(host, operation, root, tag, commit):
                 require(plistlib.loads(host.bytes(host.path(candidate))) == expected_definition(host, candidate),
                         "WORKSTATION_PORT_PLIST_DRIFT")
                 require(protected(host, previous, root, prepared_port=candidate) == peers, "WORKSTATION_PEER_DRIFT")
-                require(host.settings()[1] == market_config and profile(host.directory / PROFILE)[1] == profile_hash,
+                require(host.settings()[1] == market_config
+                        and api_profile(host.directory, include_archive=not rollback)[1] == profile_hash,
                         "WORKSTATION_CONFIGURATION_DRIFT")
                 require(host.inventory()[:2] == (previous, expected), "WORKSTATION_PORT_INVENTORY_DRIFT")
+                host.verify_release(root, tag, commit)
+                require(host.contracts(root) == contracts, "WORKSTATION_SHARED_CONTRACT_DRIFT")
+                verify_contracts(host, previous, root, tag, commit, contracts, rollback=rollback)
 
             backend = WorkstationPortBackend(path, check_candidate, host.ready)
 
             def commit_prepared():
+                check_candidate(backend.candidates[name])
                 commit_port(previous, expected, backend.candidates[name], home=host.home)
 
             result = execute_handover(name, old, new, backend=backend, commit_binding=commit_prepared)
@@ -218,18 +342,21 @@ def run(host, operation, root, tag, commit):
         pending = []
     return {"status": "ready_to_switch" if pending else "switched", "pending": pending,
             "tag": tag, "commit": commit, "generation": generation, "market_config_sha256": market_config,
-            "profile_sha256": profile_hash, "market_peers": peers["running"]}
+            "profile_sha256": profile_hash, "market_peers": peers["running"], "shared_contract": mode}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("check", "apply"))
+    parser.add_argument("operation", choices=("check", "apply", "check-rollback", "rollback"))
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--root", type=Path)
     args = parser.parse_args(argv)
+    if (args.root is not None) != (args.operation in {"check-rollback", "rollback"}):
+        parser.error("--root is required for rollback operations only")
     try:
         with deployment_lock():
-            result = run(RecoveryHost(), args.operation, PROJECT_ROOT, args.tag, args.commit)
+            result = run(RecoveryHost(), args.operation, args.root or PROJECT_ROOT, args.tag, args.commit)
         print(json.dumps(result, sort_keys=True))
     except Exception as exc:
         code = str(exc) if isinstance(exc, (CohortError, RuntimeError, ValueError)) else ""
