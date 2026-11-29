@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { readWorkstationHealth } from '@/api/runtime'
 import { componentRows, healthLabel, needsAttention } from '@/utils/workstationHealth'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import { monitorMoney, observerLabel } from '@/utils/simulationPresentation'
+import { monitorMoney } from '@/utils/simulationPresentation'
+import { readSimulationWorkspace, simulationAccountLabel } from '@/api/simulationCenter'
 import { activityChartLink } from '@/utils/workstationRoutes'
 
-const { tq, subing, recentTqRecords, tqAccount, subingAccount, rows } = useWorkstationAccounts()
-const tqOverview = tq.value
-const tqRead = tq.status
-const tqRecordsRead = recentTqRecords.status
+const { subing, subingAccount, rows } = useWorkstationAccounts()
+const { value: simnow, state: simulationState } = useWorkstationRead(readSimulationWorkspace)
 const model = subing.value
 const modelRead = subing.status
 const modelState: Record<string, string> = {
@@ -26,21 +25,17 @@ const modelValuationAt = computed(() => {
   return times.filter((at): at is string => !!at && Number.isFinite(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
 })
-const sources = [{ id: 'all', label: '全部来源' }, { id: 'htdy', label: '快期' }, { id: 'subing', label: '苏冰' }] as const
-const source = ref<(typeof sources)[number]['id']>('all')
-const visibleRows = computed(() => rows.value.filter(row => source.value === 'all' || row.source === source.value))
-const tqCurrent = computed(() => tqRead.value === 'ready' && tqAccount.value.verified)
 const subingCurrent = computed(() => modelRead.value === 'ready' && subingAccount.value.verified)
 const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
 const exceptions = computed(() => {
   const list: Array<{ title: string; detail: string; to: string }> = componentRows(health.value).filter(row => needsAttention(row.status))
     .map(row => ({ title: row.title, detail: [healthLabel(row.status), row.diagnostic].filter(Boolean).join(' · '), to: '/system#runtime' }))
   if (healthState.value === 'error') list.push({ title: '运行健康', detail: '读取失败', to: '/system#runtime' })
-  if (tqRead.value !== 'loading' && !tqCurrent.value) list.push({ title: '快期模拟账户', detail: tqRead.value === 'error' ? '账户读取失败' : '最近快照待核验', to: '/market?tab=simulation' })
+  if (simulationState.value === 'error') list.push({ title: 'SimNow 模拟账户', detail: '账户读取失败', to: '/simulations' })
   if (modelRead.value !== 'loading' && !subingCurrent.value) list.push({ title: '苏冰共享 Paper', detail: modelRead.value === 'error' ? '模型读取失败' : modelState[model.value?.status ?? ''] ?? '尚无可核验运行', to: '/research/subing-decision' })
   return list
 })
-const checking = computed(() => [healthState.value, tqRead.value, modelRead.value].includes('loading'))
+const checking = computed(() => [healthState.value, simulationState.value, modelRead.value].includes('loading'))
 </script>
 
 <template>
@@ -51,7 +46,7 @@ const checking = computed(() => [healthState.value, tqRead.value, modelRead.valu
         <div><small>运行服务</small><strong>{{ health ? healthLabel(health.status) : healthState === 'error' ? '读取失败' : '正在读取' }}</strong></div>
         <div><small>最近行情 Bar</small><strong>{{ formatBeijingInstant(health?.components.live_market?.last_bar_at) }}</strong></div>
         <div><small>盘后归档成功日</small><strong>{{ health?.components.after_market?.last_successful_trading_day ?? '—' }}</strong></div>
-        <div><small>已核验模拟来源</small><strong>{{ Number(tqCurrent) + Number(subingCurrent) }} / 2</strong></div>
+        <div><small>已登记 SimNow 账户</small><strong>{{ simnow?.accounts.length ?? '—' }}</strong></div>
       </div>
       <section class="exceptions" aria-labelledby="exceptions-heading">
         <header><h2 id="exceptions-heading">需关注事项</h2><button class="ws-button" type="button" :disabled="healthState === 'loading'" @click="refreshHealth">刷新运行健康</button></header>
@@ -63,13 +58,18 @@ const checking = computed(() => [healthState.value, tqRead.value, modelRead.valu
         <table>
           <thead><tr><th scope="col">账户来源</th><th scope="col">运行状态</th><th scope="col">核验与估值</th><th scope="col">权益</th><th scope="col">收益</th><th scope="col">详情</th></tr></thead>
           <tbody>
-            <tr>
-              <th scope="row">快期火天大有</th>
-              <td>{{ tqRead === 'error' ? '账户读取失败' : tqRead === 'loading' ? '正在读取' : observerLabel(tqOverview) }}</td>
-              <td>{{ tqCurrent ? '已核验' : tqOverview?.readback_at ? '核验过期或未通过' : '暂无核验' }} · {{ formatBeijingInstant(tqOverview?.readback_at) }}</td>
-              <td>{{ monitorMoney(tqOverview?.metrics.equity) }}</td>
-              <td>{{ monitorMoney(tqOverview?.metrics.net_profit) }}<small>区间净收益</small></td>
-              <td><RouterLink to="/market?tab=simulation">快期详情</RouterLink></td>
+            <tr v-for="account in simnow?.accounts ?? []" :key="account.alias">
+              <th scope="row">SimNow · {{ account.alias }}</th>
+              <td>{{ simulationAccountLabel(account.status) }}</td>
+              <td>{{ account.alias === simnow?.selected && simnow?.readback ? formatBeijingInstant(simnow.readback.observed_at) : '—' }}</td>
+              <td>{{ account.status === 'OBSERVING' && account.alias === simnow?.selected ? monitorMoney(simnow?.readback?.account.equity) : '—' }}</td>
+              <td>—</td>
+              <td><RouterLink :to="{ name: 'simulations', query: { account: account.alias } }">SimNow 详情</RouterLink></td>
+            </tr>
+            <tr v-if="!simnow?.accounts.length">
+              <th scope="row">SimNow</th>
+              <td colspan="4">{{ simulationState === 'error' ? '账户读取失败' : simulationState === 'loading' ? '正在读取' : simnow?.status === 'NOT_CONFIGURED' ? '读回未配置' : '暂无登记账户' }}</td>
+              <td><RouterLink to="/simulations">模拟交易中心</RouterLink></td>
             </tr>
             <tr>
               <th scope="row">苏冰独立量化</th>
@@ -88,28 +88,23 @@ const checking = computed(() => [healthState.value, tqRead.value, modelRead.valu
       <section class="activity" aria-labelledby="activity-heading">
         <header>
           <h2 id="activity-heading">持仓与待处理</h2>
-          <div class="source-filter" role="group" aria-label="账户来源筛选">
-            <button v-for="item in sources" :key="item.id" type="button" :aria-pressed="source === item.id" @click="source = item.id">{{ item.label }}</button>
-          </div>
         </header>
-        <p v-if="source !== 'subing'" class="source-notes">快期 · {{ tqCurrent ? (tqOverview?.positions.length ? '持仓已核验' : '空仓') : '当前持仓待核验' }} · {{ tqRecordsRead === 'error' ? '执行记录读取失败' : '最近执行记录，全部活动委托未核验' }}</p>
-        <p v-if="source !== 'htdy'" class="source-notes">苏冰 · {{ subingCurrent
-          ? (subingAccount.rows.some(row => row.positions.length) ? '持仓已读取' : '空仓') + ' · ' + (subingAccount.rows.some(row => row.actions.length) ? '有待处理动作' : '无模型待处理动作')
-          : modelRead === 'ready' && !model?.run_id ? '尚无 run' : '当前持仓与待处理动作待核验' }}</p>
-        <table v-if="visibleRows.length">
+        <p class="source-notes">苏冰 · {{ subingCurrent ? '模型账户已读回' : '当前持仓与待处理动作待核验' }}</p>
+        <p class="source-notes"><RouterLink to="/simulations?view=account">查看 SimNow 原生持仓与委托</RouterLink></p>
+        <table v-if="rows.length">
           <thead><tr><th scope="col">账户来源</th><th scope="col">物理合约</th><th scope="col">持仓</th><th scope="col">待处理动作</th><th scope="col">更新时间</th><th scope="col">行情</th></tr></thead>
           <tbody>
-            <tr v-for="row in visibleRows" :key="`${row.source}:${row.contract}`">
-              <td>{{ row.account }}<small v-if="row.source === 'htdy' ? !tqCurrent : !subingCurrent">最近快照 · 待核验</small></td>
+            <tr v-for="row in rows" :key="`${row.source}:${row.contract}`">
+              <td>{{ row.account }}<small v-if="!subingCurrent">最近快照 · 待核验</small></td>
               <th scope="row">{{ row.contract }}</th>
-              <td>{{ row.positions.join(' / ') || ((row.source === 'htdy' ? tqCurrent : subingCurrent) ? '空仓' : '—') }}</td>
+              <td>{{ row.positions.join(' / ') || (subingCurrent ? '空仓' : '—') }}</td>
               <td><div v-for="(action, index) in row.actions" :key="index">{{ action.label }}<small v-if="action.at">{{ formatBeijingInstant(action.at) }}</small></div><span v-if="!row.actions.length">—</span></td>
               <td>{{ formatBeijingInstant(row.updatedAt) }}</td>
               <td><RouterLink :to="activityChartLink(row)" :aria-label="`看图 ${row.contract} ${row.account}`">看图</RouterLink></td>
             </tr>
           </tbody>
         </table>
-        <details v-if="source !== 'htdy' && subingCurrent && subingAccount.idleRows.length" class="idle-positions">
+        <details v-if="subingCurrent && subingAccount.idleRows.length" class="idle-positions">
           <summary>苏冰已核验空仓且无待处理动作（{{ subingAccount.idleRows.length }}）</summary>
           <ul>
             <li v-for="row in subingAccount.idleRows" :key="row.contract">

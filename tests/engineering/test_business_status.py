@@ -27,7 +27,7 @@ def inspect_status(payloads):
     assert requested == [
         "/api/runtime/health",
         "/api/v1/subing-portfolio/status",
-        "/api/simulation/monitor/overview",
+        "/api/v1/simulations",
     ]
     assert result["readonly"] is True
     return result["businesses"]
@@ -76,14 +76,7 @@ def test_retained_success_and_business_gaps_are_independent_of_service_health():
                 "worker_code": "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE",
                 "products": [],
             },
-            "/api/simulation/monitor/overview": {
-                "version": "simulation_monitor_v1",
-                "status": "partial",
-                "readback_status": "stale",
-                "readback_at": stamp,
-                "trading_scope": {"status": "FLATTEN_PENDING"},
-                "observer": {"executable_product_count": 0, "status": "stale"},
-            },
+            "/api/v1/simulations": {"status": "AVAILABLE", "accounts": [{"alias": "private", "status": "STALE", "observed_at": stamp}]},
         }
     )
     assert rows["historical_research"]["reason"] == "DATABASE_ERROR"
@@ -93,9 +86,8 @@ def test_retained_success_and_business_gaps_are_independent_of_service_health():
     assert rows["alerts"]["last_success"]["provider_accepted_at"] == stamp
     assert rows["subing_paper"]["reason"] == "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE"
     assert rows["subing_paper"]["last_success"] is None
-    assert rows["tqkq"]["progress"]["readback_status"] == "stale"
-    assert rows["tqkq"]["progress"]["scope_status"] == "FLATTEN_PENDING"
-    assert rows["tqkq"]["last_success"] is None
+    assert rows["simnow"]["progress"]["account_statuses"] == {"STALE": 1}
+    assert rows["simnow"]["last_success"] is None
 
 
 def test_missing_or_untrusted_sources_leave_the_affected_business_unknown():
@@ -109,20 +101,13 @@ def test_missing_or_untrusted_sources_leave_the_affected_business_unknown():
                 "status": "RUNNING",
                 "auto_order": True,
             },
-            "/api/simulation/monitor/overview": {
-                "version": "simulation_monitor_v1",
-                "status": "available",
-                "readback_status": "verified",
-                "position_projection_complete": True,
-                "readback_at": "2026-11-20T06:30:00+00:00",
-                "issues": ["private"],
-            },
+            "/api/v1/simulations": {"status": "AVAILABLE", "accounts": [{"alias": "private", "status": "OBSERVING", "observed_at": "2026-11-20T06:30:00+00:00"}]},
         }
     )
     for name in ("historical_research", "market", "alerts", "subing_paper"):
         assert rows[name]["status"] == "unknown"
         assert rows[name]["last_success"] is None
-    assert rows["tqkq"]["last_success"] == {
+    assert rows["simnow"]["last_success"] == {
         "account_readback_at": "2026-11-20T06:30:00+00:00"
     }
     assert "private" not in str(rows)

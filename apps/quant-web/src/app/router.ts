@@ -19,6 +19,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'market',
         name: 'market',
+        beforeEnter: to => to.query.tab === 'simulation' ? { name: 'simulations' } : undefined,
         component: () => import('@/pages/market/index.vue'),
         meta: { title: '行情看板' },
       },
@@ -31,12 +32,6 @@ const routes: RouteRecordRaw[] = [
       },
       { path: 'system', name: 'system', component: () => import('@/pages/workstation/DataSystemPage.vue'), meta: { title: '数据与系统' } },
       { path: 'research/subing-decision', name: 'subing-decision', component: () => import('@/pages/research/SubingDecisionPage.vue'), meta: { title: '苏冰决策' } },
-      {
-        path: 'research/new-subing',
-        name: 'new-subing-research',
-        component: () => import('@/pages/research/NewSubingPage.vue'),
-        meta: { title: '新苏冰历史研究' },
-      },
       {
         path: ':pathMatch(.*)*',
         name: 'not-found',

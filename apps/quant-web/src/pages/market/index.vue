@@ -10,7 +10,6 @@ import { productSectorLabel } from '@/utils/productDirectory'
 import { homeCardsReloadIdentity } from '@/utils/newowHomeCards'
 import MarketHomeStrategyCards from '@/components/market/MarketHomeStrategyCards.vue'
 import { newowMessageChartQuery, type NewowMessage } from '@/api/newowMessages'
-import MarketHomeSimulation from '@/components/market/MarketHomeSimulation.vue'
 import MarketHomeMessages from '@/components/market/MarketHomeMessages.vue'
 import MarketHomeSectorTicker from '@/components/market/MarketHomeSectorTicker.vue'
 import MarketHomeSkeleton from '@/components/market/MarketHomeSkeleton.vue'
@@ -37,7 +36,7 @@ const sortDirection = ref<MarketHomeSortDirection>(initialPreferences.sortDirect
 const compactDensity = ref(initialPreferences.compactDensity)
 const activeTab = ref<MarketHomeTab>(loadActiveTab())
 watch(() => route.query.tab, tab => {
-  if (tab === 'market' || tab === 'messages' || tab === 'simulation') selectTab(tab)
+  if (tab === 'market' || tab === 'messages') selectTab(tab)
 }, { immediate: true })
 const messageReloadSequence = ref(0)
 const cardReloadSequence = ref(0)
@@ -77,7 +76,6 @@ const liveStatus = computed(() => {
 let restoreFrame: number | null = null
 
 async function refreshAll() {
-  if (activeTab.value === 'simulation') return
   if (activeTab.value === 'messages') {
     void home.directory.refresh()
     messageReloadSequence.value += 1
@@ -220,7 +218,6 @@ onBeforeUnmount(() => {
       </template>
       </section>
     </div>
-    <MarketHomeSimulation v-if="activeTab === 'simulation'" :options="productOptions" />
     <MarketHomeMessages v-if="activeTab === 'messages'" :options="productOptions" :directory-status="directoryStatus" :reload-sequence="messageReloadSequence" @open="openEvent" @open-newow="openNewowEvent" />
   </div>
 </template>

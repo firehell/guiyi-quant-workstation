@@ -18,7 +18,8 @@ PREFIX = "/api/v1/strategies"
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(tmp_path / "runs.db"))
     monkeypatch.setattr(api, "_reads", DomainReads(timeout=0.25))
     with TestClient(app) as test_client:
         yield test_client
@@ -39,9 +40,9 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     original = client.get(f"{PREFIX}/htdy_60m").json()
     assert original["capability"] == {"60m": None}
     assert set(original["allowed_uses"]) == {
-        "retrospective_repainting_observation", "domain_authorized_tqkq_simulation",
+        "retrospective_repainting_observation", "offline_simnow_validation",
     }
-    assert len({ref["value"] for ref in original["references"]}) == 5
+    assert len({ref["value"] for ref in original["references"]}) == 2
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
     assert len(paper["policy"]["products"]) == 16
     assert paper["policy"]["initial_cash"] == "1000000"
@@ -239,25 +240,17 @@ def test_newow_evidence_uses_committed_presentation_and_owner_identity(tmp_path,
 
 
 
-def test_tqkq_separates_monitor_identity_from_native_readback_and_source(monkeypatch):
-    at = datetime.now(UTC).isoformat()
-    packet = dict(runtime_tag="v1.16.139", runtime_commit="a" * 40, overview=dict(
-        snapshot="observed", readback_status="unverified", block_code=None, generated_at=at, status="available",
-        observer={"published_at": at, "status": "running", "opening_enabled": True, "executable_product_count": 0},
-        trading_scope={"status": "FLATTEN_PENDING", "native_readback_verified": False}, readback_at=at,
-        source_times={},
-    ))
-    monkeypatch.setattr(htdy, "snapshot", lambda: packet)
-    value = htdy.runtime()
-    assert value["status"] == "UNVERIFIED"
-    assert value["deployment"] == "v1.16.139"
-    assert value["heartbeat_at"] == at and value["watermark"] is None
-    assert value["authorization"]["opening_enabled"] is True
-    assert value["authorization"]["executable_products"] == 0
-
-    packet["overview"]["readback_status"] = "verified"
-    packet["overview"]["trading_scope"]["native_readback_verified"] = True
+def test_htdy_requires_simnow_deployment_and_current_readback(monkeypatch):
+    monkeypatch.setenv("GUIYI_SIMULATION_READER_DSN", "isolated-test")
+    account = {"alias": "fixture", "status": "REGISTERED", "deployment": None, "observed_at": None}
+    monkeypatch.setattr(htdy, "read_workstation", lambda *_: {"accounts": [account]})
+    assert htdy.runtime()["status"] == "NOT_OBSERVED"
+    account["deployment"] = {"strategy_id": "htdy_60m"}
     assert htdy.runtime()["status"] == "UNVERIFIED"
+    account.update(status="OBSERVING", observed_at=datetime.now(UTC))
+    assert htdy.runtime()["status"] == "AVAILABLE"
+    account["status"] = "STALE"
+    assert htdy.runtime()["status"] == "STALE"
 
 
 

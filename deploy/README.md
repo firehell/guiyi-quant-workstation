@@ -24,7 +24,7 @@ Newow 的 snapshot token、重型门禁与在途去重都由该进程持有；�
 # 已加载进程 commit 身份与本地 HTTP/Runtime health
 ./scripts/ops/macos/local-services-status.sh
 
-# Mac：读回历史审计、行情、提醒、苏冰共享 Paper 和快期的业务状态
+# Mac：读回历史审计、行情、提醒、苏冰共享 Paper 和 SimNow 的业务状态
 ./scripts/ops/macos/local-services-status.sh --business
 
 # Mac：本地端口与 FRPC
@@ -45,8 +45,8 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 
 业务状态从本机既有只读 API 读取，每项独立展示范围、当前进度、受阻原因和可证明的最后成功。
 历史研究行使用独立的周度全历史审计，行情行保留实时覆盖和盘后发布两项进度，提醒行分别列计算成功与服务商接收时间。
-苏冰 Paper 使用已提交观察和组合序号，快期只有当前账户读回经核验时才列入最后成功，并保留范围退出、待处理委托和资金预留的计数。
-字段为空表示现有来源没有对应证据，例如周度审计仅保留当前尝试、过期快期读回无法确认账户，或苏冰尚无正式 run。
+苏冰 Paper 使用已提交观察和组合序号，SimNow 以已核验的原生采样时间作为账户读回证据。
+字段为空表示现有来源没有对应证据，例如周度审计仅保留当前尝试、只有登记的 SimNow 账户没有读回，或苏冰尚无正式 run。
 可以附加 `--research-result /absolute/result.json` 检查 `subing_exit_comparison.py` 已完成的三品种或十四品种历史 A/B 回放结果。
 `offline_replay` 单列结果文件的可读性、范围与字节摘要。它不受实时 API 断连影响，周度历史数据审计状态仍来自既有 Runtime 来源。
 
@@ -537,11 +537,9 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 开发工作树、现行发布树和 Git tag 保留。
 
 
-## TqKq 快期模拟
+## 模拟账户来源
 
-按 [TQ_SIMULATION](../docs/TQ_SIMULATION.md) 配置、安装、只读预检与启用。独立环境通过 `uv sync --frozen --project services/tq-executor` 构建，launcher 为 `scripts/ops/macos/run-tq-simulation.sh`，唯一 label 为 `com.guiyi.quant-tqkq-simulation`。与标准服务一样，launchd 从 AppSupport 稳定脚本及 HOME 工作目录启动；脚本字节必须与当前 exact-tag 源码相同，环境在脚本内部清理。账户数据位于 AppSupport/tqkq-simulation，凭据位于独立 Keychain 项目，不进入发布树。
-
-清理器检查该 label 的磁盘/现场引用及私有配置；worker 停止时 config 仍固定源码依赖，不能先删树。标准服务切换后再配置同一正式 root、执行新鲜 probe、启用唯一 worker；未通过则保持 observe/暂停。停止不清仓、不清空历史账本。
+工作台通过 [模拟交易中心](../openspec/specs/simulation-center/spec.md) 读取 VeighNa CTP 上报的 SimNow 证据。快期执行已退役，交易复盘通过 `TQKQ_HISTORY` 查询旧证据。历史的账户原件、权限隔离和确切源码引用仍用于审计与部署保留扫描。
 
 ### 苏冰16品种共享 Paper 托管
 

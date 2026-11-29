@@ -13,7 +13,7 @@ import re
 import sqlite3
 import stat
 
-from app.api.workstation_settings import PLUS, PROFILE, READER, profile
+from app.api.workstation_settings import PLUS, PROFILE, READERS, profile
 from app.backtest_center.experiments import _path as experiment_path
 from app.backtest_center.store import RunStore
 from app.core.env import PROJECT_ROOT
@@ -128,7 +128,7 @@ def isolated_port(host, item, root):
     output = read_launchd_service(item.label, root=root)
     require(output, "WORKSTATION_PORT_NOT_LOADED")
     host.verify_loaded(item, output)
-    isolated = PLUS | {READER, "GUIYI_BACKTEST_STORE", "GUIYI_BACKTEST_CODE_REVISION"}
+    isolated = PLUS | READERS | {"GUIYI_BACKTEST_STORE", "GUIYI_BACKTEST_CODE_REVISION"}
     require(not any(env.keys() & isolated for env in launchd_environments(output)), "WORKSTATION_PORT_ENV_CONFLICT")
 
 

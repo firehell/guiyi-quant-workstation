@@ -10,7 +10,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## Market Web
 
-- Market 页面为 `/market` 与 `/market/chart`；独立历史研究入口为 `/research/new-subing`。
+- Market 页面为 `/market` 与 `/market/chart`；苏冰共享 Paper 工作台为 `/research/subing-decision`。
 - Web 隐藏主连入口，仅保留真实主力及已有指定合约。旧 `series_kind=continuous` 链接在请求前迁移为真实主力，保留品种、视图与合法周期，清除旧合约及记录定位，替换地址并提示；旧显示偏好只迁移序列。不匹配当前序列的统计不展示。底层 continuous API、行情与内部研究能力保留。
 - Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 immutable Alert Events；浏览器不按品种请求、不重算指标或策略。人工点击品种或 Event 后进入 `/market/chart` 复核。
 - 首页采用白色全宽卡片列表、期货板块本地筛选与涨跌幅表头三态排序；返回恢复成功快照、偏好与位置，必要更新在后台进行。分钟报价通过单个批量 WebSocket 更新，明确时间、来源与状态；较昨收涨跌幅只用同物理合约昨收。日周状态、量比、增仓率仍标明 completed-period 口径。趋势/震荡摘要、日周图标、目标/吸筹与展开后的普通参考收益来自版本化持久投影，首页交互不回放策略；源更新后预计算，缺失/失败保留明确状态。增仓率不能解释为做多。
@@ -30,7 +30,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 按牛哇、火天大有和苏冰展示六个策略身份。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示快期模拟读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 按牛哇、火天大有和苏冰展示六个策略身份。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -50,25 +50,9 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 `/research/statistics` 提供已发布 Run 统计和原始证据下钻、因子与事件研究、同步截面及样本外方案。离线 AI 助手从已有研究生成带引用的假设草稿。后续样本外实验由用户确认并交给回测中心。详见[统计与研究中心合同](openspec/specs/statistics-research-center/spec.md)。
 
-## 苏冰决策持续观察与历史回放
+## 苏冰独立量化与 L.M.S 研究
 
-`/research/subing-decision` 提供焦煤统一环境—需求候选的独立历史回放，入口位于模拟交易之后；只读 `/api/v1/research/subing-decision/*` 消费显式登记SHA结果，展示环境、条件、模型持仓及决策/成交历史。v2基础分类与近期结构确认约束分别解释，收益属于独立模型账户已见开发样本，不是持续模型或真实账户。规则与边界见[交易需求合同](docs/research/subing-trading-demands.md#应用内焦煤统一历史回放候选2026-11-04)。
-
-同一页面提供独立开发持续模型，首版仅JM可进入模型撮合；14品种先观察，其余参数只提供ATR尺度研究候选。模型实际启动时空仓，历史仅预热，使用后续完成1m收盘和真实获知时刻的新执行身份；独立开发PostgreSQL事件与账户投影不混入Paper试点、天勤或真实账户。只读 `/api/v1/subing-model/status` 不启用账户。运行、恢复、执行事实及换月边界见[开发模型合同](docs/SUBING_DEVELOPMENT_MODEL.md)。
-
-## 新苏冰策略独立研究
-
-修正版 `new_subing_v2` 使用独立[阶段/分层合同](docs/NEW_SUBING_STRATEGY_V2.md)，保留V1规则与结果。
-10万元主结果及100万元诊断具有不同Profile；只读页面按版本与本金筛选，不能合并收益或从研究自行晋升。
-
-`new_subing_v1` 是固定参数顺势波段研究版，规则与来源只由
-[新苏冰合同](docs/NEW_SUBING_STRATEGY.md)定义。它采用 MA21、日线方向、5m/15m确认、
-三项共振及统一净仓模型，首轮 AL/RB/TA 各自以10万元进行双向整数手历史研究。
-CLI 经唯一 MarketDataService 读取冻结 Canonical；独立的有界 RQData collector 只采集成本与限价
-证据，不修复或写行情。只读 Web/API 消费哈希绑定的研究结果，不启动回测或外部请求。
-模型成交与账户收益独立于旧苏冰 Event、乐观参考、JM Paper 账本和真实账户。
-缺口、未成交、换月中断、原案例未核验及 OOS 未证明均显式展示；不恢复旧研究或执行入口，
-不启用 Runtime、通知、Shadow、Broker 或自动交易。发布与运行状态仍只看 `STATUS.md`。
+苏冰量化的现役模型为 16 品种共享资金 Paper。工作台从 `/api/v1/subing-portfolio/status` 和 `/history` 读取持续观察与历史结果。新苏冰 V1/V2、焦煤日线、环境—需求及 LMS-inspired V1 已退出产品面，历史材料保留。L.M.S 作者计划和 Near405 继续独立研究。
 
 ## Newow 与参考交易
 
@@ -126,7 +110,7 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 ## HTDY 与 Alert
 
 HTDY 60m 固定一手双向执行规则已有独立离线状态机及显式输入适配器，合同见
-[HTDY_SIMNOW_V1](docs/HTDY_SIMNOW_V1.md)。它不接入现役 Alert/Runtime，提供独立离线账户风控、资金预留与本地命令journal，另有显式受控SimNow请求适配模块（见[订单适配](docs/SIMNOW_EXECUTION.md)），提供显式有界的一次性CLI、原生对账和费用投影。独立持续宿主另有 observe/manage/trade 实现及服务安装入口；当前启用模式与账户验收只看 `STATUS.md`，已有代码不等于允许开启交易。
+[HTDY_SIMNOW_V1](docs/HTDY_SIMNOW_V1.md)。离线验证使用 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
 它不代表持续 Paper、策略晋升或自动交易已启用；以下观察与参考口径保持独立。
 
 HTDY 是 observation-only/repainting 产品，能力覆盖七个正式周期 `1m/5m/15m/30m/60m/1d/1w`。稳定 Rule code 为 `htdy_original_15m`，唯一 Scope authority 是 `scope_product_frequencies` 的 symbol × frequency。
@@ -134,7 +118,7 @@ HTDY 是 observation-only/repainting 产品，能力覆盖七个正式周期 `1m
 HTDY 当前实时运行与页面实时记录统一为 operational 60 品种 × `60m`；其他周期保留历史研究图表和通用审计查询能力，不自动启用。旧 Event 与发送事实保留，不补发、不转换周期。参考交易计算与主图参考收益已退出当前产品；已有参考记录只保留审计，不由 AlertEvent 推算交易。
 
 HTDY 旧 `htdy_first_seen_reverse_close_v1` 等参考身份与原始记录保留，不再进入后台参考计算或新输入投递。
-主图仅展示实际预警信号及独立的快期模拟记录，不再加载冻结历史回放、参考交易列表或参考收益。
+主图仅展示实际预警信号，不再加载冻结历史回放、参考交易列表或参考收益。
 
 持久 HTDY `AlertEvent` 是 forward-only first-seen 事实，只接受触发窗口的最新 completed Bar。repaint zone 中的历史 Bar 只供 Web retrospective 研究展示，不创建 Event 或通知。Event 创建后不可变，不因后续重绘消失、重现或方向变化而改写或重发。
 
@@ -148,7 +132,7 @@ HTDY 旧 `htdy_first_seen_reverse_close_v1` 等参考身份与原始记录保留
 
 只有牛哇策略维护参考交易。苏冰与 HTDY 的前向参考流退出调度、投递与 active 健康统计，苏冰历史参考退出自动刷新；旧 stream、capture、inbox、交易、版本与恢复原件保留，退役未完成投递单列，不伪装为已计算或已恢复。
 苏冰与 HTDY 主图保留实际预警记录与定位，不挂载参考交易/收益面板，不因读取图表触发参考历史请求。
-参考交易退役不改变两者指标公式、Alert Rule/Scope/Event 或通知配置。苏冰模型及快期交易范围另按下述各自账户合同管理。
+参考交易退役不改变两者指标公式、Alert Rule/Scope/Event 或通知配置。苏冰模型账户与模拟中心柜台证据沿各自合同读取。
 
 Alert 是独立 Application Domain。0043 删除旧策略 Rule/Event 与专用列，0044 只增加 disabled + empty-scope 的新 SuBing Rule，0045 只规范化 RQData session 排他起点。HTDY 使用 `first_seen`，SuBing 使用 `exact`；两者均先提交 Event，随后最多一次 transport，无 retry、queue、replay、backfill、fallback 或订单路径。provider accepted 不等于送达。首次 SuBing Scope/enable 只走专用原子 seam，且要求精确 0045，真实 apply 仍是外部 Gate。
 
@@ -167,14 +151,12 @@ RQData -> staging + hard validation -> Canonical Parquet
 - `MarketDataService` 是 Historical consumer 的唯一入口；Redis Live 只承载当日 observation，不能提升为 Canonical。
 - 同物理 contract 的上市有效期内真实 warm-up Bar 可与 rank1 required Bar 共存；它不改变 actual-dominant owner，且任何越界/非 session Bar 都 fail-closed。唯一维护入口是 hash-locked `data contract-warmup`：dry-run 只读，真实 RQData/Canonical apply 必须在 `AGENTS.md` 定义的交办范围内；数据补全或历史候选闭环无需逐批人工批准，由执行者冻结并校验 exact plan hash。
 
-稳定 HTTP 面为 `/api/v1/market/*`、`/api/alerts/*`、只读 `/api/runtime/*`、`/api/v1/reference-trading/*`、`/api/simulation/monitor/*` 及独立只读 `/api/v1/research/new-subing/*`。
+稳定 HTTP 面包括行情、提醒、运行健康、参考交易、工作台中心及共享 Paper。牛哇 P3/P4 历史实验由回测中心的只读读面展示。
 统一 CLI 为 `uv run --project services/quant-api guiyi`，active domain 为 `data`、`runtime`、`reference` 与 `home`。`reference` 提供精确计划及 build/advance/rebuild/resume，`home build` 显式构建首页派生投影；写入边界仍遵守各自合同。新苏冰离线研究使用上文专用脚本，不恢复退役研究产品。
 
 ## 模拟交易
 
-现役模拟执行为单个 TqKq 快期账户，使用实际权益及既有 HTDY 60m 固定一手规则；新增交易范围与苏冰共享组合统一为16品种，原范围外持仓按真实时段平仓并独立显示收敛进度。源码、账户恢复、风险与本地控制合同见 [TQ_SIMULATION](docs/TQ_SIMULATION.md)。旧 SimNow 停用并保留原账户和账本，其历史 CLI 不能推导为现役服务。
-
-首页“模拟交易”及 HTDY 的“快期模拟记录”只读显示账户、持仓、信号、风控、委托、成交与阻断原因；与历史回放、实时页面参考及其收益保持独立。缺少精确公式/周期/时间关联的账户记录不伪造成图表信号。启用状态及自然成交证据以 `STATUS.md` 和实际读回为准。
+模拟中心读取 SimNow 的登记和原生证据。旧快期成交以历史来源保存在交易复盘。
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 

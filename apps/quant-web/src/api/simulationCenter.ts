@@ -66,3 +66,16 @@ export interface SimulationWorkspace {
 export function readSimulationWorkspace(signal: AbortSignal, account?: string, before?: string) {
   return request.get<unknown, SimulationWorkspace>('/simulations', { signal, params: { account, before } })
 }
+
+const accountStatuses: Record<string, string> = {
+  REGISTERED: '已登记，等待读回',
+  CONNECTING: '正在连接',
+  OBSERVING: '已读回',
+  STALE: '读回已过期',
+  UNAVAILABLE: '读回不可用',
+  STOPPED: '观察已停止',
+}
+
+export function simulationAccountLabel(status: string) {
+  return accountStatuses[status] ?? status
+}

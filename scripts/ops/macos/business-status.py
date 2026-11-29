@@ -14,7 +14,7 @@ from pathlib import Path
 
 RUNTIME = "/api/runtime/health"
 PAPER = "/api/v1/subing-portfolio/status"
-TQKQ = "/api/simulation/monitor/overview"
+SIMNOW = "/api/v1/simulations"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 RESEARCH_PRODUCT_COUNTS = {
     "THREE_PRODUCT_RETROSPECTIVE_HISTORICAL_RESEARCH": 3,
@@ -317,38 +317,20 @@ def subing_paper(paper):
     )
 
 
-def tqkq(monitor):
-    if monitor.get("version") != "simulation_monitor_v1":
-        monitor = {}
-    status = token(monitor.get("status"))
-    scope = mapping(monitor.get("trading_scope"))
-    observer = mapping(monitor.get("observer"))
-    scope_status = token(scope.get("status"))
-    readback_status = token(monitor.get("readback_status"))
-    verified = (
-        readback_status == "verified"
-        and monitor.get("position_projection_complete") is True
-    )
-    return row(
-        status,
-        {"kind": "tqkq_simulation", "products": list_count(scope.get("products"))},
-        token(monitor.get("block_code"))
-        or (scope_status if scope_status == "FLATTEN_PENDING" else None)
-        or (readback_status if readback_status != "verified" else None),
-        progress={
-            "readback_status": readback_status,
-            "readback_at": timestamp(monitor.get("readback_at")),
-            "observer_status": token(observer.get("status")),
-            "scope_status": scope_status,
-            "executable_products": count(observer.get("executable_product_count")),
-            "blocked_products": count(observer.get("blocked_product_count")),
-            "issues": count(monitor.get("issue_count")),
-            "pending_positions": list_count(scope.get("pending_positions")),
-            "pending_orders": list_count(scope.get("pending_order_ids")),
-            "pending_reservations": list_count(scope.get("pending_reservation_ids")),
-        },
-        account_readback_at=timestamp(monitor.get("readback_at")) if verified else None,
-    )
+def simnow(workspace):
+    accounts = workspace.get("accounts")
+    if not isinstance(accounts, list):
+        return row(None, {"kind": "simnow_ctp", "accounts": None}, "SOURCE_UNAVAILABLE")
+    statuses = {}
+    latest = []
+    for account in accounts:
+        status = token(account.get("status")) or "UNKNOWN"
+        statuses[status] = statuses.get(status, 0) + 1
+        if status == "OBSERVING" and (at := timestamp(account.get("observed_at"))):
+            latest.append(at)
+    return row(token(workspace.get("status")), {"kind": "simnow_ctp", "accounts": len(accounts)},
+               progress={"account_statuses": statuses},
+               account_readback_at=max(latest, default=None))
 
 
 def collect(read=read_local, *, replay=None):
@@ -369,7 +351,7 @@ def collect(read=read_local, *, replay=None):
             ),
             "alerts": alerts(mapping(components.get("alert"))),
             "subing_paper": subing_paper(mapping(read(PAPER))),
-            "tqkq": tqkq(mapping(read(TQKQ))),
+            "simnow": simnow(mapping(read(SIMNOW))),
         },
     }
 
