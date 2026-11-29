@@ -101,9 +101,11 @@ class WorkstationPortBackend(LaunchdBackend):
         return True
 
 
-def protected(host, registry, root):
+def protected(host, registry, root, *, prepared_port=None):
     require(registry.services.keys() == MARKET_RECOVERY_SERVICES | RETIRED, "WORKSTATION_PEER_SET_DRIFT")
-    old_peers = host.evidence(registry, root, peers_only=True, skip_names=MARKET_RECOVERY_SERVICES)
+    old_peers = host.evidence(
+        registry, root, peers_only=True, skip_names=MARKET_RECOVERY_SERVICES, prepared_port=prepared_port
+    )
     current_peers = {}
     for name in sorted(LIVE_PEERS):
         item = registry.services[name]
@@ -157,8 +159,7 @@ def validate(host, root, tag, commit):
     held = protected(host, previous, root)
     for name in PAIR:
         item = previous.services[name]
-        require(item.enabled and (name in completed or item.launchd_label is None),
-                "WORKSTATION_OLD_PORT_IDENTITY_UNSUPPORTED")
+        require(item.enabled, "WORKSTATION_PORT_SCOPE_INVALID")
         actual = plistlib.loads(host.bytes(host.path(item)))
         expected_plist = expected_definition(host, item)
         require(actual == expected_plist, "WORKSTATION_PORT_PLIST_DRIFT")
@@ -182,15 +183,18 @@ def run(host, operation, root, tag, commit):
             old = previous.services[name]
             require(market_start_preimage(home=host.home)[0] == previous, "WORKSTATION_PORT_INVENTORY_DRIFT")
             expected = host.inventory()[1]
-            new = replace(old, root=str(root), commit=commit, tag=tag, generation=generation)
+            new = replace(old, root=str(root), commit=commit, tag=tag, generation=generation, launchd_label=None)
             def check_candidate(candidate):
+                require(
+                    candidate.launchd_label is not None and replace(candidate, launchd_label=None) == new,
+                    "WORKSTATION_PREPARED_PORT_IDENTITY_INVALID",
+                )
                 isolated_port(host, candidate, root)
-                proposed = BindingRegistry(1, {**previous.services, name: candidate})
-                require(protected(host, proposed, root) == peers, "WORKSTATION_PEER_DRIFT")
-                require(host.settings()[1] == market_config and profile(host.directory / PROFILE)[1] == profile_hash,
-                        "WORKSTATION_CONFIGURATION_DRIFT")
                 require(plistlib.loads(host.bytes(host.path(candidate))) == expected_definition(host, candidate),
                         "WORKSTATION_PORT_PLIST_DRIFT")
+                require(protected(host, previous, root, prepared_port=candidate) == peers, "WORKSTATION_PEER_DRIFT")
+                require(host.settings()[1] == market_config and profile(host.directory / PROFILE)[1] == profile_hash,
+                        "WORKSTATION_CONFIGURATION_DRIFT")
                 require(host.inventory()[:2] == (previous, expected), "WORKSTATION_PORT_INVENTORY_DRIFT")
 
             backend = WorkstationPortBackend(path, check_candidate, host.ready)

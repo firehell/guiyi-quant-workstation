@@ -85,12 +85,22 @@ class WorkstationHost(MarketDirectStartHost):
         known = self._loaded_inventory(root)
         return disabled, known
 
-    def evidence(self, previous, root, *, peers_only=False, skip_names=()):
+    def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None):
         require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
         if peers_only:
             permitted.update("com.guiyi.quant-" + name for name in PAIR)
+        if prepared_port is not None:
+            prepared_port.__post_init__()
+            old = previous.services.get(prepared_port.service)
+            require(
+                peers_only and prepared_port.service in PAIR and prepared_port.enabled
+                and prepared_port.launchd_label is not None and old is not None and old.enabled
+                and prepared_port.label != old.label and prepared_port.generation > old.generation,
+                "WORKSTATION_PREPARED_PORT_IDENTITY_INVALID",
+            )
+            permitted.add(prepared_port.label)
         require(loaded <= permitted, "WORKSTATION_UNOWNED_JOB")
         rows = {}
         historic_contracts = {}

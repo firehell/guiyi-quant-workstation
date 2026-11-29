@@ -159,13 +159,116 @@ def test_candidate_definition_comes_from_canonical_service_template(tmp_path):
     assert value["EnvironmentVariables"] == {"PATH": "/bin"}
 
 
+def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
+    import plistlib
+
+    from app import runtime_workstation_schema
+    from app import workstation_port_release as release
+
+    root = tmp_path.resolve()
+    old_ports = {
+        name: replace(service(name, root), generation=2, launchd_label=f"com.guiyi.quant-{name}-candidate-" + "a" * 32)
+        for name in release.PAIR
+    }
+    bindings = BindingRegistry(1, old_ports)
+    path = root / ".local/state/guiyi/backtest-center/research.sqlite3"
+    path.parent.mkdir(parents=True)
+    RunStore(path)
+    definitions = {}
+    inspected = []
+
+    class Host:
+        home = root
+        directory = root
+
+        def inventory(self):
+            return bindings, "registry", None
+
+        def verify_application_release(self, *_):
+            return old_ports["api"].contracts
+
+        def verify_release(self, *_):
+            pass
+
+        def contracts(self, _):
+            return old_ports["api"].contracts
+
+        def settings(self):
+            return {"DATABASE_URL": "fixture"}, "market"
+
+        def path(self, item):
+            return root / item.label
+
+        def bytes(self, filename):
+            return definitions.get(filename, b"dispatcher")
+
+        def _plist(self, item):
+            return plistlib.dumps({"Label": item.label, "ProgramArguments": []})
+
+        def ready(self, items):
+            inspected.extend(items.values())
+
+    host = Host()
+    for item in old_ports.values():
+        definitions[host.path(item)] = plistlib.dumps(release.expected_definition(host, item))
+    monkeypatch.setattr(release, "MARKET_RECOVERY_SERVICES", set(old_ports))
+    monkeypatch.setattr(release, "protected", lambda *_: {})
+    monkeypatch.setattr(release, "assert_no_unknown_deployment", lambda: None)
+    monkeypatch.setattr(release, "isolated_port", lambda _, item, __: inspected.append(item))
+    monkeypatch.setattr(runtime_workstation_schema, "verify_installed_schema", lambda *_: None)
+    monkeypatch.setattr(release, "profile", lambda _: ({
+        "GUIYI_BACKTEST_PLUS_PYTHON": "/bin/sh",
+        "GUIYI_BACKTEST_PLUS_BUNDLE": str(root),
+        "GUIYI_BACKTEST_PLUS_COST_PROFILE": str(path),
+        "RQSDK_LICENSE": "fixture",
+    }, "profile"))
+    tag = "v" + release.APP_VERSION
+    _, completed, generation, *_ = release.validate(host, root, tag, "b" * 40)
+    assert completed == set()
+    assert generation == 3
+    assert all(inspected.count(item) == 2 for item in old_ports.values())
+
+    definitions[host.path(old_ports["api"])] = plistlib.dumps({"Label": old_ports["web"].label})
+    with pytest.raises(ValueError, match="WORKSTATION_PORT_PLIST_DRIFT"):
+        release.validate(host, root, tag, "b" * 40)
+
+
+def test_peer_inventory_allows_only_the_exact_prepared_port(tmp_path, monkeypatch):
+    from app import runtime_workstation_forward as forward
+
+    root = tmp_path.resolve()
+    old = replace(service("api", root), launchd_label="com.guiyi.quant-api-candidate-" + "1" * 32)
+    candidate = replace(old, generation=2, launchd_label="com.guiyi.quant-api-candidate-" + "2" * 32)
+    inventory = BindingRegistry(1, {"api": old})
+    agents = root / "Library/LaunchAgents"
+    agents.mkdir(parents=True)
+    for label in (old.label, candidate.label):
+        (agents / f"{label}.plist").touch()
+    loaded = {old.label, candidate.label}
+
+    class Host:
+        home = root
+
+        def authorities(self, _):
+            return {}, loaded
+
+    monkeypatch.setattr(forward, "REQUIRED_SERVICES", {"api"})
+    monkeypatch.setattr(forward, "read_launchd_service", lambda *_, **__: None)
+    with pytest.raises(ValueError, match="WORKSTATION_UNOWNED_JOB"):
+        forward.WorkstationHost.evidence(Host(), inventory, root, peers_only=True)
+    forward.WorkstationHost.evidence(Host(), inventory, root, peers_only=True, prepared_port=candidate)
+    loaded.add("com.guiyi.quant-api-candidate-" + "3" * 32)
+    with pytest.raises(ValueError, match="WORKSTATION_UNOWNED_JOB"):
+        forward.WorkstationHost.evidence(Host(), inventory, root, peers_only=True, prepared_port=candidate)
+
+
 def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypatch):
     from app import workstation_port_release as release
 
     home = tmp_path.resolve()
     target = home / "release"
     target.mkdir()
-    web = service("web", home)
+    web = replace(service("web", home), launchd_label="com.guiyi.quant-web-candidate-" + "3" * 32)
     api = replace(service("api", target), generation=2, tag="v1.0.1", commit="b" * 40,
                   launchd_label="com.guiyi.quant-api-candidate-" + "1"*32)
     current = BindingRegistry(1, {"api": api, "web": web, "live": service("live", home)})
@@ -179,6 +282,13 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
             return market_start_preimage(home=home)
         def ready(self, items):
             calls.extend(items)
+        def settings(self):
+            return {}, "market"
+        def path(self, item):
+            return home / item.label
+        def bytes(self, path):
+            return path.read_bytes()
+        directory = home
 
     host = Host()
     def validate(*args):
@@ -187,13 +297,28 @@ def test_completed_api_can_finish_web_without_restarting_api(tmp_path, monkeypat
         return registry, done, 2, "market", "profile", {"running": {}}, home / "unused"
 
     def handover(name, previous, new, *, backend, commit_binding):
+        import plistlib
+
         assert name == "web" and previous == web
+        assert new.launchd_label is None
         backend.candidates[name] = replace(new, launchd_label="com.guiyi.quant-web-candidate-" + "2"*32)
+        prepared = backend.candidates[name]
+        host.path(prepared).write_bytes(plistlib.dumps({"Label": prepared.label}))
+        backend.check_candidate(prepared)
         commit_binding()
         return "switched"
 
     monkeypatch.setattr(release, "validate", validate)
-    monkeypatch.setattr(release, "protected", lambda *args: {"running": {}})
+    def protected(_, registry, __, *, prepared_port=None):
+        if prepared_port is not None:
+            assert registry.services["web"] == web
+            assert prepared_port.generation == 2 and prepared_port.label != web.label
+        return {"running": {}}
+
+    monkeypatch.setattr(release, "protected", protected)
+    monkeypatch.setattr(release, "profile", lambda _: ({}, "profile"))
+    monkeypatch.setattr(release, "isolated_port", lambda *_: None)
+    monkeypatch.setattr(release, "expected_definition", lambda _, item: {"Label": item.label})
     monkeypatch.setattr(release, "execute_handover", handover)
     assert release.run(host, "apply", target, api.tag, api.commit)["status"] == "switched"
     assert host.inventory()[0].services["api"] == api
