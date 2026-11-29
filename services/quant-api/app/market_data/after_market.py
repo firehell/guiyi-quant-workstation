@@ -171,7 +171,6 @@ class AfterMarketUpdater:
         consumer_check_keys: tuple[str, ...] = ("newow_d1",),
         late_failure_schedule: Callable[..., None] | None = None,
         research_update: Callable[[Path, date], None] | None = None,
-        retain_research_publication: Callable[[Path], None] | None = None,
         products: tuple[str, ...] | None = None,
         archive_root: Path | None = None,
         archive_readback: Callable[
@@ -183,7 +182,6 @@ class AfterMarketUpdater:
     ) -> None:
         self.late_failure_schedule = late_failure_schedule
         self.research_update = research_update
-        self.retain_research_publication = retain_research_publication
         self.archive_readback = archive_readback
         self.archive_root = archive_root
         self.archive_binding = archive_binding
@@ -313,8 +311,6 @@ class AfterMarketUpdater:
                 else:
                     receipt = retain_archive_receipt(self.status_path, now=checked_at, archive_root=self.archive_root)
                 return self.status_path if receipt is None else receipt
-            if self.retain_research_publication is not None:
-                self.retain_research_publication(self.status_path)
         except (OSError, ValueError, RuntimeError):
             _LOGGER.warning("after_market_research_publication_retain_failed")
             if self.archive_readback is not None:
@@ -1242,7 +1238,7 @@ def build_after_market_updater(
 
     notification_transport: NotificationTransport | None = None
     from app.services.newow_reference_mode import (
-        after_market_only, market_foundation_isolated, require_isolated_redis,
+        market_foundation_isolated,
     )
 
     if market_foundation_isolated():
@@ -1255,20 +1251,8 @@ def build_after_market_updater(
         return build_isolated_archive(manager, redis_url=REDIS_URL,
             live_store=RedisLiveStore(cast(RedisClient, get_redis_connection())),
             rqdata_factory=ready_client, sleep=time.sleep, products=products)
-    isolated_research = after_market_only()
     state_root = PROJECT_ROOT / ".run"
-    if isolated_research:
-        state_root = state_root / "newow-isolated"
-        require_isolated_redis(REDIS_URL)
-        from app.services.newow_backtest_eod import _isolated_market_url
-
-        research_url = _isolated_market_url(os.environ["GUIYI_NEWOW_EOD_MARKET_DSN"])
-        if (manager.catalog.session.get_bind().url != research_url
-                or manager.catalog.canonical_root.resolve() !=
-                Path(os.environ["GUIYI_NEWOW_EOD_CANONICAL_ROOT"]).resolve(strict=True)
-                or not Path(os.environ["GUIYI_NEWOW_EOD_ISOLATED_CONFIG"]).is_file()):
-            raise ValueError("BACKTEST_ISOLATED_CATALOG_REQUIRED")
-    if failure_notification and not isolated_research and not notifications_disabled_from_env():
+    if failure_notification and not notifications_disabled_from_env():
         notification_transport = _ConfiguredNotificationTransport()
 
     def audit_newow_consumers(
@@ -1296,16 +1280,6 @@ def build_after_market_updater(
             )
     from app.market_data.late_provider_recovery import schedule_failure
 
-    def refresh_research(path: Path, day: date) -> None:
-        from app.services.newow_backtest_eod import run_configured
-
-        run_configured(path, day, Path(os.environ["GUIYI_NEWOW_EOD_ISOLATED_CONFIG"]))
-
-    def retain_research(path: Path) -> None:
-        from app.services.newow_backtest_eod import retain_publication
-
-        retain_publication(path)
-
     from app.market_data.market_foundation_scope import (
         formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
     )
@@ -1327,7 +1301,7 @@ def build_after_market_updater(
         bind = manager.catalog.session.get_bind()
         root = manager.catalog.canonical_root
         state_root = formal_after_market_status_path().parent
-        if (state_root != PROJECT_ROOT / ".run" and not late_recovery) or isolated_research:
+        if state_root != PROJECT_ROOT / ".run" and not late_recovery:
             raise ValueError("MARKET_FORMAL_ARCHIVE_OWNER_UNPROVEN")
 
         def prove_formal_binding() -> str:
@@ -1363,18 +1337,16 @@ def build_after_market_updater(
         now=lambda: datetime.now(SHANGHAI),
         market_home_projection_invalidate=projection_store.invalidate,
         market_home_projection_refresh=None,
-        home_strategy_projection_refresh=None if isolated_research or formal_tick else refresh_home_strategy_projection,
+        home_strategy_projection_refresh=None if formal_tick else refresh_home_strategy_projection,
         recovery_guard_factory=lambda: after_market_recovery_guard(wait=True),
         consumer_guard_factory=lambda: after_market_recovery_guard(wait=False),
-        consumer_audit=None if isolated_research or formal_tick else audit_newow_consumers,
-        research_update=refresh_research if isolated_research else None,
-        retain_research_publication=retain_research if isolated_research else None,
+        consumer_audit=None if formal_tick else audit_newow_consumers,
         consumer_revision=None if formal_tick else _read_newow_consumer_revisions,
         archive_readback=archive_readback,
         archive_root=archive_root,
         archive_binding=archive_binding,
         verify_source_namespace=(lambda: require_bar_writer_namespace(redis))
-        if not formal_tick and not isolated_research else None,
+        if not formal_tick else None,
         consumer_check_keys=("newow_d1", "newow_w1"),
         late_failure_schedule=lambda result, products, started: schedule_failure(
             state_root / "late-provider-recovery-status.json", result, products, started,

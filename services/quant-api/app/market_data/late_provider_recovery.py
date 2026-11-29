@@ -364,7 +364,6 @@ def run_scheduled(
     invalidate: Callable[[], None],
     verify_identity: Callable[[], None],
     live_store,
-    retain_newow_receipt: bool = False,
     formal_archive: AfterMarketUpdater | None = None,
 ) -> dict:
     """Caller owns after-market guard. No notification, manual rerun or backfill."""
@@ -471,7 +470,7 @@ def run_scheduled(
                 )
                 if applied.maintenance.status not in {"passed", "noop"}:
                     raise ValueError(getattr(applied.maintenance, "stop_reason", None) or "RECOVERY_FAILED")
-                if retain_newow_receipt or formal_archive is not None:
+                if formal_archive is not None:
                     publications = _public_historical_publications(manager.publication_evidence, row["products"])
                     if (publications is None or formal_archive is not None
                             and len(publications) != applied.maintenance.applied):
@@ -494,23 +493,6 @@ def run_scheduled(
         except Exception as exc:
             row.update(state="failed", recovery_error=_recovery_error(exc))
         row["finished_at"] = _local_timestamp(now()).isoformat()
-        if row["state"] == "passed" and retain_newow_receipt and publications is not None:
-            from app.services.newow_backtest_eod import archive_publication
-
-            research_status = {
-                "schema_version": 4,
-                "last_successful_trading_day": day,
-                "last_run": {"status": "passed", "trading_day": day, "attempts": 1,
-                             "products": row["products"], "started_at": row["claimed_at"],
-                             "finished_at": row["finished_at"], "error_code": None,
-                             "historical_publications": publications},
-            }
-            try:
-                row["newow_publication_sha256"] = archive_publication(
-                    path.with_name("after-market-status.json"), research_status, late=True,
-                )
-            except (OSError, ValueError, RuntimeError):
-                row["newow_publication_error"] = "BACKTEST_SOURCE_PUBLICATION_RETAIN_FAILED"
         persist()
         outcome = row["state"]
         if formal_archive is not None and row.get("recovery_error") == "COMMIT_OUTCOME_UNKNOWN":
@@ -543,14 +525,6 @@ def run_runtime_scheduled(manager) -> dict:
     updater = build_after_market_updater(manager, failure_notification=False, late_recovery=formal_tick)
 
     def verify() -> None:
-        if updater.research_update is not None:
-            from app.services.newow_reference_mode import after_market_only
-
-            # The updater factory has already verified the isolated DB, Canonical
-            # and Redis bindings. No formal launchd identities are needed here.
-            if not after_market_only() or updater.status_path.parent != PROJECT_ROOT / ".run" / "newow-isolated":
-                raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
-            return
         from app.runtime_bindings import authorized_program_arguments, read_bindings, verify_release
         from app.runtime_identity import launchd_arguments, launchd_environments, read_launchd_service
 
@@ -600,12 +574,9 @@ def run_runtime_scheduled(manager) -> dict:
 
     registry = None
     with after_market_recovery_guard(wait=False):
-        if updater.research_update is not None:
-            status_path = updater.status_path
-        else:
-            registry = read_bindings()
-            verify()
-            status_path = Path(registry.services["after-market"].root) / ".run/after-market-status.json"
+        registry = read_bindings()
+        verify()
+        status_path = Path(registry.services["after-market"].root) / ".run/after-market-status.json"
         result = run_scheduled(
             manager,
             path=status_path.with_name("late-provider-recovery-status.json"),
@@ -614,11 +585,8 @@ def run_runtime_scheduled(manager) -> dict:
             invalidate=updater._invalidate_market_home_projection,
             verify_identity=verify,
             live_store=updater.live_store,
-            retain_newow_receipt=updater.research_update is not None,
             formal_archive=updater if formal_tick else None,
         )
-    if result["status"] == "passed" and updater.research_update is not None:
-        updater.research_update(updater.status_path, None)
     return result
 
 

@@ -23,8 +23,11 @@ def _failure(exc: ResultStoreError) -> HTTPException:
 
 
 def _store():
+    dsn = os.getenv("GUIYI_NEWOW_BACKTEST_READ_DSN")
+    if not dsn:
+        raise HTTPException(503, detail={"code": "BACKTEST_ARCHIVE_NOT_CONFIGURED"})
     try:
-        store = ResultStore(os.getenv("GUIYI_NEWOW_BACKTEST_READ_DSN", ""), read_only=True)
+        store = ResultStore(dsn)
     except ResultStoreError as exc:
         raise _failure(exc) from None
     try:
@@ -115,10 +118,16 @@ class EquityResponse(BaseModel):
 
 @router.get("/latest", response_model=LatestResponse)
 def latest(
-    product: str, strategy: str, frequency: str, research_profile_id: str, store: Store,
+    store: Store, product: str | None = None, strategy: str | None = None,
+    frequency: str | None = None, research_profile_id: str | None = None,
+    run_id: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
 ) -> dict:
     try:
-        return store.latest(SeriesKey(product, strategy, frequency, research_profile_id))
+        if run_id is not None:
+            if any(value is not None for value in (product, strategy, frequency, research_profile_id)):
+                raise ResultStoreError("BACKTEST_SERIES_INVALID")
+            return store.by_run(run_id)
+        return store.latest(SeriesKey(product or "", strategy or "", frequency or "", research_profile_id or ""))
     except ResultStoreError as exc:
         raise _failure(exc) from None
 

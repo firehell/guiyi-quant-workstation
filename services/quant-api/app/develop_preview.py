@@ -118,22 +118,6 @@ def main():
         uvicorn.run('app.develop_preview:create_develop_app', factory=True,
                     host='127.0.0.1', port=8002, workers=1)
         return
-    if after_market_only():
-        if args.command != 'api':
-            raise SystemExit('NEWOW_AFTER_MARKET_ONLY')
-        from app.services.newow_backtest_eod import _isolated_market_url
-        from app.services.newow_reference_mode import require_isolated_redis
-
-        require_isolated_redis(os.environ.get("REDIS_URL", ""))
-        _isolated_market_url(os.environ.get("DATABASE_URL", ""))
-        root_value = Path(os.environ["GUIYI_CANONICAL_DATA_ROOT"]).resolve(strict=True)
-        if root_value != Path(os.environ["GUIYI_NEWOW_EOD_CANONICAL_ROOT"]).resolve(strict=True):
-            raise SystemExit("BACKTEST_ISOLATED_CATALOG_REQUIRED")
-        # Never load local Runtime provider credentials for this instance.
-        import uvicorn
-        uvicorn.run('app.develop_preview:create_develop_app', factory=True,
-                    host='127.0.0.1', port=8002, workers=1)
-        return
     try:
         settings, _ = load_private_readonly_settings(
             Path.home() / 'Library/Application Support/GuiyiQuant/project.env')
@@ -150,6 +134,7 @@ def main():
         'DATABASE_URL', 'GUIYI_CANONICAL_DATA_ROOT')})
     os.environ['REDIS_URL'] = redis_url
     os.environ['GUIYI_HOME_PROJECTION_PATH'] = str(root / '.run/develop-newow-home.json')
+    os.environ['GUIYI_SUBING_DECISION_RESULTS_ROOT'] = str(root / 'output/subing-workbench-20261104/registered')
     if args.command == 'build':
         result = prepare_home_projection()
         counts = {state: sum(item['projection_status'] == state for item in result['items'])

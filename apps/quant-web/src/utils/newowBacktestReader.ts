@@ -5,12 +5,14 @@ export const newowAfterMarketOnly = import.meta.env?.VITE_NEWOW_EOD_ISOLATED ===
 export const backtestFrequencies = ['5m', '15m', '30m', '60m', '1d', '1w'] as const
 export type BacktestKind = 'trades' | 'equity'
 
-export interface BacktestSelection {
+interface SeriesSelection {
   product: string
   strategy: string
   frequency: string
   research_profile_id: string
 }
+
+export type BacktestSelection = SeriesSelection | { run_id: string }
 
 export function backtestSelection(product: string, strategy: string, frequency: string, trial: boolean): BacktestSelection | null {
   if (!['trend', 'oscillation', 'dual_fusion'].includes(strategy)

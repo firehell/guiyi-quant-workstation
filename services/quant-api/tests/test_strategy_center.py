@@ -18,7 +18,8 @@ PREFIX = "/api/v1/strategies"
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(tmp_path / "runs.db"))
     monkeypatch.setattr(api, "_reads", DomainReads(timeout=0.25))
     with TestClient(app) as test_client:
         yield test_client
@@ -39,9 +40,9 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     original = client.get(f"{PREFIX}/htdy_60m").json()
     assert original["capability"] == {"60m": None}
     assert set(original["allowed_uses"]) == {
-        "retrospective_repainting_observation", "domain_authorized_tqkq_simulation",
+        "retrospective_repainting_observation", "offline_simnow_validation",
     }
-    assert len({ref["value"] for ref in original["references"]}) == 5
+    assert len({ref["value"] for ref in original["references"]}) == 2
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
     assert len(paper["policy"]["products"]) == 16
     assert paper["policy"]["initial_cash"] == "1000000"

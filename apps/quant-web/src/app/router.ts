@@ -19,6 +19,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'market',
         name: 'market',
+        beforeEnter: to => to.query.tab === 'simulation' ? { name: 'simulations' } : undefined,
         component: () => import('@/pages/market/index.vue'),
         meta: { title: '行情看板' },
       },

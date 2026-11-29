@@ -19,6 +19,7 @@ PLUS_PATHS = frozenset({
 })
 PLUS = PLUS_PATHS | {"RQSDK_LICENSE"}
 READER = "GUIYI_SIMULATION_READER_DSN"
+READERS = {READER, "GUIYI_NEWOW_BACKTEST_READ_DSN"}
 PROFILE = "workstation-api.json"
 
 
@@ -27,7 +28,7 @@ def profile(path):
     try:
         raw = file_snapshot(path, private=True, limit=65536)[0]
         values = json.loads(raw, object_pairs_hook=_pairs)
-        if (not isinstance(values, dict) or not values or values.keys() - (PLUS | {READER})
+        if (not isinstance(values, dict) or not values or values.keys() - (PLUS | READERS)
                 or values.keys() & PLUS and not PLUS <= values.keys()
                 or any(not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v)
                        for v in values.values())

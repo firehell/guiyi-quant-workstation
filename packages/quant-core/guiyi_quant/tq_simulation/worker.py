@@ -2,7 +2,6 @@
 
 from pathlib import Path
 from datetime import datetime, UTC, timedelta
-import argparse
 import contextlib
 import json
 import logging
@@ -809,53 +808,3 @@ def digest_native(snapshot):
     from .journal import digest
 
     return digest({k: snapshot[k] for k in ("positions", "orders", "trades")})
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--inspect", action="store_true")
-    parser.add_argument("--manual-close-evidence", type=Path)
-    parser.add_argument("--approval-source")
-    parser.add_argument("--historical-native-approval", type=Path)
-    parser.add_argument("--apply-manual-closes", action="store_true")
-    args = parser.parse_args()
-    manual_requested = (args.manual_close_evidence is not None
-                        or args.approval_source is not None or args.apply_manual_closes
-                        or args.historical_native_approval is not None)
-    try:
-        if manual_requested:
-            if args.manual_close_evidence is None or not args.approval_source or args.inspect:
-                raise ValueError("TQ_MANUAL_CLOSE_ARGUMENTS_REQUIRED")
-            from .manual_reconcile import run as reconcile
-            result = reconcile(args.config, args.manual_close_evidence, args.approval_source,
-                               commit=args.apply_manual_closes,
-                               historical_approval=args.historical_native_approval)
-            print(json.dumps(result), flush=True)
-            return 0
-        return run(args.config, inspect=args.inspect)
-    except Exception as error:
-        code = (
-            str(error) if type(error) is ValueError else "TQ_CONNECT_OR_RUNTIME_FAILED"
-        )
-        if not re.fullmatch(r"TQ_[A-Z0-9_]{1,100}", code):
-            code = "TQ_CONNECT_OR_RUNTIME_FAILED"
-        if manual_requested:
-            print(json.dumps({"status": "TQ_MANUAL_CLOSE_BLOCKED", "code": code}), flush=True)
-            return 1
-        try:
-            base = private_folder(directory())
-            out = blank(datetime.now(UTC), code)
-            write_private(base / "monitor.json", {"overview": out, "records": []})
-        except Exception:
-            pass
-        print(json.dumps({"status": "BLOCKED", "code": code}), flush=True)
-        return 1
-
-
-if __name__ == "__main__":
-    code = main()
-    import sys
-
-    sys.stdout.flush()
-    os._exit(code)

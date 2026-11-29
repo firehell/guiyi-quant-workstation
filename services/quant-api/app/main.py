@@ -15,7 +15,6 @@ import os
 from app.api.simulation_center import router as simulation_center_router
 from app.api.statistics_research import router as statistics_research_router
 from app.api.trade_journal import router as trade_journal_router
-from app.api.simulation_monitor import router as simulation_monitor_router
 from app.api.alerts import router as alerts_router
 from app.api.market import router as market_router
 from app.api.market_newow import router as market_newow_router
@@ -107,7 +106,6 @@ async def isolate_legacy_newow_calculation(request, call_next):
 app.include_router(simulation_center_router)
 app.include_router(trade_journal_router)
 app.include_router(statistics_research_router)
-app.include_router(simulation_monitor_router)
 app.include_router(market_router)
 app.include_router(market_newow_router)
 app.include_router(newow_backtests_router)

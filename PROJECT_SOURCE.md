@@ -30,7 +30,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 按牛哇、火天大有和苏冰展示六个策略身份。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示快期模拟读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 按牛哇、火天大有和苏冰展示六个策略身份。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -115,7 +115,7 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 ## HTDY 与 Alert
 
 HTDY 60m 固定一手双向执行规则已有独立离线状态机及显式输入适配器，合同见
-[HTDY_SIMNOW_V1](docs/HTDY_SIMNOW_V1.md)。它不接入现役 Alert/Runtime，提供独立离线账户风控、资金预留与本地命令journal，另有显式受控SimNow请求适配模块（见[订单适配](docs/SIMNOW_EXECUTION.md)），提供显式有界的一次性CLI、原生对账和费用投影。独立持续宿主另有 observe/manage/trade 实现及服务安装入口；当前启用模式与账户验收只看 `STATUS.md`，已有代码不等于允许开启交易。
+[HTDY_SIMNOW_V1](docs/HTDY_SIMNOW_V1.md)。离线验证使用 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
 它不代表持续 Paper、策略晋升或自动交易已启用；以下观察与参考口径保持独立。
 
 HTDY 是 observation-only/repainting 产品，能力覆盖七个正式周期 `1m/5m/15m/30m/60m/1d/1w`。稳定 Rule code 为 `htdy_original_15m`，唯一 Scope authority 是 `scope_product_frequencies` 的 symbol × frequency。
@@ -123,7 +123,7 @@ HTDY 是 observation-only/repainting 产品，能力覆盖七个正式周期 `1m
 HTDY 当前实时运行与页面实时记录统一为 operational 60 品种 × `60m`；其他周期保留历史研究图表和通用审计查询能力，不自动启用。旧 Event 与发送事实保留，不补发、不转换周期。参考交易计算与主图参考收益已退出当前产品；已有参考记录只保留审计，不由 AlertEvent 推算交易。
 
 HTDY 旧 `htdy_first_seen_reverse_close_v1` 等参考身份与原始记录保留，不再进入后台参考计算或新输入投递。
-主图仅展示实际预警信号及独立的快期模拟记录，不再加载冻结历史回放、参考交易列表或参考收益。
+主图仅展示实际预警信号，不再加载冻结历史回放、参考交易列表或参考收益。
 
 持久 HTDY `AlertEvent` 是 forward-only first-seen 事实，只接受触发窗口的最新 completed Bar。repaint zone 中的历史 Bar 只供 Web retrospective 研究展示，不创建 Event 或通知。Event 创建后不可变，不因后续重绘消失、重现或方向变化而改写或重发。
 
@@ -137,7 +137,7 @@ HTDY 旧 `htdy_first_seen_reverse_close_v1` 等参考身份与原始记录保留
 
 只有牛哇策略维护参考交易。苏冰与 HTDY 的前向参考流退出调度、投递与 active 健康统计，苏冰历史参考退出自动刷新；旧 stream、capture、inbox、交易、版本与恢复原件保留，退役未完成投递单列，不伪装为已计算或已恢复。
 苏冰与 HTDY 主图保留实际预警记录与定位，不挂载参考交易/收益面板，不因读取图表触发参考历史请求。
-参考交易退役不改变两者指标公式、Alert Rule/Scope/Event 或通知配置。苏冰模型及快期交易范围另按下述各自账户合同管理。
+参考交易退役不改变两者指标公式、Alert Rule/Scope/Event 或通知配置。苏冰模型账户与模拟中心柜台证据沿各自合同读取。
 
 Alert 是独立 Application Domain。0043 删除旧策略 Rule/Event 与专用列，0044 只增加 disabled + empty-scope 的新 SuBing Rule，0045 只规范化 RQData session 排他起点。HTDY 使用 `first_seen`，SuBing 使用 `exact`；两者均先提交 Event，随后最多一次 transport，无 retry、queue、replay、backfill、fallback 或订单路径。provider accepted 不等于送达。首次 SuBing Scope/enable 只走专用原子 seam，且要求精确 0045，真实 apply 仍是外部 Gate。
 
@@ -161,10 +161,8 @@ RQData -> staging + hard validation -> Canonical Parquet
 
 ## 模拟交易
 
-现役模拟执行为单个 TqKq 快期账户，使用实际权益及既有 HTDY 60m 固定一手规则；新增交易范围与苏冰共享组合统一为16品种，原范围外持仓按真实时段平仓并独立显示收敛进度。源码、账户恢复、风险与本地控制合同见 [TQ_SIMULATION](docs/TQ_SIMULATION.md)。旧 SimNow 停用并保留原账户和账本，其历史 CLI 不能推导为现役服务。
-
-首页“模拟交易”及 HTDY 的“快期模拟记录”只读显示账户、持仓、信号、风控、委托、成交与阻断原因；与历史回放、实时页面参考及其收益保持独立。缺少精确公式/周期/时间关联的账户记录不伪造成图表信号。启用状态及自然成交证据以 `STATUS.md` 和实际读回为准。
+模拟中心读取 SimNow 的登记和原生证据。旧快期成交以历史来源保存在交易复盘。
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 
-苏冰唯一现役模型为16品种共享资金 Paper 组合，持续观察与历史回放是同一组合的两种视图。旧独立JM及14品种启动入口退役，原账本和历史研究身份保留；Paper 与快期账户独立且 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。
+苏冰唯一现役模型为16品种共享资金 Paper 组合，持续观察与历史回放是同一组合的两种视图。旧独立JM及14品种启动入口退役，原账本和历史研究身份保留；Paper 与 SimNow 账户独立且 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。

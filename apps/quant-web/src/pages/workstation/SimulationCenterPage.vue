@@ -2,17 +2,14 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readSimulationWorkspace, type Fill, type SimulationWorkspace } from '@/api/simulationCenter'
-import { monitorClient } from '@/api/simulationMonitor'
 import { readSubingPortfolioStatus } from '@/api/subingPortfolio'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { observerLabel } from '@/utils/simulationPresentation'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { physicalContract } from '@/utils/workstationAccounts'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
 
-const { value: tq, state: tqRead, refresh: refreshTq } = useWorkstationRead(monitorClient.overview)
 const { value: paper, state: paperRead, refresh: refreshPaper } = useWorkstationRead(readSubingPortfolioStatus)
 const modelStatus = computed(() => {
   if (!paper.value) return paperRead.value === 'error' ? '读取失败' : '读取中'
@@ -21,7 +18,6 @@ const modelStatus = computed(() => {
 })
 function refreshSources() {
   void load()
-  void refreshTq()
   void refreshPaper()
 }
 
@@ -126,7 +122,6 @@ function side(value: string) { return value === 'LONG' ? '买 / 多' : '卖 / �
 
       <nav class="account-sources" aria-label="模拟来源">
         <div><strong>SimNow 柜台读回</strong><small>{{ snapshot?.trading_day ?? (workspace?.status === 'NOT_CONFIGURED' ? '读回未配置' : selected?.alias ?? '暂无读回') }}</small></div>
-        <RouterLink to="/market?tab=simulation"><strong>快期模拟账户</strong><small>{{ tq ? observerLabel(tq) : tqRead === 'error' ? '读取失败' : '读取中' }} · {{ tq?.trading_day ?? '无已核验交易日' }}</small></RouterLink>
         <RouterLink to="/research/subing-decision"><strong>苏冰共享 Paper</strong><small>{{ modelStatus }} · {{ paper?.trading_day ?? '无已核验交易日' }}</small></RouterLink>
         <RouterLink v-if="snapshot?.trading_day" :to="{ name: 'trade-journal', query: { day: snapshot.trading_day } }">复盘此交易日</RouterLink>
       </nav>

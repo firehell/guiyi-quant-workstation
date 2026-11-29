@@ -2,7 +2,7 @@
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
-import { tqChartExecutions, subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
+import { subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
 import { rememberWorkstationChart, rememberWorkstationNewowMode } from '@/utils/workstationRoutes'
 import { archiveReadError, paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
@@ -32,12 +32,11 @@ import MarketDetailViewNav from '@/components/market/detail/MarketDetailViewNav.
 import FreeChartWorkspace from '@/components/market/detail/free/FreeChartWorkspace.vue'
 import HtdyDetailWorkspace from '@/components/market/detail/htdy/HtdyDetailWorkspace.vue'
 import SubingDetailWorkspace from '@/components/market/detail/subing/SubingDetailWorkspace.vue'
-import NewowBacktestPanel from '@/components/market/detail/newow/NewowBacktestPanel.vue'
 import { getMarketAfterClosePresentation } from '@/api/referenceTrading'
 import { projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import type { MarketAfterClosePresentation, MarketAfterCloseReference } from '@/types/referenceTrading'
 import NewowMarketReferencePanel from '@/components/market/detail/newow/NewowMarketReferencePanel.vue'
-import { backtestFrequencies, newowAfterMarketOnly as isolatedNewow, publishedActionMarkers, type LatestBacktest } from '@/utils/newowBacktestReader'
+import { backtestFrequencies } from '@/utils/newowBacktestReader'
 import NewowProductWorkspace from '@/components/market/detail/newow/NewowProductWorkspace.vue'
 import NewowAiAnalysisDialog from '@/components/market/detail/newow/NewowAiAnalysisDialog.vue'
 import type { AiCombo } from '@/api/newowAiAnalysis'
@@ -74,7 +73,7 @@ const controller = useMarketDetailController({ routeQuery: () => ({ ...route.que
 const routeResult = computed(() => parseMarketDetailRoute({ ...route.query }))
 const explicitIdentity = computed(() => routeResult.value.kind === 'valid' ? routeResult.value.identity : null)
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
-const canRecomputeNewow = marketFoundation && !isolatedNewow && !candidatePreview.enabled
+const canRecomputeNewow = marketFoundation && !candidatePreview.enabled
 const historical = useNewowHistoricalChart(explicitIdentity)
 const historyMode = historical.enabled
 const chartBars = computed(() => historyMode.value ? historical.window.value?.bars ?? [] : controller.bars.value)
@@ -112,10 +111,10 @@ const chartStudyContext = computed(() => {
   }
 })
 provide(MARKET_CHART_STUDY_CONTEXT, chartStudyContext)
-const newowAfterMarketOnly = computed(() => marketFoundation || isolatedNewow || !!explicitIdentity.value?.newowSource)
-const { rows: accountActivity, recentTqRecords, tq, subing, tqAccount, subingAccount } = useWorkstationAccounts()
+const newowAfterMarketOnly = computed(() => marketFoundation || !!explicitIdentity.value?.newowSource)
+const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts()
 const verifiedAccountSources = computed(() => ({
-  htdy: tq.status.value === 'ready' && tqAccount.value.verified,
+  htdy: false,
   subing: subing.status.value === 'ready' && subingAccount.value.verified,
 }))
 const showExecutions = ref(typeof window !== 'undefined' && window.history.state?.showWorkstationExecutions === true)
@@ -124,10 +123,8 @@ const executions = computed(() => {
   if (!identity || historyMode.value || !showExecutions.value) return []
   const bars = controller.bars.value
   const contracts = new Set(bars.map(bar => bar.physicalContract?.toUpperCase()))
-  const tq = recentTqRecords.status.value === 'ready' && recentTqRecords.value.value?.coverage !== 'unavailable'
-    ? tqChartExecutions(recentTqRecords.value.value?.items ?? [], '快期模拟主账户') : []
   const paper = subing.status.value === 'ready' ? subingChartExecutions(subing.value.value, identity.symbol) : []
-  return [...tq, ...paper].filter(record => contracts.has(record.contract.toUpperCase())
+  return paper.filter(record => contracts.has(record.contract.toUpperCase())
     && (!identity.contract || record.contract.toUpperCase() === identity.contract))
 })
 const positionedExecutions = computed(() => {
@@ -199,10 +196,6 @@ const newowWeeklyQuoteContext = ref<{ asOf: string | null; physicalContract: str
 const newowCapabilities = useNewowCapabilities()
 const newowOpenFrequencies = computed(() => newowAfterMarketOnly.value
   ? [...backtestFrequencies] : newowCapabilities.openFrequenciesFor(explicitIdentity.value?.symbol ?? ''))
-const expectedReferenceRun = computed(() => newowAfterMarketOnly.value && typeof route.query.reference_run === 'string'
-  ? route.query.reference_run : undefined)
-const published = ref<LatestBacktest['result']>(null)
-const referenceMarkers = computed(() => publishedActionMarkers(expectedReferenceRun.value && published.value?.run_id !== expectedReferenceRun.value ? null : published.value, controller.bars.value, explicitIdentity.value?.frequency ?? ''))
 const archiveNotice = ref<string | null>('正在读取盘后归档')
 const savedReference = ref<{ source: MarketAfterCloseReference; snapshot: string } | null>(null)
 const savedPresentation = ref<(MarketAfterClosePresentation & { sourceRevision: string }) | null>(null)
@@ -339,7 +332,6 @@ const identityKey = computed(() => {
     ? [identity.view, identity.symbol, identity.strategy ?? '', identity.newowMode ?? '', identity.newowTest ?? '', identity.newowSource ?? '', identity.newowTradingDay ?? '', identity.newowRevision ?? '', identity.seriesKind, identity.contract ?? '', identity.frequency].join(':')
     : 'invalid'
 })
-watch(identityKey, () => { published.value = null }, { flush: 'sync' })
 watch(identityKey, chartSession.restoreInspectionCursor, { flush: 'post' })
 let activationGeneration = 0
 let activatedIdentity: MarketDetailIdentity | null = null
@@ -388,7 +380,7 @@ function selectIdentity(identity: MarketDetailIdentity) {
     if (identity.newowRevision && (identity.symbol !== explicitIdentity.value?.symbol || identity.frequency !== explicitIdentity.value?.frequency
       || identity.strategy !== explicitIdentity.value?.strategy || identity.newowMode !== explicitIdentity.value?.newowMode))
       identity = { ...identity, newowRevision: undefined }
-    if (identity.newowSource === 'after-market' || isolatedNewow) rememberWorkstationNewowMode(identity)
+    if (identity.newowSource === 'after-market') rememberWorkstationNewowMode(identity)
     preferences.value = replaceNewowDetailPreferences(preferences.value, {
       strategy: identity.strategy,
       frequency: identity.frequency,
@@ -632,7 +624,7 @@ onUnmounted(() => chartSession.dispose())
               :period="routeResult.identity.frequency" :series-kind="routeResult.identity.seriesKind"
               :visible-main-indicators="workstationLayers.overlays" range-detector-source-identity="" :range-detector-anchor-time="null"
               :volume-scoring="false" :show-derived-markers="false" :marker-selection-enabled="false"
-              :research-markers="historyMode ? [] : marketFoundation ? savedChart.markers : referenceMarkers"
+              :research-markers="historyMode ? [] : savedChart.markers"
               :saved-reference-lines="historyMode || marketFoundation ? newowProjection?.lines : undefined"
               @visible-from-change="!historyMode && (savedVisibleFrom = $event)"
               :focus-bar-end="routeResult.identity.focusBarEnd"
@@ -652,12 +644,6 @@ onUnmounted(() => chartSession.dispose())
             </div>
             <p v-if="!historyMode && (routeResult.identity.newowTest || (!marketFoundation && routeResult.identity.strategy === 'main_rise'))" role="status">此历史策略入口不属于盘后系列。</p>
             <p v-else-if="!newowFrequencyOpen" role="status">当前周期没有牛哇盘后结果，保留行情底图。</p>
-            <p v-if="!historyMode && published && routeResult.identity.contract && published.manifest.physical_contract !== routeResult.identity.contract" class="market-detail-page__reference-note">
-              当前合约 {{ routeResult.identity.contract }}。盘后结果独立保留其原始合约 {{ published.manifest.physical_contract }}。
-            </p>
-            <p v-else-if="!historyMode && published && Array.isArray(published.summary.decisions) && published.summary.decisions.length > referenceMarkers.length" class="market-detail-page__reference-note">
-              仅在可核对的同合约、同周期、同原始行情上显示参考动作。完整结果及冻结切片见盘后研究面板。
-            </p>
             <div v-if="marketFoundation && newowFrequencyOpen && !historyMode" class="market-detail-page__reference-note">
               <p role="status" :data-saved-newow-chart-status="savedChartStatus">
                 <template v-if="archiveChartNotice">{{ archiveChartNotice }}。</template>
@@ -677,10 +663,6 @@ onUnmounted(() => chartSession.dispose())
             <NewowMarketReferencePanel v-if="marketFoundation && !historyMode && newowFrequencyOpen && !routeResult.identity.newowTest"
               :product="routeResult.identity.symbol" :frequency="routeResult.identity.frequency"
               :strategy="savedStrategy" :require-receipt="marketFoundation" @notice="archiveNotice = $event" @selected="savedReference = $event" />
-            <NewowBacktestPanel v-else-if="!marketFoundation && !historyMode && newowFrequencyOpen && !routeResult.identity.newowTest && routeResult.identity.strategy !== 'main_rise'"
-              :product="routeResult.identity.symbol" :frequency="routeResult.identity.frequency"
-              :strategy="routeResult.identity.newowMode === 'dual' ? 'dual_fusion' : routeResult.identity.strategy ?? 'trend'"
-              after-market :expected-reference-run="expectedReferenceRun" @published="published = $event" />
           </template>
           <NewowProductWorkspace
             v-else-if="routeResult.identity.view === 'newow' && newowCapabilities.capabilities.value && newowFrequencyOpen"
@@ -805,11 +787,12 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity" :historical="!!newowHistoricalAsOf" />
         </section>
         </MarketChartDesk>
+        <RouterLink v-if="explicitIdentity?.view === 'newow'" :to="{ name: 'backtests', query: { view: 'archive', product: explicitIdentity.symbol, strategy: explicitIdentity.strategy, frequency: explicitIdentity.frequency } }">牛哇历史实验 P3/P4</RouterLink>
       <section v-if="showExecutions && !historyMode" class="execution-details" aria-label="只读委托与成交">
         <h2>只读委托与成交</h2>
-        <p>□ 快期原生委托　■ 快期原生成交　● 苏冰模型成交。图点按原始时间与价格定位，坐标缺乏依据时保留记录。</p>
-        <p v-if="recentTqRecords.status.value === 'error' || subing.status.value === 'error'" role="status">部分账户记录读取失败。</p>
-        <p>快期活动委托覆盖未核验。苏冰待处理动作按模型原始状态列示。</p>
+        <p>苏冰模型成交。图点按原始时间与价格定位，坐标缺乏依据时保留记录。</p>
+        <p v-if="subing.status.value === 'error'" role="status">部分账户记录读取失败。</p>
+        <p>苏冰待处理动作按模型原始状态列示。</p>
         <ul>
           <li v-for="row in activeOrderRows" :key="row.source + row.contract">
             {{ row.account }} · {{ row.contract }}

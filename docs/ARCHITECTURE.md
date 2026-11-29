@@ -10,7 +10,7 @@
 | 策略计算 | quant-core 纯内核；Newow/SuBing/HTDY adapter 绑定输入身份 | Web 状态、DB/Redis、通知 |
 | 参考交易 | 纯投影；统一 ReferenceTrading 的历史重算/前向观察仓储与查询 | Order、Fill、Position、PnL |
 | API/Web | app.main 的注册路由；Market 两条页面路由和统一详情控制器 | 重新算公式、配对交易或自选行情事实 |
-| 策略中心 | `app.strategy_center` 读取 ReferenceTrading、TQKQ Monitor 和 SuBing PortfolioJournal | 策略计算、账户、调度、配置写入 |
+| 策略中心 | `app.strategy_center` 读取 ReferenceTrading、VeighNa SimNow 读回和 SuBing PortfolioJournal | 策略计算、账户、调度、配置写入 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
 | 统计与研究中心 | `app.research_center` 读取上游正式证据，隔离 worker 计算并发布带指纹的研究结果 | 行情、成交或原生回测事实，策略晋升 |
 | Runtime/Alert | runtime_entry 与既有监督服务；Event 持久化后 one-shot transport | 自行扩大 Scope、重放通知或晋升策略 |
@@ -139,7 +139,7 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。两者主图只消费独立 AlertEvent/指标，HTDY 的快期记录仍是账户事实。
+当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。两者主图只消费独立 AlertEvent/指标。
 显式 activation、reconciliation、worker entry 和恢复入口具有独立用途；HTTP 路由存在不证明生产
 bootstrap 或 worker 已启用。当前生产状态与未完成验收见 `STATUS.md`。
 
@@ -217,21 +217,6 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 原生回调stage后drain写账户事实；账户writer锁与独立发送journal分离，SDK依赖不进入API服务环境。
 没有Alert/Runtime/路由挂接，原只读CLI保持只读。事实与执行边界见[适配合同](SIMNOW_EXECUTION.md)。
 
-## SimNow一次性受控宿主
-
-`scripts/broker/simnow_controlled.py` 在隔离SDK环境中组合既有Probe、原生gateway、执行适配器和本地journal。
-`app.simnow_controlled_market.MarketBridge`仅只读组合共享MarketDataService/Calendar/Session和HTDY验证器；SimNow盘口只作owner批准的执行输入，不进入历史或策略。
-`inventory/finance/evidence/host`负责稳定两轮回读投影、实际单笔费用证明、原生权益区间收益及有界动作预算；无法证明的费用、现金流或外部事实保持待核。
-无API路由、launchd或持续Runtime挂接，原只读CLI保持独立。合同见[受控执行](SIMNOW_EXECUTION.md)。
-
-## SimNow独立持续宿主
-
-`scripts/broker/simnow_supervisor.py` 在隔离SDK环境组合单一账户锁、信号队列、四库账本与连接预算；
-`scripts/ops/macos/simnow-service.py` 提供独立服务的准备、安装和身份校验。observe只读观察，
-manage/trade实现有各自执行限制，不能由observe运行推导交易开放。共享行情仍经
-`app.simnow_portfolio_market` 与既有MDS/Calendar/Session入口，原生盘口不写Historical Canonical。
-当前启用模式、exact版本和自然验收以 `STATUS.md` 为准；合同见 [SIMNOW_EXECUTION](SIMNOW_EXECUTION.md#全品种持续宿主simnow_continuous_v1)。
-
 ## 模拟交易中心
 
 `app.simulation_center` 从专用 PostgreSQL 读取柜台证据。独立 `services/newow-vnpy/simulation_observer.py`
@@ -239,11 +224,9 @@ manage/trade实现有各自执行限制，不能由observe运行推导交易开�
 市场事实、回测及旧模拟归档沿用各自入口。当前候选为账户观察，执行和迁移条件见
 [模拟交易中心设计](../openspec/changes/add-simulation-center/design.md)。
 
-## 快期模拟执行与监控
+## 快期历史证据
 
-`guiyi_quant.tq_simulation` 复用 HTDY 账户 reducer，独立 provider 身份隔离旧账本。API 环境的 `app.tq_simulation_market` 通过私有 stdio 复用既有 PortfolioMarket/MDS，SDK 独立环境只构造 TqKq。发送意图、native 身份与不可变原始快照持久化在源码树外；唯一 worker 持续更新并对账。具体合同见 [TQ_SIMULATION](TQ_SIMULATION.md)。
-
-`/api/simulation/monitor/*` 只读 worker 原子投影；overview 的完整权益历史以只读 SQLite 读取同账户 `accounts/<account_id>/dispatch.sqlite`，校验账户/profile 并精确截止于该投影已发布的权益尾点，不读取尚未发布的新尾点。历史无法核验时仅曲线明确不可用，账户监控保留。不创建 SDK 或交易操作。Web 模拟交易 Tab 和 HTDY 快期记录消费此入口；旧 `/api/simnow/monitor/*` 不再挂载，旧 SimNow 历史原件保留。
+快期仿真执行已退役。交易复盘通过 `TQKQ_HISTORY` 查询已保存的原始成交。
 
 ## 苏冰16品种共享 Paper 模型
 

@@ -11,7 +11,7 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 
 const domains = [
   { id: 'newow', label: '牛哇', result: '参考交易' },
-  { id: 'htdy', label: '火天大有', result: '快期模拟' },
+  { id: 'htdy', label: '火天大有', result: 'SimNow 验证' },
   { id: 'subing', label: '苏冰', result: '共享 Paper' },
 ] as const
 
@@ -260,7 +260,7 @@ const newowFacts = computed(() => [
                 {{ stream.recording_mode }} · {{ stream.health }} · <code>{{ stream.stream_id }}</code>
               </p>
             </template>
-            <p v-if="selected.domain === 'htdy' && bindings?.scope">快期 Scope · {{ text(asFacts(bindings.scope).version) }} · {{ text(asFacts(bindings.scope).products) }}</p>
+            <p v-if="selected.domain === 'htdy' && bindings?.accounts">SimNow 已绑定账户 {{ Array.isArray(bindings.accounts) ? bindings.accounts.length : 0 }}</p>
             <p v-if="selected.domain === 'subing' && bindings?.run_id">共享成员 · {{ text(bindings.products) }}</p>
           </section>
 
@@ -308,7 +308,7 @@ const newowFacts = computed(() => [
                   </p>
                 </div>
               </div>
-              <RouterLink to="/market?tab=simulation">打开快期监控</RouterLink>
+              <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">

@@ -1,4 +1,4 @@
-"""Explicit opt-in for the isolated disk/DB-backed Newow reference deployment."""
+"""Market receipt-only reference mode and isolated Redis validation."""
 
 import os
 from urllib.parse import urlsplit
@@ -9,7 +9,7 @@ def market_foundation_isolated() -> bool:
 
 
 def after_market_only() -> bool:
-    return os.getenv("GUIYI_NEWOW_REFERENCE_MODE") == "after_market_isolated" or market_foundation_isolated()
+    return market_foundation_isolated()
 
 def market_reference_receipts_only() -> bool:
     from app.market_data.market_foundation_scope import formal_tick_requested

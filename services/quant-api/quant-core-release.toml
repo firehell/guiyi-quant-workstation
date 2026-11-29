@@ -1,9 +1,9 @@
 # Exact candidate for isolated consumer builds. Deployment remains separately authorized.
 package = "guiyi-quant-core"
-version = "0.4.2"
-wheel_sha256 = "99b7e49bfcb212939c8fc3098f53d6b8b91b8789530e2c47dd38148ac3e779c0"
-sdist_sha256 = "1a3c6065639fff020472dc3196648624fe245d2f612302a2f2da6d7f55ad4e3d"
-source_sha256 = "917a67eca3c285ab5813a02374572befee3999bc767175b8a8aeb6dd033e1c39"
+version = "0.4.5"
+wheel_sha256 = "65e451c2b5be57799e31b24f877619ab8eed43fb086ff6979ef1aff1ca7f0d85"
+sdist_sha256 = "295b144dfefc0b7d0629d89a1ed424df455d76b6b5a599c844b079b2a63c23bb"
+source_sha256 = "b8cfb9daad9a571c6b717d090a03d788d13da3bbea6b40ad76f22c54053d7b03"
 compute_contract_version = "guiyi_quant_compute_v1"
 result_schema_version = "guiyi_feature_result_v1"
 state_schema_version = "guiyi_compute_state_v1"
