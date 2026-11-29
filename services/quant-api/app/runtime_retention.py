@@ -21,6 +21,35 @@ class RetentionError(ValueError):
     pass
 
 
+MARKET_TARGET_REDIS_LABEL = "com.guiyi.quant-market-target-redis"
+
+
+def _read_market_target_redis(root: Path) -> str | None:
+    """Read the one standalone Redis label with the same strict absence proof."""
+    from app.runtime_identity import command_result, read_command
+
+    domain = f"gui/{os.getuid()}"
+    read_command(["/bin/launchctl", "print", domain], root=root)
+    result = command_result(
+        ["/bin/launchctl", "print", f"{domain}/{MARKET_TARGET_REDIS_LABEL}"],
+        root=root,
+        capture_stderr=True,
+    )
+    if result.returncode == 0:
+        return result.stdout.strip()
+    unavailable = result.stdout + result.stderr
+    explicit_absence = (
+        f'Could not find service "{MARKET_TARGET_REDIS_LABEL}" in domain for user gui: {os.getuid()}'
+    )
+    if result.returncode == 113 and unavailable in {
+        explicit_absence,
+        f"{explicit_absence}\n",
+        f"Bad request.\n{explicit_absence}",
+        f"Bad request.\n{explicit_absence}\n",
+    }:
+        return None
+    raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -529,7 +558,7 @@ class RetentionBackend:
 
     def references_by_root(self, roots: tuple[Path, ...]) -> dict[str, list[str]]:
         from app.runtime_identity import (
-            MARKET_TARGET_REDIS_LABEL, SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL,
+            SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL,
             launchd_arguments as _arguments, launchd_environments as _environments,
             file_snapshot as _snapshot, read_launchd_service as _read_launchd_service,
         )
@@ -619,7 +648,8 @@ class RetentionBackend:
         for label in labels:
             if label not in (SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL) and not valid_label.fullmatch(label):
                 raise RetentionError("CLEANUP_LOADED_LABEL_UNSUPPORTED")
-            observed = _read_launchd_service(label, root=self.home)
+            observed = (_read_market_target_redis(self.home) if label == MARKET_TARGET_REDIS_LABEL
+                        else _read_launchd_service(label, root=self.home))
             if observed is None:
                 continue
             values = list(_arguments(observed))

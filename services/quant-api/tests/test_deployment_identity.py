@@ -7,9 +7,9 @@ from app.services.deployment_identity import SERVICE_LABELS, deployment_identity
 @pytest.mark.parametrize("defect, expected", [(None, "matched"), ("mixed", "mismatch"),
     ("absent", "unknown"), ("permission", "unknown"), ("unloaded", "unknown"),
     ("loaded_tamper", "unknown"), ("argument_tamper", "unknown"), ("invalid_commit", "unknown"),
-    ("invalid_plist", "unknown"), ("probe_permission", "unknown"),
+    ("invalid_plist", "unknown"), ("probe_permission", "unknown"), ("registry_drift", "unknown"),
     ("weekly_unloaded", "unknown")])
-def test_installed_and_loaded_exact_binding(tmp_path, defect, expected):
+def test_installed_and_loaded_exact_binding(tmp_path, monkeypatch, defect, expected):
     home = tmp_path / "home"
     directory = home / "Library/LaunchAgents"
     directory.mkdir(parents=True)
@@ -51,11 +51,22 @@ def test_installed_and_loaded_exact_binding(tmp_path, defect, expected):
         if defect == "unloaded" and label.endswith("-live"):
             return None
         return outputs[label]
+    if defect == "registry_drift":
+        digests = iter([None, "b" * 64])
+        monkeypatch.setattr("app.services.deployment_identity.market_start_preimage", lambda **_: (None, next(digests), None))
     result = deployment_identity_health(root=root, commit="malformed" if defect == "invalid_commit" else commit,
         home=home, service_reader=reader)
     assert result["status"] == expected
     if defect is None:
         assert result["services"]["reference_worker"]["loaded_pid"] == 42
+        assert result["services"]["reference_worker"]["process_state"] == "running"
+    if defect == "unloaded":
+        assert result["services"]["live_market"]["process_state"] == "unloaded"
+        assert "loaded_pid" not in result["services"]["live_market"]
+    if defect == "registry_drift":
+        assert result["services"]["live_market"] == {
+            "status": "unknown", "error_type": "runtime_binding_registry_drift",
+        }
     assert "EnvironmentVariables" not in str(result)
     assert "arguments" not in str(result)
 
@@ -180,3 +191,4 @@ def test_registered_idle_log_rotation_preserves_exact_identity(tmp_path, monkeyp
     assert result["services"]["log-rotate"]["status"] == expected
     if expected == "matched":
         assert result["services"]["log-rotate"]["loaded_pid"] is None
+        assert result["services"]["log-rotate"]["process_state"] == "idle"
