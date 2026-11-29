@@ -139,7 +139,8 @@ class WorkstationHost(MarketDirectStartHost):
             output = read_launchd_service(label, root=root)
             require(bool(output) == (label in loaded), "WORKSTATION_LAUNCHD_READBACK_DRIFT")
             if retained:
-                require(bool(output) == binding.enabled and disabled.get(label) is not binding.enabled,
+                expected_state = bool(output) if binding.enabled else output is None
+                require(expected_state and disabled.get(label) is not binding.enabled,
                         "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             env = {
                 "GUIYI_PROJECT_ROOT": binding.root,
@@ -160,6 +161,7 @@ class WorkstationHost(MarketDirectStartHost):
                     effective_disabled = disabled.get(label, plist.get("Disabled", False))
                     require(type(effective_disabled) is bool and effective_disabled == (not binding.enabled),
                             "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
+                    require(plist.get("Program", "/bin/bash") == "/bin/bash", "WORKSTATION_INSTALLED_IDENTITY_UNPROVEN")
             require(raw is not None or not binding.enabled and output is None, "WORKSTATION_PLIST_MISSING")
             if output:
                 self._assert_old_job_idle(binding, output)
@@ -168,7 +170,8 @@ class WorkstationHost(MarketDirectStartHost):
                     scopes = [scope for scope in launchd_environments(output)
                               if scope.get("GUIYI_PROJECT_ROOT") == binding.root
                               and scope.get("GUIYI_RUNTIME_COMMIT") == binding.commit]
-                    matches = len(scopes) == 1 and all(scopes[0].get(k) == v for k, v in env.items())
+                    matches = (re.findall(r"^\tprogram = (.+)$", output, re.M) == ["/bin/bash"]
+                               and len(scopes) == 1 and all(scopes[0].get(k) == v for k, v in env.items()))
                 else:
                     matches = same_declarations(output, env)
                 require(matches, "WORKSTATION_LOADED_IDENTITY_UNPROVEN")

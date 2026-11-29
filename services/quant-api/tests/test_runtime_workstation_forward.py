@@ -303,7 +303,8 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     monkeypatch.setattr(host, "authorities", lambda _: ({}, {label}))
     monkeypatch.setattr(forward, "read_command", lambda arguments, **_: "tag" if "cat-file" in arguments else binding.commit)
     monkeypatch.setattr(forward, "contract_fingerprints", lambda *_, **__: binding.contracts)
-    monkeypatch.setattr(forward, "read_launchd_service", lambda name, **_: "loaded" if name == label else None)
+    output = "\tprogram = /bin/bash"
+    monkeypatch.setattr(forward, "read_launchd_service", lambda name, **_: output if name == label else None)
     monkeypatch.setattr(forward, "launchd_environments", lambda _: (environment,))
     monkeypatch.setattr(forward, "verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(forward, "launchd_arguments", lambda _: args)
@@ -318,7 +319,7 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
                       retained_names={binding.service})
     assert result[binding.service]["root_present"] is True
     assert result[binding.service]["loaded"] is True
-    assert verified == [(Path(binding.root), binding.tag, binding.commit), (binding, "loaded")]
+    assert verified == [(Path(binding.root), binding.tag, binding.commit), (binding, output)]
 
     monkeypatch.setattr(host, "authorities", lambda _: ({}, set()))
     monkeypatch.setattr(forward, "read_launchd_service", lambda *_, **__: None)
@@ -332,7 +333,17 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     with pytest.raises(CohortError, match="WORKSTATION_RETAINED_PEER_STATE_DRIFT"):
         evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
     monkeypatch.setattr(host, "authorities", lambda _: ({label: True}, set()))
+    monkeypatch.setattr(forward, "read_launchd_service", lambda name, **_: "" if name == label else None)
+    with pytest.raises(CohortError, match="WORKSTATION_RETAINED_PEER_STATE_DRIFT"):
+        evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
+    monkeypatch.setattr(forward, "read_launchd_service", lambda *_, **__: None)
     result = evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip,
                       retained_names={binding.service})
     assert result[binding.service]["loaded"] is False
     assert result[binding.service]["disabled"] is True
+
+    plist_path = directory / f"{label}.plist"
+    definition = plistlib.loads(plist_path.read_bytes())
+    plist_path.write_bytes(plistlib.dumps({**definition, "Program": "/unexpected/bash"}))
+    with pytest.raises(CohortError, match="WORKSTATION_INSTALLED_IDENTITY_UNPROVEN"):
+        evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
