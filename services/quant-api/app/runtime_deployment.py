@@ -278,14 +278,51 @@ def warmup_service(service):
     raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
 
 
-def port_is_ready(service):
-    from urllib.request import urlopen
-    url = 'http://127.0.0.1:8000/api/health' if service == 'api' else 'http://127.0.0.1:5173/'
-    try:
-        with urlopen(url, timeout=1) as response:
-            return response.status == 200
-    except Exception:
+def port_is_ready(binding: ServiceBinding, owner_pid: int) -> bool:
+    """Bind the default port and its response to the active service's child."""
+    from http.client import HTTPConnection, HTTPException
+
+    from app.runtime_identity import command_result, file_snapshot
+
+    if binding.service not in {'api', 'web'} or type(owner_pid) is not int or owner_pid <= 0:
         return False
+    is_api = binding.service == 'api'
+    root = Path(binding.root)
+    port = 8000 if is_api else 5173
+    limit = 1024 * 1024
+    def owned_listener() -> str | None:
+        listener = command_result(['/usr/sbin/lsof', '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'], root=root)
+        child = listener.stdout.strip()
+        if listener.returncode or not re.fullmatch(r'[1-9][0-9]*', child):
+            return None
+        parent = command_result(['/bin/ps', '-p', child, '-o', 'ppid='], root=root)
+        if parent.returncode or parent.stdout.strip() != str(owner_pid):
+            return None
+        return child
+
+    client = HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        child = owned_listener()
+        if child is None:
+            return False
+        client.request('GET', '/api/health' if is_api else '/')
+        response = client.getresponse()
+        if response.status != 200:
+            return False
+        body = response.read(limit + 1)
+        if len(body) > limit:
+            return False
+        if is_api:
+            data = json.loads(body)
+            matched = (isinstance(data, dict) and data.get('status') == 'ok'
+                       and data.get('service') == 'guiyi-quant-api' and data.get('version') == binding.tag[1:])
+        else:
+            matched = body == file_snapshot(root / 'apps/quant-web/dist/index.html', limit=limit)[0]
+        return matched and owned_listener() == child
+    except (OSError, ValueError, HTTPException):
+        return False
+    finally:
+        client.close()
 
 
 def _run_port_service(service):
@@ -302,15 +339,22 @@ def _run_port_service(service):
                    '--host', '127.0.0.1', '--port', '8000', '--workers', '1', '--no-access-log']
     else:
         command = ['/opt/homebrew/bin/node', str(PROJECT_ROOT / 'apps/quant-web/node_modules/vite/bin/vite.js'),
-                   'preview', str(PROJECT_ROOT / 'apps/quant-web'), '--host', '127.0.0.1', '--port', '5173']
+                   'preview', str(PROJECT_ROOT / 'apps/quant-web'), '--host', '127.0.0.1', '--port', '5173', '--strictPort']
     def run(owner):
         owner.assert_owned()
         child = subprocess.Popen(command, cwd=PROJECT_ROOT)
+        binding = None
+        next_probe = 0.0
         try:
             while child.poll() is None and not stopped and not owner.should_drain():
                 owner.assert_owned()
-                if port_is_ready(service):
-                    owner.mark_ready({'http_ready': True})
+                if monotonic() >= next_probe:
+                    binding = binding or resolve_service_binding(service)
+                    if binding is not None and port_is_ready(binding, os.getpid()):
+                        owner.mark_ready({'http_ready': True})
+                    else:
+                        owner.mark_not_ready({'http_ready': False})
+                    next_probe = monotonic() + 3
                 sleep(0.1)
             if child.poll() is not None and not stopped:
                 raise DeploymentError('PORT_SERVICE_EXITED')
@@ -447,9 +491,8 @@ class LaunchdBackend:
                         and owner_process_matches(state, candidate)
                         and progress_reached(observation_progress(service), self.boundaries[service],
                                              service=service, proof=state.get('proof'))
-                        and (service not in {'api', 'web'} or port_is_ready(service))):
-                    if operational_mode is None or monotonic() < deadline:
-                        return True
+                        and (service not in {'api', 'web'} or port_is_ready(candidate, state.get('pid')))):
+                    return monotonic() < deadline
             sleep(0.1)
         return False
 

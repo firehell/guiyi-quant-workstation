@@ -4093,7 +4093,7 @@ class ForwardRecoveryHost(CohortHost):
                         proof=state.get("proof"),
                     ):
                         reason = "progress_pending"
-                    elif name in {"api", "web"} and not port_is_ready(name):
+                    elif name in {"api", "web"} and not port_is_ready(new.services[name], state.get("pid")):
                         reason = "http_unavailable"
                     if reason is not None:
                         _verification_substep(

@@ -119,7 +119,7 @@ API/Web 配套影响；未知依赖按全服务受影响。v1 对共享合同只
 后两项只交接受影响的服务。候选使用临时 label，最多 120 秒纯读取/计算预热。
 旧版停止领取，最多 10 秒收尾并释放 OS 独占锁；超时取消，旧版恢复领取。
 候选取得新代次后，从原提交进度续接。现场核对 plist、loaded PID/env、心跳、实际 ready、冻结输入边界与消费进度；
-API/Web 还读回 HTTP。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
+API/Web 还核对默认端口由已验证 owner 的子进程独占监听，API 读回发布版本，Web 对照构建的首页字节。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
 采集器本身的交接仍限于权威休息段、实际 pending=0 与 source cursor=tail。
 API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live/Alert/Reference。
 

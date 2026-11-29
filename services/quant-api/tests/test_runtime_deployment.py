@@ -193,3 +193,57 @@ def test_empty_interrupted_journal_is_not_absent(monkeypatch):
     monkeypatch.setattr(d, '_read', lambda path: {})
     with pytest.raises(d.DeploymentError, match='RECOVERY_READBACK_REQUIRED'):
         d.assert_no_unknown_deployment()
+
+
+@pytest.mark.parametrize(("service", "listener", "parent", "body", "expected"), [
+    ("api", "702", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', True),
+    ("api", "702", "999", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', False),
+    ("api", "702\n703", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.3"}', False),
+    ("api", "702", "701", b'{"service":"guiyi-quant-api","status":"ok","version":"1.2.2"}', False),
+    ("web", "702", "701", b'<html>expected artifact</html>', True),
+    ("web", "702", "701", b'<html>old content</html>', False),
+    ("web", "702/703", "701", b'<html>expected artifact</html>', False),
+])
+def test_default_port_response_belongs_to_exact_owner(
+    tmp_path, monkeypatch, service, listener, parent, body, expected,
+):
+    from http import client
+    from types import SimpleNamespace
+
+    from app import runtime_deployment as deployment, runtime_identity
+
+    index = tmp_path / 'apps/quant-web/dist/index.html'
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b'<html>expected artifact</html>')
+    binding = SimpleNamespace(service=service, root=str(tmp_path.resolve()), tag='v1.2.3')
+    expected_port = 8000 if service == 'api' else 5173
+    expected_path = '/api/health' if service == 'api' else '/'
+
+    listeners = iter(listener.split('/')) if '/' in listener else None
+
+    def command(arguments, *, root):
+        assert root == tmp_path.resolve()
+        if arguments[0] == '/usr/sbin/lsof':
+            assert f'-iTCP:{expected_port}' in arguments
+            return SimpleNamespace(returncode=0, stdout=next(listeners) if listeners else listener)
+        assert arguments == ['/bin/ps', '-p', arguments[2], '-o', 'ppid=']
+        assert arguments[2] in {'702', '703'}
+        return SimpleNamespace(returncode=0, stdout=parent)
+
+    class Probe:
+        def __init__(self, host, port, timeout):
+            assert (host, port, timeout) == ('127.0.0.1', expected_port, 2)
+
+        def request(self, method, path):
+            assert parent == '701' and listener.split('/')[0] == '702'
+            assert (method, path) == ('GET', expected_path)
+
+        def getresponse(self):
+            return SimpleNamespace(status=200, read=lambda _limit: body)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(runtime_identity, 'command_result', command)
+    monkeypatch.setattr(client, 'HTTPConnection', Probe)
+    assert deployment.port_is_ready(binding, 701) is expected
