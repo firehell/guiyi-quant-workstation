@@ -1580,7 +1580,7 @@ def test_closed_product_final_bar_completes_all_derived_while_another_product_tr
     from app.services import newow_backtest_eod
 
     triggers = []
-    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "after_market_isolated")
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
     monkeypatch.setattr(newow_backtest_eod, "reconcile_publications", lambda *_: triggers.append("live"))
     module = importlib.import_module("app.market_data.live_market")
     day = date(2025, 1, 2)

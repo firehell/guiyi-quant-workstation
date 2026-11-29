@@ -53,7 +53,7 @@ def test_invalid_or_retired_queries_do_not_compute(query, code, monkeypatch):
 
 
 def test_isolated_reference_mode_disallows_interactive_recompute(monkeypatch):
-    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "after_market_isolated")
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
     app = FastAPI()
     app.add_api_route("/historical-chart", workstation_historical_chart)
     response = TestClient(app).get("/historical-chart?product=rb&strategy=trend&frequency=1d")
