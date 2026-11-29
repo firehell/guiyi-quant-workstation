@@ -54,6 +54,18 @@ def price_after(minutes, known_at, leg):
                 whole_leg_possible=bool(earlier_lot_counts(None, envelope, lots, totals)))
 
 
+def invalidation_clocks(event, bars, opposing, *, side, through, segment_contains_end):
+    """Find the first reset and opposing confirmation within the same completed segment."""
+    boundary = event["boundary"]
+    when, available = event["confirmed_at"], event["available_at"]
+    reset = next((b.end for b in bars if when < b.end <= through and segment_contains_end(b.end)
+                  and (b.close <= boundary if side == "LONG" else b.close >= boundary)), None)
+    opposite = next((row["confirmed_at"] for row in opposing
+                     if available <= row["available_at"] and row["confirmed_at"] <= through
+                     and segment_contains_end(row["confirmed_at"])), None)
+    return reset, opposite
+
+
 def analyze(series, *, start, cut, band, side, leg, variants=None):
     lower, upper = band
     approach, other_side = ("BELOW", "SHORT") if side == "LONG" else ("ABOVE", "LONG")
@@ -75,13 +87,10 @@ def analyze(series, *, start, cut, band, side, leg, variants=None):
             gate = touch.end + US if retained else None
             first_reset = first_opposite = None
             if retained:
-                boundary = event["boundary"]
-                first_reset = next((b.end for b in series[confirm]
-                                    if when < b.end <= touch.end and segments.get(b.end) == segment
-                                    and (b.close <= boundary if side == "LONG" else b.close >= boundary)), None)
-                first_opposite = next((op["confirmed_at"] for op in opposing
-                                       if available <= op["available_at"] <= gate
-                                       and segments.get(op["confirmed_at"]) == segment), None)
+                first_reset, first_opposite = invalidation_clocks(
+                    event, series[confirm], opposing, side=side, through=touch.end,
+                    segment_contains_end=lambda end: segments.get(end) == segment,
+                )
             events.append(event | dict(
                 relation=relation, segment_start=segment, segment_first_touch=touch.end if touch else None,
                 in_band=relation == "INSIDE", pre_touch_arm=armed, touch_known_at=gate,
