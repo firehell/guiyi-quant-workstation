@@ -37,6 +37,7 @@ from app.runtime_identity import (
     launchd_environments,
     read_command,
     read_launchd_service,
+    verify_loaded_service,
 )
 from app.runtime_market_direct_start import MarketDirectStartHost
 from app.runtime_workstation_schema import verify_installed_schema
@@ -138,7 +139,8 @@ class WorkstationHost(MarketDirectStartHost):
             output = read_launchd_service(label, root=root)
             require(bool(output) == (label in loaded), "WORKSTATION_LAUNCHD_READBACK_DRIFT")
             if retained:
-                require(bool(output) == binding.enabled, "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
+                require(bool(output) == binding.enabled and disabled.get(label) is not binding.enabled,
+                        "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             env = {
                 "GUIYI_PROJECT_ROOT": binding.root,
                 "GUIYI_RUNTIME_COMMIT": binding.commit,
@@ -154,10 +156,21 @@ class WorkstationHost(MarketDirectStartHost):
                     and all(plist.get("EnvironmentVariables", {}).get(k) == v for k, v in env.items()),
                     "WORKSTATION_INSTALLED_IDENTITY_UNPROVEN",
                 )
+                if retained and not binding.enabled:
+                    require(disabled.get(label) is True or plist.get("Disabled") is True,
+                            "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             require(raw is not None or not binding.enabled and output is None, "WORKSTATION_PLIST_MISSING")
             if output:
                 self._assert_old_job_idle(binding, output)
-                require(same_declarations(output, env), "WORKSTATION_LOADED_IDENTITY_UNPROVEN")
+                if retained:
+                    verify_loaded_service(output, root=oldroot, commit=binding.commit, allow_idle=True)
+                    scopes = [scope for scope in launchd_environments(output)
+                              if scope.get("GUIYI_PROJECT_ROOT") == binding.root
+                              and scope.get("GUIYI_RUNTIME_COMMIT") == binding.commit]
+                    matches = len(scopes) == 1 and all(scopes[0].get(k) == v for k, v in env.items())
+                else:
+                    matches = same_declarations(output, env)
+                require(matches, "WORKSTATION_LOADED_IDENTITY_UNPROVEN")
             if (self.directory / f"{name}.owner.lock").exists():
                 require(owner_lock_available(name, runtime_dir=self.directory), "WORKSTATION_OWNER_BUSY")
             rows[name] = {

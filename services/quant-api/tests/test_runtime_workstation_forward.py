@@ -304,7 +304,8 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     monkeypatch.setattr(forward, "read_command", lambda arguments, **_: "tag" if "cat-file" in arguments else binding.commit)
     monkeypatch.setattr(forward, "contract_fingerprints", lambda *_, **__: binding.contracts)
     monkeypatch.setattr(forward, "read_launchd_service", lambda name, **_: "loaded" if name == label else None)
-    monkeypatch.setattr(forward, "same_declarations", lambda output, expected: expected == environment)
+    monkeypatch.setattr(forward, "launchd_environments", lambda _: (environment,))
+    monkeypatch.setattr(forward, "verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(forward, "launchd_arguments", lambda _: args)
     verified = []
     monkeypatch.setattr(host, "verify_release", lambda *args: verified.append(args))
@@ -323,3 +324,15 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     monkeypatch.setattr(forward, "read_launchd_service", lambda *_, **__: None)
     with pytest.raises(CohortError, match="WORKSTATION_RETAINED_PEER_STATE_DRIFT"):
         evidence(host, previous, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
+
+    from dataclasses import replace
+
+    disabled_binding = replace(binding, enabled=False)
+    disabled_registry = BindingRegistry(1, {**previous.services, binding.service: disabled_binding})
+    with pytest.raises(CohortError, match="WORKSTATION_RETAINED_PEER_STATE_DRIFT"):
+        evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
+    monkeypatch.setattr(host, "authorities", lambda _: ({label: True}, set()))
+    result = evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip,
+                      retained_names={binding.service})
+    assert result[binding.service]["loaded"] is False
+    assert result[binding.service]["disabled"] is True
