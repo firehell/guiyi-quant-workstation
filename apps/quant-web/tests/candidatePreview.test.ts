@@ -244,7 +244,8 @@ test('candidate server rejects attempts to bind non-loopback', async () => {
   assert.doesNotThrow(() => hook({ server: { host: '127.0.0.1' } }))
 })
 
-test('retired SuBing research is excluded from preview', () => {
+test('retired SuBing research is excluded from preview', async () => {
+  const { previewTarget } = await import('../previewProxy.ts')
   for (const path of ['/api/v1/research/new-subing/profiles', '/api/v1/research/subing-decision/runs']) {
     assert.equal(previewTarget('GET', path), null)
   }

@@ -160,4 +160,4 @@ RQData -> staging + hard validation -> Canonical Parquet
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 
-苏冰唯一现役模型为16品种共享资金 Paper 组合，持续观察与历史回放是同一组合的两种视图。旧独立JM及14品种启动入口退役，原账本和历史研究身份保留；Paper 与快期账户独立且 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。
+苏冰唯一现役模型为16品种共享资金 Paper 组合，持续观察与历史回放是同一组合的两种视图。旧独立JM及14品种启动入口退役，原账本和历史研究身份保留；Paper 与 SimNow 账户独立且 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。

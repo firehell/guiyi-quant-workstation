@@ -155,8 +155,7 @@ test('HTDY and SuBing show actual alerts without reference trades or replay requ
     assert.match(source, /<ObservedAlertRecords/)
   }
   const htdy = detailComponentSource('htdy/HtdyDetailWorkspace')
-  assert.match(htdy, /<HtdySimulationRecords/)
-  assert.match(htdy, /ref<'signals'\|'simulation'>\('signals'\)/)
+  assert.doesNotMatch(htdy, /<HtdySimulationRecords/)
   const records = detailComponentSource('ObservedAlertRecords')
   assert.doesNotMatch(records, /ReferenceTradePanel|v-if="strategy !== 'subing-reference'"/)
   assert.match(records, /实际观察／预警记录/)
