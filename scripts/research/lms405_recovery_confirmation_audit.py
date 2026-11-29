@@ -59,6 +59,31 @@ def strict_runs(minutes, edge, side):
     return runs
 
 
+def carried_crossings(minutes, edge, side):
+    """Keep a witnessed crossing only through a new segment opening beyond the edge."""
+    runs = strict_runs(minutes, edge, side)
+    previous = witness = segment_start = None
+    preceding_count = 0
+    carried = {}
+    for bar in minutes:
+        if previous is None or previous.end != bar.start:
+            segment_start = bar.start
+            if preceding_count < 2 or not beyond(bar.open, edge, side):
+                witness = None
+        previous = bar
+        run = runs.get(bar.end)
+        if run is None:
+            witness, preceding_count = None, 0
+            continue
+        preceding_count = run["close_count"]
+        if run["fresh_crossing_known_at"] is not None:
+            witness = run["fresh_crossing_known_at"]
+        if witness is not None and preceding_count >= 2:
+            carried[bar.end] = dict(witness_at=witness, segment_start=segment_start,
+                                    from_prior_segment=witness < segment_start)
+    return carried
+
+
 def edge_candidates(minutes, events, edge, side):
     runs = strict_runs(minutes, edge, side)
 

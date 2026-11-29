@@ -1,0 +1,15 @@
+{
+  "version": "lms405-short-recovery-enrollment-v1",
+  "baseline_commit": "9a708f9c5f6461da0baa793a16eeb13f3210fcef",
+  "frozen_at": "2026-11-29T22:25:18+08:00",
+  "selection": "优先整个合约未见于 LMS 开发、拟合和回放。固定 11 月第 2 个周四下午第一个完整日盘连续段首 35 根完成 1m。CU、FU 均在现役数据品种清单。按品种代码排序选择两个未见输入物理月，分别选铜次月与燃油次年 1 月活跃交割习惯对应月份。未根据行情走势、候选或作者动作筛选。CF2701 虽有事前作者来源，但旧铁矿跨版本研究的 market 栏已纳入，出列。CJ2701 来源讲原空防守，甲醇 MA2610 来源为原多镜像，出列。",
+  "primary": {"contract": "CU2612", "trading_day": "2026-11-12", "anchor_day": "2026-11-11", "session": "DAY", "start": "2026-11-12T13:30:00+08:00", "cutoff_exclusive": "2026-11-12T14:05:00.000002+08:00"},
+  "fallback_on_exact_data_failure_only": {"contract": "FU2701", "trading_day": "2026-11-12", "anchor_day": "2026-11-11", "session": "DAY", "start": "2026-11-12T13:30:00+08:00", "cutoff_exclusive": "2026-11-12T14:05:00.000002+08:00"},
+  "anchor_policy": "先仅通过 MDS 读取该实月 anchor_day 对应已完成 1d 的收盘定为唯一近沿。用该既有事实构造独立、同用途、未获实账许可的条件计划。取 anchor_day 18:00 为保守研究已知时钟，观察日 15:00 为计划截止。先记下该量及身份并哈希材料化 JSON，再读目标交易日行情。该价位只测试通用逻辑，不主张作者用了这个锚点。",
+  "position_policy": "显式假设原空 2、专属保护多 2、另有独立 M 多 1，三种归属从窗口开始前可知。窗口前一天 18:00 为假设前像可知时钟。作者版本、账户、动作、单独许可均未知。",
+  "signal_policy": "短向 1→1 和 5→1 KeyBar 研究近似，母、形态、确认均严格在当前计划和仓位可知后并落入同一连续窗。FRESH_IN_SEGMENT，在窗口内观察当前严格低于近沿的连续收盘轮，必须有新穿越且至少两根连续收盘。完成线收盘标签后 1 微秒可知，只使用严格早于判断时刻的信息。候选最迟下一根理论 1m 的可知时刻到期，且不越连续段、请求或计划到期。同日继承只在显式另配 WITNESSED_SAME_PLAN 时允许。本样本规则不切换。",
+  "coverage_policy": "要求精确实月、日期、权威会话与 1m/5m 覆盖，聚合一致。若主样本缺权限或覆盖，记原失败再试预设候补。候选为零或方向不符都不得换样。",
+  "searched_development_sets": ["9a708f9c5、当前工作区及 git log --all 的 LMS scripts/research、tests/lms405、docs/research/lms405", "既往 output/lms* 的 JSON/CSV/Markdown，包括分钟恢复、解锁、旧价位/仓位恢复、可见锁回放、计划驱动回放"],
+  "prior_recovery_development_contracts": ["JM2601", "JM2605", "JM2609", "JM2701", "SH2609", "SH2701", "I2701", "V2605", "V2609", "V2701", "RU2609", "RU2701", "FG2609", "FG2701", "SA2609", "SA2701", "OI2609", "OI2701", "TA2609", "TA2701"],
+  "other_roles_scope": "开发标签指仓库及本地 LMS 产物可检出的角色；产品铜和燃油在通用数据与其他研究中已见，不等于同一实月参与 LMS 恢复开发。作者对照由单独的来源检索补证，不得用于改变此次样本和参数。"
+}

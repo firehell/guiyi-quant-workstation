@@ -23,7 +23,7 @@ from lms405_pre_touch_protection import analyze
 from lms405_protection_lot_timing import verified_json
 from lms405_protection_timeframes import VARIANTS, read_window
 from lms405_public_plan_roles import load_source
-from lms405_recovery_confirmation_audit import edge_candidates
+from lms405_recovery_confirmation_audit import carried_crossings, edge_candidates, strict_runs
 from lms405_right_side_study import ONE, US
 from lms405_sh_lock_lifecycle import NIGHT_RANGE, OLD_RANGE, completed, digest, signals
 from lms405_sh_protection_replacement import LIFECYCLE, LIFECYCLE_SHA
@@ -44,6 +44,8 @@ RIGHT_ENTRY_ROUTES = frozenset({"BREAK_THEN_SIGNAL", "BREAK_PRESSURE_THEN_SIGNAL
 ENTRY_ROUTES = RIGHT_ENTRY_ROUTES | {"IN_BAND_SIGNAL", "DO_NOT_CHASE"}
 COUNTER_M_ENTRY_ROUTES = frozenset({"BREAK_THEN_SIGNAL", "DO_NOT_CHASE"})
 EXIT_ROLES = frozenset({"DIRECTIONAL_TARGET", "ADVERSE_EXIT"})
+
+RECOVERY_PRICE_POLICIES = frozenset({"STARTS_BEYOND", "FRESH_IN_SEGMENT", "WITNESSED_SAME_PLAN"})
 
 
 @dataclass(frozen=True)
@@ -418,6 +420,29 @@ class _CounterMTargetCarry:
     band: tuple[Decimal, Decimal]
     known_at: datetime
     bar_sha256: str
+
+
+def recovery_price_candidate(minutes, events, edge, side, policy):
+    runs = strict_runs(minutes, edge, side)
+    carried = carried_crossings(minutes, edge, side) if policy == "WITNESSED_SAME_PLAN" else {}
+    for event in events:
+        end = event["confirmed_at"]
+        run = runs.get(end)
+        if run is None or run["close_count"] < 2:
+            continue
+        if policy == "WITNESSED_SAME_PLAN":
+            evidence = carried.get(end)
+            if evidence is None:
+                continue
+        else:
+            witness = run["fresh_crossing_known_at"]
+            if policy == "FRESH_IN_SEGMENT" and witness is None:
+                continue
+            evidence = dict(witness_at=witness, from_prior_segment=False)
+        if evidence["witness_at"] is not None and evidence["witness_at"] >= event["available_at"]:
+            continue
+        return event | {"recovery_price_evidence": evidence}
+    return None
 
 
 def market_request(*, session, market, version, seed, revision, trading_day, start, cutoff, request_expires_at,
