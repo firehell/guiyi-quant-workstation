@@ -522,6 +522,17 @@ def run_scheduled(
     }
 
 
+def _runtime_environment_matches(environments, binding, *, formal_tick, profile):
+    overrides = {"GUIYI_RUNTIME_DIR", "DATABASE_URL", "REDIS_URL",
+                 "GUIYI_CANONICAL_DATA_ROOT", "GUIYI_MARKET_SOURCE"}
+    expected = str(profile) if formal_tick else None
+    if any(env.keys() & overrides or env.get("GUIYI_RUNTIME_ENV", expected) != expected for env in environments):
+        return False
+    return any(env.get("GUIYI_RUNTIME_TAG") == binding.tag
+               and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
+               and env.get("GUIYI_RUNTIME_ENV") == expected for env in environments)
+
+
 def run_runtime_scheduled(manager) -> dict:
     """Launchd composition bound to the current exact Runtime release."""
     from app.core.env import PROJECT_ROOT
@@ -537,6 +548,7 @@ def run_runtime_scheduled(manager) -> dict:
         require_formal_tick_binding,
     )
     from app.redis_connections import get_redis_connection
+    from app.runtime_handover import runtime_directory
 
     formal_tick = formal_tick_requested()
     updater = build_after_market_updater(manager, failure_notification=False, late_recovery=formal_tick)
@@ -566,13 +578,9 @@ def run_runtime_scheduled(manager) -> dict:
             if (output is None or launchd_arguments(output) != authorized_program_arguments(binding, Path.home())
                     or re.findall(r"^\tprogram = (.+)$", output, re.MULTILINE) != ["/bin/bash"]):
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
-            environments = launchd_environments(output)
-            overrides = {"GUIYI_RUNTIME_ENV", "GUIYI_RUNTIME_DIR", "DATABASE_URL", "REDIS_URL",
-                         "GUIYI_CANONICAL_DATA_ROOT", "GUIYI_MARKET_SOURCE"}
-            if (any(env.keys() & overrides for env in environments)
-                    or not any(env.get("GUIYI_RUNTIME_TAG") == binding.tag
-                               and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
-                               for env in environments)):
+            if not _runtime_environment_matches(launchd_environments(output), binding,
+                                                formal_tick=formal_tick,
+                                                profile=runtime_directory() / "market-tick.env"):
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
             _verify_loaded_service(
                 output, root=root, commit=binding.commit,

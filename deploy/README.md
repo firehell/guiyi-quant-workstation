@@ -400,6 +400,26 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 
 ### 休市窗口整组发布
 
+现役 57 品种 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
+`install-local-services.sh --plan-tick-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
+使用项目锁安装 API 依赖后，安装锁定的 Quant Core wheel，并运行 `scripts/ops/macos/build-market-foundation.sh`
+校验并安装 VeighNa EventEngine 的锁定 wheel 和构建正式行情 Web。
+预检读取注册表、Catalog、Redis、归档、牛哇只读账号及回测队列，只输出 15 分钟有效的计划。
+计划固定六项常驻服务及盘后、晚到恢复、周审计、日志轮转四项日历任务。
+`home-projection` 的绑定一同迁入目标发布树并保持关闭。Paper 与柜台宿主沿用各自的绑定和配置。
+
+获准切换后，`--apply-tick-cohort --plan <absolute-plan>` 在休市窗口内确认旧进程退出，
+校验原始 Tick V2 日志、源和 completed 的身份索引及 Live、Alert 两个 ACK。
+当前 57 品种订阅由 Catalog 的当日 rank1 确认。退役 RS 前留下的 58 品种日志只在原订阅和完整日志一致时接受。
+发现截断、积压、未知混合日志、待提交告警或日历即将触发时停止。注册表一次提交所有绑定，消费者就绪后启动 Feed，
+最后恢复定时注册。首次自然行情、盘后归档和提醒仍按各自的业务证据验收。
+
+异常时先执行 `--read-tick-cohort --plan <absolute-plan>`。精确旧注册表允许
+`--restore-tick-cohort` 读取本次原始定义和停驻记录后恢复。精确新注册表仅使用 `--resume-tick-cohort`
+核对已有进程并向前完成。定义或启动请求无法读回、边界已移动或注册表未知时保留现场。
+旧发布树须等现役绑定与恢复引用解除。此前 Web/API 若使用独立候选 label，核对其卸载和禁用状态，
+按原始 plist 校验值封存旧定义，再按发布工作树清理入口逐棵核对。
+
 当待发布共享合同改变、不能与旧消费者并行时，使用 `install-local-services.sh --plan-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>` 冻结整组计划，再用 `--apply-cohort-plan --plan <absolute-plan>` 单次执行。
 
 Market 跨 Redis 交接前，可在候选代码所在 macOS 宿主运行
