@@ -156,8 +156,9 @@ class WorkstationHost(MarketDirectStartHost):
                     and all(plist.get("EnvironmentVariables", {}).get(k) == v for k, v in env.items()),
                     "WORKSTATION_INSTALLED_IDENTITY_UNPROVEN",
                 )
-                if retained and not binding.enabled:
-                    require(disabled.get(label) is True or plist.get("Disabled") is True,
+                if retained:
+                    effective_disabled = disabled.get(label, plist.get("Disabled", False))
+                    require(type(effective_disabled) is bool and effective_disabled == (not binding.enabled),
                             "WORKSTATION_RETAINED_PEER_STATE_DRIFT")
             require(raw is not None or not binding.enabled and output is None, "WORKSTATION_PLIST_MISSING")
             if output:
