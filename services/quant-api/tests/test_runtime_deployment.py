@@ -352,6 +352,24 @@ def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_pat
     dotenv.chmod(0o600)
     with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
         deployment._formal_backtest_path(binding)
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding, for_bundle_update=True)
+    dotenv.write_text('# No store or HOME override\n')
+    assert deployment._formal_backtest_path(binding, for_bundle_update=True) == (
+        home / '.local/state/guiyi/backtest-center/research.sqlite3'
+    )
+    market_env = directory / 'market-tick.env'
+    market_env.write_text('# guiyi-market-source: rqdata_tick\n')
+    market_env.chmod(0o600)
+    monkeypatch.setattr(runtime_identity, 'launchd_environments',
+                        lambda _output: ({'GUIYI_RUNTIME_ENV': str(market_env)},))
+    assert deployment._formal_backtest_path(binding, for_bundle_update=True) == (
+        home / '.local/state/guiyi/backtest-center/research.sqlite3'
+    )
+    market_env.write_text('# guiyi-market-source: rqdata_tick\nGUIYI_BACKTEST_STORE=other.sqlite3\n')
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding, for_bundle_update=True)
+    monkeypatch.setattr(runtime_identity, 'launchd_environments', lambda _output: ({},))
     dotenv.unlink()
     project_env.write_text('# legacy application configuration\n')
     assert deployment._formal_backtest_path(binding) is None

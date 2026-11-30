@@ -93,6 +93,16 @@ services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings instal
 services/quant-api/.venv/bin/python -I -B -m app.api.workstation_settings read
 ```
 
+正式 API 和盘后服务部署支持数据包锁的代码后，既有 18:05 盘后任务在正式归档成功后
+单独执行 Plus 包更新。目标由回测准入品种的当天主力映射产生。回测任务锁空闲且隔离包
+读回通过后才切换正式 `bundle`，上一份保留为同级 `.guiyi-plus-previous`。
+盘后日志的 `plus_bundle` 字段记录独立结果，主归档状态依旧由 Market 自己决定。
+补跑使用当前盘后发布目录和同一套正式 Market 环境，先运行只读预案，再按需要加 `--apply`。
+
+```bash
+services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM-DD
+```
+
 ## 按服务连续交接
 
 新增稳定目录 `~/Library/Application Support/GuiyiQuant/service-bindings.json` 是启用新拓扑后的唯一身份入口。

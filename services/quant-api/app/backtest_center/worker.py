@@ -21,6 +21,7 @@ from time import monotonic, sleep
 from .errors import ExpiryInterrupted
 from .contracts import EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
 from .codec import digest, encode
+from .plus_bundle_access import bundle_access
 from .provenance import code_digest
 from .store import RunStore
 
@@ -275,21 +276,29 @@ class Worker:
 
         self.store.recover()
         while not self.stopping.is_set():
-            advance_experiments(self.store)
-            run = self.store.claim()
-            if run is None:
-                self.stopping.wait(0.25)
-                continue
             try:
-                self._execute(run, fd)
-            except ExpiryInterrupted as exc:
-                self.store.finish_stopped(run["run_id"], exc.code, interruption=exc.evidence)
+                with bundle_access(self.settings.bundle_path()) as bundle_fds:
+                    advance_experiments(self.store)
+                    run = self.store.claim()
+                    if run is not None:
+                        self._execute_claimed(run, fd, bundle_fds)
+                        continue
             except BacktestError as exc:
-                self.store.finish_stopped(run["run_id"], exc.code)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                self.store.finish_stopped(run["run_id"], "BACKTEST_ENGINE_PROCESS_ERROR")
+                if exc.code != "PLUS_BUNDLE_BUSY":
+                    log.error("%s", exc.code)
+            self.stopping.wait(0.25)
 
-    def _execute(self, run, fd):
+    def _execute_claimed(self, run, fd, bundle_fds):
+        try:
+            self._execute(run, fd, bundle_fds)
+        except ExpiryInterrupted as exc:
+            self.store.finish_stopped(run["run_id"], exc.code, interruption=exc.evidence)
+        except BacktestError as exc:
+            self.store.finish_stopped(run["run_id"], exc.code)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.store.finish_stopped(run["run_id"], "BACKTEST_ENGINE_PROCESS_ERROR")
+
+    def _execute(self, run, fd, bundle_fds=()):
         run_id = run["run_id"]
         config = RunConfig.model_validate(run["config"])
         code = admission_code(config)
@@ -336,7 +345,7 @@ class Worker:
                 cwd=scratch,
                 env={"PATH": os.defpath, **{name: os.environ[name] for name in _ENV if name in os.environ}},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                start_new_session=True, pass_fds=(fd,),
+                start_new_session=True, pass_fds=(fd, *bundle_fds),
             )
             try:
                 snapshot = self._monitor(process, scratch, run_id, expected, submitted, config.contract)

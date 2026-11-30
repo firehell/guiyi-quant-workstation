@@ -450,7 +450,7 @@ def _quiet_backtest_port(path: Path):
             raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
 
 
-def _formal_backtest_path(binding: ServiceBinding) -> Path | None:
+def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = False) -> Path | None:
     from app.private_settings import literal_settings, read_private_settings_content
     from app.runtime_identity import launchd_environments, read_launchd_service
 
@@ -460,6 +460,12 @@ def _formal_backtest_path(binding: ServiceBinding) -> Path | None:
         raise DeploymentError('PREVIOUS_SERVICE_IDENTITY_UNPROVEN')
     environments = launchd_environments(output)
     project_env = directory / 'project.env'
+    if for_bundle_update:
+        declared = {env['GUIYI_RUNTIME_ENV'] for env in environments if 'GUIYI_RUNTIME_ENV' in env}
+        if len(declared) > 1 or not declared <= {str(project_env), str(directory / 'market-tick.env')}:
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+        if declared:
+            project_env = Path(declared.pop())
     permitted = {'HOME': str(home), 'GUIYI_RUNTIME_DIR': str(directory),
                  'GUIYI_RUNTIME_ENV': str(project_env)}
     if any(env.get(key, expected) != expected for env in environments for key, expected in permitted.items()):
@@ -474,8 +480,9 @@ def _formal_backtest_path(binding: ServiceBinding) -> Path | None:
     if (not marked and not declared
             and settings.get('GUIYI_MARKET_SOURCE', fallback_settings.get('GUIYI_MARKET_SOURCE')) != 'rqdata_tick'):
         return None
-    if (os.path.lexists(dotenv) or settings.get('HOME', str(home)) != str(home)
-            or 'GUIYI_BACKTEST_STORE' in settings or any('GUIYI_BACKTEST_STORE' in env for env in environments)):
+    if ((os.path.lexists(dotenv) and not for_bundle_update)
+            or any(values.get('HOME', str(home)) != str(home) or 'GUIYI_BACKTEST_STORE' in values
+                   for values in (settings, fallback_settings, *environments))):
         raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
     return _default_backtest_path(home)
 

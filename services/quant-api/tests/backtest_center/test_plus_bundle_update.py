@@ -1,0 +1,196 @@
+from contextlib import nullcontext
+from datetime import UTC, date, datetime, timedelta
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from app.backtest_center import plus_bundle_daily as daily, plus_bundle_update as updater
+from app.backtest_center.errors import BacktestError
+from app.backtest_center.plus_bundle_access import bundle_access
+from app.backtest_center.store import RunStore
+from app.backtest_center.worker import Settings
+from app.market_data.after_market import AfterMarketResult, _evidence_hash
+from app.market_data.aggregation import SessionWindow
+from app.runtime_entry import run_after_market
+
+
+DAY = date(2026, 11, 30)
+END = datetime(2026, 11, 30, 7, tzinfo=UTC)
+TARGETS = {"FU2701": (END,)}
+
+
+def test_selection_follows_formal_rank1_and_rejects_missing_proof(monkeypatch, tmp_path):
+    monkeypatch.setattr(daily, "load_operational_products", lambda: ("fu", "rb"))
+    ranks = {"fu": "FU2701", "rb": "RB2701"}
+    manager = SimpleNamespace(
+        catalog=SimpleNamespace(main_map=lambda product, start, end:
+                                [SimpleNamespace(contract=ranks[product])] if product in ranks else []),
+        coverage=SimpleNamespace(contract_session_windows=lambda key, day:
+                                 (SessionWindow(END - timedelta(minutes=1), END),)),
+    )
+    proofs = []
+
+    def retained(root, **kwargs):
+        proofs.append(kwargs)
+        return {} if kwargs["formal_rank1_sha256"] == _evidence_hash(ranks) else None
+
+    monkeypatch.setattr(daily, "retained_cleanup_receipt", retained)
+    assert daily._targets(manager, tmp_path, DAY, END) == TARGETS
+    assert proofs[-1]["products"] == ("fu", "rb")
+    ranks["fu"] = "FU2705"
+    assert daily._targets(manager, tmp_path, DAY, END) == {"FU2705": (END,)}
+    monkeypatch.setattr(daily, "retained_cleanup_receipt", lambda *args, **kwargs: None)
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_ARCHIVE_UNAVAILABLE"):
+        daily._targets(manager, tmp_path, DAY, END)
+    del ranks["fu"]
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_RANK1_UNAVAILABLE"):
+        daily._targets(manager, tmp_path, DAY, END)
+
+
+@pytest.mark.parametrize(
+    ("market_status", "error", "expected_calls"),
+    [("passed", None, [DAY]), ("skipped", "NON_TRADING_DAY", []), ("failed", "RQDATA_NOT_READY", [])],
+)
+def test_only_supervised_success_dispatches_plus_and_preserves_market_result(
+    monkeypatch, tmp_path, market_status, error, expected_calls,
+):
+    calls = []
+    market = AfterMarketResult(market_status, DAY, 1, error)
+    monkeypatch.setattr(daily, "run_daily_bundle", lambda day, **kwargs: calls.append(day) or {
+        "status": "failed", "error_code": "PLUS_BUNDLE_DOWNLOAD_FAILED",
+    })
+    adapters = {
+        "session_factory": nullcontext,
+        "manager_factory": lambda session: None,
+        "after_market_factory": lambda manager, **kwargs: SimpleNamespace(
+            archive_root=tmp_path, run=lambda: market,
+        ),
+        "failure_notification": True,
+    }
+    assert "plus_bundle" not in run_after_market(**adapters)
+    outcome = run_after_market(**adapters, schedule_plus_bundle=True)
+    assert calls == expected_calls
+    assert outcome["status"] == market_status
+    assert outcome["plus_bundle"]["status"] == ("failed" if expected_calls else "skipped")
+
+
+@pytest.fixture
+def update_setup(monkeypatch, tmp_path):
+    if sys.platform != "darwin":
+        pytest.skip("Mac bundle clone and exchange")
+    root = tmp_path.resolve()
+    bundle = root / "bundle"
+    bundle.mkdir()
+    (bundle / "h5").mkdir()
+    (bundle / "original").write_text("prior")
+    bin_path = root / "bin"
+    bin_path.mkdir()
+    python = bin_path / "python"
+    python.symlink_to(sys.executable)
+    sdk = bin_path / "rqsdk"
+    sdk.touch(mode=0o700)
+    settings = Settings(root / "runs.db", python, bundle)
+    checked = []
+
+    def readback(python_path, path, day, targets):
+        assert python_path == python and day == DAY and targets == TARGETS
+        if not (path / "fresh").exists():
+            raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+        return {"FU2701": 1}
+
+    def populate(sdk_path, stage, contracts, env):
+        assert sdk_path == sdk and contracts == ("FU2701",)
+        (stage / "bundle" / "original").write_text("revised")
+        (stage / "bundle" / "fresh").touch()
+        assert (bundle / "original").read_text() == "prior"
+
+    monkeypatch.setattr(updater, "_readback", readback)
+    monkeypatch.setattr(updater, "_sdk", populate)
+    monkeypatch.setattr(updater, "_DRAIN_TIMEOUT", 0)
+    return settings, bundle, checked, lambda: updater.update_bundle(
+        settings, DAY, TARGETS, license_value="test-only", recheck_targets=lambda: checked.append(True),
+    )
+
+
+def test_atomic_publication_retains_previous_bundle_and_repeat_skips_sdk(update_setup):
+    _, bundle, checked, update = update_setup
+    previous_inode = bundle.stat().st_ino
+    assert update() == {"changed": True, "minute_counts": {"FU2701": 1}, "rollback_at_expected_path": True}
+    backup = bundle.with_name(updater._BACKUP)
+    assert (bundle / "original").read_text() == "revised"
+    assert backup.stat().st_ino == previous_inode
+    assert (backup / "original").read_text() == "prior"
+    assert update() == {"changed": False, "minute_counts": {"FU2701": 1}}
+    assert checked == [True]
+
+
+def test_interrupt_after_exchange_keeps_rollback_copy(update_setup, monkeypatch):
+    _, bundle, _, update = update_setup
+    exchange = updater._exchange
+
+    def interrupted(left, right):
+        exchange(left, right)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(updater, "_exchange", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        update()
+    assert (bundle / "original").read_text() == "revised"
+    previous, = bundle.parent.glob(".guiyi-plus-stage-*/bundle/original")
+    assert previous.read_text() == "prior"
+
+
+@pytest.mark.parametrize("failure", ["sdk", "short_day", "queued_run", "reader", "targets_changed"])
+def test_failure_cannot_publish_or_change_live_bundle(update_setup, monkeypatch, failure):
+    settings, bundle, checked, update = update_setup
+    expected = {
+        "sdk": "PLUS_BUNDLE_DOWNLOAD_FAILED",
+        "short_day": "PLUS_EXECUTION_MINUTE_COVERAGE_MISSING",
+        "queued_run": "PLUS_BUNDLE_BUSY", "reader": "PLUS_BUNDLE_BUSY",
+        "targets_changed": "PLUS_BUNDLE_TARGETS_CHANGED",
+    }[failure]
+    if failure == "sdk":
+        def unavailable(*args):
+            (args[1] / "bundle" / "original").write_text("partial")
+            raise BacktestError(expected)
+        monkeypatch.setattr(updater, "_sdk", unavailable)
+    if failure == "short_day":
+        monkeypatch.setattr(updater, "_sdk", lambda *args: None)
+    if failure == "queued_run":
+        RunStore(settings.path, bundle=bundle).submit("queued", {
+            "product": "fu", "contract": "FU2701",
+            "warmup_start": "2026-11-27", "start": DAY, "end": DAY,
+        })
+    if failure == "targets_changed":
+        publish = updater._publish
+
+        def changed():
+            raise BacktestError(expected)
+
+        monkeypatch.setattr(updater, "_publish", lambda *args: publish(*args[:-1], changed))
+    guard = bundle_access(bundle) if failure == "reader" else nullcontext()
+    with guard, pytest.raises(BacktestError, match=expected):
+        update()
+    assert not checked and not (bundle / "fresh").exists()
+    assert (bundle / "original").read_text() == "prior"
+    assert list(bundle.parent.glob(".guiyi-plus-stage-*")) == []
+
+
+def test_child_keeps_exchange_fenced_after_parent_closes_its_fd(tmp_path):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    with bundle_access(bundle) as fds:
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE, pass_fds=fds,
+        )
+    try:
+        with pytest.raises(BacktestError, match="PLUS_BUNDLE_BUSY"):
+            with bundle_access(bundle, exclusive=True):
+                pytest.fail("publication acquired the child's lock")
+    finally:
+        process.communicate(timeout=10)
+    with bundle_access(bundle, exclusive=True):
+        assert process.returncode == 0
