@@ -497,6 +497,39 @@ class HistoricalReferenceQuery:
                 "expected_through": None, "freshness": "unknown",
             }
 
+    def closed_trades_for_chart(self, stream_id, *, since, through, cutoff, snapshot_token, exit_ids):
+        """Read only the matched clear actions of a persisted Newow chart snapshot."""
+        self._window(since, through, cutoff)
+        if not exit_ids or len(exit_ids) > 8_000:
+            return []
+        with self._factory() as session, readonly_transaction(session, timeout_seconds=30):
+            stream = self._resolve(session, stream_id)
+            strategy = stream.strategy_code.replace("-", "_").removeprefix("newow_")
+            if stream.recording_mode != "historical_replay" or strategy not in {"trend", "oscillation", "main_rise"}:
+                return []
+            snapshot, _, _ = self._snapshot(session, stream, since=since, through=through,
+                                           cutoff=cutoff, encoded=snapshot_token)
+            action, trade = ReferenceActionRow, ReferenceTradeRow
+            matches = session.execute(select(
+                action.source_action_id.label("exit_signal_id"), trade.exit_bar_end, trade.physical_contract,
+                trade.calculation_segment_id, trade.exit_reference_price, trade.reference_return.label("reference_return_pct"),
+                trade.status,
+            ).select_from(action).join(trade, and_(trade.stream_id == action.stream_id, trade.exit_action_pk == action.action_pk)).where(
+                action.stream_id == stream_id, action.origin_revision_id == snapshot.revision_id,
+                action.source_action_id.in_(exit_ids), action.kind == "CLOSE",
+                trade.revision_id == snapshot.revision_id, trade.valid_from_seq <= snapshot.seq,
+                or_(trade.valid_to_seq.is_(None), trade.valid_to_seq > snapshot.seq),
+                trade.status == "CLOSED", trade.exit_bar_end <= cutoff,
+                trade.exit_trading_day.between(since, through),
+            )).mappings()
+            return [{
+                **_wire(dict(record)),
+                "strategy_code": strategy,
+                "exit_bar_end": (record.exit_bar_end if record.exit_bar_end.tzinfo else record.exit_bar_end.replace(tzinfo=UTC)).isoformat(),
+                "exit_reference_price": format(record.exit_reference_price, "f"),
+                "reference_return_pct": format(record.reference_return_pct, "f"),
+            } for record in matches]
+
     def complete_trades(self, stream_id, *, since, through, cutoff, snapshot_token, budget=100_000):
         page = self.trades(stream_id, since=since, through=through, cutoff=cutoff,
             snapshot_token=snapshot_token, limit=budget, entry_since_only=True, _complete_budget=budget)

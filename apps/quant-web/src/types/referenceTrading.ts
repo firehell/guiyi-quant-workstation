@@ -1,4 +1,5 @@
 import type { NewowAuxiliaryComponent, NewowProductIdentity, NewowProductSectionResponse } from './newowProduct.ts'
+import type { NewowChartClosedTrade } from '../utils/newowActionReturnDisplay.ts'
 
 export type ReferenceMode = 'historical_replay' | 'forward_observation'
 
@@ -95,13 +96,15 @@ export interface MarketAfterCloseFrame {
   main_state: string
   main_values: Record<string, string | null>
   availability?: { status?: string; reason_code?: string }
-  actions: { kind: string; signal_id?: string; source_signal_id?: string; trade_eligibility?: string }[]
+  actions: { kind: string; signal_id?: string; source_signal_id?: string; trade_eligibility?: string;
+    reference_price?: string; related_build_id?: string | null; calculation_segment_id?: string }[]
   hints: { kind?: string; hint_id?: string }[]
 }
 
 export interface MarketAfterClosePresentation {
   snapshot: string
   frames: MarketAfterCloseFrame[]
+  closed_trades?: NewowChartClosedTrade[]
   main_status: 'saved' | 'not_materialized'
   auxiliary_status: 'not_materialized'
   explanation_status: 'not_materialized'

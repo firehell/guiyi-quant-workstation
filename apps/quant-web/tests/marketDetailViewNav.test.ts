@@ -27,7 +27,7 @@ function nodeOperations() {
 
 test('every detail view uses the same frequency labels and exact supported choices in navigation', async () => {
   const Nav = (await import(await compileCurveComponent(new URL('../src/components/market/detail/MarketDetailViewNav.vue', import.meta.url)))).default
-  for (const view of ['newow', 'subing', 'free', 'htdy'] as const) {
+  for (const view of ['newow', 'free', 'htdy'] as const) {
     const root = element('root'), selected: any[] = []
     const identity = { view, symbol:'jm', strategy:'trend', seriesKind:'actual_dominant', frequency:'1d' }
     const restore = { newow:{ strategy:'trend', frequency:'1d' }, free:{ seriesKind:'actual_dominant',frequency:'15m'},htdy:{ seriesKind:'actual_dominant',frequency:'15m'} }
@@ -39,7 +39,7 @@ test('every detail view uses the same frequency labels and exact supported choic
     const labels = findNodes(controls,n=>n.type==='button').map(nodeText)
     assert.ok(labels.includes('日线')); assert.ok(labels.includes('周线'))
     assert.equal(labels.includes('日K'),false)
-    if (view==='htdy' || view==='subing') assert.equal(labels.includes('1分钟'), false)
+    if (view==='htdy') assert.equal(labels.includes('1分钟'), false)
     if (view==='free') assert.equal(labels.includes('1分钟'), true)
     assert.ok(nodeText(root).includes('目标价:'))
     assert.ok(nodeText(root).includes('吸筹价:'))
@@ -83,7 +83,7 @@ test('changing analysis never replaces chart contract or unsupported one-minute 
   const root = element('root'), selected: any[] = []
   const app = createRenderer(nodeOperations()).createApp({ render: () => h(Nav, { identity:identity.value, restore:{newow:{strategy:'trend',frequency:'1d'},htdy:{seriesKind:'actual_dominant',frequency:'60m'},free:{seriesKind:'actual_dominant',frequency:'15m'}},newowFrequencies:['1d','1w'], onSelect:(value:any) => { selected.push(value); identity.value=value } }) })
   app.mount(root)
-  for (const label of ['牛哇参考','震荡策略','双策略','火天大有','苏冰预警','自由看盘']) {
+  for (const label of ['牛哇参考','震荡策略','双策略','火天大有','自由看盘']) {
     const button = findNode(root,n=>n.type==='button'&&nodeText(n)===label)!
     ;(button.props.onClick as Function)(); await nextTick()
     assert.equal(selected.at(-1).frequency,'1m',label); assert.equal(selected.at(-1).contract,'JM2601',label); assert.equal(selected.at(-1).seriesKind,'contract',label)

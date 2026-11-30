@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { createWorkstationPaneRenderer } from '../market/detail/newow/workstationPaneRenderer'
+import NewowWorkstationMainAnnotations from '../market/detail/newow/NewowWorkstationMainAnnotations.vue'
+import { NewowDualBackgroundPrimitive } from '../market/detail/newow/newowDualBackgroundPrimitive'
+import { NewowProductBandPrimitive } from '../market/detail/newow/newowProductBandPrimitive'
+import { NewowTrendChannelPrimitive } from '../market/detail/newow/newowTrendChannelPrimitive'
+import { NewowPriceAnnotationPrimitive } from '../market/detail/newow/newowPriceAnnotationPrimitive'
+import { breakoutBand, type BreakoutPoint } from '@/utils/newowBreakoutEvents'
+import { layoutNewowDualCallouts } from '@/utils/newowDualChartDisplay'
+import type { WorkstationNewowMain, WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
 import type { ArchivePane, WorkstationStyles } from '@/utils/workstationChartPanes'
 import { SubingVolumeTierPrimitive } from './subingVolumeTierPrimitive'
 import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId } from '@guiyi/quant-chart'
@@ -11,15 +19,17 @@ import { DynamicRangePrimitive } from '@/components/kline/dynamicRangePrimitive'
 import { DYNAMIC_RANGE_VERSION, matchesRangeBar, pointKey, type DynamicRangeDisplay, type VerifiedRangePoint } from '@/utils/dynamicRange'
 import { NewowPublicPatternPrimitive } from '@/components/market/detail/newow/newowPublicPatternPrimitive'
 import type { PatternGeometry } from '@/utils/newowPatternDisplay'
-import { inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useSlots, watch } from 'vue'
 import { DETAIL_CHART_SESSION, detailChartViewport, placeDetailChartViewport, detailChartVolumeBars, detailChartTime, detailChartPaneLayout, detailChartIndex, detailChartLength, detailChartTimeAt, type DetailChartSession } from '@/utils/detailChartSession'
 import {
   ColorType,
+  LineStyle,
   PriceScaleMode,
   createChart,
   type IChartApi,
   type ISeriesMarkersPluginApi,
   type ISeriesApi,
+  type IPriceLine,
   type LogicalRange,
   type MouseEventParams,
   type TickMarkType,
@@ -53,7 +63,7 @@ import { normalizeBarSeries } from '@/utils/barSeries'
 import { visibleRangeDetectorCount } from '@/utils/rangeDetectorStatus'
 import { initialChartLogicalRange, initialNewowChartLogicalRange, prependChartLogicalRange } from '@/utils/chartViewport'
 import {
-  buildKlineDerivedData,
+  buildKlineDerivedData, buildKlineRangeDetector,
   chartStudySeries,
   resolveKlineHoverContext,
   type KlineValuePoint,
@@ -63,7 +73,7 @@ import { previewInstant } from '@/utils/candidatePreviewInstant'
 import { referencePriceLevelSegments } from '@/utils/referencePriceLevels'
 import { RangeDetectorPrimitive } from '@/components/kline/rangeDetectorPrimitive'
 
-import type { SavedReferenceLine } from '@/utils/newowMarketReference'
+import type { ChartReferenceLevel, SavedReferenceLine } from '@/utils/newowMarketReference'
 import { referenceIndicatorOverlay } from '@/utils/referenceIndicatorOverlay'
 import { NEWOW_PUBLIC_PATTERNS_METADATA } from '@/utils/newowPublicPatterns'
 import { THS_MACD_DISPLAY_VERSION } from '@/utils/thsMacdDisplay'
@@ -115,6 +125,9 @@ const props = withDefaults(defineProps<{
   alertMarkers?: KlineMarker[]
   researchMarkers?: KlineMarker[]
   savedReferenceLines?: SavedReferenceLine[]
+  referenceLevels?: ChartReferenceLevel[]
+  newowMain?: WorkstationNewowMain
+  newowIdentity?: string
   markerSelectionEnabled?: boolean
   referenceCallouts?: KlineReferenceCallout[]
   referenceIndicators?: KlineReferenceIndicator[]
@@ -176,13 +189,31 @@ watch(() => props.workstationPanes, () => {
 const volumeTierPrimitive = new SubingVolumeTierPrimitive()
 const volumeTierMarkCount = ref(0)
 const container = ref<HTMLElement>()
+const slots = useSlots()
+const paneToolbarCell = shallowRef<HTMLTableCellElement>()
 const detailSession = inject<DetailChartSession | null>(DETAIL_CHART_SESSION, null)
 const positionedCallouts = ref<PositionedCallout[]>([])
 const positionedSelection = ref<Array<{ time: string; x: number; height: number }>>([])
+const selectedNewowTrade = shallowRef<KlineReferenceCallout | null>(null)
+const selectedNewowVolume = shallowRef<WorkstationNewowVolume | null>(null)
+const emptyNewowLabelGeometry = () => ({ width: 0, height: 0, breakouts: [] as BreakoutPoint[], badges: [] as NewowMainBadge[],
+  hints: [] as { id: string; x: number; y: number; text: string; color: string }[],
+  switches: [] as Array<WorkstationNewowMain['switches'][number] & { x: number }> })
+const newowLabelGeometry = shallowRef(emptyNewowLabelGeometry())
+interface NewowMainBadge {
+  x: number
+  y: number
+  caution?: WorkstationNewowMain['cautions'][number]
+  event?: WorkstationNewowMain['events'][number]
+}
 const isReferenceSelected = (callout: KlineReferenceCallout) => props.referenceSelection.some(selection => matchesReferenceBar(selection, callout))
 let calloutFrame: number | null = null
+const hasNewowLabels = computed(() => {
+  const display = props.newowMain
+  return !!(display && (display.breakouts.length || display.cautions.length || display.events.length || display.hints.length || display.switches.length))
+})
 function scheduleReferenceCallouts() {
-  if (calloutFrame !== null || (!props.referenceCallouts.length && !props.referenceSelection.length)) return
+  if (calloutFrame !== null || (!props.referenceCallouts.length && !props.referenceSelection.length && !hasNewowLabels.value)) return
   calloutFrame = requestAnimationFrame(projectReferenceCallouts)
 }
 function projectReferenceCallouts() {
@@ -190,6 +221,7 @@ function projectReferenceCallouts() {
   if (sharedPriceWritten && chart && candles && container.value) {
     const width = chart.timeScale().width()
     const height = chart.panes()[0]?.getHeight() ?? 0
+    if (props.newowMain && hasNewowLabels.value) projectNewowLabels(props.newowMain, chart, candles, width, height)
     const points = props.referenceCallouts.flatMap((callout) => {
       const bar = renderedBars.find((item) => matchesReferenceBar(callout, item))
       if (!bar) return []
@@ -204,15 +236,66 @@ function projectReferenceCallouts() {
         expanded: isReferenceSelected(callout),
       }]
     })
-    positionedCallouts.value = layoutNiuwaReferenceCallouts(points, width, height, [], true)
+    const tracks = points.flatMap(point => point.callout.track ? [{ ...point, origin: point.callout.track }] : [])
+    positionedCallouts.value = tracks.length ? layoutNewowDualCallouts(tracks, width, height)
+      : layoutNiuwaReferenceCallouts(points, width, height, [], true)
     positionedSelection.value = props.referenceSelection.flatMap(selection => {
       const bar = renderedBars.find(item => matchesReferenceBar(selection, item))
       if (!bar) return []
       const x = chart!.timeScale().timeToCoordinate(chartTime(bar))
       return x === null || x < 0 || x > width ? [] : [{ time: selection.time, x, height }]
     })
+  } else if (props.newowMain) {
+    newowLabelGeometry.value = emptyNewowLabelGeometry()
   }
 
+}
+function projectNewowLabels(display: WorkstationNewowMain, chart: IChartApi, series: ISeriesApi<'Candlestick'>, width: number, height: number) {
+  const byEnd = new Map(renderedBars.map(bar => [Date.parse(bar.time), bar]))
+  const scale = chart.timeScale()
+  const barWidth = Math.max(2, scale.options().barSpacing * .65)
+  function point(at: string, contract: string, key: 'high' | 'low' | 'close') {
+    const bar = byEnd.get(Date.parse(at))
+    if (bar?.physicalContract !== contract || bar.confirmed === false) return
+    const x = scale.timeToCoordinate(chartTime(bar)), y = series.priceToCoordinate(bar[key])
+    return x !== null && y !== null && x >= 0 && x <= width && y >= 0 && y <= height ? { x, y } : undefined
+  }
+  const owners = display.breakoutBars
+  const rowIndex = new Map(owners.map((bar, index) => [Date.parse(bar.bar_end), index]))
+  const breakouts = display.breakouts.flatMap(event => {
+    const anchor = point(event.bar_end, event.physical_contract, event.side === 'up' ? 'high' : 'low')
+    const index = rowIndex.get(Date.parse(event.bar_end))
+    if (!anchor || index === undefined) return []
+    const band = breakoutBand(event, owners, index, i => {
+      const bar = byEnd.get(Date.parse(owners[i]!.bar_end))
+      return bar ? scale.timeToCoordinate(chartTime(bar)) : null
+    }, price => series.priceToCoordinate(price), barWidth)
+    return [{ ...anchor, event, band, candleWidth: barWidth }]
+  })
+  const badges: NewowMainBadge[] = []
+  for (const caution of display.cautions) {
+    const anchor = point(caution.peak_bar_end, caution.physical_contract, 'high')
+    if (anchor) badges.push({ ...anchor, caution })
+  }
+  for (const event of display.events) {
+    const anchor = point(event.bar_end, event.physical_contract, event.kind === 'OSC_BREAKDOWN' ? 'low' : 'high')
+    if (anchor) badges.push({ ...anchor, event })
+  }
+  const hints = display.hints.flatMap(hint => {
+    const bar = byEnd.get(Date.parse(hint.time))
+    if (bar?.physicalContract !== hint.contract || bar.confirmed === false) return []
+    const x = scale.timeToCoordinate(chartTime(bar))
+    const priceY = series.priceToCoordinate(hint.price)
+    if (x === null || priceY === null || x < 0 || x > width) return []
+    const y = priceY + (hint.below ? 8 : -8)
+    return y >= 0 && y <= height ? [{ ...hint, x, y }] : []
+  })
+  const switches = display.switches.flatMap(item => {
+    const bar = byEnd.get(Date.parse(item.time))
+    const x = bar ? scale.timeToCoordinate(chartTime(bar)) : null
+    return x !== null && x >= 16 && x <= width - 16 ? [{ ...item, x }] : []
+  })
+  newowLabelGeometry.value = { width, height, breakouts, badges, hints, switches }
 }
 watch(() => [props.referenceCallouts, props.referenceSelection], () => {
   if (calloutFrame !== null) cancelAnimationFrame(calloutFrame)
@@ -271,6 +354,7 @@ let derivedData = buildKlineDerivedData([], [])
 // One latest result only; normalized Bar arrays are replaced on every input mutation.
 let rangeCache: { bars: BarData[]; key: string; result: NonNullable<typeof derivedData.rangeDetector> } | null = null
 const savedReferenceSeries = new Map<string, ISeriesApi<'Line'> | null>()
+const referencePriceLevels = new Map<string, IPriceLine>()
 let renderedMarkerById = new Map<string, KlineMarker>()
 const drawnMarkers = shallowRef<KlineMarker[]>([])
 let viewportStabilityFrame: number | null = null
@@ -281,10 +365,18 @@ let viewportStabilityAttempts = 0
 
 type ChartViewportRange = { from: number; to: number }
 const EMA_INDICATORS: EmaIndicatorId[] = ['ema_10', 'ema_21', 'ema_60']
+const WORKSTATION_MAIN_COLORS = { candleUp: '#f93c37', candleDown: '#35c45f', volumeUp: '#a13131', volumeDown: '#2b8247' }
+const NEWOW_MAIN_COLORS = { candleUp: '#f74244', candleDown: '#38c679', volumeUp: '#a73d48', volumeDown: '#2e855b' }
+const useWorkstationMainColors = computed(() =>
+  !!props.workstationPanes || props.chartProfile === 'free' || props.chartProfile === 'htdy')
 const MARKER_FACT_LAYERS = ['alerts', 'research_actions', 'reconciliation_execution_markers'] as const
 const REQUIRED_VIEWPORT_STABLE_FRAMES = 3
 const MAX_VIEWPORT_STABILITY_ATTEMPTS = 12
 const LOGICAL_RANGE_EPSILON = 0.001
+const newowBand = new NewowProductBandPrimitive()
+const newowChannel = new NewowTrendChannelPrimitive()
+const newowDualBackground = new NewowDualBackgroundPrimitive()
+const newowPriceAnnotations = new NewowPriceAnnotationPrimitive()
 
 onMounted(async () => {
   await nextTick()
@@ -296,6 +388,7 @@ onMounted(async () => {
     layout: {
       background: { type: ColorType.Solid, color: theme.background },
       textColor: theme.text,
+      ...(props.newowMain ? { fontSize: 12 } : {}),
     },
     grid: {
       vertLines: { color: theme.grid },
@@ -329,13 +422,15 @@ onMounted(async () => {
   }
   syncPaneLayout()
   const price = host.layer('price', 'price', 'main')
+  const { candleUp, candleDown } = props.newowMain ? NEWOW_MAIN_COLORS : useWorkstationMainColors.value ? WORKSTATION_MAIN_COLORS : theme
   candles = price.candles({
-    upColor: theme.candleUp,
-    downColor: theme.candleDown,
-    borderUpColor: theme.candleUp,
-    borderDownColor: theme.candleDown,
-    wickUpColor: theme.candleUp,
-    wickDownColor: theme.candleDown,
+    upColor: candleUp,
+    downColor: candleDown,
+    borderUpColor: candleUp,
+    borderDownColor: candleDown,
+    wickUpColor: candleUp,
+    wickDownColor: candleDown,
+    priceLineColor: '',
   })
   const profile = props.chartProfile ?? (props.subingVolumeTiers ? 'subing' : props.visibleMainIndicators.includes('htdy') ? 'htdy' : 'free')
   const volumeId = props.subingVolumeTiers && CHART_PROFILES[profile].volume === 'subing' ? 'subing_volume' : 'generic_volume'
@@ -355,12 +450,46 @@ onMounted(async () => {
   const observer = new ResizeObserver(() => resize())
   observer.observe(container.value)
   host.own(() => observer.disconnect())
+  const mainRow = native.panes()[0]?.getHTMLElement()
+  if (slots['pane-toolbar'] && mainRow instanceof HTMLTableRowElement) {
+    // Allocate space between native pane rows so the toolbar never covers chart data.
+    const row = document.createElement('tr')
+    const cell = row.insertCell()
+    cell.colSpan = mainRow.cells.length
+    cell.style.padding = '0'
+    mainRow.after(row)
+    paneToolbarCell.value = cell
+    const chartElement = native.chartElement()
+    chartElement.classList.add('chart-with-pane-toolbar')
+    const paneObserver = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === cell)) resize()
+      else syncMacdLabelTop()
+    })
+    paneObserver.observe(cell)
+    paneObserver.observe(mainRow)
+    host.own(() => {
+      paneObserver.disconnect()
+      chartElement.classList.remove('chart-with-pane-toolbar')
+      row.remove()
+    })
+  }
   const chartContainer = container.value
   chartContainer.addEventListener('pointerup', syncMacdLabelTop)
   host.own(() => chartContainer.removeEventListener('pointerup', syncMacdLabelTop))
   replaceBars(props.bars, detailChartViewport(chart) !== null)
   if (typeof MutationObserver !== 'undefined') {
-    const themeObserver = new MutationObserver(renderVolumeBars)
+    const themeObserver = new MutationObserver(() => {
+      renderVolumeBars()
+      if (props.newowMain && container.value) {
+        const next = resolveChartTheme(container.value)
+        native.applyOptions({
+          layout: { background: { type: ColorType.Solid, color: next.background }, textColor: next.text },
+          grid: { vertLines: { color: next.grid }, horzLines: { color: next.grid } },
+          rightPriceScale: { borderColor: next.axis }, timeScale: { borderColor: next.axis },
+        })
+        renderNewowMain()
+      }
+    })
     for (const root of [document.documentElement, document.body]) if (root) themeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
     volumeLayer.own(() => themeObserver.disconnect())
   }
@@ -381,10 +510,16 @@ watch(() => props.period, () => {
   chart?.applyOptions({ timeScale: { timeVisible: !isDaily() } })
 })
 
-watch(() => props.visibleMainIndicators, () => {
-  renderDerivedSeries()
+watch(() => [...props.visibleMainIndicators], (next, previous) => {
+  if (next.includes('htdy') !== previous.includes('htdy')) renderDerivedSeries()
+  else {
+    const theme = resolveChartTheme(container.value ?? document.documentElement)
+    renderStudyData(theme)
+    renderStudyPreview(theme)
+    if (next.includes('range_detector') !== previous.includes('range_detector')) renderRangeDetector()
+  }
   detailSession?.restoreInspectionCursor()
-}, { deep: true })
+})
 watch([() => props.studyDisplay, () => props.studyCompleted, () => props.studyIssue, () => props.studyTailIssue], () => {
   renderStudyData(resolveChartTheme(container.value ?? document.documentElement))
   detailSession?.restoreInspectionCursor()
@@ -399,6 +534,12 @@ watch(() => props.talibMacd, () => {
 })
 watch(() => props.dynamicRange, () => { renderDynamicRange(); detailSession?.restoreInspectionCursor() })
 watch(() => props.savedReferenceLines, renderSavedReferenceLines)
+watch(() => props.newowMain, () => {
+  if (!hasNewowLabels.value) newowLabelGeometry.value = emptyNewowLabelGeometry()
+  renderNewowMain()
+  renderVolumeBars()
+})
+watch(() => props.referenceLevels, renderReferenceLevels)
 watch(() => props.workstationStyles, () => { renderSavedReferenceLines(); renderStudyData(resolveChartTheme(container.value ?? document.documentElement)) })
 watch(() => props.logPrice, log => chart?.priceScale('right', 0).applyOptions({ mode: log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal }))
 watch(() => props.referenceIndicators, () => { renderDerivedSeries() }, { deep: true })
@@ -407,11 +548,12 @@ watch(() => [props.subingVolumeTiers, props.volumeScoring, props.loading, props.
 
 watch(
   () => [props.rangeDetectorSourceIdentity, props.rangeDetectorAnchorTime],
-  () => { renderDerivedSeries() },
+  renderRangeDetector,
 )
 
 watch(() => props.alertMarkers, () => {
-  renderDerivedSeries()
+  writeMarkers()
+  detailSession?.restoreInspectionCursor()
 }, { deep: true })
 
 watch(() => props.researchMarkers, () => {
@@ -480,9 +622,19 @@ function renderVolumeBars(): void {
   const { colors, tiers, lastTierEvaluation } = volumePresentation(props.subingVolumeTiers ? 'subing' : 'generic', input, {
     theme, enabled: props.volumeScoring, allowTiers: !props.loading && !props.error, breaks: props.qualityBreaks,
   })
+  const useWorkstationVolumeColors = useWorkstationMainColors.value && (props.subingVolumeTiers || !props.volumeScoring)
+  const palette = props.newowMain ? NEWOW_MAIN_COLORS : WORKSTATION_MAIN_COLORS
   const marks = tiers.map(point => ({ time: volumeTime(point.bar), volume: point.bar.volume!, tier: point.tier }))
   try {
-    volume.setData(input.map((bar, index) => ({ time: volumeTime(bar), ...(validVolume(bar) ? { value: bar.volume, color: colors[index] } : {}) })))
+    volume.setData(input.map((bar, index) => {
+      const time = volumeTime(bar)
+      if (!validVolume(bar)) return { time }
+      const scored = props.newowMain?.volumes.get(Date.parse(bar.time))
+      const color = scored && scored.contract === bar.physicalContract ? '#eab84c' : useWorkstationVolumeColors
+        ? (bar.close >= bar.open ? palette.volumeUp : palette.volumeDown)
+        : colors[index]
+      return { time, value: bar.volume, color }
+    }))
   } catch {
     volumeLayer?.updateDiagnostics({
       status: 'renderer_failure', frequency: props.period, sourceIdentity: null, dataCutoff: null,
@@ -740,6 +892,17 @@ function onCrosshairMove(param: MouseEventParams<Time>) {
 }
 
 function onClick(param: MouseEventParams<Time>) {
+  if (props.newowMain?.volumes.size && volume && param.point && param.time !== undefined && (param.paneIndex ?? 0) === 0) {
+    const bar = renderedBars.find(item => compareChartTimes(chartTime(item), param.time!) === 0)
+    if (bar && validVolume(bar)) {
+      const score = props.newowMain.volumes.get(Date.parse(bar.time))
+      const top = volume.priceToCoordinate(bar.volume)
+      if (score && score.contract === bar.physicalContract && top !== null && param.point.y >= top) {
+        selectedNewowVolume.value = score
+        return
+      }
+    }
+  }
   if (!props.markerSelectionEnabled) return
   const hovered = param.hoveredInfo
   if (hovered?.objectKind !== 'series-marker' || typeof hovered.objectId !== 'string') return
@@ -797,13 +960,31 @@ function renderSavedReferenceLines(): void {
       const style = props.workstationStyles?.[line.id.split(':')[0] as keyof WorkstationStyles]
       series.setData(chartValues(line.points, barsByTime))
       const cutoff = lastMatching(line.points, point => barsByTime.has(point.time) && Number.isFinite(point.value))?.time ?? null
-      series.applyOptions({ color: line.color, lineWidth: 1, title: cutoff === lastConfirmedTime ? line.label : '', ...style })
+      series.applyOptions({ color: line.color, lineWidth: 1, lineStyle: line.dotted ? LineStyle.Dotted : LineStyle.Solid,
+        title: cutoff === lastConfirmedTime ? line.label : '', ...style })
       layer.updateDiagnostics({
         status: cutoff ? 'ready' : 'missing_input', frequency: props.period,
         sourceIdentity: cutoff ? line.sourceRevision : null, formulaVersion: cutoff ? line.formulaVersion : null, dataCutoff: cutoff,
       })
     })
     savedReferenceSeries.set(line.id, written ? series ?? null : null)
+  }
+}
+
+function renderReferenceLevels(): void {
+  if (!candles) return
+  const levels = sharedPriceWritten ? props.referenceLevels ?? [] : []
+  const active = new Set(levels.map(level => level.id))
+  for (const [id, line] of referencePriceLevels) {
+    if (active.has(id)) continue
+    candles.removePriceLine(line)
+    referencePriceLevels.delete(id)
+  }
+  for (const level of levels) {
+    const options = { price: level.price, title: level.label, color: level.color, lineStyle: LineStyle.Dotted, axisLabelVisible: true }
+    const line = referencePriceLevels.get(level.id)
+    if (line) line.applyOptions(options)
+    else referencePriceLevels.set(level.id, candles.createPriceLine(options))
   }
 }
 
@@ -814,6 +995,12 @@ function renderAllSeries(): void {
   const retained = !renderedBars.length ? detailSession?.readBaseLayer('candles') : undefined
   try {
     candles.setData(barValues(renderedBars))
+    const latestBar = renderedBars.at(-1)
+    if (useWorkstationMainColors.value && latestBar && container.value) {
+      const theme = resolveChartTheme(container.value)
+      const palette = props.newowMain ? NEWOW_MAIN_COLORS : theme
+      candles.applyOptions({ priceLineColor: latestBar.close >= latestBar.open ? palette.candleUp : palette.candleDown })
+    }
     sharedPriceWritten = true
     const confirmed = lastMatching(renderedBars, bar => bar.confirmed !== false)
     const priceFact = retained ?? { ...barProvenance(confirmed), formulaVersion: null, cacheState: null, physicalContract: confirmed?.physicalContract }
@@ -847,7 +1034,52 @@ function renderAllSeries(): void {
   renderVolumeBars()
   renderWorkstationPanes()
   renderSavedReferenceLines()
+  renderReferenceLevels()
+  renderNewowMain()
   renderDerivedSeries()
+}
+
+function renderNewowMain() {
+  if (!host || !candles || !props.newowMain) return
+  const display = props.newowMain
+  const dark = readNewowChartDisplayTheme() === 'dark' || (!!container.value && getComputedStyle(container.value).colorScheme === 'dark')
+  const bars = new Map(sharedPriceWritten ? renderedBars.map((bar, index) => [bar.time, { time: chartTime(bar), index }]) : [])
+  const bands = display.bands.flatMap(point => {
+    const bar = bars.get(point.time)
+    return bar ? [{ ...point, time: bar.time, barEnd: point.time }] : []
+  })
+  const channel = display.channel.flatMap(point => {
+    const bar = bars.get(point.time)
+    return bar ? [{ ...point, time: bar.time }] : []
+  })
+  const background = display.background.flatMap(at => {
+    const bar = bars.get(at)
+    return bar ? [bar.time] : []
+  })
+  const annotations = display.annotations.flatMap(point => {
+    const bar = bars.get(point.time)
+    return bar ? [{ ...point, ...bar }] : []
+  }).sort((a, b) => a.index - b.index)
+  const sync = <T extends Parameters<ChartLayer['primitive']>[1]>(id: string, indicator: string, primitive: T, enabled: boolean, update: () => void) => {
+    const current = host!.inspectLayer(id)
+    if (current && (!enabled || current.indicatorId !== indicator)) host!.removeLayer(id)
+    if (!enabled) return
+    host!.renderLayer(id, indicator, 'main', 'primitive', layer => {
+      layer.primitive(candles!, primitive)
+      update()
+      layer.updateDiagnostics({ status: 'ready', frequency: props.period })
+    })
+  }
+  sync('newow-workstation-band', display.mode === 'main_rise' ? 'newow_main_rise' : 'newow_trend', newowBand, bands.length > 0,
+    () => newowBand.setData(bands))
+  sync('newow-workstation-channel', 'newow_oscillation', newowChannel, channel.length > 0, () => newowChannel.setData(channel))
+  sync('newow-workstation-background', 'newow_dual_background', newowDualBackground, background.length > 0, () => {
+    newowDualBackground.setDark(dark)
+    newowDualBackground.setData(background)
+  })
+  sync('newow-workstation-extrema', 'newow_annotations', newowPriceAnnotations, annotations.length > 0,
+    () => newowPriceAnnotations.setData(annotations, dark))
+  scheduleReferenceCallouts()
 }
 
 function renderDynamicRange(): void {
@@ -903,39 +1135,25 @@ function renderDerivedSeries(): void {
   }
 }
 
-function writeDerivedSeries(): void {
+function renderRangeDetector(): void {
   if (!host || !candles) return
-  renderDynamicRange()
   const calculationStarted = performance.now()
   const rangeSelected = props.visibleMainIndicators.includes('range_detector')
-  const rangeEnabled = sharedPriceWritten && rangeSelected && Boolean(props.rangeDetectorSourceIdentity) && Boolean(props.rangeDetectorAnchorTime)
-  const rangeKey = JSON.stringify([props.rangeDetectorSourceIdentity, props.rangeDetectorAnchorTime, 'range_detector_lux_v1'])
-  const cachedRange = rangeEnabled && rangeCache?.bars === renderedBars && rangeCache.key === rangeKey ? rangeCache.result : null
-  derivedData = buildKlineDerivedData(renderedBars, props.visibleMainIndicators, {
-    hideThsMacd: !!props.workstationPanes || props.talibMacd,
-    rangeDetector: { enabled: rangeEnabled && !cachedRange, sourceIdentity: props.rangeDetectorSourceIdentity, anchorTime: props.rangeDetectorAnchorTime },
-  })
-  if (cachedRange) derivedData.rangeDetector = cachedRange
-  if (rangeEnabled && derivedData.rangeDetector) rangeCache = { bars: renderedBars, key: rangeKey, result: derivedData.rangeDetector }
-  else rangeCache = null
-  rangeCalculationMs.value = performance.now() - calculationStarted
-  rangeCount.value = derivedData.rangeDetector?.ranges.length ?? 0
-  publishRangeResult()
-  host.removeLayer('trade-reference')
-  const levels = sharedPriceWritten ? referencePriceLevelSegments(renderedBars, props.referenceIndicators ?? []) : []
-  referenceTargetSegments.value = levels.filter(level => level.kind === 'target').length
-  referenceStopSegments.value = levels.filter(level => level.kind === 'stop').length
-  for (const level of levels) {
-    const line = host.layer('trade-reference', 'trade_reference', 'main').line({ color: level.kind === 'target' ? '#b28a36' : '#cc6262', lineWidth: 1, lineStyle: 2, lastValueVisible: false, priceLineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2 })
-    line.setData(chartValues(level.points))
-  }
-  const theme = resolveChartTheme(container.value ?? document.documentElement)
-
-  referenceStudy = referenceIndicatorOverlay(renderedBars, props.referenceIndicators)
-  renderStudyData(theme)
-  renderStudyPreview(theme)
+  const { rangeDetectorSourceIdentity: source, rangeDetectorAnchorTime: anchorTime } = props
+  const rangeKey = JSON.stringify([source, anchorTime, 'range_detector_lux_v1'])
+  const cachedRange = rangeCache?.bars === renderedBars && rangeCache.key === rangeKey ? rangeCache.result : null
+  derivedData.rangeDetector = null
+  rangeCache = null
+  rangeCount.value = 0
   const anchor = candles
   if (rangeSelected) host.renderLayer('range-detector', 'range_detector', 'main', 'primitive', layer => {
+    if (sharedPriceWritten && source && anchorTime) {
+      const result = cachedRange ?? buildKlineRangeDetector(renderedBars, source, anchorTime)
+      rangeCache = { bars: renderedBars, key: rangeKey, result }
+      derivedData.rangeDetector = result
+      rangeCount.value = result.ranges.length
+    }
+    const theme = resolveChartTheme(container.value ?? document.documentElement)
     if (!layer.hasResource(rangeDetectorPrimitive)) layer.primitive(anchor, rangeDetectorPrimitive)
     rangeDetectorPrimitive.setStyle({
       rangeIntact: theme.rangeIntact,
@@ -956,10 +1174,31 @@ function writeDerivedSeries(): void {
       lastError: point?.reason ?? null,
     })
   })
-  else {
-    host.removeLayer('range-detector')
-  }
+  else host.removeLayer('range-detector')
+  rangeCalculationMs.value = performance.now() - calculationStarted
+  publishRangeResult()
+}
 
+function writeDerivedSeries(): void {
+  if (!host || !candles) return
+  renderDynamicRange()
+  derivedData = buildKlineDerivedData(renderedBars, props.visibleMainIndicators, {
+    hideThsMacd: !!props.workstationPanes || props.talibMacd,
+  })
+  renderRangeDetector()
+  host.removeLayer('trade-reference')
+  const levels = sharedPriceWritten ? referencePriceLevelSegments(renderedBars, props.referenceIndicators ?? []) : []
+  referenceTargetSegments.value = levels.filter(level => level.kind === 'target').length
+  referenceStopSegments.value = levels.filter(level => level.kind === 'stop').length
+  for (const level of levels) {
+    const line = host.layer('trade-reference', 'trade_reference', 'main').line({ color: level.kind === 'target' ? '#b28a36' : '#cc6262', lineWidth: 1, lineStyle: 2, lastValueVisible: false, priceLineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 2 })
+    line.setData(chartValues(level.points))
+  }
+  const theme = resolveChartTheme(container.value ?? document.documentElement)
+
+  referenceStudy = referenceIndicatorOverlay(renderedBars, props.referenceIndicators)
+  renderStudyData(theme)
+  renderStudyPreview(theme)
   writeMarkersAndMacd(theme)
 }
 
@@ -997,6 +1236,7 @@ function sameStudyPoint(left: NativeStudyPoint, right: NativeStudyPoint) {
 /** Keep the native series and use the chart API's tail update where its prefix still matches. */
 function writeStudyPoints(series: ISeriesApi<'Line'> | ISeriesApi<'Histogram'>, data: NativeStudyPoint[]) {
   const previous = plottedStudyData.get(series)
+  if (previous?.length === 0 && data.length === 0) return
   if (previous?.length && previous.length <= data.length
     && previous.slice(0, -1).every((point, index) => sameStudyPoint(point, data[index]!))
     && sameChartTime(previous.at(-1)!.time, data[previous.length - 1]!.time)) {
@@ -1163,7 +1403,7 @@ function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
         line.applyOptions(options)
         const value = point.values?.[output]
         const previousValue = bridges ? preceding.values?.[output] : undefined
-        line.setData(value === undefined ? [] : [
+        writeStudyPoints(line, value === undefined ? [] : [
           ...(previousValue === undefined || !latestBar ? [] : [{ time: chartTime(latestBar), value: previousValue }]),
           { time: chartTime(preview.bar), value },
         ])
@@ -1293,6 +1533,11 @@ function writeMarkersAndMacd(theme: ReturnType<typeof resolveChartTheme>): void 
     host.removeLayer('htdy')
     htdyLines = null
   }
+  writeMarkers()
+}
+
+function writeMarkers(): void {
+  if (!host) return
   const displayMarkers = mergedDisplayMarkers()
   const { native, drawn } = chartMarkers(displayMarkers)
   const markerAnchor = sharedPriceWritten ? candles : null
@@ -1448,7 +1693,7 @@ function isDaily() {
 
 function syncMacdLabelTop() {
   scheduleReferenceCallouts()
-  if (host && props.workstationPanes) workstationHeaders.value = paneRenderer.headers(host, props.workstationPanes)
+  if (host && props.workstationPanes) workstationHeaders.value = paneRenderer.headers(host, props.workstationPanes, container.value)
   const panes = chart?.panes()
   if (!panes || panes.length < 2) return
   macdLabelTop.value = panes[0].getHeight()
@@ -1460,7 +1705,7 @@ function syncPaneLayout() {
     const panes = chart.panes()
     if (!props.workstationPanes.some(p => p.id === enlargedAuxiliary.value)) enlargedAuxiliary.value = null
     const height = props.workstationPanes.reduce((total, pane) => total + pane.height, 0)
-    const available = container.value.clientHeight - 30
+    const available = container.value.clientHeight - (paneToolbarCell.value?.offsetHeight ?? 0) - 30
     panes[0]?.setStretchFactor(enlargedAuxiliary.value ? 88 : Math.max(220, available - height))
     for (const pane of props.workstationPanes) {
       const size = enlargedAuxiliary.value ? (pane.id === enlargedAuxiliary.value ? Math.max(200, available - 88 - 48 * (props.workstationPanes.length - 1)) : 48) : pane.height
@@ -1477,12 +1722,13 @@ function syncPaneLayout() {
 function resize() {
   if (!container.value || !chart) return
   if (detailSession) syncPaneLayout()
-  chart.resize(container.value.clientWidth, container.value.clientHeight)
+  chart.resize(container.value.clientWidth, container.value.clientHeight - (paneToolbarCell.value?.offsetHeight ?? 0))
   if (viewportStabilityTarget && canStabilizeViewport(chart)) {
     viewportStableFrames = 0
     placeDetailChartViewport(chart, viewportStabilityTarget)
   }
   requestAnimationFrame(syncMacdLabelTop)
+  if (props.newowMain) scheduleReferenceCallouts()
 }
 
 defineExpose({
@@ -1498,6 +1744,7 @@ defineExpose({
 <template>
   <div
     class="kline-shell"
+    :class="{ 'kline-shell--newow': newowMain }"
     data-testid="kline-shell"
     :data-subing-volume-tier-mark-count="volumeTierMarkCount"
     :data-subing-volume-tiers="subingVolumeTiers"
@@ -1525,9 +1772,13 @@ defineExpose({
   >
     <p v-if="indicatorRenderFailed" role="status">指标图层更新失败，当前仍可查看 K 线。</p>
     <div ref="container" class="chart" @pointermove="scheduleReferenceCallouts" @pointerup="scheduleReferenceCallouts" @wheel="scheduleReferenceCallouts" />
+    <Teleport v-if="paneToolbarCell" :to="paneToolbarCell"><slot name="pane-toolbar" /></Teleport>
+    <NewowWorkstationMainAnnotations v-if="newowMain" v-bind="newowLabelGeometry" :reserved="positionedCallouts"
+      :identity-key="newowIdentity ?? ''" v-model:trade="selectedNewowTrade" v-model:volume="selectedNewowVolume" />
     <div v-for="selection in positionedSelection" :key="selection.time" class="reference-candle-selection" aria-hidden="true" :style="{ left: `${selection.x - 6}px`, height: `${selection.height}px` }" />
     <div v-if="referenceCallouts.length" class="reference-callouts" aria-label="历史重算参考信号">
-      <ReferenceCalloutLabels :items="positionedCallouts.map(item => ({ position: item, title: item.callout.title, detail: item.callout.detail, direction: item.callout.tone === 'gain' ? 'up' : item.callout.tone === 'loss' ? 'down' : 'neutral', selected: isReferenceSelected(item.callout), labelClass: 'reference-callout', ariaLabel: `${item.callout.title}，参考价 ${item.callout.detail}，历史重算` }))" />
+      <ReferenceCalloutLabels :items="positionedCallouts.map(item => ({ position: item, title: item.callout.title, detail: item.callout.detail, direction: item.callout.tone === 'gain' ? 'up' : item.callout.tone === 'loss' ? 'down' : 'neutral', selected: isReferenceSelected(item.callout), labelClass: item.callout.sourceLabel ? `newow-reference-callout ${item.callout.track ? 'newow-reference-' + item.callout.track : ''}` : 'reference-callout', ariaLabel: `${item.callout.title}，参考价 ${newowMain ? formatDisplayNumber(Number(item.callout.price)) : item.callout.detail}${item.callout.referenceReturn ? '，参考收益率 ' + item.callout.referenceReturn : ''}，${item.callout.sourceLabel ?? '历史重算'}`, interactive: !!newowMain }))"
+        @select="selectedNewowTrade = $event.position.callout" />
     </div>
     <KlineHoverLegend
       :context="hoverContext"
@@ -1573,9 +1824,17 @@ defineExpose({
 
 <style scoped>
 .kline-shell { position: relative; min-height: 680px; height: clamp(680px, 74vh, 1040px); border: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
+.kline-shell--newow { --gy-chart-bg: #1a2029; --gy-chart-grid: #303741; --gy-chart-text: #bec9d6; --gy-chart-axis: #414c59; }
 .reference-candle-selection { position: absolute; top: 0; width: 12px; background: #aa927b2b; border-inline: 1px solid #8b653d; pointer-events: none; z-index: 2; }
 .reference-callouts { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
+.reference-callouts :deep(.newow-reference-callout) { color: var(--gy-text-primary); background: var(--gy-bg-elevated); }
+.reference-callouts :deep(.newow-reference-callout span) { color: var(--gy-text-secondary); }
+.reference-callouts :deep(.newow-reference-callout.return-up span) { color: #ff8585; }
+.reference-callouts :deep(.newow-reference-callout.return-down span) { color: #77dca7; }
+.reference-callouts :deep(.newow-reference-trend) { border-inline-start: 2px solid #72a9eb; }
+.reference-callouts :deep(.newow-reference-oscillation) { border-inline-start: 2px solid #e5a24b; }
 .chart { width: 100%; height: 100%; }
+.chart :deep(.chart-with-pane-toolbar) { height: 100% !important; }
 .secondary-panel-label { position: absolute; z-index: 3; left: 10px; min-height: 26px; padding: 3px 8px; background: color-mix(in srgb, var(--gy-bg-panel) 88%, transparent); color: var(--gy-text-primary); font-size: var(--gy-font-size-xs); font-weight: 600; pointer-events: none; }
 .pane-size { pointer-events: auto; cursor: pointer; margin-right: 4px; color: inherit; background: transparent; border: 1px solid var(--gy-border); border-radius: 3px; font: inherit; }
 .secondary-panel-label.secondary-panel-label--select { border: 0; cursor: pointer; pointer-events: auto; text-align: left; font-family: inherit; }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { getMarketAfterCloseReference, getMarketAfterCloseSection, getReferenceSummary, getReferenceTrades } from '@/api/referenceTrading'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
 import { NEWOW_PRODUCT_FREQUENCIES, NEWOW_PRODUCT_STRATEGIES, type NewowProductIdentity } from '@/types/newowProduct'
@@ -9,7 +9,7 @@ import { projectNewowAuxiliaryReadiness } from '@/utils/newowDetailPresentation'
 import NewowCupFactsPanel from './NewowCupFactsPanel.vue'
 import NewowExplanationPanel from './NewowExplanationPanel.vue'
 
-const props = defineProps<{ product: string; strategy: string; frequency: string; requireReceipt?: boolean }>()
+const props = defineProps<{ product: string; strategy: string; frequency: string; requireReceipt?: boolean; refreshKey?: string | null }>()
 const emit = defineEmits<{ selected: [selection: { source: MarketAfterCloseReference; snapshot: string } | null]; notice: [message: string | null] }>()
 const busy = ref(false)
 const error = ref<string | null>(null)
@@ -17,6 +17,14 @@ const source = ref<MarketAfterCloseReference | null>(null)
 const rows = ref<ReferenceTradeView[]>([])
 const summary = ref<ReferenceSummary | null>(null)
 const revision = ref(0)
+function archiveBehind(published: MarketAfterCloseReference | null) {
+  return !!props.refreshKey && (!published || Date.parse(published.cutoff) < Date.parse(props.refreshKey))
+}
+function refreshVisibleArchive() {
+  if (!busy.value && !document.hidden && archiveBehind(source.value)) revision.value++
+}
+onMounted(() => window.addEventListener('focus', refreshVisibleArchive))
+onUnmounted(() => window.removeEventListener('focus', refreshVisibleArchive))
 
 type SectionChoice = 'cup_handle' | 'comparator'
 const selectedSection = ref<SectionChoice | null>(null)
@@ -63,9 +71,10 @@ watch(() => [source.value, sectionIdentity.value, selectedSection.value, section
     }
   },
 )
-watch(() => [props.product, props.strategy, props.frequency, revision.value], async (_, __, onCleanup) => {
+watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, revision.value], async (_, __, onCleanup) => {
   const controller = new AbortController()
-  onCleanup(() => controller.abort())
+  let retry: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => { controller.abort(); clearTimeout(retry) })
   const options = { signal: controller.signal }
   let selected = false
   busy.value = true
@@ -102,7 +111,10 @@ watch(() => [props.product, props.strategy, props.frequency, revision.value], as
       if (!selected) emit('notice', error.value)
     }
   } finally {
-    if (!controller.signal.aborted) busy.value = false
+    if (!controller.signal.aborted) {
+      busy.value = false
+      if (archiveBehind(source.value)) retry = setTimeout(refreshVisibleArchive, 60_000)
+    }
   }
 }, { immediate: true })
 </script>

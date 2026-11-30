@@ -251,7 +251,12 @@ def present_saved_chart(
             if target is not None and all(value.get(field, target.get(field)) == target.get(field)
                                           for field in ("physical_contract", "segment_id", "calculation_segment_id")):
                 target[destination].append(value)
-    return {"snapshot": snapshot, "frames": frames,
+    exit_ids = {action.get("signal_id") for frame in frames for action in frame["actions"]
+                if action.get("kind") == "CLEAR" and isinstance(action.get("signal_id"), str)}
+    closed_trades = reader.closed_trades_for_chart(
+        stream_id, since=since, through=through, cutoff=cutoff, snapshot_token=snapshot, exit_ids=sorted(exit_ids),
+    ) if exit_ids else []
+    return {"snapshot": snapshot, "frames": frames, "closed_trades": closed_trades,
             "main_status": "saved" if frames else "not_materialized",
             "auxiliary_status": "not_materialized",
             "explanation_status": "not_materialized",

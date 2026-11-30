@@ -105,7 +105,7 @@ test('Newow defaults, serializes, and switches with one route identity authority
   })
 })
 
-test('existing HTDY and SuBing Event identities remain unchanged', () => {
+test('HTDY and SuBing message links keep the Event axis and focus', () => {
   assert.deepEqual(marketDetailEventIdentity({
     id: 1, symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '30m',
     bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
@@ -119,7 +119,7 @@ test('existing HTDY and SuBing Event identities remain unchanged', () => {
     bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
     rule_code: 'subing_ths_alert_15m_v1', result_codes: ['sell'],
   }), {
-    view: 'subing', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
+    view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
     focusBarEnd: '2026-09-02T02:45:00Z',
   })
 })

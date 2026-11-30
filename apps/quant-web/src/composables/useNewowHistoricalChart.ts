@@ -10,11 +10,13 @@ import { normalizeNewowProductResponse } from '../utils/newowProductTypes'
 import { isRecordingTradingDay } from '../utils/newowRecording'
 import { matchedArchiveChart } from '../utils/workstationChartPanes'
 import { projectMarketReferenceChart } from '../utils/newowMarketReference'
+import type { NewowChartClosedTrade } from '../utils/newowActionReturnDisplay'
 
 type Component = typeof NEWOW_AUXILIARY_COMPONENTS[number]
 type HistoricalResponse = {
   source: string; trading_day: string; cutoff: string; revision: string; chart: unknown
   auxiliaries: Record<Component, unknown>; frames: MarketAfterCloseFrame[]
+  closed_trades?: NewowChartClosedTrade[]
 }
 
 async function readHistoricalChart(selected: MarketDetailIdentity, signal: AbortSignal) {
@@ -56,18 +58,19 @@ async function readHistoricalChart(selected: MarketDetailIdentity, signal: Abort
   if (!chart || !eligible.length || chart.value.bars.length !== eligible.length || chart.value.bars.at(-1)?.trading_day !== result.trading_day) throw fail()
   const accepted = new Set(chart.value.bars.map(b => Date.parse(b.bar_end)))
   const bars = candidates.filter(b => accepted.has(Date.parse(b.time)))
-  return { chart, auxiliaries, bars, projection: projectMarketReferenceChart(frames, bars, product, strategy, frequency, revision),
+  return { chart, auxiliaries, bars, closedTrades: Array.isArray(result.closed_trades) ? result.closed_trades : [],
+    projection: projectMarketReferenceChart(frames, bars, product, strategy, frequency, revision),
     evidence: { kind: 'canonical_recompute' as const, trading_day: result.trading_day, cutoff, revision,
       market_input_sha256: normalized.meta.shared_input_proof!.market_input_sha256 } }
 }
 
-export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdentity | null>>) {
+export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdentity | null>>, refresh?: () => string | null) {
   const window = shallowRef<Awaited<ReturnType<typeof readHistoricalChart>> | null>(null)
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)
   const enabled = computed(() => selected.value?.view === 'newow' && selected.value.newowSource === 'canonical-recompute')
-  watch(() => enabled.value ? selected.value : null, async (identity, _, cleanup) => {
-    window.value = null
+  watch([() => enabled.value ? selected.value : null, () => enabled.value ? refresh?.() : null], async ([identity], [previous], cleanup) => {
+    if (identity !== previous) window.value = null
     loading.value = !!identity
     error.value = null
     if (!identity) return

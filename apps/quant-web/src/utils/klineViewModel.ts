@@ -58,18 +58,14 @@ export function buildKlineDerivedData(
     ema[indicator] = chartStudySeries(bars, facts, 'value')
   }
 
-  const anchoredBars = options.rangeDetector?.anchorTime
-    ? bars.filter((bar) => Date.parse(bar.time) >= Date.parse(options.rangeDetector!.anchorTime!))
-    : []
-  const rangeDetector = options.rangeDetector?.enabled && options.rangeDetector.anchorTime
-    ? buildSegmentedRangeDetector(anchoredBars, options.rangeDetector.sourceIdentity)
-    : null
   return {
     ema,
     emaFacts,
     macd: calculateThsMacdDisplay(options.hideThsMacd ? [] : bars),
     htdy: visibleMainIndicators.includes('htdy') ? buildHtdyDerivedData(bars) : null,
-    rangeDetector,
+    rangeDetector: options.rangeDetector?.enabled && options.rangeDetector.anchorTime
+      ? buildKlineRangeDetector(bars, options.rangeDetector.sourceIdentity, options.rangeDetector.anchorTime)
+      : null,
   }
 }
 
@@ -86,10 +82,12 @@ export function chartStudySeries(
 }
 
 /** Physical/quality ownership limits the kernel warm-up just like its input validity reset. */
-function buildSegmentedRangeDetector(bars: BarData[], sourceIdentity: string): RangeDetectorLuxResult {
+export function buildKlineRangeDetector(bars: readonly BarData[], sourceIdentity: string, anchorTime: string): RangeDetectorLuxResult {
+  const anchor = Date.parse(anchorTime)
   const segments: BarData[][] = []
   let current: BarData[] = []
   for (const bar of bars) {
+    if (!(Date.parse(bar.time) >= anchor)) continue
     const previous = current.at(-1)
     if (previous && (previous.physicalContract !== bar.physicalContract || previous.calculationSegmentId !== bar.calculationSegmentId)) {
       if (Date.parse(previous.time) >= Date.parse(bar.time)) throw new Error('bar times must be strictly increasing')

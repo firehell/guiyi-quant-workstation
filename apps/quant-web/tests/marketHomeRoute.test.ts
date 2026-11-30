@@ -20,7 +20,7 @@ test('uses only actual-dominant chart route intents for products and immutable H
     rule_code: 'subing_ths_alert_15m_v1',
     bar_end: '2026-09-02T02:45:00Z',
   }), {
-    view: 'subing', symbol: 'jm', series_kind: 'actual_dominant', contract: undefined,
+    view: 'free', subing_alerts: '1', symbol: 'jm', series_kind: 'actual_dominant', contract: undefined,
     frequency: '15m', focus_bar_end: '2026-09-02T02:45:00Z',
   })
 })
@@ -35,7 +35,7 @@ test('sends the ordinary unified product entry to Newow while preserving Event i
     bar_end: '2026-09-02T02:45:00Z', id: 1, contract: 'JM2601',
     trading_day: '2026-09-02', result_codes: ['buy'], detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
   }), {
-    view: 'subing', symbol: 'jm', series_kind: 'actual_dominant', contract: undefined,
+    view: 'free', subing_alerts: '1', symbol: 'jm', series_kind: 'actual_dominant', contract: undefined,
     frequency: '15m', focus_bar_end: '2026-09-02T02:45:00Z',
   })
 })
@@ -44,7 +44,7 @@ test('sends the ordinary unified product entry to Newow while preserving Event i
 test('explicit Home view choices preserve symbol and fixed view frequency', () => {
   for (const [view, frequency] of [['newow', '1w'], ['htdy', '1d'], ['subing', '15m'], ['free', '1d']] as const) {
     assert.deepEqual(marketHomeViewChartQuery(view, 'ag', view === 'newow' ? '1w' : null), {
-      view, symbol: 'ag', ...(view === 'newow' ? { strategy: 'trend' } : {}),
+      ...(view === 'subing' ? { view: 'free', subing_alerts: '1' } : { view }), symbol: 'ag', ...(view === 'newow' ? { strategy: 'trend' } : {}),
       series_kind: 'actual_dominant', contract: undefined, frequency, focus_bar_end: undefined,
     })
   }

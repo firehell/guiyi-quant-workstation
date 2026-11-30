@@ -1,22 +1,12 @@
 <script lang="ts">
-export interface NewowChartLayers {
-  structure: boolean
-  actions: boolean
-  hints: boolean
-  breakouts: boolean
-  wicks: boolean
-  trendTrack: boolean
-  oscillationTrack: boolean
-  comparisonBackground: boolean
-  detail: boolean
-}
+export type { NewowChartLayers } from '@/utils/newowVisualOverlays'
 </script>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import NewowDetailDialog from './NewowDetailDialog.vue'
 import {
-  validDonchianWindow, type ChartAnnotationPreferences, type VisualOverlayPreferences,
+  validDonchianWindow, type ChartAnnotationPreferences, type VisualOverlayPreferences, type NewowChartLayers,
 } from '@/utils/newowVisualOverlays'
 
 const props = defineProps<{
@@ -27,6 +17,8 @@ const props = defineProps<{
   layers: NewowChartLayers
   dual: boolean
   oscillation: boolean
+  workstation?: boolean
+  trackControls?: boolean
 }>()
 const emit = defineEmits<{
   close: []
@@ -34,6 +26,7 @@ const emit = defineEmits<{
   'update:overlays': [value: VisualOverlayPreferences]
   'update:layers': [value: NewowChartLayers]
   analyze: []
+  reset: []
 }>()
 const draft = ref('')
 const invalid = ref(false)
@@ -57,28 +50,32 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
 <template>
   <NewowDetailDialog :open="open" :identity-key="identityKey" title="图表设置" variant="chart-settings" @close="emit('close')">
     <div class="chart-settings">
-      <label class="setting-row"><span>纯净模式</span><input type="checkbox" :checked="annotations.pure" @change="emit('update:annotations', { ...annotations, pure: !annotations.pure })" /></label>
-      <label class="setting-row"><span>高低点标注（±10）</span><input type="checkbox" :checked="annotations.extrema" @change="emit('update:annotations', { ...annotations, extrema: !annotations.extrema })" /></label>
+      <label class="setting-row" :class="{ 'pure-setting': workstation }"><span>纯净模式<small v-if="workstation">只保留 K 线和成交量</small></span><input type="checkbox" aria-label="纯净模式" :checked="annotations.pure" @change="emit('update:annotations', { ...annotations, pure: !annotations.pure })" /></label>
+      <label class="setting-row"><span>高低点标注（±10）</span><input type="checkbox" :disabled="workstation && annotations.pure" :checked="annotations.extrema" @change="emit('update:annotations', { ...annotations, extrema: !annotations.extrema })" /></label>
       <label class="setting-row"><span>九转序列</span><input type="checkbox" :disabled="annotations.pure" :checked="annotations.nineTurn" @change="emit('update:annotations', { ...annotations, nineTurn: !annotations.nineTurn })" /></label>
       <fieldset :disabled="annotations.pure">
         <legend>参考叠加</legend>
-        <label class="setting-row"><span>唐奇安通道</span><input type="checkbox" :checked="overlays.donchian" @change="emit('update:overlays', { ...overlays, donchian: !overlays.donchian })" /></label>
+        <template v-if="workstation">
+          <label class="setting-row"><span>目标价 / 吸筹价 / 止损价线</span><input type="checkbox" :checked="layers.priceLevels" @change="toggle('priceLevels')" /></label>
+          <label class="setting-row"><span>目标 / 吸筹点线</span><input type="checkbox" :checked="layers.channel" @change="toggle('channel')" /></label>
+        </template>
+        <label class="setting-row"><span>唐奇安通道</span><input type="checkbox" aria-label="唐奇安通道" :checked="overlays.donchian" @change="emit('update:overlays', { ...overlays, donchian: !overlays.donchian })" /></label>
         <form class="window" @submit.prevent="applyWindow">
           <label>唐奇安窗口 <input :value="draft" inputmode="numeric" :aria-invalid="invalid || undefined" @input="editWindow" /></label>
           <span>根 K 线</span><button>应用</button>
         </form>
         <p v-if="invalid" role="alert">请输入 5–120 的整数。</p>
-        <button class="analysis" type="button" @click="emit('analyze')">分析最佳目标价与吸筹价周期</button>
+        <button v-if="!workstation" class="analysis" type="button" @click="emit('analyze')">分析最佳目标价与吸筹价周期</button>
       </fieldset>
       <fieldset :disabled="annotations.pure">
         <legend>图层</legend>
         <label class="setting-row"><span>策略线 / 趋势带</span><input type="checkbox" :checked="layers.structure" @change="toggle('structure')" /></label>
-        <label class="setting-row"><span>建仓 / 清仓</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
-        <label v-if="!dual" class="setting-row"><span>详细标记</span><input type="checkbox" :checked="layers.detail" @change="toggle('detail')" /></label>
-        <label v-if="!dual" class="setting-row"><span>过程提示</span><input type="checkbox" :checked="layers.hints" @change="toggle('hints')" /></label>
-        <template v-if="oscillation">
-          <label class="setting-row"><span>突破形态</span><input type="checkbox" :checked="layers.breakouts" @change="toggle('breakouts')" /></label>
-          <label class="setting-row"><span>影线提示</span><input type="checkbox" :checked="layers.wicks" @change="toggle('wicks')" /></label>
+        <label class="setting-row"><span>{{ workstation ? '建仓 / 清仓标注' : '建仓 / 清仓' }}</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
+        <label v-if="!dual && !workstation" class="setting-row"><span>详细标记</span><input type="checkbox" :checked="layers.detail" @change="toggle('detail')" /></label>
+        <label v-if="!dual || workstation" class="setting-row"><span>{{ workstation ? '小心 / 破位标记' : '过程提示' }}</span><input type="checkbox" :checked="layers.hints" @change="toggle('hints')" /></label>
+        <template v-if="oscillation || workstation">
+          <label class="setting-row"><span>{{ workstation ? '真假突破 / 跌破' : '突破形态' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.breakouts" @change="toggle('breakouts')" /></label>
+          <label class="setting-row"><span>{{ workstation ? '上影诱多 / 下影诱空' : '影线提示' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.wicks" @change="toggle('wicks')" /></label>
         </template>
         <div class="setting-row">
           <span>双策略标注密度</span>
@@ -87,14 +84,19 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
             <button type="button" :disabled="!dual" :aria-pressed="!layers.detail" @click="emit('update:layers', { ...layers, detail: false })">简</button>
           </div>
         </div>
-        <template v-if="dual">
+        <template v-if="dual && (!workstation || trackControls)">
           <label class="setting-row"><span>趋势标记</span><input type="checkbox" :checked="layers.trendTrack" @change="toggle('trendTrack')" /></label>
           <label class="setting-row"><span>震荡标记</span><input type="checkbox" :checked="layers.oscillationTrack" @change="toggle('oscillationTrack')" /></label>
-          <label class="setting-row"><span>背景着色</span><input type="checkbox" :checked="layers.comparisonBackground" @change="toggle('comparisonBackground')" /></label>
+          <label class="setting-row"><span>双策略背景着色</span><input type="checkbox" :checked="layers.comparisonBackground" @change="toggle('comparisonBackground')" /></label>
         </template>
       </fieldset>
     </div>
-    <template #footer><button type="button" @click="emit('close')">完成</button></template>
+    <template #footer>
+      <div class="settings-actions">
+        <button v-if="workstation" type="button" @click="emit('reset')">恢复默认</button>
+        <button type="button" @click="emit('close')">完成</button>
+      </div>
+    </template>
   </NewowDetailDialog>
 </template>
 
@@ -102,6 +104,8 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
 .chart-settings { padding: 2px 0 8px; font-size: 14px; }
 .setting-row { min-height: 40px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .setting-row input { inline-size: 18px; block-size: 18px; margin: 0 6px 0 0; accent-color: var(--gy-newow-overlay-action); }
+.pure-setting { padding: 8px 12px; background: var(--gy-bg-elevated); border: 1px solid var(--gy-border); border-radius: 8px; }
+.pure-setting small { display: block; margin-top: 3px; color: var(--gy-text-muted); }
 fieldset { margin: 12px 0 0; padding: 4px 0; border: 0; border-top: 1px solid var(--gy-newow-overlay-border); }
 legend { font-size: 12px; font-weight: 650; color: var(--gy-text-muted); padding-right: 6px; }
 .window, .window label, .density { display: flex; align-items: center; gap: 6px; }
@@ -111,5 +115,7 @@ button { min-height: 32px; padding: 0 10px; color: inherit; background: var(--gy
 button[aria-pressed="true"]:not(:disabled) { border-color: var(--gy-newow-overlay-action); }
 button:disabled, fieldset:disabled { opacity: 0.65; cursor: default; }
 .analysis { min-height: 36px; }
+.settings-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; }
+.settings-actions button:last-child { background: var(--gy-detail-accent-soft); border-color: var(--gy-border-focus); }
 p { margin: 2px 0 8px; font-size: 12px; color: var(--gy-text-muted); }
 </style>
