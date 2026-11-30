@@ -123,7 +123,7 @@ def test_runtime_api_exposes_verified_service_identity_and_health_summaries(monk
     }
     summaries = {
         "reference_worker": {"status": "degraded", "last_heartbeat_at": at,
-                             "error_type": "reference_owner_proof_stale"},
+                             "error_type": "reference_owner_proof_stale", "receipt_stage": "unavailable"},
         "late_provider_recovery": {"status": "degraded", "error_type": "LATE_RECOVERY_STATE_INVALID",
                                    "last_heartbeat_at": None},
         "market_feed": {"status": "unknown", "error_type": "runtime_identity_unavailable",

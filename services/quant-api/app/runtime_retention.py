@@ -575,6 +575,22 @@ class RetentionBackend:
             for service, binding in registry.services.items():
                 if binding.root in result:
                     result[binding.root].append(f"binding:{service}")
+        from app.api.workstation_settings import RESEARCH_MODEL_PATHS, RESEARCH_PROFILE, RESEARCH_WORKER_PATHS, profile
+
+        research_path = self.home / "Library/Application Support/GuiyiQuant" / RESEARCH_PROFILE
+        if os.path.lexists(research_path):
+            try:
+                research, research_digest = profile(research_path, research=True)
+                for key in sorted(research.keys() & (RESEARCH_MODEL_PATHS | RESEARCH_WORKER_PATHS)):
+                    value = Path(research[key])
+                    resolved = value.resolve(strict=True)
+                    for root in roots:
+                        if _references(str(value), root) or _references(str(resolved), root):
+                            result[str(root)].append(f"research:{key}")
+                if profile(research_path, research=True)[1] != research_digest:
+                    raise ValueError
+            except (OSError, ValueError):
+                raise RetentionError("CLEANUP_RESEARCH_PROFILE_UNPROVEN") from None
         directory = self.home / "Library/LaunchAgents"
         labels = set()
         if directory.exists():

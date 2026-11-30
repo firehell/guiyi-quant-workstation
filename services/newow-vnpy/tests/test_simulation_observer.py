@@ -27,6 +27,8 @@ def test_isolated_veighna_read_only_assembly(tmp_path):
             assert not gateway.md_api.connect_status
             td.onRspQryOrder({}, {}, 2, True)
             assert messages.get(timeout=2)[:6] == ("reply", "orders", 2, {}, 0, True)
+            td.onRspError({"ErrorID": 17, "ErrorMsg": "private fixture payload"}, 3, True)
+            assert messages.get(timeout=2) == ("response_error", 3, 17, True)
             td.onRtnTrade({"InvestorID": td.userid})
             assert messages.get(timeout=2) == ("changed",)
             with pytest.raises(ReadbackError, match="NATIVE_FENCE_CHANGED"):

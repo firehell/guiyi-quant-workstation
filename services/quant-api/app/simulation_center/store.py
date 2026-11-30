@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import re
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -33,6 +34,60 @@ def register_account(conn, alias: str, native_key: str) -> None:
         account = conn.execute("SELECT native_key FROM guiyi_simulation.accounts WHERE alias = %s",
                                (alias,)).fetchone()
         if account is None or account["native_key"] != native_key:
+            raise ReadbackError("ACCOUNT_BINDING_CONFLICT")
+
+
+def _local_database(dsn):
+    local = {"localhost", "127.0.0.1", "::1"}
+    settings = conninfo_to_dict(dsn)
+    if settings.get("host") not in local or settings.get("hostaddr", settings["host"]) not in local:
+        raise ReadbackError("SIMULATION_DATABASE_NOT_LOCAL")
+    return settings
+
+
+def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
+    """Check an existing registration and least-privilege local writer without claiming it."""
+    writer_settings = _local_database(dsn)
+    reader_settings = _local_database(reader_dsn)
+    endpoint = ("host", "hostaddr", "port", "dbname")
+    if (tuple(writer_settings.get(key) for key in endpoint) != tuple(reader_settings.get(key) for key in endpoint)
+            or not writer_settings.get("dbname")):
+        raise ReadbackError("SIMULATION_READER_WRITER_TARGET_MISMATCH")
+    identity_sql = """SELECT current_database() AS database, inet_server_addr() AS server,
+                      inet_server_port() AS port, current_user AS role"""
+    with connect(reader_dsn) as reader:
+        reader.read_only = True
+        reader_identity = reader.execute(identity_sql).fetchone()
+        for table in ("accounts", "readbacks", "fills"):
+            allowed = reader.execute("""SELECT has_table_privilege(%s, 'SELECT') AS readable,
+                NOT has_table_privilege(%s, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER') AS readonly""",
+                (f"guiyi_simulation.{table}", f"guiyi_simulation.{table}")).fetchone()
+            if not allowed or not allowed["readable"] or not allowed["readonly"]:
+                raise ReadbackError("SIMULATION_READER_GRANTS_UNPROVEN")
+    with connect(dsn) as conn:
+        conn.read_only = True
+        writer_identity = conn.execute(identity_sql).fetchone()
+        if (not reader_identity or not writer_identity or reader_identity["role"] == writer_identity["role"]
+                or any(reader_identity[key] != writer_identity[key] for key in ("database", "server", "port"))):
+            raise ReadbackError("SIMULATION_READER_WRITER_TARGET_MISMATCH")
+        role = conn.execute("""SELECT rolname, rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication
+                              OR rolbypassrls AS privileged FROM pg_roles WHERE rolname = current_user""").fetchone()
+        if not role or role["privileged"]:
+            raise ReadbackError("SIMULATION_WRITER_ROLE_UNPROVEN")
+        permissions = {
+            "accounts": ({"SELECT", "INSERT", "UPDATE"}, {"DELETE", "TRUNCATE", "TRIGGER"}),
+            "readbacks": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
+            "fills": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
+        }
+        for table, (required, forbidden) in permissions.items():
+            privileges = conn.execute("""SELECT perm, has_table_privilege(%s, perm) AS allowed
+                                         FROM unnest(%s::text[]) AS perm""",
+                                      (f"guiyi_simulation.{table}", list(required | forbidden))).fetchall()
+            if {item["perm"] for item in privileges if item["allowed"]} != required:
+                raise ReadbackError("SIMULATION_WRITER_GRANTS_UNPROVEN")
+        account = conn.execute("SELECT native_key FROM guiyi_simulation.accounts WHERE alias = %s",
+                               (config.alias,)).fetchone()
+        if account is None or account["native_key"] != native_account_key(config.user):
             raise ReadbackError("ACCOUNT_BINDING_CONFLICT")
 
 

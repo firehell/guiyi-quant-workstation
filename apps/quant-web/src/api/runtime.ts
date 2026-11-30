@@ -141,7 +141,7 @@ export interface RuntimeAlertHealth {
   error_type: string | null
   rule_status?: RuntimeAlertProjection['rule_status']
   coverage_state?: string
-  coverage?: Record<string, { state: string; symbol?: string; frequency?: string; error_type?: string | null }>
+  coverage?: Record<string, { state: string; symbol?: string; frequency?: string; error_type?: string | null; input_error_code?: string | null }>
 }
 
 export interface RuntimeServiceIdentity {
@@ -169,7 +169,7 @@ export interface RuntimeHealthResponse {
   would_enqueue_jobs: boolean
   would_send_notifications: boolean
   components: {
-    reference_worker?: RuntimeServiceHealthSummary | null
+    reference_worker?: RuntimeServiceHealthSummary & { receipt_stage?: 'waiting_archive' | 'calculating' | 'current' | 'pending' | 'unavailable' | null } | null
     late_provider_recovery?: RuntimeServiceHealthSummary | null
     market_feed?: RuntimeServiceHealthSummary | null
     db: RuntimeComponentHealth

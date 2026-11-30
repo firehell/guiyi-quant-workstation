@@ -27,3 +27,27 @@ export function componentRows(health?: RuntimeHealthResponse) {
 export function needsAttention(status?: string) {
   return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
 }
+
+export function marketGapGroups(health?: RuntimeHealthResponse) {
+  const groups = new Map<string, number>()
+  for (const row of Object.values(health?.components.live_market?.coverage ?? {})) {
+    const at = row.first_missing_bar_end
+    if (at && Number.isFinite(Date.parse(at))) groups.set(at, (groups.get(at) ?? 0) + 1)
+  }
+  return [...groups].sort(([a], [b]) => Date.parse(a) - Date.parse(b))
+}
+
+export function alertFailureGroups(health?: RuntimeHealthResponse) {
+  const groups = new Map<string, { rule: string; period: string; code: string; count: number }>()
+  for (const [key, row] of Object.entries(health?.components.alert?.coverage ?? {})) {
+    if (row.state !== 'evaluation_failed') continue
+    const rule = key.split(':')[0]
+    const period = row.frequency ?? '—'
+    const code = row.input_error_code ?? row.error_type ?? '待核验'
+    const groupKey = JSON.stringify([rule, period, code])
+    const group = groups.get(groupKey) ?? { rule, period, code, count: 0 }
+    group.count++
+    groups.set(groupKey, group)
+  }
+  return [...groups.values()]
+}

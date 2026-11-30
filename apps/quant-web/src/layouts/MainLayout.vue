@@ -5,10 +5,13 @@ import RouteErrorFallback from '@/components/common/RouteErrorFallback.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { workstationPages, workstationSection, workstationUiVersion } from '@/utils/workstationNavigation'
 import { lastWorkstationChart } from '@/utils/workstationRoutes'
+import { formalOperationsUrl } from '@/utils/formalOperations'
 import '@/styles/workstation.css'
 
 const route = useRoute()
 const router = useRouter()
+const mode = import.meta.env.MODE
+const formalVersions = formalOperationsUrl(mode, 'system', '#versions')
 const section = computed(() => workstationSection(route.name))
 const current = computed(() => workstationPages.find(page => page.name === section.value))
 const now = ref(new Date())
@@ -31,7 +34,10 @@ function destination(name: string) {
   return name === 'market-chart' ? lastWorkstationChart() : { name }
 }
 function openPage(event: Event) {
-  void router.push(destination((event.target as HTMLSelectElement).value))
+  const name = (event.target as HTMLSelectElement).value
+  const formalPage = formalOperationsUrl(mode, name)
+  if (formalPage) window.location.assign(formalPage)
+  else void router.push(destination(name))
 }
 </script>
 
@@ -49,6 +55,7 @@ function openPage(event: Event) {
       </select>
       <div id="ws-mast-tools" />
       <div class="ws-mast-right">
+        <span v-if="mode === 'develop'" class="ws-attention">开发预览</span>
         <RouterLink to="/market?tab=messages" :aria-current="route.name === 'market' && route.query.tab === 'messages' ? 'page' : undefined"><UiIcon name="bell" :size="14" />消息</RouterLink>
         <time :datetime="now.toISOString()">北京 {{ clockText }}</time>
       </div>
@@ -57,12 +64,16 @@ function openPage(event: Event) {
       <nav aria-label="工作站主导航">
         <template v-for="(page, index) in workstationPages" :key="page.name">
           <span v-if="!index || page.group !== workstationPages[index - 1]?.group" class="ws-nav-group">{{ page.group }}</span>
-          <RouterLink :to="destination(page.name)" :aria-current="section === page.name ? 'page' : undefined">
+          <a v-if="formalOperationsUrl(mode, page.name)" :href="formalOperationsUrl(mode, page.name)">
+            <UiIcon :name="page.icon" :size="16" />{{ page.title }}
+          </a>
+          <RouterLink v-else :to="destination(page.name)" :aria-current="section === page.name ? 'page' : undefined">
             <UiIcon :name="page.icon" :size="16" />{{ page.title }}
           </RouterLink>
         </template>
       </nav>
-      <RouterLink class="ws-version" to="/system#versions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</RouterLink>
+      <a v-if="formalVersions" class="ws-version" :href="formalVersions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</a>
+      <RouterLink v-else class="ws-version" to="/system#versions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</RouterLink>
     </aside>
     <div class="ws-content">
       <RouteErrorFallback v-if="routeError" :error="routeError" :reset="() => { routeError = null }" />

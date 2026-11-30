@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 
 from app.core.env import PROJECT_ROOT
 from app.runtime_bindings import _pairs, resolve_service_binding
@@ -21,19 +22,29 @@ PLUS = PLUS_PATHS | {"RQSDK_LICENSE"}
 READER = "GUIYI_SIMULATION_READER_DSN"
 READERS = {READER, "GUIYI_NEWOW_BACKTEST_READ_DSN"}
 PROFILE = "workstation-api.json"
+RESEARCH_PROFILE = "workstation-research.json"
+RESEARCH_WORKER_PATHS = {"GUIYI_RESEARCH_WORKER_ROOT", "GUIYI_RESEARCH_WORKER_PYTHON"}
+RESEARCH_MODEL_PATHS = {"GUIYI_RESEARCH_LLAMA", "GUIYI_RESEARCH_GGUF"}
+RESEARCH_MODEL_DIGESTS = {name + "_SHA256" for name in RESEARCH_MODEL_PATHS}
+RESEARCH_MODEL = RESEARCH_MODEL_PATHS | RESEARCH_MODEL_DIGESTS
 
 
-def profile(path):
+def profile(path, *, research=False):
     """Only a current-user 0600 file under a real private directory is accepted."""
     try:
         raw = file_snapshot(path, private=True, limit=65536)[0]
         values = json.loads(raw, object_pairs_hook=_pairs)
-        if (not isinstance(values, dict) or not values or values.keys() - (PLUS | READERS)
-                or values.keys() & PLUS and not PLUS <= values.keys()
+        allowed = RESEARCH_WORKER_PATHS | RESEARCH_MODEL if research else PLUS | READERS
+        paths = RESEARCH_WORKER_PATHS | RESEARCH_MODEL_PATHS if research else PLUS_PATHS
+        groups = (RESEARCH_WORKER_PATHS, RESEARCH_MODEL) if research else (PLUS,)
+        if (not isinstance(values, dict) or not values or values.keys() - allowed
+                or any(values.keys() & group and not group <= values.keys() for group in groups)
                 or any(not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v)
                        for v in values.values())
                 or any(not Path(values[k]).is_absolute() or ".." in Path(values[k]).parts
-                       for k in values.keys() & PLUS_PATHS)):
+                       for k in values.keys() & paths)
+                or research and any(not re.fullmatch(r"[a-f0-9]{64}", values[k])
+                                    for k in values.keys() & RESEARCH_MODEL_DIGESTS)):
             raise ValueError
         return values, hashlib.sha256(raw).hexdigest()
     except (ValueError, OSError, RecursionError):
@@ -43,8 +54,10 @@ def profile(path):
 def configured_environment():
     if os.environ.get("GUIYI_RUNTIME_HANDOVER_ENABLED") != "1":
         return {}
-    path = runtime_directory() / PROFILE
-    if not os.path.lexists(path):
+    directory = runtime_directory()
+    path = directory / PROFILE
+    research = directory / RESEARCH_PROFILE
+    if not (os.path.lexists(path) or os.path.lexists(research)):
         return {}
     binding = resolve_service_binding("api")
     if (not binding or not binding.enabled or binding.root != str(PROJECT_ROOT)
@@ -53,7 +66,9 @@ def configured_environment():
                 "GUIYI_RUNTIME_TAG": binding.tag, "GUIYI_RUNTIME_GENERATION": str(binding.generation),
             }.items())):
         raise ValueError("WORKSTATION_API_PROFILE_OWNER_MISMATCH")
-    values, _ = profile(path)
+    values = profile(path)[0] if os.path.lexists(path) else {}
+    if os.path.lexists(research):
+        values.update(profile(research, research=True)[0])
     if any(k in os.environ and os.environ[k] != v for k, v in values.items()):
         raise ValueError("WORKSTATION_API_PROFILE_ENV_CONFLICT")
     return values
@@ -74,20 +89,32 @@ async def api_lifespan(app):
             os.environ.pop(name, None)
 
 
-def install(source, directory):
-    incoming, _ = profile(source)
-    target = directory / PROFILE
+def install(source, directory, *, research=False):
+    incoming, _ = profile(source, research=research)
+    target = directory / (RESEARCH_PROFILE if research else PROFILE)
     with deployment_lock(runtime_dir=directory):
-        existing = profile(target)[0] if os.path.lexists(target) else {}
+        existing = profile(target, research=research)[0] if os.path.lexists(target) else {}
         if any(existing[k] != incoming[k] for k in existing.keys() & incoming.keys()):
             raise ValueError("WORKSTATION_API_PROFILE_CONFLICT")
         desired = {**existing, **incoming}
+        if research:
+            if RESEARCH_WORKER_PATHS <= desired.keys():
+                worker_root = Path(desired["GUIYI_RESEARCH_WORKER_ROOT"])
+                worker_python = Path(desired["GUIYI_RESEARCH_WORKER_PYTHON"])
+                if not (worker_root / "calculate_job.py").is_file() or not worker_python.is_file() or not os.access(worker_python, os.X_OK):
+                    raise ValueError("WORKSTATION_RESEARCH_WORKER_UNAVAILABLE")
+            for key in desired.keys() & RESEARCH_MODEL_PATHS:
+                with Path(desired[key]).open("rb") as handle:
+                    if hashlib.file_digest(handle, "sha256").hexdigest() != desired[key + "_SHA256"]:
+                        raise ValueError("WORKSTATION_RESEARCH_ASSET_MISMATCH")
+            if "GUIYI_RESEARCH_LLAMA" in desired and not os.access(desired["GUIYI_RESEARCH_LLAMA"], os.X_OK):
+                raise ValueError("WORKSTATION_RESEARCH_RUNNER_UNAVAILABLE")
         encoded = json.dumps(desired, sort_keys=True, separators=(",", ":")).encode()
         if len(encoded) > 65536:
             raise ValueError("WORKSTATION_API_PROFILE_INVALID")
         if desired != existing:
             _write(target, desired)
-        installed, checksum = profile(target)
+        installed, checksum = profile(target, research=research)
         if installed != desired:
             raise ValueError("WORKSTATION_API_PROFILE_DRIFT")
         return checksum
@@ -97,10 +124,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     modes = parser.add_subparsers(dest="operation", required=True)
     modes.add_parser("install").add_argument("--source", type=Path, required=True)
+    modes.add_parser("install-research").add_argument("--source", type=Path, required=True)
     modes.add_parser("read")
     args = parser.parse_args(argv)
     try:
         directory = runtime_directory()
+        if args.operation == "install-research":
+            checksum = install(args.source, directory, research=True)
+            print(json.dumps({"sha256": checksum, "research_profile": True}))
+            return 0
         if args.operation == "install":
             install(args.source, directory)
         values, checksum = profile(directory / PROFILE)

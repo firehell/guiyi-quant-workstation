@@ -152,6 +152,31 @@ def test_missing_formal_session_never_creates_subscription_or_registers(isolated
     assert source.registered_day("live") == new - timedelta(days=1)
 
 
+def test_tick_preopening_requires_same_frozen_authority_and_bounded_window(isolated_redis):
+    day = _bar(1).trading_day
+    feed = build(isolated_redis, day, current_day=day)
+    feed._tick_source = True
+    feed._formal_tick_binding = 'test-binding'
+    feed._trading_day = day
+    feed._contracts = {'rb': 'RB2505', 'jm': 'JM2505'}
+    feed.source_stream.initialize('live', day, cursor='0-0')
+    feed._store.set_subscriptions(day, feed._contracts)
+    opening = _bar(1).bar_end
+    window = SessionWindow(opening, opening + timedelta(hours=1))
+    feed._coverage_session_source = lambda *_: (window,)
+    feed._phase_resolver.resolve = lambda symbol, at: ProductMarketPhase(
+        symbol, MarketPhase.TRADING, day if symbol == 'rb' else day + timedelta(days=1), window, None,
+    )
+    phases = {symbol: ProductMarketPhase(symbol, MarketPhase.CLOSED, None, None, opening)
+              for symbol in feed._contracts}
+    assert feed._current_day_opening_channels(opening - timedelta(seconds=31), phases) == set()
+    assert feed._current_day_opening_channels(opening - timedelta(seconds=30), phases) == {'bar_RB2505'}
+    mixed = {**phases, 'jm': replace(phases['jm'], phase=MarketPhase.TRADING)}
+    assert feed._current_day_opening_channels(opening - timedelta(seconds=30), mixed) == set()
+    feed._store.set_subscriptions(day, {'rb': 'RB2501', 'jm': 'JM2505'})
+    assert feed._current_day_opening_channels(opening - timedelta(seconds=30), phases) == set()
+
+
 @pytest.mark.parametrize("kind", ("stream", "identity", "cursor"))
 def test_orphan_target_partition_never_receives_new_authority(isolated_redis, kind):
     source, _, new = initialize_previous(isolated_redis)

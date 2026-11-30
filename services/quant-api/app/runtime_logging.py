@@ -37,6 +37,21 @@ class _SafeFormatter(logging.Formatter):
         }
         fields = getattr(record, "diagnostic_fields", {})
         if isinstance(fields, dict):
+            if code == "TICK_SUBSCRIPTION_REQUESTED":
+                requested_at = fields.get("requested_at")
+                if isinstance(requested_at, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", requested_at):
+                    payload["requested_at"] = requested_at
+            if code == "TICK_SESSION_FIRST_OBSERVATION":
+                for key in ("session_start", "observed_at", "received_at"):
+                    value = fields.get(key)
+                    if isinstance(value, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", value):
+                        payload[key] = value
+                baseline = fields.get("baseline")
+                if baseline in ("proved", "unproved"):
+                    payload["baseline"] = baseline
+                generation = fields.get("connection_generation")
+                if type(generation) is int and 1 <= generation <= 100000:
+                    payload["connection_generation"] = generation
             event_id = fields.get("event_id")
             if type(event_id) is int and 1 <= event_id <= 9223372036854775807:
                 payload["event_id"] = event_id
