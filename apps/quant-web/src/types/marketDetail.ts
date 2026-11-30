@@ -42,6 +42,7 @@ export interface MarketDetailIdentity {
   frequency: MarketFrequency
   homeContext?: import('../utils/newowHomeContext.ts').NewowHomeContext
   focusBarEnd?: string
+  showSubingAlerts?: true
 }
 
 export type MarketDetailRouteErrorCode =

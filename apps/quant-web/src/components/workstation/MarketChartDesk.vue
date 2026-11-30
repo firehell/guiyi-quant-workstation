@@ -58,6 +58,8 @@ const initialDock = read('dock')
 const dock = ref<'watch' | 'layers' | ''>(
   initialDock === 'layers' || initialDock === '' ? initialDock : 'watch',
 )
+const watchDockToggle = ref<HTMLButtonElement>()
+const layerDockToggle = ref<HTMLButtonElement>()
 const storedWidth = read('dockWidth')
 const dockWidth = ref(
   typeof storedWidth === 'number' && Number.isFinite(storedWidth)
@@ -100,7 +102,10 @@ const products = computed(() =>
       (p.name + p.symbol + (p.contract ?? '')).toLowerCase().includes(search.value.trim().toLowerCase()),
   ),
 )
-const quadPreference = ref(read('quad') === true)
+const quadPreference = ref(!props.identity.showSubingAlerts && read('quad') === true)
+watch(() => props.identity.showSubingAlerts, enabled => {
+  if (enabled) quadPreference.value = false
+}, { flush: 'sync' })
 const fixedHistory = computed(() => props.identity.newowSource === 'canonical-recompute')
 const quad = computed(() => !fixedHistory.value && quadPreference.value),
   periods = ['1w', '1d', '15m', '5m'] as const
@@ -166,11 +171,9 @@ const profile = computed<ChartProfileId>(() =>
         : props.identity.strategy === 'oscillation'
           ? 'newow_oscillation'
           : 'newow_trend'
-    : props.identity.view === 'subing'
-      ? 'subing'
-      : props.identity.view === 'htdy'
-        ? 'htdy'
-        : 'free',
+    : props.identity.view === 'htdy'
+      ? 'htdy'
+      : 'free',
 )
 const catalog = computed(() =>
   CHART_PROFILES[profile.value].allowed
@@ -182,6 +185,12 @@ const catalog = computed(() =>
 function toggleDock(kind: 'watch' | 'layers') {
   dock.value = dock.value === kind ? '' : kind
   persist('dock', dock.value)
+}
+function closeDock() {
+  const toggle = dock.value === 'watch' ? watchDockToggle : layerDockToggle
+  dock.value = ''
+  persist('dock', dock.value)
+  toggle.value?.focus()
 }
 function favorite(symbol: string) {
   favorites.value = favorites.value.includes(symbol)
@@ -311,9 +320,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
       <div>
         <strong>我的看盘</strong><span>{{ identity.symbol.toUpperCase() }} · {{ identity.frequency }}</span>
       </div>
-      <button type="button" :aria-pressed="dock === 'watch'" @click="toggleDock('watch')">自选列表 W</button>
-      <button type="button" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')">指标库 I</button>
-      <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '历史复算绑定当前周期' : undefined" :aria-pressed="quad" @click="layout">{{ quad ? '返回单图' : '四周期' }}</button>
+      <button ref="watchDockToggle" type="button" title="打开或收起品种列表（W）"
+        :aria-pressed="dock === 'watch'" aria-keyshortcuts="W" @click="toggleDock('watch')">品种列表 W</button>
+      <button ref="layerDockToggle" type="button" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')">指标库 I</button>
+      <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '历史复算绑定当前周期' : identity.showSubingAlerts ? '苏冰预警在单图显示' : undefined" :aria-pressed="quad" @click="layout">{{ quad ? '返回单图' : '四周期' }}</button>
       <button type="button" :disabled="quad" :aria-pressed="drawing" @click="pick">水平线</button>
       <button v-if="levels.length && !quad" type="button" @click="levels = levels.slice(0, -1)">
         撤销画线
@@ -353,7 +363,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
         ></div>
         <header>
           <strong>{{ dock === 'watch' ? '品种列表' : '指标与图层' }}</strong
-          ><button aria-label="收起侧栏" @click="toggleDock(dock)">×</button>
+          ><button type="button" aria-label="收起侧栏" @click="closeDock">×</button>
         </header>
         <template v-if="dock === 'watch'"
           ><div class="switch">

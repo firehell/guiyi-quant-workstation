@@ -224,6 +224,7 @@ const settingsIdentity = computed(() => {
   return value ? identityKey(value) : props.strategy
 })
 const layers = computed<NewowChartLayers>(() => ({
+  priceLevels: true, channel: true,
   structure: showStructure.value, actions: showActions.value, hints: showHints.value,
   breakouts: showBreakoutShapes.value, wicks: showBreakoutWicks.value, detail: detailLabels.value,
   trendTrack: trendTrack.value, oscillationTrack: oscillationTrack.value,

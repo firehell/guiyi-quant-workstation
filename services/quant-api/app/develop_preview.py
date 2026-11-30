@@ -78,6 +78,7 @@ def create_develop_app():
     from app.main import app
     if after_market_only():
         return app
+    app.state.develop_canonical_chart_readonly = True
     previous_lifespan = app.router.lifespan_context
     from datetime import UTC, datetime
     app.state.develop_home_recovery = {'status': 'starting', 'updated_at': None}

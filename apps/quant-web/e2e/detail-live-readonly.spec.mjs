@@ -11,7 +11,7 @@ test('local develop detail keeps real quote and canvas across analysis views', a
   await expect(page.locator('.quote-header__price strong')).not.toHaveText('—')
   const native=page.locator('.tv-lightweight-charts').first()
   await native.evaluate(element=>{window.__realDetailCanvas=element})
-  for(const name of ['火天大有','苏冰预警','自由看盘','趋势策略']) {
+  for(const name of ['火天大有','自由看盘','趋势策略']) {
     await page.getByRole('tab',{name,exact:true}).click()
     await expect.poll(()=>page.evaluate(()=>document.querySelector('.tv-lightweight-charts')===window.__realDetailCanvas && window.__realDetailCanvas.isConnected)).toBe(true)
     expect(new URL(page.url()).searchParams.get('frequency')).toBe('60m')
