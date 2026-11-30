@@ -38,18 +38,14 @@ for (const [width,height] of dimensions) {
   })
   test(`generic views retain supported facts ${width}`,async({page})=>{
     await page.setViewportSize({width,height});await mockMarketDetail(page)
-    await page.route('**/api/v1/reference-trading/streams*',r=>r.fulfill({json:{items:[]}}))
-    for(const view of ['htdy','subing','free']) {
+    for(const view of ['htdy','free']) {
       await page.goto(`/market/chart?symbol=jm&view=${view}&series_kind=actual_dominant&frequency=15m`)
-      await expect(page.locator(`[data-detail-workspace="${view}"]`)).toBeVisible()
-      await expect(page.locator('.detail-view-nav')).toContainText('15分钟')
-      if(view==='free') await expect(page.locator('.performance-panel')).toHaveCount(0)
-      if(view==='htdy') await expect(page.locator('.performance-panel')).toContainText('盘中观察参考')
-      if(view==='subing') {
-        await expect(page.getByRole('group',{name:'参考记录来源'})).toBeVisible()
-        await page.getByRole('button',{name:'参考投影与盘中观察',exact:true}).click()
-        await expect(page.locator('.performance-panel')).toContainText('盘中观察参考')
-      }
+      const workspace = page.locator(`[data-detail-workspace="${view}"]`)
+      await expect(workspace.getByTestId('kline-shell')).toBeVisible()
+      expect(new URL(page.url()).searchParams.get('frequency')).toBe('15m')
+      if(view==='htdy') await expect(workspace.getByTestId('htdy-chart-legend')).toBeVisible()
+      else await expect(workspace.getByRole('group', { name: '主图指标' })).toBeVisible()
+      await expect(workspace.locator('.performance-panel')).toHaveCount(0)
       await noOverflow(page)
     }
     await page.screenshot({path:`/private/tmp/guiyi-ui-free-${width}.png`,fullPage:true})

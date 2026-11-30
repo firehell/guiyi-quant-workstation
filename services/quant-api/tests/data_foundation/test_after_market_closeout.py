@@ -99,7 +99,7 @@ def test_closeout_dry_run_never_changes_status(closeout_case):
     assert not case["session"].in_transaction()
 
 
-def test_closeout_apply_retains_failure_and_previous_success_without_notification(closeout_case):
+def test_closeout_apply_retains_failure_and_previous_success(closeout_case):
     case = closeout_case
     result = close(case, apply=True)
     assert result["status"] == "closed_interrupted" and result["status_written"] is True
@@ -107,7 +107,7 @@ def test_closeout_apply_retains_failure_and_previous_success_without_notificatio
     assert public["current_run"] is None
     assert public["last_run"]["status"] == "interrupted"
     assert public["last_run"]["attempts"] is None
-    assert public["last_run"]["failure_notification"] is None
+    assert "failure_notification" not in public["last_run"]
     assert public["last_successful_trading_day"] == "2026-09-08"
     assert result["terminal_status_sha256"] == hashlib.sha256(case["path"].read_bytes()).hexdigest()
     assert close(case, apply=True)["status"] == "blocked"

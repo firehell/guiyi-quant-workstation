@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 import json
 from types import SimpleNamespace
 
@@ -29,7 +29,7 @@ redis_pair = redis_pair_fixture
     (None, None),
     ('no_formal_binding', None),
     ('cursor', 'OBSERVATION_DAY_BASELINE_UNPROVEN'),
-    ('alert_key_type', 'OBSERVATION_DAY_BASELINE_UNPROVEN'),
+    ('source_key_type', 'OBSERVATION_DAY_BASELINE_UNPROVEN'),
     ('rank1', 'LIVE_RANK1_CATALOG_CONFLICT'),
     ('source_index', 'OBSERVATION_DAY_BASELINE_UNPROVEN'),
     ('next_session', 'OBSERVATION_DAY_MISSING'),
@@ -52,7 +52,7 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
     monkeypatch.setattr('app.market_data.operational_universe.load_operational_products', lambda: products)
     binding = stage_empty_formal_tick_namespace(
         target, make_url('postgresql://operator@127.0.0.1/guiyi_quant'), tmp_path,
-        day=next_day, subscriptions=contracts, alert_enabled=True,
+        day=next_day, subscriptions=contracts,
     )
     old.set('retained', old_day.isoformat())
     source = ObservationStream(target, kind='source')
@@ -66,11 +66,11 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
 
     ranks = {(symbol, next_day): contract for symbol, contract in contracts.items()}
     if fault == 'cursor':
-        target.delete(completed.cursor_key('alert', next_day))
-    if fault == 'alert_key_type':
-        for key in (completed.registration_key('alert'), completed.cursor_key('alert', next_day)):
-            target.delete(key)
-            target.hset(key, 'bad_type', 'true')
+        target.delete(source.cursor_key('live', next_day))
+    if fault == 'source_key_type':
+        key = source.cursor_key('live', next_day)
+        target.delete(key)
+        target.hset(key, 'bad_type', 'true')
     if fault == 'rank1':
         ranks['jm', next_day] = 'JM2509'
     if fault == 'source_index':
@@ -179,11 +179,11 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
             clock[0] = seen + timedelta(seconds=3)
             assert feed.poll(clock[0]) is None
             assert live.poll(clock[0]) is None
-        reading, = completed.read('alert', next_day)
+        reading = completed.read_original(next_day, f'{next_day}:JM2505:1m:{(start + timedelta(minutes=1)).astimezone(UTC).isoformat()}')
         assert reading.channel == 'live:bar:jm:1m'
         assert reading.data['contract'] == 'JM2505' and reading.trading_day == next_day
         assert source.cursor('live', next_day) == source.tail(next_day) != '0-0'
-        assert completed.cursor('alert', next_day) == '0-0'
+        assert completed.registered_consumers() == ()
         assert live._can_start_history_preparation()
 
 
@@ -193,7 +193,7 @@ def make_service(redis, session, *, registered_day=date(2025, 1, 6), formal_tick
     source = ObservationStream(redis, kind='source')
     source.initialize('live', registered_day, cursor='0-0')
     completed = ObservationStream(redis, kind='completed')
-    completed.initialize('alert', registered_day, cursor='0-0')
+    completed.initialize('reference', registered_day, cursor='0-0')
     store = RedisLiveStore(redis)
     store.set_subscriptions(registered_day, contracts)
     resolver = MarketPhaseResolver(session)

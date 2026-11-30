@@ -22,6 +22,7 @@ from app.runtime_contracts import SERVICES
 
 CONTRACTS = frozenset({"db", "live", "input", "formula", "reference", "launcher"})
 _HISTORY_CAPABILITY = object()
+RETIRED_ALERT_SERVICE = "alert"
 _INVENTORY_GIT_READS = ContextVar("inventory_git_reads", default=None)
 
 
@@ -51,7 +52,9 @@ class ServiceBinding:
             if _history is not None and not historical:
                 raise ValueError
             path = Path(self.root)
-            if (self.service not in SERVICES or not path.is_absolute()
+            if (self.service not in SERVICES and not (
+                    self.service == RETIRED_ALERT_SERVICE and historical
+                ) or not path.is_absolute()
                     or (self.launchd_label is not None and (not isinstance(self.launchd_label, str)
                         or re.fullmatch(rf"com\.guiyi\.quant-{re.escape(self.service)}-candidate-[0-9a-f]{{32}}", self.launchd_label) is None))
                     or path != path.resolve(strict=not historical)
@@ -83,7 +86,8 @@ def historical_binding(value, *, directory=None, verifier=None):
     """
     try:
         if Path(value["root"]).is_dir():
-            result = ServiceBinding(**value)
+            capability = _HISTORY_CAPABILITY if value["service"] == RETIRED_ALERT_SERVICE else None
+            result = ServiceBinding(**value, _history=capability)
             if verifier is not None:
                 verifier(result.root, result.tag, result.commit, directory)
             return result
@@ -98,10 +102,14 @@ def historical_binding(value, *, directory=None, verifier=None):
 class BindingRegistry:
     schema_version: int
     services: dict[str, ServiceBinding]
+    _history: InitVar[object | None] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _history=None) -> None:
+        allowed = SERVICES
+        if _history is _HISTORY_CAPABILITY:
+            allowed = allowed | {RETIRED_ALERT_SERVICE}
         if (type(self.schema_version) is not int or self.schema_version != 1
-                or not self.services or self.services.keys() - SERVICES
+                or not self.services or self.services.keys() - allowed
                 or any(key != value.service for key, value in self.services.items())):
             raise RuntimeBindingError("INVALID_BINDING_REGISTRY")
 
@@ -298,7 +306,7 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
-BUSINESS = frozenset({"api", "live", "market-feed", "alert", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
+BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
 OFFLINE_RESEARCH = frozenset({
     "scripts/research/subing-replay.sh",
     "scripts/research/subing_exit_comparison.py",
@@ -322,7 +330,7 @@ def _owners(path: str) -> frozenset[str]:
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
-        return frozenset({"api", "alert", "reference-worker", "home-projection"})
+        return frozenset({"api", "reference-worker", "home-projection"})
     if path.startswith(("services/quant-api/app/api/", "services/quant-api/app/routers/", "services/quant-api/app/services/")):
         return frozenset({"api"})
     if path.startswith("services/quant-api/app/market_data/"):

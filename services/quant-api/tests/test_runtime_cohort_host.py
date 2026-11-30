@@ -815,7 +815,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
     old_root, new_root = tmp_path / "old", tmp_path / "new"
     old_root.mkdir()
     new_root.mkdir()
-    marker = old_root / ".run/alert-runtime-enabled"
+    marker = old_root / ".run/reference-worker-enabled"
     marker.parent.mkdir(mode=0o700)
     marker.write_text("enabled\n")
     marker.chmod(0o600)
@@ -823,7 +823,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
         1,
         {
             name: replace(
-                binding(old_root, name), enabled=name in {"api", "web", "alert"}
+                binding(old_root, name), enabled=name in {"api", "web", "reference-worker"}
             )
             for name in SERVICES
         },
@@ -832,7 +832,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
         1,
         {
             name: replace(
-                binding(new_root, name), enabled=name in {"api", "web", "alert"}
+                binding(new_root, name), enabled=name in {"api", "web", "reference-worker"}
             )
             for name in SERVICES
         },
@@ -842,7 +842,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
         "new": asdict(new),
         "installed": {
             name: {"plist_hex": plistlib.dumps({"EnvironmentVariables": {}}).hex()}
-            for name in ("api", "web", "alert")
+            for name in ("api", "web", "reference-worker")
         },
     }
     app, core = (
@@ -868,7 +868,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
     def warmup(arguments, **kwargs):
         events.append(("warmup", arguments[-1]))
         assert kwargs["env"]["GUIYI_PROJECT_ROOT"] == str(new_root)
-        assert kwargs["timeout"] == (600 if arguments[-1] == "alert" else 120)
+        assert kwargs["timeout"] == 120
         return SimpleNamespace(
             returncode=0,
             stdout=json.dumps(
@@ -886,7 +886,7 @@ def test_prewarm_rejects_wrong_import_identity_even_when_candidate_reports_ready
         with pytest.raises(CohortError, match="CANDIDATE_WARMUP_FAILED"):
             host.prewarm(plan)
     else:
-        assert set(host.prewarm(plan)) == {"api", "web", "alert"}
+        assert set(host.prewarm(plan)) == {"api", "web", "reference-worker"}
     assert events[0] == ("web-dependencies", new_root)
 
 

@@ -75,7 +75,7 @@ test('identity mismatch blocks candidate page queries', async ({ page }) => {
 test('fixture server rejects management and ambiguous paths before any upstream access', async ({ request }) => {
   for (const [method, path] of [['POST', '/api/runtime/health'], ['DELETE', '/api/alerts/current-events?limit=30'],
     ['GET', '/api/runtime/health/'], ['GET', '/api/runtime/%68ealth'],
-    ['GET', '/api/alerts/rules'], ['GET', '/api/alerts/current-events?limit=31'],
+    ['GET', '/api/alerts/rules'], ['GET', '/api/alerts/current-events?limit=30'], ['GET', '/api/alerts/current-events?limit=31'],
     ['GET', '/api/v1/market/state'], ['GET', '/ws/market']]) {
     const response = await request.fetch(path, { method })
     expect(response.status()).toBe(403)

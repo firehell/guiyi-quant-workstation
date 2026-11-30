@@ -104,7 +104,7 @@ historical snapshot and lowercase-product SuBing historical reference SHALL reac
 SuBing reference SHALL clamp its `as_of` to the candidate cutoff, while retaining the existing safe
 `since`, `through`, `before` and `limit` query validation. Legacy queries without a safe cutoff seam
 SHALL return `PREVIEW_ROUTE_FORBIDDEN`. Web proxy SHALL permit only exact GET `/api/runtime/health`
-and `/api/alerts/current-events?limit=30` on the supervised formal API `127.0.0.1:8000`; all other
+on the supervised formal API `127.0.0.1:8000`; all other
 management methods/routes and business WebSocket forwarding SHALL be rejected. Existing frontend
 API/WS environment overrides MUST NOT bypass preview isolation; no Live state request or subscription
 SHALL start. Normal development behavior SHALL remain unchanged.

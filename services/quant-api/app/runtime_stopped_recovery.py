@@ -862,7 +862,7 @@ def observe_stopped(host, source, budget, *, feed_pids, feed_parked=False, retai
         )[1]
         from app.runtime_deployment import observation_progress, recovery_progress_reached
 
-        for name in ("market-feed", "live", "alert"):
+        for name in ("market-feed", "live"):
             require(
                 recovery_progress_reached(
                     observation_progress(name),

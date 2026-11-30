@@ -15,7 +15,6 @@ labels=(
   com.guiyi.quant-live
   com.guiyi.quant-after-market
   com.guiyi.quant-late-provider-recovery
-  com.guiyi.quant-alert
 )
 failed=0
 
@@ -29,69 +28,8 @@ plist_root() {
   plutil -extract EnvironmentVariables.GUIYI_PROJECT_ROOT raw -o - "$plist" 2>/dev/null || printf 'unknown'
 }
 
-plist_value() {
-  local label="$1" key="$2"
-  local plist="${AGENT_DIR}/${label}.plist"
-  if [[ ! -f "$plist" ]]; then
-    printf 'missing'
-    return 0
-  fi
-  plutil -extract "EnvironmentVariables.${key}" raw -o - "$plist" 2>/dev/null || printf 'missing'
-}
-
 record_failure() {
   failed=$((failed + 1))
-}
-
-launch_value() {
-  local output="$1" key="$2"
-  printf '%s\n' "$output" | sed -n "s/^[[:space:]]*${key} => //p" | head -1
-}
-
-notification_config_valid() {
-  local path="$1"
-  python3 - "$path" <<'PY'
-import json
-import os
-import re
-import stat
-import sys
-
-path = sys.argv[1]
-try:
-    parent = os.lstat(os.path.dirname(path))
-    metadata = os.lstat(path)
-    if not stat.S_ISDIR(parent.st_mode) or stat.S_IMODE(parent.st_mode) != 0o700:
-        raise ValueError
-    if parent.st_uid != os.getuid() or not stat.S_ISREG(metadata.st_mode):
-        raise ValueError
-    if stat.S_IMODE(metadata.st_mode) != 0o600 or metadata.st_uid != os.getuid():
-        raise ValueError
-    payload = json.load(open(path, encoding="utf-8"))
-    if set(payload) != {"schema_version", "transport", "transport_config"}:
-        raise ValueError
-    if payload["schema_version"] != 1 or type(payload["schema_version"]) is not int:
-        raise ValueError
-    if payload["transport"] == "disabled" and payload["transport_config"] == {}:
-        print("disabled")
-        raise SystemExit(0)
-    if payload["transport"] != "pushplus":
-        raise ValueError
-    config = payload["transport_config"]
-    if not isinstance(config, dict) or set(config) != {"message_token", "htdy_topic"}:
-        raise ValueError
-    token = config["message_token"]
-    topic = config["htdy_topic"]
-    if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9]{32}", token) is None:
-        raise ValueError
-    if not isinstance(topic, str) or not 1 <= len(topic) <= 128 or topic.strip() != topic:
-        raise ValueError
-    if any(ord(character) < 32 or ord(character) == 127 for character in topic):
-        raise ValueError
-    print("ready")
-except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-    raise SystemExit(1)
-PY
 }
 
 printf '[local-services-status] readonly=true\n'
@@ -140,12 +78,6 @@ if [[ "$runtime_root" != "missing" && "$runtime_root" != "unknown" && -f "$runti
 fi
 printf '[local-services-status] market_runtime_enabled=%s\n' "$marker_enabled"
 
-alert_marker_enabled=false
-if [[ "$runtime_root" != "missing" && "$runtime_root" != "unknown" && -f "$runtime_root/.run/alert-runtime-enabled" ]]; then
-  alert_marker_enabled=true
-fi
-printf '[local-services-status] alert_runtime_enabled=%s\n' "$alert_marker_enabled"
-
 reference_marker="$runtime_root/.run/reference-worker-enabled"
 reference_worker_enabled=false
 if [[ -e "$reference_marker" || -L "$reference_marker" ]]; then
@@ -190,74 +122,12 @@ if [[ "$home_projection_enabled" == "true" || -e "$AGENT_DIR/com.guiyi.quant-hom
   fi
 fi
 
-pushplus_present=false
-if [[ "$runtime_root" != "missing" && "$runtime_root" != "unknown" ]]; then
-  pushplus_path="$runtime_root/services/quant-api/app/alerts/pushplus.py"
-  [[ -f "$pushplus_path" && ! -L "$pushplus_path" ]] && pushplus_present=true
-fi
-notification_channel=unknown
-if [[ "$pushplus_present" == "true" ]]; then
-  notification_channel=pushplus
-fi
-printf '[local-services-status] alert.notification_channel=%s\n' "$notification_channel"
-if [[ "$notification_channel" == "pushplus" ]]; then
-  notification_identity_valid=true
-  if api_launch_output="$(launchctl print "gui/$UID/com.guiyi.quant-api" 2>/dev/null)"; then
-    api_loaded=true
-  else
-    api_loaded=false
-  fi
-  if alert_launch_output="$(launchctl print "gui/$UID/com.guiyi.quant-alert" 2>/dev/null)"; then
-    alert_loaded=true
-  else
-    alert_loaded=false
-  fi
-  key=GUIYI_ALERT_NOTIFICATION_CONFIG_PATH
-  api_value="$(plist_value com.guiyi.quant-api "$key")"
-  alert_value="$(plist_value com.guiyi.quant-alert "$key")"
-  if [[ "$api_value" == "missing" || "$alert_value" == "missing" || "$api_value" != "$alert_value" ]]; then
-    notification_identity_valid=false
-  fi
-  if [[ "$api_loaded" != "true" || "$(launch_value "$api_launch_output" "$key")" != "$api_value" ]]; then
-    notification_identity_valid=false
-  fi
-  if [[ "$alert_loaded" == "true" && "$(launch_value "$alert_launch_output" "$key")" != "$alert_value" ]]; then
-    notification_identity_valid=false
-  fi
-  if [[ "$alert_marker_enabled" == "true" && "$alert_loaded" != "true" ]]; then
-    notification_identity_valid=false
-  fi
-  notification_config_status=missing
-  if [[ "$alert_value" != "missing" && -e "$alert_value" ]]; then
-    notification_config_status=invalid
-    notification_config_status="$(notification_config_valid "$alert_value" 2>/dev/null)" || notification_config_status=invalid
-  fi
-  if [[ "$notification_identity_valid" != "true" ]]; then
-    notification_config_status=invalid
-    record_failure
-  fi
-  printf '[local-services-status] external.pushplus_config=%s\n' "$notification_config_status"
-  if [[ "$notification_config_status" == "disabled" ]]; then
-    printf '[local-services-status] alert.notification_audience_count=0\n'
-  else
-    printf '[local-services-status] alert.notification_audience_count=2\n'
-  fi
-  if [[ "$alert_marker_enabled" == "true" \
-    && "$notification_config_status" != "ready" && "$notification_config_status" != "disabled" ]]; then
-    record_failure
-  fi
-fi
-if [[ "$alert_marker_enabled" == "true" && "$notification_channel" == "unknown" ]]; then
-  record_failure
-fi
-
 for label in "${labels[@]}"; do
   root="$(plist_root "$label")"
   required=false
   case "$label" in
     com.guiyi.quant-api|com.guiyi.quant-web) required=true ;;
     com.guiyi.quant-live|com.guiyi.quant-after-market|com.guiyi.quant-late-provider-recovery) [[ "$marker_enabled" == "true" ]] && required=true ;;
-    com.guiyi.quant-alert) [[ "$alert_marker_enabled" == "true" ]] && required=true ;;
     com.guiyi.quant-reference-worker) [[ "$reference_worker_enabled" == "true" ]] && required=true ;;
     com.guiyi.quant-home-projection) [[ "$home_projection_enabled" == "true" ]] && required=true ;;
   esac

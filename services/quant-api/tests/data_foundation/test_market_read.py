@@ -146,11 +146,11 @@ class WindowMarketDataService:
             resolved_contract_segments=self.segments,
         )
 
-    def query_alert_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
+    def query_completed_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
         return self.query_page(request)
 
     @staticmethod
-    def validate_actual_dominant_alert_window(**_kwargs) -> None:
+    def validate_actual_dominant_completed_window(**_kwargs) -> None:
         return None
 
 

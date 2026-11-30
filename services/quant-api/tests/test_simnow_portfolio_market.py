@@ -97,7 +97,7 @@ def test_one_pubsub_latest_completed_bar_and_receipt_order(monkeypatch):
         T + timedelta(hours=2, seconds=2),
     )
     inlet, redis = make_inlet(monkeypatch, receipts=receipts)
-    monkeypatch.setattr(market, "_parse_live_bar_trigger", parse)
+    monkeypatch.setattr(market, "parse_live_bar_trigger", parse)
     seen = []
 
     def signal(self, trigger, observed_at, after):
@@ -136,7 +136,7 @@ def test_one_pubsub_latest_completed_bar_and_receipt_order(monkeypatch):
 
 def test_invalid_product_message_does_not_poison_valid_product(monkeypatch):
     inlet, redis = make_inlet(monkeypatch)
-    monkeypatch.setattr(market, "_parse_live_bar_trigger", parse)
+    monkeypatch.setattr(market, "parse_live_bar_trigger", parse)
     monkeypatch.setattr(
         single.MarketBridge,
         "signal_from_trigger",
@@ -166,7 +166,7 @@ def test_invalid_product_message_does_not_poison_valid_product(monkeypatch):
 
 def test_shared_signal_proof_rejects_recovered_and_unproven_bars(monkeypatch):
     inlet, redis = make_inlet(monkeypatch)
-    monkeypatch.setattr(market, "_parse_live_bar_trigger", parse)
+    monkeypatch.setattr(market, "parse_live_bar_trigger", parse)
     checked = []
     bar = NS(bar_end=T + timedelta(hours=1), trading_day=date(2026, 10, 27))
     trigger = NS(symbol="rb", frequency=BarFrequency.H1, bar=bar)
@@ -431,7 +431,7 @@ def test_audit_scope_tracks_2300_0100_0230_closes_and_day_reopening(monkeypatch)
 def test_bounded_poll_preserves_first_receipt_and_never_reprocesses_pending(monkeypatch):
     receipts=[T+timedelta(hours=2,seconds=i) for i in range(4)]
     inlet,redis=make_inlet(monkeypatch,receipts=receipts)
-    monkeypatch.setattr(market,'_parse_live_bar_trigger',parse)
+    monkeypatch.setattr(market,'parse_live_bar_trigger',parse)
     monkeypatch.setattr(single.MarketBridge,'signal_from_trigger',
         lambda self,trigger,observed_at,after:NS(product=self.product,source_id=self.product,observed_at=observed_at,bar_end=trigger.bar.bar_end))
     inlet.activate(T)
@@ -446,7 +446,7 @@ def test_bounded_poll_preserves_first_receipt_and_never_reprocesses_pending(monk
 def test_bounded_pending_latest_uses_new_bar_receipt_and_activation_discards(monkeypatch):
     receipts=[T+timedelta(hours=4,seconds=i) for i in range(5)]
     inlet,redis=make_inlet(monkeypatch,receipts=receipts)
-    monkeypatch.setattr(market,'_parse_live_bar_trigger',parse)
+    monkeypatch.setattr(market,'parse_live_bar_trigger',parse)
     monkeypatch.setattr(single.MarketBridge,'signal_from_trigger',
         lambda self,trigger,observed_at,after:NS(product=self.product,source_id=self.product,observed_at=observed_at,bar_end=trigger.bar.bar_end))
     inlet.activate(T)

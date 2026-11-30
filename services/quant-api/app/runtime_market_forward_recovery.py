@@ -113,16 +113,11 @@ def _check_zero_target(host, plan, args, staged):
                 "MARKET_SOURCE_FORWARD_TARGET_DRIFT")
         source = ObservationStream(target, kind="source")
         completed = ObservationStream(target, kind="completed")
-        require(source.days() == (day,) and completed.days() == ((day,) if args["alert_enabled"] else ())
+        require(source.days() == (day,) and not completed.days()
                 and verify_formal_tick_preopen(target, staged["binding"], day=day,
                                                prior_day=date.fromisoformat(plan["market_source_handover"]["old_day"]),
                                                subscriptions=args["subscriptions"]),
                 "MARKET_SOURCE_FORWARD_TARGET_NOT_PRISTINE")
-        if args["alert_enabled"]:
-            require(completed.registered_day("alert") == day and completed.cursor("alert", day) == "0-0",
-                    "MARKET_SOURCE_ALERT_CURSOR_DRIFT")
-
-
 def _verify_original(host, plan, state, new):
     effects = state["effects"]
     require({"old_exited", "market_source_preserve", "market_source_stage", "install"} <= effects.keys()
@@ -155,7 +150,7 @@ def _verify_original(host, plan, state, new):
     host.assert_protected(plan)
     verify_preserved_observations(host._attempt(plan), retained["archive_sha256"], check_budget=host._before_deadline)
     with _redis(host._old_settings["REDIS_URL"]) as old:
-        require(old_observation_snapshot(old, old_day, alert_enabled=args["alert_enabled"],
+        require(old_observation_snapshot(old, old_day,
                                          check_budget=host._before_deadline, terminals=terminals) == journals,
                 "MARKET_SOURCE_FORWARD_OLD_FRONTIER_DRIFT")
     _check_zero_target(host, plan, args, staged)

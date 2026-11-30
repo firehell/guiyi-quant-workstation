@@ -1,8 +1,4 @@
 import request from './request'
-import type { RuntimeAlertProjection } from '../utils/runtimeHealthTypes'
-
-export { normalizeRuntimeAlertProjection } from '../utils/runtimeHealthTypes'
-export type { RuntimeAlertProjection, RuntimeAlertRuleErrorType, RuntimeAlertRuleStatus } from '../utils/runtimeHealthTypes'
 
 export interface RuntimeComponentHealth {
   status: string
@@ -25,12 +21,6 @@ export interface RuntimeLiveMarketHealth {
   error_message: string | null
 }
 
-export interface RuntimeAfterMarketFailureNotification {
-  attempted_at: string
-  state: 'provider_accepted' | 'failed'
-  error_type: string | null
-}
-
 export interface RuntimeAfterMarketRun {
   trading_day: string
   status: string
@@ -39,7 +29,6 @@ export interface RuntimeAfterMarketRun {
   finished_at: string
   products: string[]
   error_code: string | null
-  failure_notification: RuntimeAfterMarketFailureNotification | null
 }
 
 export interface RuntimeAfterMarketCurrentRun {
@@ -111,39 +100,6 @@ export interface RuntimeWeeklyAuditHealth {
   error_type?: string | null
 }
 
-export interface RuntimeAlertNotificationHealth {
-  transport: string
-  configured: boolean
-  audience_count: number
-  would_send: boolean
-}
-
-export interface RuntimeAlertHealth {
-  status: string
-  configured_enabled: boolean
-  notification: RuntimeAlertNotificationHealth
-  last_heartbeat_at: string | null
-  enabled_rule_count: number
-  scope_product_count: number
-  processing_state: string
-  notification_state: string
-  last_processed_bar_at: string | null
-  last_processing_success_at: string | null
-  last_processing_failure_at: string | null
-  processing_error_type: string | null
-  last_event_at: string | null
-  last_transport_attempt_at: string | null
-  last_provider_accepted_at: string | null
-  last_notification_failure_at: string | null
-  notification_acknowledged_at: string | null
-  notification_error_type: string | null
-  consecutive_notification_failures: number
-  error_type: string | null
-  rule_status?: RuntimeAlertProjection['rule_status']
-  coverage_state?: string
-  coverage?: Record<string, { state: string; symbol?: string; frequency?: string; error_type?: string | null; input_error_code?: string | null }>
-}
-
 export interface RuntimeServiceIdentity {
   status: string
   process_state?: 'running' | 'idle' | 'unloaded' | null
@@ -167,7 +123,6 @@ export interface RuntimeHealthResponse {
   readonly: boolean
   would_start_services: boolean
   would_enqueue_jobs: boolean
-  would_send_notifications: boolean
   components: {
     reference_worker?: RuntimeServiceHealthSummary & { receipt_stage?: 'waiting_archive' | 'calculating' | 'current' | 'pending' | 'unavailable' | null } | null
     late_provider_recovery?: RuntimeServiceHealthSummary | null
@@ -177,7 +132,6 @@ export interface RuntimeHealthResponse {
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
     weekly_audit?: RuntimeWeeklyAuditHealth | null
-    alert: RuntimeAlertHealth
   }
 }
 

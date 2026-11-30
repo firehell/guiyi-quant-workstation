@@ -74,9 +74,9 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
     try {
       const next = await fetcher(query, request.signal, page.value.next_cursor)
       if (current !== generation) return
-      if (next.dataset_hash !== page.value!.dataset_hash || next.snapshot.cutoff !== page.value!.snapshot.cutoff || next.snapshot.alert_max_id !== page.value!.snapshot.alert_max_id) throw { response: { status: 409 } }
-      const known = new Set(page.value!.items.map(row => `${row.source}:${row.id}`))
-      accept({ ...next, items: [...page.value!.items, ...next.items.filter(row => !known.has(`${row.source}:${row.id}`))] }); remember()
+      if (next.dataset_hash !== page.value!.dataset_hash || next.snapshot.cutoff !== page.value!.snapshot.cutoff) throw { response: { status: 409 } }
+      const known = new Set(page.value!.items.map(row => row.id))
+      accept({ ...next, items: [...page.value!.items, ...next.items.filter(row => !known.has(row.id))] }); remember()
     } catch (reason) { if (current === generation && !request.signal.aborted) error.value = isStale(reason) ? 'stale' : 'failed' }
     finally { if (current === generation) loadingMore.value = false }
   }

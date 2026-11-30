@@ -72,7 +72,7 @@ def test_restart_next_day_retains_authoritative_old_session_end_grace(isolated_r
     }
     assert all(
         event.raw_received_at == event.source_observed_at
-        for event in completed.read("alert", base.trading_day)
+        for event in completed.read("reference", base.trading_day)
     )
     assert service.poll(now + timedelta(seconds=1)) == "OBSERVATION_DAY_AWAITING_FEED"
     assert source.registered_day("live") == base.trading_day

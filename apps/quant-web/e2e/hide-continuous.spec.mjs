@@ -5,7 +5,7 @@ function noContinuousRequests(requests) {
   expect(requests.filter(url => url.searchParams.get('series_kind') === 'continuous')).toEqual([])
 }
 for (const width of [1440, 390]) {
-  for (const view of ['free', 'htdy', 'subing', 'newow']) {
+  for (const view of ['free', 'htdy', 'newow']) {
     test(`legacy series migrates before reads in ${view} at ${width}`, async ({page}) => {
       await page.setViewportSize({width,height:900})
       const requests = await mockMarketDetail(page)

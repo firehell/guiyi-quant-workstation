@@ -18,14 +18,15 @@ import signal
 import subprocess
 from time import monotonic, sleep
 
-from app.runtime_bindings import (BindingRegistry, ServiceBinding, contract_fingerprints,
+from app.runtime_bindings import (BindingRegistry, RETIRED_ALERT_SERVICE, ServiceBinding, contract_fingerprints,
     read_bindings, verify_release, write_bindings, authorized_program_arguments)
 from app.runtime_handover import _write, runtime_directory
 
-_CONTINUOUS = ('api', 'web', 'live', 'alert', 'reference-worker', 'home-projection')
-_MARKERS = {'live': 'market-runtime-enabled', 'alert': 'alert-runtime-enabled',
+_CONTINUOUS = ('api', 'web', 'live', 'reference-worker', 'home-projection')
+_MARKERS = {'live': 'market-runtime-enabled',
             'reference-worker': 'reference-worker-enabled', 'weekly-audit': 'weekly-audit-enabled', 'home-projection': 'home-projection-enabled'}
 _SCHEMA = '20261009_0051'
+_RETIRED_ALERT_LABEL = f'com.guiyi.quant-{RETIRED_ALERT_SERVICE}'
 
 
 class BootstrapError(RuntimeError):
@@ -53,6 +54,12 @@ def _hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
+def _require_reference_without_legacy_sender(root, service):
+    old_sender = root / 'services/quant-api/app/notifications/newow.py'
+    if service == 'reference-worker' and os.path.lexists(old_sender):
+        raise BootstrapError('BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT')
+
+
 def build_bootstrap_plan(candidate_root, tag, commit, *, backend=None):
     backend = backend or BootstrapBackend()
     if backend.registry_exists():
@@ -73,7 +80,7 @@ def build_bootstrap_plan(candidate_root, tag, commit, *, backend=None):
             'candidate_root': str(candidate_root), 'tag': tag, 'commit': commit,
             'installed': installed, 'bindings': bindings,
             'schema_before': backend.schema_revision(), 'schema_after': _SCHEMA,
-            'steps': ['verify_rest_and_send_idle', 'hold_writer_guards', 'graceful_stop',
+            'steps': ['verify_rest_window', 'hold_writer_guards', 'graceful_stop',
                       'migrate_and_verify_schema', 'prove_empty_journals', 'initialize_explicit_cutoffs',
                       'install_dispatch_and_exact_plists', 'commit_registry', 'start_consumers_then_feed',
                       'readback_identity_and_cursor']}
@@ -104,7 +111,6 @@ def apply_bootstrap_plan(plan, *, backend=None):
             backend.stop_legacy(plan)
             journal['completed_steps'].append('legacy_stopped')
             backend.journal(journal)
-            backend.prove_no_inflight_sends()
             backend.migrate_schema(plan)
             if backend.schema_revision() != _SCHEMA:
                 raise BootstrapError('BOOTSTRAP_SCHEMA_OUTCOME_UNKNOWN')
@@ -167,6 +173,11 @@ class BootstrapBackend:
 
     def installed(self):
         from app.runtime_handover import SERVICES
+        from app.runtime_identity import read_launchd_service
+
+        retired_path = Path.home() / 'Library/LaunchAgents' / f'{_RETIRED_ALERT_LABEL}.plist'
+        if os.path.lexists(retired_path) or read_launchd_service(_RETIRED_ALERT_LABEL, root=Path.home()) is not None:
+            raise BootstrapError("BOOTSTRAP_RETIRED_OWNER_PRESENT")
         result = {}
         disabled = self._launchctl("print-disabled", f"gui/{os.getuid()}").stdout
         for service in sorted(SERVICES - {'market-feed'}):
@@ -190,6 +201,7 @@ class BootstrapBackend:
             commit = _git(root, 'rev-parse', 'HEAD')
             tag = env.get('GUIYI_RUNTIME_TAG') or _git(root, 'describe', '--exact-match', '--tags', 'HEAD')
             verify_release(root, tag, commit)
+            _require_reference_without_legacy_sender(root, service)
             expected_directory = Path.home() if service in ('api', 'web') else root
             expected_arguments = ('/bin/bash', str(runtime_directory() / 'run-local-service.sh'), service)
             if service == 'weekly-audit':
@@ -348,59 +360,10 @@ class BootstrapBackend:
                 days.add(item.get('trading_day'))
             if None in days or len(days) != 1:
                 raise BootstrapError('BOOTSTRAP_TRADING_DAY_UNPROVEN')
-            # This is an unlocked preflight, never proof that a transport is idle.
-            send_boundary = self.read_send_boundary()
             return {'trading_day': next(iter(days)), 'checked_at': now.isoformat(), 'products': len(products),
-                    'legacy_last_bar_at': heartbeat.get('last_bar_at'), 'send_boundary': send_boundary}
+                    'legacy_last_bar_at': heartbeat.get('last_bar_at')}
         finally:
             redis.close()
-
-    def read_send_boundary(self):
-        """Read historical diagnostics without changing or acknowledging any fact."""
-        from app.db.session import engine
-        from app.redis_connections import get_redis_connection
-        from sqlalchemy import text
-        with engine.connect() as connection:
-            if connection.execute(text("SELECT 1 FROM newow_notification_deliveries WHERE status='ATTEMPTED_UNKNOWN' LIMIT 1")).first():
-                raise BootstrapError('BOOTSTRAP_NEWOW_SEND_UNKNOWN')
-        redis = get_redis_connection()
-        try:
-            raw = redis.get('alert:runtime-status')
-            if raw:
-                status = json.loads(raw)
-                if not isinstance(status, dict):
-                    raise BootstrapError('BOOTSTRAP_ALERT_SEND_UNKNOWN')
-                attempted = status.get('last_transport_attempt_at')
-                accepted = status.get('last_provider_accepted_at')
-                failure = status.get('last_notification_failure_at')
-                parsed = {}
-                for name, value in (('attempted', attempted), ('accepted', accepted), ('failure', failure)):
-                    if value is not None:
-                        stamp = datetime.fromisoformat(value)
-                        if stamp.tzinfo is None or stamp.utcoffset() is None or stamp > datetime.now(UTC):
-                            raise BootstrapError('BOOTSTRAP_ALERT_SEND_UNKNOWN')
-                        parsed[name] = stamp
-                if attempted and (not accepted or parsed['accepted'] < parsed['attempted']):
-                    raise BootstrapError('BOOTSTRAP_ALERT_SEND_UNKNOWN')
-                if status.get('notification_error_type') and (
-                        not failure or not attempted or not accepted
-                        or not parsed['failure'] < parsed['attempted'] <= parsed['accepted']):
-                    raise BootstrapError('BOOTSTRAP_ALERT_SEND_UNKNOWN')
-                return {'historical_notification_error': bool(status.get('notification_error_type')),
-                        'transport_idle_proven': False}
-            return {'historical_notification_error': False, 'transport_idle_proven': False}
-        except (TypeError, ValueError):
-            raise BootstrapError('BOOTSTRAP_ALERT_SEND_UNKNOWN') from None
-        finally:
-            redis.close()
-
-    def prove_no_inflight_sends(self):
-        # Only writer_guards establishes this marker after taking every legacy
-        # send lock and validating the unguarded Canonical path. Timestamps cannot
-        # establish it, nor do equal batch timestamps imply individual acceptance.
-        if getattr(self, '_transport_guards_held', False) is not True:
-            raise BootstrapError('BOOTSTRAP_SEND_GUARDS_REQUIRED')
-        self.read_send_boundary()
 
     @contextmanager
     def writer_guards(self, plan):
@@ -408,54 +371,22 @@ class BootstrapBackend:
         from app.market_data.catalog import MarketCatalog
         from app.market_data.composition import canonical_root
         from app.market_data.live_recovery_guard import after_market_recovery_guard
-        if getattr(self, '_transport_guards_held', False):
-            raise BootstrapError('BOOTSTRAP_SEND_GUARDS_REENTRANT')
+        if getattr(self, '_writer_guards_held', False):
+            raise BootstrapError('BOOTSTRAP_WRITER_GUARDS_REENTRANT')
         with ExitStack() as stack:
             from app.market_data.operational_universe import load_operational_products
             products = tuple(load_operational_products())
             if not products or len(set(products)) != len(products):
-                raise BootstrapError('BOOTSTRAP_SEND_SCOPE_UNPROVEN')
+                raise BootstrapError('BOOTSTRAP_WRITER_SCOPE_UNPROVEN')
             roots = {Path(plan['installed'][service]['root']) for service in ('live', 'after-market') if service in plan['installed']}
             for root in sorted(roots):
                 stack.enter_context(after_market_recovery_guard(root=root / ".run/live-recovery-guards", wait=False, legacy_root=True))
             from app.market_data.live_recovery_guard import recovery_guard
-            guard_roots = {Path(plan['installed'][service]['root']) for service in ('live', 'alert') if service in plan['installed']}
+            guard_roots = {Path(plan['installed'][service]['root']) for service in ('live',) if service in plan['installed']}
             for root in sorted(guard_roots):
                 for product in products:
                     stack.enter_context(recovery_guard(product, root=root / ".run/live-recovery-guards", wait=False, legacy_root=True))
             session = stack.enter_context(SessionLocal())
-            from sqlalchemy import text, select
-            # The old dispatcher holds this exact session-level lock across claims and sends.
-            send_connection = stack.enter_context(session.get_bind().connect())
-            if not send_connection.execute(text('SELECT pg_try_advisory_lock(1852143479, 1)')).scalar():
-                raise BootstrapError('BOOTSTRAP_NEWOW_SEND_BUSY')
-            stack.callback(lambda: send_connection.execute(text('SELECT pg_advisory_unlock(1852143479, 1)')))
-            # Legacy canonical Alert does not hold symbol guards. Do not pretend its
-            # table/health snapshot proves a safe SIGTERM around transport.
-            from app.alerts.models import AlertRule
-            from app.alerts.registry import get_alert_rule_definition
-            for rule in session.scalars(select(AlertRule).where(AlertRule.enabled.is_(True))):
-                if get_alert_rule_definition(rule.rule_code).notification_enabled and any(
-                    frequency in ('1d', '1w') for values in rule.scope_product_frequencies.values() for frequency in values):
-                    raise BootstrapError('BOOTSTRAP_LEGACY_CANONICAL_DRAIN_UNSUPPORTED')
-            old_alert = plan['installed'].get('alert', {})
-            if old_alert.get('enabled') or old_alert.get('loaded_pid') is not None:
-                from app.redis_connections import get_redis_connection
-                redis = get_redis_connection()
-                try:
-                    raw = redis.get('alert:heartbeat')
-                    heartbeat = json.loads(raw) if raw else {}
-                    if (old_alert.get('loaded_pid') is None
-                            or str(self._pid(old_alert['label'])) != str(old_alert['loaded_pid'])):
-                        raise BootstrapError('BOOTSTRAP_LEGACY_ALERT_DRAIN_UNSUPPORTED')
-                    generated = datetime.fromisoformat(heartbeat.get('generated_at', ''))
-                    if (heartbeat.get('recovery_guard_enabled') is not True
-                            or heartbeat.get('runtime_root') != old_alert['root']
-                            or heartbeat.get('runtime_commit') != old_alert['commit']
-                            or not 0 <= (datetime.now(UTC) - generated).total_seconds() <= 30):
-                        raise BootstrapError('BOOTSTRAP_LEGACY_ALERT_DRAIN_UNSUPPORTED')
-                finally:
-                    redis.close()
             lease = MarketCatalog(session, canonical_root()).acquire_maintenance_lock()
             if lease is None:
                 raise BootstrapError('BOOTSTRAP_CATALOG_WRITER_BUSY')
@@ -464,13 +395,12 @@ class BootstrapBackend:
                 old = plan['installed'].get(service)
                 if old and self._pid(old['label']) is not None:
                     raise BootstrapError('BOOTSTRAP_SCHEDULED_WRITER_BUSY')
-            self._transport_guards_held = True
+            self._writer_guards_held = True
             try:
-                self.prove_no_inflight_sends()
                 yield
             finally:
                 # Reset before ExitStack releases the locks, including exceptions.
-                self._transport_guards_held = False
+                self._writer_guards_held = False
 
     def _launchctl(self, *args, allow_missing=False):
         result = subprocess.run(['/bin/launchctl', *args], capture_output=True, timeout=15)
@@ -576,10 +506,9 @@ class BootstrapBackend:
             old = plan['installed'][service]
             label = old['label']
             target = f'gui/{os.getuid()}/{label}'
-            if service in ('live', 'alert', 'reference-worker'):
-                if getattr(self, '_transport_guards_held', False) is not True:
-                    raise BootstrapError('BOOTSTRAP_SEND_GUARDS_REQUIRED')
-                self.prove_no_inflight_sends()
+            if service in ('live', 'reference-worker'):
+                if getattr(self, '_writer_guards_held', False) is not True:
+                    raise BootstrapError('BOOTSTRAP_WRITER_GUARDS_REQUIRED')
             original = None
             if service != 'log-rotate':
                 original = self._legacy_loaded_identity(service, old)
@@ -624,9 +553,6 @@ class BootstrapBackend:
             revived = self._legacy_loaded_identity(service, old)
             if service in scheduled and revived is not None:
                 raise BootstrapError('BOOTSTRAP_SCHEDULED_WRITER_BUSY')
-            if service in ('live', 'alert', 'reference-worker'):
-                self.prove_no_inflight_sends()
-            # Exact old identity is proven and transport guards are still held.
             self._launchctl('bootout', target, allow_missing=True)
             self._wait_process_exit(revived)
             if self._pid(label) is not None:
@@ -655,7 +581,7 @@ class BootstrapBackend:
                 raise BootstrapError('BOOTSTRAP_JOURNAL_NOT_EMPTY')
             # Explicit first baseline, before any publisher; no historical tail is skipped.
             source.initialize('live', day, cursor='0-0')
-            for service, consumer in (('alert', 'alert'), ('reference-worker', 'reference')):
+            for service, consumer in (('reference-worker', 'reference'),):
                 if plan['bindings'].get(service, {}).get('enabled'):
                     completed.initialize(consumer, day, cursor='0-0')
         finally:
@@ -749,7 +675,7 @@ class BootstrapBackend:
 
     def start(self, plan):
         self._assert_rest_still_open()
-        ordered = ('api', 'web', 'live', 'alert', 'reference-worker', 'home-projection', 'market-feed',
+        ordered = ('api', 'web', 'live', 'reference-worker', 'home-projection', 'market-feed',
                    'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate')
         for service in ordered:
             raw = plan['bindings'].get(service)
@@ -785,7 +711,7 @@ class BootstrapBackend:
                     day = date.fromisoformat(proof['trading_day'])
                     ObservationStream(redis, kind='source').cursor('live', day)
                     completed = ObservationStream(redis, kind='completed')
-                    for service, consumer in (('alert', 'alert'), ('reference-worker', 'reference')):
+                    for service, consumer in (('reference-worker', 'reference'),):
                         if service in expected:
                             completed.cursor(consumer, day)
                     from app.services.deployment_identity import deployment_identity_health
@@ -844,6 +770,11 @@ class BootstrapBackend:
         plan = journal['plan']
         if plan.get('plan_hash') != _hash({key: value for key, value in plan.items() if key != 'plan_hash'}):
             raise BootstrapError('BOOTSTRAP_RECOVERY_ORIGINAL_PLAN_INVALID')
+        installed = plan.get('installed')
+        if not isinstance(installed, dict) or any(not isinstance(row, dict) for row in installed.values()):
+            raise BootstrapError('BOOTSTRAP_RECOVERY_ORIGINAL_PLAN_INVALID')
+        if RETIRED_ALERT_SERVICE in installed or any(row.get('label') == _RETIRED_ALERT_LABEL for row in installed.values()):
+            raise BootstrapError('BOOTSTRAP_RETIRED_OWNER_PRESENT')
         if (self.schema_revision() != plan.get('schema_before') or plan.get('schema_before') != '20261009_0050'
                 or read_bindings() is not None):
             raise BootstrapError('BOOTSTRAP_RECOVERY_SCHEMA_OR_BINDING_CHANGED')
@@ -859,7 +790,7 @@ class BootstrapBackend:
         launcher = _snapshot(directory / 'run-local-service.sh')[0]
         observed, actions = {}, []
         self.candidate_root = Path(plan['candidate_root'])
-        for service, old in plan['installed'].items():
+        for service, old in installed.items():
             label = old['label']
             path = Path.home() / 'Library/LaunchAgents' / f'{label}.plist'
             content = _snapshot(path)[0]
@@ -880,6 +811,7 @@ class BootstrapBackend:
                     or (env.get('GUIYI_RUNTIME_TAG') is not None and env['GUIYI_RUNTIME_TAG'] != old['tag'])):
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PLIST_IDENTITY_DRIFT')
             verify_release(root, old['tag'], old['commit'])
+            _require_reference_without_legacy_sender(root, service)
             if launcher != _snapshot(root / 'scripts/ops/macos/run-local-service.sh')[0]:
                 raise BootstrapError('BOOTSTRAP_RECOVERY_LAUNCHER_DRIFT')
             loaded = _read_launchd_service(label, root=root)
@@ -909,7 +841,7 @@ class BootstrapBackend:
         proof_plan = dict(plan, installed=observed)
         boundary = self.prove_safe_boundary(proof_plan)
         with self.writer_guards(proof_plan):
-            self.prove_no_inflight_sends()
+            self.prove_safe_boundary(proof_plan)
         result = {'schema_version': 1, 'kind': 'legacy_recovery',
             'original_journal_sha256': hashlib.sha256(raw).hexdigest(),
             'original_plan_hash': plan['plan_hash'], 'schema_before': plan['schema_before'],
@@ -987,7 +919,6 @@ class BootstrapBackend:
                         raise BootstrapError('BOOTSTRAP_RECOVERY_READBACK_FAILED')
                     if service in _CONTINUOUS and (str(current['loaded_pid']) if current['loaded_pid'] is not None else None) != old['loaded_pid']:
                         raise BootstrapError('BOOTSTRAP_RECOVERY_PID_DRIFT')
-                self.prove_no_inflight_sends()
                 journal = json.loads(original)
                 journal.update(phase='recovered_legacy', recovery_plan_hash=recovery['plan_hash'],
                     original_journal_sha256=recovery['original_journal_sha256'], original_journal_archive=str(archive))

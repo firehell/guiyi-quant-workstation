@@ -38,18 +38,15 @@ test('activates generic facts and mounts Newow in the unified workspace', () => 
   assert.doesNotMatch(template, /TrendDetailWorkspace/)
 })
 
-test('gives active analysis views their own history, while alert management remains unavailable', () => {
+test('opens history only for available Newow reference data', () => {
   const { source, template } = page()
 
-  assert.match(source, /freeWorkspace\.value\?\.openHistory\(\)/)
   assert.match(source, /newowWorkspace\.value\?\.openHistory\(\)/)
   assert.doesNotMatch(source, /hasTrendHistory|trendWorkspace/)
   assert.match(template, /canOpenHistory:/)
   assert.match(template, /newowCapabilities\.isSectionOpen\('reference'\)/)
-  assert.match(template, /'预警记录'\s*:\s*'参考记录'/)
-  assert.match(template, /canManageAlert:\s*false/)
-  assert.match(template, /<FreeChartWorkspace[^>]+@toggle-subing-alerts="toggleSubingAlerts"/s)
-  assert.match(source, /subingAlertsActive/)
+  assert.match(template, /history-label="参考记录"/)
+  assert.doesNotMatch(template, /预警记录/)
 })
 
 test('keeps Free and HTDY as explicit adapters inside the stable workspace slot', () => {

@@ -4,7 +4,7 @@ This contract module performs no configuration, filesystem or Runtime access.
 """
 
 REQUIRED_SERVICES = frozenset({
-    "api", "web", "live", "market-feed", "alert", "reference-worker",
+    "api", "web", "live", "market-feed", "reference-worker",
     "after-market", "weekly-audit", "late-provider-recovery", "log-rotate",
 })
 

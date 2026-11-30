@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { readWorkstationHealth } from '@/api/runtime'
-import { alertFailureGroups, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -29,11 +29,9 @@ const subingCurrent = computed(() => modelRead.value === 'ready' && subingAccoun
 const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
 const exceptions = computed(() => {
   const gapCount = marketGapGroups(health.value).reduce((total, [, count]) => total + count, 0)
-  const failedAlertCount = alertFailureGroups(health.value).reduce((total, group) => total + group.count, 0)
   const list: Array<{ title: string; detail: string; to: string }> = componentRows(health.value).filter(row => needsAttention(row.status))
     .map(row => {
-      const coverage = row.key === 'live_market' && gapCount ? `${gapCount} 个品种缺少完成分钟`
-        : row.key === 'alert' && failedAlertCount ? `${failedAlertCount} 路评估失败` : null
+      const coverage = row.key === 'live_market' && gapCount ? `${gapCount} 个品种缺少完成分钟` : null
       return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage].filter(Boolean).join(' · '), to: coverage ? '/system#quality' : '/system#runtime' }
     })
   if (healthState.value === 'error') list.push({ title: '运行健康', detail: '正式 Runtime 状态来源不可用', to: '/system#runtime' })

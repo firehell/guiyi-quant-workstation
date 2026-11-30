@@ -174,10 +174,10 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core se
 不访问生产 API，不证明行情、收益或 Runtime 自然验收。
 
 ```sh
-node --test apps/quant-web/tests/useIdentityBoundResource.test.ts apps/quant-web/tests/useSubingAlertFacts.test.ts
+node --test apps/quant-web/tests/useIdentityBoundResource.test.ts
 pnpm -C apps/quant-web test
 pnpm -C apps/quant-web build
-pnpm -C apps/quant-web exec playwright test -c playwright.config.mjs e2e/overlay-lifecycle.spec.mjs e2e/alert-facts.spec.mjs e2e/return-curve-layout.spec.mjs
+pnpm -C apps/quant-web exec playwright test -c playwright.config.mjs e2e/overlay-lifecycle.spec.mjs e2e/return-curve-layout.spec.mjs
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/test_runtime_bindings.py services/quant-api/tests/test_runtime_handover.py services/quant-api/tests/test_tunnel_http_probe.py
 ```
 
@@ -295,7 +295,7 @@ cmp services/quant-api/tests/newow/fixtures/v3379-manual-oracle.json \
 数据补全与品种历史候选闭环的交办包含必要下载、Canonical/Catalog 修复和候选构建；执行者自行
 绑定 exact hash、attempt、环境和恢复边界，通过校验后执行，无需另请“本次精确维护授权”。
 
-## 开盘恢复队列与预警合约身份
+## 开盘恢复队列与合约身份
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
@@ -304,10 +304,6 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
   services/quant-api/tests/data_foundation/test_live_recovery_queue.py \
   services/quant-api/tests/data_foundation/test_live_recovery_concurrency.py \
   services/quant-api/tests/test_market_read_service.py \
-  services/quant-api/tests/test_alert_evaluator.py \
-  services/quant-api/tests/test_alert_runtime.py \
-  services/quant-api/tests/test_alert_recovery_boundary.py \
-  services/quant-api/tests/test_subing_readiness.py \
   services/quant-api/tests/test_live_recovery_guard.py \
   services/quant-api/tests/data_foundation/test_live_market.py \
   services/quant-api/tests/data_foundation/test_after_market.py \
@@ -476,7 +472,6 @@ UNOPENED 被改写为全 READY。
 
 ```bash
 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q \
-  services/quant-api/tests/test_alert_history_api.py \
   services/quant-api/tests/data_foundation/test_market_home_live.py \
   services/quant-api/tests/data_foundation/test_market_home_live_websocket.py \
   services/quant-api/tests/data_foundation/test_live_market.py \
@@ -1369,7 +1364,6 @@ PYTHONPATH=services/quant-api:packages/quant-core \
 ```bash
 PYTHONPATH=services/quant-api:packages/quant-core \
   uv run --project services/quant-api pytest -q \
-  tests/engineering/test_alert_runtime_launchd.py \
   services/quant-api/tests/newow/test_product_socket_http.py
 ./scripts/ops/macos/install-local-services.sh --render-only
 ```
@@ -1457,28 +1451,18 @@ PYTHONPATH=services/quant-api:packages/quant-core \
   services/quant-api/tests/alembic/test_subing_retirement_migration.py
 ```
 
-SuBing S1-S4 公式、同物理合约 replay、Alert dispatch/Event/notification 与 Scope activation 定向合同：
+SuBing S1-S4 公式与同物理合约 replay 定向合同：
 
 ```bash
 PYTHONPATH=services/quant-api:packages/quant-core \
   uv run --project services/quant-api pytest -q \
   services/quant-api/tests/test_subing_ths_kernel.py \
   services/quant-api/tests/test_market_read_service.py \
-  services/quant-api/tests/test_alert_registry.py \
-  services/quant-api/tests/test_alert_evaluator.py \
-  services/quant-api/tests/test_alert_service.py \
-  services/quant-api/tests/test_alert_notification.py \
-  services/quant-api/tests/test_alert_notification_config.py \
-  services/quant-api/tests/test_alert_pushplus.py \
   services/quant-api/tests/test_runtime_logging.py \
-  services/quant-api/tests/test_alert_runtime.py \
   services/quant-api/tests/test_runtime_health.py \
-  services/quant-api/tests/test_alert_api.py \
-  services/quant-api/tests/test_alert_cli.py \
-  services/quant-api/tests/test_subing_scope_activation.py
 ```
 
-其中 MarketRead/Alert 组还固定验证 HTDY 5m/15m/60m 的 Calendar/Session/owner 完整性、窗口数量足够但中间
+其中 MarketRead 组还固定验证 HTDY 5m/15m/60m 的 Calendar/Session/owner 完整性、窗口数量足够但中间
 缺 Bar 时 kernel/Event/sender 均不运行、SuBing failed cutoff 的 typed skip 不清健康、迟到旧合约不倒退，
 以及 guard enter/exit 与内部 DB/status/evaluator 失败的日志分类。Event 查询的可选周期筛选、Rule 支持周期拒绝及省略参数兼容也在此组验证；通知诊断必须通过真实临时日志 formatter 验证固定码与身份落盘，禁止只断言 LogRecord extra。
 Event persistence 失败后的同 Bar 不重试；
@@ -1493,7 +1477,6 @@ PYTHONPATH=services/quant-api:packages/quant-core \
   services/quant-api/tests/data_foundation/test_session_anchor_repair.py \
   services/quant-api/tests/alembic/test_session_anchor_migration.py \
   services/quant-api/tests/test_subing_ths_kernel.py \
-  services/quant-api/tests/test_subing_scope_activation.py
 ```
 
 这些测试只使用 fake provider、临时 Parquet/SQLite 与可选 isolated PostgreSQL；不会调用真实 RQData、切换
@@ -1720,7 +1703,6 @@ pnpm -C apps/quant-web exec node --test \
   tests/marketDetailMarkers.test.ts \
   tests/marketDetailRoute.test.ts \
   tests/marketDetailShellComponents.test.ts
-pnpm --dir apps/quant-web run check:alert-rules
 pnpm --dir apps/quant-web test
 pnpm --dir apps/quant-web build
 ```
@@ -1733,41 +1715,6 @@ pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs \
 ```
 
 全量 `test:e2e` 同样包含这些用例。route-intercept timing 只证明浏览器交互，不替代真实 MDS、真实工作站性能或页面原站 parity 验收。
-
-SuBing Alert Rule/API/Event-backed `S↑/S↓` 与 Market Home 定向检查：
-
-```bash
-pnpm -C apps/quant-web exec node --test \
-  tests/alertRuleOwnership.test.ts \
-  tests/alerts.test.ts \
-  tests/useSubingAlertFacts.test.ts \
-  tests/marketHomeTypes.test.ts \
-  tests/marketHomeViewModel.test.ts \
-  tests/marketHomeRoute.test.ts
-```
-
-```bash
-pnpm --dir apps/quant-web run check:alert-rules
-pnpm --dir apps/quant-web test
-pnpm --dir apps/quant-web build
-pnpm --dir apps/quant-web test:e2e
-```
-
-Market Home targeted contracts、1280/1440/1920/2560 PC 桌面截图、60品种本地排序及三资源请求约束（受控 fixture，不连接生产）。`newow-product` fixture 严格限制默认 origin `http://127.0.0.1:5182`，与其合跑时不覆盖端口；仅首页/详情可使用独立测试端口：
-
-```bash
-pnpm -C apps/quant-web exec node --test \
-  tests/marketHomeTypes.test.ts \
-  tests/marketHomeIcons.test.ts \
-  tests/marketHomeViewModel.test.ts \
-  tests/marketHomeResource.test.ts \
-  tests/marketHomeWorkspace.test.ts \
-  tests/marketHomePreferences.test.ts \
-  tests/marketHomePresentation.test.ts \
-  tests/marketHomePageRoute.test.ts \
-  tests/marketHomeRoute.test.ts
-pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/market-home.spec.mjs
-```
 
 ## 工程一致性与静态检查
 
@@ -1830,9 +1777,7 @@ pnpm_config_verify_deps_before_run=false pnpm -C apps/quant-web exec playwright 
 PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quant-api pytest -q \
   services/quant-api/tests/data_foundation/test_live_recovery.py \
   services/quant-api/tests/test_market_read_service.py \
-  services/quant-api/tests/test_alert_recovery_boundary.py \
   services/quant-api/tests/test_live_recovery_guard.py \
-  services/quant-api/tests/test_subing_readiness.py \
   services/quant-api/tests/test_runtime_logging.py
 ```
 
@@ -1848,12 +1793,9 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
   uv run --project services/quant-api pytest -q -p no:cacheprovider --tb=short \
   services/quant-api/tests/test_market_read_service.py \
-  services/quant-api/tests/test_alert_evaluator.py \
-  services/quant-api/tests/test_alert_runtime.py \
   services/quant-api/tests/test_runtime_health.py \
   services/quant-api/tests/data_foundation/test_live_recovery.py \
   services/quant-api/tests/data_foundation/test_live_market.py \
-  services/quant-api/tests/test_alert_recovery_boundary.py \
   services/quant-api/tests/test_live_recovery_guard.py
 ```
 
@@ -1896,7 +1838,7 @@ codex execpolicy check --pretty --rules .codex/rules/workflow.rules -- git push 
 牛哇手册仅维护[最新完整Markdown正文](docs/research/newow-v3.2.82/REPLICATION_MANUAL.md)，不常驻生成PDF副本。
 旧固定分页导出流程已经退出现役验证；需要恢复历史导出时使用对应 Git 版本的工具及源稿。现役验证检查单一 Markdown 正文及其来源/截图证据，不依赖本机残留的旧导出工具。
 
-Runtime health、data audit 与 alert status 是只读入口，不能推导 Runtime promotion、自然 evidence 或外部操作授权。`guiyi runtime acknowledge-alert-notification --failure-at <exact ISO timestamp>` 是受控 Redis 写入，普通验证只运行对应 pytest，不执行该命令。
+Runtime health 与 data audit 提供只读证据。Runtime 切换与自然证据另按部署合同核验。
 
 
 ## 捕获源文件的有界 Live 恢复
@@ -1906,11 +1848,11 @@ Runtime health、data audit 与 alert status 是只读入口，不能推导 Runt
 指向本次创建、无持久卷且非 6379 的一次性 Redis，不得使用生产连接。
 
 ```bash
-.venv/bin/python -m pytest tests/data_foundation/test_captured_live_recovery.py tests/data_foundation/test_live_recovery.py tests/test_live_recovery_guard.py tests/test_captured_recovery_cli.py tests/test_captured_recovery_runtime.py tests/test_alert_cli.py tests/test_subing_readiness.py tests/test_subing_ths_kernel.py -q
+.venv/bin/python -m pytest tests/data_foundation/test_captured_live_recovery.py tests/data_foundation/test_live_recovery.py tests/test_live_recovery_guard.py tests/test_captured_recovery_cli.py tests/test_captured_recovery_runtime.py tests/test_subing_ths_kernel.py -q
 ```
 
 以下为人工操作语法，普通测试不得执行。CLI 默认只读，但连接生产前仍须明确只读范围。
-须先部署通过审查的新 exact tag，证明 Live/Alert/After-market 同根同 commit、共享锁已启用、Live/Alert 心跳新鲜；开发 worktree
+须先部署通过审查的新 exact tag，证明 Live/After-market 同根同 commit、共享锁已启用、Live 心跳新鲜；开发 worktree
 和 v1.10.3 的旧心跳不满足该 Gate。`test_captured_recovery_runtime.py` 包含 launchd 定时触发
 `=> {` 与 `= {` 混合嵌套回归，验证 idle/waiting/running、字段层级、重复身份和括号不平衡拒绝。
 源文件必须来自已授权查询，不能为了运行此命令临时下载。
@@ -2011,7 +1953,7 @@ PYTHONPATH=services/quant-api:packages/quant-core python -m pytest \
 ```
 
 设置 `GUIYI_TEST_REDIS_PORT`、`GUIYI_ISOLATED_REDIS_URL` 和 `GUIYI_ISOLATED_MIGRATION_DATABASE_URL` 后验证真实 Lua/Stream、
-0051迁移、并发claim、过期无attempt及跨进程发送收尾锁。另扩展已有Live/recovery、Alert、Reference、deployment identity与promotion测试。
+0051迁移、并发claim、过期无attempt及跨进程发送收尾锁。另扩展已有Live/recovery、Reference、deployment identity与promotion测试。
 语法与工程检查使用 `bash -n`、相关 Ruff/Mypy、`openspec validate --specs --strict --no-interactive`、
 `python3 scripts/engineering/secret_scan.py --json` 和 `git diff --check`。
 
@@ -2043,32 +1985,6 @@ PYTHONPATH=services/quant-api:packages/quant-core \
 ```
 
 隔离通过只证明工程收尾与原子性边界，不证明新 Runtime 已切换或自然盘后验收。
-
-## Alert 内存交接与日周质量重预热 v2
-
-`test_alert_delivery_handoff.py` 覆盖同 Bar 批次、512 含在途容量、原始观察期限、不可恢复交接、
-原子领取/结果、停止与未知提交；`test_alert_v2_integration.py` 覆盖 Runtime HTTP 受阻时继续 Event/ACK、
-0052 additive migration/旧行和拒绝有损降级。`test_subing_quality_rewarm.py` 覆盖完整物理预热、显式质量断点、
-重启一致性与未发布尾端等待；MDS 发布判定回归在 `test_market_read_service.py`。
-
-```bash
-PYTHONPATH=services/quant-api:services/quant-api/tests:packages/quant-core \
-  services/quant-api/.venv/bin/python -m pytest -q \
-  services/quant-api/tests/test_alert_delivery_handoff.py \
-  services/quant-api/tests/test_alert_v2_integration.py \
-  services/quant-api/tests/test_alert_handoff_status_classification.py \
-  services/quant-api/tests/test_subing_quality_rewarm.py \
-  services/quant-api/tests/test_alert_runtime.py \
-  services/quant-api/tests/test_alert_service.py \
-  services/quant-api/tests/test_alert_notification.py \
-  services/quant-api/tests/test_alert_api.py \
-  services/quant-api/tests/test_market_read_service.py
-```
-
-真实 PostgreSQL 场景使用本任务新建、可销毁、无持久卷实例（固定 loopback 15475、数据库
-`guiyi_alert_isolated_test`），显式设置 `GUIYI_ALERT_ISOLATED_TEST_URL` 后运行交接及集成两文件。
-测试在随机 schema 建表并仅清理自身 schema；无该变量的 PostgreSQL skip 不算验证通过。
-不能指向生产 5432，不能以此测试触发真实通知、RQData、Canonical 或 Runtime 切换。
 
 
 ## 首页持久预计算投影
@@ -2158,7 +2074,7 @@ node --test apps/quant-web/tests/simulationMonitor.test.ts apps/quant-web/tests/
 ## 休市整组升级与Canonical预热
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/test_runtime_cohort.py services/quant-api/tests/test_runtime_cohort_host.py services/quant-api/tests/test_runtime_cohort_async.py services/quant-api/tests/test_runtime_cohort_recovery.py services/quant-api/tests/test_runtime_cohort_readback.py services/quant-api/tests/test_closed_runtime_warmup.py services/quant-api/tests/test_alert_closed_warming.py services/quant-api/tests/test_runtime_bindings.py services/quant-api/tests/test_runtime_handover.py services/quant-api/tests/test_runtime_deployment.py services/quant-api/tests/test_runtime_scheduled.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/test_runtime_cohort.py services/quant-api/tests/test_runtime_cohort_host.py services/quant-api/tests/test_runtime_cohort_async.py services/quant-api/tests/test_runtime_cohort_recovery.py services/quant-api/tests/test_runtime_cohort_readback.py services/quant-api/tests/test_closed_runtime_warmup.py services/quant-api/tests/test_runtime_bindings.py services/quant-api/tests/test_runtime_handover.py services/quant-api/tests/test_runtime_deployment.py services/quant-api/tests/test_runtime_scheduled.py
 ```
 
 状态机与主机故障注入不停止真实服务；真实切换须另验 exact release、权威休市窗口、十服务绑定/PID/heartbeat/HTTP、游标及原Scope。闭市生命周期不代替自然业务证据。

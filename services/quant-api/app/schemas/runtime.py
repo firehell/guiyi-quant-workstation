@@ -60,14 +60,6 @@ class RuntimeLiveMarketHealth(BaseModel):
     error_message: str | None = None
 
 
-class RuntimeAfterMarketFailureNotification(BaseModel):
-    """Owner PushPlus 的一次 provider acceptance 尝试，不代表送达。"""
-
-    attempted_at: str
-    state: Literal["provider_accepted", "failed"]
-    error_type: str | None = None
-
-
 class RuntimeAfterMarketRun(BaseModel):
     """盘后一次运行的公开摘要。"""
 
@@ -79,7 +71,6 @@ class RuntimeAfterMarketRun(BaseModel):
     products: list[str] = Field(default_factory=list)
     error_code: str | None = None
     failure_context: dict[str, str] | None = None
-    failure_notification: RuntimeAfterMarketFailureNotification | None = None
 
 
 class RuntimeAfterMarketCurrentRun(BaseModel):
@@ -197,56 +188,6 @@ class RuntimeAfterMarketHealth(BaseModel):
     error_message: str | None = None
 
 
-class RuntimeAlertNotificationHealth(BaseModel):
-    """Secret-safe structural notification audience readiness."""
-
-    transport: str
-    configured: bool = False
-    audience_count: int = 0
-    would_send: bool = False
-
-
-class RuntimeAlertRuleStatus(BaseModel):
-    """One fixed observation Rule's bounded, secret-safe v6 evaluation evidence."""
-
-    last_evaluated_bar_at: str | None = None
-    last_event_at: str | None = None
-    last_failure_at: str | None = None
-    error_type: Literal[
-        "evaluation_input_invalid",
-        "evaluation_warming_up",
-        "evaluation_failed",
-    ] | None = None
-
-
-class RuntimeAlertHealth(BaseModel):
-    """Alert activation、notification transport 与短 TTL heartbeat 摘要。"""
-
-    status: str
-    configured_enabled: bool = False
-    notification: RuntimeAlertNotificationHealth
-    last_heartbeat_at: str | None = None
-    enabled_rule_count: int = 0
-    scope_product_count: int = 0
-    processing_state: str = "unobserved"
-    notification_state: str = "unobserved"
-    last_processed_bar_at: str | None = None
-    last_processing_success_at: str | None = None
-    last_processing_failure_at: str | None = None
-    processing_error_type: str | None = None
-    last_event_at: str | None = None
-    last_transport_attempt_at: str | None = None
-    last_provider_accepted_at: str | None = None
-    last_notification_failure_at: str | None = None
-    notification_acknowledged_at: str | None = None
-    notification_error_type: str | None = None
-    consecutive_notification_failures: int = 0
-    rule_status: dict[str, RuntimeAlertRuleStatus] = Field(default_factory=dict)
-    coverage_state: str = "unverified"
-    coverage: dict[str, dict[str, object]] = Field(default_factory=dict)
-    error_type: str | None = None
-
-
 class RuntimeHealthComponents(BaseModel):
     """各子组件健康快照的容器。"""
 
@@ -255,7 +196,6 @@ class RuntimeHealthComponents(BaseModel):
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
     weekly_audit: RuntimeWeeklyAuditHealth | None = None
-    alert: RuntimeAlertHealth
     reference_worker: RuntimeReferenceWorkerHealth | None = None
     late_provider_recovery: RuntimeServiceHealthSummary | None = None
     market_feed: RuntimeServiceHealthSummary | None = None
@@ -269,6 +209,5 @@ class RuntimeHealthOut(BaseModel):
     readonly: bool = True
     would_start_services: bool = False
     would_enqueue_jobs: bool = False
-    would_send_notifications: bool = False
     runtime_identity: RuntimeDeploymentIdentity | None = None
     components: RuntimeHealthComponents

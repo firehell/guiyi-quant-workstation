@@ -407,7 +407,7 @@ class MarketCohortHost(CohortHost):
                 require(monotonic() < until, "MARKET_SOURCE_OLD_SNAPSHOT_TIMEOUT")
 
             old_journal = old_observation_snapshot(
-                old, old_day, alert_enabled=old_registry.services["alert"].enabled, check_budget=budget,
+                old, old_day, check_budget=budget,
                 terminals=self._terminals(windows, source_products, "1m"),
             )
             accounts = self._account_frontiers(old, old_settings["REDIS_URL"], old_day, windows)
@@ -542,7 +542,7 @@ class MarketCohortHost(CohortHost):
         intent = plan["market_source_handover"]
         with _redis(self._old_settings["REDIS_URL"]) as old:
             retained = preserve_stopped_observations(
-                old, date.fromisoformat(intent["old_day"]), alert_enabled=registry(plan["old"]).services["alert"].enabled,
+                old, date.fromisoformat(intent["old_day"]),
                 attempt=attempt, check_budget=self._before_deadline, terminals=self._old_terminals,
             )
         require({k: v for k, v in retained.items() if k != "archive_sha256"} == self._old_journal,
@@ -560,7 +560,6 @@ class MarketCohortHost(CohortHost):
             "database": make_url(normalize_database_url(settings["DATABASE_URL"])),
             "canonical": Path(settings["GUIYI_CANONICAL_DATA_ROOT"]), "day": day,
             "subscriptions": subscriptions, "expected_instance": intent["target_instance"],
-            "alert_enabled": registry(plan["old"]).services["alert"].enabled,
         }
 
     def stage_market_source(self, plan, proof, retained):
@@ -643,7 +642,7 @@ class MarketCohortHost(CohortHost):
                                       check_budget=check_budget)
         with (_redis(self._old_settings["REDIS_URL"]) as old, _redis(target["REDIS_URL"]) as redis):
             legacy = old_observation_snapshot(
-                old, date.fromisoformat(intent["old_day"]), alert_enabled=args["alert_enabled"],
+                old, date.fromisoformat(intent["old_day"]),
                 check_budget=check_budget, terminals=self._old_terminals,
             )
             require(legacy == {k: v for k, v in retained.items() if k != "archive_sha256"},
@@ -748,14 +747,10 @@ class MarketCohortHost(CohortHost):
         with _redis(settings["REDIS_URL"]) as target:
             require(redis_instance(target) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
             binding = require_formal_tick_binding(target, args["database"], args["canonical"])
-            completed = ObservationStream(target, kind="completed")
             day = args["day"]
             require(verify_formal_tick_preopen(target, binding, day=day, prior_day=date.fromisoformat(intent["old_day"]),
                                                subscriptions=args["subscriptions"]),
                     "MARKET_SOURCE_CLOSED_BASELINE_DRIFT")
-            if args["alert_enabled"]:
-                require(completed.registered_day("alert") == day and completed.cursor("alert", day) == "0-0",
-                        "MARKET_SOURCE_ALERT_CURSOR_DRIFT")
             modes = {}
             for name in continuous_services(new):
                 if name == "market-feed" and not feed:
@@ -777,18 +772,12 @@ class MarketCohortHost(CohortHost):
                     window = {**plan["window"], "products": len(phases), "phases": phases}
                     if not self._feed_closed_healthy(binding, state, window, redis=target):
                         return None
-                if name in {"live", "alert"}:
+                if name == "live":
                     pulse = json.loads(target.get(f"{name}:heartbeat") or b"{}")
                     if not (pulse.get("available") is True and pulse.get("runtime_commit") == binding.commit
                             and pulse.get("runtime_generation") == binding.generation
                             and 0 <= (self.now() - datetime.fromisoformat(pulse["generated_at"])).total_seconds() <= 30):
                         return None
-                    if name == "alert":
-                        journal = pulse.get("observation_journal")
-                        if not isinstance(journal, dict) or any(journal.get(key) != value for key, value in {
-                            "trading_day": str(day), "cursor": "0-0", "tail": "0-0",
-                        }.items()):
-                            return None
                 mode = "closed_idle" if name == "market-feed" else "active"
                 if name == "reference-worker":
                     mode = state.get("proof", {}).get("reference_receipts")

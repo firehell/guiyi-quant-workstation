@@ -9,7 +9,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.market_data.market_read_service import MarketReadService, MarketReadWindow
 from guiyi_quant.htdy_execution import AccountSnapshot, Signal, State, start
 from guiyi_quant.reference_trading.htdy import CONTEXT_BARS

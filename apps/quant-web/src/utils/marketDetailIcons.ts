@@ -1,5 +1,5 @@
 export const MARKET_DETAIL_ICON_NAMES = [
-  'back', 'chevron-down', 'chevron-right', 'history', 'alert', 'more',
+  'back', 'chevron-down', 'chevron-right', 'history', 'more',
   'fullscreen', 'settings', 'warning', 'info', 'data', 'close',
   'refresh', 'contract-switch',
 ] as const
@@ -27,9 +27,6 @@ const MARKET_DETAIL_ICON_DEFINITIONS: Record<MarketDetailIconName, MarketDetailI
   },
   history: {
     name: 'history', label: '历史记录', mode: 'stroke', paths: ['M4 5v5h5', 'M4.7 9.5A8 8 0 1 0 7 5.3', 'M12 8v4l3 2'], circles: [], referenceRole: 'action',
-  },
-  alert: {
-    name: 'alert', label: '预警', mode: 'stroke', paths: ['M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9', 'M10 20h4'], circles: [], referenceRole: 'action',
   },
   more: {
     name: 'more', label: '更多操作', mode: 'fill', paths: [], circles: [{ cx: 6, cy: 12, r: 1.5 }, { cx: 12, cy: 12, r: 1.5 }, { cx: 18, cy: 12, r: 1.5 }], referenceRole: 'action',

@@ -267,7 +267,7 @@ def test_actual_dominant_alert_window_rejects_a_missing_owned_session_endpoint(
         if frequency == "60m":
             assert set(owners) == {"RB2605", "RB2610"}
 
-        mds.validate_actual_dominant_alert_window(
+        mds.validate_actual_dominant_completed_window(
             symbol="rb",
             frequency=frequency,
             trading_day=trading_days[-1],
@@ -279,8 +279,8 @@ def test_actual_dominant_alert_window_rejects_a_missing_owned_session_endpoint(
 
         sparse = bars[:10] + bars[11:]
         sparse_owners = owners[:10] + owners[11:]
-        with pytest.raises(MarketDataError, match="ACTUAL_DOMINANT_ALERT_WINDOW_UNAVAILABLE"):
-            mds.validate_actual_dominant_alert_window(
+        with pytest.raises(MarketDataError, match="ACTUAL_DOMINANT_COMPLETED_WINDOW_UNAVAILABLE"):
+            mds.validate_actual_dominant_completed_window(
                 symbol="rb",
                 frequency=frequency,
                 trading_day=trading_days[-1],
@@ -550,9 +550,9 @@ class _RecordingMarketDataService:
         self.requests.append(request)
         return self._delegate.query_page(request)
 
-    def read_alert_physical_prefix(self, **kwargs):
+    def read_physical_prefix(self, **kwargs):
         self.requests.append(SimpleNamespace(**kwargs))
-        return self._delegate.read_alert_physical_prefix(**kwargs)
+        return self._delegate.read_physical_prefix(**kwargs)
 
     def validate_contract_replay_coverage(self, **kwargs) -> None:
         self._delegate.validate_contract_replay_coverage(**kwargs)
@@ -655,11 +655,11 @@ class _MarketPageReader:
             resolved_contract_segments=self._segments,
         )
 
-    def query_alert_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
+    def query_completed_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
         return self.query_page(request)
 
     @staticmethod
-    def validate_actual_dominant_alert_window(**_kwargs) -> None:
+    def validate_actual_dominant_completed_window(**_kwargs) -> None:
         return None
 
 
@@ -1250,7 +1250,7 @@ def test_bars_until_bounds_redis_read_and_dedupes_matching_canonical_overlap() -
 
 
 def test_bars_until_rejects_fixed_in_session_gap_before_htdy_signal_changes() -> None:
-    from app.alerts.evaluators import HtdyOriginalEvaluator
+    from app.market_data.htdy_observation import HtdyOriginalEvaluator
 
     prior = date(2026, 8, 27)
 
@@ -1287,7 +1287,7 @@ def test_bars_until_rejects_fixed_in_session_gap_before_htdy_signal_changes() ->
     )
 
     class ValidatingReader(_MarketPageReader):
-        def validate_actual_dominant_alert_window(self, **kwargs) -> None:
+        def validate_actual_dominant_completed_window(self, **kwargs) -> None:
             actual = tuple(
                 (bar.bar_end, bar.trading_day, owner)
                 for bar, owner in zip(kwargs["bars"], kwargs["bar_contracts"], strict=True)
@@ -1298,7 +1298,7 @@ def test_bars_until_rejects_fixed_in_session_gap_before_htdy_signal_changes() ->
                 if actual[0][0] <= bar.bar_end <= kwargs["cutoff"]
             )
             if actual != expected:
-                raise MarketDataError("ACTUAL_DOMINANT_ALERT_WINDOW_UNAVAILABLE")
+                raise MarketDataError("ACTUAL_DOMINANT_COMPLETED_WINDOW_UNAVAILABLE")
 
     def read(live: tuple[CanonicalBar, ...]) -> tuple[MarketReadService, MarketReadWindow]:
         service = MarketReadService(
@@ -1328,7 +1328,7 @@ def test_rule_specific_alert_windows_keep_subing_on_current_contract_lifecycle(
     tmp_path,
 ) -> None:
     """Catches applying HTDY's cross-owner 32-bar proof to SuBing replay."""
-    from app.alerts.evaluators import HtdyOriginalEvaluator
+    from app.market_data.htdy_observation import HtdyOriginalEvaluator
 
     first = date(2026, 9, 1)
     through = date(2026, 9, 21)
@@ -1550,7 +1550,7 @@ def test_rule_specific_alert_windows_keep_subing_on_current_contract_lifecycle(
 @pytest.mark.parametrize("frequency", ("1d", "1w"))
 def test_htdy_canonical_window_never_reads_live_recovery(frequency: str) -> None:
     """D1/W1 evaluation is canonical-only even when the live seam is unavailable."""
-    from app.alerts.evaluators import HtdyOriginalEvaluator
+    from app.market_data.htdy_observation import HtdyOriginalEvaluator
 
     first = date(2026, 8, 1)
     bars = tuple(
@@ -1689,7 +1689,7 @@ class _ContractReplayPageReader:
         self._stalled = stalled
         self.requests: list[SeriesPageQuery] = []
 
-    def read_alert_physical_prefix(self, **kwargs):
+    def read_physical_prefix(self, **kwargs):
         self.requests.append(SimpleNamespace(**kwargs))
         if self._stalled:
             raise MarketDataError("CONTRACT_REPLAY_PREFIX_INCOMPLETE")
@@ -2012,7 +2012,7 @@ def test_current_contract_replay_maps_only_market_data_history_errors(
     """Catches leaking storage failure codes or swallowing unrelated programming errors."""
 
     class FailingHistoryReader:
-        def read_alert_physical_prefix(self, **kwargs):
+        def read_physical_prefix(self, **kwargs):
             raise error
 
     service = MarketReadService(
@@ -2105,7 +2105,7 @@ def test_alert_physical_prefix_rejects_retired_product_before_catalog(monkeypatc
     monkeypatch.setattr("app.market_data.market_data_service.assert_not_retired", retired)
     market = MarketDataService(object(), object())
     with pytest.raises(MarketDataError, match="PRODUCT_RETIRED"):
-        market.read_alert_physical_prefix(symbol="rb", contract="RB2610", frequency=BarFrequency.M15,
+        market.read_physical_prefix(symbol="rb", contract="RB2610", frequency=BarFrequency.M15,
             trading_day=DAY_2, cutoff=LIVE_END, after=None)
 
 

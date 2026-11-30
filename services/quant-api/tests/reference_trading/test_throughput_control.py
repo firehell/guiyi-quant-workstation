@@ -343,8 +343,8 @@ def test_resources_cannot_report_closed_while_background_thread_remains_alive():
     from app.reference_trading.worker_entry import close_worker_resources
     calls = []
     with pytest.raises(RuntimeError, match="REFERENCE_BACKGROUND_DRAIN_INCOMPLETE"):
-        close_worker_resources(SimpleNamespace(is_alive=lambda: True, stop=lambda: None),
-            SimpleNamespace(stop=lambda **_: None, is_alive=lambda: False),
+        close_worker_resources(
+            SimpleNamespace(stop=lambda **_: None, is_alive=lambda: True),
             SimpleNamespace(close=lambda: calls.append("wake_closed")), warmup=False)
     assert calls == ["wake_closed"]
 

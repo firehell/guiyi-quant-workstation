@@ -17,7 +17,7 @@ from app.runtime_bindings import BindingRegistry
 from app.runtime_contracts import REQUIRED_SERVICES as SERVICES
 from app.reference_trading.recovery_campaign import AttemptProgress, digest
 
-CONTINUOUS = ("market-feed", "live", "alert", "reference-worker", "api", "web")
+CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
 CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit", "log-rotate")
 OLD_COMMIT = "c28438d3d7ad6d6c66272027996f4a25e2facdfe"
 ORDER = ("drain", "stop-install", "start", "resume-reference")
@@ -293,7 +293,7 @@ def run_stage(plan, phase, *, backend, attempt):
                 effects["reference17_request"] = request
                 # Consumers precede the sole publisher. Reference is deliberately
                 # parked for its new-root exact bounded recovery CLI.
-                for name in ("live", "alert", "reference-worker", "api", "web"):
+                for name in ("live", "reference-worker", "api", "web"):
                     mutate(
                         "start:" + name,
                         lambda name=name: backend.start(new.services[name]),

@@ -14,7 +14,7 @@ async function mockSources(page, readRuntime) {
     if (path === '/api/runtime/health') return route.fulfill({ json: {
       status: 'degraded', generated_at: '2026-11-27T08:00:00Z', components: {
         db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'degraded', error_type: 'live_heartbeat_stale', subscribed_count: 2, operational_count: 3 },
-        after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' }, alert: { status: 'disabled' },
+        after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
       }, runtime_identity: { status: 'matched', services: { api: { status: 'matched', runtime_tag: 'fixture-tag', runtime_commit: 'fixture-sha' } } },
     } })
     if (path.endsWith('/product-directory')) return route.fulfill({ status: 503, json: {} })
@@ -73,13 +73,11 @@ test('system status shows process, business health, deployment, and partial read
       live_market: { status: 'degraded', error_type: 'live_heartbeat_stale', last_heartbeat_at: '2026-11-27T07:59:00Z' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26',
         last_run: { status: 'passed', trading_day: '2026-11-26', finished_at: '2026-11-26T10:12:00Z' } },
-      alert: { status: 'disabled' },
     },
     runtime_identity: { status: 'matched', services: {
       live_market: { status: 'matched', loaded_pid: 7201, process_state: 'running',
         runtime_tag: 'v1.2.3', runtime_commit: commit, runtime_generation: 7 },
       after_market: { status: 'matched', process_state: 'idle', runtime_tag: 'v1.2.2', runtime_generation: 6 },
-      alert: { status: 'disabled' },
     } },
   }
   await mockSources(page, route => {
@@ -105,7 +103,7 @@ test('system status shows process, business health, deployment, and partial read
   await archive.getByLabel('盘后归档 部署身份与诊断').click()
   await expect(archive.getByText('2026-11-26 · 通过')).toBeVisible()
   await expect(archive.getByText('v1.2.2')).toBeVisible()
-  await expect(services.getByRole('row', { name: /预警.*已停用/ })).toBeVisible()
+  await expect(services.getByRole('row', { name: /预警/ })).toHaveCount(0)
   await expect(page.locator('#quality')).toContainText('2026-11-26')
   await expect(page.locator('#versions')).toContainText('fixture-api')
   for (const section of ['quality', 'versions']) {
@@ -115,7 +113,7 @@ test('system status shows process, business health, deployment, and partial read
   expect(reads).toBe(1)
 
   await page.getByRole('button', { name: '刷新读回' }).click()
-  await expect(page.getByRole('alert').filter({ hasText: 'Runtime 快照不可用' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: '正式 Runtime 状态来源不可用' })).toBeVisible()
   await expect(services).toHaveCount(0)
   await expect(page.locator('#versions')).toContainText('fixture-api')
   expect(reads).toBe(2)

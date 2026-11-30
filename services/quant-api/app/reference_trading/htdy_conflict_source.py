@@ -165,7 +165,7 @@ class HtdyConflictSource:
             (old, tuple(b.physical_contract for b in old)),
             (bars, tuple(contracts)),
         ):
-            self.market.validate_actual_dominant_alert_window(
+            self.market.validate_actual_dominant_completed_window(
                 symbol=identity.product.lower(),
                 frequency="60m",
                 trading_day=context[-1].trading_day,

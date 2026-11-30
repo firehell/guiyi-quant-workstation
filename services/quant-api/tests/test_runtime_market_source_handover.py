@@ -122,7 +122,7 @@ def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
     assert previous.exists()
     terminals = host._terminals(windows, old_products, "1m")
     assert set(terminals) == set(old_products)
-    for kind, consumers in (("source", ("live",)), ("completed", ("alert", "reference"))):
+    for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
         stream = ObservationStream(old, kind=kind)
         for product, (contract, end) in terminals.items():
             tail = stream.append(ObservationEnvelope(
@@ -132,14 +132,14 @@ def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
         for consumer in consumers:
             stream.initialize(consumer, OLD_DAY, cursor=tail)
     proof = preserve_stopped_observations(
-        old, OLD_DAY, alert_enabled=True, attempt=tmp_path, check_budget=lambda: None, terminals=terminals,
+        old, OLD_DAY, attempt=tmp_path, check_budget=lambda: None, terminals=terminals,
     )
     assert all(proof[kind][str(OLD_DAY)]["count"] == 60 for kind in ("source", "completed"))
     verify_preserved_observations(tmp_path, proof["archive_sha256"], check_budget=lambda: None)
     database = make_url("postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant")
     stage_new_observations(
         target, database, tmp_path, old_instance=proof["instance"], day=day, subscriptions=subscribed,
-        alert_enabled=True, expected_instance=redis_instance(target),
+        expected_instance=redis_instance(target),
     )
     assert RedisLiveStore(target).subscriptions(NEW_DAY) == subscribed
 
@@ -162,7 +162,7 @@ class IsolatedHost(Host):
         old_completed = ObservationStream(self.old_redis, kind="completed")
         old_source.initialize("live", OLD_DAY, cursor=old_source.append(event))
         tail = old_completed.append(event)
-        for consumer in ("alert", "reference"):
+        for consumer in ("reference",):
             old_completed.initialize(consumer, OLD_DAY, cursor=tail)
 
     def freeze_market_source_handover(self, old, new, window):
@@ -182,12 +182,12 @@ class IsolatedHost(Host):
     def target_arguments(self, plan):
         intent = plan["market_source_handover"]
         return dict(expected_instance=intent["target_instance"], day=NEW_DAY,
-                    subscriptions=self.subscriptions, alert_enabled=True)
+                    subscriptions=self.subscriptions)
 
     def preserve_market_source(self, plan, proof, attempt):
         assert self.in_guard and self.active_writer is None
         return preserve_stopped_observations(
-            self.old_redis, OLD_DAY, alert_enabled=True, attempt=attempt, check_budget=lambda: None,
+            self.old_redis, OLD_DAY, attempt=attempt, check_budget=lambda: None,
         )
 
     def stage_market_source(self, plan, proof, retained):
@@ -213,7 +213,7 @@ class IsolatedHost(Host):
             )
 
     def check_staged_market_source(self, plan, proof, retained, staged):
-        old = old_observation_snapshot(self.old_redis, OLD_DAY, alert_enabled=True, check_budget=lambda: None)
+        old = old_observation_snapshot(self.old_redis, OLD_DAY, check_budget=lambda: None)
         assert old == {k: v for k, v in retained.items() if k != "archive_sha256"}
         assert read_staged_observations(
             self.target, self.database, self.canonical, **self.target_arguments(plan),
@@ -334,7 +334,7 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
 
     class NativeRegistryHost(IsolatedHost):
         def seed_old(self):
-            for kind, consumers in (("source", ("live",)), ("completed", ("alert", "reference"))):
+            for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
                 stream = ObservationStream(old, kind=kind)
                 for product, contract in self.subscriptions.items():
                     tail = stream.append(ObservationEnvelope(
@@ -355,7 +355,7 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
 
         def freeze_market_source_handover(self, old_registry, new, window):
             intent = super().freeze_market_source_handover(old_registry, new, window)
-            journals = old_observation_snapshot(old, OLD_DAY, alert_enabled=True, check_budget=lambda: None)
+            journals = old_observation_snapshot(old, OLD_DAY, check_budget=lambda: None)
             return {**intent, **{f"{name}_sha256": digest(row) for name, row in accounts.items()},
                     "host_sha256": digest({"old_config": sha256(original).hexdigest(),
                                            "target_config": native._target_config_sha, "journals": journals})}
@@ -555,14 +555,14 @@ def test_legacy_backlog_blocks_before_target_stage(tmp_path, redis_pair):
 def test_old_market_terminal_proof_ignores_neither_missing_route_nor_wrong_contract(redis_pair):
     old, _ = redis_pair
     end = datetime(2026, 10, 23, 7, tzinfo=UTC)
-    for kind, consumers in (("source", ("live",)), ("completed", ("alert", "reference"))):
+    for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
         stream = ObservationStream(old, kind=kind)
         tail = stream.append(ObservationEnvelope(
             "known", OLD_DAY, end, "live:bar:rb:1m", {"contract": "RB2701", "bar_end": end.isoformat()}, True,
         ))
         for consumer in consumers:
             stream.initialize(consumer, OLD_DAY, cursor=tail)
-    options = {"alert_enabled": True, "check_budget": lambda: None}
+    options = {"check_budget": lambda: None}
     assert old_observation_snapshot(old, OLD_DAY, terminals={"rb": ("RB2701", end)}, **options)["source"]
     for terminals in ({"rb": ("RB2705", end)}, {"rb": ("RB2701", end), "jm": ("JM2701", end)}):
         with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_TERMINAL_UNPROVEN"):
@@ -573,7 +573,7 @@ def test_old_market_terminal_proof_ignores_neither_missing_route_nor_wrong_contr
 def test_old_market_terminal_proof_rejects_two_distinct_originals_at_frozen_end(redis_pair, kind, contract):
     old, _ = redis_pair
     end = datetime(2026, 10, 23, 7, tzinfo=UTC)
-    for stream_kind, consumers in (("source", ("live",)), ("completed", ("alert", "reference"))):
+    for stream_kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
         stream = ObservationStream(old, kind=stream_kind)
         tail = stream.append(ObservationEnvelope(
             "expected", OLD_DAY, end, "live:bar:rb:1m", {"contract": "RB2701", "bar_end": end.isoformat()}, True,
@@ -586,14 +586,14 @@ def test_old_market_terminal_proof_rejects_two_distinct_originals_at_frozen_end(
             stream.initialize(consumer, OLD_DAY, cursor=tail)
 
     with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_TERMINAL_UNPROVEN"):
-        old_observation_snapshot(old, OLD_DAY, alert_enabled=True, check_budget=lambda: None,
+        old_observation_snapshot(old, OLD_DAY, check_budget=lambda: None,
                                  terminals={"rb": ("RB2701", end)})
 
 
 def test_old_market_retention_byte_budget_is_combined_and_enforced_before_stop(tmp_path, redis_pair, monkeypatch):
     old, _ = redis_pair
     IsolatedHost(tmp_path, *redis_pair)
-    options = dict(alert_enabled=True, check_budget=lambda: None)
+    options = dict(check_budget=lambda: None)
     snapshot = preserve_stopped_observations(old, OLD_DAY, attempt=tmp_path, **options)
     original = tmp_path / "old-observation-originals.jsonl"
     assert old_observation_snapshot(old, OLD_DAY, **options) == {
@@ -731,7 +731,7 @@ def test_target_first_completed_minutes_use_exact_session_and_indexed_original(t
     stage_new_observations(
         target, make_url("postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant"), tmp_path,
         expected_instance=redis_instance(target), old_instance=redis_instance(redis_pair[0]),
-        day=NEW_DAY, subscriptions=subscriptions, alert_enabled=True,
+        day=NEW_DAY, subscriptions=subscriptions,
     )
     night = datetime(2026, 10, 25, 13, 1, tzinfo=UTC)
     day = night + timedelta(hours=12)
@@ -775,7 +775,7 @@ def test_target_first_completed_minutes_use_exact_session_and_indexed_original(t
         "observation_id": rb_identity, "stream_id": rb_stream_id, "source_generation": generation,
         "confirmed_at": (rb_end + timedelta(seconds=2)).isoformat(),
     }
-    assert stream.cursor("alert", NEW_DAY) == "0-0"
+    assert target.mget(stream.registration_key("alert"), stream.cursor_key("alert", NEW_DAY)) == [None, None]
     target.xdel(stream.key(NEW_DAY), rb_stream_id)
     with pytest.raises(CohortError, match="MARKET_SOURCE_TARGET_COMPLETED_PREFIX_UNPROVEN"):
         read_first_completed_minutes(target, NEW_DAY, sessions=sessions, now=now)
@@ -846,7 +846,7 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     native.deadline = monotonic() + 30
     attempt = native._attempt(plan)
     attempt.mkdir(mode=0o700, parents=True)
-    native._old_journal = old_observation_snapshot(fixture.old_redis, OLD_DAY, alert_enabled=True, check_budget=lambda: None)
+    native._old_journal = old_observation_snapshot(fixture.old_redis, OLD_DAY, check_budget=lambda: None)
     monkeypatch.setattr(native, "_assert_stopped", lambda _plan: None)
     monkeypatch.setattr(native, "_target_arguments", lambda *_: {
         **fixture.target_arguments(plan), "database": fixture.database, "canonical": fixture.canonical,
@@ -912,7 +912,7 @@ def test_lua_checks_target_identity_in_same_operation_as_write(tmp_path, redis_p
     with pytest.raises(ValueError, match="MARKET_TICK_INITIAL_INSTANCE_DRIFT"):
         stage_empty_formal_tick_namespace(
             host.target, host.database, host.canonical, day=NEW_DAY, subscriptions=host.subscriptions,
-            alert_enabled=True, expected_run_id=host.old_redis.info("server")["run_id"],
+            expected_run_id=host.old_redis.info("server")["run_id"],
         )
     assert host.target.dbsize() == 0
 
@@ -928,7 +928,7 @@ def test_missing_middle_row_and_index_are_still_detected(tmp_path, redis_pair):
     host.old_redis.xdel(source.key(OLD_DAY), original)
     host.old_redis.hdel(source.identity_key(OLD_DAY), "old")
     with pytest.raises(CohortError, match="MARKET_SOURCE_RETENTION_GAP"):
-        old_observation_snapshot(host.old_redis, OLD_DAY, alert_enabled=True, check_budget=lambda: None)
+        old_observation_snapshot(host.old_redis, OLD_DAY, check_budget=lambda: None)
 
 
 

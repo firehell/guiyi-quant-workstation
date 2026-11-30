@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,7 +33,7 @@ def recovery_host(tmp_path, monkeypatch):
     (scripts / 'run-local-service.sh').write_bytes(launcher)
     (directory / 'run-local-service.sh').write_bytes(launcher)
     installed, loaded, disabled, pids = {}, {}, {}, {}
-    services = ('api', 'web', 'live', 'alert', 'reference-worker', 'after-market', 'late-provider-recovery', 'weekly-audit')
+    services = ('api', 'web', 'live', 'reference-worker', 'after-market', 'late-provider-recovery', 'weekly-audit')
     for number, service in enumerate(services):
         label = 'com.guiyi.quant-' + service
         payload = {'Label': label, 'WorkingDirectory': str(root),
@@ -90,7 +91,6 @@ def recovery_host(tmp_path, monkeypatch):
         finally:
             state['locked'] = False
     monkeypatch.setattr(backend, 'writer_guards', guards)
-    monkeypatch.setattr(backend, 'prove_no_inflight_sends', lambda: None if state['locked'] else pytest.fail('unlocked'))
     calls = []
     def launchctl(*args, **_kw):
         if args[0] == 'print-disabled':
@@ -141,7 +141,7 @@ def test_recovery_unproven_boundary_does_not_mutate(recovery_host, kind):
     elif kind == 'inflight':
         host.state['fail'] = 'inflight'
     else:
-        (host.directory / ('bootstrap-preimage-any' if kind == 'preimage' else 'alert.owner.json')).write_text('{}')
+        (host.directory / ('bootstrap-preimage-any' if kind == 'preimage' else 'live.owner.json')).write_text('{}')
     with pytest.raises(BootstrapError):
         host.backend.read_legacy_recovery()
     assert host.calls == []
@@ -186,3 +186,32 @@ def test_failed_recovery_preserves_unknown_and_cannot_retry(recovery_host):
     with pytest.raises(BootstrapError, match='ATTEMPT_READBACK_REQUIRED'):
         host.backend.registry_exists()
     assert len(host.calls) == 1
+
+
+@pytest.mark.parametrize("service", ["alert", "old-calendar"])
+def test_legacy_recovery_never_reenables_retired_alert(recovery_host, service):
+    from app.runtime_bootstrap import _hash
+
+    host = recovery_host
+    path = host.directory / "topology-bootstrap.json"
+    journal = json.loads(host.raw)
+    plan = journal["plan"]
+    plan["installed"][service] = {"label": "com.guiyi.quant-alert"}
+    plan["plan_hash"] = _hash({key: value for key, value in plan.items() if key != "plan_hash"})
+    _write(path, journal)
+    original = path.read_bytes()
+    with pytest.raises(BootstrapError, match="BOOTSTRAP_RETIRED_OWNER_PRESENT"):
+        host.backend.read_legacy_recovery()
+    assert path.read_bytes() == original
+    assert host.calls == []
+
+
+def test_legacy_recovery_blocks_notification_capable_reference(recovery_host):
+    host = recovery_host
+    old_sender = Path(host.installed["reference-worker"]["root"]) / "services/quant-api/app/notifications/newow.py"
+    old_sender.parent.mkdir(parents=True)
+    old_sender.touch()
+    with pytest.raises(BootstrapError, match="BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT"):
+        host.backend.read_legacy_recovery()
+    assert (host.directory / "topology-bootstrap.json").read_bytes() == host.raw
+    assert host.calls == []

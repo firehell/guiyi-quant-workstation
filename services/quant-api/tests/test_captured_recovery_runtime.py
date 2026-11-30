@@ -23,10 +23,9 @@ def runtime(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     marker_dir = root / ".run"
     marker_dir.mkdir(mode=0o700)
-    for name in ("market-runtime-enabled", "alert-runtime-enabled"):
-        marker = marker_dir / name
-        marker.write_text("enabled\n")
-        marker.chmod(0o600)
+    marker = marker_dir / "market-runtime-enabled"
+    marker.write_text("enabled\n")
+    marker.chmod(0o600)
     monkeypatch.setenv("GUIYI_LIVE_RECOVERY_ENABLED", "1")
     outputs = {
         "root": str(root), "branch": "HEAD", "commit": COMMIT,
@@ -36,7 +35,6 @@ def runtime(tmp_path, monkeypatch):
         f"GUIYI_PROJECT_ROOT => {root}\nGUIYI_RUNTIME_COMMIT => {COMMIT}\n}}\n"
         "resource coalition = {\nstate = active\n}\n}\n",
     }
-    outputs["alert"] = outputs["live"]
     outputs["after_market"] = outputs["live"].replace(
         "state = running\npid = 123\n", "state = not running\n",
     )
@@ -53,8 +51,7 @@ def runtime(tmp_path, monkeypatch):
     def run(args, **kwargs):
         calls.append((args, kwargs))
         if args[0] == "/bin/launchctl":
-            key = ("live" if args[-1].endswith("quant-live") else
-                   "alert" if args[-1].endswith("quant-alert") else "after_market")
+            key = "live" if args[-1].endswith("quant-live") else "after_market"
         elif args[-1] == "--show-toplevel":
             key = "root"
         elif "--abbrev-ref" in args:
@@ -82,8 +79,7 @@ def runtime(tmp_path, monkeypatch):
 
 def verify(runtime, **changes):
     values = dict(now=NOW, root=runtime.root,
-                  live_heartbeat=runtime.heartbeat.copy(),
-                  alert_heartbeat=runtime.heartbeat.copy())
+                  live_heartbeat=runtime.heartbeat.copy())
     values.update(changes)
     return runtime.module.verify_captured_recovery_runtime(**values)
 
@@ -102,7 +98,7 @@ def test_exact_runtime_identity_and_fixed_read_only_commands(runtime):
 @pytest.mark.parametrize("key,value", [
     ("root", "/other"), ("branch", "develop"), ("commit", "wrong"),
     ("tag", "v1.10.4-1-gabc"), ("tag", "candidate"), ("status", " M tracked.py"),
-    ("status", "?? untracked.py"), ("alert", ""),
+    ("status", "?? untracked.py"), ("live", ""),
     ("tag_type", "commit"), ("peeled", "b" * 40),
 ])
 def test_inexact_code_or_loaded_identity_fails_closed(runtime, key, value):
@@ -119,7 +115,7 @@ def test_inexact_code_or_loaded_identity_fails_closed(runtime, key, value):
     ("working directory", "UNKNOWN_DIRECTORY"),
 ])
 def test_loaded_service_must_be_running_and_match(runtime, replace):
-    runtime.outputs["alert"] = runtime.outputs["alert"].replace(*replace)
+    runtime.outputs["live"] = runtime.outputs["live"].replace(*replace)
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
         verify(runtime)
 
@@ -133,7 +129,6 @@ def test_duplicate_identity_fields_fail_closed(runtime):
         verify(runtime)
 
 
-@pytest.mark.parametrize("service", ["live_heartbeat", "alert_heartbeat"])
 @pytest.mark.parametrize("change", [
     None, {}, {"recovery_guard_enabled": False}, {"recovery_guard_enabled": 1},
     {"runtime_root": "/other"}, {"runtime_commit": "b" * 40},
@@ -141,10 +136,10 @@ def test_duplicate_identity_fields_fail_closed(runtime):
     {"generated_at": (NOW + timedelta(microseconds=1)).isoformat()},
     {"generated_at": NOW.replace(tzinfo=None).isoformat()},
 ])
-def test_old_stale_mismatched_or_disabled_heartbeat_is_rejected(runtime, service, change):
+def test_old_stale_mismatched_or_disabled_heartbeat_is_rejected(runtime, change):
     heartbeat = None if change is None else ({**runtime.heartbeat, **change} if change else {})
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime, **{service: heartbeat})
+        verify(runtime, live_heartbeat=heartbeat)
 
 
 def test_freshness_boundary_is_inclusive(runtime):
@@ -154,11 +149,11 @@ def test_freshness_boundary_is_inclusive(runtime):
 
 @pytest.mark.parametrize("mode", ["missing", "unsafe", "symlink", "contents"])
 def test_marker_must_be_safe_enabled_regular_file(runtime, mode):
-    marker = runtime.root / ".run" / "alert-runtime-enabled"
+    marker = runtime.root / ".run" / "market-runtime-enabled"
     if mode in {"missing", "symlink"}:
         marker.unlink()
         if mode == "symlink":
-            marker.symlink_to("market-runtime-enabled")
+            marker.symlink_to("retained-marker")
     elif mode == "unsafe":
         marker.chmod(0o644)
     else:
@@ -457,29 +452,6 @@ def test_live_heartbeat_proves_actual_worker_and_guard(monkeypatch, worker, guar
     assert captured[0]["runtime_commit"] == COMMIT
 
 
-@pytest.mark.parametrize("guard", [False, True])
-def test_alert_heartbeat_proves_actual_guard_without_status_schema_change(monkeypatch, guard):
-    from app.core.env import PROJECT_ROOT
-    from app.alerts.runtime import AlertRuntime, empty_alert_runtime_status
-
-    monkeypatch.setenv("GUIYI_RUNTIME_COMMIT", COMMIT)
-    monkeypatch.setenv("GUIYI_LIVE_RECOVERY_ENABLED", "1")
-    captured = []
-    session = SimpleNamespace(scalars=lambda query: SimpleNamespace(all=lambda: []),
-                              in_transaction=lambda: False)
-    service = AlertRuntime(
-        session_factory=lambda: nullcontext(session), market_read_factory=lambda _: None,
-        sender=None, operational_products=(), taxonomy={},
-        heartbeat_store=SimpleNamespace(write=lambda payload, **kwargs: captured.append(payload)),
-        live_processing_guard=(lambda symbol: nullcontext()) if guard else None,
-    )
-    service._write_heartbeat(NOW)
-    assert captured[0]["recovery_guard_enabled"] is guard
-    assert captured[0]["runtime_root"] == str(PROJECT_ROOT)
-    assert captured[0]["runtime_commit"] == COMMIT
-    assert "recovery_guard_enabled" not in empty_alert_runtime_status()
-
-
 def test_heartbeat_does_not_publish_unvalidated_commit(monkeypatch):
     module = importlib.import_module("app.market_data.captured_recovery_runtime")
     monkeypatch.setenv("GUIYI_RUNTIME_COMMIT", "secret\ninvalid")
@@ -611,19 +583,17 @@ def test_scheduled_service_keeps_identity_and_structure_checks(runtime, alterati
     assert caught.value.code == "CAPTURED_RECOVERY_RUNTIME_SERVICE_IDENTITY_INVALID"
 
 
-def test_market_marker_check_does_not_require_separate_alert_activation(tmp_path):
+def test_market_marker_check_requires_only_active_market_marker(tmp_path):
     module = importlib.import_module("app.market_data.captured_recovery_runtime")
     directory = tmp_path / ".run"
     directory.mkdir(mode=0o700)
     marker = directory / "market-runtime-enabled"
     marker.write_text("enabled\n")
     marker.chmod(0o600)
-    module._verify_markers(tmp_path, require_alert_enabled=False)
-    with pytest.raises(module.CapturedRecoveryRuntimeError):
-        module._verify_markers(tmp_path)
+    module._verify_markers(tmp_path)
     marker.chmod(0o644)
     with pytest.raises(module.CapturedRecoveryRuntimeError):
-        module._verify_markers(tmp_path, require_alert_enabled=False)
+        module._verify_markers(tmp_path)
     marker.unlink()
     with pytest.raises(module.CapturedRecoveryRuntimeError):
-        module._verify_markers(tmp_path, require_alert_enabled=False)
+        module._verify_markers(tmp_path)

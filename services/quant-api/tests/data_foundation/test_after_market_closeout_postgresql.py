@@ -141,7 +141,7 @@ def test_candidate_archive_reads_commits_in_fresh_postgresql_transaction_and_kee
             updater = AfterMarketUpdater(
                 manager=manager, rqdata=None, live_store=live, now=lambda: now,
                 status_path=tmp_path / "after-market-status.json", archive_readback=inspect_archive,
-                archive_root=root, sleep=lambda _: pytest.fail("retry"), notification_transport=None,
+                archive_root=root, sleep=lambda _: pytest.fail("retry"),
             )
             result = late.run_scheduled(
                 manager, path=schedule, now=lambda: now, ready=lambda target: target == day,
@@ -275,7 +275,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
         archive = AfterMarketUpdater(
             manager=manager, rqdata=SimpleNamespace(is_future_data_ready=lambda current: current == day),
             live_store=live, status_path=path, sleep=lambda _seconds: pytest.fail("supplier retry not expected"),
-            notification_transport=None, now=lambda: now, products=("jm",),
+            now=lambda: now, products=("jm",),
             archive_readback=lambda products, trading_day, publications: verified_archive_readback(
                 open_readback, products, trading_day, publications,
             ),

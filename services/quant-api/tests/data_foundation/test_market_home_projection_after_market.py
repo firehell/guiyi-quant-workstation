@@ -137,7 +137,6 @@ def _updater(
         live_store=live_store,
         status_path=tmp_path / "after-market-status.json",
         sleep=lambda _seconds: None,
-        notification_transport=None,
         market_home_projection_invalidate=invalidate,
         market_home_projection_refresh=refresh,
         now=lambda: datetime(2026, 9, 2, 18, 5),
@@ -353,7 +352,6 @@ def test_after_market_factory_uses_new_persistent_projection_not_legacy_marker(
 
     disabled = after_market.build_after_market_updater(
         manager,
-        failure_notification=False,
     )
     assert disabled.market_home_projection_invalidate is not None
     assert disabled.market_home_projection_refresh is None
@@ -362,7 +360,6 @@ def test_after_market_factory_uses_new_persistent_projection_not_legacy_marker(
     marker.write_text("enabled\n", encoding="utf-8")
     enabled = after_market.build_after_market_updater(
         manager,
-        failure_notification=False,
     )
     assert enabled.market_home_projection_refresh is None
     assert enabled.home_strategy_projection_refresh is not None

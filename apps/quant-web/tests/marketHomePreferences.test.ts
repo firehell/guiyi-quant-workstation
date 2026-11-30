@@ -24,7 +24,7 @@ test('uses collapsed observation and descending sort for a new user', () => {
   assert.deepEqual(loadMarketHomePreferences(), defaultPreferences)
 })
 
-test('preserves valid version 1 preferences while defaulting a missing direction to descending', () => {
+test('retired event sorting falls back while preserving the other preferences', () => {
   const values = new Map<string, string>()
   useStorage({ getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) })
   values.set(MARKET_HOME_PREFERENCES_KEY, JSON.stringify({
@@ -39,7 +39,7 @@ test('preserves valid version 1 preferences while defaulting a missing direction
   assert.deepEqual(loadMarketHomePreferences(), {
     version: 1,
     sector: 'black',
-    sort: 'event',
+    sort: 'default',
     sortDirection: 'desc',
     compactDensity: true,
     detailFrequency: '15m',

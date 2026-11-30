@@ -378,7 +378,7 @@ def test_postgresql_htdy_first_seen_capture_to_persisted_readback(
                 bars=bars, bar_contracts=("RB2610",) * 32,
             )
 
-        def validate_alert_window(self, _window, *, context_bars):
+        def validate_observation_window(self, _window, *, context_bars):
             assert context_bars == 32
 
     capture = capture_htdy_live(
@@ -446,7 +446,7 @@ def test_postgresql_htdy_successive_windows_preserve_first_seen_and_reject_repai
                 bars=self.window, bar_contracts=("RB2610",) * 32,
             )
 
-        def validate_alert_window(self, _window, *, context_bars):
+        def validate_observation_window(self, _window, *, context_bars):
             assert context_bars == 32
 
     query = HistoricalReferenceQuery(factory)
@@ -558,7 +558,7 @@ def test_postgresql_htdy_actual_buy_then_sell_reverses_durable_trade(
                 bars=self.window, bar_contracts=("RB2610",) * 32,
             )
 
-        def validate_alert_window(self, _window, *, context_bars):
+        def validate_observation_window(self, _window, *, context_bars):
             assert context_bars == 32
 
     for index in range(31, 36):
@@ -637,7 +637,7 @@ def test_postgresql_htdy_actual_same_bar_conflict_stays_pending(
                 bars=bars, bar_contracts=("RB2610",) * 32,
             )
 
-        def validate_alert_window(self, _window, *, context_bars):
+        def validate_observation_window(self, _window, *, context_bars):
             assert context_bars == 32
 
     observed = end + timedelta(seconds=5)

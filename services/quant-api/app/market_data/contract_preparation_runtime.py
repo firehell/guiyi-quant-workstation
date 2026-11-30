@@ -74,10 +74,8 @@ def discover_demands(*, now, products, resolver, scopes, dominant, contract_fact
 
 
 def enabled_consumer_scopes(session, products):
-    """Read existing enabled scopes; no new rule, scope, or strategy semantics."""
+    """Read enabled forward Reference scopes for the operational universe."""
     from sqlalchemy import select
-    from app.alerts.models import AlertRule
-    from app.alerts.service import AlertService
     from app.reference_trading.models import ReferenceStream
     facts = {product: [] for product in products}
     frequencies = {product: set() for product in products}
@@ -91,12 +89,6 @@ def enabled_consumer_scopes(session, products):
         frequencies[stream.product].add(stream.frequency)
         facts[stream.product].append(("reference", stream.stream_id, stream.frequency,
                                       stream.activation_generation, stream.identity_hash))
-    rules = session.scalars(select(AlertRule).where(AlertRule.enabled.is_(True))).all()
-    alerts = AlertService(session, operational_products=products)
-    for rule in rules:
-        for product, selected in alerts.effective_frequency_scope(rule).items():
-            frequencies[product].update(selected)
-            facts[product].append(("alert", rule.rule_code, sorted(selected)))
     return {product: (tuple(freq for freq in FREQUENCIES if freq in selected), _digest(sorted(facts[product])))
             for product, selected in frequencies.items() if selected}
 

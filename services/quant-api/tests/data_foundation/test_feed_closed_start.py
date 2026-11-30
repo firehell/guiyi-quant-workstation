@@ -55,7 +55,7 @@ def test_closed_start_snapshot_precedes_normal_new_day_and_connects_no_provider(
     source = ObservationStream(isolated_redis, kind="source")
     completed = ObservationStream(isolated_redis, kind="completed")
     source.initialize("live", old, cursor="0-0")
-    completed.initialize("alert", old, cursor="0-0")
+    completed.initialize("audit", old, cursor="0-0")
     completed.initialize("reference", old, cursor="0-0")
     feed = build(isolated_redis, new, current_day=new)
     prepare = source.prepare_registered_day
@@ -77,7 +77,7 @@ def test_closed_start_snapshot_precedes_normal_new_day_and_connects_no_provider(
     assert feed._provider is None
     for stream, consumer in (
         (source, "live"),
-        (completed, "alert"),
+        (completed, "audit"),
         (completed, "reference"),
     ):
         assert stream.registered_day(consumer) == new
@@ -98,7 +98,7 @@ def test_unconsumed_previous_prefix_blocks_snapshot_and_new_day(isolated_redis):
     )
     assert source.cursor("live", base.trading_day) == before
     assert source.registered_day("live") == base.trading_day
-    assert completed.registered_day("alert") == base.trading_day
+    assert completed.registered_day("audit") == base.trading_day
     assert RedisLiveStore(isolated_redis).subscriptions(new) is None
 
 
@@ -119,7 +119,7 @@ def initialize_previous(redis):
     source = ObservationStream(redis, kind="source")
     completed = ObservationStream(redis, kind="completed")
     source.initialize("live", old, cursor="0-0")
-    completed.initialize("alert", old, cursor="0-0")
+    completed.initialize("audit", old, cursor="0-0")
     completed.initialize("reference", old, cursor="0-0")
     return source, completed, old + timedelta(days=1)
 
@@ -201,7 +201,7 @@ def test_feed_restart_does_not_recreate_cleaned_same_day_snapshot(isolated_redis
     source = ObservationStream(isolated_redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(isolated_redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('audit', day, cursor='0-0')
     completed.initialize('reference', day, cursor='0-0')
     service = build(isolated_redis, day, current_day=day)
     now = _bar(1).bar_end + timedelta(hours=3)
@@ -219,7 +219,7 @@ def test_feed_restart_does_not_recreate_cleaned_same_day_snapshot(isolated_redis
         service._dominant_source.mapping[(symbol, new_day)] = 'RB2505' if symbol == 'rb' else 'JM2505'
     assert service.poll(now + timedelta(seconds=1)) is None
     assert service.closed_cleaned_proof is None
-    assert source.registered_day('live') == completed.registered_day('alert') == new_day
+    assert source.registered_day('live') == completed.registered_day('audit') == new_day
     assert RedisLiveStore(isolated_redis).subscriptions(new_day) == {'rb': 'RB2505', 'jm': 'JM2505'}
     assert RedisLiveStore(isolated_redis).subscriptions(day) is None
     assert service._provider is None
@@ -230,7 +230,7 @@ def test_unproven_closed_feed_does_not_rebuild_registered_day(isolated_redis):
     source = ObservationStream(isolated_redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(isolated_redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('audit', day, cursor='0-0')
     completed.initialize('reference', day, cursor='0-0')
     service = build(isolated_redis, day, current_day=day)
     assert service.poll(_bar(1).bar_end + timedelta(hours=3)) == 'OBSERVATION_CLEANUP_UNPROVEN'

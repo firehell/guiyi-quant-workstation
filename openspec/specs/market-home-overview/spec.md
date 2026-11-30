@@ -3,7 +3,7 @@
 ## Purpose
 
 定义 Market 首页在不恢复任何退役策略的前提下读取 completed D1/W1 市场事实、独立 completed 1m
-行情以及 immutable Alert Events 的只读合同。Market Home overview 使用可删除、可重建的 derived projection
+行情以及牛哇 Reference 动作的只读合同。Market Home overview 使用可删除、可重建的 derived projection
 加速常态读取，但 `MarketHomeOverviewService -> MarketDataService` 始终是唯一计算 authority。
 该能力只为用户复核提供事实，不构成交易建议，且 `auto_order=false`。
 
@@ -148,29 +148,6 @@ HTTP 409；API 不得泄露内部异常。已分类的指标窗口历史缺失�
 - **WHEN** browser 请求首页 overview
 - **THEN** 它只需一次此 bulk endpoint HTTP 请求，HTTP 请求数不随 universe size 增长
 
-### Requirement: Current Alert Events endpoint is a global read projection
-
-`GET /api/alerts/current-events?limit=30` SHALL 复用现有 current trading day resolver，并且只读
-registry-owned active Alert Rules 的 exact trading day `AlertEvent`。`limit` MUST 在 1 到 100（含）之间，
-结果 MUST 按 `detected_at DESC, bar_end DESC, id DESC` 排序。endpoint MUST perform SELECT only，
-不得修改 Event writer、Rule、Scope、audience、transport、Runtime 或表结构。
-
-#### Scenario: Current day has mixed current Alert Events
-
-- **WHEN** registry-owned HTDY 或 SuBing Rule 存在当前交易日 Event
-- **THEN** response 返回 `status=ready` 和按固定排序的 typed Alert Event items，legacy/non-registry
-  Rule Event 不出现，且不因 Rule 当前 disabled 而改写既有 Event 事实
-
-#### Scenario: Current trading day cannot be resolved
-
-- **WHEN** existing resolver 返回 unavailable
-- **THEN** response 返回 `status=unavailable`、`trading_day=null`、`items=[]`，不得伪装为 ready 空列表
-
-#### Scenario: Current day has no Alert Event
-
-- **WHEN** current trading day 已解析且没有 registry-owned Alert Event
-- **THEN** response 返回 `status=ready` 和空 items；这不代表 Runtime 正常静默
-
 ### Requirement: Market Home Web preserves independent read authorities
 
 `/market` SHALL 独立读取 Market Home overview、Runtime health、消息和本规范定义的批量行情资源。
@@ -179,8 +156,7 @@ registry-owned active Alert Rules 的 exact trading day `AlertEvent`。`limit` M
 只用于搜索、导航和消息品种筛选。该静态目录的 ETag 与 Web 缓存有效期为 24 小时；旧
 `/market/dominants` 快照不得迁入静态目录缓存。当前合约、映射日与报价仍须来自经验证的动态图表或研究读取，
 不得从 overview 的参与行情行推导目录，也不得用目录补造缺失行情。消息按需加载且不阻塞市场列表。页面 MUST 保留各资源最后一次成功快照，并把失败单独标识为
-stale/unavailable；它不得由 Runtime heartbeat 推导 overview/Alert 状态，也不得由 Event 空列表推导
-Runtime 正常静默。品种目录只使用上述单一批量目录读取；日周策略事实另外读取只读
+stale/unavailable；它不得由 Runtime heartbeat 推导 overview 状态，也不得由消息空列表推导 Runtime 健康。品种目录只使用上述单一批量目录读取；日周策略事实另外读取只读
 `/api/v1/market/newow/home-cards`，每次请求一个品种、最多两个并发，逐卡显示，不复用详情连接。
 不得发起其他 per-product 行情请求或任何写请求；行情增量
 只允许一个 server 固定 operational Scope 的批量 WebSocket，不复用60个单品种详情连接。
@@ -390,26 +366,17 @@ phase，以及最新有效 completed 1m close。未完成 Bar、heartbeat、其�
 - **THEN** 可保留仍有效的最近 completed 值并明确 phase/source/time；没有有效分钟值时只显示明确标注的历史收盘事实或不可用
 - **AND** 休市不等于断线，断线不等于已收盘，缺数据不得伪造零变动
 
-### Requirement: Message tab reads bounded immutable event history
+### Requirement: Message tab reads bounded Newow Reference actions
 
-`GET /api/alerts/history` SHALL 接受 inclusive `start_day/end_day`、可选 symbol/rule_code、1到100
-之间的 limit 和 opaque before；日期范围最多366天。响应保留查询身份、typed Event items 和
-next_before；不提供无法由该查询证明的全量/未读数量。空结果为 ready 空列表，失败为安全 typed error。
-
-消息 Tab SHALL 提供单个全局、有界、只读的历史查询，使用默认七个自然日与全部品种，支持消息分类、周期和搜索以及稳定游标分页；隐藏的旧日期和品种筛选不得在页面恢复时生效。API 继续支持日期范围、品种与 registry Rule 筛选。日期范围和 page size MUST 校验上下界；分页排序 SHALL 绑定 detected_at、bar_end
-及唯一 Event id，游标与筛选条件绑定，不能对当前最近30条本地筛选后冒充全量历史结果或总数。
-
-消息 SHALL 按全部、火天大有、苏冰分类，只有真实 registry-owned immutable Event 可以成为消息。
-周末日期查询不依赖 current trading day resolver 成功。未知或不兼容身份 MUST fail closed，不把异常
-当空列表。点击消息 MUST 保留 Rule、product、contract、frequency、bar_end 和 Event id 的既有定位语义。
-
-Event 生成、notification attempted 与真实收件 MUST 分别表达；没有单条送达证据不得展示“已送达”。
-该查询 MUST NOT 创建/删除 Event、重发、改变 Rule/Scope/audience/transport、执行 migration，或把
-Runtime health 包装成不存在的历史系统消息。
+`GET /api/market/messages` SHALL receive inclusive `start_day` and `end_day` at most 93 days
+apart, with optional symbol, strategy, frequency and search. The response SHALL expose only
+`sources.newow` and bind opaque pagination to the query, cutoff and source revision. An invalidated
+revision SHALL require refresh. Incomplete or unavailable coverage SHALL be reflected independently
+from an empty result. No Alert history route or filter is served.
 
 #### Scenario: A user filters and pages through messages
 
-- **WHEN** 用户按规则、品种、日期查询，并继续读取下一页
+- **WHEN** 用户按策略、周期、品种或日期查询，并继续读取下一页
 - **THEN** 筛选与分页在全局只读查询中执行，响应具有稳定边界且无重复跳项；筛选变化会清除旧游标，旧响应不能覆盖新查询
 
 #### Scenario: A user returns from a later message page

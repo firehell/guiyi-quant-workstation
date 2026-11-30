@@ -122,7 +122,7 @@ def fixture():
             }
         )
 
-        def validate_actual_dominant_alert_window(self, **kw):
+        def validate_actual_dominant_completed_window(self, **kw):
             assert len(kw["bars"]) == 32 and kw["bar_contracts"] == ("RB2610",) * 32
 
         def contract_source_evidence(self, **kw):

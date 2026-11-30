@@ -23,7 +23,7 @@ def _execution_identity():
         'services/quant-api/app/reference_trading/htdy_snapshot_batch.py',
         'services/quant-api/app/reference_trading/htdy_history.py',
         'services/quant-api/app/reference_trading/signal_window.py',
-        'services/quant-api/app/alerts/evaluators.py',
+        'services/quant-api/app/market_data/htdy_observation.py',
         'services/quant-api/app/market_data/subing_reference.py',
         'services/quant-api/app/market_data/composition.py',
         'services/quant-api/app/market_data/market_data_service.py',

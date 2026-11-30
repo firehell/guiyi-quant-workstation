@@ -114,9 +114,8 @@ def test_first_install_explicit_absence_and_real_marker(tmp_path, marker):
         service_reader=lambda *args, **kwargs: None)
     assert result["services"]["live_market"]["status"] == (
         "unknown" if marker == "market-runtime-enabled" else "disabled")
-    assert result["services"]["alert"]["status"] == (
-        "unknown" if marker == "alert-runtime-enabled" else "disabled")
-    assert result["status"] == ("unknown" if marker else "matched")
+    assert "alert" not in result["services"]
+    assert result["status"] == ("unknown" if marker == "market-runtime-enabled" else "matched")
 
 
 def test_registered_mixed_roots_are_matched_and_generation_is_required(tmp_path, monkeypatch):

@@ -81,7 +81,6 @@ def run(redis, products):
     source = ObservationStream(redis, kind="source")
     stream = ObservationStream(redis, kind="completed")
     source.initialize("live", _DAY, cursor="0-0")
-    stream.initialize("alert", _DAY, cursor="0-0")
     store.set_subscriptions(_DAY, {symbol: contract for symbol, (contract, _windows) in owners.items()})
     client = _ReplaySocket()
     current = [_ORIGIN]

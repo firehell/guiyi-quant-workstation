@@ -823,7 +823,7 @@ def test_native_stopped_observer_pins_kernel_locks_and_rejects_drift(
     )
     value = json.loads(original.read_text())
     value["effects"]["drain"]["progress"] = {
-        n: {} for n in ("market-feed", "live", "alert")
+        n: {} for n in ("market-feed", "live")
     }
     _write(original, value)
     monkeypatch.setattr(

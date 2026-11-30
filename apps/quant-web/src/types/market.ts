@@ -239,68 +239,19 @@ export type MarketWsMessage =
 
 export interface KlineMarker {
   id: string
-  dedupeKey?: string
   time: string
   label: string
   tooltip?: string
   tone: 'up' | 'down' | 'htdy' | 'neutral'
   position: 'aboveBar' | 'belowBar' | 'inBar'
   shape: 'circle' | 'square' | 'arrowUp' | 'arrowDown'
-  alertRuleCode?: AlertRuleCode
   fact?: {
-    layer: 'alerts' | 'research_actions' | 'reconciliation_execution_markers'
+    layer: 'research_actions' | 'reconciliation_execution_markers'
     sourceIdentity: string
     formulaVersion: string | null
     physicalContract: string
     frequency: string | null
   }
-}
-
-interface AlertEventCommon {
-  id: number
-  symbol: string
-  contract: string
-  trading_day: string | null
-  frequency: MarketFrequency
-  bar_end: string
-  detected_at: string
-  notification_attempted_at: string | null
-  formula_version?: string | null
-}
-
-export type AlertDirection = 'buy' | 'sell'
-export type HtdyAlertRuleCode = 'htdy_original_15m'
-export type SubingThsAlertRuleCode = 'subing_ths_alert_15m_v1'
-export type AlertRuleCode = HtdyAlertRuleCode | SubingThsAlertRuleCode
-
-export interface HtdyAlertEvent extends AlertEventCommon {
-  rule_code: HtdyAlertRuleCode
-  result_codes: AlertDirection[]
-}
-
-export interface SubingThsAlertEvent extends AlertEventCommon {
-  rule_code: SubingThsAlertRuleCode
-  frequency: SubingFrequency
-  subing_alignment?: SubingAlignment | null
-  result_codes: ['buy'] | ['sell']
-}
-
-export type AlertEvent = HtdyAlertEvent | SubingThsAlertEvent
-
-export interface CurrentAlertEventsResponse {
-  status: 'ready' | 'unavailable'
-  trading_day: string | null
-  items: AlertEvent[]
-}
-
-export interface AlertHistoryResponse {
-  status: 'ready'
-  start_day: string
-  end_day: string
-  symbol: string | null
-  rule_code: AlertRuleCode | null
-  items: AlertEvent[]
-  next_before: string | null
 }
 
 export type MarketHomeLiveSource = 'completed_1m' | 'completed_1d' | 'none'
@@ -340,7 +291,6 @@ export interface MainIndicatorDefinition {
   defaultVisible: boolean
   parameters: Record<string, number | string | boolean>
   lookbackBars: number
-  alertCapable: boolean
   available: boolean
   repaintingRisk?: 'none' | 'known'
   riskMessages?: string[]
@@ -377,14 +327,4 @@ export interface HoverKlineContext {
   atr?: number | null
   marker?: KlineMarker | null
   cursorPrice?: number | null
-}
-
-export const SUBING_FREQUENCIES = ['5m', '15m', '30m', '60m', '1d', '1w'] as const
-export type SubingFrequency = typeof SUBING_FREQUENCIES[number]
-export interface SubingAlignment {
-  policy_version: string
-  as_of: string
-  observed_at: string
-  status: 'PASS' | 'FAIL' | 'UNKNOWN'
-  periods: { frequency: SubingFrequency; contract: string; bar_end: string | null; close: string | null; ema21: string | null; direction: 'LONG' | 'SHORT' | 'FLAT' | 'UNKNOWN'; reason: string | null }[]
 }

@@ -1,7 +1,7 @@
-import type { AlertEvent, MarketFrequency, SeriesKind } from './market.ts'
+import type { MarketFrequency, SeriesKind } from './market.ts'
 import type { MarketDetailIconName } from '../utils/marketDetailIcons.ts'
 
-export const MARKET_DETAIL_VIEWS = ['newow', 'trend', 'htdy', 'subing', 'free'] as const
+export const MARKET_DETAIL_VIEWS = ['newow', 'trend', 'htdy', 'free'] as const
 export type MarketDetailView = (typeof MARKET_DETAIL_VIEWS)[number]
 
 export const NEWOW_STRATEGIES = ['trend', 'oscillation', 'main_rise'] as const
@@ -42,7 +42,6 @@ export interface MarketDetailIdentity {
   frequency: MarketFrequency
   homeContext?: import('../utils/newowHomeContext.ts').NewowHomeContext
   focusBarEnd?: string
-  showSubingAlerts?: true
 }
 
 export type MarketDetailRouteErrorCode =
@@ -63,13 +62,11 @@ export type MarketDetailRouteResult =
   | { kind: 'invalid'; code: MarketDetailRouteErrorCode; recovery: MarketDetailIdentity | null }
   | { kind: 'valid'; identity: MarketDetailIdentity }
 
-export type MarketDetailAlertEvent = AlertEvent
 
 export type MarketDetailSource =
   | 'market'
   | 'newow'
   | 'htdy_display'
-  | 'alert_event'
   | 'runtime'
   | 'generic_indicator'
 
@@ -134,7 +131,6 @@ export interface MarketDetailHistoryItem {
   contract?: string
   markerType?: string
   formulaVersion?: string
-  notificationAttemptedAt?: string | null
 }
 
 export interface DetailViewModel {

@@ -19,11 +19,10 @@ import { getRuntimeHealth } from '@/api/runtime'
 import { useMarketHome } from '@/composables/useMarketHome'
 import { useMarketHomeLive } from '@/composables/useMarketHomeLive'
 import { useNewowCapabilities } from '@/composables/useNewowCapabilities'
-import type { AlertEvent } from '@/types/market'
 import { buildMarketHomeViewModel, type MarketHomeRow } from '@/utils/marketHomeViewModel'
 import { loadMarketHomePreferences, saveMarketHomePreferences } from '@/utils/marketHomePreferences'
-import { marketHomeEventChartQuery, marketHomeUnifiedProductChartQuery, marketHomeViewChartQuery } from '@/utils/marketHomeRoutes'
-import { filterAndSortMarketHomeRows, nextMarketHomeSort, type MarketHomeSort, type MarketHomeSortDirection } from '@/utils/marketHomeWorkspace'
+import { marketHomeUnifiedProductChartQuery, marketHomeViewChartQuery } from '@/utils/marketHomeRoutes'
+import { filterAndSortMarketHomeRows, homeScrollElement, nextMarketHomeSort, type MarketHomeSort, type MarketHomeSortDirection } from '@/utils/marketHomeWorkspace'
 import { projectMarketHomeLiveRows } from '@/utils/marketHomeLiveView'
 
 import { homeSnapshotCache, homeCacheNamespace } from '@/api/homeSnapshotCache'
@@ -112,8 +111,7 @@ function openCardChart(symbol: string, strategy: 'trend' | 'oscillation', freque
   navigationError.value = null
   void router.push({ name: 'market-chart', query: {...marketHomeUnifiedProductChartQuery(symbol, frequency, strategy),...(focusBarEnd ? {focus_bar_end:focusBarEnd} : {}),...(context?{home_context:JSON.stringify(context)}:{})} })
 }
-function openEvent(event: AlertEvent) { rememberPageState(); void router.push({ name: 'market-chart', query: marketHomeEventChartQuery(event) }) }
-function openView(view: 'newow' | 'htdy' | 'subing' | 'free', symbol: string) {
+function openView(view: 'newow' | 'htdy' | 'free', symbol: string) {
   const frequencies = receiptOnlyHome ? (['1d'] as const) : newowCapabilities.openFrequenciesFor(symbol)
   const frequency = frequencies.includes('1d') ? '1d' : frequencies[0] ?? null
   if (view === 'newow' && !receiptOnlyHome
@@ -129,13 +127,6 @@ function openView(view: 'newow' | 'htdy' | 'subing' | 'free', symbol: string) {
 function selectTab(tab: MarketHomeTab) {
   activeTab.value = tab
   saveActiveTab(tab)
-}
-
-function homeScrollElement(): HTMLElement | null {
-  if (typeof document === 'undefined') return null
-  const content = document.querySelector<HTMLElement>('.content--market-home')
-  const nested = content?.querySelector<HTMLElement>('.n-layout-scroll-container') ?? null
-  return [content, nested, document.scrollingElement as HTMLElement | null].find((element) => Boolean(element && element.scrollHeight > element.clientHeight + 1)) ?? content ?? nested
 }
 
 function rememberPageState() {
@@ -219,6 +210,6 @@ onBeforeUnmount(() => {
       </template>
       </section>
     </div>
-    <MarketHomeMessages v-if="activeTab === 'messages'" :options="productOptions" :directory-status="directoryStatus" :reload-sequence="messageReloadSequence" @open="openEvent" @open-newow="openNewowEvent" />
+    <MarketHomeMessages v-if="activeTab === 'messages'" :options="productOptions" :directory-status="directoryStatus" :reload-sequence="messageReloadSequence" @open-newow="openNewowEvent" />
   </div>
 </template>

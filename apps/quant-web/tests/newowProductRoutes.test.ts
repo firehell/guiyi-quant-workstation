@@ -10,7 +10,6 @@ import {
   saveMarketDetailPreferences,
 } from '../src/utils/marketDetailPreferences.ts'
 import {
-  marketDetailEventIdentity,
   originalNewowCombinationSupported,
   parseMarketDetailRoute,
   resolveViewSwitchIdentity,
@@ -102,25 +101,6 @@ test('Newow defaults, serializes, and switches with one route identity authority
   }
   assert.deepEqual(resolveViewSwitchIdentity('newow', 'ag', null, restore), {
     view: 'newow', symbol: 'ag', strategy: 'oscillation', seriesKind: 'actual_dominant', frequency: '1d',
-  })
-})
-
-test('HTDY and SuBing message links keep the Event axis and focus', () => {
-  assert.deepEqual(marketDetailEventIdentity({
-    id: 1, symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '30m',
-    bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
-    rule_code: 'htdy_original_15m', result_codes: ['buy'],
-  }), {
-    view: 'htdy', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '30m',
-    focusBarEnd: '2026-09-02T02:45:00Z',
-  })
-  assert.deepEqual(marketDetailEventIdentity({
-    id: 2, symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '15m',
-    bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
-    rule_code: 'subing_ths_alert_15m_v1', result_codes: ['sell'],
-  }), {
-    view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
-    focusBarEnd: '2026-09-02T02:45:00Z',
   })
 })
 

@@ -23,7 +23,7 @@
 | 角色 | 适用职责 | 按需入口 |
 |---|---|---|
 | `market-data` 行情数据 | 缺口与质量、Session/主力映射、预热、数据维护和读回 | [数据合同](DATA_CENTER.md)、[futures-data](../.agents/skills/futures-data/SKILL.md) |
-| `strategy-formula` 策略与公式 | 指标、状态机、公开公式对照、期货适配与参考交易；页面/因果/账户事实分开 | [指标内核](INDICATOR_KERNEL.md)、[Newow](../openspec/specs/newow-product-reference-trading/spec.md)、[SuBing](../openspec/specs/subing-ths-alert/spec.md)、[Reference](../openspec/specs/reference-trading/spec.md) |
+| `strategy-formula` 策略与公式 | 指标、状态机、公开公式对照、期货适配与参考交易；页面/因果/账户事实分开 | [指标内核](INDICATOR_KERNEL.md)、[Newow](../openspec/specs/newow-product-reference-trading/spec.md)、[Reference](../openspec/specs/reference-trading/spec.md) |
 | `backend` 后端工程 | API、CLI、仓储、缓存、分页、幂等、恢复与性能 | [架构](ARCHITECTURE.md)、[定位](DEVELOPMENT.md#按任务定位)、[业务合同](../openspec/specs/) |
 | `web-chart` Web 与图表 | 布局、图层、切换、快照、记录定位、故障状态与移动端 | [产品](../PROJECT_SOURCE.md)、[架构](ARCHITECTURE.md)、[测试](../TESTING.md) |
 | `validation` 验证 | 复杂场景的定向验收、隔离集成、浏览器/API 对照；不放宽断言 | [按影响验证](DEVELOPMENT.md#按影响验证)、[命令](../TESTING.md) |

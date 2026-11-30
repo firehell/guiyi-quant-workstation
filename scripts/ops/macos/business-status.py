@@ -209,30 +209,6 @@ def market(live, after_market):
     )
 
 
-def alerts(alert):
-    coverage = token(alert.get("coverage_state"))
-    return row(
-        token(alert.get("status")),
-        {
-            "kind": "enabled_rule_scope",
-            "products": count(alert.get("scope_product_count")),
-            "rules": count(alert.get("enabled_rule_count")),
-        },
-        token(alert.get("error_type"))
-        or token(alert.get("processing_error_type"))
-        or token(alert.get("notification_error_type"))
-        or (coverage if coverage not in {"ok", "not_due"} else None),
-        progress={
-            "coverage": coverage,
-            "processing": token(alert.get("processing_state")),
-            "notification": token(alert.get("notification_state")),
-            "last_processed_bar_at": timestamp(alert.get("last_processed_bar_at")),
-        },
-        processing_at=timestamp(alert.get("last_processing_success_at")),
-        provider_accepted_at=timestamp(alert.get("last_provider_accepted_at")),
-    )
-
-
 def paper_observation_gaps(value):
     if not isinstance(value, list) or not 1 <= len(value) <= 16 * 3:
         return None
@@ -349,7 +325,6 @@ def collect(read=read_local, *, replay=None):
                 mapping(components.get("live_market")),
                 mapping(components.get("after_market")),
             ),
-            "alerts": alerts(mapping(components.get("alert"))),
             "subing_paper": subing_paper(mapping(read(PAPER))),
             "simnow": simnow(mapping(read(SIMNOW))),
         },

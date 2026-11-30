@@ -2,10 +2,10 @@
 import type { DynamicRangeDisplay } from '@/utils/dynamicRange'
 import type { PatternGeometry } from '@/utils/newowPatternDisplay'
 import MarketKlineStage from '@/components/market/detail/MarketKlineStage.vue'
-import type { BarData, KlineMarker, MainIndicatorId, SeriesKind } from '@/types/market'
+import type { BarData, MainIndicatorId, SeriesKind } from '@/types/market'
 import type { MarketSeriesMutation } from '@/composables/useMarketSeries'
 
-const props = withDefaults(defineProps<{
+defineProps<{
   hasMoreBefore?: boolean; loadingBefore?: boolean; historyError?: string | null
   dynamicRange?: DynamicRangeDisplay | null
   patternGeometry?: PatternGeometry | null
@@ -21,9 +21,7 @@ const props = withDefaults(defineProps<{
   rangeDetectorAnchorTime: string | null
   identityKey: string
   focusBarEnd?: string | null
-  focusRequestId?: number
-  markers?: KlineMarker[]
-}>(), { markers: () => [] })
+}>()
 const emit = defineEmits<{
   'visible-from-change': [time: string | null]
   'range-detector-result': [result: { count: number; calculationMs: number }]
@@ -49,8 +47,6 @@ const emit = defineEmits<{
     :range-detector-anchor-time="rangeDetectorAnchorTime"
     :identity-key="identityKey"
     :focus-bar-end="focusBarEnd"
-    :focus-request-id="focusRequestId"
-    :markers="props.markers"
     :marker-selection-enabled="false"
     @load-earlier="emit('loadEarlier')"
     @focus-resolved="emit('focus-resolved', $event)"

@@ -2,7 +2,7 @@
 
 更新时间：2026-10-31
 
-归一量化是本地、单用户的国内期货研究工作站。稳定产品边界允许可信行情、Market Web、Newow 只读策略与参考交易、通用指标、HTDY/苏冰研究观察、Alert 与人工判断，以及独立 CLI 的 JM 本地 Paper 试点；当前不提供自动交易、实盘下单、Broker 账户管理、SaaS、多用户权限或 AI 自动晋升。所有图表、参考交易和通知都是研究观察，`auto_order=false`。Paper 模型订单、成交和账本不接入现有页面事实；合同见 [Paper 试点](docs/PAPER_PILOT.md)。具体代码、Release 与 Runtime 是否已经具备这些能力，仍以代码、测试和 `STATUS.md` 为准。
+归一量化是本地、单用户的国内期货研究工作站。稳定产品边界允许可信行情、Market Web、Newow 只读策略与参考交易、通用指标、HTDY/苏冰研究观察与人工判断，以及独立 CLI 的 JM 本地 Paper 试点；当前不提供自动交易、实盘下单、Broker 账户管理、SaaS、多用户权限或 AI 自动晋升。所有图表和参考交易都是研究观察，`auto_order=false`。Paper 模型订单、成交和账本不接入现有页面事实；合同见 [Paper 试点](docs/PAPER_PILOT.md)。具体代码、Release 与 Runtime 是否已经具备这些能力，仍以代码、测试和 `STATUS.md` 为准。
 
 长期允许按人工 Gate 分阶段评估 `研究观察 → Paper → Shadow → Broker Read-only → 订单草稿 → 人工确认 → 半自动 → 受控自动`；这不是当前能力或晋升授权。AI 可自动研究，不能自动晋升、修改 active 策略或决定真实账户持仓。苏冰课程 Knowledge Foundation 属于独立 AutoTrade 项目，不在本仓库维护课程开发计划、代码、私有数据或 Runtime 依赖。
 
@@ -12,7 +12,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 - Market 页面为 `/market` 与 `/market/chart`；苏冰独立量化工作台为 `/research/subing-decision`。
 - Web 隐藏主连入口，仅保留真实主力及已有指定合约。旧 `series_kind=continuous` 链接在请求前迁移为真实主力，保留品种、视图与合法周期，清除旧合约及记录定位，替换地址并提示；旧显示偏好只迁移序列。不匹配当前序列的统计不展示。底层 continuous API、行情与内部研究能力保留。
-- Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 immutable Alert Events；浏览器不按品种请求、不重算指标或策略。人工点击品种或 Event 后进入 `/market/chart` 复核。
+- Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 牛哇 Reference 动作记录；浏览器不按品种请求、不重算指标或策略。人工点击品种或参考动作 后进入 `/market/chart` 复核。
 - 首页采用白色全宽卡片列表、期货板块本地筛选与涨跌幅表头三态排序；返回恢复成功快照、偏好与位置，必要更新在后台进行。分钟报价通过单个批量 WebSocket 更新，明确时间、来源与状态；较昨收涨跌幅只用同物理合约昨收。日周状态、量比、增仓率仍标明 completed-period 口径。趋势/震荡摘要、日周图标、目标/吸筹与展开后的普通参考收益来自版本化持久投影，首页交互不回放策略；源更新后预计算，缺失/失败保留明确状态。增仓率不能解释为做多。
 - 消息 Tab 按规则、品种和交易日进行有界历史查询与稳定分页。消息存在、尝试发送与实际收件不是同一事实，不提供删除、重发或 Scope 写入口。更多直接命名自由看盘，下拉使用统一 SVG 图标；日周未同向用独立分向图标，不表达空仓。
 - 首页的红/橙/绿/蓝/灰图标仅表达冻结的 completed-period/数据状态，不表达策略、持仓、买卖建议、订单或交易结果。
@@ -112,43 +112,19 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 - Range Detector 只允许 `range_detector_readonly_display`，不能作为正式策略、Alert 或 Runtime 输入。
 - 自由看盘可选“震荡／趋势”研究显示（30m/1d），使用独立 `subing_dynamic_range_v1`；完整物理前缀计算、逐根不可回写边界，仅 Historical Canonical，Live 未归档部分留空。向左分页校验来源后补充历史点，不作为正式入场过滤器；合同见 [震荡因子](docs/research/subing-range-factor.md)。
 
-## HTDY 与 Alert
+## HTDY、苏冰与站内消息
 
-HTDY 60m 固定一手双向执行规则已有独立离线状态机及显式输入适配器，合同见
-[HTDY_SIMNOW_V1](docs/HTDY_SIMNOW_V1.md)。离线验证使用 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
-它不代表持续 Paper、策略晋升或自动交易已启用；以下观察与参考口径保持独立。
+HTDY 指标和原始公式保持 observation-only。60m 固定一手双向离线规则及输入适配见
+[HTDY SimNow](docs/HTDY_SIMNOW_V1.md)，模拟账户与柜台证据沿各自账户合同读取。苏冰研究公式和 Paper 成交有各自的身份与记录。
 
-HTDY 是 observation-only/repainting 产品，能力覆盖七个正式周期 `1m/5m/15m/30m/60m/1d/1w`。稳定 Rule code 为 `htdy_original_15m`，唯一 Scope authority 是 `scope_product_frequencies` 的 symbol × frequency。
-
-HTDY 当前实时运行与页面实时记录统一为 operational 60 品种 × `60m`；其他周期保留历史研究图表和通用审计查询能力，不自动启用。旧 Event 与发送事实保留，不补发、不转换周期。参考交易计算与主图参考收益已退出当前产品；已有参考记录只保留审计，不由 AlertEvent 推算交易。
-
-HTDY 旧 `htdy_first_seen_reverse_close_v1` 等参考身份与原始记录保留，不再进入后台参考计算或新输入投递。
-主图仅展示实际预警信号，不再加载冻结历史回放、参考交易列表或参考收益。
-
-持久 HTDY `AlertEvent` 是 forward-only first-seen 事实，只接受触发窗口的最新 completed Bar。repaint zone 中的历史 Bar 只供 Web retrospective 研究展示，不创建 Event 或通知。Event 创建后不可变，不因后续重绘消失、重现或方向变化而改写或重发。
-
-苏冰预警是新的 observation-only 产品，身份固定为 `subing_ths_alert_15m_v1`，公式身份按六周期独立版本管理（15m 保持 `subing_ths_15m_v3`）。它消费 operational Scope 内的 completed actual_dominant 5m/15m/30m/60m/1d/1w，并按 MACD(12,26,9) exact CROSS 与 `EMA(CLOSE, 21)` 判定多头/空头预警；EMA 使用 `sma_window` seed。v3 不改变数学公式，只冻结 RQData 首分钟 session 锚点修正后的正式 Bar、时间与 Candidate。warm-up 与递归状态只在同一物理主力合约内延续，换月重新构建。零轴、Range、量能/OI、ATR、EMA 斜率与多周期共振都不是 V1 Gate。
-
-Web 在自由看盘单图提供苏冰预警开关，开启后按当前真实主力和周期显示持久 Event、预警记录、定位和六周期快照详情。旧 `view=subing` 和消息深链进入 `view=free&subing_alerts=1` 并保留周期及定位时间。显示开关仅改变图表展示。
-
-苏冰六周期均静默记录，不推送。每个新 Event 原子关联 `subing_ema21_alignment_v1` 六周期 EMA21 方向快照，保留 PASS/FAIL/UNKNOWN；快照只用于研究筛选，不改变原公式信号。1m 不参与；旧 Event 不补写快照。
-
-苏冰持久 Event 使用 `exact` identity：同一 Rule、symbol、frequency、bar_end 的事实完全一致才幂等，冲突 fail-closed。正式预警 Web 和通知只消费 Event，不复制公式；Event-backed `S↑/S↓` 不拥有 Overlay 或订单语义。
-
-苏冰历史参考复用同一公式 Kernel，从 Canonical 同物理合约生命周期预热，仅在 rank1 有效区间生成历史参考信号；15m 沿用 `subing_ths_15m_v3`，30m/60m/1d 使用各自版本身份、历史参考与六周期正式 Event 独立。它不创建或补发 AlertEvent。15m/30m/60m 参考模型保持 `subing_reference_reverse_close_v1`；D1 候选合同使用 `subing_reference_reverse_close_quality_segment_v2`，只接受 Market Fact 权威的有效 Bar 与 typed quality break，每个 break 后重新预热，质量中断单列为 `DATA_INTERRUPTED`，不制造退出价、收益或当前浮动。第 1–33 根有效日线为预热，第 34 根指标已就绪但不可评价 exact CROSS，第 35 根起才可评价。公式仍为 `subing_ths_1d_v1`。这些是保留的历史身份与审计资产，不再自动构建或刷新。历史资产独立标注“历史重算·乐观参考”，不是牛哇公式一致性、因果回测或账户收益；`executable=false`、`auto_order=false`。收益统计按显式交易日窗口固定，简单相加以百分点展示，不随缩放或分页变化。
-
-只有牛哇策略维护参考交易。苏冰与 HTDY 的前向参考流退出调度、投递与 active 健康统计，苏冰历史参考退出自动刷新；旧 stream、capture、inbox、交易、版本与恢复原件保留，退役未完成投递单列，不伪装为已计算或已恢复。
-苏冰与 HTDY 主图保留实际预警记录与定位，不挂载参考交易/收益面板，不因读取图表触发参考历史请求。
-参考交易退役不改变两者指标公式、Alert Rule/Scope/Event 或通知配置。苏冰模型账户与模拟中心柜台证据沿各自合同读取。
-
-Alert 是独立 Application Domain。0043 删除旧策略 Rule/Event 与专用列，0044 只增加 disabled + empty-scope 的新 SuBing Rule，0045 只规范化 RQData session 排他起点。HTDY 使用 `first_seen`，SuBing 使用 `exact`；两者均先提交 Event，随后最多一次 transport，无 retry、queue、replay、backfill、fallback 或订单路径。provider accepted 不等于送达。首次 SuBing Scope/enable 只走专用原子 seam，且要求精确 0045，真实 apply 仍是外部 Gate。
+只有牛哇策略继续维护产品参考交易。消息页通过只读 `GET /api/market/messages` 展示已发布的牛哇 Reference 动作。旧 HTDY 与苏冰参考流、预警事件、投递记录和发布凭证保留为审计原件。当前应用退役 Alert 及 PushPlus，盘后失败通过运行状态与日志查阅。
 
 ## 数据与稳定入口
 
 ```text
 RQData -> staging + hard validation -> Canonical Parquet
        -> 八表 Catalog + MainContractMap -> MarketDataService
-       -> Market Web / indicators / HTDY + SuBing observation
+       -> Market Web / indicators / HTDY 研究 / 苏冰模拟
 ```
 
 - RQData 是唯一外部行情事实源，Canonical Parquet 是唯一 active Historical Bar 存储，PostgreSQL 不存 Bar。

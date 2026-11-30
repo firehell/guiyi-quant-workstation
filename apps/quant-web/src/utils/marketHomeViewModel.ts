@@ -1,6 +1,5 @@
 import { formatMarketNumber } from './marketDisplay.ts'
 import type {
-  AlertEvent,
   MarketHomeOverviewItem,
   MarketHomeOverviewResponse,
   MarketHomeTrend,
@@ -20,7 +19,6 @@ export interface MarketHomeRow extends MarketHomeOverviewItem {
   alignment: MarketHomeAlignment
   dailyState: MarketHomeTrend
   weeklyState: MarketHomeTrend
-  event: AlertEvent | null
 }
 
 export function buildMarketHomeViewModel(input: MarketHomeViewModelInput) {
@@ -36,7 +34,6 @@ export function buildMarketHomeViewModel(input: MarketHomeViewModelInput) {
     alignment: staleOverviewFacts ? 'unavailable' : alignmentFor(item.daily_trend, item.weekly_trend),
     dailyState: staleOverviewFacts ? 'unavailable' : item.daily_trend,
     weeklyState: staleOverviewFacts ? 'unavailable' : item.weekly_trend,
-    event: null,
   }))
 
   return {

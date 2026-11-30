@@ -42,7 +42,6 @@ _INSTALLABLE_LABELS = {
     "com.guiyi.quant-web",
     "com.guiyi.quant-log-rotate",
     *_MARKET_LABELS,
-    "com.guiyi.quant-alert",
     "com.guiyi.quant-weekly-audit",
     "com.guiyi.quant-reference-worker",
     "com.guiyi.quant-market-feed",
@@ -244,8 +243,7 @@ def resolve_market_runtime_status_authority(
         def recheck_loaded() -> None:
             if _installed_identity(home) != installed:
                 raise ValueError
-            # Market ownership is independent of the separately installed Alert root.
-            verify_runtime_release_identity(root, commit, require_alert_enabled=False)
+            verify_runtime_release_identity(root, commit)
             _verify_after_market_plist(root=root, commit=commit, home=home, label=label)
             current = service_reader(label, root=root)
             if current is None:
