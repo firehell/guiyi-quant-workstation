@@ -15,6 +15,38 @@ export interface SavedReferenceLine {
   sourceRevision: string | null
   formulaVersion: string | null
   points: { time: string; value: number }[]
+  dotted?: boolean
+}
+
+export interface ChartReferenceLevel { id: string; label: string; color: string; price: number }
+
+/** Fusion and a single strategy have different formulas but must use the same displayed bars. */
+export function archiveCoversRecomputeBars(
+  archive: readonly MarketAfterCloseFrame[], recompute: readonly MarketAfterCloseFrame[],
+): boolean {
+  const saved = new Map(archive.map(frame => [Date.parse(frame.bar_end), frame]))
+  return recompute.length > 0 && recompute.every(frame => {
+    const peer = saved.get(Date.parse(frame.bar_end))
+    return peer?.source_bar_sha256 === frame.source_bar_sha256 && peer.physical_contract === frame.physical_contract
+  })
+}
+
+/** An archive may replace the displayed recompute only when it proves the whole same window. */
+export function archiveMatchesRecompute(
+  archive: readonly MarketAfterCloseFrame[], recompute: readonly MarketAfterCloseFrame[],
+): boolean {
+  if (!recompute.length) return false
+  const saved = new Map(archive.map(frame => [Date.parse(frame.bar_end), frame]))
+  return recompute.every(frame => {
+    const peer = saved.get(Date.parse(frame.bar_end))
+    return peer && peer.source_bar_sha256 === frame.source_bar_sha256
+      && peer.product === frame.product && peer.strategy === frame.strategy && peer.frequency === frame.frequency
+      && peer.trading_day === frame.trading_day && peer.physical_contract === frame.physical_contract
+      && peer.calculation_segment_id === frame.calculation_segment_id
+      && JSON.stringify(peer.formula_versions) === JSON.stringify(frame.formula_versions)
+      && Object.keys(peer.main_values).length === Object.keys(frame.main_values).length
+      && Object.entries(frame.main_values).every(([name, value]) => peer.main_values[name] === value)
+  })
 }
 
 export function projectMarketReferenceChart(

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { projectMarketReferenceChart } from '../src/utils/newowMarketReference.ts'
+import { archiveCoversRecomputeBars, archiveMatchesRecompute, projectMarketReferenceChart } from '../src/utils/newowMarketReference.ts'
+import { workstationReferenceDecorations, workstationTradeCallouts } from '../src/utils/newowWorkstationOverlays.ts'
+import { defaultChartAnnotations, defaultNewowLayers, defaultVisualOverlays } from '../src/utils/newowVisualOverlays.ts'
 import type { BarData } from '../src/types/market.ts'
 import type { MarketAfterCloseFrame } from '../src/types/referenceTrading.ts'
 
@@ -21,6 +23,20 @@ const frame = (bar_end: string, overrides: Partial<MarketAfterCloseFrame> = {}):
 })
 const project = (frames: MarketAfterCloseFrame[], bars: BarData[]) => projectMarketReferenceChart(frames, bars, 'jm', 'trend', '1d', 'reference-revision')
 
+test('archive takeover waits for the recompute window and rejects conflicting source facts', () => {
+  const recompute = [frame(first), frame(second)]
+  assert.equal(archiveMatchesRecompute([], recompute), false)
+  assert.equal(archiveMatchesRecompute([frame(first)], recompute), false)
+  assert.equal(archiveMatchesRecompute([frame(first), frame(second)], recompute), true)
+  for (const mismatch of [
+    { source_bar_sha256: 'b'.repeat(64) }, { physical_contract: 'JM2702' },
+    { calculation_segment_id: 'segment-2' }, { formula_versions: ['v2'] },
+    { main_values: { a: '10.3', b: '10.2' } },
+  ]) {
+    assert.equal(archiveMatchesRecompute([frame(first), frame(second, mismatch)], recompute), false)
+  }
+})
+
 test('plots persisted actions and exact numerical lines against matching Canonical Bars', () => {
   const result = project([frame(first), frame(second, { actions: [{ kind: 'CLOSE', source_signal_id: 'fusion-close' }] })], [bar(first), bar(second)])
   assert.deepEqual(result.markers.map(marker => [marker.id, marker.time, marker.shape]), [
@@ -32,6 +48,78 @@ test('plots persisted actions and exact numerical lines against matching Canonic
   assert.deepEqual(result.markers[1]?.fact, {
     layer: 'research_actions', sourceIdentity: 'reference-revision', formulaVersion: 'v1', physicalContract: 'JM2701', frequency: '1d',
   })
+})
+
+test('fusion archive takeover proves the full bar window without requiring the trend formula', () => {
+  const fusion = [frame(first, { strategy: 'dual_fusion', formula_versions: ['fusion'] })]
+  assert.equal(archiveCoversRecomputeBars(fusion, [frame(first)]), true)
+  assert.equal(archiveCoversRecomputeBars(fusion, [frame(first), frame(second)]), false)
+  assert.equal(archiveCoversRecomputeBars(fusion, []), false)
+  assert.equal(archiveCoversRecomputeBars(fusion, [frame(first, { source_bar_sha256: 'b'.repeat(64) })]), false)
+})
+
+test('workstation shows priced callouts only for matched actions and retains unpriced archive markers', () => {
+  const matching = frame(first, { actions: [{ kind: 'BUILD', signal_id: 'build', reference_price: '10.75', trade_eligibility: 'ELIGIBLE' }] })
+  const unpriced = frame(second, { actions: [{ kind: 'CLEAR', signal_id: 'clear', trade_eligibility: 'INITIAL_CLEAR_NO_ENTRY' }] })
+  const chart = project([matching, unpriced], [bar(first), bar(second)])
+  const detailed = workstationTradeCallouts(chart.matched, chart.markers, 'Canonical 历史复算', true, '趋势')
+  assert.equal(detailed.callouts[0]?.price, '10.75')
+  assert.equal(detailed.callouts[0]?.title, '趋势 · 参考建仓')
+  assert.equal(detailed.callouts[0]?.sourceLabel, 'Canonical 历史复算')
+  assert.deepEqual(detailed.markers.map(item => item.label), ['趋势清仓（无入场）'])
+  const simplified = workstationTradeCallouts(chart.matched, chart.markers, 'Canonical 历史复算', false, '趋势')
+  assert.deepEqual(simplified.callouts, [])
+  assert.deepEqual(simplified.markers.map(item => item.label), ['趋势建仓', '趋势清仓（无入场）'])
+  const mismatched = project([matching], [bar(first, { confirmed: false })])
+  assert.deepEqual(workstationTradeCallouts(mismatched.matched, mismatched.markers, 'Canonical 历史复算', true).callouts, [])
+})
+
+test('workstation projects strategy-specific price bands, channel points and dual shading on matched bars', () => {
+  const bars = [bar(first), bar(second)]
+  const frames = [
+    frame(first, { main_state: 'HOLD', main_values: { a: '10', b: '11', ma35: '9', ma45: '10', upper: '12', lower: '8' } }),
+    frame(second, { main_state: 'FLAT' }),
+  ]
+  const decorations = (mode: 'trend' | 'oscillation' | 'dual_fusion' | 'main_rise') =>
+    workstationReferenceDecorations(frames, bars, null, defaultNewowLayers, defaultChartAnnotations, defaultVisualOverlays, hash, mode).main
+  assert.deepEqual(decorations('trend').bands.map(({ a, b }) => [a, b]), [[10, 11], [10.1, 10.2]])
+  assert.deepEqual(decorations('main_rise').bands.map(({ a, b }) => [a, b]), [[9, 10]])
+  assert.deepEqual(decorations('dual_fusion').background, [second])
+  assert.deepEqual(decorations('oscillation').channel, [{ time: first, upper: 12, lower: 8 }])
+  bars[1] = bar(second, { sourceBarSha256: 'b'.repeat(64) })
+  assert.deepEqual(decorations('dual_fusion').background, [])
+})
+
+test('clear annotations use only the closed reference record for their own strategy and calculation segment', () => {
+  const frames = ['trend', 'oscillation'].map(strategy => frame(first, { strategy, actions: [{
+    kind: 'CLEAR', signal_id: 'shared-id', reference_price: '10.75', trade_eligibility: 'ELIGIBLE',
+  }] }))
+  const trend = { status: 'CLOSED' as const, strategy_code: 'trend' as const, exit_signal_id: 'shared-id',
+    exit_bar_end: first, physical_contract: 'JM2701', calculation_segment_id: 'segment-1',
+    exit_reference_price: '10.7500', reference_return_pct: '2.35' }
+  const records = [trend, { ...trend, strategy_code: 'oscillation' as const, reference_return_pct: '-3.60' },
+    { ...trend, calculation_segment_id: 'old-segment' }]
+  const read = (i: number, trades = records) => {
+    const source = frames[i]!
+    const chart = projectMarketReferenceChart([source], [bar(first)], 'jm', source.strategy, '1d')
+    return workstationTradeCallouts(chart.matched, chart.markers, 'Canonical 历史复算', true,
+      i ? '震荡' : '趋势', trades).callouts[0]
+  }
+  assert.equal(read(0)?.detail, '10.75(+2.35%)')
+  assert.equal(read(1)?.detail, '10.75(-3.60%)')
+  assert.equal(read(1, [trend])?.detail, '10.75')
+  assert.equal(read(0, [trend, trend])?.detail, '10.75')
+})
+
+test('yellow volume scoring requires the whole contiguous matching window and an eligible action', () => {
+  const times = Array.from({ length: 10 }, (_, index) => new Date(Date.UTC(2026, 10, 10 + index, 7)).toISOString())
+  const bars = times.map((time, index) => bar(time, { high: 105, low: 90, open: 92, close: index === 9 ? 104 : 95, volume: index === 9 ? 100 : 4 }))
+  const frames = times.map((time, index) => frame(time, { actions: index === 9 ? [{ kind: 'BUILD', signal_id: 'yellow', trade_eligibility: 'ELIGIBLE' }] : [] }))
+  const scores = () => workstationReferenceDecorations(frames, bars, null, defaultNewowLayers, defaultChartAnnotations,
+    defaultVisualOverlays, hash, 'trend').main.volumes
+  assert.equal(scores().get(Date.parse(times[9]!))?.scores[0]?.total, 6)
+  bars[4] = { ...bars[4]!, confirmed: false }
+  assert.equal(scores().size, 0)
 })
 
 test('suppresses overlays for live, revised, wrong contract, and ambiguous frames', () => {

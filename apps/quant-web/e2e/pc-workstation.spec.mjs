@@ -61,7 +61,7 @@ async function chartProbe(page) {
     const response = await route.fetch()
     const source = await response.text()
     const instrumented = source.replace('chart = dependencies.createChart(surface, options);', `chart = dependencies.createChart(surface, options);
-      const probe = globalThis.workstationProbe = { native: chart, creates: (globalThis.workstationProbe?.creates ?? 0) + 1, adds: {}, data: {}, fits: 0, cursor: null };
+      const probe = globalThis.workstationProbe = { native: chart, creates: (globalThis.workstationProbe?.creates ?? 0) + 1, adds: {}, data: {}, fits: 0, cursor: null, macdWrites: 0 };
       const add = chart.addSeries.bind(chart);
       chart.addSeries = (definition, settings, pane) => {
         const series = add(definition, settings, pane);
@@ -71,6 +71,10 @@ async function chartProbe(page) {
           const setData = series.setData.bind(series);
           series.setData = rows => { probe.data[role] = (probe.data[role] ?? 0) + 1; return setData(rows); };
           probe[role] = series;
+        }
+        if (definition.type === 'Histogram' && settings?.base === 0 && !role) {
+          const setData = series.setData.bind(series);
+          series.setData = rows => { probe.macdWrites++; return setData(rows); };
         }
         return series;
       };
@@ -106,6 +110,87 @@ const reading = (page) => page.evaluate(timestamp => {
     subscriptions: window.__marketDetailSockets.map(socket => socket.url), cursor: probe.cursor, restoredCursor: probe.restoredCursor, points: probe.executionPoints }
 }, fillTime)
 const desktopEvidence = process.env.PLAYWRIGHT_WORKSTATION_SCREENSHOTS
+
+test('Free, HTDY and Newow share the main candle and volume palette', async ({ page }) => {
+  await mockMarketDetail(page, {
+    live: false,
+    barsPage({ url, symbol }) {
+      if (url.searchParams.get('frequency') !== '60m') return
+      const rising = detailBar(symbol, 0)
+      const falling = detailBar(symbol, 1)
+      return { bars: [rising, { ...falling, open: falling.close + 1 }] }
+    },
+  })
+  await chartProbe(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=60m')
+  const chart = page.getByTestId('kline-shell')
+  const readColors = () => page.evaluate(() => {
+    const { candles, volume, creates } = globalThis.workstationProbe
+    const options = candles.options()
+    return { creates, up: options.upColor, down: options.downColor, priceLine: options.priceLineColor,
+      volume: volume.data().map(point => point.color) }
+  })
+  await expect(chart.locator('[data-kline-count]')).toHaveAttribute('data-kline-count', '2')
+  const initial = await readColors()
+  expect(initial).toMatchObject({
+    up: '#f93c37', down: '#35c45f', priceLine: '#4db7a2', volume: ['#a13131', '#2b8247'],
+  })
+  for (const name of ['火天大有', '牛哇参考', '自由看盘']) {
+    await page.getByRole('tab', { name, exact: true }).click()
+    await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect.poll(readColors).toEqual(initial)
+  }
+})
+
+test('free chart toggles overlays without rewriting candles or MACD and can reopen the product list', async ({ page }) => {
+  await fixtures(page, { live: false })
+  await chartProbe(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=60m')
+  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
+  const writes = () => page.evaluate(() => ({
+    candles: globalThis.workstationProbe.data.candles,
+    macd: globalThis.workstationProbe.macdWrites,
+  }))
+  const before = await writes()
+  expect(before.macd).toBeGreaterThan(0)
+  await page.getByRole('button', { name: /EMA60/ }).click()
+  await page.getByRole('button', { name: /BOLL/ }).click()
+  expect(await writes()).toEqual(before)
+
+  const toggle = page.getByRole('button', { name: '品种列表 W', exact: true })
+  const close = page.getByRole('button', { name: '收起侧栏', exact: true })
+  await close.click()
+  await expect(close).toHaveCount(0)
+  await expect(toggle).toBeFocused()
+  await toggle.click()
+  await expect(close).toBeVisible()
+  await close.click()
+  await page.keyboard.press('w')
+  await expect(close).toBeVisible()
+})
+
+test('Subing chart shrinks when either sidebar is reopened', async ({ page }) => {
+  await page.setViewportSize({ width: 1368, height: 1315 })
+  await fixtures(page, { live: false })
+  await page.goto('/market/chart?view=subing&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
+  const chart = page.locator('.desk-plot .tv-lightweight-charts')
+  const sidebar = page.locator('.desk-columns aside')
+  const close = page.getByRole('button', { name: '收起侧栏', exact: true })
+  for (const label of ['品种列表 W', '指标库 I']) {
+    await close.click()
+    await expect(sidebar).toHaveCount(0)
+    const fullWidth = (await page.locator('.desk-plot').boundingBox()).width
+    await expect.poll(async () => (await chart.boundingBox()).width).toBeGreaterThan(fullWidth - 2)
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect.poll(async () => {
+      const bounds = await chart.boundingBox()
+      const dock = await sidebar.boundingBox()
+      return bounds.x + bounds.width - dock.x
+    }).toBeLessThanOrEqual(1)
+  }
+})
+
 async function screenshot(page, name) {
   if (!desktopEvidence) return
   await mkdir(desktopEvidence, { recursive: true })
@@ -164,7 +249,7 @@ test('operations reads two independent accounts, goes directly to the held old c
   await sources.getByRole('button', { name: '全部来源' }).click()
   await screenshot(page, '运行台-隔离样本')
   await closing.getByRole('link', { name: /看图/ }).click()
-  await expect(page).toHaveURL(/view=subing.*contract=JM2601/)
+  await expect(page).toHaveURL(/view=free.*contract=JM2601/)
   await expect(page.getByTestId('kline-shell')).toBeVisible()
   await expect.poll(async () => Number(await page.locator('[data-kline-count]').getAttribute('data-kline-count'))).toBe(180)
   await expect(page.getByRole('checkbox', { name: '委托/成交' })).toBeChecked()
@@ -188,7 +273,7 @@ test('operations reads two independent accounts, goes directly to the held old c
   await expect(page.getByText('苏冰 · 尚无 run')).toBeVisible()
   await expect(page.getByText(/核验过期或未通过/)).toBeVisible()
   await page.getByRole('link', { name: '我的看盘', exact: true }).click()
-  await expect(page).toHaveURL(/view=subing.*contract=JM2601/)
+  await expect(page).toHaveURL(/view=free.*contract=JM2601/)
 })
 
 test('strategy and indicator changes preserve a panned chart, requests and order coordinates', async ({ page }) => {
@@ -236,7 +321,9 @@ test('strategy and indicator changes preserve a panned chart, requests and order
   expect(before.cursor).not.toBeNull()
   await page.getByRole('tab', { name: '火天大有' }).click()
   await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
-  await page.getByRole('tab', { name: '苏冰预警' }).click()
+  await page.getByRole('tab', { name: '自由看盘' }).click()
+  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
+  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await page.getByRole('tab', { name: '牛哇参考' }).click()
   await expect(canvas).toBeVisible()
   await page.getByRole('tab', { name: '自由看盘' }).click()

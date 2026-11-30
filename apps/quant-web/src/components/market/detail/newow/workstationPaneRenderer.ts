@@ -71,10 +71,14 @@ export function createWorkstationPaneRenderer() {
     }
     host.orderAuxiliaries(panes.filter(pane => anchors.has(pane.id)).map(pane => pane.id))
   }
-  function headers(host: ChartHost, panes: readonly ArchivePane[]) {
+  function headers(host: ChartHost, panes: readonly ArchivePane[], container?: HTMLElement) {
+    const containerTop = container?.getBoundingClientRect().top
+    const nativePanes = host.chart.panes()
     return panes.filter(pane => anchors.has(pane.id)).map(pane => {
       const index = host.paneIndex({ auxiliary: pane.id })
-      const top = host.chart.panes().slice(0, index).reduce((sum, p) => sum + p.getHeight(), 0)
+      const row = nativePanes[index]?.getHTMLElement()
+      const top = row && containerTop !== undefined ? row.getBoundingClientRect().top - containerTop
+        : nativePanes.slice(0, index).reduce((sum, p) => sum + p.getHeight(), 0)
       const id = newowPaneId(pane.id)
       const status = host.inspectLayer(pane.id === 'macd' ? 'talib-macd' : id)?.status
       const label = pane.id === 'macd' ? 'MACD (12, 26, 9)' : DISPLAY_CATALOG[id]!.label

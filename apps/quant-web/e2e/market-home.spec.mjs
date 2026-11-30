@@ -200,7 +200,7 @@ test('messages use bounded server search and immutable event navigation', async 
   await expect.poll(() => queries.at(-1)?.searchParams.get('search')).toBe('JM')
   expect(queries.at(-1).searchParams.get('rule_code')).toBe('subing_ths_alert_15m_v1')
   await page.getByRole('button', { name: /焦煤.*空头预警/ }).click()
-  await expect(page).toHaveURL(/view=subing.*symbol=jm.*focus_bar_end=2026-09-02T02:45:00Z/)
+  await expect(page).toHaveURL(/view=free.*subing_alerts=1.*symbol=jm.*focus_bar_end=2026-09-02T02:45:00Z/)
   await page.goBack()
   await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -343,7 +343,7 @@ test('mixed immutable Events are isolated to the messages tab', async ({ page })
   expectHomeReads(requests)
   await page.getByRole('link', { name: '消息' }).click()
   await page.getByRole('button', { name: /焦煤.*空头预警/ }).click()
-  await expect(page).toHaveURL(/view=subing.*symbol=jm.*series_kind=actual_dominant.*frequency=15m.*focus_bar_end=2026-09-02T02:45:00Z/)
+  await expect(page).toHaveURL(/view=free.*subing_alerts=1.*symbol=jm.*series_kind=actual_dominant.*frequency=15m.*focus_bar_end=2026-09-02T02:45:00Z/)
 })
 
 test('distinguishes empty message history from an unavailable request', async ({ page }) => {

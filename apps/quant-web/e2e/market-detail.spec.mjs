@@ -899,8 +899,8 @@ test('Free, HTDY, and SuBing remain isolated workspaces with only SuBing Event f
 
   await page.goto('/market/chart?symbol=jm&view=subing')
   await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  await expect(page.locator('[data-detail-workspace="subing"]')).toBeVisible()
-  const subingAudit = page.locator('[data-detail-workspace="subing"] .observed-records')
+  await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
+  const subingAudit = page.locator('[data-detail-workspace="free"] .observed-records')
   await subingAudit.locator('summary').click()
   await expect(subingAudit).toContainText('首次事件仅在审计视图展示，不覆盖盘后 Canonical 历史')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
@@ -962,7 +962,7 @@ test('SuBing omits removed disclosure cards and empty history for all runtime st
     errorType = state
     await page.goto('/market/chart?symbol=jm&view=subing')
     await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-    const workspace = page.locator('[data-detail-workspace="subing"]')
+    const workspace = page.locator('[data-detail-workspace="free"]')
     await expect(workspace.locator('.observed-records__audit')).toBeVisible()
     await expect(workspace.locator('.detail-insight-deck')).toHaveCount(0)
     for (const title of ['最新已保存预警', '触发口径', '运行与通知']) {
@@ -1004,7 +1004,7 @@ test('SuBing has stable desktop and narrow viewport visuals with selectable hist
     alertRules: [subingRule()],
   })
   await page.goto('/market/chart?symbol=jm&view=subing')
-  const workspace = page.locator('[data-detail-workspace="subing"]')
+  const workspace = page.locator('[data-detail-workspace="free"]')
   await expect(workspace).toBeVisible()
   const chart = page.getByTestId('kline-shell')
   await chart.scrollIntoViewIfNeeded()
@@ -1022,19 +1022,47 @@ test('SuBing has stable desktop and narrow viewport visuals with selectable hist
   })
 })
 
-test('SuBing history opens the matching immutable AlertEvent detail while chart markers remain passive', async ({ page }) => {
-  await mockDetailDailyQuote(page, {
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
+test('SuBing layer toggles in Free without replacing the chart and preserves the stored Event detail', async ({ page }) => {
+  const event = subingEvent('jm')
+  event.subing_alignment = {
+    status: 'PASS', policy_version: 'fixture-alignment', as_of: event.bar_end, observed_at: event.detected_at,
+    periods: ['5m', '15m', '30m', '60m', '1d', '1w'].map(frequency => ({
+      frequency, contract: event.contract, bar_end: event.bar_end,
+      close: '1512.00', ema21: '1500.00', direction: 'LONG', reason: null,
+    })),
+  }
+  const requests = await mockDetailDailyQuote(page, {
+    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [event] : [],
     alertRules: [subingRule()],
   })
-  await page.goto('/market/chart?symbol=jm&view=subing')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
+  await page.goto(freeJm)
+  const chart = page.getByTestId('kline-shell')
+  const toggle = page.getByRole('button', { name: '苏冰预警', exact: true })
+  const records = page.getByRole('region', { name: '苏冰预警记录', exact: true })
+  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('tab', { name: '苏冰预警' })).toHaveCount(0)
+  await expect(records).toHaveCount(0)
+  expect(requests.alertRequests).toHaveLength(0)
+  await chart.evaluate(node => { window.__freeChartWithSubing = node })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(chart).toHaveAttribute('data-alert-marker-count', '1')
+  await expect(page).toHaveURL(/view=free.*subing_alerts=1/)
   await page.getByRole('button', { name: '预警记录', exact: true }).click()
-  await page.locator('.observed-records').getByRole('button', { name: '预警详情', exact: true }).first().click()
+  await records.getByRole('button', { name: '定位图表', exact: true }).click()
+  await records.getByRole('button', { name: '预警详情', exact: true }).click()
   const details = page.getByRole('dialog', { name: '苏冰预警详情' })
   await expect(details).toContainText('2026-09-03 10:45')
   await expect(details).toContainText('JM2601')
-  await expect(details).toContainText('未记录')
+  await expect(details).toContainText('六周期同向')
+  await expect(details.locator('tbody tr')).toHaveCount(6)
+  await details.getByRole('button', { name: '关闭' }).click()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(chart).toHaveAttribute('data-alert-marker-count', '0')
+  await expect(records).toHaveCount(0)
+  expect(await chart.evaluate(node => node === window.__freeChartWithSubing)).toBe(true)
 })
 
 test('SuBing consumes its exact AlertEvent focus once', async ({ page }) => {
@@ -1046,6 +1074,8 @@ test('SuBing consumes its exact AlertEvent focus once', async ({ page }) => {
   await page.goto(`/market/chart?symbol=jm&view=subing&focus_bar_end=${encodeURIComponent(focus)}`)
   await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
+  await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page).toHaveURL(/view=free.*subing_alerts=1/)
   await expect.poll(() => new URL(page.url()).searchParams.has('focus_bar_end')).toBe(false)
 })
 
@@ -1363,7 +1393,7 @@ test('cancelled older migration cannot activate its identity after a newer route
 })
 
 
-for (const view of ['htdy', 'subing', 'free']) {
+for (const view of ['htdy', 'free']) {
   for (const width of [1188, 390]) {
     test(`shared price and period toolbar ${view} width ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
@@ -1412,8 +1442,8 @@ for (const width of [1188, 390]) {
     await page.setViewportSize({ width, height: 900 })
     await installNewowProductFixtures(page)
     await page.goto('/market/chart?symbol=rb&view=htdy&series_kind=actual_dominant&frequency=60m')
-    const toolbar = page.getByLabel('主图参考价格', { exact: true })
-    for (const [view, label] of [['htdy','火天大有'],['subing','苏冰预警'],['free','自由看盘'],['htdy','火天大有']]) {
+    const toolbar = page.locator('[data-detail-workspace] .chart-reference-toolbar')
+    for (const [view, label] of [['htdy','火天大有'],['free','自由看盘'],['htdy','火天大有']]) {
       await page.getByRole('tab', { name: label, exact: true }).click()
       await expect(page.locator(`[data-detail-workspace="${view}"] .chart-reference-toolbar`)).toBeVisible()
       await expect(toolbar).toHaveCount(1)
@@ -1443,6 +1473,55 @@ function toolbarChartEnvelope(url, target = '3600') {
   return raw
 }
 
+test('Newow after-market toolbar shows verified chart prices for the selected period', async ({ page }) => {
+  await installNewowProductFixtures(page)
+  await page.route('**/api/v1/market/newow/historical-chart?*', route => route.fulfill({
+    status: 409, json: { detail: { code: 'NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE' } },
+  }))
+  await page.route('**/api/v1/newow/backtests/**', route => route.fulfill({ json: { result: null, last_attempt: null } }))
+  await page.route('**/api/v1/market/newow/strategy-detail**', route => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('section') !== 'chart') return route.fallback()
+    return route.fulfill({ json: toolbarChartEnvelope(url, url.searchParams.get('frequency') === '15m' ? '3600' : '3800') })
+  })
+  await page.goto('/market/chart?view=newow&symbol=rb&strategy=trend&newow_source=after-market&series_kind=actual_dominant&frequency=15m')
+  const toolbar = page.getByLabel('主图参考价格', { exact: true })
+  await expect(page.getByTestId('kline-shell').locator('canvas').first()).toBeVisible()
+  await expect(page.locator('.market-kline-stage .chart-layer-diagnostics')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '自动衔接', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Canonical 历史复算', exact: true })).toHaveCount(0)
+  const panes = page.getByRole('group', { name: '切换首个副图' })
+  const shell = page.getByTestId('kline-shell')
+  const paneLayout = () => panes.evaluate(element => {
+    const row = element.closest('tr')
+    const nativeRows = Array.from(row.parentElement.children).filter(item => item.querySelector('canvas'))
+    const [main, auxiliary] = nativeRows
+    const bounds = row.getBoundingClientRect()
+    const canvas = row.closest('.tv-lightweight-charts').getBoundingClientRect()
+    return {
+      afterMain: main.getBoundingClientRect().bottom <= bounds.top,
+      beforeAuxiliary: bounds.bottom <= auxiliary.getBoundingClientRect().top,
+      timeAxisFits: nativeRows.at(-1).getBoundingClientRect().bottom <= canvas.bottom + 1,
+    }
+  })
+  await expect.poll(paneLayout).toEqual({ afterMain: true, beforeAuxiliary: true, timeAxisFits: true })
+  await panes.getByRole('button', { name: '主力控盘', exact: true }).click()
+  await expect(shell.locator('[data-workstation-pane]').first()).toContainText('主力控盘')
+  await panes.getByLabel('添加副图对照').selectOption('up_down_energy')
+  await expect(shell.locator('[data-workstation-pane]').nth(1)).toContainText('涨跌动能')
+  await expect.poll(paneLayout).toEqual({ afterMain: true, beforeAuxiliary: true, timeAxisFits: true })
+  if (process.env.VITE_GUIYI_MARKET_FOUNDATION !== '1') {
+    const archive = page.locator('[data-saved-newow-chart-status="unavailable"]')
+    await expect(archive).toContainText('当前预览未启用牛哇盘后归档。')
+    await expect(page.getByText(/正在读取盘后归档/)).toHaveCount(0)
+  }
+  await expect(toolbar).toContainText('目标价: 3600.00')
+  await expect(toolbar).toContainText('吸筹价: 3400.00')
+  await expect(toolbar).toContainText('参考行情截至')
+  await toolbar.getByRole('button', { name: '30分钟', exact: true }).click()
+  await expect(toolbar).toContainText('目标价: 3800.00')
+})
+
 
 test('chart toolbar remains usable through delayed prices, rapid switching and stale responses', async ({ page }) => {
   await installNewowProductFixtures(page)
@@ -1466,7 +1545,7 @@ test('chart toolbar remains usable through delayed prices, rapid switching and s
   await toolbar.getByRole('button', {name:'5分钟',exact:true}).click()
   await requestStarted
   await expect(toolbar).not.toContainText('3600.00')
-  for (const name of ['苏冰预警','自由看盘','火天大有']) {
+  for (const name of ['自由看盘','火天大有']) {
     await page.getByRole('tab',{name,exact:true}).click()
     await expect(toolbar).toBeVisible()
     await expect(toolbar).toHaveCount(1)
@@ -1481,7 +1560,7 @@ test('chart toolbar remains usable through delayed prices, rapid switching and s
 test('chart toolbar supports all analysis tabs without reload', async ({ page }) => {
   await installNewowProductFixtures(page)
   await page.goto('/market/chart?symbol=rb&view=htdy&series_kind=actual_dominant&frequency=1d')
-  for (const name of ['牛哇参考','火天大有','苏冰预警','自由看盘','牛哇参考']) {
+  for (const name of ['牛哇参考','火天大有','自由看盘','牛哇参考']) {
     await page.getByRole('tab',{name,exact:true}).click()
     if (name === '牛哇参考') {
       await expect(page.getByRole('group', { name: '牛哇策略' })).toBeVisible()
@@ -1490,7 +1569,7 @@ test('chart toolbar supports all analysis tabs without reload', async ({ page })
         await expect(page.getByRole('group', { name: '周期', exact: true }).getByRole('button', { name: '日线', exact: true })).toHaveAttribute('aria-pressed','true')
       }
     } else {
-      const toolbar = page.getByLabel('主图参考价格',{exact:true})
+      const toolbar = page.locator('[data-detail-workspace] .chart-reference-toolbar')
       await expect(toolbar).toBeVisible()
       await expect(toolbar).toHaveCount(1)
       await expect(toolbar.getByRole('button',{name:'日线',exact:true})).toHaveAttribute('aria-pressed','true')
@@ -1519,7 +1598,7 @@ test('chart toolbar survives price failures, market failures, product changes an
   await expect(toolbar).toContainText('不可用')
   await page.getByRole('tab',{name:'自由看盘',exact:true}).click()
   await toolbar.getByRole('button',{name:'1分钟',exact:true}).click()
-  await page.getByRole('tab',{name:'苏冰预警',exact:true}).click()
+  await page.getByRole('button',{name:'苏冰预警',exact:true}).click()
   await expect(page.getByText('苏冰预警不支持当前周期或指定合约，行情与当前周期已保留。')).toBeVisible()
   await expect(toolbar).toBeVisible()
   await expect(toolbar.getByRole('button',{name:'1分钟',exact:true})).toHaveCount(0)

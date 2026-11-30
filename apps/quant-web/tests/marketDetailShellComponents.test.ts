@@ -72,13 +72,13 @@ test('quote header names the comparison basis and limits status to quote availab
 })
 
 test('SuBing keeps the chart surface free of runtime summary', () => {
-  const workspace = detailComponentSource('subing/SubingDetailWorkspace')
+  const workspace = detailComponentSource('subing/SubingAlertLayer')
   assert.doesNotMatch(workspace, /MarketDetailStatusStrip/)
 })
 
-test('view navigation exposes the four observations and three Newow strategy choices and emits exact identities', () => {
+test('view navigation exposes the three analysis views and three Newow strategy choices and emits exact identities', () => {
   const { source, template } = parsedComponent('MarketDetailViewNav')
-  for (const label of ['震荡', '趋势', '双策略', '火天大有', '苏冰预警', '自由看盘', '牛哇参考']) {
+  for (const label of ['震荡', '趋势', '双策略', '火天大有', '自由看盘', '牛哇参考']) {
     assert.match(source, new RegExp(label))
   }
   assert.match(source, /newowFrequencies/)
@@ -147,7 +147,7 @@ test('the shared K-line stage exposes an identity-bounded focus seam without vie
 
 
 test('HTDY and SuBing show actual alerts without reference trades or replay requests', () => {
-  for (const view of ['htdy/HtdyDetailWorkspace', 'subing/SubingDetailWorkspace']) {
+  for (const view of ['htdy/HtdyDetailWorkspace', 'subing/SubingAlertLayer']) {
     const source = detailComponentSource(view)
     assert.doesNotMatch(source, /ReferenceTradePanel|HtdyHistoricalPanel|useHtdySnapshot|htdyReplayMarkers|htdyUnifiedMarkers|实时留存参考交易/)
     assert.match(source, /usePersistentAlertMarkers/)

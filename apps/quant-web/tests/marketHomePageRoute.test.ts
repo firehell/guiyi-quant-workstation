@@ -48,7 +48,7 @@ test('Home header choice enters selected view and symbol through the page handle
     assert.ok(trigger, 'Home must connect explicit header selection to its route handler')
     ;(trigger.props.onClick as () => void)()
     assert.deepEqual(pushes, [{ name: 'market-chart', query: {
-      view: 'subing', symbol: 'cu', series_kind: 'actual_dominant', contract: undefined,
+      view: 'free', subing_alerts: '1', symbol: 'cu', series_kind: 'actual_dominant', contract: undefined,
       frequency: '15m', focus_bar_end: undefined,
     } }])
   } finally {

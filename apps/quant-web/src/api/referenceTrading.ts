@@ -44,7 +44,7 @@ export async function getMarketAfterClosePresentation(
     signal: options.signal,
   }) as MarketAfterClosePresentation
   if (!value || value.snapshot !== snapshot || !Array.isArray(value.frames)) throw new Error('REFERENCE_RESPONSE_INVALID')
-  return value
+  return { ...value, closed_trades: Array.isArray(value.closed_trades) ? value.closed_trades : [] }
 }
 
 export async function getMarketAfterCloseSection(

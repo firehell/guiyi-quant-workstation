@@ -21,14 +21,14 @@ test('activates generic facts and mounts Newow in the unified workspace', () => 
   const { source, template } = page()
 
   assert.doesNotMatch(source, /import TrendDetailWorkspace/)
-  assert.match(source, /\['newow',\s*'free',\s*'htdy',\s*'subing'\]\.includes\(explicitIdentity\.value\?\.view/)
-  assert.match(source, /\['newow',\s*'free',\s*'htdy',\s*'subing'\]\.includes\(result\.identity\.view/)
+  assert.match(source, /\['newow',\s*'free',\s*'htdy'\]\.includes\(explicitIdentity\.value\?\.view/)
+  assert.match(source, /\['newow',\s*'free',\s*'htdy'\]\.includes\(result\.identity\.view/)
   assert.match(source, /identity\.strategy \?\? ''/)
   assert.match(template, /:identity="routeResult\.identity"/)
   assert.match(template, /:header="header"/)
   assert.match(template, /:bars="controller\.bars\.value"/)
   assert.match(template, /<HtdyDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'htdy' && header"/)
-  assert.match(template, /<SubingDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'subing' && header"/)
+  assert.doesNotMatch(template, /<SubingDetailWorkspace/)
   assert.match(source, /import NewowProductWorkspace/)
   assert.match(template, /<NewowProductWorkspace\s+v-else-if="routeResult\.identity\.view === 'newow' && newowCapabilities\.capabilities\.value && newowFrequencyOpen"/)
   assert.match(template, /:capabilities="newowCapabilities\.capabilities\.value"/)
@@ -41,23 +41,24 @@ test('activates generic facts and mounts Newow in the unified workspace', () => 
 test('gives active analysis views their own history, while alert management remains unavailable', () => {
   const { source, template } = page()
 
-  assert.match(source, /subingWorkspace\.value\?\.openHistory\(\)/)
+  assert.match(source, /freeWorkspace\.value\?\.openHistory\(\)/)
   assert.match(source, /newowWorkspace\.value\?\.openHistory\(\)/)
   assert.doesNotMatch(source, /hasTrendHistory|trendWorkspace/)
   assert.match(template, /canOpenHistory:/)
   assert.match(template, /newowCapabilities\.isSectionOpen\('reference'\)/)
   assert.match(template, /'预警记录'\s*:\s*'参考记录'/)
   assert.match(template, /canManageAlert:\s*false/)
-  assert.match(template, /<SubingDetailWorkspace[^>]+focus-bar-end/s)
+  assert.match(template, /<FreeChartWorkspace[^>]+@toggle-subing-alerts="toggleSubingAlerts"/s)
+  assert.match(source, /subingAlertsActive/)
 })
 
-test('keeps Free HTDY and SuBing as separate explicit adapters inside the stable workspace slot', () => {
+test('keeps Free and HTDY as explicit adapters inside the stable workspace slot', () => {
   const { template } = page()
 
   assert.match(template, /<NewowProductWorkspace\s+v-else-if="routeResult\.identity\.view === 'newow' && newowCapabilities\.capabilities\.value && newowFrequencyOpen"/)
   assert.match(template, /<FreeChartWorkspace\s+v-else-if="routeResult\.identity\.view === 'free' && header"/)
   assert.match(template, /<HtdyDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'htdy' && header"/)
-  assert.match(template, /<SubingDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'subing' && header"/)
+  assert.doesNotMatch(template, /<SubingDetailWorkspace/)
   assert.equal((template.match(/data-detail-section="workspace-slot"/g) ?? []).length, 1)
 })
 

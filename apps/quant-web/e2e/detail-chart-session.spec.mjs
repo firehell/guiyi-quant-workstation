@@ -112,7 +112,7 @@ test('isolated chart soak measures pane and canvas teardown across repeated work
     await stage.getByRole('button', { name: '主力照妖镜', exact: true }).click()
     await expect(stage).toHaveAttribute('data-auxiliary-component', 'zhaoyao_mirror')
 
-    for (const [label, view] of [['震荡策略', 'newow'], ['火天大有', 'htdy'], ['苏冰预警', 'subing'], ['自由看盘', 'free']]) {
+    for (const [label, view] of [['震荡策略', 'newow'], ['火天大有', 'htdy'], ['自由看盘', 'free']]) {
       await page.getByRole('tab', { name: label, exact: true }).click()
       await expect(page.locator(`[data-detail-workspace="${view}"]`)).toBeVisible()
       await expect(canvas).toHaveCount(1)
@@ -168,7 +168,7 @@ test('all detail strategies retain one native canvas and their period without re
   const pricePages = () => fixture.requests.filter(item => item.url.pathname.endsWith('/bars/page') && item.url.searchParams.get('limit') === '500').length
   const initialPages = pricePages()
   const timings = []
-  for (const label of ['震荡策略', '火天大有', '苏冰预警', '自由看盘', '传统趋势深链', '震荡策略', '趋势策略']) {
+  for (const label of ['震荡策略', '火天大有', '自由看盘', '传统趋势深链', '震荡策略', '趋势策略']) {
     const started = Date.now()
     if (label === '传统趋势深链') await navigateClient(page, newowRoute())
     else await page.getByRole('tab', { name: label, exact: true }).click()
@@ -233,7 +233,8 @@ test('unsupported analysis keeps the selected one-minute chart without issuing s
   expect(new URL(page.url()).searchParams.get('frequency')).toBe('1m')
   expect(fixture.productRequests).toHaveLength(0)
   expect(await page.evaluate(() => document.querySelector('.tv-lightweight-charts') === window.__detailCanvas)).toBe(true)
-  await page.getByRole('tab', { name: '苏冰预警', exact: true }).click()
+  await page.getByRole('tab', { name: '自由看盘', exact: true }).click()
+  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await expect(page.getByText('苏冰预警不支持当前周期或指定合约，行情与当前周期已保留。', { exact: true })).toBeVisible()
   expect(new URL(page.url()).searchParams.get('frequency')).toBe('1m')
 })

@@ -42,6 +42,7 @@ export function breakoutDateLine(e:NewowBreakoutEvent):string {
 export interface BreakoutBand {left:number;right:number;top:number;bottom:number;thresholdY:number}
 export interface BreakoutPoint {event:NewowBreakoutEvent;x:number;y:number;wickUpperY?:number;wickLowerY?:number;candleWidth?:number;band?:BreakoutBand}
 export interface BreakoutLabel extends BreakoutPoint {label:string;detail:string;left:number;top:number;width:number;height:30;color:string;fill:string|null;stroke:string|null}
+export interface BreakoutLabelBox { left: number; top: number; width: number; height: number }
 export function breakoutPaint(kind:NewowBreakoutEvent['kind']):{color:string;fill:string|null;stroke:string|null} {
  if(kind==='pending')return {color:'var(--breakout-pending-text)',fill:null,stroke:'var(--breakout-pending-stroke)'}
  return {color:'#FFFFFF',fill:['true_up','false_down','wick_lower'].includes(kind)?'#C62828':'#2E7D32',stroke:kind.startsWith('wick_')?'#FF6B35':null}
@@ -59,7 +60,8 @@ export function breakoutBand(event:NewowBreakoutEvent,bars:readonly Owner[],inde
  if(x0===null||x1===null||a===null||b===null||![x0,x1,a,b,candleWidth].every(Number.isFinite))return undefined
  return {left:x0-candleWidth/2,right:x1+candleWidth/2,top:Math.min(a,b),bottom:Math.max(a,b),thresholdY:b}
 }
-export function layoutBreakouts(points:readonly BreakoutPoint[],width:number,height:number,showShapes=true,showWicks=false,measure?:(text:string,size:number)=>number):BreakoutLabel[]{
+export function layoutBreakouts(points:readonly BreakoutPoint[],width:number,height:number,showShapes=true,showWicks=false,measure?:(text:string,size:number)=>number,
+ reserved:readonly BreakoutLabelBox[]=[]):BreakoutLabel[]{
  const labels:BreakoutLabel[]=[]
  const textWidth=measure??((text:string,size:number)=>[...text].reduce((sum,c)=>sum+(c.charCodeAt(0)>255?size:size*.56),0))
  // Public B layer has priority over secondary wick labels, independently of time.
@@ -71,7 +73,7 @@ export function layoutBreakouts(points:readonly BreakoutPoint[],width:number,hei
   const above=p.event.side==='up',base=above?p.y-6-30:p.y+6
   // Clip before collision detection, then push on the same side (0/1/2 layers).
   const top=[0,1,2].map(layer=>Math.max(2,Math.min(base+(above?-1:1)*layer*34,height-32)))
-   .find(top=>!labels.some(q=>left<q.left+q.width&&left+w>q.left&&top<q.top+30&&top+30>q.top))
+   .find(top=>![...reserved,...labels].some(q=>left<q.left+q.width&&left+w>q.left&&top<q.top+q.height&&top+30>q.top))
   if(top===undefined)continue
   labels.push({...p,label,detail,left,top,width:w,height:30,...breakoutPaint(p.event.kind)})
  }

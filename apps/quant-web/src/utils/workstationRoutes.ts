@@ -11,7 +11,7 @@ export function workstationChartLink(identity: MarketDetailIdentity) {
 export function activityChartLink(row: Pick<WorkstationContractActivity, 'source' | 'product' | 'contract'>) {
   return {
     ...workstationChartLink({
-      view: row.source, symbol: row.product, contract: row.contract,
+      view: row.source === 'subing' ? 'free' : row.source, symbol: row.product, contract: row.contract,
       seriesKind: 'contract', frequency: row.source === 'htdy' ? '60m' : '30m',
     }),
     state: { showWorkstationExecutions: true },
@@ -34,15 +34,15 @@ export function rememberWorkstationChart(identity: MarketDetailIdentity) {
 
 const newowModeKey = 'guiyi.workstation.after-market-mode.v1'
 
-export function workstationNewowMode(): 'trend' | 'oscillation' | 'dual' {
+export function workstationNewowMode(): 'trend' | 'oscillation' | 'dual' | 'main_rise' {
   try {
     const mode = localStorage.getItem(newowModeKey)
-    if (mode === 'oscillation' || mode === 'dual') return mode
+    if (mode === 'oscillation' || mode === 'dual' || mode === 'main_rise') return mode
   } catch { /* Optional preference. */ }
   return 'trend'
 }
 
 export function rememberWorkstationNewowMode(identity: MarketDetailIdentity) {
-  const mode = identity.newowMode === 'dual' ? 'dual' : identity.strategy === 'oscillation' ? 'oscillation' : 'trend'
+  const mode = identity.newowMode === 'dual' ? 'dual' : identity.strategy ?? 'trend'
   try { localStorage.setItem(newowModeKey, mode) } catch { /* Optional preference. */ }
 }
