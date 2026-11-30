@@ -26,10 +26,10 @@ def test_failed_warmup_keeps_old_owner_and_bindings():
     from app.runtime_deployment import execute_handover
     backend = Backend(ready=False)
     writes = []
-    result = execute_handover('alert', {}, {}, backend=backend, commit_binding=lambda: writes.append(1))
+    result = execute_handover('reference-worker', {}, {}, backend=backend, commit_binding=lambda: writes.append(1))
     assert result == 'candidate_not_ready'
     assert not writes
-    assert backend.calls == [('prepare', 'alert'), ('cancel', 'alert')]
+    assert backend.calls == [('prepare', 'reference-worker'), ('cancel', 'reference-worker')]
 
 
 def test_drain_timeout_cancels_before_binding_write():
@@ -46,16 +46,16 @@ def test_readback_unknown_never_restores_or_retries():
     backend = Backend(verified=False)
     writes = []
     with pytest.raises(DeploymentError, match='RUNTIME_HANDOVER_OUTCOME_UNKNOWN'):
-        execute_handover('alert', {}, {}, backend=backend, commit_binding=lambda: writes.append(1))
+        execute_handover('reference-worker', {}, {}, backend=backend, commit_binding=lambda: writes.append(1))
     assert writes == [1]
-    assert backend.calls == [('prepare', 'alert'), ('drain', 'alert'), ('activate', 'alert'), ('verify', 'alert')]
+    assert backend.calls == [('prepare', 'reference-worker'), ('drain', 'reference-worker'), ('activate', 'reference-worker'), ('verify', 'reference-worker')]
 
 
 def test_success_only_retires_after_readback():
     from app.runtime_deployment import execute_handover
     backend = Backend()
-    assert execute_handover('alert', {}, {}, backend=backend, commit_binding=lambda: None) == 'switched'
-    assert backend.calls[-2:] == [('verify', 'alert'), ('retire', 'alert')]
+    assert execute_handover('reference-worker', {}, {}, backend=backend, commit_binding=lambda: None) == 'switched'
+    assert backend.calls[-2:] == [('verify', 'reference-worker'), ('retire', 'reference-worker')]
 
 
 def test_continuity_requires_frozen_tail_and_old_committed_frontier():
@@ -149,7 +149,7 @@ def test_live_future_raw_frontier_is_read_without_premature_finalization():
     current = {'2026-10-09': {'cursor': '105-0', 'tail': '120-0'}}
     proof = {'trading_day': '2026-10-09', 'input_read_frontier': '111-0'}
     assert progress_reached(current, boundary, service='live', proof=proof)
-    assert not progress_reached(current, boundary, service='alert', proof=proof)
+    assert not progress_reached(current, boundary, service='reference-worker', proof=proof)
     assert not progress_reached(current, boundary, service='live', proof={**proof, 'input_read_frontier': '109-0'})
     assert not progress_reached(current, boundary, service='live', proof={**proof, 'trading_day': '2026-10-08'})
     assert not progress_reached({'2026-10-09': {'cursor': '100-0', 'tail': '120-0'}}, boundary, service='live', proof=proof)
@@ -168,24 +168,24 @@ def test_failed_unknown_journal_still_requests_exact_candidate_drain(monkeypatch
     from app import runtime_deployment as d
     candidate = SimpleNamespace(root='/candidate', commit='a'*40, generation=2)
     backend = d.LaunchdBackend()
-    backend.candidates['alert'] = candidate
+    backend.candidates['reference-worker'] = candidate
     monkeypatch.setattr(d, 'resolve_service_binding', lambda service: candidate)
     def fail(*args): raise OSError('private control failure')
     monkeypatch.setattr(d, '_write', fail)
     drains = []
     monkeypatch.setattr(d, 'request_drain', lambda service, **kw: drains.append((service, kw['generation'])))
     with pytest.raises(OSError):
-        backend.halt_unknown('alert', candidate, 'request')
-    assert drains == [('alert', 2)]
+        backend.halt_unknown('reference-worker', candidate, 'request')
+    assert drains == [('reference-worker', 2)]
 
 
 def test_unknown_before_binding_commit_does_not_drain_legacy(monkeypatch):
     from app import runtime_deployment as d
     backend = d.LaunchdBackend()
-    backend.candidates['alert'] = object()
+    backend.candidates['reference-worker'] = object()
     monkeypatch.setattr(d, 'resolve_service_binding', lambda service: object())
     monkeypatch.setattr(d, 'request_drain', lambda *a, **kw: pytest.fail('legacy must remain untouched'))
-    backend.halt_unknown('alert', None, 'request')
+    backend.halt_unknown('reference-worker', None, 'request')
 
 
 def test_empty_interrupted_journal_is_not_absent(monkeypatch):

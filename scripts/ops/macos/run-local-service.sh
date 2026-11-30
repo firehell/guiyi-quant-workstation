@@ -27,7 +27,6 @@ fi
 RUNTIME_DIR="${GUIYI_RUNTIME_DIR:-$HOME/Library/Application Support/GuiyiQuant}"
 RUNTIME_ENV="${GUIYI_RUNTIME_ENV:-$RUNTIME_DIR/project.env}"
 PYTHON_BIN="$PROJECT_ROOT/services/quant-api/.venv/bin/python"
-LAUNCHER_ALERT_NOTIFICATION_CONFIG_PATH="${GUIYI_ALERT_NOTIFICATION_CONFIG_PATH:-}"
 AUTHORITY_HOME="$HOME"
 EXPECTED_AFTER_MARKET_STATUS_SHA256="${GUIYI_EXPECTED_AFTER_MARKET_STATUS_SHA256:-}"
 
@@ -52,7 +51,7 @@ if [[ "$SERVICE" == "market-runtime-preflight" ]]; then
         set -a
         source "$runtime_env" >/dev/null 2>&1
         set +a
-        if /usr/bin/grep -Fxq '# guiyi-market-source: rqdata_tick' "$runtime_env"; then
+        if /usr/bin/grep -Fxq "# guiyi-market-source: rqdata_tick" "$runtime_env"; then
           export GUIYI_MARKET_SOURCE=rqdata_tick
         fi
       fi
@@ -113,7 +112,6 @@ elif [[ -f "$PROJECT_ROOT/.env" ]]; then
   set +a
 fi
 
-[[ -z "$LAUNCHER_ALERT_NOTIFICATION_CONFIG_PATH" ]] || export GUIYI_ALERT_NOTIFICATION_CONFIG_PATH="$LAUNCHER_ALERT_NOTIFICATION_CONFIG_PATH"
 
 [[ -n "${POSTGRES_PASSWORD:-}" ]] || { printf '[run-local-service] POSTGRES_PASSWORD missing\n' >&2; exit 2; }
 export REDIS_PASSWORD="${REDIS_PASSWORD:-$POSTGRES_PASSWORD}"
@@ -155,10 +153,6 @@ case "$SERVICE" in
   live)
     [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable: %s\n' "$PYTHON_BIN" >&2; exit 78; }
     exec "$PYTHON_BIN" -m app.runtime_entry live
-    ;;
-  alert)
-    [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable: %s\n' "$PYTHON_BIN" >&2; exit 78; }
-    exec "$PYTHON_BIN" -m app.runtime_entry alert
     ;;
   home-projection)
     [[ -x "$PYTHON_BIN" ]] || exit 78

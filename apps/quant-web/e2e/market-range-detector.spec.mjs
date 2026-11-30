@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-import { mockAlertMarkerSurface, mockWorkspace, research } from './market-research.helpers.mjs'
+import { mockWorkspace, research } from './market-research.helpers.mjs'
 
 function rangeBars(start, count) {
   return Array.from({ length: count }, (_, index) => {
@@ -46,7 +46,6 @@ async function mockRangeWorkspace(page, { total = 540 } = {}) {
       return { bars: first, page: { has_more_before: false, next_before: null } }
     },
   })
-  await mockAlertMarkerSurface(page)
   return { requests, all }
 }
 

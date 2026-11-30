@@ -23,6 +23,7 @@ from app.market_data.live_market import RedisLiveStore, _bar_observation_from_pa
 from app.market_data.observation_stream import (
     DAILY_LIMIT, ObservationEnvelope, ObservationStream, _text, completed_observation_id,
 )
+from app.runtime_bindings import RETIRED_ALERT_SERVICE
 from app.runtime_cohort_errors import CohortError
 
 _MAX_DAYS = 8
@@ -48,7 +49,10 @@ def _line(value) -> bytes:
 
 def _consumers(stream):
     prefix = f"live:observations:registered:{stream.kind}:"
-    return tuple(sorted({_text(name)[len(prefix):] for name in stream.redis.scan_iter(match=prefix + "*")}))
+    names = {_text(name)[len(prefix):] for name in stream.redis.scan_iter(match=prefix + "*")}
+    if stream.kind == "completed":
+        names.discard(RETIRED_ALERT_SERVICE)
+    return tuple(sorted(names))
 
 
 def _journal_snapshot(
@@ -128,15 +132,10 @@ def _journal_snapshot(
     return result
 
 
-def old_observation_snapshot(redis, cutoff: date, *, alert_enabled: bool, check_budget,
+def old_observation_snapshot(redis, cutoff: date, *, check_budget,
                              original: BinaryIO | None = None, terminals=None) -> dict:
     require_bar_writer_namespace(redis)
     instance = redis_instance(redis)
-    if alert_enabled:
-        from app.alerts.composition import RedisAlertHeartbeatStore
-
-        if RedisAlertHeartbeatStore(redis).read_unresolved():
-            raise CohortError("MARKET_SOURCE_ALERT_RECOVERY_PENDING")
     size = 0
 
     def retain(record: bytes) -> None:
@@ -153,7 +152,7 @@ def old_observation_snapshot(redis, cutoff: date, *, alert_enabled: bool, check_
                                     retain=retain, check_budget=check_budget, terminals=terminals),
         "completed": _journal_snapshot(
             ObservationStream(redis, kind="completed"), cutoff,
-            ("alert", "reference") if alert_enabled else ("reference",),
+            ("reference",),
             retain=retain, check_budget=check_budget, terminals=terminals,
         ),
     }
@@ -162,14 +161,14 @@ def old_observation_snapshot(redis, cutoff: date, *, alert_enabled: bool, check_
     return result
 
 
-def preserve_stopped_observations(redis, cutoff: date, *, alert_enabled: bool, attempt: Path,
+def preserve_stopped_observations(redis, cutoff: date, *, attempt: Path,
                                   check_budget, terminals=None) -> dict:
     """Persist the old exact envelopes and indices once under the existing attempt."""
     marker = attempt / _ORIGINALS_NAME
     fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as original:
         result = old_observation_snapshot(
-            redis, cutoff, alert_enabled=alert_enabled, original=original, check_budget=check_budget,
+            redis, cutoff, original=original, check_budget=check_budget,
             terminals=terminals,
         )
         original.flush()
@@ -179,7 +178,7 @@ def preserve_stopped_observations(redis, cutoff: date, *, alert_enabled: bool, a
         os.fsync(directory)
     finally:
         os.close(directory)
-    if old_observation_snapshot(redis, cutoff, alert_enabled=alert_enabled, check_budget=check_budget,
+    if old_observation_snapshot(redis, cutoff, check_budget=check_budget,
                                 terminals=terminals) != result:
         raise CohortError("MARKET_SOURCE_STOPPED_FRONTIER_DRIFT")
     check_budget()
@@ -205,31 +204,31 @@ def verify_preserved_observations(attempt: Path, expected: str, *, check_budget)
 
 
 def stage_new_observations(redis, database, canonical, *, expected_instance, old_instance,
-                           day, subscriptions, alert_enabled) -> str:
+                           day, subscriptions) -> str:
     run_id = _redis_run_id(redis)
     if old_instance == expected_instance or sha256(run_id.encode("ascii")).hexdigest() != expected_instance:
         raise CohortError("MARKET_SOURCE_INSTANCE_CONFLICT")
     staged = stage_empty_formal_tick_namespace(
-        redis, database, canonical, day=day, subscriptions=subscriptions, alert_enabled=alert_enabled,
+        redis, database, canonical, day=day, subscriptions=subscriptions,
         expected_run_id=run_id,
     )
     if read_staged_observations(
         redis, database, canonical, expected_instance=expected_instance,
-        day=day, subscriptions=subscriptions, alert_enabled=alert_enabled,
+        day=day, subscriptions=subscriptions,
     ) != staged:
         raise CohortError("MARKET_SOURCE_STAGED_BASELINE_UNPROVEN")
     return staged
 
 
 def read_staged_observations(redis, database, canonical, *, expected_instance,
-                             day, subscriptions, alert_enabled) -> str:
+                             day, subscriptions) -> str:
     """Readback for a known planned target, with no retry of the staging write."""
     run_id = _redis_run_id(redis)
     if sha256(run_id.encode("ascii")).hexdigest() != expected_instance:
         raise CohortError("MARKET_SOURCE_INSTANCE_DRIFT")
     binding = require_formal_tick_binding(redis, database, canonical)
     if not check_empty_formal_tick_baseline(
-        redis, binding, day=day, subscriptions=subscriptions, alert_enabled=alert_enabled, run_id=run_id,
+        redis, binding, day=day, subscriptions=subscriptions, run_id=run_id,
     ):
         raise CohortError("MARKET_SOURCE_STAGED_BASELINE_UNPROVEN")
     return binding

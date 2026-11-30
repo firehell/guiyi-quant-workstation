@@ -15,12 +15,14 @@ def test_closed_cleaned_requires_existing_cleanup_and_all_journal_fences(monkeyp
         def scan_iter(self, *, match):
             if ':source:' in match:
                 return ['live:observations:registered:source:live']
-            return ['live:observations:registered:completed:alert', 'live:observations:registered:completed:reference']
+            return ['live:observations:registered:completed:reference']
     redis = Redis()
     class Journal:
         def __init__(self, _redis, *, kind):
             self.redis = _redis
             self.kind = kind
+        def registered_consumers(self):
+            return ('live',) if self.kind == 'source' else ('reference',)
         def registered_day(self, _consumer):
             return day
         def cursor(self, _consumer, _day):
@@ -37,7 +39,7 @@ def test_closed_cleaned_requires_existing_cleanup_and_all_journal_fences(monkeyp
     proof = feed._closed_cleaned_idle_proof(service, Journal(redis, kind='source'), now, phases)
     if defect is None:
         assert proof['status'] == 'CLOSED_CLEANED'
-        assert proof['consumer_count'] == 3
+        assert proof['consumer_count'] == 2
         assert proof['natural_bar_verified'] is False
     else:
         assert proof is None
@@ -89,3 +91,56 @@ def test_cleanup_callback_binds_current_or_verified_retained_source(tmp_path, mo
         assert result['source_commit'] == source_commit
     else:
         assert result is None
+
+
+@pytest.mark.parametrize("receipt_only", [False, True])
+def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypatch, receipt_only):
+    day = date(2026, 11, 30)
+    now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
+    redis = SimpleNamespace(scan_iter=lambda *, match:
+                            ["live:observations:registered:source:live"] if ":source:" in match else [])
+
+    def stream(client, *, kind):
+        return SimpleNamespace(redis=client, kind=kind, registered_day=lambda _: day,
+                               registered_consumers=lambda: ("live",) if kind == "source" else (),
+                               cursor=lambda *_: "1-0", tail=lambda _: "1-0")
+
+    monkeypatch.setattr(feed, "ObservationStream", stream)
+    service = SimpleNamespace(_products=("rb",), _pending={}, _provider=None,
+        closed_cleanup_evidence=lambda *_: {"trading_day": day.isoformat(), "cleanup_verified": True,
+                                             "completed_receipt_only": receipt_only})
+    phases = {"rb": ProductMarketPhase("rb", MarketPhase.CLOSED, day, None, now + timedelta(hours=2))}
+    proof = feed._closed_cleaned_idle_proof(service, stream(redis, kind="source"), now, phases)
+    assert (proof is not None) == receipt_only
+
+
+@pytest.mark.parametrize("reference_enabled", [False, True])
+def test_formal_cleanup_reads_exact_prior_rs_scope_for_enabled_reference(monkeypatch, reference_enabled):
+    from app.market_data import composition, market_archive
+
+    day = date(2026, 11, 30)
+    now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
+    after_market = SimpleNamespace(enabled=True, generation=8)
+    reference = SimpleNamespace(enabled=reference_enabled)
+    bindings = {"after-market": after_market, "reference-worker": reference}
+    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", bindings.get)
+    archive_root = object()
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: archive_root)
+    scopes = []
+
+    def retained_cleanup(store, root, *, day, products, now):
+        assert root is archive_root
+        scopes.append(products)
+        if products == ("rb", "rs"):
+            return {"code_commit": "a" * 40, "cleanup_checked_at": now.isoformat()}
+        return None
+
+    monkeypatch.setattr(market_archive, "verified_retained_cleanup", retained_cleanup)
+    evidence = composition.build_closed_cleanup_evidence(object(), ("rb",), formal_tick=True)(day, now)
+
+    if reference_enabled:
+        assert scopes == [("rb",), ("rb", "rs")]
+        assert evidence["completed_receipt_only"] is True
+    else:
+        assert scopes == [("rb",)]
+        assert evidence is None

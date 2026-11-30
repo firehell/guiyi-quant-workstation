@@ -64,6 +64,7 @@ def feed_for(state):
     feed._known_sessions = {}
     feed._contracts = {}
     feed._channels = set()
+    feed._preopen_tick_channels = set()
     return feed
 
 
@@ -110,8 +111,8 @@ class CanonicalSource:
         return SimpleNamespace(contract=self.contract)
     def session_windows(self, **_):
         return (SessionWindow(self.bars[0].bar_end-timedelta(minutes=15), self.bars[-1].bar_end),)
-    def validate_actual_dominant_alert_window(self, **kwargs): self.validations.append(kwargs)
-    def read_alert_physical_prefix(self, **kwargs):
+    def validate_actual_dominant_completed_window(self, **kwargs): self.validations.append(kwargs)
+    def read_physical_prefix(self, **kwargs):
         self.replays.append(kwargs)
         return tuple(b for b in self.bars if b.bar_end <= kwargs['cutoff'] and (kwargs['after'] is None or b.bar_end > kwargs['after']))
     def validate_contract_replay_coverage(self, **kwargs):
@@ -127,7 +128,6 @@ def canonical_reader(state=None):
 
 
 def test_closed_warmup_replays_full_confirmed_physical_prefix_without_redis():
-    from app.alerts.evaluators import HtdyOriginalEvaluator, SubingThsEvaluator
     market, source = canonical_reader()
     warmup = market.canonical_warmup_reader(NOW)
     window = warmup.closed_window(SeriesPageQuery('actual_dominant', 'jm', '15m'), limit=64)
@@ -136,8 +136,6 @@ def test_closed_warmup_replays_full_confirmed_physical_prefix_without_redis():
     assert replay.bars == source.bars
     assert replay.cutoff == source.bars[-1].bar_end
     assert source.replays[-1]['contract'] == 'JM2701'
-    HtdyOriginalEvaluator().evaluate_candidates(warmup, window)
-    SubingThsEvaluator().evaluate_candidates(warmup, window)
     assert source.validations
 
 
@@ -181,8 +179,8 @@ def test_canonical_warmup_replay_rejects_future_suffix():
     market, source = canonical_reader()
     warmup = market.canonical_warmup_reader(NOW)
     window = warmup.closed_window(SeriesPageQuery('actual_dominant', 'jm', '15m'))
-    original = source.read_alert_physical_prefix
-    source.read_alert_physical_prefix = lambda **kwargs: (*original(**kwargs), replace(source.bars[-1], bar_end=NOW+timedelta(minutes=1)))
+    original = source.read_physical_prefix
+    source.read_physical_prefix = lambda **kwargs: (*original(**kwargs), replace(source.bars[-1], bar_end=NOW+timedelta(minutes=1)))
     with pytest.raises(MarketReadWindowError, match='CUTOFF_BAR_MISSING'):
         warmup.current_contract_replay_window(window, after=None)
 
@@ -209,33 +207,6 @@ def test_known_day_warmup_still_requires_exact_dominant_mapping(monkeypatch):
     assert calls == [('jm', DAY)]
 
 
-def test_alert_closed_warmup_evaluates_then_discards_without_events_or_transport(monkeypatch):
-    from sqlalchemy import create_engine, event
-    from sqlalchemy.orm import sessionmaker
-    from app.alerts import composition
-    from app.alerts.evaluators import HtdyOriginalEvaluator
-    from app.alerts.models import AlertRule
-    from app.alerts.registry import HTDY_ALERT_RULE_CODE
-    engine = create_engine('sqlite+pysqlite:///:memory:')
-    AlertRule.__table__.create(engine)
-    factory = sessionmaker(engine)
-    with factory.begin() as session:
-        session.add(AlertRule(rule_code=HTDY_ALERT_RULE_CODE, enabled=True, scope_product_frequencies={'jm': ['15m']}))
-    statements = []
-    event.listen(engine, 'before_cursor_execute', lambda _c, _cursor, statement, *_: statements.append(statement))
-    market, _ = canonical_reader()
-    closed = []
-    runtime = SimpleNamespace(_validate_startup_composition=lambda: None, message_source=SimpleNamespace(close=lambda: closed.append(True)),
-                              _session_factory=factory, _market_read_factory=lambda _: market,
-                              _evaluators={HTDY_ALERT_RULE_CODE: HtdyOriginalEvaluator()})
-    monkeypatch.setattr(composition, 'build_alert_runtime', lambda: runtime)
-    class FrozenDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None): return NOW
-    monkeypatch.setattr(composition, 'datetime', FrozenDateTime)
-    assert composition.warmup_alert_runtime() == {'calculated': 1, 'total': 1, 'warming': [], 'natural_signals_verified': False}
-    assert closed == [True]
-    assert all(not value.lstrip().upper().startswith(('INSERT', 'UPDATE', 'DELETE')) for value in statements)
 
 
 def test_closed_warmup_rejects_future_published_canonical_instead_of_hiding_it():
@@ -245,23 +216,6 @@ def test_closed_warmup_rejects_future_published_canonical_instead_of_hiding_it()
         market.canonical_warmup_reader(NOW).closed_window(SeriesPageQuery('actual_dominant', 'jm', '15m'))
 
 
-def test_closed_daily_quality_warmup_keeps_existing_asof_and_policy_contract():
-    from app.alerts.registry import SUBING_QUALITY_REWARM_POLICY_V2
-    from app.market_data.market_read_service import MarketReadWindow
-    market, source = canonical_reader()
-    warmup = market.canonical_warmup_reader(NOW)
-    bars = source.bars
-    window = MarketReadWindow('jm', 'actual_dominant', '1d', DAY, 'JM2701', bars[-1].bar_end,
-                              bars, ('JM2701',)*len(bars), input_policy_version=SUBING_QUALITY_REWARM_POLICY_V2)
-    calls = []
-    def as_of(query, *, as_of):
-        calls.append(as_of)
-        assert query.frequency.value == '1d'
-        return window
-    warmup.latest_subing_quality_window_as_of = as_of
-    warmup.latest_subing_quality_window = lambda _query, *, trading_day: window
-    assert warmup.closed_window(SeriesPageQuery('actual_dominant', 'jm', '1d'), quality_rewarm=True) == window
-    assert calls == [NOW]
 
 
 def break_warmup(market, *, clock=lambda: NOW):

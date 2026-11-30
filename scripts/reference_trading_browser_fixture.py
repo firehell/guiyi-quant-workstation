@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, time, timedelta
 from uuid import uuid4
 
 from sqlalchemy import create_engine
@@ -35,8 +35,6 @@ def main() -> None:
     from app.reference_trading.health import ForwardReferenceHealth
     from app.reference_trading.query import HistoricalReferenceQuery
     from app.models import TradingCalendar, TradingSession
-    from app.alerts.models import AlertEvent, AlertRule
-    from app.alerts.registry import HTDY_ALERT_RULE_CODE, SUBING_THS_ALERT_RULE_CODE
     from tests.reference_trading.test_historical_integration import _verify_historical_pipeline
     from tests.reference_trading.test_newow_worker_recovery import (
         _assert_restart_projects_pending_capture_once, _setup,
@@ -98,25 +96,6 @@ def main() -> None:
                         for offset in range((date(2026, 1, 5) - first_calendar).days)
                         if (first_calendar + timedelta(days=offset)).weekday() < 5
                     )
-                    rule = AlertRule(
-                        rule_code=SUBING_THS_ALERT_RULE_CODE,
-                        enabled=False,
-                        scope_product_frequencies={},
-                    )
-                    session.add(rule)
-                    session.add(AlertRule(
-                        rule_code=HTDY_ALERT_RULE_CODE,
-                        enabled=False,
-                        scope_product_frequencies={},
-                    ))
-                    session.flush()
-                    bar_end = datetime(2026, 3, 27, 5, tzinfo=UTC)
-                    session.add(AlertEvent(
-                        rule_id=rule.id, symbol="rb", contract="RB2701",
-                        trading_day=date(2026, 3, 27), frequency="15m",
-                        bar_end=bar_end, result_codes=["buy"],
-                        detected_at=bar_end,
-                    ))
                     session.commit()
                 factory, repo, identity, revision, start, observed, reader = _setup(engine=scoped)
                 _assert_restart_projects_pending_capture_once(

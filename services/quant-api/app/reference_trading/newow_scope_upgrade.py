@@ -37,12 +37,10 @@ def _wire(value):
 
 
 def _facts(session, ids):
-    """Protect every old fact and both notification tables without exposing content."""
-    from app.notifications.newow import NewowNotificationPolicy, NewowNotificationDelivery
+    """Protect old reference facts without exposing content."""
     from app.db.base import Base
     names = ('reference_revisions', 'reference_batches', 'reference_actions',
-             'reference_trades', 'reference_marks', 'reference_capture_reconciliations',
-             NewowNotificationPolicy.__tablename__, NewowNotificationDelivery.__tablename__)
+             'reference_trades', 'reference_marks', 'reference_capture_reconciliations')
     result = {}
     for name in names:
         table = Base.metadata.tables[name]
@@ -53,7 +51,7 @@ def _facts(session, ids):
                 select(batches.c.batch_id).where(batches.c.stream_id.in_(ids))))
         elif name.startswith('reference_'):
             query = query.where(table.c.stream_id.in_(ids))
-        # Deterministic full-row digests include OLD OPEN/checkpoints and delivery cursor.
+        # Deterministic full-row digests include the old open trades and checkpoints.
         rows = session.execute(query).mappings().all()
         wires = sorted(json.dumps({k: _wire(v) for k, v in row.items()},
                                   sort_keys=True, separators=(',', ':')) for row in rows)

@@ -15,7 +15,6 @@ import signal
 import sys
 from typing import Any, TextIO
 
-from app.alerts.composition import build_alert_runtime
 from app.db.session import SessionLocal
 from app.guiyi_cli.output import (
     argument_error_payload,
@@ -34,13 +33,11 @@ SessionFactory = Callable[[], AbstractContextManager[Any]]
 ManagerFactory = Callable[[Any], HistoricalDataManager]
 AfterMarketFactory = Callable[..., Any]
 LiveServiceFactory = Callable[[Any], Any]
-AlertRuntimeFactory = Callable[[], Any]
 
 _LOGGER = logging.getLogger(__name__)
 _COMMANDS = {
     "market-feed": "runtime.market-feed",
     "live": "runtime.live",
-    "alert": "runtime.alert",
     "home-projection": "runtime.home-projection",
     "after-market": "data.after-market",
     "late-provider-recovery": "data.late-provider-recovery",
@@ -178,43 +175,17 @@ def run_live(
     }
 
 
-def run_alert(
-    *,
-    alert_runtime_factory: AlertRuntimeFactory,
-) -> dict[str, object]:
-    """Run the existing foreground Alert runtime and return its public payload."""
-    if os.getenv('GUIYI_RUNTIME_HANDOVER_ENABLED') == '1':
-        def run(owner, should_stop):
-            instance = alert_runtime_factory(assert_owned=owner.assert_owned)
-            instance.stop_requested = should_stop
-            instance.mark_ready = owner.mark_ready
-            instance.run_forever()
-        _owned_runner('alert', run)
-    else:
-        alert_runtime_factory().run_forever()
-    return {
-        "schema_version": 1,
-        "command": "runtime.alert",
-        "status": "ok",
-        "foreground": True,
-    }
-
-
 def run_after_market(
     *,
     session_factory: SessionFactory,
     manager_factory: ManagerFactory,
     after_market_factory: AfterMarketFactory,
-    failure_notification: bool,
     schedule_plus_bundle: bool = False,
 ) -> dict[str, object]:
     """Run Market maintenance through the supervised Runtime entrypoint."""
     with session_factory() as session:
         manager = manager_factory(session)
-        updater = after_market_factory(
-            manager,
-            failure_notification=failure_notification,
-        )
+        updater = after_market_factory(manager)
         market_result = updater.run()
         formal_archive = getattr(updater, "archive_root", None) is not None
     payload = market_result.as_payload()
@@ -244,7 +215,6 @@ def main(
     manager_factory: ManagerFactory = build_historical_data_manager,
     after_market_factory: AfterMarketFactory = build_after_market_updater,
     live_service_factory: LiveServiceFactory = build_live_market_service,
-    alert_runtime_factory: AlertRuntimeFactory = build_alert_runtime,
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
 ) -> int:
@@ -302,8 +272,6 @@ def main(
                 session_factory=session_factory,
                 live_service_factory=live_service_factory,
             )
-        elif service == "alert":
-            payload = run_alert(alert_runtime_factory=alert_runtime_factory)
         elif service == "home-projection":
             from app.market_data.newow.home_recovery import run_home_recovery_forever
             if os.getenv('GUIYI_RUNTIME_HANDOVER_ENABLED') == '1':
@@ -332,7 +300,6 @@ def main(
                 session_factory=session_factory,
                 manager_factory=manager_factory,
                 after_market_factory=after_market_factory,
-                failure_notification=True,
                 schedule_plus_bundle=True,
             )
     except Exception as exc:  # noqa: BLE001 - safe process boundary
@@ -373,7 +340,7 @@ def run_weekly_audit_service(
 def entrypoint() -> None:
     handler = None
     if len(sys.argv) == 2 and sys.argv[1] in {
-        "market-feed", "live", "alert", "home-projection", "after-market", "late-provider-recovery", "weekly-audit", "weekly-audit-scheduled",
+        "market-feed", "live", "home-projection", "after-market", "late-provider-recovery", "weekly-audit", "weekly-audit-scheduled",
     }:
         from app.runtime_logging import install_runtime_diagnostics
 
@@ -384,7 +351,7 @@ def entrypoint() -> None:
                 print("RUNTIME_LOG_UNAVAILABLE", file=sys.stderr)
             except Exception:
                 pass
-            if sys.argv[1] in {"live", "alert"}:
+            if sys.argv[1] == "live":
                 raise SystemExit(1) from None
     try:
         raise SystemExit(main())
@@ -394,7 +361,7 @@ def entrypoint() -> None:
             try:
                 handler.close()
             except Exception:
-                if sys.argv[1] in {"live", "alert"}:
+                if sys.argv[1] == "live":
                     raise
 
 

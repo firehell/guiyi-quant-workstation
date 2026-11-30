@@ -89,7 +89,7 @@ def formal_late(tmp_path, monkeypatch):
     monkeypatch.setattr(late, "_sync_archive_metadata", lambda *_: events.append("metadata"))
     updater = AfterMarketUpdater(
         manager=manager, rqdata=None, status_path=tmp_path / "after-market-status.json",
-        sleep=lambda _: pytest.fail("late recovery must not sleep"), notification_transport=None,
+        sleep=lambda _: pytest.fail("late recovery must not sleep"),
         now=lambda: clock(2), archive_root=tmp_path / "archive", archive_readback=archive_readback,
         archive_binding=lambda: "formal-bound-fixture",
         live_store=SimpleNamespace(
@@ -313,8 +313,8 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
         _invalidate_market_home_projection=lambda: None,
     )
 
-    def build(_manager, *, failure_notification, late_recovery):
-        assert not failure_notification and late_recovery is formal_tick
+    def build(_manager, *, late_recovery):
+        assert late_recovery is formal_tick
         return updater
 
     def run(_manager, *, path, formal_archive, **_):

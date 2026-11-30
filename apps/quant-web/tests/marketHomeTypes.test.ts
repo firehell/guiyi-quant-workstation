@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   normalizeMarketHomeOverviewResponse,
-  normalizeAlertEventListResponse,
-  normalizeCurrentAlertEventsResponse,
 } from '../src/utils/marketHomeTypes.ts'
 
 const overview = {
@@ -47,16 +45,6 @@ const overview = {
     { sector: 'precious', active_count: 1, participant_count: 1, median_price_change_1d: '0.0125' },
     { sector: 'black', active_count: 1, participant_count: 1, median_price_change_1d: '-0.02' },
   ],
-}
-
-const currentEvents = {
-  status: 'ready',
-  trading_day: '2026-09-02',
-  items: [{
-    id: 7, rule_code: 'htdy_original_15m', symbol: 'ag', contract: 'AG2610',
-    trading_day: '2026-09-02', frequency: '15m', bar_end: '2026-09-02T02:45:00Z',
-    result_codes: ['buy'], detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
-  }],
 }
 
 test('normalizes finite Decimal strings and preserves null market home metrics', () => {
@@ -148,41 +136,4 @@ test('fails closed when a completed D1 close is null', () => {
   const payload = structuredClone(overview)
   payload.items[0].close = null
   assert.throws(() => normalizeMarketHomeOverviewResponse(payload), /close must be a Decimal string/)
-})
-
-test('distinguishes ready HTDY events from an unavailable current-event projection', () => {
-  const ready = normalizeCurrentAlertEventsResponse(currentEvents)
-  const unavailable = normalizeCurrentAlertEventsResponse({ status: 'unavailable', trading_day: null, items: [] })
-
-  assert.equal(ready.status, 'ready')
-  assert.deepEqual(ready.items[0]!.result_codes, ['buy'])
-  assert.equal(unavailable.status, 'unavailable')
-  assert.equal(unavailable.trading_day, null)
-})
-
-test('normalizes mixed HTDY and SuBing current Event facts', () => {
-  const payload = structuredClone(currentEvents)
-  payload.items.push({
-    id: 8, rule_code: 'subing_ths_alert_15m_v1', symbol: 'ag', contract: 'AG2610',
-    trading_day: '2026-09-02', frequency: '15m', bar_end: '2026-09-02T02:45:00Z',
-    result_codes: ['sell'], detected_at: '2026-09-02T02:45:02Z', notification_attempted_at: null,
-  })
-  const value = normalizeCurrentAlertEventsResponse(payload)
-  assert.deepEqual(value.items.map((item) => item.rule_code), [
-    'htdy_original_15m',
-    'subing_ths_alert_15m_v1',
-  ])
-})
-
-test('fails closed for a calendar-invalid HTDY instant that Date.parse would normalize', () => {
-  const payload = structuredClone(currentEvents)
-  payload.items[0].bar_end = '2026-02-30T01:00:00Z'
-  assert.throws(() => normalizeCurrentAlertEventsResponse(payload), /bar_end/)
-})
-
-test('fails closed for malformed historical Alert Event facts', () => {
-  const malformed = structuredClone(currentEvents)
-  malformed.items[0].rule_code = 'subing_ths_alert_15m_v1'
-  malformed.items[0].result_codes = ['bad']
-  assert.throws(() => normalizeAlertEventListResponse({ items: malformed.items }), /result_codes/)
 })

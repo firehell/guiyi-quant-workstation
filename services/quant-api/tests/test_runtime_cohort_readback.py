@@ -22,7 +22,7 @@ def setup_host(tmp_path, monkeypatch):
     old_services = {}
     candidates = {"api": "a", "web": "b", "reference-worker": "c"}
     for name, value in base.old.services.items():
-        if name in {"market-feed", "live", "alert"}:
+        if name in {"market-feed", "live"}:
             value = replace(
                 value, root=str(root1), tag="v1.16.1", commit="1" * 40, generation=25
             )
@@ -133,7 +133,7 @@ def test_actual_restored_pid_is_allowed_and_transient_ready_time_does_not_change
     assert first["owners"]["market-feed"]["pid"] == 47191
     assert first["identity"]["services"]["market-feed"]["generation"] == 25
     assert len(first["identity"]["new_labels_absent"]) == 3
-    assert len(first["identity"]["services"]) == 10
+    assert len(first["identity"]["services"]) == 9
     for state in states.values():
         state.update(at=(NOW + timedelta(seconds=1)).isoformat(), ready=True)
     host.now = lambda: NOW + timedelta(seconds=1)

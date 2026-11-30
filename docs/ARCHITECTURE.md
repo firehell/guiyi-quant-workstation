@@ -13,7 +13,7 @@
 | 策略中心 | `app.strategy_center` 读取 ReferenceTrading、VeighNa SimNow 读回和 SuBing PortfolioJournal | 策略计算、账户、调度、配置写入 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
 | 统计与研究中心 | `app.research_center` 读取上游正式证据，隔离 worker 计算并发布带指纹的研究结果 | 行情、成交或原生回测事实，策略晋升 |
-| Runtime/Alert | runtime_entry 与既有监督服务；Event 持久化后 one-shot transport | 自行扩大 Scope、重放通知或晋升策略 |
+| Runtime | runtime_entry 与受监督的行情、Reference 和维护任务 | 扩大 Scope 或晋升策略 |
 | 维护工具 | guiyi CLI、部署入口和有界修复脚本复用领域服务 | 另建行情 resolver 或绕过维护锁 |
 
 源码依赖与产品开放是两个维度：保留的候选、恢复和手动激活入口不能按普通 HTTP import 闭包判定为死代码。
@@ -70,41 +70,32 @@ flowchart LR
   RSTORE --> RQUERY[Reference query + persisted adapters]
   RQUERY --> RAPI[read-only ReferenceTrading API]
   RAPI --> WEB
+  RSTORE --> MSG[Newow reference actions]
+  MSG --> WEB
 
   DCLI -. apply invalidates .-> PROJ
 
   OPS[operational_products.txt<br/>Runtime authorization] --> MR[Market Runtime]
-  OPS --> AR[single Alert Runtime]
   OPS --> HEALTH[Runtime health]
   MR --> LIVE[Redis completed Live overlay]
   MR --> EOD[after-market daily Canonical update]
   OPS --> WA[weekly full-history readonly audit]
   MR --> HEALTH
   LIVE --> MARKET
-  LIVE --> AR
   EOD --> CP
-  EOD --> AR
   EOD -. invalidate then refresh after core success .-> PROJ
   WA -. read Catalog/Canonical .-> CAT
   WA --> HEALTH
-  RULE[HTDY + SuBing Rule<br/>symbol-frequency Scope] --> AR
-  AR --> HE[HTDY evaluator<br/>first_seen]
-  AR --> SE[SubingThs15mEvaluator<br/>exact completed actual_dominant 15m]
-  HE --> EVENT[alert_events]
-  SE --> EVENT
-  AR --> HEALTH
-  EVENT --> PUSH[one-shot PushPlus]
-  EVENT --> WEB
 ```
 
 ## Consumer boundaries
 
 - Canonical publication 先完成校验、不可变 hash 文件和 durability，再在既有 Catalog 事务 register/flush、真实 `MarketDataService` strict-read 后 commit 单月 active pointer；不引入全局 snapshot 或新表。reader 对精确 Catalog URI 的同一份 bytes 校验 hash 并解析，保留旧文件供已有 reader 使用。
 - `MarketDataService` 是唯一 Historical Bar reader；普通区间和分页用 Calendar/Session/lifecycle/rank1 证明所承诺窗口的每个端点，`actual_dominant` 只通过 `MainContractMap rank=1` 解析，identity、coverage 或物理可读性异常 fail-closed。维护 strict-read 用冻结目标端点精确读回，避免同一事务内第二次解析 Calendar。
-- 默认关闭的 `app.preview` 只组合 Market/Newow routers、SuBing 历史 reference GET 与共享 read-only transaction，固定 code SHA / cutoff；不导入正常 app 或创建 Live/Alert/EOD/provider。候选 Web 精确白名单代理到 8010，只有既有 health/current-events 两项 GET 到受监督的 8000，并显示独立来源与时间口径；启动入口与 fixture 验证见 `TESTING.md`。
-- Web 只消费 typed Market/Alert API，不计算策略、建仓或清仓。
+- 默认关闭的 `app.preview` 只组合 Market/Newow routers、SuBing 历史 reference GET 与共享 read-only transaction，固定 code SHA / cutoff；不导入正常 app 或创建 Live/EOD/provider。候选 Web 精确白名单代理到 8010，只有现有 Runtime health GET 到受监督的 8000，并显示独立来源与时间口径；启动入口与 fixture 验证见 `TESTING.md`。
+- Web 只消费 typed Market 和 Reference API，不计算策略、建仓或清仓。
 - Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 不冒充 tick 实时。Pub/Sub 与发送继续在事件循环执行。
-- `chart.vue` 只挂载 `MarketDetailPage`。无 `view` 旧链接按 overlay 明确迁移到 HTDY 或 Free，保留合法品种、序列、合约、周期与定位；参数缺省使用 actual_dominant/15m，非法组合拒绝并提供恢复入口。首页普通进入仍为 Newow 趋势日线，Event 经统一身份构造器精确定位。工程与用户视觉验收状态见 `STATUS.md`。
+- `chart.vue` 只挂载 `MarketDetailPage`。无 `view` 旧链接按 overlay 明确迁移到 HTDY 或 Free，保留合法品种、序列、合约、周期与定位；参数缺省使用 actual_dominant/15m，非法组合拒绝并提供恢复入口。首页普通进入仍为 Newow 趋势日线，Newow 动作经统一身份构造器精确定位。工程与用户视觉验收状态见 `STATUS.md`。
 - Newow P1–P6 active 代码路径在图中以实线表示：`MarketDataService` 后的 completed `1w/1d/60m` reader 取得物理 owner 区段和同合约 warm-up，typed adapter 输出主状态、`BUILD/CLEAR` Action 与 `quantity_effect=none` Hint；MACD display adapter 只把同一 owner Bar 送入通用 MACD kernel，并保留参数/hash/点级状态。sectioned product service 负责统计截止、来源事实、snapshot/cursor 验证、有限进程内复用和有界重型执行，`GET /api/v1/market/newow/strategy-detail` 只做 typed 序列化；无 DB 的 `product-capabilities` 在 reader/service 前收窄当前发布面，Web 同样据此显示 staged combinations。三周期代码存在不等于当前全部开放；频率、品种、section 和输入质量政策以 `product_release` 的版本化合同 `capability_contracts.json`、派生常量及 capability 响应为准，本文不复制逐批扩展名单。Release 不代表 Runtime promotion、OOS、原站完整 parity 或真实工作站验收。
 - Newow 快照共用 reader、section service 与 MarketDataService，但保留不同政策：日线默认在最近 20 个权威已完成交易日内选择经验证的可读截点；周线同时依据发布状态决定当前/待更新/失败；显式历史快照提供人工恢复入口。所有面板绑定同一 as_of 与 snapshot token，展示实际数据日期和待更新状态；身份、映射、数据损坏或未知错误不得伪装成普通缺数而自动跳过。
 - Newow readiness CLI 经共享 reader/owner validator/MDS 枚举与逐合约读取依赖；纯 `ContractWarmupPlanner` 与维护器共用精确候选 scope/count/hash。matrix 复用实际 section service；只读事务使用 `app.db.readonly.readonly_transaction`，不组合 provider、metadata writer、maintenance apply 或 Redis。
@@ -117,15 +108,13 @@ flowchart LR
 - 持久投影使用`home_source_identity_v2`：保守历史和候选缺失范围的Catalog行修订、完成目标、规范化周发布选择及配置/公式身份；未来无关元数据不影响已确认历史，历史修订不漏检。工作锁/有界原子journal、子进程120秒硬截止、父存活握手及源前后核对保护发布，失败保留完整lastgood；缓存图遍历也受字节/节点/时间边界约束。派生失败不改行情维护结论，不创建源修复或通知。恢复预算和只读delivery元数据见`market-home-overview` canonical。
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
 - 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
-- `/market` 的市场/消息 Tab 分别消费 overview、`GET /api/runtime/health`、有界历史 Alert Events 与独立 completed 1m 报价。首页成功快照在详情往返间复用，失效后后台刷新；消息不阻塞市场。首页只允许一个 server 固定 operational Scope 的批量 WebSocket，无 per-product HTTP 或写入；详情原有单品种 WebSocket 不作为60品种 fanout 使用。
+- `/market` 的市场/消息 Tab 分别消费 overview、`GET /api/runtime/health`、有界牛哇 Reference 动作历史 与独立 completed 1m 报价。首页成功快照在详情往返间复用，失效后后台刷新；消息不阻塞市场。首页只允许一个 server 固定 operational Scope 的批量 WebSocket，无 per-product HTTP 或写入；详情原有单品种 WebSocket 不作为60品种 fanout 使用。
 - 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，也不把休市、断线或历史收盘标成 tick 实时。
-- 消息历史是 registry-owned immutable Event 的有界日期/规则/品种查询与稳定游标投影；事件生成、尝试通知、实际收件分开，不新增 Event writer、删除/重发、Scope 或通知入口。
-- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market/Alert Runtime 范围。数据和策略入口共用退役名单。
-- Alert 独立于 Market Catalog。一个 `single Alert Runtime` 按 Rule dispatch 到 HTDY `first_seen` 与 `SubingThs15mEvaluator` `exact`，不新增进程。SuBing 只使用同物理 rank1 合约的 completed `actual_dominant` 15m；首次/换月重建经 `MarketReadService -> MarketDataService` 取得同合约 lifecycle Canonical prefix，再严格合并当日 completed Live，缺 history 即 fail-closed；Event 持久化后最多尝试一次 transport。
-- Web 的正式 SuBing `S↑/S↓` 只来自 immutable Event，通用 Overlay 不增加 SuBing（`no SuBing overlay`）；API、Web 与 formatter 不复制公式。独立历史参考服务经现有 `ActualDominantResearchSegmentLoader` 和 `MarketDataService` 获取完整主力区段、物理生命周期 Bar 及 coverage，复用同一个 Kernel 后进入纯 Decimal 参考投影。`GET /api/v1/market/{symbol}/subing/reference` 提供单品种只读响应，进程内单并发、30 秒协作式预算；输入 hash 绑定游标、统计与信号，历史参考不依赖 Alert Rule/Scope、Redis 或 Event 写入。
+- 消息历史只读取已就绪牛哇 Reference 流，游标绑定查询、快照截止时间和源修订。
+- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
 - 默认关闭的 Live recovery worker 属于既有 Market Runtime；复用 RQData adapter、Session 与聚合器，
-  只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 Alert window
-  传递；同 Runtime root 的 Live 最终提交与 Alert Event/send 通过品种级 OS 锁串行化。只读 readiness
+  只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 completed observation window
+  传递；同 Runtime root 的 Live 最终提交与新观察读取通过品种级 OS 锁协调。只读 readiness
   CLI 复用这些读取与 coverage 入口，不组合 evaluator、downloader 或 transport。
 - 0044 只创建 disabled + empty-scope Rule；0045 只把 RQData 1m 首根标签规范化为 `(start, end]` 排他 start。首次 operational × 15m activation 只在精确 0045 使用专用锁定、单 commit、readback seam。
 - EMA21 10K slope 是纯函数 primitive，不连接 Runtime、Alert 或周期级正式因子。
@@ -139,7 +128,7 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。两者主图只消费独立 AlertEvent/指标。
+当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。HTDY 图表保留独立指标，苏冰 Paper 成交保留独立事实来源。
 显式 activation、reconciliation、worker entry 和恢复入口具有独立用途；HTTP 路由存在不证明生产
 bootstrap 或 worker 已启用。当前生产状态与未完成验收见 `STATUS.md`。
 
@@ -159,7 +148,7 @@ MarketDataService 和显式冻结的执行事实。两条路径共用模型规�
 
 ## Preserved seams
 
-Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`、Live/Historical isolation、Newow ReferenceTrade、Alert Application Domain 与 Runtime authorization 保持分离。Market Home projection 与 Newow ReferenceTrade 都不改变行情 authority；ReferenceTrade 是新只读产品身份，不恢复已退役 Historical Projection、账户或策略 Event。Alembic migrations 是 schema lineage，不是已退役域的 active application dependency。
+Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`、Live/Historical isolation、Newow ReferenceTrade 与 Runtime authorization 保持分离。Market Home projection 与 Newow ReferenceTrade 都不改变行情 authority；ReferenceTrade 是新只读产品身份，不恢复已退役 Historical Projection、账户或策略 Event。Alembic migrations 是 schema lineage，不是已退役域的 active application dependency。
 
 ### Market 详情入口迁移
 
@@ -171,7 +160,7 @@ Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`�
 不生成 Marker；HTDY actual_dominant 各正式周期保留 exact Bar focus。其他不支持的组合或非法时间明确拒绝。
 有效迁移以 replace 规范化地址，不增加历史条目；导航取消、更新或销毁后的旧迁移不得激活旧行情身份。
 
-首页普通品种仍进入 Newow 趋势日线；HTDY 与 SuBing Event 使用明确 view 和精确 focus。
+首页普通品种仍进入 Newow 趋势日线。Newow 参考动作保留品种、策略、周期和精确时间定位。
 品种选择位于统一导航，数据失败时仍可用；更换品种清除不兼容 contract 和 focus。
 成功态保留 TopBar → Quote → ViewNav → workspace 顺序。盘后 last_failure 独立披露为最近盘后更新失败，
 不隐藏最后有效 Canonical 报价，不将盘后失败误报为数据正常。
@@ -183,7 +172,7 @@ Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`�
 ### 连续交接 Runtime
 
 `market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
-是新拓扑的 transient observation 链。Alert 与 Reference 使用持久 cursor 消费；Canonical/MDS、策略公式、Scope 与通知
+是新拓扑的 transient observation 链。Reference 使用持久 cursor 消费；Canonical/MDS、策略公式、Scope 与通知
 one-shot 身份不变。稳定 service-bindings 按服务固定发布根/commit/tag/代次；稳定 dispatcher 不再要求业务服务同根。
 候选只读预热、旧版收尾、OS 独占锁、新代次核对、进度现场读回组成单机交接 seam，避免引入消息平台或第二正式 API。
 部署与首次迁移见 `deploy/README.md`。旧一根模式仅在 registry 不存在时兼容，corrupt registry 不回退。

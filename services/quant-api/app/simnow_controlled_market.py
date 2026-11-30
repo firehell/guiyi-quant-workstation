@@ -15,8 +15,8 @@ from app.market_data.session_clock import resolved_session_windows_for_trading_d
 from app.market_data.domain import SeriesPageQuery, SeriesKind, BarFrequency
 from app.market_data.live_market import LIVE_FINALIZATION_DELAY
 from app.redis_connections import get_redis_connection
-from app.alerts.runtime import _parse_live_bar_trigger
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.live_observation import parse_live_bar_trigger
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.htdy_execution import htdy_window_digest, signal_from_window
 from guiyi_quant import htdy_account_execution as a, htdy_execution as h
 from guiyi_quant.htdy_account_execution.codec import digest
@@ -182,7 +182,7 @@ class MarketBridge:
             return None
         if message["type"] != "message":
             return None
-        trigger = _parse_live_bar_trigger(message["channel"], message["data"])
+        trigger = parse_live_bar_trigger(message["channel"], message["data"])
         if (
             trigger is None
             or trigger.symbol != self.product.lower()
@@ -263,7 +263,7 @@ class MarketBridge:
         update = runtime.submit_owned_live(commit, owner=self, run=compute).result(timeout=10)
         # A cached signal does not keep permission if recovery/authority moved.
         with self.reader() as (_, reader):
-            reader.validate_alert_window(window, context_bars=CONTEXT_BARS)
+            reader.validate_observation_window(window, context_bars=CONTEXT_BARS)
         return update.result
 
     @staticmethod
@@ -278,7 +278,7 @@ class MarketBridge:
         except ValueError as exc:
             raise ValueError("HTDY_COMPLETED_ORIGINAL_UNPROVEN") from exc
         if (
-            _parse_live_bar_trigger(event.channel, event.data) != trigger
+            parse_live_bar_trigger(event.channel, event.data) != trigger
             or event.confirmed_at is None or event.raw_received_at is None
             or not end + LIVE_FINALIZATION_DELAY <= event.confirmed_at <= observed_at
             or not event.source_observed_at <= event.raw_received_at <= event.confirmed_at
@@ -312,7 +312,7 @@ class MarketBridge:
                     return ()
             if window is None:
                 return ()
-            reader.validate_alert_window(window, context_bars=len(window.bars))
+            reader.validate_observation_window(window, context_bars=len(window.bars))
             held = next(
                 (v.quantity for v in state.positions if v.product == self.product), 0
             )

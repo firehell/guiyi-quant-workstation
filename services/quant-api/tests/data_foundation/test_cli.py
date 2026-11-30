@@ -933,7 +933,7 @@ def test_after_market_is_a_dedicated_apply_free_cli_entrypoint() -> None:
         "attempts": 1,
         "error_code": None,
     }
-    assert received == [(manager, {"failure_notification": False})]
+    assert received == [(manager, {})]
     assert manager.calls == []
     with pytest.raises(CliUsageError):
         build_parser().parse_args(["data", "after-market", "--apply"])
@@ -958,8 +958,8 @@ def test_after_market_non_trading_day_skip_exits_successfully() -> None:
         manager_factory=lambda _session: manager,
         after_market_factory=lambda _manager, **capability: (
             Updater()
-            if capability == {"failure_notification": False}
-            else pytest.fail("manual CLI must disable failure notification")
+            if capability == {}
+            else pytest.fail("manual CLI must use the Market updater without extra capabilities")
         ),
         session_factory=lambda: _NullContext(),
         stdout=stdout,
@@ -982,8 +982,7 @@ def test_after_market_non_trading_day_skip_exits_successfully() -> None:
 def test_manual_after_market_exception_never_claims_readonly() -> None:
     manager = FakeManager()
 
-    def unavailable(_manager, *, failure_notification: bool):
-        assert failure_notification is False
+    def unavailable(_manager):
         raise RuntimeError("private maintenance details")
 
     code, payload = _run(
@@ -1274,11 +1273,6 @@ def test_runtime_parser_exposes_active_runtime_commands() -> None:
     assert set(command_action.choices) == {
         "status",
         "live",
-        "alert",
-        "alert-canary",
-        "acknowledge-alert-notification",
-        "subing-ths-scope",
-        "subing-readiness",
         "recover-live-captured",
     }
 

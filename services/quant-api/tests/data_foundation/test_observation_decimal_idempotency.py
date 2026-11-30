@@ -25,7 +25,7 @@ def setup(redis, frequency=BarFrequency.M1):
     source = ObservationStream(redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('reference', day, cursor='0-0')
     provider = StreamLiveProvider(source)
     provider.day = day
     observed = bar.bar_end + timedelta(seconds=1)
@@ -38,7 +38,7 @@ def setup(redis, frequency=BarFrequency.M1):
     service._store = RedisLiveStore(redis)
     service._contracts = {'rb': 'RB2505'}
     service._finalized = set()
-    observations = [('rb', frequency, bar, 'RB2505', observed)]
+    observations = [('rb', frequency, bar, 'RB2505', event)]
     return service, observations, source, completed, identifier
 
 
@@ -49,7 +49,8 @@ def snapshot(redis):
 @pytest.mark.parametrize('frequency', (BarFrequency.M1, BarFrequency.M5))
 def test_equal_recovery_keeps_payload_and_completed_is_idempotent(isolated_redis, frequency):
     service, observations, source, completed, identifier = setup(isolated_redis, frequency)
-    _, _, bar, contract, observed = observations[0]
+    _, _, bar, contract, source_event = observations[0]
+    observed = source_event.source_observed_at
     payload = _bar_payload(bar, contract=contract)
     for field in ('open', 'high', 'low', 'close', 'volume', 'turnover', 'open_interest'):
         if payload[field] is not None:
@@ -61,13 +62,13 @@ def test_equal_recovery_keeps_payload_and_completed_is_idempotent(isolated_redis
     service._commit(observations, completed_keys={(contract, bar.bar_end)}, confirmed_at=confirmed)
     assert source.cursor('live', bar.trading_day) == identifier
     assert isolated_redis.zrange(key, 0, -1) == [old]
-    first = completed.read('alert', bar.trading_day)[0]
+    first = completed.read('reference', bar.trading_day)[0]
     assert first.source_observed_at == first.raw_received_at == observed
     assert first.confirmed_at == confirmed
     changed_bar = replace(bar, close=bar.close.quantize(Decimal('0.000')))
-    service._commit([('rb', frequency, changed_bar, contract, observed)],
+    service._commit([('rb', frequency, changed_bar, contract, source_event)],
                     completed_keys={(contract, bar.bar_end)}, confirmed_at=confirmed + timedelta(hours=1))
-    events = completed.read('alert', bar.trading_day)
+    events = completed.read('reference', bar.trading_day)
     assert len(events) == 1 and events[0].to_json() == first.to_json()
     assert isolated_redis.zrange(key, 0, -1) == [old]
 
@@ -104,7 +105,7 @@ def test_prior_completed_metadata_cannot_be_rewritten(isolated_redis, field):
     bar = observations[0][2]
     confirmed = bar.bar_end + timedelta(seconds=3)
     service._commit(observations, completed_keys={('RB2505', bar.bar_end)}, confirmed_at=confirmed)
-    event = completed.read('alert', bar.trading_day)[0]
+    event = completed.read('reference', bar.trading_day)[0]
     value = {'source_observed_at': event.source_observed_at + timedelta(seconds=1),
              'raw_received_at': event.raw_received_at + timedelta(seconds=1),
              'channel': 'live:bar:jm:1m', 'notification_eligible': False}[field]

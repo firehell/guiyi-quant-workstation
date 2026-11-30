@@ -25,14 +25,16 @@ def isolate_runtime_guard_bindings(monkeypatch):
 class Redis:
     def scan_iter(self, *, match):
         return (['live:observations:registered:source:live'] if ':source:' in match
-                else ['live:observations:registered:completed:alert',
-                      'live:observations:registered:completed:reference'])
+                else ['live:observations:registered:completed:reference'])
 
 
 class Journal:
     def __init__(self, redis, *, kind):
         self.redis, self.kind = redis, kind
         self.behind = False
+
+    def registered_consumers(self):
+        return ("live",) if self.kind == "source" else ("reference",)
 
     def registered_day(self, consumer):
         return DAY

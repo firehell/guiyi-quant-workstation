@@ -39,7 +39,7 @@ class Read:
             trading_day=trading_day, contract="RB2610", cutoff=end,
             bars=self.bars, bar_contracts=("RB2610",)*len(self.bars))
 
-    def validate_alert_window(self, window, *, context_bars):
+    def validate_observation_window(self, window, *, context_bars):
         assert context_bars == 32
 
     def assert_window_current(self, window):
@@ -206,13 +206,13 @@ def test_retained_window_requires_exact_original_overlap_and_missing_endpoint():
     event = observations[-1]
     checks = []
     market = SimpleNamespace(
-        query_alert_history_prefix=lambda query: SimpleNamespace(
+        query_completed_history_prefix=lambda query: SimpleNamespace(
             bars=bars,
             resolved_contract_segments=(SimpleNamespace(
                 contract="AL2611", start_trading_day=day, end_trading_day=day,
             ),),
         ),
-        validate_actual_dominant_alert_window=lambda **window: checks.append(window),
+        validate_actual_dominant_completed_window=lambda **window: checks.append(window),
     )
     read = MarketReadService(
         market_data=market, phase_resolver=None, operational_products=("al",), live_store=None,

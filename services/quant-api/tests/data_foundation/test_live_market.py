@@ -936,7 +936,7 @@ def test_live_coverage_carries_previous_unresolved_day() -> None:
     assert item["previous_unresolved"] == missing
 
 def test_first_completed_bar_is_published_only_after_live_heartbeat_is_ready(monkeypatch) -> None:
-    """The Alert consumer must never observe a completed Bar before readiness."""
+    """The completed-observation consumer must never observe a completed Bar before readiness."""
     from app.core.env import PROJECT_ROOT
 
     monkeypatch.delenv("GUIYI_RUNTIME_COMMIT", raising=False)
@@ -1105,7 +1105,7 @@ def test_batch_persistence_failure_blocks_every_due_bar_until_a_later_retry() ->
 
 
 def test_poll_does_not_retry_failed_due_bar_within_the_same_cycle() -> None:
-    """Catches poll's second flush making a transient Redis failure visible to Alert."""
+    """Catches poll's second flush making a transient Redis failure visible to a completed-observation reader."""
     module = importlib.import_module("app.market_data.live_market")
     day = date(2025, 1, 2)
     window = SessionWindow(

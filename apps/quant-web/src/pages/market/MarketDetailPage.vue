@@ -69,7 +69,7 @@ import {
   type FlexibleDetailPreferences,
   type FreeDetailPreferences,
 } from '@/utils/marketDetailPreferences'
-import { isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity, supportsSubingAlertLayer } from '@/utils/marketDetailRoute'
+import { isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
 
 const route = useRoute()
 const router = useRouter()
@@ -190,11 +190,6 @@ watch([positionedExecutions, showExecutions, pureNewow], ([points, enabled, pure
 
 const isWorkspacePreview = computed(() => ['newow', 'free', 'htdy'].includes(explicitIdentity.value?.view ?? 'invalid'))
 const isNewowView = computed(() => explicitIdentity.value?.view === 'newow')
-const subingAlertsActive = computed(() => {
-  const identity = explicitIdentity.value
-  return identity?.view === 'free' && identity.showSubingAlerts === true
-    && supportsSubingAlertLayer(identity.seriesKind, identity.frequency)
-})
 const toolbarPriceIdentity = computed<MarketDetailIdentity | null>(() => {
   const identity = explicitIdentity.value
   const currentReference = identity?.view === 'newow'
@@ -464,10 +459,7 @@ const newowFrequencyOpen = computed(() => explicitIdentity.value?.view !== 'newo
 const shellReady = computed(() => isWorkspacePreview.value && (
   (isNewowView.value && (newowAfterMarketOnly.value || newowCapabilities.state.value !== 'loading')) || (controller.state.value.header !== null && !controller.state.value.loading)
 ))
-const htdyWorkspace = ref<InstanceType<typeof HtdyDetailWorkspace> | null>(null)
 const newowWorkspace = ref<InstanceType<typeof NewowProductWorkspace> | null>(null)
-const freeWorkspace = ref<InstanceType<typeof FreeChartWorkspace> | null>(null)
-const hasHtdyHistory = ref(false)
 const productOptions = computed(() => normalizeProductOptions(controller.productCatalog.value))
 const productSelectorStatus = computed(() => productOptions.value.length > 0
   ? 'ready' as const
@@ -522,13 +514,11 @@ async function activateRoute() {
     newowDailyChart.value = null
     newowWeeklyQuoteContext.value = { asOf: null, physicalContract: null }
   }
-  hasHtdyHistory.value = false
   if (result.kind !== 'valid' || !['newow', 'free', 'htdy'].includes(result.identity.view)) return
-  const legacySubing = route.query.view === 'subing'
-  if (route.query.series_kind === 'continuous' || route.query.view === undefined || legacySubing) {
+  if (route.query.series_kind === 'continuous' || route.query.view === undefined) {
     if (route.query.series_kind === 'continuous') migrationNotice.value = '已切换为真实主力序列'
     const failure = await router.replace({ path: '/market/chart', query: serializeMarketDetailIdentity(result.identity) })
-    if (failure || legacySubing) return
+    if (failure) return
   }
   if (generation !== activationGeneration || routeResult.value.kind !== 'valid'
     || JSON.stringify(routeResult.value.identity) !== JSON.stringify(result.identity)) return
@@ -585,7 +575,6 @@ function selectProduct(option: ProductOption) {
       symbol: option.symbol,
       seriesKind: 'actual_dominant',
       frequency: identity.frequency,
-      showSubingAlerts: identity.showSubingAlerts,
       ...(identity.view === 'newow' ? { strategy: identity.strategy } : {}),
     })
     return
@@ -624,14 +613,6 @@ function toggleDeskEma(id: typeof emaChoices[number]) {
   else updateHtdyPreferences(next)
 }
 
-function toggleSubingAlerts() {
-  const identity = explicitIdentity.value
-  if (identity?.view !== 'free') return
-  void router.replace({ path: '/market/chart', query: serializeMarketDetailIdentity({
-    ...identity, showSubingAlerts: identity.showSubingAlerts ? undefined : true,
-  }) })
-}
-
 function resolveFocus(focusBarEnd: string) {
   const identity = explicitIdentity.value
   if ((identity?.view !== 'free' && identity?.view !== 'newow' && identity?.view !== 'htdy') || identity.focusBarEnd !== focusBarEnd) return
@@ -643,8 +624,6 @@ function openHistory() {
   minuteView.value = false
   const view = explicitIdentity.value?.view
   if (view === 'newow') newowWorkspace.value?.openHistory()
-  else if (view === 'htdy') htdyWorkspace.value?.openHistory()
-  else if (view === 'free') freeWorkspace.value?.openHistory()
 }
 
 function goBack() {
@@ -665,7 +644,7 @@ watch(() => {
   const i = explicitIdentity.value
   return i ? [i.view, i.symbol, i.strategy, i.newowTest, i.seriesKind, i.contract, i.frequency].join(':') : 'invalid'
 }, () => { aiAsOf.value = null }, { flush: 'sync' })
-watch([identityKey, () => route.query.series_kind === 'continuous', () => route.query.view === 'subing'], () => {
+watch([identityKey, () => route.query.series_kind === 'continuous'], () => {
   aiOpen.value = false
   settingsOpen.value = false
   void activateRoute()
@@ -714,8 +693,8 @@ onUnmounted(() => chartSession.dispose())
         :product-name="header?.productName ?? routeResult.identity.symbol.toUpperCase()"
         :symbol="routeResult.identity.symbol"
         :display-contract="header?.displayContract ?? routeResult.identity.contract ?? null"
-        :history-label="routeResult.identity.view === 'htdy' || subingAlertsActive ? '预警记录' : '参考记录'"
-        :actions="{ canOpenHistory: routeResult.identity.view === 'htdy' || (subingAlertsActive && singleChartVisible && !!header) || (!newowAfterMarketOnly && routeResult.identity.view === 'newow' && newowFrequencyOpen && newowCapabilities.state.value === 'ready' && newowCapabilities.isSectionOpen('reference')), canManageAlert: false }"
+        history-label="参考记录"
+        :actions="{ canOpenHistory: !newowAfterMarketOnly && routeResult.identity.view === 'newow' && newowFrequencyOpen && newowCapabilities.state.value === 'ready' && newowCapabilities.isSectionOpen('reference') }"
         @back="goBack"
         @select-symbol="productSelector?.focus()"
         @open-history="openHistory"
@@ -912,7 +891,6 @@ onUnmounted(() => chartSession.dispose())
           </template>
           <FreeChartWorkspace
             v-else-if="routeResult.identity.view === 'free' && header"
-            ref="freeWorkspace"
             :canonical-end="controller.canonicalCoverage.value?.end ?? null"
             :identity="routeResult.identity"
             :header="header"
@@ -931,7 +909,6 @@ onUnmounted(() => chartSession.dispose())
             :load-earlier="controller.loadMoreBefore"
             :identity-warning="identityWarning"
             @update-preferences="updateFreePreferences"
-            @toggle-subing-alerts="toggleSubingAlerts"
             @focus-resolved="resolveFocus"
           >
             <template #chart-toolbar>
@@ -942,7 +919,6 @@ onUnmounted(() => chartSession.dispose())
           </FreeChartWorkspace>
           <HtdyDetailWorkspace
             v-else-if="routeResult.identity.view === 'htdy' && header"
-            ref="htdyWorkspace"
             :identity="routeResult.identity"
             :header="header"
             :bars="controller.bars.value"
@@ -956,7 +932,6 @@ onUnmounted(() => chartSession.dispose())
             :load-earlier="controller.loadMoreBefore"
             :identity-warning="identityWarning"
             @update-preferences="updateHtdyPreferences"
-            @history-availability="hasHtdyHistory = $event"
             @focus-resolved="resolveFocus"
           >
             <template #chart-toolbar>

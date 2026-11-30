@@ -28,7 +28,7 @@ def bridge(monkeypatch, source="realtime", latest_matches=True):
     bar = NS(bar_end=T + timedelta(hours=1), trading_day=date(2026, 10, 27))
     monkeypatch.setattr(
         m,
-        "_parse_live_bar_trigger",
+        "parse_live_bar_trigger",
         lambda *_: NS(symbol="rb", frequency=BarFrequency.H1, bar=bar),
     )
     window = NS(qualified=True, contract="RB2701", trading_day=bar.trading_day, bars=(bar,))
@@ -89,7 +89,7 @@ def test_completed_original_checks_availability_and_retains_first_seen_fence():
     bar = CanonicalBar(T, T.date(), price, price, price, price, Decimal(1), None, None)
     channel, contract = "live:bar:rb:60m", "RB2701"
     payload = _bar_payload(bar, contract=contract)
-    trigger = m._parse_live_bar_trigger(channel, payload)
+    trigger = m.parse_live_bar_trigger(channel, payload)
     confirmed = T + timedelta(seconds=2)
     observation_id = f"{T.date()}:{contract}:60m:{T.isoformat()}"
     original = ObservationEnvelope(observation_id, T.date(), T, channel, payload, True,
@@ -248,7 +248,7 @@ def test_recovery_validates_whole_gap_and_replays_only_after_frozen_bar(monkeypa
             source="realtime", bars=(bars[-1],), trading_day=date(2026, 10, 27)
         ),
         bars_until=lambda *_a, **_k: window,
-        validate_alert_window=lambda w, **kw: checked.append(kw["context_bars"]),
+        validate_observation_window=lambda w, **kw: checked.append(kw["context_bars"]),
     )
 
     @contextmanager

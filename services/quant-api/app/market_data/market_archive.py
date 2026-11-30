@@ -347,7 +347,7 @@ def build_isolated_archive(
     now: Callable[[], datetime] = lambda: datetime.now(SHANGHAI),
     canonical_compute: CanonicalPublicationCompute | None = None,
 ) -> AfterMarketUpdater:
-    """Compose one explicit sandbox without notification, RQAlpha or Runtime state."""
+    """Compose one explicit sandbox without RQAlpha or Runtime state."""
     from app.market_data.composition import build_historical_data_manager
 
     bind = manager.catalog.session.get_bind()
@@ -402,7 +402,6 @@ def build_isolated_archive(
         live_store=live_store,
         status_path=sandbox / "after-market-status.json",
         sleep=sleep,
-        notification_transport=None,
         now=now,
         products=products,
         archive_readback=lambda products, day, publications: verified_archive_readback(

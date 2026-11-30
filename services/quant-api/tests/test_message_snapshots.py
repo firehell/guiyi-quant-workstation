@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.market_messages import MessageCursorError
+from app.services.message_snapshots import MessageCursorError
 from app.services.message_snapshots import decode_cursor, encode_cursor
 from app.services.message_snapshots import MessageSnapshotBudgetError, MessageSnapshots
 
@@ -141,10 +141,12 @@ def test_metadata_probe_matches_authoritative_reader_scope_and_detects_health_ch
 
 
 def test_http_snapshot_reuse_resume_expiry_and_revision_failure(monkeypatch):
+    from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app.main import app
     from app.api import market_messages as api
 
+    app = FastAPI()
+    app.include_router(api.router)
     now = [0]
     monkeypatch.setattr(api, "_snapshots", MessageSnapshots(clock=lambda: now[0]))
     reads = []
@@ -164,7 +166,7 @@ def test_http_snapshot_reuse_resume_expiry_and_revision_failure(monkeypatch):
 
     monkeypatch.setattr(api, "read_messages", reader)
     monkeypatch.setattr(api, "read_message_scope", lambda *a, **kw: scope)
-    params = dict(start_day="2026-10-19", end_day="2026-10-25", source="newow")
+    params = dict(start_day="2026-10-19", end_day="2026-10-25")
     with TestClient(app) as client:
         first = client.get(
             "/api/market/messages", params={**params, "resume_count": 40}

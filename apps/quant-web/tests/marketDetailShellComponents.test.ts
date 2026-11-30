@@ -39,17 +39,15 @@ test('all Slice A shell primitives are valid typed Vue components', () => {
   for (const name of componentNames) parsedComponent(name)
 })
 
-test('top bar keeps text semantics and capability-gates alert actions', () => {
+test('top bar keeps text semantics and gates access to reference history', () => {
   const { source, template } = parsedComponent('MarketDetailTopBar')
-  for (const event of ['back', 'select-symbol', 'open-history', 'open-alert']) {
+  for (const event of ['back', 'select-symbol', 'open-history']) {
     assert.match(source, new RegExp(`(?:'${event}'|${event}):`))
   }
   assert.match(template, /aria-label="返回市场"/)
   assert.match(template, /historyLabel/)
   assert.doesNotMatch(template, /aria-label="更多"/)
   assert.match(template, /role="group" aria-label="详情页操作"/)
-  assert.match(template, /canManageAlert/)
-  assert.match(template, />\s*预警\s*</)
   assert.doesNotMatch(template, /收藏|star/i)
 })
 
@@ -69,11 +67,6 @@ test('quote header names the comparison basis and limits status to quote availab
   assert.match(source, /props\.newow \? '1d'/)
   assert.doesNotMatch(source, /props\.unified \? '1d'/)
   assert.doesNotMatch(template, />\s*数据正常\s*</)
-})
-
-test('SuBing keeps the chart surface free of runtime summary', () => {
-  const workspace = detailComponentSource('subing/SubingAlertLayer')
-  assert.doesNotMatch(workspace, /MarketDetailStatusStrip/)
 })
 
 test('view navigation exposes the three analysis views and three Newow strategy choices and emits exact identities', () => {
@@ -143,20 +136,4 @@ test('the shared K-line stage exposes an identity-bounded focus seam without vie
   assert.doesNotMatch(source, /MarketDetailIdentity|resolveViewSwitchIdentity|HtdyOriginalEvaluator|strategyModel/)
   assert.match(source, /patternGeometry\?: PatternGeometry \| null/)
   assert.match(source, /subingVolumeTiers\?: boolean/)
-})
-
-
-test('HTDY and SuBing show actual alerts without reference trades or replay requests', () => {
-  for (const view of ['htdy/HtdyDetailWorkspace', 'subing/SubingAlertLayer']) {
-    const source = detailComponentSource(view)
-    assert.doesNotMatch(source, /ReferenceTradePanel|HtdyHistoricalPanel|useHtdySnapshot|htdyReplayMarkers|htdyUnifiedMarkers|实时留存参考交易/)
-    assert.match(source, /usePersistentAlertMarkers/)
-    assert.match(source, /actualEventsToOwnedMarkers/)
-    assert.match(source, /<ObservedAlertRecords/)
-  }
-  const htdy = detailComponentSource('htdy/HtdyDetailWorkspace')
-  assert.doesNotMatch(htdy, /<HtdySimulationRecords/)
-  const records = detailComponentSource('ObservedAlertRecords')
-  assert.doesNotMatch(records, /ReferenceTradePanel|v-if="strategy !== 'subing-reference'"/)
-  assert.match(records, /实际观察／预警记录/)
 })

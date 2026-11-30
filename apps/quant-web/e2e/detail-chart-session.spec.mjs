@@ -234,8 +234,6 @@ test('unsupported analysis keeps the selected one-minute chart without issuing s
   expect(fixture.productRequests).toHaveLength(0)
   expect(await page.evaluate(() => document.querySelector('.tv-lightweight-charts') === window.__detailCanvas)).toBe(true)
   await page.getByRole('tab', { name: '自由看盘', exact: true }).click()
-  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
-  await expect(page.getByText('苏冰预警不支持当前周期或指定合约，行情与当前周期已保留。', { exact: true })).toBeVisible()
   expect(new URL(page.url()).searchParams.get('frequency')).toBe('1m')
 })
 

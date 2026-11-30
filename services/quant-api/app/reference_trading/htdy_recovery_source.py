@@ -78,7 +78,7 @@ class HtdyRecoverySource:
                 == plan.capture.input_payload["bar_contracts"],
                 "REFERENCE_ROLLBACK_WINDOW_DRIFT",
             )
-            market.validate_alert_window(window, context_bars=32)
+            market.validate_observation_window(window, context_bars=32)
             market.assert_window_current(window)
             actual = sha256(
                 json.dumps(

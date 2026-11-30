@@ -44,12 +44,12 @@ test('Home header choice enters selected view and symbol through the page handle
   try {
     app.mount(root)
     await nextTick()
-    const trigger = findNode(root, (node) => node.type === 'button' && node.text === 'CHOOSE_SUBING_CU')
+    const trigger = findNode(root, (node) => node.type === 'button' && node.text === 'CHOOSE_HTDY_CU')
     assert.ok(trigger, 'Home must connect explicit header selection to its route handler')
     ;(trigger.props.onClick as () => void)()
     assert.deepEqual(pushes, [{ name: 'market-chart', query: {
-      view: 'free', subing_alerts: '1', symbol: 'cu', series_kind: 'actual_dominant', contract: undefined,
-      frequency: '15m', focus_bar_end: undefined,
+      view: 'htdy', symbol: 'cu', series_kind: 'actual_dominant', contract: undefined,
+      frequency: '1d', focus_bar_end: undefined,
     } }])
   } finally {
     app.unmount()
@@ -112,7 +112,7 @@ async function loadPage(initialSector = '', marketFoundation = false) {
     import { defineComponent, h } from '${vueUrl}'
     export default defineComponent({
       emits: ['openView'],
-      setup(_props, { emit }) { return () => h('button', { onClick: () => emit('openView', 'subing', 'cu') }, 'CHOOSE_SUBING_CU') },
+      setup(_props, { emit }) { return () => h('button', { onClick: () => emit('openView', 'htdy', 'cu') }, 'CHOOSE_HTDY_CU') },
     })
   `)
   const routerModule = moduleUrl(`
@@ -182,7 +182,7 @@ async function loadPage(initialSector = '', marketFoundation = false) {
     ))
     .replace(/from ['"]@\/api\/homeSnapshotCache['"]/g, `from '${moduleUrl("export const homeCacheNamespace='test';export const homeSnapshotCache=null")}'`)
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
-    .replace(/from ['"]@\/api\/(?:market|alerts|runtime)['"]/g, `from '${apiModule}'`)
+    .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeLive['"]/g, `from '${liveModule}'`)

@@ -547,19 +547,19 @@ test('Newow chart starts while generic series is still pending', async () => {
   controller.dispose()
 })
 
-test('SuBing daily reports canonical chart failure independently from reference records', async () => {
+test('Free daily reports a Canonical chart read failure', async () => {
   const { useMarketDetailController } = await import('../src/composables/useMarketDetailController.ts')
   const series = fakeSeries()
   let genericRequests = 0
   series.replaceSeries = async () => { genericRequests += 1; throw new Error('strict daily series unavailable') }
   const identity: MarketDetailIdentity = {
-    view: 'subing', symbol: 'rs', seriesKind: 'actual_dominant', frequency: '1d',
+    view: 'free', symbol: 'rs', seriesKind: 'actual_dominant', frequency: '1d',
   }
   const controller = useMarketDetailController({
-    routeQuery: () => ({ symbol: 'rs', view: 'subing', series_kind: 'actual_dominant', frequency: '1d' }),
+    routeQuery: () => ({ symbol: 'rs', view: 'free', series_kind: 'actual_dominant', frequency: '1d' }),
     createSeries: () => series,
     fetchDominants: async () => ({ items: [dominant('rs')] }),
-    fetchResearch: async () => { throw new Error('strict daily research is not a SuBing D1 dependency') },
+    fetchResearch: async () => { throw new Error('strict daily research is not a Free D1 chart dependency') },
   })
 
   await controller.switchIdentity(identity)

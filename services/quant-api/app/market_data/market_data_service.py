@@ -1457,7 +1457,7 @@ class MarketDataService:
             normal.append(persisted)
         return tuple(normal), tuple(interruptions)
 
-    def read_alert_physical_prefix(
+    def read_physical_prefix(
         self, *, symbol: str, contract: str, frequency: BarFrequency,
         trading_day: date, cutoff: datetime, after: datetime | None,
     ) -> tuple[CanonicalBar, ...]:
@@ -1808,7 +1808,7 @@ class MarketDataService:
                          "trading_day": trading_day, "cutoff": cutoff},
             ) from exc
 
-    def validate_actual_dominant_alert_window(
+    def validate_actual_dominant_completed_window(
         self,
         *,
         symbol: str,
@@ -1819,7 +1819,7 @@ class MarketDataService:
         bars: tuple[CanonicalBar, ...],
         bar_contracts: tuple[str, ...],
     ) -> None:
-        """Prove an owned intraday Alert window against Calendar/Session endpoints."""
+        """Prove an owned intraday completed-observation window against Calendar/Session endpoints."""
         try:
             normalized_frequency = BarFrequency(frequency)
             if (
@@ -1880,7 +1880,7 @@ class MarketDataService:
             if actual != tuple(expected):
                 raise ValueError
         except (CatalogError, MarketDataError, ValueError) as exc:
-            raise MarketDataError("ACTUAL_DOMINANT_ALERT_WINDOW_UNAVAILABLE") from exc
+            raise MarketDataError("ACTUAL_DOMINANT_COMPLETED_WINDOW_UNAVAILABLE") from exc
 
     def _trading_day_window(
         self,
@@ -1938,11 +1938,11 @@ class MarketDataService:
             has_more_before=has_more,
         )
 
-    def query_alert_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
+    def query_completed_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
         """Read a published intraday prefix for subsequent Canonical/Live validation.
 
         The event cutoff bounds selection, not Canonical publication. Only the
-        merged Alert window can prove coverage through that completed Live bar.
+        merged completed-observation window can prove coverage through that completed Live bar.
         Ordinary historical page queries retain their exact endpoint contract.
         """
         try:

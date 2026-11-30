@@ -1,20 +1,12 @@
-"""Real Alert/kernel/repository pipeline; synthetic bars, isolated databases only."""
-from dataclasses import replace
+"""Real Reference repository and retired stream boundaries; synthetic bars, isolated databases only."""
 from datetime import timedelta
 from decimal import Decimal
-import json
 import math
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
-from app.alerts.models import AlertEvent, AlertRule
-from app.alerts.notification import NotificationTransportError
-from app.alerts.registry import HTDY_ALERT_RULE_CODE
-from app.alerts.runtime import AlertRuntime
 from app.db.base import Base
 from app.market_data.domain import CanonicalBar
 from app.market_data.market_read_service import MarketReadWindow
@@ -23,7 +15,6 @@ from app.reference_trading.htdy_activation import apply_htdy_activation, htdy_id
 from app.reference_trading.inbox import ReferenceInboxRepository
 from app.reference_trading.live_wake import InboxForwardLiveWake
 from app.reference_trading.models import ReferenceActionRow, ReferenceBatch, ReferenceInboxDelivery, ReferenceTradeRow
-from app.reference_trading.query import HistoricalReferenceQuery
 from app.reference_trading.repository import ReferenceRepository
 from tests.reference_trading.test_htdy_60m_forward import Read, original
 from tests.alembic.conftest import isolated_postgres_engine  # noqa: F401
@@ -80,58 +71,6 @@ def setup(factory, read):
     return repo, inbox, worker, wake
 
 
-def test_alert_events_survive_failed_transport_duplicates_and_restart_without_reference_trades(factory):
-    read = RollingRead()
-    repo, inbox, worker, wake = setup(factory, read)
-    with factory() as db, db.begin():
-        db.add(AlertRule(rule_code=HTDY_ALERT_RULE_CODE, enabled=True,
-            scope_product_frequencies={"rb": ["60m"]}))
-    class Sender:
-        calls = 0
-        def send(self, message):
-            self.calls += 1
-            raise NotificationTransportError("fixture transport failure")
-    sender = Sender()
-    runtime = AlertRuntime(session_factory=factory, market_read_factory=lambda _: read,
-        htdy_evaluator=HtdyOriginalEvaluator(), sender=sender, operational_products=("rb",),
-        taxonomy={"rb": SimpleNamespace(name="螺纹钢")},
-        clock=lambda: original(read).confirmed_at+timedelta(milliseconds=1))
-    for index in range(31, 46):
-        read.select(index)
-        event = replace(original(read), observation_id=f"htdy60m-{index}", stream_id=f"{index}-0")
-        runtime._source_observed_at = event.source_observed_at
-        runtime._source_observation_id = event.observation_id
-        assert runtime.process_message(event.channel, json.dumps(event.data)) is True
-        receipt = inbox.ingest(event)
-        if index == 34:
-            # Restart keeps the legacy activation outside the active scope.
-            worker = build_forward_reference_worker(repository=repo, market_read=read, newow_reader=None,
-                owner_segments=lambda *_: ("owner", "calc"), expected_endpoints=lambda *a: (a[-1],),
-                newow_capability_ready=lambda *_: False, enabled=True)
-            wake._worker = worker
-        wake._calculate_heads()
-        assert inbox.pending_head(htdy_identity("rb").stream_id) is None
-        assert inbox.ingest(event).duplicate
-        runtime.process_message(event.channel, json.dumps(event.data))
-        assert receipt.delivery_ids == ()
-    with factory() as db:
-        events = db.scalars(select(AlertEvent).order_by(AlertEvent.bar_end)).all()
-        assert [item.result_codes for item in events] == [["buy"], ["sell"], ["buy"]]
-        assert [item.source_observation_id for item in events] == ["htdy60m-33", "htdy60m-39", "htdy60m-45"]
-        assert db.scalar(select(func.count()).select_from(ReferenceActionRow)) == 0
-        trades = db.scalars(select(ReferenceTradeRow).where(ReferenceTradeRow.valid_to_seq.is_(None))).all()
-        assert trades == []
-    assert sender.calls == 3
-    status = runtime._current_runtime_status()
-    assert status["processing_error_type"] is None
-    assert status["notification_error_type"] == "notification_transport_failed"
-    query = HistoricalReferenceQuery(factory)
-    stream = htdy_identity("rb").stream_id
-    page = query.trades(stream, since=read.all_bars[0].trading_day,
-        through=read.all_bars[-1].trading_day, limit=50)
-    assert page["items"] == []
-
-
 def test_legacy_pending_capture_is_preserved_without_evaluation(factory):
     read = RollingRead()
     repo, inbox, worker, wake = setup(factory, read)
@@ -161,7 +100,7 @@ def test_legacy_pending_capture_is_preserved_without_evaluation(factory):
 
 def test_retired_scope_never_calls_reference_commit(factory, monkeypatch):
     read = RollingRead()
-    read.select(33)  # The real Alert formula produces buy; reference stays off.
+    read.select(33)
     repo, inbox, worker, wake = setup(factory, read)
     def forbidden(*args, **kwargs):
         pytest.fail("retired stream must never commit a reference calculation")
@@ -186,5 +125,4 @@ def test_explicit_retired_worker_paths_reject_before_market_reads(factory):
             call()
     assert repo.load_checkpoint(stream) == before
     with factory() as db:
-        assert db.scalar(select(func.count()).select_from(AlertEvent)) == 0
         assert db.scalar(select(func.count()).select_from(ReferenceActionRow)) == 0

@@ -125,7 +125,7 @@ def _replace(directory: int, original: bytes, payload: dict[str, Any]) -> None:
 
 
 def verify_runtime_release_identity(
-    root: Path, commit: str, *, require_alert_enabled: bool = True
+    root: Path, commit: str
 ) -> None:
     """Require the exact guarded immutable release without changing service state."""
     from app.market_data.captured_recovery_runtime import (
@@ -145,16 +145,13 @@ def verify_runtime_release_identity(
             or _read_command([*git, "cat-file", "-t", f"refs/tags/{tag}"], root=root) != "tag"
             or _read_command([*git, "rev-parse", f"refs/tags/{tag}^{{commit}}"], root=root) != commit):
         raise ValueError
-    if require_alert_enabled:
-        _verify_markers(root)
-    else:
-        _verify_markers(root, require_alert_enabled=False)
+    _verify_markers(root)
 
 
 def verify_closeout_identity(
     root: Path, commit: str, *, home: Path | None = None
 ) -> None:
-    """Require the exact guarded release still loaded by all five services, EOD idle."""
+    """Require the exact guarded release still loaded by the active Market services, EOD idle."""
     verify_runtime_release_identity(root, commit)
     verify_closeout_service_identity(root, commit, home=home)
 
@@ -162,12 +159,12 @@ def verify_closeout_identity(
 def verify_closeout_service_identity(
     root: Path, commit: str, *, home: Path | None = None
 ) -> None:
-    """Require all five services to remain bound to the release, with EOD idle."""
+    """Require the active Market services to remain bound to the release, with EOD idle."""
     from app.market_data.captured_recovery_runtime import (
-        _read_command, _verify_after_market_plist, _verify_loaded_service,
+        MARKET_CLOSEOUT_SERVICES, _read_command, _verify_after_market_plist, _verify_loaded_service,
     )
 
-    for service in ("api", "web", "live", "alert", "after-market"):
+    for service in MARKET_CLOSEOUT_SERVICES:
         _verify_after_market_plist(
             root=root,
             commit=commit,
@@ -307,7 +304,7 @@ def close_interrupted_run(
                     "last_run": {"trading_day": day.isoformat(), "status": "interrupted",
                         "attempts": current.get("attempt"), "started_at": current["started_at"],
                         "finished_at": finished.astimezone(SHANGHAI).isoformat(), "products": list(products),
-                        "error_code": "AFTER_MARKET_INTERRUPTED", "failure_notification": None},
+                        "error_code": "AFTER_MARKET_INTERRUPTED"},
                     "last_successful_trading_day": public["last_successful_trading_day"],
                     "last_failure": {"trading_day": day.isoformat(), "error_code": "AFTER_MARKET_INTERRUPTED"},
                 }

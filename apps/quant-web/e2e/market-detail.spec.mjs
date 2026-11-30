@@ -3,13 +3,10 @@ import { buildNewowSplitFixtureEnvelopeForTest, installNewowProductFixtures, new
 
 import {
   detailBar,
-  htdyEvent,
   installDetailFakeWebSocket,
   mockMarketDetail,
   navigateClient,
   trendGenericBars,
-  subingEvent,
-  subingRule,
 } from './market-detail.helpers.mjs'
 
 const freeJm = '/market/chart?symbol=jm&view=free&series_kind=actual_dominant&frequency=15m'
@@ -146,7 +143,6 @@ test('Free mounts its generic workspace without the legacy sidebar or strategy m
   await expect(page.getByTestId('product-check-sidebar')).toHaveCount(0)
   await expect(page.locator('.product-workspace__sidebar')).toHaveCount(0)
   await expect(shell.locator('[data-detail-workspace="free"]')).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '0')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '0')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-rendered-marker-count', '0')
   await expect(page.getByText('火天大有（原始观察）', { exact: true })).toHaveCount(0)
@@ -203,7 +199,6 @@ test('Free Range warm-up has a 1280 by 800 baseline and does not create a strate
   await expect(workspace).toHaveAttribute('data-range-detector-status', 'insufficient')
   await expect(workspace.locator('.free-workspace__hint')).toContainText('同合约／质量分段预热不足')
   await expect(workspace.locator('.free-workspace__hint')).toContainText('历史图形参考；加载更早数据可能修订箱体。')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '0')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-rendered-marker-count', '0')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
   await page.mouse.move(0, 0)
@@ -872,314 +867,21 @@ test('invalid identity fails closed and only recovers after an explicit click', 
   expect(new URL(page.url()).searchParams.get('frequency')).toBe('15m')
 })
 
-test('Free, HTDY, and SuBing remain isolated workspaces with only SuBing Event facts', { tag: '@contract-alignment' }, async ({ page }) => {
-  const stored = { ...subingEvent('jm'), formula_version: 'subing-diagnostic-fixture' }
-  const requests = await mockDetailDailyQuote(page, {
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [stored] : [],
-    alertRules: [subingRule()],
+test('retired alert links recover to the Free chart on explicit navigation', async ({ page }) => {
+  await mockMarketDetail(page)
+  const retiredReads = []
+  await page.route('**/api/alerts/**', route => {
+    retiredReads.push(route.request().url())
+    return route.abort()
   })
-  await page.goto(freeJm)
+  await page.goto('/market/chart?symbol=jm&view=subing')
+  await expect(page.getByRole('heading', { name: '详情页地址无效' })).toBeVisible()
+  await page.getByRole('button', { name: '恢复安全设置' }).click()
   await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '0')
-
-  await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=actual_dominant&frequency=15m')
-  await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  await expect(page.locator('[data-detail-workspace="htdy"]')).toBeVisible()
-  await expect(page.getByText('实时信号统一记录于60分钟；当前周期保留指标图表。')).toBeVisible()
-  await expect(page.locator('.observed-records')).toHaveCount(0)
-  expect(requests.alertRequests.filter(({ url }) => url.searchParams.get('rule_code') === 'htdy_original_15m')).toHaveLength(0)
-  await page.getByRole('group', { name: '周期', exact: true }).getByRole('button', { name: '60分钟', exact: true }).click()
-  const htdyAudit = page.locator('[data-detail-workspace="htdy"] .observed-records')
-  await expect(htdyAudit).toBeVisible()
-  await htdyAudit.locator('summary').click()
-  await expect(htdyAudit).toContainText('当前已加载图表范围未读到实际观察记录；不以历史重算补齐。')
-  const htdyRequests = requests.alertRequests.filter(({ url }) => url.searchParams.get('rule_code') === 'htdy_original_15m')
-  expect(htdyRequests.length).toBeGreaterThan(0)
-  expect(htdyRequests.every(({ url }) => url.searchParams.get('frequency') === '60m')).toBe(true)
-
-  await page.goto('/market/chart?symbol=jm&view=subing')
-  await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
-  const subingAudit = page.locator('[data-detail-workspace="free"] .observed-records')
-  await subingAudit.locator('summary').click()
-  await expect(subingAudit).toContainText('首次事件仅在审计视图展示，不覆盖盘后 Canonical 历史')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-  const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
-  await diagnostics.getByText('图层诊断', { exact: true }).click()
-  const source = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'alerts · 就绪' })
-  await source.locator('summary').click()
-  await expect(source).toContainText('alert-event:9')
-  await expect(source).toContainText('subing-diagnostic-fixture')
-  await expect(source).toContainText('2026-09-03T02:45:00.000Z')
-  await expect(subingAudit.locator('tbody')).toContainText('2026-09-03 10:45')
-  await expect(subingAudit.locator('tbody')).toContainText('买入观察')
-  await expect(page.getByRole('button', { name: '参考记录', exact: true })).toHaveCount(0)
-  expect(requests.alertRequests.every(({ method }) => method === 'GET')).toBe(true)
-  expect(requests.newowRequests).toEqual([])
-})
-
-test('a deferred SuBing marker paint failure clears drawn provenance and keeps the stored event', async ({ page }) => {
-  const errors = []
-  page.on('pageerror', error => errors.push(error.message))
-  await page.addInitScript(() => {
-    const state = window.guiyiAlertPaintProbe = { failed: 0 }
-    const fillText = CanvasRenderingContext2D.prototype.fillText
-    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
-      if (text === 'S↑') {
-        state.failed++
-        throw new Error('injected deferred native marker text')
-      }
-      return fillText.call(this, text, ...args)
-    }
-  })
-  await mockDetailDailyQuote(page, {
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
-    alertRules: [subingRule()],
-  })
-  await page.goto('/market/chart?symbol=jm&view=subing')
-  const chart = page.getByTestId('kline-shell')
-  await expect.poll(() => page.evaluate(() => window.guiyiAlertPaintProbe.failed)).toBeGreaterThan(0)
-  await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
-  await expect(chart).toHaveAttribute('data-alert-marker-count', '1')
-  await expect(chart.locator('canvas').first()).toBeVisible()
-  const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
-  await diagnostics.getByText('图层诊断', { exact: true }).click()
-  await expect(diagnostics.getByText('display_markers · 渲染错误', { exact: true })).toBeVisible()
-  const alerts = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'alerts · 渲染错误' })
-  await alerts.locator('summary').click()
-  await expect(alerts).toContainText('CHART_RENDERER_PAINT_FAILED')
-  await expect(alerts).not.toContainText('alert-event:9')
-  expect(errors).toEqual([])
-})
-
-test('SuBing omits removed disclosure cards and empty history for all runtime states', async ({ page }) => {
-  let errorType = 'evaluation_warming_up'
-  await mockDetailDailyQuote(page, {
-    alertRules: [subingRule()],
-    subingRuntimeRuleStatus: () => ({ error_type: errorType }),
-  })
-  for (const state of ['evaluation_warming_up', 'evaluation_failed']) {
-    errorType = state
-    await page.goto('/market/chart?symbol=jm&view=subing')
-    await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-    const workspace = page.locator('[data-detail-workspace="free"]')
-    await expect(workspace.locator('.observed-records__audit')).toBeVisible()
-    await expect(workspace.locator('.detail-insight-deck')).toHaveCount(0)
-    for (const title of ['最新已保存预警', '触发口径', '运行与通知']) {
-      await expect(workspace.getByRole('button', {name: new RegExp(title)})).toHaveCount(0)
-    }
-    await expect(workspace.getByRole('tab', {name:'历史记录',exact:true})).toHaveCount(0)
-  }
-})
-
-test('SuBing current MACD and immutable history remain usable on desktop and mobile', async ({ page }) => {
-  await mockDetailDailyQuote(page, {
-    barsPage: ({ url, symbol }) => url.searchParams.get('frequency') === '15m'
-      ? { bars: Array.from({ length: 40 }, (_, index) => detailBar(symbol, index, 100 + index)) }
-      : undefined,
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
-    alertRules: [subingRule()],
-  })
-  await page.goto('/market/chart?symbol=jm&view=subing')
-  await expect.poll(async () => Number(await page.getByTestId('kline-shell').getAttribute('data-macd-point-count'))).toBeGreaterThan(30)
-  await expect(page.getByText('MACD · MA21 金死叉', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
-    await page.getByRole('button', { name: '预警记录', exact: true }).click()
-    const history = page.locator('.observed-records tbody')
-    await expect(history).toContainText('2026-09-03 10:45')
-    await expect(history).toContainText('JM2601')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  }
-})
-
-test('SuBing has stable desktop and narrow viewport visuals with selectable history', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await mockDetailDailyQuote(page, {
-    barsPage: ({ url, symbol }) => url.searchParams.get('frequency') === '15m'
-      ? { bars: Array.from({ length: 40 }, (_, index) => detailBar(symbol, index, 100 + index)) }
-      : undefined,
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
-    alertRules: [subingRule()],
-  })
-  await page.goto('/market/chart?symbol=jm&view=subing')
-  const workspace = page.locator('[data-detail-workspace="free"]')
-  await expect(workspace).toBeVisible()
-  const chart = page.getByTestId('kline-shell')
-  await chart.scrollIntoViewIfNeeded()
-  for (const label of ['5分钟', '15分钟', '30分钟', '60分钟', '日线', '周线']) await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible()
-  await expect(page).toHaveScreenshot('market-detail-subing-1440x900.png', {
-    animations: 'disabled', caret: 'hide', maxDiffPixels: 500,
-  })
-
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: '预警记录', exact: true }).click()
-  await expect(page.locator('.observed-records tbody')).toContainText('2026-09-03 10:45')
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  await expect(page).toHaveScreenshot('market-detail-subing-390x844.png', {
-    animations: 'disabled', caret: 'hide', maxDiffPixels: 500,
-  })
-})
-
-test('SuBing layer toggles in Free without replacing the chart and preserves the stored Event detail', async ({ page }) => {
-  const event = subingEvent('jm')
-  event.subing_alignment = {
-    status: 'PASS', policy_version: 'fixture-alignment', as_of: event.bar_end, observed_at: event.detected_at,
-    periods: ['5m', '15m', '30m', '60m', '1d', '1w'].map(frequency => ({
-      frequency, contract: event.contract, bar_end: event.bar_end,
-      close: '1512.00', ema21: '1500.00', direction: 'LONG', reason: null,
-    })),
-  }
-  const requests = await mockDetailDailyQuote(page, {
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [event] : [],
-    alertRules: [subingRule()],
-  })
-  await page.goto(freeJm)
-  const chart = page.getByTestId('kline-shell')
-  const toggle = page.getByRole('button', { name: '苏冰预警', exact: true })
-  const records = page.getByRole('region', { name: '苏冰预警记录', exact: true })
-  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-  await expect(page.getByRole('tab', { name: '苏冰预警' })).toHaveCount(0)
-  await expect(records).toHaveCount(0)
-  expect(requests.alertRequests).toHaveLength(0)
-  await chart.evaluate(node => { window.__freeChartWithSubing = node })
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  await expect(chart).toHaveAttribute('data-alert-marker-count', '1')
-  await expect(page).toHaveURL(/view=free.*subing_alerts=1/)
-  await page.getByRole('button', { name: '预警记录', exact: true }).click()
-  await records.getByRole('button', { name: '定位图表', exact: true }).click()
-  await records.getByRole('button', { name: '预警详情', exact: true }).click()
-  const details = page.getByRole('dialog', { name: '苏冰预警详情' })
-  await expect(details).toContainText('2026-09-03 10:45')
-  await expect(details).toContainText('JM2601')
-  await expect(details).toContainText('六周期同向')
-  await expect(details.locator('tbody tr')).toHaveCount(6)
-  await details.getByRole('button', { name: '关闭' }).click()
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
-  await expect(chart).toHaveAttribute('data-alert-marker-count', '0')
-  await expect(records).toHaveCount(0)
-  expect(await chart.evaluate(node => node === window.__freeChartWithSubing)).toBe(true)
-})
-
-test('SuBing consumes its exact AlertEvent focus once', async ({ page }) => {
-  await mockDetailDailyQuote(page, {
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
-    alertRules: [subingRule()],
-  })
-  const focus = '2026-09-03T02:45:00.000Z'
-  await page.goto(`/market/chart?symbol=jm&view=subing&focus_bar_end=${encodeURIComponent(focus)}`)
-  await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-  await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page).toHaveURL(/view=free.*subing_alerts=1/)
-  await expect.poll(() => new URL(page.url()).searchParams.has('focus_bar_end')).toBe(false)
-})
-
-test('SuBing focus remains visible after viewport readiness settles', async ({ page }) => {
-  await mockDetailDailyQuote(page, {
-    barsPage: ({ url, symbol }) => url.searchParams.get('frequency') === '15m'
-      ? { bars: Array.from({ length: 600 }, (_, index) => detailBar(symbol, index, 100 + index)) }
-      : undefined,
-    alertEvents: ({ url }) => url.searchParams.get('rule_code') === 'subing_ths_alert_15m_v1' ? [subingEvent('jm')] : [],
-    alertRules: [subingRule()],
-  })
-  const focus = '2026-09-03T02:45:00.000Z'
-  await page.goto(`/market/chart?symbol=jm&view=subing&focus_bar_end=${encodeURIComponent(focus)}`)
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
-  await expect.poll(() => new URL(page.url()).searchParams.has('focus_bar_end')).toBe(false)
-  const range = await page.getByTestId('kline-shell').evaluate((element) => {
-    const instance = element.__vueParentComponent
-    return instance?.setupState?.chart?.timeScale().getVisibleLogicalRange() ?? null
-  })
-  expect(range).not.toBeNull()
-  expect(range.from).toBeLessThanOrEqual(1)
-  expect(range.to).toBeGreaterThanOrEqual(1)
-  expect(range.to - range.from).toBeLessThan(100)
-})
-
-test('HTDY keeps seven historical periods but only 60m resolves immutable Event focus', async ({ page }) => {
-  const cases = [
-    ['1m', '2026-09-03T02:30:00.000Z', '2026-09-03'],
-    ['5m', '2026-09-03T02:30:00.000Z', '2026-09-03'],
-    ['15m', '2026-09-03T02:30:00.000Z', '2026-09-03'],
-    ['30m', '2026-09-03T02:30:00.000Z', '2026-09-03'],
-    ['60m', '2026-09-03T02:30:00.000Z', '2026-09-03'],
-    ['1d', '2026-07-02T02:45:00.000Z', '2026-07-02', '2026-07-02T02:46:00.000Z'],
-    ['1w', '2026-07-08T02:45:00.000Z', '2026-07-08', '2026-07-08T02:46:00.000Z'],
-  ]
-  let currentCase = null
-  const requests = await mockMarketDetail(page, {
-    barsPage: ({ url, symbol }) => {
-      const frequency = url.searchParams.get('frequency')
-      if (frequency === '1d' || frequency === '1w') {
-        const total = frequency === '1w' ? 10 : 60
-        return { bars: Array.from({ length: total }, (_, index) => {
-          const day = new Date(Date.UTC(2026, 6, 1 + index * (frequency === '1w' ? 7 : 1))).toISOString().slice(0, 10)
-          return { ...detailBar(symbol, index, 100 + index), bar_end: `${day}T07:00:00.000Z`, trading_day: day }
-        }) }
-      }
-      return { bars: Array.from({ length: 60 }, (_, index) => detailBar(symbol, index, 100 + index)) }
-    },
-    alertEvents: () => currentCase ? [htdyEvent('jm', currentCase[0], currentCase[1], currentCase[2], currentCase[3])] : [],
-  })
-  for (const [frequency, focus, tradingDay, detectedAt] of cases) {
-    currentCase = [frequency, focus, tradingDay, detectedAt]
-    const beforeReads = requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events')).length
-    await page.goto(`/market/chart?symbol=jm&view=htdy&series_kind=actual_dominant&frequency=${frequency}&focus_bar_end=${encodeURIComponent(focus)}`)
-    await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-    await expect(page.getByTestId('kline-shell')).toBeVisible()
-    expect(new URL(page.url()).searchParams.get('frequency')).toBe(frequency)
-    if (frequency === '60m') {
-      await page.locator('.observed-records__audit summary').click()
-      await expect(page.locator('.observed-records__table')).toContainText('买入观察')
-      await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-    } else {
-      await expect(page.getByText('实时信号统一记录于60分钟；当前周期保留指标图表。')).toBeVisible()
-      await expect(page.locator('.observed-records')).toHaveCount(0)
-      await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '0')
-      await page.waitForTimeout(100)
-      expect(requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events'))).toHaveLength(beforeReads)
-    }
-    await expect.poll(() => new URL(page.url()).searchParams.has('focus_bar_end')).toBe(false)
-  }
-  const eventRequests = requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events'))
-  expect(eventRequests.length).toBeGreaterThanOrEqual(1)
-  expect(new Set(eventRequests.map(({ url }) => url.searchParams.get('frequency')))).toEqual(new Set(['60m']))
-  expect(eventRequests.every(({ url }) => url.searchParams.get('rule_code') === 'htdy_original_15m')).toBe(true)
-  expect(requests.alertRequests.every(({ method }) => method !== 'PUT')).toBe(true)
-
-  const before = eventRequests.length
-  currentCase = ['60m', '2026-09-03T02:30:00.000Z', '2026-09-03']
-  await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=continuous&frequency=60m')
-  await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  await expect.poll(() => requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events')).length).toBeGreaterThan(before)
-  const beforeContract = requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events')).length
-  await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=contract&contract=JM2601&frequency=60m')
-  await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
-  expect(requests.alertRequests.filter(({ url }) => url.pathname.endsWith('/events'))).toHaveLength(beforeContract)
-})
-
-test('HTDY keeps last successful immutable Event evidence when a later Event refresh fails', async ({ page }) => {
-  await page.clock.install({ time: new Date('2026-09-03T03:00:00.000Z') })
-  let eventCalls = 0
-  await mockMarketDetail(page, {
-    alertEvents: () => (++eventCalls === 1 ? [htdyEvent('jm', '60m')] : 'error'),
-  })
-  await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=actual_dominant&frequency=60m')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-  await expect(page.locator('.observed-records__audit summary')).toBeVisible()
-  expect(eventCalls).toBe(1)
-  await page.clock.runFor(30_000)
-  await expect.poll(() => eventCalls).toBe(2)
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-alert-marker-count', '1')
-  await page.locator('.observed-records__audit summary').click()
-  await expect(page.locator('.observed-records__table')).toContainText('买入观察')
-  await expect(page.locator('.observed-records__table')).toContainText('2026-09-03 10:45 北京时间')
-  await expect(page.locator('.observed-records__audit')).toContainText('实际预警读取未完成或失败')
+  await page.getByRole('tab', { name: '火天大有', exact: true }).click()
+  await expect(page.getByTestId('htdy-chart-legend')).toBeVisible()
+  await expect(page.getByRole('button', { name: /预警/ })).toHaveCount(0)
+  expect(retiredReads).toEqual([])
 })
 
 test('HTDY focus resolves and keyboard product selection stays in the unified identity', async ({ page }) => {
@@ -1599,24 +1301,10 @@ test('chart toolbar survives price failures, market failures, product changes an
   await expect(toolbar).toContainText('不可用')
   await page.getByRole('tab',{name:'自由看盘',exact:true}).click()
   await toolbar.getByRole('button',{name:'1分钟',exact:true}).click()
-  await page.getByRole('button',{name:'苏冰预警',exact:true}).click()
-  await expect(page.getByText('苏冰预警不支持当前周期或指定合约，行情与当前周期已保留。')).toBeVisible()
   await expect(toolbar).toBeVisible()
   await expect(toolbar.getByRole('button',{name:'1分钟',exact:true})).toHaveCount(0)
   await toolbar.getByRole('button',{name:'15分钟',exact:true}).click()
   await expect.poll(()=>new URL(page.url()).searchParams.get('frequency')).toBe('15m')
   await expect(toolbar).toBeVisible()
   expect(failures).toEqual([])
-})
-
-test('HTDY source descriptions remain above the native chart toolbar', async ({ page }) => {
-  await installNewowProductFixtures(page)
-  await page.goto('/market/chart?symbol=rb&view=htdy&series_kind=actual_dominant&frequency=60m')
-  await page.getByRole('button',{name:'实际预警记录',exact:true}).click()
-  const workspace = page.locator('[data-detail-workspace="htdy"]')
-  const before = () => workspace.evaluate(el => el.querySelector('.htdy-workspace__source').getBoundingClientRect().bottom <= el.querySelector('.chart-reference-toolbar').getBoundingClientRect().top)
-  await expect.poll(before).toBe(true)
-  await workspace.getByRole('button',{name:'5分钟',exact:true}).click()
-  await expect(page.getByText('实时信号统一记录于60分钟；当前周期保留指标图表。')).toBeVisible()
-  await expect.poll(before).toBe(true)
 })

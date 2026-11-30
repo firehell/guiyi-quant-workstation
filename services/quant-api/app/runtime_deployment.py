@@ -28,7 +28,7 @@ from app.runtime_bindings import (BindingRegistry, ServiceBinding,
 from app.runtime_handover import (_read, _write, runtime_directory,
     request_drain, cancel_drain, read_service_state, owner_lock_available, deployment_lock)
 
-CONTINUOUS = frozenset({'api', 'web', 'market-feed', 'live', 'alert', 'reference-worker'})
+CONTINUOUS = frozenset({'api', 'web', 'market-feed', 'live', 'reference-worker'})
 
 
 class DeploymentError(RuntimeError):
@@ -87,12 +87,12 @@ def _stream_id(identifier):
 
 
 def observation_progress(service):
-    if service not in {'market-feed', 'live', 'alert', 'reference-worker'}:
+    if service not in {'market-feed', 'live', 'reference-worker'}:
         return {}
     from app.redis_connections import get_redis_connection
     from app.market_data.observation_stream import ObservationStream
     kind = 'source' if service in {'market-feed', 'live'} else 'completed'
-    consumer = {'market-feed': 'live', 'live': 'live', 'alert': 'alert', 'reference-worker': 'reference'}[service]
+    consumer = {'market-feed': 'live', 'live': 'live', 'reference-worker': 'reference'}[service]
     stream = ObservationStream(get_redis_connection(), kind=kind)
     day = stream.registered_day(consumer)
     days = stream.days()
@@ -135,11 +135,11 @@ def recovery_progress_reached(current, boundary, *, service, proof=None):
     missing = boundary.keys() - current.keys()
     if not missing:
         return progress_reached(current, boundary, service=service, proof=proof)
-    if service not in {"market-feed", "live", "alert"}:
+    if service not in {"market-feed", "live"}:
         raise DeploymentError("OBSERVATION_DAY_EXPIRED")
-    consumer = "alert" if service == "alert" else "live"
+    consumer = "live"
     with get_redis_connection() as redis:
-        stream = ObservationStream(redis, kind="completed" if consumer == "alert" else "source")
+        stream = ObservationStream(redis, kind="source")
         registered = stream.registered_day(consumer)
         if registered.isoformat() not in current:
             raise DeploymentError("OBSERVATION_DAY_EXPIRED")
@@ -229,9 +229,6 @@ def owner_process_matches(state, binding):
 
 def warmup_service(service):
     """Read-only candidate work; no runtime loop or sender is started."""
-    if service == 'alert':
-        from app.alerts.composition import warmup_alert_runtime
-        return warmup_alert_runtime()
     if service == 'reference-worker':
         from app.reference_trading.worker_entry import warmup_reference_worker
         return warmup_reference_worker()

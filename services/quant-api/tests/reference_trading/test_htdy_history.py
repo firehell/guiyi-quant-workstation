@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.alerts.evaluators import AlertEvaluation, HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyEvaluation, HtdyOriginalEvaluator
 from app.market_data.domain import CanonicalBar
 from app.reference_trading.htdy_history import HtdyReplaySegment, history_identity, replay_htdy
 from guiyi_quant.reference_trading import BoundaryReason, RecordingMode
@@ -27,7 +27,7 @@ def test_fixed_window_prefix_and_stable_reverse_pairing(monkeypatch):
     def evaluate(self, window):
         windows.append(window)
         index = int((window.cutoff-START).total_seconds()/900)
-        return AlertEvaluation(("buy",) if index == 31 else ("sell",) if index == 34 else ())
+        return HtdyEvaluation(("buy",) if index == 31 else ("sell",) if index == 34 else ())
     monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate", evaluate)
     identity = history_identity("jm", "15m")
     full, signals, _ = replay_htdy(identity, (segment(),))
@@ -43,7 +43,7 @@ def test_fixed_window_prefix_and_stable_reverse_pairing(monkeypatch):
 
 
 def test_warmup_and_boundary_never_cross_contract(monkeypatch):
-    monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate", lambda self, window: AlertEvaluation(("buy",)))
+    monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate", lambda self, window: HtdyEvaluation(("buy",)))
     identity = history_identity("jm", "15m")
     assert replay_htdy(identity, (segment(31),))[0] == ()
     first = segment(32, interrupted_at=START+timedelta(minutes=15*32),
@@ -88,7 +88,7 @@ def test_query_uses_storage_prefix_and_cursor_identity(monkeypatch):
                 [{"contract": original.contract, "bars": [bar.as_record() for bar in original.bars]}], {}, original.bars[-1].bar_end)
     def evaluate(self, window):
         evaluations.append(window.cutoff)
-        return AlertEvaluation(
+        return HtdyEvaluation(
             ("buy",) if window.cutoff == original.bars[31].bar_end else
             ("sell",) if window.cutoff == original.bars[34].bar_end else ())
     monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate", evaluate)

@@ -43,7 +43,7 @@ def test_tick_minute_closure_drives_existing_paper_and_h1_paths_after_restart(is
     source = ObservationStream(isolated_redis, kind="source")
     source.initialize("live", DAY, cursor="0-0")
     stream = ObservationStream(isolated_redis, kind="completed")
-    stream.initialize("alert", DAY, cursor="0-0")
+    stream.initialize("reference", DAY, cursor="0-0")
     args = dict(
         dominant_source=FakeDominants({("au", DAY): "AU2612"}),
         phase_resolver=FakePhases({"au": _phase("au", DAY, window)}),
@@ -76,7 +76,7 @@ def test_tick_minute_closure_drives_existing_paper_and_h1_paths_after_restart(is
         assert compute.poll(current[0]) is None
 
     assert source.cursor("live", DAY) == source.tail(DAY)
-    originals = stream.read("alert", DAY)
+    originals = stream.read("reference", DAY)
     assert len(originals) == 79
     assert len({item.observation_id for item in originals}) == len(originals)
     last = originals[-1]

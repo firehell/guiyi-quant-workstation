@@ -14,6 +14,8 @@ from time import monotonic
 
 from app.runtime_bindings import (
     BindingRegistry,
+    RETIRED_ALERT_SERVICE,
+    _HISTORY_CAPABILITY,
     SERVICES,
     ServiceBinding,
     _read as read_plan,
@@ -23,7 +25,7 @@ from app.runtime_handover import _read, _write, deployment_lock
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort_errors import CohortError
 
-CONTINUOUS = ("market-feed", "live", "alert", "reference-worker", "api", "web")
+CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
 
 
 def continuous_services(bindings):
@@ -93,6 +95,7 @@ def registry(value, *, historical=False, history_directory=None, history_verifie
             else ServiceBinding(**v)
             for k, v in value["services"].items()
         },
+        _history=_HISTORY_CAPABILITY if historical else None,
     )
 
 
@@ -283,8 +286,10 @@ def validate(
             )
             for key in ("old", "new")
         )
+        old_names = set(old.services)
+        topology = old_names - {RETIRED_ALERT_SERVICE} if historical else old_names
         require(
-            set(old.services) == set(new.services) and complete_service_set(old.services),
+            old_names == set(new.services) and complete_service_set(topology),
             "COHORT_SERVICE_SET_INVALID",
         )
         require(plan["downtime_seconds"] == 600, "COHORT_BUDGET_INVALID")
@@ -801,12 +806,6 @@ def main(argv=None):
                     feed = build_market_feed_service(session, tick_dispatch=dispatch)
                     require(feed.quiescent(datetime.now(UTC)), "MARKET_SOURCE_STAGED_FEED_NOT_QUIESCENT")
                 proof = warmup_formal_receipts()
-            elif args.service == "alert":
-                from app.alerts.composition import warmup_alert_runtime
-
-                proof = warmup_alert_runtime(
-                    allow_closed_warming=True, allow_break=True
-                )
             elif args.service == "reference-worker":
                 from app.reference_trading.worker_entry import warmup_reference_worker
 

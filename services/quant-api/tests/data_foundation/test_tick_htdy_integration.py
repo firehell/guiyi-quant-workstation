@@ -14,7 +14,6 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-from app.alerts.composition import StreamAlertMessageSource
 from app.compute_runtime import ComputeRuntime
 from app.compute_runtime.owned_live import OwnedLiveScope
 from app.db.base import Base
@@ -208,7 +207,7 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
     source = ObservationStream(redis, kind="source")
     source.initialize("live", DAY, cursor="0-0")
     completed = ObservationStream(redis, kind="completed")
-    completed.initialize("alert", DAY, cursor="0-0")
+    completed.initialize("reference", DAY, cursor="0-0")
     window = SessionWindow(OPEN, OPEN + timedelta(hours=6))
     args = dict(
         dominant_source=FakeDominants({(PRODUCT, DAY): CONTRACT}),
@@ -293,7 +292,7 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
             # then the completion process stopped. The HTDY inlet stays active.
             clock_now[0] += timedelta(seconds=31)
             assert live().poll(clock()) is None
-        events = completed.read("alert", DAY)
+        events = completed.read("reference", DAY)
         original = events[-1]
         assert original.channel == TOPIC
         assert original.source_generation.startswith("rqdata-tick:")
@@ -317,9 +316,9 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
 
         recovery_key = store._recovery_key(DAY, PRODUCT, CONTRACT)
         if not delayed_completion:
-            from app.alerts.runtime import _parse_live_bar_trigger
+            from app.market_data.live_observation import parse_live_bar_trigger
 
-            trigger = _parse_live_bar_trigger(original.channel, original.data)
+            trigger = parse_live_bar_trigger(original.channel, original.data)
             view = inlet._views[PRODUCT.upper()]
             if owned_live:
                 assert runtime.queue_load()["live"]["peak_pending"] == 1
@@ -341,23 +340,6 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
             _assert_recovery_fence(redis, store, inlet, recovery_key, clock)
     finally:
         inlet.close()
-
-    alert = StreamAlertMessageSource(redis)
-    try:
-        observed = []
-        for expected in events:
-            message = alert.get_message(timeout_seconds=0)
-            if not expected.notification_eligible:
-                assert message is None and alert.current_observation is None
-                continue
-            assert message is not None and message[0] == expected.channel
-            assert alert.current_observation == expected
-            observed.append(message[0])
-            alert.ack_current()
-        assert (TOPIC in observed) is not delayed_completion
-        assert completed.cursor("alert", DAY) == original.stream_id
-    finally:
-        alert.close()
 
     tail = completed.tail(DAY)
     account = None
@@ -384,11 +366,6 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
         assert market_compute.poll(clock()) is None
         assert completed.tail(DAY) == tail
         assert restarted.poll(clock(), {PRODUCT: CUTOFF}) == ()
-        restarted_alert = StreamAlertMessageSource(redis)
-        try:
-            assert restarted_alert.get_message(timeout_seconds=0) is None
-        finally:
-            restarted_alert.close()
         if owned_live:
             # The owner and Live queue have both been recreated. Re-publishing
             # a wake-up for the same retained original cannot update the book.

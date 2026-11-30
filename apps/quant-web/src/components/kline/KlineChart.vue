@@ -68,7 +68,6 @@ import {
   resolveKlineHoverContext,
   type KlineValuePoint,
 } from '@/utils/klineViewModel'
-import { mergeKlineMarkers } from '@/utils/alertMarkers'
 import { previewInstant } from '@/utils/candidatePreviewInstant'
 import { referencePriceLevelSegments } from '@/utils/referencePriceLevels'
 import { RangeDetectorPrimitive } from '@/components/kline/rangeDetectorPrimitive'
@@ -122,7 +121,6 @@ const props = withDefaults(defineProps<{
   rangeDetectorSourceIdentity?: string
   rangeDetectorAnchorTime?: string | null
   showDerivedMarkers?: boolean
-  alertMarkers?: KlineMarker[]
   researchMarkers?: KlineMarker[]
   savedReferenceLines?: SavedReferenceLine[]
   referenceLevels?: ChartReferenceLevel[]
@@ -143,7 +141,6 @@ const props = withDefaults(defineProps<{
   rangeDetectorSourceIdentity: '',
   rangeDetectorAnchorTime: null,
   showDerivedMarkers: true,
-  alertMarkers: () => [],
   researchMarkers: () => [],
   markerSelectionEnabled: true,
   referenceCallouts: () => [],
@@ -369,7 +366,7 @@ const WORKSTATION_MAIN_COLORS = { candleUp: '#f93c37', candleDown: '#35c45f', vo
 const NEWOW_MAIN_COLORS = { candleUp: '#f74244', candleDown: '#38c679', volumeUp: '#a73d48', volumeDown: '#2e855b' }
 const useWorkstationMainColors = computed(() =>
   !!props.workstationPanes || props.chartProfile === 'free' || props.chartProfile === 'htdy')
-const MARKER_FACT_LAYERS = ['alerts', 'research_actions', 'reconciliation_execution_markers'] as const
+const MARKER_FACT_LAYERS = ['research_actions', 'reconciliation_execution_markers'] as const
 const REQUIRED_VIEWPORT_STABLE_FRAMES = 3
 const MAX_VIEWPORT_STABILITY_ATTEMPTS = 12
 const LOGICAL_RANGE_EPSILON = 0.001
@@ -550,11 +547,6 @@ watch(
   () => [props.rangeDetectorSourceIdentity, props.rangeDetectorAnchorTime],
   renderRangeDetector,
 )
-
-watch(() => props.alertMarkers, () => {
-  writeMarkers()
-  detailSession?.restoreInspectionCursor()
-}, { deep: true })
 
 watch(() => props.researchMarkers, () => {
   renderDerivedSeries()
@@ -1597,10 +1589,15 @@ function clearMarkerPaintReadback(): void {
 }
 
 function mergedDisplayMarkers(): KlineMarker[] {
-  return mergeKlineMarkers(
-    mergeKlineMarkers(props.showDerivedMarkers ? derivedData.htdy?.markers ?? [] : [], props.alertMarkers),
-    props.researchMarkers,
-  )
+  const derived = props.showDerivedMarkers ? derivedData.htdy?.markers ?? [] : []
+  const markers = new Map<string, { marker: KlineMarker; sourceOrder: number }>()
+  for (const [sourceOrder, items] of [derived, props.researchMarkers].entries()) {
+    for (const marker of items) markers.set(marker.id, { marker, sourceOrder })
+  }
+  return [...markers.values()]
+    .sort((left, right) => Date.parse(left.marker.time) - Date.parse(right.marker.time)
+      || left.sourceOrder - right.sourceOrder || left.marker.id.localeCompare(right.marker.id))
+    .map(({ marker }) => marker)
 }
 
 function markersForHoverContext(): KlineMarker[] {
@@ -1748,7 +1745,6 @@ defineExpose({
     data-testid="kline-shell"
     :data-subing-volume-tier-mark-count="volumeTierMarkCount"
     :data-subing-volume-tiers="subingVolumeTiers"
-    :data-alert-marker-count="alertMarkers.length"
     :data-macd-point-count="macdPointCount"
     :style="workstationPanes ? { height: `calc(clamp(360px, 55vh, 660px) + ${workstationPanes.reduce((n, p) => n + p.height, 0)}px)`, minHeight: 0 } : undefined"
     :data-boll-point-count="bollPointCount"

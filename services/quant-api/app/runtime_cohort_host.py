@@ -460,7 +460,6 @@ class CohortHost(FaultRecoveryHost):
                 )
         marker_names = {
             "live": "market-runtime-enabled",
-            "alert": "alert-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
             "weekly-audit": "weekly-audit-enabled",
             "home-projection": "home-projection-enabled",
@@ -482,7 +481,6 @@ class CohortHost(FaultRecoveryHost):
             "api",
             "web",
             "live",
-            "alert",
             "reference-worker",
             "market-feed",
             *sorted(OPTIONAL_CONTINUOUS),
@@ -495,15 +493,6 @@ class CohortHost(FaultRecoveryHost):
                 continue
             env = dict(os.environ)
             b = new.services[service]
-            previous_payload = plistlib.loads(
-                bytes.fromhex(plan["installed"][service]["plist_hex"])
-            )
-            # Only the existing private config path is copied; no secret enters the plan.
-            notification_path = previous_payload["EnvironmentVariables"].get(
-                "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"
-            )
-            if notification_path:
-                env["GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"] = notification_path
             env.update(
                 GUIYI_PROJECT_ROOT=b.root,
                 GUIYI_RUNTIME_COMMIT=b.commit,
@@ -525,8 +514,7 @@ class CohortHost(FaultRecoveryHost):
                     env=env,
                     capture_output=True,
                     text=True,
-                    # Full scoped Alert replay runs before the downtime budget.
-                    timeout=600 if service == "alert" else 120,
+                    timeout=120,
                     check=False,
                 )
                 value = json.loads(result.stdout.strip().splitlines()[-1])
@@ -656,7 +644,7 @@ class CohortHost(FaultRecoveryHost):
         self.session_proof()
         progress = {
             name: observation_progress(name)
-            for name in ("market-feed", "live", "alert", "reference-worker")
+            for name in ("market-feed", "live", "reference-worker")
         }
         require(
             all(

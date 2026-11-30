@@ -66,7 +66,7 @@ def build(redis, *, phase, subscription=True):
     source = ObservationStream(redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('audit', day, cursor='0-0')
     store = RedisLiveStore(redis)
     if subscription:
         store.set_subscriptions(day, {'rb': 'RB2505'})
@@ -128,7 +128,7 @@ def test_rest_catalog_contract_drift_remains_blocked(isolated_redis):
     service, source, completed, store, bar = build(isolated_redis, phase=MarketPhase.CLOSED)
     store.set_subscriptions(bar.trading_day, {'rb': 'RB2510'})
     assert service.poll(bar.bar_end - timedelta(minutes=10)) == 'LIVE_RANK1_CATALOG_CONFLICT'
-    assert source.cursor('live', bar.trading_day) == completed.cursor('alert', bar.trading_day) == '0-0'
+    assert source.cursor('live', bar.trading_day) == completed.cursor('audit', bar.trading_day) == '0-0'
     assert completed.tail(bar.trading_day) == '0-0'
 
 
@@ -154,12 +154,12 @@ def test_cleaned_closed_restart_requires_every_existing_consumer_drained(isolate
     if reference_lagging:
         identity = completed.append(ObservationEnvelope('completed-reference-pending', day, bar.bar_end,
             'live:bar:rb:1m', _bar_payload(bar, contract='RB2505'), True))
-        completed.ack('alert', day, expected_cursor='0-0', next_id=identity)
+        completed.ack('audit', day, expected_cursor='0-0', next_id=identity)
     service._phase_resolver.phases['rb'] = replace(service._phase_resolver.phases['rb'],
         next_session_start=now + timedelta(hours=1))
     service.closed_cleanup_evidence = lambda *_: dict(trading_day=day.isoformat(), cleanup_verified=True,
         cleanup_checked_at=now.isoformat(), evidence_kind='retained')
-    before = (source.cursor('live', day), completed.cursor('alert', day), completed.cursor('reference', day))
+    before = (source.cursor('live', day), completed.cursor('audit', day), completed.cursor('reference', day))
     if reference_lagging:
         assert service.poll(now) == 'OBSERVATION_CLEANUP_UNPROVEN'
         assert service.closed_cleaned_proof is None
@@ -170,7 +170,7 @@ def test_cleaned_closed_restart_requires_every_existing_consumer_drained(isolate
         assert store.heartbeat()['available'] is True
     assert store.subscriptions(day) is None
     assert service._provider is None
-    assert before == (source.cursor('live', day), completed.cursor('alert', day), completed.cursor('reference', day))
+    assert before == (source.cursor('live', day), completed.cursor('audit', day), completed.cursor('reference', day))
 
 
 @pytest.mark.parametrize('kind', ['feed', 'live'])
@@ -193,7 +193,7 @@ def test_closed_cleanup_proof_is_revalidated_after_every_poll(isolated_redis, tm
         source = ObservationStream(isolated_redis, kind='source')
         source.initialize('live', day, cursor='0-0')
         completed = ObservationStream(isolated_redis, kind='completed')
-        completed.initialize('alert', day, cursor='0-0')
+        completed.initialize('audit', day, cursor='0-0')
         store = FeedLiveStore(isolated_redis)
         service = MarketFeedService(source_stream=source, store=store, operational_products=('rb',),
             phase_resolver=FakePhases({'rb': phase}), dominant_source=FakeDominants({('rb', day): 'RB2505'}),
@@ -229,7 +229,7 @@ def test_closed_cleanup_proof_is_revalidated_after_every_poll(isolated_redis, tm
         else:
             identity = completed.append(ObservationEnvelope('new-reference-pending', day, bar.bar_end,
                 'live:bar:rb:1m', _bar_payload(bar, contract='RB2505'), True))
-            completed.ack('alert', day, expected_cursor='0-0', next_id=identity)
+            completed.ack('audit', day, expected_cursor='0-0', next_id=identity)
     assert service.poll(now + timedelta(seconds=1)) is not None
     assert service.closed_cleaned_proof is None
     assert service._available is False

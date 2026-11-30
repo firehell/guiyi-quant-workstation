@@ -428,7 +428,7 @@ def test_native_no_parked_label_or_stale_owner_shortcut(
 def test_native_control_proof_freezes_request_and_generation(tmp_path):
     _, source, _, _, _, _ = fixture(tmp_path)
     current = native(tmp_path)
-    for service in ("market-feed", "live", "alert", "reference-worker", "api", "web"):
+    for service in ("market-feed", "live", "reference-worker", "api", "web"):
         _write(
             tmp_path / (service + ".handover.json"),
             {
@@ -609,7 +609,6 @@ def test_native_startup_uses_only_native_source_and_completed_registrations(
         def __init__(self):
             self.values = {
                 "live:observations:registered:source:live": day.isoformat(),
-                "live:observations:registered:completed:alert": day.isoformat(),
                 "live:observations:registered:completed:reference": day.isoformat(),
             }
 
@@ -713,7 +712,7 @@ def test_resume_releases_kernel_owner_locks_before_cancelling_parked_process(
 
     monkeypatch.setattr(m, "cancel_drain", cancel)
     current.resume_consumers(source, audit, lambda: None)
-    assert results == ["resumed"] * 5
+    assert results == ["resumed"] * (len(m.CONTINUOUS) - 1)
 
 
 def test_cli_errors_never_echo_private_exception(tmp_path, monkeypatch, capsys):
@@ -1279,7 +1278,6 @@ def protected_native(tmp_path):
     )
     markers = (
         "market-runtime-enabled",
-        "alert-runtime-enabled",
         "reference-worker-enabled",
         "weekly-audit-enabled",
     )
@@ -1984,7 +1982,7 @@ def test_native_intake_halt_requires_current_parked_owners_and_complete_current_
         if str(path).endswith("state.json") and "cohort-attempts" in str(path):
             value = deepcopy(value)
             value["effects"]["drain"]["progress"] = {
-                name: {} for name in ("market-feed", "live", "alert")
+                name: {} for name in ("market-feed", "live")
             }
         return raw, value
 

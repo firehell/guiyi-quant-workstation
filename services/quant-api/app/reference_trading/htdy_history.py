@@ -8,7 +8,7 @@ from hashlib import sha256
 import json
 from threading import Lock
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.market_data.domain import BarFrequency, CanonicalBar
 from app.market_data.market_read_service import MarketReadWindow
 from guiyi_quant.reference_trading import (

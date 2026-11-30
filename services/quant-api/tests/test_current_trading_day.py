@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 import pytest
 
-from app.alerts.current_trading_day import (
+from app.market_data.current_trading_day import (
     CurrentTradingDayStatus,
     resolve_current_trading_day,
 )

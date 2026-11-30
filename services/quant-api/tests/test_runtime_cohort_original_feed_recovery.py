@@ -112,7 +112,7 @@ def original_fixture(tmp_path, monkeypatch, *, new_ready_timeout=False):
             "owners": {},
             "progress": {
                 name: {"2026-10-25": {"cursor": "1-0", "tail": "1-0"}}
-                for name in ("market-feed", "live", "alert")
+                for name in ("market-feed", "live")
             },
             "reference_receiving_handover": {},
         },
