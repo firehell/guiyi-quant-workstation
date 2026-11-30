@@ -6,6 +6,8 @@ import NewowPublicPatternsPanel from '@/components/market/detail/newow/NewowPubl
 import { buildNewowPatternGeometry, type PatternChoice } from '@/utils/newowPatternDisplay'
 import type { NewowProductChartBar } from '@/components/market/detail/newow/newowProductChartPrimitives'
 import FreeChartStage from '@/components/market/detail/free/FreeChartStage.vue'
+import SubingAlertLayer from '@/components/market/detail/subing/SubingAlertLayer.vue'
+import { supportsSubingAlertLayer } from '@/utils/marketDetailRoute'
 import { rangeDetectorStatusText } from '@/utils/rangeDetectorStatus'
 import { useRangeDetectorOverlayWarmup } from '@/composables/useRangeDetectorOverlayWarmup'
 import { formatChartTimeInShanghai } from '@/utils/barTime'
@@ -34,8 +36,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   'focus-resolved': [focusBarEnd: string]
   updatePreferences: [preferences: FreeDetailPreferences]
+  toggleSubingAlerts: []
 }>()
 
+const subingAlerts = ref<InstanceType<typeof SubingAlertLayer> | null>(null)
+defineExpose({ openHistory: () => subingAlerts.value?.openHistory() })
 const optionalEmaIndicators = ref<OptionalEmaIndicatorId[]>([...props.preferences.optionalEmaIndicators])
 const sourceIdentity = computed(() => [props.identity.seriesKind, props.identity.symbol, props.identity.contract ?? '', props.identity.frequency].join(':'))
 const showPatterns = ref(false)
@@ -173,6 +178,8 @@ function loadEarlier() { void props.loadEarlier() }
       </button>
       <button class="indicator-chip indicator-chip--range" :class="{ 'indicator-chip--active': showDynamicRange }"
         type="button" :aria-pressed="showDynamicRange" @click="showDynamicRange = !showDynamicRange">震荡／趋势 <span v-if="showDynamicRange">✓</span></button>
+      <button class="indicator-chip indicator-chip--subing" :class="{ 'indicator-chip--active': identity.showSubingAlerts }"
+        type="button" :aria-pressed="Boolean(identity.showSubingAlerts)" @click="emit('toggleSubingAlerts')">苏冰预警</button>
     </div>
     <slot name="chart-toolbar" />
     </div>
@@ -186,6 +193,8 @@ function loadEarlier() { void props.loadEarlier() }
     </p>
     <NewowPublicPatternsPanel v-if="showPatterns" :bars="patternBars" :period="identity.frequency" :window-key="patternWindowKey" @select="patternSelection = $event" @preview="patternSelection = $event" @clear="patternSelection = null" />
     <p v-if="identityWarning" class="free-workspace__hint" role="status">{{ identityWarning }}</p>
+    <p v-if="identity.showSubingAlerts && !supportsSubingAlertLayer(identity.seriesKind, identity.frequency)"
+      class="free-workspace__hint" role="status">苏冰预警不支持当前周期或指定合约，行情与当前周期已保留。</p>
     <p v-if="showRangeDetector" class="free-workspace__hint" role="status">{{ rangeDetectorStatusText(rangeWarmup.status.value, rangeCount) }} 历史图形参考；加载更早数据可能修订箱体。</p>
     <p v-if="activeBar" class="free-workspace__hint" role="status">
       活动 K 线 · {{ formatChartTimeInShanghai(activeBar.time) }}
@@ -202,7 +211,8 @@ function loadEarlier() { void props.loadEarlier() }
         </tbody>
       </table>
     </details>
-    <div class="free-workspace__chart-surface">
+    <SubingAlertLayer ref="subingAlerts" :identity="identity" :bars="bars" :mutation="mutation"
+      :has-more-before="hasMoreBefore" :load-earlier="props.loadEarlier" v-slot="{ markers, focus, requestId }">
     <FreeChartStage
       :bars="bars"
       :active-bar="activeBar"
@@ -217,18 +227,20 @@ function loadEarlier() { void props.loadEarlier() }
       :range-detector-source-identity="sourceIdentity"
       :range-detector-anchor-time="rangeWarmup.anchorTime.value"
       :identity-key="sourceIdentity"
-      :focus-bar-end="identity.focusBarEnd"
+      :focus-bar-end="identity.focusBarEnd ?? focus"
+      :focus-request-id="requestId"
+      :markers="markers"
       @focus-resolved="emit('focus-resolved', $event)"
       @load-earlier="loadEarlier"
       @visible-from-change="visibleFrom = $event"
       @range-detector-result="rangeCount = $event.count"
     />
-    </div>
+    </SubingAlertLayer>
   </section>
 </template>
 
 <style scoped>
-.free-workspace { display: grid; gap: var(--gy-space-4); }
+.free-workspace { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gy-space-4); }
 .free-workspace__indicators { display: flex; align-items: center; gap: var(--gy-space-2); min-height: 48px; padding: 6px 10px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); }
 .free-workspace__indicators-title { margin-right: 2px; color: var(--gy-text-primary); font-weight: 650; }
 .indicator-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-sm); color: var(--gy-text-secondary); background: var(--gy-bg-panel); cursor: pointer; font: inherit; font-size: var(--gy-font-size-sm); transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease; }
@@ -243,6 +255,7 @@ function loadEarlier() { void props.loadEarlier() }
 .indicator-chip--ema60 { --indicator-color: #7c3aed; }
 .indicator-chip--patterns { --indicator-color: #15803d; }
 .indicator-chip--range { --indicator-color: #2563eb; }
+.indicator-chip--subing { --indicator-color: var(--gy-chart-ema, #f59e0b); }
 @media (max-width: 640px) { .free-workspace__indicators { align-items: flex-start; flex-wrap: wrap; } .free-workspace__indicators-title { width: 100%; } }
 .free-workspace__hint { margin: 0; color: var(--gy-text-muted); font-size: var(--gy-font-size-sm); }
 </style>

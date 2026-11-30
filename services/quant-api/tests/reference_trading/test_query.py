@@ -52,6 +52,37 @@ def test_sql_page_preserves_old_snapshot_and_cutoff_without_future_exit() -> Non
     assert initial.items[0].entry_trading_day < date(2026, 9, 20)
 
 
+def test_chart_reads_closed_returns_only_for_matching_actions_in_the_requested_archive_snapshot(monkeypatch):
+    repository, factory, stream, revision, manifest, seed = _seed_repository()
+    repository.commit_batch(seed, _open_batch(stream, revision, manifest, seed))
+    token, _ = repository.load_checkpoint(stream.stream_id, revision)
+    repository.publish_revision(stream.stream_id, revision, token.row_version, _digest(manifest))
+    monkeypatch.setattr(HistoricalReferenceQuery, "_registered", staticmethod(lambda _row: True))
+    query = HistoricalReferenceQuery(factory)
+    window = {"since": date(2026, 9, 20), "through": date(2026, 9, 20),
+              "cutoff": datetime(2026, 9, 20, 7, tzinfo=UTC)}
+
+    def snapshot():
+        with factory() as session, readonly_transaction(session):
+            saved_window = {**window, "since": date(2026, 9, 19)}
+            return query._snapshot(session, query._resolve(session, stream.stream_id), encoded=None, **saved_window)[1]
+
+    prior = snapshot()
+    token, _ = repository.load_checkpoint(stream.stream_id, revision)
+    repository.commit_batch(token, _close_batch(repository, stream, revision, manifest, token))
+    args = {"exit_ids": ["clear-1", "unknown"], **window}
+    assert query.closed_trades_for_chart(stream.stream_id, snapshot_token=prior, **args) == []
+    current = snapshot()
+    (trade,) = query.closed_trades_for_chart(stream.stream_id, snapshot_token=current, **args)
+    with pytest.raises(QueryConflict, match="SNAPSHOT_CONFLICT"):
+        query.closed_trades_for_chart(
+            stream.stream_id, snapshot_token=current, **{**args, "through": date(2026, 9, 21)},
+        )
+    assert (trade["exit_signal_id"], trade["strategy_code"], trade["calculation_segment_id"]) == ("clear-1", "trend", "calc-1")
+    assert Decimal(trade["reference_return_pct"]) > 0
+    assert trade["exit_bar_end"] == window["cutoff"].isoformat()
+
+
 def test_historical_page_preserves_closed_trade_as_initial_before_window() -> None:
     repository, factory, stream, revision, manifest, seed = _seed_repository()
     repository.commit_batch(seed, _open_batch(stream, revision, manifest, seed))

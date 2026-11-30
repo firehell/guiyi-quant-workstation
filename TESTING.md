@@ -1,5 +1,15 @@
 # 测试与验证命令
 
+## V2 工作站集成
+
+在干净的集成工作树准备锁定依赖后，运行 `scripts/ops/check-workstation-integration.sh`。
+脚本核对已安装的 API/Core 版本，并执行 Newow、Plus、Runtime 和 Web 回归。
+应用版本调整后可用 `uv sync --locked --offline --reinstall-package quant-api --project services/quant-api` 刷新可编辑安装的版本。
+Redis 写入测试须另用本次新建的临时实例。
+发布验证设置 `GUIYI_ISOLATED_MIGRATION_DATABASE_URL` 指向独立测试库，再加 `--release`。
+该模式补跑 PostgreSQL 合同、Web 锁与正式构建、桌面浏览器回归和 API 制品构建。
+正式发布树的 Core wheel 与现场运行按 [部署合同](deploy/README.md#休市窗口整组发布) 校验。
+
 Web 支持范围见 [开发规范](docs/DEVELOPMENT.md#web-支持与验收范围)：仅验收 PC 浏览器显示与交互。以下浏览器命令按桌面用例选择；既有移动视口用例和历史截图不再作为必验项或交付阻断。
 
 ## HTDY 60分钟离线执行规则

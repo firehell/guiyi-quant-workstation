@@ -22,7 +22,7 @@ test('rejects the retired Trend view and preserves SuBing focus', () => {
   }), {
     kind: 'valid',
     identity: {
-      view: 'subing', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
+      view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
       focusBarEnd: '2026-09-02T02:45:00Z',
     },
   })
@@ -161,7 +161,7 @@ test('events enter their exact view and bar', () => {
     bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
     rule_code: 'subing_ths_alert_15m_v1', result_codes: ['sell'],
   }), {
-    view: 'subing', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
+    view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
     focusBarEnd: '2026-09-02T02:45:00Z',
   })
 })

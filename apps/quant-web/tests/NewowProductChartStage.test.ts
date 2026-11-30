@@ -1274,6 +1274,8 @@ function findNode(node: TestNode, match: (candidate: TestNode) => boolean): Test
   return undefined
 }
 function findCheckbox(root: TestNode, label: string): TestNode | undefined {
+  const named = findNode(root, node => node.type === 'input' && node.props['aria-label'] === label)
+  if (named) return named
   const wrapper = findNode(root, node => node.type === 'label' && textContent(node) === label)
   return wrapper && findNode(wrapper, node => node.type === 'input')
 }

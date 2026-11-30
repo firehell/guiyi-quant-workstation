@@ -118,7 +118,7 @@ test('real candidate covers AU/JM Newow weekly, AU seven-frequency Free and week
 test('real candidate keeps an explicit JM SuBing long-window gap and Newow callouts inside the chart', async ({ page }, testInfo) => {
   const response = await page.request.get('/api/v1/market/jm/subing/reference?since=2025-09-15&through=2026-09-14')
   await page.goto('/market/chart?symbol=jm&view=subing')
-  await expect(page.locator('[data-detail-workspace="subing"]')).toBeVisible()
+  await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
   expect(response.status()).toBe(409)
   const body = await response.json()
   expect(body.detail.code).toBe('SUBING_REFERENCE_DATA_UNAVAILABLE')

@@ -27,7 +27,7 @@ test('model uses the physical old contract and keeps empty plus pending open ind
   assert.equal(state.rows[0]?.account, '苏冰独立 Paper 模型账本')
   const link = activityChartLink(state.rows[0]!)
   assert.equal(link.query.contract, 'JM2701')
-  assert.equal(link.query.view, 'subing')
+  assert.equal(link.query.view, 'free')
   assert.equal(link.query.series_kind, 'contract')
 })
 

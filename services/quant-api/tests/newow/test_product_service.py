@@ -607,6 +607,21 @@ def test_chart_does_not_call_reference_or_auxiliary(monkeypatch, product_cases):
     assert reader.loads[-1].performance_since == reader.loads[-1].since
 
 
+@pytest.mark.parametrize("strategy", ["trend", "oscillation", "main_rise"])
+def test_chart_reference_returns_match_the_strategy_records_even_when_build_is_outside_view(product_cases, strategy):
+    service, _reader, build, clear = _service(product_cases, strategy=strategy)
+    request = ProductServiceQuery("rb", strategy, "1d", as_of=clear.bar_end, chart_limit=1)
+    assert service.query(request).chart.value.closed_trades == ()
+    chart = service.query(replace(request, chart_reference_trades=True)).chart.value
+    assert chart.bars[-1].bar.bar_end == clear.bar_end
+    ref = service.query(ProductServiceQuery(
+        "rb", strategy, "1d", as_of=clear.bar_end, section=ProductSection.REFERENCE,
+        performance_since=build.trading_day, performance_through=clear.trading_day,
+    )).reference.value
+    expected = next(trade for trade in ref.items if trade.exit_signal_id == clear.signal_id)
+    assert chart.closed_trades == (replace(expected, statistics_membership=None),)
+
+
 def test_chart_authenticates_full_lifecycle_before_applying_small_limit(product_cases):
     reader, _query, fake = product_cases.paged_reader(
         prefix_bars=36, page_size=20, frequency="1d"

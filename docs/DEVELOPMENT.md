@@ -52,10 +52,10 @@ owner 控制任务、架构与节奏，Codex 负责定位、实现、必要验�
 
   | 版本线 | 职责 | 版本来源 |
   | --- | --- | --- |
-  | 应用 `v1.x` | 工作站 Web、API、安装与运行控制器。应用发布锁定本次集成的组件版本，正式部署另记录运行 commit 与代次。 | [APP_VERSION](../services/quant-api/app/version.py) |
+  | 应用 `v2.x` | 工作站 Web、API、安装与运行控制器。应用发布锁定本次集成的组件版本，正式部署另记录运行 commit 与代次。 | [APP_VERSION](../services/quant-api/app/version.py) |
   | Market Foundation | 米筐接入、Calendar、Session、主力映射、Canonical、Catalog、统一读数、Tick/Live 与盘后行情归档。维护独立组件 tag。 | [MARKET_RELEASE_VERSION](../services/quant-api/app/market_version.py) |
   | Quant Core | 通用指标、Compute Registry 和计算执行。API 由发行记录与消费锁选择精确 wheel。策略专属公式继续各自管理语义版本。 | [Core 包版本](../packages/quant-core/pyproject.toml) · [API 消费锁](../services/quant-api/quant-core-release.toml) |
-  | Strategy Center | 策略目录、领域只读适配和策略工作台。组件 tag 记录精确源码，工作站随正常应用构建集成。 | [组件版本](../services/quant-api/app/strategy_center/catalog.py) |
+  | Strategy Center | 策略目录、领域只读适配和策略工作台。组件 tag 记录精确源码，工作站随正常应用构建集成。 | [组件版本](../services/quant-api/app/services/strategy_center/catalog.py) |
   | Backtest Center | Plus 历史研究 Run、增量续跑、逐笔回放及实验。组件 tag 记录精确源码，工作站随应用构建集成。 | [组件版本](../services/quant-api/app/backtest_center/__init__.py) |
   | Simulation Center | SimNow 账户只读证据、模拟交易工作台、隔离的火天大有执行验收。组件 tag 记录精确源码，工作站随应用构建集成。 | [组件版本](../services/quant-api/app/simulation_center/__init__.py) |
   | Trade Journal Center | 交易计划、执行案例、复盘和已保存的来源证据。组件 tag 记录精确源码，工作站随应用构建集成。 | [组件版本](../services/quant-api/app/trade_journal/__init__.py) |

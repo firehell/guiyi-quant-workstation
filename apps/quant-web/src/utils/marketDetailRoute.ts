@@ -1,6 +1,6 @@
 import { isRecordingTradingDay, newowRecordingWindow } from './newowRecording.ts'
 import { parseHomeContext } from './newowHomeContext.ts'
-import { MARKET_FREQUENCIES, type AlertEvent, type MarketFrequency } from '../types/market.ts'
+import { MARKET_FREQUENCIES, SUBING_FREQUENCIES, type AlertEvent, type MarketFrequency } from '../types/market.ts'
 import {
   MARKET_DETAIL_VIEWS,
   NEWOW_FREQUENCIES,
@@ -28,11 +28,15 @@ import { isHtdyAlertEvent } from './alertRules.ts'
 const SERIES_KINDS = new Set<DetailSeriesKind>(['actual_dominant', 'contract'])
 const FREQUENCIES = new Set<MarketFrequency>(MARKET_FREQUENCIES)
 const NEWOW_FREQUENCY_SET = new Set<MarketFrequency>(NEWOW_FREQUENCIES)
-const SUBING_FREQUENCY_SET = new Set<MarketFrequency>(['5m', '15m', '30m', '60m', '1d', '1w'])
+const SUBING_FREQUENCY_SET = new Set<MarketFrequency>(SUBING_FREQUENCIES)
 const NEWOW_STRATEGY_SET = new Set<string>(NEWOW_STRATEGIES)
 const FIXED_IDENTITIES: Record<Extract<MarketDetailView, 'trend' | 'subing'>, Pick<MarketDetailIdentity, 'seriesKind' | 'frequency'>> = {
   trend: { seriesKind: 'actual_dominant', frequency: '1d' },
   subing: { seriesKind: 'actual_dominant', frequency: '15m' },
+}
+
+export function supportsSubingAlertLayer(seriesKind: DetailSeriesKind, frequency: MarketFrequency): boolean {
+  return seriesKind === 'actual_dominant' && SUBING_FREQUENCY_SET.has(frequency)
 }
 
 export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDetailRouteResult {
@@ -42,10 +46,16 @@ export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDe
     delete query.focus_bar_end
   }
   const omittedView = query.view === undefined
-  const viewValue = omittedView ? (query.overlay === 'htdy' ? 'htdy' : 'free') : scalar(query.view)
+  const requestedView = omittedView ? (query.overlay === 'htdy' ? 'htdy' : 'free') : scalar(query.view)
   const symbol = normalizeSymbol(query.symbol)
-  if (viewValue === undefined || viewValue === 'trend' || !isView(viewValue)) return invalid('DETAIL_VIEW_UNKNOWN', symbol, null)
+  if (requestedView === undefined || requestedView === 'trend' || !isView(requestedView)) return invalid('DETAIL_VIEW_UNKNOWN', symbol, null)
   if (!symbol) return invalid('DETAIL_SYMBOL_INVALID', null, null)
+  const legacySubing = requestedView === 'subing'
+  const viewValue = legacySubing ? 'free' : requestedView
+  if (query.subing_alerts !== undefined && (viewValue !== 'free' || query.subing_alerts !== '1')) {
+    return invalid('DETAIL_SUBING_IDENTITY_INVALID', symbol, recoveryFor(viewValue, symbol))
+  }
+  const showSubingAlerts = legacySubing || query.subing_alerts === '1'
 
   if (query.overlay !== undefined && query.overlay !== (viewValue === 'htdy' ? 'htdy' : 'none')) {
     return invalid('DETAIL_OVERLAY_INVALID', symbol, recoveryFor(viewValue, symbol))
@@ -82,7 +92,7 @@ export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDe
     return invalid('DETAIL_NEWOW_IDENTITY_INVALID', symbol, recoveryFor(viewValue, symbol))
   }
 
-  const fixed = viewValue === 'subing' ? FIXED_IDENTITIES.subing : null
+  const fixed = legacySubing ? FIXED_IDENTITIES.subing : null
   const seriesKind = query.series_kind === undefined && (fixed || isNewow)
     ? fixed?.seriesKind ?? 'actual_dominant'
     : parseSeriesKind(query.series_kind)
@@ -96,15 +106,15 @@ export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDe
   if (seriesKind === 'contract') {
     const contract = normalizeContract(rawContract)
     if (!contract || contract.replace(/\d+$/, '').toLowerCase() !== symbol) return invalid('DETAIL_CONTRACT_REQUIRED', symbol, recoveryFor(viewValue, symbol))
-    if (hasFocus(query) && !allowsFocus(viewValue, seriesKind, frequency)) {
+    if (hasFocus(query) && !allowsFocus(viewValue, seriesKind, frequency, showSubingAlerts)) {
       return invalid('DETAIL_FOCUS_INVALID', symbol, recoveryFor(viewValue, symbol))
     }
     if (query.home_context !== undefined) return invalid('DETAIL_HOME_CONTEXT_INVALID', symbol, recoveryFor(viewValue, symbol))
-    const result = valid(viewValue, symbol, seriesKind, frequency, contract, query.focus_bar_end, strategy ?? undefined)
+    const result = valid(viewValue, symbol, seriesKind, frequency, contract, query.focus_bar_end, strategy ?? undefined, showSubingAlerts)
     return applyNewowOptions(result, query)
   }
   if (query.contract !== undefined) return invalid('DETAIL_SERIES_KIND_INVALID', symbol, recoveryFor(viewValue, symbol))
-  const result = valid(viewValue, symbol, seriesKind, frequency, undefined, query.focus_bar_end, strategy ?? undefined)
+  const result = valid(viewValue, symbol, seriesKind, frequency, undefined, query.focus_bar_end, strategy ?? undefined, showSubingAlerts)
   if (result.kind === 'valid' && query.home_context !== undefined) {
     const context = viewValue === 'newow' ? parseHomeContext(query.home_context,result.identity) : null
     if (!context) return invalid('DETAIL_HOME_CONTEXT_INVALID',symbol,recoveryFor(viewValue,symbol))
@@ -126,12 +136,15 @@ function applyNewowOptions(result: MarketDetailRouteResult, query: Record<string
 }
 
 export function serializeMarketDetailIdentity(identity: MarketDetailIdentity): Record<string, string | undefined> {
-  const focusBarEnd = allowsFocus(identity.view, identity.seriesKind, identity.frequency)
+  const view = identity.view === 'subing' ? 'free' : identity.view
+  const showSubingAlerts = identity.view === 'subing' || (view === 'free' && identity.showSubingAlerts)
+  const focusBarEnd = allowsFocus(view, identity.seriesKind, identity.frequency, showSubingAlerts)
     && isIsoInstant(identity.focusBarEnd)
     ? identity.focusBarEnd
     : undefined
   return {
-    view: identity.view,
+    view,
+    ...(showSubingAlerts ? { subing_alerts: '1' } : {}),
     symbol: identity.symbol,
     ...(identity.view === 'newow' ? { strategy: identity.strategy, ...(identity.newowSource ? { newow_source: identity.newowSource } : {}), ...(identity.newowTest ? { newow_test: identity.newowTest } : {}), ...(identity.newowMode ? { newow_mode: identity.newowMode } : {}) } : {}),
     ...(identity.view === 'newow' && identity.newowSource === 'canonical-recompute'
@@ -159,7 +172,9 @@ export function resolveViewSwitchIdentity(
     : target === 'newow' ? { seriesKind: 'actual_dominant' as const, frequency: '1d' as const }
     : target === 'subing' ? FIXED_IDENTITIES.subing
     : { ...restore[target], seriesKind: 'actual_dominant' as const }
-  if (target !== 'newow') return { view: target, symbol, ...chart }
+  if (target === 'subing') return { view: 'free', symbol, ...chart, showSubingAlerts: true }
+  if (target !== 'newow') return { view: target, symbol, ...chart,
+    ...(target === 'free' && previousChart?.showSubingAlerts ? { showSubingAlerts: true as const } : {}) }
   const saved = previousChart?.view === 'newow' ? previousChart : restore.newow
   return {
     view: 'newow', symbol, ...chart, strategy: view === 'trend' ? 'trend' : saved.strategy ?? 'trend',
@@ -176,7 +191,7 @@ export function marketDetailEventIdentity(event: AlertEvent): MarketDetailIdenti
     }
   }
   return {
-    view: 'subing', symbol: event.symbol, seriesKind: 'actual_dominant',
+    view: 'free', showSubingAlerts: true, symbol: event.symbol, seriesKind: 'actual_dominant',
     frequency: event.frequency, focusBarEnd: event.bar_end,
   }
 }
@@ -189,16 +204,18 @@ function valid(
   contract: string | undefined,
   focus: unknown,
   strategy?: NewowStrategy,
+  showSubingAlerts = false,
 ): MarketDetailRouteResult {
   if (focus !== undefined) {
     const focusBarEnd = scalar(focus)
-    if (!allowsFocus(view, seriesKind, frequency) || !isIsoInstant(focusBarEnd)) {
+    if (!allowsFocus(view, seriesKind, frequency, showSubingAlerts) || !isIsoInstant(focusBarEnd)) {
       return invalid('DETAIL_FOCUS_INVALID', symbol, recoveryFor(view, symbol))
     }
     return {
       kind: 'valid',
       identity: {
         view, symbol, seriesKind, frequency, focusBarEnd,
+        ...(showSubingAlerts ? { showSubingAlerts: true as const } : {}),
         ...(strategy ? { strategy } : {}),
         ...(contract ? { contract } : {}),
       },
@@ -206,7 +223,8 @@ function valid(
   }
   return {
     kind: 'valid',
-    identity: { view, symbol, seriesKind, frequency, ...(strategy ? { strategy } : {}), ...(contract ? { contract } : {}) },
+    identity: { view, symbol, seriesKind, frequency, ...(strategy ? { strategy } : {}), ...(contract ? { contract } : {}),
+      ...(showSubingAlerts ? { showSubingAlerts: true as const } : {}) },
   }
 }
 
@@ -270,10 +288,9 @@ function hasFocus(query: Record<string, unknown>): boolean {
   return query.focus_bar_end !== undefined
 }
 
-function allowsFocus(view: MarketDetailView, seriesKind: DetailSeriesKind, frequency: MarketFrequency): boolean {
-  return (view === 'free' && seriesKind === 'actual_dominant' && frequency === '15m')
+function allowsFocus(view: MarketDetailView, seriesKind: DetailSeriesKind, frequency: MarketFrequency, showSubingAlerts = false): boolean {
+  return (view === 'free' && seriesKind === 'actual_dominant' && (frequency === '15m' || (showSubingAlerts && supportsSubingAlertLayer(seriesKind, frequency))))
     || (view === 'htdy' && seriesKind === 'actual_dominant')
-    || (view === 'subing' && seriesKind === 'actual_dominant' && SUBING_FREQUENCY_SET.has(frequency))
     || (view === 'trend' && seriesKind === 'actual_dominant' && frequency === '1d')
     || (view === 'newow' && seriesKind === 'actual_dominant' && NEWOW_FREQUENCY_SET.has(frequency))
 }

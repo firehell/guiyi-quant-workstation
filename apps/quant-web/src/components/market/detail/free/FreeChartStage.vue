@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import type { DynamicRangeDisplay } from '@/utils/dynamicRange'
 import type { PatternGeometry } from '@/utils/newowPatternDisplay'
-import { computed } from 'vue'
-
 import MarketKlineStage from '@/components/market/detail/MarketKlineStage.vue'
 import type { BarData, KlineMarker, MainIndicatorId, SeriesKind } from '@/types/market'
 import type { MarketSeriesMutation } from '@/composables/useMarketSeries'
-import { markersForDetailView } from '@/utils/marketDetailMarkers'
 
 const props = withDefaults(defineProps<{
   hasMoreBefore?: boolean; loadingBefore?: boolean; historyError?: string | null
@@ -24,7 +21,8 @@ const props = withDefaults(defineProps<{
   rangeDetectorAnchorTime: string | null
   identityKey: string
   focusBarEnd?: string | null
-  markers?: readonly KlineMarker[]
+  focusRequestId?: number
+  markers?: KlineMarker[]
 }>(), { markers: () => [] })
 const emit = defineEmits<{
   'visible-from-change': [time: string | null]
@@ -33,7 +31,6 @@ const emit = defineEmits<{
   loadEarlier: []
   'focus-resolved': [focusBarEnd: string]
 }>()
-const freeMarkers = computed(() => markersForDetailView('free', props.markers))
 </script>
 
 <template>
@@ -52,7 +49,9 @@ const freeMarkers = computed(() => markersForDetailView('free', props.markers))
     :range-detector-anchor-time="rangeDetectorAnchorTime"
     :identity-key="identityKey"
     :focus-bar-end="focusBarEnd"
-    :markers="freeMarkers"
+    :focus-request-id="focusRequestId"
+    :markers="props.markers"
+    :marker-selection-enabled="false"
     @load-earlier="emit('loadEarlier')"
     @focus-resolved="emit('focus-resolved', $event)"
     @visible-from-change="emit('visible-from-change', $event)"
