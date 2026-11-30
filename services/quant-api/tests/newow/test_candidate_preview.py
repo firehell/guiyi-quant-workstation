@@ -807,3 +807,29 @@ def test_current_chart_resolver_uses_preview_clock_without_injected_as_of(previe
         assert invalid.status_code == 422
         assert invalid.json()["detail"]["code"] == "NEWOW_INVALID_QUERY"
         assert seen == []
+
+
+def test_minute_session_preview_enforces_symbol_and_cutoff(preview, monkeypatch):
+    from datetime import timedelta
+    from app.market_data.aggregation import SessionWindow
+
+    class Calendar:
+        def calendar_day_facts(self, *, symbol, since, through):
+            return ((since, True),)
+
+        def previous_trading_day(self, symbol, day):
+            return day - timedelta(days=1)
+
+        def session_windows(self, *, symbol, trading_day):
+            start = datetime(trading_day.year, trading_day.month, trading_day.day, 1, tzinfo=UTC)
+            return (SessionWindow(start, start + timedelta(hours=1)),)
+
+    monkeypatch.setattr("app.api.market.build_market_data_service", lambda _: Calendar())
+    monkeypatch.setenv("GUIYI_AU_PERIOD_PREVIEW", "1")
+    client = TestClient(preview[0])
+    path = "/api/v1/market/minute-session"
+    assert client.get(path, params={"symbol": "rb", "trading_day": "2026-09-03"}).status_code == 403
+    assert client.get(path, params={"symbol": "au", "trading_day": "2026-09-03"}).status_code == 200
+    after = client.get(path, params={"symbol": "au", "trading_day": "2026-09-04"})
+    assert after.status_code == 409
+    assert after.json()["detail"]["code"] == "TRADING_DAY_UNAVAILABLE"

@@ -380,3 +380,27 @@ def test_midnight_missing_intermediate_calendar_cannot_skip_to_older_session(ses
     session.execute(delete(TradingCalendar).where(TradingCalendar.exchange_code == 'CZCE', TradingCalendar.trade_date == date(2025, 1, 6)))
     session.commit()
     assert MarketPhaseResolver(session).completed_observation_trading_day('ap', _now(7, 0, 14)) is None
+
+
+def test_minute_session_reads_monday_night_from_friday_and_rejects_missing_calendar(session):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from app.api.market import market_minute_session
+
+    request = Request({"type": "http"})
+    monday = date(2025, 1, 6)
+    facts = market_minute_session(request, monday, "ag", session)
+    assert facts["previous_trading_day"] == date(2025, 1, 3)
+    assert facts["windows"] == [
+        {"start": _now(3, 21), "end": _now(4, 2, 30)},
+        {"start": _now(6, 9), "end": _now(6, 10, 15)},
+        {"start": _now(6, 10, 30), "end": _now(6, 11, 30)},
+        {"start": _now(6, 13, 30), "end": _now(6, 15)},
+    ]
+    with pytest.raises(HTTPException) as closed:
+        market_minute_session(request, date(2025, 1, 5), "ag", session)
+    assert closed.value.detail["code"] == "TRADING_DAY_UNAVAILABLE"
+    session.execute(delete(TradingCalendar).where(TradingCalendar.trade_date == date(2025, 1, 5)))
+    with pytest.raises(HTTPException) as missing:
+        market_minute_session(request, monday, "ag", session)
+    assert missing.value.detail["code"] == "TRADING_CALENDAR_MISSING"

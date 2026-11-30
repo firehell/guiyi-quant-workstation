@@ -1,0 +1,58 @@
+{
+  "sourceHtmlSha256": "731fcacd046388ebb2d865349137e9d1b4b0ac4eab98229a4bba6da8dad6ada9",
+  "main": {
+    "averagePrices": "780ec8c1180c557ae71afa88c2421852818730a37c2dd957a66d52b2e6bb6310",
+    "volumeMa5": "889c24b640a23fec4c5e7cdd4bc3c8e4cda0d643e306ecc0924475f2ca946249",
+    "var1": "0486965a2da2f4db84954ecd3cd436dd42c816f5016eefdb9b30d55d6d5f4467",
+    "var2": "eca743f87f8c7c1b5d5b66f8ac06d936e480a6c8818d6e2d1797fd7d7edfa59d",
+    "hhv33": "7a17f3c42fb219b4564624ea26bc1c4958103cd715913622bd8a226172a68c37",
+    "llv33": "eb1d5c5de98e329206a9444a863aa98f107c9c4012e229033cfa6700d74f7b01",
+    "var6Arr": "5ca97db9ce2029d45d1a1275119e00650c6df510256fde79a2f1f3a6f8955dd9",
+    "var7Arr": "083612f6bd20d40e393c4b4ee385083a953f71d359d590b062ac43da828e279c",
+    "var8": "b93daaa17c2df423f5a594f24f67bdea064657b3e4bff5baad4ace4e760a70a1"
+  },
+  "newow1": {
+    "trendLine": "45f96a261ac852dcabcbc89ae546ed15cff64e916f6fd81e2bbbd1578626e7a0",
+    "zhongxian": "ba737e8093a57af653cd638a73d2b89ef5b393bda90e0c24c338350daa905b7e",
+    "bb0": "db98c6bc7479ac7c605f78b32df11a271b22d85fde1b7fff181754eaad26f02d",
+    "aa": "8a60ecb0390671bcede5bcd41b38fd95b2287616127cf4b5d50d9879d696c198",
+    "dd0": "f5fb86564868e4d560183c08d484d56ba1ed2e927559fa5b3dc8836a816eab65",
+    "cc": "404b5dc5a2931f61243d13035c789565ee70b614bb72fdbc425bd9b4ff91f352"
+  },
+  "mainForce": {
+    "var5f": "8fa7faf0cf6a015d919ddfa7fb404c38c4c87e37d231296adc42f96248a07b87",
+    "var51": "965f6d6fea1f4a4d2e35091b32770473bcbf1eae09d8d3b444b4432704319611",
+    "upperMax": "e6b960eca77843816c30b4de458a50c5748e904e3217c18362a081675c367192",
+    "lowerMax": "4c0f33e897e2f315dd046b59cb80f07b400a4ca6e8ed7a3f0a17ef6267e24a3b",
+    "entry": "f00c1cd0a1d8ffe72a002ff128d5a1fb025b658383cd4af6ab67e47403bc98c8",
+    "wash": "0c7d8f33fca8b7c33fccdb9ac76ec1fd48bacc81d61b8abda92e406d7c67021d",
+    "lift": "d227a1a71f221aca3225dc302e0c41b19e3773c3a82e8b9c84b11d3c5f46b9f3",
+    "distribute": "bc2e302bed7f5868b507d2a17080d5319315c783bf8a8751161299153319289f"
+  },
+  "signals": [
+    [
+      {
+        "index": 315,
+        "type": "buy",
+        "price": 186.53125
+      }
+    ],
+    [
+      {
+        "index": 103,
+        "type": "buy",
+        "price": 202.5
+      },
+      {
+        "index": 174,
+        "type": "buy",
+        "price": 202.375
+      },
+      {
+        "index": 245,
+        "type": "buy",
+        "price": 202.25
+      }
+    ]
+  ]
+}
