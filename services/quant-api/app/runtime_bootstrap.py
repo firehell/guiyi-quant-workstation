@@ -18,7 +18,7 @@ import signal
 import subprocess
 from time import monotonic, sleep
 
-from app.runtime_bindings import (BindingRegistry, ServiceBinding, contract_fingerprints,
+from app.runtime_bindings import (BindingRegistry, RETIRED_ALERT_SERVICE, ServiceBinding, contract_fingerprints,
     read_bindings, verify_release, write_bindings, authorized_program_arguments)
 from app.runtime_handover import _write, runtime_directory
 
@@ -26,6 +26,7 @@ _CONTINUOUS = ('api', 'web', 'live', 'reference-worker', 'home-projection')
 _MARKERS = {'live': 'market-runtime-enabled',
             'reference-worker': 'reference-worker-enabled', 'weekly-audit': 'weekly-audit-enabled', 'home-projection': 'home-projection-enabled'}
 _SCHEMA = '20261009_0051'
+_RETIRED_ALERT_LABEL = f'com.guiyi.quant-{RETIRED_ALERT_SERVICE}'
 
 
 class BootstrapError(RuntimeError):
@@ -51,6 +52,12 @@ def parse_disabled_states(output: bytes) -> dict[str, bool]:
 
 def _hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def _require_reference_without_legacy_sender(root, service):
+    old_sender = root / 'services/quant-api/app/notifications/newow.py'
+    if service == 'reference-worker' and os.path.lexists(old_sender):
+        raise BootstrapError('BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT')
 
 
 def build_bootstrap_plan(candidate_root, tag, commit, *, backend=None):
@@ -165,12 +172,11 @@ class BootstrapBackend:
         return contract_fingerprints(root)
 
     def installed(self):
-        from app.runtime_bindings import RETIRED_ALERT_SERVICE
         from app.runtime_handover import SERVICES
         from app.runtime_identity import read_launchd_service
 
-        retired_label = "com.guiyi.quant-" + RETIRED_ALERT_SERVICE
-        if read_launchd_service(retired_label, root=Path.home()) is not None:
+        retired_path = Path.home() / 'Library/LaunchAgents' / f'{_RETIRED_ALERT_LABEL}.plist'
+        if os.path.lexists(retired_path) or read_launchd_service(_RETIRED_ALERT_LABEL, root=Path.home()) is not None:
             raise BootstrapError("BOOTSTRAP_RETIRED_OWNER_PRESENT")
         result = {}
         disabled = self._launchctl("print-disabled", f"gui/{os.getuid()}").stdout
@@ -195,6 +201,7 @@ class BootstrapBackend:
             commit = _git(root, 'rev-parse', 'HEAD')
             tag = env.get('GUIYI_RUNTIME_TAG') or _git(root, 'describe', '--exact-match', '--tags', 'HEAD')
             verify_release(root, tag, commit)
+            _require_reference_without_legacy_sender(root, service)
             expected_directory = Path.home() if service in ('api', 'web') else root
             expected_arguments = ('/bin/bash', str(runtime_directory() / 'run-local-service.sh'), service)
             if service == 'weekly-audit':
@@ -390,7 +397,7 @@ class BootstrapBackend:
                     raise BootstrapError('BOOTSTRAP_SCHEDULED_WRITER_BUSY')
             self._writer_guards_held = True
             try:
-                    yield
+                yield
             finally:
                 # Reset before ExitStack releases the locks, including exceptions.
                 self._writer_guards_held = False
@@ -763,6 +770,11 @@ class BootstrapBackend:
         plan = journal['plan']
         if plan.get('plan_hash') != _hash({key: value for key, value in plan.items() if key != 'plan_hash'}):
             raise BootstrapError('BOOTSTRAP_RECOVERY_ORIGINAL_PLAN_INVALID')
+        installed = plan.get('installed')
+        if not isinstance(installed, dict) or any(not isinstance(row, dict) for row in installed.values()):
+            raise BootstrapError('BOOTSTRAP_RECOVERY_ORIGINAL_PLAN_INVALID')
+        if RETIRED_ALERT_SERVICE in installed or any(row.get('label') == _RETIRED_ALERT_LABEL for row in installed.values()):
+            raise BootstrapError('BOOTSTRAP_RETIRED_OWNER_PRESENT')
         if (self.schema_revision() != plan.get('schema_before') or plan.get('schema_before') != '20261009_0050'
                 or read_bindings() is not None):
             raise BootstrapError('BOOTSTRAP_RECOVERY_SCHEMA_OR_BINDING_CHANGED')
@@ -778,7 +790,7 @@ class BootstrapBackend:
         launcher = _snapshot(directory / 'run-local-service.sh')[0]
         observed, actions = {}, []
         self.candidate_root = Path(plan['candidate_root'])
-        for service, old in plan['installed'].items():
+        for service, old in installed.items():
             label = old['label']
             path = Path.home() / 'Library/LaunchAgents' / f'{label}.plist'
             content = _snapshot(path)[0]
@@ -799,6 +811,7 @@ class BootstrapBackend:
                     or (env.get('GUIYI_RUNTIME_TAG') is not None and env['GUIYI_RUNTIME_TAG'] != old['tag'])):
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PLIST_IDENTITY_DRIFT')
             verify_release(root, old['tag'], old['commit'])
+            _require_reference_without_legacy_sender(root, service)
             if launcher != _snapshot(root / 'scripts/ops/macos/run-local-service.sh')[0]:
                 raise BootstrapError('BOOTSTRAP_RECOVERY_LAUNCHER_DRIFT')
             loaded = _read_launchd_service(label, root=root)
@@ -906,7 +919,7 @@ class BootstrapBackend:
                         raise BootstrapError('BOOTSTRAP_RECOVERY_READBACK_FAILED')
                     if service in _CONTINUOUS and (str(current['loaded_pid']) if current['loaded_pid'] is not None else None) != old['loaded_pid']:
                         raise BootstrapError('BOOTSTRAP_RECOVERY_PID_DRIFT')
-                    journal = json.loads(original)
+                journal = json.loads(original)
                 journal.update(phase='recovered_legacy', recovery_plan_hash=recovery['plan_hash'],
                     original_journal_sha256=recovery['original_journal_sha256'], original_journal_archive=str(archive))
                 self.journal(journal)

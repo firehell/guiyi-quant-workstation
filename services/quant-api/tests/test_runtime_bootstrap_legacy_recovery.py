@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -185,3 +186,32 @@ def test_failed_recovery_preserves_unknown_and_cannot_retry(recovery_host):
     with pytest.raises(BootstrapError, match='ATTEMPT_READBACK_REQUIRED'):
         host.backend.registry_exists()
     assert len(host.calls) == 1
+
+
+@pytest.mark.parametrize("service", ["alert", "old-calendar"])
+def test_legacy_recovery_never_reenables_retired_alert(recovery_host, service):
+    from app.runtime_bootstrap import _hash
+
+    host = recovery_host
+    path = host.directory / "topology-bootstrap.json"
+    journal = json.loads(host.raw)
+    plan = journal["plan"]
+    plan["installed"][service] = {"label": "com.guiyi.quant-alert"}
+    plan["plan_hash"] = _hash({key: value for key, value in plan.items() if key != "plan_hash"})
+    _write(path, journal)
+    original = path.read_bytes()
+    with pytest.raises(BootstrapError, match="BOOTSTRAP_RETIRED_OWNER_PRESENT"):
+        host.backend.read_legacy_recovery()
+    assert path.read_bytes() == original
+    assert host.calls == []
+
+
+def test_legacy_recovery_blocks_notification_capable_reference(recovery_host):
+    host = recovery_host
+    old_sender = Path(host.installed["reference-worker"]["root"]) / "services/quant-api/app/notifications/newow.py"
+    old_sender.parent.mkdir(parents=True)
+    old_sender.touch()
+    with pytest.raises(BootstrapError, match="BOOTSTRAP_LEGACY_REFERENCE_SENDER_PRESENT"):
+        host.backend.read_legacy_recovery()
+    assert (host.directory / "topology-bootstrap.json").read_bytes() == host.raw
+    assert host.calls == []

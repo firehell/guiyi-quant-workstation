@@ -121,6 +121,28 @@ done
 printf '[install-local-services] rendered=%s\n' "$RENDER_DIR"
 [[ "$MODE" == "--render-only" ]] && exit 0
 
+launchd_service_state() {
+  local label="$1" state
+
+  state="$(
+    "$PYTHON_BIN" -m app.market_data.runtime_status_authority \
+      launchd-service-state "$label" 2>/dev/null
+  )" || return 2
+  case "$state" in
+    loaded) return 0 ;;
+    absent) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+retired_alert_label="com.guiyi.quant-alert"
+retired_alert_status=0
+launchd_service_state "$retired_alert_label" || retired_alert_status=$?
+if [[ -e "$AGENT_DIR/$retired_alert_label.plist" || -L "$AGENT_DIR/$retired_alert_label.plist" || "$retired_alert_status" != "1" ]]; then
+  printf '[install-local-services] ERROR: 旧 Alert 定义或进程尚未完成退役核验。\n' >&2
+  exit 1
+fi
+
 if [[ "$MODE" == "--confirm-market-runtime" ]]; then
   load_labels=("${market_runtime_labels[@]}")
 elif [[ "$MODE" == "--confirm-weekly-audit" ]]; then
@@ -152,20 +174,6 @@ fi
 
 mkdir -p "$AGENT_DIR" "$RUNTIME_DIR" "$LOG_DIR"
 chmod 700 "$RUNTIME_DIR" "$LOG_DIR"
-
-launchd_service_state() {
-  local label="$1" state
-
-  state="$(
-    "$PYTHON_BIN" -m app.market_data.runtime_status_authority \
-      launchd-service-state "$label" 2>/dev/null
-  )" || return 2
-  case "$state" in
-    loaded) return 0 ;;
-    absent) return 1 ;;
-    *) return 2 ;;
-  esac
-}
 
 market_preimage_dir=""
 market_preimage_paths=(
