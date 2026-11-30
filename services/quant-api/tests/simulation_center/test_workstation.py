@@ -95,11 +95,15 @@ def test_registered_identity_stays_selectable_without_observation():
         for pair in [(alias, "1" * 64), ("other-alias", native_key)]:
             with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
                 register_account(conn, *pair)
-        with Writer.claim(dsn, config(alias, "REG")) as writer:
+        with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
+            with Writer.claim(dsn, config(alias, "WRONG"), registered_only=True):
+                pytest.fail("formal observer accepted a different registration")
+        with Writer.claim(dsn, config(alias, "REG"), registered_only=True) as writer:
             writer.status("OBSERVING")
             register_account(conn, alias, native_key)
             active = read_workstation(dsn, alias, None)
-            assert next(item for item in active["accounts"] if item["alias"] == alias)["status"] == "OBSERVING"
+            updated = next(item for item in active["accounts"] if item["alias"] == alias)
+            assert updated["status"] == "OBSERVING" and updated["deployment"] == row["deployment"]
 
 
 @pytest.mark.isolated_postgresql

@@ -414,7 +414,7 @@ def main() -> int:
             if args.preflight:
                 print("SIMNOW_READ_ONLY_PREFLIGHT_OK")
                 return 0
-            with Writer.claim(dsn, config) as writer:
+            with Writer.claim(dsn, config, registered_only=args.writer_dsn_file is not None) as writer:
                 observe(config, writer, stop, verify=args.verify, query_diagnostics=args.query_diagnostics)
         if args.verify:
             print("SIMNOW_READBACK_VERIFIED rounds=2")

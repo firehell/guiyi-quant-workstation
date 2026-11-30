@@ -59,9 +59,14 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
         reader.read_only = True
         reader_identity = reader.execute(identity_sql).fetchone()
         for table in ("accounts", "readbacks", "fills"):
-            allowed = reader.execute("""SELECT has_table_privilege(%s, 'SELECT') AS readable,
-                NOT has_table_privilege(%s, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER') AS readonly""",
-                (f"guiyi_simulation.{table}", f"guiyi_simulation.{table}")).fetchone()
+            columns = {"accounts": ("alias", "deployment", "status", "status_at"),
+                       "readbacks": ("alias", "observed_at", "facts"),
+                       "fills": ("alias", "native_id", "occurred_at", "facts")}[table]
+            qualified = f"guiyi_simulation.{table}"
+            allowed = reader.execute("""SELECT bool_and(has_column_privilege(%s, name, 'SELECT')) AS readable,
+                NOT (has_any_column_privilege(%s, 'INSERT, UPDATE') OR
+                     has_table_privilege(%s, 'DELETE, TRUNCATE, TRIGGER')) AS readonly
+                FROM unnest(%s::text[]) AS name""", (qualified, qualified, qualified, list(columns))).fetchone()
             if not allowed or not allowed["readable"] or not allowed["readonly"]:
                 raise ReadbackError("SIMULATION_READER_GRANTS_UNPROVEN")
     with connect(dsn) as conn:
@@ -75,7 +80,7 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
         if not role or role["privileged"]:
             raise ReadbackError("SIMULATION_WRITER_ROLE_UNPROVEN")
         permissions = {
-            "accounts": ({"SELECT", "INSERT", "UPDATE"}, {"DELETE", "TRUNCATE", "TRIGGER"}),
+            "accounts": ({"SELECT"}, {"INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
             "readbacks": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
             "fills": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
         }
@@ -85,6 +90,17 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
                                       (f"guiyi_simulation.{table}", list(required | forbidden))).fetchall()
             if {item["perm"] for item in privileges if item["allowed"]} != required:
                 raise ReadbackError("SIMULATION_WRITER_GRANTS_UNPROVEN")
+        account_columns = conn.execute("""SELECT attname,
+            has_column_privilege(attrelid, attnum, 'UPDATE') AS can_update,
+            has_column_privilege(attrelid, attnum, 'INSERT') AS can_insert
+            FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
+              AND attnum > 0 AND NOT attisdropped""").fetchall()
+        if ({item["attname"] for item in account_columns if item["can_update"]} != {"status", "status_at"}
+                or any(item["can_insert"] for item in account_columns)
+                or any(conn.execute("SELECT has_any_column_privilege(%s, 'UPDATE') AS allowed",
+                                    (f"guiyi_simulation.{table}",)).fetchone()["allowed"]
+                       for table in ("readbacks", "fills"))):
+            raise ReadbackError("SIMULATION_WRITER_GRANTS_UNPROVEN")
         account = conn.execute("SELECT native_key FROM guiyi_simulation.accounts WHERE alias = %s",
                                (config.alias,)).fetchone()
         if account is None or account["native_key"] != native_account_key(config.user):
@@ -98,7 +114,7 @@ class Writer:
 
     @classmethod
     @contextmanager
-    def claim(cls, dsn: str, config: ObserverConfig) -> Iterator["Writer"]:
+    def claim(cls, dsn: str, config: ObserverConfig, *, registered_only: bool = False) -> Iterator["Writer"]:
         native_key = native_account_key(config.user)
         with connect(dsn) as conn:
             with conn.transaction():
@@ -106,11 +122,18 @@ class Writer:
                                       ("guiyi_simulation:" + native_key,)).fetchone()
                 if not locked["locked"]:
                     raise ReadbackError("ACCOUNT_ALREADY_OWNED")
-                register_account(conn, config.alias, native_key)
-                deployment = asdict(config.deployment) if config.deployment else None
-                conn.execute("""UPDATE guiyi_simulation.accounts SET deployment = %s, status = 'CONNECTING',
-                                status_at = clock_timestamp() WHERE alias = %s""",
-                             (Jsonb(deployment), config.alias))
+                if registered_only:
+                    updated = conn.execute("""UPDATE guiyi_simulation.accounts SET status = 'CONNECTING',
+                        status_at = clock_timestamp() WHERE alias = %s AND native_key = %s""",
+                        (config.alias, native_key))
+                    if updated.rowcount != 1:
+                        raise ReadbackError("ACCOUNT_BINDING_CONFLICT")
+                else:
+                    register_account(conn, config.alias, native_key)
+                    deployment = asdict(config.deployment) if config.deployment else None
+                    conn.execute("""UPDATE guiyi_simulation.accounts SET deployment = %s, status = 'CONNECTING',
+                                    status_at = clock_timestamp() WHERE alias = %s""",
+                                 (Jsonb(deployment), config.alias))
             yield cls(conn, config.alias)
 
     def status(self, status: str):
