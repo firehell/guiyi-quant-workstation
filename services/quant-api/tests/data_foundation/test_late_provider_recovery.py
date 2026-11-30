@@ -89,7 +89,7 @@ def formal_late(tmp_path, monkeypatch):
     monkeypatch.setattr(late, "_sync_archive_metadata", lambda *_: events.append("metadata"))
     updater = AfterMarketUpdater(
         manager=manager, rqdata=None, status_path=tmp_path / "after-market-status.json",
-        sleep=lambda _: pytest.fail("late recovery must not sleep"), notification_transport=None,
+        sleep=lambda _: pytest.fail("late recovery must not sleep"),
         now=lambda: clock(2), archive_root=tmp_path / "archive", archive_readback=archive_readback,
         archive_binding=lambda: "formal-bound-fixture",
         live_store=SimpleNamespace(
@@ -305,7 +305,11 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     monkeypatch.setattr(runtime_bindings, "authorized_program_arguments", lambda *_: ["/bin/bash"])
     monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_, **__: "\tprogram = /bin/bash\n")
     monkeypatch.setattr(runtime_identity, "launchd_arguments", lambda *_: ["/bin/bash"])
-    monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [tags])
+    launchd_environment = dict(tags)
+    if formal_tick:
+        from app.runtime_handover import runtime_directory
+        launchd_environment["GUIYI_RUNTIME_ENV"] = str(runtime_directory() / "market-tick.env")
+    monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [launchd_environment])
     monkeypatch.setattr(captured_recovery_runtime, "_verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(live_recovery_guard, "after_market_recovery_guard", lambda **_: nullcontext())
     connection = SimpleNamespace(mget=lambda *_: [b"formal-tick-marker", None])
@@ -322,8 +326,8 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
         _invalidate_market_home_projection=lambda: None,
     )
 
-    def build(_manager, *, failure_notification, late_recovery):
-        assert not failure_notification and late_recovery is formal_tick
+    def build(_manager, *, late_recovery):
+        assert late_recovery is formal_tick
         return updater
 
     def run(_manager, *, path, formal_archive, **_):

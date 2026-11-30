@@ -229,7 +229,7 @@ def test_ten_cas_after_all_old_exits_ref_park_before_recovery_feed_last(tmp_path
         state = run_stage(plan, phase, backend=backend, attempt=attempt)
     assert state["phase"] == "reference_recovery_pending"
     starts = [item[1] for item in backend.events if item[0] == "start"]
-    assert starts == ["live", "alert", "reference-worker", "api", "web"]
+    assert starts == ["live", "reference-worker", "api", "web"]
     assert len([item for item in backend.events if item[0] == "one-registry-cas"]) == 1
     assert not any(item == ("start", "market-feed") for item in backend.events)
     state = run_stage(plan, "resume-reference", backend=backend, attempt=attempt)
@@ -254,7 +254,7 @@ def test_changed_scope_blocks_before_first_effect_and_never_overwrites_evidence(
         run_stage(plan, "drain", backend=backend, attempt=attempt)
     assert not any(item[0] == "drain" for item in backend.events)
     assert attempt.state()["phase"] == "precondition_blocked"
-    assert plan["old_health"]["alert"]["failure_code"] == "OLD_FAILURE_RETAINED"
+    assert plan["old_health"]["live"]["failure_code"] == "OLD_FAILURE_RETAINED"
 
 
 def test_unknown_install_leaves_known_prefix_and_prohibits_retry(tmp_path):
@@ -319,7 +319,6 @@ def test_real_plist_replacement_calendars_idle_and_no_new_natural_status(tmp_pat
     for marker in (
         "weekly-audit-enabled",
         "reference-worker-enabled",
-        "alert-runtime-enabled",
         "market-runtime-enabled",
     ):
         (backend.old_root / ".run" / marker).write_bytes(b"enabled\n")
@@ -403,7 +402,6 @@ def test_restore_receipt_gate_requires_public_success_and_exact_old_binding(tmp_
                 "after-market",
                 "market-feed",
                 "live",
-                "alert",
                 "reference-worker",
             )
         },

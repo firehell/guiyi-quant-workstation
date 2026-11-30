@@ -154,10 +154,8 @@ def run_captured_recovery(args, *, session_factory, clock=lambda: datetime.now(U
             disable_captured_client_retry(store._redis)
 
             def identity():
-                raw = store._redis.get('alert:heartbeat')
                 return verify_captured_recovery_runtime(
-                    now=clock(), live_heartbeat=store.heartbeat(),
-                    alert_heartbeat=json.loads(raw) if raw else None)
+                    now=clock(), live_heartbeat=store.heartbeat())
 
             current_identity = identity()
             _after_market_preflight(args.trading_day)
@@ -184,4 +182,4 @@ def run_captured_recovery(args, *, session_factory, clock=lambda: datetime.now(U
             return {'schema_version': 1, 'command': 'runtime.recover-live-captured',
                     'status': 'passed' if status == 'RECOVERED' else 'noop' if status == 'NOOP' else 'failed',
                     'readonly': status == 'NOOP', 'provider_requests': 0, 'result': body,
-                    'notification_sent': False, 'runtime_ready': False}
+                    'runtime_ready': False}

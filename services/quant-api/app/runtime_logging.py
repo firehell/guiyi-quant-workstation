@@ -37,12 +37,6 @@ class _SafeFormatter(logging.Formatter):
         }
         fields = getattr(record, "diagnostic_fields", {})
         if isinstance(fields, dict):
-            event_id = fields.get("event_id")
-            if type(event_id) is int and 1 <= event_id <= 9223372036854775807:
-                payload["event_id"] = event_id
-            delivery_id = fields.get("delivery_id")
-            if isinstance(delivery_id, str) and re.fullmatch(r"[a-f0-9]{64}", delivery_id):
-                payload["delivery_id"] = delivery_id
             if code == "AFTER_MARKET_PROGRESS":
                 try:
                     progress = _progress_diagnostic(fields.get("progress"))
@@ -50,17 +44,8 @@ class _SafeFormatter(logging.Formatter):
                         payload["progress"] = progress
                 except (ValueError, TypeError, OverflowError):
                     pass
-            for key in ("rule_code", "symbol", "contract", "frequency", "bar_end", "trading_day", "missing_count", "attempt", "stage", "detail_code", "exception_type", "year", "month", "failure_count", "reason_code", "exchange_code", "calendar_day"):
+            for key in ("symbol", "contract", "frequency", "bar_end", "trading_day", "missing_count", "attempt", "stage", "detail_code", "exception_type", "year", "month", "failure_count", "reason_code", "exchange_code", "calendar_day"):
                 value = fields.get(key)
-                if key == "rule_code":
-                    from app.alerts.registry import alert_rule_definitions
-
-                    allowed_rule_codes = {
-                        definition.rule_code for definition in alert_rule_definitions()
-                    }
-                    if isinstance(value, str) and value in allowed_rule_codes:
-                        payload[key] = value
-                    continue
                 if key == "frequency":
                     from app.market_data.domain import BarFrequency
 
@@ -153,7 +138,7 @@ def runtime_diagnostic_handler(path: Path) -> logging.Handler:
 
 
 def install_runtime_diagnostics(service: str) -> logging.Handler:
-    filename = {"market-feed": "market-feed.log", "live": "live-market.log", "alert": "alert-runtime.log",
+    filename = {"market-feed": "market-feed.log", "live": "live-market.log",
                 "after-market": "after-market.log", "reference-worker": "reference-worker.log",
                 "home-projection": "home-projection.log",
                 "late-provider-recovery": "late-provider-recovery.log", "weekly-audit": "weekly-audit.log",

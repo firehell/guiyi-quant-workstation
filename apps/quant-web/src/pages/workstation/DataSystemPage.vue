@@ -23,7 +23,7 @@ const coverage = computed(() => Object.entries(live.value?.coverage ?? {}).sort(
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
   api: 'Quant API', web: '工作台 Web', 'market-feed': 'Market Feed', live_market: '盘中行情 Runtime',
-  after_market: '盘后归档', alert: '预警', reference_worker: '策略参考计算',
+  after_market: '盘后归档', reference_worker: '策略参考计算',
   late_provider_recovery: '延迟行情恢复', weekly_audit: '历史质量审计',
   'home-projection': '首页行情投影', 'log-rotate': '日志轮转',
 }
@@ -33,7 +33,6 @@ const diagnosticLabels: Record<string, string> = {
   runtime_identity_unavailable: '服务身份待核验',
   runtime_identity_mismatch: '已加载服务与部署身份不一致',
   live_heartbeat_stale: '盘中行情心跳已过期',
-  alert_heartbeat_stale: '预警心跳已过期',
   market_feed_heartbeat_stale: '行情接收心跳已过期',
   market_feed_heartbeat_missing: '缺少行情接收心跳',
   market_feed_heartbeat_unavailable: '行情接收心跳不可读',
@@ -56,7 +55,6 @@ const services = computed(() => {
     const fact = facts[id as keyof typeof facts]
     const diagnostics = [identity?.error_type, fact?.error_type]
     if (id === 'after_market') diagnostics.push(archive.value?.last_run?.error_code)
-    if (id === 'alert') diagnostics.push(snapshot.components.alert?.processing_error_type, snapshot.components.alert?.notification_error_type)
     let process = '待核验'
     if (identity?.status === 'disabled') process = '已停用'
     else if (identity?.process_state === 'idle') process = '等待调度'

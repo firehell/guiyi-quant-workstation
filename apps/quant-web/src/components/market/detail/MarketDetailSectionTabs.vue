@@ -94,7 +94,6 @@ onBeforeUnmount(() => media?.removeEventListener('change', syncMedia))
               · Bar {{ displayInstant(item.barEnd) }} · 合约 {{ item.contract ?? '—' }}
               <template v-if="item.markerType"> · 类型 {{ item.markerType }}</template>
               <template v-if="item.formulaVersion"> · 公式 {{ item.formulaVersion }}</template>
-              {{ item.notificationAttemptedAt ? ' · 已尝试通知' : '' }}
             </small>
           </span>
           <time :datetime="item.occurredAt">{{ displayInstant(item.timeLabel ?? item.occurredAt) }}</time>
@@ -106,7 +105,6 @@ onBeforeUnmount(() => media?.removeEventListener('change', syncMedia))
               · Bar {{ displayInstant(item.barEnd) }} · 合约 {{ item.contract ?? '—' }}
               <template v-if="item.markerType"> · 类型 {{ item.markerType }}</template>
               <template v-if="item.formulaVersion"> · 公式 {{ item.formulaVersion }}</template>
-              {{ item.notificationAttemptedAt ? ' · 已尝试通知' : '' }}
             </small>
           </span>
           <time :datetime="item.occurredAt">{{ displayInstant(item.timeLabel ?? item.occurredAt) }}</time>
@@ -126,7 +124,6 @@ onBeforeUnmount(() => media?.removeEventListener('change', syncMedia))
               · Bar {{ displayInstant(item.barEnd) }} · 合约 {{ item.contract ?? '—' }}
               <template v-if="item.markerType"> · 类型 {{ item.markerType }}</template>
               <template v-if="item.formulaVersion"> · 公式 {{ item.formulaVersion }}</template>
-              {{ item.notificationAttemptedAt ? ' · 已尝试通知' : '' }}
             </small>
           </span>
           <time :datetime="item.occurredAt">{{ displayInstant(item.timeLabel ?? item.occurredAt) }}</time>
@@ -138,7 +135,6 @@ onBeforeUnmount(() => media?.removeEventListener('change', syncMedia))
               · Bar {{ displayInstant(item.barEnd) }} · 合约 {{ item.contract ?? '—' }}
               <template v-if="item.markerType"> · 类型 {{ item.markerType }}</template>
               <template v-if="item.formulaVersion"> · 公式 {{ item.formulaVersion }}</template>
-              {{ item.notificationAttemptedAt ? ' · 已尝试通知' : '' }}
             </small>
           </span>
           <time :datetime="item.occurredAt">{{ displayInstant(item.timeLabel ?? item.occurredAt) }}</time>

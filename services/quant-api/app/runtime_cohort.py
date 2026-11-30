@@ -13,6 +13,10 @@ import re
 from time import monotonic
 
 from app.runtime_bindings import (
+    ALERT_PREDECESSOR,
+    RETIRED_ALERT_SERVICE,
+    _ALERT_PREDECESSOR_CAPABILITY,
+    _HISTORY_CAPABILITY,
     BindingRegistry,
     SERVICES,
     ServiceBinding,
@@ -23,12 +27,14 @@ from app.runtime_handover import _read, _write, deployment_lock
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort_errors import CohortError
 
-CONTINUOUS = ("market-feed", "live", "alert", "reference-worker", "api", "web")
+CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
+PREDECESSOR_CONTINUOUS = ("market-feed", "live", RETIRED_ALERT_SERVICE, "reference-worker", "api", "web")
 
 
 def continuous_services(bindings):
     """Core owners plus explicitly enabled optional owners; absent stays absent."""
-    return tuple(name for name in CONTINUOUS if name in bindings.services) + tuple(
+    order = PREDECESSOR_CONTINUOUS if RETIRED_ALERT_SERVICE in bindings.services else CONTINUOUS
+    return tuple(name for name in order if name in bindings.services) + tuple(
         name for name in sorted(OPTIONAL_CONTINUOUS)
         if name in bindings.services and bindings.services[name].enabled
     )
@@ -41,6 +47,23 @@ def complete_service_set(names):
 CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit", "log-rotate")
 TERMINAL = frozenset({"switched", "cancelled"})
 TICK_COHORT_KIND = "same_redis_tick_cohort_v1"
+ALERT_RETIREMENT_KIND = "same_redis_alert_retirement_v1"
+
+
+def retirement_predecessor(services):
+    if (
+        not complete_service_set(set(services) - {RETIRED_ALERT_SERVICE})
+        or RETIRED_ALERT_SERVICE not in services
+        or "home-projection" not in services
+        or services["home-projection"].enabled
+    ):
+        return False
+    return (
+        all((item.tag, item.commit) == ALERT_PREDECESSOR for item in services.values())
+        and all(item.enabled for name, item in services.items() if name not in OPTIONAL_CONTINUOUS)
+        and len({item.generation for item in services.values()}) == 1
+        and len({item.root for item in services.values()}) == 1
+    )
 WARMUP_SAFE_CODES = frozenset(
     {
         "COHORT_OPERATION_BLOCKED",
@@ -84,6 +107,7 @@ def registry(value, *, historical=False, history_directory=None, history_verifie
     from app.runtime_bindings import historical_binding
 
     require(historical or history_verifier is None, "COHORT_HISTORY_SCOPE_INVALID")
+    capability = _HISTORY_CAPABILITY if historical else _ALERT_PREDECESSOR_CAPABILITY
     return BindingRegistry(
         1,
         {
@@ -91,9 +115,10 @@ def registry(value, *, historical=False, history_directory=None, history_verifie
                 v, directory=history_directory, verifier=history_verifier
             )
             if historical
-            else ServiceBinding(**v)
+            else ServiceBinding(**v, _history=capability if k == RETIRED_ALERT_SERVICE else None)
             for k, v in value["services"].items()
         },
+        _history=capability,
     )
 
 
@@ -177,7 +202,9 @@ def _require_forward_application_release(tag, previous):
 
 
 
-def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False, same_redis_tick=False):
+def freeze_cohort(
+        host, *, candidate_root, tag, commit, market_source=False, same_redis_tick=False, retire_alert=False,
+):
     from app.market_data.market_foundation_scope import formal_tick_requested
 
     # This existing controller compares old and new stream IDs in one Redis.
@@ -186,9 +213,11 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False, sam
             "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
     if market_source:
         _market_host(host)
+    require(not retire_alert or same_redis_tick, "ALERT_RETIREMENT_SAME_REDIS_REQUIRED")
     previous = host.bindings()
+    valid_topology = retirement_predecessor if retire_alert else complete_service_set
     require(
-        previous is not None and complete_service_set(previous.services),
+        previous is not None and valid_topology(previous.services),
         "COHORT_SERVICE_SET_INVALID",
     )
     state = _read(host.directory / "cohort-release.json")
@@ -217,12 +246,15 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False, sam
                 launchd_label=None,
             )
             for k, v in previous.services.items()
+            if not retire_alert or k != RETIRED_ALERT_SERVICE
         },
     )
     now = host.now()
     result = {
         "schema_version": 1,
-        "kind": TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1",
+        "kind": ALERT_RETIREMENT_KIND if retire_alert else (
+            TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1"
+        ),
         "old": asdict(previous),
         "new": asdict(new),
         "registry_sha256": host.binding_hash(),
@@ -233,7 +265,7 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False, sam
         "expires_at": (now + timedelta(minutes=15)).isoformat(),
         "downtime_seconds": 600,
     }
-    if any(
+    if not retire_alert and any(
         value.contracts["db"] != contracts["db"] for value in previous.services.values()
     ):
         verifier = getattr(host, "schema_compatibility", None)
@@ -259,9 +291,11 @@ def validate(
     allow_market_source=False, same_redis_tick=False,
 ):
     try:
+        retire_alert = plan["kind"] == ALERT_RETIREMENT_KIND
+        allowed_kinds = {TICK_COHORT_KIND, ALERT_RETIREMENT_KIND} if same_redis_tick else {"stopped_world_release_v1"}
         require(
             plan["schema_version"] == 1
-            and plan["kind"] == (TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1")
+            and plan["kind"] in allowed_kinds
             and plan["plan_sha256"]
             == digest({k: v for k, v in plan.items() if k != "plan_sha256"}),
             "COHORT_PLAN_INVALID",
@@ -287,14 +321,18 @@ def validate(
             )
             for key in ("old", "new")
         )
-        require(
-            set(old.services) == set(new.services) and complete_service_set(old.services),
-            "COHORT_SERVICE_SET_INVALID",
-        )
+        old_names, new_names = set(old.services), set(new.services)
+        if retire_alert:
+            valid_topology = retirement_predecessor(old.services) and old_names - {RETIRED_ALERT_SERVICE} == new_names
+        elif historical and RETIRED_ALERT_SERVICE in old_names:
+            valid_topology = old_names == new_names and complete_service_set(old_names - {RETIRED_ALERT_SERVICE})
+        else:
+            valid_topology = old_names == new_names and complete_service_set(old_names)
+        require(valid_topology, "COHORT_SERVICE_SET_INVALID")
         if same_redis_tick:
             require(
-                set(old.services) == SERVICES and not old.services["home-projection"].enabled
-                and all(old.services[k].enabled for k in REQUIRED_SERVICES)
+                complete_service_set(new_names) and not new.services["home-projection"].enabled
+                and all(new.services[k].enabled for k in REQUIRED_SERVICES)
                 and isinstance(plan.get("tick"), dict)
                 and not {"schema_compatibility", "reference_receiving_handover", "market_source_handover"} & plan.keys(),
                 "TICK_COHORT_PLAN_INVALID",
@@ -326,9 +364,18 @@ def validate(
         changed = {
             value.contracts["db"]
             for key, value in old.services.items()
-            if new.services[key].contracts["db"] != value.contracts["db"]
+            if target.contracts["db"] != value.contracts["db"]
         }
-        if changed:
+        if retire_alert:
+            from app.runtime_workstation_schema import HEAD
+
+            require(
+                plan["tick"].get("schema") == HEAD
+                and isinstance(plan["tick"].get("frontier"), dict)
+                and isinstance(plan["tick"]["frontier"].get("retired_alert"), dict),
+                "ALERT_RETIREMENT_EVIDENCE_REQUIRED",
+            )
+        elif changed:
             from app.runtime_schema_compatibility import (
                 validate_transition_proof,
                 SchemaCompatibilityError,
@@ -840,12 +887,6 @@ def main(argv=None):
                         proof = {**proof, "active_day": active_day.isoformat()}
                 else:
                     proof = warmup_formal_receipts()
-            elif args.service == "alert":
-                from app.alerts.composition import warmup_alert_runtime
-
-                proof = warmup_alert_runtime(
-                    allow_closed_warming=True, allow_break=True
-                )
             elif args.service == "reference-worker":
                 from app.reference_trading.worker_entry import warmup_reference_worker
 

@@ -135,12 +135,11 @@ def require_bar_writer_namespace(redis) -> None:
 
 
 
-def _formal_baseline(fingerprint, day, subscriptions, alert_enabled):
+def _formal_baseline(fingerprint, day, subscriptions):
     from app.market_data.live_market import RedisLiveStore
     from app.market_data.observation_stream import ObservationStream, TTL_SECONDS
 
     source = ObservationStream(None, kind="source")
-    completed = ObservationStream(None, kind="completed")
     baseline = {
         _FORMAL_BINDING: (fingerprint, -1),
         _FORMAL_INITIAL_DAY: (day.isoformat(), -1),
@@ -151,9 +150,6 @@ def _formal_baseline(fingerprint, day, subscriptions, alert_enabled):
         source.registration_key("live"): (day.isoformat(), -1),
         source.cursor_key("live", day): ("0-0", TTL_SECONDS),
     }
-    if alert_enabled:
-        baseline[completed.registration_key("alert")] = (day.isoformat(), -1)
-        baseline[completed.cursor_key("alert", day)] = ("0-0", TTL_SECONDS)
     return baseline
 
 
@@ -172,46 +168,35 @@ def verify_formal_tick_preopen(redis, fingerprint: str, *, day: date, prior_day:
 
     source = ObservationStream(redis, kind="source")
     completed = ObservationStream(redis, kind="completed")
-    baseline = _formal_baseline(fingerprint, day, subscriptions, alert_enabled=True)
-    alert_registration = completed.registration_key("alert")
-    alert_cursor = completed.cursor_key("alert", day)
-    optional = {key: baseline.pop(key) for key in (alert_registration, alert_cursor)}
+    baseline = _formal_baseline(fingerprint, day, subscriptions)
     # A staged target has no old-day subscription and no journal or index on
     # either day. Heartbeats and unrelated reader keys may already exist.
     absent = [
         _BINDING, _LEGACY_REFERENCE, RedisLiveStore._subscription_key(prior_day),
-        source.cursor_key("live", prior_day), completed.cursor_key("alert", prior_day),
+        source.cursor_key("live", prior_day),
     ]
     for stream in (source, completed):
         for trading_day in (prior_day, day):
             absent.extend((stream.key(trading_day), stream.identity_key(trading_day)))
     with redis.pipeline(transaction=True) as read:
         read.mget(tuple(baseline))
-        read.mget(tuple(optional))
-        read.exists(*optional)
         read.exists(*absent)
-        core, alert, alert_count, unexpected = read.execute()
+        core, unexpected = read.execute()
     return not unexpected and all(
         value in (expected, expected.encode())
         for value, (expected, _) in zip(core, baseline.values(), strict=True)
-    ) and (
-        alert_count == 0
-        or alert_count == len(optional) and all(
-            value in (expected, expected.encode())
-            for value, (expected, _) in zip(alert, optional.values(), strict=True)
-        )
     )
 
 
 def stage_empty_formal_tick_namespace(
     redis, database: URL, canonical_root: Path, *,
-    day: date, subscriptions: dict[str, str], alert_enabled: bool, expected_run_id: str | None = None,
+    day: date, subscriptions: dict[str, str], expected_run_id: str | None = None,
 ) -> str:
     """Create the baseline after the coordinator proves the old source stopped."""
     from app.market_data.domain import normalize_contract_for_symbol
     from app.market_data.operational_universe import load_operational_products
 
-    if (type(day) is not date or type(alert_enabled) is not bool
+    if (type(day) is not date
             or set(subscriptions) != set(load_operational_products())
             or any(normalize_contract_for_symbol(product, owner) != owner
                    for product, owner in subscriptions.items())
@@ -221,7 +206,7 @@ def stage_empty_formal_tick_namespace(
     if retry is None or retry.get_retries() != 0:
         raise ValueError("MARKET_TICK_INITIAL_RETRY_FORBIDDEN")
     fingerprint = formal_tick_fingerprint(redis, database, canonical_root)
-    baseline = _formal_baseline(fingerprint, day, subscriptions, alert_enabled)
+    baseline = _formal_baseline(fingerprint, day, subscriptions)
     result = redis.eval(
         """
         if ARGV[1] ~= '' and string.match(redis.call('INFO', 'server'), 'run_id:([0-9a-f]+)') ~= ARGV[1] then
@@ -249,10 +234,10 @@ def stage_empty_formal_tick_namespace(
 
 
 def check_empty_formal_tick_baseline(
-    redis, fingerprint: str, *, day: date, subscriptions: dict[str, str], alert_enabled: bool, run_id: str,
+    redis, fingerprint: str, *, day: date, subscriptions: dict[str, str], run_id: str,
 ) -> bool:
     """Use one read-only Redis operation to prove all keys on the dedicated instance."""
-    baseline = _formal_baseline(fingerprint, day, subscriptions, alert_enabled)
+    baseline = _formal_baseline(fingerprint, day, subscriptions)
     return redis.eval_ro(
         """
         if string.match(redis.call('INFO', 'server'), 'run_id:([0-9a-f]+)') ~= ARGV[1]

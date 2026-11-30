@@ -72,15 +72,11 @@ def _closed_cleaned_idle_proof(service, source_stream, now, phases):
             return None
         count = 0
         for stream in (source_stream, ObservationStream(source_stream.redis, kind='completed')):
-            prefix = f'live:observations:registered:{stream.kind}:'
-            consumers = set()
-            for raw in stream.redis.scan_iter(match=prefix + '*'):
-                key = raw.decode() if isinstance(raw, bytes) else raw
-                consumer = key[len(prefix):]
+            consumers = stream.registered_consumers()
+            for consumer in consumers:
                 if (stream.registered_day(consumer) != day
                         or stream.cursor(consumer, day) != stream.tail(day)):
                     return None
-                consumers.add(consumer)
             if stream.kind == 'source' and 'live' not in consumers:
                 return None
             if stream.kind == 'completed' and not consumers and evidence.get('completed_receipt_only') is not True:
@@ -643,10 +639,7 @@ class MarketFeedService(LiveMarketService):
             # Prove every registered prior consumer is at its real tail before
             # the producer creates even the target subscription snapshot.
             for stream in streams:
-                prefix = f"live:observations:registered:{stream.kind}:"
-                for raw in stream.redis.scan_iter(match=prefix + '*'):
-                    key = raw.decode() if isinstance(raw, bytes) else raw
-                    consumer = key[len(prefix):]
+                for consumer in stream.registered_consumers():
                     previous = stream.registered_day(consumer)
                     if previous > trading_day:
                         return "OBSERVATION_DAY_REGRESSION"

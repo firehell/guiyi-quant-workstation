@@ -18,6 +18,7 @@ import tempfile
 from time import sleep
 from uuid import uuid4
 
+from app.runtime_bindings import RETIRED_ALERT_SERVICE
 from app.runtime_contracts import SERVICES
 
 
@@ -29,8 +30,9 @@ def runtime_directory() -> Path:
     return Path.home() / 'Library/Application Support/GuiyiQuant'
 
 
-def _path(directory: Path, service: str, suffix: str) -> Path:
-    if service not in SERVICES or not directory.is_absolute():
+def _path(directory: Path, service: str, suffix: str, *, alert_predecessor=False) -> Path:
+    if (service not in SERVICES and not (alert_predecessor and service == RETIRED_ALERT_SERVICE)
+            or not directory.is_absolute()):
         raise HandoverError('RUNTIME_CONTROL_INVALID')
     if directory.is_symlink() or (directory.exists() and directory.resolve() != directory):
         raise HandoverError('RUNTIME_CONTROL_INVALID')
@@ -87,9 +89,9 @@ def _write(path: Path, payload: dict) -> None:
             os.unlink(temporary)
 
 
-def read_service_state(service: str, *, runtime_dir: Path | None = None) -> dict | None:
+def read_service_state(service: str, *, runtime_dir: Path | None = None, alert_predecessor=False) -> dict | None:
     directory = runtime_dir or runtime_directory()
-    value = _read(_path(directory, service, 'owner.json'))
+    value = _read(_path(directory, service, 'owner.json', alert_predecessor=alert_predecessor))
     if value is not None and (value.get('schema_version') != 1 or value.get('service') != service):
         raise HandoverError('RUNTIME_CONTROL_INVALID')
     return value
@@ -97,14 +99,14 @@ def read_service_state(service: str, *, runtime_dir: Path | None = None) -> dict
 
 def request_drain(service: str, *, generation: int, runtime_dir: Path | None = None,
                   before_install: Callable[[str], None] | None = None,
-                  request_id: str | None = None) -> str:
+                  request_id: str | None = None, alert_predecessor=False) -> str:
     if type(generation) is not int or generation < 1:
         raise HandoverError('RUNTIME_CONTROL_INVALID')
     if request_id is None:
         request_id = uuid4().hex
     elif not isinstance(request_id, str) or re.fullmatch(r'[0-9a-f]{32}', request_id) is None:
         raise HandoverError('RUNTIME_CONTROL_INVALID')
-    path = _path(runtime_dir or runtime_directory(), service, 'handover.json')
+    path = _path(runtime_dir or runtime_directory(), service, 'handover.json', alert_predecessor=alert_predecessor)
     if before_install is not None:
         before_install(request_id)
     _write(path, {'schema_version': 1, 'service': service, 'generation': generation,
@@ -112,8 +114,8 @@ def request_drain(service: str, *, generation: int, runtime_dir: Path | None = N
     return request_id
 
 
-def cancel_drain(service: str, *, request_id: str, runtime_dir: Path | None = None) -> None:
-    path = _path(runtime_dir or runtime_directory(), service, 'handover.json')
+def cancel_drain(service: str, *, request_id: str, runtime_dir: Path | None = None, alert_predecessor=False) -> None:
+    path = _path(runtime_dir or runtime_directory(), service, 'handover.json', alert_predecessor=alert_predecessor)
     value = _read(path)
     if value is None or value.get('request_id') != request_id:
         raise HandoverError('RUNTIME_CONTROL_CONFLICT')
@@ -265,9 +267,9 @@ def deployment_lock(*, runtime_dir: Path | None = None) -> Iterator[None]:
         os.close(fd)
 
 
-def owner_lock_available(service: str, *, runtime_dir: Path | None = None) -> bool:
+def owner_lock_available(service: str, *, runtime_dir: Path | None = None, alert_predecessor=False) -> bool:
     """Read-only lock proof: do not rewrite the parked owner's progress report."""
-    path = _path(runtime_dir or runtime_directory(), service, 'owner.lock')
+    path = _path(runtime_dir or runtime_directory(), service, 'owner.lock', alert_predecessor=alert_predecessor)
     try:
         fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:

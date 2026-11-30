@@ -126,7 +126,7 @@ def capture_htdy_live(
         or window.bars[-1] != latest
     ):
         raise ForwardInputUnavailable("HTDY_WINDOW_UNAVAILABLE")
-    market_read.validate_alert_window(window, context_bars=CONTEXT_BARS)
+    market_read.validate_observation_window(window, context_bars=CONTEXT_BARS)
     if observation is not None:
         market_read.assert_window_current(window)
     check_cancelled()

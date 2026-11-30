@@ -102,10 +102,7 @@ const products = computed(() =>
       (p.name + p.symbol + (p.contract ?? '')).toLowerCase().includes(search.value.trim().toLowerCase()),
   ),
 )
-const quadPreference = ref(!props.identity.showSubingAlerts && read('quad') === true)
-watch(() => props.identity.showSubingAlerts, enabled => {
-  if (enabled) quadPreference.value = false
-}, { flush: 'sync' })
+const quadPreference = ref(read('quad') === true)
 const fixedHistory = computed(() => props.identity.newowSource === 'canonical-recompute')
 const quad = computed(() => !fixedHistory.value && quadPreference.value),
   periods = ['1w', '1d', '15m', '5m'] as const
@@ -323,7 +320,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
       <button ref="watchDockToggle" type="button" title="打开或收起品种列表（W）"
         :aria-pressed="dock === 'watch'" aria-keyshortcuts="W" @click="toggleDock('watch')">品种列表 W</button>
       <button ref="layerDockToggle" type="button" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')">指标库 I</button>
-      <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '历史复算绑定当前周期' : identity.showSubingAlerts ? '苏冰预警在单图显示' : undefined" :aria-pressed="quad" @click="layout">{{ quad ? '返回单图' : '四周期' }}</button>
+      <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '历史复算绑定当前周期' : undefined" :aria-pressed="quad" @click="layout">{{ quad ? '返回单图' : '四周期' }}</button>
       <button type="button" :disabled="quad" :aria-pressed="drawing" @click="pick">水平线</button>
       <button v-if="levels.length && !quad" type="button" @click="levels = levels.slice(0, -1)">
         撤销画线

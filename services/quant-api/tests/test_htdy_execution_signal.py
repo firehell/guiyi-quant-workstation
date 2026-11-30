@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.htdy_execution import signal_from_window
 from app.market_data.domain import CanonicalBar
 from app.market_data.market_read_service import MarketReadWindow
@@ -27,7 +27,7 @@ class ValidatedReader:
         self.checked = []
         self.failure = failure
 
-    def validate_alert_window(self, value, *, context_bars):
+    def validate_observation_window(self, value, *, context_bars):
         self.checked.append((value, context_bars))
         if self.failure:
             raise ValueError("AUTHORITATIVE_GAP")

@@ -15,12 +15,14 @@ def test_closed_cleaned_requires_existing_cleanup_and_all_journal_fences(monkeyp
         def scan_iter(self, *, match):
             if ':source:' in match:
                 return ['live:observations:registered:source:live']
-            return ['live:observations:registered:completed:alert', 'live:observations:registered:completed:reference']
+            return ['live:observations:registered:completed:reference']
     redis = Redis()
     class Journal:
         def __init__(self, _redis, *, kind):
             self.redis = _redis
             self.kind = kind
+        def registered_consumers(self):
+            return ('live',) if self.kind == 'source' else ('reference',)
         def registered_day(self, _consumer):
             return day
         def cursor(self, _consumer, _day):
@@ -37,7 +39,7 @@ def test_closed_cleaned_requires_existing_cleanup_and_all_journal_fences(monkeyp
     proof = feed._closed_cleaned_idle_proof(service, Journal(redis, kind='source'), now, phases)
     if defect is None:
         assert proof['status'] == 'CLOSED_CLEANED'
-        assert proof['consumer_count'] == 3
+        assert proof['consumer_count'] == 2
         assert proof['natural_bar_verified'] is False
     else:
         assert proof is None
@@ -100,6 +102,7 @@ def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypa
 
     def stream(client, *, kind):
         return SimpleNamespace(redis=client, kind=kind, registered_day=lambda _: day,
+                               registered_consumers=lambda: ("live",) if kind == "source" else (),
                                cursor=lambda *_: "1-0", tail=lambda _: "1-0")
 
     monkeypatch.setattr(feed, "ObservationStream", stream)

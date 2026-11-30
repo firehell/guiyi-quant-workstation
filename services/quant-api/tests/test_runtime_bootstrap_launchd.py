@@ -57,26 +57,24 @@ def frozen_host(tmp_path, monkeypatch, service='live'):
  }}
 }}'''
     backend = BootstrapBackend()
-    backend._transport_guards_held = True
+    backend._writer_guards_held = True
     calls, proofs = [], []
     observed = [output(101), output(202)]
     def loaded(*_args, **_kwargs):
         return observed.pop(0) if observed else None
     monkeypatch.setattr('app.runtime_identity.read_launchd_service', loaded)
     monkeypatch.setattr(backend, '_launchctl', lambda *args, **_kwargs: calls.append(args) or SimpleNamespace(returncode=0,stdout=b''))
-    monkeypatch.setattr(backend, 'prove_no_inflight_sends', lambda: proofs.append('idle'))
     monkeypatch.setattr(backend, '_process_alive', lambda _pid: False)
     monkeypatch.setattr('app.runtime_bootstrap.os.kill', lambda pid, sig: calls.append(('signal', pid, sig)))
     return backend, old, calls, proofs, observed, output, path
 
 
 def test_keepalive_revival_does_not_wait_for_or_signal_new_pid(tmp_path, monkeypatch):
-    backend, old, calls, proofs, *_ = frozen_host(tmp_path, monkeypatch)
+    backend, old, calls, *_ = frozen_host(tmp_path, monkeypatch)
     backend.stop_legacy({'installed': {'live': old}})
     assert [item[0] for item in calls] == ['disable', 'signal', 'bootout']
     assert calls[1][1] == 101
     assert calls[1][2] == 15
-    assert len(proofs) >= 2
 
 
 def test_revival_identity_drift_is_not_unloaded(tmp_path, monkeypatch):
@@ -87,10 +85,10 @@ def test_revival_identity_drift_is_not_unloaded(tmp_path, monkeypatch):
     assert 'bootout' not in [item[0] for item in calls]
 
 
-def test_business_stop_requires_full_transport_guards(tmp_path, monkeypatch):
+def test_business_stop_requires_writer_guards(tmp_path, monkeypatch):
     backend, old, calls, *_ = frozen_host(tmp_path, monkeypatch)
-    backend._transport_guards_held = False
-    with pytest.raises(BootstrapError, match='SEND_GUARDS_REQUIRED'):
+    backend._writer_guards_held = False
+    with pytest.raises(BootstrapError, match='WRITER_GUARDS_REQUIRED'):
         backend.stop_legacy({'installed': {'live': old}})
     assert calls == []
 

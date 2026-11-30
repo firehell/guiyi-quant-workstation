@@ -36,6 +36,7 @@ from app.market_data.after_market_closeout import (
     verify_runtime_release_identity,
 )
 from app.market_data.captured_recovery_runtime import (
+    MARKET_CLOSEOUT_SERVICES,
     _read_command,
     _read_launchd_service,
     _verify_heartbeat,
@@ -170,7 +171,7 @@ class RuntimeDataBinding:
             self._fail("RUNTIME_RECOVERY_IDENTITY_DRIFT")
         self.root, self.commit = root, commit
         self.home = home if home is not None else Path.home()
-        self._registry = read_bindings(home=self.home, services=("api", "web", "live", "alert", "after-market"))
+        self._registry = read_bindings(home=self.home, services=MARKET_CLOSEOUT_SERVICES)
         if self._registry is not None:
             binding = self._registry.services.get("after-market")
             if binding is None or binding.root != str(root) or binding.commit != commit:
@@ -418,15 +419,15 @@ class RuntimeDataBinding:
     def _verify_runtime_identity_bounded(self) -> None:
         registry = getattr(self, "_registry", None)
         if registry is not None:
-            if read_bindings(home=self.home, services=("api", "web", "live", "alert", "after-market")) != registry:
+            if read_bindings(home=self.home, services=MARKET_CLOSEOUT_SERVICES) != registry:
                 self._fail("RUNTIME_RECOVERY_IDENTITY_DRIFT")
-            for service in ("api", "web", "live", "alert", "after-market"):
+            for service in MARKET_CLOSEOUT_SERVICES:
                 binding = registry.services.get(service)
                 if binding is None or not binding.enabled:
                     self._fail("RUNTIME_RECOVERY_SERVICE_MISMATCH")
                 verify_release(Path(binding.root), binding.tag, binding.commit)
             if any(registry.services[service].contracts[key] != registry.services["after-market"].contracts[key]
-                   for service in ("api", "web", "live", "alert") for key in ("db", "live", "input", "launcher")):
+                   for service in ("api", "web", "live") for key in ("db", "live", "input", "launcher")):
                 self._fail("RUNTIME_RECOVERY_IDENTITY_DRIFT")
             return
         try:
@@ -500,9 +501,7 @@ class RuntimeDataBinding:
         _heartbeat_checker: Callable[[], None] | None = None,
     ) -> dict[str, object]:
         """Render a bounded proof; publication and recovery execution stay external gates."""
-        from app.market_data.captured_recovery_runtime import (
-            _read_command as read_identity_command,
-        )
+        from app.market_data.captured_recovery_runtime import _read_command as read_identity_command
 
         identity_reader = _identity_reader or read_identity_command
         heartbeat_checker = _heartbeat_checker or self.check_runtime_heartbeats
@@ -583,7 +582,7 @@ class RuntimeDataBinding:
                 "canonical": "retained",
                 "rqdata": "retained",
             },
-            "required_services": ["api", "web", "live", "alert", "after-market"],
+            "required_services": list(MARKET_CLOSEOUT_SERVICES),
             "provider_requests": 0,
             "database_writes": 0,
             "canonical_writes": 0,
@@ -596,27 +595,19 @@ class RuntimeDataBinding:
             ],
         }
 
-    def _check_heartbeats(self, redis, store, now: Callable[[], datetime]) -> None:
+    def _check_live_heartbeat(self, store, now: Callable[[], datetime]) -> None:
         observed = now()
         registry = getattr(self, "_registry", None)
         live = None if registry is None else registry.services["live"]
-        alert = None if registry is None else registry.services["alert"]
         live_heartbeat = store.heartbeat()
         _verify_heartbeat(live_heartbeat, now=observed,
             root=self.root if live is None else Path(live.root), commit=self.commit if live is None else live.commit)
         if live is not None and (live_heartbeat.get("runtime_generation") != live.generation
                                  or live_heartbeat.get("runtime_tag") != live.tag):
             raise ValueError
-        raw = redis.get("alert:heartbeat")
-        alert_heartbeat = json.loads(raw) if raw is not None else None
-        _verify_heartbeat(alert_heartbeat, now=observed,
-            root=self.root if alert is None else Path(alert.root), commit=self.commit if alert is None else alert.commit)
-        if alert is not None and (alert_heartbeat is None or alert_heartbeat.get("runtime_generation") != alert.generation
-                                  or alert_heartbeat.get("runtime_tag") != alert.tag):
-            raise ValueError
 
     def check_runtime_heartbeats(self) -> None:
-        """Verify stopped-terminal service identity and both fresh Runtime heartbeats."""
+        """Verify stopped-terminal service identity and the fresh Live heartbeat."""
         from app.market_data.live_market import RedisClient, RedisLiveStore
         from app.market_data.session_clock import SHANGHAI
         from typing import cast
@@ -626,7 +617,7 @@ class RuntimeDataBinding:
             redis = Redis.from_url(_redis_url(self.settings))
             try:
                 store = RedisLiveStore(cast(RedisClient, redis))
-                self._check_heartbeats(redis, store, lambda: datetime.now(SHANGHAI))
+                self._check_live_heartbeat(store, lambda: datetime.now(SHANGHAI))
             finally:
                 redis.close()
         except (RedisError, TypeError, ValueError, OSError):
@@ -647,7 +638,7 @@ class RuntimeDataBinding:
             "operational_products.txt", "active_products.txt", "retired_products.txt",
             "product_window_starts.csv", "active_history_floor.txt")]
         paths += [self.agent_dir / f"{self._registry.services[name].label if registered else f'com.guiyi.quant-{name}'}.plist"
-                  for name in ("api", "web", "live", "alert", "after-market")]
+                  for name in MARKET_CLOSEOUT_SERVICES]
         result = {path: _snapshot(path, private=path == self.config_path) for path in paths}
         with _directory(self.root) as directory:
             info = os.fstat(directory)
@@ -667,15 +658,10 @@ class RuntimeDataBinding:
                    "__CF_USER_TEXT_ENCODING", "SSH_AUTH_SOCK", "GUIYI_PROJECT_ROOT", "GUIYI_RUNTIME_COMMIT"}
         if getattr(self, "_registry", None) is not None:
             allowed |= {"GUIYI_RUNTIME_GENERATION", "GUIYI_RUNTIME_TAG", "GUIYI_RUNTIME_HANDOVER_ENABLED", "GUIYI_OBSERVATION_STREAM_ENABLED"}
-        def validate_environment(values, service):
-            supported = allowed | ({"GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"} if service in {"api", "alert"} else set())
-            if values.keys() - supported or values.get("HOME", str(self.home)) != str(self.home):
+        def validate_environment(values):
+            if values.keys() - allowed or values.get("HOME", str(self.home)) != str(self.home):
                 raise ValueError
-            notification = values.get("GUIYI_ALERT_NOTIFICATION_CONFIG_PATH")
-            if notification is not None and (not isinstance(notification, str) or not Path(notification).is_absolute()
-                    or ".." in Path(notification).parts or any(c in notification for c in "\n\r\t")):
-                raise ValueError
-        for name in ("api", "web", "live", "alert", "after-market"):
+        for name in MARKET_CLOSEOUT_SERVICES:
             binding = None if getattr(self, "_registry", None) is None else self._registry.services[name]
             service_root = self.root if binding is None else Path(binding.root)
             service_commit = self.commit if binding is None else binding.commit
@@ -688,7 +674,7 @@ class RuntimeDataBinding:
             if not isinstance(payload, dict) or payload.get("Label") != label:
                 raise ValueError
             installed_environment = payload.get("EnvironmentVariables", {})
-            validate_environment(installed_environment, name)
+            validate_environment(installed_environment)
             if (tuple(payload.get("ProgramArguments", ())) != arguments
                     or payload.get("WorkingDirectory") != str(working_directory)
                     or installed_environment.get("GUIYI_PROJECT_ROOT") != str(service_root)
@@ -707,7 +693,7 @@ class RuntimeDataBinding:
                 raise ValueError
             environments = _environments(output)
             for environment in environments:
-                validate_environment(environment, name)
+                validate_environment(environment)
             if _arguments(output) != arguments:
                 raise ValueError
             fields = _verify_loaded_service(output, root=service_root, commit=service_commit,
@@ -720,8 +706,7 @@ class RuntimeDataBinding:
                     or matching_environments[0].get("GUIYI_RUNTIME_GENERATION") != str(binding.generation)
                     or matching_environments[0].get("GUIYI_RUNTIME_TAG") != binding.tag):
                 raise ValueError
-            behavior_keys = {"PATH", "GUIYI_PROJECT_ROOT", "GUIYI_RUNTIME_COMMIT",
-                             "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"}
+            behavior_keys = {"PATH", "GUIYI_PROJECT_ROOT", "GUIYI_RUNTIME_COMMIT"}
             if (len(matching_environments) != 1
                     or {key: value for key, value in matching_environments[0].items()
                         if key in behavior_keys}
@@ -747,7 +732,7 @@ class RuntimeDataBinding:
         install_artifacts = {self.runtime_dir / "run-local-service.sh"}
         install_artifacts.update(
             self.agent_dir / f"{self._registry.services[name].label if getattr(self, '_registry', None) is not None else f'com.guiyi.quant-{name}'}.plist"
-            for name in ("api", "web", "live", "alert", "after-market")
+            for name in MARKET_CLOSEOUT_SERVICES
         )
         consumer_started = min(item[1] for item in self._processes.values())
         if any(timestamp >= consumer_started for path, timestamp in changed_at.items()
@@ -768,7 +753,7 @@ class RuntimeDataBinding:
         except (OSError, ValueError):
             self._fail("RUNTIME_RECOVERY_IDENTITY_DRIFT")
         try:
-            self._check_heartbeats(redis, store, now)
+            self._check_live_heartbeat(store, now)
         except (RedisError, TypeError, ValueError, OSError):
             self._fail("RUNTIME_RECOVERY_HEARTBEAT_INVALID")
         self.recheck_identity()
@@ -788,7 +773,7 @@ class RuntimeDataBinding:
         except (OSError, ValueError):
             self._fail("RUNTIME_RECOVERY_IDENTITY_DRIFT")
         try:
-            self._check_heartbeats(redis, store, now)
+            self._check_live_heartbeat(store, now)
         except (RedisError, TypeError, ValueError, OSError):
             self._fail("RUNTIME_RECOVERY_HEARTBEAT_INVALID")
         self.recheck_identity()

@@ -11,7 +11,9 @@ import secrets
 from threading import Lock
 from time import monotonic
 
-from app.market_messages import MessageCursorError
+
+class MessageCursorError(ValueError):
+    pass
 
 
 def decode_cursor(value: str) -> dict:

@@ -160,38 +160,11 @@ class FaultRecoveryHost:
 
     def protected(self, old, *, retired_candidate_plists=None):
         from app.db.session import SessionLocal
-        from app.alerts.models import AlertRule
-        from app.notifications.newow import NewowNotificationPolicy
         from app.reference_trading.models import ReferenceStream
         from sqlalchemy import select, text
 
         with SessionLocal() as session:
             session.execute(text("SET TRANSACTION READ ONLY"))
-            rules = [
-                dict(row._mapping)
-                for row in session.execute(
-                    select(
-                        AlertRule.id,
-                        AlertRule.rule_code,
-                        AlertRule.enabled,
-                        AlertRule.scope_product_frequencies,
-                        AlertRule.created_at,
-                        AlertRule.updated_at,
-                    ).order_by(AlertRule.id)
-                )
-            ]
-            policy = [
-                dict(row._mapping)
-                for row in session.execute(
-                    select(
-                        NewowNotificationPolicy.policy_id,
-                        NewowNotificationPolicy.enabled,
-                        NewowNotificationPolicy.enabled_at,
-                        NewowNotificationPolicy.topic_hash,
-                        NewowNotificationPolicy.products,
-                    ).order_by(NewowNotificationPolicy.policy_id)
-                )
-            ]
             identities = [
                 dict(row._mapping)
                 for row in session.execute(
@@ -219,12 +192,8 @@ class FaultRecoveryHost:
                 .scalars()
                 .all()
             )
-        # No credentials or external topic name enter the artifact. Changing
-        # only the explicit recovery generations/checkpoints is permitted.
         db = digest(
             {
-                "rules": rules,
-                "policy": policy,
                 "reference_identities": identities,
                 "schema": schema,
             }
@@ -236,7 +205,6 @@ class FaultRecoveryHost:
                 "after-market-status.json",
                 "after-market-history.json",
                 "market-runtime-enabled",
-                "alert-runtime-enabled",
                 "reference-worker-enabled",
                 "home-projection-enabled",
                 "weekly-audit-enabled",
@@ -252,32 +220,22 @@ class FaultRecoveryHost:
         ):
             for path in self.directory.glob(pattern):
                 files[str(path)] = sha256(self.bytes(path)).hexdigest()
-        for item in old.services.values():
-            snapshot = (retired_candidate_plists or {}).get(item.service)
-            if snapshot is None:
-                payload = plistlib.loads(self.bytes(self.path(item)))
-            else:
-                require(
-                    item.launchd_label is not None
-                    and not os.path.lexists(self.path(item))
-                    and self.definition_absent(item),
-                    "FAULT_RECOVERY_RETIRED_CANDIDATE_PRESENT",
-                )
-                raw = bytes.fromhex(snapshot["plist_hex"])
-                require(sha256(raw).hexdigest() == snapshot["sha256"],
-                        "FAULT_RECOVERY_RETIRED_CANDIDATE_INVALID")
-                payload = plistlib.loads(raw)
-                self.verify_plist(item, payload)
-            env = payload.get("EnvironmentVariables", {})
-            private_config = env.get("GUIYI_ALERT_NOTIFICATION_CONFIG_PATH")
-            if private_config:
-                files[private_config] = sha256(
-                    self.bytes(Path(private_config))
-                ).hexdigest()
+        for name, snapshot in (retired_candidate_plists or {}).items():
+            item = old.services[name]
+            require(
+                item.launchd_label is not None
+                and not os.path.lexists(self.path(item))
+                and self.definition_absent(item),
+                "FAULT_RECOVERY_RETIRED_CANDIDATE_PRESENT",
+            )
+            raw = bytes.fromhex(snapshot["plist_hex"])
+            require(sha256(raw).hexdigest() == snapshot["sha256"],
+                    "FAULT_RECOVERY_RETIRED_CANDIDATE_INVALID")
+            self.verify_plist(item, plistlib.loads(raw))
         files[str(self.directory / "project.env")] = sha256(
             self.bytes(self.directory / "project.env")
         ).hexdigest()
-        return {"db_scope_policy_identity_sha256": db, "files": files}
+        return {"db_reference_identity_sha256": db, "files": files}
 
     def assert_protected(self, plan):
         from app.runtime_fault_recovery import registry
@@ -314,7 +272,6 @@ class FaultRecoveryHost:
                 "GUIYI_RUNTIME_GENERATION",
                 "GUIYI_RUNTIME_HANDOVER_ENABLED",
                 "GUIYI_OBSERVATION_STREAM_ENABLED",
-                "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH",
                 "GUIYI_RUNTIME_ENV",
             },
             "FAULT_RECOVERY_PLIST_PRIVATE_CONFIG_FORBIDDEN",
@@ -510,7 +467,6 @@ class FaultRecoveryHost:
             "after-market",
             "market-feed",
             "live",
-            "alert",
             "reference-worker",
         }
         require(
@@ -773,7 +729,6 @@ class FaultRecoveryHost:
                 os.unlink(temp)
         markers = {
             "live": "market-runtime-enabled",
-            "alert": "alert-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
             "home-projection": "home-projection-enabled",
             "weekly-audit": "weekly-audit-enabled",
@@ -884,7 +839,7 @@ class FaultRecoveryHost:
 
     def verify_partial_started(self, new):
         # This is expressly not Runtime Ready while Reference stays parked.
-        for name in ("live", "alert", "api", "web"):
+        for name in ("live", "api", "web"):
             require(
                 self.loaded(new.services[name]) is not None,
                 "FAULT_RECOVERY_NEW_PROCESS_MISSING",
@@ -1027,7 +982,7 @@ class FaultRecoveryHost:
             ),
             "FAULT_RECOVERY_SOURCE_NOT_DRAINED",
         )
-        for service in ("alert", "reference-worker"):
+        for service in ("reference-worker",):
             require(
                 all(
                     row["cursor"] == row["tail"]
@@ -1083,7 +1038,6 @@ class FaultRecoveryHost:
                     accepted = (
                         accepted
                         and proof.get("historical_refresh_alive") is True
-                        and proof.get("notifications_alive") is True
                     )
             if accepted:
                 return

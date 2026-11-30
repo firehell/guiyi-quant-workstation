@@ -67,7 +67,6 @@ def test_only_supervised_success_dispatches_plus_and_preserves_market_result(
         "after_market_factory": lambda manager, **kwargs: SimpleNamespace(
             archive_root=tmp_path, run=lambda: market,
         ),
-        "failure_notification": True,
     }
     assert "plus_bundle" not in run_after_market(**adapters)
     outcome = run_after_market(**adapters, schedule_plus_bundle=True)

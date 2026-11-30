@@ -10,7 +10,7 @@ from typing import Any, Mapping
 
 from sqlalchemy import text
 
-from app.alerts.runtime import _parse_live_bar_trigger
+from app.market_data.live_observation import parse_live_bar_trigger
 from app.db.session import SessionLocal
 from app.market_data.composition import build_market_read_service
 from app.market_data.domain import BarFrequency, SeriesKind, SeriesPageQuery
@@ -170,7 +170,7 @@ class PortfolioMarket:
             product = self._channel_product(message.get("channel"))
             if product not in self._views:
                 continue
-            trigger = _parse_live_bar_trigger(
+            trigger = parse_live_bar_trigger(
                 message.get("channel"), message.get("data")
             )
             if (

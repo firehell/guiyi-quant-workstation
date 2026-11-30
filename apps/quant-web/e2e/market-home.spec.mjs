@@ -54,7 +54,7 @@ function overviewWithDailyGap(reasonCodes) {
   value.sectors[0].median_price_change_1d = null
   return value
 }
-function runtime(status = 'degraded') { return { status, generated_at: '2026-09-02T01:00:00Z', readonly: true, would_start_services: false, would_enqueue_jobs: false, would_send_notifications: false, components: {} } }
+function runtime(status = 'degraded') { return { status, generated_at: '2026-09-02T01:00:00Z', readonly: true, would_start_services: false, would_enqueue_jobs: false, components: {} } }
 function dailyCapabilities() {
   return {
     schema_version: 'newow_product_capabilities_v3', release_stage: 'daily', open_frequencies: ['1d'],
@@ -66,31 +66,27 @@ function dailyCapabilities() {
     deferred_sections: [{ section: 'explanation', reason_code: 'NEWOW_CROSS_FREQUENCY_INPUTS_NOT_OPEN' }],
   }
 }
-function events() { return { status: 'ready', trading_day: '2026-09-02', items: [{ id: 1, rule_code: 'htdy_original_15m', symbol: 'ag', contract: 'AG2601', trading_day: '2026-09-02', frequency: '15m', bar_end: '2026-09-02T02:45:00Z', result_codes: ['buy'], detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null }] } }
-function mixedEvents() {
-  const value = events()
-  value.items.push({ id: 2, rule_code: 'subing_ths_alert_15m_v1', symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '15m', bar_end: '2026-09-02T02:45:00Z', result_codes: ['sell'], detected_at: '2026-09-02T02:45:02Z', notification_attempted_at: null })
-  return value
+function message(id, { symbol = 'ag', strategy = 'trend', frequency = '1d', kind = 'BUILD', barEnd = '2026-09-02T07:00:00Z' } = {}) {
+  const tradingDay = '2026-09-02'
+  return {
+    id: String(id), stream_id: `${symbol}-${strategy}-${frequency}`, revision_id: 'reference-revision',
+    symbol, strategy, frequency, contract: `${symbol.toUpperCase()}2601`, bar_end: barEnd,
+    trading_day: tradingDay, observed_at: barEnd, page_parity: true, executable: false,
+    point: { kind: 'action', trading_day: tradingDay, formula_versions: ['reference-fixture-v1'], value: { kind, reference_price: '100' } },
+  }
 }
-function historyPage(items = mixedEvents().items, nextBefore = null) {
-  return { status: 'ready', start_day: '2026-09-07', end_day: '2026-09-13', symbol: null, rule_code: null, items, next_before: nextBefore }
+const newowSource = { newow: { status: 'ready', truncated: false, limit: 500 } }
+function historyPage(items = [message(1), message(2, { symbol: 'jm', strategy: 'oscillation', frequency: '60m', kind: 'CLEAR' })], nextCursor = null) {
+  return { items, nextCursor }
 }
 function historyEvents(start, count) {
   return Array.from({ length: count }, (_, offset) => {
     const id = start + offset
-    const instant = new Date(Date.UTC(2026, 8, 2, 1, 0, id)).toISOString()
-    return {
-      id, rule_code: 'htdy_original_15m', symbol: 'ag', contract: 'AG2601', trading_day: '2026-09-02', frequency: '15m',
-      bar_end: instant, result_codes: ['buy'], detected_at: instant, notification_attempted_at: null,
-    }
+    return message(id, { barEnd: new Date(Date.UTC(2026, 8, 2, 7, 0, id)).toISOString() })
   })
 }
 function actualHomeScrollTop() {
-  const content = document.querySelector('.content--market-home')
-  const nested = content?.querySelector('.n-layout-scroll-container')
-  const scrolling = [content, nested, document.scrollingElement]
-    .find((element) => element && element.scrollHeight > element.clientHeight + 1)
-  return scrolling?.scrollTop ?? 0
+  return (document.querySelector('.ws-content') ?? document.scrollingElement)?.scrollTop ?? 0
 }
 async function chooseHomeSort(page) {
   await page.getByRole('button', { name: /^涨跌幅排序/ }).click()
@@ -107,7 +103,7 @@ function liveItem(overrides = {}) {
   return { symbol: 'ag', physical_contract: 'AG2601', trading_day: '2026-09-02', bar_end: '2026-09-02T02:31:00Z', price: '112.5', previous_close: '100', price_change: '0.125', source: 'completed_1m', availability: 'live', phase: 'TRADING', reason: null, ...overrides }
 }
 
-async function mockMarketHomeApi(page, requests, currentEvents = events(), currentOverview = overview(), currentRuntime = runtime(), currentHistory = historyPage()) {
+async function mockMarketHomeApi(page, requests, currentOverview = overview(), currentRuntime = runtime(), currentHistory = historyPage()) {
   const snapshotCutoff = new Date().toISOString()
   requests.pageErrors = []
   page.on('pageerror', error => requests.pageErrors.push(error.message))
@@ -133,7 +129,7 @@ async function mockMarketHomeApi(page, requests, currentEvents = events(), curre
     }
     if (url.pathname === '/api/v1/reference-trading/newow/messages') return route.fulfill({ json: { items: [], truncated: false } })
     if (new URL(page.url()).pathname === '/market/chart') return route.fallback()
-    const allowed = new Set(['/api/v1/market/product-directory', '/api/v1/market/research/home-overview', '/api/runtime/health', '/api/alerts/current-events', '/api/alerts/history', '/api/market/messages'])
+    const allowed = new Set(['/api/v1/market/product-directory', '/api/v1/market/research/home-overview', '/api/runtime/health', '/api/market/messages'])
     if (route.request().method() !== 'GET' || !allowed.has(url.pathname)) {
       requests.unexpected.push(`${route.request().method()} ${url.pathname}`)
       return route.abort('blockedbyclient')
@@ -143,18 +139,18 @@ async function mockMarketHomeApi(page, requests, currentEvents = events(), curre
     if (url.pathname.endsWith('/market/research/home-overview')) { const value = typeof currentOverview === 'function' ? currentOverview() : currentOverview; return value === null ? route.abort() : route.fulfill({ json: value }) }
     if (url.pathname === '/api/runtime/health') return route.fulfill({ json: typeof currentRuntime === 'function' ? currentRuntime() : currentRuntime })
     if (url.pathname === '/api/market/messages') {
-      const legacyUrl = new URL(url)
-      if (url.searchParams.get('cursor')) legacyUrl.searchParams.set('before', url.searchParams.get('cursor'))
-      requests.push(`history:${url.searchParams.get('rule_code') ?? 'all'}:${url.searchParams.get('symbol') ?? 'all'}:${legacyUrl.searchParams.get('before') ?? 'first'}`)
-      const history = typeof currentHistory === 'function' ? currentHistory(legacyUrl) : currentHistory
+      const cursor = url.searchParams.get('cursor')
+      requests.push(`history:${url.searchParams.get('strategy') ?? 'all'}:${url.searchParams.get('symbol') ?? 'all'}:${cursor ?? 'first'}`)
+      const history = typeof currentHistory === 'function' ? currentHistory(url) : currentHistory
       if (history === null) return route.abort()
-      return route.fulfill({ json: { dataset_hash: 'fixture-unchanged-source', items: history.items.map(event => ({ source: 'alert', id: String(event.id), symbol: event.symbol, bar_end: event.bar_end, event })), next_cursor: history.next_before, available_count: history.items.length, coverage: 'complete', sources: { alert: { status: 'ready', truncated: false, limit: 5000 }, newow: { status: 'ready', truncated: false, limit: 500 } }, snapshot: { cutoff: snapshotCutoff, alert_max_id: 100 } } })
+      return route.fulfill({ json: {
+        dataset_hash: 'fixture-unchanged-source',
+        items: history.items.map(event => ({ source: 'newow', id: event.id, symbol: event.symbol, bar_end: event.bar_end, event })),
+        next_cursor: history.nextCursor, available_count: history.items.length, coverage: 'complete',
+        sources: newowSource, snapshot: { cutoff: snapshotCutoff },
+      } })
     }
-    if (url.pathname === '/api/alerts/history') {
-      requests.push(`history:${url.searchParams.get('rule_code') ?? 'all'}:${url.searchParams.get('symbol') ?? 'all'}:${url.searchParams.get('before') ?? 'first'}`)
-      return route.fulfill({ json: typeof currentHistory === 'function' ? currentHistory(url) : currentHistory })
-    }
-    return route.fulfill({ json: typeof currentEvents === 'function' ? currentEvents() : currentEvents })
+    return route.abort('blockedbyclient')
   })
 }
 
@@ -183,39 +179,39 @@ test('top navigation exposes market, messages, and one keyboard product search',
   await expect(page.getByRole('listbox', { name: '搜索60品种' })).toHaveCount(0)
 })
 
-test('messages use bounded server search and immutable event navigation', async ({ page }) => {
+test('messages send Newow filters and navigate to the reference strategy', async ({ page }) => {
   const requests = [], queries = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime(), url => {
+  await mockMarketHomeApi(page, requests, overview(), runtime(), url => {
     queries.push(new URL(url))
     return historyPage()
   })
   await page.goto('/market')
   await page.getByRole('link', { name: '消息' }).click()
-  await expect(page.getByText('火天大有', { exact: true }).last()).toBeVisible()
-  await expect(page.getByText('苏冰预警', { exact: true }).last()).toBeVisible()
-  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
+  await page.getByRole('button', { name: '震荡策略', exact: true }).click()
   const search = page.getByRole('searchbox', { name: '搜索消息' })
   await search.fill('JM')
   await search.press('Enter')
   await expect.poll(() => queries.at(-1)?.searchParams.get('search')).toBe('JM')
-  expect(queries.at(-1).searchParams.get('rule_code')).toBe('subing_ths_alert_15m_v1')
-  await page.getByRole('button', { name: /焦煤.*空头预警/ }).click()
-  await expect(page).toHaveURL(/view=free.*subing_alerts=1.*symbol=jm.*focus_bar_end=2026-09-02T02:45:00Z/)
+  expect(queries.at(-1).searchParams.get('strategy')).toBe('oscillation')
+  expect(queries.at(-1).searchParams.has('source')).toBe(false)
+  expect(queries.at(-1).searchParams.has('rule_code')).toBe(false)
+  await page.getByRole('button', { name: /焦煤.*清仓参考/ }).click()
+  await expect(page).toHaveURL(/view=newow.*symbol=jm.*strategy=oscillation.*frequency=60m/)
   await page.goBack()
   await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '震荡策略', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(search).toHaveValue('JM')
 })
 
 test('messages restore two loaded pages, the next cursor, and the real home scroll position after detail', async ({ page }) => {
   const requests = []
   const currentHistory = (url) => {
-    const before = url.searchParams.get('before')
+    const before = url.searchParams.get('cursor')
     if (before === 'page-2') return historyPage(historyEvents(25, 24), 'page-3')
     if (before === 'page-3') return historyPage(historyEvents(49, 1), null)
     return historyPage(historyEvents(1, 24), 'page-2')
   }
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime(), currentHistory)
+  await mockMarketHomeApi(page, requests, overview(), runtime(), currentHistory)
   await page.goto('/market')
   await page.getByRole('link', { name: '消息' }).click()
   const messageButtons = page.locator('.market-message-list > button')
@@ -267,7 +263,7 @@ test('authority reset invalidates the overview identity before applying a new co
     return value
   }
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), currentOverview)
+  await mockMarketHomeApi(page, requests, currentOverview)
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
   await emitHomeLive(page, { type: 'snapshot', schema_version: 1, observed_at: '2026-09-02T02:31:01Z', scope: 'operational', items: [liveItem()] })
@@ -305,7 +301,7 @@ for (const width of [1440, 390]) {
       weekly_audit: { status: width === 390 ? 'findings' : 'passed', readonly: true, scope: 'operational_full_history',
         through: '2026-08-28', finding_count: width === 390 ? 2 : 0, updated_at: '2026-08-29T01:02:00Z' },
     }
-    await mockMarketHomeApi(page, requests, events(), overview(), health)
+    await mockMarketHomeApi(page, requests, overview(), health)
     await page.goto('/market')
     await expect(page.locator('.strategy-list-item')).toHaveCount(2)
     await expect(page.getByText(/盘后维护.*读取校验.*7 次操作/)).toHaveCount(0)
@@ -322,7 +318,7 @@ for (const width of [1440, 390]) {
 
 test('white full-width market uses only overview and Runtime reads without a research observation panel', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime('ready'))
+  await mockMarketHomeApi(page, requests, overview(), runtime('ready'))
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
   await expect(page.locator('.market-dashboard-page')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
@@ -334,27 +330,27 @@ test('white full-width market uses only overview and Runtime reads without a res
   expectHomeReads(requests)
 })
 
-test('mixed immutable Events are isolated to the messages tab', async ({ page }) => {
+test('Newow reference messages are isolated to the messages tab', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime('ready'), historyPage(mixedEvents().items))
+  await mockMarketHomeApi(page, requests)
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.getByText(/空头预警/)).toHaveCount(0)
-  expectHomeReads(requests)
-  await page.getByRole('link', { name: '消息' }).click()
-  await page.getByRole('button', { name: /焦煤.*空头预警/ }).click()
-  await expect(page).toHaveURL(/view=free.*subing_alerts=1.*symbol=jm.*series_kind=actual_dominant.*frequency=15m.*focus_bar_end=2026-09-02T02:45:00Z/)
+  expect(requests).not.toContain('/api/market/messages')
+  await page.getByRole('link', { name: '消息', exact: true }).click()
+  await expect(page.getByRole('button', { name: /焦煤.*清仓参考/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '苏冰预警', exact: true })).toHaveCount(0)
+  expect(requests.unexpected).toEqual([])
 })
 
 test('distinguishes empty message history from an unavailable request', async ({ page }) => {
   let current = historyPage([])
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime(), () => current)
+  await mockMarketHomeApi(page, requests, overview(), runtime(), () => current)
   await page.goto('/market')
   await page.getByRole('link', { name: '消息' }).click()
   await expect(page.getByText('当前查询范围暂无匹配消息')).toBeVisible()
   current = null
-  await page.getByRole('button', { name: '刷新消息' }).click()
+  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: '消息读取失败' })).toBeVisible()
   await expect(page.getByText('当前查询范围暂无匹配消息')).toHaveCount(0)
 })
@@ -362,7 +358,7 @@ test('distinguishes empty message history from an unavailable request', async ({
 test('quote badges and pending strategy icons never invent a target', async ({ page }) => {
   const requests = []
   const value = allTableStatesOverview()
-  await mockMarketHomeApi(page, requests, events(), value, runtime('ready'))
+  await mockMarketHomeApi(page, requests, value, runtime('ready'))
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(5)
   await expect(page.locator('.list-change').first()).toHaveText('+1.00%')
@@ -380,7 +376,7 @@ test('quote badges and pending strategy icons never invent a target', async ({ p
 test('change header orders 60 products in both directions then restores source order without requests', async ({ page }) => {
   const requests = []
   const value = lightHomeOverview()
-  await mockMarketHomeApi(page, requests, events(), value)
+  await mockMarketHomeApi(page, requests, value)
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(60)
   await expect(page.locator('.strategy-sort')).toHaveCount(0)
@@ -406,7 +402,7 @@ test('keeps 60 target-day D1 participants visible when RS2609 price change is un
   const requests = []
   const value = lightHomeOverviewWithUnavailablePrice()
   const rs = value.items.find((item) => item.symbol === 'rs')
-  await mockMarketHomeApi(page, requests, events(), value, runtime('ready'))
+  await mockMarketHomeApi(page, requests, value, runtime('ready'))
   await page.goto('/market')
 
   await expect(page.locator('.strategy-list-item')).toHaveCount(60)
@@ -420,7 +416,7 @@ test('keeps 60 target-day D1 participants visible when RS2609 price change is un
 test('sector counts use authority and filtering toggles locally with keyboard row entry', async ({ page }) => {
   const requests = []
   const value = lightHomeOverview()
-  await mockMarketHomeApi(page, requests, events(), value)
+  await mockMarketHomeApi(page, requests, value)
   await page.goto('/market')
   const precious = page.getByRole('button', { name: /贵金属\s*4/ })
   await precious.click()
@@ -440,7 +436,7 @@ test('sector counts use authority and filtering toggles locally with keyboard ro
 
 test('sort and sector survive refresh and browser back while absent sector recovers to all', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), lightHomeOverview())
+  await mockMarketHomeApi(page, requests, lightHomeOverview())
   await page.goto('/market')
   await page.getByRole('button', { name: /贵金属\s*4/ }).click()
   await chooseHomeSort(page)
@@ -475,7 +471,7 @@ test('sort and sector survive refresh and browser back while absent sector recov
 
 test('restores the actual 60-row layout scroll position immediately after browser back', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), lightHomeOverview())
+  await mockMarketHomeApi(page, requests, lightHomeOverview())
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(60)
   const last = page.locator('.strategy-list-item').last()
@@ -506,7 +502,7 @@ test('restores the actual 60-row layout scroll position immediately after browse
 test('legacy menu-only sorting restores as default instead of an invisible active sort', async ({page}) => {
   const requests=[]
   const value=lightHomeOverview()
-  await mockMarketHomeApi(page,requests,events(),value)
+  await mockMarketHomeApi(page,requests,value)
   await page.addInitScript(()=>{
     localStorage.setItem('guiyi.market-home.preferences.v1',JSON.stringify({
       version:1,sector:'',sort:'close',sortDirection:'desc',compactDensity:false,detailFrequency:'1d',focusRailCollapsed:true,
@@ -521,7 +517,7 @@ test('legacy menu-only sorting restores as default instead of an invisible activ
 
 test('invalid and blocked preferences fall back safely without hiding available rows', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview())
+  await mockMarketHomeApi(page, requests, overview())
   await page.addInitScript(() => { try { localStorage.setItem('guiyi.market-home.preferences.v1', '{invalid') } catch {} })
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
@@ -547,7 +543,7 @@ test('invalid and blocked preferences fall back safely without hiding available 
 
 test('header product search opens the safe default Newow route', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview())
+  await mockMarketHomeApi(page, requests, overview())
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
   const search = page.getByRole('combobox', { name: '搜索60品种' })
@@ -567,7 +563,7 @@ test('expired overview revalidation retains stale facts and exposes failure', as
   await page.clock.install()
   let attempts = 0
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), () => ++attempts === 1 ? degradedStaleOverview() : null)
+  await mockMarketHomeApi(page, requests, () => ++attempts === 1 ? degradedStaleOverview() : null)
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(1)
   await expect(page.locator('.strategy-list-item .market-state-icon--up')).toHaveCount(0)
@@ -581,7 +577,7 @@ test('expired overview revalidation retains stale facts and exposes failure', as
 
 test('initial unavailable snapshot invents no counts and no target or product rows', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), null)
+  await mockMarketHomeApi(page, requests, null)
   await page.goto('/market')
   await expect(page.getByText(/没有可展示的上一份成功快照/)).toBeVisible()
   await expect(page.locator('.strategy-list-item')).toHaveCount(0)
@@ -596,7 +592,7 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 14
   test(`60-product white home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     const requests = []
-    await mockMarketHomeApi(page, requests, events(), lightHomeOverview())
+    await mockMarketHomeApi(page, requests, lightHomeOverview())
     await page.goto('/market')
     await expect(page.locator('.strategy-list-item')).toHaveCount(60)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
@@ -615,7 +611,7 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 14
 test('390px compatibility retains readable market and messages without horizontal overflow', { tag: '@contract-alignment' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const requests = []
-  await mockMarketHomeApi(page, requests, { status: 'unavailable', trading_day: null, items: [] })
+  await mockMarketHomeApi(page, requests)
   await page.goto('/market')
   const list = page.getByRole('region', { name: '品种日周策略列表' })
   await expect(list).toContainText('涨跌幅')
@@ -702,7 +698,7 @@ for (const width of [1440, 390]) {
   test(`source price gap keeps recovered quote and unavailable change at width ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const value = overviewWithDailyGap(['daily_price_interrupted', 'daily_rewarming'])
-    await mockMarketHomeApi(page, [], events(), value)
+    await mockMarketHomeApi(page, [], value)
     await page.goto('/market')
     const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
     await expect(row).toBeVisible()
@@ -726,7 +722,7 @@ for (const width of [1440, 390]) {
   test(`unknown daily history gap preserves quote without describing rewarming at width ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const value = overviewWithDailyGap(['daily_history_unavailable'])
-    await mockMarketHomeApi(page, [], events(), value)
+    await mockMarketHomeApi(page, [], value)
     await page.goto('/market')
     const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
     const quality = row.locator('.list-quality-note')
@@ -745,19 +741,17 @@ test('messages disclose partial source coverage and expose all supported frequen
   await mockMarketHomeApi(page, requests)
   await page.route('**/api/market/messages?**', route => route.fulfill({ json: {
     items: [], next_cursor: null, available_count: 0, coverage: 'partial',
-    sources: { alert: { status: 'ready', truncated: false, limit: 5000 }, newow: { status: 'unavailable', truncated: false, limit: 500 } },
-    snapshot: { cutoff: '2026-10-15T08:00:00Z', alert_max_id: 1 },
+    sources: { newow: { ...newowSource.newow, status: 'unavailable' } },
+    snapshot: { cutoff: '2026-10-15T08:00:00Z' },
   } }))
   await page.goto('/market')
   await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.getByText('可读取范围内暂无匹配消息；部分来源失败或截断')).toBeVisible()
-  await expect(page.getByText(/牛哇参考：来源读取失败/)).toBeVisible()
-  for (const label of ['1分钟', '5分钟', '15分钟', '30分钟', '60分钟', '日线', '周线']) await expect(page.getByRole('button', { name: label, exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect(page.getByRole('button', { name: '5分钟', exact: true })).toBeDisabled()
-  await expect(page.getByRole('button', { name: '60分钟', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: '重置', exact: true }).click()
-  await expect(page.getByRole('button', { name: '5分钟', exact: true })).toBeEnabled()
+  await expect(page.getByText('当前可读取范围内暂无匹配消息，覆盖不完整')).toBeVisible()
+  await expect(page.getByText(/牛哇参考：读取失败/)).toBeVisible()
+  for (const label of ['全部周期', '60分钟', '日线', '周线']) await expect(page.getByRole('button', { name: label, exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '5分钟', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '60分钟', exact: true }).click()
+  await expect(page.getByRole('button', { name: '60分钟', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
 
@@ -776,17 +770,17 @@ test('missing projections display computing without requesting strategy computat
 
 test('message types restore twenty-row pages and cursor without a second request', async ({ page }) => {
   const requests = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime(), url => historyPage(historyEvents(url.searchParams.get('before') ? 21 : 1, 20), url.searchParams.get('before') ? 'third' : 'second'))
+  await mockMarketHomeApi(page, requests, overview(), runtime(), url => historyPage(historyEvents(url.searchParams.get('cursor') ? 21 : 1, 20), url.searchParams.get('cursor') ? 'third' : 'second'))
   await page.goto('/market')
   await page.getByRole('link', { name: '消息', exact: true }).click()
   const rows = page.locator('.market-message-list > button')
   await expect(rows).toHaveCount(20)
   await page.getByRole('button', { name: '加载更多', exact: true }).click()
   await expect(rows).toHaveCount(40)
-  await page.getByRole('button', { name: '火天大有', exact: true }).click()
+  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
   await expect(rows).toHaveCount(20)
   const before = requests.filter(value => value.startsWith('history:')).length
-  await page.getByRole('button', { name: '全部', exact: true }).click()
+  await page.getByRole('button', { name: '全部策略', exact: true }).click()
   await expect(rows).toHaveCount(40)
   await page.waitForTimeout(100)
   expect(requests.filter(value => value.startsWith('history:')).length).toBe(before)
@@ -797,7 +791,7 @@ test('message types restore twenty-row pages and cursor without a second request
 
 test('message search debounces typing and Enter/filter submit the latest text once', async ({ page }) => {
   const requests = [], queries = []
-  await mockMarketHomeApi(page, requests, events(), overview(), runtime(), url => { queries.push(new URL(url)); return historyPage() })
+  await mockMarketHomeApi(page, requests, overview(), runtime(), url => { queries.push(new URL(url)); return historyPage() })
   await page.goto('/market')
   await page.getByRole('link', { name: '消息', exact: true }).click()
   await expect(page.locator('.market-message-list > button')).toHaveCount(2)
@@ -809,7 +803,7 @@ test('message search debounces typing and Enter/filter submit the latest text on
   await search.fill('ag'); await search.press('Enter')
   await expect.poll(() => queries.length).toBe(3)
   await page.waitForTimeout(400); expect(queries).toHaveLength(3)
-  await search.fill('rb'); await page.getByRole('button', { name: '火天大有', exact: true }).click()
+  await search.fill('rb'); await page.getByRole('button', { name: '趋势策略', exact: true }).click()
   await expect.poll(() => queries.length).toBe(4)
   expect(queries.at(-1).searchParams.get('search')).toBe('rb')
   await page.waitForTimeout(400); expect(queries).toHaveLength(4)
@@ -823,8 +817,8 @@ test('a changed background message snapshot waits for clicking the update notice
   await page.route('**/api/market/messages?**', route => {
     const event = historyEvents(version, 1)[0]
     return route.fulfill({ json: {
-      dataset_hash: `version-${version}`, items: [{ source: 'alert', id: String(event.id), symbol: event.symbol, bar_end: event.bar_end, event }],
-      next_cursor: null, resume_cursor: null, available_count: 1, coverage: 'complete', sources: {}, snapshot: { cutoff: new Date().toISOString(), alert_max_id: version },
+      dataset_hash: `version-${version}`, items: [{ source: 'newow', id: String(event.id), symbol: event.symbol, bar_end: event.bar_end, event }],
+      next_cursor: null, resume_cursor: null, available_count: 1, coverage: 'complete', sources: newowSource, snapshot: { cutoff: new Date().toISOString() },
     } })
   })
   await page.goto('/market')
@@ -832,9 +826,9 @@ test('a changed background message snapshot waits for clicking the update notice
   const firstTime = await page.locator('.market-message-list time').getAttribute('datetime')
   await page.clock.setFixedTime(new Date(Date.now() + 31_000))
   version = 2
-  await page.getByRole('button', { name: '火天大有', exact: true }).click()
+  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
   await expect(page.locator('.market-message-list > button')).toHaveCount(1)
-  await page.getByRole('button', { name: '全部', exact: true }).click()
+  await page.getByRole('button', { name: '全部策略', exact: true }).click()
   const notice = page.getByRole('button', { name: '消息已更新，点击查看', exact: true })
   await expect(notice).toBeVisible()
   await expect(page.locator('.market-message-list time')).toHaveAttribute('datetime', firstTime)
@@ -850,7 +844,7 @@ for (const width of [1440, 390]) {
     test(`weekly source quality disclosure rewarming=${rewarming} at width ${width}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       const reasons = ['weekly_price_interrupted', ...(rewarming ? ['weekly_rewarming'] : [])]
-      await mockMarketHomeApi(page, [], events(), overviewWithDailyGap(reasons))
+      await mockMarketHomeApi(page, [], overviewWithDailyGap(reasons))
       await page.goto('/market')
       const row = page.locator('.strategy-list-item').filter({ hasText: '白银' })
       const quality = row.locator('.list-quality-note')

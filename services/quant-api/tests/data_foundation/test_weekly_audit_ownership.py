@@ -279,8 +279,8 @@ def test_actual_weekly_state_never_changes_operational_overall(tmp_path, monkeyp
             path.write_text(json.dumps(payload))
         now = NOW + (timedelta(hours=3) if state == "stuck" else timedelta(days=9) if state == "stale" else timedelta())
         result = runtime_health.build_runtime_health(session, redis_factory=FakeRedis, now=now,
-            live_runtime_enabled=False, after_market_automation_enabled=False, alert_runtime_enabled=False,
+            live_runtime_enabled=False, after_market_automation_enabled=False,
             weekly_audit_enabled=True,
-            notification_transport_configured=False, after_market_status_path=None, weekly_audit_status_path=path)
+            after_market_status_path=None, weekly_audit_status_path=path)
         assert result["components"]["weekly_audit"]["status"] == state
         assert result["status"] == "ok"

@@ -15,10 +15,6 @@ import plistlib
 import re
 from time import monotonic, sleep
 
-from sqlalchemy import func, select
-
-from app.alerts.composition import RedisAlertHeartbeatStore
-from app.alerts.models import AlertEvent
 from app.api.workstation_settings import PLUS, api_profile
 from app.market_data.catalog import MarketCatalog
 from app.market_data.day_preparation import catalog_day_fingerprint, catalog_day_ready
@@ -33,9 +29,12 @@ from app.market_data.newow.market_reference_after_close import _acknowledged_rou
 from app.market_data.session_clock import session_windows_for_trading_day
 from app.market_data.storage import CanonicalMonthlyStore
 from app.reference_trading.recovery_campaign import digest
+from app.runtime_bindings import (
+    RETIRED_ALERT_SERVICE, alert_retirement_preimage, write_alert_retirement_bindings,
+)
 from app.runtime_bootstrap import BootstrapBackend
 from app.runtime_cohort import (
-    CALENDARS, CONTINUOUS, _resolution_source, apply_cohort,
+    ALERT_RETIREMENT_KIND, CALENDARS, _resolution_source, apply_cohort, continuous_services,
     freeze_cohort, registry, require, validate,
 )
 from app.runtime_cohort_errors import CohortError
@@ -51,16 +50,20 @@ from app.runtime_market_recovery import RecoveryHost
 from app.runtime_market_scope_cutover import _retained_subscription_key, _same_day_tick_proof, _tick_journals
 from app.runtime_market_source_handover import redis_instance
 from app.runtime_repository import repository_common_dir, verify_shared_release_identity
+from app.runtime_alert_retirement import (
+    ALERT_MARKER, historical_database, historical_redis, predecessor_heartbeat,
+    require_no_predecessor_transport_override, require_predecessor_launch_environment,
+    require_predecessor_transport_idle, verify_retirement_schema_sources,
+)
 from app.runtime_scheduled import ScheduledBackend
 from app.runtime_workstation_forward import EXTERNAL
 from app.runtime_workstation_schema import verify_installed_schema
 from app.version import APP_VERSION
 from app.workstation_port_release import isolated_port, quiet_backtest, verify_archive_reader
 
-CONSUMERS = ("api", "web", "live", "alert", "reference-worker")
+CONSUMERS = ("api", "web", "live", "reference-worker")
 MARKERS = {
     "live": "market-runtime-enabled",
-    "alert": "alert-runtime-enabled",
     "reference-worker": "reference-worker-enabled",
     "weekly-audit": "weekly-audit-enabled",
 }
@@ -71,12 +74,12 @@ def journal_frontier(redis, day, subscriptions):
     """Verify complete journals, indices and ACKs with the original envelope bytes."""
     require(RedisLiveStore(redis).subscriptions(day) == subscriptions, "TICK_COHORT_SUBSCRIPTIONS_DRIFT")
     if redis.exists(_retained_subscription_key(day)):
-        proof, _, retained = _same_day_tick_proof(redis, day, subscriptions, completed_consumers=("alert",))
+        proof, _, retained = _same_day_tick_proof(redis, day, subscriptions)
         require(retained, "TICK_COHORT_RETAINED_SCOPE_UNPROVEN")
         prior = proof["selection_sha256"]
         streams = proof["streams"]
     else:
-        streams, mapping = _tick_journals(redis, day, tuple(subscriptions), completed_consumers=("alert",))
+        streams, mapping = _tick_journals(redis, day, tuple(subscriptions))
         require(mapping == subscriptions, "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
         prior = None
     return {"streams": streams, "prior_selection_sha256": prior}
@@ -121,6 +124,12 @@ def reference_frontier(archive, receipt, *, check_budget):
 
 class TickCohortHost(RecoveryHost):
     """The existing Tick owners retain their source, roles, scopes and offsets."""
+
+    def bindings(self):
+        return alert_retirement_preimage(home=self.home)[0]
+
+    def binding_hash(self):
+        return alert_retirement_preimage(home=self.home)[1]
 
     @property
     def backtest_path(self):
@@ -167,6 +176,10 @@ class TickCohortHost(RecoveryHost):
 
     def protected(self, old):
         proof = super().protected(old)
+        retired = old.services.get(RETIRED_ALERT_SERVICE)
+        if retired is not None:
+            marker = Path(retired.root) / ".run" / ALERT_MARKER
+            proof["files"][str(marker)] = sha256(self.bytes(marker)).hexdigest()
         # Do not include private configuration in the generic originals copy.
         _, profile = api_profile(self.directory)
         proof["private_profiles"] = {
@@ -174,10 +187,9 @@ class TickCohortHost(RecoveryHost):
         }
         for raw in tuple(proof["files"]):
             if not Path(raw).is_relative_to(self.directory) or Path(raw).name == "project.env":
-                # Account and notification profiles are protected by digest.
+                # Account profiles are protected by digest.
                 if not any(Path(raw).is_relative_to(Path(item.root) / ".run") for item in old.services.values()):
                     proof["private_profiles"][raw] = proof["files"].pop(raw)
-        proof["notification"] = self.notification()
         root = Path(old.services["api"].root)
         disabled, _ = self.authorities(root)
         proof["external"] = {}
@@ -191,7 +203,7 @@ class TickCohortHost(RecoveryHost):
             }
         return proof
 
-    def frontier(self, window):
+    def frontier(self, window, *, retire_alert=False):
         settings, config = self.settings()
         day = date.fromisoformat(window["day"])
         products = tuple(window["subscriptions"])
@@ -201,16 +213,8 @@ class TickCohortHost(RecoveryHost):
             initial = formal_tick_initial_day(redis)
             require(initial is not None and initial <= day, "TICK_COHORT_REDIS_BINDING_DRIFT")
             journals = journal_frontier(redis, day, window["subscriptions"])
-            unresolved = RedisAlertHeartbeatStore(redis).read_unresolved()
+            retired = historical_redis(redis, day) if retire_alert else None
             require(redis_instance(redis) == instance, "TICK_COHORT_REDIS_INSTANCE_CHANGED")
-        with self._catalog_session(settings) as (session, _):
-            require(session.scalar(select(AlertEvent.id).where(
-                AlertEvent.notification_status == "HANDOFF_PENDING").limit(1)) is None,
-                "TICK_COHORT_ALERT_HANDOFF_PENDING")
-            events = [tuple(row) for row in session.execute(
-                select(AlertEvent.notification_status, func.count(), func.max(AlertEvent.id))
-                .group_by(AlertEvent.notification_status).order_by(AlertEvent.notification_status)
-            )]
         archive = formal_archive_directory()
         receipt = current_retained_receipt(archive, now=self.now())
         reference = _current_scope_receipt(receipt, set(products))
@@ -221,10 +225,14 @@ class TickCohortHost(RecoveryHost):
 
         reference_material = reference_frontier(archive, reference, check_budget=check_budget)
         cleanup = retained_cleanup_receipt(archive, day=day, products=products, now=self.now())
+        if retire_alert:
+            with self._catalog_session(settings) as (session, _):
+                retired["database"] = historical_database(session)
+            retired["transport_sha256"] = require_predecessor_transport_idle(self.target_config)
         return {
             "instance": instance, "binding": binding, "initial_day": initial.isoformat(),
             "config_sha256": config, "journals": journals,
-            "alerts_sha256": digest(events), "unresolved_sha256": digest(unresolved),
+            **({"retired_alert": retired} if retire_alert else {}),
             "archive_receipt": receipt.identity if receipt is not None else None,
             "reference_receipt": reference.identity if reference is not None else None,
             "reference_material_sha256": reference_material,
@@ -239,16 +247,15 @@ class TickCohortHost(RecoveryHost):
         require(loaded == enabled and all(disabled.get(item.label, False) is not item.enabled
                                           for item in old.services.values()),
                 "TICK_COHORT_LAUNCHD_SCOPE_DRIFT")
-        for name, item in new.services.items():
-            previous = old.services[name]
+        for name, previous in old.services.items():
+            item = new.services.get(name)
             preimage = plan["installed"][name]
             installed = plistlib.loads(bytes.fromhex(preimage["plist_hex"]))
-            wanted = plistlib.loads(self._plist(item))
+            wanted = plistlib.loads(self._plist(item)) if item is not None else None
             env = installed["EnvironmentVariables"]
-            require(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config)
-                    and "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in env,
+            require(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config),
                     "TICK_COHORT_NOT_FORMAL_RUNTIME")
-            if previous.label != item.label:
+            if item is not None and previous.label != item.label:
                 require(not os.path.lexists(self.path(item)), "TICK_COHORT_TARGET_PLIST_CONFLICT")
             if name in CALENDARS:
                 require(all(installed.get(key) == wanted.get(key) for key in SCHEDULE_FIELDS),
@@ -257,17 +264,41 @@ class TickCohortHost(RecoveryHost):
                 scheduler.freeze(previous)
                 require(scheduler.idle(previous), "TICK_COHORT_CALENDAR_BUSY")
                 BootstrapBackend()._assert_recovery_calendar_safe(wanted, ahead_minutes=12)
-            elif item.enabled:
+            elif previous.enabled:
                 require(preimage["loaded"] and preimage["loaded_pid"] is not None
                         and "parked_drain" not in preimage, "TICK_COHORT_OLD_OWNER_UNPROVEN")
                 output = read_launchd_service(previous.label, root=Path(previous.root))
                 environments = launchd_environments(output) if output else ()
-                require(any(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config) for env in environments)
-                        and all("GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in env for env in environments),
+                require(any(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config) for env in environments),
                         "TICK_COHORT_NOT_FORMAL_RUNTIME")
-                self.prove_running(previous)
+                if plan["kind"] == ALERT_RETIREMENT_KIND and name in {
+                    RETIRED_ALERT_SERVICE, "reference-worker",
+                }:
+                    require_predecessor_launch_environment(env, environments)
+                if name == RETIRED_ALERT_SERVICE:
+                    self.prove_alert_predecessor(previous, plan["window"]["day"], pid=preimage["loaded_pid"])
+                else:
+                    running = self.prove_running(previous)
+                    require(str(running["pid"]) == str(preimage["loaded_pid"]), "TICK_COHORT_OLD_OWNER_UNPROVEN")
         for name in ("api", "web"):
             isolated_port(self, old.services[name], Path(target.root))
+
+    def prove_alert_predecessor(self, binding, day, *, pid=None, restarted=False):
+        state = self.restored_owner_state(RETIRED_ALERT_SERVICE) or {}
+        require(
+            state.get("phase") == "active" and state.get("generation") == binding.generation
+            and state.get("pid") is not None
+            and (pid is None or str(state["pid"]) == str(pid))
+            and owner_process_matches(state, binding)
+            and not owner_lock_available(RETIRED_ALERT_SERVICE, runtime_dir=self.directory, alert_predecessor=True),
+            "ALERT_RETIREMENT_OLD_OWNER_UNPROVEN",
+        )
+        settings, _ = self.settings()
+        with _redis(settings["REDIS_URL"]) as redis:
+            predecessor_heartbeat(
+                redis, binding, self.now(), day,
+                not_before=datetime.fromisoformat(state["at"]) if restarted and state.get("ready") is False else None,
+            )
 
     def tick_intent(self, plan):
         old, new = registry(plan["old"]), registry(plan["new"])
@@ -280,12 +311,18 @@ class TickCohortHost(RecoveryHost):
                     "TICK_COHORT_EVENT_ENGINE_UNPROVEN")
         except PackageNotFoundError:
             raise CohortError("TICK_COHORT_EVENT_ENGINE_UNPROVEN") from None
-        require(target.contracts == contracts and all(item.contracts["db"] == contracts["db"]
-                for item in old.services.values()), "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED")
+        retire_alert = plan["kind"] == ALERT_RETIREMENT_KIND
+        require(target.contracts == contracts, "TICK_COHORT_TARGET_CONTRACT_DRIFT")
+        if retire_alert:
+            verify_retirement_schema_sources(Path(old.services["api"].root), root)
+            require_no_predecessor_transport_override(root)
+        else:
+            require(all(item.contracts["db"] == contracts["db"] for item in old.services.values()),
+                    "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED")
         require(all(item.contracts == self.contracts(Path(item.root)) for item in old.services.values()),
                 "TICK_COHORT_OLD_CONTRACT_DRIFT")
         products = tuple(load_operational_products())
-        for name in ("market-feed", "live", "alert"):
+        for name in ("market-feed", "live"):
             old_root = Path(old.services[name].root)
             require(tuple(self.bytes(old_root / "data/universe/operational_products.txt").decode().splitlines()) == products,
                     "TICK_COHORT_OLD_SCOPE_DRIFT")
@@ -298,9 +335,12 @@ class TickCohortHost(RecoveryHost):
         require(self.bytes(self.directory / "run-local-service.sh")
                 == self.bytes(root / "scripts/ops/macos/runtime-service-dispatch.sh"),
                 "TICK_COHORT_LAUNCHER_DRIFT")
-        for name, marker in MARKERS.items():
+        old_markers = {**MARKERS, RETIRED_ALERT_SERVICE: ALERT_MARKER} if retire_alert else MARKERS
+        for name, marker in old_markers.items():
             require(self.bytes(Path(old.services[name].root) / ".run" / marker) == b"enabled\n",
                     "TICK_COHORT_OLD_MARKER_UNPROVEN")
+        if retire_alert:
+            require(not os.path.lexists(root / ".run" / ALERT_MARKER), "ALERT_RETIREMENT_TARGET_MARKER_PRESENT")
         require(not os.path.lexists(root / ".run/home-projection-enabled"),
                 "TICK_COHORT_OPTIONAL_MARKER_PRESENT")
         values, profile = api_profile(self.directory)
@@ -315,7 +355,7 @@ class TickCohortHost(RecoveryHost):
         self.definitions(plan)
         self.schedule_history(old)
         return {"market": list(market), "schema": schema, "api_profile_sha256": profile,
-                "frontier": self.frontier(plan["window"])}
+                "frontier": self.frontier(plan["window"], retire_alert=retire_alert)}
 
     def check_plan(self, plan):
         super().check_plan(plan)
@@ -334,14 +374,15 @@ class TickCohortHost(RecoveryHost):
 
     def _boundary(self, plan):
         require(self.session_proof() == plan["window"], "TICK_COHORT_SESSION_CHANGED")
-        require(self.frontier(plan["window"]) == plan["tick"]["frontier"], "TICK_COHORT_FRONTIER_CHANGED")
+        frontier = self.frontier(plan["window"], retire_alert=plan["kind"] == ALERT_RETIREMENT_KIND)
+        require(frontier == plan["tick"]["frontier"], "TICK_COHORT_FRONTIER_CHANGED")
 
     def drain(self, plan):
         old = registry(plan["old"])
         self.drains = {}
         owners = {}
         # Stop Feed production first, then park readers at the existing ACKs.
-        for name in CONTINUOUS:
+        for name in continuous_services(old):
             binding = old.services[name]
             guard = quiet_backtest(self.backtest_path, reserve=True) if name == "api" else None
             if guard is None:
@@ -366,22 +407,30 @@ class TickCohortHost(RecoveryHost):
         return {"owners": owners, "frontier": plan["tick"]["frontier"]}
 
     def _park(self, item, plan):
+        alert_predecessor = item.service == RETIRED_ALERT_SERVICE
         def record(request):
             self.drains[item.service] = request
             _write(self.attempt / ("park-" + item.service + ".json"), {
                 "generation": item.generation, "request_id": request,
             })
 
-        request_drain(item.service, generation=item.generation, runtime_dir=self.directory, before_install=record)
+        request_drain(
+            item.service, generation=item.generation, runtime_dir=self.directory,
+            before_install=record, alert_predecessor=alert_predecessor,
+        )
         deadline = min(self.deadline, monotonic() + 30)
         pid = plan["installed"][item.service]["loaded_pid"]
         while monotonic() < deadline:
-            proof = read_service_state(item.service, runtime_dir=self.directory) or {}
+            proof = read_service_state(
+                item.service, runtime_dir=self.directory, alert_predecessor=alert_predecessor,
+            ) or {}
             if (proof.get("phase") == "parked" and proof.get("generation") == item.generation
                     and str(proof.get("pid")) == str(pid)
                     and str(self.loaded(item, allow_idle=True)) == str(pid)
                     and owner_process_matches(proof, item)
-                    and owner_lock_available(item.service, runtime_dir=self.directory)):
+                    and owner_lock_available(
+                        item.service, runtime_dir=self.directory, alert_predecessor=alert_predecessor,
+                    )):
                 return proof
             sleep(0.1)
         raise CohortError("TICK_COHORT_PARK_TIMEOUT")
@@ -409,7 +458,36 @@ class TickCohortHost(RecoveryHost):
     def preserve(self, plan, attempt):
         self.schedule_history(registry(plan["old"]))
         self._boundary(plan)
-        return super().preserve(plan, attempt)
+        retired_sha = None
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            old = registry(plan["old"])
+            item = old.services[RETIRED_ALERT_SERVICE]
+            active, identity, raw = alert_retirement_preimage(home=self.home)
+            require(active == old and identity == plan["registry_sha256"], "COHORT_REGISTRY_DRIFT")
+            require(self.definition_absent(item), "ALERT_RETIREMENT_OLD_OWNER_PRESENT")
+            owner = self.restored_owner_state(RETIRED_ALERT_SERVICE)
+            require(
+                owner and owner["generation"] == item.generation
+                and str(owner["pid"]) == str(plan["installed"][item.service]["loaded_pid"])
+                and owner["phase"] in {"parked", "exited"},
+                "ALERT_RETIREMENT_OLD_OWNER_UNPROVEN",
+            )
+            self._private_original(attempt / "alert-predecessor-registry.json", raw)
+            self._private_original(
+                attempt / "alert-predecessor.plist",
+                bytes.fromhex(plan["installed"][item.service]["plist_hex"]),
+            )
+            _write(attempt / "alert-predecessor.json", {
+                "owner": owner, "binding": asdict(item),
+                "frontier": plan["tick"]["frontier"]["retired_alert"],
+                "marker_sha256": sha256(self.bytes(Path(item.root) / ".run" / ALERT_MARKER)).hexdigest(),
+            })
+            self._sync_directory(attempt)
+            retired_sha = sha256(self.bytes(attempt / "alert-predecessor.json")).hexdigest()
+        proof = super().preserve(plan, attempt)
+        if retired_sha is not None:
+            proof["retired_alert_sha256"] = retired_sha
+        return proof
 
     def suspend_calendars(self, plan):
         self.attempt = self.directory / "cohort-attempts" / plan["plan_sha256"]
@@ -422,8 +500,30 @@ class TickCohortHost(RecoveryHost):
     def stop_old(self, plan, proof):
         return CohortHost.stop_old(self, plan, proof)
 
+    def _check_safe_old_transport(self, plan):
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            old = registry(plan["old"]).services[RETIRED_ALERT_SERVICE]
+            require_no_predecessor_transport_override(Path(old.root))
+            require(
+                require_predecessor_transport_idle(self.target_config)
+                == plan["tick"]["frontier"]["retired_alert"]["transport_sha256"],
+                "ALERT_RETIREMENT_OLD_TRANSPORT_UNPROVEN",
+            )
+
     def restore_old(self, plan):
         self._boundary(plan)
+        self._check_safe_old_transport(plan)
+        self._restoring_plan = plan
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            old = registry(plan["old"]).services[RETIRED_ALERT_SERVICE]
+            alert_may_restart = (
+                RETIRED_ALERT_SERVICE in getattr(self, "drains", {})
+                or self.definition_absent(old)
+            )
+            require(
+                not alert_may_restart or plan["tick"]["frontier"]["retired_alert"]["unresolved_count"] == 0,
+                "ALERT_RETIREMENT_OLD_START_CAN_CHANGE_HISTORY",
+            )
         self.deadline = monotonic() + 90
         for name in CALENDARS:
             BootstrapBackend()._assert_recovery_calendar_safe(
@@ -432,26 +532,56 @@ class TickCohortHost(RecoveryHost):
         return CohortHost.restore_old(self, plan)
 
     def restored_service_order(self, old):
-        return (*CONSUMERS, "market-feed", *CALENDARS, "home-projection")
+        consumers = CONSUMERS
+        if RETIRED_ALERT_SERVICE in old.services:
+            consumers = (*CONSUMERS, RETIRED_ALERT_SERVICE)
+        return (*consumers, "market-feed", *CALENDARS, "home-projection")
+
+    def restored_owner_state(self, name):
+        return read_service_state(
+            name, runtime_dir=self.directory, alert_predecessor=name == RETIRED_ALERT_SERVICE,
+        )
 
     def _old_start_record(self, binding):
         return self.attempt / ("restore-" + binding.service + ".json")
 
     def cancel_restored_drains(self, preserved):
-        super().cancel_restored_drains({*preserved, "market-feed"})
+        self._check_safe_old_transport(self._restoring_plan)
+        super().cancel_restored_drains({*preserved, "market-feed", RETIRED_ALERT_SERVICE})
+        alert_drain = getattr(self, "drains", {}).get(RETIRED_ALERT_SERVICE)
+        if alert_drain is not None and RETIRED_ALERT_SERVICE not in preserved:
+            cancel_drain(RETIRED_ALERT_SERVICE, request_id=alert_drain, runtime_dir=self.directory,
+                         alert_predecessor=True)
 
     def prepare_restored_service(self, binding, plan):
         if binding.service != "market-feed":
             return
         old = registry(plan["old"])
-        for name in CONSUMERS:
-            self._wait_ready(old.services[name])
+        for name in self.restored_service_order(old):
+            if name == "market-feed":
+                break
+            item = old.services[name]
+            if name == RETIRED_ALERT_SERVICE:
+                restarted = _read(self._old_start_record(item)) is not None
+                deadline = min(self.deadline, monotonic() + 45)
+                while True:
+                    try:
+                        self.prove_alert_predecessor(item, plan["window"]["day"], restarted=restarted)
+                        break
+                    except CohortError:
+                        require(monotonic() < deadline, "ALERT_RETIREMENT_OLD_READINESS_UNPROVEN")
+                        sleep(0.25)
+            else:
+                self._wait_ready(item)
         self._boundary(plan)
         request = getattr(self, "drains", {}).get("market-feed")
         if request is not None:
             cancel_drain("market-feed", request_id=request, runtime_dir=self.directory)
 
     def start_restored_service(self, binding, plan):
+        if binding.service in {RETIRED_ALERT_SERVICE, "reference-worker"}:
+            self._check_safe_old_transport(plan)
+        require(monotonic() < self.deadline, "TICK_COHORT_RESTORE_BUDGET_EXCEEDED")
         if binding.service in CALENDARS:
             BootstrapBackend()._assert_recovery_calendar_safe(plistlib.loads(self.bytes(self.path(binding))))
         record = self._old_start_record(binding)
@@ -483,6 +613,14 @@ class TickCohortHost(RecoveryHost):
     def install(self, plan, attempt):
         old, new = registry(plan["old"]), registry(plan["new"])
         self.attempt = attempt
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            alert = old.services[RETIRED_ALERT_SERVICE]
+            path = self.path(alert)
+            retained = self.bytes(attempt / "alert-predecessor.plist")
+            require(self.bytes(path) == retained and self.definition_absent(alert),
+                    "ALERT_RETIREMENT_OLD_DEFINITION_DRIFT")
+            path.unlink()
+            self._sync_directory(path.parent)
         for name, binding in new.services.items():
             path = self.path(binding)
             expected = plan["installed"][name]["sha256"] if binding.label == old.services[name].label else None
@@ -495,16 +633,63 @@ class TickCohortHost(RecoveryHost):
         self.verify_installed(new)
         return {"installed": sorted(new.services)}
 
+    def verify_alert_retired(self, plan):
+        if plan["kind"] != ALERT_RETIREMENT_KIND:
+            return
+        old = registry(plan["old"]).services[RETIRED_ALERT_SERVICE]
+        target = registry(plan["new"]).services["api"]
+        disabled, loaded = self.authorities(Path(target.root))
+        require(
+            disabled.get(old.label) is True and old.label not in loaded
+            and read_launchd_service(old.label, root=Path(target.root)) is None
+            and not os.path.lexists(self.path(old))
+            and not os.path.lexists(Path(target.root) / ".run" / ALERT_MARKER),
+            "ALERT_RETIREMENT_OLD_DEFINITION_PRESENT",
+        )
+        attempt = self.directory / "cohort-attempts" / plan["plan_sha256"]
+        retired = _read(attempt / "alert-predecessor.json") or {}
+        state = _read(attempt / "state.json") or {}
+        expected_sha = state.get("effects", {}).get("preserve", {}).get("retired_alert_sha256")
+        require(
+            state.get("plan_sha256") == plan["plan_sha256"]
+            and sha256(self.bytes(attempt / "alert-predecessor.json")).hexdigest() == expected_sha
+            and sha256(self.bytes(attempt / "alert-predecessor-registry.json")).hexdigest() == plan["registry_sha256"]
+            and self.bytes(attempt / "alert-predecessor.plist") == bytes.fromhex(plan["installed"][old.service]["plist_hex"])
+            and retired.get("frontier") == plan["tick"]["frontier"]["retired_alert"],
+            "ALERT_RETIREMENT_ORIGINALS_DRIFT",
+        )
+
     def check_commit(self, plan):
         new = super().check_commit(plan)
         self.verify_installed(new)
+        self.verify_alert_retired(plan)
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            settings, _ = self.settings()
+            require(
+                verify_installed_schema(Path(new.services["api"].root), settings["DATABASE_URL"])
+                == plan["tick"]["schema"], "ALERT_RETIREMENT_SCHEMA_DRIFT",
+            )
         self._boundary(plan)
+        self._check_commit_window(plan)
         return new
 
+    def _check_commit_window(self, plan):
+        require(
+            datetime.fromisoformat(plan["created_at"]) <= self.now() < datetime.fromisoformat(plan["expires_at"]),
+            "COHORT_PLAN_EXPIRED",
+        )
+        require(monotonic() < self.deadline, "COHORT_DOWNTIME_EXCEEDED")
+
     def commit(self, plan):
+        if plan["kind"] == ALERT_RETIREMENT_KIND:
+            return write_alert_retirement_bindings(
+                self.check_commit(plan), home=self.home, expected_sha256=plan["registry_sha256"],
+                before_write=lambda: self._check_commit_window(plan),
+            )
         return CohortHost.commit(self, plan)
 
     def _start_bound(self, binding):
+        require(monotonic() < self.deadline, "COHORT_DOWNTIME_EXCEEDED")
         path = self.attempt / ("start-" + binding.service + ".json")
         requested = _read(path)
         intent = {"generation": binding.generation, "label": binding.label}
@@ -524,9 +709,9 @@ class TickCohortHost(RecoveryHost):
         return {"started": list(CONSUMERS)}
 
     def _wait_ready(self, item):
-        deadline = min(self.deadline, monotonic() + (180 if item.service == "alert" else 45))
+        deadline = min(self.deadline, monotonic() + 45)
         while monotonic() < deadline:
-            state = read_service_state(item.service, runtime_dir=self.directory) or {}
+            state = self.restored_owner_state(item.service) or {}
             if state.get("ready") is True:
                 try:
                     return self.prove_running(item)
@@ -539,6 +724,7 @@ class TickCohortHost(RecoveryHost):
 
     def consumers_ready(self, plan, proof):
         new = registry(plan["new"])
+        self.verify_alert_retired(plan)
         ready = {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
         state = read_service_state("reference-worker", runtime_dir=self.directory) or {}
         receipt = plan["tick"]["frontier"]["reference_receipt"]
@@ -574,6 +760,7 @@ class TickCohortHost(RecoveryHost):
         require(loaded == {item.label for item in new.services.values() if item.enabled}
                 and all(disabled.get(item.label, False) is not item.enabled for item in new.services.values()),
                 "TICK_COHORT_FINAL_REGISTRATION_UNPROVEN")
+        self.verify_alert_retired(plan)
         return {"calendar_registration_only": True, "identity": "matched"}
 
     def halt_unknown(self, plan):
@@ -617,11 +804,14 @@ def _verify_repository(old, root, tag, commit):
     verify_shared_release_identity(root, tag, commit)
 
 
-def freeze(host, *, candidate_root, tag, commit):
+def freeze(host, *, candidate_root, tag, commit, retire_alert=False):
     assert_no_unknown_deployment()
     raw, _ = _private_configuration(host.target_config)
     require(raw.splitlines().count(_TICK_MARKER) == 1, "TICK_COHORT_NOT_FORMAL_RUNTIME")
-    plan = freeze_cohort(host, candidate_root=candidate_root, tag=tag, commit=commit, same_redis_tick=True)
+    plan = freeze_cohort(
+        host, candidate_root=candidate_root, tag=tag, commit=commit,
+        same_redis_tick=True, retire_alert=retire_alert,
+    )
     old, _ = validate(plan, host.now(), same_redis_tick=True)
     _verify_repository(old, candidate_root, tag, commit)
     return plan
@@ -682,12 +872,15 @@ def restore(host, plan):
         host.drains = {}
         for name, item in old.services.items():
             host.verify_release(Path(item.root), item.tag, item.commit)
-            if item.label != new.services[name].label:
+            if name in new.services and item.label != new.services[name].label:
                 require(host.definition_absent(new.services[name]), "TICK_COHORT_UNEXPECTED_OWNER")
             bootout = _read(attempt / ("bootout-" + name + ".json"))
             if bootout is not None:
-                require(bootout == {"label": item.label, "pid": plan["installed"][name]["loaded_pid"]},
-                        "TICK_COHORT_BOOTOUT_READBACK_REQUIRED")
+                require(
+                    bootout.get("label") == item.label
+                    and str(bootout.get("pid")) == str(plan["installed"][name]["loaded_pid"]),
+                    "TICK_COHORT_BOOTOUT_READBACK_REQUIRED",
+                )
                 host.bootout_requests[name] = bootout
             park = _read(attempt / ("park-" + name + ".json"))
             control = _read(host.directory / f"{name}.handover.json")
@@ -717,6 +910,8 @@ def resume(host, plan):
     with deployment_lock(runtime_dir=host.directory):
         proof = read_outcome(host, plan)
         if proof["registry"] == "new" and proof["phase"] == "switched":
+            if plan["kind"] == ALERT_RETIREMENT_KIND:
+                host.verify_alert_retired(plan)
             if not proof["pointer_current"]:
                 host.verify_installed(registry(plan["new"]))
                 host.assert_protected(plan)
@@ -777,13 +972,15 @@ def main(argv=None):
     make.add_argument("--candidate-root", type=Path, required=True)
     make.add_argument("--tag", required=True)
     make.add_argument("--commit", required=True)
+    make.add_argument("--retire-alert", action="store_true")
     for mode in ("apply", "read", "resume", "restore"):
         sub.add_parser(mode).add_argument("--plan", type=Path, required=True)
     args = parser.parse_args(argv)
     host = TickCohortHost()
     try:
         if args.mode == "plan":
-            out = freeze(host, candidate_root=args.candidate_root, tag=args.tag, commit=args.commit)
+            out = freeze(host, candidate_root=args.candidate_root, tag=args.tag, commit=args.commit,
+                         retire_alert=args.retire_alert)
         else:
             _, plan = _resolution_source(args.plan)
             if args.mode == "apply":
@@ -795,6 +992,9 @@ def main(argv=None):
             else:
                 report = read_outcome(host, plan)
                 out = {k: v for k, v in report.items() if k != "attempt"}
+                if plan["kind"] == ALERT_RETIREMENT_KIND and report["registry"] == "new":
+                    host.verify_alert_retired(plan)
+                    out["old_alert_definition"] = "absent"
         print(json.dumps(out, sort_keys=True))
         return 0
     except Exception as error:

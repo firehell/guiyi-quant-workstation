@@ -98,7 +98,7 @@ def test_cli_roundtrip_plan_apply_noop_has_no_provider_or_database_writes(tmp_pa
     monkeypatch.setattr('app.market_data.composition.build_market_read_service',
                         lambda session: SimpleNamespace(_live_store=store))
     monkeypatch.setattr('app.market_data.captured_recovery_runtime.verify_captured_recovery_runtime',
-                        lambda **kw: 'verified-test-runtime')
+                        lambda *, now, live_heartbeat: 'verified-test-runtime')
     monkeypatch.setattr('app.guiyi_cli.captured_recovery.disable_captured_client_retry', lambda client: None)
     monkeypatch.setattr('app.guiyi_cli.captured_recovery._request', lambda *a: request)
     monkeypatch.setattr('app.guiyi_cli.captured_recovery._after_market_preflight', lambda *a: None)
@@ -143,7 +143,7 @@ def test_cli_roundtrip_plan_apply_noop_has_no_provider_or_database_writes(tmp_pa
         monkeypatch.setattr('app.market_data.live_recovery_guard.recovery_guard', symbol_guard)
         result = runner()
         assert result['status'] == 'passed' and result['provider_requests'] == 0
-        assert not result['runtime_ready'] and not result['notification_sent']
+        assert not result['runtime_ready'] and 'notification_sent' not in result
         assert runner()['status'] == 'noop'
         assert json.loads(redis.get(budget))['count'] == 3
         assert not session.new and not session.dirty and redis.published == []

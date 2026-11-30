@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
-  marketDetailEventIdentity,
   isNewowStrategySwitch,
   parseMarketDetailRoute,
   resolveViewSwitchIdentity,
@@ -15,17 +14,15 @@ test('migrates an omitted view deterministically to Free', () => {
   })
 })
 
-test('rejects the retired Trend view and preserves SuBing focus', () => {
+test('rejects retired analysis links and offers a Free chart recovery', () => {
   assert.equal(parseMarketDetailRoute({ view: 'trend', symbol: 'jm', frequency: '1d' }).kind, 'invalid')
   assert.deepEqual(parseMarketDetailRoute({
     view: 'subing', symbol: 'jm', focus_bar_end: '2026-09-02T02:45:00Z',
   }), {
-    kind: 'valid',
-    identity: {
-      view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
-      focusBarEnd: '2026-09-02T02:45:00Z',
-    },
+    kind: 'invalid', code: 'DETAIL_SUBING_IDENTITY_INVALID',
+    recovery: { view: 'free', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m' },
   })
+  assert.equal(parseMarketDetailRoute({ view: 'free', symbol: 'jm', subing_alerts: '1' }).kind, 'invalid')
 })
 
 test('pins a historical Newow window and restricts date and revision to that source', () => {
@@ -45,17 +42,6 @@ test('roundtrips a completed Newow focus through the unified route', () => {
     seriesKind: 'actual_dominant' as const, frequency: '1d' as const,
     focusBarEnd: '2026-09-02T07:00:00Z' }
   assert.deepEqual(parseMarketDetailRoute(serializeMarketDetailIdentity(identity)), { kind: 'valid', identity })
-})
-
-test('SuBing routes retain all chart periods while workspace validates strategy support', () => {
-  for (const frequency of ['5m', '15m', '30m', '60m', '1d', '1w']) {
-    const parsed = parseMarketDetailRoute({ view: 'subing', symbol: 'jm', series_kind: 'actual_dominant', frequency })
-    assert.equal(parsed.kind, 'valid')
-    if (parsed.kind === 'valid') assert.equal(parsed.identity.frequency, frequency)
-  }
-  for (const frequency of ['1m']) {
-    assert.equal(parseMarketDetailRoute({ view: 'subing', symbol: 'jm', series_kind: 'actual_dominant', frequency }).kind, 'valid')
-  }
 })
 
 test('rejects explicit fixed-view identity conflicts without correcting the URL', () => {
@@ -147,25 +133,6 @@ test('switching a flexible contract view to another symbol uses safe restore wit
   })
 })
 
-test('events enter their exact view and bar', () => {
-  assert.deepEqual(marketDetailEventIdentity({
-    id: 1, symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '30m',
-    bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
-    rule_code: 'htdy_original_15m', result_codes: ['buy'],
-  }), {
-    view: 'htdy', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '30m',
-    focusBarEnd: '2026-09-02T02:45:00Z',
-  })
-  assert.deepEqual(marketDetailEventIdentity({
-    id: 2, symbol: 'jm', contract: 'JM2601', trading_day: '2026-09-02', frequency: '15m',
-    bar_end: '2026-09-02T02:45:00Z', detected_at: '2026-09-02T02:45:01Z', notification_attempted_at: null,
-    rule_code: 'subing_ths_alert_15m_v1', result_codes: ['sell'],
-  }), {
-    view: 'free', showSubingAlerts: true, symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m',
-    focusBarEnd: '2026-09-02T02:45:00Z',
-  })
-})
-
  test('migration preserves physical identities and HTDY focus, rejects malformed and conflicting fields', () => {
   for (const overlay of [undefined, 'none', 'htdy']) {
     const view = overlay === 'htdy' ? 'htdy' : 'free'
@@ -219,7 +186,7 @@ test('dual presentation roundtrips without inventing a fourth strategy kernel', 
 })
 
 test('legacy continuous links resolve to actual dominant before any consumer identity is built', () => {
-  for (const view of ['free', 'htdy', 'subing', 'newow']) {
+  for (const view of ['free', 'htdy', 'newow']) {
     const result = parseMarketDetailRoute({view, symbol:'jm', series_kind:'continuous', frequency:'15m', contract:'JM2601', focus_bar_end:'2026-09-02T02:45:00Z'})
     assert.equal(result.kind, 'valid', view)
     if (result.kind !== 'valid') continue
@@ -235,7 +202,7 @@ test('legacy continuous links resolve to actual dominant before any consumer ide
 
 test('strategy switching preserves every chart identity including unsupported analysis combinations', () => {
   const restore = { newow: { strategy: 'oscillation' as const, frequency: '1d' as const }, htdy: { seriesKind: 'actual_dominant' as const, frequency: '60m' as const }, free: { seriesKind: 'actual_dominant' as const, frequency: '15m' as const } }
-  for (const view of ['newow', 'subing', 'htdy', 'free'] as const) {
+  for (const view of ['newow', 'htdy', 'free'] as const) {
     const next = resolveViewSwitchIdentity(view, 'jm', { view: 'free', symbol: 'jm', seriesKind: 'contract', contract: 'JM2601', frequency: '1m' }, restore)
     assert.equal(next.frequency, '1m'); assert.equal(next.seriesKind, 'contract'); assert.equal(next.contract, 'JM2601')
     assert.equal(parseMarketDetailRoute(serializeMarketDetailIdentity(next)).kind, 'valid')

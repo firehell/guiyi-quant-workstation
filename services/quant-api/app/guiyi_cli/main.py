@@ -1,7 +1,7 @@
 """归一量化统一 CLI 入口（``uv run guiyi``）。
 
 子域：``data``（历史数据 audit/update/refresh）与 ``runtime``（健康、前台
-Live、Alert 与显式 canary）、``reference``（计划、构建和续接）及
+Live）、``reference``（计划、构建和续接）及
 ``home``（首页派生投影构建）。
 默认 JSON 输出至 stdout；参数错误与异常经 output 模块脱敏后写 stderr。
 """
@@ -11,23 +11,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 import sys
 from typing import Any, TextIO
 
 from app.db.session import SessionLocal
-from app.alerts.composition import (
-    acknowledge_alert_notification_failure,
-    build_alert_runtime,
-)
-from app.alerts.notification import ALERT_AUDIENCES
-from app.alerts.readiness import build_subing_readiness
-from app.alerts.notification_composition import build_notification_sender_from_env
-from app.alerts.subing_scope_activation import (
-    SubingScopeActivationResult,
-    activate_subing_ths_scope,
-)
 from app.guiyi_cli.data_commands import (
     build_request,
     compact_readiness_payload,
@@ -53,19 +42,13 @@ from app.market_data.composition import (
 from app.market_data.session_anchor_repair import SessionAnchorRepairService
 from app.market_data.after_market import build_after_market_updater
 from app.market_data.historical_data_manager import HistoricalDataManager
-from app.market_data.operational_universe import load_operational_products
 from app.services.runtime_health import build_runtime_health
-from app.runtime_entry import run_after_market, run_alert, run_live
+from app.runtime_entry import run_after_market, run_live
 
 SessionFactory = Callable[[], AbstractContextManager[Any]]
 ManagerFactory = Callable[[Any], HistoricalDataManager]
 AfterMarketFactory = Callable[..., Any]
 LiveServiceFactory = Callable[[Any], Any]
-AlertRuntimeFactory = Callable[[], Any]
-AlertCanarySenderFactory = Callable[[], Any]
-AlertNotificationAcknowledger = Callable[[str], dict[str, object]]
-SubingScopeActivator = Callable[..., SubingScopeActivationResult]
-OperationalProductsLoader = Callable[[], tuple[str, ...]]
 SessionAnchorRepairFactory = Callable[[Any], SessionAnchorRepairService]
 
 def _execution_is_readonly(args: argparse.Namespace) -> bool:
@@ -74,9 +57,9 @@ def _execution_is_readonly(args: argparse.Namespace) -> bool:
     if args.domain == "reference":
         return args.reference_command == "plan" or not bool(getattr(args, "apply", False))
     if args.domain == "runtime":
-        if args.runtime_command in {"status", "subing-readiness"}:
+        if args.runtime_command == "status":
             return True
-        if args.runtime_command in {"subing-ths-scope", "recover-live-captured"}:
+        if args.runtime_command == "recover-live-captured":
             return not args.apply
         return False
     if args.data_command == "after-market":
@@ -88,14 +71,9 @@ def _parse_error_is_readonly(raw: Sequence[str]) -> bool:
     if len(raw) >= 2 and raw[0] == "reference":
         return raw[1] == "plan" or "--apply" not in raw[2:]
     if len(raw) >= 2 and raw[0] == "runtime":
-        if raw[1] in {"subing-ths-scope", "recover-live-captured"}:
+        if raw[1] == "recover-live-captured":
             return "--apply" not in raw[2:]
-        if raw[1] in {
-            "live",
-            "alert",
-            "alert-canary",
-            "acknowledge-alert-notification",
-        }:
+        if raw[1] == "live":
             return False
     return True
 
@@ -110,9 +88,6 @@ def build_parser() -> argparse.ArgumentParser:
     runtime = domains.add_parser("runtime")
     runtime_commands = runtime.add_subparsers(dest="runtime_command", required=True)
     runtime_commands.add_parser("status")
-    readiness = runtime_commands.add_parser("subing-readiness", allow_abbrev=False)
-    readiness.add_argument("--trading-day", type=date.fromisoformat, required=True)
-    readiness.add_argument("--as-of", required=True)
     captured = runtime_commands.add_parser("recover-live-captured", allow_abbrev=False)
     captured.add_argument("--trading-day", type=date.fromisoformat, required=True)
     captured.add_argument("--symbol", required=True)
@@ -123,22 +98,6 @@ def build_parser() -> argparse.ArgumentParser:
     captured.add_argument("--plan")
     captured.add_argument("--plan-sha256")
     runtime_commands.add_parser("live")
-    runtime_commands.add_parser("alert")
-    subing_scope = runtime_commands.add_parser(
-        "subing-ths-scope",
-        allow_abbrev=False,
-    )
-    subing_scope.add_argument("--apply", action="store_true")
-    alert_canary = runtime_commands.add_parser("alert-canary")
-    alert_canary.add_argument(
-        "--audience",
-        required=True,
-        choices=sorted(ALERT_AUDIENCES),
-    )
-    acknowledge_notification = runtime_commands.add_parser(
-        "acknowledge-alert-notification"
-    )
-    acknowledge_notification.add_argument("--failure-at", required=True)
     reference = domains.add_parser("reference")
     reference_commands = reference.add_subparsers(dest="reference_command", required=True)
     reference_plan = reference_commands.add_parser("plan", allow_abbrev=False)
@@ -169,18 +128,8 @@ def main(
     manager_factory: ManagerFactory = build_historical_data_manager,
     after_market_factory: AfterMarketFactory = build_after_market_updater,
     live_service_factory: LiveServiceFactory = build_live_market_service,
-    alert_runtime_factory: AlertRuntimeFactory = build_alert_runtime,
-    alert_canary_sender_factory: AlertCanarySenderFactory = (
-        build_notification_sender_from_env
-    ),
-    alert_notification_acknowledger: AlertNotificationAcknowledger = (
-        acknowledge_alert_notification_failure
-    ),
-    subing_scope_activator: SubingScopeActivator = activate_subing_ths_scope,
-    operational_products_loader: OperationalProductsLoader = load_operational_products,
     session_anchor_repair_factory: SessionAnchorRepairFactory | None = None,
     runtime_health_builder=build_runtime_health,
-    subing_readiness_builder=build_subing_readiness,
     newow_readiness_builder=None,
     captured_recovery_runner=run_captured_recovery,
     daily_recovery_runner=None,
@@ -199,10 +148,6 @@ def main(
             build_request(args)
         elif args.domain == "runtime" and args.runtime_command == "recover-live-captured":
             validate_captured_arguments(args)
-        elif args.domain == "runtime" and args.runtime_command == "subing-readiness":
-            args.as_of = datetime.fromisoformat(args.as_of.replace("Z", "+00:00"))
-            if args.as_of.tzinfo is None or args.as_of.utcoffset() is None or args.as_of > datetime.now(UTC):
-                raise ValueError("CLI_ARGUMENT_INVALID")
     except (CliUsageError, ValueError):
         # 参数/用法错误：固定 CLI_ARGUMENT_INVALID，不写 stack trace
         payload = argument_error_payload(command)
@@ -267,9 +212,6 @@ def main(
                 )
         elif args.runtime_command == "recover-live-captured":
             payload = captured_recovery_runner(args, session_factory=session_factory)
-        elif args.runtime_command == "subing-readiness":
-            with session_factory() as session:
-                payload = subing_readiness_builder(session, trading_day=args.trading_day, as_of=args.as_of)
         elif args.runtime_command == "status":
             # runtime status：只读聚合健康，与 HTTP /api/runtime/health 同源
             with session_factory() as session:
@@ -286,50 +228,6 @@ def main(
                 session_factory=session_factory,
                 live_service_factory=live_service_factory,
             )
-        elif args.runtime_command == "alert":
-            payload = run_alert(alert_runtime_factory=alert_runtime_factory)
-        elif args.runtime_command == "subing-ths-scope":
-            operational_products = operational_products_loader()
-            with session_factory() as session:
-                result = subing_scope_activator(
-                    session,
-                    operational_products=operational_products,
-                    apply=args.apply,
-                )
-            payload = _subing_scope_payload(result)
-        elif args.runtime_command == "alert-canary":
-            acceptance = alert_canary_sender_factory().send_canary(args.audience)
-            reference = acceptance.reference
-            payload = {
-                "schema_version": 1,
-                "command": "runtime.alert-canary",
-                "status": "accepted",
-                "audience": args.audience,
-                "provider_accepted": True,
-                "provider_reference_suffix": (
-                    reference[-6:] if isinstance(reference, str) else None
-                ),
-                "delivery_confirmed": False,
-            }
-        elif args.runtime_command == "acknowledge-alert-notification":
-            acknowledged = alert_notification_acknowledger(args.failure_at)
-            payload = {
-                "schema_version": 1,
-                "command": "runtime.acknowledge-alert-notification",
-                "status": "acknowledged",
-                "readonly": False,
-                "last_notification_failure_at": acknowledged[
-                    "last_notification_failure_at"
-                ],
-                "notification_acknowledged_at": acknowledged[
-                    "notification_acknowledged_at"
-                ],
-                "notification_error_type": acknowledged[
-                    "notification_error_type"
-                ],
-                "event_replayed": False,
-                "notification_sent": False,
-            }
         else:
             raise RuntimeError("CLI_RUNTIME_COMMAND_INVALID")
     except Exception as exc:  # noqa: BLE001 - safe CLI boundary
@@ -408,7 +306,6 @@ def _run_data(
             session_factory=session_factory,
             manager_factory=manager_factory,
             after_market_factory=after_market_factory,
-            failure_notification=False,
         )
     if args.data_command == "weekly-audit":
         from app.runtime_entry import run_weekly_audit_service
@@ -455,21 +352,6 @@ def _run_data(
         if args.data_command == "contract-warmup":
             return contract_warmup_payload(result)
         return result.as_payload()
-
-
-def _subing_scope_payload(
-    result: SubingScopeActivationResult,
-) -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "command": "runtime.subing-ths-scope",
-        "status": result.status,
-        "readonly": result.readonly,
-        "rule_code": result.rule_code,
-        "symbol_count": result.symbol_count,
-        "scope_sha256": result.scope_sha256,
-        "enabled": result.enabled,
-    }
 
 
 def entrypoint() -> None:

@@ -2,9 +2,6 @@
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
-import pytest
-
-from app.alerts.composition import StreamAlertMessageSource
 from app.reference_trading.live_wake import StreamForwardLiveWake
 
 DAY = date(2026, 10, 9)
@@ -27,26 +24,8 @@ class Stream:
         self.acks.append((consumer, day, kwargs))
 
 
-def test_alert_source_does_not_ack_until_event_processing_completes():
-    source = StreamAlertMessageSource.__new__(StreamAlertMessageSource)
-    source._stream = stream = Stream()
-    source.current_observation = None
-    assert source.get_message(timeout_seconds=0) == ('live:bar:rb:60m', '{}')
-    assert stream.acks == []
-    assert source.current_observation.source_observed_at == OBSERVED
-    source.ack_current()
-    assert stream.acks == [('alert', DAY, {'expected_cursor': '0-0', 'next_id': '1-0'})]
 
 
-def test_missing_alert_cursor_is_not_initialized_or_skipped():
-    source = StreamAlertMessageSource.__new__(StreamAlertMessageSource)
-    source._stream = stream = Stream()
-    def missing(*_args):
-        raise RuntimeError('OBSERVATION_CURSOR_MISSING')
-    stream.cursor = missing
-    with pytest.raises(RuntimeError, match='CURSOR_MISSING'):
-        source.get_message(timeout_seconds=0)
-    assert stream.acks == []
 
 
 def test_reference_failed_route_keeps_input_unacked_and_source_time():
@@ -90,30 +69,3 @@ def test_durable_reference_scan_does_not_recapture_live_at_scan_time():
     worker.scan_live = False
     worker.scan()
     assert list(worker._queue) == ['daily']
-
-
-def test_alert_idle_verified_cursor_cycle_reports_ready_without_event():
-    from app.alerts.runtime import AlertRuntime
-    stopped = []
-    ready = []
-    class Source:
-        current_observation = None
-        def subscribe(self, *_args):
-            pass
-        def drain_startup_messages(self):
-            return ()
-        def get_message(self, **_kwargs):
-            # A production Stream source validates all cursors before returning idle.
-            stopped.append(True)
-            return None
-        def close(self):
-            pass
-    runtime = AlertRuntime(session_factory=lambda: None, market_read_factory=lambda _s: None,
-        sender=None, operational_products=(), taxonomy={}, message_source=Source(),
-        heartbeat_store=SimpleNamespace(), clock=lambda: OBSERVED,
-        stop_requested=lambda: bool(stopped), mark_ready=lambda: ready.append(True))
-    runtime._validate_startup_composition = lambda: None
-    runtime._prime_canonical_coverage = lambda: None
-    runtime._write_heartbeat = lambda _now: None
-    runtime.run_forever()
-    assert ready == [True]

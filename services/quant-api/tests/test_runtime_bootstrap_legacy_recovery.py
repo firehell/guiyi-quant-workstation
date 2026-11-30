@@ -32,7 +32,7 @@ def recovery_host(tmp_path, monkeypatch):
     (scripts / 'run-local-service.sh').write_bytes(launcher)
     (directory / 'run-local-service.sh').write_bytes(launcher)
     installed, loaded, disabled, pids = {}, {}, {}, {}
-    services = ('api', 'web', 'live', 'alert', 'reference-worker', 'after-market', 'late-provider-recovery', 'weekly-audit')
+    services = ('api', 'web', 'live', 'reference-worker', 'after-market', 'late-provider-recovery', 'weekly-audit')
     for number, service in enumerate(services):
         label = 'com.guiyi.quant-' + service
         payload = {'Label': label, 'WorkingDirectory': str(root),
@@ -90,7 +90,6 @@ def recovery_host(tmp_path, monkeypatch):
         finally:
             state['locked'] = False
     monkeypatch.setattr(backend, 'writer_guards', guards)
-    monkeypatch.setattr(backend, 'prove_no_inflight_sends', lambda: None if state['locked'] else pytest.fail('unlocked'))
     calls = []
     def launchctl(*args, **_kw):
         if args[0] == 'print-disabled':
@@ -141,7 +140,7 @@ def test_recovery_unproven_boundary_does_not_mutate(recovery_host, kind):
     elif kind == 'inflight':
         host.state['fail'] = 'inflight'
     else:
-        (host.directory / ('bootstrap-preimage-any' if kind == 'preimage' else 'alert.owner.json')).write_text('{}')
+        (host.directory / ('bootstrap-preimage-any' if kind == 'preimage' else 'live.owner.json')).write_text('{}')
     with pytest.raises(BootstrapError):
         host.backend.read_legacy_recovery()
     assert host.calls == []

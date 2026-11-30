@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import logging
-import io
 import os
 import multiprocessing
 from dataclasses import replace
@@ -12,16 +11,9 @@ from datetime import date, datetime
 
 import pytest
 
-from app.alerts.notification import (
-    ALERT_AUDIENCE_OWNER,
-    NotificationDelivery,
-    NotificationTransportError,
-    ProviderAcceptance,
-)
+
 from app.market_data.after_market import AfterMarketUpdater, public_after_market_status
 from app.market_data.after_market import AfterMarketResult
-from app.guiyi_cli.main import main as guiyi_main
-from app.runtime_entry import main as runtime_main
 from app.market_data.errors import InfrastructureError
 from app.market_data.historical_data_manager import MaintenanceResult
 from app.market_data.metadata import CalendarNightAuthorityError
@@ -143,23 +135,6 @@ class _LiveStore:
         return {"remaining_bar_keys": 0, "subscription_present": self.snapshot is not None}
 
 
-class _RecordingTransport:
-    def __init__(
-        self,
-        deliveries: list[NotificationDelivery],
-        *,
-        error: Exception | None = None,
-    ) -> None:
-        self.deliveries = deliveries
-        self.error = error
-
-    def send(self, delivery: NotificationDelivery) -> ProviderAcceptance:
-        self.deliveries.append(delivery)
-        if self.error is not None:
-            raise self.error
-        return ProviderAcceptance("provider-reference-must-not-persist")
-
-
 def _result(
     status: str,
     *,
@@ -186,7 +161,6 @@ def _updater(
     readiness: list[bool],
     results: list[MaintenanceResult],
     metadata_day: date | None = None,
-    notification_error: Exception | None = None,
     recovery_guard_factory=None,
     consumer_guard_factory=None,
     consumer_audit=None,
@@ -197,7 +171,6 @@ def _updater(
     manager = _Manager(trading_day, results, metadata_day=metadata_day)
     rqdata = _RQData(readiness)
     sleeps: list[float] = []
-    notices: list[NotificationDelivery] = []
     live_store = _LiveStore()
     updater = AfterMarketUpdater(
         manager=manager,
@@ -205,10 +178,6 @@ def _updater(
         live_store=live_store,
         status_path=tmp_path / "after-market-status.json",
         sleep=sleeps.append,
-        notification_transport=_RecordingTransport(
-            notices,
-            error=notification_error,
-        ),
         now=lambda: datetime(2026, 8, 10, 17, 0),
         recovery_guard_factory=recovery_guard_factory or nullcontext,
         consumer_guard_factory=consumer_guard_factory,
@@ -217,7 +186,7 @@ def _updater(
         consumer_check_keys=consumer_check_keys,
         research_update=research_update,
     )
-    return updater, manager, rqdata, sleeps, notices, live_store
+    return updater, manager, rqdata, sleeps, live_store
 
 
 def _consumer_result(*, frequency: str, ready: int, status: str = "audited"):
@@ -577,7 +546,7 @@ def test_production_builder_always_composes_waiting_after_market_guard(tmp_path,
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: object())
     manager = SimpleNamespace(provider=SimpleNamespace(client=object()),
                               catalog=SimpleNamespace(canonical_root=tmp_path))
-    updater = module.build_after_market_updater(manager, failure_notification=False)
+    updater = module.build_after_market_updater(manager)
     assert calls == []
     with updater.recovery_guard_factory():
         with pytest.raises(RuntimeError, match="LIVE_RECOVERY_BUSY"):
@@ -598,7 +567,7 @@ def test_production_builder_defers_provider_client_until_run(tmp_path, monkeypat
     monkeypatch.setattr(module, "_market_home_projection_refresh_enabled", lambda: False)
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: object())
     manager = SimpleNamespace(provider=Provider(), catalog=SimpleNamespace(canonical_root=tmp_path))
-    module.build_after_market_updater(manager, failure_notification=False)
+    module.build_after_market_updater(manager)
 
 
 def test_bar_after_market_never_enters_guarded_run_on_tick_redis(tmp_path, monkeypatch):
@@ -611,14 +580,14 @@ def test_bar_after_market_never_enters_guarded_run_on_tick_redis(tmp_path, monke
     ))
     monkeypatch.setattr(after_market, "after_market_recovery_guard", lambda **_: nullcontext())
     manager = SimpleNamespace(provider=object(), catalog=SimpleNamespace(canonical_root=tmp_path))
-    updater = after_market.build_after_market_updater(manager, failure_notification=False)
+    updater = after_market.build_after_market_updater(manager)
     monkeypatch.setattr(updater, "_run_guarded", lambda: pytest.fail("bar update on Tick Redis"))
     with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):
         updater.run()
 
 
 def test_provider_factory_runs_after_durable_current_run_and_init_failure_has_one_terminal(tmp_path):
-    updater, manager, _, _, notices, live_store = _updater(
+    updater, manager, _, _, live_store = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[], results=[],
     )
     observed = []
@@ -631,7 +600,6 @@ def test_provider_factory_runs_after_durable_current_run_and_init_failure_has_on
     assert observed == ["rqdata_readiness"]
     assert result.status == "failed"
     assert result.error_code == "RQDATA_READY_CHECK_FAILED"
-    assert len(notices) == 1
     status = _status(updater.status_path)
     assert status["current_run"] is None
     assert status["last_run"]["status"] == "failed"
@@ -654,67 +622,6 @@ def test_initial_status_failure_never_calls_provider_factory(tmp_path, monkeypat
 
 def _status(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _notice_error_codes(notices: list[NotificationDelivery]) -> list[str]:
-    return [
-        line.removeprefix("error_code=")
-        for notice in notices
-        for line in notice.content.splitlines()
-        if line.startswith("error_code=")
-    ]
-
-
-def test_public_manual_after_market_does_not_grant_failure_notification_capability() -> (
-    None
-):
-    capabilities: list[bool] = []
-
-    class Updater:
-        def run(self):
-            return AfterMarketResult("failed", date(2026, 8, 10), 1, "UPDATE_FAILED")
-
-    def factory(_manager, *, failure_notification: bool):
-        capabilities.append(failure_notification)
-        return Updater()
-
-    code = guiyi_main(
-        ["data", "after-market"],
-        session_factory=_TrackedSessionFactory([]),
-        manager_factory=lambda _session: object(),
-        after_market_factory=factory,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-    )
-
-    assert code == 1
-    assert capabilities == [False]
-
-
-def test_supervised_runtime_after_market_grants_one_shot_failure_notification_capability() -> (
-    None
-):
-    capabilities: list[bool] = []
-
-    class Updater:
-        def run(self):
-            return AfterMarketResult("failed", date(2026, 8, 10), 1, "UPDATE_FAILED")
-
-    def factory(_manager, *, failure_notification: bool):
-        capabilities.append(failure_notification)
-        return Updater()
-
-    code = runtime_main(
-        ["after-market"],
-        session_factory=_TrackedSessionFactory([]),
-        manager_factory=lambda _session: object(),
-        after_market_factory=factory,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-    )
-
-    assert code == 1
-    assert capabilities == [True]
 
 
 class _TrackedSessionFactory:
@@ -742,7 +649,7 @@ class _TrackedSessionContext:
 
 
 def test_skips_non_trading_day_without_ready_update_or_retry(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 7),
         readiness=[],
@@ -758,13 +665,12 @@ def test_skips_non_trading_day_without_ready_update_or_retry(tmp_path) -> None:
     assert manager.calls == []
     assert rqdata.calls == []
     assert sleeps == []
-    assert notices == []
     assert live_store.published == []
 
 
 def test_uses_calendar_metadata_day_before_current_session_sync(tmp_path) -> None:
     """A stale current-day Session must not make a real trading day look closed."""
-    updater, manager, rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, rqdata, sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 9),
         metadata_day=date(2026, 8, 10),
@@ -782,7 +688,6 @@ def test_uses_calendar_metadata_day_before_current_session_sync(tmp_path) -> Non
     assert manager.calls[0].sync_current_day_metadata is True
     assert rqdata.calls == [date(2026, 8, 10)]
     assert sleeps == []
-    assert notices == []
 
 
 @pytest.mark.parametrize(
@@ -792,7 +697,7 @@ def test_uses_calendar_metadata_day_before_current_session_sync(tmp_path) -> Non
 def test_calendar_classification_failure_finishes_without_provider_work(
     tmp_path, calendar_error_code: str,
 ) -> None:
-    updater, manager, rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 9),
         readiness=[],
@@ -823,13 +728,12 @@ def test_calendar_classification_failure_finishes_without_provider_work(
     assert rqdata.calls == []
     assert manager.calls == []
     assert sleeps == []
-    assert _notice_error_codes(notices) == [calendar_error_code]
     assert live_store.published == []
     assert live_store.cleaned == []
 
 
 def test_updates_once_when_first_attempt_is_ready(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, rqdata, sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -847,14 +751,13 @@ def test_updates_once_when_first_attempt_is_ready(tmp_path) -> None:
     assert manager.calls[0].apply is True
     assert rqdata.calls == [date(2026, 8, 10)]
     assert sleeps == []
-    assert notices == []
 
 
 def test_schema_v3_persists_current_run_before_business_attempt_and_clears_on_finish(
     tmp_path,
 ) -> None:
     status_path = tmp_path / "after-market-status.json"
-    updater, manager, _rqdata, _sleeps, _notices, _live_store = _updater(
+    updater, manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -930,7 +833,7 @@ def test_new_current_run_preserves_previous_v2_failure_notification(tmp_path) ->
         ),
         encoding="utf-8",
     )
-    updater, manager, _rqdata, _sleeps, _notices, _live_store = _updater(
+    updater, manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 7),
         readiness=[],
@@ -984,7 +887,7 @@ def test_every_status_write_uses_same_directory_atomic_replace(
 
 
 def test_current_day_metadata_is_delegated_to_the_locked_update(tmp_path) -> None:
-    updater, manager, _rqdata, _sleeps, _notices, _live_store = _updater(
+    updater, manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -998,7 +901,7 @@ def test_current_day_metadata_is_delegated_to_the_locked_update(tmp_path) -> Non
 
 
 def test_retries_once_when_rqdata_is_not_ready(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[False, True],
@@ -1023,12 +926,11 @@ def test_retries_once_when_rqdata_is_not_ready(tmp_path) -> None:
     assert len(manager.calls) == 1
     assert waiting[0]["stage"] == "retry_wait"
     assert waiting[0]["retry_at"] == "2026-08-10T18:00:00+08:00"
-    assert notices == []
     assert live_store.published
 
 
 def test_rqdata_not_ready_after_retry_fails_once(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[False, False],
@@ -1043,12 +945,11 @@ def test_rqdata_not_ready_after_retry_fails_once(tmp_path) -> None:
     assert rqdata.calls == [date(2026, 8, 10)] * 2
     assert manager.calls == []
     assert sleeps == [3600]
-    assert _notice_error_codes(notices) == ["RQDATA_NOT_READY"]
     assert live_store.published == []
 
 
 def test_does_not_retry_after_provider_quota_failure(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1066,12 +967,11 @@ def test_does_not_retry_after_provider_quota_failure(tmp_path) -> None:
     assert rqdata.calls == [date(2026, 8, 10)]
     assert len(manager.calls) == 1
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["PROVIDER_QUOTA_EXHAUSTED"]
     assert live_store.published == []
 
 
 def test_records_final_failure_and_notifies_once(tmp_path) -> None:
-    updater, manager, rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, rqdata, sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1087,7 +987,6 @@ def test_records_final_failure_and_notifies_once(tmp_path) -> None:
     assert result.error_code == "UPDATE_FAILED"
     assert len(manager.calls) == 1
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["UPDATE_FAILED"]
     assert public_status["last_run"]["attempts"] == 1
     assert status["last_failure"] == {
         "trading_day": "2026-08-10",
@@ -1097,67 +996,19 @@ def test_records_final_failure_and_notifies_once(tmp_path) -> None:
     assert "path" not in json.dumps(status).lower()
 
 
-def test_natural_failure_records_owner_provider_acceptance_without_delivery_claim(
-    tmp_path,
-) -> None:
-    updater, _manager, _rqdata, _sleeps, notices, _live_store = _updater(
-        tmp_path,
-        trading_day=date(2026, 8, 10),
-        readiness=[False, False],
-        results=[],
+def test_exhausted_readiness_retry_is_visible_in_status_and_logs(tmp_path, caplog):
+    updater, _, _, sleeps, _ = _updater(
+        tmp_path, trading_day=date(2026, 8, 10), readiness=[False, False], results=[],
     )
+    caplog.set_level(logging.WARNING, logger="app.market_data.after_market")
 
-    result = updater.run()
-    status = _status(tmp_path / "after-market-status.json")
-
-    assert result == AfterMarketResult(
-        "failed", date(2026, 8, 10), 2, "RQDATA_NOT_READY"
-    )
-    assert notices == [
-        NotificationDelivery(
-            audience=ALERT_AUDIENCE_OWNER,
-            title="归一量化 盘后运维失败",
-            content=(
-                "trading_day=2026-08-10\n"
-                "error_code=RQDATA_NOT_READY\n"
-                "attempts=2\n"
-                "系统运维提醒，非交易指令"
-            ),
-        )
-    ]
-    assert status["last_run"]["failure_notification"] == {
-        "attempted_at": "2026-08-10T17:00:00+08:00",
-        "state": "provider_accepted",
-        "error_type": None,
-    }
-    assert "provider-reference-must-not-persist" not in json.dumps(status)
-
-
-def test_notification_failure_is_recorded_once_without_changing_primary_failure(
-    tmp_path,
-) -> None:
-    updater, _manager, _rqdata, _sleeps, notices, _live_store = _updater(
-        tmp_path,
-        trading_day=date(2026, 8, 10),
-        readiness=[False, False],
-        results=[],
-        notification_error=NotificationTransportError(
-            "ALERT_NOTIFICATION_TRANSPORT_FAILED"
-        ),
-    )
-
-    result = updater.run()
-    status = _status(tmp_path / "after-market-status.json")
-
-    assert result.status == "failed"
-    assert result.error_code == "RQDATA_NOT_READY"
-    assert len(notices) == 1
-    assert status["last_run"]["status"] == "failed"
-    assert status["last_run"]["failure_notification"] == {
-        "attempted_at": "2026-08-10T17:00:00+08:00",
-        "state": "failed",
-        "error_type": "ALERT_NOTIFICATION_TRANSPORT_FAILED",
-    }
+    assert updater.run() == AfterMarketResult("failed", date(2026, 8, 10), 2, "RQDATA_NOT_READY")
+    status = _status(updater.status_path)
+    assert sleeps == [3600]
+    assert status["last_failure"] == {"trading_day": "2026-08-10", "error_code": "RQDATA_NOT_READY"}
+    assert "failure_notification" not in status["last_run"]
+    assert "failure_notification" not in public_after_market_status(status)["last_run"]
+    assert caplog.messages.count("after_market_failed attempts=2 error_code=RQDATA_NOT_READY") == 1
 
 
 def test_readiness_failure_logs_only_sanitized_diagnostics(tmp_path, caplog) -> None:
@@ -1168,7 +1019,7 @@ def test_readiness_failure_logs_only_sanitized_diagnostics(tmp_path, caplog) -> 
             except RuntimeError as exc:
                 raise InfrastructureError("RQDATA_READY_RESPONSE_INVALID") from exc
 
-    updater, _manager, _rqdata, _sleeps, notices, _live_store = _updater(
+    updater, _manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[],
@@ -1181,8 +1032,7 @@ def test_readiness_failure_logs_only_sanitized_diagnostics(tmp_path, caplog) -> 
 
     assert result.error_code == "RQDATA_READY_CHECK_FAILED"
     assert result.attempts == 1
-    assert _notice_error_codes(notices) == ["RQDATA_READY_CHECK_FAILED"]
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=rqdata_readiness attempt=1 "
         "detail_code=RQDATA_READY_RESPONSE_INVALID exception_type=InfrastructureError",
     ]
@@ -1192,7 +1042,7 @@ def test_readiness_failure_logs_only_sanitized_diagnostics(tmp_path, caplog) -> 
 def test_update_exception_logs_only_sanitized_stage_diagnostics(
     tmp_path, caplog
 ) -> None:
-    updater, manager, _rqdata, _sleeps, notices, _live_store = _updater(
+    updater, manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1209,8 +1059,7 @@ def test_update_exception_logs_only_sanitized_stage_diagnostics(
 
     assert result.error_code == "UPDATE_FAILED"
     assert result.attempts == 1
-    assert _notice_error_codes(notices) == ["UPDATE_FAILED"]
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=canonical_update attempt=1 "
         "detail_code=UNEXPECTED_UPDATE_EXCEPTION exception_type=RuntimeError",
     ]
@@ -1220,7 +1069,7 @@ def test_update_exception_logs_only_sanitized_stage_diagnostics(
 def test_calendar_night_authority_missing_is_stable_public_code_without_retry(
     tmp_path, caplog
 ) -> None:
-    updater, manager, _rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, _rqdata, sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1239,15 +1088,14 @@ def test_calendar_night_authority_missing_is_stable_public_code_without_retry(
     assert result.attempts == 1
     assert result.error_code == "CALENDAR_NIGHT_AUTHORITY_MISSING"
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["CALENDAR_NIGHT_AUTHORITY_MISSING"]
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=canonical_update attempt=1 "
         "detail_code=CALENDAR_NIGHT_AUTHORITY_MISSING exception_type=ValueError",
     ]
 
 
 def test_calendar_authority_failure_records_bounded_exchange_day_and_reason(tmp_path, caplog):
-    updater, manager, _rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, _rqdata, sleeps, _live_store = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[],
     )
 
@@ -1262,7 +1110,6 @@ def test_calendar_authority_failure_records_bounded_exchange_day_and_reason(tmp_
 
     assert result.error_code == "CALENDAR_NIGHT_AUTHORITY_MISSING"
     assert result.attempts == 1 and sleeps == []
-    assert _notice_error_codes(notices) == [result.error_code]
     context = {"exchange_code": "DCE", "calendar_day": "2026-09-28",
                "reason_code": "SESSION_COVERAGE_INCOMPLETE"}
     raw_status = json.loads(updater.status_path.read_text())
@@ -1277,7 +1124,7 @@ def test_calendar_authority_failure_records_bounded_exchange_day_and_reason(tmp_
 def test_next_trading_session_not_ready_is_retried_with_stable_public_code(
     tmp_path, caplog
 ) -> None:
-    updater, manager, _rqdata, sleeps, notices, _live_store = _updater(
+    updater, manager, _rqdata, sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1303,8 +1150,7 @@ def test_next_trading_session_not_ready_is_retried_with_stable_public_code(
         "NEXT_TRADING_SESSION_NOT_READY"
     )
     assert sleeps == [3600]
-    assert _notice_error_codes(notices) == ["NEXT_TRADING_SESSION_NOT_READY"]
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=metadata_readiness attempt=1 "
         "detail_code=NEXT_TRADING_SESSION_NOT_READY exception_type=InfrastructureError",
         "after_market_attempt_failed stage=metadata_readiness attempt=2 "
@@ -1313,7 +1159,7 @@ def test_next_trading_session_not_ready_is_retried_with_stable_public_code(
 
 
 def test_failed_update_result_logs_sanitized_stop_code(tmp_path, caplog) -> None:
-    updater, _manager, _rqdata, _sleeps, _notices, _live_store = _updater(
+    updater, _manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1329,7 +1175,7 @@ def test_failed_update_result_logs_sanitized_stop_code(tmp_path, caplog) -> None
     assert result.status == "failed"
     assert result.attempts == 1
     assert result.error_code == "PROVIDER_QUOTA_EXHAUSTED"
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=canonical_update_result attempt=1 "
         "detail_code=PROVIDER_QUOTA_EXHAUSTED result_status=failed"
     ]
@@ -1341,7 +1187,7 @@ def test_failed_update_logs_first_bounded_target_without_provider_text(tmp_path,
         "year": 2025, "month": 11,
         "reason_code": "SOURCE_QUALITY_CLASSIFICATION_UNSUPPORTED",
     }
-    updater, _manager, _rqdata, _sleeps, _notices, _live_store = _updater(
+    updater, _manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True, True],
         results=[replace(_result("failed"), failures=(failure,))],
     )
@@ -1350,12 +1196,12 @@ def test_failed_update_logs_first_bounded_target_without_provider_text(tmp_path,
     result = updater.run()
 
     assert result.error_code == "UPDATE_FAILED"
-    assert [record.message for record in caplog.records] == [
+    assert [record.message for record in caplog.records if not record.message.startswith("after_market_failed ")] == [
         "after_market_attempt_failed stage=canonical_update_result attempt=1 "
         "detail_code=UPDATE_FAILED result_status=failed",
         "after_market_target_failure",
     ]
-    fields = caplog.records[-1].diagnostic_fields
+    fields = next(record for record in reversed(caplog.records) if not record.message.startswith("after_market_failed ")).diagnostic_fields
     assert fields == {
         "stage": "canonical_update_result", "attempt": 1, "failure_count": 1,
         "symbol": "rs", "contract": "RS2609", "frequency": "1w",
@@ -1365,7 +1211,7 @@ def test_failed_update_logs_first_bounded_target_without_provider_text(tmp_path,
 
 
 def test_preserves_whitelisted_maintenance_stop_code_on_final_failure(tmp_path) -> None:
-    updater, _manager, _rqdata, _sleeps, notices, _live_store = _updater(
+    updater, _manager, _rqdata, _sleeps, _live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1384,13 +1230,12 @@ def test_preserves_whitelisted_maintenance_stop_code_on_final_failure(tmp_path) 
         "trading_day": "2026-08-10",
         "error_code": "PROVIDER_QUOTA_EXHAUSTED",
     }
-    assert _notice_error_codes(notices) == ["PROVIDER_QUOTA_EXHAUSTED"]
 
 
 def test_partial_update_with_committed_partition_is_never_recorded_as_passed(
     tmp_path,
 ) -> None:
-    updater, _manager, _rqdata, sleeps, notices, live_store = _updater(
+    updater, _manager, _rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -1413,7 +1258,6 @@ def test_partial_update_with_committed_partition_is_never_recorded_as_passed(
     assert status["last_run"]["status"] == "failed"
     assert status["last_successful_trading_day"] is None
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["PROVIDER_QUOTA_EXHAUSTED"]
     assert live_store.published == []
     assert live_store.cleaned == []
 
@@ -1422,7 +1266,7 @@ def test_process_interruption_preserves_unfinished_current_run(tmp_path) -> None
     class SimulatedProcessInterruption(BaseException):
         pass
 
-    updater, manager, _rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, _rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -1444,7 +1288,6 @@ def test_process_interruption_preserves_unfinished_current_run(tmp_path) -> None
     assert status["current_run"]["stage"] == "rqdata_readiness"
     assert status["last_run"] is None
     assert sleeps == []
-    assert notices == []
     assert live_store.published == []
     assert live_store.cleaned == []
 
@@ -1539,7 +1382,7 @@ def test_weekend_skip_drops_unsafe_legacy_status_fields(tmp_path) -> None:
 
 
 def test_success_reconciles_rank1_publishes_state_and_cleans_live(tmp_path) -> None:
-    updater, manager, _rqdata, _sleeps, notices, live_store = _updater(
+    updater, manager, _rqdata, _sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True],
@@ -1562,7 +1405,6 @@ def test_success_reconciles_rank1_publishes_state_and_cleans_live(tmp_path) -> N
         }
     ]
     assert live_store.cleaned == [date(2026, 8, 10)]
-    assert notices == []
 
 
 @pytest.mark.parametrize("maintenance_status", ("passed", "failed"))
@@ -1586,7 +1428,7 @@ def test_backtest_consumer_requires_durable_success(tmp_path, maintenance_status
 
 def test_cleanup_failure_does_not_retry_or_report_success(tmp_path) -> None:
     """Catches a failed Live cleanup being recorded as a completed after-market run."""
-    updater, _manager, _rqdata, sleeps, notices, live_store = _updater(
+    updater, _manager, _rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1601,7 +1443,6 @@ def test_cleanup_failure_does_not_retry_or_report_success(tmp_path) -> None:
     assert result.attempts == 1
     assert result.error_code == "UPDATE_FAILED"
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["UPDATE_FAILED"]
     assert live_store.published == [
         {
             "trading_day": "2026-08-10",
@@ -1617,7 +1458,7 @@ def test_cleanup_failure_does_not_retry_or_report_success(tmp_path) -> None:
 
 
 def test_rank1_mismatch_is_a_stable_failure_without_live_cleanup(tmp_path) -> None:
-    updater, manager, _rqdata, sleeps, notices, live_store = _updater(
+    updater, manager, _rqdata, sleeps, live_store = _updater(
         tmp_path,
         trading_day=date(2026, 8, 10),
         readiness=[True, True],
@@ -1632,7 +1473,6 @@ def test_rank1_mismatch_is_a_stable_failure_without_live_cleanup(tmp_path) -> No
     assert result.attempts == 1
     assert result.error_code == "LIVE_DOMINANT_MISMATCH"
     assert sleeps == []
-    assert _notice_error_codes(notices) == ["LIVE_DOMINANT_MISMATCH"]
     assert live_store.published == [
         {
             "trading_day": "2026-08-10",
@@ -1760,10 +1600,10 @@ def test_daily_progress_persists_stage_changes_throttles_counts_and_omits_unknow
     assert next(item for item in progress if item["stage"] == "publishing") == snapshots[3]
 
 
-def test_progress_persistence_failure_stops_before_live_and_notification(tmp_path, monkeypatch):
+def test_progress_persistence_failure_stops_before_live(tmp_path, monkeypatch):
     from app.market_data import after_market
     from app.market_data.historical_data_manager import MaintenanceProgressEvent
-    updater, manager, _, sleeps, notices, live = _updater(
+    updater, manager, _, sleeps, live = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[])
     real_write = after_market._atomic_write_status
 
@@ -1784,7 +1624,7 @@ def test_progress_persistence_failure_stops_before_live_and_notification(tmp_pat
         updater.run()
     from app.guiyi_cli.output import exception_error_payload
     assert exception_error_payload(command="data.after-market", exc=failure.value)["error"]["code"] == "AFTER_MARKET_PROGRESS_UNAVAILABLE"
-    assert not sleeps and not notices and not live.published and not live.cleaned
+    assert not sleeps and not live.published and not live.cleaned
     assert _status(updater.status_path)["current_run"] is not None
 
 
@@ -1794,7 +1634,7 @@ def test_status_persistence_failure_is_not_healthy_to_independent_consumer(tmp_p
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.session_clock import SHANGHAI
     from app.services import runtime_health
-    updater, manager, _, sleeps, notices, _ = _updater(
+    updater, manager, _, sleeps, _ = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[_result("passed")])
     updater._write_current_run(datetime(2026, 8, 10, 16, 0, tzinfo=SHANGHAI), load_operational_products())
     updater._write_status(AfterMarketResult("passed", date(2026, 8, 10), 1, None),
@@ -1820,7 +1660,7 @@ def test_status_persistence_failure_is_not_healthy_to_independent_consumer(tmp_p
     component, overall = health()
     assert overall != "ok"
     assert component["run_state"] != "completed"
-    assert not sleeps and not notices
+    assert not sleeps
     if failure_stage == "initial":
         assert not manager.coverage.metadata_day_calls
 
@@ -1851,7 +1691,7 @@ def test_status_invalidation_rejects_unsafe_path_before_start(tmp_path, unsafe):
 
 def test_failed_invalidation_rejects_start_without_claiming_a_new_run(tmp_path, monkeypatch):
     from app.market_data import after_market
-    updater, manager, rqdata, sleeps, notices, _ = _updater(
+    updater, manager, rqdata, sleeps, _ = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[], results=[])
     updater.status_path.write_text('{"previous":"unchanged"}')
     monkeypatch.setattr(after_market.os, "ftruncate", lambda *args: (_ for _ in ()).throw(OSError("private")))
@@ -1859,7 +1699,7 @@ def test_failed_invalidation_rejects_start_without_claiming_a_new_run(tmp_path, 
         updater.run()
     assert updater._current == {}
     assert updater.status_path.read_text() == '{"previous":"unchanged"}'
-    assert not manager.coverage.metadata_day_calls and not rqdata.calls and not sleeps and not notices
+    assert not manager.coverage.metadata_day_calls and not rqdata.calls and not sleeps
 
 
 def test_v3_health_uses_last_progress_and_rejects_future_updates(tmp_path, monkeypatch):
@@ -1881,18 +1721,18 @@ def test_v3_health_uses_last_progress_and_rejects_future_updates(tmp_path, monke
 
 def test_logging_failure_cannot_change_business_failure_or_retry(tmp_path, monkeypatch):
     from app.market_data import after_market
-    updater, _, _, sleeps, notices, _ = _updater(
+    updater, _, _, sleeps, _ = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True],
         results=[_result("failed", stop_reason="PROVIDER_QUOTA_EXHAUSTED")])
     monkeypatch.setattr(after_market._LOGGER, "warning", lambda *a, **k: (_ for _ in ()).throw(OSError("private")))
     monkeypatch.setattr(after_market._LOGGER, "info", lambda *a, **k: (_ for _ in ()).throw(OSError("private")))
     assert updater.run().error_code == "PROVIDER_QUOTA_EXHAUSTED"
-    assert not sleeps and len(notices) == 1
+    assert not sleeps
 
 
 @pytest.mark.parametrize("failure_type", [ValueError, InfrastructureError])
 def test_missing_daily_baseline_is_explicit_history_maintenance_required(tmp_path, failure_type):
-    updater, manager, _, sleeps, notices, live = _updater(
+    updater, manager, _, sleeps, live = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[])
     def update(request, **kwargs):
         raise failure_type("HISTORICAL_MAINTENANCE_REQUIRED")
@@ -1900,7 +1740,7 @@ def test_missing_daily_baseline_is_explicit_history_maintenance_required(tmp_pat
     result = updater.run()
     assert result.error_code == "HISTORICAL_MAINTENANCE_REQUIRED"
     assert public_after_market_status(_status(updater.status_path))["last_failure"]["error_code"] == result.error_code
-    assert not sleeps and not live.cleaned and len(notices) == 1
+    assert not sleeps and not live.cleaned
 
 
 def test_public_status_rejects_unknown_schema_v6() -> None:
@@ -1993,7 +1833,7 @@ def test_public_status_rejects_any_present_invalid_v2_public_field(mutate) -> No
 def test_commit_outcome_unknown_is_public_and_never_retried(tmp_path, monkeypatch):
     from app.market_data.storage import StorageError
 
-    updater, manager, _, sleeps, notices, live_store = _updater(
+    updater, manager, _, sleeps, live_store = _updater(
         tmp_path, trading_day=date(2026, 8, 10), readiness=[True, True], results=[])
     calls = []
 
@@ -2008,7 +1848,6 @@ def test_commit_outcome_unknown_is_public_and_never_retried(tmp_path, monkeypatc
     assert calls == [1]
     assert sleeps == []
     assert live_store.published == []
-    assert _notice_error_codes(notices) == ["COMMIT_OUTCOME_UNKNOWN"]
     assert public_after_market_status(_status(tmp_path / "after-market-status.json"))["last_failure"]["error_code"] == "COMMIT_OUTCOME_UNKNOWN"
 
 
@@ -2016,7 +1855,7 @@ def test_commit_outcome_unknown_is_public_and_never_retried(tmp_path, monkeypatc
 def test_natural_writer_preserves_v5_interruption_without_inheriting_success(tmp_path, outcome):
     from tests.data_foundation.test_after_market_closeout import missing_interrupted_status
     raw = missing_interrupted_status()
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result(outcome, stop_reason="PROVIDER_QUOTA_EXHAUSTED" if outcome == "failed" else None)])
     # The natural writer is later than the administratively closed run.
     raw["last_interruption"].update(trading_day="2026-08-07", started_at="2026-08-07T18:05:00+08:00",
@@ -2046,13 +1885,12 @@ def test_natural_writer_preserves_v5_interruption_without_inheriting_success(tmp
 
 
 def test_natural_reconciliation_still_rejects_missing_snapshot(tmp_path):
-    updater, _, _, _, notices, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True, True], results=[_result("passed"), _result("passed")])
     live.snapshot = None
     result = updater.run()
     assert result.status == "failed" and result.error_code == "LIVE_SUBSCRIPTION_SNAPSHOT_MISSING"
     assert live.cleaned == []
-    assert _notice_error_codes(notices) == ["LIVE_SUBSCRIPTION_SNAPSHOT_MISSING"]
     assert live.published == [{"trading_day": "2026-08-10", "reason": "canonical_updated"}]
     status = public_after_market_status(_status(updater.status_path))
     assert status["last_successful_trading_day"] is None
@@ -2060,7 +1898,7 @@ def test_natural_reconciliation_still_rejects_missing_snapshot(tmp_path):
 
 
 def test_live_evidence_survives_cleanup_and_public_projection(tmp_path):
-    updater, _, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     assert updater.run().status == "passed"
     status = _status(updater.status_path)
@@ -2076,7 +1914,7 @@ def test_live_evidence_survives_cleanup_and_public_projection(tmp_path):
 
 
 def test_cleanup_readback_residue_fails_closed_without_retry(tmp_path):
-    updater, _, _, sleeps, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, sleeps, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     live.cleanup_readback = lambda day: {"remaining_bar_keys": 1, "subscription_present": False}
     assert updater.run().status == "failed"
@@ -2087,7 +1925,7 @@ def test_cleanup_readback_residue_fails_closed_without_retry(tmp_path):
 
 
 def test_public_live_evidence_rejects_scope_drift(tmp_path):
-    updater, _, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     updater.run()
     status = _status(updater.status_path)
@@ -2096,7 +1934,7 @@ def test_public_live_evidence_rejects_scope_drift(tmp_path):
 
 
 def test_reconciliation_persisted_before_cleanup_source_is_deleted(tmp_path):
-    updater, _, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     cleanup = live.cleanup_trading_day
     def observed_cleanup(day):
@@ -2110,7 +1948,7 @@ def test_reconciliation_persisted_before_cleanup_source_is_deleted(tmp_path):
 
 
 def test_malformed_snapshot_extra_value_is_not_silently_ignored(tmp_path):
-    updater, _, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     live.snapshot["unexpected"] = {"secret": "must-not-be-published"}
     assert updater.run().error_code == "LIVE_DOMINANT_MISMATCH"
@@ -2119,7 +1957,7 @@ def test_malformed_snapshot_extra_value_is_not_silently_ignored(tmp_path):
 
 
 def test_cleanup_readback_error_retains_precleanup_evidence(tmp_path):
-    updater, _, _, sleeps, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, sleeps, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     def unavailable(day):
         raise ConnectionError("private Redis location and credentials")
@@ -2134,7 +1972,7 @@ def test_cleanup_readback_error_retains_precleanup_evidence(tmp_path):
 
 
 def test_committed_historical_publications_are_bound_to_natural_run(tmp_path):
-    updater, manager, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed", applied=2)])
     publication = {"dataset": ["contract", "ag", "AG2610", "1m"], "year": 2026, "month": 8,
                    "file_name": "part." + "a" * 64 + ".parquet",
@@ -2149,7 +1987,7 @@ def test_committed_historical_publications_are_bound_to_natural_run(tmp_path):
 
 
 def test_missing_publication_receipt_fails_closed_before_live_cleanup(tmp_path):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed", applied=1)])
     manager.publication_evidence = []
     assert updater.run().status == "failed"
@@ -2157,7 +1995,7 @@ def test_missing_publication_receipt_fails_closed_before_live_cleanup(tmp_path):
 
 
 def test_noop_does_not_claim_old_assets_have_verified_sources(tmp_path):
-    updater, manager, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("noop")])
     manager.publication_evidence = []
     assert updater.run().status == "passed"
@@ -2193,7 +2031,7 @@ def test_oversized_status_never_replaces_previous_file(tmp_path):
 def test_directory_sync_failure_prevents_live_source_deletion(tmp_path, monkeypatch):
     import os
     import stat
-    updater, _, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     original = os.fsync
     def failed_directory(fd):
@@ -2209,7 +2047,7 @@ def test_directory_sync_failure_prevents_live_source_deletion(tmp_path, monkeypa
 
 
 def test_partial_update_preserves_only_confirmed_publication_prefix(tmp_path):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("partial", applied=1)])
     publication = {"dataset": ["contract", "ag", "AG2610", "1m"], "year": 2026, "month": 8,
                    "file_name": "part." + "a" * 64 + ".parquet",
@@ -2224,7 +2062,7 @@ def test_partial_update_preserves_only_confirmed_publication_prefix(tmp_path):
 
 def test_largest_allowed_publication_summary_preserves_next_run_history(tmp_path):
     from app.market_data import after_market as module
-    updater, _, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed")])
     updater.run()
     status = _status(updater.status_path)
@@ -2271,7 +2109,7 @@ def _capacity_publication(symbol="ag"):
 @pytest.mark.parametrize("count", [960, 1920, 8192])
 def test_normal_friday_and_backlog_publication_scale_survives_next_run(tmp_path, count):
     from app.market_data import after_market as module
-    updater, manager, _, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[_result("passed", applied=count)])
     manager.publication_evidence = [_capacity_publication()] * count
     assert updater.run().status == "passed"
@@ -2281,7 +2119,7 @@ def test_normal_friday_and_backlog_publication_scale_survives_next_run(tmp_path,
 
 
 def test_publication_capacity_rejected_before_provider_or_publication(tmp_path):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     def update(request, *, before_apply=None, observer=None, before_daily_apply=None, publication_observer=None):
         before_daily_apply(8193, 3_000_000)
@@ -2294,7 +2132,7 @@ def test_publication_capacity_rejected_before_provider_or_publication(tmp_path):
 
 def test_commit_unknown_retains_confirmed_prefix_without_cleanup(tmp_path):
     from app.market_data.storage import StorageError
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     manager.publication_evidence = []
     def update(request, *, before_apply=None, observer=None, before_daily_apply=None, publication_observer=None):
@@ -2317,35 +2155,8 @@ def test_load_status_rejects_oversized_input_before_parsing(tmp_path, monkeypatc
     assert module._load_status(path) == {}
 
 
-def test_success_is_independent_of_unavailable_notification_transport(tmp_path):
-    updater, _, _, _, notices, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
-        readiness=[True], results=[_result("passed")],
-        notification_error=NotificationTransportError("ALERT_NOTIFICATION_TRANSPORT_FAILED"))
-    assert updater.run().status == "passed"
-    status = _status(updater.status_path)
-    assert status["last_successful_trading_day"] == "2026-08-10"
-    assert status["last_run"]["failure_notification"] is None
-    assert notices == []
-
-
-def test_notification_status_failure_preserves_primary_failure_and_success_day(tmp_path, monkeypatch):
-    updater, _, _, _, notices, _ = _updater(tmp_path, trading_day=date(2026, 8, 10),
-        readiness=[False, False], results=[],
-        notification_error=NotificationTransportError("ALERT_NOTIFICATION_TRANSPORT_FAILED"))
-    updater.status_path.write_text(json.dumps({"last_successful_trading_day": "2026-08-07"}))
-    def reject_notification(_):
-        raise OSError("persistence unavailable")
-    monkeypatch.setattr(updater, "_write_failure_notification", reject_notification)
-    result = updater.run()
-    status = _status(updater.status_path)
-    assert result.error_code == "RQDATA_NOT_READY"
-    assert status["last_run"]["error_code"] == "RQDATA_NOT_READY"
-    assert status["last_successful_trading_day"] == "2026-08-07"
-    assert len(notices) == 1
-
-
 def test_keyboard_interruption_flushes_confirmed_prefix_without_terminal_success(tmp_path):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     manager.publication_evidence = []
     def update(request, *, before_apply=None, observer=None, before_daily_apply=None, publication_observer=None):
@@ -2363,7 +2174,7 @@ def test_keyboard_interruption_flushes_confirmed_prefix_without_terminal_success
 
 
 def test_publication_progress_failure_stops_before_later_commit_or_cleanup(tmp_path, monkeypatch):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     manager.publication_evidence = []
     committed = []
@@ -2389,7 +2200,7 @@ def test_publication_progress_failure_stops_before_later_commit_or_cleanup(tmp_p
 @pytest.mark.parametrize("mutation,exception", [("append_invalid", False), ("nested_invalid", False),
     ("nested_valid", False), ("append_invalid", True)])
 def test_invalid_manager_evidence_preserves_detached_confirmed_prefix(tmp_path, mutation, exception):
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     manager.publication_evidence = []
     expected = _capacity_publication()
@@ -2416,7 +2227,7 @@ def test_invalid_manager_evidence_preserves_detached_confirmed_prefix(tmp_path, 
 
 def test_unknown_commit_remains_primary_when_manager_evidence_is_invalid(tmp_path, caplog):
     from app.market_data.storage import StorageError
-    updater, manager, _, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
+    updater, manager, _, _, live = _updater(tmp_path, trading_day=date(2026, 8, 10),
         readiness=[True], results=[])
     manager.publication_evidence = []
     def update(request, *, before_apply=None, observer=None, before_daily_apply=None, publication_observer=None):
@@ -2436,7 +2247,7 @@ def test_unknown_commit_remains_primary_when_manager_evidence_is_invalid(tmp_pat
 
 @pytest.mark.parametrize('fail_projection', [False, True])
 def test_home_strategy_projection_runs_only_after_cleanup_and_cannot_retry_maintenance(tmp_path, fail_projection):
-    updater, manager, _, sleeps, notices, live_store = _updater(tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[_result('passed')])
+    updater, manager, _, sleeps, live_store = _updater(tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[_result('passed')])
     calls = []
     def project():
         assert live_store.cleaned == [date(2026, 8, 10)]
@@ -2448,7 +2259,7 @@ def test_home_strategy_projection_runs_only_after_cleanup_and_cannot_retry_maint
     assert updater.run().status == 'passed'
     assert calls == ['projection']
     assert len(manager.calls) == 1
-    assert sleeps == [] and notices == []
+    assert sleeps == []
 
 
 
@@ -2456,7 +2267,7 @@ def test_candidate_archive_rejects_unverified_scope_before_live_cleanup(tmp_path
     from contextlib import contextmanager
 
     day = date(2026, 8, 10)
-    updater, manager, _, _, _, live = _updater(
+    updater, manager, _, _, live = _updater(
         tmp_path, trading_day=day, readiness=[True], results=[_result("passed", applied=1)],
     )
     manager.publication_evidence = [_capacity_publication()]
@@ -2481,7 +2292,7 @@ def test_candidate_archive_reconciles_repeat_using_same_day_cleanup_proof(tmp_pa
     from contextlib import contextmanager
 
     day = date(2026, 8, 10)
-    updater, manager, _, _, notices, live = _updater(
+    updater, manager, _, _, live = _updater(
         tmp_path, trading_day=day, readiness=[True, False, False, True],
         results=[_result("noop"), _result("noop")],
     )
@@ -2494,7 +2305,6 @@ def test_candidate_archive_reconciles_repeat_using_same_day_cleanup_proof(tmp_pa
         yield {product: "a" * 64 for product in products}
 
     updater.archive_readback = readback
-    updater.notification_transport = None
     assert updater.run().status == "passed"
     assert updater.run().error_code == "RQDATA_NOT_READY"
     assert public_after_market_status(_status(updater.status_path))["last_run"]["status"] == "failed"
@@ -2502,7 +2312,6 @@ def test_candidate_archive_reconciles_repeat_using_same_day_cleanup_proof(tmp_pa
     evidence = public_after_market_status(_status(updater.status_path))["last_run"]["live_evidence"]
     assert evidence["canonical_readback"] == {product: "a" * 64 for product in _ACTIVE_PRODUCTS}
     assert live.cleaned == [day]
-    assert notices == []
 
 
 def test_candidate_keeps_unretained_success_status_for_safe_restart(tmp_path, monkeypatch):
@@ -2511,7 +2320,7 @@ def test_candidate_keeps_unretained_success_status_for_safe_restart(tmp_path, mo
     from app.market_data import market_archive
 
     day = date(2026, 8, 10)
-    updater, manager, provider, _, _, live = _updater(
+    updater, manager, provider, _, live = _updater(
         tmp_path, trading_day=day, readiness=[True], results=[_result("noop")],
     )
     manager.publication_evidence = []
@@ -2535,7 +2344,7 @@ def test_candidate_restart_after_exact_day_cleanup_uses_readback_without_provide
     from contextlib import contextmanager
 
     day = date(2026, 8, 10)
-    updater, manager, provider, _, _, live = _updater(
+    updater, manager, provider, _, live = _updater(
         tmp_path, trading_day=day, readiness=[True], results=[_result("noop")],
     )
     manager.publication_evidence = []
@@ -2567,7 +2376,7 @@ def test_candidate_restart_refuses_an_unknown_commit_before_provider_retry(tmp_p
     from app.market_data.storage import StorageError
 
     day = date(2026, 8, 10)
-    updater, manager, provider, _, _, live = _updater(
+    updater, manager, provider, _, live = _updater(
         tmp_path, trading_day=day, readiness=[True], results=[],
     )
     manager.publication_evidence = []
@@ -2599,7 +2408,7 @@ def test_isolated_archive_rejects_missing_extra_or_wrong_owners_before_provider(
     from contextlib import nullcontext
 
     day = date(2026, 8, 10)
-    updater, manager, provider, _, _, live = _updater(
+    updater, manager, provider, _, live = _updater(
         tmp_path, trading_day=day, readiness=[], results=[],
     )
     updater.archive_readback = lambda *_: nullcontext({})

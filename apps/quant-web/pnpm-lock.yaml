@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@guiyi/quant-chart':
-        specifier: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz
-        version: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz(lightweight-charts@5.2.0)
+        specifier: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz
+        version: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz(lightweight-charts@5.2.0)
       axios:
         specifier: ^1.18.0
         version: 1.18.0
@@ -114,8 +114,8 @@ packages:
   '@emotion/hash@0.8.0':
     resolution: {integrity: sha512-kBJtf7PH6aWwZ6fka3zQ0p6SBYzx4fl1LoZXE2RrnYST9Xljm7WfKJrU4g/Xr3Beg72MLrp1AWNUmuYJTL7Cow==}
 
-  '@guiyi/quant-chart@file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz':
-    resolution: {integrity: sha512-kcUZ8orQSkapVq9q0oPu5JLY8H5nv2GEZcy3dlij9mARuewlck5PMqVmTksCP4yvMFr49CuA10a+J7BPAZF0vw==, tarball: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz}
+  '@guiyi/quant-chart@file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz':
+    resolution: {integrity: sha512-MCUX7bvdSFwifnVb4CjQXLLM3bEFl3R87s0SJlIOGM2Pz/mN1bb2EDSYBNRTu8MgbBHfd8kGqjZ/9cEh7c48PQ==, tarball: file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz}
     version: 0.1.8
     peerDependencies:
       lightweight-charts: 5.2.0
@@ -924,7 +924,7 @@ snapshots:
 
   '@emotion/hash@0.8.0': {}
 
-  '@guiyi/quant-chart@file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz(lightweight-charts@5.2.0)':
+  '@guiyi/quant-chart@file:../../packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz(lightweight-charts@5.2.0)':
     dependencies:
       lightweight-charts: 5.2.0
 

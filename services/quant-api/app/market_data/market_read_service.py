@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 import json
@@ -13,7 +12,6 @@ from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from app.core.env import PROJECT_ROOT
-from app.alerts.registry import SUBING_QUALITY_REWARM_POLICY_V2
 from app.market_data.after_market import public_after_market_status
 from app.market_data.aggregation import aggregate_bucket
 from app.market_data.domain import (
@@ -74,7 +72,7 @@ class MarketPageReader(Protocol):
         classification_version: str, since: date | None = None,
     ): ...
 
-    def validate_actual_dominant_alert_window(
+    def validate_actual_dominant_completed_window(
         self,
         *,
         symbol: str,
@@ -94,9 +92,9 @@ class MarketPageReader(Protocol):
 
     def query_page(self, request: SeriesPageQuery) -> MarketSeriesPageResult: ...
 
-    def query_alert_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult: ...
+    def query_completed_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult: ...
 
-    def read_alert_physical_prefix(self, *, symbol: str, contract: str, frequency: BarFrequency,
+    def read_physical_prefix(self, *, symbol: str, contract: str, frequency: BarFrequency,
                                    trading_day: date, cutoff: datetime, after: datetime | None) -> tuple[CanonicalBar, ...]: ...
 
     def validate_contract_replay_coverage(
@@ -243,6 +241,9 @@ class CurrentContractReplayWindow:
     bars: tuple[CanonicalBar, ...]
 
 
+SUBING_QUALITY_REWARM_POLICY_V2 = "subing_quality_rewarm_v2"
+
+
 class MarketReadWindowError(RuntimeError):
     """Alert 窗口不能被唯一、完整解析时的稳定失败。"""
 
@@ -330,7 +331,7 @@ class MarketReadService:
         recovery_state = self._read_recovery_state(trading_day, identity.symbol, contract)
 
         try:
-            historical_page = self._market_data.query_alert_history_prefix(
+            historical_page = self._market_data.query_completed_history_prefix(
                 replace(identity, before=cutoff + timedelta(microseconds=1), limit=limit)
             )
         except MarketDataError as exc:
@@ -384,7 +385,7 @@ class MarketReadService:
         )
         # The published prefix alone does not prove the tail up to the event.
         # Validate every merged endpoint, including the history/Live seam.
-        self.validate_alert_window(window, context_bars=len(bars))
+        self.validate_observation_window(window, context_bars=len(bars))
         self.assert_window_current(window)
         return window
 
@@ -414,7 +415,7 @@ class MarketReadService:
         )
         cutoff = datetime.fromisoformat(original.data["bar_end"])
         require(cutoff.tzinfo is not None)
-        page = self._market_data.query_alert_history_prefix(
+        page = self._market_data.query_completed_history_prefix(
             replace(identity, before=cutoff + timedelta(microseconds=1), limit=CONTEXT_BARS)
         )
         bars = page.bars
@@ -454,7 +455,7 @@ class MarketReadService:
         require(
             retained.keys() == expected.keys() - missing and retained.get(cutoff) == original
         )
-        self._market_data.validate_actual_dominant_alert_window(
+        self._market_data.validate_actual_dominant_completed_window(
             symbol=identity.symbol, frequency=identity.frequency,
             trading_day=original.trading_day, current_contract=contracts[-1],
             cutoff=cutoff, bars=bars, bar_contracts=contracts,
@@ -502,7 +503,7 @@ class MarketReadService:
         except Exception as exc:  # noqa: BLE001 - incomplete Alert input must not degrade
             raise MarketReadWindowError("MARKET_READ_LIVE_UNAVAILABLE") from exc
 
-    def validate_alert_window(
+    def validate_observation_window(
         self,
         window: MarketReadWindow,
         *,
@@ -519,7 +520,7 @@ class MarketReadService:
             raise MarketReadWindowError("MARKET_READ_WINDOW_INCOMPLETE")
         self.assert_window_current(window)
         try:
-            self._market_data.validate_actual_dominant_alert_window(
+            self._market_data.validate_actual_dominant_completed_window(
                 symbol=window.symbol,
                 frequency=window.frequency,
                 trading_day=window.trading_day,
@@ -721,55 +722,6 @@ class MarketReadService:
             trading_day=window.trading_day, contract=window.contract, cutoff=window.cutoff,
             after=None, bars=bars)
 
-    def subing_direction_window(
-        self, decision: MarketReadWindow, frequency: BarFrequency,
-    ) -> CurrentContractReplayWindow:
-        """Read the full physical EMA prefix at the last authoritative completed endpoint."""
-        _current_contract_replay_frequency(decision)
-        if frequency not in {BarFrequency.M5, BarFrequency.M15, BarFrequency.M30,
-                             BarFrequency.H1, BarFrequency.D1, BarFrequency.W1}:
-            raise MarketReadWindowError("MARKET_READ_IDENTITY_UNSUPPORTED")
-        self.assert_window_current(decision)
-        try:
-            expected = self._market_data.expected_contract_replay_endpoints(
-                symbol=decision.symbol, contract=decision.contract, frequency=frequency,
-                trading_day=decision.trading_day, cutoff=decision.cutoff, after=None,
-            )
-        except MarketDataError as exc:
-            raise MarketReadWindowError("MARKET_READ_CONTRACT_HISTORY_UNAVAILABLE") from exc
-        if not expected:
-            raise MarketReadWindowError("MARKET_READ_CUTOFF_BAR_MISSING")
-        cutoff, endpoint_day = expected[-1]
-        canonical = self._current_contract_history(
-            symbol=decision.symbol, frequency=frequency, contract=decision.contract,
-            cutoff=cutoff, after=None,
-            trading_day=endpoint_day,
-        )
-        live = () if frequency in {BarFrequency.D1, BarFrequency.W1} else self._verified_live_bars(
-            trading_day=decision.trading_day, symbol=decision.symbol, frequency=frequency,
-            cutoff=cutoff, contract=decision.contract,
-        )
-        merged = {bar.bar_end: bar for bar in canonical}
-        for bar in live:
-            if bar.bar_end in merged and merged[bar.bar_end] != bar:
-                raise MarketReadWindowError("MARKET_READ_LIVE_UNAVAILABLE")
-            merged[bar.bar_end] = bar
-        bars = tuple(merged[end] for end in sorted(merged))
-        if not bars or bars[-1].bar_end != cutoff:
-            raise MarketReadWindowError("MARKET_READ_CUTOFF_BAR_MISSING")
-        try:
-            self._market_data.validate_contract_replay_coverage(
-                symbol=decision.symbol, contract=decision.contract, frequency=frequency,
-                trading_day=endpoint_day, cutoff=cutoff, after=None, bars=bars,
-            )
-        except MarketDataError as exc:
-            raise MarketReadWindowError("MARKET_READ_CONTRACT_HISTORY_UNAVAILABLE") from exc
-        self.assert_window_current(decision)
-        return CurrentContractReplayWindow(
-            symbol=decision.symbol, frequency=frequency.value, trading_day=endpoint_day,
-            contract=decision.contract, cutoff=cutoff, after=None, bars=bars,
-        )
-
     def _current_contract_history(
         self,
         *,
@@ -782,7 +734,7 @@ class MarketReadService:
     ) -> tuple[CanonicalBar, ...]:
         if frequency in INTRADAY_FREQUENCIES:
             try:
-                return self._market_data.read_alert_physical_prefix(
+                return self._market_data.read_physical_prefix(
                     symbol=symbol, contract=contract, frequency=frequency,
                     trading_day=trading_day, cutoff=cutoff, after=after,
                 )
@@ -942,21 +894,6 @@ class MarketReadService:
             bars=page.bars[-limit:],
             bar_contracts=bar_contracts,
         )
-
-    @contextmanager
-    def coverage_closeout_guard(self):
-        """Freeze Calendar/Session facts through the diagnostic CAS commit."""
-        catalog = getattr(self._market_data, "catalog", None)
-        if catalog is None:
-            raise MarketReadWindowError("MARKET_READ_CLOSEOUT_GUARD_UNAVAILABLE")
-        lease = catalog.acquire_maintenance_lock(caller="alert-coverage-closeout")
-        if lease is None:
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            lease.release()
 
     def latest_subing_quality_window(
         self,
@@ -1913,7 +1850,7 @@ class _CanonicalWarmupReader(MarketReadService):
                                   contract=owners[-1], cutoff=latest.bar_end, bars=bars, bar_contracts=owners)
         self.assert_window_current(window)
         if identity.frequency in INTRADAY_FREQUENCIES:
-            self.validate_alert_window(window, context_bars=len(bars))
+            self.validate_observation_window(window, context_bars=len(bars))
         self._recheck_closed(identity.symbol, proof)
         return window
 

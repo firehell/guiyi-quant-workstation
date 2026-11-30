@@ -243,8 +243,7 @@ def _open_forward_worker(*, ownership=None, warmup=False, warmup_deadline=None,
                     proof = {**proof, 'historical_refresh_alive': refresh.is_alive(),
                         'historical_refresh': refresh.diagnostic_snapshot(),
                         'historical_refresh_error': None if refresh.last_error is None
-                            else diagnostic_reason(refresh.last_error),
-                        'notifications_alive': notifications.is_alive()}
+                            else diagnostic_reason(refresh.last_error)}
                     if inbox_mode:
                         from app.reference_trading.operational_readiness import build_receiving_wait_proof
                         receiving = {'protocol_version': 2,
@@ -307,17 +306,10 @@ def _open_forward_worker(*, ownership=None, warmup=False, warmup_deadline=None,
             ), batch_limit=1, interval=1, idle_interval=30,
                 can_run=history_can_run, yield_requested=refresh_priority.yield_requested,
                 on_tick_started=refresh_priority.begin, on_tick_finished=refresh_priority.finish)
-            from app.notifications.newow import NewowNotificationDispatcher
-            from app.notifications.newow_thread import NotificationThread
-            notifications = NotificationThread(NewowNotificationDispatcher(SessionLocal,
-                assert_owned=ownership.assert_owned if ownership else None,
-                should_stop=ownership.should_drain if ownership else None))
             try:
                 publish_stage('stream_subscribe')
                 wake.subscribe()
                 if not warmup:
-                    publish_stage('notifications_start')
-                    notifications.start()
                     defer_historical_refresh(worker, refresh,
                         should_stop=ownership.should_drain if ownership else lambda: False,
                         priority=refresh_priority)
@@ -329,26 +321,21 @@ def _open_forward_worker(*, ownership=None, warmup=False, warmup_deadline=None,
                     if not failed:
                         publish_stage('draining')
                 finally:
-                    close_worker_resources(notifications, refresh, wake, warmup=warmup)
+                    close_worker_resources(refresh, wake, warmup=warmup)
                 if not failed:
-                    publish_stage('drained', historical_refresh_alive=refresh.is_alive(),
-                        notifications_alive=notifications.is_alive())
+                    publish_stage('drained', historical_refresh_alive=refresh.is_alive())
         finally:
             redis.close()
 
 
-def close_worker_resources(notifications, refresh, wake, *, warmup):
-    """Every close is attempted; failed diagnostics never bypass transport drain."""
+def close_worker_resources(refresh, wake, *, warmup):
+    """Stop the refresh and release the observation subscription."""
     try:
-        if notifications.is_alive():
-            notifications.stop()
+        if not warmup:
+            refresh.stop(timeout=None)
     finally:
-        try:
-            if not warmup:
-                refresh.stop(timeout=None)
-        finally:
-            wake.close()
-    if notifications.is_alive() or refresh.is_alive():
+        wake.close()
+    if refresh.is_alive():
         raise RuntimeError("REFERENCE_BACKGROUND_DRAIN_INCOMPLETE")
 
 

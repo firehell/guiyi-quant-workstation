@@ -51,22 +51,22 @@ def test_formal_binding_cannot_use_candidate_redis(disposable_market, tmp_path):
             mapping = {product: f"{product.upper()}2701" for product in load_operational_products()}
             with pytest.raises(ValueError, match="MARKET_TICK_INITIAL_NAMESPACE_NOT_EMPTY"):
                 stage_empty_formal_tick_namespace(
-                    formal, database, tmp_path, day=DAY, subscriptions=mapping, alert_enabled=True,
+                    formal, database, tmp_path, day=DAY, subscriptions=mapping,
                 )
             isolated.delete("live:market-foundation:binding", "live:market-foundation:source")
             assert stage_empty_formal_tick_namespace(
-                formal, database, tmp_path, day=DAY, subscriptions=mapping, alert_enabled=True,
+                formal, database, tmp_path, day=DAY, subscriptions=mapping,
             ) == fingerprint
             assert require_formal_tick_binding(formal, database, tmp_path) == fingerprint
             assert RedisLiveStore(formal).subscriptions(DAY) == mapping
             assert ObservationStream(formal, kind="source").cursor("live", DAY) == "0-0"
-            assert ObservationStream(formal, kind="completed").cursor("alert", DAY) == "0-0"
+            assert ObservationStream(formal, kind="completed").registered_consumers() == ()
             assert not formal.exists("live:observations:registered:completed:reference")
             with pytest.raises(ValueError, match="MARKET_FOUNDATION_REDIS_BINDING_CONFLICT"):
                 bind_market_redis(isolated, tmp_path, engine.url)
             with pytest.raises(ValueError, match="MARKET_TICK_INITIAL_NAMESPACE_NOT_EMPTY"):
                 stage_empty_formal_tick_namespace(
-                    formal, database, tmp_path, day=DAY, subscriptions=mapping, alert_enabled=True,
+                    formal, database, tmp_path, day=DAY, subscriptions=mapping,
                 )
             with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):
                 require_bar_writer_namespace(formal)

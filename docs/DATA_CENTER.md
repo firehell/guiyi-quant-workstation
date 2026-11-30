@@ -170,7 +170,7 @@ guiyi data daily-recovery \
 `expected_bar_ends_sha256`、`missing_bar_ends_sha256`。两个内层 hash 与外层 target-windows hash 都使用紧凑、
 键排序、UTF-8、`ensure_ascii=false` JSON；因此即使端点和数量相同，任一内部 expected/missing 时间戳漂移也会
 改变 plan hash，同时每个公开 target 仍保持常数大小。apply 必须提供同一 lowercase plan hash，并在
-maintenance lease 内重新核验 root/commit/status、依赖、Live/Alert heartbeat 与完整窗口 hash；漂移或锁冲突均
+maintenance lease 内重新核验 root/commit/status、依赖、Live heartbeat 与完整窗口 hash；漂移或锁冲突均
 在 projection invalidation 和 provider/写入前阻断。校验 hash 的冻结目标对象
 就是执行器消费的唯一计划，不能在失效 projection 后二次动态规划。RQData 配置只从已 pin 的目标 Runtime
 `project.env` 解析，并在锁内两次 binding check 中核对已组装的 lazy adapter；通过后才可创建 provider client，
@@ -314,7 +314,7 @@ Durable Live 前置清理检查中的 Redis 连接或超时读取失败返回
 未知文本仍脱敏。
 
 `GUIYI_LIVE_RECOVERY_ENABLED` 默认关闭，只有精确值 `1` 才组合恢复 worker。启用前必须核实同一
-Runtime root/version 下 Live 与 Alert 同时具备恢复水位及共享锁协议；单纯订阅任务不包含
+Runtime root/version 下 Live 具备恢复水位及共享锁协议；单纯订阅任务不包含
 补取数据或恢复 Redis 写入。关闭时不实例化恢复 adapter/worker；只读诊断不创建锁或调用 provider。
 
 恢复只处理 operational 品种、当日冻结 rank1 subscription snapshot 对应物理合约。Calendar/Session
@@ -349,7 +349,7 @@ Redis 故障。恢复仅在本轮正常 ingest/flush 收尾后调度，已有 co
 所有周期实际缺口均已消失时返回 `NO_GAP`，不创建或推进水位；真实派生缺口仍允许无 provider 修复。
 重新核验和聚合后仍检查原 cutoff 的 60 秒提交边界，不刷新 cutoff、不撤销已发生的 provider 尝试。
 
-恢复不发布历史 Bar 消息。数据查询在锁外，最终 CAS 和提交时钟在同品种进程间锁内；Alert 的窗口读取、
+恢复不发布历史 Bar 消息。数据查询在锁外，最终 CAS 和提交时钟在同品种进程间锁内。原始窗口读取、
 Event commit 与 one-shot send 持有同一锁，因此水位不能穿过 Event/send。锁由 OS 持有，无超时租约；
 进程退出自动释放。锁文件限于 Runtime `.run/live-recovery-guards/{symbol}.lock`，按品种有界复用，不在
 运行中删除。锁或身份不可证明时不继续提交。
@@ -361,7 +361,7 @@ close 报错不能证明描述符仍然打开，不盲目重关可能被复用�
 MainContractMap，盘中使用既有冻结 rank1 Live snapshot；当日 MainContractMap 尚未由盘后发布不构成
 新的隐藏 Gate。分别报告历史 15m、当日 1m/15m 缺口；不可读历史保持未知，不能假装缺失数为零。
 
-Alert 的 HTDY 5m/15m/60m 计算窗口还须在进入 kernel 前，以 Calendar、逐日 Session 和逐 Bar owner 对最后
+HTDY 5m/15m/60m 计算窗口还须在进入 kernel 前，以 Calendar、逐日 Session 和逐 Bar owner 对最后
 32 根做精确端点证明。午休、周末、夜盘归属和短尾桶不是连续时钟缺口；缺失、重复、额外、错误交易日或
 owner 则公开失败，不缩窗、不补值、不回退 continuous。历史 owner 来自 MainContractMap；当日 owner 可来自
 同一次窗口读取的冻结 Live snapshot。该检查不改变 SuBing 只回放当前物理合约完整 lifecycle 的独立合同。
@@ -390,12 +390,12 @@ provider 已耗尽的三次预算保持原值；零下载模式不 claim、不�
 五个 ZSET 及恢复水位沿用 3 天 TTL，成功时会刷新，预算 TTL 不刷新；水位同时绑定源和计划哈希供只读 NOOP 证明。
 这六个键的修改与共享锁文件使用均须包含在实际执行范围中。
 
-CLI 仅从 clean detached annotated exact-tag Runtime 运行，Live/Alert/After-market 已加载 root/commit 必须匹配；
+CLI 仅从 clean detached annotated exact-tag Runtime 运行，Live/After-market 已加载 root/commit 必须匹配；
 launchd 身份读取须保持块层级：识别 `= {` 与嵌套定时触发块 `=> {`，但 root/commit 只取
 服务直接 `environment = {`，state/PID/WorkingDirectory 只取服务顶层；重复字段与不平衡块仍拒绝。
 两条独立心跳须新鲜且明确证明该进程实际组合了恢复共享锁。缺字段的旧版本不合格；不能仅凭 shell
 开关推断另一进程状态。心跳新增 `runtime_root`、`runtime_commit`、`recovery_guard_enabled`，
-不改变 `alert:runtime-status` schema v6 或 Rule health 语义。未运行/已过期/未来心跳均拒绝。
+保留已退役的预警历史状态。未运行/已过期/未来心跳均拒绝。
 盘后任务正在运行、同日盘后维护已尝试或状态不可证明时，要求重新诊断消费者与 Canonical/Live 边界。
 使用既有 OS 锁协议的 `.run/live-recovery-guards/after-market.lock` 串行化盘后维护与人工恢复：
 恢复先非阻塞获取此全局锁，再取品种锁，在两把锁内检查盘后状态并提交；盘后任务先获取全局锁，
@@ -407,7 +407,7 @@ apply 重新解析权威身份并生成当前 cutoff，锁内提交时钟必须�
 不重复刷新 TTL 或 revision。部分写入、Lua 错误、网络响应不确定均停止，不自动重试或回滚；人工入口专用 Redis client 关闭底层重试，连接/读写超时分别为 3/5 秒。
 Lua 隔离不是错误回滚保证；结果未知后仅只读核对五根及水位，再由 owner 决定新处置。
 
-恢复不发布历史消息、不调用 evaluator、不改游标/Scope/AlertEvent、不清健康故障或 acknowledgment、
+恢复不发布历史消息、不调用 evaluator、不改现有消费者游标或历史审计事实，也不清除运行故障、
 不补发通知。输入恢复与自然 completed Bar 评估、通知实际送达及 RUNTIME_READY 分别验收。
 具体命令和隔离测试入口只见 `TESTING.md`。
 
@@ -472,7 +472,7 @@ coverage/RQData/update 尝试之前写入 `current_run`，白名单化保留 `at
 只允许 `{attempted_at,state=provider_accepted|failed,error_type}` 公开字段，不保存 provider reference。
 
 Runtime health 顶层 `status` 表达基础服务运行：行情链的 `db`、`redis`、`live_market` 与
-`after_market` 保持既有严格语义；已启用 Alert、Reference owner 的身份、心跳、处理循环和
+`after_market` 保持既有严格语义；已启用的 Reference owner 的身份、心跳、处理循环和
 后台线程故障也参与。策略输入、Rule、coverage、Reference路线阻断和通知历史仍公开在原组件中，
 不因策略未就绪而把可运行的基础服务报为故障；可选 weekly audit 不参与。
 只有 typed `evaluation_warming_up` 能证明有效样本尚不足，按 `warming_up` 等待积累；笼统数据不可用、
@@ -508,15 +508,7 @@ Market 安装在原 preflight 通过后、服务 mutation 前从精确 supervise
 自然状态和历史证据缺失不能推导 RUNTIME_READY；消费者 incomplete/budget_exhausted 继续公开，
 不能把历史成功或 health=ok 当作消费者完整通过。
 
-盘后失败通知是与 Alert Rule/Application Domain 分离的运维能力。公共手工 `guiyi data after-market`
-不启用该能力；只有受监督自然执行的主业务失败才向 owner 发起最多一次 PushPlus 请求。
-通知使用固定脱敏内容，含 trading day、公开 error code、attempts 与“系统运维提醒，非交易指令”；
-不用 Topic、`AlertEvent`、DB、retry、replay 或 fallback。provider accepted 不等于送达；通知失败只记录
-`failure_notification=failed`，不改写或重试主 after-market 结果。`missed/stuck` 只是 health，不会发送。
-HTDY/苏冰 AlertEvent 的 PushPlus 投递失败也只保留在 Alert 通知诊断中；每日增量是否 `passed`
-仍由维护输入、质量校验、Canonical/Catalog 提交及既有盘后状态合同决定，不读取 Alert 投递结果。
-Canonical commit 结果不确定时，盘后状态保留 `COMMIT_OUTCOME_UNKNOWN`，本次停止且不重试，
-不发布 `canonical_updated` 或执行成功后的 Live 清理；须用独立只读事务确认 Catalog 结果。
+盘后更新的结果与失败原因从 Runtime health、运行状态和日志读取。
 
 历史 metadata 的 full update/refresh 按品种只替换来源声明的 `[main_contract_starts[p], through]` Session。
 下界必须来自 adapter 实际请求且不早于 caller floor，不从响应最早日期推断；窗口自然日 Calendar 须连续，
@@ -529,7 +521,7 @@ Canonical commit 结果不确定时，盘后状态保留 `COMMIT_OUTCOME_UNKNOWN
 ### 中断盘后运行的显式收尾
 
 `data.close-interrupted-after-market` 默认只读；必须绑定现役 Runtime root、40 位 commit 和原状态字节 SHA-256。
-它要求五服务 installed/loaded 身份一致、现役 checkout 为干净 detached annotated release，Live/Alert 声明
+它要求五服务 installed/loaded 身份一致、现役 checkout 为干净 detached annotated release，Live 声明
 共享恢复保护开启、盘后进程明确 idle。允许同日或先前自然日的合法 `current_run`；开始时间不得晚于核验时刻，
 scheduled_date 必须匹配原开始日期。不停止进程、不创建缺失锁。
 数据依赖只能由目标 Runtime 的固定外部 `project.env` 与目标 universe 文件显式构造，不能使用执行 CLI 的开发配置。
@@ -543,14 +535,13 @@ PostgreSQL、Redis、Canonical 和恢复开关的变量展开，
 installed/loaded 启动参数必须指向相同受审 launcher；环境白名单拒绝 HOME 改址、shell startup、数据源与 libpq 覆盖。
 loaded 变量仅从直接的 environment、inherited environment、default environment 块读取；
 event triggers/descriptor 的 `=>` 不是环境赋值。重复块/键、畸形或嵌套环境块均拒绝。
-API/Alert 可保留既有绝对、无父路径跳转的 `GUIYI_ALERT_NOTIFICATION_CONFIG_PATH`，只核验路径形状，不读取配置或发送通知。
 执行进程中的 PG* 覆盖亦拒绝。配置、launcher、五服务 plist 和 universe 的 inode/content/mtime/ctime 必须保持不变，
 且全部源必须早于原运行。`project.env`、exact-tag launcher、universe 与目标根目录元数据还必须早于
 最早当前消费者进程；分阶段安装可重写共享 launcher 副本与各服务 plist，但只有在共享 launcher
 字节与 exact-tag 源完全一致，且 installed plist 的参数、工作目录和所有显式环境项均与 loaded job 一致时才合格。
 连接 URL、Redis 连接参数、Canonical root 和 coverage 配置须匹配。
 目标 `.env` 必须不存在（含悬空链接），目标根目录也纳入早于进程的元数据检查，防止事后删除第二配置来源掩盖覆盖。
-这些检查及 fresh Live/Alert identity 在读取历史数据前和状态替换前重验；来源无法证明时停止，不回退到 `.env`。
+这些检查及 fresh Live identity 在读取历史数据前和状态替换前重验；来源无法证明时停止，不回退到 `.env`。
 先非阻塞获取该 Runtime 的既有 after-market OS guard，再取得 Catalog maintenance lease；在新的
 repeatable-read/read-only 事务中，通过 Catalog inventory 和既有 Canonical reader 检查 operational 全部已提交指针，
 包括预期窗口外的文件，并复用 audit 检查中断日 metadata、rank1 和目标窗口。只允许确认为有效子集的
@@ -797,13 +788,13 @@ Live Bars 与 subscription snapshot。repair-only cleanup 不改变这条自然 
 `run-local-service.sh market-runtime-preflight` 是只读、bounded-JSON 的 promotion preflight。shell 只负责安全
 加载运行环境并调用一次 Python，不解析 terminal JSON 或自行选择 supervised status。Python authority 读取既有
 operational universe、Calendar/Session phase authority、当前交易日 immutable Live subscription snapshot、公开
-after-market status，以及 stopped 分支所需的 installed plist、launchd identity 和 Live/Alert heartbeat；不连接
+after-market status，以及 stopped 分支所需的 installed plist、launchd identity 和 Live heartbeat；不连接
 RQData，不写 Catalog、Redis 或状态文件。
 
 跨 checkout promotion 时，正常 loaded authority 来自当前 supervised 的 after-market launchd root，并与已安装
 plist 声明交叉校验；candidate checkout 不能自行取得 status authority。D 后 stopped authority 只接受 exact
 schema-v5 interrupted terminal：installed after-market plist、release root/commit/config 保持不变，launchd domain
-可读且 writer label 明确 absent，另外四服务的 plist/process/root/commit/config 精确，Live/Alert 双 heartbeat
+可读且 writer label 明确 absent，其他所有者的 plist/process/root/commit/config 精确，且具备 Live heartbeat
 新鲜且证明 recovery guard，并由调用者在 source runtime env 之外提供受审 terminal bytes 的 exact SHA-256，
 使用前再核对 status/plist/root/process/config/heartbeat。缺失或不匹配的独立 SHA、permission/error/unreadable
 不是 absent；writer 重现或任一 pinned fact 漂移都以 `MARKET_RUNTIME_PROMOTION_STATE_UNAVAILABLE` 阻断。

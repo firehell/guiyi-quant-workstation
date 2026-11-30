@@ -66,7 +66,6 @@ export function trendGenericBars(symbol = 'jm') {
 
 export async function mockMarketDetail(page, options = {}) {
   const requests = []
-  const alertRequests = []
   const runtimeRequests = []
   const newowRequests = []
   const delays = options.researchDelayMs || {}
@@ -174,60 +173,16 @@ export async function mockMarketDetail(page, options = {}) {
     }
     return route.abort()
   })
-  await page.route('**/api/alerts/**', async (route) => {
-    const url = new URL(route.request().url())
-    alertRequests.push({ url, method: route.request().method() })
-    if (url.pathname.endsWith('/events')) {
-      const items = typeof options.alertEvents === 'function' ? options.alertEvents({ url, count: alertRequests.length }) : (options.alertEvents ?? [])
-      if (items === 'error') return route.abort('failed')
-      return route.fulfill({ json: { items } })
-    }
-    if (url.pathname.includes('/products/')) {
-      const symbol = url.pathname.split('/').at(-1)
-      const rules = typeof options.alertRules === 'function' ? options.alertRules({ symbol }) : (options.alertRules ?? [htdyRule()])
-      return route.fulfill({ json: { symbol, rules } })
-    }
-    return route.abort()
-  })
   await page.route('**/api/runtime/health', async (route) => {
     runtimeRequests.push(new URL(route.request().url()))
-    const subingRuleStatus = typeof options.subingRuntimeRuleStatus === 'function'
-      ? options.subingRuntimeRuleStatus({ count: runtimeRequests.length })
-      : options.subingRuntimeRuleStatus
     return route.fulfill({ json: {
       status: 'ok', generated_at: '2026-09-03T03:00:00Z', readonly: true, would_start_services: false,
-      would_enqueue_jobs: false, would_send_notifications: false, components: { alert: {
-        status: options.alertRuntimeStatus ?? 'ok', enabled_rule_count: 0,
-        rule_status: {
-          htdy_original_15m: { last_evaluated_bar_at: null, last_event_at: null, last_failure_at: null, error_type: null },
-          subing_ths_alert_15m_v1: { last_evaluated_bar_at: null, last_event_at: null, last_failure_at: null, error_type: null, ...subingRuleStatus },
-        },
-      } },
+      would_enqueue_jobs: false, components: {},
     } })
   })
-  requests.alertRequests = alertRequests
   requests.runtimeRequests = runtimeRequests
   requests.newowRequests = newowRequests
   return requests
-}
-
-export function htdyEvent(symbol, frequency, barEnd = '2026-09-03T02:45:00.000Z', tradingDay = '2026-09-03', detectedAt = '2026-09-03T02:46:00.000Z') {
-  return {
-    id: 1, rule_code: 'htdy_original_15m', symbol, contract: `${symbol.toUpperCase()}2601`, trading_day: tradingDay,
-    frequency, bar_end: barEnd, result_codes: ['buy'], detected_at: detectedAt, notification_attempted_at: null,
-  }
-}
-
-function htdyRule() {
-  return { rule_code: 'htdy_original_15m', display_name: '火天大有', kind: 'indicator_observation', input_frequencies: ['1m', '5m', '15m', '30m', '60m', '1d', '1w'], enabled_for_product: true, enabled_frequencies: ['15m'] }
-}
-
-export function subingRule(enabled = false) {
-  return { rule_code: 'subing_ths_alert_15m_v1', display_name: '苏冰预警', kind: 'indicator_observation', input_frequencies: ['15m'], enabled_for_product: enabled, enabled_frequencies: enabled ? ['15m'] : [] }
-}
-
-export function subingEvent(symbol, direction = 'buy') {
-  return { id: 9, rule_code: 'subing_ths_alert_15m_v1', symbol, contract: `${symbol.toUpperCase()}2601`, trading_day: '2026-09-03', frequency: '15m', bar_end: '2026-09-03T02:45:00.000Z', result_codes: [direction], detected_at: '2026-09-03T02:46:00.000Z', notification_attempted_at: null }
 }
 
 export async function installDetailFakeWebSocket(page) {

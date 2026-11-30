@@ -7,7 +7,7 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.market_data.domain import CanonicalBar
 from app.market_data.market_read_service import MarketReadWindow
 from app.reference_trading.contracts import PreparedBatch, SourceAction

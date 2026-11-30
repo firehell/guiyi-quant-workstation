@@ -18,23 +18,12 @@ import json
 import os
 from pathlib import Path
 from time import perf_counter
-from typing import Any, cast
+from typing import Any
 
 from redis import Redis
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app.alerts.notification_composition import notification_transport_status_from_env
-from app.alerts.notification_config import (
-    NOTIFICATION_CONFIG_ENV,
-    NOTIFICATION_TRANSPORT_DISABLED,
-)
-from app.alerts.pushplus import PUSHPLUS_TRANSPORT
-from app.alerts.runtime import (
-    NOTIFICATION_TRANSPORT_FAILURE,
-    empty_alert_runtime_status,
-    validate_alert_runtime_status,
-)
 from app.redis_connections import get_redis_connection
 from app.core.env import PROJECT_ROOT
 from app.runtime_bindings import RuntimeBindingError, resolve_service_binding
@@ -55,7 +44,6 @@ RUNTIME_STATUS_DISABLED = "disabled"
 RUNTIME_STATUS_PENDING = "pending"
 DEFAULT_AFTER_MARKET_STATUS_PATH = PROJECT_ROOT / ".run" / "after-market-status.json"
 MARKET_RUNTIME_ACTIVATION_MARKER_NAME = "market-runtime-enabled"
-ALERT_RUNTIME_ACTIVATION_MARKER_NAME = "alert-runtime-enabled"
 WEEKLY_AUDIT_ACTIVATION_MARKER_NAME = "weekly-audit-enabled"
 
 
@@ -67,10 +55,7 @@ def build_runtime_health(
     live_runtime_enabled: bool | None = None,
     live_freshness_seconds: int | None = None,
     after_market_automation_enabled: bool | None = None,
-    alert_runtime_enabled: bool | None = None,
     weekly_audit_enabled: bool | None = None,
-    notification_transport_configured: bool | None = None,
-    alert_freshness_seconds: int = 30,
     after_market_status_path: Path | None = DEFAULT_AFTER_MARKET_STATUS_PATH,
     weekly_audit_status_path: Path | None = PROJECT_ROOT / ".run" / "weekly-audit-status.json",
 ) -> dict[str, Any]:
@@ -109,38 +94,11 @@ def build_runtime_health(
         if after_market_automation_enabled is None
         else after_market_automation_enabled
     )
-    alert_enabled = (
-        _alert_runtime_activation_enabled()
-        if alert_runtime_enabled is None
-        else alert_runtime_enabled
-    )
     weekly_enabled = (
         _weekly_audit_activation_enabled()
         if weekly_audit_enabled is None
         else weekly_audit_enabled
     )
-    if notification_transport_configured is None:
-        transport_present = bool(os.getenv(NOTIFICATION_CONFIG_ENV, ""))
-        notification = notification_transport_status_from_env()
-        transport_configured = notification["configured"] is True
-        transport_error_type = (
-            None
-            if transport_configured
-            else "alert_notification_transport_invalid"
-            if transport_present
-            else "alert_notification_transport_missing"
-        )
-    else:
-        transport_configured = notification_transport_configured
-        notification = {
-            "transport": PUSHPLUS_TRANSPORT,
-            "configured": transport_configured,
-            "audience_count": 2,
-            "would_send": False,
-        }
-        transport_error_type = (
-            None if transport_configured else "alert_notification_transport_missing"
-        )
     components: dict[str, Any] = {}
     components["db"] = _collect_db_health(session)
     redis_connection, redis_health = _collect_redis_health(
@@ -160,26 +118,11 @@ def build_runtime_health(
         now=current_time,
         configured_enabled=after_market_enabled,
     )
-    components["alert"] = _collect_alert_health(
-        redis_connection,
-        session=session,
-        now=current_time,
-        configured_enabled=alert_enabled,
-        notification=notification,
-        transport_error_type=transport_error_type,
-        freshness_seconds=alert_freshness_seconds,
-        live_coverage=components["live_market"].get("coverage", {}),
-        live_runtime_generation=components["live_market"].get("runtime_generation"),
-        live_phase_by_product=components["live_market"].get("phase_by_product"),
-        live_status=components["live_market"].get("status"),
-        after_market=components["after_market"],
-    )
-
     # The top level describes service operation. Strategy input/readiness and
     # retained evaluation failures remain on their existing component fields.
     overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
-        for name in ("db", "redis", "live_market", "after_market", "alert")
+        for name in ("db", "redis", "live_market", "after_market")
     )
     # Historical audit is optional and does not redefine operational service health.
     components["weekly_audit"] = weekly_audit_health(weekly_audit_status_path,
@@ -199,11 +142,8 @@ def build_runtime_health(
         for name, identity in runtime_identity["services"].items():
             if name in components and identity["status"] not in {"matched", "disabled"}:
                 # This API root cannot verify another deployment's files or marker.
-                diagnostic = components[name].get("notification") if name == "alert" else None
                 components[name] = {"status": "unknown", "configured_enabled": False,
                     "error_type": "runtime_identity_unavailable"}
-                if name == "alert":
-                    components[name]["notification"] = diagnostic
         core_identity_unverified = any(
             runtime_identity["services"].get(name, {}).get("status") not in {"matched", "disabled"}
             for name in ("live_market", "after_market")
@@ -216,7 +156,7 @@ def build_runtime_health(
     components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
     observed_overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
-        for name in ("db", "redis", "live_market", "after_market", "alert", "reference_worker")
+        for name in ("db", "redis", "live_market", "after_market", "reference_worker")
     )
     if observed_overall == RUNTIME_STATUS_FAILED or (observed_overall == RUNTIME_STATUS_DEGRADED and overall != RUNTIME_STATUS_FAILED):
         overall = observed_overall
@@ -227,7 +167,6 @@ def build_runtime_health(
         "readonly": True,
         "would_start_services": False,
         "would_enqueue_jobs": False,
-        "would_send_notifications": False,
         "components": components,
     }
 
@@ -279,15 +218,7 @@ def _service_health_status(name: str, component: Mapping[str, object]) -> str:
         return RUNTIME_STATUS_DEGRADED
     if status not in {RUNTIME_STATUS_OK, RUNTIME_STATUS_PENDING, RUNTIME_STATUS_DEGRADED}:
         return status
-    if name == "alert":
-        delivery_invalid = (
-            component.get("notification_state") == "failed"
-            and component.get("notification_error_type") != NOTIFICATION_TRANSPORT_FAILURE
-        )
-        if (component.get("error_type") is None
-                and component.get("processing_state") != "failed" and not delivery_invalid):
-            return RUNTIME_STATUS_OK
-    elif name == "reference_worker":
+    if name == "reference_worker":
         if component.get("error_type") in {None, "reference_routes_blocked"}:
             return RUNTIME_STATUS_OK
     return status
@@ -359,7 +290,6 @@ def _reference_owner_health(binding, identity, state, now):
         proof.get("failure_code") is not None
         # refresh may legitimately be deferred until foreground work is idle;
         # alive=False alone cannot prove it started and then died.
-        or proof.get("notifications_alive") is False
         or proof.get("historical_refresh_error") is not None
         or intake_failed
     )
@@ -386,23 +316,8 @@ def _market_runtime_activation_enabled() -> bool:
         return False
 
 
-def _alert_runtime_activation_enabled() -> bool:
-    """Alert activation 与 Market marker 严格分离，读取异常时保持关闭。"""
-    try:
-        binding = resolve_service_binding("alert")
-        if binding is not None:
-            return binding.enabled
-    except RuntimeBindingError:
-        return False
-    marker_path = PROJECT_ROOT / ".run" / ALERT_RUNTIME_ACTIVATION_MARKER_NAME
-    try:
-        return marker_path.read_text(encoding="utf-8") == "enabled\n"
-    except (OSError, UnicodeDecodeError):
-        return False
-
-
 def _weekly_audit_activation_enabled() -> bool:
-    """Weekly audit installation is explicit and independent of Market/Alert."""
+    """Weekly audit installation is explicit and independent of the Market feed."""
     try:
         binding = resolve_service_binding("weekly-audit")
         if binding is not None:
@@ -414,589 +329,6 @@ def _weekly_audit_activation_enabled() -> bool:
         return marker_path.read_text(encoding="utf-8") == "enabled\n"
     except (OSError, UnicodeDecodeError):
         return False
-
-
-def _collect_alert_health(
-    connection: Redis | None,
-    *,
-    session: Session | None = None,
-    now: datetime,
-    configured_enabled: bool,
-    notification: dict[str, object],
-    transport_error_type: str | None,
-    freshness_seconds: int,
-    live_coverage: Mapping[str, object] | None = None,
-    live_runtime_generation: object = None,
-    live_phase_by_product: object = None,
-    live_status: object = None,
-    after_market: Mapping[str, object] | None = None,
-) -> dict[str, Any]:
-    empty = {
-        "configured_enabled": configured_enabled,
-        "notification": notification,
-        "last_heartbeat_at": None,
-        "enabled_rule_count": 0,
-        "scope_product_count": 0,
-        "processing_state": "unobserved",
-        "notification_state": "unobserved",
-        "last_processed_bar_at": None,
-        "last_processing_success_at": None,
-        "last_processing_failure_at": None,
-        "processing_error_type": None,
-        "last_event_at": None,
-        "last_transport_attempt_at": None,
-        "last_provider_accepted_at": None,
-        "last_notification_failure_at": None,
-        "notification_acknowledged_at": None,
-        "notification_error_type": None,
-        "consecutive_notification_failures": 0,
-        "rule_status": empty_alert_runtime_status()["rule_status"],
-        "coverage": {},
-        "coverage_state": "unverified",
-        "error_type": None,
-    }
-    if not configured_enabled:
-        return {"status": RUNTIME_STATUS_DISABLED, **empty}
-    muted = notification.get("transport") == NOTIFICATION_TRANSPORT_DISABLED
-    if muted:
-        empty["notification_state"] = "disabled"
-    if notification["configured"] is not True and not muted:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **empty,
-            "error_type": transport_error_type
-            or "alert_notification_transport_missing",
-        }
-    if connection is None:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **empty,
-            "error_type": "redis_unavailable",
-        }
-    runtime_status_invalid = False
-    try:
-        runtime_status = _runtime_status_mapping(connection.get("alert:runtime-status"))
-        if runtime_status is not None:
-            runtime_status = validate_alert_runtime_status(runtime_status)
-    except Exception:  # noqa: BLE001 - public health stays sanitized
-        runtime_status = None
-        runtime_status_invalid = True
-    observation = (
-        _alert_runtime_observation(runtime_status) if runtime_status is not None else {}
-    )
-    if muted and observation:
-        observation["notification_state"] = "disabled"
-    try:
-        heartbeat = _json_mapping(connection.get("alert:heartbeat"))
-    except Exception:  # noqa: BLE001 - public health stays sanitized
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **empty,
-            **observation,
-            "error_type": "alert_heartbeat_invalid",
-        }
-    if heartbeat is None:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **empty,
-            **observation,
-            "error_type": "alert_heartbeat_missing",
-        }
-    try:
-        heartbeat_at = _required_timestamp(heartbeat.get("generated_at"))
-        enabled_rule_count = _nonnegative_int(heartbeat.get("enabled_rule_count"))
-        scope_product_count = _nonnegative_int(heartbeat.get("scope_product_count"))
-        available = heartbeat.get("available") is True
-        coverage = _alert_coverage(heartbeat, enabled_rule_count, scope_product_count)
-        weekly_cache: dict[tuple[str, date], bool] = {}
-        def weekly_finished(symbol: str, day: date) -> bool:
-            key = (symbol, day)
-            if key not in weekly_cache:
-                try:
-                    weekly_cache[key] = (
-                        _trading_week_finished(session, symbol, day) if session is not None else False
-                    )
-                except Exception:  # noqa: BLE001 - health never exposes database internals
-                    weekly_cache[key] = False
-            return weekly_cache[key]
-        coverage = _evaluate_alert_coverage(
-            coverage, live_coverage or {}, now, after_market or {}, weekly_finished,
-            coverage_schema_version=heartbeat.get("coverage_schema_version"),
-            observation_journal=heartbeat.get("observation_journal"),
-            runtime_generation=heartbeat.get("runtime_generation"),
-            live_runtime_generation=live_runtime_generation,
-        )
-    except ValueError:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **empty,
-            **observation,
-            "error_type": "alert_heartbeat_invalid",
-        }
-    payload = {
-        **empty,
-        "last_heartbeat_at": _iso(heartbeat_at),
-        "enabled_rule_count": enabled_rule_count,
-        "scope_product_count": scope_product_count,
-        "coverage": coverage,
-        "coverage_state": (
-            "evaluation_failed" if any(item["state"] == "evaluation_failed" for item in coverage.values())
-            else "evaluation_lagging" if any(item["state"] == "evaluation_lagging" for item in coverage.values())
-            else "data_lagging" if any(item["state"] == "data_lagging" for item in coverage.values())
-            else "unverified" if any(item["state"] == "unverified" for item in coverage.values())
-            else "pending" if any(item["state"] == "pending" for item in coverage.values())
-            else "waiting_canonical" if any(item["state"] == "waiting_canonical" for item in coverage.values())
-            else "warming_up" if any(item["state"] == "warming_up" for item in coverage.values())
-            else "not_due" if coverage and all(item["state"] == "not_due" for item in coverage.values())
-            else "ok" if coverage else "unverified"
-        ),
-    }
-    coverage_unhealthy = payload["coverage_state"] in {
-        "unverified", "evaluation_lagging", "data_lagging", "evaluation_failed"
-    } and not (
-        payload["coverage_state"] == "unverified"
-        and _closed_alert_unverified_exempt(
-            coverage, scope_product_count=scope_product_count,
-            alert_runtime_generation=heartbeat.get("runtime_generation"),
-            live_coverage=live_coverage,
-            live_runtime_generation=live_runtime_generation,
-            live_phase_by_product=live_phase_by_product,
-            live_status=live_status,
-        )
-    )
-    stale = (
-        heartbeat_at > now or (now - heartbeat_at).total_seconds() > freshness_seconds
-    )
-    if stale:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **payload,
-            **observation,
-            "error_type": "alert_heartbeat_stale",
-        }
-    if not available:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **payload,
-            **observation,
-            "error_type": "alert_unavailable",
-        }
-    if runtime_status_invalid:
-        return {
-            "status": RUNTIME_STATUS_DEGRADED,
-            **payload,
-            "error_type": "alert_runtime_status_invalid",
-        }
-    if runtime_status is None:
-        return {"status": RUNTIME_STATUS_DEGRADED if coverage_unhealthy else RUNTIME_STATUS_OK, **payload}
-    observed_status = (
-        RUNTIME_STATUS_DEGRADED
-        if (
-            observation["processing_state"] == "failed"
-            or (
-                observation["notification_state"] == "failed"
-                and observation["notification_error_type"] != NOTIFICATION_TRANSPORT_FAILURE
-            )
-            or any(
-                rule["error_type"] not in {None, "evaluation_warming_up"}
-                for rule in cast(
-                    Mapping[str, Mapping[str, object]], runtime_status["rule_status"]
-                ).values()
-            )
-            or coverage_unhealthy
-        )
-        else RUNTIME_STATUS_OK
-    )
-    return {"status": observed_status, **payload, **observation}
-
-
-def _closed_alert_unverified_exempt(
-    coverage: Mapping[str, Mapping[str, object]], *, scope_product_count: int,
-    alert_runtime_generation: object, live_coverage: Mapping[str, object] | None,
-    live_runtime_generation: object, live_phase_by_product: object, live_status: object,
-) -> bool:
-    """Only validated same-generation Live CLOSED products waive Alert uncertainty."""
-    if (not coverage or live_status != RUNTIME_STATUS_OK
-            or type(alert_runtime_generation) is not int or alert_runtime_generation <= 0
-            or live_runtime_generation != alert_runtime_generation
-            or not isinstance(live_coverage, Mapping)
-            or not isinstance(live_phase_by_product, Mapping)
-            or set(live_phase_by_product) != set(live_coverage)):
-        return False
-    symbols: set[str] = set()
-    for key, item in coverage.items():
-        symbol, rule_code, frequency = item.get("symbol"), item.get("rule_code"), item.get("frequency")
-        if (not isinstance(symbol, str) or not isinstance(rule_code, str)
-                or not isinstance(frequency, str)
-                or key != f"{rule_code}:{symbol}:{frequency}"):
-            return False
-        symbols.add(symbol)
-        if item["state"] == "unverified" and (
-            frequency not in {"1m", "5m", "15m", "30m", "60m"}
-            or live_phase_by_product.get(symbol) != "CLOSED"
-        ):
-            return False
-    return (len(symbols) == scope_product_count
-            and symbols == set(live_coverage)
-            and all(phase in {"TRADING", "BREAK", "CLOSED"}
-                    for phase in live_phase_by_product.values()))
-
-
-def _alert_coverage(
-    heartbeat: Mapping[str, object], enabled_rule_count: int, scope_product_count: int
-) -> dict[str, dict[str, object]]:
-    version = heartbeat.get("coverage_schema_version")
-    if version not in {1, 2}:
-        return {}
-    raw = heartbeat.get("coverage")
-    if not isinstance(raw, Mapping) or len(raw) > enabled_rule_count * max(scope_product_count, 1) * 7:
-        raise ValueError("ALERT_COVERAGE_INVALID")
-    if enabled_rule_count and scope_product_count and not raw:
-        raise ValueError("ALERT_COVERAGE_INVALID")
-    result: dict[str, dict[str, object]] = {}
-    for key, value in raw.items():
-        if not isinstance(key, str) or not isinstance(value, Mapping):
-            raise ValueError("ALERT_COVERAGE_INVALID")
-        state = value.get("state")
-        if state not in ({"ok", "evaluation_failed", "unverified", "warming_up"} if version == 2 else {"ok", "evaluation_failed", "unverified"}):
-            raise ValueError("ALERT_COVERAGE_INVALID")
-        if state == "ok" and value.get("last_evaluated_bar_at") is None:
-            raise ValueError("ALERT_COVERAGE_INVALID")
-        if (state == "warming_up" and value.get("last_evaluated_bar_at") is not None
-                and value.get("last_success_at") is None):
-            raise ValueError("ALERT_COVERAGE_INVALID")
-        if version == 2:
-            warming_id = value.get("warming_observation_id")
-            warming_generation = value.get("warming_runtime_generation")
-            if (warming_id is not None and (not isinstance(warming_id, str) or not 1 <= len(warming_id) <= 160)
-                    or warming_generation is not None and (type(warming_generation) is not int or warming_generation <= 0)):
-                raise ValueError("ALERT_COVERAGE_INVALID")
-            _optional_timestamp(value.get("last_warming_bar_at"))
-            attempts = value.get("warming_attempts", [])
-            if not isinstance(attempts, list) or len(attempts) > 64 or (state != "warming_up" and attempts):
-                raise ValueError("ALERT_COVERAGE_INVALID")
-            previous_attempt: datetime | None = None
-            for attempt in attempts:
-                if not isinstance(attempt, Mapping) or set(attempt) != {"bar_end", "observation_id", "generation"}:
-                    raise ValueError("ALERT_COVERAGE_INVALID")
-                attempted_at = _required_timestamp(attempt["bar_end"])
-                observation_id = attempt["observation_id"]
-                generation = attempt["generation"]
-                if (previous_attempt is not None and attempted_at <= previous_attempt
-                        or not isinstance(observation_id, str) or not 1 <= len(observation_id) <= 160
-                        or type(generation) is not int or generation <= 0):
-                    raise ValueError("ALERT_COVERAGE_INVALID")
-                previous_attempt = attempted_at
-            if attempts and (
-                value.get("warming_observation_id") != attempts[-1]["observation_id"]
-                or _optional_timestamp(value.get("last_warming_bar_at")) != previous_attempt
-                or value.get("warming_runtime_generation") != attempts[-1]["generation"]
-            ):
-                raise ValueError("ALERT_COVERAGE_INVALID")
-        result[key] = dict(value)
-    return result
-
-
-def _evaluate_alert_coverage(
-    coverage: Mapping[str, dict[str, object]],
-    live_coverage: Mapping[str, object],
-    now: datetime,
-    after_market: Mapping[str, object] | None = None,
-    weekly_finished: Callable[[str, date], bool] | None = None,
-    *,
-    coverage_schema_version: object = 1,
-    observation_journal: object = None,
-    runtime_generation: object = None,
-    live_runtime_generation: object = None,
-) -> dict[str, dict[str, object]]:
-    result: dict[str, dict[str, object]] = {}
-    for key, item in coverage.items():
-        updated = dict(item)
-        symbol = item.get("symbol")
-        frequency = item.get("frequency")
-        live = live_coverage.get(symbol) if isinstance(symbol, str) else None
-        previous_failure = item.get("previous_unresolved")
-        if isinstance(previous_failure, str):
-            evaluated = _optional_timestamp(item.get("last_evaluated_bar_at"))
-            day, contract = item.get("trading_day"), item.get("contract")
-            # A historic gap remains visible, but a fresh natural evaluation
-            # with the exact current owner and an ACK proves this route can run.
-            if not (
-                coverage_schema_version == 2
-                and item["state"] == "ok"
-                and frequency in {"1m", "5m", "15m", "30m", "60m"}
-                and isinstance(day, str) and previous_failure < day
-                and isinstance(contract, str) and bool(contract)
-                and isinstance(live, Mapping) and live.get("state") in {"ok", "lagging"}
-                and live.get("trading_day") == day and live.get("contract") == contract
-                and isinstance(observation_journal, Mapping) and observation_journal.get("trading_day") == day
-                and evaluated is not None and evaluated <= now
-                and _journal_proves_alert_route(
-                    observation_journal, runtime_generation, live_runtime_generation,
-                    symbol, frequency, evaluated,
-                    expected_observation_id=f"{day}:{contract}:{frequency}:{evaluated.isoformat()}",
-                    acknowledged_only=True, exact_bar=True,
-                )
-            ):
-                updated["state"] = "evaluation_failed"
-                result[key] = updated
-                continue
-        if frequency in {"1d", "1w"} and item["state"] != "evaluation_failed":
-            successful_day = (after_market or {}).get("last_successful_trading_day")
-            evaluated_day = item.get("trading_day")
-            if frequency == "1d" and isinstance(successful_day, str) and not isinstance(evaluated_day, str):
-                updated["state"] = "evaluation_lagging"
-            elif isinstance(successful_day, str) and isinstance(evaluated_day, str):
-                source_day = date.fromisoformat(successful_day)
-                seen_day = date.fromisoformat(evaluated_day)
-                completed_week_end = now.astimezone(SHANGHAI).date()
-                completed_week_end -= timedelta(days=completed_week_end.weekday() + 1)
-                if (
-                    frequency == "1w" and isinstance(symbol, str)
-                    and weekly_finished is not None and weekly_finished(symbol, source_day)
-                ):
-                    completed_week_end = source_day
-                overdue = (source_day > seen_day if frequency == "1d" else
-                           completed_week_end.isocalendar()[:2] > seen_day.isocalendar()[:2])
-                if overdue:
-                    # The after-market run covers D1; it does not certify a W1 asset.
-                    updated["state"] = "evaluation_lagging" if frequency == "1d" else "unverified"
-                elif (
-                    frequency == "1w" and source_day.weekday() == 4
-                    and source_day.isocalendar()[:2] > seen_day.isocalendar()[:2]
-                ):
-                    # Friday without a complete forward Calendar is uncertain,
-                    # never proof that last week's W1 evaluation is current.
-                    updated["state"] = "unverified"
-            elif item["state"] == "unverified":
-                updated["state"] = "waiting_canonical"
-        elif frequency in {"1m", "5m", "15m", "30m", "60m"} and item["state"] != "evaluation_failed":
-            sessions = live.get("sessions") if isinstance(live, Mapping) else None
-            if not isinstance(sessions, list) or not sessions:
-                updated["state"] = "unverified"
-            else:
-                evaluated = _optional_timestamp(item.get("last_evaluated_bar_at"))
-                due = _first_session_endpoint_after(sessions, frequency, evaluated)
-                if item["state"] == "warming_up" and due is not None:
-                    warming_at = _optional_timestamp(item.get("last_warming_bar_at"))
-                    warming_id = item.get("warming_observation_id")
-                    raw_attempts = item.get("warming_attempts")
-                    attempts = raw_attempts if isinstance(raw_attempts, list) and raw_attempts else [
-                        {"bar_end": item.get("last_warming_bar_at"),
-                         "observation_id": warming_id,
-                         "generation": item.get("warming_runtime_generation")}
-                    ]
-                    proven = bool(attempts) and len(attempts) <= 64
-                    for attempt in attempts:
-                        if not isinstance(attempt, Mapping) or due is None:
-                            proven = False
-                            break
-                        attempted_at = _optional_timestamp(attempt.get("bar_end"))
-                        observation_id = attempt.get("observation_id")
-                        if (attempted_at != due or attempted_at > now
-                                or not isinstance(observation_id, str) or not observation_id
-                                or attempt.get("generation") != runtime_generation
-                                or not _journal_proves_alert_route(
-                                    observation_journal, runtime_generation, live_runtime_generation,
-                                    symbol, frequency, due, expected_observation_id=observation_id,
-                                    acknowledged_only=True, exact_bar=True,
-                                )):
-                            proven = False
-                            break
-                        due = _first_session_endpoint_after(sessions, frequency, attempted_at)
-                    if (not proven or not isinstance(warming_id, str) or not warming_id
-                            or not isinstance(attempts[-1], Mapping)
-                            or attempts[-1].get("observation_id") != warming_id
-                            or _optional_timestamp(attempts[-1].get("bar_end")) != warming_at):
-                        # Every Session endpoint since the last real success
-                        # needs its own acknowledged original observation.
-                        updated["state"] = "unverified"
-                        result[key] = updated
-                        continue
-                    if due is None or now < due + timedelta(seconds=60):
-                        updated["state"] = "warming_up"
-                        result[key] = updated
-                        continue
-                if due is None:
-                    updated["state"] = "warming_up" if item["state"] == "warming_up" else "ok" if evaluated is not None else "not_due"
-                elif now >= due + timedelta(seconds=60):
-                    if isinstance(live, Mapping) and live.get("state") == "lagging":
-                        updated["state"] = "data_lagging"
-                    elif coverage_schema_version == 2:
-                        updated["state"] = (
-                            "evaluation_lagging"
-                            if _journal_proves_alert_route(
-                                observation_journal, runtime_generation, live_runtime_generation,
-                                symbol, frequency, due
-                            ) else "unverified"
-                        )
-                    else:
-                        updated["state"] = "evaluation_lagging"
-                    if updated["state"] != "unverified":
-                        updated["first_unresolved_bar_end"] = _iso(due)
-                elif item["state"] == "unverified":
-                    updated["state"] = "pending"
-        result[key] = updated
-    return result
-
-
-def _journal_proves_alert_route(
-    journal: object, generation: object, live_generation: object,
-    symbol: object, frequency: object, due: datetime,
-    *, expected_observation_id: str | None = None,
-    acknowledged_only: bool = False,
-    exact_bar: bool = False,
-) -> bool:
-    """Current-generation acknowledged or bounded pending journal row proves a due route."""
-    if not isinstance(journal, Mapping) or type(generation) is not int or generation <= 0:
-        return False
-    if (journal.get("runtime_generation") != generation or live_generation != generation
-            or not isinstance(symbol, str) or not isinstance(frequency, str)):
-        return False
-    cursor, tail = journal.get("cursor"), journal.get("tail")
-    if not (isinstance(cursor, str) and isinstance(tail, str)):
-        return False
-    try:
-        cursor_id = tuple(int(part) for part in cursor.split("-"))
-        tail_id = tuple(int(part) for part in tail.split("-"))
-    except (TypeError, ValueError):
-        return False
-    if len(cursor_id) != 2 or len(tail_id) != 2 or cursor_id > tail_id:
-        return False
-    for field, acknowledged in (("route_history", True), ("routes", True), ("pending_routes", False)):
-        if acknowledged_only and not acknowledged:
-            continue
-        routes = journal.get(field)
-        raw = routes.get(f"{symbol}:{frequency}") if isinstance(routes, Mapping) else None
-        candidates = raw if field == "route_history" and isinstance(raw, list) else (raw,)
-        for route in candidates:
-            if (not isinstance(route, Mapping) or not isinstance(route.get("observation_id"), str)
-                    or not route["observation_id"] or route.get("trading_day") != journal.get("trading_day")):
-                continue
-            if expected_observation_id is not None and route["observation_id"] != expected_observation_id:
-                continue
-            stream_id = route.get("stream_id")
-            if not isinstance(stream_id, str):
-                continue
-            try:
-                route_id = tuple(int(part) for part in stream_id.split("-"))
-                observed = _required_timestamp(route.get("bar_end"))
-            except (TypeError, ValueError):
-                continue
-            if (len(route_id) == 2 and (observed == due if exact_bar else observed >= due) and
-                    ((route_id <= cursor_id) if acknowledged else (cursor_id < route_id <= tail_id))):
-                return True
-    return False
-
-
-def _trading_week_finished(session: Session, symbol: str, day: date) -> bool:
-    """Use known exchange Calendar facts; absence of future facts is not completion."""
-    exchange = session.scalar(select(Instrument.exchange_code).where(Instrument.symbol == symbol))
-    if not isinstance(exchange, str):
-        return False
-    sunday = day + timedelta(days=7 - day.isoweekday())
-    remaining = tuple(day + timedelta(days=offset) for offset in range(1, (sunday - day).days + 1))
-    if not remaining:
-        return True
-    rows = tuple(session.execute(
-        select(TradingCalendar.trade_date, TradingCalendar.is_trading_day).where(
-            TradingCalendar.exchange_code == exchange,
-            TradingCalendar.trade_date > day,
-            TradingCalendar.trade_date <= sunday,
-        ).order_by(TradingCalendar.trade_date)
-    ))
-    return (
-        tuple(row.trade_date for row in rows) == remaining
-        and not any(row.is_trading_day for row in rows)
-    )
-
-
-def _first_session_endpoint_after(
-    sessions: list[object], frequency: object, evaluated: datetime | None
-) -> datetime | None:
-    widths = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
-    if not isinstance(frequency, str):
-        raise ValueError("ALERT_COVERAGE_FREQUENCY_INVALID")
-    width = widths.get(frequency)
-    if width is None:
-        raise ValueError("ALERT_COVERAGE_FREQUENCY_INVALID")
-    candidates: list[datetime] = []
-    for raw in sessions:
-        if not isinstance(raw, Mapping):
-            raise ValueError("LIVE_COVERAGE_SESSION_INVALID")
-        start = _required_timestamp(raw.get("start"))
-        end = _required_timestamp(raw.get("end"))
-        if start >= end:
-            raise ValueError("LIVE_COVERAGE_SESSION_INVALID")
-        if evaluated is None or evaluated < start:
-            candidate = min(start + timedelta(minutes=width), end)
-        elif evaluated >= end:
-            continue
-        else:
-            elapsed = int((evaluated - start).total_seconds() // 60)
-            candidate = min(start + timedelta(minutes=((elapsed // width) + 1) * width), end)
-        if evaluated is None or candidate > evaluated:
-            candidates.append(candidate)
-    return min(candidates) if candidates else None
-
-
-def _alert_runtime_observation(
-    runtime_status: Mapping[str, object],
-) -> dict[str, object]:
-    processing_success = _optional_timestamp(
-        runtime_status["last_processing_success_at"]
-    )
-    processing_failure = _optional_timestamp(
-        runtime_status["last_processing_failure_at"]
-    )
-    if processing_success is None and processing_failure is None:
-        processing_state = "unobserved"
-    elif processing_failure is not None and (
-        processing_success is None or processing_failure >= processing_success
-    ):
-        processing_state = "failed"
-    else:
-        processing_state = "ok"
-
-    provider_accepted = _optional_timestamp(runtime_status["last_provider_accepted_at"])
-    notification_failure = _optional_timestamp(
-        runtime_status["last_notification_failure_at"]
-    )
-    notification_acknowledged = _optional_timestamp(
-        runtime_status["notification_acknowledged_at"]
-    )
-    if provider_accepted is None and notification_failure is None:
-        notification_state = "unobserved"
-    elif notification_failure is None or (
-        provider_accepted is not None and provider_accepted > notification_failure
-    ):
-        notification_state = "provider_accepted"
-    elif (
-        notification_acknowledged is not None
-        and notification_acknowledged >= notification_failure
-    ):
-        notification_state = "acknowledged"
-    else:
-        notification_state = "failed"
-
-    return {
-        "processing_state": processing_state,
-        "notification_state": notification_state,
-        "last_processed_bar_at": runtime_status["last_processed_bar_at"],
-        "last_processing_success_at": runtime_status["last_processing_success_at"],
-        "last_processing_failure_at": runtime_status["last_processing_failure_at"],
-        "processing_error_type": runtime_status["processing_error_type"],
-        "last_event_at": runtime_status["last_event_at"],
-        "last_transport_attempt_at": runtime_status["last_transport_attempt_at"],
-        "last_provider_accepted_at": runtime_status["last_provider_accepted_at"],
-        "last_notification_failure_at": runtime_status["last_notification_failure_at"],
-        "notification_acknowledged_at": runtime_status["notification_acknowledged_at"],
-        "notification_error_type": runtime_status["notification_error_type"],
-        "consecutive_notification_failures": runtime_status[
-            "consecutive_notification_failures"
-        ],
-        "rule_status": runtime_status["rule_status"],
-    }
 
 
 def _public_contract_preparation(raw):
@@ -1564,13 +896,6 @@ def _finalized_after_market_chronology_valid(
                 or trading_day > latest_allowed_day
             ):
                 return False
-            failure_notification = last_run.get("failure_notification")
-            if isinstance(failure_notification, Mapping):
-                attempted_at = _required_timestamp(
-                    failure_notification.get("attempted_at")
-                )
-                if attempted_at < finished_at or attempted_at > now:
-                    return False
         last_successful_day = public.get("last_successful_trading_day")
         if (
             last_successful_day is not None
@@ -1727,15 +1052,6 @@ def _json_mapping(value: object) -> Mapping[str, Any] | None:
     except (TypeError, ValueError):
         return None
     return payload if isinstance(payload, Mapping) else None
-
-
-def _runtime_status_mapping(value: object) -> Mapping[str, Any] | None:
-    if value is None:
-        return None
-    payload = _json_mapping(value)
-    if payload is None:
-        raise ValueError("alert runtime status invalid")
-    return payload
 
 
 def _required_timestamp(value: object) -> datetime:

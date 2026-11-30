@@ -423,12 +423,12 @@ def test_status_authority_preserves_loaded_owner_and_rechecks(tmp_path: Path, mo
     commit = "a" * 40
     installed = (root, commit)
     monkeypatch.setattr(module, "_installed_identity", lambda *args: installed)
-    release_checks: list[tuple[Path, str, bool]] = []
+    release_checks: list[tuple[Path, str]] = []
     monkeypatch.setattr(
         module,
         "verify_runtime_release_identity",
-        lambda observed_root, observed_commit, *, require_alert_enabled=True: release_checks.append(
-            (observed_root, observed_commit, require_alert_enabled)
+        lambda observed_root, observed_commit: release_checks.append(
+            (observed_root, observed_commit)
         ),
     )
     monkeypatch.setattr(module, "_verify_after_market_plist", lambda **kwargs: None)
@@ -450,7 +450,7 @@ def test_status_authority_preserves_loaded_owner_and_rechecks(tmp_path: Path, mo
     assert authority.path == root / ".run/after-market-status.json"
     assert authority.mode == "loaded"
     authority.recheck()
-    assert release_checks == [(*installed, False), (*installed, False)]
+    assert release_checks == [installed, installed]
 
 
 def test_status_authority_preserves_genuine_first_install_and_rejects_reappearance(

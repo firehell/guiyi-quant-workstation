@@ -47,7 +47,6 @@ const props = withDefaults(defineProps<{
   showNavigationButtons?: boolean
   hideLayerDiagnostics?: boolean
   showDerivedMarkers?: boolean
-  markers?: KlineMarker[]
   markerSelectionEnabled?: boolean
   referenceCallouts?: KlineReferenceCallout[]
   referenceIndicators?: KlineReferenceIndicator[]
@@ -56,8 +55,7 @@ const props = withDefaults(defineProps<{
   hasMoreBefore?: boolean
   loadingBefore?: boolean
   historyError?: string | null
-  focusRequestId?: number
-}>(), { volumeScoring: true, markers: () => [], markerSelectionEnabled: true, showDerivedMarkers: true, showNavigationButtons: true })
+}>(), { volumeScoring: true, markerSelectionEnabled: true, showDerivedMarkers: true, showNavigationButtons: true })
 
 const emit = defineEmits<{
   loadEarlier: []
@@ -89,7 +87,7 @@ let resolvedFocusKey: string | null = null
 
 function resolveFocus(): boolean {
   if (!props.focusBarEnd) return false
-  const focusKey = `${props.identityKey}:${props.focusBarEnd}:${props.focusRequestId ?? 0}`
+  const focusKey = `${props.identityKey}:${props.focusBarEnd}`
   if (resolvedFocusKey === focusKey) return true
   if (!chart.value?.revealTime(props.focusBarEnd)) return false
   resolvedFocusKey = focusKey
@@ -103,7 +101,7 @@ watch(() => props.identityKey, () => {
   followLatest.value = true
 })
 
-watch(() => [props.identityKey, props.focusBarEnd, props.focusRequestId], async () => {
+watch(() => [props.identityKey, props.focusBarEnd], async () => {
   await nextTick()
   resolveFocus()
 }, { immediate: true })
@@ -179,7 +177,6 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       @toggle-talib-macd="studyContext?.toggleMacd()"
       :range-detector-source-identity="rangeDetectorSourceIdentity"
       :range-detector-anchor-time="rangeDetectorAnchorTime"
-      :alert-markers="markers"
       :marker-selection-enabled="markerSelectionEnabled"
       :reference-callouts="referenceCallouts"
       :reference-indicators="referenceIndicators"

@@ -186,47 +186,6 @@ def test_missing_warmup_before_activation_does_not_invent_reference_completed_ba
     assert prepared.source_evidence['observation_gap_v1']['interruption_end'] == boundary.isoformat()
 
 
-def test_recovered_frozen_raw_time_produces_expired_receipt_without_transport():
-    from sqlalchemy.orm import sessionmaker
-    from sqlalchemy import create_engine
-    from app.db.base import Base
-    from app.notifications.newow import NewowNotificationDispatcher, NewowNotificationDelivery
-    from tests.test_newow_notifications import enabled, insert_batch, NOW, Transport
-    engine = create_engine('sqlite://')
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(engine, expire_on_commit=False)
-    enabled(factory)
-    insert_batch(factory, frequency='60m')
-    _, _, identity, revision, _, _, _ = _setup(frequency='60m')
-    original = _envelope(identity, NOW+timedelta(minutes=5)-timedelta(seconds=4))
-    capture = capture_newow_envelope(original, identity, revision_id=revision, generation=2,
-        after=None, now=original.confirmed_at, owner_segments=lambda *_:('owner','calc'),
-        expected_endpoints=lambda *_:(original.confirmed_at-timedelta(seconds=5),),
-        capability_ready=lambda _:True)
-    recovered_at = original.confirmed_at+timedelta(days=1)
-    with factory() as session:
-        batch = session.get(ReferenceBatch, 'b')
-        batch.observed_at, batch.processed_at = original.confirmed_at, recovered_at
-        point = batch.source_evidence['presentation_v1']['points'][0]
-        evidence = {'presentation_v1': {'version':'presentation_v1', 'points':[{**point,
-            'value':{**point['value'], 'bar_end':capture.bar_end.isoformat(),
-                     'observed_at':capture.observed_at.isoformat()}}]},
-            'observation_timing_v1': {key:capture.source_proof[key]
-                for key in ('raw_received_at','confirmed_at')}}
-        batch.source_evidence = evidence
-        session.commit()
-    transport = Transport()
-    dispatcher = NewowNotificationDispatcher(factory, transport=transport,
-        topic_hash='hash', clock=lambda:recovered_at)
-    assert dispatcher.tick()['attempted'] == 0
-    assert dispatcher.tick()['attempted'] == 0
-    assert transport.deliveries == []
-    with factory() as session:
-        expired = session.scalar(select(NewowNotificationDelivery).where(
-            NewowNotificationDelivery.status == 'EXPIRED_NO_SEND'))
-        assert expired is not None and expired.attempted_at is None
-
-
 def test_unknown_recovery_commit_reads_once_and_never_retries_mutation():
     from sqlalchemy.exc import OperationalError
     factory, _, identity, _, start, observed, _ = _setup(frequency='60m')

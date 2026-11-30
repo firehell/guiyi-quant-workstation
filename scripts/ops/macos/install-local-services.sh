@@ -5,7 +5,6 @@ PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 TEMPLATE_DIR="$PROJECT_ROOT/deploy/launchd"
 RENDER_DIR="$PROJECT_ROOT/.run/launchd"
 MARKET_RUNTIME_MARKER="$PROJECT_ROOT/.run/market-runtime-enabled"
-ALERT_RUNTIME_MARKER="$PROJECT_ROOT/.run/alert-runtime-enabled"
 WEEKLY_AUDIT_MARKER="$PROJECT_ROOT/.run/weekly-audit-enabled"
 REFERENCE_WORKER_MARKER="$PROJECT_ROOT/.run/reference-worker-enabled"
 AGENT_DIR="$HOME/Library/LaunchAgents"
@@ -18,24 +17,9 @@ if [[ "$MODE" == "--confirm-home-projection" ]]; then
   OPTIONAL_WORKER_SERVICE="home-projection"
   REFERENCE_WORKER_MARKER="$PROJECT_ROOT/.run/home-projection-enabled"
 fi
-ALERT_NOTIFICATION_CONFIG_PATH="${GUIYI_ALERT_NOTIFICATION_CONFIG_PATH:-}"
 
 # These entrypoints do not render files or mutate a service until an apply mode.
 case "$MODE" in
-  --read-switched-market-recovery)
-    shift
-    exec "$PYTHON_BIN" -I -B -m app.runtime_market_recovery_control read "$@"
-    ;;
-  --verify-pending-market-recovery|--resume-pending-market-recovery)
-    operation="${MODE#--}"
-    shift
-    exec "$PYTHON_BIN" -I -B -m app.runtime_market_recovery_control "${operation%-pending-market-recovery}" "$@"
-    ;;
-  --audit-market-recovery|--plan-market-recovery|--apply-market-recovery|--resume-market-recovery|--read-market-recovery)
-    operation="${MODE#--}"
-    shift
-    exec "$PYTHON_BIN" -m app.runtime_market_recovery "${operation%-market-recovery}" "$@"
-    ;;
   --read-workstation-host) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward audit "$@" ;;
   --plan-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward plan "$@" ;;
   --apply-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward apply "$@" ;;
@@ -76,42 +60,6 @@ if [[ -e "$RUNTIME_DIR/service-bindings.json" || -L "$RUNTIME_DIR/service-bindin
   fi
 fi
 
-is_safe_absolute_path() {
-  local path="$1" component
-  local -a components
-
-  [[ "$path" == /* ]] || return 1
-  [[ "$path" != *'&'* && "$path" != *'<'* && "$path" != *'>'* \
-    && "$path" != *'|'* && "$path" != *\\* \
-    && "$path" != *$'\n'* && "$path" != *$'\r'* && "$path" != *$'\t'* ]] || return 1
-  IFS='/' read -r -a components <<<"${path#/}"
-  for component in "${components[@]}"; do
-    [[ -z "$component" || "$component" == "." ]] && continue
-    [[ "$component" != ".." ]] || return 1
-  done
-}
-
-notification_config_ready() {
-  local config_parent
-  is_safe_absolute_path "$ALERT_NOTIFICATION_CONFIG_PATH" || return 1
-  [[ -f "$ALERT_NOTIFICATION_CONFIG_PATH" && ! -L "$ALERT_NOTIFICATION_CONFIG_PATH" ]] || return 1
-  config_parent="$(dirname "$ALERT_NOTIFICATION_CONFIG_PATH")"
-  [[ -d "$config_parent" && ! -L "$config_parent" ]] || return 1
-  [[ "$(stat -f '%Lp' "$ALERT_NOTIFICATION_CONFIG_PATH" 2>/dev/null)" == "600" ]] || return 1
-  [[ "$(stat -f '%Lp' "$config_parent" 2>/dev/null)" == "700" ]] || return 1
-  [[ "$(stat -f '%u' "$ALERT_NOTIFICATION_CONFIG_PATH" 2>/dev/null)" == "$(id -u)" ]] || return 1
-  [[ "$(stat -f '%u' "$config_parent" 2>/dev/null)" == "$(id -u)" ]] || return 1
-}
-
-installed_api_notification_paths_match() {
-  local api_plist="$AGENT_DIR/com.guiyi.quant-api.plist"
-  local installed
-
-  [[ -f "$api_plist" ]] || return 1
-  installed="$(plutil -extract EnvironmentVariables.GUIYI_ALERT_NOTIFICATION_CONFIG_PATH raw -o - "$api_plist" 2>/dev/null)" || return 1
-  [[ "$installed" == "$ALERT_NOTIFICATION_CONFIG_PATH" ]]
-}
-
 RUNTIME_COMMIT="$(git -C "$PROJECT_ROOT" rev-parse HEAD 2>/dev/null)"
 if [[ ! "$RUNTIME_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
   printf '[install-local-services] invalid runtime commit identity\n' >&2
@@ -122,13 +70,12 @@ base_labels=(com.guiyi.quant-api com.guiyi.quant-web com.guiyi.quant-log-rotate)
 # later stage fails, cleanup runs in reverse before the exact previous market
 # authority is restored from its bounded install preimage.
 market_runtime_labels=(com.guiyi.quant-after-market com.guiyi.quant-late-provider-recovery com.guiyi.quant-live)
-alert_runtime_labels=(com.guiyi.quant-alert)
 weekly_audit_labels=(com.guiyi.quant-weekly-audit)
 reference_worker_labels=(com.guiyi.quant-reference-worker)
-render_labels=("${base_labels[@]}" "${market_runtime_labels[@]}" "${alert_runtime_labels[@]}" "${weekly_audit_labels[@]}" "${reference_worker_labels[@]}" com.guiyi.quant-home-projection)
+render_labels=("${base_labels[@]}" "${market_runtime_labels[@]}" "${weekly_audit_labels[@]}" "${reference_worker_labels[@]}" com.guiyi.quant-home-projection)
 load_labels=("${base_labels[@]}")
 
-[[ "$MODE" == "--render-only" || "$MODE" == "--confirm-load" || "$MODE" == "--confirm-market-runtime" || "$MODE" == "--confirm-alert-runtime" || "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] || { printf 'usage: %s [--render-only|--confirm-load|--confirm-market-runtime|--confirm-alert-runtime|--confirm-weekly-audit|--confirm-reference-worker|--confirm-home-projection]\n' "$0" >&2; exit 2; }
+[[ "$MODE" == "--render-only" || "$MODE" == "--confirm-load" || "$MODE" == "--confirm-market-runtime" || "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]] || { printf 'usage: %s [--render-only|--confirm-load|--confirm-market-runtime|--confirm-weekly-audit|--confirm-reference-worker|--confirm-home-projection]\n' "$0" >&2; exit 2; }
 if [[ "$MODE" == "--confirm-weekly-audit" || "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
   api_plist="$AGENT_DIR/com.guiyi.quant-api.plist"
   identity_subject="weekly audit"
@@ -156,20 +103,6 @@ if [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-proj
   printf '[install-local-services] reference worker activation marker invalid\n' >&2
   exit 1
 fi
-if [[ "$MODE" == "--confirm-alert-runtime" ]]; then
-  notification_config_ready || {
-    printf '[install-local-services] alert notification config not ready\n' >&2
-    exit 1
-  }
-fi
-if [[ -n "$ALERT_NOTIFICATION_CONFIG_PATH" ]] && ! is_safe_absolute_path "$ALERT_NOTIFICATION_CONFIG_PATH"; then
-  printf '[install-local-services] invalid alert notification path\n' >&2
-  exit 1
-fi
-if [[ "$MODE" == "--confirm-alert-runtime" ]] && ! installed_api_notification_paths_match; then
-  printf '[install-local-services] installed API notification paths do not match\n' >&2
-  exit 1
-fi
 mkdir -p "$RENDER_DIR"
 
 for label in "${render_labels[@]}"; do
@@ -181,7 +114,6 @@ for label in "${render_labels[@]}"; do
     -e "s|__RUNTIME_DIR__|$RUNTIME_DIR|g" \
     -e "s|__LOG_DIR__|$LOG_DIR|g" \
     -e "s|__HOME__|$HOME|g" \
-    -e "s|__ALERT_NOTIFICATION_CONFIG_PATH__|$ALERT_NOTIFICATION_CONFIG_PATH|g" \
     "$template" >"$output"
   plutil -lint "$output" >/dev/null
 done
@@ -191,8 +123,6 @@ printf '[install-local-services] rendered=%s\n' "$RENDER_DIR"
 
 if [[ "$MODE" == "--confirm-market-runtime" ]]; then
   load_labels=("${market_runtime_labels[@]}")
-elif [[ "$MODE" == "--confirm-alert-runtime" ]]; then
-  load_labels=("${alert_runtime_labels[@]}")
 elif [[ "$MODE" == "--confirm-weekly-audit" ]]; then
   load_labels=("${weekly_audit_labels[@]}")
 elif [[ "$MODE" == "--confirm-reference-worker" || "$MODE" == "--confirm-home-projection" ]]; then
@@ -476,10 +406,6 @@ write_market_runtime_activation_marker() {
   write_runtime_activation_marker "$MARKET_RUNTIME_MARKER"
 }
 
-write_alert_runtime_activation_marker() {
-  write_runtime_activation_marker "$ALERT_RUNTIME_MARKER"
-}
-
 write_weekly_audit_activation_marker() {
   write_runtime_activation_marker "$WEEKLY_AUDIT_MARKER"
 }
@@ -498,9 +424,6 @@ prepare_runtime_activation_marker() {
   if [[ "$MODE" == "--confirm-market-runtime" ]]; then
     activation_marker="$MARKET_RUNTIME_MARKER"
     writer=write_market_runtime_activation_marker
-  elif [[ "$MODE" == "--confirm-alert-runtime" ]]; then
-    activation_marker="$ALERT_RUNTIME_MARKER"
-    writer=write_alert_runtime_activation_marker
   elif [[ "$MODE" == "--confirm-weekly-audit" ]]; then
     activation_marker="$WEEKLY_AUDIT_MARKER"
     writer=write_weekly_audit_activation_marker
@@ -563,7 +486,7 @@ load_selected_services() {
     attempted_load_labels+=("$label")
     reload_launch_agent "$label" "$target_plist" || return 1
     launchctl enable "gui/$UID/$label" || return 1
-    if [[ "$MODE" == "--confirm-load" || "$label" == "com.guiyi.quant-live" || "$label" == "com.guiyi.quant-alert" || "$label" == "com.guiyi.quant-reference-worker" || "$label" == "com.guiyi.quant-home-projection" ]]; then
+    if [[ "$MODE" == "--confirm-load" || "$label" == "com.guiyi.quant-live" || "$label" == "com.guiyi.quant-reference-worker" || "$label" == "com.guiyi.quant-home-projection" ]]; then
       launchctl kickstart -k "gui/$UID/$label" || return 1
     fi
   done
