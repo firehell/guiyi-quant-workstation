@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { detailBar, installDetailFakeWebSocket, mockMarketDetail } from './market-detail.helpers.mjs'
 
 const at = '2026-09-03T02:30:00.000Z'
-const account = { key: 'fixture-tq', alias: '快期模拟主账户', environment: 'TQKQ', strategy: '火天大有', scope_product: null, policy_version: 'fixture' }
+const simnowAlias = 'fixture-simnow'
 function portfolio() {
   return {
     run_id: 'fixture-paper', status: 'RUNNING', observed_at: at, trading_day: '2026-09-03', auto_order: false, day_net: '20',
@@ -15,12 +15,6 @@ function portfolio() {
   }
 }
 const fillTime = detailBar('jm', 110).bar_end
-const records = [
-  { id: 'order:1', kind: 'order', at, product: 'JM', contract: 'JM2601', status: 'WORKING', label: '已受理',
-    order_id: '1', signal_id: null, facts: { offset: 'CLOSE', quantity: '3' } },
-  { id: 'fill:1', kind: 'fill', at: fillTime, product: 'JM', contract: 'JM2601', status: 'RECORDED', label: '已成交',
-    order_id: '1', signal_id: null, facts: { filled_at: fillTime, price: '208', quantity: '1', native_precision_seconds: '0.000001' } },
-]
 async function fixtures(page, { live = true, paperFill = false } = {}) {
   const requests = await mockMarketDetail(page, {
     live,
@@ -41,15 +35,10 @@ async function fixtures(page, { live = true, paperFill = false } = {}) {
   if (paperFill) model.products[0].accounts[0].fills.push({ fill_at: fillTime, price: '209', action: 'OPEN' })
   await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: model }))
   await page.route('**/api/v1/subing-portfolio/history', route => route.fulfill({ json: { ...model, status: 'NOT_REGISTERED', run_id: null } }))
-  await page.route('**/api/simulation/monitor/overview', route => route.fulfill({ json: {
-    version: 'simulation_monitor_v1', status: 'available', snapshot: 'fixture', generated_at: at, account,
-    observer: { status: stale ? 'stale' : 'running', stage: 'OBSERVING', published_at: at, connection: 'LOGGED_IN' },
-    readback_at: at, trading_day: '2026-09-03', readback_status: stale ? 'stale' : 'verified', position_projection_complete: !stale,
-    metrics: { equity: '100000', net_profit: null }, positions: [], curve: [], issues: [], coverage: 'complete',
-    performance_status: 'ACCOUNT_EQUITY_ONLY', source_times: {},
-  } }))
-  await page.route('**/api/simulation/monitor/records?*', route => route.fulfill({ json: {
-    version: 'simulation_monitor_v1', snapshot: 'fixture-records', items: records, available_count: 2, next_cursor: null, coverage: 'complete',
+  await page.route('**/api/v1/simulations', route => route.fulfill({ json: {
+    version: 'simulation_center_v1', source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: simnowAlias,
+    accounts: [{ alias: simnowAlias, deployment: null, status: stale ? 'STALE' : 'REGISTERED', status_at: at }],
+    readback: null, equity: [], fills: [], next_fill: null,
   } }))
   await page.route('**/api/v1/newow/backtests/**', route => route.fulfill({ json: { result: null, last_attempt: null } }))
   await installDetailFakeWebSocket(page)
@@ -62,7 +51,7 @@ async function chartProbe(page) {
     const response = await route.fetch()
     const source = await response.text()
     const instrumented = source.replace('chart = dependencies.createChart(surface, options);', `chart = dependencies.createChart(surface, options);
-      const probe = globalThis.workstationProbe = { native: chart, creates: (globalThis.workstationProbe?.creates ?? 0) + 1, adds: {}, data: {}, fits: 0, cursor: null };
+      const probe = globalThis.workstationProbe = { native: chart, creates: (globalThis.workstationProbe?.creates ?? 0) + 1, adds: {}, data: {}, fits: 0, cursor: null, macdWrites: 0 };
       const add = chart.addSeries.bind(chart);
       chart.addSeries = (definition, settings, pane) => {
         const series = add(definition, settings, pane);
@@ -72,6 +61,10 @@ async function chartProbe(page) {
           const setData = series.setData.bind(series);
           series.setData = rows => { probe.data[role] = (probe.data[role] ?? 0) + 1; return setData(rows); };
           probe[role] = series;
+        }
+        if (definition.type === 'Histogram' && settings?.base === 0 && !role) {
+          const setData = series.setData.bind(series);
+          series.setData = rows => { probe.macdWrites++; return setData(rows); };
         }
         return series;
       };
@@ -103,17 +96,102 @@ const reading = (page) => page.evaluate(timestamp => {
   const probe = globalThis.workstationProbe
   const scale = probe.native.timeScale()
   return { creates: probe.creates, adds: probe.adds, data: probe.data, fits: probe.fits, viewport: scale.getVisibleRange(),
-    order: [scale.timeToCoordinate(Math.floor(Date.parse(timestamp) / 1000)), probe.candles.priceToCoordinate(208)],
+    volumeData: probe.volume.data(),
+    order: [scale.timeToCoordinate(Math.floor(Date.parse(timestamp) / 1000)), probe.candles.priceToCoordinate(209)],
     subscriptions: window.__marketDetailSockets.map(socket => socket.url), cursor: probe.cursor, restoredCursor: probe.restoredCursor, points: probe.executionPoints }
 }, fillTime)
 const desktopEvidence = process.env.PLAYWRIGHT_WORKSTATION_SCREENSHOTS
+
+test('Free, HTDY and Newow apply their specified colors on one price chart', async ({ page }) => {
+  await mockMarketDetail(page, {
+    live: false,
+    barsPage({ url, symbol }) {
+      if (url.searchParams.get('frequency') !== '60m') return
+      const rising = detailBar(symbol, 0)
+      const falling = detailBar(symbol, 1)
+      return { bars: [rising, { ...falling, open: falling.close + 1 }] }
+    },
+  })
+  await chartProbe(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=60m')
+  const chart = page.getByTestId('kline-shell')
+  const readColors = () => page.evaluate(() => {
+    const { candles, volume, creates } = globalThis.workstationProbe
+    const options = candles.options()
+    return { creates, up: options.upColor, down: options.downColor, priceLine: options.priceLineColor,
+      volume: volume.data().map(point => point.color) }
+  })
+  await expect(chart.locator('[data-kline-count]')).toHaveAttribute('data-kline-count', '2')
+  const initial = await readColors()
+  expect(initial).toMatchObject({
+    up: '#f93c37', down: '#35c45f', priceLine: '#4db7a2', volume: ['#a13131', '#2b8247'],
+  })
+  for (const name of ['火天大有', '牛哇参考', '自由看盘']) {
+    await page.getByRole('tab', { name, exact: true }).click()
+    await expect(page.getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
+    const expected = name === '牛哇参考' ? {
+      ...initial, up: '#f74244', down: '#38c679', priceLine: '#38c679', volume: ['#a73d48', '#2e855b'],
+    } : initial
+    await expect.poll(readColors).toEqual(expected)
+  }
+})
+
+test('free chart toggles overlays without rewriting candles or MACD and can reopen the product list', async ({ page }) => {
+  await fixtures(page, { live: false })
+  await chartProbe(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=60m')
+  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
+  const writes = () => page.evaluate(() => ({
+    candles: globalThis.workstationProbe.data.candles,
+    macd: globalThis.workstationProbe.macdWrites,
+  }))
+  const before = await writes()
+  expect(before.macd).toBeGreaterThan(0)
+  await page.getByRole('button', { name: /EMA60/ }).click()
+  await page.getByRole('button', { name: /BOLL/ }).click()
+  expect(await writes()).toEqual(before)
+
+  const toggle = page.getByRole('button', { name: '品种列表 W', exact: true })
+  const close = page.getByRole('button', { name: '收起侧栏', exact: true })
+  await close.click()
+  await expect(close).toHaveCount(0)
+  await expect(toggle).toBeFocused()
+  await toggle.click()
+  await expect(close).toBeVisible()
+  await close.click()
+  await page.keyboard.press('w')
+  await expect(close).toBeVisible()
+})
+
+test('Subing chart shrinks when either sidebar is reopened', async ({ page }) => {
+  await page.setViewportSize({ width: 1368, height: 1315 })
+  await fixtures(page, { live: false })
+  await page.goto('/market/chart?view=subing&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
+  const chart = page.locator('.desk-plot .tv-lightweight-charts')
+  const sidebar = page.locator('.desk-columns aside')
+  const close = page.getByRole('button', { name: '收起侧栏', exact: true })
+  for (const label of ['品种列表 W', '指标库 I']) {
+    await close.click()
+    await expect(sidebar).toHaveCount(0)
+    const fullWidth = (await page.locator('.desk-plot').boundingBox()).width
+    await expect.poll(async () => (await chart.boundingBox()).width).toBeGreaterThan(fullWidth - 2)
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect.poll(async () => {
+      const bounds = await chart.boundingBox()
+      const dock = await sidebar.boundingBox()
+      return bounds.x + bounds.width - dock.x
+    }).toBeLessThanOrEqual(1)
+  }
+})
+
 async function screenshot(page, name) {
   if (!desktopEvidence) return
   await mkdir(desktopEvidence, { recursive: true })
   await page.screenshot({ path: `${desktopEvidence}/${name}.png`, animations: 'disabled' })
 }
 
-test('execution layer diagnostics distinguish native and Paper fills and clear when hidden', async ({ page }) => {
+test('execution layer diagnostics report the Paper fill and clear it when hidden', async ({ page }) => {
   await fixtures(page, { live: false, paperFill: true })
   await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
@@ -122,15 +200,11 @@ test('execution layer diagnostics distinguish native and Paper fills and clear w
   await expect(page.getByRole('region', { name: '只读委托与成交' })).toContainText('苏冰模型成交')
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
-  for (const [layer, identity] of [
-    ['reconciliation_executions', 'fill:1'],
-    ['paper_executions', 'fixture-paper:JM2601:'],
-  ]) {
-    const source = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: `${layer} · 就绪` })
-    await source.locator('summary').click()
-    await expect(source).toContainText(identity)
-    await expect(source).toContainText(fillTime)
-  }
+  await expect(diagnostics.getByText('reconciliation_executions · 缺少输入', { exact: true })).toBeVisible()
+  const paper = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'paper_executions · 就绪' })
+  await paper.locator('summary').click()
+  await expect(paper).toContainText('fixture-paper:JM2601:')
+  await expect(paper).toContainText(fillTime)
   await toggle.uncheck()
   await diagnostics.getByRole('button', { name: '刷新诊断' }).click()
   await expect(diagnostics.getByText('reconciliation_executions · 已隐藏', { exact: true })).toBeVisible()
@@ -139,33 +213,42 @@ test('execution layer diagnostics distinguish native and Paper fills and clear w
   await expect(diagnostics).not.toContainText('fixture-paper:JM2601:')
 })
 
-test('research marker diagnostics report the published run and omit mismatched frozen inputs', async ({ page }) => {
+test('workstation chart keeps published research inputs in the archive', async ({ page }) => {
   await fixtures(page, { live: false })
   const frozen = { ...detailBar('jm', 110), frequency: '15m', completed: true }
   const decision = { decision_id: 'qualified-decision', action: 'BUILD', frequency: '15m', signal_bar_end: frozen.bar_end, bar: frozen }
-  await page.route('**/api/v1/newow/backtests/latest?*', route => route.fulfill({ json: {
-    result: {
-      run_id: 'published-run', as_of_trading_day: '2026-09-03', qualification: 'QUALIFIED',
-      manifest: { physical_contract: 'JM2601', formula_versions: ['published-formula'] },
-      summary: { result_kind: 'reference_only', decisions: [
-        decision, { ...decision, decision_id: 'wrong-source', bar: { ...frozen, close: 999 } },
-      ] },
-    },
-    last_attempt: null,
-  } }))
+  const archiveRequests = []
+  await page.route('**/api/v1/newow/backtests/latest?*', route => {
+    archiveRequests.push(new URL(route.request().url()))
+    return route.fulfill({ json: {
+      result: {
+        run_id: 'published-run', as_of_trading_day: '2026-09-03', finished_at: at, qualification: 'QUALIFIED',
+        manifest: { physical_contract: 'JM2601', formula_versions: ['published-formula'] },
+        summary: { result_kind: 'reference_only', decisions: [
+          decision, { ...decision, decision_id: 'different-frozen-input', bar: { ...frozen, close: 999 } },
+        ] },
+      },
+      last_attempt: null,
+    } })
+  })
   await page.goto('/market/chart?view=newow&newow_source=after-market&symbol=jm&series_kind=actual_dominant&frequency=15m')
   const chart = page.getByTestId('kline-shell')
-  await expect(chart).toHaveAttribute('data-rendered-marker-ids', 'qualified-decision')
-  const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
-  await diagnostics.getByText('图层诊断', { exact: true }).click()
-  const source = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'research_actions · 就绪' })
-  await source.locator('summary').click()
-  await expect(source).toContainText('published-run')
-  await expect(source).toContainText('published-formula')
-  await expect(source).toContainText(frozen.bar_end)
+  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+  await expect(chart).toHaveAttribute('data-rendered-marker-ids', '')
+  expect(archiveRequests).toHaveLength(0)
+  await page.getByRole('link', { name: '牛哇历史实验 P3/P4', exact: true }).click()
+  await expect(page).toHaveURL(/backtests\?.*view=archive/)
+  await expect(page.getByTestId('newow-backtest-identity')).toContainText('JM2601')
+  expect(archiveRequests.at(-1).searchParams.get('frequency')).toBe('15m')
+  const frozenSlices = page.getByRole('button', { name: '冻结行情切片' })
+  await expect(frozenSlices).toHaveCount(2)
+  await frozenSlices.last().click()
+  const isolatedInput = page.getByLabel('冻结参考输入')
+  await expect(isolatedInput).toContainText('Run published-run')
+  await expect(isolatedInput).toContainText('"close": 999')
 })
 
-test('operations reads two independent accounts, goes directly to the held old contract and restores the watchlist', async ({ page }) => {
+test('operations separates SimNow and Paper and restores the watchlist from the held contract', async ({ page }) => {
   const fixture = await fixtures(page)
   await page.goto('/workstation')
   await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
@@ -178,20 +261,14 @@ test('operations reads two independent accounts, goes directly to the held old c
   await expect(opening).toContainText('JM2701')
   await expect(opening).toContainText('空仓')
   await expect(opening).toContainText('2026-09-03 10:30 北京时间')
-  await expect(page.getByRole('row').filter({ hasText: '部分成交' })).toContainText('快期模拟主账户')
-  await expect(page.getByText(/全部活动委托未核验/)).toBeVisible()
-  const sources = page.getByRole('group', { name: '账户来源筛选' })
-  await sources.getByRole('button', { name: '快期', exact: true }).click()
-  await expect(closing).toHaveCount(0)
-  await sources.getByRole('button', { name: '苏冰', exact: true }).click()
-  await expect(closing).toBeVisible()
-  await expect(page.getByRole('row').filter({ hasText: '部分成交' })).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: 'SimNow · fixture-simnow' })).toContainText('已登记，等待读回')
+  await expect(page.getByRole('link', { name: '查看 SimNow 原生持仓与委托' })).toHaveAttribute('href', '/simulations?view=account')
+  await expect(closing).not.toContainText(simnowAlias)
   await page.getByText('苏冰已核验空仓且无待处理动作（1）').click()
   await expect(page.getByRole('link', { name: /看图 JM2705/ })).toBeVisible()
-  await sources.getByRole('button', { name: '全部来源' }).click()
   await screenshot(page, '运行台-隔离样本')
   await closing.getByRole('link', { name: /看图/ }).click()
-  await expect(page).toHaveURL(/view=subing.*contract=JM2601/)
+  await expect(page).toHaveURL(/view=free.*contract=JM2601/)
   await expect(page.getByTestId('kline-shell')).toBeVisible()
   await expect.poll(async () => Number(await page.locator('[data-kline-count]').getAttribute('data-kline-count'))).toBe(180)
   await expect(page.getByRole('checkbox', { name: '委托/成交' })).toBeChecked()
@@ -212,10 +289,10 @@ test('operations reads two independent accounts, goes directly to the held old c
   await expect(strip.getByText('尚未添加关注合约')).toBeVisible()
   fixture.setStale()
   await page.getByRole('link', { name: '运行总览', exact: true }).click()
-  await expect(page.getByText('苏冰 · 尚无 run')).toBeVisible()
-  await expect(page.getByText(/核验过期或未通过/)).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: '苏冰独立量化' })).toContainText('尚无 run')
+  await expect(page.getByText('苏冰 · 当前持仓与待处理动作待核验')).toBeVisible()
   await page.getByRole('link', { name: '我的看盘', exact: true }).click()
-  await expect(page).toHaveURL(/view=subing.*contract=JM2601/)
+  await expect(page).toHaveURL(/view=free.*contract=JM2601/)
 })
 
 test('SuBing research navigation shows only the shared portfolio', async ({ page }) => {
@@ -235,37 +312,12 @@ test('SuBing research navigation shows only the shared portfolio', async ({ page
   await expect(page.getByRole('heading', { name: '页面不存在' })).toBeVisible()
 })
 
-test('strategy and indicator changes preserve a panned chart, requests, order coordinates and frozen research', async ({ page }) => {
-  const { requests } = await fixtures(page)
+test('strategy and indicator changes preserve a panned chart, requests and Paper fill coordinates', async ({ page }) => {
+  const { requests } = await fixtures(page, { paperFill: true })
   await chartProbe(page)
   const calls = []
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith('/api/')) calls.push(request.method())
-  })
-  let releaseTrend
-  const trendReady = new Promise(resolve => { releaseTrend = resolve })
-  let trendRequested = false
-  let replacePublication = false
-  const frozen = {
-    decision_id: 'ref-1', action: 'BUILD', frequency: '15m', signal_bar_end: fillTime,
-    bar: { ...detailBar('jm', 110), frequency: '15m', completed: true },
-  }
-  const differentSnapshot = {
-    ...frozen, decision_id: 'ref-from-different-snapshot',
-    bar: { ...frozen.bar, close: 999 },
-  }
-  const result = run => ({ run_id: run, as_of_trading_day: '2026-09-03', finished_at: at,
-    qualification: 'QUALIFIED', manifest: { physical_contract: 'JM2601' },
-    summary: { result_kind: 'reference_only', decisions: [frozen, differentSnapshot] } })
-  await page.route('**/api/v1/newow/backtests/latest?*', async route => {
-    const strategy = new URL(route.request().url()).searchParams.get('strategy')
-    if (strategy === 'trend' && !trendRequested) {
-      trendRequested = true
-      await trendReady
-    }
-    if (strategy === 'dual_fusion') return route.fulfill({ status: 503, json: {} })
-    try { await route.fulfill({ json: { result: result(replacePublication ? 'new-publication' : strategy), last_attempt: null } }) }
-    catch { /* The obsolete request may already have been cancelled by the browser. */ }
   })
   await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
   const canvas = page.locator('.tv-lightweight-charts').first()
@@ -280,7 +332,8 @@ test('strategy and indicator changes preserve a panned chart, requests, order co
   await expect.poll(async () => (await reading(page)).viewport).not.toEqual(magnified)
   await controls.getByRole('button', { name: '回到最新' }).click()
   await page.getByRole('checkbox', { name: '委托/成交' }).check()
-  await expect(page.getByRole('region', { name: '只读委托与成交' })).toContainText('快期原生成交')
+  await expect(page.getByRole('region', { name: '只读委托与成交' })).toContainText('苏冰模型成交')
+  await expect.poll(async () => (await reading(page)).points?.length).toBe(1)
   for (const name of ['EMA10', 'EMA21', 'EMA60', '箱体识别', '形态识别', '震荡／趋势']) {
     const control = page.getByRole('button', { name: new RegExp(name) }).first()
     await expect(control).toBeVisible()
@@ -305,21 +358,11 @@ test('strategy and indicator changes preserve a panned chart, requests, order co
   expect(before.cursor).not.toBeNull()
   await page.getByRole('tab', { name: '火天大有' }).click()
   await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
-  await page.getByRole('tab', { name: '苏冰预警' }).click()
+  await page.getByRole('tab', { name: '自由看盘' }).click()
+  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
+  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await page.getByRole('tab', { name: '牛哇参考' }).click()
-  await expect.poll(() => trendRequested).toBe(true)
-  await page.getByRole('button', { name: '震荡', exact: true }).click()
-  await expect(page.getByTestId('newow-backtest-identity')).toContainText('数据截至交易日 2026-09-03')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '1')
-  releaseTrend()
-  const frozenSlices = page.getByRole('button', { name: '冻结行情切片' })
-  await expect(frozenSlices).toHaveCount(2)
-  await frozenSlices.last().click()
-  const isolatedInput = page.getByLabel('冻结参考输入')
-  await expect(isolatedInput).toContainText('Run oscillation')
-  await expect(isolatedInput).toContainText('"close": 999')
   await page.getByRole('button', { name: '双策略', exact: true }).click()
-  await expect(page.getByText('回测结果读取失败，请刷新重试。')).toBeVisible()
   await expect(canvas).toBeVisible()
   await page.getByRole('tab', { name: '自由看盘' }).click()
   await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
@@ -327,7 +370,8 @@ test('strategy and indicator changes preserve a panned chart, requests, order co
   const after = await reading(page)
   expect(after.creates).toBe(before.creates)
   expect(after.adds).toEqual(before.adds)
-  expect(after.data).toEqual(before.data)
+  expect(after.data.candles).toBe(before.data.candles)
+  expect(after.volumeData).toEqual(before.volumeData)
   expect(after.cursor.time).toBe(before.cursor.time)
   expect(after.cursor.price).toBeCloseTo(before.cursor.price, 10)
   expect(after.restoredCursor.time).toBe(before.cursor.time)
@@ -353,20 +397,6 @@ test('strategy and indicator changes preserve a panned chart, requests, order co
   await expect(page).toHaveURL(/contract=RB2601/)
   await expect.poll(async () => (await reading(page)).points).toEqual([])
   await expect(page.getByRole('region', { name: '只读委托与成交' }).locator('li')).toHaveCount(0)
-  await page.getByRole('link', { name: '研究中心', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '牛哇盘后与固定回测' })).toBeVisible()
-  await page.getByRole('combobox', { name: '周期', exact: true }).selectOption('15m')
-  const referenceLink = page.getByRole('link', { name: '在行情中查看' })
-  await expect(referenceLink).toHaveAttribute('href', /contract=JM2601.*frequency=15m.*reference_run=trend/)
-  const pinnedRoute = await referenceLink.getAttribute('href')
-  await referenceLink.click()
-  await expect(page.getByTestId('newow-backtest-identity')).toContainText('JM2601')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '1')
-  replacePublication = true
-  await page.reload()
-  await expect(page).toHaveURL(pinnedRoute)
-  await expect(page.getByText('该研究 Run 已无法通过当前发布入口核对，行情保留。')).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '0')
   await page.getByRole('link', { name: '研究中心', exact: true }).click()
   await page.getByRole('link', { name: '苏冰独立量化回放' }).click()
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')

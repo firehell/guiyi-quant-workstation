@@ -11,7 +11,8 @@ import ChartLayerDiagnostics from '@/components/kline/ChartLayerDiagnostics.vue'
 import MarketDetailIcon from '@/components/market/detail/MarketDetailIcon.vue'
 import type { BarData, KlineMarker, MainIndicatorId, SeriesKind } from '@/types/market'
 import { DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
-import type { SavedReferenceLine } from '@/utils/newowMarketReference'
+import type { ChartReferenceLevel, SavedReferenceLine } from '@/utils/newowMarketReference'
+import type { WorkstationNewowMain } from '@/utils/newowWorkstationOverlays'
 import type { MarketSeriesMutation } from '@/composables/useMarketSeries'
 import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT } from '@/utils/marketChartStudies'
 import { candidatePreview } from '@/utils/candidatePreview'
@@ -28,6 +29,9 @@ const props = withDefaults(defineProps<{
   volumeScoring?: boolean
   researchMarkers?: KlineMarker[]
   savedReferenceLines?: SavedReferenceLine[]
+  referenceLevels?: ChartReferenceLevel[]
+  newowMain?: WorkstationNewowMain
+  newowIdentity?: string
   bars: BarData[]
   activeBar?: BarData | null
   mutation: MarketSeriesMutation
@@ -41,6 +45,7 @@ const props = withDefaults(defineProps<{
   identityKey: string
   focusBarEnd?: string | null
   showNavigationButtons?: boolean
+  hideLayerDiagnostics?: boolean
   showDerivedMarkers?: boolean
   markers?: KlineMarker[]
   markerSelectionEnabled?: boolean
@@ -155,6 +160,8 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       :volume-scoring="volumeScoring"
       :research-markers="researchMarkers"
       :saved-reference-lines="savedReferenceLines"
+      :reference-levels="referenceLevels"
+      :newow-main="newowMain" :newow-identity="newowIdentity"
       :dynamic-range="dynamicRange"
       :pattern-geometry="patternGeometry"
       :loading="loading"
@@ -183,8 +190,10 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       @visible-from-change="emit('visible-from-change', $event)"
       @range-detector-result="emit('range-detector-result', $event)"
       @marker-select="emit('marker-select', $event)"
-    />
-    <ChartLayerDiagnostics v-if="chart" :key="identityKey" :inspect="chart.inspectLayers" />
+    >
+      <template v-if="$slots['pane-toolbar']" #pane-toolbar><slot name="pane-toolbar" /></template>
+    </KlineChart>
+    <ChartLayerDiagnostics v-if="chart && !hideLayerDiagnostics" :key="identityKey" :inspect="chart.inspectLayers" />
   </section>
 </template>
 

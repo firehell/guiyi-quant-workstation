@@ -163,6 +163,7 @@ class ProductServiceQuery:
     fusion_before: str | None = None
     decision_v2: bool = False
     path_strategy: str | None = None
+    chart_reference_trades: bool = False
 
     def __post_init__(self) -> None:
         if self.path_strategy is not None and (not self.decision_v2 or self.path_strategy not in ('trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5')):
@@ -176,6 +177,8 @@ class ProductServiceQuery:
         object.__setattr__(self, "strategy", ProductStrategy(self.strategy))
         object.__setattr__(self, "frequency", ProductFrequency(self.frequency))
         object.__setattr__(self, "section", ProductSection(self.section))
+        if self.chart_reference_trades and self.section is not ProductSection.CHART:
+            raise ValueError("NEWOW_SECTION_PARAMETER_INVALID")
         if self.reference_part is not None:
             object.__setattr__(self, "reference_part", ReferencePart(self.reference_part))
         if self.reference_mode is not None:
@@ -267,6 +270,7 @@ class ChartSectionValue:
     caution_events: tuple[dict, ...] = ()
     display_events: tuple[dict, ...] = ()
     breakout_events: tuple[dict, ...] = ()
+    closed_trades: tuple[ReferenceTrade, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1423,6 +1427,7 @@ class NewowProductService:
             request.include_fusion,
             request.fusion_before,
             request.decision_v2, request.path_strategy,
+            request.chart_reference_trades,
         )
 
     def _page_identity(
@@ -1569,6 +1574,7 @@ class NewowProductService:
             lifecycle_evidence=read.lifecycle_evidence,
             data_interruptions=read.data_interruptions, cancelled=cancelled,
         )
+        reference_replay = replay
         if identity.strategy is ProductStrategy.OSCILLATION:
             from .oscillation_attack_display import with_attack_hints
             replay = with_attack_hints(replay)
@@ -1653,6 +1659,17 @@ class NewowProductService:
         breakout_events = project_breakout_events(
             replay, as_of=request_as_of, visible_bars=tuple(f.bar for f in selected)
         ) if identity.strategy is ProductStrategy.OSCILLATION else ()
+        closed_trades = ()
+        if request.chart_reference_trades:
+            visible_exits = {action.signal_id for action in visible.actions if action.kind.value == "CLEAR"}
+            if visible_exits:
+                projection = ReferenceTradeProjector().project(
+                    reference_replay, read.boundaries, request_as_of, data_interruptions=read.data_interruptions,
+                )
+                closed_trades = tuple(trade for trade in projection.trades
+                                      if trade.status.value == "CLOSED" and trade.exit_signal_id in visible_exits)
+                if cancelled is not None:
+                    self._check_cancelled(cancelled)
         return SectionDelivery(
             "delivered",
             status,
@@ -1666,6 +1683,7 @@ class NewowProductService:
                 channel if identity.strategy is ProductStrategy.TREND else None,
                 price_reference,
                 breakout_events=breakout_events,
+                closed_trades=closed_trades,
                 display_events=tuple(e for e in display_events
                     if (e["bar_end"], e["physical_contract"], e["segment_id"], e["calculation_segment_id"]) in visible_caution_owners),
                 caution_events=tuple(e for e in project_caution_events(replay)

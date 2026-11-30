@@ -1,10 +1,18 @@
 // Display-only projections of accepted completed OHLC and BUILD reference prices.
 // These values never feed a strategy, trade pairing, or performance calculation.
 export interface VisualOverlayPreferences { donchian: boolean; window: number; stop: boolean }
+export const defaultVisualOverlays: VisualOverlayPreferences = { donchian: false, window: 20, stop: false }
 const key = 'guiyi:newow:visual-overlays:v1'
 export const validDonchianWindow = (value: number): boolean => Number.isInteger(value) && value >= 5 && value <= 120
 export interface ChartAnnotationPreferences { pure: boolean; extrema: boolean; nineTurn: boolean }
-function readPreferences(): Partial<VisualOverlayPreferences & ChartAnnotationPreferences> {
+export const defaultChartAnnotations: ChartAnnotationPreferences = { pure: false, extrema: true, nineTurn: false }
+export const defaultNewowLayers = {
+  structure: true, actions: true, hints: true, breakouts: true, wicks: true,
+  trendTrack: true, oscillationTrack: true, comparisonBackground: true, detail: true,
+  priceLevels: true, channel: true,
+}
+export type NewowChartLayers = Record<keyof typeof defaultNewowLayers, boolean>
+function readPreferences(): Partial<VisualOverlayPreferences & ChartAnnotationPreferences & { layers: NewowChartLayers }> {
   try {
     const value = JSON.parse(globalThis.localStorage?.getItem(key) ?? 'null')
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
@@ -19,7 +27,15 @@ export function readChartAnnotationPreferences(): ChartAnnotationPreferences {
   const value = readPreferences()
   return { pure: value.pure === true, extrema: value.extrema !== false, nineTurn: value.nineTurn === true }
 }
-export function saveVisualOverlayPreferences(value: VisualOverlayPreferences | ChartAnnotationPreferences): void {
+export function readNewowLayers(): NewowChartLayers {
+  const stored = readPreferences().layers
+  const result = { ...defaultNewowLayers }
+  for (const key of Object.keys(result) as Array<keyof NewowChartLayers>) {
+    if (typeof stored?.[key] === 'boolean') result[key] = stored[key]
+  }
+  return result
+}
+export function saveVisualOverlayPreferences(value: Partial<VisualOverlayPreferences & ChartAnnotationPreferences & { layers: NewowChartLayers }>): void {
   try { globalThis.localStorage?.setItem(key, JSON.stringify({ ...readPreferences(), ...value })) }
   catch { /* storage can be disabled */ }
 }

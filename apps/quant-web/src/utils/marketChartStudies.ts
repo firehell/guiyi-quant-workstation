@@ -158,7 +158,7 @@ export function isEmaIndicator(id: MainIndicatorId): id is EmaIndicatorId {
 export function marketChartStudyRequest(
   identity: MarketChartStudyIdentity, indicators: readonly MarketStudySelection[], bars: readonly BarData[],
   canonicalRevision: string | null = null,
-): { query: MarketChartStudyQuery; ids: ChartStudyId[]; bars: BarData[]; key: string; truncatedBefore: boolean } | null {
+): { query: MarketChartStudyQuery; ids: ChartStudyId[]; bars: BarData[]; key: string; windowKey: string; truncatedBefore: boolean } | null {
   const ids = [...new Set(indicators.filter((id): id is ChartStudyId => Object.hasOwn(STUDIES, id)))].sort()
   if (!ids.length) return null
   const completed = bars.filter(bar => bar.confirmed !== false && (!bar.marketSource || bar.marketSource === 'canonical'))
@@ -175,11 +175,13 @@ export function marketChartStudyRequest(
     first: historical[0]!.time, last: historical.at(-1)!.time,
     count: historical.length, studies: ids.map(id => STUDIES[id]).join(','),
   }
+  const { studies, ...window } = query
+  const windowKey = JSON.stringify([window, canonicalRevision, historical.map(bar => [
+      bar.time, bar.trading_day, bar.physicalContract, bar.calculationSegmentId, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.sourceBarSha256,
+  ])])
   return {
     query, ids, bars: historical, truncatedBefore: completed.length > MARKET_CHART_STUDY_BAR_LIMIT,
-    key: JSON.stringify([query, canonicalRevision, historical.map(bar => [
-      bar.time, bar.trading_day, bar.physicalContract, bar.calculationSegmentId, bar.open, bar.high, bar.low, bar.close, bar.volume, bar.sourceBarSha256,
-    ])]),
+    windowKey, key: JSON.stringify([windowKey, studies]),
   }
 }
 

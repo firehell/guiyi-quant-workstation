@@ -22,10 +22,13 @@ const props = withDefaults(defineProps<{
   targetPrice?: string | null
   absorbPrice?: string | null
   referencePriceStatus?: string
+  referencePriceSource?: string
   afterMarket?: boolean
   marketFoundation?: boolean
   showReferencePrices?: boolean
   frequencyInWorkspace?: boolean
+  settingsOpen?: boolean
+  aiAvailable?: boolean
 }>(), {
   seriesKinds: () => ['actual_dominant', 'contract'],
   frequencies: () => MARKET_FREQUENCIES,
@@ -38,9 +41,10 @@ const emit = defineEmits<{
   select: [identity: MarketDetailIdentity]
   'contract-cleared': [identity: MarketDetailIdentity]
   'ai-analysis': []
+  settings: []
 }>()
 
-type AnalysisChoice = NewowStrategy | 'dual' | Extract<MarketDetailView, 'htdy' | 'subing' | 'free'>
+type AnalysisChoice = NewowStrategy | 'dual' | Extract<MarketDetailView, 'htdy' | 'free'>
 
 const views: readonly { value: AnalysisChoice; label: string }[] = [
   { value: 'trend', label: '趋势' },
@@ -49,7 +53,6 @@ const views: readonly { value: AnalysisChoice; label: string }[] = [
   { value: 'main_rise', label: '主升浪' },
   { value: 'free', label: '自由看盘' },
   { value: 'htdy', label: '火天大有' },
-  { value: 'subing', label: '苏冰预警' },
 ]
 const experimentOptions = [{value:'osc-test',label:'测试'}, {value:'osc-test2',label:'测试2'}, {value:'osc-test3',label:'测试3'}, {value:'osc-test4',label:'测试4'}, {value:'osc-test5',label:'测试5'}] as const
 function chooseTest(choice: MarketDetailIdentity['newowTest'] | 'main_rise') {
@@ -57,10 +60,10 @@ function chooseTest(choice: MarketDetailIdentity['newowTest'] | 'main_rise') {
   emit('select', { ...base, view: 'newow', strategy: choice === 'main_rise' ? 'main_rise' : 'oscillation', newowMode: undefined,
     newowSource: undefined, newowTest: choice === 'main_rise' ? undefined : choice, homeContext: undefined, focusBarEnd: undefined })
 }
-const activeChoice = computed<AnalysisChoice>(() => props.identity.view === 'newow'
+const activeChoice = computed(() => props.identity.view === 'newow'
   ? props.identity.newowMode === 'dual' ? 'dual' : props.identity.strategy ?? 'trend'
   : props.identity.view === 'trend' ? 'trend' : props.identity.view)
-const showFrequencyControls = computed(() => !props.frequencyInWorkspace && ['newow', 'subing', 'htdy', 'free'].includes(props.identity.view))
+const showFrequencyControls = computed(() => !props.frequencyInWorkspace && ['newow', 'htdy', 'free'].includes(props.identity.view))
 
 const symbol = ref(props.identity.symbol)
 const contract = ref(props.identity.contract ?? '')
@@ -91,7 +94,7 @@ function chooseNewowReference() {
   const base = resolveViewSwitchIdentity('newow', props.identity.symbol, props.identity, props.restore)
   const mode = workstationNewowMode()
   emit('select', { ...base, newowSource: 'after-market', newowTest: undefined,
-    strategy: mode === 'oscillation' ? 'oscillation' : 'trend',
+    strategy: mode === 'dual' ? 'trend' : mode,
     newowMode: mode === 'dual' ? 'dual' : undefined, homeContext: undefined, focusBarEnd: undefined })
 }
 
@@ -114,6 +117,7 @@ function chooseSymbol(nextValue = symbol.value) {
       symbol: nextSymbol,
       seriesKind: 'actual_dominant',
       frequency: props.identity.frequency,
+      showSubingAlerts: props.identity.showSubingAlerts,
     })
     return
   }
@@ -129,7 +133,7 @@ defineExpose({ selectSymbol: chooseSymbol })
   <nav class="detail-view-nav" aria-label="分析视角" data-detail-section="view-nav">
     <div class="detail-view-nav__row">
       <div class="detail-view-nav__views" role="tablist" aria-label="分析选项">
-        <button v-for="view in views.filter(view => ['free', 'htdy', 'subing'].includes(view.value))" :key="view.value"
+        <button v-for="view in views.filter(view => ['free', 'htdy'].includes(view.value))" :key="view.value"
           type="button" role="tab" :aria-selected="activeChoice === view.value"
           :class="{ 'is-active': activeChoice === view.value }" @click="chooseView(view.value)">{{ view.label }}</button>
         <button type="button" role="tab" :aria-selected="identity.view === 'newow'"
@@ -137,8 +141,9 @@ defineExpose({ selectSymbol: chooseSymbol })
       </div>
       <div class="detail-view-nav__display"><slot name="display-controls" /></div>
     </div>
-    <div v-if="identity.view === 'newow'" class="detail-view-nav__views" aria-label="牛哇策略" :role="afterMarket ? 'group' : 'tablist'">
-      <template v-for="view in views.filter(view => ['oscillation', 'trend', 'dual'].includes(view.value) || (marketFoundation && view.value === 'main_rise'))" :key="view.value"><button
+    <div v-if="identity.view === 'newow'" class="detail-view-nav__strategy-row">
+      <div class="detail-view-nav__views" aria-label="牛哇策略" :role="afterMarket ? 'group' : 'tablist'">
+      <template v-for="view in views.filter(view => ['oscillation', 'trend', 'dual'].includes(view.value) || ((afterMarket || marketFoundation) && view.value === 'main_rise'))" :key="view.value"><button
         type="button"
         :role="afterMarket ? undefined : 'tab'"
         :aria-pressed="afterMarket ? activeChoice === view.value : undefined"
@@ -148,13 +153,18 @@ defineExpose({ selectSymbol: chooseSymbol })
       >{{ afterMarket || view.value === 'dual' ? view.label : view.label + '策略' }}</button>
       <span v-if="view.value === 'dual'" id="newow-strategy-test-anchor">
         <details v-if="!afterMarket && identity.view !== 'newow'" class="newow-test-menu"><summary aria-label="牛哇T策略">T ▾</summary><div class="nav-test-options"><button v-for="option in experimentOptions" :key="option.value" type="button" @click="chooseTest(option.value)">{{ option.label }}</button><button type="button" @click="chooseTest('main_rise')">主升浪</button></div></details>
-      </span>
-      <button v-if="!afterMarket && view.value === 'dual'" type="button" class="detail-view-nav__ai" @click="openAiAnalysis">AI分析</button></template>
+      </span></template>
+      </div>
+      <div class="detail-view-nav__actions">
+        <button v-if="aiAvailable ?? !afterMarket" class="detail-view-nav__ai" type="button" aria-haspopup="dialog" @click="openAiAnalysis">AI分析</button>
+        <button v-if="afterMarket" type="button" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')">设置</button>
+      </div>
     </div>
 
     <DetailChartToolbar v-if="showFrequencyControls" :identity="identity"
       :frequencies="identity.view === 'newow' ? newowFrequencies : frequencies" :show-reference-prices="showReferencePrices"
-      :target-price="targetPrice" :absorb-price="absorbPrice" :status="referencePriceStatus" @select="chooseFrequency" />
+      :target-price="targetPrice" :absorb-price="absorbPrice" :status="referencePriceStatus"
+      :reference-price-source="referencePriceSource" @select="chooseFrequency" />
   </nav>
 </template>
 
@@ -167,6 +177,12 @@ defineExpose({ selectSymbol: chooseSymbol })
 .detail-view-nav { display: grid; gap: var(--gy-space-2); padding: var(--gy-space-2) 0; border-bottom: 1px solid var(--gy-border-subtle); }
 .detail-view-nav__row, .detail-view-nav__display { display: flex; align-items: center; gap: var(--gy-space-2); min-width: 0; }
 .detail-view-nav__display { margin-inline-start: auto; flex-wrap: wrap; }
+.detail-view-nav__strategy-row, .detail-view-nav__actions { display: flex; align-items: center; gap: var(--gy-space-2); }
+.detail-view-nav__strategy-row { flex-wrap: wrap; }
+.detail-view-nav__actions { margin-inline-start: var(--gy-space-2); }
+.detail-view-nav .detail-view-nav__actions button { border-color: var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); }
+.detail-view-nav .detail-view-nav__actions .detail-view-nav__ai { color: var(--gy-link); background: var(--gy-detail-accent-soft); }
+.detail-view-nav .detail-view-nav__actions button:hover { background: var(--gy-bg-hover); }
 .detail-view-nav__views,
 .detail-view-nav__group { display: flex; align-items: center; gap: var(--gy-space-1); min-width: 0; overflow-x: auto; }
 .detail-view-nav button,

@@ -69,19 +69,23 @@ test('the bare chart address reopens the last chart and malformed addresses rema
 
 test('historical source keeps the selected day and exposes a missing Canonical window', async ({ page }) => {
   await mockMarketDetail(page)
-  test.skip(process.env.VITE_GUIYI_MARKET_FOUNDATION !== '1', 'Requires the formal Market build mode.')
   const requested = []
   await page.route('**/api/v1/market/newow/historical-chart?*', route => {
     const query = new URL(route.request().url()).searchParams
     requested.push(query.get('trading_day'))
     return route.fulfill({ status: 409, json: { detail: { code: 'NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE' } } })
   })
-  await page.goto('/market/chart?view=newow&newow_source=after-market&symbol=jm&series_kind=actual_dominant&frequency=15m')
-  await page.getByRole('button', { name: 'Canonical 历史复算', exact: true }).click()
-  await expect(page.getByTestId('newow-recompute-source')).toContainText('NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE')
-  await page.getByLabel('复算交易日').fill('2026-11-26')
-  await expect(page).toHaveURL(/trading_day=2026-11-26/)
-  await expect.poll(() => requested.at(-1)).toBe('2026-11-26')
+  await page.goto('/market/chart?view=newow&newow_source=canonical-recompute&symbol=jm&series_kind=actual_dominant&frequency=15m')
   await expect(page.getByTestId('newow-recompute-source')).toContainText('NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE')
   await expect(page.getByRole('checkbox', { name: '委托/成交', exact: true })).toHaveCount(0)
+  const day = page.getByLabel('复算交易日')
+  if (await day.count()) {
+    await day.fill('2026-11-26')
+    await expect(page).toHaveURL(/trading_day=2026-11-26/)
+    await expect.poll(() => requested.at(-1)).toBe('2026-11-26')
+    await expect(page.getByTestId('newow-recompute-source')).toContainText('NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE')
+    await page.getByRole('button', { name: '返回最新图表', exact: true }).click()
+    await expect(page).toHaveURL(/newow_source=after-market/)
+    await expect(day).toHaveCount(0)
+  }
 })

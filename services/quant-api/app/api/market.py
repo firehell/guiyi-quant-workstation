@@ -145,7 +145,10 @@ def canonical_market_bars_page(
         ) from exc
     except MarketDataError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
-    include_source_hash = getattr(http_request.app.state, "market_foundation_reference_sessions", None) is not None
+    include_source_hash = (
+        getattr(http_request.app.state, "market_foundation_reference_sessions", None) is not None
+        or getattr(http_request.app.state, "develop_canonical_chart_readonly", False)
+    )
     return MarketBarsPageResponse(
         request=dict(result.request_identity),
         bars=[

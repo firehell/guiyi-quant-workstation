@@ -3,7 +3,7 @@ import { candidatePreview } from '../utils/candidatePreview.ts'
 import {
   marketChartStudyBaseExpired, marketChartStudyIssue, marketChartStudyRequest, marketChartStudyTailRequest,
   projectMarketChartStudyDisplay, projectMarketChartStudyTail,
-  type MarketChartStudyContext, type MarketChartStudyDisplay, type MarketChartStudyIssue,
+  type MarketChartStudyContext, type MarketChartStudyDemand, type MarketChartStudyDisplay, type MarketChartStudyIssue,
   type MarketChartStudyPreview, type MarketChartStudyTailDemand, type MarketStudySelection,
 } from '../utils/marketChartStudies.ts'
 import type { BarData } from '../types/market.ts'
@@ -26,8 +26,12 @@ export function useMarketChartStudies(
     if (!market || candidatePreview.enabled || market.revisionPending.value) return null
     return marketChartStudyRequest(market.identity, selection(), bars(), market.revision.value)
   })
-  const history = shallowRef<{ key: string; display: MarketChartStudyDisplay } | null>(null)
-  const canonical = computed(() => history.value?.key === demand.value?.key ? history.value?.display ?? null : null)
+  const history = shallowRef<{ demand: MarketChartStudyDemand; display: MarketChartStudyDisplay } | null>(null)
+  const compatibleHistory = computed(() => {
+    const saved = history.value
+    return saved && saved.demand.windowKey === demand.value?.windowKey ? saved : null
+  })
+  const canonical = computed(() => compatibleHistory.value?.display ?? null)
   const canonicalIssue = shallowRef<MarketChartStudyIssue | null>(null)
   const baseRefresh = ref(0)
   const baseLoading = ref(false)
@@ -42,7 +46,7 @@ export function useMarketChartStudies(
       recoveredBase = null
       return
     }
-    if (history.value?.key !== current.key) history.value = null
+    if (!compatibleHistory.value) history.value = null
     if (!isVisible || current.query.series_kind === 'continuous') return
     const controller = new AbortController()
     const isCurrent = () => !controller.signal.aborted && visible.value && demand.value?.key === current.key
@@ -54,11 +58,11 @@ export function useMarketChartStudies(
       const payload = await getMarketChartStudyDisplay(current.query, controller.signal)
       if (!isCurrent()) return
       const display = projectMarketChartStudyDisplay(payload, current)
-      history.value = display ? { key: current.key, display } : null
+      history.value = display ? { demand: current, display } : null
     } catch (error) {
       if (isCurrent()) {
         canonicalIssue.value = marketChartStudyIssue(error)
-        if (history.value?.key !== current.key) history.value = null
+        if (!compatibleHistory.value) history.value = null
       }
     } finally {
       if (isCurrent()) baseLoading.value = false
@@ -67,8 +71,10 @@ export function useMarketChartStudies(
 
   const wanted = computed(() => {
     const market = context()
-    if (!demand.value || !canonical.value || !market?.allowTail || !visible.value || baseLoading.value) return null
-    return marketChartStudyTailRequest(demand.value, canonical.value, bars(), market.allowCompleted.value, market.active.value)
+    const saved = compatibleHistory.value
+    if (!saved || !market?.allowTail || !visible.value
+      || (baseLoading.value && saved.demand.key === demand.value?.key)) return null
+    return marketChartStudyTailRequest(saved.demand, saved.display, bars(), market.allowCompleted.value, market.active.value)
   })
   const completedResult = shallowRef<{ demand: MarketChartStudyTailDemand; display: MarketChartStudyDisplay } | null>(null)
   const previewResult = shallowRef<{ key: string; value: MarketChartStudyPreview } | null>(null)
