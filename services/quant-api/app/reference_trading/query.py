@@ -90,6 +90,14 @@ def _instant(value: object) -> datetime | None:
     return result
 
 
+def _presentation_snapshot_window(snapshot_token: str, through: date, cutoff: datetime | None) -> tuple[date, date]:
+    """Verify the read bound while retaining the signed window for snapshot identity."""
+    saved = _decode(snapshot_token, kind="snapshot")
+    saved_since, saved_through = _day(saved.get("since")), _day(saved.get("through"))
+    if through > saved_through or cutoff != _instant(saved.get("cutoff")):
+        raise QueryConflict("SNAPSHOT_CONFLICT")
+    return saved_since, saved_through
+
 class HistoricalReferenceQuery:
     def __init__(self, session_factory, *, market_scope: bool = False) -> None:
         self._factory = session_factory
@@ -507,8 +515,11 @@ class HistoricalReferenceQuery:
             strategy = stream.strategy_code.replace("-", "_").removeprefix("newow_")
             if stream.recording_mode != "historical_replay" or strategy not in {"trend", "oscillation", "main_rise"}:
                 return []
-            snapshot, _, _ = self._snapshot(session, stream, since=since, through=through,
-                                           cutoff=cutoff, encoded=snapshot_token)
+            saved_since, saved_through = _presentation_snapshot_window(snapshot_token, through, cutoff)
+            snapshot, _, _ = self._snapshot(
+                session, stream, since=saved_since, through=saved_through,
+                cutoff=cutoff, encoded=snapshot_token,
+            )
             action, trade = ReferenceActionRow, ReferenceTradeRow
             matches = session.execute(select(
                 action.source_action_id.label("exit_signal_id"), trade.exit_bar_end, trade.physical_contract,
@@ -753,10 +764,7 @@ class HistoricalReferenceQuery:
         self._window(since, through, cutoff)
         if type(input_count) is not int or input_count <= 0:
             raise QueryConflict("QUERY_INVALID")
-        saved = _decode(snapshot_token, kind="snapshot")
-        saved_since, saved_through = _day(saved.get("since")), _day(saved.get("through"))
-        if through > saved_through or cutoff != _instant(saved.get("cutoff")):
-            raise QueryConflict("SNAPSHOT_CONFLICT")
+        saved_since, saved_through = _presentation_snapshot_window(snapshot_token, through, cutoff)
         count = 0
 
         def check():
@@ -885,10 +893,7 @@ class HistoricalReferenceQuery:
                 or bar_from > bar_through
         ):
             raise QueryConflict("QUERY_INVALID")
-        saved = _decode(snapshot_token, kind="snapshot")
-        saved_since, saved_through = _day(saved.get("since")), _day(saved.get("through"))
-        if through > saved_through or cutoff != _instant(saved.get("cutoff")):
-            raise QueryConflict("SNAPSHOT_CONFLICT")
+        saved_since, saved_through = _presentation_snapshot_window(snapshot_token, through, cutoff)
         result = {kind: [] for kind in kinds}
         daily = {}
         count = 0
