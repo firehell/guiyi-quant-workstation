@@ -45,6 +45,7 @@ import { getMarketAfterClosePresentation } from '@/api/referenceTrading'
 import { archiveCoversRecomputeBars, archiveMatchesRecompute, projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import type { MarketAfterClosePresentation, MarketAfterCloseReference } from '@/types/referenceTrading'
 import NewowMarketReferencePanel from '@/components/market/detail/newow/NewowMarketReferencePanel.vue'
+import NewowMinuteWorkspace from '@/components/market/detail/newow/NewowMinuteWorkspace.vue'
 import NewowProductWorkspace from '@/components/market/detail/newow/NewowProductWorkspace.vue'
 import NewowAiAnalysisDialog from '@/components/market/detail/newow/NewowAiAnalysisDialog.vue'
 import type { AiCombo } from '@/api/newowAiAnalysis'
@@ -75,6 +76,7 @@ const seriesPreferenceMigrated = ref(false)
 const preferences = ref(loadMarketDetailPreferences(undefined, () => { seriesPreferenceMigrated.value = true }))
 if (seriesPreferenceMigrated.value) saveMarketDetailPreferences(preferences.value)
 const workspaceVisible = ref(true)
+const minuteView = ref(false)
 const contractsOpen = ref(false)
 const productSelector = ref<InstanceType<typeof ProductSelector> | null>(null)
 const controller = useMarketDetailController({ routeQuery: () => ({ ...route.query }) })
@@ -97,6 +99,15 @@ function resetNewowSettings() {
   chartOverlays.value = { ...defaultVisualOverlays }
   newowLayers.value = { ...defaultNewowLayers }
 }
+const minuteIdentity = computed(() => {
+  const id = explicitIdentity.value
+  if (!id || id.view !== 'newow') return null
+  if (!historyMode.value) return id
+  const source = historical.window.value
+  const contract = source?.bars.at(-1)?.physicalContract
+  if (!source || !contract) return null
+  return { ...id, newowTradingDay: source.evidence.trading_day, seriesKind: 'contract' as const, contract }
+})
 const chartBars = computed(() => historyMode.value ? historical.window.value?.bars ?? [] : controller.bars.value)
 const historicalMutation = computed(() => ({ kind: 'replace' as const, bars: chartBars.value }))
 const chartStudyContext = computed(() => {
@@ -484,6 +495,7 @@ const identityKey = computed(() => {
     ? [identity.view, identity.symbol, identity.strategy ?? '', identity.newowMode ?? '', identity.newowTest ?? '', identity.newowSource ?? '', identity.newowTradingDay ?? '', identity.newowRevision ?? '', identity.seriesKind, identity.contract ?? '', identity.frequency].join(':')
     : 'invalid'
 })
+watch(identityKey, () => { minuteView.value = false }, { flush: 'sync' })
 watch(identityKey, chartSession.restoreInspectionCursor, { flush: 'post' })
 let activationGeneration = 0
 let activatedIdentity: MarketDetailIdentity | null = null
@@ -525,6 +537,7 @@ function switchNewowToOpenFrequency() {
 }
 
 function selectIdentity(identity: MarketDetailIdentity) {
+  minuteView.value = false
   migrationNotice.value = null
   if (identity.view === 'newow') {
     if (identity.newowRevision && (identity.symbol !== explicitIdentity.value?.symbol || identity.frequency !== explicitIdentity.value?.frequency
@@ -606,6 +619,7 @@ function resolveFocus(focusBarEnd: string) {
 }
 
 function openHistory() {
+  minuteView.value = false
   const view = explicitIdentity.value?.view
   if (view === 'newow') newowWorkspace.value?.openHistory()
 }
@@ -706,8 +720,12 @@ onUnmounted(() => chartSession.dispose())
         @settings="settingsOpen = true"
       >
         <template #display-controls>
+          <div v-if="isNewowView" class="chart-navigation" role="group" aria-label="牛哇图表类型">
+            <button type="button" :aria-pressed="!minuteView" @click="minuteView = false">K线</button>
+            <button type="button" :aria-pressed="minuteView" @click="minuteView = true">分时</button>
+          </div>
           <label v-if="!historyMode && !pureNewow" class="execution-toggle"><input v-model="showExecutions" type="checkbox"> 委托/成交</label>
-          <div v-if="isWorkspacePreview" class="chart-navigation" role="group" aria-label="图表视窗">
+          <div v-if="isWorkspacePreview && !minuteView" class="chart-navigation" role="group" aria-label="图表视窗">
             <button type="button" :disabled="!chartBars.length" @click="chartSession.zoom('out')">缩小</button>
             <button type="button" :disabled="!chartBars.length" @click="chartSession.zoom('in')">放大</button>
             <button type="button" :disabled="!chartBars.length" @click="chartSession.scrollToLatest()">回到最新</button>
@@ -721,7 +739,10 @@ onUnmounted(() => chartSession.dispose())
         :track-controls="usingCanonicalChart"
         @close="settingsOpen = false" @reset="resetNewowSettings" />
         <p v-if="migrationNotice" class="market-detail-page__notice" data-testid="market-detail-migration-notice" role="status">{{ migrationNotice }}</p>
-        <MarketChartDesk :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
+        <NewowMinuteWorkspace v-if="minuteView && minuteIdentity" :identity="minuteIdentity"
+          :as-of="historyMode ? historical.window.value?.evidence.cutoff : candidatePreview.enabled ? candidatePreview.asOf : newowHistoricalAsOf" />
+        <p v-else-if="minuteView" role="status">{{ historical.error.value ?? '正在核对复算交易日、合约与截止时间…' }}</p>
+        <MarketChartDesk v-show="!minuteView" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
           :preferences="{ chart: preferences, workstation: workstationLayers }"
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
@@ -981,6 +1002,7 @@ onUnmounted(() => chartSession.dispose())
 
 .chart-navigation { display: flex; gap: 4px; }
 .chart-navigation button { padding: 4px 8px; border: 1px solid var(--gy-border); border-radius: 4px; background: var(--gy-bg-panel); color: inherit; font: inherit; white-space: nowrap; }
+.chart-navigation button[aria-pressed="true"] { color: var(--gy-text-on-accent); background: var(--gy-accent); }
 .chart-navigation button:not(:disabled) { cursor: pointer; }
 
 .market-detail-page > :deep(.market-navigation) {

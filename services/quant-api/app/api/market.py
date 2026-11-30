@@ -41,6 +41,8 @@ from app.market_data.domain import (
     parse_rfc3339_instant,
 )
 from app.market_data.market_data_service import MarketDataError
+from app.market_data.aggregation import AggregationError, expected_intraday_ends
+from app.market_data.catalog import CatalogError
 from app.market_data.market_home_overview import MarketHomeOverviewError
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
@@ -82,6 +84,33 @@ def market_home_overview(
         return conditional_json(request, value.model_dump(mode="json"))
     except MarketHomeOverviewError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+
+
+@router.get("/minute-session")
+def market_minute_session(
+    request: Request,
+    trading_day: date,
+    symbol: str = Query(..., pattern=r"^[a-z]{1,8}$"),
+    session: Session = Depends(get_db),
+) -> dict:
+    """Expose the same Calendar and (start, end] windows that own the 1m Bars."""
+    market = build_market_data_service(session)
+    try:
+        calendar = market.calendar_day_facts(symbol=symbol, since=trading_day, through=trading_day)
+        if calendar != ((trading_day, True),):
+            raise MarketDataError("TRADING_DAY_UNAVAILABLE")
+        windows = market.session_windows(symbol=symbol, trading_day=trading_day)
+        expected_intraday_ends(windows, BarFrequency.M1)
+        cutoff = getattr(request.state, "candidate_preview_as_of", None)
+        if cutoff and windows[0].start >= cutoff:
+            raise MarketDataError("TRADING_DAY_UNAVAILABLE")
+        previous = market.previous_trading_day(symbol, trading_day)
+    except (MarketDataError, CatalogError, AggregationError) as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+    return {
+        "symbol": symbol, "trading_day": trading_day, "previous_trading_day": previous,
+        "windows": [{"start": window.start, "end": window.end} for window in windows],
+    }
 
 
 @router.get("/bars/page", response_model=MarketBarsPageResponse)

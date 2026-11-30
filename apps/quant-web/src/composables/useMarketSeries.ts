@@ -683,12 +683,12 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     }
   }
 
-  async function replaceSeries(nextIdentity: MarketSeriesIdentity): Promise<void> {
+  async function replaceSeries(nextIdentity: MarketSeriesIdentity, snapshot?: { before: string }): Promise<void> {
     const requestGeneration = resetSeriesState(nextIdentity)
     loadingInitial.value = true
     const signal = reads.signal
     try {
-      const page = await fetchPage(toPageRequest(nextIdentity), signal)
+      const page = await fetchPage(toPageRequest(nextIdentity, snapshot?.before), signal)
       if (!isCurrentGeneration(requestGeneration, generation)) return
       const merged = mergeInitialPage(page)
       canonicalBars = merged.bars
@@ -696,7 +696,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       nextBefore.value = merged.nextBefore
       canonicalCoverage.value = loadedCanonicalCoverage(canonicalBars)
       publishMerged({ kind: 'replace' })
-      void connectFromState(requestGeneration, nextIdentity)
+      if (!snapshot) void connectFromState(requestGeneration, nextIdentity)
     } catch (error) {
       if (!signal.aborted && isCurrentGeneration(requestGeneration, generation)) throw error
     } finally {

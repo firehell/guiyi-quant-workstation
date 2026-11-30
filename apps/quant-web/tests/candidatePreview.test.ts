@@ -19,6 +19,7 @@ test('candidate clock keeps the exact cutoff while formal and weekly clocks reta
 test('proxy allows exact GET resources only, never encoded paths or WS', async () => {
   const { previewTarget } = await import('../previewProxy.ts')
   assert.equal(previewTarget('GET', '/api/v1/market/bars/page?symbol=rb'), 'http://127.0.0.1:8010')
+  assert.equal(previewTarget('GET', '/api/v1/market/minute-session?symbol=ag&trading_day=2026-09-03'), 'http://127.0.0.1:8010')
   assert.equal(previewTarget('GET', '/api/v1/market/newow/product-capabilities'), 'http://127.0.0.1:8010')
   const aiPath = '/api/v1/market/newow/ai-analysis?product=rb'
   assert.equal(previewTarget('GET', aiPath), 'http://127.0.0.1:8010')
