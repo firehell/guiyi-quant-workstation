@@ -213,30 +213,39 @@ test('execution layer diagnostics report the Paper fill and clear it when hidden
   await expect(diagnostics).not.toContainText('fixture-paper:JM2601:')
 })
 
-test('research marker diagnostics report the published run and omit mismatched frozen inputs', async ({ page }) => {
+test('workstation chart keeps published research inputs in the archive', async ({ page }) => {
   await fixtures(page, { live: false })
   const frozen = { ...detailBar('jm', 110), frequency: '15m', completed: true }
   const decision = { decision_id: 'qualified-decision', action: 'BUILD', frequency: '15m', signal_bar_end: frozen.bar_end, bar: frozen }
-  await page.route('**/api/v1/newow/backtests/latest?*', route => route.fulfill({ json: {
-    result: {
-      run_id: 'published-run', as_of_trading_day: '2026-09-03', qualification: 'QUALIFIED',
-      manifest: { physical_contract: 'JM2601', formula_versions: ['published-formula'] },
-      summary: { result_kind: 'reference_only', decisions: [
-        decision, { ...decision, decision_id: 'wrong-source', bar: { ...frozen, close: 999 } },
-      ] },
-    },
-    last_attempt: null,
-  } }))
+  const archiveRequests = []
+  await page.route('**/api/v1/newow/backtests/latest?*', route => {
+    archiveRequests.push(new URL(route.request().url()))
+    return route.fulfill({ json: {
+      result: {
+        run_id: 'published-run', as_of_trading_day: '2026-09-03', finished_at: at, qualification: 'QUALIFIED',
+        manifest: { physical_contract: 'JM2601', formula_versions: ['published-formula'] },
+        summary: { result_kind: 'reference_only', decisions: [
+          decision, { ...decision, decision_id: 'different-frozen-input', bar: { ...frozen, close: 999 } },
+        ] },
+      },
+      last_attempt: null,
+    } })
+  })
   await page.goto('/market/chart?view=newow&newow_source=after-market&symbol=jm&series_kind=actual_dominant&frequency=15m')
   const chart = page.getByTestId('kline-shell')
-  await expect(chart).toHaveAttribute('data-rendered-marker-ids', 'qualified-decision')
-  const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
-  await diagnostics.getByText('图层诊断', { exact: true }).click()
-  const source = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'research_actions · 就绪' })
-  await source.locator('summary').click()
-  await expect(source).toContainText('published-run')
-  await expect(source).toContainText('published-formula')
-  await expect(source).toContainText(frozen.bar_end)
+  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+  await expect(chart).toHaveAttribute('data-rendered-marker-ids', '')
+  expect(archiveRequests).toHaveLength(0)
+  await page.getByRole('link', { name: '牛哇历史实验 P3/P4', exact: true }).click()
+  await expect(page).toHaveURL(/backtests\?.*view=archive/)
+  await expect(page.getByTestId('newow-backtest-identity')).toContainText('JM2601')
+  expect(archiveRequests.at(-1).searchParams.get('frequency')).toBe('15m')
+  const frozenSlices = page.getByRole('button', { name: '冻结行情切片' })
+  await expect(frozenSlices).toHaveCount(2)
+  await frozenSlices.last().click()
+  const isolatedInput = page.getByLabel('冻结参考输入')
+  await expect(isolatedInput).toContainText('Run published-run')
+  await expect(isolatedInput).toContainText('"close": 999')
 })
 
 test('operations separates SimNow and Paper and restores the watchlist from the held contract', async ({ page }) => {
@@ -303,37 +312,12 @@ test('SuBing research navigation shows only the shared portfolio', async ({ page
   await expect(page.getByRole('heading', { name: '页面不存在' })).toBeVisible()
 })
 
-test('strategy and indicator changes preserve a panned chart, requests Paper fill coordinates and frozen research', async ({ page }) => {
+test('strategy and indicator changes preserve a panned chart, requests and Paper fill coordinates', async ({ page }) => {
   const { requests } = await fixtures(page, { paperFill: true })
   await chartProbe(page)
   const calls = []
   page.on('request', request => {
     if (new URL(request.url()).pathname.startsWith('/api/')) calls.push(request.method())
-  })
-  let releaseTrend
-  const trendReady = new Promise(resolve => { releaseTrend = resolve })
-  let trendRequested = false
-  let replacePublication = false
-  const frozen = {
-    decision_id: 'ref-1', action: 'BUILD', frequency: '15m', signal_bar_end: fillTime,
-    bar: { ...detailBar('jm', 110), frequency: '15m', completed: true },
-  }
-  const differentSnapshot = {
-    ...frozen, decision_id: 'ref-from-different-snapshot',
-    bar: { ...frozen.bar, close: 999 },
-  }
-  const result = run => ({ run_id: run, as_of_trading_day: '2026-09-03', finished_at: at,
-    qualification: 'QUALIFIED', manifest: { physical_contract: 'JM2601' },
-    summary: { result_kind: 'reference_only', decisions: [frozen, differentSnapshot] } })
-  await page.route('**/api/v1/newow/backtests/latest?*', async route => {
-    const strategy = new URL(route.request().url()).searchParams.get('strategy')
-    if (strategy === 'trend' && !trendRequested) {
-      trendRequested = true
-      await trendReady
-    }
-    if (strategy === 'dual_fusion') return route.fulfill({ status: 503, json: {} })
-    try { await route.fulfill({ json: { result: result(replacePublication ? 'new-publication' : strategy), last_attempt: null } }) }
-    catch { /* The obsolete request may already have been cancelled by the browser. */ }
   })
   await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
   const canvas = page.locator('.tv-lightweight-charts').first()
@@ -378,19 +362,7 @@ test('strategy and indicator changes preserve a panned chart, requests Paper fil
   await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await page.getByRole('tab', { name: '牛哇参考' }).click()
-  await expect.poll(() => trendRequested).toBe(true)
-  await page.getByRole('button', { name: '震荡', exact: true }).click()
-  await expect(page.getByTestId('newow-backtest-identity')).toContainText('数据截至交易日 2026-09-03')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '1')
-  releaseTrend()
-  const frozenSlices = page.getByRole('button', { name: '冻结行情切片' })
-  await expect(frozenSlices).toHaveCount(2)
-  await frozenSlices.last().click()
-  const isolatedInput = page.getByLabel('冻结参考输入')
-  await expect(isolatedInput).toContainText('Run oscillation')
-  await expect(isolatedInput).toContainText('"close": 999')
   await page.getByRole('button', { name: '双策略', exact: true }).click()
-  await expect(page.getByText('回测结果读取失败，请刷新重试。')).toBeVisible()
   await expect(canvas).toBeVisible()
   await page.getByRole('tab', { name: '自由看盘' }).click()
   await expect(page.locator('[data-detail-workspace="free"]')).toBeVisible()
@@ -425,20 +397,6 @@ test('strategy and indicator changes preserve a panned chart, requests Paper fil
   await expect(page).toHaveURL(/contract=RB2601/)
   await expect.poll(async () => (await reading(page)).points).toEqual([])
   await expect(page.getByRole('region', { name: '只读委托与成交' }).locator('li')).toHaveCount(0)
-  await page.getByRole('link', { name: '研究中心', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '牛哇盘后与固定回测' })).toBeVisible()
-  await page.getByRole('combobox', { name: '周期', exact: true }).selectOption('15m')
-  const referenceLink = page.getByRole('link', { name: '在行情中查看' })
-  await expect(referenceLink).toHaveAttribute('href', /contract=JM2601.*frequency=15m.*reference_run=trend/)
-  const pinnedRoute = await referenceLink.getAttribute('href')
-  await referenceLink.click()
-  await expect(page.getByTestId('newow-backtest-identity')).toContainText('JM2601')
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '1')
-  replacePublication = true
-  await page.reload()
-  await expect(page).toHaveURL(pinnedRoute)
-  await expect(page.getByText('该研究 Run 已无法通过当前发布入口核对，行情保留。')).toBeVisible()
-  await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-research-marker-count', '0')
   await page.getByRole('link', { name: '研究中心', exact: true }).click()
   await page.getByRole('link', { name: '苏冰独立量化回放' }).click()
   await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
