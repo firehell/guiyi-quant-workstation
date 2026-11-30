@@ -398,6 +398,18 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 
 仅当旧拓扑已经局部停用、schema仍0050且没有新registry/观察基线/owner/安装preimage时，`python -m app.runtime_bootstrap recover-readback --output <absolute-plan>`冻结有限恢复计划；`recover-legacy --plan <absolute-plan>`重新校验后恢复原loaded Web启用状态和原空闲日历服务，不kickstart。原未知journal按原字节保留，失败恢复attempt禁止盲重试；恢复终态通过后另生成新的拓扑计划。该入口不处理已经迁移、安装或候选发送过的未知结果。
 
+
+### Plus 回测包增量与补跑
+
+正式 Tick V2 盘后归档通过后，以当天已验证的主力映射和完整分钟端点执行 Plus 包增量。
+验证暂存包后，在回测任务空闲时原子切换，保留同级 `.guiyi-plus-previous`。
+`plus_bundle` 单独记录在盘后任务输出中。补跑从现役盘后发布目录使用同一经验证的 Market 环境，
+先只读预案，再用 `--apply` 执行。
+
+```bash
+services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM-DD
+```
+
 ### 休市窗口整组发布
 
 现役 57 品种 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行

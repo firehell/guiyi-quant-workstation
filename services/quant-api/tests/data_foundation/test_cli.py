@@ -204,6 +204,7 @@ def test_data_parser_exposes_only_active_user_commands() -> None:
         "refresh",
         "audit",
         "after-market",
+        "update-plus-bundle",
         "weekly-audit",
         "session-anchor-repair",
         "contract-warmup",
