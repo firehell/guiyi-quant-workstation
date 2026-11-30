@@ -94,6 +94,10 @@ umask 077
 
 ### 已启用行情工作站的 API/Web 配置与交接
 
+研究 worker 与本地模型使用独立的 `workstation-research.json`。把锁定的 worker 和验收过的模型放在发布树外的版本化目录，
+用 `python -I -B -m app.api.workstation_settings install-research --source "$PRIVATE_JSON"` 安装。worker 路径成组提交，
+推理执行器、权重及其 SHA-256 一起提交。清理检查读取此配置中的路径和实际目标，仍有依赖时保留该发布树。
+
 正式 API 从当前用户的 `~/Library/Application Support/GuiyiQuant/workstation-api.json` 读取专用设置。
 配置目录权限为 0700，文件权限为 0600，文件和路径必须由当前用户安全持有。JSON 对象支持四项 Plus 设置
 `GUIYI_BACKTEST_PLUS_PYTHON`、`GUIYI_BACKTEST_PLUS_BUNDLE`、`GUIYI_BACKTEST_PLUS_COST_PROFILE`、`RQSDK_LICENSE`，

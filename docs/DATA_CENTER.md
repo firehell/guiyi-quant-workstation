@@ -889,6 +889,10 @@ MetadataSynchronizer.capture_current_day，冻结 snapshot 和经过共享 exact
 不改历史 Canonical、不将 Redis 映射晋升 Catalog，也不调用或放宽 failed/interrupted recovery CLI Gate。
 RQData 尚未发布下一交易日主力或 capture 异常属于真实 source 失败证据，不能依据单元测试判定已可用。
 
+Tick Feed 已持有当日正式订阅快照、且集合内暂无交易时段时，可在权威 Session 开始前 30 秒内预订阅同交易日的现有 rank1 通道。
+运行日志逐合约记录本地订阅尝试时刻与各 Session 首笔有效 Tick 的接收、来源时间和基线判定。
+首个 Session 开头，首分钟内的零累计成交量且零或缺失累计额，可用作差分基线。首笔较晚且累计量已非零时保留缺口。
+
 日切 state 保存在 `~/Library/Application Support/GuiyiQuant/`。旧 Bar 源、原 58 品种 Tick 和当前 57 品种 Tick
 分别使用 `market-day-metadata-preparation.json`、`market-day-metadata-preparation-tick.json` 和
 `market-day-metadata-preparation-tick-57.json`。这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、

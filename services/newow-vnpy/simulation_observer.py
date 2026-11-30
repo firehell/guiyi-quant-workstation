@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 import fcntl
 from importlib.metadata import version
+import json
 import os
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -18,7 +19,8 @@ import psycopg
 
 from app.simulation_center.config import ObserverConfig, read_config
 from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
-from app.simulation_center.store import Writer
+from app.private_settings import read_private_settings_content
+from app.simulation_center.store import Writer, preflight_writer
 from guiyi_quant.simnow_execution.supervisor import global_account_lock
 
 EVENT = "eGuiyiSimulationObserver"
@@ -33,7 +35,11 @@ VERIFY_TIMEOUT = 45
 VERIFY_INTERVAL = 2.2
 
 
-def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = False):
+def _query_diagnostic(event, **fields):
+    print("SIMNOW_QUERY " + json.dumps({"event": event, **fields}, separators=(",", ":")), file=sys.stderr, flush=True)
+
+
+def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = False, query_diagnostics: bool = False):
     from vnpy.event import Event, EventEngine
     from vnpy.trader.engine import MainEngine
     from vnpy.trader.setting import SETTINGS
@@ -103,6 +109,11 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
         def onRspQryTrade(self, data, error, reqid, last):
             self.gateway.emit("reply", "fills", reqid, data, error.get("ErrorID", 0), last)
 
+        def onRspError(self, error, reqid, last):
+            code = error.get("ErrorID")
+            if type(code) is int and code != 0:
+                self.gateway.emit("response_error", reqid, code, last)
+
         def send_order(self, req):
             raise ReadbackError("OBSERVER_READ_ONLY")
 
@@ -148,7 +159,10 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             arguments = {"BrokerID": self.td_api.brokerid, "InvestorID": self.td_api.userid}
             if section == "account":
                 arguments["CurrencyID"] = "CNY"
-            if getattr(self.td_api, QUERY_METHODS[section])(arguments, request_id) != 0:
+            code = getattr(self.td_api, QUERY_METHODS[section])(arguments, request_id)
+            if query_diagnostics:
+                _query_diagnostic("submitted", section=section, request_id=request_id, return_code=code)
+            if code != 0:
                 raise ReadbackError("NATIVE_QUERY_REJECTED")
 
         def write_log(self, msg):
@@ -177,10 +191,11 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
     return engine, engine.add_gateway(ObservationGateway, "SIMNOW_OBSERVER")
 
 
-def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool = False):
+def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool = False, query_diagnostics: bool = False):
     messages = Queue(maxsize=8192)
     overflow = Flag()
-    engine, gateway = build_gateway(messages, overflow, single_connection=verify)
+    gateway_options = {"query_diagnostics": True} if query_diagnostics else {}
+    engine, gateway = build_gateway(messages, overflow, single_connection=verify, **gateway_options)
     state = Readback()
     next_action = monotonic()
     last_query = float("-inf")
@@ -227,7 +242,25 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                         up_to_date = False
                     if state.started is None:
                         next_action = monotonic()
+                case ("response_error", reqid, code, last):
+                    pending = state.pending
+                    matched = pending is not None and pending[1] == reqid
+                    if query_diagnostics:
+                        _query_diagnostic("response_error", request_id=reqid, native_code=code,
+                                          matched=matched, last=last)
+                    if matched:
+                        if verify:
+                            raise ReadbackError(f"NATIVE_QUERY_FAILED section={pending[0]} code={code}")
+                        writer.status("READBACK_FAILED")
+                        up_to_date = False
+                        state.discard()
+                        next_action = monotonic() + SAMPLE_INTERVAL
                 case ("reply", section, reqid, data, code, last, fence, observed_at):
+                    if query_diagnostics and (last or code or state.pending != (section, reqid)):
+                        matched = state.pending == (section, reqid)
+                        _query_diagnostic("reply", section=section, request_id=reqid, native_code=code,
+                                          matched=matched, last=last,
+                                          elapsed_ms=round((monotonic() - last_query) * 1000) if matched else None)
                     try:
                         complete = state.reply(section, reqid, data, code, last)
                         if complete and section == "fills":
@@ -268,6 +301,9 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
             if state.day is None or monotonic() < next_action or not messages.empty():
                 continue
             if state.pending:
+                if query_diagnostics:
+                    _query_diagnostic("timeout", section=state.pending[0], request_id=state.pending[1],
+                                      elapsed_ms=round((monotonic() - last_query) * 1000))
                 if verify:
                     raise ReadbackError(f"NATIVE_QUERY_TIMEOUT section={state.pending[0]}")
                 writer.status("READBACK_FAILED")
@@ -342,22 +378,44 @@ def claim_workdir(path: Path, alias: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--observe", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--observe", action="store_true")
+    mode.add_argument("--preflight", action="store_true", help="validate runtime, locks and account storage without connecting to CTP")
     parser.add_argument("--verify", action="store_true", help="require two matching readbacks in one bounded connection")
+    parser.add_argument("--query-diagnostics", action="store_true", help="record native request tracing without account data")
     parser.add_argument("--account-config", type=Path, required=True)
     parser.add_argument("--workdir", type=Path, required=True)
+    parser.add_argument("--writer-dsn-file", type=Path)
     args = parser.parse_args()
+    if args.preflight and not args.writer_dsn_file:
+        parser.error("--preflight requires --writer-dsn-file")
     try:
         config = read_config(args.account_config)
         if version("vnpy") != "4.4.0" or version("vnpy-ctp") != "6.7.7.2":
             raise ReadbackError("NATIVE_RUNTIME_VERSION_MISMATCH")
-        dsn = os.environ["GUIYI_SIMULATION_WRITER_DSN"]
+        from vnpy_ctp.api import TdApi
+
+        if not callable(getattr(TdApi, "reqQryTradingAccount", None)):
+            raise ReadbackError("NATIVE_RUNTIME_VERSION_MISMATCH")
+        if args.writer_dsn_file and not args.writer_dsn_file.is_absolute():
+            raise ReadbackError("PRIVATE_CONFIG_REQUIRED")
+        dsn = (read_private_settings_content(args.writer_dsn_file).decode().strip()
+               if args.writer_dsn_file else os.environ["GUIYI_SIMULATION_WRITER_DSN"])
         stop = Flag()
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         with global_account_lock(config.account_id), claim_workdir(args.workdir, config.alias):
+            if args.writer_dsn_file:
+                from app.api.workstation_settings import PROFILE, READER, profile
+                from app.runtime_handover import runtime_directory
+
+                reader_dsn = profile(runtime_directory() / PROFILE)[0][READER]
+                preflight_writer(dsn, reader_dsn, config)
+            if args.preflight:
+                print("SIMNOW_READ_ONLY_PREFLIGHT_OK")
+                return 0
             with Writer.claim(dsn, config) as writer:
-                observe(config, writer, stop, verify=args.verify)
+                observe(config, writer, stop, verify=args.verify, query_diagnostics=args.query_diagnostics)
         if args.verify:
             print("SIMNOW_READBACK_VERIFIED rounds=2")
     except ReadbackError as exc:

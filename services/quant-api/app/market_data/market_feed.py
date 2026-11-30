@@ -16,7 +16,7 @@ from app.market_data.aggregation import aggregate_from_1m, bucket_window_for_bar
 from app.market_data.domain import BarFrequency, CanonicalBar, normalize_contract_for_symbol
 from app.runtime_identity import runtime_heartbeat_identity
 from app.market_data.live_market import (
-    LiveMarketService, LiveProvider, ProviderRetirementPending, RedisLiveStore, _bar_from_payload, _bar_payload, _compact_json,
+    LiveMarketService, LiveProvider, ProviderRetirementPending, RedisLiveStore, _ProviderUnavailable, _bar_from_payload, _bar_payload, _compact_json,
     _epoch_millis, live_bar_channel,
 )
 from app.market_data.completed_worker_policy import due_observations
@@ -26,6 +26,8 @@ from app.market_data.market_foundation_scope import formal_tick_initial_day, ver
 from app.market_data.observation_stream import (
     DAILY_LIMIT, TTL_SECONDS, ObservationEnvelope, ObservationStream, completed_observation_id,
 )
+
+_TICK_PREOPEN_LEAD = timedelta(seconds=30)
 
 
 _DECIMAL_BAR_FIELDS = frozenset(('open', 'high', 'low', 'close', 'volume', 'turnover', 'open_interest'))
@@ -253,6 +255,8 @@ class MarketFeedService(LiveMarketService):
         self._tick_source = tick_source
         self._formal_tick_binding = formal_tick_binding
         self._formal_preopen_day: date | None = None
+        self._preopen_tick_channels: set[str] = set()
+        self._preopen_retry_at: datetime | None = None
         self._input_failure: str | None = None
         self._last_input_received_at: datetime | None = None
         self._input_progress: dict[str, tuple[date, str, datetime, datetime]] = {}
@@ -547,6 +551,7 @@ class MarketFeedService(LiveMarketService):
                         raise
             finally:
                 self._feed_poll = None
+                self._preopen_tick_channels.clear()
 
     def _poll_prepared(self, poll: _FeedPoll):
         now = poll.now
@@ -594,7 +599,47 @@ class MarketFeedService(LiveMarketService):
             return _reject_closed_cleanup(self, now, phases)
         self.closed_cleaned_proof = None
         self._closed_restore_day = None
-        return super().poll(now)
+        self._preopen_tick_channels = self._current_day_opening_channels(now, phases)
+        result = super().poll(now)
+        if (result is None and self._preopen_tick_channels and self._provider is None
+                and (self._preopen_retry_at is None or now >= self._preopen_retry_at)):
+            try:
+                self._sync_provider_channels(self._preopen_tick_channels, create_if_missing=True)
+            except _ProviderUnavailable:
+                self._discard_provider()
+                self._provider_available = False
+                self._preopen_retry_at = now + _TICK_PREOPEN_LEAD
+                return self._reject('LIVE_PROVIDER_UNAVAILABLE')
+            self._preopen_retry_at = None
+        return result
+
+    def _current_day_opening_channels(self, now, phases):
+        if not self._tick_source or self._formal_tick_binding is None or self._trading_day is None:
+            return set()
+        # The provider is shared. An early subscribe failure must not interrupt
+        # another contract that is already receiving ticks.
+        if any(phase.phase is MarketPhase.TRADING for phase in phases.values()):
+            return set()
+        candidates = {symbol: phase.next_session_start for symbol, phase in phases.items()
+                      if phase.phase in (MarketPhase.CLOSED, MarketPhase.BREAK)
+                      and phase.next_session_start is not None
+                      and timedelta(0) < phase.next_session_start - now <= _TICK_PREOPEN_LEAD}
+        if not candidates:
+            return set()
+        day = self._trading_day
+        if (self._registered_source_day() != day or self._store.subscriptions(day) != self._contracts
+                or _formal_rank1_conflict(self, day, self._contracts) is not None):
+            return set()
+        channels = set()
+        for symbol, start in candidates.items():
+            opening = self._phase_resolver.resolve(symbol, start)
+            if (symbol in self._contracts and opening.trading_day == day and opening.phase is MarketPhase.TRADING
+                    and opening.current_session is not None and opening.current_session.start == start):
+                channels.add(f'bar_{self._contracts[symbol]}')
+        return channels
+
+    def _channels_in_session_grace(self, now):
+        return super()._channels_in_session_grace(now) | self._preopen_tick_channels
 
     def _reconcile_prepared(self, now):
         if hasattr(self, 'assert_owned'):

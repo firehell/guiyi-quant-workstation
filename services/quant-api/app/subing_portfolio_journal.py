@@ -33,7 +33,8 @@ def source_hashes():
     return {
         **code_hashes(),
         **{str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest() for path in (journal, worker, journal.with_name("subing_portfolio_supervision.py"),
-                journal.with_name("subing_portfolio_paths.py"), ROOT / "packages/quant-core/guiyi_quant/trading_universe.py")},
+                journal.with_name("subing_portfolio_paths.py"), journal.with_name("subing_portfolio_restart.py"),
+                ROOT / "packages/quant-core/guiyi_quant/trading_universe.py")},
         **{
             str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest()
             for path in sorted(core.glob("*.py"))
@@ -155,7 +156,7 @@ class PortfolioJournal:
         self.failed = False
 
     @staticmethod
-    def create(store, run_id, started_at, *, products=EXPANDED_PORTFOLIO_PRODUCTS):
+    def create(store, run_id, started_at, *, products=EXPANDED_PORTFOLIO_PRODUCTS, predecessor=None):
         if products != EXPANDED_PORTFOLIO_PRODUCTS:
             raise ValueError("PORTFOLIO_ACTIVE_SCOPE_RETIRED")
         identity = dict(
@@ -165,6 +166,8 @@ class PortfolioJournal:
             started_at=started_at.isoformat(),
             code_hashes=source_hashes(),
         )
+        if predecessor is not None:
+            identity["predecessor"] = predecessor
         journal = PortfolioJournal(store, run_id, identity)
         store.create(run_id, identity, journal.projection())
         return PortfolioJournal.restore(store, run_id)

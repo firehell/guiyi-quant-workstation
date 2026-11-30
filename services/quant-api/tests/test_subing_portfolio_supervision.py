@@ -112,7 +112,7 @@ def test_readonly_preflight_never_creates_model_store(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, 'settings_and_redis', lambda: ({'DATABASE_URL': 'unused'}, SimpleNamespace(close=lambda:None)))
     monkeypatch.setattr(worker, 'normalize_database_url', lambda value: value)
     monkeypatch.setattr(worker, 'create_engine', lambda *a, **k: SimpleNamespace(dispose=lambda:None))
-    monkeypatch.setattr(worker, 'ObservationStream', lambda *a, **k: None)
+    monkeypatch.setattr(worker, 'completed_stream', lambda *a: None)
     monkeypatch.setattr(worker, 'prepare_day', lambda *a: ({'jm': {'contract': 'JM2701'}}, {}))
     monkeypatch.setattr(worker, 'preflight_prefix', lambda *a: {})
     monkeypatch.setattr(worker, 'ModelStore', lambda *a: pytest.fail('preflight created DB owner'))
@@ -133,8 +133,32 @@ def test_lost_registration_recovers_original_shared_run_without_new_equity():
     shared = ('original16', {'policy': portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)})
     assert recover_registration(store_with([old])) is None
     assert recover_registration(store_with([old, shared])) == {'run_id': 'original16'}
+    successor = ('new16', {**shared[1], 'predecessor': {'run_id': 'original16'}})
+    assert recover_registration(store_with([old, shared, successor])) == {'run_id': 'new16'}
+    with pytest.raises(ValueError, match='SHARED_OWNER_AMBIGUOUS'):
+        recover_registration(store_with([old, successor]))
     with pytest.raises(ValueError, match='SHARED_OWNER_AMBIGUOUS'):
         recover_registration(store_with([shared, ('duplicate16', shared[1])]))
+
+
+def test_restart_requires_actual_gap_on_immediate_closed_successor(monkeypatch):
+    from app import subing_portfolio_worker as worker
+
+    day_end = datetime(2026, 11, 27, 7, tzinfo=UTC)
+    contexts = {'jm': {'previous': '2026-11-26', 'day_end': day_end.isoformat()}}
+    predecessor = {'through': '2026-11-26', 'missing_day': '2026-11-27'}
+    monkeypatch.setattr(worker, 'prepare_day', lambda *a, **kw: (contexts, {}))
+    monkeypatch.setattr(worker, 'preflight_prefix', lambda *a: {})
+    with pytest.raises(ValueError, match='ORIGINAL_PREFIX_AVAILABLE'):
+        worker.require_missing_prefix(None, None, None, predecessor, day_end + timedelta(minutes=2))
+
+    def gap(*args):
+        raise worker.ObservationGap('PORTFOLIO_INITIAL_PREFIX_INCOMPLETE', [(day_end, 'jm', '1m')], contexts)
+
+    monkeypatch.setattr(worker, 'preflight_prefix', gap)
+    worker.require_missing_prefix(None, None, None, predecessor, day_end + timedelta(minutes=2))
+    with pytest.raises(ValueError, match='PREFIX_UNPROVEN'):
+        worker.require_missing_prefix(None, None, None, predecessor, day_end)
 
 
 def test_current_facts_reject_retrospective_and_malformed_before_opening(monkeypatch, tmp_path):
@@ -236,6 +260,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
     monkeypatch.setattr(worker, 'create_engine', lambda *a, **k:SimpleNamespace(dispose=lambda:None))
     monkeypatch.setattr(worker, 'ObservationStream', lambda *a, **k:None)
     monkeypatch.setattr(worker, 'read_private_settings_content', lambda *a:b'private')
+    monkeypatch.setattr(worker, 'runtime_dependency_settings', lambda *a:{'DATABASE_URL':'unused'})
     owner = SimpleNamespace(scalar=lambda *a:True)
     engine = SimpleNamespace(connect=lambda:nullcontext(owner), dispose=lambda:None)
     monkeypatch.setattr(worker, 'ModelStore', lambda *a:SimpleNamespace(engine=engine))

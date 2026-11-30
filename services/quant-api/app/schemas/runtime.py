@@ -38,6 +38,12 @@ class RuntimeServiceHealthSummary(BaseModel):
     error_type: str | None = None
 
 
+class RuntimeReferenceWorkerHealth(RuntimeServiceHealthSummary):
+    receipt_stage: Literal["waiting_archive", "calculating", "current", "pending", "unavailable"] | None = Field(
+        default=None, exclude_if=lambda stage: stage is None,
+    )
+
+
 class RuntimeLiveMarketHealth(BaseModel):
     """Live V1 的短 TTL Redis heartbeat 快照。"""
 
@@ -190,7 +196,7 @@ class RuntimeHealthComponents(BaseModel):
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
     weekly_audit: RuntimeWeeklyAuditHealth | None = None
-    reference_worker: RuntimeServiceHealthSummary | None = None
+    reference_worker: RuntimeReferenceWorkerHealth | None = None
     late_provider_recovery: RuntimeServiceHealthSummary | None = None
     market_feed: RuntimeServiceHealthSummary | None = None
 

@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import create_engine, text, select
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.api.subing_portfolio import ACTIVE_PORTFOLIO, HEARTBEAT, read_registration
@@ -22,12 +23,13 @@ from app.market_data.market_data_service import MarketDataService
 from app.market_data.research_inputs import validate_series
 from app.market_data.observation_stream import DAILY_LIMIT, ObservationEnvelope, ObservationStream, _text
 from app.market_data.storage import CanonicalMonthlyStore
-from app.private_settings import read_private_settings_content
+from app.private_settings import read_private_settings_content, runtime_dependency_settings
 from app.subing_model.factors import Factors
 from app.subing_model.pipeline import SH, bar
 from app.subing_model.store import ModelStore, runs
 from app.subing_model.worker import atomic, facts_for, settings_and_redis
 from app.subing_portfolio_paths import DB_PATH, FACTS_REGISTRY, STATE_ROOT
+from app.subing_portfolio_restart import require_new_day, validate_predecessor
 from app.subing_portfolio_supervision import trading_day, refresh_facts
 from app.subing_portfolio_journal import KIND, LEGACY_KIND, PortfolioJournal, PreparedObservation, stamp, encode_minute
 from guiyi_quant.subing_decision import _wire, _digest
@@ -101,6 +103,9 @@ def prepare_day(settings, sql, day, products, *, warmup=True):
 
 
 def read_completed(stream, day, contexts, after):
+    from app.compute_runtime.owned_live import verify_tick_original
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+
     result = {}
     ends = {(product, freq): {stamp(at) for at in context["expected_" + freq]}
             for product, context in contexts.items() for freq in ("1m", "30m", "60m")}
@@ -129,6 +134,8 @@ def read_completed(stream, day, contexts, after):
             or minute.bar_end not in ends[product, freq]
         ):
             raise ValueError("PORTFOLIO_OBSERVATION_INVALID")
+        if isinstance(stream.redis, FormalMarketReadRedis):
+            verify_tick_original(event, product, contexts[product]["contract"], freq, day)
         key = (minute.bar_end, product, freq)
         if key in result:
             raise ValueError("PORTFOLIO_OBSERVATION_DUPLICATE")
@@ -310,11 +317,25 @@ def recover_registration(store):
         rows = connection.execute(select(runs.c.run_id, runs.c.identity).where(
             runs.c.identity["kind"].as_string().in_((KIND, LEGACY_KIND))
         )).all()
-    shared = [run_id for run_id, identity in rows
-              if tuple(identity["policy"].get("products", ())) == EXPANDED_PORTFOLIO_PRODUCTS]
-    if len(shared) > 1:
+    shared = {run_id: identity for run_id, identity in rows
+              if tuple(identity["policy"].get("products", ())) == EXPANDED_PORTFOLIO_PRODUCTS}
+    if not shared:
+        return None
+    predecessors = {run_id: identity["predecessor"]["run_id"] for run_id, identity in shared.items()
+                    if "predecessor" in identity}
+    heads = shared.keys() - set(predecessors.values())
+    if len(heads) != 1:
         raise ValueError("PORTFOLIO_SHARED_OWNER_AMBIGUOUS")
-    return {"run_id": shared[0]} if shared else None
+    head = current = next(iter(heads))
+    remaining = set(shared)
+    while current is not None:
+        if current not in remaining:
+            raise ValueError("PORTFOLIO_SHARED_OWNER_AMBIGUOUS")
+        remaining.remove(current)
+        current = predecessors.get(current)
+    if remaining:
+        raise ValueError("PORTFOLIO_SHARED_OWNER_AMBIGUOUS")
+    return {"run_id": head}
 
 
 def startup_wait_status(code):
@@ -329,6 +350,30 @@ def startup_wait_status(code):
     return None
 
 
+def completed_stream(settings, redis, database):
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+
+    raw_settings = read_private_settings_content(STATE_ROOT.parent / "project.env")
+    if runtime_dependency_settings(raw_settings) != settings:
+        raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
+    if b"# guiyi-market-source: rqdata_tick" in raw_settings.splitlines():
+        redis = FormalMarketReadRedis(redis, make_url(database), Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
+    return ObservationStream(redis, kind="completed")
+
+
+def require_missing_prefix(settings, sql, stream, predecessor, now):
+    day = date.fromisoformat(predecessor["missing_day"])
+    contexts, _ = prepare_day(settings, sql, day, EXPANDED_PORTFOLIO_PRODUCTS, warmup=False)
+    if (any(context["previous"] != predecessor["through"] for context in contexts.values())
+            or now < max(stamp(context["day_end"]) for context in contexts.values()) + timedelta(minutes=2)):
+        raise ValueError("PORTFOLIO_RESTART_PREFIX_UNPROVEN")
+    try:
+        preflight_prefix(stream, day, contexts, now)
+    except ObservationGap:
+        return
+    raise ValueError("PORTFOLIO_RESTART_ORIGINAL_PREFIX_AVAILABLE")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--day", type=date.fromisoformat)
@@ -337,12 +382,15 @@ def main():
     parser.add_argument("--check", choices=("16",))
     parser.add_argument("--refresh-facts", action="store_true")
     parser.add_argument("--once", action="store_true")
+    parser.add_argument("--restart-from-proof", type=Path)
     args = parser.parse_args()
     if args.check and args.start:
         parser.error("choose --check or --start")
+    if args.restart_from_proof and not args.start:
+        parser.error("--restart-from-proof requires --start 16")
     settings, redis = settings_and_redis()
-    sql = create_engine(normalize_database_url(settings["DATABASE_URL"]), connect_args={"connect_timeout": 5})
-    stream = ObservationStream(redis, kind="completed")
+    database = normalize_database_url(settings["DATABASE_URL"])
+    sql = create_engine(database, connect_args={"connect_timeout": 5})
     store = None
     run_id = None
     owns_lock = False
@@ -352,6 +400,7 @@ def main():
     try:
         # Read-only preflight does not create state, a run, or invoke the provider.
         if args.check:
+            stream = completed_stream(settings, redis, database)
             now = datetime.now(UTC)
             day = args.day or trading_day(settings, sql, now)[0]
             contexts, _ = prepare_day(settings, sql, day, EXPANDED_PORTFOLIO_PRODUCTS)
@@ -371,11 +420,32 @@ def main():
             if not owner.scalar(text("SELECT pg_try_advisory_lock(183047232)")):
                 raise ValueError("PORTFOLIO_WORKER_ALREADY_RUNNING")
             owns_lock = True
+            stream = completed_stream(settings, redis, database)
             atomic(HEARTBEAT, dict(run_id=None, at=datetime.now(UTC), status="WARMING_UP"))
             active = read_registration(ACTIVE_PORTFOLIO)
             recovered = active is None
             if recovered:
                 active = recover_registration(store)
+            predecessor = None
+            if args.restart_from_proof:
+                proof = read_registration(args.restart_from_proof)
+                if not isinstance(proof, dict) or active is None:
+                    raise ValueError("PORTFOLIO_RESTART_PROOF_INVALID")
+                predecessor = validate_predecessor(store, proof, proof.get("run_id"))
+                head = recover_registration(store)
+                if head is None:
+                    raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
+                old = {"run_id": predecessor["run_id"]}
+                if head != old:
+                    row, _ = store.load(head["run_id"])
+                    if row["identity"].get("predecessor") != predecessor or active not in (old, head):
+                        raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
+                    active, recovered = head, True
+                elif active == old:
+                    require_missing_prefix(settings, sql, stream, predecessor, datetime.now(UTC))
+                    active = None
+                else:
+                    raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
             if active:
                 run_id = active['run_id']
                 journal = PortfolioJournal.restore(store, run_id)
@@ -389,6 +459,7 @@ def main():
                     now = datetime.now(UTC)
                     try:
                         current_day, _ = trading_day(settings, sql, now)
+                        require_new_day(predecessor, current_day)
                         if args.day and args.day != current_day:
                             raise ValueError("PORTFOLIO_START_OUTSIDE_TRADING_DAY")
                         if day != current_day:
@@ -435,8 +506,13 @@ def main():
                 # Remember the verified stream cursor; do not re-fetch/re-hash
                 # the full intraday prefix after creating the account identity.
                 initial_observations = (observations, cursor, primed_through)
+                if predecessor:
+                    require_missing_prefix(settings, sql, stream, predecessor, datetime.now(UTC))
+                    if validate_predecessor(store, proof, predecessor["run_id"]) != predecessor:
+                        raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
                 now = datetime.now(UTC)
                 actual_day, _ = trading_day(settings, sql, now)
+                now = datetime.now(UTC)
                 if day != actual_day or not any(
                     stamp(start) <= now < stamp(end)
                     for context in contexts.values() for start, end in context["sessions"]
@@ -444,7 +520,8 @@ def main():
                     raise ValueError("PORTFOLIO_START_OUTSIDE_TRADING_DAY")
                 initial_prepared = (day, contexts, factors)
                 run_id = f"subing-portfolio-16-{now:%Y%m%dT%H%M%S%f}"
-                journal = PortfolioJournal.create(store, run_id, now, products=EXPANDED_PORTFOLIO_PRODUCTS)
+                create_options = {"predecessor": predecessor} if predecessor else {}
+                journal = PortfolioJournal.create(store, run_id, now, products=EXPANDED_PORTFOLIO_PRODUCTS, **create_options)
                 atomic(ACTIVE_PORTFOLIO, dict(run_id=run_id))
             else:
                 raise ValueError("PORTFOLIO_NOT_STARTED")

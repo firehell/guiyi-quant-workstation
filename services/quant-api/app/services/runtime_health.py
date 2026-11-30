@@ -268,7 +268,7 @@ def _reference_owner_health(binding, identity, state, now):
         return {
             "status": "degraded" if receipt_stage == "unavailable" else "ok" if receipt_stage == "current" else "pending",
             "error_type": "reference_worker_failed" if receipt_stage == "unavailable" else None,
-            "last_heartbeat_at": _iso(stamp), "stage": receipt_stage,
+            "last_heartbeat_at": _iso(stamp), "stage": receipt_stage, "receipt_stage": receipt_stage,
         }
 
     proof = outer_proof.get("reference_runtime")

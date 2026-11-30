@@ -7,6 +7,7 @@ function useAccountRead<T>(read: (signal: AbortSignal) => Promise<T>) {
   const status = shallowRef<'loading' | 'ready' | 'error'>('loading')
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<void> | undefined
   async function load() {
     try {
       const next = await read(controller.signal)
@@ -16,15 +17,20 @@ function useAccountRead<T>(read: (signal: AbortSignal) => Promise<T>) {
     } catch {
       if (!controller.signal.aborted) status.value = 'error'
     } finally {
-      if (!controller.signal.aborted) timer = setTimeout(load, 10_000)
+      if (!controller.signal.aborted) timer = setTimeout(refresh, 10_000)
     }
   }
-  onMounted(load)
+  function refresh() {
+    clearTimeout(timer)
+    pending ??= load().finally(() => { pending = undefined })
+    return pending
+  }
+  onMounted(refresh)
   onScopeDispose(() => {
     controller.abort()
     clearTimeout(timer)
   })
-  return { value, status }
+  return { value, status, refresh }
 }
 
 export function useWorkstationAccounts() {

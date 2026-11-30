@@ -9,8 +9,11 @@ import subprocess
 LABEL = 'com.guiyi.quant-subing-paper'
 
 
-def render(root, home):
-    return dict(Label=LABEL, ProgramArguments=['/bin/bash', str(root / 'scripts/ops/macos/run-subing-paper.sh'), str(root)],
+def render(root, home, restart_proof=None):
+    arguments = ['/bin/bash', str(root / 'scripts/ops/macos/run-subing-paper.sh'), str(root)]
+    if restart_proof is not None:
+        arguments.append(str(restart_proof))
+    return dict(Label=LABEL, ProgramArguments=arguments,
         WorkingDirectory=str(home), RunAtLoad=True, KeepAlive=True, ThrottleInterval=60,
         ProcessType='Background', ExitTimeOut=20,
         StandardOutPath=str(home / 'Library/Logs/GuiyiQuant/subing-paper.stdout.log'),
@@ -21,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--database-url-file', type=Path)
+    parser.add_argument('--restart-proof', type=Path)
     parser.add_argument('--install', action='store_true')
     args = parser.parse_args()
     root, home = args.root, Path.home()
@@ -28,7 +32,10 @@ def main():
         raise ValueError('PAPER_SOURCE_ROOT_INVALID')
     if not (root / 'services/quant-api/.venv/bin/python').is_file():
         raise ValueError('PAPER_PYTHON_MISSING')
-    value = render(root, home)
+    if args.restart_proof is not None and (not args.restart_proof.is_absolute() or not args.restart_proof.is_file()
+            or args.restart_proof.resolve() != args.restart_proof):
+        raise ValueError('PAPER_RESTART_PROOF_PATH_INVALID')
+    value = render(root, home, args.restart_proof)
     if not args.install:
         print(plistlib.dumps(value).decode())
         return

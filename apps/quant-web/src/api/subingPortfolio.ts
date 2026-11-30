@@ -15,10 +15,11 @@ export interface SubingPortfolioStatus {
   observed_at?: string | null
   trading_day?: string | null
   day_net?: string | null
+  predecessor?: { run_id: string; sequence: number; initial_cash: string; equity: string; net: string; observed_at: string } | null
   products: { product: string; enabled: boolean; accounts: SubingPortfolioContract[] }[]
   account: {
     equity?: string
-    policy?: { products?: string[] }
+    policy?: { products?: string[]; initial_cash?: string }
     pending_exit_contracts?: string[]
     valuation_unproven?: string[]
   }

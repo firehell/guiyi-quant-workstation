@@ -133,6 +133,21 @@ def test_old_day_extremum_cannot_be_assigned_to_a_later_minute(interruption):
     assert result.completed.high == 100
 
 
+def test_first_minute_requires_a_trade_free_baseline_when_first_quote_is_delayed():
+    sessions = (SessionWindow(OPEN, OPEN + 3 * MINUTE),)
+    baseline = TickMinuteBuilder(sessions)
+    baseline.ingest(tick(2, 0, turnover="0"))
+    baseline.ingest(tick(10, 3, "102", turnover="306"))
+    close = baseline.ingest(tick(61, 4, "103", turnover="409")).completed
+    assert close is not None and close.bar_end == OPEN + MINUTE
+    assert (close.open, close.close, close.volume, close.turnover) == tuple(map(Decimal, ("102", "102", "3", "306")))
+
+    starting_after_a_trade = TickMinuteBuilder(sessions)
+    assert starting_after_a_trade.ingest(tick(2, 2, turnover="200")).issue == "TICK_MINUTE_UNPROVED"
+    starting_after_a_trade.ingest(tick(10, 3, "102", turnover="302"))
+    assert starting_after_a_trade.ingest(tick(61, 4, "103", turnover="405")).completed is None
+
+
 def test_reconnect_gap_or_lateness_cannot_complete_or_rewrite_a_minute():
     builder = TickMinuteBuilder((SessionWindow(OPEN, OPEN + 5 * MINUTE),))
     builder.ingest(tick(0, 0))
