@@ -160,6 +160,11 @@ ACTIVE_MARKET_ROUTE_OWNERS = {
     ("GET", "/api/v1/market/{symbol}/htdy/snapshot", "app.api.market_subing_reference:htdy_frozen_snapshot"),
     ("GET", "/api/v1/market/{symbol}/reference-signals", "app.api.market_subing_reference:historical_reference_signals"),
     ("GET", "/api/v1/market/bars/page", "app.api.market:canonical_market_bars_page"),
+    ("GET", "/api/v1/market/minute-session", "app.api.market:market_minute_session"),
+    ("GET", "/api/v1/market/chart-progress", "app.api.market_live:market_chart_progress"),
+    ("GET", "/api/v1/market/indicators/chart-window", "app.api.market:market_chart_window_studies"),
+    ("GET", "/api/v1/market/indicators/chart-tail", "app.api.market:market_chart_tail_studies"),
+    ("GET", "/api/v1/market/newow/historical-chart", "app.api.market_newow:workstation_historical_chart"),
     ("GET", "/api/v1/market/dominants", "app.api.market:market_dominants"),
     ("GET", "/api/v1/market/product-directory", "app.api.market:market_product_directory"),
     (
