@@ -206,6 +206,7 @@ def run_after_market(
     manager_factory: ManagerFactory,
     after_market_factory: AfterMarketFactory,
     failure_notification: bool,
+    schedule_plus_bundle: bool = False,
 ) -> dict[str, object]:
     """Run Market maintenance through the supervised Runtime entrypoint."""
     with session_factory() as session:
@@ -215,7 +216,25 @@ def run_after_market(
             failure_notification=failure_notification,
         )
         market_result = updater.run()
-    return market_result.as_payload()
+        formal_archive = getattr(updater, "archive_root", None) is not None
+    payload = market_result.as_payload()
+    if schedule_plus_bundle and formal_archive:
+        if market_result.status == "passed":
+            try:
+                from app.backtest_center.plus_bundle_daily import run_daily_bundle
+
+                payload["plus_bundle"] = run_daily_bundle(
+                    market_result.trading_day, session_factory=session_factory, manager_factory=manager_factory, apply=True,
+                )
+            except Exception:  # The maintenance exit status belongs to Market.
+                payload["plus_bundle"] = {"status": "failed", "error_code": "PLUS_BUNDLE_UPDATE_FAILED"}
+        else:
+            payload["plus_bundle"] = {
+                "status": "skipped",
+                "error_code": market_result.error_code if market_result.status == "skipped"
+                else "PLUS_BUNDLE_ARCHIVE_UNAVAILABLE",
+            }
+    return payload
 
 
 def main(
@@ -314,6 +333,7 @@ def main(
                 manager_factory=manager_factory,
                 after_market_factory=after_market_factory,
                 failure_notification=True,
+                schedule_plus_bundle=True,
             )
     except Exception as exc:  # noqa: BLE001 - safe process boundary
         print_json(

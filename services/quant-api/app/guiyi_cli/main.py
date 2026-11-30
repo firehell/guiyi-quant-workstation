@@ -195,7 +195,7 @@ def main(
     command = ".".join(raw[:2]) if raw else "guiyi"
     try:
         args = build_parser().parse_args(raw)
-        if args.domain == "data":
+        if args.domain == "data" and args.data_command != "update-plus-bundle":
             build_request(args)
         elif args.domain == "runtime" and args.runtime_command == "recover-live-captured":
             validate_captured_arguments(args)
@@ -225,7 +225,13 @@ def main(
                 reference_command_runner = run_reference_command
             payload = reference_command_runner(args)
         elif args.domain == "data":
-            if args.data_command == "daily-recovery":
+            if args.data_command == "update-plus-bundle":
+                from app.backtest_center.plus_bundle_daily import run_daily_bundle
+
+                payload = run_daily_bundle(
+                    args.trading_day, session_factory=session_factory, manager_factory=manager_factory, apply=args.apply,
+                )
+            elif args.data_command == "daily-recovery":
                 if daily_recovery_runner is None:
                     from app.guiyi_cli.daily_recovery import run_daily_recovery
 

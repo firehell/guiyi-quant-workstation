@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
+from .plus_bundle_access import bundle_access
 from .replay import chart_window, fill_roles, scoped_chart
 
 
@@ -148,9 +149,10 @@ class RunStore:
         """Open an existing publication store without initializing its schema."""
         return cls(path, read_only=True)
 
-    def __init__(self, path: Path, submission_identity=None, *, read_only=False):
+    def __init__(self, path: Path, submission_identity=None, *, read_only=False, bundle=None):
         self.read_only = read_only
         self.submission_identity = submission_identity
+        self.bundle = bundle
         self.path = path.resolve(strict=read_only)
         if read_only:
             return
@@ -252,8 +254,14 @@ class RunStore:
         return self._submit(request_key, model.model_dump(mode="json"), source_run_id)
 
     def _submit(self, request_key, config, source_run_id):
-        with self.connection(write=True) as db:
+        with bundle_access(self.bundle), self.connection(write=True) as db:
             return self._queue(db, request_key, config, source_run_id)
+
+    def has_active_runs(self) -> bool:
+        with self.connection() as db:
+            return db.execute(
+                "SELECT 1 FROM bt_runs WHERE status IN ('QUEUED','RUNNING','CANCELING') LIMIT 1"
+            ).fetchone() is not None
 
     def _queue(self, db, request_key, config, source_run_id, *, extension_source=None):
         request = {"source_run_id": source_run_id, "config": config}
@@ -289,7 +297,7 @@ class RunStore:
         return _read_run(db, row["run_id"])
 
     def extend(self, run_id: str, end: date, request_key: str) -> dict:
-        with self.connection(write=True) as db:
+        with bundle_access(self.bundle), self.connection(write=True) as db:
             source = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")

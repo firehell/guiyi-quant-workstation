@@ -240,6 +240,9 @@ def add_data_commands(
     readiness.add_argument("--timeout-seconds", type=int, default=300)
 
     commands.add_parser("after-market")
+    plus_bundle = commands.add_parser("update-plus-bundle")
+    plus_bundle.add_argument("--trading-day", required=True, type=date.fromisoformat)
+    plus_bundle.add_argument("--apply", action="store_true")
     commands.add_parser("weekly-audit")
     closeout = commands.add_parser("close-interrupted-after-market", allow_abbrev=False)
     closeout.add_argument("--runtime-root", required=True)

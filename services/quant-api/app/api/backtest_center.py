@@ -34,7 +34,7 @@ Limit = Annotated[int, Query(ge=1, le=200)]
 def _setup(app, settings):
     with _setup_lock:
         if getattr(app.state, "backtest_store", None) is None:
-            store = RunStore(settings.path, settings.submission)
+            store = RunStore(settings.path, settings.submission, bundle=settings.bundle_path())
             worker = Worker(settings, store)
             worker.start()
             app.state.backtest_store = store
