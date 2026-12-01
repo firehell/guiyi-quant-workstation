@@ -30,6 +30,7 @@ const statuses: Record<string, string> = {
   CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察', DISCONNECTED: '连接中断',
   READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止', STALE: '状态过期',
 }
+const sections: Record<string, string> = { account: '资金', positions: '持仓', orders: '委托', fills: '成交' }
 const orderStatuses: Record<string, string> = {
   '0': '全部成交', '1': '部分成交 · 排队', '2': '部分成交 · 已结束', '3': '未成交 · 排队',
   '4': '未成交 · 已结束', '5': '已撤销', a: '未知', b: '尚未触发', c: '已触发',
@@ -145,6 +146,14 @@ function side(value: string) { return value === 'LONG' ? '买 / 多' : '卖 / �
           <span v-else>尚无完整柜台读回</span>
         </p>
 
+        <p v-if="selected.last_readback_failure" role="status">
+          最近失败读回 {{ formatBeijingInstant(selected.last_readback_failure.failed_at) }} · 代次 {{ selected.last_readback_failure.generation }}
+          <span v-if="selected.last_readback_failure.missing_sections.length">
+            · 缺少成功终包：{{ selected.last_readback_failure.missing_sections.map(s => sections[s] ?? s).join('、') }}
+          </span>
+          · {{ selected.last_readback_failure.reason === 'SIMULATION_FILL_LINK_UNVERIFIED'
+            ? '委托与成交关联未通过核对' : selected.last_readback_failure.reason }}
+        </p>
         <section v-if="view === 'overview'" aria-label="账户摘要">
           <dl class="metrics">
             <div><dt>账户权益</dt><dd>{{ amount(snapshot?.account.equity) }}</dd></div>

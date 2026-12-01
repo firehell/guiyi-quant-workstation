@@ -65,6 +65,9 @@ def test_terminal_and_identity_fences():
     assert state.reply("account", 11, {}, 0, True)
     for request, kind in enumerate(("positions", "orders", "fills"), 12):
         state.request(kind, request)
+        if kind == "fills":
+            assert not state.reply(kind, request, {}, 0, False)
+            assert state.failure("NATIVE_QUERY_TIMEOUT", now())["missing_sections"] == ["fills"]
         assert state.reply(kind, request, {}, 0, True)
     assert state.complete("INV", now())["positions"] == []
     state.begin(now())

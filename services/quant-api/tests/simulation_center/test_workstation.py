@@ -147,11 +147,14 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
                        "observed_at": (observed + timedelta(seconds=2)).isoformat()}
         with pytest.raises(ReadbackError, match="RETAINED_FILL_CONFLICT"):
             writer.publish(conflicting)
-        writer.status("READBACK_FAILED")
+        failure = {"generation": 2, "failed_at": (observed + timedelta(seconds=3)).isoformat(),
+                   "missing_sections": ["fills"], "reason": "NATIVE_QUERY_TIMEOUT"}
+        writer.failed_readback(failure)
         other.status("STOPPED")
         current = read_workstation(dsn, "case-a", None)
         assert current["readback"]["observed_at"] == duplicate["observed_at"]
         assert current["accounts"][0]["status"] == "READBACK_FAILED"
+        assert current["accounts"][0]["last_readback_failure"] == failure
         assert len(current["equity"]) == 2
 
     with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
