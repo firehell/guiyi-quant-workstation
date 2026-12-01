@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArchivedTradeLocation from '@/components/market/detail/ArchivedTradeLocation.vue'
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
@@ -43,7 +44,7 @@ import DetailChartToolbar from '@/components/market/detail/DetailChartToolbar.vu
 import MarketDetailViewNav from '@/components/market/detail/MarketDetailViewNav.vue'
 import FreeChartWorkspace from '@/components/market/detail/free/FreeChartWorkspace.vue'
 import HtdyDetailWorkspace from '@/components/market/detail/htdy/HtdyDetailWorkspace.vue'
-import { getMarketAfterClosePresentation } from '@/api/referenceTrading'
+import { getMarketAfterClosePresentation, type ArchivedTradeEndpoint } from '@/api/referenceTrading'
 import { archiveCoversRecomputeBars, archiveMatchesRecompute, projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import type { MarketAfterClosePresentation, MarketAfterCloseReference } from '@/types/referenceTrading'
 import NewowMarketReferencePanel from '@/components/market/detail/newow/NewowMarketReferencePanel.vue'
@@ -73,6 +74,7 @@ import {
 } from '@/utils/marketDetailPreferences'
 import { isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
 
+const archiveEndpoint = ref<ArchivedTradeEndpoint | null>(null)
 const route = useRoute()
 const router = useRouter()
 const seriesPreferenceMigrated = ref(false)
@@ -648,6 +650,7 @@ function toggleDeskEma(id: typeof emaChoices[number]) {
 }
 
 function resolveFocus(focusBarEnd: string) {
+  if (route.query.ref_trade || explicitIdentity.value?.seriesKind === 'contract') return
   const identity = explicitIdentity.value
   if ((identity?.view !== 'free' && identity?.view !== 'newow' && identity?.view !== 'htdy') || identity.focusBarEnd !== focusBarEnd) return
   const { focusBarEnd: _focus, ...next } = identity
@@ -775,12 +778,14 @@ onUnmounted(() => chartSession.dispose())
         :dual="savedStrategy === 'dual_fusion'" :oscillation="savedStrategy === 'oscillation' || savedStrategy === 'dual_fusion'"
         :track-controls="usingCanonicalChart"
         @close="settingsOpen = false" @reset="resetNewowSettings" />
+        <ArchivedTradeLocation v-if="route.query.ref_trade" :query="route.query" :identity="routeResult.identity"
+          :bars="controller.bars.value" :loading="controller.state.value.loading" @verified="archiveEndpoint = $event" />
         <p v-if="migrationNotice" class="market-detail-page__notice" data-testid="market-detail-migration-notice" role="status">{{ migrationNotice }}</p>
         <NewowMinuteWorkspace v-if="minuteView && minuteIdentity" :identity="minuteIdentity"
           :as-of="historyMode ? historical.window.value?.evidence.cutoff : candidatePreview.enabled ? candidatePreview.asOf : newowHistoricalAsOf" />
         <p v-else-if="minuteView" role="status">{{ historical.error.value ?? '正在核对复算交易日、合约与截止时间…' }}</p>
-        <MarketChartDesk v-show="!minuteView" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
-          :preferences="{ chart: preferences, workstation: workstationLayers }"
+        <MarketChartDesk v-if="!route.query.ref_trade || archiveEndpoint" v-show="!minuteView" :fixed-endpoint="!!route.query.ref_trade" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
+          :preferences="{ chart: preferences, workstation: workstationLayers, ...(route.query.ref_trade && archiveEndpoint ? { reference_endpoint: archiveEndpoint } : {}) }"
           :free-studies="preferences.free.studies" @toggle-free-study="toggleFreeStudy"
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"

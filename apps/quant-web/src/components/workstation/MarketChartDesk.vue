@@ -14,6 +14,7 @@ import { isFreeChartStudy, type FreeChartStudy } from '@/utils/marketChartStudie
 
 const props = defineProps<{
   identity: MarketDetailIdentity
+  fixedEndpoint?: boolean
   newowEvidence?: NewowObservationSource
   session: DetailChartSession
   bars: BarData[]
@@ -106,7 +107,7 @@ const products = computed(() =>
   ),
 )
 const quadPreference = ref(read('quad') === true)
-const fixedHistory = computed(() => props.identity.newowSource === 'canonical-recompute')
+const fixedHistory = computed(() => props.fixedEndpoint || props.identity.newowSource === 'canonical-recompute')
 const quad = computed(() => !fixedHistory.value && quadPreference.value),
   periods = ['1w', '1d', '15m', '5m'] as const
 const lastQuadPeriod = read('activeQuadPeriod')

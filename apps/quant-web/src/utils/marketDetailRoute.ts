@@ -253,7 +253,7 @@ function hasFocus(query: Record<string, unknown>): boolean {
 }
 
 function allowsFocus(view: MarketDetailView, seriesKind: DetailSeriesKind, frequency: MarketFrequency): boolean {
-  return (view === 'free' && seriesKind === 'actual_dominant' && frequency === '15m')
+  return (view === 'free' && (seriesKind === 'contract' || frequency === '15m'))
     || (view === 'htdy' && seriesKind === 'actual_dominant')
     || (view === 'trend' && seriesKind === 'actual_dominant' && frequency === '1d')
     || (view === 'newow' && seriesKind === 'actual_dominant' && NEWOW_FREQUENCY_SET.has(frequency))
