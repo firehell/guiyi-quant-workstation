@@ -1,0 +1,1971 @@
+{
+  "author_action": null,
+  "author_wait": null,
+  "executable": false,
+  "first_minute_open": "9977.000000000000000000",
+  "gap_diagnostic": "NOT_LOWER_OPEN",
+  "market_sha256": "e6941ec74813bb50087ad603d8c9e839bbd2d84c87e5d84cb44db032fa15ce11",
+  "open_minus_previous_close": "2.000000000000000000",
+  "previous_day_close": "9975.000000000000000000",
+  "registration_sha256": "11761fe023747dd40044664c51ad64e83919bf6e8592cb311a86759d019368b1",
+  "summaries": {
+    "hour_1": {
+      "primary": {
+        "WAIT": 60
+      },
+      "sensitivity": {
+        "WAIT": 60
+      }
+    },
+    "hour_2": {
+      "primary": {
+        "WAIT": 60
+      },
+      "sensitivity": {
+        "WAIT": 60
+      }
+    }
+  },
+  "timeline": [
+    {
+      "as_of": "2025-11-13 21:01:00.000002+08:00",
+      "bar_end": "2025-11-13 21:01:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:02:00.000002+08:00",
+      "bar_end": "2025-11-13 21:02:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:03:00.000002+08:00",
+      "bar_end": "2025-11-13 21:03:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:04:00.000002+08:00",
+      "bar_end": "2025-11-13 21:04:00+08:00",
+      "close": "9971.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:05:00.000002+08:00",
+      "bar_end": "2025-11-13 21:05:00+08:00",
+      "close": "9965.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:06:00.000002+08:00",
+      "bar_end": "2025-11-13 21:06:00+08:00",
+      "close": "9975.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:07:00.000002+08:00",
+      "bar_end": "2025-11-13 21:07:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:08:00.000002+08:00",
+      "bar_end": "2025-11-13 21:08:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:09:00.000002+08:00",
+      "bar_end": "2025-11-13 21:09:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:10:00.000002+08:00",
+      "bar_end": "2025-11-13 21:10:00+08:00",
+      "close": "9980.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:11:00.000002+08:00",
+      "bar_end": "2025-11-13 21:11:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:12:00.000002+08:00",
+      "bar_end": "2025-11-13 21:12:00+08:00",
+      "close": "9979.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:13:00.000002+08:00",
+      "bar_end": "2025-11-13 21:13:00+08:00",
+      "close": "9970.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:14:00.000002+08:00",
+      "bar_end": "2025-11-13 21:14:00+08:00",
+      "close": "9973.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:15:00.000002+08:00",
+      "bar_end": "2025-11-13 21:15:00+08:00",
+      "close": "9968.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:16:00.000002+08:00",
+      "bar_end": "2025-11-13 21:16:00+08:00",
+      "close": "9969.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:17:00.000002+08:00",
+      "bar_end": "2025-11-13 21:17:00+08:00",
+      "close": "9968.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:18:00.000002+08:00",
+      "bar_end": "2025-11-13 21:18:00+08:00",
+      "close": "9970.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:19:00.000002+08:00",
+      "bar_end": "2025-11-13 21:19:00+08:00",
+      "close": "9971.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:20:00.000002+08:00",
+      "bar_end": "2025-11-13 21:20:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:21:00.000002+08:00",
+      "bar_end": "2025-11-13 21:21:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:22:00.000002+08:00",
+      "bar_end": "2025-11-13 21:22:00+08:00",
+      "close": "9975.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:23:00.000002+08:00",
+      "bar_end": "2025-11-13 21:23:00+08:00",
+      "close": "9974.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:24:00.000002+08:00",
+      "bar_end": "2025-11-13 21:24:00+08:00",
+      "close": "9982.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:25:00.000002+08:00",
+      "bar_end": "2025-11-13 21:25:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:26:00.000002+08:00",
+      "bar_end": "2025-11-13 21:26:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:27:00.000002+08:00",
+      "bar_end": "2025-11-13 21:27:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:28:00.000002+08:00",
+      "bar_end": "2025-11-13 21:28:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:29:00.000002+08:00",
+      "bar_end": "2025-11-13 21:29:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:30:00.000002+08:00",
+      "bar_end": "2025-11-13 21:30:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:31:00.000002+08:00",
+      "bar_end": "2025-11-13 21:31:00+08:00",
+      "close": "9972.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:32:00.000002+08:00",
+      "bar_end": "2025-11-13 21:32:00+08:00",
+      "close": "9972.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:33:00.000002+08:00",
+      "bar_end": "2025-11-13 21:33:00+08:00",
+      "close": "9973.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:34:00.000002+08:00",
+      "bar_end": "2025-11-13 21:34:00+08:00",
+      "close": "9969.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:35:00.000002+08:00",
+      "bar_end": "2025-11-13 21:35:00+08:00",
+      "close": "9970.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:36:00.000002+08:00",
+      "bar_end": "2025-11-13 21:36:00+08:00",
+      "close": "9973.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:37:00.000002+08:00",
+      "bar_end": "2025-11-13 21:37:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:38:00.000002+08:00",
+      "bar_end": "2025-11-13 21:38:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:39:00.000002+08:00",
+      "bar_end": "2025-11-13 21:39:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:40:00.000002+08:00",
+      "bar_end": "2025-11-13 21:40:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:41:00.000002+08:00",
+      "bar_end": "2025-11-13 21:41:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:42:00.000002+08:00",
+      "bar_end": "2025-11-13 21:42:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:43:00.000002+08:00",
+      "bar_end": "2025-11-13 21:43:00+08:00",
+      "close": "9975.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:44:00.000002+08:00",
+      "bar_end": "2025-11-13 21:44:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:45:00.000002+08:00",
+      "bar_end": "2025-11-13 21:45:00+08:00",
+      "close": "9975.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:46:00.000002+08:00",
+      "bar_end": "2025-11-13 21:46:00+08:00",
+      "close": "9977.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:47:00.000002+08:00",
+      "bar_end": "2025-11-13 21:47:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:48:00.000002+08:00",
+      "bar_end": "2025-11-13 21:48:00+08:00",
+      "close": "9976.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:49:00.000002+08:00",
+      "bar_end": "2025-11-13 21:49:00+08:00",
+      "close": "9978.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:50:00.000002+08:00",
+      "bar_end": "2025-11-13 21:50:00+08:00",
+      "close": "9980.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:51:00.000002+08:00",
+      "bar_end": "2025-11-13 21:51:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:52:00.000002+08:00",
+      "bar_end": "2025-11-13 21:52:00+08:00",
+      "close": "9993.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:53:00.000002+08:00",
+      "bar_end": "2025-11-13 21:53:00+08:00",
+      "close": "9992.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:54:00.000002+08:00",
+      "bar_end": "2025-11-13 21:54:00+08:00",
+      "close": "9991.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:55:00.000002+08:00",
+      "bar_end": "2025-11-13 21:55:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:56:00.000002+08:00",
+      "bar_end": "2025-11-13 21:56:00+08:00",
+      "close": "9991.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:57:00.000002+08:00",
+      "bar_end": "2025-11-13 21:57:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:58:00.000002+08:00",
+      "bar_end": "2025-11-13 21:58:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 21:59:00.000002+08:00",
+      "bar_end": "2025-11-13 21:59:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:00:00.000002+08:00",
+      "bar_end": "2025-11-13 22:00:00+08:00",
+      "close": "9989.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:01:00.000002+08:00",
+      "bar_end": "2025-11-13 22:01:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:02:00.000002+08:00",
+      "bar_end": "2025-11-13 22:02:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:03:00.000002+08:00",
+      "bar_end": "2025-11-13 22:03:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:04:00.000002+08:00",
+      "bar_end": "2025-11-13 22:04:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:05:00.000002+08:00",
+      "bar_end": "2025-11-13 22:05:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:06:00.000002+08:00",
+      "bar_end": "2025-11-13 22:06:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:07:00.000002+08:00",
+      "bar_end": "2025-11-13 22:07:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:08:00.000002+08:00",
+      "bar_end": "2025-11-13 22:08:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:09:00.000002+08:00",
+      "bar_end": "2025-11-13 22:09:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:10:00.000002+08:00",
+      "bar_end": "2025-11-13 22:10:00+08:00",
+      "close": "9989.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:11:00.000002+08:00",
+      "bar_end": "2025-11-13 22:11:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:12:00.000002+08:00",
+      "bar_end": "2025-11-13 22:12:00+08:00",
+      "close": "9979.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:13:00.000002+08:00",
+      "bar_end": "2025-11-13 22:13:00+08:00",
+      "close": "9979.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:14:00.000002+08:00",
+      "bar_end": "2025-11-13 22:14:00+08:00",
+      "close": "9980.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:15:00.000002+08:00",
+      "bar_end": "2025-11-13 22:15:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:16:00.000002+08:00",
+      "bar_end": "2025-11-13 22:16:00+08:00",
+      "close": "9979.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:17:00.000002+08:00",
+      "bar_end": "2025-11-13 22:17:00+08:00",
+      "close": "9979.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:18:00.000002+08:00",
+      "bar_end": "2025-11-13 22:18:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:19:00.000002+08:00",
+      "bar_end": "2025-11-13 22:19:00+08:00",
+      "close": "9980.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:20:00.000002+08:00",
+      "bar_end": "2025-11-13 22:20:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:21:00.000002+08:00",
+      "bar_end": "2025-11-13 22:21:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:22:00.000002+08:00",
+      "bar_end": "2025-11-13 22:22:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:23:00.000002+08:00",
+      "bar_end": "2025-11-13 22:23:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:24:00.000002+08:00",
+      "bar_end": "2025-11-13 22:24:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": [
+            {
+              "available_at": "2025-11-13 22:24:00.000001+08:00",
+              "boundary": "9983.000000000000000000",
+              "close": "9986.000000000000000000",
+              "confirmed_at": "2025-11-13 22:24:00+08:00",
+              "ibar": true,
+              "pinbar": null,
+              "shape_end": "2025-11-13 22:20:00+08:00"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:25:00.000002+08:00",
+      "bar_end": "2025-11-13 22:25:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:26:00.000002+08:00",
+      "bar_end": "2025-11-13 22:26:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:27:00.000002+08:00",
+      "bar_end": "2025-11-13 22:27:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:28:00.000002+08:00",
+      "bar_end": "2025-11-13 22:28:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:29:00.000002+08:00",
+      "bar_end": "2025-11-13 22:29:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:30:00.000002+08:00",
+      "bar_end": "2025-11-13 22:30:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:31:00.000002+08:00",
+      "bar_end": "2025-11-13 22:31:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:32:00.000002+08:00",
+      "bar_end": "2025-11-13 22:32:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:33:00.000002+08:00",
+      "bar_end": "2025-11-13 22:33:00+08:00",
+      "close": "9991.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:34:00.000002+08:00",
+      "bar_end": "2025-11-13 22:34:00+08:00",
+      "close": "9988.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:35:00.000002+08:00",
+      "bar_end": "2025-11-13 22:35:00+08:00",
+      "close": "9990.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:36:00.000002+08:00",
+      "bar_end": "2025-11-13 22:36:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:37:00.000002+08:00",
+      "bar_end": "2025-11-13 22:37:00+08:00",
+      "close": "9981.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:38:00.000002+08:00",
+      "bar_end": "2025-11-13 22:38:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:39:00.000002+08:00",
+      "bar_end": "2025-11-13 22:39:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:40:00.000002+08:00",
+      "bar_end": "2025-11-13 22:40:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:41:00.000002+08:00",
+      "bar_end": "2025-11-13 22:41:00+08:00",
+      "close": "9983.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:42:00.000002+08:00",
+      "bar_end": "2025-11-13 22:42:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:43:00.000002+08:00",
+      "bar_end": "2025-11-13 22:43:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:44:00.000002+08:00",
+      "bar_end": "2025-11-13 22:44:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:45:00.000002+08:00",
+      "bar_end": "2025-11-13 22:45:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:46:00.000002+08:00",
+      "bar_end": "2025-11-13 22:46:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:47:00.000002+08:00",
+      "bar_end": "2025-11-13 22:47:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": [
+            {
+              "available_at": "2025-11-13 22:47:00.000001+08:00",
+              "boundary": "9986.000000000000000000",
+              "close": "9987.000000000000000000",
+              "confirmed_at": "2025-11-13 22:47:00+08:00",
+              "ibar": true,
+              "pinbar": null,
+              "shape_end": "2025-11-13 22:45:00+08:00"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:48:00.000002+08:00",
+      "bar_end": "2025-11-13 22:48:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:49:00.000002+08:00",
+      "bar_end": "2025-11-13 22:49:00+08:00",
+      "close": "9986.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:50:00.000002+08:00",
+      "bar_end": "2025-11-13 22:50:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:51:00.000002+08:00",
+      "bar_end": "2025-11-13 22:51:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:52:00.000002+08:00",
+      "bar_end": "2025-11-13 22:52:00+08:00",
+      "close": "9984.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:53:00.000002+08:00",
+      "bar_end": "2025-11-13 22:53:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:54:00.000002+08:00",
+      "bar_end": "2025-11-13 22:54:00+08:00",
+      "close": "9982.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:55:00.000002+08:00",
+      "bar_end": "2025-11-13 22:55:00+08:00",
+      "close": "9980.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:56:00.000002+08:00",
+      "bar_end": "2025-11-13 22:56:00+08:00",
+      "close": "9985.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:57:00.000002+08:00",
+      "bar_end": "2025-11-13 22:57:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:58:00.000002+08:00",
+      "bar_end": "2025-11-13 22:58:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 22:59:00.000002+08:00",
+      "bar_end": "2025-11-13 22:59:00+08:00",
+      "close": "9987.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    },
+    {
+      "as_of": "2025-11-13 23:00:00.000002+08:00",
+      "bar_end": "2025-11-13 23:00:00+08:00",
+      "close": "9982.000000000000000000",
+      "model_book": "CONTINUE_LOCK",
+      "profiles": {
+        "primary": {
+          "decision": "WAIT",
+          "geometry": []
+        },
+        "sensitivity": {
+          "decision": "WAIT",
+          "geometry": []
+        }
+      }
+    }
+  ]
+}
