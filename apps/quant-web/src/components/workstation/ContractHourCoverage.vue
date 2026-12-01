@@ -19,7 +19,7 @@ interface Coverage {
 }
 const route = useRoute()
 const router = useRouter()
-const fields = reactive({ symbol: '', contract: '', trading_day: '', endpoint: '', endpoint_kind: 'hour' })
+const fields = reactive({ symbol: '', contract: '', trading_day: '', endpoint: '', endpoint_kind: 'hour', observed_at: '' })
 const result = ref<Coverage | null>(null)
 const issue = ref('')
 const busy = ref(false)
@@ -27,6 +27,7 @@ function selectWindow() {
   void router.push({ name: 'system', hash: '#quality', query: {
     symbol: fields.symbol.trim().toLowerCase(), contract: fields.contract.trim().toUpperCase(),
     trading_day: fields.trading_day, endpoint: fields.endpoint.trim(), endpoint_kind: fields.endpoint_kind,
+    observed_at: fields.observed_at.trim() || undefined,
   } })
 }
 watch(() => route.fullPath, async (_, __, onCleanup) => {
@@ -44,11 +45,11 @@ watch(() => route.fullPath, async (_, __, onCleanup) => {
     issue.value = `原端点周期为 ${route.query.frequency}。此处可另行查询 60 分钟窗口的分钟覆盖。`
     return
   }
-  if (!Object.values(fields).every(Boolean)) return
+  if (!fields.symbol || !fields.contract || !fields.trading_day || !fields.endpoint || !fields.endpoint_kind) return
   busy.value = true
   try {
     const response = await request.get<unknown, Coverage>('/market/contract-hour-coverage', {
-      params: { ...fields, observed_at: typeof route.query.observed_at === 'string' ? route.query.observed_at : undefined }, signal: controller.signal,
+      params: { ...fields, observed_at: fields.observed_at || undefined }, signal: controller.signal,
     })
     if (!controller.signal.aborted) result.value = response
   } catch (error) {
@@ -71,6 +72,7 @@ watch(() => route.fullPath, async (_, __, onCleanup) => {
       <label>交易日 <input v-model="fields.trading_day" required type="date"></label>
       <label>定位方式 <select v-model="fields.endpoint_kind"><option value="hour">60m 收线</option><option value="minute">窗口内分钟</option></select></label>
       <label>端点时刻（含时区） <input v-model="fields.endpoint" required placeholder="2026-12-01T10:00:00+08:00"></label>
+      <label>原观察时刻（可选，含时区） <input v-model="fields.observed_at"></label>
       <button class="ws-button">查询分钟覆盖</button>
     </form>
     <p v-if="busy" role="status">正在核对历史分钟</p>
