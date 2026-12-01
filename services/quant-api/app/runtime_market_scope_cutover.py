@@ -1,6 +1,7 @@
 """Promote an archived Tick scope on the same Redis without rewriting its journal."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
@@ -21,15 +22,17 @@ from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.market_archive import current_retained_receipt, verified_retained_cleanup
 from app.market_data.market_foundation_scope import formal_tick_initial_day, require_formal_tick_binding
-from app.market_data.observation_stream import TTL_SECONDS, ObservationStream, _text
+from app.market_data.observation_stream import DAILY_LIMIT, TTL_SECONDS, ObservationStream, _text
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
 from app.market_data.session_clock import session_windows_for_trading_day
 from app.market_data.storage import CanonicalMonthlyStore
-from app.runtime_cohort import _resolution_source, continuous_services, registry, require
+from app.reference_trading.recovery_campaign import digest
+from app.runtime_cohort import TICK_COHORT_KIND, _resolution_source, continuous_services, registry, require
+from app.runtime_cohort_errors import CohortError
 from app.runtime_deployment import owner_process_matches
 from app.runtime_handover import _read, _write, owner_lock_available, read_service_state, request_drain
-from app.runtime_identity import launchd_environments, read_launchd_service
+from app.runtime_identity import file_snapshot, launchd_environments, read_launchd_service
 from app.runtime_market_cohort_host import _bound_operational_products, _redis
 from app.runtime_market_source_handover import _journal_snapshot, redis_instance
 from app.runtime_market_direct_start import MarketDirectStartHost, _KIND, _validate_plan
@@ -77,7 +80,99 @@ def archived_tick_frontier(client, archive_root, *, day, products, archive_commi
             "rank1_sha256": cleanup["formal_rank1_sha256"], "streams": streams}
 
 
-def _tick_journals(client, day, products, *, completed_consumers=()):
+@dataclass(frozen=True)
+class RetirementPrefix:
+    day: date
+    plan_sha256: str
+    anchor_sha256: str
+    selection_sha256: str
+    previous: dict[str, str]
+    successor: dict[str, str]
+    streams: dict[str, dict]
+
+
+def _switched_retirement_anchor(runtime_dir, day, selection, subscriptions, streams):
+    """Find the switched Tick cohort that carried the original RS prefix forward."""
+    for path in sorted((runtime_dir / "cohort-attempts").glob("*/state.json")):
+        state = json.loads(file_snapshot(path, private=True, limit=65536)[0])
+        verified = state.get("effects", {}).get("verified", {})
+        if (state.get("phase") != "switched" or verified.get("frontier_preserved") is not True
+                or verified.get("continuous_identity") != "matched"):
+            continue
+        plan = json.loads(file_snapshot(path.with_name("plan.json"), private=True, limit=8 * 1024 * 1024)[0])
+        if plan.get("kind") != TICK_COHORT_KIND:
+            continue
+        frontier = plan.get("tick", {}).get("frontier", {})
+        journals = frontier.get("journals", {})
+        if journals.get("prior_selection_sha256") != selection or frontier.get("initial_day") != day.isoformat():
+            continue
+        window = plan.get("window", {})
+        if window.get("day") != day.isoformat() or window.get("subscriptions") != subscriptions:
+            continue
+        carried = journals["streams"]
+        if not all(carried[kind][day.isoformat()][field] == proof[field]
+                   for kind, proof in streams.items() for field in ("tail", "count", "sha256")):
+            continue
+        identity = plan["plan_sha256"]
+        if (identity == path.parent.name == state.get("plan_sha256")
+                and identity == digest({key: value for key, value in plan.items() if key != "plan_sha256"})):
+            return identity
+    raise CohortError(_JOURNAL_REQUIRED)
+
+
+def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | None:
+    """Use the exact previous selection and byte frontier from the RS cutover plan."""
+    if runtime_dir is None:
+        return None
+    days = sorted(set(ObservationStream(client, kind="source").days())
+                  | set(ObservationStream(client, kind="completed").days()))
+    markers = [
+        (day, raw) for day in days
+        if (raw := client.get(_retained_subscription_key(day))) is not None
+    ]
+    if not markers:
+        return None
+    require(len(markers) == 1, _JOURNAL_REQUIRED)
+    day, raw = markers[0]
+    retained = _text(raw)
+    candidates = []
+    for path in sorted((runtime_dir / "market-direct-start-attempts").glob("*/plan.json")):
+        try:
+            plan = json.loads(file_snapshot(path, private=True, limit=65536)[0])
+            authority = plan.get("authority", {})
+            frozen = authority.get("retained_tick", {})
+            if plan.get("day") != day.isoformat() or frozen.get("quiet_window") is not True:
+                continue
+            _validate_plan(plan)
+            selection = sha256(retained.encode()).hexdigest()
+            require(plan["plan_sha256"] == path.parent.name
+                    and frozen["initial_day"] == day.isoformat()
+                    and formal_tick_initial_day(client) == day
+                    and re.fullmatch(r"[a-f0-9]{64}", plan["target_instance"])
+                    and frozen["redis_instance"] == plan["target_instance"]
+                    and frozen["selection_sha256"] == selection
+                    and frozen["prior_subscription_json"] == retained, _JOURNAL_REQUIRED)
+            before, after = json.loads(retained), authority["subscriptions"]
+            require(isinstance(before, dict) and isinstance(after, dict) and after
+                    and before.keys() - after.keys() == RS_RETIREMENT_SCOPE_DELTA
+                    and all(before.get(product) == contract for product, contract in after.items()),
+                    _JOURNAL_REQUIRED)
+            streams = {kind: frozen["streams"][kind][day.isoformat()] for kind in ("source", "completed")}
+            for proof in streams.values():
+                require(type(proof["count"]) is int and 0 < proof["count"] <= DAILY_LIMIT
+                        and re.fullmatch(r"[0-9]+-[0-9]+", proof["tail"])
+                        and re.fullmatch(r"[a-f0-9]{64}", proof["sha256"]), _JOURNAL_REQUIRED)
+            active = RedisLiveStore(client).subscriptions(day)
+            require(active is None or active == after, _JOURNAL_REQUIRED)
+            anchor = _switched_retirement_anchor(runtime_dir, day, selection, after, streams)
+            candidates.append(RetirementPrefix(day, plan["plan_sha256"], anchor, selection, before, after, streams))
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            raise CohortError(_JOURNAL_REQUIRED) from None
+    require(len(candidates) == 1 and client.get(_retained_subscription_key(day)) == raw, _JOURNAL_REQUIRED)
+    return candidates[0]
+
+
+def _tick_journals(client, day, products, *, completed_consumers=(), retirement=None):
     subscriptions = {}
     allowed = set(products)
     deadline = monotonic() + 30
@@ -87,12 +182,25 @@ def _tick_journals(client, day, products, *, completed_consumers=()):
 
     def validate(kind, event):
         parts = event.channel.split(":")
+        scope, mapping = allowed, None
+        if retirement is not None and event.trading_day == retirement.day:
+            terminal = retirement.streams[kind]["tail"]
+            prefix = tuple(map(int, event.stream_id.split("-"))) <= tuple(map(int, terminal.split("-")))
+            mapping = retirement.previous if prefix else retirement.successor
+            scope = mapping.keys()
         require(event.source_generation is not None and len(parts) == 4 and parts[:2] == ["live", "bar"]
-                and parts[2] in allowed, _JOURNAL_REQUIRED)
+                and parts[2] in scope, _JOURNAL_REQUIRED)
         product, frequency = parts[2:]
         contract = event.data.get("contract")
         require(isinstance(contract, str) and normalize_contract_for_symbol(product, contract) == contract,
                 _JOURNAL_REQUIRED)
+        if mapping is not None:
+            require(mapping.get(product) == contract, _JOURNAL_REQUIRED)
+            if kind == "source":
+                require(frequency == "1m" and event.data.get("subscription_snapshot") == mapping, _JOURNAL_REQUIRED)
+            else:
+                require(event.confirmed_at is not None, _JOURNAL_REQUIRED)
+            return
         if kind == "source":
             snapshot = event.data.get("subscription_snapshot")
             require(frequency == "1m" and isinstance(snapshot, dict) and set(snapshot) == allowed
@@ -107,10 +215,12 @@ def _tick_journals(client, day, products, *, completed_consumers=()):
         kind: _journal_snapshot(
             ObservationStream(client, kind=kind), day, consumers,
             retain=lambda _: None, check_budget=check_budget, validate_event=validate,
+            sealed_prefixes={retirement.day: retirement.streams[kind]} if retirement else None,
         )
         for kind, consumers in (("source", ("live",)), ("completed", completed_consumers))
     }
-    return streams, subscriptions[day]
+    mapping = retirement.successor if retirement is not None and day == retirement.day else subscriptions[day]
+    return streams, mapping
 
 
 class JournalPreservingMarketStartHost(MarketDirectStartHost):
