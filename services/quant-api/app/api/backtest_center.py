@@ -22,6 +22,7 @@ from app.backtest_center.contracts import (
     TemplateRequest,
     eligibility,
 )
+from app.backtest_center.settlement import settlement_day
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings, Worker
 
@@ -179,6 +180,14 @@ def events(run_id: Key, store: Store):
 def report(run_id: Key, store: Store):
     try:
         return store.report(run_id)
+    except BacktestError as exc:
+        raise _error(exc) from None
+
+
+@router.get("/runs/{run_id}/settlements/{day}")
+def settlement(run_id: Key, day: date, store: Store):
+    try:
+        return settlement_day(store.research_publication(run_id), day.isoformat())
     except BacktestError as exc:
         raise _error(exc) from None
 
