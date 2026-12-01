@@ -461,6 +461,63 @@ def test_market_sequence_uses_only_confirmed_books_and_rechecks_the_active_plan(
     assert run(revisions=shorter_plans)["steps"][0]["cutoff_exclusive"] == short_end
 
 
+@pytest.mark.parametrize("gap_minutes", [0, 7])
+def test_recovery_policy_carries_only_same_plan_witness_into_continuous_replay(monkeypatch, gap_minutes):
+    minute, us = timedelta(minutes=1), timedelta(microseconds=1)
+    values = (
+        (0, (103, 105, 102, 104)), (1, (104, 105, 98, 99)), (2, (99, 100, 97, 98)),
+        (3 + gap_minutes, (98, 99, 96, 98)), (4 + gap_minutes, (98, 98, 97, 98)),
+        (5 + gap_minutes, (98, 99, 95, 96)), (6 + gap_minutes, (96, 97, 94, 95)),
+        (7 + gap_minutes, (95, 96, 94, 95)),
+    )
+    bars = [Bar("JM2701", START + (offset + 1) * minute, *map(Decimal, prices), start=START + offset * minute)
+            for offset, prices in values]
+    monkeypatch.setattr(plan_replay, "read_window", lambda *args: {1: bars})
+    seed = Book("JM2701", "opening-recovery", "SHORT", START - 2 * minute,
+                original=Decimal(16), protection=Decimal(16), attempt=1)
+    step_start, cutoff = START + (3 + gap_minutes) * minute, bars[-1].end + 2 * us
+    old = plan("active", START - minute, ("RECOVER_ORIGINAL",))
+    replacement = plan("replacement", START + 2 * minute + us, ("RECOVER_ORIGINAL",))
+    step = dict(id="recover", trading_day="2026-10-22", start=step_start.isoformat(), cutoff=cutoff.isoformat(),
+                request_expires_at=cutoff.isoformat(), band=["99", "100"], quantity="16",
+                operation="RECOVER_ORIGINAL", shape_period=1, confirmation_period=1)
+
+    def run(policy, *, revisions=(old,), approvals=None, version=plan_replay.MARKET_SEQUENCE_RECOVERY_VERSION,
+            limit=cutoff):
+        return plan_replay.market_sequence(
+            session=None, market=None, version=version, cutoff=limit.isoformat(),
+            seed=json.loads(encoded(asdict(seed))),
+            revisions=json.loads(encoded([plan_replay.revision_record(p) for p in revisions])),
+            steps=[step | dict(plan_id=revisions[-1].id, recovery_price_policy=policy)],
+            approvals=approvals, allow_test_fixture=approvals is not None,
+        )
+
+    carry = run("WITNESSED_SAME_PLAN")["steps"][0]
+    permissive = run("STARTS_BEYOND")["steps"][0]
+    assert carry["status"] == permissive["status"] == "INDETERMINATE"
+    candidate = carry["market"]["candidate"]
+    assert candidate["confirmed_at"] == permissive["market"]["candidate"]["confirmed_at"] == bars[5].end
+    assert candidate["recovery_price_evidence"]["witness_at"] == bars[1].end + us
+    assert candidate["recovery_price_evidence"]["from_prior_segment"] is bool(gap_minutes)
+    assert run("WITNESSED_SAME_PLAN", limit=candidate["available_at"])["steps"][0]["status"] == "NO_MARKET_CANDIDATE"
+    fresh = run("FRESH_IN_SEGMENT")["steps"][0]
+    if gap_minutes:
+        assert fresh["status"] == "NO_MARKET_CANDIDATE"
+    else:
+        assert fresh["market"]["candidate"]["confirmed_at"] == candidate["confirmed_at"]
+        assert fresh["market"]["candidate"]["recovery_price_evidence"]["witness_at"] == bars[1].end + us
+    assert run("WITNESSED_SAME_PLAN", revisions=(old, replacement))["steps"][0]["status"] == "NO_MARKET_CANDIDATE"
+    with pytest.raises(ValueError, match="RECOVERY_POLICY_SCOPE_INVALID"):
+        run("WITNESSED_SAME_PLAN", version=plan_replay.MARKET_SEQUENCE_TARGET_CARRY_VERSION)
+    at = carry["evaluation"]["at"]
+    approval = dict(scope=carry["evaluation"]["pending_approval_scope"], id="fixture-locked",
+                    accepted=True, decided_at=at.isoformat(), known_at=(at + us).isoformat(), record_kind="TEST_FIXTURE")
+    final = run("WITNESSED_SAME_PLAN", approvals={"recover": approval})["final"]
+    assert (final["original"], final["protection"]) == (16, 0)
+    with pytest.raises(ValueError, match="APPROVAL_SCOPE_MISMATCH"):
+        run("STARTS_BEYOND", approvals={"recover": approval})
+
+
 @pytest.mark.parametrize("original_side", ["SHORT", "LONG"])
 def test_partial_counter_m_exit_carries_same_target_but_requires_fresh_signal_and_approval(
         monkeypatch, original_side):

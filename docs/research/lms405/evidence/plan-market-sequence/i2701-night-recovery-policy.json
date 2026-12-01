@@ -1,0 +1,48 @@
+{
+  "version": "lms405-plan-market-sequence-v3",
+  "seed": {
+    "attempt": 1,
+    "contract": "I2701",
+    "counter_m": "0",
+    "direction": "SHORT",
+    "episode": "U03:I2701:CONDITIONAL",
+    "known_at": "2026-10-27T15:17:00+08:00",
+    "original": "16",
+    "protection": "16"
+  },
+  "revisions": [
+    {
+      "contract": "I2701",
+      "id": "A5358325549629506",
+      "known_at": "2026-10-26T17:44:00+08:00",
+      "operations": ["RECOVER_ORIGINAL"],
+      "published_at": "2026-10-26T17:43:00+08:00",
+      "source": "https://weibo.com/ttarticle/p/show?id=2309405358325549629506"
+    },
+    {
+      "contract": "I2701",
+      "id": "A5358686423089344",
+      "known_at": "2026-10-27T17:38:00+08:00",
+      "operations": ["RECOVER_ORIGINAL"],
+      "published_at": "2026-10-27T17:37:00+08:00",
+      "source": "https://weibo.com/ttarticle/p/show?id=2309405358686423089344"
+    }
+  ],
+  "cutoff": "2026-10-27T22:12:00+08:00",
+  "steps": [
+    {
+      "id": "recover",
+      "plan_id": "A5358686423089344",
+      "trading_day": "2026-10-28",
+      "start": "2026-10-27T21:00:00+08:00",
+      "cutoff": "2026-10-27T22:12:00+08:00",
+      "band": ["668.5", "671.5"],
+      "operation": "RECOVER_ORIGINAL",
+      "quantity": "16",
+      "shape_period": 5,
+      "confirmation_period": 1,
+      "request_expires_at": "2026-10-27T22:12:00+08:00",
+      "recovery_price_policy": "WITNESSED_SAME_PLAN"
+    }
+  ]
+}

@@ -15,12 +15,14 @@ from lms405_v_ta_case import identity
 from lms405_v_zone_progress import observations
 from lms_near405_replay import encoded, sha
 
-VERSION = "lms405-jm-august-carry-v1"
+VERSION = "lms405-jm-august-carry-v2"
 NIGHT, PHOTO, CLOSE, RECAP, ARTICLE = (
     "S5330486536971532", "WRcSq3muJk", "WRcTPnwIJV", "S5330762639348522", "A5330772570800434",
 )
 IMAGE = Path("02-持仓记录/2026-08-11/0023CoqUgy1ifzqicrvdrj50iq090dkz2.jpg")
 IMAGE_SHA = "8a4f889d36375fb7830d976615c51cdb41f3633e86aca8d81bda83d5f8ba9d74"
+CLOSE_IMAGE = Path("02-持仓记录/2026-08-11/WRcTPnwIJV-positions-crop.png")
+CLOSE_IMAGE_SHA = "3609ea6058d07b888a81a3e7ecb03d3ee07804db8f6ae473e890a0c13709788e"
 DAYS = tuple(date(2026, 8, day) for day in (7, 10, 11))
 # Software fields transcribed from one image. Keys map one-to-one to physical contracts.
 QUOTES = {
@@ -30,6 +32,41 @@ QUOTES = {
     "i": ("719.50", "719.50", "3.50"), "ru": ("16480.0", "16900.0", "475.0"),
 }
 COAL_LOTS = {"jm": 20, "j": 10}
+# Open average plus signed price spread. Both OI rows imply the same quote (10164).
+CLOSE_MARKS = {
+    "ta": "5760", "v": "4556", "fg": "901", "oi": "10164", "sa": "996",
+    "jm": "1343.50", "j": "1910.00", "rb": "3016", "sh": "1891", "i": "721.50", "ru": "16960",
+}
+
+
+def closing_photo(session, market, *, source, day, start, close, noon_quote, noon_series):
+    if sha((ARCHIVE.parent / CLOSE_IMAGE).read_bytes()) != CLOSE_IMAGE_SHA:
+        raise ValueError("JM_AUG_CLOSE_PHOTO_CHANGED")
+    series = noon_series | {
+        product: read_session_series(
+            session, market, product, "RB2610" if product == "rb" else f"{product.upper()}2609",
+            "1m", ONE, (day,),
+        )
+        for product in CLOSE_MARKS.keys() - noon_series.keys()
+    }
+    published = datetime.fromisoformat(source["published_at"])
+    photo = photo_comparison(series, start, published, CLOSE_MARKS)
+    if any(photo[key] != [close.isoformat(timespec="minutes")] for key in ("joint_contains", "joint_equal_close")):
+        raise ValueError("JM_AUG_CLOSE_QUOTE_UNVERIFIED")
+    rows = {}
+    for product, quantity in COAL_LOTS.items():
+        opening = Decimal(QUOTES[product][0])
+        bars = [bar for bar in series[product] if noon_quote < bar.bar_end <= close]
+        low = min(bar.low for bar in bars)
+        high = max(bar.high for bar in bars)
+        rows[product] = dict(quantity=quantity, today_quantity=0, opening_average=opening,
+                             holding_average=Decimal(QUOTES[product][1]),
+                             shown_at_both_snapshots=True, short_row_visible=False,
+                             after_noon_low=low, after_noon_high=high,
+                             entire_position_reopened_after_noon_at_opening_price_compatible=low <= opening <= high)
+    return dict(image=dict(path=CLOSE_IMAGE.as_posix(), sha256=CLOSE_IMAGE_SHA), quote=photo,
+                minute_inputs={product: identity(rows) for product, rows in sorted(series.items())},
+                visible_long_rows=rows, account_continuity=None, protective_short_exit=None)
 
 
 def study(session, market):
@@ -67,6 +104,8 @@ def study(session, market):
     before_quote = [b for b in minutes if b.end <= max(quote_times)]
     opening = Decimal(QUOTES["jm"][0])
     cutoff = max(quote_times)
+    close_photo = closing_photo(session, market, source=sources[CLOSE], day=day, start=night_start,
+                               close=close, noon_quote=cutoff, noon_series=picture_market)
     prefix_low = min(b.low for b in earlier + before_quote)
     prefix_high = max(b.high for b in earlier + before_quote)
     targets = (Decimal(1339), Decimal(1348))
@@ -81,7 +120,7 @@ def study(session, market):
         minute_inputs={key: identity(rows) for key, rows in picture_market.items()},
         focal_inputs={str(key): {f"{period}m": dict(count=len(rows), sha256=digest(rows))
                                 for period, rows in series.items()} for key, series in periods.items()},
-        quote=photo, holding_average_alternative=alternative, visible_long_rows=old_longs,
+        quote=photo, holding_average_alternative=alternative, visible_long_rows=old_longs, close_photo=close_photo,
         focal_prefix=dict(start=earlier[0].start, inclusive_quote_upper_bound=cutoff,
                           prior_two_days_low=min(b.low for b in earlier),
                           current_before_quote_low=min(b.low for b in before_quote),

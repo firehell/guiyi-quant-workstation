@@ -1,7 +1,8 @@
-"""Replay the three published JM2605 position tables as a known-case regression."""
+"""Replay five published JM2605 position tables from Jan 30 to Feb 2 as a known case."""
 
 import csv
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from io import StringIO
@@ -29,16 +30,22 @@ class Photo:
     total_lots: int
 
 
-DAY, MIDDLE, NIGHT = PHOTOS = (
+DAY, MIDDLE, NIGHT, MORNING, AFTERNOON = PHOTOS = (
     Photo("QpvMyb2fY", "2026-01-30T15:06:55+08:00", "2026-01-30", JAN / "QpvMyb2fY-figure-2.jpg",
           "3abe2c23a0b78bc129327bd5d299bd5c25fc574984f1b0b6de9b9dc0ceba615c", 22, 576),
     Photo("Qpyw3iaqr", "2026-01-30T22:04:32+08:00", "2026-02-02", JAN / "Qpyw3iaqr-figure-1.jpg",
           "84c53488c12ca59d584609ac60ccd4d14baf884282935946d76defcb754b16dc", 16, 418),
     Photo("QpyWipHXM", "2026-01-30T23:09:10+08:00", "2026-02-02", FEB / "QpyWipHXM-figure-2.jpg",
           "865cbaf7bb8824e8c4a8c933cfa5c63043046f6f80cdc889b6384bf3ff25f430", 22, 576),
+    Photo("QpW4xEQZi", "2026-02-02T10:02:41+08:00", "2026-02-02", FEB / "QpW4xEQZi-figure-1.jpg",
+          "7d410b68f9da3049406803fc534d01cd2d34c6ad17769bc680b415a83fc4d011", 21, 546),
+    Photo("QpXzc0RzM", "2026-02-02T13:50:56+08:00", "2026-02-02", FEB / "QpXzc0RzM-figure-1.jpg",
+          "c5643b08d969a55fe188257fc8c7244ce28a474cf71d432b494a02fde0c2541f", 13, 308),
 )
-ROWS_SHA = "c48b316f88ab2275c39b2c41a8bdf0418ab777ea1e41ec4f257167a53606d12a"
+ROWS_SHA = "e708819c67dfaaae23c3b125ef909e2a197018c1386e79dda48a5356c2db0bdf"
 CLOCK_SHA = "7be00dda304c6660cf6fa020588f1ee525664aad5672177b7aae77d74a51607d"
+TURNOVER_BARS = FEB / "partial-turnover-bars.csv"
+TURNOVER_BARS_SHA = "866508b4a69700a88d36185e8acdbc576800e35e167a52467922dff19001afea"
 OTHER_SYSTEM_REPORT = JAN / "Qpyg5tHtm-figure-2.jpg"
 OTHER_SYSTEM_SHA = "cef222cde7db58017998c5ffc5dc18b30a991237a5ceee131eb85c51f5c6b1bc"
 
@@ -83,6 +90,7 @@ def infer_positions(tables, *, same_account_complete_scope):
         return result
 
     old_short = compare(DAY, MIDDLE, "short")
+    monday_long = compare(MORNING, AFTERNOON, "long")
     after_close = continuity(tables[DAY.post][JM, "long"], tables[MIDDLE.post][JM, "long"],
                              same_day=False, at_prior_session_close=True)
     return {
@@ -92,7 +100,42 @@ def infer_positions(tables, *, same_account_complete_scope):
         "day_to_middle_original_longs_age_bounds": compare(DAY, MIDDLE, "long")["bounds"],
         "if_day_inventory_was_post_close_original_longs_remaining": after_close["bounds"],
         "middle_to_night_original_longs_remaining": compare(MIDDLE, NIGHT, "long")["bounds"],
+        "night_to_morning_original_longs_remaining": compare(NIGHT, MORNING, "long")["bounds"],
+        "night_to_morning_short_rows_only_retained_bounds": compare(NIGHT, MORNING, "short")["bounds"],
+        "morning_to_afternoon_original_longs_remaining": monday_long["bounds"],
+        "morning_to_afternoon_min_sell_close": monday_long["minimum_removed_earlier_lots"],
+        "morning_to_afternoon_short_rows_only_retained_bounds": compare(MORNING, AFTERNOON, "short")["bounds"],
     }
+
+
+def partial_turnover_example(bars, tables):
+    """Check one FIFO path against the tables and minute OHLC, without attributing a fill."""
+    first, peak, replacement_one, replacement_two = bars
+    previous_end = None
+    for bar, lots, earlier, later in ((first, 15, MIDDLE, NIGHT), (peak, 29, MIDDLE, NIGHT),
+                                      (replacement_one, 9, MORNING, AFTERNOON), (replacement_two, 6, MORNING, AFTERNOON)):
+        end = datetime.fromisoformat(bar["bar_end_shanghai"])
+        start = end - timedelta(minutes=1)
+        if not (bar["contract"] == JM and bar["period_min"] == "1" and bar["trading_day"] == later.trading_day
+                and (previous_end is None or previous_end <= start)
+                and datetime.fromisoformat(earlier.published_at) < start < end < datetime.fromisoformat(later.published_at)):
+            raise ValueError("JM2605_TURNOVER_MINUTE_OUT_OF_SCOPE")
+        if Decimal(bar["volume"]) < lots:
+            return None
+        previous_end = end
+    # The first 15 lots leave first under FIFO. Alternative lots can carry the same total opening cost.
+    removed_cost = 7 * Decimal(first["low"]) + 8 * Decimal(first["high"])
+    retained_cost = 29 * Decimal(peak["high"])
+    replacement_cost = 9 * Decimal(replacement_one["high"]) + 6 * Decimal(replacement_two["high"])
+    for photo, cost in ((NIGHT, removed_cost), (MORNING, removed_cost), (AFTERNOON, replacement_cost)):
+        short = tables[photo.post].get((JM, "short"))
+        if (short is None or short["today_quantity"] != 44 or short["quantity"] != 44
+                or cost + retained_cost != 44 * Decimal(short["opening_average"])):
+            return None
+    return {"example_retained_lots": 29, "example_replaced_lots": 15,
+            "removed_opening_price_sum": format(removed_cost.normalize(), "f"),
+            "replacement_opening_price_sum": format(replacement_cost.normalize(), "f"),
+            "per_price_capacity_and_fills_verified": False, "actual_replaced_lots": None}
 
 
 def post_split(short, clock):
@@ -118,7 +161,7 @@ def post_split(short, clock):
 def verified_fills(reports):
     """Count only visible filled returns attributable to the target account and study window."""
     result = {}
-    for action in ("buy_close", "sell_open"):
+    for action in ("buy_close", "sell_open", "sell_close"):
         matching = [r["lots"] for r in reports if r["system"] == "4.0.5" and r["contract"] == JM
                     and r["matches_case_scope"] and r["action"] == action]
         result[action] = {"records": len(matching), "lots": None if None in matching else sum(matching)}
@@ -133,6 +176,7 @@ def study(root=EVIDENCE):
     tables = reconcile_rows(csv.DictReader(StringIO(rows.decode())))
     clocks = verified(root / JAN / "portfolio-clock.csv", CLOCK_SHA)
     clock = next(row for row in csv.DictReader(StringIO(clocks.decode())) if row["contract"] == JM)
+    turnover_bars = verified(root / TURNOVER_BARS, TURNOVER_BARS_SHA)
     snapshots = [
         dict(post=p.post, published_at=p.published_at, trading_day=p.trading_day,
              visible_rows=p.row_count, visible_lots=p.total_lots, long=tables[p.post].get((JM, "long")),
@@ -148,9 +192,13 @@ def study(root=EVIDENCE):
             tables, same_account_complete_scope=True
         ),
         "under_same_scope_and_surviving_lot_weighted_average": post_split(tables[NIGHT.post][JM, "short"], clock),
+        "under_same_scope_fifo_surviving_cost_and_ordered_snapshots": partial_turnover_example(
+            csv.DictReader(StringIO(turnover_bars.decode())), tables
+        ),
         "excluded_fill_image": other_system,
         "directly_verified_405_fills": verified_fills([other_system]),
-        "actual_fills": {"buy_close_lots": None, "sell_open_lots": None, "times_prices_and_order": None},
+        "actual_fills": {"buy_close_lots": None, "sell_open_lots": None, "sell_close_lots": None,
+                         "times_prices_and_order": None},
     }
 
 

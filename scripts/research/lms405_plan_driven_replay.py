@@ -32,8 +32,10 @@ from lms_near405_replay import encoded, sha
 VERSION = "lms405-plan-driven-replay-v1"
 INPUT_VERSION = "lms405-plan-replay-input-v1"
 MARKET_REQUEST_VERSION = "lms405-plan-market-request-v1"
+MARKET_REQUEST_RECOVERY_VERSION = "lms405-plan-market-request-v2"
 MARKET_SEQUENCE_VERSION = "lms405-plan-market-sequence-v1"
 MARKET_SEQUENCE_TARGET_CARRY_VERSION = "lms405-plan-market-sequence-v2"
+MARKET_SEQUENCE_RECOVERY_VERSION = "lms405-plan-market-sequence-v3"
 _INTERNAL_TARGET_FIELDS = frozenset({"_counter_m_target", "_capture_counter_m_target"})
 INDEPENDENT_PREFIX = "INDEPENDENT:"
 INDEPENDENT_MANAGEMENT = frozenset({"CLEAR_TREND", "EXIT_COUNTER_M"})
@@ -44,7 +46,6 @@ RIGHT_ENTRY_ROUTES = frozenset({"BREAK_THEN_SIGNAL", "BREAK_PRESSURE_THEN_SIGNAL
 ENTRY_ROUTES = RIGHT_ENTRY_ROUTES | {"IN_BAND_SIGNAL", "DO_NOT_CHASE"}
 COUNTER_M_ENTRY_ROUTES = frozenset({"BREAK_THEN_SIGNAL", "DO_NOT_CHASE"})
 EXIT_ROLES = frozenset({"DIRECTIONAL_TARGET", "ADVERSE_EXIT"})
-
 RECOVERY_PRICE_POLICIES = frozenset({"STARTS_BEYOND", "FRESH_IN_SEGMENT", "WITNESSED_SAME_PLAN"})
 
 
@@ -447,11 +448,17 @@ def recovery_price_candidate(minutes, events, edge, side, policy):
 
 def market_request(*, session, market, version, seed, revision, trading_day, start, cutoff, request_expires_at,
                    band, operation, quantity, shape_period, confirmation_period, entry_route=None,
-                   next_reference=None, exit_role=None, inherit_observed_target=False, sequence_window=False,
+                   next_reference=None, exit_role=None, inherit_observed_target=False, recovery_price_policy=None,
+                   sequence_window=False,
                    _counter_m_target=None, _capture_counter_m_target=False):
     """Compile one explicitly scoped market candidate into an unsigned replay tape."""
-    if version != MARKET_REQUEST_VERSION or type(sequence_window) is not bool:
+    if version not in (MARKET_REQUEST_VERSION, MARKET_REQUEST_RECOVERY_VERSION) or type(sequence_window) is not bool:
         raise ValueError("PLAN_REPLAY_MARKET_REQUEST_VERSION_UNSUPPORTED")
+    explicit_recovery = version == MARKET_REQUEST_RECOVERY_VERSION
+    if (explicit_recovery and (operation != "RECOVER_ORIGINAL" or not isinstance(recovery_price_policy, str)
+                              or recovery_price_policy not in RECOVERY_PRICE_POLICIES)
+            or not explicit_recovery and recovery_price_policy is not None):
+        raise ValueError("PLAN_REPLAY_MARKET_RECOVERY_POLICY_SCOPE_INVALID")
     position, plan = input_book(seed), input_revision(revision)
     day = date.fromisoformat(trading_day)
     start, cutoff = map(datetime.fromisoformat, (start, cutoff))
@@ -526,6 +533,7 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
         raise ValueError("PLAN_REPLAY_MARKET_WINDOW_OUTSIDE_COVERAGE")
     # Strictly later than both the applicable plan and the position pre-image.
     effective_start = max(start, position.known_at + US, plan.known_at + US)
+    digest_start = start
     side = position.direction
     diagnostics = {}
     if entry_operation:
@@ -562,9 +570,16 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
             raise ValueError("PLAN_REPLAY_MARKET_RECOVERY_SCOPE_INVALID")
         events = signals(series, shape_period, confirmation_period, side=side, start=effective_start, cut=cutoff)
         edge = upper if side == "SHORT" else lower
-        candidate = edge_candidates(
-            completed(series[confirmation_period], effective_start, cutoff), events, edge, side,
-        )["first_shape_after_fresh_cross_and_still_beyond"]
+        if explicit_recovery:
+            history_start = max(series[1][0].start, position.known_at + US, plan.known_at + US)
+            candidate = recovery_price_candidate(completed(series[1], history_start, cutoff), events, edge, side,
+                                                 recovery_price_policy)
+            diagnostics["recovery"] = dict(price_policy=recovery_price_policy, history_start=history_start, edge=edge)
+            digest_start = min(start, history_start)
+        else:
+            candidate = edge_candidates(
+                completed(series[confirmation_period], effective_start, cutoff), events, edge, side,
+            )["first_shape_after_fresh_cross_and_still_beyond"]
     elif operation in ("PROTECT_EARLY", "PROTECT_REGULAR", "PROTECT_TOPUP"):
         if not market_position_ready(position, operation, quantity):
             raise ValueError("PLAN_REPLAY_MARKET_PROTECTION_SCOPE_INVALID")
@@ -585,17 +600,16 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
     else:
         raise ValueError("PLAN_REPLAY_MARKET_OPERATION_UNSUPPORTED")
 
-    digest_start = min(start, target_start) if carry_counter_target else start
+    if carry_counter_target:
+        digest_start = min(start, target_start)
     market_digests = {f"{period}m": digest(completed(rows, digest_start, cutoff)) for period, rows in series.items()}
     evaluations = []
     cap_approval = bool(diagnostics) or sequence_window
     if cap_approval and candidate is not None:
-        # The next minute can change the premise. A saved tape cannot authorize across it.
+        # Use one wall-clock minute even if a trading break starts after confirmation.
         expires = min(expires, candidate["confirmed_at"] + ONE + US)
         if diagnostics:
-            diagnostics["entry" if entry_operation else "exit" if exit_operation else "protection"][
-                "candidate_expires_at"
-            ] = expires
+            next(iter(diagnostics.values()))["candidate_expires_at"] = expires
     ready_before = min(cutoff, expires) if cap_approval else cutoff
     if candidate is not None and candidate["available_at"] + US < ready_before:
         known_at = candidate["available_at"]
@@ -609,6 +623,8 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
             scope.extend((exit_role, inherit_observed_target, diagnostics["exit"].get("target_known_at")))
             if _capture_counter_m_target:
                 scope.append(diagnostics["exit"]["target_bar_sha256"])
+        if explicit_recovery:
+            scope.append(recovery_price_policy)
         candidate_id = sha(encoded(scope).encode())
         facts = [
             asdict(Condition(name, request.scope, position.contract, True, setup, known_at,
@@ -621,7 +637,7 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
         revisions=[revision_record(plan)], evaluations=evaluations,
     )))
     return dict(
-        version=MARKET_REQUEST_VERSION, contract=position.contract, trading_day=day, operation=operation,
+        version=version, contract=position.contract, trading_day=day, operation=operation,
         candidate=candidate, timeframe=dict(shape_minutes=shape_period, confirmation_minutes=confirmation_period),
         band=(lower, upper), market_digests=market_digests, tape=tape, replay=replay_input(**tape),
         declared_plan_revision=plan.id, plan_historical_revision_verified=False, **diagnostics,
@@ -631,11 +647,12 @@ def market_request(*, session, market, version, seed, revision, trading_day, sta
 def market_sequence(*, session, market, version, seed, revisions, steps, cutoff, approvals=None,
                     allow_test_fixture=False):
     """Chain nonoverlapping market windows using each prior confirmed research book."""
-    if (version not in (MARKET_SEQUENCE_VERSION, MARKET_SEQUENCE_TARGET_CARRY_VERSION)
+    if (version not in (MARKET_SEQUENCE_VERSION, MARKET_SEQUENCE_TARGET_CARRY_VERSION, MARKET_SEQUENCE_RECOVERY_VERSION)
             or not isinstance(steps, list) or not isinstance(revisions, list)
             or type(allow_test_fixture) is not bool):
         raise ValueError("PLAN_REPLAY_MARKET_SEQUENCE_CONTRACT_INVALID")
     position = input_book(seed)
+    target_carry_available = version != MARKET_SEQUENCE_VERSION
     plans = tuple(input_revision(row) for row in revisions)
     limit = datetime.fromisoformat(cutoff)
     timestamp(limit)
@@ -654,6 +671,9 @@ def market_sequence(*, session, market, version, seed, revisions, steps, cutoff,
                 or not start < end or (previous_end is not None and start < previous_end)
                 or ({"seed", "revision", "version", "sequence_window"} | _INTERNAL_TARGET_FIELDS) & step.keys()):
             raise ValueError("PLAN_REPLAY_MARKET_SEQUENCE_WINDOW_INVALID")
+        if "recovery_price_policy" in step and (version != MARKET_SEQUENCE_RECOVERY_VERSION
+                or step["operation"] != "RECOVER_ORIGINAL" or "evidence" in step):
+            raise ValueError("PLAN_REPLAY_MARKET_RECOVERY_POLICY_SCOPE_INVALID")
         seen.add(key)
         previous_end = end
         windows.append((key, start, end, step))
@@ -725,7 +745,7 @@ def market_sequence(*, session, market, version, seed, revisions, steps, cutoff,
                             expires_at=step["request_expires_at"], facts=evidence["facts"])])
         else:
             arguments = {name: value for name, value in step.items() if name not in {"id", "plan_id", "cutoff"}}
-            if (version == MARKET_SEQUENCE_TARGET_CARRY_VERSION and operation == "EXIT_COUNTER_M"
+            if (target_carry_available and operation == "EXIT_COUNTER_M"
                     and step.get("exit_role") == "DIRECTIONAL_TARGET"):
                 arguments["_capture_counter_m_target"] = True
                 if step.get("inherit_observed_target") is True:
@@ -736,7 +756,8 @@ def market_sequence(*, session, market, version, seed, revisions, steps, cutoff,
                         row["status"] = "COUNTER_M_TARGET_NOT_CARRIED"
                         continue
                     arguments["_counter_m_target"] = counter_target
-            compiled = market_request(session=session, market=market, version=MARKET_REQUEST_VERSION,
+            request_version = MARKET_REQUEST_RECOVERY_VERSION if "recovery_price_policy" in step else MARKET_REQUEST_VERSION
+            compiled = market_request(session=session, market=market, version=request_version,
                                       seed=json.loads(encoded(before)), revision=json.loads(encoded(revision_record(plan))),
                                       cutoff=end.isoformat(), sequence_window=True, **arguments)
             row["market"] = compiled
@@ -759,7 +780,7 @@ def market_sequence(*, session, market, version, seed, revisions, steps, cutoff,
                 event, = result["events"]
         row.update(status=event["status"], evaluation=event, after=result["final"])
         position = input_book(json.loads(encoded(result["final"])))
-        if version == MARKET_SEQUENCE_TARGET_CARRY_VERSION and event["changed"]:
+        if target_carry_available and event["changed"]:
             counter_target = None
             if (compiled is not None and operation == "EXIT_COUNTER_M" and position.counter_m > 0
                     and step["exit_role"] == "DIRECTIONAL_TARGET"):

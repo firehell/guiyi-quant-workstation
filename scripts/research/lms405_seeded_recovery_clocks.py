@@ -9,13 +9,12 @@ from guiyi_quant.lms405 import Action, Position, Zone, apply_action
 from guiyi_quant.lms405.handoff import Handoff, assess_handoff
 from guiyi_quant.lms405.recovery_path import RecoveryPlan
 from lms405_common_protection_window import OCT27_QUOTES
-from lms405_counter_m_study import beyond
 from lms405_i2701_case import FROZEN_COMPARISON_SHA256
 from lms405_oi_leg_intent import CONTINUITY, CONTINUITY_SHA
 from lms405_portfolio_replay import ARCHIVE
 from lms405_protection_lot_timing import verified_json
 from lms405_protection_timeframes import VARIANTS, read_window
-from lms405_recovery_confirmation_audit import ORIGINAL, ORIGINAL_SHA, strict_runs
+from lms405_recovery_confirmation_audit import ORIGINAL, ORIGINAL_SHA, carried_crossings, strict_runs
 from lms405_recovery_signal_study import compare
 from lms405_right_side_study import ONE, US, at
 from lms405_sh_lock_lifecycle import completed, digest
@@ -93,31 +92,6 @@ def projection(position, end_rows, event, mark_minutes):
         quote_minute_candidates=len(mark_minutes) if mark_minutes else None,
         author_permission=None, observed_author_action=None,
     )
-
-
-def carried_crossings(minutes, edge, side):
-    """Keep a witnessed crossing only through a new segment opening beyond the edge."""
-    runs = strict_runs(minutes, edge, side)
-    previous = witness = segment_start = None
-    preceding_count = 0
-    carried = {}
-    for bar in minutes:
-        if previous is None or previous.end != bar.start:
-            segment_start = bar.start
-            if preceding_count < 2 or not beyond(bar.open, edge, side):
-                witness = None
-        previous = bar
-        run = runs.get(bar.end)
-        if run is None:
-            witness, preceding_count = None, 0
-            continue
-        preceding_count = run["close_count"]
-        if run["fresh_crossing_known_at"] is not None:
-            witness = run["fresh_crossing_known_at"]
-        if witness is not None and preceding_count >= 2:
-            carried[bar.end] = dict(witness_at=witness, segment_start=segment_start,
-                                    from_prior_segment=witness < segment_start)
-    return carried
 
 
 def opening_continuity(series, events, *, starts, cut, edge):

@@ -391,6 +391,30 @@ services/quant-api/.venv/bin/python scripts/research/lms405_plan_driven_replay.p
 
 若需复算测试确认，先用 `jq --slurpfile approvals <同名.fixtures.json> '. + {approvals: $approvals[0]}' <输入文件>` 生成一份含测试记录的输入，再显式增加 `--allow-test-fixture`，并使用新的输出路径。两案均连续复算两次逐字节一致，四次测试许可的作用域逐项核对。无许可与测试许可报告在 `output/lms405-plan-market-sequence-20261127/`。
 
+### 在连续回放中选择恢复原方向的价格条件
+
+新增 `lms405-plan-market-sequence-v3` 的 `RECOVER_ORIGINAL.recovery_price_policy`，也可用单窗口 `lms405-plan-market-request-v2` 显式指定。三条条件都从当前计划和双腿前像均已可知后的完成1分钟K观察价格，要求确认时仍处该轮至少两根连续价外收盘。形态按输入周期，在决策窗口开启、计划和仓位均已可知后才开始。旧输入继续使用其原有计算口径。
+
+| 研究策略 | 额外价格条件 |
+|---|---|
+| `STARTS_BEYOND` | 允许窗口从区外开始，仍需积累两根严格价外收盘。 |
+| `FRESH_IN_SEGMENT` | 当前连续交易段须出现新穿越。 |
+| `WITNESSED_SAME_PLAN` | 可沿用本交易日内已观察到的穿越，历史窗口从当前计划与双腿前像均已可知后开始。逐段继承须此前合格价外收盘、重开价仍在区外，并重新累计两根价外收盘。等价或收回使之失效。 |
+
+许可绑定计划修订、条件、仓位前像及本次价格策略。换篇即重新检查，区间数字相同不能自动继承。本研究配置在当前交易日内读取依据。候选失效时钟取确认K结束后一自然分钟加1微秒与请求到期两者较早，休市也照常计时。这里只决定是否给出待许可的撤保护建议，原方向及独立M腿维持既有状态机语义。 [带仓对照与来源](evidence/PORTFOLIO_REPLAY.md#区外重开与同一计划下的破位继承)
+
+- **铁矿I2701，10月27日夜盘。** 从收盘多16空16的假设前像起算，区外起步分支在21:18产生5→1候选。新穿越与同计划继承均没有候选。三条在公开输入下均保留双腿，夜图缺多腿不能判定实账。 [可复算输入](evidence/plan-market-sequence/i2701-night-recovery-policy.json)
+- **烧碱SH2701，同一日夜连续条件试验。** 1511–1516仍是旧抵抗代理。显式测试许可下，14:08的候选撤保护多20，原空20贯通。夜盘21:21须有另一份许可才能重新建立保护多20。无许可时两腿维持，下一步缺仓位前提。作者评分分母仍为0。 [原始试验入口](evidence/plan-market-sequence/sh-recover-reprotect.json)
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core:scripts/research \
+services/quant-api/.venv/bin/python scripts/research/lms405_plan_driven_replay.py --env-file .env \
+  --market-sequence docs/research/lms405/evidence/plan-market-sequence/i2701-night-recovery-policy.json \
+  --output /tmp/lms405-iron-recovery-policy-new.json
+```
+
+在同一输入上改 `recovery_price_policy` 可复算另外两条。报告在 `output/lms405-plan-recovery-policy-20261128/`，两品种分别重复计算。烧碱的原v1无许可报告仍逐字节一致。新连续测试覆盖继承、同价换篇失效、信息同刻排除及跨策略许可拒绝。
+
 ### 焦煤周末前后的保护许可与仓位延续
 
 JM2609 的6月5日14:06公开帖给出原多保护参考1425–1446。本轮复查作者及合约、价带、日期、持仓与VPLUS等关键词，并查看新浪作者列表。Chrome连接超时，仍未取得6月8日的1446–1464事前原件或带时钟持仓。6月9日作者将4.0.5已锁和5.0前夜止盈分述。两组价带已各自做过行情对照。 [6月5日公开帖](https://www.sina.cn/news/detail/5306449299508533.html) · [6月9日复盘](https://www.sina.cn/news/detail/5307830937850724.html) · [两档候选比较](evidence/PORTFOLIO_REPLAY.md#焦煤保护区迁移与旧区用途)
