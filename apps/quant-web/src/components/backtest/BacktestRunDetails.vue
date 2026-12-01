@@ -6,6 +6,7 @@ import {
   type Equity, type EvidenceFields, type Run, type RunEvent, type RunRows, type Trade,
 } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import BacktestSettlementDay from './BacktestSettlementDay.vue'
 import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
 import { pendingRunRequest } from './backtestSubmission'
@@ -35,8 +36,11 @@ const tabs = [
 ] as const
 const pageSize = 50
 const equityPage = shallowRef<RunRows<Equity>>()
+const settlementDay = ref('')
 const tradePage = shallowRef<RunRows<Trade>>()
 const offset = ref(0)
+watch(offset, () => { settlementDay.value = '' })
+watch(settlementDay, () => { replayTrade.value = undefined })
 const artifactLoading = ref(false)
 const artifactError = ref('')
 const report = shallowRef<EvidenceFields>()
@@ -121,6 +125,7 @@ watch([tab, offset, () => run.value?.status], async ([section, start, status], _
 
 function change(tabId: string) {
   offset.value = 0
+  settlementDay.value = ''
   tab.value = tabId
   replayTrade.value = undefined
 }
@@ -286,11 +291,13 @@ onScopeDispose(() => {
       <BacktestChart v-if="equityPage.items.length" :series="{ kind: 'equity', rows: equityPage.items }" />
       <p v-else class="bt-note">本 Run 没有归档的估值点。</p>
       <div v-if="equityPage.items.length" class="bt-table-scroll">
-        <table class="bt-table"><thead><tr><th>估值时点</th><th>结算权益</th><th>回撤</th></tr></thead>
+        <table class="bt-table"><thead><tr><th>估值时点</th><th>结算权益</th><th>回撤</th><th>原生证据</th></tr></thead>
           <tbody><tr v-for="row in equityPage.items" :key="row.at"><td>{{ formatBeijingInstant(row.at) }}</td>
-            <td>{{ row.equity }}</td><td>{{ metricValue('max_drawdown', row.drawdown) }}</td></tr></tbody>
+            <td>{{ row.equity }}</td><td>{{ metricValue('max_drawdown', row.drawdown) }}</td>
+            <td><button v-if="row.trading_day" type="button" class="bt-link" @click="settlementDay = row.trading_day">查看结算</button><span v-else>交易日未归档</span></td></tr></tbody>
         </table>
       </div>
+      <BacktestSettlementDay v-if="settlementDay" :run-id="runId" :contract="run.config.contract" :day="settlementDay" @replay="replayTrade = $event" />
     </template>
 
     <template v-if="tab === 'trades' && tradePage">
@@ -315,7 +322,7 @@ onScopeDispose(() => {
       <button class="bt-button" :disabled="offset + pageSize >= resultTotal || artifactLoading" @click="offset += pageSize">下一页</button>
     </div>
 
-    <BacktestTradeReplay v-if="tab === 'trades' && replayTrade"
+    <BacktestTradeReplay v-if="(tab === 'trades' || tab === 'equity') && replayTrade"
       :key="replayTrade.trade_id" :run="run" :trade="replayTrade" @close="replayTrade = undefined" />
 
     <template v-if="tab === 'report' && report">
