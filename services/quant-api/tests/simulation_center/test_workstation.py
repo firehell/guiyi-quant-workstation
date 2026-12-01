@@ -23,7 +23,7 @@ def test_api_is_read_only_and_distinguishes_unconfigured(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/v1/simulations")
         assert (response.status_code, response.json()["status"]) == (200, "NOT_CONFIGURED")
-        assert response.json()["version"] == "0.1.1"
+        assert response.json()["version"] == "0.1.2"
         assert response.json()["readback"] is None
         assert client.post("/api/v1/simulations", json={}).status_code == 405
         assert client.get("/api/v1/simulations?account=../unsafe").status_code == 422
@@ -95,11 +95,15 @@ def test_registered_identity_stays_selectable_without_observation():
         for pair in [(alias, "1" * 64), ("other-alias", native_key)]:
             with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
                 register_account(conn, *pair)
-        with Writer.claim(dsn, config(alias, "REG")) as writer:
+        with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
+            with Writer.claim(dsn, config(alias, "WRONG"), registered_only=True):
+                pytest.fail("formal observer accepted a different registration")
+        with Writer.claim(dsn, config(alias, "REG"), registered_only=True) as writer:
             writer.status("OBSERVING")
             register_account(conn, alias, native_key)
             active = read_workstation(dsn, alias, None)
-            assert next(item for item in active["accounts"] if item["alias"] == alias)["status"] == "OBSERVING"
+            updated = next(item for item in active["accounts"] if item["alias"] == alias)
+            assert updated["status"] == "OBSERVING" and updated["deployment"] == row["deployment"]
 
 
 @pytest.mark.isolated_postgresql
@@ -161,7 +165,7 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
     app.include_router(router)
     with TestClient(app) as client:
         result = client.get("/api/v1/simulations?account=case-a").json()
-        assert result["version"] == "0.1.1"
+        assert result["version"] == "0.1.2"
         assert result["source"] == "SIMNOW_CTP"
         assert result["readback"]["account"]["equity"] == "100.01"
         assert "INV" not in str(result) and "fixture-pass" not in str(result)

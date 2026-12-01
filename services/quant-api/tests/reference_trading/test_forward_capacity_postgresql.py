@@ -103,7 +103,7 @@ class _MarketRead:
             bars=_HTDY_BARS, bar_contracts=(self.contract,) * 32,
         )
 
-    def validate_alert_window(self, _window, *, context_bars):
+    def validate_observation_window(self, _window, *, context_bars):
         assert self.htdy and context_bars == 32
 
 
@@ -164,7 +164,7 @@ class _MdsMarketRead:
             bars=bars, bar_contracts=(self.contract,) * len(bars),
         )
 
-    def validate_alert_window(self, window, *, context_bars):
+    def validate_observation_window(self, window, *, context_bars):
         assert context_bars == 32 and len(window.bars) == 32
 
 
@@ -225,7 +225,7 @@ class _LongLivedMdsMarketRead:
             cutoff=end, bars=bars, bar_contracts=(query.symbol.upper() + "2701",) * 32,
         )
 
-    def validate_alert_window(self, window, *, context_bars):
+    def validate_observation_window(self, window, *, context_bars):
         assert context_bars == 32 and len(window.bars) == 32
 
 

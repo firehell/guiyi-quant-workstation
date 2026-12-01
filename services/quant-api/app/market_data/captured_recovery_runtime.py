@@ -31,6 +31,8 @@ def _reject(suffix: str) -> NoReturn:
 
 runtime_heartbeat_identity = runtime_identity.runtime_heartbeat_identity
 
+MARKET_CLOSEOUT_SERVICES = ("api", "web", "live", "after-market")
+
 
 def _read_command(arguments: list[str], *, root: Path) -> str:
     try:
@@ -55,27 +57,24 @@ def _read_launchd_service(label: str, *, root: Path) -> str | None:
         _reject(exc.code)
 
 
-def _verify_markers(root: Path, *, require_alert_enabled: bool = True) -> None:
+def _verify_markers(root: Path) -> None:
     try:
         directory = os.open(root / ".run", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             info = os.fstat(directory)
             if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o022:
                 _reject("MARKER_INVALID")
-            names = (("market-runtime-enabled", "alert-runtime-enabled")
-                     if require_alert_enabled else ("market-runtime-enabled",))
-            for name in names:
-                descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                                     dir_fd=directory)
-                try:
-                    info = os.fstat(descriptor)
-                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                            or stat.S_IMODE(info.st_mode) != 0o600
-                            or info.st_nlink != 1 or info.st_size != 8
-                            or os.read(descriptor, 9) != b"enabled\n"):
-                        _reject("MARKER_INVALID")
-                finally:
-                    os.close(descriptor)
+            descriptor = os.open("market-runtime-enabled", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                 dir_fd=directory)
+            try:
+                info = os.fstat(descriptor)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600
+                        or info.st_nlink != 1 or info.st_size != 8
+                        or os.read(descriptor, 9) != b"enabled\n"):
+                    _reject("MARKER_INVALID")
+            finally:
+                os.close(descriptor)
         finally:
             os.close(directory)
     except OSError:
@@ -104,7 +103,7 @@ def _verify_after_market_plist(
 ) -> None:
     """Require the installed schedule to retain the same guarded after-market code root."""
     base_label = re.sub(r"-candidate-[0-9a-f]{32}$", "", label)
-    if base_label not in {f"com.guiyi.quant-{name}" for name in ("api", "web", "live", "market-feed", "alert", "after-market", "late-provider-recovery")}:
+    if base_label not in {f"com.guiyi.quant-{name}" for name in (*MARKET_CLOSEOUT_SERVICES, "market-feed", "late-provider-recovery")}:
         _reject("SERVICE_CONFIGURATION_INVALID")
     account_home = home if home is not None else Path.home()
     path = account_home / "Library" / "LaunchAgents" / f"{label}.plist"
@@ -160,13 +159,13 @@ def _verify_heartbeat(payload: dict | None, *, now: datetime, root: Path, commit
 
 
 def verify_captured_recovery_runtime(
-    *, now: datetime, live_heartbeat: dict | None, alert_heartbeat: dict | None,
+    *, now: datetime, live_heartbeat: dict | None,
     root: Path = PROJECT_ROOT,
 ) -> str:
     """Require an exact clean detached release and fresh shared-guard evidence.
 
     ``root`` is a test seam; the public CLI must always use the code-root default.
-    Heartbeats are supplied by the caller so this module never connects to Redis.
+    The Live heartbeat is supplied by the caller so this module never connects to Redis.
     """
     if os.environ.get("GUIYI_LIVE_RECOVERY_ENABLED") != "1":
         _reject("DISABLED")
@@ -192,9 +191,9 @@ def verify_captured_recovery_runtime(
     if (_read_command([*git, "cat-file", "-t", tag_ref], root=root) != "tag"
             or _read_command([*git, "rev-parse", f"{tag_ref}^{{commit}}"], root=root) != commit):
         _reject("CODE_IDENTITY_INVALID")
-    registry = read_bindings(services=("live", "alert", "after-market"))
+    services = ("live", "after-market")
+    registry = read_bindings(services=services)
     if registry is not None:
-        services = ("live", "alert", "after-market")
         if any(service not in registry.services or not registry.services[service].enabled for service in services):
             _reject("SERVICE_IDENTITY_INVALID")
         if str(root) not in {registry.services[service].root for service in ("live", "after-market")}:
@@ -216,25 +215,24 @@ def verify_captured_recovery_runtime(
                 _reject("SERVICE_IDENTITY_INVALID")
             if service == "after-market":
                 _verify_after_market_plist(root=service_root, commit=binding.commit, label=binding.label)
-        for service, heartbeat in (("live", live_heartbeat), ("alert", alert_heartbeat)):
-            binding = registry.services[service]
-            _verify_heartbeat(heartbeat, now=now, root=Path(binding.root), commit=binding.commit)
-            if heartbeat is None or heartbeat.get("runtime_generation") != binding.generation or heartbeat.get("runtime_tag") != binding.tag:
-                _reject("HEARTBEAT_INVALID")
-        if read_bindings(services=("live", "alert", "after-market")) != registry:
+        live = registry.services["live"]
+        _verify_heartbeat(live_heartbeat, now=now, root=Path(live.root), commit=live.commit)
+        if (live_heartbeat is None or live_heartbeat.get("runtime_generation") != live.generation
+                or live_heartbeat.get("runtime_tag") != live.tag):
+            _reject("HEARTBEAT_INVALID")
+        if read_bindings(services=services) != registry:
             _reject("SERVICE_IDENTITY_INVALID")
         return json.dumps({"root": str(root), "commit": commit, "tag": tag}, sort_keys=True, separators=(",", ":"))
     _verify_markers(root)
-    for label in ("com.guiyi.quant-live", "com.guiyi.quant-alert"):
-
-        output = _read_command(["/bin/launchctl", "print", f"gui/{os.getuid()}/{label}"], root=root)
-        _verify_loaded_service(output, root=root, commit=commit)
+    output = _read_command(
+        ["/bin/launchctl", "print", f"gui/{os.getuid()}/com.guiyi.quant-live"], root=root,
+    )
+    _verify_loaded_service(output, root=root, commit=commit)
     _verify_after_market_plist(root=root, commit=commit)
     output = _read_command(
         ["/bin/launchctl", "print", f"gui/{os.getuid()}/com.guiyi.quant-after-market"], root=root,
     )
     _verify_loaded_service(output, root=root, commit=commit, allow_idle=True)
-    for heartbeat in (live_heartbeat, alert_heartbeat):
-        _verify_heartbeat(heartbeat, now=now, root=root, commit=commit)
+    _verify_heartbeat(live_heartbeat, now=now, root=root, commit=commit)
     return json.dumps({"root": str(root), "commit": commit, "tag": tag},
                       sort_keys=True, separators=(",", ":"))

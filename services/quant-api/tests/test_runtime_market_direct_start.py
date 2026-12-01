@@ -100,7 +100,7 @@ def start(tmp_path, monkeypatch):
     old_root.mkdir()
     previous = BindingRegistry(1, {
         name: ServiceBinding(name, str(old_root), "v1.16.141", "a" * 40, 94, True, _CONTRACTS)
-        for name in ("live", "alert", "weekly-audit")
+        for name in ("live", "weekly-audit")
     })
     write_bindings(previous, home=tmp_path, expected_sha256=None)
     old_bytes = (host.directory / "service-bindings.json").read_bytes()
@@ -117,7 +117,7 @@ def test_direct_start_accepts_missing_old_root_and_is_idempotent(start):
     assert direct.apply_market_direct_start(host, plan) == {"status": "switched", "generation": 95}
     assert host.calls == ["park", "stage", "install", "precommit", "start"]
     assert host.bindings().services["live"].root == str(host.release_root)
-    assert host.bindings().services["alert"].enabled is False
+    assert "alert" not in host.bindings().services
     assert host.bindings().services["weekly-audit"].enabled is True
     attempt = direct._attempt_path(host, plan)
     assert (attempt / "previous-registry.json").read_bytes() == original

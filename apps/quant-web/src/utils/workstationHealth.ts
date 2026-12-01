@@ -12,7 +12,7 @@ export function healthLabel(status?: string | null) {
 }
 const components = [
   ['db', 'PostgreSQL Catalog'], ['redis', 'Redis'], ['live_market', '盘中行情'],
-  ['after_market', '盘后归档'], ['alert', '预警'], ['weekly_audit', '历史质量审计'],
+  ['after_market', '盘后归档'], ['weekly_audit', '历史质量审计'],
   ['reference_worker', '策略参考计算'], ['late_provider_recovery', '延迟行情恢复'],
 ] as const
 
@@ -26,4 +26,13 @@ export function componentRows(health?: RuntimeHealthResponse) {
 
 export function needsAttention(status?: string) {
   return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
+}
+
+export function marketGapGroups(health?: RuntimeHealthResponse) {
+  const groups = new Map<string, number>()
+  for (const row of Object.values(health?.components.live_market?.coverage ?? {})) {
+    const at = row.first_missing_bar_end
+    if (at && Number.isFinite(Date.parse(at))) groups.set(at, (groups.get(at) ?? 0) + 1)
+  }
+  return [...groups].sort(([a], [b]) => Date.parse(a) - Date.parse(b))
 }

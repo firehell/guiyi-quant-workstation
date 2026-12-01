@@ -28,7 +28,7 @@ def fixture(redis):
     source = ObservationStream(redis, kind='source')
     completed = ObservationStream(redis, kind='completed')
     source.initialize('live', day, cursor='0-0')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('audit', day, cursor='0-0')
     completed.initialize('reference', day, cursor='0-0')
     old_cursor = '0-0'
     for minute in range(1, 6):

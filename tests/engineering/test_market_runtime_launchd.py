@@ -13,7 +13,6 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-NOTIFICATION_CONFIG_ENV = "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"
 
 
 def test_reference_worker_install_loads_only_exact_runtime_label(tmp_path):
@@ -1247,7 +1246,7 @@ def test_runtime_service_entrypoint_treats_retired_workers_as_unknown(tmp_path: 
         "POSTGRES_PASSWORD": "test-only",
     }
 
-    for service in ("worker-signals", "worker-notifications"):
+    for service in ("alert", "worker-signals", "worker-notifications"):
         result = subprocess.run(
             [str(repo / "scripts/ops/macos/run-local-service.sh"), service],
             cwd=repo,
@@ -1275,7 +1274,7 @@ def test_runtime_services_launch_the_thin_internal_module(tmp_path: Path) -> Non
         "POSTGRES_PASSWORD": "test-only",
     }
 
-    for service in ("live", "alert", "after-market", "weekly-audit"):
+    for service in ("live", "after-market", "weekly-audit"):
         result = subprocess.run(
             [str(repo / "scripts/ops/macos/run-local-service.sh"), service],
             cwd=repo,
@@ -1299,11 +1298,8 @@ def test_local_status_is_read_only_and_accepts_idle_after_market(tmp_path: Path)
     assert "runtime_checkout_detached=true" in result.stdout
     assert "runtime_checkout_clean=true" in result.stdout
     assert "com.guiyi.quant-after-market loaded state=not_running" in result.stdout
-    assert "com.guiyi.quant-alert loaded state=running" in result.stdout
+    assert "com.guiyi.quant-alert" not in result.stdout
     assert "loaded_commit=" in result.stdout
-    assert "alert.notification_channel=pushplus" in result.stdout
-    assert "external.pushplus_config=ready" in result.stdout
-    assert "alert.notification_audience_count=2" in result.stdout
     assert "external.openclaw" not in result.stdout
     assert "overall=passed" in result.stdout
     assert not calls.exists()
@@ -1322,69 +1318,6 @@ def test_status_shows_safe_after_market_progress_and_independent_weekly_summary(
     assert "weekly_audit status=stale through=2026-08-21 findings=0" in result.stdout
     assert "credential-do-not-show" not in result.stdout + result.stderr
     assert "overall=passed" in result.stdout
-    assert not calls.exists()
-
-
-def test_local_status_fails_closed_for_ambiguous_active_alert_runtime(
-    tmp_path: Path,
-) -> None:
-    repo, home, fake_bin, calls = _status_fixture(
-        tmp_path,
-        runtime_channel="none",
-    )
-
-    result = _run_status(repo, home, fake_bin)
-
-    assert result.returncode == 1
-    assert "alert.notification_channel=unknown" in result.stdout
-    assert "overall=failed" in result.stdout
-    assert not calls.exists()
-
-
-def test_local_status_fails_closed_when_notification_plists_disagree(tmp_path: Path) -> None:
-    repo, home, fake_bin, calls = _status_fixture(
-        tmp_path,
-        api_path_mismatch=True,
-    )
-
-    result = _run_status(repo, home, fake_bin)
-
-    assert result.returncode == 1
-    assert "external.pushplus_config=invalid" in result.stdout
-    assert "overall=failed" in result.stdout
-    assert not calls.exists()
-
-
-def test_local_status_fails_closed_when_loaded_notification_path_is_stale(
-    tmp_path: Path,
-) -> None:
-    repo, home, fake_bin, calls = _status_fixture(
-        tmp_path,
-        loaded_alert_path_mismatch=True,
-    )
-
-    result = _run_status(repo, home, fake_bin)
-
-    assert result.returncode == 1
-    assert "external.pushplus_config=invalid" in result.stdout
-    assert "overall=failed" in result.stdout
-    assert not calls.exists()
-
-
-def test_local_status_fails_for_invalid_pushplus_config(
-    tmp_path: Path,
-) -> None:
-    repo, home, fake_bin, calls = _status_fixture(
-        tmp_path,
-        notification_config_valid=False,
-    )
-
-    result = _run_status(repo, home, fake_bin)
-
-    assert result.returncode == 1
-    assert "alert.notification_channel=pushplus" in result.stdout
-    assert "external.pushplus_config=invalid" in result.stdout
-    assert "overall=failed" in result.stdout
     assert not calls.exists()
 
 
@@ -1410,19 +1343,6 @@ def test_local_status_rejects_launch_agents_from_different_roots(tmp_path: Path)
     assert not calls.exists()
 
 
-def test_local_status_requires_alert_label_when_alert_marker_is_enabled(
-    tmp_path: Path,
-) -> None:
-    repo, home, fake_bin, calls = _status_fixture(tmp_path, missing_alert=True)
-
-    result = _run_status(repo, home, fake_bin)
-
-    assert result.returncode == 1
-    assert "com.guiyi.quant-alert missing" in result.stdout
-    assert "overall=failed" in result.stdout
-    assert not calls.exists()
-
-
 def test_local_status_rejects_loaded_process_commit_mismatch(tmp_path: Path) -> None:
     repo, home, fake_bin, calls = _status_fixture(
         tmp_path,
@@ -1432,7 +1352,7 @@ def test_local_status_rejects_loaded_process_commit_mismatch(tmp_path: Path) -> 
     result = _run_status(repo, home, fake_bin)
 
     assert result.returncode == 1
-    assert "com.guiyi.quant-alert commit_mismatch" in result.stdout
+    assert "com.guiyi.quant-live commit_mismatch" in result.stdout
     assert "overall=failed" in result.stdout
     assert not calls.exists()
 
@@ -1551,25 +1471,11 @@ def _run_installer_result(
 def _status_fixture(
     tmp_path: Path,
     *,
-    runtime_channel: str = "pushplus",
-    alert_enabled: bool = True,
-    notification_config_valid: bool = True,
     missing_after_market: bool = False,
-    missing_alert: bool = False,
     mismatched_web_root: bool = False,
     mismatched_loaded_commit: bool = False,
-    api_path_mismatch: bool = False,
-    loaded_alert_path_mismatch: bool = False,
 ) -> tuple[Path, Path, Path, Path]:
     repo = _copy_launchd_fixture(tmp_path / "runtime")
-    alerts = repo / "services/quant-api/app/alerts"
-    alerts.mkdir(parents=True)
-    if runtime_channel == "pushplus":
-        (alerts / "pushplus.py").write_text("# pushplus fixture\n", encoding="utf-8")
-    notification_path = _status_notification_config(
-        tmp_path / "external-notification",
-        valid=notification_config_valid,
-    )
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     (repo / ".gitignore").write_text(".run/\n", encoding="utf-8")
     subprocess.run(["git", "add", "."], cwd=repo, check=True)
@@ -1590,8 +1496,6 @@ def _status_fixture(
     subprocess.run(["git", "checkout", "--detach", "-q"], cwd=repo, check=True)
     (repo / ".run").mkdir()
     (repo / ".run/market-runtime-enabled").write_text("enabled\n", encoding="utf-8")
-    if alert_enabled:
-        (repo / ".run/alert-runtime-enabled").write_text("enabled\n", encoding="utf-8")
     checkout_commit = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=repo,
@@ -1609,18 +1513,12 @@ def _status_fixture(
         "com.guiyi.quant-live",
         "com.guiyi.quant-after-market",
         "com.guiyi.quant-late-provider-recovery",
-        "com.guiyi.quant-alert",
     ):
-        if label == "com.guiyi.quant-alert" and missing_alert:
-            continue
         project_root = (
             str((tmp_path / "different-runtime").resolve())
             if label == "com.guiyi.quant-web" and mismatched_web_root
             else str(repo.resolve())
         )
-        label_notification_path = str(notification_path)
-        if label == "com.guiyi.quant-api" and api_path_mismatch:
-            label_notification_path += ".stale"
         with (agent_dir / f"{label}.plist").open("wb") as handle:
             plistlib.dump(
                 {
@@ -1628,11 +1526,6 @@ def _status_fixture(
                     "EnvironmentVariables": {
                         "GUIYI_PROJECT_ROOT": project_root,
                         "GUIYI_RUNTIME_COMMIT": checkout_commit,
-                        **(
-                            {NOTIFICATION_CONFIG_ENV: label_notification_path}
-                            if label in {"com.guiyi.quant-api", "com.guiyi.quant-alert"}
-                            else {}
-                        ),
                     },
                 },
                 handle,
@@ -1647,13 +1540,8 @@ def _status_fixture(
         if missing_after_market
         else ""
     )
-    missing_alert_clause = (
-        'if [ "$label" = "com.guiyi.quant-alert" ]; then exit 1; fi\n'
-        if missing_alert
-        else ""
-    )
     mismatch_clause = (
-        'if [ "$label" = "com.guiyi.quant-alert" ]; then loaded_commit=0000000000000000000000000000000000000000; fi\n'
+        'if [ "$label" = "com.guiyi.quant-live" ]; then loaded_commit=0000000000000000000000000000000000000000; fi\n'
         if mismatched_loaded_commit
         else ""
     )
@@ -1662,22 +1550,11 @@ def _status_fixture(
         'if [ "${1:-}" != "print" ]; then printf "%s\\n" "$*" >> "$HOME/mutation-calls.log"; exit 90; fi\n'
         'label="${2##*/}"\n'
         + missing_clause
-        + missing_alert_clause
         + f'loaded_commit="{checkout_commit}"\n'
         + mismatch_clause
         + 'if { [ "$label" = "com.guiyi.quant-after-market" ] || [ "$label" = "com.guiyi.quant-late-provider-recovery" ]; }; then echo "state = not running"; else echo "state = running"; fi\n'
         + f'echo "GUIYI_PROJECT_ROOT => {repo.resolve()}"\n'
         + 'echo "GUIYI_RUNTIME_COMMIT => $loaded_commit"\n',
-        encoding="utf-8",
-    )
-    loaded_alert_value = str(notification_path)
-    if loaded_alert_path_mismatch:
-        loaded_alert_value += ".stale"
-    original = fake_launchctl.read_text(encoding="utf-8")
-    fake_launchctl.write_text(
-        original
-        + f'if [ "$label" = "com.guiyi.quant-alert" ]; then echo "{NOTIFICATION_CONFIG_ENV} => {loaded_alert_value}"; fi\n'
-        + f'if [ "$label" = "com.guiyi.quant-api" ]; then echo "{NOTIFICATION_CONFIG_ENV} => {notification_path}"; fi\n',
         encoding="utf-8",
     )
     fake_launchctl.chmod(0o755)
@@ -1712,21 +1589,3 @@ def _run_status(
         text=True,
         check=False,
     )
-
-
-def _status_notification_config(root: Path, *, valid: bool) -> Path:
-    root.mkdir(parents=True, mode=0o700)
-    root.chmod(0o700)
-    config = root / "notification.json"
-    config.write_text(
-        (
-            '{"schema_version":1,"transport":"pushplus","transport_config":'
-            '{"message_token":"0123456789abcdef0123456789abcdef",'
-            '"htdy_topic":"fixture-topic"}}\n'
-            if valid
-            else '{}\n'
-        ),
-        encoding="utf-8",
-    )
-    config.chmod(0o600)
-    return config

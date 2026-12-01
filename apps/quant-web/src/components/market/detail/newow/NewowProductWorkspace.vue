@@ -125,6 +125,10 @@ const experimentDisplayOwner = computed(() => {
   const bar = experimentSharedChart.value?.value?.bars.at(-1)
   return bar && experimentContext.value ? { ...experimentContext.value, segmentId: bar.segment_id, calculationSegmentId: bar.calculation_segment_id, frequency: identity.value.frequency } : null
 })
+const experimentTrade = computed(() => {
+  const state = experimentContext.value?.latestState
+  return state ? { holding: state.holding, buyPrice: state.entry_reference_price === null ? null : Number(state.entry_reference_price) } : undefined
+})
 const experimentDecision = computed(() => sharedDecisionForOwner(pathContext.value.decision, experimentDisplayOwner.value, 'oscillation') ? pathContext.value.decision : null)
 const mainRiseOwner = computed<NewowDisplayOwner | null>(() => { const bar = chartResponse.value?.value?.bars.at(-1); return bar && chartResponse.value ? {asOf:chartResponse.value.meta.as_of,physicalContract:bar.physical_contract,segmentId:bar.segment_id} : null })
 const referenceVisible = ref(false)
@@ -588,7 +592,7 @@ onBeforeUnmount(() => {
     </Teleport>
     <p v-if="homeContextNotice" role="status">{{homeContextNotice}}</p>
     <template v-if="experimentKind && chartResponse">
-      <NewowDecisionV2Panel :show-price-sources="false" v-if="experimentSharedChart" :response="experimentSharedChart" display-strategy="oscillation" :path-strategy="experimentKind" background-label="震荡背景" :expected-owner="experimentDisplayOwner" :latest-completed-frequencies="capabilities.latest_completed_frequencies" :show-path="false" @path-context="pathContext=$event" />
+      <NewowDecisionV2Panel :show-price-sources="false" v-if="experimentSharedChart" :response="experimentSharedChart" display-strategy="oscillation" :path-strategy="experimentKind" :experiment-trade="experimentTrade" background-label="震荡背景" :expected-owner="experimentDisplayOwner" :latest-completed-frequencies="capabilities.latest_completed_frequencies" :show-path="false" @path-context="pathContext=$event" />
       <p v-else role="status">震荡背景不可用或正在读取 · 仅显示同一截止时间与合约段的背景事实</p>
     </template>
     <template v-else-if="!experimentKind">

@@ -5,6 +5,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+import logging
 from threading import Lock
 from typing import Any, Protocol
 from uuid import uuid4
@@ -19,6 +20,7 @@ from app.market_data.tick_market import MarketTick, TickMinuteBuilder, TickMinut
 
 _MINUTE = timedelta(minutes=1)
 _MAX_DAY_MINUTES = 24 * 60
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +151,7 @@ class TickMarketDataProvider(RQDataLiveProvider):
         self._generation = 0
         self._instance = uuid4().hex
         self.diagnostics: Counter[str] = Counter()
+        self._session_starts_seen: set[tuple[str, datetime]] = set()
 
     @staticmethod
     def _tick_channels(channels: tuple[str, ...]) -> tuple[str, ...]:
@@ -160,6 +163,14 @@ class TickMarketDataProvider(RQDataLiveProvider):
         if any(channel[4:] not in self._owners for channel in channels):
             raise ValueError("TICK_OWNER_UNPROVED")
         super().subscribe(self._tick_channels(channels))
+        requested_at = datetime.now(UTC).isoformat()
+        for channel in channels:
+            contract = channel[4:]
+            symbol, _ = self._owners[contract]
+            _LOGGER.info("TICK_SUBSCRIPTION_REQUESTED", extra={"diagnostic_fields": {
+                "trading_day": self._day.isoformat(), "symbol": symbol, "contract": contract,
+                "requested_at": requested_at,
+            }})
 
     def unsubscribe(self, channels: tuple[str, ...]) -> None:
         super().unsubscribe(self._tick_channels(channels))
@@ -179,6 +190,7 @@ class TickMarketDataProvider(RQDataLiveProvider):
             self._preview.clear_activity(self._day)
             self._day = day
             self._owners = by_contract
+            self._session_starts_seen.clear()
             self._builders = {contract: TickMinuteBuilder(sessions)
                               for contract, (_symbol, sessions) in self._owners.items()}
 
@@ -250,6 +262,18 @@ class TickMarketDataProvider(RQDataLiveProvider):
                 continue
             generation = f"rqdata-tick:{self._instance}:{self._generation}"
             symbol, sessions = self._owners[tick.contract]
+            for window in sessions:
+                if window.start <= tick.observed_at <= window.end:
+                    session_key = (tick.contract, window.start)
+                    if session_key not in self._session_starts_seen:
+                        self._session_starts_seen.add(session_key)
+                        _LOGGER.info("TICK_SESSION_FIRST_OBSERVATION", extra={"diagnostic_fields": {
+                            "trading_day": self._day.isoformat(), "symbol": symbol, "contract": tick.contract,
+                            "session_start": window.start.isoformat(), "observed_at": tick.observed_at.isoformat(),
+                            "received_at": tick.received_at.isoformat(), "connection_generation": self._generation,
+                            "baseline": "unproved" if update.issue else "proved",
+                        }})
+                    break
             if not self._closed:
                 self._preview.publish(symbol, tick, update, sessions, generation=generation)
             if update.completed is not None:

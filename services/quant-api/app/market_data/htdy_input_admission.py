@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import re
 
-from app.alerts.evaluators import HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyOriginalEvaluator
 from app.market_data.aggregation import SessionWindow, aggregate_from_1m
 from app.market_data.domain import BarFrequency, SeriesKind, SeriesPageQuery, SeriesQuery
 from app.market_data.market_read_service import MarketReadService, MarketReadWindow
@@ -78,7 +78,7 @@ def _calculation_source(market_read, product, contract, day, cutoff, observation
     expected = tuple(end for end, owner in pairs)
     if not expected or any(owner != day for end, owner in pairs):
         raise ValueError("HTDY_SOURCE_ENDPOINT_INVALID")
-    page = mds.query_alert_history_prefix(SeriesPageQuery(
+    page = mds.query_completed_history_prefix(SeriesPageQuery(
         SeriesKind.ACTUAL_DOMINANT, product, BarFrequency.M1,
         before=cutoff + timedelta(microseconds=1), limit=2000,
     ))
@@ -101,7 +101,7 @@ def _verify_window(market_read, product, bars, contracts, *, observation_day=Non
     if len(bars) != 32 or len(contracts) != len(bars):
         raise ValueError("HTDY_WARMUP_WINDOW_INSUFFICIENT")
     current = bars[-1]
-    mds.validate_actual_dominant_alert_window(
+    mds.validate_actual_dominant_completed_window(
         symbol=product, frequency=BarFrequency.H1, trading_day=current.trading_day,
         current_contract=contracts[-1], cutoff=current.bar_end, bars=bars, bar_contracts=contracts,
     )
@@ -243,7 +243,7 @@ def audit_product(
             SeriesKind.ACTUAL_DOMINANT, product, BarFrequency.H1,
             before=end + timedelta(microseconds=1), limit=32,
         )
-        page = mds.query_alert_history_prefix(historical_query)
+        page = mds.query_completed_history_prefix(historical_query)
         bars = page.bars
         if len(bars) != 32:
             raise ValueError("HTDY_WARMUP_WINDOW_INSUFFICIENT")

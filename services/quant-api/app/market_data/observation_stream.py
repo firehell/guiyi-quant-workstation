@@ -160,6 +160,16 @@ class ObservationStream:
             raise ValueError('OBSERVATION_CONSUMER_INVALID')
         return f'live:observations:cursor:{self.kind}:{consumer}:{day.isoformat()}'
 
+    def registered_consumers(self) -> tuple[str, ...]:
+        prefix = f'live:observations:registered:{self.kind}:'
+        # Retain the retired registration and cursor bytes for historical reads,
+        # while excluding that consumer from active day rollover and readiness.
+        retired = {'alert'} if self.kind == 'completed' else set()
+        return tuple(
+            consumer for key in self.redis.scan_iter(match=prefix + '*')
+            if (consumer := _text(key)[len(prefix):]) not in retired
+        )
+
     def days(self) -> tuple[date, ...]:
         """Journal partitions only; this is not a market fact resolver."""
         prefix = f'live:observations:{self.kind}:'
@@ -174,8 +184,8 @@ class ObservationStream:
                 days.add(day)
         # Registered empty/new partitions and expired partitions remain visible;
         # consumers must prove their cursor, rather than silently skipping gaps.
-        for raw in self.redis.scan_iter(match=f'live:observations:registered:{self.kind}:*'):
-            value = self.redis.get(_text(raw))
+        for consumer in self.registered_consumers():
+            value = self.redis.get(self.registration_key(consumer))
             if value is None:
                 raise ValueError('OBSERVATION_REGISTRATION_MISSING')
             days.add(date.fromisoformat(_text(value)))
@@ -238,10 +248,8 @@ class ObservationStream:
             raise ValueError('OBSERVATION_DAY_BASELINE_UNPROVEN')
 
     def prepare_registered_day(self, day: date) -> None:
-        prefix = f'live:observations:registered:{self.kind}:'
-        for raw in self.redis.scan_iter(match=prefix + '*'):
-            consumer = _text(raw)[len(prefix):]
-            registered = _text(self.redis.get(_text(raw)))
+        for consumer in self.registered_consumers():
+            registered = self.registered_day(consumer).isoformat()
             if registered == day.isoformat():
                 self.cursor(consumer, day)  # missing cursor cannot recreate itself
             else:
@@ -280,7 +288,7 @@ class ObservationStream:
             content.pop('source_observed_at')
             content.pop('raw_received_at')
         fingerprint = json.dumps(content, sort_keys=True, separators=(',', ':'), allow_nan=False)
-        consumers = ('live',) if self.kind == 'source' else ('alert', 'reference')
+        consumers = ('live',) if self.kind == 'source' else ('reference',)
         keys = [self.key(event.trading_day), self.identity_key(event.trading_day),
                 *(self.registration_key(consumer) for consumer in consumers)]
         result = self.redis.eval(APPEND, len(keys), *keys,

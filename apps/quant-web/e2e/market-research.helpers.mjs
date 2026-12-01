@@ -47,24 +47,12 @@ export function runtimeHealth(overrides = {}) {
     readonly: true,
     would_start_services: false,
     would_enqueue_jobs: false,
-    would_send_notifications: false,
     components: {
       db: { status: 'ok', latency_ms: 1, error_type: null, error_message: null },
       redis: { status: 'ok', latency_ms: 1, error_type: null, error_message: null },
       live_market: {
         status: 'ok', configured_enabled: true, operational_count: 60, subscribed_count: 60,
         last_heartbeat_at: null, last_bar_at: null, phase_counts: {}, error_type: null, error_message: null,
-      },
-      alert: {
-        status: 'ok', configured_enabled: true,
-        notification: { transport: 'pushplus', configured: true, audience_count: 1, would_send: false },
-        last_heartbeat_at: null, enabled_rule_count: 1, scope_product_count: 60,
-        processing_state: 'unobserved', notification_state: 'unobserved',
-        last_processed_bar_at: null, last_processing_success_at: null,
-        last_processing_failure_at: null, processing_error_type: null, last_event_at: null,
-        last_transport_attempt_at: null, last_provider_accepted_at: null,
-        last_notification_failure_at: null, notification_acknowledged_at: null,
-        notification_error_type: null, consecutive_notification_failures: 0, error_type: null,
       },
       after_market: {
         status: 'ok', configured_enabled: true, run_state: 'completed',
@@ -131,31 +119,6 @@ export async function mockWorkspace(page, researchResponse, options = {}) {
         }] : [],
       } })
     }
-    return route.abort()
-  })
-}
-
-export async function mockAlertMarkerSurface(page, persistentItems = [], options = {}) {
-  const symbol = options.symbol || 'ag'
-  await page.route('**/api/runtime/health', (route) => route.fulfill({
-    json: runtimeHealth(),
-  }))
-  await page.route('**/api/alerts/**', async (route) => {
-    const url = new URL(route.request().url())
-    if (url.pathname.endsWith(`/products/${symbol}`)) {
-      return route.fulfill({ json: {
-        symbol,
-        rules: [{
-          rule_code: 'htdy_original_15m',
-          display_name: '火天大有',
-          kind: 'indicator_observation',
-          input_frequencies: ['1m', '5m', '15m', '30m', '60m', '1d', '1w'],
-          enabled_for_product: false,
-          enabled_frequencies: [],
-        }],
-      } })
-    }
-    if (url.pathname.endsWith('/events')) return route.fulfill({ json: { items: persistentItems } })
     return route.abort()
   })
 }

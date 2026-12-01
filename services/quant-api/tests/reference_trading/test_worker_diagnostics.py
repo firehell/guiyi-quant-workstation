@@ -62,17 +62,16 @@ def test_drain_diagnostic_preserves_last_blocked_counts(monkeypatch):
         'blocked_counts': {'SOURCE_BUSY': 4}}
 
 
-def test_failed_notification_stop_still_attempts_refresh_and_wake_close():
+def test_failed_refresh_stop_still_attempts_wake_close():
     calls = []
-    def fail():
-        calls.append('notifications')
+    def fail(**kwargs):
+        calls.append(('refresh', kwargs))
         raise ValueError('stop failed')
-    notifications = SimpleNamespace(is_alive=lambda: True, stop=fail)
-    refresh = SimpleNamespace(stop=lambda **kwargs: calls.append(('refresh', kwargs)))
+    refresh = SimpleNamespace(stop=fail)
     wake = SimpleNamespace(close=lambda: calls.append('wake'))
     with pytest.raises(ValueError):
-        worker_entry.close_worker_resources(notifications, refresh, wake, warmup=False)
-    assert calls == ['notifications', ('refresh', {'timeout': None}), 'wake']
+        worker_entry.close_worker_resources(refresh, wake, warmup=False)
+    assert calls == [('refresh', {'timeout': None}), 'wake']
 
 
 def test_warmup_validates_entire_live_group_when_one_route_pending(monkeypatch):
@@ -185,7 +184,7 @@ def test_drain_prevents_deferred_refresh_start_and_unstarted_close_is_safe():
     worker_entry.defer_historical_refresh(worker, refresh, should_stop=lambda: True)
     worker.after_healthy_round()
     assert not refresh.is_alive() and not refresh._started
-    worker_entry.close_worker_resources(SimpleNamespace(is_alive=lambda: False), refresh,
+    worker_entry.close_worker_resources(refresh,
         SimpleNamespace(close=lambda: None), warmup=False)
 
 
@@ -223,13 +222,12 @@ def test_drained_reports_actual_closed_threads_preserving_last_counts(monkeypatc
     reports = []
     @contextmanager
     def opened(**kwargs):
-        kwargs['report_health']({'stage': 'cycle', 'ready': False, 'blocked_counts': {'SOURCE_BUSY': 4},
-            'notifications_alive': True})
+        kwargs['report_health']({'stage': 'cycle', 'ready': False, 'blocked_counts': {'SOURCE_BUSY': 4}})
         yield None
-        kwargs['publish_stage']('drained', historical_refresh_alive=False, notifications_alive=False)
+        kwargs['publish_stage']('drained', historical_refresh_alive=False)
     monkeypatch.setattr(worker_entry, '_open_forward_worker', opened)
     with worker_entry.open_forward_worker(ownership=SimpleNamespace(mark_not_ready=reports.append)):
         pass
     proof = reports[-1]['reference_runtime']
     assert proof['stage'] == 'drained' and proof['blocked_counts'] == {'SOURCE_BUSY': 4}
-    assert proof['historical_refresh_alive'] is False and proof['notifications_alive'] is False
+    assert proof['historical_refresh_alive'] is False

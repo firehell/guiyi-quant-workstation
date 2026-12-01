@@ -2525,7 +2525,7 @@ class ForwardRecoveryHost(CohortHost):
                     and day in completed.days()
                     and all(
                         completed.registered_day(name) == day
-                        for name in ("alert", "reference")
+                        for name in ("reference",)
                     ),
                     "COHORT_FORWARD_REGISTERED_DAY_DRIFT",
                 )
@@ -2613,7 +2613,6 @@ class ForwardRecoveryHost(CohortHost):
             "after-market-status.json",
             "after-market-history.json",
             "market-runtime-enabled",
-            "alert-runtime-enabled",
             "reference-worker-enabled",
             "weekly-audit-enabled",
             "home-projection-enabled",
@@ -2640,7 +2639,6 @@ class ForwardRecoveryHost(CohortHost):
         )
         markers = {
             "live": "market-runtime-enabled",
-            "alert": "alert-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
             "weekly-audit": "weekly-audit-enabled",
             "home-projection": "home-projection-enabled",
@@ -3067,7 +3065,7 @@ class ForwardRecoveryHost(CohortHost):
         _raw, state = _resolution_source(
             self.directory / "cohort-attempts" / source["plan_sha256"] / "state.json"
         )
-        for name in ("market-feed", "live", "alert"):
+        for name in ("market-feed", "live"):
             current = observation_progress(name)
             require(
                 recovery_progress_reached(

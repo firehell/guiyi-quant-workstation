@@ -1,4 +1,4 @@
-/** Active reference presentation is Newow-only; alerts and account records are independent. */
+/** Active periods for Newow reference presentation. */
 export function referencePanelSupported(strategy: string, frequency: string, seriesKind?: string): boolean {
   if (seriesKind && seriesKind !== 'actual_dominant') return false
   return ['newow_trend', 'newow_oscillation', 'newow_main_rise', 'newow_dual_fusion'].includes(strategy.replaceAll('-', '_'))

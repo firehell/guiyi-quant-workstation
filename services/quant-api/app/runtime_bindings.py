@@ -22,6 +22,9 @@ from app.runtime_contracts import SERVICES
 
 CONTRACTS = frozenset({"db", "live", "input", "formula", "reference", "launcher"})
 _HISTORY_CAPABILITY = object()
+_ALERT_PREDECESSOR_CAPABILITY = object()
+RETIRED_ALERT_SERVICE = "alert"
+ALERT_PREDECESSOR = ("v2.0.0", "980fcb1fe2e80fda5154f0140c04b005339133df")
 _INVENTORY_GIT_READS = ContextVar("inventory_git_reads", default=None)
 
 
@@ -52,10 +55,18 @@ class ServiceBinding:
     def __post_init__(self, _history=None) -> None:
         try:
             historical = _history is _HISTORY_CAPABILITY
-            if _history is not None and not historical:
+            predecessor = (
+                _history is _ALERT_PREDECESSOR_CAPABILITY
+                and self.service == RETIRED_ALERT_SERVICE
+                and (self.tag, self.commit) == ALERT_PREDECESSOR
+                and self.enabled is True
+            )
+            if _history is not None and not (historical or predecessor):
                 raise ValueError
             path = Path(self.root)
-            if (self.service not in SERVICES or not path.is_absolute()
+            if (self.service not in SERVICES and not (
+                    self.service == RETIRED_ALERT_SERVICE and (historical or predecessor)
+                ) or not path.is_absolute()
                     or (self.launchd_label is not None and (not isinstance(self.launchd_label, str)
                         or re.fullmatch(rf"com\.guiyi\.quant-{re.escape(self.service)}-candidate-[0-9a-f]{{32}}", self.launchd_label) is None))
                     or path != path.resolve(strict=not historical)
@@ -87,7 +98,8 @@ def historical_binding(value, *, directory=None, verifier=None):
     """
     try:
         if Path(value["root"]).is_dir():
-            result = ServiceBinding(**value)
+            capability = _HISTORY_CAPABILITY if value["service"] == RETIRED_ALERT_SERVICE else None
+            result = ServiceBinding(**value, _history=capability)
             if verifier is not None:
                 verifier(result.root, result.tag, result.commit, directory)
             return result
@@ -102,10 +114,14 @@ def historical_binding(value, *, directory=None, verifier=None):
 class BindingRegistry:
     schema_version: int
     services: dict[str, ServiceBinding]
+    _history: InitVar[object | None] = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _history=None) -> None:
+        allowed = SERVICES
+        if _history in (_HISTORY_CAPABILITY, _ALERT_PREDECESSOR_CAPABILITY):
+            allowed = allowed | {RETIRED_ALERT_SERVICE}
         if (type(self.schema_version) is not int or self.schema_version != 1
-                or not self.services or self.services.keys() - SERVICES
+                or not self.services or self.services.keys() - allowed
                 or any(key != value.service for key, value in self.services.items())):
             raise RuntimeBindingError("INVALID_BINDING_REGISTRY")
 
@@ -166,7 +182,7 @@ def _read(path: Path) -> bytes | None:
         os.close(fd)
 
 
-def _parse_bindings(content: bytes | None, *, inventory=False) -> BindingRegistry | None:
+def _parse_bindings(content: bytes | None, *, inventory=False, alert_predecessor=False) -> BindingRegistry | None:
     if content is None:
         return None
     try:
@@ -175,9 +191,15 @@ def _parse_bindings(content: bytes | None, *, inventory=False) -> BindingRegistr
             raise ValueError
         if any("_history" in row for row in payload["services"].values()):
             raise ValueError
-        return BindingRegistry(payload["schema_version"],
-            {key: ServiceBinding(**value, _history=_HISTORY_CAPABILITY if inventory else None)
-             for key, value in payload["services"].items()})
+        capability = _HISTORY_CAPABILITY if inventory else (
+            _ALERT_PREDECESSOR_CAPABILITY if alert_predecessor else None
+        )
+        return BindingRegistry(payload["schema_version"], {
+            key: ServiceBinding(
+                **value, _history=capability if inventory or key == RETIRED_ALERT_SERVICE else None
+            )
+            for key, value in payload["services"].items()
+        }, _history=capability)
     except (KeyError, AttributeError, TypeError, ValueError):
         raise RuntimeBindingError("INVALID_BINDING_REGISTRY") from None
 
@@ -201,6 +223,29 @@ def market_start_preimage(*, home: Path | None = None) -> tuple[BindingRegistry 
     return _parse_bindings(raw, inventory=True), hashlib.sha256(raw).hexdigest() if raw is not None else None, raw
 
 
+def alert_retirement_preimage(*, home: Path | None = None):
+    """Read existing declarations without granting a retired service launch authority."""
+    raw = _read(registry_path(home))
+    inventory = _parse_bindings(raw, alert_predecessor=True)
+    return inventory, hashlib.sha256(raw).hexdigest() if raw is not None else None, raw
+
+
+def write_alert_retirement_bindings(registry, *, home=None, expected_sha256, before_write=None):
+    """Drop the retired identity through the ordinary compare-and-swap lock."""
+    def previous_digest(*, home):
+        old, digest, _ = alert_retirement_preimage(home=home)
+        from app.runtime_cohort import retirement_predecessor
+
+        if (old is None or not retirement_predecessor(old.services)
+                or old.services.keys() - {RETIRED_ALERT_SERVICE} != registry.services.keys()):
+            raise RuntimeBindingError("ALERT_RETIREMENT_TOPOLOGY_DRIFT")
+        if before_write is not None:
+            before_write()
+        return digest
+
+    return _write_bindings(registry, home, expected_sha256, previous_digest)
+
+
 def bindings_sha256(*, home: Path | None = None) -> str | None:
     read_bindings(home=home)  # A malformed registry never becomes an accepted CAS preimage.
     content = _read(registry_path(home))
@@ -216,7 +261,14 @@ def write_bindings(registry: BindingRegistry, *, home: Path | None = None,
 def write_market_start_bindings(registry: BindingRegistry, *, home: Path | None = None,
                                 expected_sha256: str | None) -> str:
     """Accept a superseded inventory only as the CAS preimage of a live, validated replacement."""
-    return _write_bindings(registry, home, expected_sha256, lambda *, home: market_start_preimage(home=home)[1])
+    def current_digest(*, home):
+        inventory, digest, _raw = market_start_preimage(home=home)
+        retired = inventory.services.get(RETIRED_ALERT_SERVICE) if inventory else None
+        if retired is not None and retired.enabled:
+            raise RuntimeBindingError("ALERT_RETIREMENT_COHORT_REQUIRED")
+        return digest
+
+    return _write_bindings(registry, home, expected_sha256, current_digest)
 
 
 def write_workstation_pair(bindings: dict[str, ServiceBinding], *, expected_sha256: str, home=None) -> str:
@@ -227,7 +279,7 @@ def write_workstation_pair(bindings: dict[str, ServiceBinding], *, expected_sha2
 
 
 MARKET_RECOVERY_SERVICES = frozenset({
-    "api", "web", "live", "market-feed", "after-market", "late-provider-recovery", "reference-worker", "alert"
+    "api", "web", "live", "market-feed", "after-market", "late-provider-recovery", "reference-worker"
 })
 
 
@@ -379,7 +431,7 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
-BUSINESS = frozenset({"api", "live", "market-feed", "alert", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
+BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
 OFFLINE_RESEARCH = frozenset({
     "scripts/research/subing-replay.sh",
     "scripts/research/subing_exit_comparison.py",
@@ -402,7 +454,7 @@ def _owners(path: str) -> frozenset[str]:
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
-        return frozenset({"api", "alert", "reference-worker", "home-projection"})
+        return frozenset({"api", "reference-worker", "home-projection"})
     if path.startswith(("services/quant-api/app/api/", "services/quant-api/app/routers/", "services/quant-api/app/services/")):
         return frozenset({"api"})
     if path.startswith("services/quant-api/app/market_data/"):

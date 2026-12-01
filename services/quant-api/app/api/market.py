@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from math import ceil
 from time import monotonic
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 from threading import BoundedSemaphore, Event
 from decimal import Decimal
 
@@ -41,7 +41,11 @@ from app.market_data.domain import (
     parse_rfc3339_instant,
 )
 from app.market_data.market_data_service import MarketDataError
+from app.market_data.aggregation import AggregationError, expected_intraday_ends
+from app.market_data.catalog import CatalogError
 from app.market_data.market_home_overview import MarketHomeOverviewError
+from app.market_data.newow.status_observation import status_observation
+from app.market_data.session_clock import SessionClockError
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
 from app.schemas.market import (
@@ -69,6 +73,13 @@ _CHART_STUDY_BUDGET_SECONDS = 8
 _CHART_STUDIES_PATTERN = r"^(ema10|ema21|ema60|boll|macd)(,(ema10|ema21|ema60|boll|macd)){0,4}$"
 
 
+@router.get("/spot-quotes")
+def market_spot_quotes() -> dict:
+    from app.market_data.spot_quotes import daily_spot_quotes
+
+    return {"quotes": daily_spot_quotes()}
+
+
 @router.get("/research/home-overview", response_model=MarketHomeOverviewResponse)
 def market_home_overview(
     request: Request,
@@ -82,6 +93,54 @@ def market_home_overview(
         return conditional_json(request, value.model_dump(mode="json"))
     except MarketHomeOverviewError as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+
+
+@router.get("/minute-session")
+def market_minute_session(
+    request: Request,
+    trading_day: date,
+    symbol: str = Query(..., pattern=r"^[a-z]{1,8}$"),
+    session: Session = Depends(get_db),
+    status_at: str | None = None,
+    status_contract: Annotated[str | None, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")] = None,
+    status_kind: Literal["trend", "osc"] | None = None,
+    status_period: Literal["1w", "1d", "60m", "30m", "15m", "5m"] | None = None,
+    status_source: Literal["canonical", "latest_completed"] = "canonical",
+) -> dict:
+    """Expose the same Calendar and (start, end] windows that own the 1m Bars."""
+    if any(value is not None for value in (status_at, status_contract, status_kind)):
+        if not all(isinstance(value, str) and value for value in (status_at, status_contract, status_kind)):
+            raise HTTPException(422, detail={"code": "STATUS_QUERY_INVALID"})
+        try:
+            at = parse_rfc3339_instant(status_at, field="status_at")
+            cutoff = getattr(request.state, "candidate_preview_as_of", None)
+            if at > (cutoff or datetime.now(UTC)):
+                raise HTTPException(422, detail={"code": "STATUS_CUTOFF_INVALID"})
+            with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=15):
+                return status_observation(snapshot, build_market_data_service(snapshot),
+                    symbol=symbol, contract=status_contract, chart_day=trading_day, at=at, trend=status_kind == "trend",
+                    weekly=status_period == "1w", allow_live=status_source == "latest_completed" and cutoff is None)
+        except ContractError:
+            raise HTTPException(422, detail={"code": "STATUS_QUERY_INVALID"}) from None
+        except (MarketDataError, CatalogError, AggregationError, SessionClockError) as exc:
+            raise HTTPException(409, detail={"code": exc.code}) from None
+    market = build_market_data_service(session)
+    try:
+        calendar = market.calendar_day_facts(symbol=symbol, since=trading_day, through=trading_day)
+        if calendar != ((trading_day, True),):
+            raise MarketDataError("TRADING_DAY_UNAVAILABLE")
+        windows = market.session_windows(symbol=symbol, trading_day=trading_day)
+        expected_intraday_ends(windows, BarFrequency.M1)
+        cutoff = getattr(request.state, "candidate_preview_as_of", None)
+        if cutoff and windows[0].start >= cutoff:
+            raise MarketDataError("TRADING_DAY_UNAVAILABLE")
+        previous = market.previous_trading_day(symbol, trading_day)
+    except (MarketDataError, CatalogError, AggregationError) as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
+    return {
+        "symbol": symbol, "trading_day": trading_day, "previous_trading_day": previous,
+        "windows": [{"start": window.start, "end": window.end} for window in windows],
+    }
 
 
 @router.get("/bars/page", response_model=MarketBarsPageResponse)

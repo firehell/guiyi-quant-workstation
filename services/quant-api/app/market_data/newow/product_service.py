@@ -1080,7 +1080,7 @@ class NewowProductService:
             read_as_of = resolved.cutoff
         read = self._cached_read_input(
             self._reads,
-            self._market_read_key(low_query, read_as_of, policy),
+            (self._market_read_key(low_query, read_as_of, policy), context),
             lambda: reader.load_reference_scope(low_query, read_as_of)
             if self._persisted_reference is not None and request.section is ProductSection.REFERENCE
             and request.frequency in (*INTRADAY_PRODUCT_FREQUENCIES, ProductFrequency.MINUTE)

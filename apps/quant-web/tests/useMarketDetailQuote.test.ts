@@ -17,7 +17,7 @@ test('shared quote uses home price and its own baseline, daily facts retain thei
  assert.equal(q.quote.value?.close,105);assert.equal(q.quote.value?.change,5);assert.equal(q.quote.value?.pct,5)
  assert.equal(q.quote.value?.daily?.tradingDay,'2026-10-29');assert.equal(q.quote.value?.tradingDay,'2026-10-30')
  assert.match(q.quote.value!.title,/2026-10-29/)
- identity.value={...identity.value!,view:'subing',frequency:'5m'};await tick()
+ identity.value={...identity.value!,view:'free',frequency:'5m'};await tick()
  live.items.value=new Map([['rb',item({price:106,priceChange:0.06,barEnd:'2026-10-30T02:01:00Z'})]]);await tick()
  assert.equal(q.quote.value?.close,106);assert.equal(requests.length,1)
  live.items.value=new Map([['rb',item({tradingDay:'2026-11-02',barEnd:'2026-11-02T01:01:00Z'})]]);await tick()

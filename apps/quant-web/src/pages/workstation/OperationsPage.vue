@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { readWorkstationHealth } from '@/api/runtime'
-import { componentRows, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -10,7 +10,7 @@ import { readSimulationWorkspace, simulationAccountLabel } from '@/api/simulatio
 import { activityChartLink } from '@/utils/workstationRoutes'
 
 const { subing, subingAccount, rows } = useWorkstationAccounts()
-const { value: simnow, state: simulationState } = useWorkstationRead(readSimulationWorkspace)
+const { value: simnow, state: simulationState, refresh: refreshSimulation } = useWorkstationRead(readSimulationWorkspace)
 const model = subing.value
 const modelRead = subing.status
 const modelState: Record<string, string> = {
@@ -28,20 +28,32 @@ const modelValuationAt = computed(() => {
 const subingCurrent = computed(() => modelRead.value === 'ready' && subingAccount.value.verified)
 const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
 const exceptions = computed(() => {
+  const gapCount = marketGapGroups(health.value).reduce((total, [, count]) => total + count, 0)
   const list: Array<{ title: string; detail: string; to: string }> = componentRows(health.value).filter(row => needsAttention(row.status))
-    .map(row => ({ title: row.title, detail: [healthLabel(row.status), row.diagnostic].filter(Boolean).join(' · '), to: '/system#runtime' }))
-  if (healthState.value === 'error') list.push({ title: '运行健康', detail: '读取失败', to: '/system#runtime' })
+    .map(row => {
+      const coverage = row.key === 'live_market' && gapCount ? `${gapCount} 个品种缺少完成分钟` : null
+      return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage].filter(Boolean).join(' · '), to: coverage ? '/system#quality' : '/system#runtime' }
+    })
+  if (healthState.value === 'error') list.push({ title: '运行健康', detail: '正式 Runtime 状态来源不可用', to: '/system#runtime' })
   if (simulationState.value === 'error') list.push({ title: 'SimNow 模拟账户', detail: '账户读取失败', to: '/simulations' })
+  else if (simnow.value?.accounts.some(account => account.status === 'REGISTERED') && !simnow.value.readback) {
+    list.push({ title: 'SimNow 模拟账户', detail: '已登记 · 等待首次完整柜台读回', to: '/simulations' })
+  }
   if (modelRead.value !== 'loading' && !subingCurrent.value) list.push({ title: '苏冰共享 Paper', detail: modelRead.value === 'error' ? '模型读取失败' : modelState[model.value?.status ?? ''] ?? '尚无可核验运行', to: '/research/subing-decision' })
   return list
 })
 const checking = computed(() => [healthState.value, simulationState.value, modelRead.value].includes('loading'))
+function refresh() {
+  void refreshHealth()
+  void refreshSimulation()
+  void subing.refresh()
+}
 </script>
 
 <template>
   <div class="operations">
     <main>
-      <header class="ws-heading"><h1>运行总览</h1><div class="ws-actions"><RouterLink to="/">返回看盘</RouterLink><RouterLink to="/system">查看数据与系统</RouterLink></div></header>
+      <header class="ws-heading"><h1>运行总览</h1><div class="ws-actions"><span v-if="health" class="ws-subtle">{{ health.runtime_identity?.services.api?.runtime_tag ?? '版本待核验' }} · {{ formatBeijingInstant(health.generated_at) }}</span><RouterLink to="/">返回看盘</RouterLink><RouterLink to="/system">查看数据与系统</RouterLink></div></header>
       <div class="ws-metrics" aria-label="运行读回摘要">
         <div><small>运行服务</small><strong>{{ health ? healthLabel(health.status) : healthState === 'error' ? '读取失败' : '正在读取' }}</strong></div>
         <div><small>最近行情 Bar</small><strong>{{ formatBeijingInstant(health?.components.live_market?.last_bar_at) }}</strong></div>
@@ -49,7 +61,7 @@ const checking = computed(() => [healthState.value, simulationState.value, model
         <div><small>已登记 SimNow 账户</small><strong>{{ simnow?.accounts.length ?? '—' }}</strong></div>
       </div>
       <section class="exceptions" aria-labelledby="exceptions-heading">
-        <header><h2 id="exceptions-heading">需关注事项</h2><button class="ws-button" type="button" :disabled="healthState === 'loading'" @click="refreshHealth">刷新运行健康</button></header>
+        <header><h2 id="exceptions-heading">需关注事项</h2><button class="ws-button" type="button" :disabled="checking" @click="refresh">刷新运行健康</button></header>
         <p v-if="checking" role="status">正在核对运行与账户来源…</p>
         <p v-if="!checking && !exceptions.length">本次运行与账户读回均未报告异常。</p>
         <ul v-if="exceptions.length"><li v-for="item in exceptions" :key="item.title"><RouterLink :to="item.to"><strong>{{ item.title }}</strong><span>{{ item.detail }}</span><span aria-hidden="true">→</span></RouterLink></li></ul>
@@ -77,9 +89,17 @@ const checking = computed(() => [healthState.value, simulationState.value, model
                 <small v-if="modelRead === 'ready' && !model?.run_id">尚无 run</small></td>
               <td>模型观察 {{ formatBeijingInstant(model?.observed_at ?? model?.worker_at) }}
                 <small>最近合约估值 {{ formatBeijingInstant(modelValuationAt) }}</small></td>
-              <td>{{ monitorMoney(model?.account.equity) }}<small>组合权益</small></td>
-              <td>{{ monitorMoney(model?.day_net) }}<small>日内净损益 {{ model?.trading_day }}</small></td>
+              <td>{{ monitorMoney(model?.account.equity) }}<small>{{ subingCurrent ? '组合权益' : '最近可读权益' }}</small><small v-if="model?.predecessor">本段起始资金 {{ monitorMoney(model.account.policy?.initial_cash) }}</small></td>
+              <td>{{ monitorMoney(model?.day_net) }}<small>{{ subingCurrent ? '日内净损益' : '历史日内净损益' }} {{ model?.trading_day }}</small></td>
               <td><RouterLink to="/research/subing-decision">持续模型</RouterLink></td>
+            </tr>
+            <tr v-if="model?.predecessor">
+              <th scope="row">苏冰已封存运行<small>{{ model.predecessor.run_id }}</small></th>
+              <td>已封存 · 序号 {{ model.predecessor.sequence }}</td>
+              <td>{{ formatBeijingInstant(model.predecessor.observed_at) }}</td>
+              <td>{{ monitorMoney(model.predecessor.equity) }}<small>起始资金 {{ monitorMoney(model.predecessor.initial_cash) }}</small></td>
+              <td>{{ monitorMoney(model.predecessor.net) }}<small>封存段净损益</small></td>
+              <td>—</td>
             </tr>
           </tbody>
         </table>

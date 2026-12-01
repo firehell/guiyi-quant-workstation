@@ -117,7 +117,6 @@ function chooseSymbol(nextValue = symbol.value) {
       symbol: nextSymbol,
       seriesKind: 'actual_dominant',
       frequency: props.identity.frequency,
-      showSubingAlerts: props.identity.showSubingAlerts,
     })
     return
   }

@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from app.alerts.evaluators import AlertEvaluation, HtdyOriginalEvaluator
+from app.market_data.htdy_observation import HtdyEvaluation, HtdyOriginalEvaluator
 from app.market_data.subing_reference import SubingReferenceError
 from app.reference_trading.signal_window import (
     SignalWindowQuery, historical_window_navigation, query_signal_window,
@@ -56,7 +56,7 @@ def test_exact_signal_pages_keep_prefix_and_source(monkeypatch):
     monkeypatch.setenv("REFERENCE_TRADING_READER_MODE","legacy")
     def observed(self, window):
         index=int((window.cutoff-service.original.bars[0].bar_end).total_seconds()/900)
-        return AlertEvaluation(("buy",) if index in (31,40) else ("sell",) if index==34 else ())
+        return HtdyEvaluation(("buy",) if index in (31,40) else ("sell",) if index==34 else ())
     monkeypatch.setattr(HtdyOriginalEvaluator,"evaluate",observed)
     service=Service()
     request=query(service,limit=2)
@@ -158,7 +158,7 @@ def test_v2_htdy_actions_are_paired_reverse_facts_not_duplicate_observations(mon
     service=Service()
     def evaluate(self,window):
         offset=int((window.cutoff-service.original.bars[0].bar_end).total_seconds()/900)
-        return AlertEvaluation(("buy",) if offset in (31,32) else ("sell",) if offset==34 else ())
+        return HtdyEvaluation(("buy",) if offset in (31,32) else ("sell",) if offset==34 else ())
     monkeypatch.setattr(HtdyOriginalEvaluator,"evaluate",evaluate)
     result=query_signal_window(service,query(service))
     assert result["schema_version"]=="historical_signal_window_v2"

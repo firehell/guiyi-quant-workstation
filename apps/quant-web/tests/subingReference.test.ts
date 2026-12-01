@@ -51,12 +51,8 @@ test('reference indicator rendering preserves warmup nulls as chart whitespace',
   assert.match(chart, /\{ time: chartTime\(bar\) \}/)
 })
 
-test('retained-only workspace excludes historical quality overlays while chart keeps whitespace support', () => {
-  const workspace = readFileSync(new URL('../src/components/market/detail/subing/SubingAlertLayer.vue', import.meta.url), 'utf8')
+test('chart keeps historical quality whitespace support', () => {
   const chart = readFileSync(new URL('../src/components/kline/KlineChart.vue', import.meta.url), 'utf8')
-  assert.doesNotMatch(workspace, /useSubingReference|useHistoricalSignalRanges/)
-  assert.doesNotMatch(workspace, /quality-breaks|reference-callouts/)
-  assert.match(workspace, /actualEventsToOwnedMarkers/)
   assert.match(chart, /props\.qualityBreaks/)
   assert.match(chart, /values\.push\(\{ time \}\)/)
   assert.match(chart, /occupied\.add\(key\)/)
@@ -103,9 +99,4 @@ test('display rounds Decimal text without binary floating point or changing raw 
 
 test('reference prices keep exact Decimal display text without meaningless trailing zeroes', () => {
   assert.equal(formatMarketDecimal('718.070000000000000000'), '718.07')
-})
-
-test('SuBing workspace keeps precise chart location for retained records', () => {
-  const workspace = readFileSync(new URL('../src/components/market/detail/subing/SubingAlertLayer.vue', import.meta.url), 'utf8')
-  assert.match(workspace, /chartRegion\.value\?\.scrollIntoView/)
 })

@@ -162,10 +162,10 @@ test('free chart toggles overlays without rewriting candles or MACD and can reop
   await expect(close).toBeVisible()
 })
 
-test('Subing chart shrinks when either sidebar is reopened', async ({ page }) => {
+test('Free chart shrinks when either sidebar is reopened', async ({ page }) => {
   await page.setViewportSize({ width: 1368, height: 1315 })
   await fixtures(page, { live: false })
-  await page.goto('/market/chart?view=subing&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
   await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
   const chart = page.locator('.desk-plot .tv-lightweight-charts')
   const sidebar = page.locator('.desk-columns aside')
@@ -306,8 +306,6 @@ test('strategy and indicator changes preserve a panned chart, requests and Paper
   await page.getByRole('tab', { name: '火天大有' }).click()
   await expect.poll(async () => (await reading(page)).points).toEqual(before.points)
   await page.getByRole('tab', { name: '自由看盘' }).click()
-  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
-  await page.getByRole('button', { name: '苏冰预警', exact: true }).click()
   await page.getByRole('tab', { name: '牛哇参考' }).click()
   await expect(canvas).toBeVisible()
   await page.getByRole('tab', { name: '自由看盘' }).click()

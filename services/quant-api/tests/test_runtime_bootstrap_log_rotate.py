@@ -54,7 +54,7 @@ def host(tmp_path, monkeypatch):
     backend = BootstrapBackend()
     backend.candidate_root = REPO
     monkeypatch.setattr(backend, '_launchctl', lambda *_args, **_kwargs: SimpleNamespace(stdout=b'disabled services = {\n}', returncode=0))
-    monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda *_args, **_kwargs: output)
+    monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda label, **_kwargs: output if label == 'com.guiyi.quant-log-rotate' else None)
     return backend, path, script, output
 
 
@@ -76,7 +76,7 @@ def test_legacy_log_rotate_drift_blocks(tmp_path, monkeypatch, change):
         script.write_bytes(b'#!/bin/bash\nexit 0\n')
     elif change == 'running':
         output = output.replace('state = not running', 'state = running\n    pid = 1234')
-        monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda *_args, **_kwargs: output)
+        monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda label, **_kwargs: output if label == 'com.guiyi.quant-log-rotate' else None)
     else:
         payload = plistlib.loads(path.read_bytes())
         if change == 'argv':
@@ -119,11 +119,13 @@ def test_loaded_legacy_identity_must_match_and_be_observable(tmp_path, monkeypat
     elif change == 'missing':
         output = None
     if change == 'unknown':
-        def unreadable(*_args, **_kwargs):
-            raise ValueError('do not expose host output')
+        def unreadable(label, **_kwargs):
+            if label == 'com.guiyi.quant-log-rotate':
+                raise ValueError('do not expose host output')
+            return None
         monkeypatch.setattr('app.runtime_identity.read_launchd_service', unreadable)
     else:
-        monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda *_args, **_kwargs: output)
+        monkeypatch.setattr('app.runtime_identity.read_launchd_service', lambda label, **_kwargs: output if label == 'com.guiyi.quant-log-rotate' else None)
     with pytest.raises(BootstrapError, match='^BOOTSTRAP_LOG_ROTATE_IDENTITY_UNPROVEN$'):
         backend.installed()
 

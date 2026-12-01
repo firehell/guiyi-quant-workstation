@@ -29,7 +29,6 @@ test('HTDY Web remains historical browser observation-only with a conservative 2
   assert.equal(htdy.defaultVisible, false)
   assert.equal(htdy.capability, 'observation_overlay')
   assert.equal(htdy.repaintingRisk, 'known')
-  assert.equal(htdy.alertCapable, true)
   assert.equal(htdy.unstableTailBars, 27)
 })
 

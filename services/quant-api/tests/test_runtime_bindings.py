@@ -80,18 +80,18 @@ def test_present_invalid_registry_never_falls_back(tmp_path, defect):
 @pytest.mark.parametrize("change_path, expected, blocked", [
     ("apps/web/main.ts", ["api", "web"], False),
     ("services/quant-api/app/routers/ordinary.py", ["api", "web"], False),
-    ("services/quant-api/app/runtime_contracts.py", ["after-market", "alert", "api", "live", "market-feed", "web"], True),
-    ("unknown-dependency.txt", ["after-market", "alert", "api", "live", "market-feed", "web"], False),
+    ("services/quant-api/app/runtime_contracts.py", ["after-market", "api", "live", "market-feed", "web"], True),
+    ("unknown-dependency.txt", ["after-market", "api", "live", "market-feed", "web"], False),
     ("scripts/research/subing-replay.sh", [], False),
     ("scripts/research/subing_exit_comparison.py", [], False),
     ("scripts/research/subing_three_timing.py", [], False),
     ("scripts/research/subing_trade_report.py", [], False),
-    ("scripts/research/subing_model_facts.py", ["after-market", "alert", "api", "live", "market-feed", "web"], False),
-    ("scripts/research/unknown_consumer.py", ["after-market", "alert", "api", "live", "market-feed", "web"], False),
-    ("packages/quant-core/formula.py", ["alert", "api", "web"], True),
-    ("scripts/ops/macos/run-local-service.sh", ["after-market", "alert", "api", "live", "market-feed", "web"], True),
-    ("services/quant-api/app/market_data/market_feed.py", ["after-market", "alert", "api", "live", "market-feed", "web"], True),
-    ("services/quant-api/app/market_data/observation_stream.py", ["after-market", "alert", "api", "live", "market-feed", "web"], True),
+    ("scripts/research/subing_model_facts.py", ["after-market", "api", "live", "market-feed", "web"], False),
+    ("scripts/research/unknown_consumer.py", ["after-market", "api", "live", "market-feed", "web"], False),
+    ("packages/quant-core/formula.py", ["api", "web"], True),
+    ("scripts/ops/macos/run-local-service.sh", ["after-market", "api", "live", "market-feed", "web"], True),
+    ("services/quant-api/app/market_data/market_feed.py", ["after-market", "api", "live", "market-feed", "web"], True),
+    ("services/quant-api/app/market_data/observation_stream.py", ["after-market", "api", "live", "market-feed", "web"], True),
     ("services/quant-api/app/market_data/feed_buffer.py", ["market-feed"], False),
     ("services/quant-api/app/market_data/completed_worker_policy.py", ["live"], False),
     ("services/quant-api/app/market_data/archive_worker_policy.py", ["after-market"], False),
@@ -149,7 +149,7 @@ def test_readonly_plan_freezes_impact_and_contracts(tmp_path, change_path, expec
     candidate_git("tag", "-a", tag, "-m", "candidate")
     git("checkout", "--detach", "v1.2.3")
     registry = BindingRegistry(1, {service: ServiceBinding(service, str(root), "v1.2.3", commit, 1,
-                              True, contract_fingerprints(root)) for service in ("api", "web", "live", "alert", "market-feed", "after-market")})
+                              True, contract_fingerprints(root)) for service in ("api", "web", "live", "market-feed", "after-market")})
     plan = build_release_plan(registry, candidate_root=candidate, tag=tag,
                               commit=candidate_git("rev-parse", "HEAD"))
     if market_release:
@@ -160,7 +160,7 @@ def test_readonly_plan_freezes_impact_and_contracts(tmp_path, change_path, expec
             service = expected[0]
             assert plan["candidate_bindings"][service]["tag"] == tag
             assert plan["candidate_bindings"][service]["generation"] == 2
-            for service in ("api", "alert", "live", "web"):
+            for service in ("api", "live", "web"):
                 assert plan["previous_bindings"][service]["tag"] == "v1.2.3"
                 assert plan["previous_bindings"][service]["generation"] == 1
             if service == "market-feed":
@@ -222,6 +222,6 @@ def test_runtime_consumers_share_exact_service_contract():
     assert runtime_bindings.SERVICES is runtime_handover.SERVICES
     assert runtime_bindings.ALL is runtime_bindings.SERVICES
     assert runtime_bindings.SERVICES == frozenset({
-        'api', 'web', 'live', 'market-feed', 'alert', 'reference-worker',
+        'api', 'web', 'live', 'market-feed', 'reference-worker',
         'after-market', 'weekly-audit', 'late-provider-recovery', 'log-rotate', 'home-projection',
     })

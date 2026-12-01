@@ -5,10 +5,12 @@ import { NewowDualBackgroundPrimitive } from '../market/detail/newow/newowDualBa
 import { NewowProductBandPrimitive } from '../market/detail/newow/newowProductBandPrimitive'
 import { NewowTrendChannelPrimitive } from '../market/detail/newow/newowTrendChannelPrimitive'
 import { NewowPriceAnnotationPrimitive } from '../market/detail/newow/newowPriceAnnotationPrimitive'
+import { NEWOW_CHART_MARKS_VERSION } from '@/utils/newowSharedMarks'
+import { reserveNewowLabel } from '@/utils/newowProcessHintDisplay'
 import { breakoutBand, type BreakoutPoint } from '@/utils/newowBreakoutEvents'
 import { layoutNewowDualCallouts } from '@/utils/newowDualChartDisplay'
 import type { WorkstationNewowMain, WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
-import type { ArchivePane, WorkstationStyles } from '@/utils/workstationChartPanes'
+import { PANE_HEIGHTS, type ArchivePane, type WorkstationStyles } from '@/utils/workstationChartPanes'
 import { SubingVolumeTierPrimitive } from './subingVolumeTierPrimitive'
 import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId } from '@guiyi/quant-chart'
 import { volumePresentation, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS, type DisplayVolumeBar } from '@guiyi/quant-chart/volume'
@@ -23,6 +25,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, us
 import { DETAIL_CHART_SESSION, detailChartViewport, placeDetailChartViewport, detailChartVolumeBars, detailChartTime, detailChartPaneLayout, detailChartIndex, detailChartLength, detailChartTimeAt, type DetailChartSession } from '@/utils/detailChartSession'
 import {
   ColorType,
+  CrosshairMode,
   LineStyle,
   PriceScaleMode,
   createChart,
@@ -68,7 +71,6 @@ import {
   resolveKlineHoverContext,
   type KlineValuePoint,
 } from '@/utils/klineViewModel'
-import { mergeKlineMarkers } from '@/utils/alertMarkers'
 import { previewInstant } from '@/utils/candidatePreviewInstant'
 import { referencePriceLevelSegments } from '@/utils/referencePriceLevels'
 import { RangeDetectorPrimitive } from '@/components/kline/rangeDetectorPrimitive'
@@ -122,7 +124,6 @@ const props = withDefaults(defineProps<{
   rangeDetectorSourceIdentity?: string
   rangeDetectorAnchorTime?: string | null
   showDerivedMarkers?: boolean
-  alertMarkers?: KlineMarker[]
   researchMarkers?: KlineMarker[]
   savedReferenceLines?: SavedReferenceLine[]
   referenceLevels?: ChartReferenceLevel[]
@@ -143,7 +144,6 @@ const props = withDefaults(defineProps<{
   rangeDetectorSourceIdentity: '',
   rangeDetectorAnchorTime: null,
   showDerivedMarkers: true,
-  alertMarkers: () => [],
   researchMarkers: () => [],
   markerSelectionEnabled: true,
   referenceCallouts: () => [],
@@ -164,6 +164,12 @@ const emit = defineEmits<{
 const paneRenderer = createWorkstationPaneRenderer()
 const workstationHeaders = ref<ReturnType<typeof paneRenderer.headers>>([])
 const enlargedAuxiliary = ref<ArchivePane['id'] | null>(null)
+const paneToolbarHeight = ref(0)
+const workstationExtraHeight = computed(() => {
+  const panes = props.workstationPanes
+  if (!panes?.length) return 0
+  return panes.reduce((total, pane) => total + pane.height, 0) - PANE_HEIGHTS[1]
+})
 function toggleAuxiliarySize(component: ArchivePane['id']) {
   enlargedAuxiliary.value = enlargedAuxiliary.value === component ? null : component
   syncPaneLayout()
@@ -274,20 +280,24 @@ function projectNewowLabels(display: WorkstationNewowMain, chart: IChartApi, ser
   })
   const badges: NewowMainBadge[] = []
   for (const caution of display.cautions) {
-    const anchor = point(caution.peak_bar_end, caution.physical_contract, 'high')
+    const anchor = point(caution.bar_end, caution.physical_contract, 'close')
     if (anchor) badges.push({ ...anchor, caution })
   }
   for (const event of display.events) {
     const anchor = point(event.bar_end, event.physical_contract, event.kind === 'OSC_BREAKDOWN' ? 'low' : 'high')
     if (anchor) badges.push({ ...anchor, event })
   }
+  const occupied: { x: number; y: number }[] = display.hints.length ? newowPriceAnnotations.reservedTextSlots(width, height) : []
   const hints = display.hints.flatMap(hint => {
     const bar = byEnd.get(Date.parse(hint.time))
     if (bar?.physicalContract !== hint.contract || bar.confirmed === false) return []
     const x = scale.timeToCoordinate(chartTime(bar))
     const priceY = series.priceToCoordinate(hint.price)
     if (x === null || priceY === null || x < 0 || x > width) return []
-    const y = priceY + (hint.below ? 8 : -8)
+    const anchor = priceY + (hint.below ? 4 : -4)
+    const baseline = hint.text === 'J' ? priceY - 3 : reserveNewowLabel(occupied, x, anchor, hint.below)
+    if (baseline === null) return []
+    const y = baseline + (hint.below ? 5 : -5)
     return y >= 0 && y <= height ? [{ ...hint, x, y }] : []
   })
   const switches = display.switches.flatMap(item => {
@@ -349,6 +359,7 @@ let paginationArmed = false
 let followLatest = true
 const hoverContext = ref<HoverKlineContext | null>(null)
 const macdLabelTop = ref<number | null>(null)
+const auxiliaryHoverTime = shallowRef<{ text: string; x: number; width: number } | null>(null)
 const chartViewportReady = ref(false)
 let derivedData = buildKlineDerivedData([], [])
 // One latest result only; normalized Bar arrays are replaced on every input mutation.
@@ -367,9 +378,13 @@ type ChartViewportRange = { from: number; to: number }
 const EMA_INDICATORS: EmaIndicatorId[] = ['ema_10', 'ema_21', 'ema_60']
 const WORKSTATION_MAIN_COLORS = { candleUp: '#f93c37', candleDown: '#35c45f', volumeUp: '#a13131', volumeDown: '#2b8247' }
 const NEWOW_MAIN_COLORS = { candleUp: '#f74244', candleDown: '#38c679', volumeUp: '#a73d48', volumeDown: '#2e855b' }
+
+function mainChartPalette(theme: ReturnType<typeof resolveChartTheme>) {
+  return props.newowMain ? NEWOW_MAIN_COLORS : useWorkstationMainColors.value ? WORKSTATION_MAIN_COLORS : theme
+}
 const useWorkstationMainColors = computed(() =>
   !!props.workstationPanes || props.chartProfile === 'free' || props.chartProfile === 'htdy')
-const MARKER_FACT_LAYERS = ['alerts', 'research_actions', 'reconciliation_execution_markers'] as const
+const MARKER_FACT_LAYERS = ['research_actions', 'reconciliation_execution_markers'] as const
 const REQUIRED_VIEWPORT_STABLE_FRAMES = 3
 const MAX_VIEWPORT_STABILITY_ATTEMPTS = 12
 const LOGICAL_RANGE_EPSILON = 0.001
@@ -397,9 +412,10 @@ onMounted(async () => {
     rightPriceScale: { borderColor: theme.axis },
     localization: { timeFormatter: formatChartTimeInShanghai, priceFormatter: (value: number) => formatDisplayNumber(value) },
     crosshair: {
+      mode: props.chartProfile === 'free' ? CrosshairMode.Normal : CrosshairMode.Magnet,
       vertLine: {
         labelBackgroundColor: '#1F2937',
-        labelVisible: true,
+        labelVisible: props.chartProfile !== 'free',
       },
       horzLine: {
         labelBackgroundColor: '#1F2937',
@@ -422,7 +438,7 @@ onMounted(async () => {
   }
   syncPaneLayout()
   const price = host.layer('price', 'price', 'main')
-  const { candleUp, candleDown } = props.newowMain ? NEWOW_MAIN_COLORS : useWorkstationMainColors.value ? WORKSTATION_MAIN_COLORS : theme
+  const { candleUp, candleDown } = mainChartPalette(theme)
   candles = price.candles({
     upColor: candleUp,
     downColor: candleDown,
@@ -462,8 +478,10 @@ onMounted(async () => {
     const chartElement = native.chartElement()
     chartElement.classList.add('chart-with-pane-toolbar')
     const paneObserver = new ResizeObserver(entries => {
-      if (entries.some(entry => entry.target === cell)) resize()
-      else syncMacdLabelTop()
+      if (entries.some(entry => entry.target === cell)) {
+        paneToolbarHeight.value = cell.offsetHeight
+        void nextTick(resize)
+      } else syncMacdLabelTop()
     })
     paneObserver.observe(cell)
     paneObserver.observe(mainRow)
@@ -550,11 +568,6 @@ watch(
   () => [props.rangeDetectorSourceIdentity, props.rangeDetectorAnchorTime],
   renderRangeDetector,
 )
-
-watch(() => props.alertMarkers, () => {
-  writeMarkers()
-  detailSession?.restoreInspectionCursor()
-}, { deep: true })
 
 watch(() => props.researchMarkers, () => {
   renderDerivedSeries()
@@ -887,6 +900,16 @@ function onCrosshairMove(param: MouseEventParams<Time>) {
     nextContext.dynamicRange=point ?? null
     nextContext.dynamicRangeEnabled=true
   }
+  if (props.chartProfile === 'free' && chart && param.point && nextContext) {
+    const x = chart.timeScale().timeToCoordinate(param.time)
+    auxiliaryHoverTime.value = x === null ? null : {
+      text: formatChartTimeInShanghai(param.time),
+      x,
+      width: chart.paneSize(0).width,
+    }
+  } else {
+    auxiliaryHoverTime.value = null
+  }
   hoverContext.value = nextContext
   emit('crosshair-change', nextContext)
 }
@@ -1067,7 +1090,8 @@ function renderNewowMain() {
     host!.renderLayer(id, indicator, 'main', 'primitive', layer => {
       layer.primitive(candles!, primitive)
       update()
-      layer.updateDiagnostics({ status: 'ready', frequency: props.period })
+      layer.updateDiagnostics({ status: 'ready', frequency: props.period,
+        ...(indicator === 'newow_annotations' ? { formulaVersion: NEWOW_CHART_MARKS_VERSION } : {}) })
     })
   }
   sync('newow-workstation-band', display.mode === 'main_rise' ? 'newow_main_rise' : 'newow_trend', newowBand, bands.length > 0,
@@ -1330,6 +1354,7 @@ function renderTalibMacd(theme: ReturnType<typeof resolveChartTheme>, nativeBars
     talibMacdPointCount.value = 0
     return false
   }
+  const { candleUp, candleDown } = mainChartPalette(theme)
   const pane = props.workstationPanes ? { auxiliary: 'macd' } : AUXILIARY_PANE
   if (props.workstationPanes && !host.hasLayer('workstation-axis:macd')) return false
   const written = host.renderLayer('talib-macd', 'macd', pane, 'histogram', layer => {
@@ -1347,7 +1372,7 @@ function renderTalibMacd(theme: ReturnType<typeof resolveChartTheme>, nativeBars
     talibMacdLayers.dea.applyOptions({ color: '#d4b000', lineWidth: 1, ...props.workstationStyles?.macd_dea })
     const histogram = studyPoints('macd', 'histogram')
     writeStudyPoints(talibMacdLayers.histogram, chartValues(histogram, nativeBars).map(point => 'value' in point
-      ? { ...point, color: point.value >= 0 ? theme.volumeUp : theme.volumeDown } : point))
+      ? { ...point, color: point.value >= 0 ? candleUp : candleDown } : point))
     writeStudyPoints(talibMacdLayers.dif, chartValues(studyPoints('macd', 'dif'), nativeBars))
     writeStudyPoints(talibMacdLayers.dea, chartValues(studyPoints('macd', 'dea'), nativeBars))
     talibMacdPointCount.value = histogram.filter(point => point.value !== null).length
@@ -1435,6 +1460,7 @@ function removeThsMacd() {
 function renderThsMacd(theme: ReturnType<typeof resolveChartTheme>): void {
   const currentHost = host
   if (!currentHost) return
+  const { candleUp, candleDown } = mainChartPalette(theme)
   const pane = { auxiliary: 'default' } as const
   const barsByTime = new Map(renderedBars.map(bar => [bar.time, bar]))
   const dif = chartValues(derivedData.macd.dif, barsByTime)
@@ -1455,7 +1481,7 @@ function renderThsMacd(theme: ReturnType<typeof resolveChartTheme>): void {
       macdDif?.setData(dif)
       macdDea?.setData(dea)
       macdHistogram?.setData(histogram.map(point => 'value' in point
-        ? { ...point, color: point.value >= 0 ? theme.volumeUp : theme.volumeDown } : point))
+        ? { ...point, color: point.value >= 0 ? candleUp : candleDown } : point))
     } catch (error) {
       // The cross marks own a plugin on DIF, so detach before the series is removed.
       currentHost.removeLayer('macd-crosses')
@@ -1597,10 +1623,15 @@ function clearMarkerPaintReadback(): void {
 }
 
 function mergedDisplayMarkers(): KlineMarker[] {
-  return mergeKlineMarkers(
-    mergeKlineMarkers(props.showDerivedMarkers ? derivedData.htdy?.markers ?? [] : [], props.alertMarkers),
-    props.researchMarkers,
-  )
+  const derived = props.showDerivedMarkers ? derivedData.htdy?.markers ?? [] : []
+  const markers = new Map<string, { marker: KlineMarker; sourceOrder: number }>()
+  for (const [sourceOrder, items] of [derived, props.researchMarkers].entries()) {
+    for (const marker of items) markers.set(marker.id, { marker, sourceOrder })
+  }
+  return [...markers.values()]
+    .sort((left, right) => Date.parse(left.marker.time) - Date.parse(right.marker.time)
+      || left.sourceOrder - right.sourceOrder || left.marker.id.localeCompare(right.marker.id))
+    .map(({ marker }) => marker)
 }
 
 function markersForHoverContext(): KlineMarker[] {
@@ -1704,11 +1735,15 @@ function syncPaneLayout() {
   if (props.workstationPanes && host) {
     const panes = chart.panes()
     if (!props.workstationPanes.some(p => p.id === enlargedAuxiliary.value)) enlargedAuxiliary.value = null
-    const height = props.workstationPanes.reduce((total, pane) => total + pane.height, 0)
-    const available = container.value.clientHeight - (paneToolbarCell.value?.offsetHeight ?? 0) - 30
-    panes[0]?.setStretchFactor(enlargedAuxiliary.value ? 88 : Math.max(220, available - height))
-    for (const pane of props.workstationPanes) {
-      const size = enlargedAuxiliary.value ? (pane.id === enlargedAuxiliary.value ? Math.max(200, available - 88 - 48 * (props.workstationPanes.length - 1)) : 48) : pane.height
+    const plotHeight = container.value.clientHeight - paneToolbarHeight.value
+    const sharedLayout = detailChartPaneLayout(plotHeight - workstationExtraHeight.value, 32)
+    const available = plotHeight - 30
+    panes[0]?.setStretchFactor(enlargedAuxiliary.value ? 88 : sharedLayout.mainHeight)
+    for (const [index, pane] of props.workstationPanes.entries()) {
+      const normalSize = index === 0 ? sharedLayout.auxiliaryHeight + pane.height - PANE_HEIGHTS[1] : pane.height
+      const size = enlargedAuxiliary.value
+        ? (pane.id === enlargedAuxiliary.value ? Math.max(200, available - 88 - 48 * (props.workstationPanes.length - 1)) : 48)
+        : normalSize
       if (host.hasLayer('workstation-axis:' + pane.id)) panes[host.paneIndex({ auxiliary: pane.id })]?.setStretchFactor(size)
     }
     return
@@ -1722,7 +1757,7 @@ function syncPaneLayout() {
 function resize() {
   if (!container.value || !chart) return
   if (detailSession) syncPaneLayout()
-  chart.resize(container.value.clientWidth, container.value.clientHeight - (paneToolbarCell.value?.offsetHeight ?? 0))
+  chart.resize(container.value.clientWidth, container.value.clientHeight - paneToolbarHeight.value)
   if (viewportStabilityTarget && canStabilizeViewport(chart)) {
     viewportStableFrames = 0
     placeDetailChartViewport(chart, viewportStabilityTarget)
@@ -1744,13 +1779,11 @@ defineExpose({
 <template>
   <div
     class="kline-shell"
-    :class="{ 'kline-shell--newow': newowMain }"
     data-testid="kline-shell"
     :data-subing-volume-tier-mark-count="volumeTierMarkCount"
     :data-subing-volume-tiers="subingVolumeTiers"
-    :data-alert-marker-count="alertMarkers.length"
     :data-macd-point-count="macdPointCount"
-    :style="workstationPanes ? { height: `calc(clamp(360px, 55vh, 660px) + ${workstationPanes.reduce((n, p) => n + p.height, 0)}px)`, minHeight: 0 } : undefined"
+    :style="workstationPanes ? { '--extra-pane-height': `${workstationExtraHeight + paneToolbarHeight}px` } : undefined"
     :data-boll-point-count="bollPointCount"
     :data-live-study-point-count="liveStudyPointCount"
     :data-preview-study-point-count="previewStudyPointCount"
@@ -1785,6 +1818,12 @@ defineExpose({
       :period="period"
       :show-macd="!workstationPanes || talibMacd"
     />
+    <div v-if="hoverContext && auxiliaryHoverTime && macdLabelTop !== null"
+      class="auxiliary-hover-time" data-testid="auxiliary-hover-time" aria-hidden="true"
+      :style="{ top: `${macdLabelTop + (auxiliaryHoverTime.x < 220 ? 32 : 5)}px`, maxWidth: `${auxiliaryHoverTime.width}px`,
+        left: `clamp(0px, ${auxiliaryHoverTime.x - 75}px, max(0px, ${auxiliaryHoverTime.width - 150}px))` }">
+      {{ auxiliaryHoverTime.text }}
+    </div>
     <div v-for="pane in workstationHeaders" :key="pane.id" class="secondary-panel-label" :style="{ top: (pane.top + 3) + 'px' }" :data-workstation-pane="pane.id">
       <button class="pane-size" type="button" :aria-label="(enlargedAuxiliary === pane.component ? '还原' : '放大') + pane.label" :aria-pressed="enlargedAuxiliary === pane.component" @click="toggleAuxiliarySize(pane.component)">{{ enlargedAuxiliary === pane.component ? '还原' : '放大' }}</button>
       {{ pane.label }}<span v-if="pane.retrospective"> · 历史回看，会重绘</span><span v-if="pane.note"> · {{ pane.note }}</span>
@@ -1823,8 +1862,7 @@ defineExpose({
 </template>
 
 <style scoped>
-.kline-shell { position: relative; min-height: 680px; height: clamp(680px, 74vh, 1040px); border: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
-.kline-shell--newow { --gy-chart-bg: #1a2029; --gy-chart-grid: #303741; --gy-chart-text: #bec9d6; --gy-chart-axis: #414c59; }
+.kline-shell { position: relative; min-height: 680px; height: calc(clamp(680px, 74vh, 1040px) + var(--extra-pane-height, 0px)); border: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
 .reference-candle-selection { position: absolute; top: 0; width: 12px; background: #aa927b2b; border-inline: 1px solid #8b653d; pointer-events: none; z-index: 2; }
 .reference-callouts { position: absolute; inset: 0; pointer-events: none; z-index: 3; overflow: hidden; }
 .reference-callouts :deep(.newow-reference-callout) { color: var(--gy-text-primary); background: var(--gy-bg-elevated); }
@@ -1835,6 +1873,7 @@ defineExpose({
 .reference-callouts :deep(.newow-reference-oscillation) { border-inline-start: 2px solid #e5a24b; }
 .chart { width: 100%; height: 100%; }
 .chart :deep(.chart-with-pane-toolbar) { height: 100% !important; }
+.auxiliary-hover-time { position: absolute; z-index: 4; pointer-events: none; box-sizing: border-box; width: 150px; padding: 3px 6px; border-radius: var(--gy-radius-sm); background: var(--gy-bg-elevated); color: var(--gy-text-primary); font-size: var(--gy-font-size-xs); text-align: center; white-space: nowrap; }
 .secondary-panel-label { position: absolute; z-index: 3; left: 10px; min-height: 26px; padding: 3px 8px; background: color-mix(in srgb, var(--gy-bg-panel) 88%, transparent); color: var(--gy-text-primary); font-size: var(--gy-font-size-xs); font-weight: 600; pointer-events: none; }
 .pane-size { pointer-events: auto; cursor: pointer; margin-right: 4px; color: inherit; background: transparent; border: 1px solid var(--gy-border); border-radius: 3px; font: inherit; }
 .secondary-panel-label.secondary-panel-label--select { border: 0; cursor: pointer; pointer-events: auto; text-align: left; font-family: inherit; }

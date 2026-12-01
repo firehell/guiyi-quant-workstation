@@ -377,7 +377,7 @@ def run_scheduled(
     live_store,
     formal_archive: AfterMarketUpdater | None = None,
 ) -> dict:
-    """Caller owns after-market guard. No notification, manual rerun or backfill."""
+    """Caller owns after-market guard. No manual rerun or backfill."""
     current = _local_timestamp(now())
     payload = _read(path)
     outcome = "not_due"
@@ -551,7 +551,7 @@ def run_runtime_scheduled(manager) -> dict:
     from app.runtime_handover import runtime_directory
 
     formal_tick = formal_tick_requested()
-    updater = build_after_market_updater(manager, failure_notification=False, late_recovery=formal_tick)
+    updater = build_after_market_updater(manager, late_recovery=formal_tick)
 
     def verify() -> None:
         from app.runtime_bindings import authorized_program_arguments, verify_release

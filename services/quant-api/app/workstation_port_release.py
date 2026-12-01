@@ -48,7 +48,7 @@ def v2_source_fingerprint(root):
     dependencies = {
         "services/quant-api/uv.lock", "services/quant-api/quant-core-release.toml", "apps/quant-web/package.json",
         "apps/quant-web/pnpm-lock.yaml", "apps/quant-web/vite.config.ts",
-        "packages/quant-chart/artifacts/guiyi-quant-chart-0.1.8.tgz",
+        "packages/quant-chart/artifacts/guiyi-quant-chart-0.1.9.tgz",
     }
     release_only = {
         "services/quant-api/app/workstation_port_release.py", "services/quant-api/app/api/workstation_settings.py",

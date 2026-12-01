@@ -127,7 +127,7 @@ class JournalPreservingMarketStartHost(MarketDirectStartHost):
                 and set(prior_tick_scope(products)) - set(products) == RS_RETIREMENT_SCOPE_DELTA,
                 "MARKET_SCOPE_CUTOVER_PREDECESSOR_UNPROVEN")
         services = previous.services
-        require(not services["alert"].enabled and "home-projection" in services
+        require("home-projection" in services
                 and not services["home-projection"].enabled, _OWNER_REQUIRED)
         market = services["after-market"]
         require(market.enabled and all(

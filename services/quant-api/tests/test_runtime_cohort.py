@@ -32,7 +32,6 @@ class Host:
                     "web",
                     "live",
                     "market-feed",
-                    "alert",
                     "reference-worker",
                     "after-market",
                     "late-provider-recovery",
@@ -189,7 +188,7 @@ def test_managed_release_roots_use_same_repository_without_naming_authority(
         }
 
 
-def test_all_ten_commit_once_after_old_exit_and_consume_before_feed(tmp_path):
+def test_all_nine_commit_once_after_old_exit_and_consume_before_feed(tmp_path):
     h = Host(tmp_path)
     p = plan(h)
     r = apply_cohort(h, p)
@@ -234,7 +233,7 @@ def test_after_cas_unknown_never_rolls_back_or_retries(tmp_path, failure):
 def test_unknown_previous_attempt_and_tampering_fail_before_mutation(tmp_path):
     h = Host(tmp_path)
     p = plan(h)
-    p["new"]["services"]["alert"]["enabled"] = False
+    p["new"]["services"]["live"]["enabled"] = False
     with pytest.raises(CohortError):
         apply_cohort(h, p)
     assert not h.calls
@@ -413,34 +412,6 @@ def test_warmup_reports_real_app_file_for_namespace_package(monkeypatch, capsys)
     assert Path(result["source_roots"]["core"]).is_file()
 
 
-def test_internal_alert_warmup_explicitly_allows_only_closed_warming(
-    monkeypatch, capsys
-):
-    import json
-    from app import runtime_cohort, runtime_deployment
-    from app.alerts import composition
-
-    calls = []
-    proof = {
-        "calculated": 53,
-        "total": 54,
-        "warming": [{"symbol": "bz", "frequency": "1w", "bar_count": 26}],
-        "natural_signals_verified": False,
-    }
-    monkeypatch.setattr(
-        composition,
-        "warmup_alert_runtime",
-        lambda **kwargs: calls.append(kwargs) or proof,
-    )
-    monkeypatch.setattr(
-        runtime_deployment,
-        "warmup_service",
-        lambda _: pytest.fail("native warmup must stay strict"),
-    )
-    assert runtime_cohort.main(["warmup", "alert"]) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result["proof"] == proof
-    assert calls == [{"allow_closed_warming": True, "allow_break": True}]
 
 
 def test_cohort_retains_per_stream_warming_in_attempt_before_any_stop(tmp_path):
@@ -449,19 +420,19 @@ def test_cohort_retains_per_stream_warming_in_attempt_before_any_stop(tmp_path):
     h = Host(tmp_path)
     p = plan(h)
     proof = {
-        "alert": {
+        "reference-worker": {
             "calculated": 53,
             "total": 54,
             "warming": [
                 {
-                    "rule_code": "subing_ths_alert_15m_v1",
+                    "strategy_code": "newow_trend",
                     "symbol": "bz",
                     "frequency": "1w",
                     "contract": "BZ2611",
                     "bar_count": 26,
                 }
             ],
-            "natural_signals_verified": False,
+            "reference_ready": False,
         }
     }
     h.prewarm = lambda _: proof

@@ -49,7 +49,8 @@ def build_historical_path(
         page_parity=False,
         executable=False,
     )
-    if len(trades) + int(bool(open_reference) and unified_trueup) < 2 or not kline_dates:
+    display_trades = [*trades, open_reference] if open_reference else trades
+    if len(display_trades) < 2 or not kline_dates:
         return result
     # Public strings are date-truncated even for minute K. No invented date grid.
     def day(value):
@@ -58,18 +59,19 @@ def build_historical_path(
     start = dates[max(0, len(dates) - 1 - 20)]
     selected = [
         t
-        for t in trades
+        for t in display_trades
         if day(t["buyDate"]) >= start
         or (
-            not t.get("forceClose")
+            t is not open_reference
+            and not t.get("forceClose")
             and t.get("sellDate")
             and day(t["sellDate"]) >= start
         )
     ]
     if len(dates) <= 20:
-        selected = trades
-    if len(selected) < 2:
-        selected = trades[-8:]
+        selected = display_trades
+    if sum(bool(_price(t.get("buyPrice"))) for t in selected) < 2:
+        selected = display_trades[-8:]
     buys = [
         dict(date=day(t["buyDate"]), price=str(t["buyPrice"]))
         for t in selected
@@ -78,10 +80,8 @@ def build_historical_path(
     sells = [
         dict(date=day(t["sellDate"]), price=str(t["sellPrice"]))
         for t in selected
-        if not t.get("forceClose") and t.get("sellDate") and _price(t.get("sellPrice"))
+        if t is not open_reference and not t.get("forceClose") and t.get("sellDate") and _price(t.get("sellPrice"))
     ]
-    if open_reference and _price(open_reference.get("buyPrice")):
-        buys.append(dict(date=day(open_reference["buyDate"]), price=str(open_reference["buyPrice"])))
     if len(buys) < 2 or not sells:
         return result
     result.update(

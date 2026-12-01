@@ -31,6 +31,24 @@ test('runtime normalizer preserves full independent daily weekly path sources', 
   assert.equal(path.periods[1].cost.raw,'101')
   assert.equal(path.periods[0].cost.entry_marker_id,'1w-entry')
 })
+
+test('period prices use the trend fact pricing version even in an oscillation explanation', () => {
+  const raw = buildNewowFixtureEnvelopeForTest('explanation', 'oscillation', '1d') as any
+  raw.explanation.value.decision_v2 = pathWire().explanation.value.decision_v2
+  const { cdv2, daily_weekly_path: path } = raw.explanation.value.decision_v2
+  const gapFill = 'newow_gap_fill_price_v1'
+  for (const [index, row] of path.periods.entries()) {
+    row.formula_versions = [...row.formula_versions, gapFill].sort()
+    cdv2.facts[index].formula_versions = [...row.formula_versions]
+  }
+  const request = { ...pathRequest, strategy: 'oscillation' } as const
+  const value = normalizeNewowProductResponse(raw, request).value as any
+  assert.ok(value.decision_v2.daily_weekly_path.periods.every((row: any) => row.formula_versions.includes(gapFill)))
+
+  path.periods[0].formula_versions = path.periods[0].formula_versions.filter((version: string) => version !== gapFill)
+  assert.throws(() => normalizeNewowProductResponse(raw, request), /periods\[0\]\.formula_versions/)
+})
+
 test('runtime normalizer rejects path identity, source category, future and pre-entry current', () => {
   for (const mutate of [
     (path: any)=>path.periods[0].cost.physical_contract='RB2610',

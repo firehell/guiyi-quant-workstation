@@ -32,6 +32,12 @@ run identity、政策、原输入、当时执行事实、真实知识时间、�
 事件不可UPDATE/DELETE/TRUNCATE，运行identity不可改写；sequence、进程排他锁和单worker advisory lock防止并发写入。
 重启从原run完整重放并逐事件核验投影，不创建替代run。提交结果不明先读回，失败内存对象不能继续消费。
 
+原始观察无从补证时，空仓且无未决意图、估值缺口或退出义务的已完成日可成为新运行的封存前序。
+先核对现役及保留的原始流和归档，再从旧源码执行 `scripts/ops/macos/prove-subing-paper-restart.py`，显式绑定缺失交易日。
+新 worker 在写入前重新核对旧账本序号、尾哈希和投影，证明缺失交易日紧接旧账本，并用正式完成流检查缺口。
+仅在后续交易日的 16 品种预检通过后建立新 run。`--restart-from-proof` 经 `install-subing-paper.py --restart-proof` 传给 worker。
+配置文件留在私有目录并保持 0600。旧 run 保留其账本身份、资金、收益和估值时间，新 run 记录前序身份并使用独立资金起点。
+
 私有运行状态独立于发布树：`~/Library/Application Support/GuiyiQuant/subing-paper`。
 其中数据库连接权限0600，active指针、心跳和逐品种facts登记随原run保留；发布切换不移动或重置原账本。
 旧JM的启动器、托管器和 `/api/v1/subing-model/status` 返回明确退役状态，不再消费旧账户。

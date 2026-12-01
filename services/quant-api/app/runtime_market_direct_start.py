@@ -32,6 +32,7 @@ from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.storage import CanonicalMonthlyStore
 from app.runtime_bindings import (
+    RETIRED_ALERT_SERVICE,
     BindingRegistry, ServiceBinding, authorized_program_arguments, market_start_preimage,
     write_market_start_bindings,
 )
@@ -348,8 +349,7 @@ class MarketDirectStartHost(MarketCohortHost):
     def _target_arguments(self, plan, settings):
         database, canonical = self._storage(settings)
         return {"database": database, "canonical": canonical, "day": date.fromisoformat(plan["day"]),
-                "subscriptions": plan["authority"]["subscriptions"], "expected_instance": plan["target_instance"],
-                "alert_enabled": False}
+                "subscriptions": plan["authority"]["subscriptions"], "expected_instance": plan["target_instance"]}
 
     def stage(self, plan, settings, *, may_exist):
         arguments = self._target_arguments(plan, settings)
@@ -395,7 +395,7 @@ class MarketDirectStartHost(MarketCohortHost):
 
     def _loaded_inventory(self, root):
         output = read_command(["/bin/launchctl", "print", f"gui/{os.getuid()}"], root=root)
-        names = "|".join(sorted(_RUNTIME_SERVICES))
+        names = "|".join(sorted(_RUNTIME_SERVICES | {RETIRED_ALERT_SERVICE}))
         pattern = re.compile(r"\bcom\.guiyi\.quant-(?:" + names + r")(?:-candidate-[a-f0-9]{32})?(?=\s|$)")
         return set(pattern.findall(output))
 
@@ -439,7 +439,6 @@ class MarketDirectStartHost(MarketCohortHost):
         root = Path(binding.root)
         payload = plistlib.loads((root / "deploy/launchd" / f"{binding.label}.plist.template").read_bytes())
         env = payload["EnvironmentVariables"]
-        env.pop("GUIYI_ALERT_NOTIFICATION_CONFIG_PATH", None)
         env.update(GUIYI_PROJECT_ROOT=binding.root, GUIYI_RUNTIME_COMMIT=binding.commit,
                    GUIYI_RUNTIME_TAG=binding.tag, GUIYI_RUNTIME_GENERATION=str(binding.generation),
                    GUIYI_RUNTIME_HANDOVER_ENABLED="1", GUIYI_OBSERVATION_STREAM_ENABLED="1",

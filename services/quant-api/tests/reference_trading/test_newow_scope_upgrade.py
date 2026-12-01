@@ -6,8 +6,6 @@ from hashlib import sha256
 import pytest
 from sqlalchemy import select
 
-from app.db.base import Base
-from app.notifications.newow import NewowNotificationPolicy, NewowNotificationDelivery
 from app.reference_trading.activation import ForwardActivation
 from app.reference_trading.contracts import SeedChunk, manifest_sha256
 from app.reference_trading.models import ReferenceStream, ReferenceRevision, ReferenceActivationReceipt, ReferenceBatch, ReferenceActionRow, ReferenceTradeRow
@@ -18,11 +16,8 @@ from guiyi_quant.reference_trading import RecordingMode, ReferenceState
 from tests.reference_trading.test_newow_bootstrap import setup_source, NOW, START, plan_for
 
 
-def fixture(monkeypatch, engine=None, *, frequency="1d", add_policy=True, freeze=True):
+def fixture(monkeypatch, engine=None, *, frequency="1d", freeze=True):
     factory, repo, identity, revision, checkpoint = setup_source(engine, frequency=frequency)
-    with factory() as session:
-        engine = session.get_bind()
-    Base.metadata.create_all(engine, tables=[NewowNotificationPolicy.__table__, NewowNotificationDelivery.__table__])
     old = replace(identity, recording_mode=RecordingMode.FORWARD_OBSERVATION,
                   observation_policy_version='completed_observation_v1', profile_id='old-profile')
     stored = repo.ensure_stream(old)
@@ -60,12 +55,6 @@ def fixture(monkeypatch, engine=None, *, frequency="1d", add_policy=True, freeze
             side='LONG', status='OPEN', physical_contract='RB2610', owner_segment_id='owner',
             calculation_segment_id='calc', entry_bar_end=START, entry_trading_day=START.date(),
             entry_reference_price=Decimal('3500'), holding_bars=0, effective_bar_end=START, observed_at=START))
-        if add_policy:
-            session.add(NewowNotificationDelivery(delivery_id='old-delivery', stream_id=old.stream_id,
-                signal_id='old-build', batch_id=batch.batch_id, topic_hash='t' * 64,
-                status='ATTEMPTED_UNKNOWN', attempted_at=NOW, finished_at=None))
-            session.add(NewowNotificationPolicy(policy_id='newow_actions_v1', enabled=True,
-            enabled_at=NOW, topic_hash='t' * 64, products=['rb'], cursor_at=NOW, cursor_batch_id='prior'))
     # Fixtures intentionally reduce cardinality; public production configuration stays 60x12.
     monkeypatch.setattr(upgrade, 'SCOPE_COUNT', 1)
     monkeypatch.setattr(upgrade, 'PRODUCT_COUNT', 1)
@@ -83,7 +72,7 @@ def fixture(monkeypatch, engine=None, *, frequency="1d", add_policy=True, freeze
     return factory, repo, service, plan, old, newplan
 
 
-def test_atomic_switch_preserves_old_facts_policy_and_new_flat(monkeypatch):
+def test_atomic_switch_preserves_old_facts_and_new_flat(monkeypatch):
     factory, repo, service, plan, old, newplan = fixture(monkeypatch)
     result = service.apply(plan, expected_plan_hash=plan['plan_hash'], now=NOW, clock=lambda: NOW)
     assert result['disabled_count'] == result['activated_count'] == 1
@@ -114,18 +103,16 @@ def test_mid_switch_failure_rolls_back_old_disable_and_new_seed(monkeypatch):
         assert receipt.disabled_at is None
 
 
-@pytest.mark.parametrize('drift', ['row', 'source', 'policy', 'route', 'expired', 'tamper'])
+@pytest.mark.parametrize('drift', ['row', 'source', 'route', 'expired', 'tamper'])
 def test_drift_fails_closed_and_preserves_old(monkeypatch, drift):
     factory, _, service, plan, old, newplan = fixture(monkeypatch)
     now = NOW
-    if drift in {'row', 'source', 'policy'}:
+    if drift in {'row', 'source'}:
         with factory.begin() as session:
             if drift == 'row':
                 session.get(ReferenceStream, old.stream_id).row_version += 1
-            elif drift == 'source':
-                session.get(ReferenceRevision, (newplan['source']['stream_id'], newplan['source']['revision_id'])).last_seq += 1
             else:
-                session.get(NewowNotificationPolicy, 'newow_actions_v1').cursor_batch_id = 'drift'
+                session.get(ReferenceRevision, (newplan['source']['stream_id'], newplan['source']['revision_id'])).last_seq += 1
     elif drift == 'route':
         plan['mapping'][0]['new']['frequency'] = '60m'
         plan['plan_hash'] = _hash({k: v for k, v in plan.items() if k != 'plan_hash'})
@@ -145,7 +132,7 @@ def multi_fixture(monkeypatch, engine=None):
     factory, repo, service, scope1, old1, new1 = first
     with factory() as session:
         engine = session.get_bind()
-    second = fixture(monkeypatch, engine, frequency='60m', add_policy=False, freeze=False)
+    second = fixture(monkeypatch, engine, frequency='60m', freeze=False)
     _, _, _, scope2, old2, new2 = second
     monkeypatch.setattr(upgrade, 'SCOPE_COUNT', 2)
     monkeypatch.setattr(upgrade, 'FREQUENCIES', ('1d', '60m'))

@@ -47,7 +47,6 @@ const props = withDefaults(defineProps<{
   showNavigationButtons?: boolean
   hideLayerDiagnostics?: boolean
   showDerivedMarkers?: boolean
-  markers?: KlineMarker[]
   markerSelectionEnabled?: boolean
   referenceCallouts?: KlineReferenceCallout[]
   referenceIndicators?: KlineReferenceIndicator[]
@@ -56,8 +55,7 @@ const props = withDefaults(defineProps<{
   hasMoreBefore?: boolean
   loadingBefore?: boolean
   historyError?: string | null
-  focusRequestId?: number
-}>(), { volumeScoring: true, markers: () => [], markerSelectionEnabled: true, showDerivedMarkers: true, showNavigationButtons: true })
+}>(), { volumeScoring: true, markerSelectionEnabled: true, showDerivedMarkers: true, showNavigationButtons: true })
 
 const emit = defineEmits<{
   loadEarlier: []
@@ -89,7 +87,7 @@ let resolvedFocusKey: string | null = null
 
 function resolveFocus(): boolean {
   if (!props.focusBarEnd) return false
-  const focusKey = `${props.identityKey}:${props.focusBarEnd}:${props.focusRequestId ?? 0}`
+  const focusKey = `${props.identityKey}:${props.focusBarEnd}`
   if (resolvedFocusKey === focusKey) return true
   if (!chart.value?.revealTime(props.focusBarEnd)) return false
   resolvedFocusKey = focusKey
@@ -103,7 +101,7 @@ watch(() => props.identityKey, () => {
   followLatest.value = true
 })
 
-watch(() => [props.identityKey, props.focusBarEnd, props.focusRequestId], async () => {
+watch(() => [props.identityKey, props.focusBarEnd], async () => {
   await nextTick()
   resolveFocus()
 }, { immediate: true })
@@ -148,6 +146,10 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
     <p v-else-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">
       所选通用指标仅覆盖最近 {{ MARKET_CHART_STUDY_BAR_LIMIT.toLocaleString('zh-CN') }} 根已完成行情。
     </p>
+    <p v-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'"
+      class="market-kline-stage__history" role="status">
+      实时行情有缺口，所选指标仅显示到最近可核验的 K 线。
+    </p>
     <KlineChart
       :key="identityKey"
       :chart-profile="chartProfile"
@@ -179,7 +181,6 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       @toggle-talib-macd="studyContext?.toggleMacd()"
       :range-detector-source-identity="rangeDetectorSourceIdentity"
       :range-detector-anchor-time="rangeDetectorAnchorTime"
-      :alert-markers="markers"
       :marker-selection-enabled="markerSelectionEnabled"
       :reference-callouts="referenceCallouts"
       :reference-indicators="referenceIndicators"

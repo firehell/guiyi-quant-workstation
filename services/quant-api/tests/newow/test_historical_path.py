@@ -282,8 +282,9 @@ def test_explicit_open_reference_preserves_holding_buys_and_closed_only_eta():
     assert result["reference_policy"] == "unified_trueup"
     assert result["status"] == "ready" and result["holding"] is True
     assert result["buys"][-1] == dict(date=days[19], price="100")
-    assert len(result["buys"]) == 3
-    assert [s["date"] for s in result["sells"]] == [days[5], days[11]]
+    # The visible closed trade and the OPEN entry already meet the window minimum.
+    assert [b["date"] for b in result["buys"]] == [days[6], days[19]]
+    assert [s["date"] for s in result["sells"]] == [days[11]]
     assert result["eta"]["status"] == "ready"
     assert result["eta"]["samples"] == 2
     assert result["eta"]["base"] == 5
@@ -364,3 +365,48 @@ def test_night_snapshot_without_completed_daily_bar_keeps_duration_but_not_fake_
     assert r['eta']['base']==1 and r['eta']['remain']==.5
     assert r['eta']['elapsed'] is None and r['eta']['overdue'] is None
     assert r['eta']['elapsed_reason']=='CALENDAR_ELAPSED_UNAVAILABLE'
+
+
+def test_path_uses_open_and_the_replays_reference_price_policy(monkeypatch):
+    from datetime import date
+    from types import SimpleNamespace as S
+
+    from app.market_data.newow import historical_path
+    from guiyi_quant.newow.product_contracts import FeatureRuntimeStatus
+    from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY
+    from tests.newow.test_caution_v3402 import bars
+
+    source = bars([100] * 30)
+    frames = tuple(S(bar=S(bar=b, calculation_segment_id="calc"),
+        availability=S(status=FeatureRuntimeStatus.READY), actions=()) for b in source)
+    policy = {}
+
+    def project(segments, strategy, **kwargs):
+        assert strategy == "trend"
+        assert [bar.open for bar in segments[0].bars] == [bar.open for bar in source]
+        policy.update(kwargs)
+        return {"ordinary": {"trades": []}}
+
+    monkeypatch.setattr(historical_path, "compute_page_performance", project)
+    replay = S(frames=frames, identity=S(strategy=S(value="trend"), formula_versions=(GAP_FILL_PRICE_POLICY,)))
+    path = historical_path.project_historical_path(replay=replay, daily=replay, weekly=None,
+        cutoff=source[-1].bar_end, prices={"current_price": {"raw": "110"},
+            "status_card": {"target": {"raw": "120"}, "absorb": {"raw": "100"}}},
+        frequency="1d", snapshot_trading_day=date(2026, 1, 30))
+    assert policy["gap_fill"] is True
+    assert path["source"]["reference_price_policy"] == GAP_FILL_PRICE_POLICY
+
+
+def test_recent_path_counts_open_entry_before_falling_back_to_last_eight_trades():
+    from datetime import date, timedelta
+
+    days = [(date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(45)]
+    trades = [trade(days[2], days[8]), trade(days[14], days[20]), trade(days[29], days[35])]
+    path = build_historical_path(
+        trades=trades, open_reference={"buyDate": days[40], "buyPrice": 103},
+        kline_dates=days, daily_dates=days, period="1d", today=days[-1],
+        current=110, target=120, cost=100, weekly_signals=[], unified_trueup=True,
+    )
+    assert [point["date"] for point in path["buys"]] == [days[29], days[40]]
+    assert [point["date"] for point in path["sells"]] == [days[35]]
+    assert path["eta"]["samples"] == 3  # ETA still uses the complete history.

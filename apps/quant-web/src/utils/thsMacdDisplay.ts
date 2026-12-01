@@ -4,7 +4,7 @@ export const THS_MACD_DISPLAY_VERSION = 'ths_macd_ma21_display_v1'
 const THS_MACD_CROSS_LOOKBACK = 21
 
 /** Owner formula: EMA(12/26/9), SMA21-filtered CROSS, trailing HHV60 offset.
- * Display only; never an AlertEvent or an account/strategy decision.
+ * Display-only study.
  * EMA seeds with the first close of each physical/calculation segment.
  */
 export function calculateThsMacdDisplay(bars: readonly BarData[]) {

@@ -43,7 +43,7 @@ export function volumeColors(bars: readonly VolumeBar[], theme: 'light' | 'dark'
     : bar.close >= bar.open ? 'rgba(255,59,48,0.6)' : 'rgba(52,199,89,0.6)')
 }
 
-/** Display extension to all SuBing chart periods; never changes the research factor or alerts. */
+/** Display extension to all SuBing chart periods; never changes the research factor. */
 export const SUBING_VOLUME_TIER_DISPLAY_VERSION = 'subing_volume_tier_display_v1'
 export interface SubingVolumeTierPoint {
   bar: DisplayVolumeBar

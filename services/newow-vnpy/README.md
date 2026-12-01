@@ -11,12 +11,18 @@ Web API 通过只读事务查询数据库，连接柜台由宿主负责。
 数据库由操作员显式应用 [simulation_schema.sql](simulation_schema.sql)。写进程使用
 `GUIYI_SIMULATION_WRITER_DSN`，API 使用 `GUIYI_SIMULATION_READER_DSN`。两者按相应 schema 使用独立角色权限。
 
-从仓库根执行，环境变量由本机秘密管理注入，目录路径使用实际绝对路径：
+正式验收把锁定的原生环境放在独立于发布树的版本化目录，并向观察器传递 0600 的 `--writer-dsn-file`。
+`--preflight` 核对 SDK、排他锁，以及写入库和工作站正式 reader 的数据库身份与权限。通过后以同一参数运行
+`--observe --verify --query-diagnostics`。诊断只含请求序号、段名、原生返回码、回包匹配、末包和耗时。
+正式观察器使用已有账户登记，只更新 `accounts.status`、`accounts.status_at`，并追加 `readbacks` 和 `fills`。
+
+从已构建的发布根执行，`$SDK_PYTHON` 指向锁定的原生 SDK，私有文件与目录使用实际绝对路径。
 
 ```sh
-PYTHONPATH="$PWD/services/quant-api" services/newow-vnpy/.venv/bin/python \
-    services/newow-vnpy/simulation_observer.py --observe --verify \
-    --account-config /absolute/private/account.json --workdir /absolute/private/account-runtime
+PYTHONPATH="$PWD/services/quant-api:$PWD/packages/quant-core" "$SDK_PYTHON" \
+    services/newow-vnpy/simulation_observer.py --preflight \
+    --account-config /absolute/private/account.json --workdir /absolute/private/account-runtime \
+    --writer-dsn-file /absolute/private/writer.dsn
 ```
 
 [模拟交易中心合同](../../openspec/specs/simulation-center/spec.md)。

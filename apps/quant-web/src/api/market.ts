@@ -131,3 +131,15 @@ export function getMarketChartProgress(identity: MarketStateRequest, signal: Abo
     },
   })
 }
+
+export function getMinuteSession(symbol: string, tradingDay: string, signal: AbortSignal) {
+  return request.get<never, import('../utils/newowMinuteMarket').MinuteSession>('/market/minute-session', {
+    params: { symbol, trading_day: tradingDay }, signal, readPriority: READ_PRIORITY.visibleDetail,
+  })
+}
+
+export function getNewowStatusObservation(query: import('../composables/useNewowPublicTradeFacts').StatusQuery, signal: AbortSignal) {
+  return request.get<never, import('../composables/useNewowPublicTradeFacts').StatusObservation>('/market/minute-session', {
+    params: query, signal, readPriority: READ_PRIORITY.visibleDetail,
+  })
+}

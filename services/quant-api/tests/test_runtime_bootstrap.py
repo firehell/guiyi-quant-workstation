@@ -23,7 +23,7 @@ class Backend:
     def installed(self):
         return {service: {'root': str(self.root), 'tag': 'v1.14.5', 'commit': 'a' * 40,
                          'enabled': True, 'label': 'com.guiyi.quant-' + service,
-                         'plist_sha256': 'b' * 64} for service in ('live', 'alert', 'reference-worker')}
+                         'plist_sha256': 'b' * 64} for service in ('live', 'reference-worker')}
     def schema_revision(self):
         return self.revision
     def prove_safe_boundary(self, _plan):
@@ -68,7 +68,7 @@ def test_planner_is_readonly_and_binds_each_frozen_service(tmp_path):
     plan = plan_for(backend)
     assert backend.events == []
     assert plan['bindings']['market-feed']['enabled'] is True
-    assert plan['installed']['alert']['root'] == str(tmp_path)
+    assert plan['installed']['live']['root'] == str(tmp_path)
     assert 'plist' not in plan['installed']['live']
 
 
@@ -76,7 +76,7 @@ def test_bootstrap_orders_migration_and_empty_cutoffs_before_publishers(tmp_path
     backend = Backend(tmp_path)
     assert apply_bootstrap_plan(plan_for(backend), backend=backend)['natural_acceptance'] == 'pending'
     stages = [event for event in backend.events if isinstance(event, str)]
-    assert stages == ['guards', 'stop', 'send_idle', 'migrate', 'cutoffs', 'install', 'commit', 'start', 'verify']
+    assert stages == ['guards', 'stop', 'migrate', 'cutoffs', 'install', 'commit', 'start', 'verify']
 
 
 def test_rest_window_failure_does_not_stop_or_write(tmp_path):
@@ -126,13 +126,12 @@ def test_real_redis_bootstrap_establishes_only_empty_cutoff(monkeypatch):
     monkeypatch.setattr(app.redis_connections, 'get_redis_connection', lambda: redis)
     backend = BootstrapBackend()
     monkeypatch.setattr(backend, '_assert_rest_still_open', lambda: None)
-    plan = {'bindings': {'alert': {'enabled': True}, 'reference-worker': {'enabled': True}}}
+    plan = {'bindings': {'reference-worker': {'enabled': True}}}
     proof = {'trading_day': '2026-10-09'}
     try:
         backend.initialize_cutoffs(plan, proof)
         assert ObservationStream(redis, kind='source').cursor('live', date(2026, 10, 9)) == '0-0'
         completed = ObservationStream(redis, kind='completed')
-        assert completed.cursor('alert', date(2026, 10, 9)) == '0-0'
         assert completed.cursor('reference', date(2026, 10, 9)) == '0-0'
         with pytest.raises(BootstrapError, match='JOURNAL_NOT_EMPTY'):
             backend.initialize_cutoffs(plan, proof)
@@ -181,7 +180,7 @@ def test_readback_failure_parks_new_generation_without_retry_or_old_resume(tmp_p
     with pytest.raises(BootstrapError, match='OUTCOME_UNKNOWN'):
         apply_bootstrap_plan(plan_for(backend), backend=backend)
     assert backend.events.count('start') == 1
-    assert set(stopped) == {'live', 'alert', 'reference-worker', 'market-feed'}
+    assert set(stopped) == {'live', 'reference-worker', 'market-feed'}
     assert backend.events[-1][1] == 'outcome_unknown'
 
 

@@ -60,7 +60,6 @@ export const DISPLAY_CATALOG: Readonly<Record<string, DisplayDefinition>> = Obje
   dynamic_range: fact('动态箱体', 'market_detail.saved_dynamic_range', 'main', 'primitive'),
   saved_reference: fact('保存的价位', 'market_detail.saved_reference_price', 'main', 'line', 'price_level_zone'),
   trade_reference: fact('参考交易价位', 'strategy_reference_trades', 'main', 'line', 'price_level_zone', 'marker'),
-  alerts: fact('预警事件', 'alert_event_store', 'main', 'marker'),
   research_actions: fact('研究标记', 'strategy_research_projection', 'main', 'marker'),
   display_markers: display('主图标记排布', 'main_marker_layout_v1', 'main', 'marker'),
   reconciliation_executions: fact('账户对账委托和成交', 'tq_simulation_account.executions', 'main', 'primitive'),
@@ -123,7 +122,7 @@ export interface ChartProfile {
 }
 
 const generic = ['price', 'price_preview', 'generic_volume', 'ema_10', 'ema_21', 'ema_60', 'boll', 'range_detector', 'dynamic_range',
-  'saved_reference', 'trade_reference', 'alerts', 'research_actions', 'display_markers', 'reconciliation_executions',
+  'saved_reference', 'trade_reference', 'research_actions', 'display_markers', 'reconciliation_executions',
   'paper_executions', 'auxiliary_axis', 'ths_macd', 'macd', 'atr', 'stddev', 'obv'] as const
 const newowDefaults = ['newow_actions', 'newow_hints', 'newow_breakouts', 'newow_wicks', 'newow_detail', 'newow_price_reference', 'newow_annotations'] as const
 const newow = ['price', 'price_preview', 'newow_volume', ...newowDefaults, 'newow_pattern', 'newow_stop', 'newow_donchian',

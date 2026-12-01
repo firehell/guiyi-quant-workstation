@@ -12,7 +12,7 @@ from app.runtime_identity import launchd_arguments as _arguments, launchd_enviro
 from app.runtime_bindings import RuntimeBindingError, authorized_program_arguments, market_start_preimage, verify_release
 
 SERVICE_LABELS = {
-    "live_market": "live", "after_market": "after-market", "alert": "alert",
+    "live_market": "live", "after_market": "after-market",
     "weekly_audit": "weekly-audit", "late_provider_recovery": "late-provider-recovery",
     "reference_worker": "reference-worker",
     "home-projection": "home-projection",
@@ -67,7 +67,7 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
                 # Only explicit host absence plus absent real activation is disabled.
                 marker = {
                     "live": "market-runtime-enabled", "after-market": "market-runtime-enabled",
-                    "late-provider-recovery": "market-runtime-enabled", "alert": "alert-runtime-enabled",
+                    "late-provider-recovery": "market-runtime-enabled",
                     "weekly-audit": "weekly-audit-enabled", "reference-worker": "reference-worker-enabled", "home-projection": "home-projection-enabled",
                 }[service]
                 output = reader(label, root=root)

@@ -3,11 +3,16 @@ import test from 'node:test'
 import { createMessageQueryScheduler } from '../src/utils/messageQueryScheduler.ts'
 import { useUnifiedMessages } from '../src/composables/useUnifiedMessages.ts'
 import type { UnifiedMessagePage, UnifiedMessageQuery } from '../src/api/marketMessages.ts'
-import { normalizeAlertHistoryResponse } from '../src/utils/alertHistory.ts'
-const query: UnifiedMessageQuery = { startDay: '2026-10-01', endDay: '2026-10-15', symbol: '', ruleCode: null, strategy: '', source: 'all', frequency: '', search: '' }
-const event = (id: number) => ({ id, rule_code: 'htdy_original_15m', symbol: 'ag', contract: 'AG2612', trading_day: '2026-10-15', frequency: '15m', bar_end: '2026-10-15T02:45:00Z', result_codes: ['buy'], detected_at: '2026-10-15T02:45:01Z', notification_attempted_at: null })
+const query: UnifiedMessageQuery = { startDay: '2026-10-01', endDay: '2026-10-15', symbol: '', strategy: '', frequency: '', search: '' }
+const event = (id: number): UnifiedMessagePage['items'][number]['event'] => ({
+  id: String(id), stream_id: 'trend-ag-1d', revision_id: 'revision-1', symbol: 'ag',
+  contract: 'AG2612', strategy: 'trend', frequency: '1d', trading_day: '2026-10-15',
+  bar_end: '2026-10-15T07:00:00Z', observed_at: '2026-10-15T07:00:01Z',
+  point: { kind: 'action', trading_day: '2026-10-15', formula_versions: ['trend-v1'], value: { kind: 'BUILD', reference_price: '8120' } },
+  page_parity: true, executable: false,
+})
 function page(ids: number[], cursor: string | null = null): UnifiedMessagePage {
-  return { items: ids.map(id => ({ source: 'alert', id: String(id), symbol: 'ag', bar_end: '2026-10-15T02:45:00Z', event: event(id) } as UnifiedMessagePage['items'][number])), next_cursor: cursor, available_count: 100, coverage: 'complete', sources: { alert: { status: 'ready', truncated: false, limit: 5000 } }, snapshot: { cutoff: '2026-10-15T05:00:00Z', alert_max_id: 100 } }
+  return { items: ids.map(id => ({ source: 'newow', id: String(id), symbol: 'ag', bar_end: '2026-10-15T07:00:00Z', event: event(id) })), next_cursor: cursor, available_count: 100, coverage: 'complete', sources: { newow: { status: 'ready', truncated: false, limit: 5000 } }, snapshot: { cutoff: '2026-10-15T05:00:00Z' } }
 }
 
 test('message retention stops at 300 without pretending the source cursor ended', async () => {
@@ -32,11 +37,6 @@ test('an oversized message cannot exceed the bounded retained byte budget', asyn
   assert.equal(messages.retentionCapped.value, true)
   assert.equal(messages.page.value?.items.length, 0)
 })
-test('authoritative alert normalizer retains bounded cursors and no delivery claim', () => {
-  const value = normalizeAlertHistoryResponse({ status: 'ready', start_day: '2026-10-01', end_day: '2026-10-15', symbol: null, rule_code: null, items: [event(1)], next_before: 'opaque' })
-  assert.equal(value.next_before, 'opaque'); assert.equal('delivered' in value.items[0], false)
-  assert.throws(() => normalizeAlertHistoryResponse({ ...value, next_before: '' }))
-})
 test('query changes abort and isolate old first-page responses', async () => {
   const pending: Array<{ signal: AbortSignal; resolve: (value: UnifiedMessagePage) => void }> = []
   const messages = useUnifiedMessages((_query, signal) => new Promise(resolve => pending.push({ signal, resolve })))
@@ -45,7 +45,7 @@ test('query changes abort and isolate old first-page responses', async () => {
   pending[1].resolve(page([2])); await next; pending[0].resolve(page([1])); await old
   assert.deepEqual(messages.page.value?.items.map(item => item.id), ['2'])
 })
-test('pagination single-flights and deduplicates by source and ID', async () => {
+test('pagination single-flights and deduplicates by record ID', async () => {
   const calls: Array<string | undefined> = []
   const messages = useUnifiedMessages(async (_query, _signal, cursor) => { calls.push(cursor); return cursor ? page([1, 2]) : page([1], 'two') })
   await messages.load(query); await Promise.all([messages.loadMore(), messages.loadMore()])
@@ -118,7 +118,7 @@ test('same full dataset hash preserves rows and rebinds cursor to the new snapsh
   const fetcher = async (_q: UnifiedMessageQuery, _s: AbortSignal, cursor?: string, resumeCount?: number) => {
     calls++
     if (resumeCount !== undefined) assert.equal(resumeCount, 2)
-    return { ...page(cursor ? [2] : [1], cursor ? 'third' : 'second'), ...(resumeCount !== undefined ? { resume_cursor: 'rebound', snapshot: { cutoff: '2026-10-15T05:01:00Z', alert_max_id: 100 } } : {}), dataset_hash: 'a'.repeat(64) }
+    return { ...page(cursor ? [2] : [1], cursor ? 'third' : 'second'), ...(resumeCount !== undefined ? { resume_cursor: 'rebound', snapshot: { cutoff: '2026-10-15T05:01:00Z' } } : {}), dataset_hash: 'a'.repeat(64) }
   }
   const first = useUnifiedMessages(fetcher, 'digest-cache'); await first.load(query); await first.loadMore(); first.dispose(); now += 30_000
   const restored = useUnifiedMessages(fetcher, 'digest-cache'); await restored.load(query)

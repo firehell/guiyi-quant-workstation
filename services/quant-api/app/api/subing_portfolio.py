@@ -113,6 +113,7 @@ def read_status(*, include_charts=True):
             state["result"], products=products,
             status=heartbeat["status"] if fresh else "STALE_OR_STOPPED",
             run_id=run_id, sequence=sequence, observed_at=last["observed_at"] if last else None,
+            predecessor=identity.get("predecessor"),
             trading_day=last["day"] if last else None,
             worker_at=worker_at, worker_status=heartbeat.get("status") if same_run else None,
             worker_code=heartbeat.get("code") if same_run else None,

@@ -142,6 +142,8 @@ def main():
                   for state in ('ready', 'stale', 'failed', 'missing', 'updating')}
         print(counts)
     else:
+        from app.market_data.rqdata_adapter import RQDATA_PROVIDER_SETTINGS
+        os.environ.update({key: settings[key] for key in RQDATA_PROVIDER_SETTINGS if key in settings})
         import uvicorn
         uvicorn.run('app.develop_preview:create_develop_app', factory=True,
                     host='127.0.0.1', port=8002, workers=1)

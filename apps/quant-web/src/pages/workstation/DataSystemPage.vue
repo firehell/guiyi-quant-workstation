@@ -6,7 +6,7 @@ import { readWorkstationHealth } from '@/api/runtime'
 import { getMarketProductDirectory } from '@/api/market'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { componentRows, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
@@ -19,11 +19,13 @@ const dependencies = computed(() => componentRows(health.value).filter(row => ro
 const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
+const referenceStage = computed(() => health.value?.components.reference_worker?.receipt_stage)
 const coverage = computed(() => Object.entries(live.value?.coverage ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+const gaps = computed(() => marketGapGroups(health.value))
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
   api: 'Quant API', web: '工作台 Web', 'market-feed': 'Market Feed', live_market: '盘中行情 Runtime',
-  after_market: '盘后归档', alert: '预警', reference_worker: '策略参考计算',
+  after_market: '盘后归档', reference_worker: '策略参考计算',
   late_provider_recovery: '延迟行情恢复', weekly_audit: '历史质量审计',
   'home-projection': '首页行情投影', 'log-rotate': '日志轮转',
 }
@@ -33,7 +35,6 @@ const diagnosticLabels: Record<string, string> = {
   runtime_identity_unavailable: '服务身份待核验',
   runtime_identity_mismatch: '已加载服务与部署身份不一致',
   live_heartbeat_stale: '盘中行情心跳已过期',
-  alert_heartbeat_stale: '预警心跳已过期',
   market_feed_heartbeat_stale: '行情接收心跳已过期',
   market_feed_heartbeat_missing: '缺少行情接收心跳',
   market_feed_heartbeat_unavailable: '行情接收心跳不可读',
@@ -56,7 +57,6 @@ const services = computed(() => {
     const fact = facts[id as keyof typeof facts]
     const diagnostics = [identity?.error_type, fact?.error_type]
     if (id === 'after_market') diagnostics.push(archive.value?.last_run?.error_code)
-    if (id === 'alert') diagnostics.push(snapshot.components.alert?.processing_error_type, snapshot.components.alert?.notification_error_type)
     let process = '待核验'
     if (identity?.status === 'disabled') process = '已停用'
     else if (identity?.process_state === 'idle') process = '等待调度'
@@ -91,7 +91,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
   <main class="ws-system">
     <header class="ws-heading">
       <h1>系统状态</h1>
-      <div class="ws-actions"><span v-if="health" class="ws-subtle">快照 {{ formatBeijingInstant(health.generated_at) }}</span><button class="ws-button" type="button" @click="refresh">刷新读回</button></div>
+      <div class="ws-actions"><span class="ws-subtle">正式工作站<span v-if="api"> · v{{ api.version }}</span><span v-if="health"> · {{ formatBeijingInstant(health.generated_at) }}</span></span><button class="ws-button" type="button" @click="refresh">刷新读回</button></div>
     </header>
     <div class="ws-metrics" aria-label="系统摘要">
       <div><small>Runtime 健康</small><strong :class="{ 'ws-attention': healthState === 'error' || (health && needsAttention(health.status)) }">{{ health ? healthLabel(health.status) : healthState === 'error' ? '快照不可用' : '正在读取' }}</strong></div>
@@ -101,7 +101,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
     <div class="system-grid">
       <section id="runtime" class="ws-panel system-wide">
         <h2>服务运行情况</h2>
-        <p v-if="!health" :role="healthState === 'error' ? 'alert' : 'status'">{{ healthState === 'error' ? 'Runtime 快照不可用' : '正在读取 Runtime 快照' }}</p>
+        <p v-if="!health" :role="healthState === 'error' ? 'alert' : 'status'">{{ healthState === 'error' ? '正式 Runtime 状态来源不可用' : '正在读取 Runtime 快照' }}</p>
         <p v-else-if="!services.length" class="ws-subtle">服务状态待核验。</p>
         <div v-else class="service-table">
           <table aria-label="服务运行情况">
@@ -111,7 +111,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
                 <th scope="row">{{ row.title }}</th>
                 <td>{{ row.process }}</td>
                 <td>{{ row.identity?.loaded_pid ?? '—' }}</td>
-                <td :class="{ 'ws-attention': !!row.business && needsAttention(row.business), 'ws-good': row.business === 'ok' }">{{ row.business ? healthLabel(row.business) : '业务待核验' }}</td>
+                <td :class="{ 'ws-attention': !!row.business && needsAttention(row.business), 'ws-good': row.business === 'ok' }">{{ row.id === 'reference_worker' && referenceStage === 'waiting_archive' ? '等待归档凭证' : row.business ? healthLabel(row.business) : '业务待核验' }}</td>
                 <td>{{ formatBeijingInstant(row.heartbeatAt) }}</td>
                 <td>
                   <details class="service-detail">
@@ -152,7 +152,8 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         <dl><dt>品种目录</dt><dd>{{ directory ? directory.items.length + ' 个品种' : sourceState(directoryState) }}</dd>
           <dt>已订阅 / 运行范围</dt><dd>{{ live?.subscribed_count ?? '—' }} / {{ live?.operational_count ?? '—' }}</dd>
           <dt>盘中覆盖</dt><dd>{{ healthLabel(live?.coverage_state) }}</dd>
-          <dt>最后行情 Bar</dt><dd>{{ formatBeijingInstant(live?.last_bar_at) }}</dd>
+          <dt>最新完成分钟</dt><dd>{{ formatBeijingInstant(live?.last_bar_at) }}</dd>
+          <template v-if="gaps.length"><dt>本交易日首个缺口</dt><dd><ul><li v-for="[at, count] in gaps" :key="at">{{ formatBeijingInstant(at) }} · {{ count }} 个品种</li></ul></dd></template>
           <dt>盘后归档</dt><dd>{{ healthLabel(archive?.run_state) }} · 应归档 {{ archive?.expected_trading_day ?? '—' }}</dd>
           <dt>最近归档成功交易日</dt><dd>{{ archive?.last_successful_trading_day ?? '—' }}</dd>
           <dt>最近一次归档</dt><dd>{{ archive?.last_run?.trading_day ?? '—' }} · {{ healthLabel(archive?.last_run?.status) }}</dd>

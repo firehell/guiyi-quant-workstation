@@ -1,5 +1,6 @@
 import type { UTCTimestamp } from 'lightweight-charts'
 import { NewowPriceAnnotationPrimitive } from '../src/components/market/detail/newow/newowPriceAnnotationPrimitive.ts'
+import { reserveNewowLabel } from '../src/utils/newowProcessHintDisplay.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { newowExtrema, newowNineTurn, newowReversalPivots } from '../src/utils/newowChartAnnotations.ts'
@@ -80,4 +81,25 @@ test('price annotations use chart times when another layer inserts bars into the
     },
   } as unknown as Parameters<typeof renderer.draw>[0])
   assert.deepEqual(drawn, ['2'])
+})
+
+test('price text places dullness first and preserves both same-bar stars before Magic11', () => {
+  const primitive = new NewowPriceAnnotationPrimitive()
+  const time = 1 as UTCTimestamp
+  primitive.attached({
+    chart: { timeScale: () => ({ getVisibleLogicalRange: () => ({ from: 0, to: 1 }), timeToIndex: () => 0, timeToCoordinate: () => 30 }) },
+    series: { priceToCoordinate: () => 60 }, requestUpdate() {},
+  } as unknown as Parameters<NewowPriceAnnotationPrimitive['attached']>[0])
+  const anchor = { time, index: 0, price: 100, side: 'high' as const }
+  primitive.setData([
+    { ...anchor, kind: 'star', text: '★S逃命', color: '#E53935' },
+    { ...anchor, kind: 'star', text: '★S逃', color: '#4CAF50' },
+    { ...anchor, kind: 'dull', text: '○', color: '#F0A020' },
+  ], true)
+  const slots = primitive.reservedTextSlots(200, 200)
+  assert.deepEqual(slots.map(({ mark, y }) => [mark.text, y]), [['○',57], ['★S逃命',45], ['★S逃',33]])
+  assert.equal(reserveNewowLabel(slots, 30, 56, false), 20)
+  assert.equal(reserveNewowLabel(slots, 30, 56, false), null)
+  primitive.detached()
+  assert.deepEqual(primitive.reservedTextSlots(200, 200), [])
 })

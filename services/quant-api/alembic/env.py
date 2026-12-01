@@ -7,7 +7,6 @@ from sqlalchemy import pool
 from alembic import context
 from app.db.url import normalize_database_url
 from app import models  # noqa: F401
-from app.alerts import models as alert_models  # noqa: F401
 from app.db.base import Base
 
 # this is the Alembic Config object, which provides
@@ -28,6 +27,15 @@ database_url = normalize_database_url(
 config.set_main_option("sqlalchemy.url", database_url)
 
 target_metadata = Base.metadata
+_RETAINED_AUDIT_TABLES = frozenset({
+    "alert_rules", "alert_events", "subing_signal_alignments",
+    "newow_notification_policies", "newow_notification_deliveries",
+})
+
+
+def include_schema_object(obj, name, type_, reflected, compare_to):
+    """Leave retired audit tables outside application autogeneration."""
+    return type_ != "table" or name not in _RETAINED_AUDIT_TABLES
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -51,6 +59,7 @@ def run_migrations_offline() -> None:
     context.configure(
         url=url,
         target_metadata=target_metadata,
+        include_object=include_schema_object,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
     )
@@ -74,7 +83,8 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata,
+            include_object=include_schema_object,
         )
 
         with context.begin_transaction():

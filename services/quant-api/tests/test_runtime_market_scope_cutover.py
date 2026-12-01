@@ -75,7 +75,7 @@ def test_old_tick_journal_and_cursor_are_preserved(scope_archive, tmp_path):
             assert all(row[DAY.isoformat()]["count"] == 1 for row in first["streams"].values())
 
             completed = ObservationStream(client, kind="completed")
-            unexpected = completed.registration_key("alert")
+            unexpected = completed.registration_key("unregistered")
             client.set(unexpected, DAY.isoformat())
             keys.append(unexpected)
             with pytest.raises(CohortError, match="MARKET_SOURCE_(CONSUMER_SCOPE_CHANGED|OLD_BACKLOG)"):

@@ -7,8 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.alerts.evaluators import AlertEvaluationError, SubingThsEvaluator
-from app.alerts.registry import SUBING_QUALITY_REWARM_POLICY_V2
+from app.market_data.market_read_service import SUBING_QUALITY_REWARM_POLICY_V2
 from app.market_data.domain import (
     BarFrequency, CanonicalBar, MarketSeriesResult, ResolvedContractSegment,
     SeriesPageQuery,
@@ -16,7 +15,6 @@ from app.market_data.domain import (
 from app.market_data.market_data_service import DominantContractSegmentSummary
 from app.market_data.market_read_service import MarketReadService, MarketReadWindowError
 from app.market_data.source_quality import NonpositiveCloseFact, PriceUnavailableFact
-from app.market_data.weekly_quality import WeeklySourceInterruption
 
 
 DAY = date(2026, 1, 1)
@@ -178,26 +176,6 @@ def test_unknown_quality_fact_fails_closed():
         )
 
 
-def test_weekly_interruption_v2_resets_and_twenty_real_weeks_remain_warming():
-    gap_bar = _bar(3, weekly=True)
-    interruption = WeeklySourceInterruption(
-        "rb", "RB2610", 2026, 4, gap_bar.bar_end,
-        ((gap_bar.bar_end, gap_bar.trading_day),), (gap_bar.trading_day,),
-        (("a" * 64, "b" * 64),), "c" * 64, "source", "weekly-d1-quality-v2",
-        ("NONPOSITIVE_CLOSE",),
-    )
-    bars = tuple(_bar(i, weekly=True) for i in range(3)) + tuple(
-        _bar(i, weekly=True) for i in range(4, 24)
-    )
-    reader = _QualityReader(bars, (("RB2610", interruption),), frequency=BarFrequency.W1)
-    window = _service(reader).latest_subing_quality_window(
-        SeriesPageQuery("actual_dominant", "rb", "1w"), trading_day=bars[-1].trading_day,
-    )
-    assert len(window.bars) == 20
-    with pytest.raises(AlertEvaluationError, match="ALERT_EVALUATION_WARMING_UP"):
-        SubingThsEvaluator().evaluate_candidates(_service(reader), window)
-
-
 def test_stale_quality_window_is_rejected_after_source_changes():
     bars = tuple(_bar(i) for i in range(40))
     reader = _QualityReader(bars, (), frequency=BarFrequency.D1)
@@ -208,19 +186,6 @@ def test_stale_quality_window_is_rejected_after_source_changes():
     reader.bars = reader.bars[:-1] + (replace(reader.bars[-1], close=Decimal("139.5")),)
     with pytest.raises(MarketReadWindowError, match="MARKET_READ_CONTRACT_UNAVAILABLE"):
         service.assert_window_current(window)
-
-
-@pytest.mark.parametrize("frequency", ("1d", "1w"))
-def test_formal_daily_weekly_evaluation_requires_quality_policy(frequency):
-    bars = tuple(_bar(i, weekly=frequency == "1w") for i in range(35))
-    from app.market_data.market_read_service import MarketReadWindow
-
-    window = MarketReadWindow(
-        "rb", "actual_dominant", frequency, bars[-1].trading_day,
-        "RB2610", bars[-1].bar_end, bars, ("RB2610",) * len(bars),
-    )
-    with pytest.raises(AlertEvaluationError, match="ALERT_EVALUATION_INPUT_INVALID"):
-        SubingThsEvaluator().evaluate_candidates(_service(None), window)
 
 
 def test_as_of_daily_uses_authoritative_completed_day_without_generic_page():
@@ -258,52 +223,6 @@ def test_as_of_daily_defers_completed_but_unpublished_tail():
         as_of=bars[-1].bar_end + timedelta(days=1, hours=1),
     )
     assert window.trading_day == bars[-1].trading_day
-
-
-def test_daily_rewarm_incremental_and_restart_replay_have_identical_state():
-    gap = _quality(4, kind="NONPOSITIVE_CLOSE")
-    bars = tuple(_bar(i) for i in range(4)) + tuple(_bar(i) for i in range(5, 40))
-    reader = _QualityReader(bars, (("RB2610", gap),), frequency=BarFrequency.D1)
-    service = _service(reader)
-    first = service.latest_subing_quality_window(
-        SeriesPageQuery("actual_dominant", "rb", "1d"), trading_day=bars[-1].trading_day,
-    )
-    incremental = SubingThsEvaluator()
-    incremental.evaluate_candidates(service, first)
-
-    reader.bars += (_bar(40),)
-    next_window = service.latest_subing_quality_window(
-        SeriesPageQuery("actual_dominant", "rb", "1d"), trading_day=reader.bars[-1].trading_day,
-    )
-    incremental_result = incremental.evaluate_candidates(service, next_window)
-    restarted = SubingThsEvaluator()
-    restart_result = restarted.evaluate_candidates(service, next_window)
-    assert incremental_result == restart_result
-    assert incremental._cursors[("rb", "1d")].state == restarted._cursors[("rb", "1d")].state
-
-
-def test_quality_candidate_carries_persistable_input_policy():
-    class ActionKernel:
-        def initial_state(self):
-            return 0
-
-        def step(self, state, close, *, bar_end):
-            del close, bar_end
-            next_state = state + 1
-            return next_state, SimpleNamespace(
-                valid=True, ready=next_state >= 35,
-                result_codes=("buy",) if next_state == 35 else (),
-            )
-
-    bars = tuple(_bar(i) for i in range(35))
-    reader = _QualityReader(bars, (), frequency=BarFrequency.D1)
-    window = _service(reader).latest_subing_quality_window(
-        SeriesPageQuery("actual_dominant", "rb", "1d"), trading_day=bars[-1].trading_day,
-    )
-    candidates = SubingThsEvaluator(kernel=ActionKernel()).evaluate_candidates(_service(reader), window)
-    assert len(candidates) == 1
-    assert candidates[0].observation_types == ("buy",)
-    assert candidates[0].input_policy_version == SUBING_QUALITY_REWARM_POLICY_V2
 
 
 def test_no_break_preserves_full_physical_warmup_before_rank1_takeover():

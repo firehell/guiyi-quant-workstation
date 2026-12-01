@@ -11,7 +11,6 @@ defineProps<{
   displayDate?: string | null
   actions: {
     canOpenHistory: boolean
-    canManageAlert: boolean
   }
 }>()
 
@@ -19,7 +18,6 @@ const emit = defineEmits<{
   back: []
   'select-symbol': []
   'open-history': []
-  'open-alert': []
 }>()
 </script>
 
@@ -52,17 +50,6 @@ const emit = defineEmits<{
         <MarketDetailIcon name="history" />
         <span>{{ historyLabel ?? '历史记录' }}</span>
       </button>
-      <button
-        v-if="actions.canManageAlert"
-        class="detail-topbar__action"
-        type="button"
-        aria-label="预警"
-        @click="emit('open-alert')"
-      >
-        <MarketDetailIcon name="alert" />
-        <span>预警</span>
-      </button>
-
     </div>
   </header>
 </template>

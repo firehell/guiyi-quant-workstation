@@ -85,7 +85,7 @@ class _Read:
             bars=self.bars, bar_contracts=("RB2610",) * 32,
         )
 
-    def validate_alert_window(self, window, *, context_bars):
+    def validate_observation_window(self, window, *, context_bars):
         assert context_bars == 32
 
 

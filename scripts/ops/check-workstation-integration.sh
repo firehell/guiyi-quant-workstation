@@ -46,6 +46,9 @@ PY
     "$api/tests/test_workstation_historical_chart.py" \
     "$api/tests/backtest_center" \
     "$api/tests/test_runtime_tick_cohort.py" \
+    "$api/tests/test_market_messages.py" \
+    "$api/tests/test_captured_recovery_cli.py" \
+    "$api/tests/test_simnow_controlled_market.py" \
     "$api/tests/test_runtime_workstation_forward.py" \
     "$api/tests/test_workstation_port_release.py"
 pnpm --dir "$web" test
@@ -60,7 +63,10 @@ if [[ $# -eq 1 ]]; then
         PLAYWRIGHT_SKIP_WEBSERVER= PLAYWRIGHT_CANDIDATE_PREVIEW=0 \
         pnpm --dir "$web" test:e2e \
         e2e/workstation-chart-panes.spec.mjs \
-        e2e/subing-multiperiod.spec.mjs \
         e2e/pc-workstation.spec.mjs
+    PLAYWRIGHT_BASE_URL=http://127.0.0.1:5182 PLAYWRIGHT_PORT=5182 \
+        PLAYWRIGHT_SKIP_WEBSERVER= PLAYWRIGHT_CANDIDATE_PREVIEW=0 \
+        pnpm --dir "$web" test:e2e e2e/market-home.spec.mjs \
+        --grep 'messages send|messages restore|Newow reference messages|distinguishes empty message history'
     uv build --project "$api" --no-sources --offline --out-dir "$scratch/api-dist"
 fi

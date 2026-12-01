@@ -23,12 +23,6 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.alerts.notification import (
-    ALERT_AUDIENCE_OWNER,
-    NotificationDelivery,
-    NotificationTransport,
-    ProviderAcceptance,
-)
 from app.core.env import PROJECT_ROOT
 from app.market_data.archive_worker_policy import maintenance_failure_fields
 from app.market_data.after_market_limits import MAX_PUBLICATIONS, MAX_PUBLICATION_BYTES, MAX_STATUS_BYTES
@@ -84,7 +78,7 @@ _MAINTENANCE_DIAGNOSTIC_REASON_CODES = frozenset({
     "OTHER_TARGET_FAILURE",
 })
 _PUBLIC_PRODUCT_CODE = re.compile(r"[a-z]{1,4}\Z")
-_PUBLIC_NOTIFICATION_ERROR_TYPES = frozenset(
+_HISTORICAL_NOTIFICATION_ERROR_TYPES = frozenset(
     {
         "ALERT_NOTIFICATION_CONFIG_INVALID",
         "ALERT_NOTIFICATION_TRANSPORT_FAILED",
@@ -106,7 +100,7 @@ def _diagnostic_warning(
         "InfrastructureError", "RuntimeError", "ValueError", "TypeError", "OSError",
         "StorageError", "passed", "noop", "failed", "blocked", "partial",
     }
-    safe = tuple(arg if (type(arg) is int and arg in {1, 2})
+    safe = tuple(arg if (type(arg) is int and arg in {0, 1, 2})
                  or (isinstance(arg, str) and arg in allowed) else "REDACTED" for arg in args)
     try:
         message = template % safe
@@ -158,7 +152,6 @@ class AfterMarketUpdater:
         live_store: RedisLiveStore,
         status_path: Path,
         sleep: Callable[[float], None],
-        notification_transport: NotificationTransport | None,
         now: Callable[[], datetime],
         rqdata_factory: Callable[[], RQDataClient] | None = None,
         market_home_projection_invalidate: Callable[[], None] | None = None,
@@ -193,7 +186,6 @@ class AfterMarketUpdater:
         self.live_store = live_store
         self.status_path = status_path
         self.sleep = sleep
-        self.notification_transport = notification_transport
         self.now = now
         self.market_home_projection_invalidate = market_home_projection_invalidate
         self.market_home_projection_refresh = market_home_projection_refresh
@@ -492,60 +484,16 @@ class AfterMarketUpdater:
         products: tuple[str, ...],
     ) -> AfterMarketResult:
         self._write_status(result, started_at, products)
+        _diagnostic_warning("after_market_failed attempts=%s error_code=%s",
+                            result.attempts, result.error_code,
+                            detail_code=result.error_code, attempt=result.attempts)
         if self.late_failure_schedule is not None and not self._historical_publications:
             try:
                 self.late_failure_schedule(result, products, started_at)
             except Exception:
                 _diagnostic_warning("after_market_late_schedule_failed detail_code=%s",
                                     "UPDATE_FAILED", detail_code="UPDATE_FAILED")
-        if self.notification_transport is not None:
-            notification = self._send_failure_notification(result)
-            try:
-                self._write_failure_notification(notification)
-            except Exception as exc:  # noqa: BLE001 - primary failure remains authoritative
-                _diagnostic_warning(
-                    "after_market_notification_status_write_failed exception_type=%s",
-                    type(exc).__name__,
-                    exception_type=type(exc).__name__,
-                )
         return result
-
-    def _send_failure_notification(
-        self,
-        result: AfterMarketResult,
-    ) -> dict[str, object]:
-        attempted_at = _local_timestamp(self.now()).isoformat()
-        delivery = NotificationDelivery(
-            audience=ALERT_AUDIENCE_OWNER,
-            title="归一量化 盘后运维失败",
-            content=(
-                f"trading_day={result.trading_day.isoformat()}\n"
-                f"error_code={result.error_code or 'UPDATE_FAILED'}\n"
-                f"attempts={result.attempts}\n"
-                "系统运维提醒，非交易指令"
-            ),
-        )
-        try:
-            transport = self.notification_transport
-            if transport is None:
-                raise TypeError("AFTER_MARKET_NOTIFICATION_CAPABILITY_MISSING")
-            acceptance = transport.send(delivery)
-            if not isinstance(acceptance, ProviderAcceptance):
-                raise TypeError("AFTER_MARKET_PROVIDER_ACCEPTANCE_INVALID")
-        except Exception as exc:  # noqa: BLE001 - notification is one-shot and isolated
-            error_type = getattr(exc, "code", None)
-            if error_type not in _PUBLIC_NOTIFICATION_ERROR_TYPES:
-                error_type = "AFTER_MARKET_FAILURE_NOTIFICATION_FAILED"
-            return {
-                "attempted_at": attempted_at,
-                "state": "failed",
-                "error_type": error_type,
-            }
-        return {
-            "attempted_at": attempted_at,
-            "state": "provider_accepted",
-            "error_type": None,
-        }
 
     def _attempt(
         self,
@@ -1010,7 +958,6 @@ class AfterMarketUpdater:
                     self._failure_context
                     if result.error_code == "CALENDAR_NIGHT_AUTHORITY_MISSING" else None
                 ),
-                "failure_notification": None,
                 **({"live_evidence": self._live_evidence} if getattr(self, "_live_evidence", None) is not None else {}),
                 **({"historical_publications": self._historical_publications}
                    if getattr(self, "_historical_publications", None) is not None else {}),
@@ -1040,14 +987,6 @@ class AfterMarketUpdater:
                 "error_code": result.error_code,
             }
         self._write_required_status(payload)
-
-    def _write_failure_notification(self, notification: Mapping[str, object]) -> None:
-        payload = _load_status(self.status_path)
-        last_run = payload.get("last_run")
-        if not isinstance(last_run, dict) or last_run.get("status") != "failed":
-            raise RuntimeError("AFTER_MARKET_FAILURE_STATUS_UNAVAILABLE")
-        last_run["failure_notification"] = dict(notification)
-        _atomic_write_status(self.status_path, payload)
 
     def _write_current_run(
         self,
@@ -1208,7 +1147,6 @@ class AfterMarketUpdater:
 def build_after_market_updater(
     manager: HistoricalDataManager,
     *,
-    failure_notification: bool,
     late_recovery: bool = False,
 ) -> AfterMarketUpdater:
     """组装 CLI 盘后入口；只在该命令实际执行时才懒初始化 RQData client。"""
@@ -1234,9 +1172,6 @@ def build_after_market_updater(
         from app.market_data.newow.home_recovery import request_home_refresh
         return request_home_refresh()
 
-    from app.alerts.notification_composition import notifications_disabled_from_env
-
-    notification_transport: NotificationTransport | None = None
     from app.services.newow_reference_mode import (
         market_foundation_isolated,
     )
@@ -1252,8 +1187,6 @@ def build_after_market_updater(
             live_store=RedisLiveStore(cast(RedisClient, get_redis_connection())),
             rqdata_factory=ready_client, sleep=time.sleep, products=products)
     state_root = PROJECT_ROOT / ".run"
-    if failure_notification and not notifications_disabled_from_env():
-        notification_transport = _ConfiguredNotificationTransport()
 
     def audit_newow_consumers(
         products: tuple[str, ...], _trading_day: date,
@@ -1333,7 +1266,6 @@ def build_after_market_updater(
         live_store=RedisLiveStore(cast(RedisClient, redis)),
         status_path=state_root / "after-market-status.json",
         sleep=time.sleep,
-        notification_transport=notification_transport,
         now=lambda: datetime.now(SHANGHAI),
         market_home_projection_invalidate=projection_store.invalidate,
         market_home_projection_refresh=None,
@@ -1457,17 +1389,6 @@ def _refresh_market_home_projection_with_lease(
         return refresh()
     finally:
         lease.release()
-
-
-class _ConfiguredNotificationTransport:
-    """Lazily reuse the active PushPlus transport only after a natural failure."""
-
-    def send(self, delivery: NotificationDelivery) -> ProviderAcceptance:
-        from app.alerts.notification_composition import (
-            build_notification_transport_from_env,
-        )
-
-        return build_notification_transport_from_env().send(delivery)
 
 
 def _load_status(path: Path) -> dict[str, Any]:
@@ -2084,7 +2005,9 @@ def _public_last_run(
     }
     if failure_context is not None:
         public["failure_context"] = failure_context
-    if schema_version >= 2:
+    # Older receipts recorded an optional owner notification. Validate those
+    # bytes when reading; newly produced Market records omit this field.
+    if schema_version >= 2 and "failure_notification" in value:
         failure_notification = _public_failure_notification(
             value.get("failure_notification")
         )
@@ -2261,7 +2184,7 @@ def _public_failure_notification(value: object) -> dict[str, object] | None:
         state == "failed"
         and isinstance(error_type, str)
         and error_type
-        in _PUBLIC_NOTIFICATION_ERROR_TYPES
+        in _HISTORICAL_NOTIFICATION_ERROR_TYPES
         | {"AFTER_MARKET_FAILURE_NOTIFICATION_FAILED"}
     )
     if attempted_at is None or not valid:

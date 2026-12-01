@@ -257,7 +257,15 @@ class TickMinuteBuilder:
             self._finished_end = current.end
 
         if current is None or current.end != end:
-            first_open = index == 0 and latest is None and tick.observed_at == session.start
+            # A zero cumulative quote proves there were no earlier trades in this
+            # trading day, even when the first snapshot arrives after the boundary.
+            zero_open_baseline = (
+                end == session.start + _MINUTE and tick.volume == _ZERO
+                and tick.turnover in (None, _ZERO)
+            )
+            first_open = index == 0 and latest is None and (
+                tick.observed_at == session.start or zero_open_baseline
+            )
             proved_break = (
                 continuous and new_session and self._session_index == index - 1
                 and self._finished_end == self.sessions[index - 1].end

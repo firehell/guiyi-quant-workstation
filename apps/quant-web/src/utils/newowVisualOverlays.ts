@@ -4,8 +4,8 @@ export interface VisualOverlayPreferences { donchian: boolean; window: number; s
 export const defaultVisualOverlays: VisualOverlayPreferences = { donchian: false, window: 20, stop: false }
 const key = 'guiyi:newow:visual-overlays:v1'
 export const validDonchianWindow = (value: number): boolean => Number.isInteger(value) && value >= 5 && value <= 120
-export interface ChartAnnotationPreferences { pure: boolean; extrema: boolean; nineTurn: boolean }
-export const defaultChartAnnotations: ChartAnnotationPreferences = { pure: false, extrema: true, nineTurn: false }
+export interface ChartAnnotationPreferences { pure: boolean; extrema: boolean; nineTurn: boolean; macdStructure: boolean; starMarks: boolean }
+export const defaultChartAnnotations: ChartAnnotationPreferences = { pure: false, extrema: true, nineTurn: false, macdStructure: true, starMarks: true }
 export const defaultNewowLayers = {
   structure: true, actions: true, hints: true, breakouts: true, wicks: true,
   trendTrack: true, oscillationTrack: true, comparisonBackground: true, detail: true,
@@ -25,7 +25,8 @@ export function readVisualOverlayPreferences(): VisualOverlayPreferences {
 }
 export function readChartAnnotationPreferences(): ChartAnnotationPreferences {
   const value = readPreferences()
-  return { pure: value.pure === true, extrema: value.extrema !== false, nineTurn: value.nineTurn === true }
+  return { pure: value.pure === true, extrema: value.extrema !== false, nineTurn: value.nineTurn === true,
+    macdStructure: value.macdStructure !== false, starMarks: value.starMarks !== false }
 }
 export function readNewowLayers(): NewowChartLayers {
   const stored = readPreferences().layers

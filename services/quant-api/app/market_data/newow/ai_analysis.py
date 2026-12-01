@@ -139,7 +139,7 @@ def analyze_product(
                 if key in seen:
                     raise NewowProductReadError("NEWOW_DATA_IDENTITY_INVALID")
                 seen.add(key)
-                segments.append(tuple((b.bar.high, b.bar.low, b.bar.close) for b in group))
+                segments.append(tuple((b.bar.high, b.bar.low, b.bar.close, b.bar.open) for b in group))
             through = bars[-1].bar.trading_day.isoformat() if bars else None
             digest = analysis_input_sha256(bars, read.input_quality_policy)
             if include_four_step and frequency is ProductFrequency.DAILY:
@@ -148,7 +148,7 @@ def analyze_product(
                     reference_price_policy=reference_price_policy,
                 )
             for strategy in ("oscillation", "trend"):
-                summary = estimate_segments(segments, strategy)
+                summary = estimate_segments(segments, strategy, gap_fill=reference_price_policy == GAP_FILL_PRICE_POLICY)
                 combos.append(AnalysisCombo(strategy, frequency.value, since.isoformat(), through,
                               len(bars), digest, summary, None if summary else "NEWOW_AI_WARMUP_INSUFFICIENT"))
         except Exception as error:

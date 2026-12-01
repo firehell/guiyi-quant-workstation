@@ -43,16 +43,16 @@ test('joins split physical segments by global index in one detached mirror row s
     { key: 'markup', points: [{ index: 0, time: 'a' as never, value: 4 }] },
     { key: 'caution', points: [{ index: 2, time: 'c' as never, value: 50 }] },
   ]
-  assert.deepEqual(buildNewowZhaoyaoMirrorData(series), [
-    { time: 'a', entry: 1, wash: 0, distribution: 0, markup: 4, exit: 0, inducement: 0, caution: 0, tentative: 0 },
-    { time: 'c', entry: 3, wash: 0, distribution: 0, markup: 0, exit: 0, inducement: 0, caution: 50, tentative: 0 },
+  assert.deepEqual(buildNewowZhaoyaoMirrorData(series, ['c']), [
+    { time: 'a', entry: 1, wash: 0, distribution: 0, markup: 4, exit: 0, inducement: 0, caution: 0 },
+    { time: 'c', entry: 3, wash: 0, distribution: 0, markup: 0, exit: 0, inducement: 0, caution: 50 },
   ])
 })
 
 const rows: NewowZhaoyaoMirrorDatum[] = [
-  { time: 'a' as never, entry: 10, wash: 5, distribution: 8, markup: 20, exit: 7, inducement: 100, caution: 0, tentative: 0 },
-  { time: 'b' as never, entry: 4, wash: 3, distribution: 4, markup: 10, exit: 2, inducement: 5, caution: 50, tentative: 0 },
-  { time: 'c' as never, entry: 999, wash: 0, distribution: 999, markup: 0, exit: 0, inducement: 0, caution: 0, tentative: 0 },
+  { time: 'a' as never, entry: 10, wash: 5, distribution: 8, markup: 20, exit: 7, inducement: 100, caution: 0 },
+  { time: 'b' as never, entry: 4, wash: 3, distribution: 4, markup: 10, exit: 2, inducement: 5, caution: 50 },
+  { time: 'c' as never, entry: 999, wash: 0, distribution: 999, markup: 0, exit: 0, inducement: 0, caution: 0 },
 ]
 
 test('projects the frozen six classes with original colors, layering and 48/52 split', () => {
@@ -94,38 +94,16 @@ test('mirror zero and upward bars remain below an overlaid toolbar', () => {
   assert.ok(result.items.some(item => item.kind === 'caution' && item.fromY >= 128))
 })
 
-test('fresh peak is a separate hollow marker while the last caution stays zero',()=>{
-  const data=buildNewowZhaoyaoMirrorData([{key:'caution',points:[{index:0,time:'a' as never,value:0}]},{key:'tentative',points:[{index:0,time:'a' as never,value:50}]}])
-  const marker=buildNewowZhaoyaoMirrorCommands(data,100,200,()=>50).items.find(x=>x.kind==='caution')!
-  assert.equal(data[0]!.caution,0);assert.equal(marker.hollow,true);assert.equal(marker.text,'小心')
-  assert.ok(marker.fromY>=12)
-})
-
-test('accepted display events replace raw moving candidates and expiry removes both marker types', () => {
-  const source=[{key:'entry',points:[{index:0,time:'a' as never,value:1},{index:1,time:'b' as never,value:1}]},{key:'tentative',points:[{index:1,time:'b' as never,value:50}]}]
-  const fixed=buildNewowZhaoyaoMirrorData(source,[{time:'a' as never,tentative:true}])
-  assert.deepEqual(fixed.map(r=>r.tentative),[50,0])
-  assert.deepEqual(buildNewowZhaoyaoMirrorData(source,[]).map(r=>[r.caution,r.tentative]),[[0,0],[0,0]])
-})
-
-test('daily and weekly business dates match only their own caution event by value', () => {
+test('solid geometry replaces raw tentative or archived cautions on matching business dates', () => {
   const times = [20, 21, 22].map(day => ({ year: 2026, month: 10, day }))
-  const source = [{ key: 'entry', points: times.map((time, index) => ({ index, time, value: 1 })) }]
-  const events = [
-    { time: { year: 2026, month: 10, day: 21 }, tentative: true },
-    { time: { year: 2026, month: 10, day: 22 }, tentative: false },
-  ]
-  const data = buildNewowZhaoyaoMirrorData(source, events)
-  assert.deepEqual(data.map(row => [row.caution, row.tentative]), [[0, 0], [0, 50], [50, 0]])
-  assert.deepEqual(buildNewowZhaoyaoMirrorData(source, []).map(row => [row.caution, row.tentative]), [[0, 0], [0, 0], [0, 0]])
-})
-
-test('chart marker palette follows the public canvas independently from home chips', async () => {
-  const {cautionChartColor}=await import('../src/utils/newowCautionDisplay.ts')
-  for (const state of ['tentative','confirmed','invalidated'] as const) {
-    const source=[{key:'entry',points:[{index:0,time:'a' as never,value:1}]}]
-    const rows=buildNewowZhaoyaoMirrorData(source,[{time:'a' as never,tentative:state==='tentative',state}])
-    const marker=buildNewowZhaoyaoMirrorCommands(rows,100,200,()=>50).items.find(x=>x.kind==='caution')!
-    assert.equal(marker.color,cautionChartColor(state));assert.equal(marker.hollow,state==='tentative')
-  }
+  const points = times.map((time, index) => ({ index, time, value: 50 }))
+  const source = [{ key: 'entry', points }, { key: 'caution', points }, { key: 'tentative', points }]
+  const data = buildNewowZhaoyaoMirrorData(source, [{ year: 2026, month: 10, day: 21 }])
+  assert.deepEqual(data.map(row => row.caution), [0, 50, 0])
+  const commands = buildNewowZhaoyaoMirrorCommands(data, 100, 200, () => 50)
+  const markers = commands.items.filter(item => item.kind === 'caution')
+  assert.equal(markers.length, 1)
+  assert.deepEqual(markers[0], { kind: 'caution', color: '#00FF00', x: 50,
+    fromY: 22, toY: commands.zeroY, dash: [3, 3], text: '小心' })
+  assert.deepEqual(buildNewowZhaoyaoMirrorData(source, []).map(row => row.caution), [0, 0, 0])
 })

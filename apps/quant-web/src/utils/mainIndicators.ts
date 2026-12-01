@@ -56,22 +56,22 @@ export function researchOverlayCapability(
 }
 
 export const MAIN_INDICATOR_DEFINITIONS: MainIndicatorDefinition[] = [
-  { id: 'ema_10', name: 'ema10', displayName: 'EMA10', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 10 }, lookbackBars: 10, alertCapable: false, available: true },
-  { id: 'ema_21', name: 'ema21', displayName: 'EMA21', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 21 }, lookbackBars: 21, alertCapable: false, available: true },
-  { id: 'ema_60', name: 'ema60', displayName: 'EMA60', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 60 }, lookbackBars: 60, alertCapable: false, available: true },
-  { id: 'boll', name: 'boll', displayName: 'BOLL', pane: 'main', renderer: 'band', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 20, deviation: 2 }, lookbackBars: 20, alertCapable: false, available: true },
+  { id: 'ema_10', name: 'ema10', displayName: 'EMA10', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 10 }, lookbackBars: 10, available: true },
+  { id: 'ema_21', name: 'ema21', displayName: 'EMA21', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 21 }, lookbackBars: 21, available: true },
+  { id: 'ema_60', name: 'ema60', displayName: 'EMA60', pane: 'main', renderer: 'line', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 60 }, lookbackBars: 60, available: true },
+  { id: 'boll', name: 'boll', displayName: 'BOLL', pane: 'main', renderer: 'band', capability: 'standard_overlay', defaultVisible: false, parameters: { period: 20, deviation: 2 }, lookbackBars: 20, available: true },
   {
     id: 'range_detector', name: 'range_detector_lux_v1', displayName: '箱体识别（Lux Range）',
     pane: 'main', renderer: 'band', capability: 'standard_overlay', defaultVisible: false,
     parameters: { minimumRangeLength: 20, rangeWidthAtrMultiplier: 1, rangeAtrLength: 500 },
-    lookbackBars: 500, alertCapable: false, available: true,
+    lookbackBars: 500, available: true,
   },
   {
     id: 'htdy', name: 'htdy', displayName: '火天大有（原始观察）', pane: 'main',
     renderer: 'mixed', capability: 'observation_overlay', defaultVisible: false,
-    parameters: {}, lookbackBars: 0, alertCapable: true, available: true,
+    parameters: {}, lookbackBars: 0, available: true,
     repaintingRisk: 'known', unstableTailBars: HTDY_REPAINT_SCAN_ZONE_BARS,
-    riskMessages: ['未来引用 / 重绘风险', '公式语义尚未完全对齐', '仅供人工观察', '只允许当前已收线 Bar 的预警观察', '不进入严格研究、回测、正式 live 或交易'],
+    riskMessages: ['未来引用 / 重绘风险', '公式语义尚未完全对齐', '仅供人工观察', '不进入严格研究、回测、正式 live 或交易'],
   },
 ]
 

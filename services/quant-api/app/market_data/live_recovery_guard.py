@@ -1,4 +1,4 @@
-"""Local serialization of recovery, Alert Event/send and after-market maintenance.
+"""Local serialization of Live recovery and after-market maintenance.
 
 Kernel-owned locks have no time lease that can expire during a database commit.
 Files are bounded by product plus one after-market lock and are never unlinked.

@@ -85,8 +85,8 @@ class IsolatedTickMarket:
             ):
                 raise ValueError("TICK_RUNTIME_BASELINE_CONFLICT")
             completed = self.completed.completed_stream
-            for consumer in ("alert", "reference"):
-                if completed.redis.exists(completed.registration_key(consumer)) and (
+            for consumer in completed.registered_consumers():
+                if (
                     completed.registered_day(consumer) != registered
                     or completed.cursor(consumer, registered) != completed.tail(registered)
                 ):

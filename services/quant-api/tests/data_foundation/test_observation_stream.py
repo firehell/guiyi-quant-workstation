@@ -16,7 +16,7 @@ def test_missing_cursor_does_not_silently_start_at_latest():
             return None
     stream = ObservationStream(Redis(), kind='completed')
     with pytest.raises(ValueError, match='OBSERVATION_CURSOR_MISSING'):
-        stream.read('alert', date(2026, 10, 9))
+        stream.read('reference', date(2026, 10, 9))
 
 
 def test_roundtrip_keeps_original_source_time():
@@ -44,23 +44,23 @@ def test_real_stream_idempotency_conflict_cursor_and_capacity(isolated_redis, mo
     from dataclasses import replace
     day = date(2026, 10, 9)
     stream = ObservationStream(isolated_redis, kind='completed')
-    stream.initialize('alert', day, cursor='0-0')
+    stream.initialize('reference', day, cursor='0-0')
     event = ObservationEnvelope('x', day, datetime(2026, 10, 9, tzinfo=UTC),
                                 'live:bar:rb:1m', {'close': '10'}, True)
     identifier = stream.append(event)
     assert stream.append(event) == identifier
     assert stream.days() == (day,)
-    assert stream.read('alert', day)[0].source_observed_at == event.source_observed_at
+    assert stream.read('reference', day)[0].source_observed_at == event.source_observed_at
     with pytest.raises(ValueError, match='CONTENT_CONFLICT'):
         stream.append(replace(event, data={'close': '11'}))
     monkeypatch.setattr(module, 'DAILY_LIMIT', 1)
     with pytest.raises(ValueError, match='CAPACITY_EXCEEDED'):
         stream.append(replace(event, observation_id='y'))
-    stream.ack('alert', day, expected_cursor='0-0', next_id=identifier)
-    assert stream.read('alert', day) == ()
+    stream.ack('reference', day, expected_cursor='0-0', next_id=identifier)
+    assert stream.read('reference', day) == ()
     isolated_redis.delete(stream.key(day))
     with pytest.raises(ValueError, match='CURSOR_EXPIRED'):
-        stream.read('alert', day)
+        stream.read('reference', day)
 
 
 def test_durable_live_atomic_completion_and_restart(isolated_redis):
@@ -76,7 +76,7 @@ def test_durable_live_atomic_completion_and_restart(isolated_redis):
     source = ObservationStream(isolated_redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(isolated_redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('reference', day, cursor='0-0')
     store = RedisLiveStore(isolated_redis)
     store.set_subscriptions(day, {'rb': 'RB2505'})
     def build():
@@ -93,13 +93,13 @@ def test_durable_live_atomic_completion_and_restart(isolated_redis):
                                          'live:bar:rb:1m', data, True))
     now = base.bar_end + timedelta(minutes=4, seconds=3)
     assert service.poll(now) is None
-    events = completed.read('alert', day)
+    events = completed.read('reference', day)
     assert len(events) == 6  # five M1 plus the completed M5
     assert len(store.bars_after(day, 'rb', '1m', None)) == 5
     assert len(store.bars_after(day, 'rb', '5m', None)) == 1
     assert source.cursor('live', day) == source.tail(day)
     assert build().poll(now + timedelta(seconds=1)) is None
-    assert len(completed.read('alert', day)) == 6
+    assert len(completed.read('reference', day)) == 6
 
 
 def test_conflict_rolls_back_all_completed_writes_and_cursor(isolated_redis):
@@ -353,7 +353,7 @@ def test_raw_budget_and_first_confirmation_survive_unacked_prefix_restart(isolat
     source = ObservationStream(isolated_redis, kind='source')
     source.initialize('live', day, cursor='0-0')
     completed = ObservationStream(isolated_redis, kind='completed')
-    completed.initialize('alert', day, cursor='0-0')
+    completed.initialize('reference', day, cursor='0-0')
     store = RedisLiveStore(isolated_redis)
     store.set_subscriptions(day, {'rb': 'RB2505'})
     future = replace(bar, bar_end=bar.bar_end + timedelta(minutes=1))
@@ -369,13 +369,13 @@ def test_raw_budget_and_first_confirmation_survive_unacked_prefix_restart(isolat
             operational_products=('rb',))
     confirmed = bar.bar_end + timedelta(seconds=3)
     assert build().poll(confirmed) is None
-    first = completed.read('alert', day)[0]
+    first = completed.read('reference', day)[0]
     assert first.source_observed_at == first.raw_received_at == raw_time
     assert first.confirmed_at == confirmed
     assert first.confirmed_at >= bar.bar_end
     assert source.cursor('live', day) == '0-0'  # earlier future record must remain unacknowledged
     assert build().poll(confirmed + timedelta(seconds=5)) is None
-    assert completed.read('alert', day) == (first,)
+    assert completed.read('reference', day) == (first,)
 
 
 def test_feed_close_failure_never_reports_parked_owner(tmp_path):
@@ -440,7 +440,7 @@ def test_rqdata_client_close_exception_retains_listener_and_rejects_verified_clo
     assert not provider._closed
 
 
-@pytest.mark.parametrize("kind,consumer", [("source", "live"), ("completed", "alert"), ("completed", "reference")])
+@pytest.mark.parametrize("kind,consumer", [("source", "live"), ("completed", "reference")])
 def test_day_transition_retains_proven_old_tail_cursor_until_old_journal_expires(isolated_redis, kind, consumer):
     from datetime import timedelta
 
@@ -464,12 +464,12 @@ def test_day_transition_never_reconstructs_a_missing_old_cursor(isolated_redis):
     from datetime import timedelta
     day = date(2026, 10, 9)
     stream = ObservationStream(isolated_redis, kind='completed')
-    stream.initialize('alert', day, cursor='0-0')
-    isolated_redis.delete(stream.cursor_key('alert', day))
+    stream.initialize('reference', day, cursor='0-0')
+    isolated_redis.delete(stream.cursor_key('reference', day))
     with pytest.raises(ValueError, match='OBSERVATION_CURSOR_MISSING'):
-        stream.initialize_new_day('alert', day + timedelta(days=1))
-    assert stream.registered_day('alert') == day
-    assert not isolated_redis.exists(stream.cursor_key('alert', day + timedelta(days=1)))
+        stream.initialize_new_day('reference', day + timedelta(days=1))
+    assert stream.registered_day('reference') == day
+    assert not isolated_redis.exists(stream.cursor_key('reference', day + timedelta(days=1)))
 
 
 @pytest.mark.parametrize('long_key', ['journal', 'cursor'])
@@ -510,7 +510,7 @@ def test_day_transition_refuses_unbounded_old_journal_before_any_mutation(isolat
     assert isolated_redis.pttl(stream.cursor_key('live', day)) <= old_cursor_ttl
 
 
-@pytest.mark.parametrize('kind,consumer', [('source', 'live'), ('completed', 'alert')])
+@pytest.mark.parametrize('kind,consumer', [('source', 'live'), ('completed', 'reference')])
 def test_stale_append_after_day_transition_cannot_extend_old_journal(isolated_redis, kind, consumer):
     from datetime import timedelta
     from dataclasses import replace
@@ -537,17 +537,17 @@ def test_stale_empty_live_commit_after_rollover_is_atomic_noop(isolated_redis):
     source = ObservationStream(isolated_redis, kind='source')
     completed = ObservationStream(isolated_redis, kind='completed')
     source.initialize('live', day, cursor='0-0')
-    for consumer in ('alert', 'reference'):
+    for consumer in ('reference', 'audit'):
         completed.initialize(consumer, day, cursor='0-0')
     event = ObservationEnvelope('before', day, datetime(2026, 10, 9, tzinfo=UTC),
                                 'live:bar:rb:1m', {}, True)
     source_tail = source.append(event)
     source.ack('live', day, expected_cursor='0-0', next_id=source_tail)
     completed_tail = completed.append(event)
-    for consumer in ('alert', 'reference'):
+    for consumer in ('reference', 'audit'):
         completed.ack(consumer, day, expected_cursor='0-0', next_id=completed_tail)
     source.initialize_new_day('live', day + timedelta(days=1))
-    for consumer in ('alert', 'reference'):
+    for consumer in ('reference', 'audit'):
         completed.initialize_new_day(consumer, day + timedelta(days=1))
     keys = [source.cursor_key('live', day), source.key(day), completed.key(day),
             completed.identity_key(day)]
@@ -587,3 +587,28 @@ def test_live_empty_rollover_race_requires_a_real_new_cursor(isolated_redis, mis
     assert isolated_redis.pttl(source.cursor_key('live', day)) <= 20000
     assert not isolated_redis.exists('live:observations:completed:' + str(day))
     assert not provider.records and not provider.events
+
+
+def test_retired_cursor_is_ignored_for_day_rollover_but_remains_readable(isolated_redis):
+    previous = date(2026, 10, 9)
+    next_day = date(2026, 10, 12)
+    completed = ObservationStream(isolated_redis, kind='completed')
+    completed.initialize('alert', previous, cursor='0-0')
+    registered = completed.registration_key('alert')
+    previous_cursor = completed.cursor_key('alert', previous)
+    preserved = {key: isolated_redis.dump(key) for key in (registered, previous_cursor)}
+    assert completed.days() == ()
+
+    completed.prepare_registered_day(next_day)
+    new = ObservationEnvelope(
+        'new', next_day, datetime(2026, 10, 12, tzinfo=UTC),
+        'live:bar:rb:1m', {'close': '10'}, True,
+    )
+    identifier = completed.append(new)
+
+    assert completed.days() == (next_day,)
+    assert completed.tail(next_day) == identifier
+    assert completed.registered_day('alert') == previous
+    assert completed.cursor('alert', previous) == '0-0'
+    assert not isolated_redis.exists(completed.cursor_key('alert', next_day))
+    assert {key: isolated_redis.dump(key) for key in preserved} == preserved

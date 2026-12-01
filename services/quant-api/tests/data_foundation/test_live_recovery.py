@@ -1,17 +1,11 @@
 from datetime import UTC, date, datetime, time, timedelta
 from dataclasses import replace
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app.alerts.evaluators import AlertObservationCandidate
-from app.alerts.models import AlertEvent, AlertRule
-from app.alerts.notification import ProviderAcceptance
-from app.alerts.registry import HTDY_ALERT_RULE_CODE
-from app.alerts.runtime import AlertRuntime
 from app.db.base import Base
 from app.market_data.aggregation import SessionWindow
 from app.market_data.domain import CanonicalBar, MarketSeriesPageResult, SeriesPageQuery
@@ -565,7 +559,7 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
 
         class EmptyHistory:
             @staticmethod
-            def query_alert_history_prefix(request):
+            def query_completed_history_prefix(request):
                 return MarketSeriesPageResult(
                     request_identity={"symbol": request.symbol},
                     bars=(),
@@ -576,7 +570,7 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
                 )
 
             @staticmethod
-            def validate_actual_dominant_alert_window(**_kwargs):
+            def validate_actual_dominant_completed_window(**_kwargs):
                 return None
 
         market_read = MarketReadService(
@@ -644,67 +638,6 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
         )
         assert not night_window.notification_eligible
 
-        class Evaluator:
-            @staticmethod
-            def evaluate_candidates(_market_read, window):
-                return (
-                    AlertObservationCandidate(
-                        window.cutoff,
-                        window.trading_day,
-                        window.contract,
-                        ("buy",),
-                    ),
-                )
-
-        class Sender:
-            calls = 0
-
-            def send(self, _message):
-                self.calls += 1
-                return ProviderAcceptance("accepted")
-
-        session.add(
-            AlertRule(
-                rule_code=HTDY_ALERT_RULE_CODE,
-                enabled=True,
-                scope_product_frequencies={night_symbol: ["15m"]},
-            )
-        )
-        session.commit()
-        sender = Sender()
-        runtime = AlertRuntime(
-            session_factory=lambda: Session(engine),
-            market_read_factory=lambda _session: market_read,
-            evaluators={HTDY_ALERT_RULE_CODE: Evaluator()},
-            sender=sender,
-            operational_products=(night_symbol,),
-            taxonomy={night_symbol: SimpleNamespace(name=night_symbol.upper())},
-            clock=lambda: datetime(2026, 9, 14, 9, 31, tzinfo=SHANGHAI),
-        )
-
-        def trigger_payload(bar: CanonicalBar) -> dict[str, str | None]:
-            return {
-                "bar_end": bar.bar_end.isoformat(),
-                "trading_day": bar.trading_day.isoformat(),
-                "open": str(bar.open),
-                "high": str(bar.high),
-                "low": str(bar.low),
-                "close": str(bar.close),
-                "volume": str(bar.volume),
-                "turnover": None if bar.turnover is None else str(bar.turnover),
-                "open_interest": (
-                    None if bar.open_interest is None else str(bar.open_interest)
-                ),
-            }
-
-        runtime.process_message(
-            f"live:bar:{night_symbol}:15m",
-            trigger_payload(night_window.bars[-1]),
-        )
-        with Session(engine) as event_session:
-            assert event_session.scalar(select(func.count()).select_from(AlertEvent)) == 0
-        assert sender.calls == 0
-
         new_end = datetime(2026, 9, 14, 9, 30, tzinfo=SHANGHAI).astimezone(UTC)
         store.put_bar(
             trading_day,
@@ -720,16 +653,9 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
             limit=64,
         )
         assert new_window.notification_eligible
-        runtime.process_message(
-            f"live:bar:{night_symbol}:15m",
-            trigger_payload(new_window.bars[-1]),
-        )
         assert redis.published == [
             ("market:state", '{"trading_day":"2026-09-14"}')
         ]
-        with Session(engine) as event_session:
-            assert event_session.scalar(select(func.count()).select_from(AlertEvent)) == 1
-        assert sender.calls == 1
 
     engine.dispose()
 

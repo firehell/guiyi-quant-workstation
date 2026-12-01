@@ -86,30 +86,10 @@ def test_registry_uses_per_indicator_frequency_contracts() -> None:
         for code in (
             "range_detector_lux_v1",
             "huotian_dayou_original_v0",
-            "huotian_dayou_strict_v1",
         )
     }
     from guiyi_quant.compute import REGISTRY
     assert all(item.supported_frequencies == frozenset(expected) for item in REGISTRY.definitions.values())
-
-
-def test_alert_rule_capabilities_keep_stable_identity_and_exact_frequencies() -> None:
-    """Catches Rule identity or authoritative-input frequency drift."""
-    from app.alerts.registry import HTDY_RULE, SUBING_THS_RULE, alert_rule_definitions
-
-    assert HTDY_RULE.input_frequencies == (
-        "1m",
-        "5m",
-        "15m",
-        "30m",
-        "60m",
-        "1d",
-        "1w",
-    )
-    assert HTDY_RULE.rule_code == "htdy_original_15m"
-    assert SUBING_THS_RULE.input_frequencies == ("5m", "15m", "30m", "60m", "1d", "1w")
-    assert SUBING_THS_RULE.rule_code == "subing_ths_alert_15m_v1"
-    assert alert_rule_definitions() == (HTDY_RULE, SUBING_THS_RULE)
 
 
 def test_strategy_candidate_cannot_enable_live_or_alert() -> None:
@@ -280,10 +260,6 @@ def test_formal_policy_enforces_allowed_and_blocked_consumers() -> None:
         == "ema_sma_window_v1"
     )
     assert (
-        require_formal_policy("huotian_dayou_strict_v1", consumer=FORMAL_BACKTEST_CONSUMER).policy_id
-        == "huotian_dayou_strict_v1"
-    )
-    assert (
         require_formal_policy(
             "ema_first_value_legacy_v1",
             consumer=FROZEN_LEGACY_BACKTEST_CONSUMER,
@@ -342,19 +318,13 @@ def test_htdy_original_is_alert_capable_but_not_live_or_backtest_capable() -> No
         require_formal_policy(original.formal_policy_id, consumer="alert")
 
 
-def test_htdy_strict_is_strategy_candidate_backtest_only() -> None:
-    from guiyi_quant.indicators import get_indicator
+def test_retired_htdy_strict_is_unknown_to_indicator_and_backtest_registries() -> None:
+    from guiyi_quant.indicators import FORMAL_BACKTEST_CONSUMER, get_indicator, require_formal_policy
 
-    strict = get_indicator("huotian_dayou_strict_v1")
-    original = get_indicator("huotian_dayou_original_v0")
-    assert strict.indicator_code != original.indicator_code
-    assert strict.indicator_version != original.indicator_version
-    assert strict.status == "strategy_candidate"
-    assert strict.backtest_capable is True
-    assert strict.live_capable is False
-    assert strict.alert_capable is False
-    assert strict.web_capable is False
-    assert "因果" in strict.display_name
+    with pytest.raises(KeyError):
+        get_indicator("huotian_dayou_strict_v1")
+    with pytest.raises(KeyError, match="unknown formal_policy_id"):
+        require_formal_policy("huotian_dayou_strict_v1", consumer=FORMAL_BACKTEST_CONSUMER)
 
 
 def test_jm_v1b_frozen_policy_is_fail_closed_lookup() -> None:

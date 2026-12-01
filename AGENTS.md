@@ -72,7 +72,7 @@ Gate 表示必要的机器校验或事实条件，不是固定人工审批阶段
 - 发布或上线任务由 Codex 连续完成所需集成、main/tag/Release、构建、切换和现场确认，不另设冻结候选与重复批准。
   只发布不推导 Runtime 切换；未实际发布或运行不能宣称已发生。
 - 通知/Broker 任务先确定受众、账户和动作；不得新增未交办受众、订单或改变 `auto_order=false`。
-  Alert one-shot 等禁重试合同继续有效。
+  已有外部操作的禁重试合同继续有效。
 - 普通推送目标为 `origin = git@github.com:firehell/guiyi-quant-workstation.git`；历史重写、force update、远端/GitHub rules 变更不属日常收尾。
 - 跨会话先查已完成项与现场，不重复执行；测试、dry-run、health 不代替实际副作用的读回。
 
@@ -86,11 +86,9 @@ Gate 表示必要的机器校验或事实条件，不是固定人工审批阶段
 当前启用集合只看 `STATUS.md` 和实际读回；现有运行不会自行扩大授权：
 
 - Market 只订阅 `operational_products.txt` 当日 rank1 completed 1m；既有盘后每日 18:05 及最多一次一小时后 retry 处理同一集合。
-  主业务失败最多发送一次既有运维通知，`missed/stuck` 只进 health。
-- Alert 按既有 Rule、Scope、audience、transport 处理新 completed observation；Event 先提交，transport 最多一次。
-  不自动新增 Scope、Rule、受众、retry、replay、backfill、fallback 或订单。
+  失败、`missed` 和 `stuck` 进入运行状态和日志。
 - 可选任务不因模板存在而启用；新增运行目标、Scope、数据范围与切换须服务于交办目标。
-  细则见 `docs/DATA_CENTER.md`、`openspec/specs/subing-ths-alert/spec.md`、`deploy/README.md`。
+  细则见 `docs/DATA_CENTER.md`、`deploy/README.md`。
 
 ## 跨模块硬约束
 
@@ -118,5 +116,5 @@ Gate 表示必要的机器校验或事实条件，不是固定人工审批阶段
 - 开发与验证：`docs/DEVELOPMENT.md`、`TESTING.md`；按需协作：`docs/AGENT_ROLES.md`
 - 产品与依赖：`PROJECT_SOURCE.md`、`DECISIONS.md`、`docs/ARCHITECTURE.md`
 - 行情与维护：`docs/DATA_CENTER.md`、相关 data OpenSpec、`.agents/skills/futures-data/SKILL.md`
-- SuBing/Alert：`openspec/specs/subing-ths-alert/spec.md`；其他业务按对应 accepted canonical
+- SuBing：`docs/SUBING_DEVELOPMENT_MODEL.md`；其他业务按对应 accepted canonical
 - 发布与运行：`.agents/skills/release-agent/SKILL.md`、`deploy/README.md`

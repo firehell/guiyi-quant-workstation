@@ -81,7 +81,7 @@ def target(tmp_path, monkeypatch):
     plists = home / "Library/LaunchAgents"
     plists.mkdir(parents=True)
     outputs = {}
-    for index, name in enumerate(("api", "web", "live", "alert", "after-market")):
+    for index, name in enumerate(("api", "web", "live", "after-market")):
         label = f"com.guiyi.quant-{name}"
         args = ["/bin/bash", str(runtime_dir / "run-local-service.sh"), name]
         cwd = home if name in {"api", "web"} else root
@@ -494,7 +494,7 @@ def test_recovery_binding_classifies_invalid_heartbeat(target, monkeypatch):
     )
     monkeypatch.setattr(
         binding,
-        "_check_heartbeats",
+        "_check_live_heartbeat",
         lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("stale")),
     )
 
@@ -528,7 +528,7 @@ def test_recovery_binding_classifies_redis_heartbeat_failure(target, monkeypatch
     )
     monkeypatch.setattr(
         binding,
-        "_check_heartbeats",
+        "_check_live_heartbeat",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             RedisConnectionError("unavailable")
         ),
@@ -566,7 +566,7 @@ def test_recovery_binding_rechecks_service_identity_after_heartbeat(
     def drift_after_heartbeat(*_args, **_kwargs):
         target.outputs["com.guiyi.quant-web"] = None
 
-    monkeypatch.setattr(binding, "_check_heartbeats", drift_after_heartbeat)
+    monkeypatch.setattr(binding, "_check_live_heartbeat", drift_after_heartbeat)
 
     with pytest.raises(RuntimeRecoveryBindingError) as captured:
         binding.check_catalog(
@@ -621,13 +621,12 @@ def _stopped_binding_with_heartbeats(target, *, checks=None):
         "recovery_guard_enabled": True,
         "generated_at": "2029-01-01T00:00:00Z",
     }
-    redis = SimpleNamespace(get=lambda key: json.dumps(heartbeat))
     store = SimpleNamespace(heartbeat=lambda: heartbeat)
 
     def check_runtime_heartbeats():
         binding.recheck_identity()
-        binding._check_heartbeats(
-            redis, store, lambda: datetime(2029, 1, 1, tzinfo=UTC)
+        binding._check_live_heartbeat(
+            store, lambda: datetime(2029, 1, 1, tzinfo=UTC)
         )
         binding.recheck_identity()
         if checks is not None:
@@ -801,8 +800,7 @@ def test_partial_install_restore_reaches_real_stopped_authority_and_preflight(
 
         def check():
             binding.recheck_identity()
-            binding._check_heartbeats(
-                SimpleNamespace(get=lambda key: json.dumps(heartbeat)),
+            binding._check_live_heartbeat(
                 SimpleNamespace(heartbeat=lambda: heartbeat),
                 lambda: datetime(2029, 1, 1, tzinfo=UTC),
             )
@@ -1064,11 +1062,11 @@ def test_binding_constructs_target_dependencies_not_executing_environment(target
         requested = []
         def get(key):
             requested.append(key)
-            return json.dumps(heartbeat) if key == "alert:heartbeat" else None
+            return None
         monkeypatch.setattr(client, "get", get)
         store = SimpleNamespace(heartbeat=lambda: heartbeat)
         binding.check(manager, db, client, store, lambda: datetime(2029, 1, 1, tzinfo=UTC))
-        assert requested == ["alert:heartbeat"]
+        assert requested == []
         assert not db.in_transaction()
         assert manager.store.root == Path(binding.settings["GUIYI_CANONICAL_DATA_ROOT"])
         assert manager.provider.matches_provider_settings(binding.settings)
@@ -1303,7 +1301,7 @@ def test_compatible_recovery_proof_is_bounded_redacted_and_not_ready(target):
             "canonical": "retained",
             "rqdata": "retained",
         },
-        "required_services": ["api", "web", "live", "alert", "after-market"],
+        "required_services": ["api", "web", "live", "after-market"],
         "provider_requests": 0,
         "database_writes": 0,
         "canonical_writes": 0,
@@ -1661,14 +1659,6 @@ def test_binding_rejects_target_dotenv_without_reading_it(target, symlink):
 
 def test_real_launchd_sanitized_environment_and_schedule_shape(target):
     # 2026-09-10 local launchctl shape; all values below are synthetic.
-    # API/Alert carry notification config; EOD has non-environment => descriptors.
-    for name in ("api", "alert"):
-        path = Path.home() / "Library/LaunchAgents" / f"com.guiyi.quant-{name}.plist"
-        payload = plistlib.loads(path.read_bytes())
-        payload["EnvironmentVariables"]["GUIYI_ALERT_NOTIFICATION_CONFIG_PATH"] = "/fixture/notification.json"
-        path.write_bytes(plistlib.dumps(payload))
-        target.outputs[f"com.guiyi.quant-{name}"] = target.outputs[f"com.guiyi.quant-{name}"].replace(
-            "environment = {", "environment = {\nGUIYI_ALERT_NOTIFICATION_CONFIG_PATH => /fixture/notification.json")
     tail = '''inherited environment = {
 SSH_AUTH_SOCK => /fixture/socket
 }
@@ -1715,9 +1705,8 @@ def test_environment_parser_rejects_ambiguous_structure(fragment):
         _environments("service = {\n" + fragment + "}\n")
 
 
-@pytest.mark.parametrize("service,value", [("api", "relative.json"), ("alert", "/fixture/../other"),
-                                           ("live", "/fixture/notification.json")])
-def test_notification_path_exception_is_narrow(target, service, value):
+@pytest.mark.parametrize("service,value", [("api", "/fixture/notification.json"), ("live", "/fixture/notification.json")])
+def test_retired_notification_override_is_rejected(target, service, value):
     target.outputs[f"com.guiyi.quant-{service}"] = target.outputs[f"com.guiyi.quant-{service}"].replace(
         "environment = {", f"environment = {{\nGUIYI_ALERT_NOTIFICATION_CONFIG_PATH => {value}")
     with pytest.raises(ValueError):
@@ -1758,7 +1747,7 @@ def test_catalog_check_reuses_binding_and_rechecks_status_after_heartbeats(
 
     assert calls[0][1]["catalog"] is catalog
     assert calls[0][1]["session"] is session
-    assert calls[1] == "alert:heartbeat"
+    assert len(calls) == 1
 
     store.heartbeat = lambda: (target.status.write_text("{}") or {})
     with pytest.raises(ValueError):
@@ -1790,7 +1779,7 @@ def _chronology_binding(tmp_path, *, stable_changed_at=100, install_changed_at=2
     binding.started_ns = 300
     binding._processes = {
         name: (str(100 + index), 200)
-        for index, name in enumerate(("api", "web", "live", "alert"))
+        for index, name in enumerate(("api", "web", "live"))
     }
 
     def snapshot(changed_at):
@@ -1808,7 +1797,7 @@ def _chronology_binding(tmp_path, *, stable_changed_at=100, install_changed_at=2
     ]
     install_paths = [binding.runtime_dir / "run-local-service.sh"] + [
         binding.agent_dir / f"com.guiyi.quant-{name}.plist"
-        for name in ("api", "web", "live", "alert", "after-market")
+        for name in ("api", "web", "live", "after-market")
     ]
     binding._sources = {
         **{path: snapshot(stable_changed_at) for path in stable_paths},
@@ -1955,7 +1944,7 @@ def test_registered_closeout_reads_service_specific_root_and_candidate_label(tar
     root.mkdir()
     registry = {}
     sources = {}
-    for service in ("api", "web", "live", "alert", "after-market"):
+    for service in ("api", "web", "live", "after-market"):
         original_label = f"com.guiyi.quant-{service}"
         old_path = target.home / "Library/LaunchAgents" / f"{original_label}.plist"
         payload = plistlib.loads(old_path.read_bytes())

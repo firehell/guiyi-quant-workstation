@@ -55,7 +55,7 @@ class Market:
     def dominant_segment_for_day(self, *_):
         return SimpleNamespace(contract="AG2612")
 
-    def query_alert_history_prefix(self, query):
+    def query_completed_history_prefix(self, query):
         source = (self.hours if query.frequency is BarFrequency.H1 else
                   tuple(item for rows in self.minutes.values() for item in rows))
         return SimpleNamespace(
@@ -64,7 +64,7 @@ class Market:
                 start_trading_day=date(2026, 10, 18), end_trading_day=DAY),),
         )
 
-    def validate_actual_dominant_alert_window(self, **_):
+    def validate_actual_dominant_completed_window(self, **_):
         self.validation_calls += 1
 
     def expected_contract_replay_endpoints(self, *, frequency, trading_day, cutoff, **_):
@@ -106,7 +106,7 @@ def inputs():
 
 def test_incomplete_trading_day_night_prefix_is_historical_only(inputs, monkeypatch):
     market, coverage = inputs
-    from app.alerts.evaluators import HtdyOriginalEvaluator
+    from app.market_data.htdy_observation import HtdyOriginalEvaluator
     monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate_first_seen", lambda *_: pytest.fail("first seen called"))
     monkeypatch.setattr(HtdyOriginalEvaluator, "evaluate_candidates", lambda *_: pytest.fail("candidate called"))
     row = audit_product(market, coverage, "ag", AT)

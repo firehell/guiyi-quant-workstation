@@ -40,7 +40,7 @@ class Host(forward.WorkstationHost):
                 "v1.2.0",
                 "b" * 40,
                 12,
-                n != "alert",
+                True,
                 CONTRACT,
                 f"com.guiyi.quant-{n}-candidate-{'a' * 32}" if n in forward.PAIR else None,
             )

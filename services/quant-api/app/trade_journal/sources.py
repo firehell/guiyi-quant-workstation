@@ -11,17 +11,12 @@ from stat import S_ISREG
 
 import psycopg
 from fastapi import HTTPException, Request
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import reference_trading, subing_portfolio
 from app.backtest_center.store import read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings
-from app.db.readonly import readonly_transaction
-from app.db.session import SessionLocal
-from app.reference_trading.models import ReferenceStream
-from app.reference_trading.planning import _CAPABILITIES
-from app.reference_trading.query import HistoricalReferenceQuery, QueryConflict
+from app.reference_trading.query import QueryConflict
 from app.simulation_center.store import read_committed_fills
 from guiyi_quant.htdy_account_execution.store import LocalStore
 from guiyi_quant.htdy_account_execution.tq_types import TqKqFill
@@ -99,30 +94,8 @@ def _paper(day, scope, native_id, contract):
     ])
 
 
-class JournalReferenceQuery(HistoricalReferenceQuery):
-    def journal_streams(self, product: str) -> list[dict[str, object]]:
-        """Available Newow stream identities for the journal's source picker."""
-        self._require_market_product(product)
-        strategies = [code for code in _CAPABILITIES if code.startswith(("newow_", "newow-"))]
-        with self._factory() as session, readonly_transaction(session, timeout_seconds=5):
-            rows = session.execute(
-                select(ReferenceStream).where(
-                    ReferenceStream.strategy_code.in_(strategies),
-                    ReferenceStream.product == product,
-                    ReferenceStream.active_revision_id.is_not(None),
-                ).order_by(
-                    ReferenceStream.strategy_code, ReferenceStream.frequency, ReferenceStream.stream_id
-                ).limit(100)
-            ).scalars()
-            return [
-                self._stream_info(row) for row in rows if self._registered(row)
-                and (row.recording_mode == "historical_replay" or row.enabled)
-            ]
-
-
 def _newow(request, day, scope, native_id, contract):
-    factory = reference_trading._bound_market_sessions(request)
-    reader = JournalReferenceQuery(factory or SessionLocal, market_scope=factory is not None)
+    reader = reference_trading._reader(request)
     if scope is None:
         if contract is None:
             return _result(scope, status="CONTRACT_REQUIRED")

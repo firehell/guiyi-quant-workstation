@@ -101,7 +101,6 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "guiyi-quant-core", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-    { name = "perk-pushplus-sdk", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "psycopg", extra = ["binary"], marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "python-dotenv", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "sqlalchemy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
@@ -117,8 +116,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "guiyi-quant-core", specifier = "==0.4.2", editable = "../../packages/quant-core" },
-    { name = "perk-pushplus-sdk", specifier = "==1.2.1" },
+    { name = "guiyi-quant-core", editable = "../../packages/quant-core" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.4" },
     { name = "python-dotenv", specifier = "==1.2.2" },
     { name = "sqlalchemy", specifier = "==2.0.51" },
@@ -132,7 +130,7 @@ dev = [{ name = "pytest", specifier = "==9.0.2" }]
 
 [[package]]
 name = "guiyi-quant-core"
-version = "0.4.2"
+version = "0.4.4"
 source = { editable = "../../packages/quant-core" }
 dependencies = [
     { name = "numpy", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
@@ -283,18 +281,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/17/ca/24c6bc92aca3d366146358e47f1d374c0e1a50763ef226fc71eff20a63fb/pandas-3.1.1.tar.gz", hash = "sha256:05fed3e3b7c99b226f160e29d7d6cb7ef39638c758cbfe42b3f24ba34f04b859", size = 5936163, upload-time = "2026-11-04T15:08:01.994Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/95/c0/6f818fd16987eba5ad77fcf8ba8a19e9cf19fad7df7f38ed61b933196d97/pandas-3.1.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:269716b079899a92953837d13ed215ef2d36dbf8dd3787faf617f1160a2f5062", size = 11189204, upload-time = "2026-11-04T15:06:17.012Z" },
-]
-
-[[package]]
-name = "perk-pushplus-sdk"
-version = "1.2.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/4b/95e12be88d892e2178075d8d4e2276c49e24bec74fbadbd58a519519d319/perk_pushplus_sdk-1.2.1.tar.gz", hash = "sha256:bde4b6aee5a692b56ca3adb71e6b5da6157385c5d5a15b1475b8195f53df3708", size = 52555, upload-time = "2026-08-18T01:12:40.928Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/28/0d/b91f161ae3ebe567dd7ddbbdde8a52400a06a1083b15412fab3dae1080a2/perk_pushplus_sdk-1.2.1-py3-none-any.whl", hash = "sha256:7656d882e1337ddbe88dfa0cdce03d26215188fb53709816c3e79867b5dc2015", size = 63258, upload-time = "2026-08-18T01:12:37.452Z" },
 ]
 
 [[package]]

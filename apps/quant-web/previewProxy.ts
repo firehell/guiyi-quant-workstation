@@ -7,7 +7,7 @@ export const STATUS_ORIGIN = 'http://127.0.0.1:8000'
 
 const candidatePaths = new Set([
   '/api/preview/identity',
-  '/api/v1/market/bars/page', '/api/v1/market/dominants', '/api/v1/market/product-directory',
+  '/api/v1/market/bars/page', '/api/v1/market/minute-session', '/api/v1/market/dominants', '/api/v1/market/product-directory',
   '/api/v1/market/research/home-overview',
   '/api/v1/market/newow/product-capabilities',
   '/api/v1/market/newow/ai-analysis',
@@ -39,7 +39,7 @@ export function previewTarget(
   if (path && (candidatePaths.has(path) || /^\/api\/v1\/market\/[a-z]{1,8}\/subing\/reference$/.test(path))) {
     return origin
   }
-  if (rawURL === '/api/runtime/health' || rawURL === '/api/alerts/current-events?limit=30') {
+  if (rawURL === '/api/runtime/health') {
     return STATUS_ORIGIN
   }
   return null
@@ -78,6 +78,6 @@ export function candidatePreviewPlugin(origin = resolveCandidateOrigin()): Plugi
 export function candidatePreviewProxy(origin = resolveCandidateOrigin()): Record<string, ProxyOptions> {
   return {
     '^/api/(preview/identity|v1/market/)': { target: origin, ws: false },
-    '^/api/(runtime/health|alerts/current-events)': { target: STATUS_ORIGIN, ws: false },
+    '^/api/(runtime/health)': { target: STATUS_ORIGIN, ws: false },
   }
 }

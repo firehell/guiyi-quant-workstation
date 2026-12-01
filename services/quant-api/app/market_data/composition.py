@@ -476,12 +476,10 @@ def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
 
                 archive_root = formal_archive_root()
                 evidence = verified_retained_cleanup(store, archive_root, day=day, products=products, now=now)
-                alert = resolve_service_binding("alert")
                 reference = resolve_service_binding("reference-worker")
-                receipt_only = (alert is not None and not alert.enabled and reference is not None and reference.enabled
-                                and all((item.root, item.commit, item.generation)
-                                        == (binding.root, binding.commit, binding.generation)
-                                        for item in (alert, reference)))
+                receipt_only = reference is not None and reference.enabled
+                if receipt_only and resolve_service_binding("reference-worker") != reference:
+                    return None
                 if evidence is None and receipt_only:
                     from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
 
@@ -551,7 +549,7 @@ def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
 
 def build_session_anchor_repair_service(session: Session) -> SessionAnchorRepairService:
     """Compose the gated one-off session-anchor repair boundary."""
-    from app.alerts.current_trading_day import (
+    from app.market_data.current_trading_day import (
         CurrentTradingDayStatus,
         resolve_current_trading_day,
     )
