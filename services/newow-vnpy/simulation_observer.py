@@ -211,12 +211,16 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
             if deadline is not None and monotonic() >= deadline:
                 code = ("NATIVE_FRONT_TIMEOUT" if not front_connected else
                         "NATIVE_LOGIN_TIMEOUT" if state.day is None else "NATIVE_READBACK_TIMEOUT")
+                if state.started is not None:
+                    writer.failed_readback(state.failure(code, datetime.now(UTC)))
                 raise ReadbackError(code)
             try:
                 message = messages.get(timeout=0.25)
             except Empty:
                 message = ()
             if overflow.is_set():
+                if state.started is not None:
+                    writer.failed_readback(state.failure("NATIVE_EVENT_OVERFLOW", datetime.now(UTC)))
                 raise ReadbackError("NATIVE_EVENT_OVERFLOW")
 
             match message:
@@ -230,6 +234,8 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                 case ("login_failed", stage, code):
                     raise ReadbackError(f"{stage} code={code if type(code) is int else 0}")
                 case ("disconnected", reason):
+                    if state.started is not None:
+                        writer.failed_readback(state.failure("NATIVE_DISCONNECTED", datetime.now(UTC)))
                     if verify:
                         raise ReadbackError(f"NATIVE_DISCONNECTED code={reason if reason is not None else 0}")
                     state.disconnect()
@@ -249,9 +255,9 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                         _query_diagnostic("response_error", request_id=reqid, native_code=code,
                                           matched=matched, last=last)
                     if matched:
+                        writer.failed_readback(state.failure("NATIVE_QUERY_FAILED", datetime.now(UTC)))
                         if verify:
                             raise ReadbackError(f"NATIVE_QUERY_FAILED section={pending[0]} code={code}")
-                        writer.status("READBACK_FAILED")
                         up_to_date = False
                         state.discard()
                         next_action = monotonic() + SAMPLE_INTERVAL
@@ -288,12 +294,15 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                             next_action = monotonic() + (VERIFY_INTERVAL if verify else SAMPLE_INTERVAL)
                         elif complete:
                             next_action = last_query + QUERY_INTERVAL
-                    except ReadbackError:
+                    except ReadbackError as exc:
+                        reason = str(exc) if str(exc) in {"SIMULATION_FILL_LINK_UNVERIFIED", "READBACK_CHANGED",
+                            "NATIVE_QUERY_FAILED", "NATIVE_FACT_CONFLICT", "RETAINED_FILL_CONFLICT",
+                            "RETAINED_ORDER_REGRESSION"} else "NATIVE_READBACK_UNVERIFIED"
+                        writer.failed_readback(state.failure(reason, datetime.now(UTC)))
                         if verify:
                             if code and type(code) is int:
                                 raise ReadbackError(f"NATIVE_QUERY_FAILED section={section} code={code}") from None
                             raise
-                        writer.status("READBACK_FAILED")
                         up_to_date = False
                         state.discard()
                         next_action = monotonic() + SAMPLE_INTERVAL
@@ -304,9 +313,9 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                 if query_diagnostics:
                     _query_diagnostic("timeout", section=state.pending[0], request_id=state.pending[1],
                                       elapsed_ms=round((monotonic() - last_query) * 1000))
+                writer.failed_readback(state.failure("NATIVE_QUERY_TIMEOUT", datetime.now(UTC)))
                 if verify:
                     raise ReadbackError(f"NATIVE_QUERY_TIMEOUT section={state.pending[0]}")
-                writer.status("READBACK_FAILED")
                 up_to_date = False
                 state.discard()
                 next_action = monotonic() + SAMPLE_INTERVAL
@@ -320,9 +329,9 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                 gateway.query(SECTIONS[len(state.rows)], state)
                 next_action = last_query + QUERY_TIMEOUT
             except ReadbackError:
+                writer.failed_readback(state.failure("NATIVE_QUERY_SUBMISSION_FAILED", datetime.now(UTC)))
                 if verify:
                     raise
-                writer.status("READBACK_FAILED")
                 up_to_date = False
                 state.discard()
                 next_action = monotonic() + SAMPLE_INTERVAL

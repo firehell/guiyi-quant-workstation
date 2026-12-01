@@ -96,7 +96,7 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
             has_column_privilege(attrelid, attnum, 'INSERT') AS can_insert
             FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
               AND attnum > 0 AND NOT attisdropped""").fetchall()
-        if ({item["attname"] for item in account_columns if item["can_update"]} != {"status", "status_at"}
+        if ({item["attname"] for item in account_columns if item["can_update"]} != {"status", "status_at", "last_readback_failure"}
                 or any(item["can_insert"] for item in account_columns)
                 or any(conn.execute("SELECT has_any_column_privilege(%s, 'UPDATE') AS allowed",
                                     (f"guiyi_simulation.{table}",)).fetchone()["allowed"]
@@ -142,6 +142,13 @@ class Writer:
             self.connection.execute(
                 """UPDATE guiyi_simulation.accounts SET status = %s, status_at = clock_timestamp()
                    WHERE alias = %s""", (status, self.alias))
+
+    def failed_readback(self, failure: dict):
+        with self.connection.transaction():
+            self.connection.execute(
+                """UPDATE guiyi_simulation.accounts SET status = 'READBACK_FAILED',
+                   status_at = clock_timestamp(), last_readback_failure = %s WHERE alias = %s""",
+                (Jsonb(failure), self.alias))
 
     def publish(self, *snapshots: dict):
         """Persist one round or a verified pair with their immutable fills atomically."""
@@ -196,6 +203,7 @@ def check_order_prefix(previous: dict, current: dict):
 def _accounts(conn, now):
     rows = conn.execute(
         """SELECT a.alias, a.deployment, a.status, a.status_at,
+                  to_jsonb(a)->'last_readback_failure' AS last_readback_failure,
                   (SELECT max(observed_at) FROM guiyi_simulation.readbacks r WHERE r.alias = a.alias) AS observed_at
            FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128"""
     ).fetchall()

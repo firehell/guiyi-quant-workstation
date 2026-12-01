@@ -50,7 +50,8 @@ export interface SimulationWorkspace {
   source: 'SIMNOW_CTP'
   status: 'AVAILABLE' | 'NOT_CONFIGURED'
   selected: string | null
-  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string }>
+  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string
+    last_readback_failure?: { generation: number; failed_at: string; missing_sections: string[]; reason: string } | null }>
   readback: {
     observed_at: string
     trading_day: string
