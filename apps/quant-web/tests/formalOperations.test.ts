@@ -2,7 +2,7 @@ import { equal, deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RuntimeHealthResponse } from '../src/api/runtime.ts'
 import { formalOperationsUrl } from '../src/utils/formalOperations.ts'
-import { alertFailureGroups, marketGapGroups } from '../src/utils/workstationHealth.ts'
+import { componentRows, marketGapGroups } from '../src/utils/workstationHealth.ts'
 
 test('only develop operations routes go to the fixed formal origin', () => {
   equal(formalOperationsUrl('develop', 'operations'), 'http://localhost:5173/workstation')
@@ -13,7 +13,7 @@ test('only develop operations routes go to the fixed formal origin', () => {
   equal(formalOperationsUrl('candidate-preview', 'system'), undefined)
 })
 
-test('market gaps and alert failures retain their separate evidence', () => {
+test('market gaps retain their coordinates and retired alert records stay out of operations', () => {
   const first = '2026-11-27T13:01:00Z'
   const second = '2026-11-30T01:01:00Z'
   const snapshot = { components: {
@@ -29,7 +29,7 @@ test('market gaps and alert failures retain their separate evidence', () => {
     } },
   } } as unknown as RuntimeHealthResponse
   deepEqual(marketGapGroups(snapshot), [[first, 2], [second, 1]])
-  deepEqual(alertFailureGroups(snapshot), [{ rule: 'subing', period: '5m', code: 'MARKET_READ_WINDOW_INCOMPLETE', count: 2 }])
+  equal(componentRows(snapshot).some(row => String(row.key) === 'alert'), false)
 })
 
 test('quality jump preserves only the source coordinates on the fixed formal origin', () => {
