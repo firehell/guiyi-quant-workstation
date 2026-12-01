@@ -81,6 +81,9 @@ const EXPECTED_FORMULAS: Record<NewowProductStrategy, readonly string[]> = {
   oscillation: ['newow_hhv_llv_channel_page_v1', 'newow_oscillation_trueup_kernel111_v1'],
   main_rise: ['newow_buy_d456_page_v1', 'newow_escape_d123_page_v2', 'newow_magic11_page_v1', 'newow_main_rise_j_reduce_page_v1', 'newow_main_rise_ma35_ma45_page_v1'],
 }
+function expectedProductFormulas(strategy: NewowProductStrategy, gapFill: boolean): readonly string[] {
+  return gapFill ? [...EXPECTED_FORMULAS[strategy], GAP_FILL_FORMULA].sort() : EXPECTED_FORMULAS[strategy]
+}
 const DECIMAL = /^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 const HASH = /^[0-9a-f]{64}$/
 
@@ -246,7 +249,7 @@ function normalizeWireIdentity(
   const profileId = text(value.profile_id, `${field}.profile_id`)
   const formulaVersions = stringArray(value.formula_versions, `${field}.formula_versions`)
   const gapFill = strategy !== 'oscillation' && formulaVersions.includes(GAP_FILL_FORMULA)
-  const expectedFormulas = gapFill ? [...EXPECTED_FORMULAS[strategy], GAP_FILL_FORMULA].sort() : EXPECTED_FORMULAS[strategy]
+  const expectedFormulas = expectedProductFormulas(strategy, gapFill)
   requireExact(profileId, `newow_product_${strategy}_${frequency}_${strategy === 'oscillation' || gapFill ? 'v2' : 'v1'}`, `${field}.profile_id`)
   if (!sameStrings(formulaVersions, expectedFormulas)) throw new Error(`${field}.formula_versions is invalid or out of order`)
   const policy = Object.prototype.hasOwnProperty.call(value, 'input_quality_policy')
@@ -1273,7 +1276,13 @@ function normalizeDailyWeeklyPath(payload: unknown, meta: NewowProductMeta, cd: 
     if (status==='unavailable' && available.length) throw new Error(`${name}.unavailable must not have prices`)
     if (status!=='unavailable' && !current) throw new Error(`${name}.current missing`)
     if (status==='ready' && (!target || active && !cost)) throw new Error(`${name}.ready missing source`)
-    if (status!=='unavailable') exactStringArray(versions,EXPECTED_FORMULAS.trend,`${name}.formula_versions`)
+    if (status !== 'unavailable') {
+      const factVersions = fact?.formula_versions === undefined ? [] : stringArray(fact.formula_versions, `${name}.fact.formula_versions`)
+      const gapFill = factVersions.includes(GAP_FILL_FORMULA)
+      const expectedFormulas = expectedProductFormulas('trend', gapFill)
+      if (factVersions.length > 0) exactStringArray(factVersions, expectedFormulas, `${name}.fact.formula_versions`)
+      exactStringArray(versions, expectedFormulas, `${name}.formula_versions`)
+    }
     return {frequency,state,status,cost,current,target,reason:row.reason as string|null,formula_versions:versions}
   })
   return {version:value.version as string,as_of:meta.as_of,page_parity:true,executable:false,source_note:value.source_note as string,periods,...(value.history == null ? {} : {history:normalizeHistoricalPath(value.history,meta,prices,cd)})}
