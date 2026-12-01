@@ -1,4 +1,5 @@
 """Describe closed Plus trades against the completed daily and weekly Newow states at BUILD."""
+from bisect import bisect_left
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -10,26 +11,17 @@ from sqlalchemy.orm import sessionmaker
 from app.db.readonly import readonly_transaction
 from app.market_data.composition import build_market_data_service
 from app.market_data.market_data_service import MarketDataError
-from app.market_data.newow.market_reference_after_close import latest_reference
+from app.reference_trading.historical_refresh import canonical_newow_history_identity
+from app.reference_trading.snapshot_observations import observed_snapshots
 from app.reference_trading.query import HistoricalReferenceQuery, QueryConflict
 from .inputs import ResearchError, trade_summary
 
 
-def archive_features(factory, product, frequency, since, through):
-    ref = latest_reference(product, "trend", frequency, session_factory=factory)
+def archive_features(reader, ref, product, frequency, since, through):
     frames = defaultdict(list)
-    if not ref:
-        return frames
-    reader = HistoricalReferenceQuery(factory, market_scope=True)
-    end = date.fromisoformat(ref["through"])
-    page = reader.trades(ref["stream_id"], since=end, through=end, cutoff=ref["cutoff"], limit=1)
-    if (page["revision_id"], page["seq"]) != (ref["revision_id"], ref["seq"]):
-        raise ResearchError("REFERENCE_SNAPSHOT_CHANGED")
-    last = min(end, through)
-    if since > last:
-        return frames
-    points = reader.presentation_facts(ref["stream_id"], since=since, through=last, cutoff=ref["cutoff"],
-                                       snapshot_token=page["snapshot"], kinds=("indicator",), max_points=8000)
+    token = reader.observed_history_token(ref["stream_id"], ref["revision_id"], ref["seq"], end=through, cutoff=ref["cutoff"])
+    points = reader.presentation_facts(ref["stream_id"], since=since, through=through, cutoff=ref["cutoff"],
+                                       snapshot_token=token, kinds=("indicator",), max_points=8000)
     for point in points["indicator"]:
         v = point["value"]
         if (v.get("version") == "newow_bar_state_v1" and v.get("strategy") == "trend"
@@ -38,7 +30,7 @@ def archive_features(factory, product, frequency, since, through):
                 "contract": v["physical_contract"], "state": v["main_state"], "availability": v["availability"]["status"],
                 "bar_end": v["bar_end"], "source_hash": v["source_bar_sha256"], "segment": v["segment_id"],
                 "revision": ref["revision_id"], "stream_id": ref["stream_id"], "seq": ref["seq"],
-                "formula_versions": point["formula_versions"], "archive_computed_at": ref["computed_at"].isoformat(),
+                "formula_versions": point["formula_versions"], "archive_observed_at": ref["observed_at"].isoformat(),
             })
     return frames
 
@@ -55,14 +47,32 @@ def add_alignment(db, publication, analysis):
         # Use the prior trading week even across long exchange holidays.
         previous_week_day = market.previous_trading_day(product, since - timedelta(days=since.weekday()))
     first = previous_week_day - timedelta(days=previous_week_day.weekday())
-    index = {}
+    builds = [datetime.fromisoformat(row["signal_available_at"]) for row in publication["report"]["attempts"]
+              if row.get("action") == "BUILD"]
+    reader = HistoricalReferenceQuery(factory, market_scope=True)
+    timelines = {}
     for freq in ("1d", "1w"):
+        stream = canonical_newow_history_identity(product, "trend", freq).stream_id
+        observations = observed_snapshots(factory, stream, min(builds), max(builds)) if builds else []
+        timelines[freq] = ([r["observed_at"] for r in observations], observations)
+
+    @lru_cache(maxsize=32)
+    def snapshot_frames(freq, index):
+        ref = timelines[freq][1][index]
         try:
-            index[freq] = archive_features(factory, product, freq, first, through)
+            return archive_features(reader, ref, product, freq, first, through)
         except QueryConflict as exc:
-            if exc.code not in {"NOT_BUILT", "PRESENTATION_NOT_MATERIALIZED"}:
-                raise ResearchError(exc.code) from None
-            index[freq] = {}
+            if exc.code in {"PRESENTATION_NOT_MATERIALIZED", "SNAPSHOT_INVALIDATED", "SNAPSHOT_NOT_FOUND"}:
+                return {}
+            raise ResearchError(exc.code) from None
+
+    def rows_at(freq, endpoint_day, build_at):
+        instants, _ = timelines[freq]
+        index = bisect_left(instants, build_at) - 1
+        if index < 0 or (index > 0 and instants[index - 1] == instants[index]):
+            return None
+        return snapshot_frames(freq, index).get(endpoint_day.isoformat(), [])
+
     with readonly_transaction(db, timeout_seconds=20):
         market = build_market_data_service(db)
 
@@ -89,10 +99,10 @@ def add_alignment(db, publication, analysis):
                 week = week_clock(prior - timedelta(days=prior.weekday()), day)
             return {"1d": (daily, day_clock(daily)), "1w": week}
 
-        classify(publication, analysis, index, feature_clocks)
+        classify(publication, analysis, rows_at, feature_clocks)
 
 
-def classify(publication, analysis, index, clocks):
+def classify(publication, analysis, rows_at, clocks):
     report = publication["report"]
     attempts = defaultdict(list)
     for row in report["attempts"]:
@@ -131,7 +141,10 @@ def classify(publication, analysis, index, clocks):
                 cutoffs = {}
                 reasons.append(exc.code)
             for frequency, endpoint in cutoffs.items():
-                rows = index[frequency].get(endpoint[0].isoformat(), []) if endpoint else []
+                rows = rows_at(frequency, endpoint[0], at) if endpoint else []
+                if rows is None:
+                    reasons.append(f"{frequency}_AS_OF_REVISION_UNVERIFIED")
+                    continue
                 matching = [fact for fact in rows if fact["contract"] == contract]
                 if rows and not matching:
                     reasons.append(f"{frequency}_CONTRACT_MISMATCH")
@@ -146,7 +159,7 @@ def classify(publication, analysis, index, clocks):
                     reasons.append(f"{frequency}_STATE_UNVERIFIED")
                     continue
                 try:
-                    archived = datetime.fromisoformat(fact["archive_computed_at"])
+                    archived = datetime.fromisoformat(fact["archive_observed_at"])
                     if archived.utcoffset() is None or archived >= at:
                         raise ValueError
                 except (KeyError, TypeError, ValueError):
@@ -164,7 +177,7 @@ def classify(publication, analysis, index, clocks):
                 counterexamples.append(trade["trade_id"])
         analysis["samples"].append(sample)
     used = sum(map(len, groups.values()))
-    analysis["alignment"] = {"method": "newow_build_completed_dw_long_v2", "closed": analysis["trades"]["closed"],
+    analysis["alignment"] = {"method": "newow_build_completed_dw_long_v3", "closed": analysis["trades"]["closed"],
                              "used": used, "excluded": analysis["trades"]["closed"] - used,
                              "reasons": dict(exclusions), "groups": {g: trade_summary(v) for g,v in groups.items()},
                              "knowledge_clock": "completed_session_and_archived_revision_strict_before_build",

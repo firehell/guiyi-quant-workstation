@@ -524,7 +524,7 @@ async function cancel() {
             <p v-if="result.alignment_origin">样本外第 {{ result.alignment_origin.fold }} 折 ·
               <RouterLink :to="{ name: 'statistics-research', params: {taskId: result.alignment_origin.task_id} }">回查原分组研究</RouterLink>
               · <RouterLink :to="{name: 'backtests', query: { view: 'validation', experiment: result.alignment_origin.experiment_id }}">回查实验切分与成员</RouterLink></p>
-            <p>历史描述统计按交易时段收盘和固定的归档修订重建；每笔样本保留特征可用时刻与归档计算时间。</p>
+            <p>历史描述统计按交易时段收盘和固定的归档修订重建；每笔样本保留特征可用时刻与归档发布时间的读回凭据。</p>
             <p>已平交易 {{ result.alignment.closed }} 笔，可分类 {{ result.alignment.used }} 笔，排除 {{ result.alignment.excluded }} 笔。</p>
             <p v-for="(group, key) in result.alignment.groups" :key="key">
               <button @click="chooseGroup(String(key))">{{ groupNames[key] }}</button> · {{ group.closed }} 笔 · 净盈亏 {{ group.net_closed_pnl }} 元
@@ -599,7 +599,7 @@ async function cancel() {
             <p v-if="result.experiment_plan">候选延迟 {{ result.experiment_plan.delays.join('、') }} 分钟 · 计划 Run 上限 {{ result.policy.total_native_run_limit }}</p>
             <template v-if="result.alignment">
               <p>训练窗口 {{ result.source.start }} 至 {{ result.source.end }}，沿用原策略、物理合约和费用。预算 2 个 Run（训练、测试各 1 个）。测试按 BUILD 当时日周均持多与其余可分类交易比较净盈亏。</p>
-              <p v-if="!result.source.run_binding || result.alignment.method !== 'newow_build_completed_dw_long_v2'">
+              <p v-if="!result.source.run_binding || result.alignment.method !== 'newow_build_completed_dw_long_v3'">
                 旧报告缺少本轮实验所需的来源或时点依据。</p>
               <p v-else-if="!result.alignment.groups.alignment_long?.closed || !result.alignment.groups.alignment_other?.closed">
                 可核验的对照组不足，保留方案说明。</p>

@@ -132,6 +132,28 @@ def test_web_selection_reads_only_the_latest_committed_historical_reference(monk
     assert result["cutoff"] == fixtures.AT
     assert result["through"] == "2026-09-19"
 
+    from app.reference_trading.query import HistoricalReferenceQuery
+    from app.reference_trading.snapshot_observations import observed_snapshots, record_observation
+    from tests.reference_trading.test_repository_snapshots import _close_batch
+
+    record_observation(factory, result)
+    build_at = datetime.now(UTC)
+    record_observation(factory, result)
+    token, _ = repository.load_checkpoint(stream.stream_id, revision)
+    closed = repository.commit_batch(token, _close_batch(repository, stream, revision, manifest, token))
+    later = latest_reference("rb", "trend", "1d", session_factory=factory)
+    record_observation(factory, later)
+    history = observed_snapshots(factory, stream.stream_id, build_at, build_at)
+    assert [item["seq"] for item in history] == [opened.seq]
+    boundary = history[0]["observed_at"]
+    assert observed_snapshots(factory, stream.stream_id, boundary, boundary) == []
+    assert [item["seq"] for item in observed_snapshots(factory, stream.stream_id, build_at, datetime.now(UTC))] == [
+        opened.seq, closed.seq]
+    reader = HistoricalReferenceQuery(factory, market_scope=True)
+    old = history[0]
+    encoded = reader.observed_history_token(stream.stream_id, revision, old["seq"], end=DAY, cutoff=old["cutoff"])
+    assert encoded and old["seq"] != later["seq"]
+
 
 def test_reference_routes_use_the_requests_bound_sandbox_factory(tmp_path, monkeypatch):
     from fastapi import FastAPI

@@ -16,6 +16,7 @@ from app.market_data.live_recovery_guard import _file_guard
 from app.market_data.market_archive import MarketArchiveReceipt
 from app.market_data.newow.market_reference_after_close import latest_reference
 from app.market_data.newow.product_service import AuxiliaryComponent, ProductSection
+from app.reference_trading.snapshot_observations import record_observation
 from app.reference_trading.recording_scope import FREQUENCIES, STRATEGIES
 
 
@@ -172,6 +173,8 @@ def materialize_sections(
                             reference = latest_reference(product, strategy, frequency, session_factory=session_factory)
                             if reference is None or reference["cutoff"] > receipt.finished_at:
                                 continue
+                            if formal and strategy == "trend" and frequency in ("1d", "1w"):
+                                record_observation(session_factory, reference)
                             if formal:
                                 reference = {**reference, "receipt": receipt.identity}
                             if _load(sandbox, reference) is None:

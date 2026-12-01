@@ -1384,11 +1384,12 @@ class ReferenceRepository:
         code: str,
         *, expected_checkpoint: CheckpointToken | None = None,
     ) -> None:
+        publication_observation = code == "PUBLISHED_HISTORY_SNAPSHOT_OBSERVED"
         source_reverification = code == "CANONICAL_INPUTS_REVERIFIED"
         if source_reverification != (expected_checkpoint is not None):
             raise RepositoryConflict("SOURCE_VERIFICATION_CHECKPOINT_REQUIRED")
         with self._session_factory() as session, session.begin():
-            if source_reverification:
+            if source_reverification or publication_observation:
                 stream = session.execute(select(ReferenceStream).where(
                     ReferenceStream.stream_id == stream_id,
                 ).with_for_update()).scalar_one_or_none()
@@ -1433,6 +1434,13 @@ class ReferenceRepository:
                                  and existing.expected_seq == expected_checkpoint.seq))):
                     return
                 raise RepositoryConflict("BATCH_CONTENT_CONFLICT")
+            if publication_observation and (
+                stream is None or stream.recording_mode != "historical_replay"
+                or stream.active_revision_id != revision_id or revision.status != "active"
+                or stream.latest_seq != revision.last_seq or stream.health != "READY"
+                or evidence != {"seq": revision.last_seq} or batch_key != f"published-history:{revision.last_seq}"
+            ):
+                raise RepositoryConflict("STALE_CHECKPOINT")
             if source_reverification:
                 if (stream is None or not isinstance(expected_checkpoint, CheckpointToken)
                         or not isinstance(record, dict)):
