@@ -105,6 +105,10 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 
 ## 按服务连续交接
 
+工作站始终按[发布规则](../AGENTS.md#工作站发布)交付整套应用并锁定全部组件版本。
+按服务与休市整组入口决定本机交接范围和时机。可盘中交接的应用更新只交接受影响的服务。
+该批涉及须休市的变更时，应用随休市窗口整组切换。
+
 新增稳定目录 `~/Library/Application Support/GuiyiQuant/service-bindings.json` 是启用新拓扑后的唯一身份入口。
 每项固定 exact annotated tag、commit、发布根、代次、启用状态、合同内容指纹及实际 launchd label。
 共享 `run-local-service.sh` 只做稳定分派，业务 launcher 保留在各自发布树。普通发布不覆盖共享分派器。
