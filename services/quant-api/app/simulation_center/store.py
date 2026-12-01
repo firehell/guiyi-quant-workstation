@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import re
 
 import psycopg
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -60,14 +61,17 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
         reader.read_only = True
         reader_identity = reader.execute(identity_sql).fetchone()
         for table in ("accounts", "readbacks", "fills"):
-            columns = {"accounts": ("alias", "deployment", "status", "status_at"),
+            columns = {"accounts": ("alias", "deployment", "status", "status_at", "last_readback_failure"),
                        "readbacks": ("alias", "observed_at", "facts"),
                        "fills": ("alias", "native_id", "occurred_at", "facts")}[table]
             qualified = f"guiyi_simulation.{table}"
-            allowed = reader.execute("""SELECT bool_and(has_column_privilege(%s, name, 'SELECT')) AS readable,
+            allowed = reader.execute("""SELECT bool_and(COALESCE(has_column_privilege(%s, attribute.attnum, 'SELECT'), false)) AS readable,
                 NOT (has_any_column_privilege(%s, 'INSERT, UPDATE') OR
                      has_table_privilege(%s, 'DELETE, TRUNCATE, TRIGGER')) AS readonly
-                FROM unnest(%s::text[]) AS name""", (qualified, qualified, qualified, list(columns))).fetchone()
+                FROM unnest(%s::text[]) AS name LEFT JOIN pg_attribute attribute
+                  ON attribute.attrelid = %s::regclass AND attribute.attname = name
+                  AND attribute.attnum > 0 AND NOT attribute.attisdropped""",
+                (qualified, qualified, qualified, list(columns), qualified)).fetchone()
             if not allowed or not allowed["readable"] or not allowed["readonly"]:
                 raise ReadbackError("SIMULATION_READER_GRANTS_UNPROVEN")
     with connect(dsn) as conn:
@@ -201,11 +205,16 @@ def check_order_prefix(previous: dict, current: dict):
 
 
 def _accounts(conn, now):
+    diagnostic = conn.execute("""SELECT EXISTS (
+        SELECT 1 FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
+        AND attname = 'last_readback_failure' AND attnum > 0 AND NOT attisdropped
+    ) AS present""").fetchone()
+    failure = sql.SQL("a.last_readback_failure" if diagnostic["present"] else "NULL::jsonb")
     rows = conn.execute(
-        """SELECT a.alias, a.deployment, a.status, a.status_at,
-                  to_jsonb(a)->'last_readback_failure' AS last_readback_failure,
+        sql.SQL("""SELECT a.alias, a.deployment, a.status, a.status_at,
+                  {} AS last_readback_failure,
                   (SELECT max(observed_at) FROM guiyi_simulation.readbacks r WHERE r.alias = a.alias) AS observed_at
-           FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128"""
+           FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128""").format(failure)
     ).fetchall()
     return [
         {**row, "status": "STALE" if row["status"] != "REGISTERED" and now - row["status_at"] > MAX_READ_AGE
