@@ -59,7 +59,7 @@ Web API 通过只读事务查询数据库，连接柜台由宿主负责。
 `--observe --verify --query-diagnostics`。诊断只含请求序号、段名、原生返回码、回包匹配、末包和耗时。
 正式观察器使用已有账户登记，只更新 `accounts.status`、`accounts.status_at`、`accounts.last_readback_failure`，并追加 `readbacks` 和 `fills`。
 
-已有专库切换新版观察器前，以库管理员执行 [读回诊断增量](simulation_readback_failure.sql)，将 psql 变量 `writer_role` 绑定到现行专用观察器角色，并重新执行原生预检。失败记录仅保存段名、代次、时钟及诊断码。
+已有专库切换新版观察器前，以库管理员执行 [读回诊断增量](simulation_readback_failure.sql)，将 psql 变量 `writer_role` 绑定到现行专用观察器角色，`reader_role` 绑定到工作站只读角色，并重新执行原生预检。失败记录仅保存段名、代次、时钟及诊断码。
 
 从已构建的发布根执行，`$SDK_PYTHON` 指向锁定的原生 SDK，私有文件与目录使用实际绝对路径。
 
