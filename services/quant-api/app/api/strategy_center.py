@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.db.session import SessionLocal
 from app.market_data.market_foundation_scope import formal_tick_requested
 from app.services.newow_reference_mode import market_reference_receipts_only
-from app.strategy_center import htdy, newow, subing
+from app.strategy_center import bd, htdy, newow, subing
 from app.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
 from app.strategy_center.reads import DomainReads, projection
 
@@ -40,6 +40,7 @@ def _newow(request):
 def _runtime_readers(request) -> dict[str, tuple[str, Callable]]:
     return {
         "newow": (newow.RUNTIME, _newow(request).runtime),
+        "bd": (bd.SOURCE, bd.research_only),
         "htdy": (htdy.SOURCE, htdy.runtime),
         "subing": (subing.SOURCE, subing.runtime),
     }
@@ -68,6 +69,8 @@ def detail(request: Request, strategy_id: str):
                 value = projection(newow.CAPABILITY, "UNAVAILABLE", diagnostic="NEWOW_CAPABILITY_UNAVAILABLE")
         case "htdy":
             value = htdy.overview()
+        case "bd":
+            value = bd.overview()
         case "subing":
             value = subing.overview()
     return {"version": VERSION, "strategy": strategy, **value}
@@ -97,6 +100,9 @@ async def _resource(request, strategy, product, frequency, resource):
         source = newow.BINDINGS if resource == "bindings" else newow.EVIDENCE
         return await _reads.run(strategy.domain, source, _selected, _newow(request),
                                 strategy, product, frequency, resource)
+    if strategy.domain == "bd":
+        read = bd.evidence if resource == "evidence" else bd.research_only
+        return await _reads.run("bd", bd.SOURCE, read)
     adapter = htdy if strategy.domain == "htdy" else subing
     return await _reads.run(strategy.domain, adapter.SOURCE, getattr(adapter, resource))
 

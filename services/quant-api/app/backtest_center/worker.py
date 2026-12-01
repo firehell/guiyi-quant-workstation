@@ -18,8 +18,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 
+from guiyi_quant import bd_strategy
+
+from .bd_inputs import TERMS_PATH
 from .errors import ExpiryInterrupted
-from .contracts import EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
+from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
 from .codec import digest, encode
 from .plus_bundle_access import bundle_access
 from .provenance import code_digest
@@ -47,6 +50,7 @@ class Settings:
     bundle: Path | None
     revision: str | None = None
     cost_profile: Path | None = None
+    bd_cost_profile: Path = TERMS_PATH
 
     @classmethod
     def local(cls):
@@ -60,9 +64,10 @@ class Settings:
             Path(bundle).expanduser() if bundle else None,
             os.getenv("GUIYI_BACKTEST_CODE_REVISION"),
             Path(costs).expanduser() if costs else None,
+            Path(os.getenv("GUIYI_BACKTEST_BD_COST_PROFILE", TERMS_PATH)).expanduser(),
         )
 
-    def code_identity(self) -> dict:
+    def code_identity(self, strategy_id="newow_trend") -> dict:
         revision = self.revision
         if revision is None and (_ROOT / ".git").exists():
             try:
@@ -74,13 +79,18 @@ class Settings:
                 pass
         if not revision or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
             raise BacktestError("BACKTEST_CODE_REVISION_UNAVAILABLE")
-        return {"code_revision": revision, "code_sha256": code_digest()}
+        return {"code_revision": revision, "code_sha256": code_digest(strategy_id)}
 
     def bundle_path(self) -> Path | None:
         path = self.bundle
         if path and (path / "bundle").is_dir() and not (path / "h5").is_dir():
             return path / "bundle"
         return path
+
+    def costs_for(self, contract: str) -> Path | None:
+        if contract.rstrip("0123456789") in {"RB", "I"}:
+            return self.bd_cost_profile
+        return self.cost_profile
 
     def bundle_signature(self, contract: str) -> str | None:
         bundle = self.bundle_path()
@@ -89,8 +99,8 @@ class Settings:
         from .plus_inputs import BASE_FILES
 
         paths = [(name, bundle / name) for name in (*BASE_FILES, f"h5/future/{contract}.h5")]
-        if self.cost_profile:
-            paths.append(("dated_cost_profile", self.cost_profile))
+        if costs := self.costs_for(contract):
+            paths.append(("dated_cost_profile", costs))
         identities = []
         for label, path in paths:
             try:
@@ -103,7 +113,7 @@ class Settings:
 
     def submission(self, config: dict) -> dict:
         try:
-            code = self.code_identity()
+            code = self.code_identity(config["strategy_id"])
         except BacktestError:
             code = {}
         return {**code, "bundle_signature": self.bundle_signature(config["contract"])}
@@ -145,21 +155,59 @@ def _result(data: dict, run_id: str, snapshot: dict) -> dict:
     return result
 
 
+def _bd_expiry_lots(evidence, snapshot, mark, entry, pnl):
+    from .plus_reconcile import money
+
+    lots = evidence["lots"]
+    if not isinstance(lots, list) or not lots:
+        raise ValueError
+    qty, basis, signed_profit = 0, Decimal(0), Decimal(0)
+    seen = set()
+    timestamps = []
+    side = 1 if evidence["direction"] == "LONG" else -1
+    for lot in lots:
+        key = lot["native_entry_id"]
+        n = lot["quantity"]
+        price = Decimal(lot["entry_price"])
+        entered = datetime.fromisoformat(lot["entry_at"])
+        if (not isinstance(key, str) or not key or key in seen or type(n) is not int or n <= 0
+                or not price.is_finite() or price <= 0 or lot["sleeve"] not in ("core", "tactical")
+                or entered.utcoffset() is None or entered >= datetime.fromisoformat(evidence["marked_at"])
+                or lot["status"] != "OPEN" or any(lot[field] != evidence[field]
+                                                   for field in ("contract", "direction", "mark_price", "marked_at"))):
+            raise ValueError
+        expected = (mark - price) * side * n * snapshot["contract_multiplier"]
+        if Decimal(lot["unrealized_pnl"]) != expected:
+            raise ValueError
+        timestamps.append(entered)
+        seen.add(key)
+        qty += n
+        basis += price * n
+        signed_profit += expected
+    if (qty != evidence["quantity"] or money(basis / qty) != entry or pnl != signed_profit
+            or min(timestamps) != datetime.fromisoformat(evidence["entry_at"])):
+        raise ValueError
+
+
 def _interruption(data: dict, run_id: str, snapshot: dict | None):
     evidence = data["interruption"]
     try:
         if snapshot is None or data.get("run_id") != run_id or data.get("snapshot_sha256") != digest(snapshot):
             raise ValueError
-        if set(evidence) != {
+        is_bd = snapshot.get("execution_policy") == BD_EXECUTION_POLICY
+        fields = {
             "status", "contract", "trading_day", "marked_at", "mark_price",
             "quantity", "direction", "entry_at", "entry_price", "unrealized_pnl",
-        }:
+        }
+        if set(evidence) != (fields | {"lots"} if is_bd else fields):
             raise ValueError
         if (
             evidence["status"] != "ROLLOVER_INTERRUPTED" or evidence["contract"] != snapshot["physical_contract"]
             or evidence["trading_day"] != snapshot["contract_expiry"]
             or evidence["trading_day"] not in snapshot["evaluation_trading_days"]
-            or evidence["direction"] != "LONG" or type(evidence["quantity"]) is not int or evidence["quantity"] != 1
+            or evidence["direction"] not in ("LONG", "SHORT")
+            or type(evidence["quantity"]) is not int or evidence["quantity"] < 1
+            or not is_bd and (evidence["quantity"] != 1 or evidence["direction"] != "LONG")
         ):
             raise ValueError
         marked, entered = (datetime.fromisoformat(evidence[k]) for k in ("marked_at", "entry_at"))
@@ -167,8 +215,11 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
                 or marked.date().isoformat() != evidence["trading_day"]):
             raise ValueError
         mark, entry, pnl = (Decimal(evidence[k]) for k in ("mark_price", "entry_price", "unrealized_pnl"))
-        if (not all(value.is_finite() for value in (mark, entry, pnl)) or min(mark, entry) <= 0
-                or pnl != (mark - entry) * snapshot["contract_multiplier"]):
+        if not all(value.is_finite() for value in (mark, entry, pnl)) or min(mark, entry) <= 0:
+            raise ValueError
+        if is_bd:
+            _bd_expiry_lots(evidence, snapshot, mark, entry, pnl)
+        elif pnl != (mark - entry) * snapshot["contract_multiplier"]:
             raise ValueError
         return evidence
     except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
@@ -309,7 +360,7 @@ class Worker:
             raise BacktestError("PLUS_PYTHON_UNAVAILABLE")
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
-        identity = self.settings.code_identity()
+        identity = self.settings.code_identity(config.strategy_id)
         submitted = run["submission_identity"]
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
@@ -331,9 +382,12 @@ class Worker:
 
         with TemporaryDirectory(prefix="plus-", dir=self.store.path.parent) as temp:
             scratch = Path(temp)
+            bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
+            costs = self.settings.costs_for(config.contract)
             request = {"run_id": run_id, "config": run["config"], "expected": expected, "identity": identity,
-                       "execution_policy": EXECUTION_POLICY, "research_profile_id": RESEARCH_PROFILE,
-                       "cost_profile": str(self.settings.cost_profile) if self.settings.cost_profile else None}
+                       "execution_policy": BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY,
+                       "research_profile_id": bd_strategy.PROFILE_ID if bd_run else RESEARCH_PROFILE,
+                       "cost_profile": str(costs) if costs else None}
             (scratch / "request.json").write_text(encode(request))
             if continuation is not None:
                 encoded = encode(continuation)
@@ -366,6 +420,8 @@ class Worker:
             self.store.phase(run_id, "PUBLISHING")
             checkpoint = None
             if (scratch / "checkpoint.json").is_file():
+                if bd_run:
+                    raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
                 content = _read(scratch / "checkpoint.json", _MAX_CHECKPOINT_BYTES)
                 if content.get("through") != result["equity"][-1].get("trading_day") or "hmac" in content:
                     raise BacktestError("BACKTEST_CHECKPOINT_INVALID")

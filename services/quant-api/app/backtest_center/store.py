@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
+
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .plus_bundle_access import bundle_access
@@ -302,6 +304,8 @@ class RunStore:
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             config = json.loads(source["config"])
+            if config["strategy_id"] == BD_STRATEGY:
+                raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
             if end <= date.fromisoformat(config["end"]):
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
             try:
@@ -614,7 +618,8 @@ def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | No
             FROM bt_runs runs
             JOIN bt_rows trades ON trades.run_id=runs.run_id AND trades.kind='trades'
             JOIN json_each(runs.report, '$.native_fills') fills
-                ON json_extract(fills.value, '$.native_trade_id')=trades.identity
+                ON json_extract(fills.value, '$.native_trade_id')=
+                COALESCE(json_extract(trades.payload, '$.native_entry_id'), trades.identity)
             WHERE runs.run_id=? AND runs.status='SUCCEEDED'
                 AND json_extract(fills.value, '$.trading_day')=?
                 AND (? IS NULL OR trades.identity=?)

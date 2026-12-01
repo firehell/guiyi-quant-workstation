@@ -218,7 +218,10 @@ def test_backtest_owned_read_uses_native_trading_day_and_keeps_immutable_records
         """, (json.dumps({"native_fills": [{"native_trade_id": "fill-x", "trading_day": DAY}]}),))
         db.execute("INSERT INTO bt_rows VALUES ('run-x','trades',1,'fill-x',?)",
                    (json.dumps({"trade_id": "fill-x", "entry_at": "2026-11-27T21:00:00+08:00"}),))
+        db.execute("INSERT INTO bt_rows VALUES ('run-x','trades',2,'fill-x-exit-a',?)",
+                   (json.dumps({"trade_id": "fill-x-exit-a", "native_entry_id": "fill-x"}),))
     before = path.read_bytes()
+    assert read_published_trades(path, "run-x", date.fromisoformat(DAY), "fill-x-exit-a")[0]["trade_id"] == "fill-x-exit-a"
     assert read_published_trades(path, "run-x", date.fromisoformat(DAY), "fill-x")[0]["trade_id"] == "fill-x"
     assert read_published_trades(path, "run-x", date(2026, 11, 27), "fill-x") == []
     assert read_published_runs(path, date.fromisoformat(DAY), "RB2701") == [("run-x", "example")]

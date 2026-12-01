@@ -170,7 +170,10 @@ def test_publication_is_all_or_nothing_and_no_redispatch_after_unknown(store, mo
 
 
 def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store):
-    assert len(client.get("/api/v1/backtests/eligibility").json()["items"]) == 6
+    items = client.get("/api/v1/backtests/eligibility").json()["items"]
+    assert len({item["strategy_id"] for item in items}) == 7
+    assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
+            if x["strategy_id"] == "bd_dual_tranche"] == [("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE")]
     assert client.put("/api/v1/backtests/templates/fu", json={"name": "原", "config": CONFIG},
                       headers={"Origin": "http://127.0.0.1:5175"}).status_code == 200
     original = client.post("/api/v1/backtests/runs", json={"config": CONFIG, "request_key": "first"}).json()
@@ -245,7 +248,7 @@ serialized = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
 }}))
 """)
     monkeypatch.setattr("app.backtest_center.worker._ENTRY", entry)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     worker = Worker(Settings(store.path, Path(sys.executable), tmp_path), store)
     store.submit("process", CONFIG)
     run = store.claim()
@@ -272,6 +275,52 @@ def test_delay_parameter_is_named_and_bounded(client, store):
     assert admission_code(unsupported) == "STRATEGY_PARAMETERS_UNSUPPORTED"
 
 
+def test_bd_config_pins_strategy_scope_and_rejects_incremental(client):
+    from app.backtest_center.contracts import RunConfig, admission_code
+
+    config = dict(CONFIG, strategy_id="bd_dual_tranche", product="i", contract="I2605", signal_frequency="30m")
+    response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": "bd-independent"})
+    assert response.status_code == 202
+    run = response.json()
+    assert run["config"]["formula_version"] == "bd_dual_tranche_30m_v1"
+    assert run["config"]["profile_id"] == "bd_lecture_research_v1"
+    assert admission_code(RunConfig.model_validate(config)) == "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
+    assert admission_code(RunConfig.model_validate(dict(config, product="rb", contract="RB2605"))) is None
+    for override, diagnostic in (
+        ({"signal_frequency": "5m"}, "STRATEGY_COMBINATION_UNVERIFIED"),
+        ({"product": "fu", "contract": "FU2603"}, "STRATEGY_COMBINATION_UNVERIFIED"),
+        ({"profile_id": "unverified"}, "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"),
+        ({"parameters": {"execution_delay_minutes": 1}}, "STRATEGY_PARAMETERS_UNSUPPORTED"),
+    ):
+        assert admission_code(RunConfig.model_validate({**config, **override})) == diagnostic
+    error = client.post(f"/api/v1/backtests/runs/{run['run_id']}/extend",
+                        json={"end": "2026-01-10", "request_key": "bd-extend"})
+    assert error.json()["detail"]["code"] == "BD_INCREMENTAL_UNSUPPORTED"
+
+
+def test_bd_rollover_requires_every_open_lot_to_reconcile():
+    from app.backtest_center.codec import digest
+    from app.backtest_center.contracts import BD_EXECUTION_POLICY
+    from app.backtest_center.worker import _interruption
+
+    marked_at = "2026-05-15T15:30:00+08:00"
+    entered = "2026-05-14T10:01:00+08:00"
+    snapshot = {"execution_policy": BD_EXECUTION_POLICY, "physical_contract": "RB2605",
+                "contract_expiry": "2026-05-15", "evaluation_trading_days": ["2026-05-15"], "contract_multiplier": 10}
+    lot = {"contract": "RB2605", "direction": "SHORT", "mark_price": "3000", "marked_at": marked_at,
+           "status": "OPEN", "entry_at": entered, "sleeve": "core", "quantity": 2, "entry_price": "3001",
+           "unrealized_pnl": "20", "native_entry_id": "a"}
+    other = {**lot, "native_entry_id": "b", "sleeve": "tactical", "quantity": 1, "entry_price": "3002"}
+    evidence = {"status": "ROLLOVER_INTERRUPTED", "contract": "RB2605", "trading_day": "2026-05-15",
+                "mark_price": "3000", "marked_at": marked_at, "quantity": 3, "direction": "SHORT", "entry_at": entered,
+                "entry_price": "3001.33333333", "unrealized_pnl": "40", "lots": [lot, other]}
+    message = {"run_id": "x", "snapshot_sha256": digest(snapshot), "interruption": evidence}
+    assert _interruption(message, "x", snapshot) == evidence
+    other["native_entry_id"] = "a"
+    with pytest.raises(BacktestError, match="BACKTEST_INTERRUPTION_EVIDENCE_INVALID"):
+        _interruption(message, "x", snapshot)
+
+
 def test_performance_filter_orders_exact_positive_returns_with_closed_trades(store):
     for index, (net, count) in enumerate((
         ("0.100000000000000000001", 1), ("0.100000000000000000002", 2),
@@ -290,7 +339,7 @@ def test_performance_filter_orders_exact_positive_returns_with_closed_trades(sto
 
 def test_changed_submitted_bundle_is_fenced_before_starting_a_process(tmp_path, monkeypatch):
     settings = Settings(tmp_path / "ledger.db", Path(sys.executable), tmp_path)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     store = RunStore(settings.path, settings.submission)
     store.submit("before-updated-bundle", CONFIG)
     (tmp_path / "trading_dates.npy").touch()
@@ -310,7 +359,7 @@ while True:
     time.sleep(.05)
 """)
     monkeypatch.setattr("app.backtest_center.worker._ENTRY", entry)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     worker = Worker(Settings(store.path, Path(sys.executable), tmp_path), store)
     identifier = store.submit("cancel-real-subprocess", CONFIG)["run_id"]
     worker.start()

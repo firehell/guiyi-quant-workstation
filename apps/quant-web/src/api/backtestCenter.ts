@@ -105,6 +105,7 @@ export interface Eligibility {
   signal_frequency?: string | null
   execution_frequency?: string | null
   links?: Record<string, string>
+  cost_windows?: Record<string, [string, string]>
   research_parameters?: { execution_delay_minutes?: { min: number; max: number; default: number } }
 }
 

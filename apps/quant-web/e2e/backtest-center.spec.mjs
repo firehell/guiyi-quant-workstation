@@ -75,7 +75,7 @@ test('keeps the open result and its Quant Chart replay bound to the selected Run
   expect(requests.some(([, path]) => path.startsWith('/runs/B'))).toBe(false)
 })
 
-test('diagnoses six strategies and submits a frozen historical configuration through the native entry', async ({ page }) => {
+test('diagnoses strategy eligibility and submits a frozen historical configuration through the native entry', async ({ page }) => {
   const entries = [
     ['newow_trend', '牛哇趋势', 'TRIAL', 'FU 已核验试验'],
     ['newow_oscillation', '牛哇震荡', 'UNVERIFIED', '同 Bar 执行待核验'],
@@ -93,7 +93,12 @@ test('diagnoses six strategies and submits a frozen historical configuration thr
         product: 'FU', signal_frequency: '5m', execution_frequency: '1m', formula_version: 'trend-v1', profile_id: 'profile-v1',
         research_parameters: { execution_delay_minutes: { min: 0, max: 3, default: 0 } },
       } : {}),
-    })) } })
+    })).concat([
+      { strategy_id: 'bd_dual_tranche', label: 'BD 双仓趋势', status: 'TRIAL', product: 'rb', signal_frequency: '30m',
+        reason: 'BD_NATIVE_COVERAGE_REQUIRED', cost_windows: { RB2605: ['2026-01-05', '2026-01-30'] } },
+      { strategy_id: 'bd_dual_tranche', label: 'BD 双仓趋势', status: 'UNAVAILABLE', product: 'i', signal_frequency: '30m',
+        reason: 'PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE' },
+    ]) } })
     if (path === '/templates') return route.fulfill({ json: { items: [] } })
     if (path === '/runs' && route.request().method() === 'POST') {
       if (!firstRequest) {
@@ -110,7 +115,14 @@ test('diagnoses six strategies and submits a frozen historical configuration thr
   })
 
   await page.goto('/backtests?view=config&strategy=newow_trend')
-  await expect(page.getByLabel('回测接入资格').getByRole('row')).toHaveCount(7)
+  await expect(page.getByLabel('回测接入资格').getByRole('row')).toHaveCount(9)
+  const strategy = page.getByRole('combobox', { name: '策略', exact: true })
+  await strategy.selectOption('bd_dual_tranche')
+  await expect(page.getByLabel('信号周期')).toHaveValue('30m')
+  await expect(page.getByText('RB2605 · 2026-01-05 至 2026-01-30')).toBeVisible()
+  await page.getByLabel('品种', { exact: true }).fill('I')
+  await expect(page.getByRole('button', { name: '提交回测' })).toBeDisabled()
+  await strategy.selectOption('newow_trend')
   await expect(page.getByText('回看重绘', { exact: true })).toBeVisible()
   async function fillConfig() {
     await page.getByLabel('物理合约').fill('FU2603')

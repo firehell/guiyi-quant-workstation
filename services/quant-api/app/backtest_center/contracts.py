@@ -4,15 +4,18 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from guiyi_quant import bd_strategy
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
 from app.strategy_center.catalog import CATALOG
 
+from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
 from .plus_costs import RESEARCH_PROFILE
 
 TREND = NEWOW_TREND_D1_PAGE_V2
 EXECUTION_POLICY = "single_physical_long_next_same_session_1m_v1"
+BD_EXECUTION_POLICY = "bd_next_same_session_1m_v1"
 DELAY_PARAMETER = "execution_delay_minutes"
 
 
@@ -73,6 +76,9 @@ class RunConfig(BaseModel):
         if self.strategy_id == "newow_trend":
             object.__setattr__(self, "formula_version", self.formula_version or TREND.trend_band_formula)
             object.__setattr__(self, "profile_id", self.profile_id or TREND.profile_id)
+        elif self.strategy_id == bd_strategy.STRATEGY_ID:
+            object.__setattr__(self, "formula_version", self.formula_version or bd_strategy.FORMULA_VERSION)
+            object.__setattr__(self, "profile_id", self.profile_id or bd_strategy.PROFILE_ID)
         return self
 
 
@@ -121,11 +127,26 @@ def eligibility() -> list[dict]:
     items = []
     for strategy in CATALOG.values():
         key = strategy.strategy_id
+        if key == bd_strategy.STRATEGY_ID:
+            for product in ("rb", "i"):
+                windows = {contract: [start.isoformat(), end.isoformat()]
+                           for contract, (start, end) in BD_COST_WINDOWS.items() if contract[:-4].lower() == product}
+                items.append({
+                    "strategy_id": key, "label": strategy.name, "status": "TRIAL" if windows else "UNAVAILABLE",
+                    "reason": ("BD_NATIVE_COVERAGE_REQUIRED" if windows
+                               else "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"),
+                    "daily_bundle_update": False, "cost_windows": windows, "formula_version": bd_strategy.FORMULA_VERSION,
+                    "profile_id": bd_strategy.PROFILE_ID, "research_profile_id": bd_strategy.PROFILE_ID,
+                    "product": product, "signal_frequency": "30m", "execution_frequency": "1m",
+                    "dependencies": strategy.dependencies, "research_parameters": {}, "links": {},
+                })
+            continue
         trend = key == "newow_trend"
         items.append({
             "strategy_id": key, "label": strategy.name,
             "status": "TRIAL" if trend else "UNAVAILABLE",
             "reason": "PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED" if trend else REASONS[key],
+            "daily_bundle_update": trend,
             "formula_version": TREND.trend_band_formula if trend else None,
             "profile_id": TREND.profile_id if trend else None,
             "research_profile_id": RESEARCH_PROFILE if trend else None,
@@ -139,10 +160,20 @@ def eligibility() -> list[dict]:
 
 
 def admission_code(config: RunConfig) -> str | None:
-    if config.strategy_id != "newow_trend":
+    if config.strategy_id in REASONS:
         return REASONS[config.strategy_id]
     if config.contract_selection == "dominant":
         return "POINT_IN_TIME_RANK1_EVIDENCE_MISSING"
+    if config.strategy_id == bd_strategy.STRATEGY_ID:
+        if config.formula_version != bd_strategy.FORMULA_VERSION or config.profile_id != bd_strategy.PROFILE_ID:
+            return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
+        if config.product not in ("rb", "i") or config.signal_frequency != "30m":
+            return "STRATEGY_COMBINATION_UNVERIFIED"
+        if config.parameters:
+            return "STRATEGY_PARAMETERS_UNSUPPORTED"
+        if config.contract not in BD_COST_WINDOWS:
+            return "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
+        return None
     if config.formula_version != TREND.trend_band_formula or config.profile_id != TREND.profile_id:
         return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
     if config.product != "fu" or config.signal_frequency != "5m":

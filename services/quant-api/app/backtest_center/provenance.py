@@ -11,13 +11,16 @@ _EXECUTION_FILES = (
 )
 
 
-def code_digest() -> str:
+def code_digest(strategy_id: str = "newow_trend") -> str:
     import guiyi_quant
 
     adapter = Path(__file__).resolve().parent
     core = Path(guiyi_quant.__file__).resolve().parent
+    names = _EXECUTION_FILES
+    if strategy_id == "bd_dual_tranche":
+        names += ("bd_account.py", "bd_inputs.py", "bd_native.py")
     files = {
-        **{f"adapter/{name}": adapter / name for name in _EXECUTION_FILES},
+        **{f"adapter/{name}": adapter / name for name in names},
         **{f"quant_core/{path.relative_to(core).as_posix()}": path for path in core.rglob("*.py")},
     }
     return digest({name: sha256(path.read_bytes()).hexdigest() for name, path in files.items()})

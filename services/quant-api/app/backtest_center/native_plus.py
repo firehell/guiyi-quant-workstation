@@ -204,7 +204,22 @@ def _input_identity(packet: InputSlice, costs: DatedCosts) -> str:
     return digest({"market_slice": packet.slice_hash, "cost_rows": costs.rows_sha256})
 
 
-class NativeRun:
+class CheckedRun:
+    def checked(self, callback):
+        def invoke(*args):
+            try:
+                # Installed Plus imports stock APIs which set the ambient precision to 10.
+                with localcontext(MONEY_CONTEXT):
+                    return callback(*args)
+            except BacktestError as exc:
+                self.error = exc.code
+                if isinstance(exc, ExpiryInterrupted):
+                    self.interruption = exc
+                raise
+        return invoke
+
+
+class NativeRun(CheckedRun):
     def __init__(self, packet: InputSlice, config: NativeConfig, run_id: str, admit: Callable[[dict], None],
                  license_channel: LicenseChannel, costs: DatedCosts, identity: str | None = None,
                  continuation: Continuation | None = None):
@@ -242,19 +257,6 @@ class NativeRun:
         self.started = False
         self.error: str | None = None
         self.interruption: ExpiryInterrupted | None = None
-
-    def checked(self, callback):
-        def invoke(*args):
-            try:
-                # Installed Plus imports stock APIs which set the ambient precision to 10.
-                with localcontext(MONEY_CONTEXT):
-                    return callback(*args)
-            except BacktestError as exc:
-                self.error = exc.code
-                if isinstance(exc, ExpiryInterrupted):
-                    self.interruption = exc
-                raise
-        return invoke
 
     def init(self, _):
         from rqalpha import api
@@ -678,6 +680,13 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
         raise BacktestError("PLUS_ORIGINAL_INPUT_UNREPRODUCIBLE")
     identity = execution_identity(config, packet, costs) if native.sample_type == "historical" else None
     continuation = Continuation.verify(source, packet, costs, identity) if source is not None else None
+    channel = LicenseChannel()
+    run = NativeRun(packet, native, run_id, admit, channel, costs, identity, continuation)
+    return run_engine(run, checkpoint_out)
+
+
+def run_engine(run, checkpoint_out=None):
+    packet, costs, channel = run.packet, run.costs, run.license_channel
     if not os.environ.get("RQSDK_LICENSE"):
         raise BacktestError("PLUS_LICENSE_NOT_CONFIGURED")
 
@@ -689,10 +698,7 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
 
     if rqalpha_plus.__version__ != packet.compatibility["rqalpha-plus"]:
         raise BacktestError("PLUS_ENGINE_VERSION_UNVERIFIED")
-    channel = LicenseChannel()
-    run = NativeRun(packet, native, run_id, admit, channel, costs, identity, continuation)
-
-    cfg = _config(native, packet, run.engine_start)
+    cfg = _config(run.config, packet, run.engine_start)
     clear_all_cached_functions()
     try:
         with channel.guard():

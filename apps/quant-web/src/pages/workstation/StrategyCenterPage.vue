@@ -12,11 +12,12 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 const domains = [
   { id: 'newow', label: '牛哇', result: '参考交易' },
   { id: 'htdy', label: '火天大有', result: 'SimNow 验证' },
+  { id: 'bd', label: 'BD', result: '历史回测' },
   { id: 'subing', label: '苏冰', result: '共享 Paper' },
 ] as const
 
 const statuses: Record<string, string> = {
-  AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
+  RESEARCH_ONLY: '仅历史研究', AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
   UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
   REGISTERED: '已有登记', NOT_REGISTERED: '暂无登记', NOT_OBSERVED: '暂无观察',
   PUBLISHED: '已存档', HISTORICAL_RESULT: '历史审计结果', NOT_PUBLISHED: '暂无结果', REGISTERED_UNVERIFIED: '已登记 · 待核验',
@@ -74,7 +75,8 @@ const selectedChart = computed(() => {
   return workstationChartLink({ view: 'newow', seriesKind: 'actual_dominant', symbol: product.value, frequency: period,
     strategy, newowMode: dual ? 'dual' : undefined, newowSource: 'after-market' })
 })
-const lifecycle = computed(() => selected.value?.lifecycle === 'ACTIVE' ? '现役目录' : selected.value?.lifecycle)
+const lifecycleLabels: Record<string, string> = { ACTIVE: '现役目录', RESEARCH: '研究策略' }
+const lifecycle = computed(() => selected.value && (lifecycleLabels[selected.value.lifecycle] ?? selected.value.lifecycle))
 
 const refreshEpoch = ref(0)
 let directoryRequest: AbortController | undefined
@@ -223,6 +225,7 @@ const newowFacts = computed(() => [
             <p v-else>{{ frequencies.join(' / ') }}</p>
             <p v-if="selected.dependencies.length">融合来源 · {{ selected.dependencies.map(key => items.find(item => item.strategy_id === key)?.name ?? key).join(' + ') }}</p>
             <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
+            <p v-if="selected.domain === 'bd'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
             <p v-if="detail.policy">初始资金 {{ detail.policy.initial_cash }} · 每品种 {{ detail.policy.max_lots }} 手 · 单笔预算 {{ detail.policy.trade_loss_budget }} · 日亏预算 {{ detail.policy.daily_loss_budget }} · 保证金比例 {{ detail.policy.margin_fraction }}</p>
             <div v-if="selected.domain === 'newow' && frequencies.length" class="selection">
@@ -251,7 +254,7 @@ const newowFacts = computed(() => [
             </ul>
           </section>
 
-          <section v-if="detail?.capability">
+          <section v-if="detail?.capability && selected.domain !== 'bd'">
             <h3>已登记绑定</h3>
             <p>{{ statusOf(bindings) }} <code v-if="bindings?.diagnostic">{{ bindings.diagnostic }}</code></p>
             <p v-if="bindings" class="source">{{ bindings.source }} · {{ at(bindings.source_as_of ?? bindings.read_at) }}</p>
@@ -265,7 +268,7 @@ const newowFacts = computed(() => [
           </section>
 
           <section v-if="detail?.capability">
-            <h3>{{ selected.domain === 'newow' ? '参考结果' : selected.domain === 'htdy' ? '原生模拟账户与回报' : '模型账户与历史回放' }}</h3>
+            <h3>{{ selected.domain === 'newow' ? '参考结果' : selected.domain === 'htdy' ? '原生模拟账户与回报' : selected.domain === 'bd' ? '历史回测' : '模型账户与历史回放' }}</h3>
             <p>{{ statusOf(evidence) }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></p>
             <p v-if="evidence" class="source">{{ evidence.source }} · {{ at(evidence.source_as_of) }}</p>
             <template v-if="selected.domain === 'newow'">
@@ -309,6 +312,9 @@ const newowFacts = computed(() => [
                 </div>
               </div>
               <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
+            </template>
+            <template v-else-if="selected.domain === 'bd'">
+              <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">

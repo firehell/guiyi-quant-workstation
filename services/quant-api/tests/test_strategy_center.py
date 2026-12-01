@@ -30,7 +30,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert result["version"] == "0.1.0"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_portfolio_16",
+        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
     ]
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
@@ -43,6 +43,11 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "retrospective_repainting_observation", "offline_simnow_validation",
     }
     assert len({ref["value"] for ref in original["references"]}) == 2
+    bd = client.get(f"{PREFIX}/bd_dual_tranche").json()
+    assert bd["strategy"]["lifecycle"] == "RESEARCH"
+    assert bd["capability"] == {"30m": ["rb", "i"]}
+    assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
+    assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
     assert len(paper["policy"]["products"]) == 16
     assert paper["policy"]["initial_cash"] == "1000000"
@@ -150,7 +155,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 6
+            assert len(client.get(PREFIX).json()["items"]) == 7
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
             assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"

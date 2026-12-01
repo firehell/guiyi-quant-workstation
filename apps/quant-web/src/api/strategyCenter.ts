@@ -1,6 +1,6 @@
 import request from './request'
 
-export type StrategyDomain = 'newow' | 'htdy' | 'subing'
+export type StrategyDomain = 'newow' | 'htdy' | 'subing' | 'bd'
 
 export interface StrategyDefinition {
   strategy_id: string

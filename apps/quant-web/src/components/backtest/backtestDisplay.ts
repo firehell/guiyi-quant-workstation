@@ -35,6 +35,8 @@ export function safeLocalLink(value: string) {
 export const diagnosticLabels: Record<string, string> = {
   BACKTEST_DEFAULT_STORE_MISSING: '本机尚未找到回测结果库。首次保存配置模板或提交回测时会创建。',
   BACKTEST_STORE_UNAVAILABLE: '配置的回测结果库无法读取。',
+  BD_NATIVE_COVERAGE_REQUIRED: '提交时核验所选物理合约的分钟、交易时段、历史成本与 Plus 授权。',
+  BD_INCREMENTAL_UNSUPPORTED: 'BD 策略目前支持独立历史回测。',
   PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED: 'FU 试验须先验证 Plus 授权、原生分钟覆盖和成交资格。',
   OSCILLATION_SAME_BAR_POLICY_UNVERIFIED: '震荡同 Bar 执行政策待核验。',
   MAIN_RISE_REDUCTION_POLICY_UNVERIFIED: '主升浪减仓政策待核验。',
@@ -48,6 +50,7 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_ENGINE_NOT_INSTALLED: '指定执行环境缺少 RQAlpha Plus。',
   PLUS_EXECUTION_MINUTE_COVERAGE_MISSING: '原生执行分钟缺失。请核对合约和评价窗口。',
   PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING: 'Plus 数据无法覆盖预热或评价窗口。',
+  PLUS_COST_PROFILE_COVERAGE_MISSING: '该窗口超出已核验的逐日成本和结算覆盖。',
   PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE: '当前 Plus 本地数据缺少按交易日生效的手续费和保证金依据。',
   PLUS_DECIMAL_RECONCILIATION_FAILED: '原生成交或结算未通过 Decimal 对账。',
   STRATEGY_PARAMETERS_UNSUPPORTED: '当前研究 Profile 暂不接受自定义参数。',
