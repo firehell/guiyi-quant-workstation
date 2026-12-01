@@ -150,6 +150,10 @@ def test_source_reverification_is_ordered_cas_diagnostic_without_reference_advan
         {"input_integrity_v1": h1}, "CANONICAL_INPUTS_REVERIFIED", expected_checkpoint=first)
     repository.record_diagnostic(stream.stream_id, revision, key1,
         {"input_integrity_v1": h1}, "CANONICAL_INPUTS_REVERIFIED", expected_checkpoint=first)
+    from app.reference_trading.snapshot_observations import observed_snapshots
+    build_at = datetime.now(UTC)
+    previous = observed_snapshots(factory, stream.stream_id, build_at, build_at)
+    assert [(row["revision_id"], row["seq"]) for row in previous] == [(revision, first.seq)]
     second = repository.load_checkpoint(stream.stream_id, revision)[0]
     assert second.seq == first.seq and second.state_hash == first.state_hash
     assert second.row_version == first.row_version + 1
