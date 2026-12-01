@@ -528,8 +528,10 @@ def test_chart_observation_link_existing_plan_version_and_same_contract_case(cli
         assert put(client, url, body | {"reason":"变更"}, request_id).status_code == 409
     records = client.get(BASE + decision_path).json()["items"]
     assert [r["kind"] for r in records if not r["retrospective"]] == ["WAIT","PASS"]
-    assert all(r["plans"] == [{"id":plan_id,"version":1,"title":plan["title"]}] for r in records)
-    assert next(r for r in records if r["kind"]=="COMMENT")["retrospective"]
+    expected_plan = {"id": plan_id, "version": 1, "title": plan["title"]}
+    assert all(r["plans"] == [expected_plan] for r in records if not r["retrospective"])
+    comment = next(r for r in records if r["kind"] == "COMMENT")
+    assert comment["retrospective"] and comment["plans"] == []
     assert client.get(BASE + path + "/image").content == __import__("base64").b64decode(frozen["image"])
     with engine.begin() as conn:
         conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')

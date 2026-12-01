@@ -117,7 +117,7 @@ def append_decision(store, observation_id, decision_id, decision):
                               'title',r.content->>'title') ORDER BY l.linked_at,l.plan_id,l.plan_version), '[]'::jsonb)
         FROM trade_journal_observation_links l JOIN trade_journal_plan_revisions r
           ON r.plan_id=l.plan_id AND r.version=l.plan_version
-        WHERE l.observation_id=:observation AND l.linked_at <= :recorded
+        WHERE l.observation_id=:observation AND l.linked_at <= :occurred
         RETURNING id, observation_id, trading_day, kind, retrospective, occurred_at, recorded_at, reason
     """, id=decision_id, observation=observation_id, day=decision.trading_day, kind=decision.kind,
         retrospective=decision.occurred_at is not None, occurred=occurred, recorded=recorded, reason=decision.reason)
