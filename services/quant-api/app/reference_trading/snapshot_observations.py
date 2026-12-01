@@ -36,7 +36,7 @@ def observed_snapshots(factory, stream_id, first, last):
                 obs.stream_id == batch.stream_id, obs.revision_id == batch.revision_id, obs.expected_seq == batch.seq,
                 batch.kind == "calculation", batch.outcome == "committed")).where(*criteria,
                 or_(obs.processed_at == prior, obs.processed_at >= first), obs.processed_at < last)
-            .order_by(obs.processed_at).limit(4097)).mappings().all()
+            .distinct().order_by(obs.processed_at).limit(4097)).mappings().all()
     if len(rows) > 4096:
         raise QueryConflict("PRESENTATION_BUDGET_EXCEEDED")
     return [{**r, "cutoff": aware(r["cutoff"]), "observed_at": aware(r["observed_at"])} for r in rows]
