@@ -32,11 +32,12 @@ export function paintNewowAuxiliaryPrimitive(
   response: AuxiliaryResponse | null | undefined,
   model: NewowProductChartModel | null,
   topInset: number,
-  decorations?: { mirrorEvents: Parameters<typeof buildNewowZhaoyaoMirrorData>[1] },
+  decorateReversals = false,
 ): string | null {
   const series = value?.series ?? []
   if (primitive instanceof NewowZhaoyaoMirrorPrimitive) {
-    const data = buildNewowZhaoyaoMirrorData(series, decorations?.mirrorEvents)
+    const marks = model?.chartCautions?.map(mark => chartMarkerTime(mark.bar_end, model.identity.frequency, mark.trading_day)) ?? []
+    const data = buildNewowZhaoyaoMirrorData(series, marks)
     primitive.setData(data, topInset)
     return auxiliaryPaintCutoff(model, [data.at(-1)?.time])
   }
@@ -55,7 +56,7 @@ export function paintNewowAuxiliaryPrimitive(
     return auxiliaryPaintCutoff(model, [data.at(-1)?.time])
   }
   const data = buildNewowTrendReversalData(series)
-  const marks = decorations && model && response?.value?.component === 'trend_reversal'
+  const marks = decorateReversals && model && response?.value?.component === 'trend_reversal'
     ? buildNewowTrendReversalMarks(model, response.value.segments) : []
   primitive.setData(data, topInset, marks)
   return auxiliaryPaintCutoff(model, [data.at(-1)?.time, ...marks.map(mark => mark.time)])

@@ -5,6 +5,8 @@ import { NewowDualBackgroundPrimitive } from '../market/detail/newow/newowDualBa
 import { NewowProductBandPrimitive } from '../market/detail/newow/newowProductBandPrimitive'
 import { NewowTrendChannelPrimitive } from '../market/detail/newow/newowTrendChannelPrimitive'
 import { NewowPriceAnnotationPrimitive } from '../market/detail/newow/newowPriceAnnotationPrimitive'
+import { NEWOW_CHART_MARKS_VERSION } from '@/utils/newowSharedMarks'
+import { reserveNewowLabel } from '@/utils/newowProcessHintDisplay'
 import { breakoutBand, type BreakoutPoint } from '@/utils/newowBreakoutEvents'
 import { layoutNewowDualCallouts } from '@/utils/newowDualChartDisplay'
 import type { WorkstationNewowMain, WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
@@ -271,20 +273,24 @@ function projectNewowLabels(display: WorkstationNewowMain, chart: IChartApi, ser
   })
   const badges: NewowMainBadge[] = []
   for (const caution of display.cautions) {
-    const anchor = point(caution.peak_bar_end, caution.physical_contract, 'high')
+    const anchor = point(caution.bar_end, caution.physical_contract, 'close')
     if (anchor) badges.push({ ...anchor, caution })
   }
   for (const event of display.events) {
     const anchor = point(event.bar_end, event.physical_contract, event.kind === 'OSC_BREAKDOWN' ? 'low' : 'high')
     if (anchor) badges.push({ ...anchor, event })
   }
+  const occupied: { x: number; y: number }[] = display.hints.length ? newowPriceAnnotations.reservedTextSlots(width, height) : []
   const hints = display.hints.flatMap(hint => {
     const bar = byEnd.get(Date.parse(hint.time))
     if (bar?.physicalContract !== hint.contract || bar.confirmed === false) return []
     const x = scale.timeToCoordinate(chartTime(bar))
     const priceY = series.priceToCoordinate(hint.price)
     if (x === null || priceY === null || x < 0 || x > width) return []
-    const y = priceY + (hint.below ? 8 : -8)
+    const anchor = priceY + (hint.below ? 4 : -4)
+    const baseline = hint.text === 'J' ? priceY - 3 : reserveNewowLabel(occupied, x, anchor, hint.below)
+    if (baseline === null) return []
+    const y = baseline + (hint.below ? 5 : -5)
     return y >= 0 && y <= height ? [{ ...hint, x, y }] : []
   })
   const switches = display.switches.flatMap(item => {
@@ -1059,7 +1065,8 @@ function renderNewowMain() {
     host!.renderLayer(id, indicator, 'main', 'primitive', layer => {
       layer.primitive(candles!, primitive)
       update()
-      layer.updateDiagnostics({ status: 'ready', frequency: props.period })
+      layer.updateDiagnostics({ status: 'ready', frequency: props.period,
+        ...(indicator === 'newow_annotations' ? { formulaVersion: NEWOW_CHART_MARKS_VERSION } : {}) })
     })
   }
   sync('newow-workstation-band', display.mode === 'main_rise' ? 'newow_main_rise' : 'newow_trend', newowBand, bands.length > 0,

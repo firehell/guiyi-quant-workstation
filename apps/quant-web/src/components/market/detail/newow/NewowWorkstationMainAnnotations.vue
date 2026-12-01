@@ -2,10 +2,9 @@
 import { computed, shallowRef, watch } from 'vue'
 import NewowBreakoutOverlay from './NewowBreakoutOverlay.vue'
 import NewowDetailDialog from './NewowDetailDialog.vue'
-import type { NewowCautionEvent } from '@/types/newowProduct'
+import { CHART_CAUTION_TITLE, CHART_CAUTION_HELP, type ChartCautionMark } from '@/utils/newowChartCaution'
 import type { NewowDisplayEvent } from '@/utils/newowDisplayEvents'
 import { breakoutTitle, type BreakoutLabelBox, type BreakoutPoint, type NewowBreakoutEvent } from '@/utils/newowBreakoutEvents'
-import { cautionDisplayTitle, cautionStateLabel } from '@/utils/newowCautionDisplay'
 import { formatBeijingInstant, formatMarketDecimal } from '@/utils/marketDisplay'
 import type { KlineReferenceCallout } from '@/types/referenceCallout'
 import type { WorkstationNewowVolume } from '@/utils/newowWorkstationOverlays'
@@ -15,16 +14,20 @@ const props = defineProps<{
   width: number
   height: number
   breakouts: BreakoutPoint[]
-  badges: { x: number; y: number; caution?: NewowCautionEvent; event?: NewowDisplayEvent }[]
+  badges: { x: number; y: number; caution?: ChartCautionMark; event?: NewowDisplayEvent }[]
   hints: { id: string; x: number; y: number; text: string; color: string }[]
   switches: { time: string; from: 'trend' | 'oscillation'; to: 'trend' | 'oscillation'; x: number }[]
   reserved: readonly BreakoutLabelBox[]
 }>()
-const selection = shallowRef<NewowCautionEvent | NewowDisplayEvent | NewowBreakoutEvent | null>(null)
+const selection = shallowRef<ChartCautionMark | NewowDisplayEvent | NewowBreakoutEvent | null>(null)
 const trade = defineModel<KlineReferenceCallout | null>('trade', { required: true })
 const volume = defineModel<WorkstationNewowVolume | null>('volume', { required: true })
 const close = () => { selection.value = null; trade.value = null; volume.value = null }
 watch(() => props.identityKey, close)
+watch(() => props.badges, badges => {
+  const chosen = selection.value
+  if (chosen?.kind === 'geometry_peak' && !badges.some(b => b.caution?.event_id === chosen.event_id)) selection.value = null
+})
 
 function eventTitle(event: NewowDisplayEvent) {
   return event.kind === 'OSC_BREAKDOWN' ? '破位提示' : event.kind === 'MAIN_RISE_J' ? '主升浪 J 风险提示' : '主力攻击 J 提示'
@@ -50,8 +53,9 @@ const detail = computed(() => {
   ] }
   const event = selection.value
   if (!event) return null
-  if ('display_state' in event) return { title: cautionStateLabel(event.display_state), rows: [
-    { label: '说明', value: cautionDisplayTitle(event) },
+  if (event.kind === 'geometry_peak') return { title: CHART_CAUTION_TITLE, rows: [
+    { label: '说明', value: CHART_CAUTION_HELP },
+    { label: '峰位时点', value: formatBeijingInstant(event.bar_end) },
     { label: '物理合约', value: event.physical_contract },
   ] }
   if ('occur_bar_end' in event) return { title: breakoutTitle(event), rows: [
@@ -75,18 +79,18 @@ const labels = computed(() => {
     if (!fact) return []
     const breakdown = badge.event?.kind === 'OSC_BREAKDOWN'
     const text = badge.caution ? '小心' : breakdown ? '破位' : 'J'
-    const title = badge.caution ? cautionStateLabel(badge.caution.display_state) : eventTitle(badge.event!)
-    const width = text === 'J' ? 18 : 38
-    const height = 18
+    const title = badge.caution ? CHART_CAUTION_TITLE : eventTitle(badge.event!)
+    const width = badge.caution ? 32 : text === 'J' ? 18 : 38
+    const height = badge.caution ? 16 : 18
     const left = Math.max(0, Math.min(props.width - width, badge.x - width / 2))
     const y = breakdown ? badge.y + 5 : badge.y - height - 6
-    const top = [0, 1, 2].map(step => y + step * (breakdown ? 20 : -20))
+    const top = badge.caution ? Math.max(0, badge.y - 26) : [0, 1, 2].map(step => y + step * (breakdown ? 20 : -20))
       .find(top => top >= 0 && top + height <= props.height && !placed.some(rect =>
         left < rect.left + rect.width && left + width > rect.left && top < rect.top + rect.height && top + height > rect.top))
     if (top === undefined) return []
     const placement = { top, left, width, height }
     placed.push(placement)
-    return [{ fact, text, title, placement, breakdown, state: badge.caution?.display_state }]
+    return [{ fact, text, title, placement, breakdown, caution: !!badge.caution, stemX: badge.x-left, stem: badge.y-top-height }]
   })
 })
 </script>
@@ -96,9 +100,11 @@ const labels = computed(() => {
     shapes wicks :reserved="[...reserved, ...labels.map(label => label.placement)]" @select-breakout="selection = $event" />
   <div v-if="labels.length" class="newow-main-badges" :style="{ width: width + 'px', height: height + 'px' }">
     <button v-for="label in labels" :key="label.fact.event_id" type="button"
-      :class="{ 'risk-breakdown': label.breakdown, 'risk-invalidated': label.state === 'invalidated', 'risk-tentative': label.state === 'tentative' }"
-      :style="{ left: label.placement.left + 'px', top: label.placement.top + 'px', width: label.placement.width + 'px' }"
-      :aria-label="label.title" aria-haspopup="dialog" @pointerdown.stop @click.stop="selection = label.fact">{{ label.text }}</button>
+      :class="{ 'risk-breakdown': label.breakdown, 'risk-caution': label.caution }"
+      :style="{ left: label.placement.left + 'px', top: label.placement.top + 'px', width: label.placement.width + 'px', height: label.placement.height + 'px' }"
+      :aria-label="label.title" aria-haspopup="dialog" @pointerdown.stop @click.stop="selection = label.fact">{{ label.text }}
+      <svg v-if="label.caution" class="caution-leader" aria-hidden="true" width="32" height="10"><line :x1="label.stemX" :x2="label.stemX" y1="0" :y2="label.stem" stroke="#00ff00" stroke-dasharray="3 3" /></svg>
+    </button>
   </div>
   <div v-if="hints.length" class="newow-main-hints" :style="{ width: width + 'px', height: height + 'px' }" aria-label="主升浪过程标记">
     <span v-for="hint in hints" :key="hint.id" :style="{ left: hint.x + 'px', top: hint.y + 'px', color: hint.color }">{{ hint.text }}</span>
@@ -123,8 +129,8 @@ const labels = computed(() => {
   border: 1px solid #459984; border-radius: 4px; background: #203e39; color: #b8f2db; font: 650 10px/1 system-ui, sans-serif;
 }
 .newow-main-badges button.risk-breakdown { border-color: #9e6943; background: #472e27; color: #ffd5a6; }
-.newow-main-badges button.risk-tentative { border-style: dashed; }
-.newow-main-badges button.risk-invalidated { border-color: var(--gy-border-strong); background: var(--gy-bg-panel); color: var(--gy-text-muted); text-decoration: line-through; }
+.newow-main-badges button.risk-caution { border: 0; border-radius: 8px; padding: 0; background: #00ff00; color: #003300; font: 700 10px/16px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif; }
+.caution-leader { position: absolute; top: 16px; left: 0; overflow: visible; pointer-events: none; }
 .newow-main-facts { display: grid; gap: 10px; margin: 0; }
 .newow-main-facts div { display: grid; grid-template-columns: 5em 1fr; gap: 8px; }
 .newow-main-facts dt, .newow-main-note { color: var(--gy-text-muted); }
