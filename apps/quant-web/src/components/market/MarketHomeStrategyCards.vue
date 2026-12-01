@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { homeContext, type NewowHomeContext } from '@/utils/newowHomeContext'
+import request from '@/api/request'
+import { candidatePreview } from '@/utils/candidatePreview'
 import MarketStateIcon from './MarketStateIcon.vue'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { createHomeProjectionReadLoop, type HomeReadFailure } from '@/utils/homeProjectionReadLoop'
 import { homeProjectionSummary, homeRecoveryNotice } from '@/utils/homeProjectionNotice'
 import { getNewowHomeProjection } from '@/api/newowHomeCards'
@@ -89,6 +91,30 @@ onBeforeUnmount(() => {
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', visibilityChanged)
   if (typeof window !== 'undefined') window.removeEventListener('online', online)
 })
+type SpotQuote = { price: string; date: string; unit: string; instrument: string }
+const spotQuotes = shallowRef<Record<string, SpotQuote>>({})
+async function readSpotQuotes() {
+  try {
+    const data = await request.get<never, { quotes: Record<string, SpotQuote> }>('/market/spot-quotes')
+    spotQuotes.value = data.quotes
+  } catch {
+    // Keep the last displayed quote when delivery is unavailable.
+  }
+}
+let spotTimer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  if (candidatePreview.enabled) return
+  void readSpotQuotes()
+  spotTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') void readSpotQuotes()
+  }, 60 * 60 * 1000)
+})
+onBeforeUnmount(() => clearInterval(spotTimer))
+function spotTitle(quote: SpotQuote | undefined) {
+  return quote
+    ? `生意社 · 现货基准价 · ${quote.date} · ${quote.unit} · ${quote.instrument}`
+    : '暂无现货报价'
+}
 function fact(symbol: string, period: HomePeriod) { return deliveries.value[symbol]?.card?.strategies[strategy.value][period] }
 function periodDisplay(symbol: string, period: HomePeriod) { return homePeriodDisplay(fact(symbol, period)) }
 function composite(symbol: string) { return homeCompositeDisplay(fact(symbol, '1d'), fact(symbol, '1w')) }
@@ -117,7 +143,7 @@ function pending(symbol: string) { return periods.some(period => fact(symbol, pe
 
   </div>
   <section class="strategy-list" aria-label="品种日周策略列表">
-    <div class="strategy-list-columns"><span>品种</span><span>价格</span><span><button class="change-sort" type="button" :aria-pressed="sort === 'change'" :aria-label="sort === 'change' ? `涨跌幅排序，当前${sortDirection === 'desc' ? '降序' : '升序'}` : '涨跌幅排序，当前默认'" @click="emit('sort', 'change')">涨跌幅<span class="sort-arrow" aria-hidden="true">{{ sort === 'change' ? sortDirection === 'desc' ? '▾' : '▴' : '' }}</span></button></span><span v-for="column in projectionColumns" :key="column.key"><button class="change-sort" type="button" :aria-pressed="sort === column.key" :aria-label="columnSortLabel(column.key, column.label)" :title="column.rule" @click="emit('sort', column.key)">{{ column.label }}<span class="sort-arrow" aria-hidden="true">{{ sort === column.key ? sortDirection === 'desc' ? '▾' : '▴' : '' }}</span></button></span></div>
+    <div class="strategy-list-columns"><span>品种</span><span>价格</span><span><button class="change-sort" type="button" :aria-pressed="sort === 'change'" :aria-label="sort === 'change' ? `涨跌幅排序，当前${sortDirection === 'desc' ? '降序' : '升序'}` : '涨跌幅排序，当前默认'" @click="emit('sort', 'change')">涨跌幅<span class="sort-arrow" aria-hidden="true">{{ sort === 'change' ? sortDirection === 'desc' ? '▾' : '▴' : '' }}</span></button></span><span v-for="column in projectionColumns" :key="column.key"><button class="change-sort" type="button" :aria-pressed="sort === column.key" :aria-label="columnSortLabel(column.key, column.label)" :title="column.rule" @click="emit('sort', column.key)">{{ column.label }}<span class="sort-arrow" aria-hidden="true">{{ sort === column.key ? sortDirection === 'desc' ? '▾' : '▴' : '' }}</span></button></span><span>现货价格</span></div>
     <p v-if="summaryNotice" class="summary-notice" role="status">{{ summaryNotice }}</p>
     <slot name="status" />
     <article v-for="row in sortedRows" :key="row.symbol" class="strategy-list-item">
@@ -136,6 +162,9 @@ function pending(symbol: string) { return periods.some(period => fact(symbol, pe
             </g>
           </svg>
           <svg v-else class="independent-trend-pending" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#C7C7CC" stroke-width="2" role="img" :aria-label="trendDisplay(row.symbol).label"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </div>
+        <div class="list-spot" :title="spotTitle(spotQuotes[row.symbol])">
+          {{ spotQuotes[row.symbol]?.price ?? '—' }}
         </div>
       </div>
       <aside v-if="cautionExplanation?.symbol === row.symbol" class="home-caution-explanation" role="region" aria-label="小心说明" @keydown.esc.stop="selectedCaution=null">
@@ -177,17 +206,18 @@ function pending(symbol: string) { return periods.some(period => fact(symbol, pe
 .change-sort{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:1px;min-height:28px;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}.sort-arrow{color:#ff3b30;font-size:10px;min-width:7px}
 
 .strategy-list{--gy-market-icon-up:#ef493b;--gy-market-icon-aligned:#f6a51a;--gy-market-icon-down:#30c759;--gy-market-icon-neutral:#315cf5;--gy-market-icon-unavailable:#c5c5c9;--gy-market-pill-up-soft:#ffebe9;--gy-market-pill-down-soft:#eaf8ec;background:white;color:#252525}
-.strategy-list-columns,.strategy-list-row{display:grid;grid-template-columns:minmax(100px,1fr) 80px 64px 64px 32px 32px 36px;column-gap:2px;align-items:center;padding:0 12px}
+.strategy-list-columns,.strategy-list-row{display:grid;grid-template-columns:minmax(100px,1fr) 80px 64px 64px 32px 32px 36px 80px;column-gap:2px;align-items:center;padding:0 12px}
 .strategy-list-columns{height:38px;background:#fafafa;font-size:12px;color:var(--gy-text-muted)}.strategy-list-columns>span{text-align:center}.strategy-list-columns>span:first-child{text-align:left}.strategy-list-columns>span:nth-child(2){text-align:right}
 .strategy-list-item{position:relative;border-bottom:1px solid #f6f6f6}.strategy-list-row{height:60px;font-size:13px;font-variant-numeric:tabular-nums}
 .product-cell{display:flex;align-items:flex-end;min-width:0;gap:3px}.product-cell>.product-name{flex:1}.product-name{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;text-align:left;background:none;border:0;color:#252525;cursor:pointer;padding:0}.product-name strong{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.product-name small{display:flex;align-items:center;gap:3px;width:100%;font-size:11px;color:var(--gy-text-muted);font-weight:400}.row-hints{margin-left:auto;display:flex;gap:3px}.row-hint{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;appearance:none;border:0;box-shadow:none;background:#2e8b57;color:#fff;border-radius:3px;padding:1px 3px;font-family:inherit;font-size:10px;font-weight:600;line-height:1;white-space:nowrap;opacity:1;cursor:pointer}.row-hint:focus-visible{outline:2px solid #2e8b57;outline-offset:2px}.flat{color:var(--gy-text-muted)}.list-change>.flat{background:var(--gy-bg-elevated)}
 .list-price{text-align:right;white-space:nowrap}.list-price strong{font-size:15px;font-weight:600}.list-change{text-align:center;white-space:nowrap}.list-change>span{display:inline-block;border-radius:4px;padding:3px 7px;font-size:12px;font-weight:600;line-height:1.1}.list-change>.up{background:#ffebe9}.list-change>.down{background:#eaf8ec}
 .up{color:#ff403a}.down{color:#2dc653}.pending{color:#a1a1a6}.list-reference{text-align:center}.list-reference strong{display:inline-block;border-radius:4px;padding:3px 5px;font-size:11px;font-weight:650;white-space:nowrap;line-height:1.1}.target{color:#ff9500;background:#fff3e6}.absorb{color:#1681ff;background:#eaf1ff}
 .list-periods{display:contents}.list-periods>span{display:flex;align-items:center;justify-content:center;border:0;padding:0;background:none;cursor:pointer}.list-direction{display:flex;justify-content:center}.list-direction :deep(.market-state-icon){width:22px;height:22px;flex-basis:22px}
+.list-spot{text-align:center;white-space:nowrap;color:var(--gy-text-secondary);font-size:12px}
 .list-quality-note{margin:0;padding:0 12px 6px;color:var(--gy-text-secondary);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-.list-notices{position:absolute;left:12px;top:49px;max-width:calc(100% - 440px);display:flex;gap:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:9px;color:#b88134;line-height:10px}.list-notices>span{overflow:hidden;text-overflow:ellipsis}
+.list-notices{position:absolute;left:12px;top:49px;max-width:calc(100% - 520px);display:flex;gap:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:9px;color:#b88134;line-height:10px}.list-notices>span{overflow:hidden;text-overflow:ellipsis}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}button:focus-visible,summary:focus-visible{outline:2px solid #ff6535;outline-offset:3px}
-@media(max-width:600px){.strategy-list-columns,.strategy-list-row{grid-template-columns:minmax(68px,1fr) 62px 54px 52px 28px 28px 32px;column-gap:3px;padding:0 10px}.strategy-list-row{height:60px}.product-name strong{font-size:13px}.list-price strong{font-size:13px}.list-change>span{font-size:10px;padding:3px}.list-reference strong{font-size:10px;padding:3px}.list-periods :deep(.market-state-icon){width:24px;height:24px;flex-basis:24px}.list-direction :deep(.market-state-icon){width:22px;height:22px;flex-basis:22px}.list-notices{left:10px;max-width:calc(100% - 268px);font-size:8px}.strategy-list-columns{font-size:10px}}
+@media(max-width:600px){.strategy-list-columns,.strategy-list-row{grid-template-columns:minmax(44px,1fr) 48px 45px 44px 24px 24px 25px 56px;column-gap:2px;padding:0 8px}.strategy-list-row{height:60px}.product-name strong{font-size:13px}.list-price strong{font-size:13px}.list-change>span{font-size:10px;padding:3px}.list-reference strong{font-size:10px;padding:3px}.list-periods :deep(.market-state-icon){width:24px;height:24px;flex-basis:24px}.list-direction :deep(.market-state-icon){width:22px;height:22px;flex-basis:22px}.list-notices{left:10px;max-width:calc(100% - 292px);font-size:8px}.strategy-list-columns{font-size:10px}}
 .strategy-list-row{cursor:pointer}.strategy-list-row{transition:background .15s}.strategy-list-row:hover,.strategy-list-row[aria-expanded=true]{background:#f8f8fa}.strategy-list-row:active{background:#f8f8f8}.strategy-list-row:focus-visible,.composite-card:focus-visible{outline:2px solid #ff6535;outline-offset:-2px}
 .list-composite{padding:0 12px 10px;background:#fff;border:0}
 .composite-card{border:1px solid #e5e5ea;border-radius:12px;padding:12px 14px;cursor:pointer;background:#fff}

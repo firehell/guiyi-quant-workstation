@@ -146,6 +146,10 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
     <p v-else-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">
       所选通用指标仅覆盖最近 {{ MARKET_CHART_STUDY_BAR_LIMIT.toLocaleString('zh-CN') }} 根已完成行情。
     </p>
+    <p v-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'"
+      class="market-kline-stage__history" role="status">
+      实时行情有缺口，所选指标仅显示到最近可核验的 K 线。
+    </p>
     <KlineChart
       :key="identityKey"
       :chart-profile="chartProfile"

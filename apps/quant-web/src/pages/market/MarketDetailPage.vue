@@ -714,7 +714,7 @@ onUnmounted(() => chartSession.dispose())
         :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null"
         :reference-price-status="toolbarPriceStatus"
         :reference-price-source="toolbarPriceSource"
-        :frequency-in-workspace="workspaceVisible && ((!newowAfterMarketOnly && routeResult.identity.view === 'newow' && !!newowCapabilities.capabilities.value && newowFrequencyOpen) || (!!header && ['htdy', 'free'].includes(routeResult.identity.view)))"
+        :frequency-in-workspace="(isNewowView && newowAfterMarketOnly) || (workspaceVisible && ((!newowAfterMarketOnly && routeResult.identity.view === 'newow' && !!newowCapabilities.capabilities.value && newowFrequencyOpen) || (!!header && ['htdy', 'free'].includes(routeResult.identity.view))))"
         :restore="{ newow: preferences.newow, htdy: preferences.htdy, free: preferences.free }"
         @select="selectIdentity"
         @contract-cleared="selectContractCleared"
@@ -749,6 +749,13 @@ onUnmounted(() => chartSession.dispose())
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
           @single="singleChartVisible = $event" @select="selectProduct" @period="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })">
+          <template v-if="isNewowView && newowAfterMarketOnly" #below-tools>
+            <DetailChartToolbar :identity="routeResult.identity" :frequencies="newowOpenFrequencies"
+              :show-reference-prices="!pureNewow" :target-price="toolbarPriceSummary.target?.display_value ?? null"
+              :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null" :status="toolbarPriceStatus"
+              :reference-price-source="toolbarPriceSource"
+              @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
+          </template>
           <template #settings>
             <WorkstationChartSettings v-if="routeResult.identity.view === 'newow' && newowAfterMarketOnly" v-model="workstationLayers" :strategy="savedStrategy" />
             <fieldset v-else-if="chartStudyContext" class="desk-generic-studies">

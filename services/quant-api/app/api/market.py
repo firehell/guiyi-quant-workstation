@@ -71,6 +71,13 @@ _CHART_STUDY_BUDGET_SECONDS = 8
 _CHART_STUDIES_PATTERN = r"^(ema10|ema21|ema60|boll|macd)(,(ema10|ema21|ema60|boll|macd)){0,4}$"
 
 
+@router.get("/spot-quotes")
+def market_spot_quotes() -> dict:
+    from app.market_data.spot_quotes import daily_spot_quotes
+
+    return {"quotes": daily_spot_quotes()}
+
+
 @router.get("/research/home-overview", response_model=MarketHomeOverviewResponse)
 def market_home_overview(
     request: Request,
