@@ -6,7 +6,7 @@ import { readWorkstationHealth } from '@/api/runtime'
 import { getMarketProductDirectory } from '@/api/market'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { alertFailureGroups, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
@@ -22,7 +22,6 @@ const audit = computed(() => health.value?.components.weekly_audit)
 const referenceStage = computed(() => health.value?.components.reference_worker?.receipt_stage)
 const coverage = computed(() => Object.entries(live.value?.coverage ?? {}).sort(([a], [b]) => a.localeCompare(b)))
 const gaps = computed(() => marketGapGroups(health.value))
-const alertFailures = computed(() => alertFailureGroups(health.value))
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
   api: 'Quant API', web: '工作台 Web', 'market-feed': 'Market Feed', live_market: '盘中行情 Runtime',
@@ -155,8 +154,6 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <dt>盘中覆盖</dt><dd>{{ healthLabel(live?.coverage_state) }}</dd>
           <dt>最新完成分钟</dt><dd>{{ formatBeijingInstant(live?.last_bar_at) }}</dd>
           <template v-if="gaps.length"><dt>本交易日首个缺口</dt><dd><ul><li v-for="[at, count] in gaps" :key="at">{{ formatBeijingInstant(at) }} · {{ count }} 个品种</li></ul></dd></template>
-          <dt>通知发送</dt><dd>{{ healthLabel(health?.components.alert?.notification_state) }}</dd>
-          <template v-if="alertFailures.length"><dt>预警评估失败</dt><dd><ul><li v-for="group in alertFailures" :key="[group.rule, group.period, group.code].join('/')">{{ group.rule }} · {{ group.period }} · {{ group.count }} 路 · <code>{{ group.code }}</code></li></ul></dd></template>
           <dt>盘后归档</dt><dd>{{ healthLabel(archive?.run_state) }} · 应归档 {{ archive?.expected_trading_day ?? '—' }}</dd>
           <dt>最近归档成功交易日</dt><dd>{{ archive?.last_successful_trading_day ?? '—' }}</dd>
           <dt>最近一次归档</dt><dd>{{ archive?.last_run?.trading_day ?? '—' }} · {{ healthLabel(archive?.last_run?.status) }}</dd>

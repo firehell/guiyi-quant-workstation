@@ -36,18 +36,3 @@ export function marketGapGroups(health?: RuntimeHealthResponse) {
   }
   return [...groups].sort(([a], [b]) => Date.parse(a) - Date.parse(b))
 }
-
-export function alertFailureGroups(health?: RuntimeHealthResponse) {
-  const groups = new Map<string, { rule: string; period: string; code: string; count: number }>()
-  for (const [key, row] of Object.entries(health?.components.alert?.coverage ?? {})) {
-    if (row.state !== 'evaluation_failed') continue
-    const rule = key.split(':')[0]
-    const period = row.frequency ?? '—'
-    const code = row.input_error_code ?? row.error_type ?? '待核验'
-    const groupKey = JSON.stringify([rule, period, code])
-    const group = groups.get(groupKey) ?? { rule, period, code, count: 0 }
-    group.count++
-    groups.set(groupKey, group)
-  }
-  return [...groups.values()]
-}
