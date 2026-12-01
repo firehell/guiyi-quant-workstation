@@ -325,6 +325,19 @@ class HistoricalReferenceQuery:
             raise QueryConflict(str(exc)) from None
         return snapshot, encoded, digest
 
+    def observed_history_token(self, stream_id, revision, seq, *, end, cutoff):
+        """Resolve retained history by its witnessed identity, including superseded revisions."""
+        self._window(end, end, cutoff)
+        with self._factory() as session, readonly_transaction(session, timeout_seconds=15):
+            stream = self._resolve(session, stream_id)
+            if stream.recording_mode != "historical_replay":
+                raise QueryConflict("QUERY_INVALID")
+            token = _encode({"kind": "snapshot", "stream": stream_id, "revision": revision, "seq": seq,
+                             "since": end.isoformat(), "through": end.isoformat(), "cutoff": cutoff.isoformat(),
+                             "policy": POLICY_VERSION, "dependency": self._manifest_digest(session, stream_id, revision, seq)})
+            self._snapshot(session, stream, since=end, through=end, cutoff=cutoff, encoded=token)
+            return token
+
     @staticmethod
     def _manifest_digest(session: Session, stream_id: str, revision_id: str, seq: int) -> str:
         batch = session.scalar(select(ReferenceBatch).options(defer(ReferenceBatch.dependency_manifest)).where(

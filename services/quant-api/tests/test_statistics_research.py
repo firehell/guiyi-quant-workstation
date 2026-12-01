@@ -87,16 +87,16 @@ def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions
              "contract":"FU2603", "fees":"3", "net_pnl":"-5"}
     pub = {"config":{"contract":"FU2603"}, "trades":[trade], "report":{"attempts":[build], "native_fills":[fill]}}
     frame = dict(contract="FU2603", availability="ready", state="HOLD", source_hash="a"*64,
-                 bar_end=end.isoformat(), archive_computed_at=(end + timedelta(minutes=1)).isoformat())
+                 bar_end=end.isoformat(), archive_observed_at=(end + timedelta(minutes=1)).isoformat())
     period = [dict(frame, contract="FU2605"), frame]
     def analyze(weekly, cost=True):
         indexed = {freq:{day.isoformat(): rows} for freq, rows in (("1d", period), ("1w", weekly))}
         analysis = {"source":{"cost_revision":"cost" if cost else None}, "samples":[], "trades":{"closed":1}}
-        classify(deepcopy(pub), analysis, indexed, lambda *_:{f:(day, end + timedelta(microseconds=1)) for f in indexed})
+        classify(deepcopy(pub), analysis, lambda freq, day, at: indexed[freq].get(day.isoformat(), []), lambda *_:{f:(day, end + timedelta(microseconds=1)) for f in indexed})
         return analysis
     actual = analyze(period)
     assert actual["alignment"]["aligned_losses"] == ["t"]
-    assert analyze([dict(frame, archive_computed_at=build["signal_available_at"])])["samples"][0]["reasons"] == [
+    assert analyze([dict(frame, archive_observed_at=build["signal_available_at"])])["samples"][0]["reasons"] == [
         "1w_AS_OF_REVISION_UNVERIFIED"]
     assert actual["samples"][0]["features"]["1w"]["contract"] == "FU2603"
     for weekly, cost, reason in (([], True, "1w_FEATURE_UNVERIFIED"), (period[:1], True, "1w_CONTRACT_MISMATCH"),
@@ -121,7 +121,7 @@ def test_alignment_experiment_preserves_the_strategy_and_requires_a_separate_hol
     source = {"run_id": "base", "cost_revision": "cost", "digest": "source", "run_binding": run_binding(path, native),
               "publication_identity": publication_identity(native)}
     groups = {"alignment_long": {"closed": 2}, "alignment_other": {"closed": 1}}
-    alignment = {"method": "newow_build_completed_dw_long_v2", "groups": groups}
+    alignment = {"method": "newow_build_completed_dw_long_v3", "groups": groups}
     task = {"id": "research", "result_digest": "analysis", "result": {"source": source, "alignment": alignment}}
     holdout = (date(2026,1,26), date(2026,1,30))
     plan = alignment_request(task, native, *holdout, "confirmed")

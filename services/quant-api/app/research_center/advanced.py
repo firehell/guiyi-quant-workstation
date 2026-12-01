@@ -131,7 +131,7 @@ def alignment_request(task, native, test_start, test_end, key):
     result = task["result"]
     source, alignment = result["source"], result.get("alignment", {})
     groups = alignment.get("groups", {})
-    if (alignment.get("method") != "newow_build_completed_dw_long_v2"
+    if (alignment.get("method") != "newow_build_completed_dw_long_v3"
             or not all(groups.get(group, {}).get("closed", 0) > 0 for group in ("alignment_long", "alignment_other"))
             or not source.get("cost_revision")):
         raise ResearchError("RESEARCH_ALIGNMENT_COHORTS_INSUFFICIENT")
@@ -159,7 +159,7 @@ def alignment_request(task, native, test_start, test_end, key):
 def alignment_member_origin(task, native, experiment):
     origin = (experiment or {}).get("definition", {}).get("research_origin", {})
     if (origin.get("task_id") != str(task["id"]) or origin.get("result_digest") != task["result_digest"]
-            or origin.get("method") != "newow_build_completed_dw_long_v2"):
+            or origin.get("method") != "newow_build_completed_dw_long_v3"):
         raise ResearchError("RESEARCH_ALIGNMENT_EXPERIMENT_UNVERIFIED")
     matching = [m for m in experiment["members"] if m["phase"] == "test" and m["status"] == "SUCCEEDED"
                 and m["run_id"] == native["run_id"] and m["research_config"] == native["config"]]
