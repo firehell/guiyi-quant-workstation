@@ -154,6 +154,13 @@ def test_source_reverification_is_ordered_cas_diagnostic_without_reference_advan
     build_at = datetime.now(UTC)
     previous = observed_snapshots(factory, stream.stream_id, build_at, build_at)
     assert [(row["revision_id"], row["seq"]) for row in previous] == [(revision, first.seq)]
+    from sqlalchemy import update
+    from app.reference_trading.snapshot_observations import record_observation
+    record_observation(factory, {"stream_id": stream.stream_id, "revision_id": revision, "seq": first.seq})
+    with factory.begin() as session:
+        session.execute(update(ReferenceBatch).where(ReferenceBatch.batch_key.like("published-history:%"))
+                        .values(processed_at=previous[0]["observed_at"]))
+    assert observed_snapshots(factory, stream.stream_id, build_at, build_at) == previous
     second = repository.load_checkpoint(stream.stream_id, revision)[0]
     assert second.seq == first.seq and second.state_hash == first.state_hash
     assert second.row_version == first.row_version + 1
@@ -179,7 +186,7 @@ def test_source_reverification_is_ordered_cas_diagnostic_without_reference_advan
             ReferenceBatch.kind == "diagnostic",
             ReferenceBatch.stream_id == stream.stream_id,
         )).all()
-        assert len(diagnostics) == 3
+        assert len(diagnostics) == 4
         assert {row.expected_seq for row in diagnostics} == {first.seq}
         assert all(row.seq is None for row in diagnostics)
         assert session.get(ReferenceStream, stream.stream_id).latest_seq == first.seq

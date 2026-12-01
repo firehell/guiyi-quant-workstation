@@ -53,7 +53,10 @@ def add_alignment(db, publication, analysis):
     timelines = {}
     for freq in ("1d", "1w"):
         stream = canonical_newow_history_identity(product, "trend", freq).stream_id
-        observations = observed_snapshots(factory, stream, min(builds), max(builds)) if builds else []
+        try:
+            observations = observed_snapshots(factory, stream, min(builds), max(builds)) if builds else []
+        except QueryConflict as exc:
+            raise ResearchError(exc.code) from None
         timelines[freq] = ([r["observed_at"] for r in observations], observations)
 
     @lru_cache(maxsize=32)
