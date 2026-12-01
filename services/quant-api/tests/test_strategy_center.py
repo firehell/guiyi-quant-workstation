@@ -45,7 +45,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert len({ref["value"] for ref in original["references"]}) == 2
     bd = client.get(f"{PREFIX}/bd_dual_tranche").json()
     assert bd["strategy"]["lifecycle"] == "RESEARCH"
-    assert bd["capability"] == {"30m": ["rb", "i"]}
+    assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
     assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
     assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()

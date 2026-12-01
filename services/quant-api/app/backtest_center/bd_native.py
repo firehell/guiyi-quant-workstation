@@ -1,4 +1,4 @@
-"""BD research on physical RB/I, using native Plus orders, fills and daily settlement."""
+"""BD research on physical futures, using native Plus orders, fills and daily settlement."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, SubmissionPrice, _input_identity, run_engine
 from .plus_costs import DatedCostDataSource
-from .plus_inputs import DAY_SESSIONS, MINUTE, finite, local, preflight
+from .plus_inputs import MINUTE, finite, local, preflight, session_windows
 from .plus_reconcile import MONEY_POLICY, ZERO, candidate_quote, metrics, money, parse_rates, raw_money, text
 
 EXECUTION_POLICY = "bd_next_same_session_1m_v1"
@@ -72,7 +72,7 @@ class BDRun(CheckedRun):
         if not self.license_channel.granted_transport:
             raise BacktestError("PLUS_LICENSE_UNVERIFIED")
         product = self.contract.rstrip("0123456789")
-        exchange = {"RB": "SHFE", "I": "DCE"}.get(product)
+        exchange = {"RB": "SHFE", "I": "DCE", "UR": "CZCE"}.get(product)
         ins = env.data_proxy.instrument(self.contract)
         if (
             ins is None
@@ -85,7 +85,7 @@ class BDRun(CheckedRun):
             or ins.de_listed_date.date() < max(self.packet.days)
         ):
             raise BacktestError("PLUS_PHYSICAL_CONTRACT_OUTSIDE_LIFETIME")
-        windows = ((time(21), time(23)), *DAY_SESSIONS)
+        windows = session_windows(self.contract)
         if tuple((w.start, w.end) for w in ins.trading_hours) != tuple(
             (time(a.hour, a.minute + 1), b) for a, b in windows
         ):

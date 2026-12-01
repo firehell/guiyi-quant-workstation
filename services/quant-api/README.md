@@ -39,7 +39,8 @@ P3/P4 从原 Newow 试验面读取。
   另覆盖 FU2603 的 2026-02-05 至 02-27 和 FU2604 的 2026-02-12 至 03-02。
   Run 保存文件、交易参数和适用结算边界的身份。
 - BD 独立 Run 使用本机私有逐日成本文件，默认路径由 BD 数据准入模块指定，
-  也可用 `GUIYI_BACKTEST_BD_COST_PROFILE` 指定同一核验内容的绝对路径。
+  可用 `GUIYI_BACKTEST_BD_COST_PROFILE` 指定螺纹的已核验成本文件，
+  `GUIYI_BACKTEST_UR_COST_PROFILE` 指定尿素的郑商所历史结算参数文件。
   配置页展示各物理合约和已核验区间。
 - `RQSDK_LICENSE` 由现有安全环境提供。执行器只允许米筐官方期货授权校验，
   且只把固定诊断码返回给工作台。

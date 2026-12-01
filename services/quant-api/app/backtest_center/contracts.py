@@ -128,7 +128,7 @@ def eligibility() -> list[dict]:
     for strategy in CATALOG.values():
         key = strategy.strategy_id
         if key == bd_strategy.STRATEGY_ID:
-            for product in ("rb", "i"):
+            for product in ("rb", "i", "ur"):
                 windows = {contract: [start.isoformat(), end.isoformat()]
                            for contract, (start, end) in BD_COST_WINDOWS.items() if contract[:-4].lower() == product}
                 items.append({
@@ -167,7 +167,7 @@ def admission_code(config: RunConfig) -> str | None:
     if config.strategy_id == bd_strategy.STRATEGY_ID:
         if config.formula_version != bd_strategy.FORMULA_VERSION or config.profile_id != bd_strategy.PROFILE_ID:
             return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
-        if config.product not in ("rb", "i") or config.signal_frequency != "30m":
+        if config.product not in ("rb", "i", "ur") or config.signal_frequency != "30m":
             return "STRATEGY_COMBINATION_UNVERIFIED"
         if config.parameters:
             return "STRATEGY_PARAMETERS_UNSUPPORTED"

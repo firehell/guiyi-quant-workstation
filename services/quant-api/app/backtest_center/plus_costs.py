@@ -62,6 +62,8 @@ class DatedCosts:
     profile_id: str
     evidence: tuple[str, ...]
     effective_at_settlement: dict[date, date]
+    source: str = SOURCE
+    intraday_reference_dates: dict[date, date] | None = None
 
     @classmethod
     def load(cls, path: Path | None, contract: str, days) -> "DatedCosts":
@@ -106,11 +108,16 @@ class DatedCosts:
         return Decimal(self.margin_at_settlement[day]["long_margin_ratio"])
 
     def snapshot(self) -> dict:
-        return {"cost_profile_id": self.profile_id, "cost_source": SOURCE, "cost_rows_sha256": self.rows_sha256,
+        snapshot = {"cost_profile_id": self.profile_id, "cost_source": self.source, "cost_rows_sha256": self.rows_sha256,
                 "cost_artifact_sha256": self.artifact_sha256, "cost_effective_evidence": self.evidence,
                 "margin_change_at_preceding_settlement": {
                     day.isoformat(): effective.isoformat() for day, effective in self.effective_at_settlement.items()
                 }}
+        if self.intraday_reference_dates is not None:
+            snapshot["intraday_cost_reference_dates"] = {
+                day.isoformat(): previous.isoformat() for day, previous in self.intraday_reference_dates.items()
+            }
+        return snapshot
 
     def verify_unchanged(self) -> None:
         try:

@@ -61,3 +61,36 @@ def test_missing_cost_terms_and_auxiliary_day_cannot_be_admitted(sample_terms, t
     path.write_bytes(sample_terms.read_bytes().replace(b"0.07", b"0.19", 1))
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
         bd_inputs.dated_costs("RB2605", [date(2026, 1, 12)], path=path)
+
+
+def test_urea_costs_bind_daily_exchange_evidence(monkeypatch, tmp_path):
+    day = date(2026, 1, 12)
+    docs = [{"date": str(day), "url": "https://www.czce.com.cn/example", "sha256": "a" * 64}]
+    rows = [{"contract": "UR2605", "trading_date": str(day), "long_margin_ratio": "0.08",
+             "short_margin_ratio": "0.08", "open_commission": "0.0001",
+             "close_commission": "0.0001", "close_commission_today": "0.0001", "commission_type": "by_money"}]
+    rows.insert(0, {**rows[0], "trading_date": "2026-01-09"})
+    artifact = {"source": bd_inputs.UR_COST_SOURCE, "source_artifact_sha256": digest(docs),
+                "source_documents": docs, "rows": rows}
+    path = tmp_path / "urea-terms.json"
+    path.write_text(encode(artifact))
+    monkeypatch.setattr(bd_inputs, "UR_ROWS_DIGEST", digest(rows))
+    monkeypatch.setattr(bd_inputs, "UR_SOURCE_ARTIFACT", digest(docs))
+    terms = bd_inputs.dated_costs("UR2605", [day], path=path)
+    assert terms.rows[day]["close_commission_today"] == "0.0001"
+    assert terms.snapshot()["cost_source"] == bd_inputs.UR_COST_SOURCE
+    assert terms.snapshot()["cost_effective_evidence"] == (docs[0]["url"],)
+    assert terms.rows[day] == rows[0]
+    assert terms.margin_at_settlement[day] == rows[1]
+    assert terms.snapshot()["intraday_cost_reference_dates"] == {"2026-01-12": "2026-01-09"}
+    rows[0]["open_commission"] = "0.0002"
+    monkeypatch.setattr(bd_inputs, "UR_ROWS_DIGEST", digest(rows))
+    path.write_text(encode(artifact))
+    with pytest.raises(BacktestError, match="PLUS_COST_EFFECTIVE_TIME_UNVERIFIED"):
+        bd_inputs.dated_costs("UR2605", [day], path=path)
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
+        bd_inputs.dated_costs("RB2605", [day], path=path)
+    docs[0]["sha256"] = "b" * 64
+    path.write_text(encode(artifact))
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
+        bd_inputs.dated_costs("UR2605", [day], path=path)

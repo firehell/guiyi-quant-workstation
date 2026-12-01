@@ -9,7 +9,7 @@ SOURCE = "回测中心 · BD 双仓历史研究"
 
 def overview():
     return {
-        "source": SOURCE, "capability": {"30m": ["rb", "i"]},
+        "source": SOURCE, "capability": {"30m": ["rb", "i", "ur"]},
         "input_requirements": ["30m completed signal", "physical contract 1m execution"],
         "allowed_uses": ["historical_research"], "result_owner": "回测中心",
         "references": [version("formula", FORMULA_VERSION, SOURCE), version("profile", PROFILE_ID, SOURCE)],

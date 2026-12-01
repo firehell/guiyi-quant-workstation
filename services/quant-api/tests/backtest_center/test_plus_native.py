@@ -9,7 +9,7 @@ import pytest
 from app.backtest_center.errors import BacktestError
 from app.backtest_center import native_plus
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate
-from app.backtest_center.plus_inputs import Day, Minute, NativeConfig, Session, SHANGHAI, _minute, _sessions
+from app.backtest_center.plus_inputs import Day, Minute, NativeConfig, Session, SHANGHAI, _minute, _sessions, session_windows
 from app.backtest_center.plus_reconcile import AccountWitness, raw_money, trade_amounts
 from guiyi_quant.newow.decision_adapter import ExecutionContext, MarketSource, V2Strategy, seed_decision_state, step_completed
 from guiyi_quant.newow.product_adapters import build_product_identity, replay_strategy
@@ -47,6 +47,23 @@ def test_first_clock_and_holiday_coverage_fail_closed():
     row = {"datetime": 20260105090200, "trading_date": 20260105}
     with pytest.raises(BacktestError, match="PLUS_EXECUTION_MINUTE_COVERAGE_MISSING"):
         _minute(clock(JAN5, 9, 1), session, row, None)
+
+
+def test_urea_admission_has_only_day_sessions_and_no_overnight_predecessor():
+    windows = session_windows("UR2605")
+    ordinary = _sessions(JAN6, JAN5, windows)
+    monday = date(2026, 1, 12)
+    after_weekend = _sessions(monday, date(2026, 1, 9), windows)
+    for day, sessions in ((JAN6, ordinary), (monday, after_weekend)):
+        assert [(s.start, s.end) for s in sessions] == [
+            (clock(day, 9), clock(day, 10, 15)),
+            (clock(day, 10, 30), clock(day, 11, 30)),
+            (clock(day, 13, 30), clock(day, 15)),
+        ]
+        assert sum(len(list(s.minute_ends())) for s in sessions) == 225
+    assert _sessions(monday, date(2026, 1, 9), session_windows("RB2605"))[0].start == clock(date(2026, 1, 9), 21)
+    with pytest.raises(BacktestError, match="PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED"):
+        session_windows("OTHER2605")
 
 
 def test_5m_information_is_strictly_before_modeled_open_and_stays_in_session():

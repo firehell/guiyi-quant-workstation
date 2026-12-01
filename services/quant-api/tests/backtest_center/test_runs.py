@@ -173,7 +173,9 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
     assert len({item["strategy_id"] for item in items}) == 7
     assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
-            if x["strategy_id"] == "bd_dual_tranche"] == [("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE")]
+            if x["strategy_id"] == "bd_dual_tranche"] == [
+                ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),
+            ]
     assert client.put("/api/v1/backtests/templates/fu", json={"name": "原", "config": CONFIG},
                       headers={"Origin": "http://127.0.0.1:5175"}).status_code == 200
     original = client.post("/api/v1/backtests/runs", json={"config": CONFIG, "request_key": "first"}).json()
@@ -286,6 +288,7 @@ def test_bd_config_pins_strategy_scope_and_rejects_incremental(client):
     assert run["config"]["profile_id"] == "bd_lecture_research_v1"
     assert admission_code(RunConfig.model_validate(config)) == "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
     assert admission_code(RunConfig.model_validate(dict(config, product="rb", contract="RB2605"))) is None
+    assert admission_code(RunConfig.model_validate(dict(config, product="ur", contract="UR2605"))) is None
     for override, diagnostic in (
         ({"signal_frequency": "5m"}, "STRATEGY_COMBINATION_UNVERIFIED"),
         ({"product": "fu", "contract": "FU2603"}, "STRATEGY_COMBINATION_UNVERIFIED"),

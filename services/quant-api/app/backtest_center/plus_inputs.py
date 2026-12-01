@@ -18,6 +18,7 @@ MINUTE = timedelta(minutes=1)
 ENGINE_DEPENDENCIES = {"rqalpha-plus": "4.5.0", "rqalpha": "6.3.0", "rqalpha-mod-ricequant-data": "2.6.3"}
 BASE_FILES = ("instruments.pk", "trading_dates.npy", "future_info.json", "futures.h5", "yield_curve.h5")
 DAY_SESSIONS = ((time(9), time(10, 15)), (time(10, 30), time(11, 30)), (time(13, 30), time(15)))
+NIGHT_AND_DAY_SESSIONS = ((time(21), time(23)), *DAY_SESSIONS)
 
 
 def engine_versions() -> dict[str, str]:
@@ -175,19 +176,32 @@ def _calendar_days(path: Path, start: date, end: date, np) -> tuple[tuple[date, 
     return tuple((day, previous) for previous, day in zip(calendar, calendar[1:]) if start <= day <= end)
 
 
-def _sessions(day: date, previous: date) -> tuple[Session, ...]:
+def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
+    product = contract.rstrip("0123456789")
+    if product == "UR":
+        return DAY_SESSIONS
+    if product in {"FU", "RB", "I"}:
+        return NIGHT_AND_DAY_SESSIONS
+    raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
+
+
+def _sessions(day: date, previous: date, windows=NIGHT_AND_DAY_SESSIONS) -> tuple[Session, ...]:
     # A normal Friday night belongs to Monday. No night session is attached
     # across a statutory interruption with an intervening closed weekday.
     next_weekday = previous + timedelta(days=1)
     while next_weekday.weekday() > 4:
         next_weekday += timedelta(days=1)
     clock = SHANGHAI
-    night = (Session(day, datetime.combine(previous, time(21), clock),
-                     datetime.combine(previous, time(23), clock)),) if next_weekday == day else ()
-    return night + tuple(
-        Session(day, datetime.combine(day, opening, clock), datetime.combine(day, closing, clock))
-        for opening, closing in DAY_SESSIONS
-    )
+    result = []
+    for opening, closing in windows:
+        calendar_day = day
+        if opening >= time(21):
+            if next_weekday != day:
+                continue
+            calendar_day = previous
+        result.append(Session(day, datetime.combine(calendar_day, opening, clock),
+                              datetime.combine(calendar_day, closing, clock)))
+    return tuple(result)
 
 
 def _cash_day(day: date, row) -> Day:
@@ -237,7 +251,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
         dates = _calendar_days(paths[1], config.warmup_start, config.end, np)
         if not dates or not dates[0][0] < config.start <= dates[-1][0]:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
-        sessions_by_day = {day: _sessions(day, previous) for day, previous in dates}
+        windows = session_windows(config.contract)
+        sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
         days = {}
         minutes = {}
         selection_hash = sha256()

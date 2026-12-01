@@ -20,7 +20,7 @@ from time import monotonic, sleep
 
 from guiyi_quant import bd_strategy
 
-from .bd_inputs import TERMS_PATH
+from .bd_inputs import TERMS_PATH, UR_TERMS_PATH
 from .errors import ExpiryInterrupted
 from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
 from .codec import digest, encode
@@ -51,6 +51,7 @@ class Settings:
     revision: str | None = None
     cost_profile: Path | None = None
     bd_cost_profile: Path = TERMS_PATH
+    ur_cost_profile: Path = UR_TERMS_PATH
 
     @classmethod
     def local(cls):
@@ -65,6 +66,7 @@ class Settings:
             os.getenv("GUIYI_BACKTEST_CODE_REVISION"),
             Path(costs).expanduser() if costs else None,
             Path(os.getenv("GUIYI_BACKTEST_BD_COST_PROFILE", TERMS_PATH)).expanduser(),
+            Path(os.getenv("GUIYI_BACKTEST_UR_COST_PROFILE", UR_TERMS_PATH)).expanduser(),
         )
 
     def code_identity(self, strategy_id="newow_trend") -> dict:
@@ -88,7 +90,10 @@ class Settings:
         return path
 
     def costs_for(self, contract: str) -> Path | None:
-        if contract.rstrip("0123456789") in {"RB", "I"}:
+        product = contract.rstrip("0123456789")
+        if product == "UR":
+            return self.ur_cost_profile
+        if product in {"RB", "I"}:
             return self.bd_cost_profile
         return self.cost_profile
 
