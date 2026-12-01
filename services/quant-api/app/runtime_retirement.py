@@ -646,7 +646,7 @@ def _closed_history(seal, repo_root):
                 and effects["calendars_on"]
                 == {"calendar_registration_only": True, "identity": "matched"}
             )
-            if plans[name]["kind"] in {cohort.TICK_COHORT_KIND, cohort.ALERT_RETIREMENT_KIND}:
+            if plans[name].get("kind") in {cohort.TICK_COHORT_KIND, cohort.ALERT_RETIREMENT_KIND}:
                 require(effects["verified"].get("frontier_preserved") is True)
             closed.add(name)
         elif phase == "cancelled":
