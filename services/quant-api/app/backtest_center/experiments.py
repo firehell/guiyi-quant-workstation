@@ -470,6 +470,10 @@ def _select(state: dict):
         if differences or any(member["status"] != "SUCCEEDED" for member in candidates):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_TRAINING_NOT_COMPARABLE")
             continue
+        origin = definition.get("research_origin")
+        if origin and any(candidates[0]["snapshot"].get(k) != v for k, v in origin["training_snapshot"].items()):
+            fold.update(status="INSUFFICIENT", diagnostic="RESEARCH_ALIGNMENT_BASELINE_CHANGED")
+            continue
         cutoff = datetime.fromisoformat(fold["selection_cutoff"])
         latest_valuation = max(datetime.fromisoformat(item["metrics"]["last_valuation_at"]) for item in candidates)
         if latest_valuation > cutoff:

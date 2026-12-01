@@ -104,3 +104,36 @@ def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions
         excluded = analyze(weekly, cost)
         assert excluded["alignment"]["excluded"] == 1
         assert excluded["samples"][0]["reasons"] == [reason]
+
+
+def test_alignment_experiment_preserves_the_strategy_and_requires_a_separate_holdout(tmp_path):
+    from app.backtest_center.contracts import RunConfig
+    from app.backtest_center.experiments import create_experiment
+    from app.backtest_center.store import RunStore
+    from app.research_center.advanced import alignment_request, alignment_member_origin, run_binding
+    from app.research_center.inputs import publication_identity, ResearchError
+
+    base = RunConfig.model_validate(dict(product="fu", contract="FU2603", warmup_start="2025-12-22",
+                                         start="2026-01-06", end="2026-01-23", initial_capital="100000"))
+    snapshot = {"input_sha256": "input", "data_revision": "revision", "code_sha256": "code", "cost_rows_sha256": "cost"}
+    native = {"run_id": "base", "config": base.model_dump(mode="json"), "snapshot": snapshot, "result_digest": "source"}
+    path = tmp_path / "research.sqlite"
+    source = {"run_id": "base", "cost_revision": "cost", "digest": "source", "run_binding": run_binding(path, native),
+              "publication_identity": publication_identity(native)}
+    groups = {"alignment_long": {"closed": 2}, "alignment_other": {"closed": 1}}
+    alignment = {"method": "newow_build_completed_dw_long_v2", "groups": groups}
+    task = {"id": "research", "result_digest": "analysis", "result": {"source": source, "alignment": alignment}}
+    holdout = (date(2026,1,26), date(2026,1,30))
+    plan = alignment_request(task, native, *holdout, "confirmed")
+    store = RunStore(path)
+    experiment = create_experiment(store, plan)
+    assert create_experiment(store, plan)["experiment_id"] == experiment["experiment_id"]
+    assert experiment["definition"]["configs"] == [native["config"]]
+    assert experiment["definition"]["research_origin"]["run_budget"] == 2
+    with pytest.raises(ResearchError, match="HOLDOUT_OVERLAPS"):
+        alignment_request(task, native, date(2026,1,23), holdout[1], "invalid")
+    with pytest.raises(ResearchError, match="MEMBER_UNVERIFIED"):
+        alignment_member_origin(task, native, experiment)
+    groups.pop("alignment_long")
+    with pytest.raises(ResearchError, match="COHORTS_INSUFFICIENT"):
+        alignment_request(task, native, *holdout, "invalid")
