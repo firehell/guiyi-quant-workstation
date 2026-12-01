@@ -183,7 +183,9 @@ def list_observations(store: JournalStore, period: str, anchor: date, offset: in
             snapshot->>'physical_contract' AS physical_contract, snapshot->>'captured_at' AS captured_at,
             (SELECT p->>'frequency' FROM jsonb_array_elements(snapshot->'panes') p
              WHERE p->>'id'=snapshot->>'active_pane') AS frequency
-        FROM trade_journal_observations WHERE trading_day BETWEEN :start AND :end
+        FROM trade_journal_observations o WHERE trading_day BETWEEN :start AND :end OR EXISTS (
+            SELECT 1 FROM trade_journal_observation_decisions d
+            WHERE d.observation_id=o.id AND d.trading_day BETWEEN :start AND :end)
         ORDER BY trading_day DESC, recorded_at DESC, id LIMIT 31 OFFSET :offset
     """, start=anchor, end=end, offset=offset)
     return {"items": rows[:30], "next_offset": offset + 30 if len(rows) > 30 else None}

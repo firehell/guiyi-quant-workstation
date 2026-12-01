@@ -85,3 +85,22 @@ export const linkObservation = (id: string, kind: ObservationLinkKind, target: O
 export const targetObservations = (kind: ObservationLinkKind, target_id: string, version: number | undefined, offset: number, signal: AbortSignal) =>
   request.get<unknown, Page<{id: string; trading_day: string; contract: string; note: string}>>('/trade-journal/observation-links',
     { params: { kind, target_id, version, offset }, signal })
+
+export type DecisionKind = 'WAIT' | 'PASS' | 'PARTICIPATE' | 'COMMENT'
+export interface DecisionInput {
+  trading_day: string
+  kind: DecisionKind
+  occurred_at: string | null
+  reason: string
+}
+export interface DecisionRow extends DecisionInput {
+  id: string
+  plans: { id: string; version: number; title: string }[]
+  retrospective: boolean
+  occurred_at: string
+  recorded_at: string
+}
+export const observationDecisions = (id: string, offset: number, signal: AbortSignal) =>
+  request.get<unknown, Page<DecisionRow>>(observationPath(id) + '/decisions', { params: { offset }, signal })
+export const saveObservationDecision = (id: string, key: string, data: DecisionInput) =>
+  request.put(observationPath(id) + '/decisions/' + key, data, { headers: { 'Idempotency-Key': key } })

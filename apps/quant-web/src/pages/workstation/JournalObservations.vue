@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listObservations, readObservation, readObservationImage, type ObservationInput, type ObservationRow } from '@/api/journalObservations'
 import type { Period } from '@/api/tradeJournal'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import JournalObservationDecisions from './JournalObservationDecisions.vue'
 import JournalObservationLinks from './JournalObservationLinks.vue'
 import ChartObservationReplay from '@/components/workstation/ChartObservationReplay.vue'
 
@@ -97,6 +98,7 @@ function close() {
         <ChartObservationReplay v-if="sourceUrl" :snapshot="detail.snapshot" :image-url="sourceUrl" />
         <p v-else-if="imageError" role="alert">{{ imageError }} <button type="button" @click="detailRetry++">重试</button></p>
         <p v-else role="status">正在读取原图…</p>
+        <JournalObservationDecisions :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
         <JournalObservationLinks :observation-id="detail.id" />
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
