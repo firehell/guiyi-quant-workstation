@@ -1344,6 +1344,7 @@ function normalizeHistoricalPath(payload:unknown,meta:NewowProductMeta,prices:un
     const s=record(v.source,'path.source');requireExact(s.frequency,meta.identity.frequency,'path.frequency');day(s.trading_day,'path.trading_day');if(s.snapshot_trading_day!==null)day(s.snapshot_trading_day,'path.snapshot_trading_day');requireNotAfter(instant(s.bar_end,'path.bar_end'),meta.as_of,'bar_end','as_of');sameInstant(s.as_of,meta.as_of,'path.as_of')
     for(const k of ['physical_contract','segment_id','calculation_segment_id'])text(s[k],`path.${k}`)
     literal(s.strategy,['trend','oscillation','main_rise','fusion','osc-test','osc-test2','osc-test3','osc-test4','osc-test5'],'path.strategy')
+    if(s.reference_price_policy!=null) requireExact(s.reference_price_policy,'newow_gap_fill_price_v1','path.reference_price_policy')
     const role=`trend_${meta.identity.frequency==='1w'?'week':meta.identity.frequency==='60m'?'m60':'day'}`
     const fact=array(cd.facts,'facts').map(f=>record(f,'fact')).find(f=>f.role===role)
     if(fact?.physical_contract){requireExact(s.physical_contract,fact.physical_contract,'path.fact_owner');requireExact(s.segment_id,fact.segment_id,'path.fact_segment')}

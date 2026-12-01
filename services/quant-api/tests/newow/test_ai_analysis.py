@@ -199,7 +199,26 @@ def test_formal_gap_endpoint_uses_exact_requested_canonical_cutoff(monkeypatch, 
         with TestClient(app) as client:
             response = client.get('/api/v1/market/newow/ai-analysis', params={'product': 'jm', 'as_of': cutoff})
         assert response.status_code == 200
-        assert response.json()['schema_version'] == 'newow_ai_analysis_v4'
+        assert response.json()['schema_version'] == 'newow_ai_analysis_v5'
         assert captured == [('jm', datetime.fromisoformat(cutoff.replace('Z', '+00:00')))]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_gap_fill_six_combo_trend_matches_public_detail_3511():
+    # v3.5.11 calcYellowBlueBand + runTrendBacktest on this fixed OHLC series.
+    rows = []
+    for i in range(120):
+        close = 100 + 3 * abs(i % 18 - 9) + i * 7 % 5 - 4
+        open_price = close + (2 if i % 2 == 0 else -2)
+        rows.append(tuple(map(Decimal, (max(close, open_price) + 1, min(close, open_price) - 1, close, open_price))))
+
+    result = estimate_segments([rows], "trend", gap_fill=True)
+    assert (result.cumulative_return, result.win_rate, result.max_drawdown, result.trade_count) == (
+        Decimal("20.10"), 100, Decimal("15.58"), 6,
+    )
+    assert result != estimate_segments([rows], "trend")
+    assert estimate_segments([rows], "oscillation", gap_fill=True) == estimate_segments([rows], "oscillation")
+    for unavailable_open in (None, Decimal(0), Decimal("NaN")):
+        missing = [(*row[:3], unavailable_open) for row in rows]
+        assert estimate_segments([missing], "trend", gap_fill=True) == estimate_segments([rows], "trend")
