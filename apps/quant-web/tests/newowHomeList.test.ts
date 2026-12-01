@@ -114,6 +114,7 @@ const moduleUrl = (code: string) => `data:text/javascript;base64,${Buffer.from(c
 const apiUrl = moduleUrl(`export const calls=[]; export const homeSnapshotCache={peek(){return undefined},put(){return Promise.resolve()},discard(){return Promise.resolve()}};export function getNewowHomeProjection(signal){return new Promise((resolve,reject)=>calls.push({signal,resolve(value){resolve({...value,items:value.items.map(item=>({...item,projection_status:'ready',computed_at:value.requested_at}))})},reject}))}`)
 
 const api = await import(apiUrl)
+const spotRequestUrl = moduleUrl('export default { async get() { return { quotes: {} } } }')
 async function loadList() {
   const iconSource = readFileSync(new URL('../src/components/market/MarketStateIcon.vue', import.meta.url), 'utf8')
   const iconCompiled = compileScript(parse(iconSource).descriptor, { id: 'home-icon-test', inlineTemplate: true })
@@ -127,6 +128,7 @@ async function loadList() {
   const compiled = compileScript(parse(source).descriptor, { id: 'home-list-test', inlineTemplate: true })
   const root = fileURLToPath(new URL('../src/', import.meta.url))
   const code = ts.transpileModule(compiled.content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+    .replace("'@/api/request'", `'${spotRequestUrl}'`)
     .replace(/from ['"]\.\/detail\/newow\/NewowPriceSources\.vue['"]/g, `from '${priceUrl}'`)
     .replace(/from ['"]\.\/MarketStateIcon\.vue['"]/g, `from '${iconUrl}'`)
     .replace(/from ['"]vue['"]/g, `from '${import.meta.resolve('vue')}'`)
