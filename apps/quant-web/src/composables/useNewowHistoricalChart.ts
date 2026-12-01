@@ -1,4 +1,7 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
+import type { NewowDecisionV2 } from '../types/newowDecisionV2'
+import { previewInstant } from '../utils/candidatePreviewInstant'
+import { decisionContextIdentity } from '../utils/newowDecisionV2Presentation'
 import request from '../api/request'
 import { getMarketBarsPage } from '../api/market'
 import type { MarketDetailIdentity } from '../types/marketDetail'
@@ -90,4 +93,37 @@ export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdent
     }
   }, { immediate: true, flush: 'sync' })
   return { enabled, window, loading, error }
+}
+
+/** A missing or slow cross-period replay must leave the already verified chart usable. */
+export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'chart'> | null) {
+  const decision = shallowRef<NewowDecisionV2 | null>(null)
+  const loading = shallowRef(false)
+  watch(chart, async (selected, _prior, cleanup) => {
+    decision.value = null
+    loading.value = false
+    const bar = selected?.value?.bars.at(-1)
+    const revision = selected?.meta.shared_input_proof?.market_input_sha256
+    if (!selected || !bar || !revision || selected.meta.identity.strategy === 'main_rise') return
+    const abort = new AbortController()
+    cleanup(() => abort.abort())
+    loading.value = true
+    const { product, strategy, frequency } = selected.meta.identity
+    const cutoff = selected.meta.as_of
+    try {
+      const result = await request.get<never, { trading_day: string; cutoff: string; revision: string; explanation: unknown }>(
+        '/market/newow/historical-chart', { params: { product, strategy, frequency, trading_day: bar.trading_day,
+          section: 'status' }, signal: abort.signal, timeout: 120_000 })
+      if (abort.signal.aborted || result.revision !== revision || result.trading_day !== bar.trading_day
+        || previewInstant(result.cutoff) !== previewInstant(cutoff)) return
+      const section = normalizeNewowProductResponse(result.explanation, { identity: decisionContextIdentity(selected.meta.identity).identity,
+        asOf: cutoff, section: 'explanation' })
+      if (section.section === 'explanation') decision.value = section.value?.decision_v2 ?? null
+    } catch {
+      // Keep missing evidence local to the status cards.
+    } finally {
+      if (!abort.signal.aborted) loading.value = false
+    }
+  }, { immediate: true, flush: 'sync' })
+  return { decision, loading }
 }

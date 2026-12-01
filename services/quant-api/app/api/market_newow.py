@@ -516,7 +516,7 @@ def _build_weekly_resolver(
 @router.get("/historical-chart")
 def workstation_historical_chart(
     request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-    trading_day: date | None = None, session: Session = Depends(get_db),
+    trading_day: date | None = None, section: Literal["chart", "status"] = "chart", session: Session = Depends(get_db),
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
     from app.db.readonly import readonly_transaction
@@ -524,7 +524,7 @@ def workstation_historical_chart(
     from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
     keys = [key for key, _ in request.query_params.multi_items()]
-    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day"}:
+    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
     product = _normalize_public_product(product)
     deadline = monotonic() + 90
@@ -537,7 +537,7 @@ def workstation_historical_chart(
         _enforce_product_frequency(request, product, frequency)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
             return historical_chart(session, product, strategy, frequency, trading_day,
-                                    now=datetime.now(UTC), cancelled=cancelled)
+                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
     except HTTPException:
         raise
     except ProductRetiredError:

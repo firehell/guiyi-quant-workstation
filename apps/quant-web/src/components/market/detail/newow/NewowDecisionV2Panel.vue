@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NewowPublicStatusPanels from './NewowPublicStatusPanels.vue'
 import { readNewowBasis, saveNewowBasis } from '@/utils/newowDecisionPreferences'
 import { deriveBasisDecision } from '@/utils/newowBasisDecision'
 import { newowErrorDisplay } from '@/utils/newowDataDiagnostics'
@@ -17,7 +18,7 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { cardChain, cardMergedChain, cardPresentation, cardStateColor, cardChipState, cardActionColor } from '@/utils/newowDecisionCard'
 import { decisionContextIdentity, decisionRoleLabel, decisionFactAge } from '@/utils/newowDecisionV2Presentation'
 
-const props = withDefaults(defineProps<{ response: NewowProductSectionResponse<'chart'>; historical?: boolean; chartSources?: PriceSourceRow[]; latestCompletedFrequencies?: readonly NewowProductFrequency[]; magic11Ready?:boolean; displayStrategy?: string; pathStrategy?: string; dominant?: 'trend'|'oscillation'|null; dominantAsOf?: string; dominantReady?: boolean; showPath?: boolean; showPriceSources?: boolean; backgroundLabel?: string; mainRiseBackground?: boolean; currentState?: string; expectedOwner?: NewowDisplayOwner | null }>(), { showPath: true, showPriceSources: true })
+const props = withDefaults(defineProps<{ response: NewowProductSectionResponse<'chart'>; historical?: boolean; chartSources?: PriceSourceRow[]; latestCompletedFrequencies?: readonly NewowProductFrequency[]; magic11Ready?:boolean; displayStrategy?: string; pathStrategy?: string; experimentTrade?: { holding: boolean; buyPrice: number | null }; dominant?: 'trend'|'oscillation'|null; dominantAsOf?: string; dominantReady?: boolean; showPath?: boolean; showPriceSources?: boolean; backgroundLabel?: string; mainRiseBackground?: boolean; currentState?: string; expectedOwner?: NewowDisplayOwner | null }>(), { showPath: true, showPriceSources: true })
 const emit = defineEmits<{ magic11:[]; 'path-context': [value: { decision: NewowDecisionV2 | null; loading: boolean; error: string }] }>()
 const decisionAsOf = computed(() => props.expectedOwner ? props.expectedOwner.asOf : props.response.snapshotContext || props.latestCompletedFrequencies?.includes(props.response.meta.identity.frequency)
   ? props.response.meta.as_of : historicalAnalysisAsOf(props.response.meta.as_of))
@@ -153,6 +154,8 @@ const signalDate = (at: string) => new Intl.DateTimeFormat('sv-SE', {timeZone:'A
       </template>
     </div>
   </section>
+  <NewowPublicStatusPanels v-if="result" :chart="response" :decision="result" :strategy="pathStrategy ?? displayStrategy" :experiment-trade="experimentTrade"
+    :dominant="dominant" :dominant-ready="dominantReady" :dominant-as-of="dominantAsOf" />
   <div data-testid="status-card-surface"><NewowStatusCard :magic11-ready="magic11Ready" @magic11="emit('magic11')" :background="context.background" :background-label="backgroundLabel" :main-rise-background="mainRiseBackground" :current-state="currentState" :decision="result" :strategy="displayStrategy" :basis="basis" :dominant="dominant" :basis-decision="basisDecision" :loading="loading" :error="error" @retry="load" /></div>
   <NewowPriceSources v-if="showPriceSources" :rows="[...(chartSources ?? []), ...decisionPriceSources(prices)]" label="目标／吸筹来源" :guard-status="prices?.guard_status" :snapshot-note="priceSnapshotNote" :background-label="backgroundLabel" />
   <NewowDailyWeeklyPath v-if="showPath !== false" :decision="result" :loading="loading" :error="error" />

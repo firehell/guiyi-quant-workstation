@@ -18,6 +18,7 @@ async function componentUrl(name: string): Promise<string> {
   const pricePanel = compiled.content.includes('./NewowPriceSources.vue') ? await componentUrl('newow/NewowPriceSources') : null
   const pathPanel = compiled.content.includes('./NewowDailyWeeklyPath.vue') ? await componentUrl('newow/NewowDailyWeeklyPath') : null
   const code = ts.transpileModule(compiled.content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+    .replace("from './NewowPublicStatusPanels.vue'", "from 'data:text/javascript,export default {render(){return null}}'")
     .replace(/from ['"]\.\/NewowPriceSources\.vue['"]/g, `from '${pricePanel}'`)
     .replace(/from ['"]\.\/NewowStatusCard\.vue['"]/g, `from '${nested}'`)
     .replace(/from ['"]\.\/NewowDailyWeeklyPath\.vue['"]/g, `from '${pathPanel}'`)
