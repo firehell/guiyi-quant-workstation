@@ -59,7 +59,7 @@ async function save() {
       <li v-for="row in rows" :key="row.id"><strong>{{ labels[row.kind] }}</strong> · {{ row.trading_day }}
         · {{ row.retrospective ? '事后补记' : '当时记录' }}
         <p>{{ row.reason }}</p>
-        <p v-for="plan in row.plans" :key="plan.id + plan.version">录入时关联计划 · {{ plan.title }} · v{{ plan.version }}</p>
+        <p v-for="plan in row.plans" :key="plan.id + plan.version">决定发生时已关联计划 · {{ plan.title }} · v{{ plan.version }}</p>
         <small>发生 {{ formatBeijingInstant(row.occurred_at) }} · 录入 {{ formatBeijingInstant(row.recorded_at) }}</small>
       </li>
     </ol>
