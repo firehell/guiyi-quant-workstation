@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { isAxiosError } from 'axios'
+import { readNativeSample, readPortfolioCommit, type NativeSample, type PortfolioCommit } from '@/api/simulationCenter'
+import { formatBeijingInstant } from '@/utils/marketDisplay'
+
+const route = useRoute()
+const native = shallowRef<NativeSample>()
+const paper = shallowRef<PortfolioCommit>()
+const error = ref('')
+watch(() => route.query, async (q, _, onCleanup) => {
+  const pending = new AbortController()
+  onCleanup(() => pending.abort())
+  native.value = undefined
+  paper.value = undefined
+  error.value = ''
+  try {
+    if (q.source === 'simnow' && typeof q.account === 'string' && typeof q.at === 'string') {
+      const result = await readNativeSample(q.account, q.at, pending.signal)
+      if (result.source !== 'SIMNOW_CTP' || result.alias !== q.account || Date.parse(result.sample.observed_at) !== Date.parse(q.at)) throw Error()
+      if (!pending.signal.aborted) native.value = result
+    } else if (q.source === 'paper' && typeof q.run === 'string' && typeof q.seq === 'string' && /^[1-9]\d*$/.test(q.seq)) {
+      const result = await readPortfolioCommit(q.run, Number(q.seq), pending.signal)
+      if (result.source !== 'SUBING_PORTFOLIO_JOURNAL' || result.run_id !== q.run || result.sequence !== Number(q.seq)) throw Error()
+      if (!pending.signal.aborted) paper.value = result
+    } else throw Error()
+  } catch (reason) {
+    if (pending.signal.aborted) return
+    const code = isAxiosError(reason) ? reason.response?.data?.detail?.code : undefined
+    if (code === 'SIMULATION_FILL_LINK_UNVERIFIED') error.value = '本次采样的委托与成交关联核验失败。'
+    else if (code === 'SIMULATION_SAMPLE_NOT_FOUND' || code === 'PORTFOLIO_COMMIT_NOT_FOUND') error.value = '指定账户下未找到该条记录。'
+    else error.value = '无法核验所选账户记录，请核对来源、账户与采样身份。'
+  }
+}, { immediate: true })
+</script>
+
+<template>
+  <main>
+    <RouterLink :to="{ name: 'simulations' }">返回模拟交易中心</RouterLink>
+    <h1>账户证据</h1>
+    <section v-if="native">
+      <h2>{{ native.alias }} · SimNow 完整采样</h2>
+      <p>交易日 {{ native.sample.trading_day }} · 代次 {{ native.sample.generation }} · {{ formatBeijingInstant(native.sample.observed_at) }}</p>
+      <p>权益 {{ native.sample.account.equity }} · 可用 {{ native.sample.account.available }} · 保证金 {{ native.sample.account.margin }}</p>
+      <h3>持仓（{{ native.sample.positions.length }}）</h3>
+      <p v-for="p in native.sample.positions" :key="p.id">{{ p.contract }} · {{ p.direction }} · {{ p.quantity }} 手</p>
+      <h3>委托（{{ native.sample.orders.length }}）</h3>
+      <p v-for="o in native.sample.orders" :key="o.id">{{ o.id }} · {{ o.contract }} · 已成交 {{ o.filled }} / {{ o.quantity }}</p>
+      <h3>成交（{{ native.sample.fills.length }}）</h3>
+      <p v-for="f in native.sample.fills" :key="f.id">{{ f.id }} · 原生委托 {{ f.order_id }} · {{ f.contract }} · {{ f.quantity }} 手 × {{ f.price }}</p>
+    </section>
+    <section v-else-if="paper">
+      <h2>苏冰共享 Paper 组合</h2>
+      <p>Run {{ paper.run_id }} · 账本序号 {{ paper.sequence }} · 交易日 {{ paper.trading_day }}</p>
+      <p>{{ formatBeijingInstant(paper.observed_at) }} · {{ paper.event_id }}</p>
+      <p v-if="paper.account">组合权益 {{ paper.account.equity }} · 组合保证金 {{ paper.account.margin }}
+        <span v-if="paper.account.valuation_unproven?.length"> · 估值待核验 {{ paper.account.valuation_unproven.join('、') }}</span></p>
+      <p v-else>该序号的原始事件可核验，历史账户投影未单独保存。</p>
+      <details><summary>账本事件哈希</summary><code>{{ paper.event_hash }}</code></details>
+      <RouterLink to="/research/subing-decision">打开共享组合工作台</RouterLink>
+    </section>
+    <p v-else role="status">{{ error || '正在读取指定记录…' }}</p>
+  </main>
+</template>

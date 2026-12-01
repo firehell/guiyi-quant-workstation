@@ -23,7 +23,7 @@ def test_api_is_read_only_and_distinguishes_unconfigured(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/v1/simulations")
         assert (response.status_code, response.json()["status"]) == (200, "NOT_CONFIGURED")
-        assert response.json()["version"] == "0.1.1"
+        assert response.json()["version"] == "0.1.3"
         assert response.json()["readback"] is None
         assert client.post("/api/v1/simulations", json={}).status_code == 405
         assert client.get("/api/v1/simulations?account=../unsafe").status_code == 422
@@ -165,8 +165,14 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
     app.include_router(router)
     with TestClient(app) as client:
         result = client.get("/api/v1/simulations?account=case-a").json()
-        assert result["version"] == "0.1.1"
+        assert result["version"] == "0.1.3"
         assert result["source"] == "SIMNOW_CTP"
+        url = "/api/v1/simulations/samples/"
+        params = {"observed_at": original["observed_at"]}
+        exact = client.get(url + "case-a", params=params)
+        assert exact.status_code == 200 and exact.json()["sample"] == original
+        assert client.get(url + "case-b", params=params).status_code == 404
+        assert client.get(url + "case-a", params={"observed_at": "2026-01-01T00:00:00"}).status_code == 422
         assert result["readback"]["account"]["equity"] == "100.01"
         assert "INV" not in str(result) and "fixture-pass" not in str(result)
         assert client.get("/api/v1/simulations?account=missing").status_code == 404
