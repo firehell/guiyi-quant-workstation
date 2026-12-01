@@ -143,7 +143,8 @@ const alignBuild = ref(false)
 const holdoutStart = ref('')
 const holdoutEnd = ref('')
 const groupNames: Record<string, string> = { alignment_long: '日周均持多', alignment_other: '其余可分类', alignment_excluded: '排除样本' }
-watch(experimentId, async (id, _, cleanup) => {
+const experimentRefresh = ref(0)
+watch([experimentId, experimentRefresh], async ([id], _, cleanup) => {
   experiment.value = undefined
   if (!id) return
   const controller = new AbortController()
@@ -610,6 +611,7 @@ async function cancel() {
             </template>
             <RouterLink v-if="experimentId" :to="{ name: 'backtests', query: { view: 'validation', experiment: experimentId } }">查看回测中心实验</RouterLink>
             <button v-else-if="result.experiment_plan" :disabled="submittingExperiment" @click="submitExperiment">确认切分与预算，提交到回测中心实验</button>
+            <button v-if="experimentId" @click="experimentRefresh++">刷新实验进度</button>
             <ul v-if="experiment"><li v-for="fold in experiment.folds" :key="fold.fold">折 {{ fold.fold }} · {{ fold.status }} · 测试成员 {{ fold.test_member_id ?? '尚无' }} {{ fold.diagnostic }}</li>
               <li v-for="m in experiment.members" :key="m.member_id">{{ m.phase }} · {{ m.status }} · {{ m.diagnostic }}
                 <RouterLink v-if="m.run_id" :to="{ name: 'backtests', params: {runId: m.run_id} }">{{ m.run_id }}</RouterLink>
