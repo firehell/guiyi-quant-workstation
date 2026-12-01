@@ -123,6 +123,8 @@ function side(value: string) { return value === 'LONG' ? '买 / 多' : '卖 / �
       <nav class="account-sources" aria-label="模拟来源">
         <div><strong>SimNow 柜台读回</strong><small>{{ snapshot?.trading_day ?? (workspace?.status === 'NOT_CONFIGURED' ? '读回未配置' : selected?.alias ?? '暂无读回') }}</small></div>
         <RouterLink to="/research/subing-decision"><strong>苏冰共享 Paper</strong><small>{{ modelStatus }} · {{ paper?.trading_day ?? '无已核验交易日' }}</small></RouterLink>
+        <RouterLink v-if="snapshot && selected" :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: selected.alias, at: snapshot.observed_at } }">核对完整采样</RouterLink>
+        <RouterLink v-if="paper?.run_id && paper.sequence" :to="{ name: 'simulation-evidence', query: { source: 'paper', run: paper.run_id, seq: String(paper.sequence) } }">核对 Paper 账本序号 {{ paper.sequence }}</RouterLink>
         <RouterLink v-if="snapshot?.trading_day" :to="{ name: 'trade-journal', query: { day: snapshot.trading_day } }">复盘此交易日</RouterLink>
       </nav>
       <nav class="simulation-tabs" aria-label="模拟交易中心导航">

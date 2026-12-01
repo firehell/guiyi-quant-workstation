@@ -1,5 +1,6 @@
 """Account-isolated PostgreSQL persistence and read-only workstation queries."""
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -259,3 +260,33 @@ def read_committed_fills(dsn: str, trading_day: str, alias: str | None, native_i
             ORDER BY occurred_at, native_id LIMIT 201
         """, (alias, trading_day + ":", trading_day + ";", native_id, native_id)).fetchall()
         return accounts, sampled is not None, [fill["facts"] for fill in fills]
+
+
+def read_sample(dsn: str, alias: str, observed_at: datetime):
+    """Only expose facts from the requested committed native query round."""
+    with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = conn.execute("""
+            SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s AND observed_at=%s
+        """, (alias, observed_at)).fetchone()
+    if row is None:
+        raise LookupError("SIMULATION_SAMPLE_NOT_FOUND")
+    sample = row["facts"]
+    if (datetime.fromisoformat(sample["observed_at"]) != observed_at
+            or not isinstance(sample.get("account"), dict) or "equity" not in sample["account"]
+            or not all(isinstance(sample.get(k), list) for k in ("orders", "fills", "positions"))
+            or type(sample.get("generation")) is not int):
+        raise ReadbackError("SIMULATION_SAMPLE_UNVERIFIED")
+    orders = {row["id"]: row for row in sample["orders"]}
+    fill_ids = set()
+    quantities = Counter()
+    for fill in sample["fills"]:
+        order = orders.get(fill["order_id"])
+        if (order is None or fill["id"] in fill_ids or type(fill["quantity"]) is not int
+                or fill["quantity"] <= 0 or any(order[k] != fill[k] for k in ("contract", "direction", "offset"))):
+            raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
+        fill_ids.add(fill["id"])
+        quantities[order["id"]] += fill["quantity"]
+    if len(orders) != len(sample["orders"]) or any(o["filled"] != quantities[o["id"]] for o in orders.values()):
+        raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
+    return {"source": SOURCE, "alias": alias, "sample": sample}
