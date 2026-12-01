@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
   type Equity, type EvidenceFields, type Run, type RunEvent, type RunRows, type Trade,
@@ -14,6 +14,7 @@ import { diagnosticLabel, displayValue, metricLabels, metricValue, sampleLabels,
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
+const route = useRoute()
 const run = shallowRef<Run>()
 const update = ref(0)
 const error = ref('')
@@ -257,6 +258,8 @@ onScopeDispose(() => {
         </li>
       </ol>
     </details>
+    <BacktestTradeReplay v-if="run.status === 'SUCCEEDED' && typeof route.query.trade === 'string'"
+      :run="run" :trade-id="route.query.trade" @close="router.replace({ query: { ...route.query, trade: undefined } })" />
     <nav v-if="run.status === 'SUCCEEDED'" class="bt-tabs bt-result-tabs" aria-label="Run 结果">
       <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
     </nav>

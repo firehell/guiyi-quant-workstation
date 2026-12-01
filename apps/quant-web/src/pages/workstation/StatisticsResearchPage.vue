@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
@@ -20,6 +21,8 @@ type Analysis = {
   native_scope?: string
   trades?: Record<string, unknown>
   groups?: Array<{ group: string; closed: number; win_rate: string | null; net_closed_pnl: string }>
+  alignment?: { closed: number; used: number; excluded: number; reasons: Record<string, number>;
+    groups: Record<string, {closed: number; net_closed_pnl: string}>; aligned_losses: string[] }
   factor_groups?: Record<string, { n: number; mean_label: number }>
   trade_path?: Record<string, unknown>
   factor?: Record<string, number>
@@ -134,6 +137,19 @@ function startFollowup(origin: AssistantReference) {
 }
 const folds = ref<Fold[]>([newFold()])
 const experimentId = ref<string>()
+const experiment = ref<Experiment>()
+const alignBuild = ref(false)
+const groupNames: Record<string, string> = { alignment_long: '日周均持多', alignment_other: '其余可分类', alignment_excluded: '排除样本' }
+watch(experimentId, async (id, _, cleanup) => {
+  experiment.value = undefined
+  if (!id) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const value = await readExperiment(id, controller.signal)
+    if (!controller.signal.aborted && value.experiment_id === id) experiment.value = value
+  } catch (error) { if (!controller.signal.aborted) taskError.value = message(error) }
+})
 const submittingExperiment = ref(false)
 async function submitExperiment() {
   const id = active.value?.id
@@ -200,8 +216,11 @@ const evidenceColumns: Record<Kind, Array<[string, string]>> = {
   event: [['at', '突破 Bar'], ['event', '方向'], ['anchor_at', '确认检查时点'], ['confirmed', '是否确认'],
     ['label', '方向调整后标签'], ['label_available_at', '标签结束']],
 }
-const columns = computed(() => tradeGroup.value ? [
-  ['trade_id', '原生成交 ID'], ['entry_at', '入场'], ['exit_at', '离场'], ['quantity', '手数'],
+const columns = computed(() => tradeGroup.value.startsWith('alignment_') ? [
+  ['trade_id', '原交易'], ['build_at', 'BUILD 可用时刻'], ['features', '归档日周特征与修订'],
+  ['reasons', '排除原因'], ['net_pnl', '净盈亏'], ['fees', '费用'],
+] : tradeGroup.value ? [
+  ['trade_id', '原交易'], ['entry_at', '入场'], ['exit_at', '离场'], ['quantity', '手数'],
   ['net_pnl', '净盈亏'], ['fees', '费用'],
 ] : evidenceColumns[(result.value?.source.kind ?? 'backtest') as Kind])
 function percent(value: number | null) { return value === null ? '缺项' : (value * 100).toFixed(4) + '%' }
@@ -310,7 +329,7 @@ async function submit(rerun = false) {
   const previous = active.value
   taskError.value = ''
   const source = rerun && previous ? previous.request.source : mode.value === 'backtest'
-    ? { kind: 'backtest', run_id: runId.value }
+    ? { kind: 'backtest', run_id: runId.value, ...(alignBuild.value ? { grouping: 'build_day_week' } : {}) }
     : mode.value === 'case' ? { kind: 'case', case_id: caseId.value }
     : mode.value === 'assistant' ? { kind: 'assistant', question: question.value, evidence: assistantEvidence.value }
     : mode.value === 'panel' ? { kind: 'panel', members: panelMembers.value, hac_lag: hacLag.value }
@@ -375,7 +394,10 @@ async function cancel() {
         </div>
         <p v-if="followup">本次分析关联 AI 假设草稿 {{ followup.assistant_id }}</p>
         <form id="statistics-analysis-form" class="controls" @submit.prevent="submit()">
-          <label v-if="mode === 'backtest'">已发布 Run <input v-model="runId" required></label>
+          <template v-if="mode === 'backtest'">
+            <label>已发布 Run <input v-model="runId" required></label>
+            <label><input v-model="alignBuild" type="checkbox">按牛哇 BUILD 时已完成的日周趋势分组</label>
+          </template>
           <label v-else-if="mode === 'case'">案例 ID <input v-model="caseId" required></label>
           <template v-else-if="mode === 'assistant'">
             <label>研究问题 <textarea v-model="question" maxlength="480" rows="3" required /></label>
@@ -468,6 +490,18 @@ async function cancel() {
               </tr></tbody>
             </table>
           </div>
+          <section v-if="result.alignment">
+            <h3>BUILD 时的日周趋势</h3>
+            <p>历史描述统计按交易时段收盘和固定的归档修订重建；每笔样本保留特征可用时刻与归档计算时间。</p>
+            <p>已平交易 {{ result.alignment.closed }} 笔，可分类 {{ result.alignment.used }} 笔，排除 {{ result.alignment.excluded }} 笔。</p>
+            <p v-for="(group, key) in result.alignment.groups" :key="key">
+              <button @click="chooseGroup(String(key))">{{ groupNames[key] }}</button> · {{ group.closed }} 笔 · 净盈亏 {{ group.net_closed_pnl }} 元
+            </p>
+            <button v-if="result.alignment.excluded" @click="chooseGroup('alignment_excluded')">查看排除样本</button>
+            <p v-for="(count, code) in result.alignment.reasons" :key="code">{{ code }} · {{ count }} 笔</p>
+            <p>同向组亏损 {{ result.alignment.aligned_losses.length }} 笔
+              <RouterLink v-if="result.alignment.aligned_losses.length" :to="{ name: 'backtests', params: { runId: result.source.run_id }, query: { trade: result.alignment.aligned_losses[0] } }">打开首笔亏损的原始交易</RouterLink></p>
+          </section>
           <template v-if="result.trade_path">
             <p>已核对归案成交 {{ result.coverage.reconciled_fills }} 笔 · 闭合交易 {{ show(result.trade_path.closed_trades) }} · 最终平仓日 {{ show(result.trade_path.close_trading_day) }}</p>
             <p>方向符合事前计划 {{ show(result.trade_path.plan_direction_matches) }}</p>
@@ -532,7 +566,11 @@ async function cancel() {
             <h3>待运行的 OOS / Walk-forward 方案</h3>
             <p>候选延迟 {{ result.experiment_plan.delays.join('、') }} 分钟 · 计划 Run 上限 {{ result.policy.total_native_run_limit }}</p>
             <RouterLink v-if="experimentId" :to="{ name: 'backtests', query: { view: 'validation', experiment: experimentId } }">查看回测中心实验</RouterLink>
-            <button v-else :disabled="submittingExperiment" @click="submitExperiment">提交到回测中心实验</button>
+            <button v-else :disabled="submittingExperiment" @click="submitExperiment">确认切分与预算，提交到回测中心实验</button>
+            <ul v-if="experiment"><li v-for="fold in experiment.folds" :key="fold.fold">折 {{ fold.fold }} · {{ fold.status }} · 测试成员 {{ fold.test_member_id ?? '尚无' }} {{ fold.diagnostic }}</li>
+              <li v-for="m in experiment.members" :key="m.member_id">{{ m.phase }} · {{ m.status }} · {{ m.diagnostic }}
+                <RouterLink v-if="m.run_id" :to="{ name: 'backtests', params: {runId: m.run_id} }">{{ m.run_id }}</RouterLink>
+              </li></ul>
           </section>
           <details><summary>样本覆盖与计算口径</summary><dl><template v-for="[key, value] in Object.entries({ ...result.policy, ...result.coverage, ...result.source })" :key="key"><dt>{{ key }}</dt><dd>{{ show(value) }}</dd></template></dl></details>
           <details v-if="result.native"><summary>Plus 原生摘要</summary><p>{{ result.native_scope }}</p><dl><template v-for="[key, value] in Object.entries(result.native)" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></template></dl></details>
@@ -541,7 +579,11 @@ async function cancel() {
             <p>共 {{ sampleTotal }} 条<span v-if="month"> · {{ month }}</span></p>
             <table v-if="sampleRows.length">
               <thead><tr><th v-for="[key, label] in columns" :key="key">{{ label }}</th></tr></thead>
-              <tbody><tr v-for="(row, index) in sampleRows" :key="index"><td v-for="[key] in columns" :key="key">{{ show(row[key]) }}</td></tr></tbody>
+              <tbody><tr v-for="(row, index) in sampleRows" :key="index"><td v-for="[key] in columns" :key="key">
+                <RouterLink v-if="key === 'trade_id' && typeof row.trade_id === 'string' && result.source.run_id"
+                  :to="{name:'backtests',params:{runId:result.source.run_id},query:{trade:row.trade_id}}">{{ row.trade_id }}</RouterLink>
+                <template v-else>{{ show(row[key]) }}</template>
+              </td></tr></tbody>
             </table>
             <div v-if="sampleTotal > 20" class="controls">
               <button :disabled="!sampleOffset" @click="loadSamples(active, sampleOffset - 20)">上一页证据</button>

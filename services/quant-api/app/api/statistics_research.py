@@ -42,6 +42,7 @@ class Input(BaseModel):
 
 
 class Backtest(Input):
+    grouping: Literal["build_day_week"] | None = None
     kind: Literal["backtest"]
     run_id: Key
 
@@ -237,7 +238,12 @@ def samples(task_id: UUID, db: Database, offset: Offset = 0, limit: Limit = 50,
 def prepare(request, db, source):
     if isinstance(source, Backtest):
         reader = RunStore.open_reader(Settings.local().path)
-        return backtest_input(reader.research_publication(source.run_id))
+        publication = reader.research_publication(source.run_id)
+        analysis = backtest_input(publication)
+        if source.grouping:
+            from app.research_center.trend_alignment import add_alignment
+            add_alignment(db, publication, analysis)
+        return analysis
     if isinstance(source, Case):
         return journal_input(db, request, source.case_id)
     if isinstance(source, Fills):
@@ -257,6 +263,8 @@ def prepare(request, db, source):
 def submit(body: Task, db: Database, request: Request):
     store = Store(db)
     config = body.model_dump(mode="json", exclude={"id"})
+    if isinstance(body.source, Backtest) and body.source.grouping is None:
+        config["source"].pop("grouping")
     if body.followup is None:
         config.pop("followup")
     try:

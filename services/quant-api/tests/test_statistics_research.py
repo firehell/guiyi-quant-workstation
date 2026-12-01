@@ -70,3 +70,34 @@ def test_comparison_rejects_hidden_cost_and_execution_parameter_changes():
     right = {**left, "comparison_identity": {"commission_multiplier": "2", "slippage_ticks": 1}}
     result = comparison_differences(left, right)
     assert {"commission_multiplier", "slippage_ticks", "execution_frequency"} <= set(result)
+
+
+def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions():
+    from copy import deepcopy
+    from datetime import date, datetime, timedelta
+    from app.research_center.trend_alignment import classify
+
+    day = date(2026, 1, 9)
+    end = datetime.fromisoformat("2026-01-09T15:00:00+08:00")
+    build = {"action":"BUILD", "signal_id":"build", "signal_available_at":"2026-01-12T10:00:00+08:00",
+             "contract":"FU2603", "trading_day":"2026-01-12"}
+    fill = {"position_effect":"OPEN", "native_trade_id":"fill", "signal_id":"build",
+            "modeled_fill_at":"2026-01-12T10:01:00+08:00", "contract":"FU2603"}
+    trade = {"status":"CLOSED", "trade_id":"t", "native_entry_id":"fill", "entry_signal_id":"build",
+             "contract":"FU2603", "fees":"3", "net_pnl":"-5"}
+    pub = {"config":{"contract":"FU2603"}, "trades":[trade], "report":{"attempts":[build], "native_fills":[fill]}}
+    frame = dict(contract="FU2603", availability="ready", state="HOLD", source_hash="a"*64, bar_end=end.isoformat())
+    period = [dict(frame, contract="FU2605"), frame]
+    def analyze(weekly, cost=True):
+        indexed = {freq:{day.isoformat(): rows} for freq, rows in (("1d", period), ("1w", weekly))}
+        analysis = {"source":{"cost_revision":"cost" if cost else None}, "samples":[], "trades":{"closed":1}}
+        classify(deepcopy(pub), analysis, indexed, lambda *_:{f:(day, end + timedelta(microseconds=1)) for f in indexed})
+        return analysis
+    actual = analyze(period)
+    assert actual["alignment"]["aligned_losses"] == ["t"]
+    assert actual["samples"][0]["features"]["1w"]["contract"] == "FU2603"
+    for weekly, cost, reason in (([], True, "1w_FEATURE_UNVERIFIED"), (period[:1], True, "1w_CONTRACT_MISMATCH"),
+                                 (period+[frame], True, "1w_FEATURE_UNVERIFIED"), (period, False, "COST_UNVERIFIED")):
+        excluded = analyze(weekly, cost)
+        assert excluded["alignment"]["excluded"] == 1
+        assert excluded["samples"][0]["reasons"] == [reason]
