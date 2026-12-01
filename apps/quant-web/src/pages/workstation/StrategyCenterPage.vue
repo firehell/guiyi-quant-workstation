@@ -315,6 +315,12 @@ const newowFacts = computed(() => [
                         <RouterLink v-if="tradeEndpointLink(record, leg)" :to="tradeEndpointLink(record, leg)!">
                           {{ leg === 'entry' ? '查看建仓 K 线' : '查看清仓 K 线' }}
                         </RouterLink>
+                        <span v-else-if="leg === 'exit' && record.status === 'OPEN'">尚无清仓动作</span>
+                        <span v-else>
+                          {{ leg === 'entry' ? '建仓' : '清仓' }}端点无法定位 ·
+                          {{ record.interruption_reason || (!['OPEN', 'CLOSED'].includes(String(record.status))
+                            ? record.status : !record[leg + '_action_id'] ? '缺少原动作标识' : '归档定位信息不完整') }}
+                        </span>
                       </template>
                     </p>
                     <small v-if="evidence.more_trades">此处展示最近 8 笔</small>
