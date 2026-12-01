@@ -15,7 +15,7 @@ import plistlib
 import re
 from time import monotonic, sleep
 
-from app.api.workstation_settings import PLUS, api_profile
+from app.api.workstation_settings import PLUS, RESEARCH_PROFILE, api_profile, profile
 from app.market_data.catalog import MarketCatalog
 from app.market_data.day_preparation import catalog_day_fingerprint, catalog_day_ready
 from app.market_data.live_market import RedisLiveStore
@@ -181,10 +181,13 @@ class TickCohortHost(RecoveryHost):
             marker = Path(retired.root) / ".run" / ALERT_MARKER
             proof["files"][str(marker)] = sha256(self.bytes(marker)).hexdigest()
         # Do not include private configuration in the generic originals copy.
-        _, profile = api_profile(self.directory)
+        _, workstation_hash = api_profile(self.directory)
+        research = self.directory / RESEARCH_PROFILE
         proof["private_profiles"] = {
-            "workstation": profile, "tick": self.settings()[1],
+            "workstation": workstation_hash, "tick": self.settings()[1],
         }
+        if os.path.lexists(research):
+            proof["private_profiles"]["research"] = profile(research, research=True)[1]
         for raw in tuple(proof["files"]):
             if not Path(raw).is_relative_to(self.directory) or Path(raw).name == "project.env":
                 # Account profiles are protected by digest.
@@ -343,7 +346,9 @@ class TickCohortHost(RecoveryHost):
             require(not os.path.lexists(root / ".run" / ALERT_MARKER), "ALERT_RETIREMENT_TARGET_MARKER_PRESENT")
         require(not os.path.lexists(root / ".run/home-projection-enabled"),
                 "TICK_COHORT_OPTIONAL_MARKER_PRESENT")
-        values, profile = api_profile(self.directory)
+        values, workstation_hash = api_profile(self.directory)
+        research = self.directory / RESEARCH_PROFILE
+        research_hash = profile(research, research=True)[1] if os.path.lexists(research) else None
         require(PLUS <= values.keys() and Path(values["GUIYI_BACKTEST_PLUS_PYTHON"]).is_file()
                 and os.access(values["GUIYI_BACKTEST_PLUS_PYTHON"], os.X_OK)
                 and Path(values["GUIYI_BACKTEST_PLUS_BUNDLE"]).is_dir()
@@ -354,7 +359,8 @@ class TickCohortHost(RecoveryHost):
             pass
         self.definitions(plan)
         self.schedule_history(old)
-        return {"market": list(market), "schema": schema, "api_profile_sha256": profile,
+        return {"market": list(market), "schema": schema, "api_profile_sha256": workstation_hash,
+                "research_profile_sha256": research_hash,
                 "frontier": self.frontier(plan["window"], retire_alert=retire_alert)}
 
     def check_plan(self, plan):

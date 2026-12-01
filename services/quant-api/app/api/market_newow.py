@@ -524,6 +524,7 @@ def workstation_historical_chart(
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
     from app.db.readonly import readonly_transaction
+    from app.market_data.market_foundation_scope import formal_tick_requested
     from app.market_data.newow.workstation_history import historical_chart
     from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
@@ -544,7 +545,8 @@ def workstation_historical_chart(
 
     try:
         assert_not_retired(product)
-        _enforce_product_frequency(request, product, frequency)
+        _enforce_product_frequency(request, product, frequency.value)
+        _require_strategy_frequency(request, strategy.value, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
             return historical_chart(session, product, strategy, frequency, trading_day,
                                     now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
