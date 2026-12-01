@@ -235,7 +235,7 @@ def _closed_history(seal, repo_root):
             history_directory=directory,
             history_verifier=verifier,
             **({"same_redis_tick": True}
-               if path.parent.parent.name == "cohort-attempts" and plan.get("kind") == cohort.TICK_COHORT_KIND else {}),
+               if path.parent.parent.name == "cohort-attempts" and plan.get("kind") in {cohort.TICK_COHORT_KIND, cohort.ALERT_RETIREMENT_KIND} else {}),
         )
         states[name], plans[name], plan_paths[name] = (path, state), plan, chosen
 
@@ -646,7 +646,7 @@ def _closed_history(seal, repo_root):
                 and effects["calendars_on"]
                 == {"calendar_registration_only": True, "identity": "matched"}
             )
-            if plans[name]["kind"] == cohort.TICK_COHORT_KIND:
+            if plans[name]["kind"] in {cohort.TICK_COHORT_KIND, cohort.ALERT_RETIREMENT_KIND}:
                 require(effects["verified"].get("frontier_preserved") is True)
             closed.add(name)
         elif phase == "cancelled":
