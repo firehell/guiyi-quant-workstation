@@ -13,11 +13,11 @@ from app.db.readonly import readonly_transaction
 from app.db.session import get_db
 from app.trade_journal import TRADE_JOURNAL_CENTER_VERSION
 from app.trade_journal.contracts import (
-    CaseCreate, CaseUpdate, Contract, EventRemoval, Identity, Link, ManualEvent, Period, Plan,
+    CaseCreate, CaseUpdate, Contract, EventRemoval, Identity, Link, ManualEvent, ObservationDecision, Period, Plan,
     Product, Source, Summary, Tag,
 )
 from app.trade_journal.observation_links import (
-    LinkKind, ObservationTarget, link_observation, linked_observations, observation_candidates, observation_links,
+    append_decision, observation_decisions, LinkKind, ObservationTarget, link_observation, linked_observations, observation_candidates, observation_links,
 )
 from app.trade_journal.observations import (
     BODY_LIMIT, decode_capture, get_observation, list_observations, write_observation,
@@ -246,3 +246,20 @@ def read_target_observations(kind: LinkKind, target_id: UUID, db: Database,
             target = ObservationTarget(kind=kind, target_id=target_id, version=version)
             return linked_observations(JournalStore(db), target, offset)
     return run(read)
+
+
+@router.get("/observations/{observation_id}/decisions")
+def decisions(observation_id: UUID, db: Database, offset: Annotated[int, Query(ge=0)] = 0):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            return observation_decisions(JournalStore(db), observation_id, offset)
+    return run(read)
+
+
+@router.put("/observations/{observation_id}/decisions/{decision_id}", dependencies=writes)
+def record_decision(observation_id: UUID, decision_id: UUID, data: ObservationDecision, db: Database, key: Key):
+    if decision_id != key:
+        raise HTTPException(422, detail={"code": "JOURNAL_DECISION_KEY_MISMATCH"})
+    store = JournalStore(db)
+    return run(lambda: store.mutate(key, f"decision:{observation_id}:{decision_id}", data,
+                                    lambda: append_decision(store, observation_id, decision_id, data)))

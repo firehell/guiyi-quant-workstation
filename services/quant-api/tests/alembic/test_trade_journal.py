@@ -120,7 +120,7 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
                "direction": "LONG", "entry": "等待回抽到区间上沿"}
     key = uuid4()
     saved = put(client, f"/plans/{plan}", initial, key)
-    assert saved.status_code == 200 and saved.json()["component_version"] == "0.1.0"
+    assert saved.status_code == 200 and saved.json()["component_version"] == "0.1.2"
     id = create(client, plan_id=plan, plan_version=1)
     revision = initial | {"expected_version": 1, "entry": "次日版本"}
     assert put(client, f"/plans/{plan}", revision).json()["version"] == 2
@@ -415,6 +415,11 @@ def test_independent_chart_capture_image_atomicity_retry_and_review(client, owne
             migration.downgrade()
             migration.upgrade()
 
+            decision_spec = importlib.util.spec_from_file_location("decisions", API_ROOT / "alembic/versions/20261202_0061_observation_decisions.py")
+            decision_migration = importlib.util.module_from_spec(decision_spec)
+            decision_spec.loader.exec_module(decision_migration)
+            decision_migration.upgrade()
+
     data = _observation()
     observation_id, key = uuid4(), uuid4()
     route = f"/observations/{observation_id}"
@@ -450,6 +455,8 @@ def test_independent_chart_capture_image_atomicity_retry_and_review(client, owne
         conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
         assert conn.scalar(text("SELECT count(*) FROM trade_journal_cases")) == 0
         assert conn.scalar(text("SELECT count(*) FROM trade_journal_mutations")) == 1
+        with Operations.context(MigrationContext.configure(conn)):
+            decision_migration.downgrade()
         with Operations.context(MigrationContext.configure(conn)), pytest.raises(DBAPIError, match="NOT_EMPTY"), conn.begin_nested():
             migration.downgrade()
 
@@ -504,6 +511,29 @@ def test_chart_observation_link_existing_plan_version_and_same_contract_case(cli
         assert [n["id"] for n in client.get(BASE+"/observation-links",params=target).json()["items"]]==[note_id]
     assert not client.get(BASE+"/observation-links",params=plan_link | {"version":2}).json()["items"]
     assert client.get(BASE+path).json()==original
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+        with Operations.context(MigrationContext.configure(conn)):
+            version = "20261202_0061_observation_decisions"
+            spec = importlib.util.spec_from_file_location(version, API_ROOT / f"alembic/versions/{version}.py")
+            decisions = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(decisions)
+            decisions.upgrade()
+    decision_path = path + "/decisions"
+    for kind in ("WAIT", "PASS", "COMMENT"):
+        request_id = uuid4()
+        body = {"kind":kind, "reason":"按计划观察", "trading_day":DAY}
+        if kind == "COMMENT":
+            body["occurred_at"] = "2026-11-30T09:00:00+08:00"
+        url = f"{decision_path}/{request_id}"
+        first = put(client, url, body, request_id)
+        assert first.status_code == 200 and put(client, url, body, request_id).json() == first.json()
+        assert put(client, url, body | {"reason":"变更"}, request_id).status_code == 409
+    records = client.get(BASE + decision_path).json()["items"]
+    assert [r["kind"] for r in records if not r["retrospective"]] == ["WAIT","PASS"]
+    assert all(r["plans"] == [{"id":plan_id,"version":1,"title":plan["title"]}] for r in records)
+    assert next(r for r in records if r["kind"]=="COMMENT")["retrospective"]
+    assert client.get(BASE + path + "/image").content == __import__("base64").b64decode(frozen["image"])
     with engine.begin() as conn:
         conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
         assert conn.scalar(text("SELECT count(*) FROM trade_journal_events")) == 0
