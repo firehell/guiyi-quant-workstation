@@ -149,10 +149,12 @@ def predecessor_heartbeat(redis, binding, now, day, *, not_before=None):
     return generated
 
 
+RETIREMENT_SCHEMA_HEAD = "20261128_0060"
+
+
 def verify_retirement_schema_sources(old_root, new_root):
     """The retirement can change Alembic metadata registration while retaining every revision."""
     from app.runtime_schema_compatibility import tracked_db_contract
-    from app.runtime_workstation_schema import HEAD
 
     old_files, old_heads = tracked_db_contract(old_root)
     new_files, new_heads = tracked_db_contract(new_root)
@@ -161,7 +163,7 @@ def verify_retirement_schema_sources(old_root, new_root):
         "services/quant-api/app/models/__init__.py",
     }
     if (
-        tuple(old_heads) != (HEAD,) or tuple(new_heads) != (HEAD,)
+        tuple(old_heads) != (RETIREMENT_SCHEMA_HEAD,) or tuple(new_heads) != (RETIREMENT_SCHEMA_HEAD,)
         or old_files.keys() != new_files.keys()
         or any(old_files[name] != new_files[name] for name in old_files.keys() - metadata)
     ):

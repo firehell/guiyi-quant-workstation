@@ -1,4 +1,4 @@
-"""Installed PostgreSQL 16 contract for the six additive workstation revisions."""
+"""Installed PostgreSQL 16 contract for the additive workstation revisions."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -10,8 +10,9 @@ from sqlalchemy.engine import make_url
 from app.db.url import normalize_database_url
 from app.runtime_cohort import require
 
-HEAD = "20261128_0060"
+HEAD = "20261202_0061"
 MIGRATIONS = {
+    "20261202_0061_observation_decisions.py": "9f101e33916c81c4de92899213258fe30852bb2ce1aaec48ecbaec80aad12b45",
     "20261124_0055_newow_backtest_results.py": "d198601aedbbbfb84804624bf13b8863b58ec27ee7585efba9c27f3559e9e6e5",
     "20261124_0056_newow_publication_watermark.py": "7e01be93bce40e7cd7c1147c43ade2f6dec94c29d2749fa1c02a724ff82a0de7",
     "20261128_0057_trade_journal.py": "9f0d36621d34b73e537e9c98e3f7596c9b8670f056cee9342f4c787f36ccb4e6",
@@ -22,6 +23,7 @@ MIGRATIONS = {
 # PG16 catalogs from the isolated, migrated reference schema. Includes every column,
 # default, key, check constraint, foreign key and index for each new table.
 TABLES = {
+    "trade_journal_observation_decisions": "528a3dc31067b036e4a25db3e33c4854e5c2097bf4867cdedc100547e4c8270d",
     "newow_backtest_runs": "af0f9d43534f56dfc7294514a23e8ee920c653c27db856eb93c2f7bd5b33a579",
     "trade_journal_summaries": "81e196fac901dcb4c08e7451d44f7be3d0a95283fc29653981ada6c703d29295",
     "trade_journal_plans": "ec55f60aa7bab0c10bf1fa59c4a0bbf4f8fadc0a15009e06fa3b3fc5f6fe39e7",
@@ -97,3 +99,27 @@ def verify_installed_schema(root: Path, dsn: str):
     finally:
         engine.dispose()
     return HEAD
+
+
+DECISION_MIGRATION = "services/quant-api/alembic/versions/20261202_0061_observation_decisions.py"
+DECISION_BLOB = "2ae76f84eefb612247ae81191133450a767606ea"
+
+
+def decision_schema_proof(old_files, new_files, old_heads, new_heads):
+    from app.runtime_schema_compatibility import digest
+
+    require(
+        tuple(old_heads) == ("20261128_0060",) and tuple(new_heads) == (HEAD,)
+        and DECISION_MIGRATION not in old_files
+        and new_files == {**old_files, DECISION_MIGRATION: DECISION_BLOB},
+        "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED",
+    )
+    return expected_decision_proof(digest(old_files), digest(new_files))
+
+
+def expected_decision_proof(old_db, new_db):
+    return {
+        "old_db": old_db, "new_db": new_db, "old_head": "20261128_0060", "new_head": HEAD,
+        "added_path": DECISION_MIGRATION, "added_blob": DECISION_BLOB,
+        "installed_table_sha256": TABLES["trade_journal_observation_decisions"],
+    }

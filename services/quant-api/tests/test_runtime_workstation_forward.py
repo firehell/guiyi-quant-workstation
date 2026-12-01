@@ -347,3 +347,20 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     plist_path.write_bytes(plistlib.dumps({**definition, "Program": "/unexpected/bash"}))
     with pytest.raises(CohortError, match="WORKSTATION_INSTALLED_IDENTITY_UNPROVEN"):
         evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
+
+
+def test_deployment_checks_the_candidate_alembic_head_and_migration_sources():
+    from hashlib import sha256
+    from alembic.script import ScriptDirectory
+    from app.runtime_workstation_schema import HEAD, MIGRATIONS
+
+    migration_root = Path(__file__).resolve().parents[1] / "alembic"
+    scripts = ScriptDirectory(str(migration_root))
+    assert scripts.get_heads() == [HEAD]
+    checked = {
+        Path(revision.path).name
+        for revision in scripts.iterate_revisions(HEAD, "20261028_0054")
+    }
+    assert checked == set(MIGRATIONS)
+    for name, expected in MIGRATIONS.items():
+        assert sha256((migration_root / "versions" / name).read_bytes()).hexdigest() == expected
