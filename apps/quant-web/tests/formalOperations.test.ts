@@ -31,3 +31,13 @@ test('market gaps and alert failures retain their separate evidence', () => {
   deepEqual(marketGapGroups(snapshot), [[first, 2], [second, 1]])
   deepEqual(alertFailureGroups(snapshot), [{ rule: 'subing', period: '5m', code: 'MARKET_READ_WINDOW_INCOMPLETE', count: 2 }])
 })
+
+test('quality jump preserves only the source coordinates on the fixed formal origin', () => {
+  const url = new URL(formalOperationsUrl('develop', 'system', '#quality', {
+    contract: 'RB2701', endpoint: '2026-12-01T10:00:00+08:00', redirect: 'https://example.test',
+  })!)
+  equal(url.origin, 'http://localhost:5173')
+  equal(url.searchParams.get('contract'), 'RB2701')
+  equal(url.searchParams.get('endpoint'), '2026-12-01T10:00:00+08:00')
+  equal(url.searchParams.has('redirect'), false)
+})
