@@ -45,10 +45,10 @@ export interface AiFourStep {
   reason_code: string | null
 }
 export interface AiAnalysis {
-  schema_version: 'newow_ai_analysis_v2' | 'newow_ai_analysis_v3' | 'newow_ai_analysis_v4'
+  schema_version: 'newow_ai_analysis_v2' | 'newow_ai_analysis_v3' | 'newow_ai_analysis_v4' | 'newow_ai_analysis_v5'
   product: string
   as_of: string
-  formula_version: 'newow_ai_summary_ranking_page_v1'
+  formula_version: 'newow_ai_summary_ranking_page_v1' | 'newow_ai_summary_ranking_gap_fill_page_v1'
   futures_adapter_version: 'guiyi_newow_ai_segment_valuation_v1'
   page_source_sha256: string
   page_kernel_parity: true
@@ -87,11 +87,15 @@ function validFourStep(value: unknown, daily: unknown, gapFill: boolean): boolea
 }
 
 export function validateAiAnalysis(value: unknown, product: string, asOf: string): value is AiAnalysis {
-  if (!record(value) || !['newow_ai_analysis_v2', 'newow_ai_analysis_v3', 'newow_ai_analysis_v4'].includes(String(value.schema_version)) || value.product !== product
+  if (!record(value)) return false
+  const gapFillRanking = value.schema_version === 'newow_ai_analysis_v5'
+  if (!['newow_ai_analysis_v2', 'newow_ai_analysis_v3', 'newow_ai_analysis_v4', 'newow_ai_analysis_v5'].includes(String(value.schema_version)) || value.product !== product
     || typeof value.as_of !== 'string' || previewInstant(asOf) === null || previewInstant(value.as_of) !== previewInstant(asOf)
-    || value.formula_version !== 'newow_ai_summary_ranking_page_v1'
+    || value.formula_version !== (gapFillRanking ? 'newow_ai_summary_ranking_gap_fill_page_v1' : 'newow_ai_summary_ranking_page_v1')
     || value.futures_adapter_version !== 'guiyi_newow_ai_segment_valuation_v1'
-    || value.page_source_sha256 !== 'b12da74d89a7ac304d7479999d11f13ab53ced834a8472f937d78a0c1bd03709'
+    || value.page_source_sha256 !== (gapFillRanking
+      ? '624f8216ebafd26f911665bef6473ec188326c87c9b0b772783b7d3cf408d836'
+      : 'b12da74d89a7ac304d7479999d11f13ab53ced834a8472f937d78a0c1bd03709')
     || value.page_kernel_parity !== true || value.page_parity !== false || value.executable !== false
     || !Array.isArray(value.combos) || value.combos.length !== 6) return false
   const keys = new Set<string>()
@@ -121,7 +125,7 @@ export function validateAiAnalysis(value: unknown, product: string, asOf: string
     if (c.is_best) best++
   }
   const dailyTrend = value.combos.find(c => c.frequency === '1d' && c.strategy === 'trend')
-  return validFourStep(value.four_step, dailyTrend, value.schema_version === 'newow_ai_analysis_v4')
+  return validFourStep(value.four_step, dailyTrend, gapFillRanking || value.schema_version === 'newow_ai_analysis_v4')
     && best === (value.combos.some(c => record(c) && record(c.summary) && Number(c.summary.trade_count) >= 3) ? 1 : 0)
 }
 

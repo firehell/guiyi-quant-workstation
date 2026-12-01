@@ -12,7 +12,11 @@ from decimal import Decimal, ROUND_HALF_UP, localcontext
 from math import floor, isfinite, log1p
 from typing import Sequence
 
+from .reference_pricing import adjust_reference_price
+
 PAGE_FORMULA = "newow_ai_summary_ranking_page_v1"
+GAP_FILL_PAGE_FORMULA = "newow_ai_summary_ranking_gap_fill_page_v1"
+GAP_FILL_RANKING_SOURCE_SHA256 = "624f8216ebafd26f911665bef6473ec188326c87c9b0b772783b7d3cf408d836"
 FUTURES_ADAPTER = "guiyi_newow_ai_segment_valuation_v1"
 PAGE_SOURCE_SHA256 = "b12da74d89a7ac304d7479999d11f13ab53ced834a8472f937d78a0c1bd03709"
 
@@ -51,8 +55,22 @@ class AnalysisCombo:
     is_best: bool = False
 
 
-def estimate_segments(segments: Sequence[Sequence[tuple[Decimal, Decimal, Decimal]]], strategy: str) -> AnalysisSummary | None:
-    """Each input triple is high/low/close; callers own time and segment validation.
+AnalysisBar = tuple[Decimal, Decimal, Decimal] | tuple[Decimal, Decimal, Decimal, Decimal | None]
+
+
+def _trend_price(band: float, row: AnalysisBar, *, gap_fill: bool, buy: bool) -> float:
+    if not gap_fill or len(row) == 3:
+        return band
+    return float(adjust_reference_price(Decimal.from_float(band), row[3], buy=buy))
+
+
+def estimate_segments(
+    segments: Sequence[Sequence[AnalysisBar]],
+    strategy: str,
+    *,
+    gap_fill: bool = False,
+) -> AnalysisSummary | None:
+    """Input is high/low/close with optional open; callers validate time and segments.
 
     A boundary terminal estimate is counted ONLY in this page analysis. There is
     no cross-contract price pairing, and no strategy CLEAR or account fill.
@@ -69,9 +87,9 @@ def estimate_segments(segments: Sequence[Sequence[tuple[Decimal, Decimal, Decima
         used += 1
         rows = []
         for row in segment:
-            if any(not isinstance(x, Decimal) or not x.is_finite() or x <= 0 for x in row):
+            if any(not isinstance(x, Decimal) or not x.is_finite() or x <= 0 for x in row[:3]):
                 raise ValueError("NEWOW_DATA_IDENTITY_INVALID")
-            high, low, close = map(float, row)
+            high, low, close = map(float, row[:3])
             if not all(isfinite(x) and x > 0 for x in (high, low, close)) or not low <= close <= high:
                 raise ValueError("NEWOW_DATA_IDENTITY_INVALID")
             rows.append((high, low, close))
@@ -94,9 +112,10 @@ def estimate_segments(segments: Sequence[Sequence[tuple[Decimal, Decimal, Decima
                     buy = low
             else:
                 if states[i] is True and states[i-1] is False and buy is None:
-                    buy = band[i]
+                    buy = _trend_price(band[i], segment[i], gap_fill=gap_fill, buy=True)
                 elif states[i] is False and states[i-1] is True and buy is not None:
-                    pct = (band[i] - buy) / buy * 100
+                    sell = _trend_price(band[i], segment[i], gap_fill=gap_fill, buy=False)
+                    pct = (sell - buy) / buy * 100
                     cumulative += pct
                     count += 1
                     wins += int(pct > 0)

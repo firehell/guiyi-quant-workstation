@@ -158,7 +158,9 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
                       as_of: datetime = Query(...), session: Session = Depends(get_db)):
     """Six page-estimate summaries; no LLM, persistence or Runtime mutation."""
     from time import monotonic
-    from guiyi_quant.newow.ai_analysis import PAGE_FORMULA, FUTURES_ADAPTER, PAGE_SOURCE_SHA256
+    from guiyi_quant.newow.ai_analysis import (
+        FUTURES_ADAPTER, GAP_FILL_PAGE_FORMULA, GAP_FILL_RANKING_SOURCE_SHA256, PAGE_FORMULA, PAGE_SOURCE_SHA256,
+    )
     from app.market_data.newow.ai_analysis import analyze_product
     if set(request.query_params) != {"product", "as_of"} or any(
         len(request.query_params.getlist(key)) != 1 for key in request.query_params
@@ -190,9 +192,11 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
             result = analyze_product(product, as_of, reader_factory, cancelled,
                                      lambda frequency: _enforce_product_frequency(request, product, frequency),
                                      include_four_step=True, reference_price_policy=pricing)
-        return {"schema_version": ("newow_ai_analysis_v4" if pricing == GAP_FILL_PRICE_POLICY else "newow_ai_analysis_v3"), "product": product,
-                "as_of": _json_value(as_of), "formula_version": PAGE_FORMULA,
-                "futures_adapter_version": FUTURES_ADAPTER, "page_source_sha256": PAGE_SOURCE_SHA256,
+        gap_fill = pricing == GAP_FILL_PRICE_POLICY
+        return {"schema_version": "newow_ai_analysis_v5" if gap_fill else "newow_ai_analysis_v3", "product": product,
+                "as_of": _json_value(as_of), "formula_version": GAP_FILL_PAGE_FORMULA if gap_fill else PAGE_FORMULA,
+                "futures_adapter_version": FUTURES_ADAPTER,
+                "page_source_sha256": GAP_FILL_RANKING_SOURCE_SHA256 if gap_fill else PAGE_SOURCE_SHA256,
                 "page_kernel_parity": True, "page_parity": False, "executable": False,
                 "combos": _json_value(result.combos),
                 "four_step": _json_value(result.four_step)}
@@ -798,8 +802,8 @@ def newow_strategy_detail(
                 return False
 
         preview_at = getattr(request.state, "candidate_preview_as_of", None)
-        # Preview is local/read-only and cannot select a new formal ledger.
-        pricing = {"reference_price_policy": GAP_FILL_PRICE_POLICY} if preview_at is not None else {}
+        policy_version = GAP_FILL_PRICE_POLICY if preview_at is not None else FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY
+        pricing = {"reference_price_policy": policy_version} if policy_version is not None else {}
         if resolve_current:
             now = preview_at or datetime.now(UTC)
             policy = _input_quality_policy(request, product, frequency)
