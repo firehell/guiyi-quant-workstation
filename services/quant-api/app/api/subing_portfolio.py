@@ -226,7 +226,7 @@ def read_committed_fills(trading_day, contract: str, run_id: str | None, native_
 @router.get("/runs/{run_id}/commits/{sequence}")
 def portfolio_commit(run_id: str, sequence: int):
     """Read one immutable event and, when still retained, its matching projection."""
-    from app.subing_model.store import digest
+    from app.subing_model.store import verify_journal
 
     if len(run_id) > 100 or not 1 <= sequence <= 2147483647:
         raise HTTPException(422, detail={"code": "PORTFOLIO_COMMIT_INVALID"})
@@ -243,10 +243,12 @@ def portfolio_commit(run_id: str, sequence: int):
                 raise HTTPException(404, detail={"code": "PORTFOLIO_COMMIT_NOT_FOUND"})
             verified_scope(row["identity"]["policy"])
             payload = row["payload"]
-            if (row["tail_sequence"] < sequence or row["input_hash"] != digest(payload)
-                    or row["event_id"] != payload["event_id"] or row["event_hash"] != digest(dict(
-                        run_id=run_id, sequence=sequence, event_id=row["event_id"],
-                        previous_hash=row["previous_hash"], input_hash=row["input_hash"]))):
+            journal = connection.execute(
+                select(events).where(events.c.run_id == run_id).order_by(events.c.sequence)
+                .execution_options(yield_per=64)
+            ).mappings()
+            verify_journal(run_id, journal, row["tail_sequence"], row["tail_hash"])
+            if row["event_id"] != payload["event_id"]:
                 raise ValueError("PORTFOLIO_EVENT_INVALID")
             account = None
             if row["tail_sequence"] == sequence:
