@@ -408,6 +408,8 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 先按 lock 安装 API、Quant Core 与 Market Foundation 依赖。计划有效 15 分钟，包含五项常驻服务及盘后、晚到恢复、周审计和日志轮转。首页投影保持关闭，Paper 与柜台宿主沿用自身绑定。
 
 从精确的 v2.0.0 旧 Tick 拓扑首次退役 Alert 时，计划命令额外传入 `--retire-alert`。预检冻结旧注册表、进程、完成流与游标、0050/0052 时代的历史投递表及 0060 Schema 的只读证据。获准后用 `--apply-tick-cohort --plan <absolute-plan>` 按同一计划执行，在权威休市窗口排空并停旧服务，保留旧定义和 Redis/数据库审计事实，在一次绑定提交中移除 Alert。启动顺序为保留的消费者、Feed、定时注册。后续升级使用正常入口。
+RS 退役跨日保留的源流和完成流使用原退役计划与已切换后继回执锚定前缀，再按退役后的映射验证后缀。
+前缀条数、末尾 ID、原件摘要或消费水位不一致时，整组预检停止。
 
 异常时先执行 `--read-tick-cohort --plan <absolute-plan>`。精确旧注册表允许
 `--restore-tick-cohort` 读取本次原始定义和停驻记录后恢复。精确新注册表仅使用 `--resume-tick-cohort`

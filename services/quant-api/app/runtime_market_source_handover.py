@@ -56,7 +56,7 @@ def _consumers(stream):
 
 
 def _journal_snapshot(
-    stream, cutoff, consumers, *, retain, check_budget, terminals=None, validate_event=None,
+    stream, cutoff, consumers, *, retain, check_budget, terminals=None, validate_event=None, sealed_prefixes=None,
 ) -> dict:
     if _consumers(stream) != consumers:
         raise CohortError("MARKET_SOURCE_CONSUMER_SCOPE_CHANGED")
@@ -66,8 +66,13 @@ def _journal_snapshot(
     if any(stream.registered_day(consumer) != cutoff for consumer in consumers):
         raise CohortError("MARKET_SOURCE_CONSUMER_DAY_UNPROVEN")
 
+    sealed_prefixes = sealed_prefixes or {}
+    if not sealed_prefixes.keys() <= set(days):
+        raise CohortError("MARKET_SOURCE_FROZEN_PREFIX_UNPROVEN")
     result = {}
     for day in days:
+        sealed = sealed_prefixes.get(day)
+        sealed_verified = sealed is None
         expected = terminals if day == cutoff and terminals is not None else {}
         verified_terminals = set()
         tail = stream.tail(day)
@@ -114,9 +119,15 @@ def _journal_snapshot(
                 content.update(record)
                 retain(record)
                 tally += 1
+                if sealed is not None and tally == sealed["count"]:
+                    if event.stream_id != sealed["tail"] or content.hexdigest() != sealed["sha256"]:
+                        raise CohortError("MARKET_SOURCE_FROZEN_PREFIX_UNPROVEN")
+                    sealed_verified = True
                 if tally > DAILY_LIMIT:
                     raise CohortError("MARKET_SOURCE_RETENTION_LIMIT")
                 frontier = event.stream_id
+        if not sealed_verified:
+            raise CohortError("MARKET_SOURCE_FROZEN_PREFIX_UNPROVEN")
         meta = {"tail": tail, "cursors": cursors, "count": tally, "sha256": content.hexdigest()}
         info = stream.redis.xinfo_stream(stream.key(day)) if tail != "0-0" else None
         if (info is not None and (info.get("entries-added") != tally

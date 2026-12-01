@@ -47,7 +47,7 @@ from app.runtime_handover import (
 from app.runtime_identity import file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service
 from app.runtime_market_cohort_host import _TICK_MARKER, _private_configuration, _redis
 from app.runtime_market_recovery import RecoveryHost
-from app.runtime_market_scope_cutover import _retained_subscription_key, _same_day_tick_proof, _tick_journals
+from app.runtime_market_scope_cutover import _retained_subscription_key, _same_day_tick_proof, _tick_journals, retirement_prefix
 from app.runtime_market_source_handover import redis_instance
 from app.runtime_repository import repository_common_dir, verify_shared_release_identity
 from app.runtime_alert_retirement import (
@@ -70,9 +70,28 @@ MARKERS = {
 SCHEDULE_FIELDS = ("RunAtLoad", "KeepAlive", "StartCalendarInterval", "StartInterval", "WatchPaths", "QueueDirectories")
 
 
-def journal_frontier(redis, day, subscriptions):
+def journal_frontier(redis, day, subscriptions, *, runtime_dir=None):
     """Verify complete journals, indices and ACKs with the original envelope bytes."""
     require(RedisLiveStore(redis).subscriptions(day) == subscriptions, "TICK_COHORT_SUBSCRIPTIONS_DRIFT")
+    retirement = retirement_prefix(redis, runtime_dir)
+    if retirement is not None:
+        streams, mapping = _tick_journals(redis, day, tuple(subscriptions), retirement=retirement)
+        require(mapping == subscriptions and RedisLiveStore(redis).subscriptions(day) == subscriptions,
+                "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
+        require(retirement_prefix(redis, runtime_dir) == retirement, "TICK_COHORT_RETAINED_SCOPE_UNPROVEN")
+        for kind, partitions in streams.items():
+            stream = ObservationStream(redis, kind=kind)
+            require(tuple(d.isoformat() for d in stream.days()) == tuple(partitions),
+                    "MARKET_SOURCE_RETENTION_DRIFT")
+            for partition, proof in partitions.items():
+                trading_day = date.fromisoformat(partition)
+                require(stream.tail(trading_day) == proof["tail"]
+                        and redis.xlen(stream.key(trading_day)) == proof["count"]
+                        and redis.hlen(stream.identity_key(trading_day)) == proof["count"]
+                        and all(stream.cursor(consumer, trading_day) == cursor
+                                for consumer, cursor in proof["cursors"].items()), "MARKET_SOURCE_RETENTION_DRIFT")
+        return {"streams": streams, "prior_selection_sha256": retirement.selection_sha256,
+                "retirement_plan_sha256": retirement.plan_sha256, "retirement_anchor_sha256": retirement.anchor_sha256}
     if redis.exists(_retained_subscription_key(day)):
         proof, _, retained = _same_day_tick_proof(redis, day, subscriptions)
         require(retained, "TICK_COHORT_RETAINED_SCOPE_UNPROVEN")
@@ -215,7 +234,7 @@ class TickCohortHost(RecoveryHost):
             binding = require_formal_tick_binding(redis, *self._storage(settings))
             initial = formal_tick_initial_day(redis)
             require(initial is not None and initial <= day, "TICK_COHORT_REDIS_BINDING_DRIFT")
-            journals = journal_frontier(redis, day, window["subscriptions"])
+            journals = journal_frontier(redis, day, window["subscriptions"], runtime_dir=self.directory)
             retired = historical_redis(redis, day) if retire_alert else None
             require(redis_instance(redis) == instance, "TICK_COHORT_REDIS_INSTANCE_CHANGED")
         archive = formal_archive_directory()
