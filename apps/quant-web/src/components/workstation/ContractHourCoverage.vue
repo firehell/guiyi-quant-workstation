@@ -40,6 +40,10 @@ watch(() => route.fullPath, async (_, __, onCleanup) => {
     const value = route.query[key]
     fields[key] = typeof value === 'string' ? value : key === 'endpoint_kind' ? 'hour' : ''
   }
+  if (typeof route.query.frequency === 'string' && route.query.frequency !== '60m') {
+    issue.value = `原端点周期为 ${route.query.frequency}。此处可另行查询 60 分钟窗口的分钟覆盖。`
+    return
+  }
   if (!Object.values(fields).every(Boolean)) return
   busy.value = true
   try {

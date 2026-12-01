@@ -40,9 +40,9 @@ const matched = computed(() => {
 watch([matched, proof], () => emit('verified', matched.value ? proof.value : null), { immediate: true, flush: 'sync' })
 const qualityLink = computed(() => {
   const id = props.identity
-  if (!id.contract || !id.focusBarEnd || id.frequency !== '60m') return { name: 'system', hash: '#quality' }
+  if (!id.contract || !id.focusBarEnd) return { name: 'system', hash: '#quality' }
   return { name: 'system', hash: '#quality', query: { symbol: id.symbol, contract: id.contract,
-    trading_day: proof.value?.trading_day ?? String(props.query.ref_day ?? ''), endpoint: id.focusBarEnd } }
+    frequency: id.frequency, trading_day: proof.value?.trading_day ?? String(props.query.ref_day ?? ''), endpoint: id.focusBarEnd } }
 })
 </script>
 
