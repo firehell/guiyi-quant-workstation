@@ -1239,35 +1239,38 @@ class HistoricalReferenceService:
         self, plan: HistoricalReferencePlan, stream_plan: HistoricalStreamPlan,
         deadline: float,
     ) -> StreamBatchReport:
-        with ExitStack() as inputs:
-            inputs.enter_context(_pin_stream_inputs(self._reader, stream_plan))
-            return self._advance_stream_impl(plan, stream_plan, deadline)
+        from app.market_data.newow.product_reader import NewowProductReadCancelled
 
-    def _advance_stream_impl(
-        self, plan: HistoricalReferencePlan, stream_plan: HistoricalStreamPlan,
-        deadline: float,
-    ) -> StreamBatchReport:
         stream = stream_plan.request.identity
-        try:
-            state = self._repository.read_state(stream.stream_id)
-        except RepositoryConflict as error:
-            return StreamBatchReport(
-                stream.stream_id, "blocked", str(error), 0, None, None, None, None,
-            )
-        if state.revision_status != "active":
-            return StreamBatchReport(
-                stream.stream_id, "blocked", "ACTIVE_REVISION_REQUIRED", 0,
-                state.revision_id, state.stream.active_revision_id, None, None,
-            )
-        snapshot = self._reader.load_stream(
-            stream_plan.request, expected_source_token=stream_plan.source_token,
-        )
-        try:
-            return self._advance_stream_loaded(plan, stream_plan, deadline, stream, state, snapshot)
-        finally:
-            release = getattr(self._reader, "release_snapshot", None)
-            if callable(release):
-                release(snapshot)
+        with ExitStack() as inputs:
+            try:
+                inputs.enter_context(_pin_stream_inputs(self._reader, stream_plan))
+                try:
+                    state = self._repository.read_state(stream.stream_id)
+                except RepositoryConflict as error:
+                    return StreamBatchReport(
+                        stream.stream_id, "blocked", str(error), 0, None, None, None, None,
+                    )
+                if state.revision_status != "active":
+                    return StreamBatchReport(
+                        stream.stream_id, "blocked", "ACTIVE_REVISION_REQUIRED", 0,
+                        state.revision_id, state.stream.active_revision_id, None, None,
+                    )
+                snapshot = self._reader.load_stream(
+                    stream_plan.request, expected_source_token=stream_plan.source_token,
+                )
+            except NewowProductReadCancelled:
+                # Pinning and loading inputs precede all advance mutations.
+                return StreamBatchReport(
+                    stream.stream_id, "partial", "INPUT_READ_INTERRUPTED", 0,
+                    None, None, None, None,
+                )
+            try:
+                return self._advance_stream_loaded(plan, stream_plan, deadline, stream, state, snapshot)
+            finally:
+                release = getattr(self._reader, "release_snapshot", None)
+                if callable(release):
+                    release(snapshot)
 
     def _advance_stream_loaded(self, plan, stream_plan, deadline, stream, state, snapshot):
         if not self._snapshot_matches(stream_plan, snapshot):
