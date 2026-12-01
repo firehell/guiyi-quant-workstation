@@ -86,7 +86,8 @@ def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions
     trade = {"status":"CLOSED", "trade_id":"t", "native_entry_id":"fill", "entry_signal_id":"build",
              "contract":"FU2603", "fees":"3", "net_pnl":"-5"}
     pub = {"config":{"contract":"FU2603"}, "trades":[trade], "report":{"attempts":[build], "native_fills":[fill]}}
-    frame = dict(contract="FU2603", availability="ready", state="HOLD", source_hash="a"*64, bar_end=end.isoformat())
+    frame = dict(contract="FU2603", availability="ready", state="HOLD", source_hash="a"*64,
+                 bar_end=end.isoformat(), archive_computed_at=(end + timedelta(minutes=1)).isoformat())
     period = [dict(frame, contract="FU2605"), frame]
     def analyze(weekly, cost=True):
         indexed = {freq:{day.isoformat(): rows} for freq, rows in (("1d", period), ("1w", weekly))}
@@ -95,6 +96,8 @@ def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions
         return analysis
     actual = analyze(period)
     assert actual["alignment"]["aligned_losses"] == ["t"]
+    assert analyze([dict(frame, archive_computed_at=build["signal_available_at"])])["samples"][0]["reasons"] == [
+        "1w_AS_OF_REVISION_UNVERIFIED"]
     assert actual["samples"][0]["features"]["1w"]["contract"] == "FU2603"
     for weekly, cost, reason in (([], True, "1w_FEATURE_UNVERIFIED"), (period[:1], True, "1w_CONTRACT_MISMATCH"),
                                  (period+[frame], True, "1w_FEATURE_UNVERIFIED"), (period, False, "COST_UNVERIFIED")):

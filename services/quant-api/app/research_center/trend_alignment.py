@@ -145,7 +145,14 @@ def classify(publication, analysis, index, clocks):
                         or datetime.fromisoformat(fact["bar_end"]) + timedelta(microseconds=1) != endpoint[1] or endpoint[1] >= at):
                     reasons.append(f"{frequency}_STATE_UNVERIFIED")
                     continue
-                sample["features"][frequency] = {**fact, "available_at": endpoint[1].isoformat()}
+                try:
+                    archived = datetime.fromisoformat(fact["archive_computed_at"])
+                    if archived.utcoffset() is None or archived >= at:
+                        raise ValueError
+                except (KeyError, TypeError, ValueError):
+                    reasons.append(f"{frequency}_AS_OF_REVISION_UNVERIFIED")
+                    continue
+                sample["features"][frequency] = {**fact, "available_at": max(archived, endpoint[1]).isoformat()}
         if reasons or len(sample["features"]) != 2:
             sample.update(group="alignment_excluded", reasons=reasons)
             exclusions.update(reasons)
@@ -157,8 +164,8 @@ def classify(publication, analysis, index, clocks):
                 counterexamples.append(trade["trade_id"])
         analysis["samples"].append(sample)
     used = sum(map(len, groups.values()))
-    analysis["alignment"] = {"method": "newow_build_completed_dw_long_v1", "closed": analysis["trades"]["closed"],
+    analysis["alignment"] = {"method": "newow_build_completed_dw_long_v2", "closed": analysis["trades"]["closed"],
                              "used": used, "excluded": analysis["trades"]["closed"] - used,
                              "reasons": dict(exclusions), "groups": {g: trade_summary(v) for g,v in groups.items()},
-                             "knowledge_clock": "historical_session_close_plus_one_microsecond_strict_before_build",
+                             "knowledge_clock": "completed_session_and_archived_revision_strict_before_build",
                              "aligned_losses": counterexamples, "cost_revision": analysis["source"].get("cost_revision")}
