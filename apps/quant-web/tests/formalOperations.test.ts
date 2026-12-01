@@ -25,3 +25,13 @@ test('market gaps group products by the first missing completed minute', () => {
   } } as unknown as RuntimeHealthResponse
   deepEqual(marketGapGroups(snapshot), [[first, 2], [second, 1]])
 })
+
+test('quality jump preserves only the source coordinates on the fixed formal origin', () => {
+  const url = new URL(formalOperationsUrl('develop', 'system', '#quality', {
+    contract: 'RB2701', endpoint: '2026-12-01T10:00:00+08:00', redirect: 'https://example.test',
+  })!)
+  equal(url.origin, 'http://localhost:5173')
+  equal(url.searchParams.get('contract'), 'RB2701')
+  equal(url.searchParams.get('endpoint'), '2026-12-01T10:00:00+08:00')
+  equal(url.searchParams.has('redirect'), false)
+})

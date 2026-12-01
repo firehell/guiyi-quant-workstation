@@ -27,19 +27,25 @@ const modelValuationAt = computed(() => {
 })
 const subingCurrent = computed(() => modelRead.value === 'ready' && subingAccount.value.verified)
 const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
+const archive = computed(() => health.value?.components.after_market)
 const exceptions = computed(() => {
   const gapCount = marketGapGroups(health.value).reduce((total, [, count]) => total + count, 0)
   const list: Array<{ title: string; detail: string; to: string }> = componentRows(health.value).filter(row => needsAttention(row.status))
     .map(row => {
       const coverage = row.key === 'live_market' && gapCount ? `${gapCount} 个品种缺少完成分钟` : null
-      return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage].filter(Boolean).join(' · '), to: coverage ? '/system#quality' : '/system#runtime' }
+      const progress = row.key === 'after_market' && archive.value
+        ? [archive.value.expected_trading_day && `应归档 ${archive.value.expected_trading_day}`,
+          archive.value.last_successful_trading_day && `最近成功 ${archive.value.last_successful_trading_day}`,
+          archive.value.current_run?.current_symbol].filter(Boolean).join(' · ') : null
+      return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage, progress].filter(Boolean).join(' · '), to: coverage ? '/system#quality' : '/system#runtime' }
     })
   if (healthState.value === 'error') list.push({ title: '运行健康', detail: '正式 Runtime 状态来源不可用', to: '/system#runtime' })
   if (simulationState.value === 'error') list.push({ title: 'SimNow 模拟账户', detail: '账户读取失败', to: '/simulations' })
   else if (simnow.value?.accounts.some(account => account.status === 'REGISTERED') && !simnow.value.readback) {
     list.push({ title: 'SimNow 模拟账户', detail: '已登记 · 等待首次完整柜台读回', to: '/simulations' })
   }
-  if (modelRead.value !== 'loading' && !subingCurrent.value) list.push({ title: '苏冰共享 Paper', detail: modelRead.value === 'error' ? '模型读取失败' : modelState[model.value?.status ?? ''] ?? '尚无可核验运行', to: '/research/subing-decision' })
+  const waiting = ['SESSION_BREAK', 'SESSION_CLOSED', 'SESSION_COMPLETE'].includes(model.value?.status ?? '')
+  if (modelRead.value !== 'loading' && !subingCurrent.value && (!waiting || modelRead.value === 'error')) list.push({ title: '苏冰共享 Paper', detail: modelRead.value === 'error' ? '模型读取失败' : modelState[model.value?.status ?? ''] ?? '尚无可核验运行', to: '/research/subing-decision' })
   return list
 })
 const checking = computed(() => [healthState.value, simulationState.value, modelRead.value].includes('loading'))
@@ -87,7 +93,9 @@ function refresh() {
               <th scope="row">苏冰独立量化</th>
               <td>{{ modelRead === 'error' ? '模型读取失败' : modelRead === 'loading' ? '正在读取' : modelState[model?.status ?? ''] ?? model?.status }}
                 <small v-if="modelRead === 'ready' && !model?.run_id">尚无 run</small></td>
-              <td>模型观察 {{ formatBeijingInstant(model?.observed_at ?? model?.worker_at) }}
+              <td>最近提交 {{ formatBeijingInstant(model?.observed_at) }}
+                <small v-if="model?.sequence != null">账本序号 {{ model.sequence }}</small>
+                <small>工作进程心跳 {{ formatBeijingInstant(model?.worker_at) }}</small>
                 <small>最近合约估值 {{ formatBeijingInstant(modelValuationAt) }}</small></td>
               <td>{{ monitorMoney(model?.account.equity) }}<small>{{ subingCurrent ? '组合权益' : '最近可读权益' }}</small><small v-if="model?.predecessor">本段起始资金 {{ monitorMoney(model.account.policy?.initial_cash) }}</small></td>
               <td>{{ monitorMoney(model?.day_net) }}<small>{{ subingCurrent ? '日内净损益' : '历史日内净损益' }} {{ model?.trading_day }}</small></td>

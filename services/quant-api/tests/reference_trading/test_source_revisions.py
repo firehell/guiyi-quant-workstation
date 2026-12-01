@@ -261,3 +261,25 @@ def test_native_bounded_successor_closes_undisabled_original_receipt():
         assert activation_window_valid(capture, stream, receipts)
         capture.processed_at = current.disabled_at
         assert not activation_window_valid(capture, stream, receipts)
+
+
+def test_hour_revision_history_identifies_original_and_verified_change():
+    from datetime import date, datetime
+    from app.reference_trading.reconciliation import CanonicalEvidence, ForwardReconciler
+    from app.reference_trading.source_revisions import hour_revision_history
+
+    factory, cid, _, proof, now = stored_case()
+    reader = ForwardReconciler(factory, lambda _: CanonicalEvidence(
+        proof["source_revision"], proof["canonical_sha256"], revision_proof=proof,
+    ))
+    assert reader.reconcile(cid, now=now) == "source_revised"
+    evidence = proof["capture"]
+    payload = evidence["input_payload"]
+    query = dict(symbol=payload["product"], contract=payload["contract"],
+                 trading_day=date.fromisoformat(payload["bar"]["trading_day"]),
+                 endpoint=datetime.fromisoformat(evidence["bar_end"]))
+    with factory() as session:
+        rows = hour_revision_history(session, **query)
+        assert any(row["capture_id"] == cid and row["status"] == "revised"
+                   and row["differences"] == proof["differences"] for row in rows)
+        assert hour_revision_history(session, **{**query, "contract": "RB9999"}) == []
