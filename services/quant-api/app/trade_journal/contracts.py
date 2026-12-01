@@ -117,3 +117,10 @@ class Summary(Input):
     execution: Note = ""
     next_action: Note = ""
     case_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+
+class ObservationDecision(Input):
+    kind: Literal["PARTICIPATE", "WAIT", "PASS", "COMMENT"]
+    trading_day: date
+    occurred_at: AwareDatetime | None = None
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
