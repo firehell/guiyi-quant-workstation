@@ -202,7 +202,7 @@ def build_isolated_tick_display(
     from app.api.market import router as history_router
     from app.api.market_live import MarketDisplayRuntime, router as live_router
     from app.api.reference_trading import (
-        newow_after_close, newow_after_close_presentation, newow_after_close_section, summary, trades,
+        newow_after_close, newow_after_close_presentation, newow_after_close_section, reference_trade_endpoint, summary, trades,
     )
     from app.db.session import get_db
     from app.market_data.composition import canonical_root as configured_root
@@ -264,6 +264,7 @@ def build_isolated_tick_display(
     )
     app.include_router(history_router)
     app.include_router(live_router)
+    app.add_api_route("/api/v1/reference-trading/newow/trade-endpoint", reference_trade_endpoint, methods=["GET"])
     app.add_api_route("/api/v1/reference-trading/newow/after-close", newow_after_close, methods=["GET"])
     app.add_api_route("/api/v1/reference-trading/newow/after-close/presentation",
                       newow_after_close_presentation, methods=["GET"])

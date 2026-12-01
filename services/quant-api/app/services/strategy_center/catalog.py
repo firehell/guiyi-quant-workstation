@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-VERSION = "0.1.1"
+VERSION = "0.1.2"
 
 
 @dataclass(frozen=True, slots=True)

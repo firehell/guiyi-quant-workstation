@@ -48,7 +48,7 @@ interface MarketDetailSeriesController {
   liveUnavailable: Ref<boolean>
   overlaySource: Ref<MarketOverlaySource>
   mutation: Ref<MarketSeriesMutation>
-  replaceSeries(identity: MarketSeriesIdentity): Promise<void>
+  replaceSeries(identity: MarketSeriesIdentity, snapshot?: { before: string }): Promise<void>
   clearSeries(): void
   loadMoreBefore(): Promise<void>
   dispose(): void
@@ -136,8 +136,12 @@ export function useMarketDetailController(
   const publicBars = computed(() => series.bars.value)
   const publicMutation = computed(() => series.mutation.value)
 
+  function physicalFocus(identity: MarketDetailIdentity) {
+    return identity.view === 'free' && identity.seriesKind === 'contract' ? identity.focusBarEnd : undefined
+  }
+
   function seriesKey(identity: MarketDetailIdentity): string {
-    return [identity.symbol, identity.seriesKind, identity.contract ?? '', identity.frequency].join(':')
+    return [identity.symbol, identity.seriesKind, identity.contract ?? '', identity.frequency, physicalFocus(identity)].join(':')
   }
 
   function researchKey(identity: MarketDetailIdentity): string {
@@ -243,7 +247,9 @@ export function useMarketDetailController(
     else if (pendingSeries?.key === nextSeriesKey) seriesRequest = pendingSeries.promise
     else {
       activeSeriesKey = null
-      seriesRequest = series.replaceSeries(identity).then(
+      const focus = physicalFocus(identity)
+      const snapshot = focus ? { before: new Date(Date.parse(focus) + 1).toISOString() } : undefined
+      seriesRequest = series.replaceSeries(identity, snapshot).then(
         () => ({ ok: true }),
         () => ({ ok: false }),
       )
