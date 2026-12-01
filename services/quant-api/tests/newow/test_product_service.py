@@ -2374,3 +2374,36 @@ def test_path_calendar_capture_is_atomic_and_calendar_correction_invalidates_sna
     value[0] = "b" * 64
     with pytest.raises(NewowProductServiceError,match='NEWOW_SNAPSHOT_GENERATION_CONFLICT'):
         service.query(pinned)
+
+
+def test_workstation_status_uses_same_daily_replay_and_revision(product_cases, monkeypatch):
+    from types import SimpleNamespace
+
+    from guiyi_quant.newow.product_contracts import ProductFrequency, ProductStrategy
+    from app.market_data.newow import workstation_history as history
+
+    service, reader, _build, clear = _service(product_cases)
+    service._reuse_read_inputs = True
+    cutoff = clear.bar_end
+    reader.historical_snapshot_candidates = lambda *args, **kwargs: [(cutoff.date(), cutoff)]
+    for factory in ("build_market_data_service", "build_database_coverage_source", "load_active_products"):
+        monkeypatch.setattr(history, factory, lambda *args, **kwargs: None)
+    monkeypatch.setattr(history, "NewowComposition", lambda *args, **kwargs: SimpleNamespace(
+        reader=lambda **_: reader, service=lambda **_: service,
+    ))
+
+    request = dict(session=None, product="rb", strategy=ProductStrategy.TREND, frequency=ProductFrequency.DAILY,
+                   trading_day=cutoff.date(), now=cutoff, cancelled=lambda: False)
+    chart = history.historical_chart(**request)
+    chart_loads = len(reader.loads)
+    status = history.historical_chart(**request, status_only=True)
+    # Status must load the multi-period context even with the same daily chart already cached.
+    assert len(reader.loads) == chart_loads + 1
+    assert status["revision"] == chart["revision"]
+    assert status["trading_day"] == chart["trading_day"]
+    wire = status["explanation"]
+    assert wire["meta"]["snapshot_token"] == chart["chart"]["meta"]["snapshot_token"]
+    decision = wire["explanation"]["value"]["decision_v2"]["cdv2"]
+    assert decision["executable"] is False
+    daily = next(fact for fact in decision["facts"] if fact["role"] == "trend_day")
+    assert daily["last_signal"]["action_id"] == clear.signal_id

@@ -404,3 +404,42 @@ def test_minute_session_reads_monday_night_from_friday_and_rejects_missing_calen
     with pytest.raises(HTTPException) as missing:
         market_minute_session(request, monday, "ag", session)
     assert missing.value.detail["code"] == "TRADING_CALENDAR_MISSING"
+
+
+@pytest.mark.parametrize(("symbol", "when", "expected_day", "expected_phase"), [
+    ("ag", _now(3, 21, 10), 6, "open"),   # Friday night belongs to Monday
+    ("ag", _now(4, 1), 6, "open"),        # cross-midnight active session
+    ("ag", _now(4, 3), 6, "closed"),      # Saturday after the night session
+    ("j", _now(6, 8), 6, "pre"),
+    ("ag", _now(6, 8), 6, "break"),       # the same trade day already opened on Friday
+    ("ag", _now(6, 10, 20), 6, "break"),
+    ("ag", _now(6, 14, 29), 6, "open"),
+    ("ag", _now(6, 14, 30), 6, "near_close"),
+    ("ag", _now(6, 15), 6, "post"),
+    ("ag", _now(6, 21, 10), 7, "open"),
+])
+def test_status_clock_uses_rank1_calendar_and_session_at_observation(session, symbol, when, expected_day, expected_phase):
+    from types import SimpleNamespace
+    from app.market_data.composition import build_market_data_service
+    from app.market_data.newow.status_observation import status_observation
+
+    market = build_market_data_service(session)
+    contract = f"{symbol.upper()}2503"
+    market.dominant_segment_for_day = lambda *_: SimpleNamespace(contract=contract, start_trading_day=date(2025, 1, 2))
+    result = status_observation(session, market, symbol=symbol, contract=contract, chart_day=date(2025, 1, expected_day), at=when, trend=False)
+    assert (result["tradingDay"], result["phase"]) == (date(2025, 1, expected_day), expected_phase)
+    if expected_phase == "post":
+        prior = status_observation(session, market, symbol=symbol, contract=contract, chart_day=date(2025, 1, 3), at=when, trend=False)
+        assert (prior["phase"], prior["reason"]) == ("unknown", "STATUS_CLOSE_NOT_IN_CHART")
+
+
+def test_status_requested_cutoff_cannot_exceed_fixed_preview(session):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from app.api.market import market_minute_session
+
+    request = Request({"type": "http"})
+    request.state.candidate_preview_as_of = _now(6, 9)
+    with pytest.raises(HTTPException) as beyond:
+        market_minute_session(request, date(2025, 1, 6), "ag", session, _now(6, 10).isoformat(), "AG2503", "trend")
+    assert beyond.value.detail["code"] == "STATUS_CUTOFF_INVALID"
