@@ -74,11 +74,12 @@ const studyContext = computed(() => {
   return props.focusBarEnd ? { ...context, allowTail: false } : context
 })
 const showTalibMacd = computed(() => props.workstationPanes ? props.workstationPanes.some(p => p.id === 'macd') : studyContext.value?.talibMacd === true)
+const freeStudies = computed(() => props.chartProfile === 'free' ? studyContext.value?.freeStudies ?? [] : [])
 const { demand: studyRequest, canonical: studyDisplay, canonicalIssue: studyIssue, historyUnavailable: studyUnavailable,
   completed: studyCompleted, preview: studyPreview, tailIssue: studyTailIssue } = useMarketChartStudies(
   () => studyContext.value,
   () => props.bars,
-  () => showTalibMacd.value ? [...props.visibleMainIndicators, 'macd'] : props.visibleMainIndicators,
+  () => [...props.visibleMainIndicators, ...freeStudies.value, ...(showTalibMacd.value ? ['macd' as const] : [])],
 )
 const activeDisplayBar = computed(() => props.activeBar ?? (studyContext.value?.allowTail ? studyContext.value.active.value?.bar : null) ?? null)
 const followLatest = ref(true)
@@ -177,6 +178,7 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       :study-preview="studyPreview"
       :study-tail-issue="studyTailIssue"
       :talib-macd="showTalibMacd"
+      :free-studies="freeStudies"
       :allow-generic-macd="Boolean(studyContext) && !candidatePreview.enabled"
       @toggle-talib-macd="studyContext?.toggleMacd()"
       :range-detector-source-identity="rangeDetectorSourceIdentity"

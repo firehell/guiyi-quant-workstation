@@ -108,6 +108,7 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 ## 指标
 
 - EMA、MACD、ATR 与 Range Detector 是通用指标，不拥有策略、下单或 Alert 语义。
+- 自由看盘指标库提供默认关闭的 BDMA 主图和 BD 副图，沿用统一行情与图表指标合同，仅用于看盘观察。见[图表指标合同](openspec/specs/chart-indicator-system/spec.md)。
 - EMA21 斜率只保留 10K primitive：输入恰好 10 个 EMA21 值，以首尾差除以 9 个 bar interval，再除以当前 EMA21，输出 bps/bar。
 - Range Detector 只允许 `range_detector_readonly_display`，不能作为正式策略、Alert 或 Runtime 输入。
 - 自由看盘可选“震荡／趋势”研究显示（30m/1d），使用独立 `subing_dynamic_range_v1`；完整物理前缀计算、逐根不可回写边界，仅 Historical Canonical，Live 未归档部分留空。向左分页校验来源后补充历史点，不作为正式入场过滤器；合同见 [震荡因子](docs/research/subing-range-factor.md)。

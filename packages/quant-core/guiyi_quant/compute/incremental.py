@@ -15,8 +15,9 @@ from .contracts import (
     Status,
     extend_prefix_digest,
 )
-from .generic import _point, _volume_ratio, open_stream, require_talib_defaults
+from .generic import TALIB_BACKEND_VERSION, _point, _volume_ratio, open_stream, require_talib_defaults
 from .registry import ComputeRegistry, FeatureRequest, IndicatorDefinition, input_problem
+from .tdx_bands import TDX_OPTIONAL_OUTPUTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +97,10 @@ def open_incremental(
         point = _point(last, at, output, definition.outputs, volume_ratio=True)
     else:
         handle = open_stream(definition.feature_id, params, columns)
-        point = _point(last, at, handle.value, definition.outputs)
+        point = _point(
+            last, at, handle.value, definition.outputs,
+            optional_outputs=TDX_OPTIONAL_OUTPUTS.get(definition.feature_id, ()),
+        )
     return replace(
         state, bar_count=count, last_bar=last, last_point=point, prefix_digest=series.prefix_digest(count),
         _last_bar_digest=extend_prefix_digest(EMPTY_PREFIX_DIGEST, last),
@@ -148,10 +152,14 @@ def advance(
             handle = open_stream(definition.feature_id, params, columns)
             output = handle.value
         else:
-            require_talib_defaults()
+            if definition.backend_version == TALIB_BACKEND_VERSION:
+                require_talib_defaults()
             handle = state._stream.copy()
             output = handle.update(*values)
-        point = _point(bar, at, output, definition.outputs)
+        point = _point(
+            bar, at, output, definition.outputs,
+            optional_outputs=TDX_OPTIONAL_OUTPUTS.get(definition.feature_id, ()),
+        )
     return replace(
         state, bar_count=count, last_bar=bar, last_point=point,
         prefix_digest=extend_prefix_digest(state.prefix_digest, bar), _last_bar_digest=bar_digest,

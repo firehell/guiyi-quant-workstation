@@ -269,3 +269,36 @@ test('TA-Lib MACD requires its own formula and three aligned outputs', () => {
   feature.formula_version = 'ths_macd_display_v1'
   assert.throws(() => projectMarketChartStudyDisplay(wire, request), /MARKET_CHART_STUDY_FEATURE_INVALID/)
 })
+
+test('Free TDX studies demand separate IDs and validate formulas, parameters and partial BDMA output', () => {
+  assert.equal(marketChartStudyRequest(identity, ['bd'], bars)?.query.studies, 'bd')
+  assert.equal(marketChartStudyRequest(identity, ['bdma'], bars)?.query.studies, 'bdma')
+  for (const profile of ['htdy', 'subing', 'newow'] as const) {
+    assert.equal(marketChartStudyRequest({ ...identity, profile }, ['bdma', 'bd'], bars), null)
+  }
+  const request = marketChartStudyRequest(identity, ['bdma', 'bd'], bars)!
+  const { wire } = fixtures()
+  const canonicalSegment = wire.segments[0]!
+  const point = (values: Record<string, number>) => ({ status: 'READY' as const, values, diagnostic: null })
+  const markerAndBand = { upper: 106, lower: 96, rsi_marker: 1, rsi_marker_price: 100.2 }
+  canonicalSegment.features = [
+    { study: 'bd', formula_version: 'tdx_bd_v1', backend_version: 'guiyi_tdx_math_v1', parameters_hash: '2156c6e63488e477',
+      points: [point({ value: 1.25 }), point({ value: -1.25 })] },
+    { study: 'bdma', formula_version: 'tdx_bdma_v1', backend_version: 'guiyi_tdx_math_v1', parameters_hash: '50b7571dd68c97ae',
+      points: [point({ ...markerAndBand, bdma_high: 102, bdma_low: 99 }), point(markerAndBand)] },
+  ]
+  const result = projectMarketChartStudyDisplay(wire, request)!
+  assert.equal(request.query.studies, 'bd,bdma')
+  assert.equal(result.points.bd?.[bars[1]!.time]?.values?.value, -1.25)
+  assert.deepEqual(result.points.bdma?.[bars[1]!.time]?.values, markerAndBand)
+  for (const change of [
+    (feature: typeof canonicalSegment.features[number]) => { feature.backend_version = 'ta-lib:fake' },
+    (feature: typeof canonicalSegment.features[number]) => { feature.parameters_hash = 'f'.repeat(16) },
+    (feature: typeof canonicalSegment.features[number]) => { feature.points[1]!.values = { ...markerAndBand, bdma_low: 99 } },
+    (feature: typeof canonicalSegment.features[number]) => { feature.points[1]!.values = { ...markerAndBand, rsi_marker: 2 } },
+  ]) {
+    const invalid = structuredClone(wire)
+    change(invalid.segments[0]!.features[1]!)
+    assert.throws(() => projectMarketChartStudyDisplay(invalid, request), /MARKET_CHART_STUDY_/)
+  }
+})

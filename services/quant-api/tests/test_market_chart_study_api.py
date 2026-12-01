@@ -1,6 +1,9 @@
+from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import Event
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -12,7 +15,11 @@ from sqlalchemy.pool import StaticPool
 from app.api import market
 from app.compute_runtime import ComputeRuntime
 from app.market_data import chart_indicators
+from app.market_data.aggregation import SessionWindow
 from app.market_data.domain import CanonicalBar, MarketSeriesPageResult
+from app.market_data.market_data_service import DominantContractSegmentSummary
+from app.market_data.market_display_preview import MarketActivity, MarketPreview
+from app.market_data.market_read_service import MarketDisplaySnapshot, MarketReadState
 from guiyi_quant.compute import REGISTRY
 
 
@@ -22,6 +29,7 @@ PARAMS = {
     "first": END.isoformat(), "last": END.isoformat(), "count": 1, "studies": "ema10,boll",
 }
 PATH = "/api/v1/market/indicators/chart-window"
+TAIL_PATH = "/api/v1/market/indicators/chart-tail"
 
 
 @pytest.fixture
@@ -37,6 +45,12 @@ def client(monkeypatch):
     app = FastAPI()
     app.include_router(market.router)
     app.dependency_overrides[market.get_db] = get_test_db
+
+    @app.middleware("http")
+    async def display_clock(request, call_next):
+        request.state.candidate_preview_as_of = getattr(app.state, "display_as_of", None)
+        return await call_next(request)
+
     with ComputeRuntime(REGISTRY, batch_pending=1) as runtime:
         monkeypatch.setattr(chart_indicators, "_CHART_COMPUTE", runtime)
         with TestClient(app) as client:
@@ -165,3 +179,101 @@ def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_
         assert response.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
         market._CHART_STUDY_GATE.release()
+
+
+@pytest.mark.parametrize("profile", [None, "newow", "htdy", "subing"])
+def test_tdx_chart_studies_require_free_profile(client, monkeypatch, profile):
+    monkeypatch.setattr(market, "build_market_data_service", lambda *args, **kwargs: pytest.fail("unexpected Market read"))
+    profile_param = {} if profile is None else {"profile": profile}
+    history = client.get(PATH, params={**PARAMS, **profile_param, "studies": "bdma,bd"})
+    assert history.status_code == 422
+    assert history.json()["detail"]["facts"] == {"field": "studies", "reason": "free_profile_required"}
+    if profile in ("htdy", "subing"):
+        tail = client.get(TAIL_PATH, params={**PARAMS, **profile_param, "studies": "bdma,bd",
+                                           "canonical_end": END.isoformat(), "source_revision": "0" * 64})
+        assert tail.status_code == 422
+        assert tail.json()["detail"]["facts"] == history.json()["detail"]["facts"]
+
+
+def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, monkeypatch, tmp_path):
+    minute = timedelta(minutes=1)
+    start = END - 60 * minute
+    day = start.date()
+    contract = "RB2605"
+    bars = tuple(
+        CanonicalBar(start + index * minute, day, close, close + 4, close - 3, close, Decimal(1), None, None)
+        for index in range(30)
+        for close in (Decimal(100 + index),)
+    )
+    history, completed, preview_bar = bars[:28], bars[28], bars[29]
+    canonical_end = history[-1].bar_end
+    now = completed.bar_end + timedelta(seconds=20)
+    client.app.state.display_as_of = now
+    page = MarketSeriesPageResult({}, history, (start, canonical_end), False, None, ())
+    rank = DominantContractSegmentSummary("rb", contract, day, day)
+    state = MarketReadState("rb", "contract", "1m", True, "TRADING", day, True, True, contract, canonical_end, {})
+    activity = MarketActivity(contract, "test-generation", preview_bar, now, now)
+
+    class Historical:
+        def __init__(self, session):
+            self.catalog = SimpleNamespace(canonical_root=tmp_path, session=session, partitions=lambda *_: ("v1",))
+
+        def query_page_inclusive(self, _request):
+            return page
+
+        def query_page(self, _request, *, mapping_cache):
+            return page
+
+        def historical_metadata_evidence(self, **_scope):
+            return "metadata-v1"
+
+        def dominant_segment_for_day(self, _symbol, _day):
+            return rank
+
+        def expected_contract_replay_endpoints(self, *, cutoff, after, **_scope):
+            return tuple((bar.bar_end, day) for bar in bars if after < bar.bar_end <= cutoff)
+
+        def session_windows(self, **_scope):
+            return (SessionWindow(start - minute, END),)
+
+    class DisplayReader:
+        def display_snapshot(self, _query, _end, _as_of):
+            return MarketDisplaySnapshot(state, "realtime", day, contract, (completed,), MarketPreview(activity=activity))
+
+    monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
+    monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
+    studies = "ema10,ema21,ema60,boll,macd,bdma,bd"
+    scope = {"symbol": "rb", "series_kind": "contract", "contract": contract, "frequency": "1m",
+             "profile": "free", "studies": studies}
+    response = client.get(PATH, params={**scope, "first": start.isoformat(), "last": canonical_end.isoformat(),
+                                        "count": len(history)})
+    assert response.status_code == 200, response.json()
+    canonical = response.json()
+    segment, = canonical["segments"]
+    features = segment["features"]
+    assert [feature["study"] for feature in features] == studies.split(",")
+    bdma, bd = features[-2:]
+    assert (bdma["formula_version"], bd["formula_version"]) == ("tdx_bdma_v1", "tdx_bd_v1")
+    assert bdma["backend_version"] == bd["backend_version"] == "guiyi_tdx_math_v1"
+    assert bdma["points"][20]["values"]["rsi_marker_price"] == pytest.approx(float(history[20].high) * 1.002)
+    assert bd["points"][-1]["values"]["value"] == pytest.approx((127 / 113.5 - 1) * 100)
+
+    params = {**scope, "canonical_end": canonical_end.isoformat(), "source_revision": canonical["source_revision"],
+              "completed_through": completed.bar_end.isoformat(), "include_preview": True}
+    response = client.get(TAIL_PATH, params=params)
+    assert response.status_code == 200, response.json()
+    tail = response.json()
+    live, = tail["segments"]
+    active = tail["preview"]["segment"]
+    assert live["segment_id"] == active["segment_id"] == segment["segment_id"]
+    assert live["bars"][0]["source"] == "completed_live"
+    assert active["bars"][0]["source"] == "active_preview"
+    assert live["features"][-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(completed.high) * 1.002)
+    assert active["features"][-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(preview_bar.high) * 1.002)
+
+    activity = replace(activity, bar=replace(preview_bar, high=preview_bar.high + 5))
+    changed = client.get(TAIL_PATH, params=params).json()
+    assert changed["segments"] == tail["segments"]
+    revised = changed["preview"]["segment"]["features"]
+    assert revised[-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(activity.bar.high) * 1.002)
+    assert revised[-1] == active["features"][-1]

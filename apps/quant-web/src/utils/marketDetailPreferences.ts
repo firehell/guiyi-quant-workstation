@@ -10,7 +10,7 @@ import {
   type NewowStrategy,
 } from '../types/marketDetail.ts'
 import { normalizeOptionalEmaIndicators } from './mainIndicators.ts'
-import type { GenericChartProfile } from './marketChartStudies.ts'
+import { isFreeChartStudy, type FreeChartStudy, type GenericChartProfile } from './marketChartStudies.ts'
 
 export const MARKET_DETAIL_PREFERENCES_KEY = 'guiyi.market.detail.preferences.v2'
 const LEGACY_DETAIL_KEY = 'guiyi.market.detail.preferences.v1'
@@ -26,6 +26,7 @@ export interface FlexibleDetailPreferences extends FlexibleViewRestore {
 
 export interface FreeDetailPreferences extends FlexibleDetailPreferences {
   showBoll?: true
+  studies?: FreeChartStudy[]
 }
 
 export interface MarketDetailPreferences {
@@ -155,9 +156,13 @@ function normalizeFlexible(value: unknown): FlexibleDetailPreferences {
 }
 
 function normalizeFree(value: unknown): FreeDetailPreferences {
+  const studies = isRecord(value) && Array.isArray(value.studies)
+    ? [...new Set(value.studies.filter((id): id is FreeChartStudy => typeof id === 'string' && isFreeChartStudy(id)))]
+    : []
   return {
     ...normalizeFlexible(value),
     ...(isRecord(value) && value.showBoll === true ? { showBoll: true } : {}),
+    ...(studies.length ? { studies } : {}),
   }
 }
 

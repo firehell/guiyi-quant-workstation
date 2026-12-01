@@ -46,7 +46,7 @@ class MarketBarsPageResponse(BaseModel):
     resolved_contract_segments: list[ContractSegmentOut]
 
 
-MarketChartStudyId = Literal["ema10", "ema21", "ema60", "boll", "macd"]
+MarketChartStudyId = Literal["ema10", "ema21", "ema60", "boll", "macd", "bdma", "bd"]
 MarketChartStudyPointStatus = Literal["READY", "WARMING", "UNKNOWN", "INVALID", "ERROR"]
 
 

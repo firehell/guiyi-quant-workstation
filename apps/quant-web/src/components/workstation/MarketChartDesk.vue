@@ -10,6 +10,7 @@ import { type DetailChartSession, type ManualChartLevel } from '@/utils/detailCh
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type MarketFrequency } from '@/types/market'
 import type { ProductOption } from '@/utils/productSearch'
+import { isFreeChartStudy, type FreeChartStudy } from '@/utils/marketChartStudies'
 
 const props = defineProps<{
   identity: MarketDetailIdentity
@@ -18,12 +19,14 @@ const props = defineProps<{
   bars: BarData[]
   products: ProductOption[]
   preferences: Record<string, unknown>
+  freeStudies?: readonly FreeChartStudy[]
   status: string
 }>()
 const emit = defineEmits<{
   select: [option: ProductOption]
   period: [frequency: MarketFrequency]
   single: [visible: boolean]
+  toggleFreeStudy: [id: FreeChartStudy]
 }>()
 const router = useRouter()
 let viewGeneration = 0
@@ -176,7 +179,8 @@ const catalog = computed(() =>
   CHART_PROFILES[profile.value].allowed
     .map((id) => ({ id, d: DISPLAY_CATALOG[id] }))
     .filter(
-      ({ id, d }) => d && !d.retired && (id + d.label).toLowerCase().includes(layerSearch.value.toLowerCase()),
+      ({ id, d }) => d && !d.retired && (!isFreeChartStudy(id) || props.identity.view === 'free')
+        && (id + d.label).toLowerCase().includes(layerSearch.value.toLowerCase()),
     ),
 )
 function toggleDock(kind: 'watch' | 'layers') {
@@ -198,6 +202,12 @@ function favorite(symbol: string) {
 const layerFacts = shallowRef<ReturnType<DetailChartSession['inspectDisplayedLayers']>>([])
 function refreshLayers() {
   layerFacts.value = props.session.inspectDisplayedLayers()
+}
+async function toggleFreeStudy(id: string) {
+  if (profile.value !== 'free' || !isFreeChartStudy(id)) return
+  emit('toggleFreeStudy', id)
+  await nextTick()
+  refreshLayers()
 }
 function pick() {
   if (quad.value) return
@@ -406,6 +416,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
                 {{ d!.label }}
                 <small>{{ { main: '主图', volume: '量能轨', auxiliary: '副图' }[d!.pane] }}</small>
               </summary>
+              <label v-if="profile === 'free' && isFreeChartStudy(id)">
+                <input type="checkbox" :aria-label="'显示 ' + d!.label" :checked="freeStudies?.includes(id)" @change="toggleFreeStudy(id)" />
+                显示 {{ d!.label }}
+              </label>
               <code>{{ id }}</code>
               <p>
                 {{
@@ -426,7 +440,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
               </p>
               <template
                 v-for="fact in layerFacts.filter((f) => f.indicatorId === id)"
-                :key="fact.indicatorId + String(fact.pane)"
+                :key="fact.indicatorId + String(fact.pane) + fact.sourceStage"
               >
                 <p>{{ chartLayerStatusLabels[fact.status] }} · {{ fact.formulaVersion || '未提供公式版本' }}</p>
                 <p>截止 {{ fact.dataCutoff || '尚无输出' }}</p>

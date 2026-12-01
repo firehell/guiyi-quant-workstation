@@ -1,6 +1,6 @@
-"""The generic indicator whitelist. TA-Lib owns the technical formulas."""
+"""The generic indicator whitelist, including TA-Lib and local chart formulas."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from functools import partial
 from importlib.metadata import version
 from math import isfinite, isnan
@@ -13,6 +13,7 @@ from talib import stream
 
 from .contracts import FeaturePoint, InputField, ParameterValue, Status
 from .registry import CalculationInput, IndicatorDefinition, Parameter, first_invalid, input_problem
+from .tdx_bands import BDMA_OUTPUTS, TDX_MATH_VERSION, TDX_OPTIONAL_OUTPUTS, TDX_STUDY_IDS, tdx_stream
 
 
 # Some post releases retain the wrapper's source-level __version__.
@@ -71,6 +72,13 @@ def _volume_ratio(columns, params):
     return (output,)
 
 
+def _tdx_values(columns, params, *, name: str):
+    handle = tdx_stream(name, int(params["period"]))
+    return tuple(np.array([
+        handle.update(*map(float, row)) for row in zip(*columns, strict=True)
+    ], dtype=np.float64).T)
+
+
 def _calculate(
     data: CalculationInput,
     parameters: Mapping[str, ParameterValue],
@@ -80,6 +88,8 @@ def _calculate(
     calculate: ArrayCalculation,
     lookback: Callable[[Mapping[str, ParameterValue]], int],
     uses_talib: bool,
+    volume_ratio: bool = False,
+    optional_outputs: Collection[str] = (),
 ):
     if uses_talib:
         require_talib_defaults()
@@ -98,14 +108,20 @@ def _calculate(
             points.append(FeaturePoint(*point, Status.WARMING, diagnostic="LOOKBACK_REQUIRED"))
         else:
             values = tuple(float(array[index]) for array in arrays)
-            points.append(_point(bar, available_at, values, outputs, volume_ratio=not uses_talib))
+            points.append(_point(
+                bar, available_at, values, outputs, volume_ratio=volume_ratio, optional_outputs=optional_outputs,
+            ))
     return tuple(points), ()
 
 
-def _point(bar, at, output, outputs, *, volume_ratio=False):
+def _point(bar, at, output, outputs, *, volume_ratio=False, optional_outputs=()):
     values = output if isinstance(output, tuple) else (output,)
-    if all(isfinite(value) for value in values):
-        return FeaturePoint(bar.bar_end, at, Status.READY, dict(zip(outputs, values, strict=True)))
+    present = {
+        name: value for name, value in zip(outputs, values, strict=True)
+        if name not in optional_outputs or not isnan(value)
+    }
+    if all(isfinite(value) for value in present.values()):
+        return FeaturePoint(bar.bar_end, at, Status.READY, present)
     if volume_ratio and isnan(values[0]):
         return FeaturePoint(bar.bar_end, at, Status.UNKNOWN, diagnostic="ZERO_REFERENCE_VOLUME")
     return FeaturePoint(bar.bar_end, at, Status.INVALID, diagnostic="OUTPUT_NONFINITE")
@@ -122,7 +138,7 @@ def _definition(
         input_fields=fields, parameters=parameters, outputs=outputs, lookback=lookback,
         calculate=partial(
             _calculate, fields=fields, outputs=outputs, calculate=calculate, lookback=lookback,
-            uses_talib=uses_talib,
+            uses_talib=uses_talib, volume_ratio=name == "volume_ratio",
         ),
         modes=frozenset(("batch", "incremental", "live")),
         allowed_uses=frozenset(("web", "research", "backtest", "simulation")),
@@ -139,6 +155,19 @@ def _window_lookback(params: Mapping[str, ParameterValue]) -> int:
 
 def _fixed(value: int) -> Parameter:
     return Parameter(value, minimum=value, maximum=value)
+
+
+def _tdx_definition(name, period, fields, outputs, lookback):
+    return IndicatorDefinition(
+        feature_id=name, category="generic", formula_version=f"tdx_{name}_v1",
+        backend_version=TDX_MATH_VERSION, input_fields=fields, parameters={"period": _fixed(period)},
+        outputs=outputs, lookback=lookback,
+        calculate=partial(
+            _calculate, fields=fields, outputs=outputs, calculate=partial(_tdx_values, name=name),
+            lookback=lookback, uses_talib=False, optional_outputs=TDX_OPTIONAL_OUTPUTS.get(name, ()),
+        ),
+        modes=frozenset(("batch", "incremental")), allowed_uses=frozenset(("web",)),
+    )
 
 
 GENERIC_DEFINITIONS = (
@@ -174,6 +203,8 @@ GENERIC_DEFINITIONS = (
         "volume_ratio", ("volume",), {"period": Parameter(5, 1, 500)}, _volume_ratio, _period,
         formula="guiyi_volume_ratio_prior_completed_v1", uses_talib=False,
     ),
+    _tdx_definition("bdma", 20, ("high", "low", "close"), BDMA_OUTPUTS, _period),
+    _tdx_definition("bd", 28, ("close",), ("value",), _window_lookback),
 )
 
 
@@ -198,6 +229,11 @@ def _stream_options(name: str, params: Mapping[str, ParameterValue]):
 
 
 def open_stream(name: str, params: Mapping[str, ParameterValue], columns: tuple[FloatArray, ...]):
+    if name in TDX_STUDY_IDS:
+        handle = tdx_stream(name, int(params["period"]))
+        for row in zip(*columns, strict=True):
+            handle.update(*map(float, row))
+        return handle
     require_talib_defaults()
     function, options = _stream_options(name, params)
     return function(*columns, **options)
