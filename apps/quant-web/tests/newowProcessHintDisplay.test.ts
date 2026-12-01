@@ -23,14 +23,17 @@ test('cycle labels use source colors and price placement without modifying signa
   for (const [kind, text, color, below] of [
     ['MAGIC11:4高', '4高', '#4CAF50', false], ['MAGIC11:7高', '7高', '#4CAF50', false],
     ['MAGIC11:7低', '7低', '#F5A623', true], ['MAGIC11:11变', '11变', '#E91E63', false],
-    ['J', 'J', '#00FF00', false], ['D4', '★B', '#E53935', true],
-    ['D5', '★B', '#4CAF50', true], ['D6', '★B', '#2979FF', true],
-    ['NEWOW_ESCAPE_D1', '★S逃命', '#E53935', false], ['NEWOW_ESCAPE_D2', '★S逃', '#4CAF50', false],
-    ['NEWOW_ESCAPE_D3', '★S跑', '#2979FF', false],
+    ['J', 'J', '#00FF00', false],
   ] as const) {
     const display = newowProcessHintDisplay({ ...hint, kind }, bar)!
     assert.equal(display.text, text); assert.equal(display.color, color); assert.equal(display.below, below)
     assert.equal(display.displayPrice, below ? 99 : 120)
+  }
+})
+
+test('server D1–D6 hints do not paint a second copy of the shared star layer', () => {
+  for (const kind of ['NEWOW_ESCAPE_D1', 'NEWOW_ESCAPE_D2', 'NEWOW_ESCAPE_D3', 'D4', 'D5', 'D6']) {
+    assert.equal(newowProcessHintDisplay({ ...hint, kind }, bar), null)
   }
 })
 

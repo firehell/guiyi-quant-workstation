@@ -202,3 +202,49 @@ test('reads the unchanged five-window comparator from an archived oscillation se
     assert.equal(saved.result.value?.synthetic_terminal_is_reference_exit, false)
   }
 })
+
+test('all four workstation strategies project stars and MACD from the same verified bars and restart at holes', () => {
+  const wave = (i: number, n: number) => Math.abs(i % n - n / 2)
+  let seed = 130, walk = 220
+  const bars = Array.from({ length: 680 }, (_, i) => {
+    const time = new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString()
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    if (i >= 200 && i % 39 >= 6) walk += seed % 25 - 12
+    const close = i < 200 ? 70 + 4 * wave(i + 29, 96) + 2 * wave(i + 5, 26) : Math.max(5, walk)
+    return bar(time, { marketSource: 'canonical', calculationSegmentId: 'JM2701:2026-01-01', open: close,
+      high: close + (i % 5) / 4 + .25, low: close - (i % 7) / 5 - .25, close })
+  })
+  const frames = bars.map(b => frame(b.time, { actions: [] }))
+  const read = (series: BarData[], mode: 'trend'|'main_rise'|'oscillation'|'dual_fusion' = 'trend',
+    prefs = defaultChartAnnotations) => workstationReferenceDecorations(frames, series, null, defaultNewowLayers,
+      prefs, defaultVisualOverlays, hash, mode).main.annotations.filter(m => ['star', 'dull', 'structure'].includes(m.kind))
+      .map(({ time, kind, text, price }) => ({ time, kind, text, price }))
+  const marks = read(bars)
+  assert.ok(marks.some(mark => mark.kind === 'structure'))
+  assert.ok(marks.some(mark => mark.kind === 'dull'))
+  assert.deepEqual(marks.filter(mark => mark.time === bars[164]!.time && mark.kind === 'star').map(mark => mark.text), ['★S逃命','★S逃'])
+  for (const mode of ['oscillation','main_rise','dual_fusion'] as const) assert.deepEqual(read(bars, mode), marks)
+  for (const changed of [{ confirmed: false }, { sourceBarSha256: 'b'.repeat(64) }, { calculationSegmentId: 'conflicting' }, { marketSource: 'active_preview' as const }]) {
+    assert.deepEqual(read(bars.map((b,i) => i === 100 ? { ...b, ...changed } : b)),
+      [...read(bars.slice(0,100)), ...read(bars.slice(101))])
+  }
+  assert.deepEqual(read(bars, 'trend', { ...defaultChartAnnotations, pure: true }), [])
+  assert.deepEqual(read(bars, 'trend', { ...defaultChartAnnotations, starMarks: false }), marks.filter(m => m.kind !== 'star'))
+  assert.deepEqual(read(bars, 'trend', { ...defaultChartAnnotations, macdStructure: false }), marks.filter(m => m.kind === 'star'))
+})
+
+test('workstation geometric caution uses matched canonical closes in each strategy, without an auxiliary pane', () => {
+  const bars = Array.from({ length: 38 }, (_, i) => bar(new Date(Date.UTC(2026, 6, i + 1, 7)).toISOString(), {
+    marketSource: 'canonical', calculationSegmentId: 'JM2701:2026-07-01', close: i === 0 ? 11 : 10,
+  }))
+  const frames = bars.map(b => frame(b.time, { actions: [] }))
+  const project = (prices: BarData[], hints = true, mode: 'trend' | 'oscillation' | 'main_rise' | 'dual_fusion' = 'trend') =>
+    workstationReferenceDecorations(frames, prices, null, { ...defaultNewowLayers, hints },
+      defaultChartAnnotations, defaultVisualOverlays, hash, mode).main.cautions.map(mark => mark.bar_end)
+  for (const mode of ['trend', 'oscillation', 'main_rise', 'dual_fusion'] as const) assert.deepEqual(project(bars, true, mode), [bars[0]!.time])
+  assert.deepEqual(project(bars, false), [])
+  for (const mismatch of [{ confirmed: false }, { marketSource: 'active_preview' as const }, { sourceBarSha256: 'x'.repeat(64) },
+    { calculationSegmentId: 'other-segment' }]) {
+    assert.deepEqual(project(bars.map((b, i) => i === 19 ? { ...b, ...mismatch } : b)), [])
+  }
+})

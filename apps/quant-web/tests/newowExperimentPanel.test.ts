@@ -261,3 +261,43 @@ test('shared auxiliary replaces only its selected primitive and revokes a mismat
   app.unmount()
   assert.deepEqual(native.resources(), { series: 0, primitives: 0, range: false, cursor: false })
 })
+
+test('experiment main draws the geometric peak at close and clears on toggle or missing calculation identity', async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} } as any
+  const Panel = await component(), root = element('root'), base = mock.calls.length
+  const kind = ref('osc-test')
+  const app = createRenderer(nodeOperations()).createApp(defineComponent({
+    setup: () => () => h(Panel, { product: 'rb', frequency: '1d', kind: kind.value, asOf: '2026-10-08T07:00:00Z' }),
+  }))
+  app.mount(root)
+  await flush()
+  const bars = Array.from({ length: 20 }, (_, i) => {
+    const day = `2026-09-${String(i + 1).padStart(2, '0')}`
+    return { bar_end: day + 'T07:00:00Z', trading_day: day, physical_contract: 'RB2701', segment_id: 's',
+      calculation_segment_id: 'quality-s', open: '102', high: '114', low: '90', close: i === 0 ? '106' : '100',
+      channel_high: '120', channel_low: '90' }
+  })
+  const response = { meta: { snapshot_token: 'fixture' }, as_of: '2026-10-08T07:00:00Z', formula_version: 'test',
+    segments: [], bars, markers: [], readiness: { status: 'READY' } }
+  mock.calls[base].resolve(response)
+  await flush()
+  const markers = () => findNodes(root, n => n.props['data-testid'] === 'experiment-caution')
+  assert.equal(markers().length, 1)
+  const stem = findNode(markers()[0]!, n => n.type === 'line')!
+  assert.equal(stem.props.y2, 220 - 106 / 2)
+  assert.equal(stem.props['stroke-dasharray'], '3 3')
+  const toggle = findNode(root, n => n.type === 'button' && nodeText(n) === '小心标记')!
+  ;(toggle.props.onClick as () => void)()
+  await flush()
+  assert.equal(markers().length, 0)
+  ;(toggle.props.onClick as () => void)()
+  await flush()
+  assert.equal(markers().length, 1)
+  kind.value = 'osc-test4'
+  await flush()
+  assert.equal(markers().length, 0)
+  mock.calls[base + 1].resolve({ ...response, bars: bars.map(b => ({ ...b, calculation_segment_id: undefined })) })
+  await flush()
+  assert.equal(markers().length, 0)
+  app.unmount()
+})

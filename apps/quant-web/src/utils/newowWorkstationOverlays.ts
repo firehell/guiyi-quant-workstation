@@ -1,5 +1,7 @@
+import { chartCautionMarks, productChartCautions, type ChartCautionMark } from './newowChartCaution.ts'
+import { newowSharedMarks, type SharedPriceMark } from './newowSharedMarks.ts'
 import type { BarData, KlineMarker } from '../types/market.ts'
-import type { NewowCautionEvent, NewowChartValue } from '../types/newowProduct.ts'
+import type { NewowChartValue } from '../types/newowProduct.ts'
 import type { MarketAfterCloseFrame } from '../types/referenceTrading.ts'
 import type { KlineReferenceCallout } from '../types/referenceCallout.ts'
 import type { ChartReferenceLevel, SavedReferenceLine } from './newowMarketReference.ts'
@@ -26,10 +28,10 @@ export interface WorkstationNewowMain {
   switches: { time: string; from: 'trend' | 'oscillation'; to: 'trend' | 'oscillation' }[]
   breakouts: NewowBreakoutEvent[]
   breakoutBars: Pick<NewowBreakoutEvent, 'bar_end' | 'physical_contract' | 'segment_id' | 'calculation_segment_id'>[]
-  cautions: NewowCautionEvent[]
+  cautions: ChartCautionMark[]
   events: NewowDisplayEvent[]
   hints: { id: string; time: string; contract: string; price: number; text: string; color: string; below: boolean }[]
-  annotations: { time: string; price: number; side: 'high' | 'low'; text: string; kind: 'extremum' | 'nine'; count?: number }[]
+  annotations: { time: string; price: number; side: 'high' | 'low'; text: string; kind: 'extremum' | 'nine' | SharedPriceMark['kind']; count?: number; color?: string }[]
   volumes: Map<number, WorkstationNewowVolume>
 }
 export interface WorkstationNewowVolume {
@@ -201,6 +203,15 @@ export function workstationReferenceDecorations(
     const bar = byTime.get(Date.parse(at))
     return bar?.frame.physical_contract === event.physical_contract && bar.frame.calculation_segment_id === event.calculation_segment_id
   }
+  // Market windows name their contract span separately from strategy quality
+  // segments. Reset at a change in either identity, or at an unmatched row.
+  const verified = inputs.map(bar => ({
+    ...bar, owner: bar.frame.calculation_segment_id && bar.sourceBarSha256 && bar.physicalContract
+      && bar.marketSource === 'canonical' ? JSON.stringify([bar.owner, bars[bar.index]!.calculationSegmentId]) : '',
+  }))
+  for (const mark of newowSharedMarks(verified, annotations)) {
+    main.annotations.push({ ...mark, time: inputs[mark.index]!.time })
+  }
   if (annotations.extrema) for (const point of newowExtrema(inputs)) {
     const bar = inputs[point.index]!
     main.annotations.push({ time: bar.time, price: bar[point.side], side: point.side, text: formatDisplayNumber(bar[point.side]), kind: 'extremum' })
@@ -214,9 +225,11 @@ export function workstationReferenceDecorations(
   }
   if (main.breakouts.length) main.breakoutBars = (chart?.bars ?? []).filter(bar => owned(bar.bar_end, bar))
   if (layers.hints) {
-    for (const event of chart?.caution_events ?? []) {
-      if (event.detail_visible && owned(event.peak_bar_end, event)) main.cautions.push(event)
-    }
+    const geometry = chart ? productChartCautions(chart, last.frame.frequency) : chartCautionMarks(verified.map(bar => ({
+      index: bar.index, time: bar.time, day: bar.frame.trading_day, contract: bar.frame.physical_contract,
+      segment: bar.owner, close: bar.close,
+    })), last.frame.frequency)
+    main.cautions = geometry.filter(mark => byTime.get(Date.parse(mark.bar_end))?.frame.physical_contract === mark.physical_contract)
     for (const event of chart?.display_events ?? []) {
       if (event.kind !== 'TREND_REVERSAL' && owned(event.bar_end, event)) main.events.push(event)
     }

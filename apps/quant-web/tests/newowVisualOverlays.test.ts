@@ -45,11 +45,11 @@ test('global annotation preferences preserve old overlay keys in both writer dir
     setItem: (_: string, value: string) => { record = value },
   } })
   try {
-    assert.deepEqual(readChartAnnotationPreferences(), { pure: false, extrema: true, nineTurn: false })
-    saveVisualOverlayPreferences({ pure: true, extrema: false, nineTurn: true })
+    assert.deepEqual(readChartAnnotationPreferences(), { pure: false, extrema: true, nineTurn: false, macdStructure: true, starMarks: true })
+    saveVisualOverlayPreferences({ pure: true, extrema: false, nineTurn: true, macdStructure: false, starMarks: true })
     assert.deepEqual(readVisualOverlayPreferences(), { donchian: true, window: 25, stop: true })
     saveVisualOverlayPreferences({ donchian: false, window: 20, stop: false })
-    assert.deepEqual(readChartAnnotationPreferences(), { pure: true, extrema: false, nineTurn: true })
+    assert.deepEqual(readChartAnnotationPreferences(), { pure: true, extrema: false, nineTurn: true, macdStructure: false, starMarks: true })
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')

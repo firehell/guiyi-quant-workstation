@@ -403,7 +403,7 @@ const newowChartDisplay = computed(() => {
   const showComparison = dual && comparison !== null && layers.oscillationTrack
   const comparisonDisplay = showComparison ? workstationReferenceDecorations(comparison.projection.matched, chartBars.value,
     comparison.chart.value, { ...layers, channel: false },
-    { pure: false, extrema: false, nineTurn: false }, defaultVisualOverlays, revision, 'oscillation') : empty
+    { pure: false, extrema: false, nineTurn: false, macdStructure: false, starMarks: false }, defaultVisualOverlays, revision, 'oscillation') : empty
   if (model && dual && showPrimary && showComparison && layers.actions) {
     const peer = buildNewowProductChartModel(comparison.chart)
     const { switches } = newowDualDominance(model, [model, peer])
