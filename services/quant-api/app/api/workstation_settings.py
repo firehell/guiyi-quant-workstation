@@ -105,9 +105,16 @@ async def api_lifespan(app):
 
 def install(source, directory, *, research=False):
     incoming, _ = profile(source, research=research)
-    target = directory / (RESEARCH_PROFILE if research else PROFILE)
+    archive = ARCHIVE_READER in incoming
+    allowed = {ARCHIVE_READER} if archive else PLUS | {READER}
+    if not research and incoming.keys() - allowed:
+        raise ValueError("WORKSTATION_API_PROFILE_INVALID")
+    name = RESEARCH_PROFILE if research else ARCHIVE_PROFILE if archive else PROFILE
+    target = directory / name
     with deployment_lock(runtime_dir=directory):
-        existing = profile(target, research=research)[0] if os.path.lexists(target) else {}
+        if archive:
+            api_profile(directory, include_archive=False)
+        existing = profile(target, allowed=allowed, research=research)[0] if os.path.lexists(target) else {}
         if any(existing[k] != incoming[k] for k in existing.keys() & incoming.keys()):
             raise ValueError("WORKSTATION_API_PROFILE_CONFLICT")
         desired = {**existing, **incoming}
