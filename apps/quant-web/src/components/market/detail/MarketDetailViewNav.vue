@@ -29,6 +29,7 @@ const props = withDefaults(defineProps<{
   frequencyInWorkspace?: boolean
   settingsOpen?: boolean
   aiAvailable?: boolean
+  minuteView?: boolean
 }>(), {
   seriesKinds: () => ['actual_dominant', 'contract'],
   frequencies: () => MARKET_FREQUENCIES,
@@ -140,11 +141,12 @@ defineExpose({ selectSymbol: chooseSymbol })
       </div>
       <div class="detail-view-nav__display"><slot name="display-controls" /></div>
     </div>
-    <div v-if="identity.view === 'newow'" class="detail-view-nav__strategy-row">
+    <div v-if="identity.view === 'newow'" class="detail-view-nav__strategy-row" :class="{ 'is-disabled': minuteView }">
       <div class="detail-view-nav__views" aria-label="牛哇策略" :role="afterMarket ? 'group' : 'tablist'">
       <template v-for="view in views.filter(view => ['oscillation', 'trend', 'dual'].includes(view.value) || ((afterMarket || marketFoundation) && view.value === 'main_rise'))" :key="view.value"><button
         type="button"
         :role="afterMarket ? undefined : 'tab'"
+        :disabled="minuteView"
         :aria-pressed="afterMarket ? activeChoice === view.value : undefined"
         :aria-selected="afterMarket ? undefined : activeChoice === view.value"
         :class="{ 'is-active': activeChoice === view.value }"
@@ -155,8 +157,8 @@ defineExpose({ selectSymbol: chooseSymbol })
       </span></template>
       </div>
       <div class="detail-view-nav__actions">
-        <button v-if="aiAvailable ?? !afterMarket" class="detail-view-nav__ai" type="button" aria-haspopup="dialog" @click="openAiAnalysis">AI分析</button>
-        <button v-if="afterMarket" type="button" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')">设置</button>
+        <button v-if="aiAvailable ?? !afterMarket" class="detail-view-nav__ai" type="button" :disabled="minuteView" aria-haspopup="dialog" @click="openAiAnalysis">AI分析</button>
+        <button v-if="afterMarket" type="button" :disabled="minuteView" aria-haspopup="dialog" :aria-expanded="settingsOpen" @click="emit('settings')">设置</button>
       </div>
     </div>
 
@@ -181,13 +183,15 @@ defineExpose({ selectSymbol: chooseSymbol })
 .detail-view-nav__actions { margin-inline-start: var(--gy-space-2); }
 .detail-view-nav .detail-view-nav__actions button { border-color: var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); }
 .detail-view-nav .detail-view-nav__actions .detail-view-nav__ai { color: var(--gy-link); background: var(--gy-detail-accent-soft); }
-.detail-view-nav .detail-view-nav__actions button:hover { background: var(--gy-bg-hover); }
+.detail-view-nav .detail-view-nav__actions button:hover:not(:disabled) { background: var(--gy-bg-hover); }
 .detail-view-nav__views,
 .detail-view-nav__group { display: flex; align-items: center; gap: var(--gy-space-1); min-width: 0; overflow-x: auto; }
 .detail-view-nav button,
 .detail-view-nav__fixed { min-height: 36px; padding: 0 var(--gy-space-3); border: 1px solid transparent; border-radius: var(--gy-radius-pill); color: var(--gy-text-secondary); background: transparent; font: inherit; white-space: nowrap; }
 .detail-view-nav button { cursor: pointer; }
-.detail-view-nav button:hover { background: var(--gy-bg-hover); }
+.detail-view-nav__strategy-row.is-disabled { opacity: .45; }
+.detail-view-nav__strategy-row button:disabled { cursor: default; }
+.detail-view-nav button:hover:not(:disabled) { background: var(--gy-bg-hover); }
 .detail-view-nav button:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
 .detail-view-nav button.is-active { border-color: var(--gy-detail-accent); color: var(--gy-text-primary); background: var(--gy-detail-accent-soft); font-weight: 700; }
 .detail-view-nav__controls { display: flex; align-items: center; gap: var(--gy-space-2); min-width: 0; }

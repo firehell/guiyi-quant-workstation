@@ -737,6 +737,7 @@ onUnmounted(() => chartSession.dispose())
         :show-reference-prices="!pureNewow && (isNewowView || !newowAfterMarketOnly)"
         :ai-available="aiAvailable"
         :settings-open="settingsOpen"
+        :minute-view="minuteView"
         :target-price="toolbarPriceSummary.target?.display_value ?? null"
         :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null"
         :reference-price-status="toolbarPriceStatus"
