@@ -116,6 +116,10 @@ async function mockMarketHomeApi(page, requests, currentOverview = overview(), c
   await page.route(url => url.pathname.startsWith('/api/'), async (route) => {
     const url = new URL(route.request().url())
     if (route.request().method() !== 'GET') { requests.unexpected.push(route.request().method()); return route.abort('blockedbyclient') }
+    if (url.pathname === '/api/v1/market/spot-quotes') {
+      requests.push(url.pathname)
+      return route.fulfill({ json: { quotes: {} } })
+    }
     if (url.pathname === '/api/v1/market/newow/product-capabilities') {
       requests.push(url.pathname)
       return route.fulfill({ json: dailyCapabilities() })
