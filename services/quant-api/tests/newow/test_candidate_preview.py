@@ -479,7 +479,7 @@ def test_newow_candidate_ai_four_step_uses_gap_policy(preview, monkeypatch):
     })
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result["schema_version"] == "newow_ai_analysis_v4"
+    assert result["schema_version"] == "newow_ai_analysis_v5"
     assert result["four_step"]["model_version"] == ai_analysis.GAP_FILL_MODEL_VERSION
 
 

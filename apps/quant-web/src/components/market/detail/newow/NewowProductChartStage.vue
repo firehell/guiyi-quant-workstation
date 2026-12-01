@@ -7,7 +7,7 @@ import NewowBreakoutOverlay from './NewowBreakoutOverlay.vue'
 import {BREAKOUT_VERSION,breakoutBand,type BreakoutPoint,type NewowBreakoutEvent} from '@/utils/newowBreakoutEvents'
 import NewowDisplayOverlay from './NewowDisplayOverlay.vue'
 import {displayIndexVisible,type DisplayPoint,type NewowDisplayEvent} from '@/utils/newowDisplayEvents'
-import { cautionDisplayTitle, cautionStateLabel, type CautionState } from '@/utils/newowCautionDisplay.ts'
+import { CHART_CAUTION_HELP, CHART_CAUTION_TITLE, CHART_CAUTION_VERSION } from '@/utils/newowChartCaution.ts'
 import ReferenceCalloutLabels from '@/components/kline/ReferenceCalloutLabels.vue'
 import { DETAIL_CHART_SESSION, detailChartTime, detailChartVolumeBars, detailChartViewport, placeDetailChartViewport, detailChartIndex, detailChartLength, type DetailChartSession } from '@/utils/detailChartSession'
 import { createPriceSeriesWriter } from '@/utils/priceSeriesWriter'
@@ -15,6 +15,7 @@ import { newowProcessHintDisplay } from '@/utils/newowProcessHintDisplay'
 import NewowChartSettings, { type NewowChartLayers } from './NewowChartSettings.vue'
 import { NewowPriceAnnotationPrimitive, type NewowPriceAnnotation } from './newowPriceAnnotationPrimitive.ts'
 import { newowFourStepMarks } from '@/utils/newowFourStepMarks'
+import { newowSharedMarks, NEWOW_CHART_MARKS_VERSION } from '@/utils/newowSharedMarks'
 import { newowExtrema, newowNineTurn } from '@/utils/newowChartAnnotations'
 import { readChartAnnotationPreferences, readVisualOverlayPreferences, saveVisualOverlayPreferences, visualDonchian, retainBuildStop, retainedStopPrice, type RetainedBuildStop } from '@/utils/newowVisualOverlays'
 import { newowReferencePrice, newowSimpleDualLabel, NEWOW_CHART_PRICE_FORMAT } from '@/utils/newowPagePresentation'
@@ -150,7 +151,7 @@ let themeObserver:MutationObserver|null=null
 const breakoutPoints=ref<BreakoutPoint[]>([]),showBreakoutShapes=ref(true),showBreakoutWicks=ref(true)
 const displayPoints=ref<DisplayPoint[]>([])
 watch(()=>[props.strategy,props.response?.meta.identity.product,props.response?.meta.identity.frequency,props.response?.meta.identity.formula_versions.join('|')],()=>{breakoutPoints.value=[]},{flush:'sync'})
-const cautionOverlays = ref<Array<{x:number;y:number;key:string;tentative:boolean;state:CautionState;title:string;stemX:number;stemEnd:number}>>([])
+const cautionOverlays = ref<Array<{x:number;y:number;key:string;title:string;stemX:number;stemEnd:number}>>([])
 const selectedCautionKey = ref<string | null>(null)
 const selectedCaution = computed(() => cautionOverlays.value.find(item=>item.key===selectedCautionKey.value) ?? null)
 watch(cautionOverlays, items => { if (!items.some(item=>item.key===selectedCautionKey.value)) selectedCautionKey.value=null }, {deep:true})
@@ -165,7 +166,8 @@ function syncDisplayPreferences() {
   if (document.visibilityState === 'hidden') return
   const display = readChartAnnotationPreferences()
   if (display.pure !== annotations.value.pure || display.extrema !== annotations.value.extrema
-      || display.nineTurn !== annotations.value.nineTurn) annotations.value = display
+      || display.nineTurn !== annotations.value.nineTurn || display.macdStructure !== annotations.value.macdStructure
+      || display.starMarks !== annotations.value.starMarks) annotations.value = display
   const overlays = readVisualOverlayPreferences()
   if (overlays.window !== visualOverlays.value.window || overlays.donchian !== visualOverlays.value.donchian
       || overlays.stop !== visualOverlays.value.stop) visualOverlays.value = overlays
@@ -369,7 +371,19 @@ const marks = computed<NewowPriceAnnotation[]>(() => {
   const nine = annotations.value.nineTurn && !pure.value ? newowNineTurn(bars).map(mark => ({
     ...toMark(mark), kind: 'nine' as const, count: mark.count, text: String(mark.count),
   })) : []
-  return [...extrema, ...nine].sort((a, b) => a.index - b.index)
+  const raw = props.response?.value
+  const positions = new Map(raw?.frames.map((frame, i) => [frame.bar_end, i]))
+  let previous = -2, run = 0
+  const verified = bars.map((bar, i) => {
+    const position = positions.get(bar.barEnd)
+    if (position !== previous + 1) run++
+    previous = position ?? -2
+    const input = raw?.bars[i]
+    return { ...bar, owner: position !== undefined && input?.completed && input.observation_eligible
+      && bar.physicalContract && bar.segmentId && bar.calculationSegmentId ? `${bar.owner}:${run}` : '' }
+  })
+  const shared = newowSharedMarks(verified, annotations.value).map(mark => ({ ...toMark(mark), ...mark }))
+  return [...extrema, ...nine, ...shared].sort((a, b) => a.index - b.index)
 })
 function syncPricePrimitive(id: string, indicator: string, primitive: ISeriesPrimitive<Time>, show: boolean, update?: () => void) {
   if (!host || !candles) return
@@ -387,12 +401,12 @@ function syncPricePrimitive(id: string, indicator: string, primitive: ISeriesPri
 function renderPriceAnnotations() {
   const id = 'annotations', indicator = 'newow_annotations'
   const source = props.loading ? null : strategySource.value
-  const enabled = annotations.value.extrema || (!pure.value && annotations.value.nineTurn)
+  const enabled = annotations.value.extrema || (!pure.value && (annotations.value.nineTurn || annotations.value.macdStructure || annotations.value.starMarks))
   syncPricePrimitive(id, indicator, priceAnnotations, marks.value.length > 0,
     () => priceAnnotations.setData(marks.value, pageTheme.value === 'dark'))
   writeMainDiagnostics(id, indicator, source, {
     status: enabled ? chartLayerStatus(source, !!source?.value?.bars.length) : 'hidden',
-    formulaVersion: source ? displayVersion(indicator) : null,
+    formulaVersion: source ? NEWOW_CHART_MARKS_VERSION : null,
     dataCutoff: source?.value?.bars.at(-1)?.bar_end ?? null,
   })
 }
@@ -1056,8 +1070,7 @@ function renderEventDiagnostics(): void {
   record('hints', 'newow_hints', showHints.value && !dual, primary, current?.hints !== undefined)
   record('detail', 'newow_detail', detailLabels.value && showActions.value, primary,
     current?.actions !== undefined, primary ? displayVersion('newow_detail') : null)
-  record('caution', 'newow_caution', true, primary, current?.caution_events !== undefined,
-    current?.caution_events?.at(-1)?.formula_version ?? null)
+  record('caution', 'newow_caution', showHints.value, primary, !!current?.bars.length, CHART_CAUTION_VERSION)
 
   const breakoutAvailable = current?.breakout_events !== undefined
   const breakoutVersion = breakoutAvailable ? BREAKOUT_VERSION : null
@@ -1127,15 +1140,14 @@ function projectActionLabels(value: NewowProductChartModel | null = model.value)
   actionOverlayLeft.value = container.value.offsetLeft
   actionOverlayWidth.value = width
   cautionOverlays.value = []
-  for (const event of props.response?.value?.caution_events ?? []) {
-    if (!event.detail_visible) continue
+  for (const event of showHints.value ? value.chartCautions ?? [] : []) {
     const bar=value.bars.find(bar=>bar.barEnd===event.bar_end)
     if (!bar) continue
     const x=timeToCoordinate.call(scale,chartMarkerTime(bar.barEnd,value.identity.frequency,bar.tradingDay))
     const y=priceToCoordinate.call(candles,bar.close)
     if (x != null && y != null && Number.isFinite(x) && Number.isFinite(y) && x>=0 && x<=width && y>=0 && y<=height) {
       const capsuleX=Math.max(16,Math.min(width-16,x)), capsuleY=Math.max(0,y-26)
-      cautionOverlays.value.push({x:capsuleX,y:capsuleY,key:event.event_id,tentative:event.tentative,state:event.display_state,title:cautionDisplayTitle(event),stemX:16+x-capsuleX,stemEnd:y-capsuleY-16})
+      cautionOverlays.value.push({x:capsuleX,y:capsuleY,key:event.event_id,title:`${event.physical_contract} · ${formatChartTimeInShanghai(chartMarkerTime(bar.barEnd,value.identity.frequency,bar.tradingDay))} · ${CHART_CAUTION_HELP}`,stemX:16+x-capsuleX,stemEnd:y-capsuleY-16})
     }
   }
   const breakoutRange=scale.getVisibleLogicalRange()
@@ -1185,7 +1197,7 @@ function projectActionLabels(value: NewowProductChartModel | null = model.value)
       }else if(x<0||x>width||y<0||y>height)return []
       return [{ ...display, id: hint.id, kind: hint.kind, barEnd:bar.barEnd, anchorPrice: hint.anchorPrice, x, y: y + (display.below ? display.padding : -display.padding) }]
     })
-    processOverlays.value=value.identity.strategy==='main_rise'?layoutMainRiseProcessLabels(projected):projected
+    processOverlays.value=value.identity.strategy==='main_rise'?layoutMainRiseProcessLabels(projected, priceAnnotations.reservedTextSlots(width, height)):projected
   }
   if (showHints.value && value.identity.strategy === 'oscillation') {
     const range = scale.getVisibleLogicalRange()
@@ -1448,11 +1460,6 @@ const reversalMarks = computed(() => {
 const primitives = {
   zhaoyao_mirror: zhaoyaoMirror, up_down_energy: upDownEnergy, main_force_control: mainForceControl, trend_reversal: trendReversal,
 }
-const mirrorEvents = computed(() => (props.response?.value?.caution_events ?? []).flatMap(event => {
-  const main = model.value
-  const bar = event.detail_visible ? main?.bars.find(item => item.barEnd === event.bar_end) : undefined
-  return main && bar ? [{ time: chartMarkerTime(bar.barEnd, main.identity.frequency, bar.tradingDay), tentative: event.tentative, state: event.display_state }] : []
-}))
 const primitiveConstructors = {
   zhaoyao_mirror: NewowZhaoyaoMirrorPrimitive, up_down_energy: NewowUpDownEnergyPrimitive,
   main_force_control: NewowMainForceControlPrimitive, trend_reversal: NewowTrendReversalPrimitive,
@@ -1498,7 +1505,7 @@ function renderExtraAuxiliaries() {
     const aligned = !main || item.lifecycle === 'input_conflict' ? null : alignNewowAuxiliaryChartModel(props.response, item.response)
     const value = aligned?.component === item.component ? aligned : null
     const height = item.height ?? 120
-    const key = JSON.stringify([newowChartSnapshotKey(props.response), main?.bars[0]?.barEnd, main?.bars.at(-1)?.barEnd, value, mirrorEvents.value, height, pageTheme.value])
+    const key = JSON.stringify([newowChartSnapshotKey(props.response), main?.bars[0]?.barEnd, main?.bars.at(-1)?.barEnd, value, height, pageTheme.value])
     const response = value === null ? null : item.response
     const pane = current
     const changed = pane.snapshot !== key || response !== pane.response
@@ -1526,7 +1533,7 @@ function renderExtraAuxiliaries() {
         if (pane.primitive) {
           if (!value) layer.remove(pane.primitive)
           else if (!layer.hasResource(pane.primitive)) layer.primitive(pane.anchor, pane.primitive, positionPaneHeaders)
-          pane.dataCutoff = paintNewowAuxiliaryPrimitive(pane.primitive, value, response, main, 20, { mirrorEvents: mirrorEvents.value })
+          pane.dataCutoff = paintNewowAuxiliaryPrimitive(pane.primitive, value, response, main, 20, true)
         } else {
           renderMacdLines(layer, pane.lines, value, 20 / height)
           pane.dataCutoff = auxiliaryPaintCutoff(main, value?.series.map(series => series.points.at(-1)?.time) ?? [])
@@ -1629,7 +1636,7 @@ function renderAuxiliary(): void {
   const anchor = auxiliaryAnchor
   const accepted = value ? response : null
   const { topInset, auxiliaryHeight } = newowAuxiliaryPaneLayout(container.value?.clientHeight ?? 700, auxiliaryToolbar.value?.offsetHeight ?? 0)
-  const nextKey = JSON.stringify([value, topInset, auxiliaryHeight, mirrorEvents.value, primitive ? model.value?.bars : null])
+  const nextKey = JSON.stringify([value, topInset, auxiliaryHeight, primitive ? model.value?.bars : null])
   const written = host.renderLayer('auxiliary-selected', displayId, auxiliaryPane, primitive ? 'primitive' : 'histogram', layer => {
     auxiliaryZeroLine?.applyOptions({ color: primitive ? 'rgba(0, 0, 0, 0)' : '#D0D5DD' })
     if (nextKey !== renderedAuxiliaryKey || accepted !== renderedAuxiliaryResponse) {
@@ -1638,7 +1645,7 @@ function renderAuxiliary(): void {
         else if (!layer.hasResource(primitive)) layer.primitive(anchor, primitive, () => {
           activeAuxiliary.value = host?.inspectLayer('auxiliary-selected') ?? null
         })
-        selectedAuxiliaryCutoff = paintNewowAuxiliaryPrimitive(primitive, value, accepted, model.value, topInset, { mirrorEvents: mirrorEvents.value })
+        selectedAuxiliaryCutoff = paintNewowAuxiliaryPrimitive(primitive, value, accepted, model.value, topInset, true)
       } else {
         renderMacdLines(layer, auxiliaryLines, value, topInset / auxiliaryHeight)
         selectedAuxiliaryCutoff = auxiliaryPaintCutoff(model.value, value?.series.map(series => series.points.at(-1)?.time) ?? [])
@@ -1781,10 +1788,10 @@ defineExpose({ revealSignal, scrollToLatest, inspectLayers })
     <NewowBreakoutOverlay :points="breakoutPoints" :width="actionOverlayWidth" :height="actionOverlayHeight" :shapes="showBreakoutShapes" :wicks="showBreakoutWicks" :style="{left:actionOverlayLeft+'px',top:actionOverlayTop+'px'}" @select-breakout="emit('select-breakout',$event)" />
     <NewowDisplayOverlay :points="displayPoints" :width="actionOverlayWidth" :height="actionOverlayHeight" :style="{left:actionOverlayLeft+'px',top:actionOverlayTop+'px'}" @select-display="emit('select-display',$event)" @paint="recordDisplayPaint" />
     <div class="newow-caution-overlay" :class="{dark:pageTheme==='dark'}" :style="{ left: `${actionOverlayLeft}px`, top: `${actionOverlayTop}px`, width: `${actionOverlayWidth}px`, height: `${actionOverlayHeight}px` }" aria-label="小心：历史回看提示，会重绘，非交易信号">
-      <button v-for="item in cautionOverlays" :key="item.key" type="button" data-testid="newow-caution-trigger" :class="{ tentative: item.tentative, invalidated: item.state === 'invalidated' }" :style="{left:`${item.x}px`,top:`${item.y}px`}" :title="item.title" :aria-label="item.title" :aria-expanded="selectedCautionKey === item.key" @pointerdown.stop @click.stop="selectedCautionKey = selectedCautionKey === item.key ? null : item.key" @keydown.esc.stop="selectedCautionKey = null"><svg class="caution-capsule" aria-hidden="true" width="32" height="16" viewBox="0 0 32 16"><rect x="0" y="0" width="32" height="16" rx="8" /><line v-if="item.state === 'invalidated'" class="caution-withdrawal" x1="3" y1="13" x2="29" y2="3" /></svg><svg class="caution-leader" aria-hidden="true" width="32" height="10" viewBox="0 0 32 10"><line :x1="item.stemX" y1="0" :x2="item.stemX" :y2="item.stemEnd" :stroke-dasharray="item.tentative || item.state === 'invalidated' ? '1 3' : '3 3'" /></svg><span>小心</span></button>
+      <button v-for="item in cautionOverlays" :key="item.key" type="button" data-testid="newow-caution-trigger" :style="{left:`${item.x}px`,top:`${item.y}px`}" :title="item.title" :aria-label="item.title" :aria-expanded="selectedCautionKey === item.key" @pointerdown.stop @click.stop="selectedCautionKey = selectedCautionKey === item.key ? null : item.key" @keydown.esc.stop="selectedCautionKey = null"><svg class="caution-capsule" aria-hidden="true" width="32" height="16" viewBox="0 0 32 16"><rect x="0" y="0" width="32" height="16" rx="8" /></svg><svg class="caution-leader" aria-hidden="true" width="32" height="10" viewBox="0 0 32 10"><line :x1="item.stemX" y1="0" :x2="item.stemX" :y2="item.stemEnd" stroke-dasharray="3 3" /></svg><span>小心</span></button>
     </div>
     <aside v-if="selectedCaution" class="newow-caution-explanation" data-testid="newow-caution-explanation" role="region" aria-label="小心说明" @pointerdown.stop @keydown.esc.stop="selectedCautionKey = null">
-      <header><strong>{{ cautionStateLabel(selectedCaution.state) }}</strong><button type="button" aria-label="关闭小心说明" @click="selectedCautionKey = null">关闭</button></header>
+      <header><strong>{{ CHART_CAUTION_TITLE }}</strong><button type="button" aria-label="关闭小心说明" @click="selectedCautionKey = null">关闭</button></header>
       <p>{{ selectedCaution.title }}</p>
     </aside>
     <div v-if="showHints && (processOverlays.length || cycleCountOverlays.length)" class="newow-process-overlay" :style="{ left: `${actionOverlayLeft}px`, top: `${actionOverlayTop}px`, width: `${actionOverlayWidth}px`, height: `${actionOverlayHeight}px` }" aria-label="主图过程提示，非成交">
@@ -1884,14 +1891,6 @@ details { position:relative; } details[open] { z-index:6; } details[open] > butt
 .newow-caution-overlay .caution-capsule rect{fill:#00FF00;stroke:none}
 .newow-caution-overlay .caution-leader{position:absolute;left:0;top:16px;overflow:visible;pointer-events:none}
 .newow-caution-overlay .caution-leader line{stroke:#00FF00;stroke-width:1}
-.newow-caution-overlay button.tentative{color:#00A03E}
-.newow-caution-overlay .tentative .caution-capsule rect{fill:rgba(0,230,118,.08);stroke:#00A03E;stroke-width:1.5;stroke-dasharray:3 2}
-.newow-caution-overlay.dark button.tentative{color:#00E676}
-.newow-caution-overlay.dark .tentative .caution-capsule rect{stroke:#00E676}
-.newow-caution-overlay button.invalidated{color:#C7D4E8}
-.newow-caution-overlay .invalidated .caution-capsule rect{fill:rgba(159,176,200,.10);stroke:#9FB0C8;stroke-width:1.5;stroke-dasharray:2 3}
-.newow-caution-overlay .invalidated .caution-leader line{stroke:#8E8E93}
-.newow-caution-overlay .caution-withdrawal{stroke:rgba(159,176,200,.55);stroke-width:1}
 
 .newow-caution-overlay button:focus-visible { outline:2px solid #365af5; outline-offset:2px; }
 .newow-caution-explanation { position:absolute; top:56px; right:8px; z-index:15; max-width:min(340px,calc(100% - 16px)); box-sizing:border-box; padding:10px 12px; border:1px solid #d0d5dd; border-radius:8px; background:var(--gy-bg-panel,#fff); color:var(--gy-text-primary,#1d2939); box-shadow:0 4px 16px #0002; font-size:12px; line-height:1.6; }

@@ -158,7 +158,9 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
                       as_of: datetime = Query(...), session: Session = Depends(get_db)):
     """Six page-estimate summaries; no LLM, persistence or Runtime mutation."""
     from time import monotonic
-    from guiyi_quant.newow.ai_analysis import PAGE_FORMULA, FUTURES_ADAPTER, PAGE_SOURCE_SHA256
+    from guiyi_quant.newow.ai_analysis import (
+        FUTURES_ADAPTER, GAP_FILL_PAGE_FORMULA, GAP_FILL_RANKING_SOURCE_SHA256, PAGE_FORMULA, PAGE_SOURCE_SHA256,
+    )
     from app.market_data.newow.ai_analysis import analyze_product
     if set(request.query_params) != {"product", "as_of"} or any(
         len(request.query_params.getlist(key)) != 1 for key in request.query_params
@@ -190,9 +192,11 @@ def newow_ai_analysis(request: Request, product: str = Query(...),
             result = analyze_product(product, as_of, reader_factory, cancelled,
                                      lambda frequency: _enforce_product_frequency(request, product, frequency),
                                      include_four_step=True, reference_price_policy=pricing)
-        return {"schema_version": ("newow_ai_analysis_v4" if pricing == GAP_FILL_PRICE_POLICY else "newow_ai_analysis_v3"), "product": product,
-                "as_of": _json_value(as_of), "formula_version": PAGE_FORMULA,
-                "futures_adapter_version": FUTURES_ADAPTER, "page_source_sha256": PAGE_SOURCE_SHA256,
+        gap_fill = pricing == GAP_FILL_PRICE_POLICY
+        return {"schema_version": "newow_ai_analysis_v5" if gap_fill else "newow_ai_analysis_v3", "product": product,
+                "as_of": _json_value(as_of), "formula_version": GAP_FILL_PAGE_FORMULA if gap_fill else PAGE_FORMULA,
+                "futures_adapter_version": FUTURES_ADAPTER,
+                "page_source_sha256": GAP_FILL_RANKING_SOURCE_SHA256 if gap_fill else PAGE_SOURCE_SHA256,
                 "page_kernel_parity": True, "page_parity": False, "executable": False,
                 "combos": _json_value(result.combos),
                 "four_step": _json_value(result.four_step)}
@@ -516,7 +520,7 @@ def _build_weekly_resolver(
 @router.get("/historical-chart")
 def workstation_historical_chart(
     request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-    trading_day: date | None = None, session: Session = Depends(get_db),
+    trading_day: date | None = None, section: Literal["chart", "status"] = "chart", session: Session = Depends(get_db),
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
     from app.db.readonly import readonly_transaction
@@ -531,7 +535,7 @@ def workstation_historical_chart(
     if not formal_tick_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
         raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]
-    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day"}:
+    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
     product = _normalize_public_product(product)
     deadline = monotonic() + 90
@@ -545,7 +549,7 @@ def workstation_historical_chart(
         _require_strategy_frequency(request, strategy.value, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
             return historical_chart(session, product, strategy, frequency, trading_day,
-                                    now=datetime.now(UTC), cancelled=cancelled)
+                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
     except HTTPException:
         raise
     except ProductRetiredError:
@@ -798,8 +802,8 @@ def newow_strategy_detail(
                 return False
 
         preview_at = getattr(request.state, "candidate_preview_as_of", None)
-        # Preview is local/read-only and cannot select a new formal ledger.
-        pricing = {"reference_price_policy": GAP_FILL_PRICE_POLICY} if preview_at is not None else {}
+        policy_version = GAP_FILL_PRICE_POLICY if preview_at is not None else FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY
+        pricing = {"reference_price_policy": policy_version} if policy_version is not None else {}
         if resolve_current:
             now = preview_at or datetime.now(UTC)
             policy = _input_quality_policy(request, product, frequency)

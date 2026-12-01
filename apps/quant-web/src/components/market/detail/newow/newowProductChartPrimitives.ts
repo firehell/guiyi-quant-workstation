@@ -1,3 +1,4 @@
+import { productChartCautions, type ChartCautionMark } from '../../../../utils/newowChartCaution.ts'
 import type {
   ISeriesMarkersPluginApi,
   SeriesMarker,
@@ -81,6 +82,7 @@ export interface NewowProductHintMarker {
 export type NewowHintTone = 'risk' | 'entry' | 'cycle' | 'neutral'
 
 export interface NewowProductChartModel {
+  readonly chartCautions?: readonly ChartCautionMark[]
   readonly identity: {
     readonly product: string
     readonly strategy: NewowProductSectionResponse<'chart'>['meta']['identity']['strategy']
@@ -253,6 +255,7 @@ export function buildNewowProductChartModel(
       return [{ bar, color: count === '1' ? '#F5A623' : '#E53935' }]
     }) : [],
     bars, bandAreas, channelPoints, mainLines, actions, hints, nextBefore: value.next_before,
+    chartCautions: productChartCautions(value, response.meta.identity.frequency),
   }
 }
 

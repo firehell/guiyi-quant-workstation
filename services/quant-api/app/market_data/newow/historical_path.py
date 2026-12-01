@@ -10,6 +10,7 @@ from guiyi_quant.newow.page_performance import (
     PageAction,
     compute_page_performance,
 )
+from guiyi_quant.newow.reference_pricing import GAP_FILL_PRICE_POLICY, has_gap_fill
 from guiyi_quant.newow.product_contracts import (
     FeatureRuntimeStatus,
     TradeEligibility,
@@ -92,6 +93,7 @@ def project_historical_path(
             f.bar.bar.close,
             True,
             f.bar.bar.trading_day.isoformat(),
+            f.bar.bar.open,
         )
         for f in frames
     )
@@ -99,6 +101,11 @@ def project_historical_path(
     display_strategy = strategy
     open_reference = None
     event_driven = strategy in ("oscillation", "fusion", "osc-test5")
+    price_sources = (replay, fusion_peer) if strategy == "fusion" else (replay,)
+    gap_fill = strategy in ("trend", "main_rise", "fusion") and any(
+        candidate is not None and has_gap_fill(getattr(candidate.identity, "formula_versions", ()))
+        for candidate in price_sources
+    )
     if strategy == "osc-test5":
         strategy = "oscillation"
     if strategy.startswith("osc-test"):
@@ -158,7 +165,7 @@ def project_historical_path(
             [PageSegment("|".join(owner), bars, True, tuple(actions))],
             strategy,
             period=frequency,
-            selected_mode="ordinary", event_driven=event_driven,
+            selected_mode="ordinary", event_driven=event_driven, gap_fill=gap_fill,
         )
         ordinary = result.get("ordinary") or {}
         trades = ordinary.get("trades", [])
@@ -237,6 +244,7 @@ def project_historical_path(
         "snapshot_trading_day": snapshot_trading_day.isoformat() if snapshot_trading_day else None,
         "calendar_identity": (calendar_context or {}).get("identity"),
         "price_source": "canonical_channel_not_private_batch",
+        "reference_price_policy": GAP_FILL_PRICE_POLICY if gap_fill else None,
         "background_status": "ready" if path["background"] else "unavailable",
     }
     return path

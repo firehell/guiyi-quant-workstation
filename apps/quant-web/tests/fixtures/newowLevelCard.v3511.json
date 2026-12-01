@@ -1,0 +1,106 @@
+{
+  "sourceSha256": "624f8216ebafd26f911665bef6473ec188326c87c9b0b772783b7d3cf408d836",
+  "levels": {
+    "周线级别上涨": {
+      "key": "week",
+      "label": "周线级别",
+      "sub": "周线级别上涨",
+      "text": "周线级别上涨",
+      "cls": "lvl-week",
+      "exitKey": "退出看周线",
+      "exitWho": "周线转清仓才是级别结束；日线转空为第一预警"
+    },
+    "周线级别 · 60分回调": {
+      "key": "week",
+      "label": "周线级别",
+      "sub": "周线级别 · 60分回调",
+      "text": "周线级别 · 60分回调",
+      "cls": "lvl-week",
+      "exitKey": "退出看周线",
+      "exitWho": "周线转清仓才是级别结束；日线转空为第一预警"
+    },
+    "日线级别反弹": {
+      "key": "day",
+      "label": "日线级别",
+      "sub": "日线级别反弹",
+      "text": "日线级别反弹",
+      "cls": "lvl-day",
+      "exitKey": "退出看日线",
+      "exitWho": "日线转清仓即离场；60 分转空为第一预警"
+    },
+    "日线级别反弹转弱": {
+      "key": "day",
+      "label": "日线级别",
+      "sub": "日线级别反弹转弱",
+      "text": "日线级别反弹转弱",
+      "cls": "lvl-day",
+      "exitKey": "退出看日线",
+      "exitWho": "日线转清仓即离场；60 分转空为第一预警"
+    },
+    "60分钟级别反弹": {
+      "key": "60min",
+      "label": "60分钟级别",
+      "sub": "60分钟级别反弹",
+      "text": "60分钟级别反弹",
+      "cls": "lvl-min60",
+      "exitKey": "退出看60分",
+      "exitWho": "60 分转清仓立刻走，只做短线"
+    },
+    "下跌中 · 无反弹级别": {
+      "key": "none",
+      "label": "下跌中",
+      "sub": "无反弹级别",
+      "text": "下跌中 · 无反弹级别",
+      "cls": "lvl-none",
+      "exitKey": "当前状态",
+      "exitWho": "空仓等待"
+    },
+    "暂无级别 · 周线未表态": {
+      "key": "unknown",
+      "label": "暂无级别",
+      "sub": "周线未表态",
+      "text": "暂无级别 · 周线未表态",
+      "cls": "lvl-none",
+      "exitKey": "当前状态",
+      "exitWho": "等待周线表态"
+    },
+    "暂无信号": {
+      "key": "nosignal",
+      "label": "暂无信号",
+      "sub": "待信号",
+      "text": "暂无信号",
+      "cls": "lvl-none",
+      "exitKey": "当前状态",
+      "exitWho": "空仓等待"
+    }
+  },
+  "rows": {
+    "holding,holding,holding": "周线级别上涨",
+    "holding,holding,cleared": "周线级别 · 60分回调",
+    "holding,holding,idle": "周线级别 · 60分回调",
+    "holding,cleared,holding": "周线级别上涨",
+    "holding,cleared,cleared": "周线级别 · 60分回调",
+    "holding,cleared,idle": "周线级别 · 60分回调",
+    "holding,idle,holding": "周线级别上涨",
+    "holding,idle,cleared": "周线级别 · 60分回调",
+    "holding,idle,idle": "周线级别 · 60分回调",
+    "cleared,holding,holding": "日线级别反弹",
+    "cleared,holding,cleared": "日线级别反弹转弱",
+    "cleared,holding,idle": "日线级别反弹转弱",
+    "cleared,cleared,holding": "60分钟级别反弹",
+    "cleared,cleared,cleared": "下跌中 · 无反弹级别",
+    "cleared,cleared,idle": "下跌中 · 无反弹级别",
+    "cleared,idle,holding": "60分钟级别反弹",
+    "cleared,idle,cleared": "下跌中 · 无反弹级别",
+    "cleared,idle,idle": "下跌中 · 无反弹级别",
+    "idle,holding,holding": "日线级别反弹",
+    "idle,holding,cleared": "日线级别反弹转弱",
+    "idle,holding,idle": "日线级别反弹转弱",
+    "idle,cleared,holding": "60分钟级别反弹",
+    "idle,cleared,cleared": "暂无级别 · 周线未表态",
+    "idle,cleared,idle": "暂无级别 · 周线未表态",
+    "idle,idle,holding": "60分钟级别反弹",
+    "idle,idle,cleared": "暂无级别 · 周线未表态",
+    "idle,idle,idle": null
+  }
+}

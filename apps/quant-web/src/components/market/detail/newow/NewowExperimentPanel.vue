@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cautionPriceRow, chartCautionMarks, CHART_CAUTION_HELP, CHART_CAUTION_VERSION } from '@/utils/newowChartCaution'
 import { experimentVolumeBars, type ExperimentVolumeSource } from '@/utils/newowExperimentVolume'
 import { volumeColors, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS } from '@/utils/volumeDisplay'
 import { readNewowChartDisplayTheme } from '@/utils/newowChartDisplayTheme'
@@ -16,7 +17,9 @@ import { returnCurveLayout } from '@/utils/returnCurveLayout'
 import { marketFrequencyLabel } from '@/utils/marketDisplay'
 
 import NewowVisualOverlayControls from './NewowVisualOverlayControls.vue'
-import { readVisualOverlayPreferences, saveVisualOverlayPreferences, visualDonchian, retainBuildStop, retainedStopPrice, type RetainedBuildStop } from '@/utils/newowVisualOverlays'
+import { NewowPriceAnnotationPrimitive } from '@/components/market/detail/newow/newowPriceAnnotationPrimitive'
+import { newowSharedMarks, NEWOW_CHART_MARKS_VERSION } from '@/utils/newowSharedMarks'
+import { readChartAnnotationPreferences, readNewowLayers, readVisualOverlayPreferences, saveVisualOverlayPreferences, visualDonchian, retainBuildStop, retainedStopPrice, type RetainedBuildStop } from '@/utils/newowVisualOverlays'
 import {newowReferencePoints,newowReferencePrice,newowReferencePercent} from '@/utils/newowPagePresentation'
 import {computed,inject,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {createChart,type CandlestickData,type IChartApi,type ISeriesApi,type Time,type IRange} from 'lightweight-charts'
@@ -39,10 +42,16 @@ function emptyLayerStatus() {
 }
 const visualOverlays=ref(readVisualOverlayPreferences())
 watch(visualOverlays,value=>{saveVisualOverlayPreferences(value);render()})
+const showCautions = ref(readNewowLayers().hints)
+watch(showCautions, hints => { saveVisualOverlayPreferences({ layers: { ...readNewowLayers(), hints } }); projectCallouts() })
+const annotations = ref(readChartAnnotationPreferences())
+watch(annotations, value => { saveVisualOverlayPreferences(value); renderAnnotations(); projectCallouts() })
 const range=ref<ExperimentRange>('1y')
 const selectedSegment=ref<string|null>(null)
 const visibleSegments=computed(()=>experimentVisibleSegments(data.value,selectedSegment.value))
 const chartBars=computed(()=>{const segment=visibleSegments.value[0];return data.value?.segments.length&&!segment?[]:(data.value?.bars??[]).filter(b=>!segment||b.segment_id===segment.segment_id)})
+const cautionMarks = computed(() => chartCautionMarks(chartBars.value.map(cautionPriceRow), props.frequency))
+const cautionPoints = shallowRef<{ id: string; bar_end: string; x: number; y: number; left: number; top: number }[]>([])
 const volumeBars=computed(()=>experimentVolumeBars(chartBars.value,props.volumeBars??[]))
 let volumeThemeObserver:MutationObserver|null=null
 const chartMarkers=computed(()=>{const segment=visibleSegments.value[0];return data.value?.segments.length&&!segment?[]:(data.value?.markers??[]).filter(m=>!segment||m.segment_id===segment.segment_id)})
@@ -187,6 +196,7 @@ function renderPositionedOverlay(id: string, enabled: boolean, project: () => re
 }
 
 function projectCallouts() {
+ cautionPoints.value = []
  breakoutPoints.value = []
  displayPoints.value = []
  callouts.value = []
@@ -202,6 +212,19 @@ function projectCallouts() {
  const range = scale?.getVisibleLogicalRange() ?? null
  const isVisible = (x: number | null, y: number | null) => x !== null && y !== null &&
   Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= width && y >= 0 && y <= height
+
+ renderPositionedOverlay('newow_caution', showCautions.value && !annotations.value.pure, () => {
+  const positions = new Map(bars.map(bar => [bar.bar_end, bar]))
+  for (const mark of cautionMarks.value) {
+   const bar = positions.get(mark.bar_end)
+   if (!bar) continue
+   const x = scale!.timeToCoordinate(time(bar.bar_end)), y = anchor!.priceToCoordinate(Number(bar.close))
+   if (x === null || y === null || !isVisible(x, y)) continue
+   cautionPoints.value.push({ id: mark.event_id, bar_end: bar.bar_end, x, y,
+    left: Math.max(0, Math.min(width - 32, x - 16)), top: Math.max(0, y - 26) })
+  }
+  return cautionPoints.value.map(point => ({ bar_end: point.bar_end, formula_version: CHART_CAUTION_VERSION }))
+ })
 
  if (!renderPositionedOverlay('newow_display_events', true, () => {
   displayPoints.value = (data.value?.display_events ?? []).flatMap(event => {
@@ -352,12 +375,35 @@ function renderChannel() {
  if (!written) { upper = null; lower = null }
 }
 
+const priceAnnotations = new NewowPriceAnnotationPrimitive()
+const sharedMarks = computed(() => {
+ const bars = chartBars.value.map(bar => ({
+  owner: bar.physical_contract && bar.segment_id && bar.calculation_segment_id
+   ? JSON.stringify([bar.physical_contract, bar.segment_id, bar.calculation_segment_id]) : '',
+  open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
+ }))
+ return newowSharedMarks(bars, annotations.value).map(mark => ({ ...mark, time: time(chartBars.value[mark.index]!.bar_end) }))
+})
+function renderAnnotations() {
+ if (!host) return
+ const anchor = candles
+ if (!anchor || !priceWritten || loading.value || error.value || !sharedMarks.value.length) {
+  host.removeLayer('experiment-annotations')
+  return
+ }
+ host.renderLayer('experiment-annotations', 'newow_annotations', 'main', 'primitive', layer => {
+  if (!layer.hasResource(priceAnnotations)) layer.primitive(anchor, priceAnnotations)
+  priceAnnotations.setData(sharedMarks.value, readNewowChartDisplayTheme() === 'dark')
+  layer.updateDiagnostics({ ...experimentDiagnostics(chartBars.value.at(-1)?.bar_end), formulaVersion: NEWOW_CHART_MARKS_VERSION, status: 'ready' })
+ })
+}
 function render(){
  if (!chart || !host) return
  const standaloneRange = !detailSession && !resetViewport ? chart.timeScale().getVisibleLogicalRange() : null
  const shouldFrame = resetViewport || framedBars !== chartBars.value
  resetViewport = false
  renderPrice()
+ renderAnnotations()
  renderVolume(chart)
  renderChannel()
  if (priceWritten && chartBars.value.length) {
@@ -431,8 +477,18 @@ const allRecords=(model:Record<string,unknown>|null)=>Array.isArray(model?.trade
 <header class="experiment-heading"><strong>{{option.label}}</strong><slot name="frequency" /></header>
 <p v-if="loading" role="status">正在读取实验策略…</p><p v-else-if="error" role="alert">{{error}} <button @click="load">重试</button></p><p v-else-if="!asOf" role="status">等待当前周期行情快照…</p><p v-else-if="(visibleSegments[0]?.readiness??data?.readiness)?.status==='DATA_INSUFFICIENT'" role="status">当前合约段数据不足，暂时没有实验结果。</p><p v-else-if="(visibleSegments[0]?.readiness??data?.readiness)?.status==='WARMUP'" role="status">当前合约段正在预热。</p>
 <slot name="overview" />
-<div class="experiment-chart-controls"><template v-if="kind==='osc-test5'"><button type="button" :aria-pressed="showBreakoutShapes" @click="showBreakoutShapes=!showBreakoutShapes">突破形态</button><button type="button" :aria-pressed="showBreakoutWicks" @click="showBreakoutWicks=!showBreakoutWicks">影线提示</button></template><slot name="chart-controls" /><NewowVisualOverlayControls v-model="visualOverlays" @analyze="emit('analyze-channel')" /><ChartLayerDiagnostics :inspect="inspectLayers" /></div>
+<div class="experiment-chart-controls"><template v-if="kind==='osc-test5'"><button type="button" :aria-pressed="showBreakoutShapes" @click="showBreakoutShapes=!showBreakoutShapes">突破形态</button><button type="button" :aria-pressed="showBreakoutWicks" @click="showBreakoutWicks=!showBreakoutWicks">影线提示</button></template>
+<button v-if="annotations.pure" type="button" @click="annotations={...annotations,pure:false}">退出纯净模式</button>
+<button type="button" :aria-pressed="showCautions" :disabled="annotations.pure" @click="showCautions=!showCautions">小心标记</button><button type="button" :aria-pressed="annotations.macdStructure" :disabled="annotations.pure" @click="annotations={...annotations,macdStructure:!annotations.macdStructure}">MACD 钝化／结构</button>
+<button type="button" :aria-pressed="annotations.starMarks" :disabled="annotations.pure" @click="annotations={...annotations,starMarks:!annotations.starMarks}">抄底逃顶 ★B／★S</button><slot name="chart-controls" /><NewowVisualOverlayControls v-model="visualOverlays" @analyze="emit('analyze-channel')" /><ChartLayerDiagnostics :inspect="inspectLayers" /></div>
 <div class="experiment-chart-wrap"><NewowBreakoutOverlay :points="breakoutPoints" :width="displayWidth" :height="displayHeight" :shapes="showBreakoutShapes" :wicks="showBreakoutWicks" @select-breakout="emit('select-breakout',$event)" /><NewowDisplayOverlay :points="displayPoints" :width="displayWidth" :height="displayHeight" @select-display="emit('select-display',$event)" @paint="recordDisplayPaint" /><div ref="container" class="experiment-chart" />
+<svg v-if="cautionPoints.length" class="experiment-cautions" :width="displayWidth" :height="displayHeight" aria-label="小心标记">
+  <g v-for="point in cautionPoints" :key="point.id" data-testid="experiment-caution"><title>{{ CHART_CAUTION_HELP }}</title>
+    <line :x1="point.x" :x2="point.x" :y1="point.top + 16" :y2="point.y" stroke="#00ff00" stroke-dasharray="3 3" />
+    <rect :x="point.left" :y="point.top" width="32" height="16" rx="8" fill="#00ff00" />
+    <text :x="point.left + 16" :y="point.top + 8.5" text-anchor="middle" dominant-baseline="central" fill="#003300">小心</text>
+  </g>
+</svg>
 <div class="experiment-callouts" aria-label="实验策略参考动作"><svg aria-hidden="true"><polyline v-for="item in callouts" :key="item.callout.id" :points="`${item.x},${item.y} ${item.x},${(item.y+item.lineY)/2} ${item.lineX},${(item.y+item.lineY)/2} ${item.lineX},${item.lineY}`" fill="none" /></svg>
 <div v-for="item in callouts" :key="item.callout.id" class="experiment-callout" :class="{'is-compact':item.compact}" :style="{left:`${item.left}px`,top:`${item.top}px`,width:`${item.width}px`,height:`${item.height}px`}" :data-action-id="item.callout.id" :data-reference-price="item.callout.price" :title="`${item.callout.title} ${newowReferencePrice(item.callout.price)} · ${item.callout.time} · ${item.callout.physicalContract}`"><template v-if="!item.compact"><strong>{{item.callout.title}}</strong><span>{{newowReferencePrice(item.callout.price)}}</span></template><template v-else>{{item.callout.above?'▽':'△'}}</template></div></div></div>
 <slot name="chart-auxiliary" :viewport="sharedViewport" :on-viewport="applySharedViewport" :right-scale-width="sharedRightScaleWidth" :cursor="sharedCursor" :on-cursor="applySharedCursor" />
@@ -454,5 +510,8 @@ const allRecords=(model:Record<string,unknown>|null)=>Array.isArray(model?.trade
 </template>
 <style scoped src="./newowReferencePanel.css"></style>
 <style scoped>
+.experiment-cautions { position:absolute; top:0; left:0; z-index:4; pointer-events:none; font:700 10px -apple-system,BlinkMacSystemFont,sans-serif; }
+.experiment-cautions g { pointer-events:visiblePainted; }
+
 .experiment-panel{min-width:0;background:var(--gy-bg-panel);padding:10px;border-radius:8px;gap:8px}.experiment-heading,.experiment-chart-controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}.experiment-panel p,.experiment-contract,.experiment-basis{font-size:12px;color:var(--gy-text-muted)}.experiment-chart-wrap{position:relative;min-width:0}.experiment-chart{height:500px;min-width:0}.experiment-curve{height:180px}.experiment-mode{justify-content:center}.experiment-mode button[aria-pressed="true"]{color:#ff6b2c;border-color:#ff6b2c}.experiment-contract{align-self:flex-end}.experiment-segment-status{margin:4px 0}.experiment-callouts{position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden}.experiment-callouts svg{position:absolute;inset:0;width:100%;height:100%;stroke:#9B8169;stroke-width:1}.experiment-callout{position:absolute;display:grid;place-content:center;box-sizing:border-box;overflow:hidden;border:1.5px solid #AD5734;border-radius:8px;background:var(--gy-bg-panel);color:#665044;font-size:11px;line-height:13px;text-align:center;padding:1px 4px}.experiment-callout strong,.experiment-callout span{white-space:nowrap}.experiment-callout.is-compact{padding:0}.experiment-records-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;margin:14px 0 8px}.experiment-records-heading span,.experiment-record-line time{font-size:11px;color:var(--gy-text-muted)}.newow-reference__card{margin:8px 0}.newow-reference__card header,.experiment-record-line{display:flex;justify-content:space-between;align-items:center;gap:8px}.experiment-record-line{margin:6px 0}.experiment-buy,[data-direction="up"]{color:#ff403a}.experiment-sell,[data-direction="down"]{color:#34c759}.experiment-badge{background:#ff9500;border-radius:3px;padding:3px 7px;color:white;font-size:11px}.experiment-record-count{text-align:center}.experiment-show-all{display:block;margin:8px auto;padding:7px 22px;border:1px solid var(--gy-border);background:white;border-radius:20px;font-size:12px}.experiment-basis summary{cursor:pointer}@media(max-width:600px){.experiment-mode{gap:5px}.experiment-records-heading span{max-width:50%;text-align:right}.experiment-record-line time{max-width:44%;text-align:right}}
 </style>

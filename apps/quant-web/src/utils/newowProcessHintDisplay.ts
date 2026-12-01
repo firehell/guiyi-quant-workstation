@@ -7,12 +7,6 @@ const appearances: Readonly<Record<string, { text: string; color: string; below:
   'MAGIC11:4低': { text: '4低', color: '#E53935', below: true, cycle: true },
   'MAGIC11:7高': { text: '7高', color: '#4CAF50', below: false, cycle: true },
   J: { text: 'J', color: '#00FF00', below: false },
-  D4: { text: '★B', color: '#E53935', below: true },
-  D5: { text: '★B', color: '#4CAF50', below: true },
-  D6: { text: '★B', color: '#2979FF', below: true },
-  NEWOW_ESCAPE_D1: { text: '★S逃命', color: '#E53935', below: false },
-  NEWOW_ESCAPE_D2: { text: '★S逃', color: '#4CAF50', below: false },
-  NEWOW_ESCAPE_D3: { text: '★S跑', color: '#2979FF', below: false },
 }
 
 /** Display placement only: signal kind, timing and ownership always come from the server. */
@@ -35,21 +29,27 @@ export interface PositionedProcessHint {
   id:string;kind:string;barEnd:string;x:number;y:number;text:string;color:string;below:boolean;cycle?:boolean
 }
 const sourceOrder:Readonly<Record<string,number>>={NEWOW_ESCAPE_D1:0,NEWOW_ESCAPE_D2:1,NEWOW_ESCAPE_D3:2,D4:3,D5:4,D6:5}
+export function reserveNewowLabel(placed: {x:number;y:number}[], x: number, anchor: number, below: boolean, tolerance = 12) {
+  for (let row = 0; row <= 3; row++) {
+    const y = anchor + (below ? 1 : -1) * row * 12
+    if (placed.some(p => Math.abs(p.x - x) < tolerance && Math.abs(p.y - y) < 11)) continue
+    placed.push({ x, y })
+    return y
+  }
+  return null
+}
 /** Public draw order: all TA text, then Magic11, then J. J never consumes a slot. */
-export function layoutMainRiseProcessLabels<T extends PositionedProcessHint>(points:readonly T[]):T[] {
+export function layoutMainRiseProcessLabels<T extends PositionedProcessHint>(points:readonly T[], reserved: readonly {x:number;y:number}[] = []):T[] {
   const group=(p:T)=>p.kind==='J'?2:p.cycle?1:0
   const ordered=points.map((point,index)=>({point,index})).sort((a,b)=>group(a.point)-group(b.point)
     ||Date.parse(a.point.barEnd)-Date.parse(b.point.barEnd)
     ||(sourceOrder[a.point.kind]??0)-(sourceOrder[b.point.kind]??0)||a.index-b.index)
-  const placed:Array<{x:number;y:number}>=[],result:T[]=[]
+  const placed = [...reserved], result:T[]=[]
   for(const {point} of ordered){
     if(!Number.isFinite(point.x)||!Number.isFinite(point.y))continue
     if(point.kind==='J'){result.push({...point});continue}
-    for(let step=0;step<=3;step++){
-      const y=point.y+(point.below?1:-1)*step*12
-      if(placed.some(p=>Math.abs(p.x-point.x)<12&&Math.abs(p.y-y)<11))continue
-      placed.push({x:point.x,y});result.push({...point,y});break
-    }
+    const y = reserveNewowLabel(placed, point.x, point.y, point.below)
+    if (y !== null) result.push({...point,y})
   }
   return result
 }

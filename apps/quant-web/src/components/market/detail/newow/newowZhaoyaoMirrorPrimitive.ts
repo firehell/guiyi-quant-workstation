@@ -1,4 +1,3 @@
-import { cautionChartColor, type CautionState } from '../../../../utils/newowCautionDisplay.ts'
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesPrimitive, SeriesAttachedParameter, Time } from 'lightweight-charts'
 
 export const NEWOW_ZHAOYAO_MIRROR_STYLE = {
@@ -25,8 +24,6 @@ export interface NewowZhaoyaoMirrorDatum {
   readonly exit: number
   readonly inducement: number
   readonly caution: number
-  readonly tentative?: number
-  readonly displayState?: CautionState
 }
 
 interface MirrorSourceSeries {
@@ -40,32 +37,24 @@ function mirrorTimeKey(time: Time): string {
 }
 
 /** Joins server-owned split series without collapsing repeated keys from later physical segments. */
-export function buildNewowZhaoyaoMirrorData(series: readonly MirrorSourceSeries[], events?: readonly { time: Time; tentative: boolean; state?: CautionState }[]): NewowZhaoyaoMirrorDatum[] {
-  type MutableRow = { time: Time; entry: number; wash: number; distribution: number; markup: number; exit: number; inducement: number; caution: number; tentative: number }
+export function buildNewowZhaoyaoMirrorData(series: readonly MirrorSourceSeries[], marks: readonly Time[]): NewowZhaoyaoMirrorDatum[] {
+  type MutableRow = { time: Time; entry: number; wash: number; distribution: number; markup: number; exit: number; inducement: number; caution: number }
   const rows = new Map<number, MutableRow>()
-  const allowed = new Set(['entry', 'wash', 'distribution', 'markup', 'exit', 'inducement', 'caution', 'tentative'])
+  const allowed = new Set(['entry', 'wash', 'distribution', 'markup', 'exit', 'inducement', 'caution'])
   for (const source of series) {
     if (!allowed.has(source.key)) continue
     for (const point of source.points) {
       let row = rows.get(point.index)
       if (!row) {
-        row = { time: point.time, entry: 0, wash: 0, distribution: 0, markup: 0, exit: 0, inducement: 0, caution: 0, tentative: 0 }
+        row = { time: point.time, entry: 0, wash: 0, distribution: 0, markup: 0, exit: 0, inducement: 0, caution: 0 }
         rows.set(point.index, row)
       }
       row[source.key as keyof Omit<MutableRow, 'time'>] = point.value
     }
   }
-  const result: Array<MutableRow & {displayState?: CautionState}> = [...rows.entries()].sort(([left], [right]) => left - right).map(([, row]) => ({ ...row }))
-  if (events !== undefined) {
-    const byTime = new Map(events.map(e=>[mirrorTimeKey(e.time),e]))
-    for (const row of result) {
-      const event=byTime.get(mirrorTimeKey(row.time))
-      row.displayState=event?.state ?? (event ? event.tentative ? 'tentative' : 'confirmed' : undefined)
-      row.caution=event&&!event.tentative?50:0
-      row.tentative=event?.tentative?50:0
-    }
-  }
-  return result
+  const marked = new Set(marks.map(mirrorTimeKey))
+  return [...rows.entries()].sort(([left], [right]) => left - right)
+    .map(([, row]) => ({ ...row, caution: marked.has(mirrorTimeKey(row.time)) ? 50 : 0 }))
 }
 
 type MirrorKind = 'zero' | 'entry' | 'wash' | 'distribution' | 'markup' | 'exit' | 'inducement' | 'caution'
@@ -78,7 +67,6 @@ export interface NewowZhaoyaoMirrorDrawItem {
   readonly toY: number
   readonly dash?: readonly number[]
   readonly text?: string
-  readonly hollow?: boolean
 }
 export interface NewowZhaoyaoMirrorCommands {
   readonly zeroY: number
@@ -86,7 +74,7 @@ export interface NewowZhaoyaoMirrorCommands {
   readonly items: readonly NewowZhaoyaoMirrorDrawItem[]
 }
 
-/** Projects the frozen v3.2.82 drawZhaoyaoMirror canvas rules without deriving any formula values. */
+/** Six mirror series plus the v3.5.11 solid-only geometry layer. */
 export function buildNewowZhaoyaoMirrorCommands(
   data: readonly NewowZhaoyaoMirrorDatum[], width: number, height: number,
   xOf: (time: Time) => number | null, topInset = 10,
@@ -117,8 +105,8 @@ export function buildNewowZhaoyaoMirrorCommands(
     if (row.exit > 0) items.push({ kind: 'exit', color: NEWOW_ZHAOYAO_MIRROR_STYLE.exit, x, fromY: up(row.exit), toY: zeroY, dash: [2, 2] })
     if (row.inducement > 0) items.push({ kind: 'inducement', color: NEWOW_ZHAOYAO_MIRROR_STYLE.inducement, x, fromY: zeroY, toY: down(row.inducement), dash: [2, 2] })
   }
-  for (const { row, x } of visible) if (row.caution === 50 || row.tentative === 50) {
-    items.push({ kind: 'caution', color: row.displayState ? cautionChartColor(row.displayState) : NEWOW_ZHAOYAO_MIRROR_STYLE.caution, x, fromY: padTop + 12, toY: zeroY, dash: row.tentative === 50 ? [1, 3] : [3, 3], text: '小心', hollow: row.tentative === 50 })
+  for (const { row, x } of visible) if (row.caution === 50) {
+    items.push({ kind: 'caution', color: NEWOW_ZHAOYAO_MIRROR_STYLE.caution, x, fromY: padTop + 12, toY: zeroY, dash: [3, 3], text: '小心' })
   }
   return { zeroY, barWidth, items }
 }
@@ -154,7 +142,7 @@ function drawItem(context: CanvasRenderingContext2D, item: NewowZhaoyaoMirrorDra
     context.fillRect(item.x! - item.width! / 2, item.fromY, item.width!, item.toY - item.fromY)
   } else if (item.kind === 'caution') {
     const apexY = item.fromY
-    context.beginPath(); context.moveTo(item.x!, apexY); context.lineTo(item.x! - 6, apexY + 10); context.lineTo(item.x! + 6, apexY + 10); context.closePath(); if (item.hollow) { context.setLineDash([]); context.stroke() } else context.fill(); context.setLineDash(item.dash ? [...item.dash] : [])
+    context.beginPath(); context.moveTo(item.x!, apexY); context.lineTo(item.x! - 6, apexY + 10); context.lineTo(item.x! + 6, apexY + 10); context.closePath(); context.fill(); context.setLineDash(item.dash ? [...item.dash] : [])
     context.font = 'bold 10px -apple-system, sans-serif'; context.textAlign = 'center'; context.textBaseline = 'bottom'; context.fillText(item.text!, item.x!, apexY - 3)
     context.beginPath(); context.moveTo(item.x!, apexY + 10); context.lineTo(item.x!, item.toY); context.stroke()
   } else {
