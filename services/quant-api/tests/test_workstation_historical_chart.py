@@ -47,6 +47,7 @@ def test_future_date_precedes_reader_access():
 def test_invalid_or_retired_queries_do_not_compute(query, code):
     app = FastAPI()
     app.add_api_route("/historical-chart", workstation_historical_chart)
+    app.state.develop_canonical_chart_readonly = True
     response = TestClient(app).get("/historical-chart?" + query)
     assert response.status_code in (409, 422)
     assert response.json()["detail"]["code"] == code
@@ -74,3 +75,24 @@ def test_repeated_weekly_endpoint_is_scoped_to_its_formal_receipt(tmp_path):
         if receipt == old:
             assert _load(tmp_path, {**reference, "receipt": new}) is None
     assert _load(tmp_path, {**reference, "receipt": old})["receipt"] == old
+
+
+def test_isolated_reference_mode_disallows_interactive_recompute(monkeypatch):
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
+    app = FastAPI()
+    app.add_api_route("/historical-chart", workstation_historical_chart)
+    response = TestClient(app).get("/historical-chart?product=rb&strategy=trend&frequency=1d")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "PREVIEW_ROUTE_FORBIDDEN"
+
+
+def test_develop_app_binding_allows_validation_without_enabling_formal_mode(monkeypatch):
+    monkeypatch.delenv("GUIYI_NEWOW_REFERENCE_MODE", raising=False)
+    monkeypatch.delenv("GUIYI_MARKET_SOURCE", raising=False)
+    app = FastAPI()
+    app.add_api_route("/historical-chart", workstation_historical_chart)
+    client = TestClient(app)
+    query = "/historical-chart?product=rb&strategy=trend&frequency=1d&receipt=wrong"
+    assert client.get(query).json()["detail"]["code"] == "MARKET_REFERENCE_NOT_ENABLED"
+    app.state.develop_canonical_chart_readonly = True
+    assert client.get(query).json()["detail"]["code"] == "NEWOW_INVALID_QUERY"

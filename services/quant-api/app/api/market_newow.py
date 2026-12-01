@@ -527,6 +527,12 @@ def workstation_historical_chart(
     from app.market_data.newow.workstation_history import historical_chart
     from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
+    from app.services.newow_reference_mode import after_market_only
+
+    if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
+        raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
+    if not formal_tick_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
+        raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]
     if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})

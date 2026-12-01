@@ -328,6 +328,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
       <button type="button" @click="writePlan">写计划</button>
       <button class="save" type="button" :disabled="busy" @click="capture">保存观察</button>
     </div>
+    <slot name="below-tools" />
     <p v-if="message && !dialog?.open" role="status">{{ message }}</p>
     <div class="desk-columns" :class="{ 'has-dock': dock }" :style="{ '--desk-dock-width': dockWidth + 'px' }">
       <div class="desk-plot">
