@@ -10,7 +10,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.api.local_write import require_workstation_origin
-from app.backtest_center import BACKTEST_CENTER_VERSION
 from app.backtest_center.contracts import (
     BacktestError,
     ExtendRequest,
@@ -22,7 +21,7 @@ from app.backtest_center.contracts import (
     TemplateRequest,
     eligibility,
 )
-from app.backtest_center.settlement import settlement_day
+from app.services.backtest_settlement import BACKTEST_READ_VERSION, settlement_day
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings, Worker
 
@@ -96,7 +95,7 @@ def _error(exc: BacktestError) -> HTTPException:
 
 @router.get("/eligibility")
 def combinations():
-    return {"version": BACKTEST_CENTER_VERSION, "items": eligibility()}
+    return {"version": BACKTEST_READ_VERSION, "items": eligibility()}
 
 
 @router.get("/templates")

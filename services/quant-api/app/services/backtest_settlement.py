@@ -1,9 +1,12 @@
 """Inspect an evaluation day using only the verified Run publication."""
 from decimal import Decimal, InvalidOperation
 
-from .errors import BacktestError
-from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE
-from .replay import fill_roles, scoped_chart
+from app.backtest_center.errors import BacktestError
+from app.backtest_center.plus_reconcile import ACCOUNT_BINARY_TOLERANCE
+from app.backtest_center.replay import fill_roles, scoped_chart
+
+
+BACKTEST_READ_VERSION = "0.1.2"
 
 
 def settlement_day(publication: dict, day: str) -> dict:
