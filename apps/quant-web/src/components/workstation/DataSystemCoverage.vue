@@ -22,6 +22,21 @@ const dialog = useTemplateRef<HTMLDialogElement>('evidence')
 const historyWindow = useTemplateRef<HTMLElement>('historyWindow')
 const historyHeading = useTemplateRef<HTMLElement>('historyHeading')
 const coverage = computed(() => Object.entries(props.live?.coverage ?? {}))
+const sourceIssue = computed(() => {
+  const live = props.live
+  if (!live) return null
+  if (live.status === 'disabled' || live.configured_enabled === false) {
+    return { status: 'disabled', label: '盘中行情已停用' }
+  }
+  if (live.error_type === 'live_heartbeat_stale') {
+    return { status: 'unverified', label: '盘中行情心跳已过期' }
+  }
+  if (live.error_type || !['ok', 'degraded'].includes(live.status)) {
+    return { status: 'unverified', label: '盘中行情来源不可用' }
+  }
+  return null
+})
+const coverageStatus = computed(() => sourceIssue.value?.status ?? props.live?.coverage_state)
 const issues = computed(() => coverage.value.filter(([, item]) => needsAttention(item.state) || !!item.first_missing_bar_end))
 const rows = computed(() => {
   const query = filter.value.trim().toLowerCase()
@@ -53,28 +68,35 @@ watch([() => route.fullPath, historyWindow], () => {
         <div><h2>实时覆盖</h2><p class="ws-subtle">盘中完成的 1m Bar · 北京时间</p></div>
         <button v-if="route.query.endpoint" type="button" class="ws-button" @click="showHistory">跳到当前核对窗口</button>
       </div>
+      <p v-if="sourceIssue" class="system-source-warning" role="status">
+        {{ sourceIssue.label }}。<template v-if="coverage.length">下方为上次报告，当前覆盖待核验。</template>
+        <span v-if="live?.last_heartbeat_at"> 最近心跳 {{ formatBeijingInstant(live.last_heartbeat_at) }}</span>
+      </p>
       <div class="ws-metrics">
-        <div><small>已订阅 / 运行范围</small><strong>{{ live?.subscribed_count ?? '—' }} / {{ live?.operational_count ?? '—' }}</strong></div>
-        <div><small>盘中覆盖状态</small><strong :class="{ 'ws-attention': needsAttention(live?.coverage_state), 'ws-good': live?.coverage_state === 'ok' }">{{ healthLabel(live?.coverage_state) }}</strong></div>
-        <div><small>需核对品种</small><strong>{{ coverage.length ? issues.length : '—' }}</strong></div>
-        <div><small>最近完成 1m</small><strong>{{ formatBeijingInstant(live?.last_bar_at) }}</strong></div>
+        <div><small>{{ sourceIssue && coverage.length ? '上次报告 · ' : '' }}已订阅 / 运行范围</small><strong>{{ sourceIssue && !coverage.length ? '— / —' : (live?.subscribed_count ?? '—') + ' / ' + (live?.operational_count ?? '—') }}</strong></div>
+        <div><small>盘中覆盖状态</small><strong :class="{ 'ws-attention': needsAttention(coverageStatus), 'ws-good': coverageStatus === 'ok' }">{{ healthLabel(coverageStatus) }}</strong></div>
+        <div><small>需核对品种</small><strong>{{ !sourceIssue && coverage.length ? issues.length : '—' }}</strong></div>
+        <div><small>{{ sourceIssue ? '上次报告完成 1m' : '最近完成 1m' }}</small><strong>{{ formatBeijingInstant(live?.last_bar_at) }}</strong></div>
       </div>
       <div class="system-filters">
         <label>筛选品种或合约 <input v-model="filter" type="search" placeholder="JM 或 JM2701"></label>
-        <label class="system-check"><input v-model="issuesOnly" type="checkbox">只看需核对</label>
+        <label class="system-check"><input v-model="issuesOnly" type="checkbox">{{ sourceIssue ? '只看上次报告需核对' : '只看需核对' }}</label>
       </div>
       <p v-if="!coverage.length" role="status">{{ loading ? '正在读取盘中覆盖' : '暂无可核验的分品种覆盖读回。' }}</p>
       <p v-else-if="!rows.length" role="status">没有符合筛选条件的品种。</p>
       <div v-else class="system-scroll">
         <table class="system-coverage-table" aria-label="盘中覆盖">
-          <thead><tr><th>品种 / 合约</th><th>交易日</th><th>应到端点</th><th>最新观察</th><th>首缺端点</th><th>覆盖</th><th>操作</th></tr></thead>
+          <thead><tr><th>品种 / 合约</th><th>交易日</th><th>应到端点</th><th>最新观察</th><th>首缺端点</th><th>{{ sourceIssue ? '上次报告覆盖' : '覆盖' }}</th><th>操作</th></tr></thead>
           <tbody><tr v-for="[product, item] in rows" :key="product">
             <th scope="row"><code>{{ product.toUpperCase() }}</code><small>{{ item.contract || '合约待核验' }}</small></th>
             <td>{{ item.trading_day ?? '—' }}</td>
             <td>{{ formatBeijingInstant(item.expected_bar_end) }}</td>
             <td>{{ formatBeijingInstant(item.last_observed_bar_end) }}</td>
-            <td :class="{ 'ws-attention': item.first_missing_bar_end }">{{ formatBeijingInstant(item.first_missing_bar_end) }}</td>
-            <td><span class="system-state" :data-tone="needsAttention(item.state) || item.first_missing_bar_end ? 'warning' : item.state === 'ok' ? 'ok' : 'neutral'">{{ healthLabel(item.state) }}</span></td>
+            <td :class="{ 'ws-attention': item.first_missing_bar_end }">
+              {{ formatBeijingInstant(item.first_missing_bar_end) }}
+              <small v-if="item.first_missing_bar_end && !coverageWindowLink(product, item)" class="system-unbound-gap">合约或交易日归属待核验</small>
+            </td>
+            <td><span class="system-state" :data-tone="sourceIssue ? 'neutral' : needsAttention(item.state) || item.first_missing_bar_end ? 'warning' : item.state === 'ok' ? 'ok' : 'neutral'">{{ healthLabel(item.state) }}</span></td>
             <td><button type="button" class="ws-button" :aria-label="'查看 ' + product.toUpperCase() + ' 覆盖证据'" @click="selected = product">查看证据</button></td>
           </tr></tbody>
         </table>
@@ -96,18 +118,24 @@ watch([() => route.fullPath, historyWindow], () => {
         <button type="button" class="ws-button" autofocus @click="close">关闭</button>
       </header>
       <section v-if="fact" class="system-evidence-body">
+        <p v-if="sourceIssue" class="system-source-warning">
+          {{ sourceIssue.label }}。以下为上次报告，当前覆盖待核验。
+          <span v-if="live?.last_heartbeat_at"> 最近心跳 {{ formatBeijingInstant(live.last_heartbeat_at) }}</span>
+        </p>
         <dl>
           <dt>物理合约</dt><dd>{{ fact.contract ?? '—' }}</dd><dt>交易日</dt><dd>{{ fact.trading_day ?? '—' }}</dd>
-          <dt>覆盖状态</dt><dd>{{ healthLabel(fact.state) }}</dd><dt>应到 1m 端点</dt><dd>{{ formatBeijingInstant(fact.expected_bar_end) }}</dd>
+          <dt>{{ sourceIssue ? '上次报告覆盖' : '覆盖状态' }}</dt><dd>{{ healthLabel(fact.state) }}</dd><dt>应到 1m 端点</dt><dd>{{ formatBeijingInstant(fact.expected_bar_end) }}</dd>
           <dt>最新观察端点</dt><dd>{{ formatBeijingInstant(fact.last_observed_bar_end) }}</dd>
-          <dt>首缺 1m 端点</dt><dd :class="{ 'ws-attention': fact.first_missing_bar_end }">{{ formatBeijingInstant(fact.first_missing_bar_end) }}</dd>
+          <dt>首缺 1m 端点</dt><dd :class="{ 'ws-attention': fact.first_missing_bar_end }">
+            {{ formatBeijingInstant(fact.first_missing_bar_end) }}
+            <small v-if="fact.first_missing_bar_end && !historyLink" class="system-unbound-gap">合约或交易日归属待核验</small>
+          </dd>
         </dl>
         <h3>交易时段</h3>
         <ul v-if="fact.sessions?.length"><li v-for="window in fact.sessions" :key="window.start">{{ formatBeijingInstant(window.start) }} → {{ formatBeijingInstant(window.end) }}</li></ul>
         <p v-else class="ws-subtle">时段待核验。</p>
         <h3>盘中应到端点</h3>
         <dl><template v-for="period in MARKET_FREQUENCIES.slice(0, 5)" :key="period"><dt>{{ period }}</dt><dd>{{ formatBeijingInstant(fact.expected_by_frequency?.[period] ?? (period === '1m' ? fact.expected_bar_end : null)) }}</dd></template></dl>
-        <p v-if="fact.first_missing_bar_end && !historyLink" class="ws-subtle">当前交易日、合约或交易时段尚无法定位首缺端点。</p>
       </section>
       <footer class="system-evidence-actions">
         <RouterLink v-if="historyLink" class="ws-button" :to="historyLink" @click="close">核对历史窗口</RouterLink>

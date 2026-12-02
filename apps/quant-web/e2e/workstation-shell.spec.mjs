@@ -179,13 +179,13 @@ test('system follows a live gap through historical evidence and the archive read
   await page.setViewportSize({ width: 390, height: 844 })
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: expected, components: {
-      live_market: { coverage_state: 'lagging', coverage: {
+      live_market: { status: 'degraded', coverage_state: 'lagging', coverage: {
         jm: { state: 'lagging', trading_day: tradingDay, contract: 'JM2701', expected_bar_end: expected,
           last_observed_bar_end: latest, first_missing_bar_end: endpoint,
           sessions: [{ start: '2026-11-27T13:00:00Z', end: '2026-11-27T15:00:00Z' }] },
         rb: { state: 'ok', trading_day: tradingDay, contract: 'RB2701', last_observed_bar_end: latest },
       } },
-      after_market: { status: 'ok', run_state: 'passed', last_successful_trading_day: tradingDay,
+      after_market: { status: 'ok', run_state: 'completed', last_successful_trading_day: tradingDay,
         last_run: { trading_day: tradingDay, status: 'passed', products: ['jm'], attempts: 2 } },
     },
   } }))
@@ -226,15 +226,94 @@ test('system follows a live gap through historical evidence and the archive read
   await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2701')
   await page.getByRole('button', { name: '查询分钟覆盖' }).click()
   await expect.poll(() => windowReads).toBe(2)
+  await page.getByLabel('物理合约', { exact: true }).fill('JM2705')
+  await page.getByRole('button', { name: '刷新读回' }).click()
+  await expect.poll(() => windowReads).toBe(3)
+  await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2705')
+  await expect(page.getByText(/JM2701.*Canonical 1m/)).toBeVisible()
   await opener.click()
   await drawer.getByRole('link', { name: '查看维护任务' }).click()
   await expect(page.getByRole('heading', { name: '待核对端点' })).toBeVisible()
-  await expect(page.getByText('最近归档涵盖该品种和交易日。', { exact: false })).toBeVisible()
+  await expect(page.getByText(/任务范围包含该品种和交易日.*端点覆盖以历史窗口核对为准/)).toBeVisible()
   await expect(page.getByText(tradingDay + ' · 通过')).toBeVisible()
   await page.getByRole('link', { name: '返回历史窗口核对' }).click()
   await expect(page.getByText(/Canonical 1m.*已核验 1 \/ 1/)).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  expect(windowReads).toBe(3)
+  expect(windowReads).toBe(4)
+})
+
+test('system labels stale live coverage and gaps without a verified contract or trading day', async ({ page }) => {
+  const heartbeat = '2026-12-02T13:01:00Z'
+  const coverage = { jm: {
+    state: 'ok', contract: 'JM2701', trading_day: '2026-12-03',
+    sessions: [{ start: '2026-12-02T13:00:00Z', end: '2026-12-02T15:00:00Z' }],
+  } }
+  let live = { status: 'degraded', configured_enabled: true, coverage_state: 'ok', coverage,
+    error_type: 'live_heartbeat_stale', last_heartbeat_at: heartbeat }
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: '2026-12-02T14:20:00Z', components: { live_market: live },
+  } }))
+  await page.goto('/system#quality')
+  const metrics = page.locator('#quality .ws-metrics > div')
+  const table = page.getByRole('table', { name: '盘中覆盖' })
+  const row = table.getByRole('row', { name: /JM2701/ })
+  const refresh = page.getByRole('button', { name: '刷新读回' })
+  await expect(page.getByText(/盘中行情心跳已过期.*最近心跳.*2026-12-02 21:01/)).toBeVisible()
+  await expect(metrics.filter({ hasText: '盘中覆盖状态' })).toContainText('待核验')
+  await expect(metrics.filter({ hasText: '需核对品种' }).locator('strong')).toHaveText('—')
+  await expect(table.getByRole('columnheader', { name: '上次报告覆盖' })).toBeVisible()
+  await expect(row.getByText('正常')).toHaveAttribute('data-tone', 'neutral')
+
+  const drawer = page.getByRole('dialog', { name: 'JM 覆盖证据' })
+  const openEvidence = () => row.getByRole('button', { name: '查看 JM 覆盖证据' }).click()
+  await openEvidence()
+  await expect(drawer.getByText(/以下为上次报告，当前覆盖待核验/)).toBeVisible()
+  await drawer.getByRole('button', { name: '关闭' }).click()
+
+  live = { ...live, error_type: 'live_unavailable' }
+  await refresh.click()
+  await expect(page.getByText(/盘中行情来源不可用/)).toBeVisible()
+  live = { ...live, status: 'disabled', configured_enabled: false, error_type: null }
+  await refresh.click()
+  await expect(metrics.filter({ hasText: '盘中覆盖状态' })).toContainText('已停用')
+
+  live = {
+    ...live, status: 'degraded', configured_enabled: true, coverage_state: 'lagging', error_type: null,
+    coverage: { jm: { ...coverage.jm, state: 'lagging', first_missing_bar_end: '2026-12-01T13:01:00Z' } },
+  }
+  await refresh.click()
+  await expect(row.getByText('合约或交易日归属待核验')).toBeVisible()
+  await expect(row.getByText('2026-12-01 21:01', { exact: false })).toBeVisible()
+  await openEvidence()
+  await expect(drawer.getByText('合约或交易日归属待核验')).toBeVisible()
+  await expect(drawer.getByRole('link', { name: '核对历史窗口' })).toHaveCount(0)
+})
+
+test('system keeps archive scope, outcome and last recorded progress separate', async ({ page }) => {
+  const day = '2026-12-03'
+  const endpoint = '2026-12-02T13:01:00Z'
+  const archive = {
+    status: 'failed', run_state: 'failed', expected_trading_day: day, current_run: null,
+    last_run: { trading_day: day, status: 'failed', products: ['jm'], attempts: 0,
+      error_code: 'CALENDAR_NIGHT_AUTHORITY_MISSING', started_at: endpoint, finished_at: endpoint },
+  }
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: '2026-12-02T14:20:00Z', components: { after_market: archive },
+  } }))
+  const query = new URLSearchParams({ symbol: 'jm', contract: 'JM2701', trading_day: day, endpoint, endpoint_kind: 'minute' })
+  await page.goto('/system?' + query.toString() + '#maintenance')
+  await expect(page.getByText(/任务范围包含.*任务结果为「失败」.*端点覆盖以历史窗口核对为准/)).toBeVisible()
+  await expect(page.getByText('覆盖品种', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('CALENDAR_NIGHT_AUTHORITY_MISSING', { exact: true })).toBeVisible()
+
+  archive.status = 'degraded'
+  archive.run_state = 'stuck'
+  archive.current_run = { scheduled_date: day, current_symbol: 'jm', stage: 'canonical_1m', started_at: endpoint, updated_at: endpoint }
+  await page.getByRole('button', { name: '刷新读回' }).click()
+  await expect(page.getByText('停滞', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /最近记录的进度/ })).toBeVisible()
+  await expect(page.getByText('最后记录的品种', { exact: true })).toBeVisible()
+  await expect(page.getByText('正在处理品种', { exact: true })).toHaveCount(0)
 })
 
 test('research links retain the selected run and case without starting a task', async ({ page }) => {

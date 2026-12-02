@@ -86,6 +86,16 @@
 }
 .ws-system .system-state[data-tone="warning"] { color: var(--gy-status-warning); background: var(--gy-status-warning-soft); }
 .ws-system .system-state[data-tone="ok"] { color: var(--gy-status-ok); background: var(--gy-status-ok-soft); }
+.ws-system .system-source-warning, .system-evidence .system-source-warning {
+  padding: 8px 10px;
+  border-radius: var(--gy-radius-md);
+  background: var(--gy-status-warning-soft);
+  color: var(--gy-status-warning);
+}
+.ws-system .system-unbound-gap, .system-evidence .system-unbound-gap {
+  display: block;
+  color: var(--gy-text-secondary);
+}
 .ws-system .system-fact { padding: 12px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-canvas); }
 .ws-system .system-fact h3 { margin-top: 0; }
 .system-evidence {

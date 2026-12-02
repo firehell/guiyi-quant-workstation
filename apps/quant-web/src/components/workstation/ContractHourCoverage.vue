@@ -24,6 +24,16 @@ const fields = reactive({ symbol: '', contract: '', trading_day: '', endpoint: '
 const result = ref<Coverage | null>(null)
 const issue = ref('')
 const busy = ref(false)
+function windowFromRoute() {
+  const read = (key: keyof typeof fields, fallback = '') => {
+    const value = route.query[key]
+    return typeof value === 'string' ? value : fallback
+  }
+  return {
+    symbol: read('symbol'), contract: read('contract'), trading_day: read('trading_day'),
+    endpoint: read('endpoint'), endpoint_kind: read('endpoint_kind', 'hour'), observed_at: read('observed_at'),
+  }
+}
 function selectWindow() {
   const window = { name: 'system', hash: '#quality', query: {
     symbol: fields.symbol.trim().toLowerCase(), contract: fields.contract.trim().toUpperCase(),
@@ -34,6 +44,7 @@ function selectWindow() {
   else void router.push(window)
 }
 const retry = ref(0)
+watch(() => route.fullPath, () => Object.assign(fields, windowFromRoute()), { immediate: true })
 watch([() => route.fullPath, () => props.refreshRevision, retry], async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -41,19 +52,16 @@ watch([() => route.fullPath, () => props.refreshRevision, retry], async (_, __, 
   issue.value = ''
   busy.value = false
   if (route.hash !== '#quality') return
-  for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
-    const value = route.query[key]
-    fields[key] = typeof value === 'string' ? value : key === 'endpoint_kind' ? 'hour' : ''
-  }
   if (typeof route.query.frequency === 'string' && route.query.frequency !== '60m') {
     issue.value = `原端点周期为 ${route.query.frequency}。此处可另行查询 60 分钟窗口的分钟覆盖。`
     return
   }
-  if (!fields.symbol || !fields.contract || !fields.trading_day || !fields.endpoint || !fields.endpoint_kind) return
+  const window = windowFromRoute()
+  if (!window.symbol || !window.contract || !window.trading_day || !window.endpoint || !window.endpoint_kind) return
   busy.value = true
   try {
     const response = await request.get<unknown, Coverage>('/market/contract-hour-coverage', {
-      params: { ...fields, observed_at: fields.observed_at || undefined }, signal: controller.signal,
+      params: { ...window, observed_at: window.observed_at || undefined }, signal: controller.signal,
     })
     if (!controller.signal.aborted) result.value = response
   } catch (error) {

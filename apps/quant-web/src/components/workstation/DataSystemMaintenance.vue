@@ -15,7 +15,7 @@ const origin = computed(() => {
     || typeof endpoint !== 'string' || endpoint_kind !== 'minute') return
   return { symbol, contract, trading_day, endpoint, endpoint_kind }
 })
-const matchingLastRun = computed(() => {
+const lastRunTargetsOrigin = computed(() => {
   const context = origin.value
   return !!context && last.value?.trading_day === context.trading_day
     && last.value.products?.includes(context.symbol)
@@ -29,8 +29,10 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
     <section v-if="origin" class="ws-panel system-wide">
       <h2>待核对端点</h2>
       <p>{{ origin.contract }} · 交易日 {{ origin.trading_day }} · 首缺 {{ formatBeijingInstant(origin.endpoint) }}</p>
-      <p v-if="matchingLastRun" class="ws-subtle">最近归档涵盖该品种和交易日。可通过历史窗口读回核对该端点。</p>
-      <p v-else class="ws-subtle">当前快照暂无匹配该品种和交易日的最近归档记录。</p>
+      <p v-if="lastRunTargetsOrigin" class="ws-subtle">
+        最近一次归档的任务范围包含该品种和交易日。任务结果为「{{ healthLabel(last?.status) }}」，端点覆盖以历史窗口核对为准。
+      </p>
+      <p v-else class="ws-subtle">当前快照暂无任务范围匹配该品种和交易日的最近归档记录。</p>
       <RouterLink :to="{ name: 'system', hash: '#quality', query: origin }">返回历史窗口核对</RouterLink>
     </section>
     <section class="ws-panel system-wide">
@@ -44,18 +46,18 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
           <template v-if="archive.error_type"><dt>任务诊断</dt><dd><code>{{ archive.error_type }}</code></dd></template>
         </dl>
         <div v-if="current" class="system-fact">
-          <h3>当前执行 · {{ current.scheduled_date }}</h3>
+          <h3>最近记录的进度 · {{ current.scheduled_date }}</h3>
           <dl>
             <dt>尝试次数</dt><dd>{{ current.attempt ?? '—' }}</dd>
-            <dt>处理阶段</dt><dd><code>{{ current.stage ?? '—' }}</code></dd>
-            <dt>正在处理品种</dt><dd>{{ current.current_symbol?.toUpperCase() ?? '—' }}</dd>
+            <dt>最后记录的阶段</dt><dd><code>{{ current.stage ?? '—' }}</code></dd>
+            <dt>最后记录的品种</dt><dd>{{ current.current_symbol?.toUpperCase() ?? '—' }}</dd>
             <dt>任务范围</dt><dd>{{ current.products?.map(item => item.toUpperCase()).join('、') || '—' }}</dd>
             <dt>更新时间（北京）</dt><dd>{{ formatBeijingInstant(current.updated_at ?? current.started_at) }}</dd>
             <dt v-if="current.retry_at">计划重试（北京）</dt><dd v-if="current.retry_at">{{ formatBeijingInstant(current.retry_at) }}</dd>
             <template v-for="(count, key) in current.counters" :key="key"><dt><code>{{ key }}</code></dt><dd>{{ count.completed }} / {{ count.total ?? '—' }}</dd></template>
           </dl>
         </div>
-        <p v-else class="ws-subtle">暂无正在执行的归档任务。</p>
+        <p v-else class="ws-subtle">暂无归档进度记录。</p>
       </template>
     </section>
     <section class="ws-panel system-wide">
@@ -63,7 +65,7 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
       <template v-if="last">
         <dl>
           <dt>最近一次归档</dt><dd>{{ last.trading_day }} · {{ healthLabel(last.status) }}</dd>
-          <dt>覆盖品种</dt><dd>{{ last.products?.map(item => item.toUpperCase()).join('、') || '—' }}</dd>
+          <dt>任务范围</dt><dd>{{ last.products?.map(item => item.toUpperCase()).join('、') || '—' }}</dd>
           <dt>尝试次数</dt><dd>{{ last.attempts ?? '—' }}</dd>
           <dt>开始时刻（北京）</dt><dd>{{ formatBeijingInstant(last.started_at) }}</dd>
           <dt>结束时刻（北京）</dt><dd>{{ formatBeijingInstant(last.finished_at) }}</dd>
