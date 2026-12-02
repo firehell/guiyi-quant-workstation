@@ -13,6 +13,7 @@ export interface SubingPortfolioStatus {
   worker_at?: string
   worker_code?: string | null
   observed_at?: string | null
+  sequence?: number | null
   trading_day?: string | null
   day_net?: string | null
   products: { product: string; enabled: boolean; accounts: SubingPortfolioContract[] }[]

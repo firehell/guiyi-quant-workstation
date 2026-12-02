@@ -27,3 +27,24 @@ export function componentRows(health?: RuntimeHealthResponse) {
 export function needsAttention(status?: string) {
   return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
 }
+
+export function marketGapGroups(health?: RuntimeHealthResponse) {
+  const groups = new Map<string, number>()
+  for (const row of Object.values(health?.components.live_market?.coverage ?? {})) {
+    const at = row.first_missing_bar_end
+    if (at && Number.isFinite(Date.parse(at))) groups.set(at, (groups.get(at) ?? 0) + 1)
+  }
+  return [...groups].sort(([a], [b]) => Date.parse(a) - Date.parse(b))
+}
+
+/** An unresolved minute may belong to the previous trading day or owner. */
+export function coverageWindowLink(product: string, fact: NonNullable<RuntimeHealthResponse['components']['live_market']['coverage']>[string]) {
+  const point = fact.first_missing_bar_end
+  if (!point || !fact.trading_day || !fact.contract || !fact.sessions?.some(
+    window => Date.parse(window.start) < Date.parse(point) && Date.parse(point) <= Date.parse(window.end),
+  )) return null
+  return { name: 'system', hash: '#quality', query: {
+    symbol: product.toLowerCase(), contract: fact.contract, trading_day: fact.trading_day,
+    endpoint: point, endpoint_kind: 'minute',
+  } }
+}

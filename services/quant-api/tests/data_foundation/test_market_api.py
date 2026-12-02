@@ -198,3 +198,31 @@ def test_market_research_api_retires_radar_attention_and_trend_focus() -> None:
     assert client.get("/api/v1/market/research/trend-focus").status_code == 404
     assert "/api/v1/market/research/radar" not in app.openapi()["paths"]
     assert "/api/v1/market/research/trend-focus" not in app.openapi()["paths"]
+
+
+def test_hour_diagnosis_distinguishes_partial_minutes_and_unknown_partition():
+    from datetime import timedelta
+    from app.market_data.aggregation import SessionWindow
+    from app.services.market_hour_coverage import contract_hour_coverage
+
+    day = date(2026, 11, 30)
+    start = datetime(2026, 11, 27, 13, tzinfo=UTC)
+    end = start + timedelta(hours=1)
+    missing = start + timedelta(minutes=17)
+    bars = [CanonicalBar(start + timedelta(minutes=i), day, *([Decimal(1)] * 7))
+            for i in range(1, 61) if i != 17]
+    partitions = [object()]
+    service = SimpleNamespace(
+        session_windows=lambda **_: (SessionWindow(start, end),),
+        expected_contract_replay_endpoints=lambda **_: ((end, day),),
+        catalog=SimpleNamespace(partitions=lambda *_: partitions),
+        _partition_bars=lambda _: bars,
+    )
+    args = dict(symbol="rb", contract="RB2701", trading_day=day, endpoint=missing, minute_input=True)
+    result = contract_hour_coverage(service, **args)
+    assert (result["end"], result["first_missing"], result["missing"]) == (end, missing, [missing])
+    assert len(result["verified"]) == 59
+    partitions.clear()
+    unknown = contract_hour_coverage(service, **args)
+    assert unknown["status"] == "partition_unavailable"
+    assert unknown["first_missing"] is None and unknown["verified"] == unknown["missing"] == []

@@ -2,11 +2,12 @@
 import { computed, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import request from '@/api/request'
+import ContractHourCoverage from '@/components/workstation/ContractHourCoverage.vue'
 import { readWorkstationHealth } from '@/api/runtime'
 import { getMarketProductDirectory } from '@/api/market'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { componentRows, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
@@ -149,6 +150,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       </section>
       <section id="quality" class="ws-panel">
         <h2>行情与数据质量</h2>
+        <ContractHourCoverage />
         <dl><dt>品种目录</dt><dd>{{ directory ? directory.items.length + ' 个品种' : sourceState(directoryState) }}</dd>
           <dt>已订阅 / 运行范围</dt><dd>{{ live?.subscribed_count ?? '—' }} / {{ live?.operational_count ?? '—' }}</dd>
           <dt>盘中覆盖</dt><dd>{{ healthLabel(live?.coverage_state) }}</dd>
@@ -162,13 +164,14 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         <details v-if="coverage.length"><summary>按品种查看覆盖（{{ coverage.length }}）</summary>
           <div class="system-scroll"><table><thead><tr><th>品种</th><th>状态</th><th>首个缺失 Bar</th></tr></thead><tbody>
             <tr v-for="[product, fact] in coverage" :key="product"><th>{{ product.toUpperCase() }}</th>
-              <td>{{ healthLabel(fact.state) }}</td><td>{{ formatBeijingInstant(fact.first_missing_bar_end) }}</td></tr>
+              <td>{{ healthLabel(fact.state) }}</td><td><RouterLink v-if="coverageWindowLink(product, fact)" :to="coverageWindowLink(product, fact)!">{{ formatBeijingInstant(fact.first_missing_bar_end) }} · 核对历史窗口</RouterLink><template v-else>{{ formatBeijingInstant(fact.first_missing_bar_end) }}</template></td></tr>
           </tbody></table></div>
         </details>
       </section>
       <section id="versions" class="ws-panel system-wide">
         <h2>组件与运行版本</h2>
         <table><thead><tr><th>组件</th><th>版本</th><th>来源</th></tr></thead><tbody>
+          <tr><th scope="row">系统运行中心</th><td><code>system-operations-center/v0.1.0</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站界面</th><td><code>{{ workstationUiVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站应用</th><td><code>{{ appVersion || '未注入版本' }}</code></td><td>当前浏览器加载的 Web 构建</td></tr>
           <tr><th scope="row">Quant API</th><td><code>{{ api?.version || sourceState(apiState) }}</code></td><td>{{ api?.preview ? '隔离预览 API 存活探针' : 'API 存活探针' }}</td></tr>

@@ -20,7 +20,7 @@ export interface RuntimeLiveMarketHealth {
   last_bar_at: string | null
   phase_counts: Record<string, number>
   coverage_state?: string
-  coverage?: Record<string, { state: string; first_missing_bar_end?: string | null; expected_bar_end?: string | null }>
+  coverage?: Record<string, { state: string; first_missing_bar_end?: string | null; expected_bar_end?: string | null; trading_day?: string; contract?: string; sessions?: {start: string; end: string}[] }>
   error_type: string | null
   error_message: string | null
 }
