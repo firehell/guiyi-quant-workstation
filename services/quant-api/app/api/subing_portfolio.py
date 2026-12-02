@@ -220,3 +220,51 @@ def read_committed_fills(trading_day, contract: str, run_id: str | None, native_
                         and (native_id is None or fill["fill_id"] == native_id)]
     finally:
         store.engine.dispose()
+
+
+@router.get("/runs/{run_id}/commits/{sequence}")
+def portfolio_commit(run_id: str, sequence: int):
+    """Read one immutable event and, when still retained, its matching projection."""
+    from app.services.simulation_evidence import verify_journal
+
+    if len(run_id) > 100 or not 1 <= sequence <= 2147483647:
+        raise HTTPException(422, detail={"code": "PORTFOLIO_COMMIT_INVALID"})
+    store = None
+    try:
+        store = ModelStore(read_private_settings_content(DB_PATH).decode())
+        with Session(store.engine) as session, readonly_transaction(session, timeout_seconds=5) as connection:
+            row = connection.execute(select(
+                runs.c.identity, runs.c.sequence.label("tail_sequence"), runs.c.tail_hash,
+                events.c.event_id, events.c.input_hash, events.c.event_hash, events.c.previous_hash, events.c.payload,
+            ).select_from(runs.join(events, runs.c.run_id == events.c.run_id))
+                .where(runs.c.run_id == run_id, events.c.sequence == sequence)).mappings().one_or_none()
+            if row is None or row["identity"]["kind"] not in (KIND, LEGACY_KIND):
+                raise HTTPException(404, detail={"code": "PORTFOLIO_COMMIT_NOT_FOUND"})
+            verified_scope(row["identity"]["policy"])
+            payload = row["payload"]
+            journal = connection.execute(
+                select(events).where(events.c.run_id == run_id).order_by(events.c.sequence)
+                .execution_options(yield_per=64)
+            ).mappings()
+            verify_journal(run_id, journal, row["tail_sequence"], row["tail_hash"])
+            if row["event_id"] != payload["event_id"]:
+                raise ValueError("PORTFOLIO_EVENT_INVALID")
+            account = None
+            if row["tail_sequence"] == sequence:
+                state = connection.scalar(select(runs.c.state).where(runs.c.run_id == run_id,
+                                                                      runs.c.sequence == sequence))
+                if (row["tail_hash"] != row["event_hash"] or state["sequence"] != sequence
+                        or state["kind"] != row["identity"]["kind"]
+                        or state["result"]["policy"] != row["identity"]["policy"]):
+                    raise ValueError("PORTFOLIO_SNAPSHOT_INVALID")
+                account = {key: state["result"].get(key) for key in ("cash", "equity", "margin", "valuation_unproven")}
+        return dict(source="SUBING_PORTFOLIO_JOURNAL", run_id=run_id, sequence=sequence,
+                    trading_day=payload["day"], observed_at=payload["observed_at"], event_id=row["event_id"],
+                    event_hash=row["event_hash"], policy=row["identity"]["policy"]["version"], account=account)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(503, detail={"code": "PORTFOLIO_COMMIT_UNVERIFIED"}) from None
+    finally:
+        if store:
+            store.engine.dispose()

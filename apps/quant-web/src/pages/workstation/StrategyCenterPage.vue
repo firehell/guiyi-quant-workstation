@@ -375,10 +375,19 @@ const newowFacts = computed(() => [
                   </p>
                 </div>
               </div>
+              <template v-for="account in rows(evidence?.accounts)" :key="String(account.alias)">
+                <RouterLink v-if="typeof account.alias === 'string' && typeof account.observed_at === 'string'"
+                  :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: account.alias, at: account.observed_at } }">
+                  {{ account.alias }} · {{ at(account.observed_at) }} 完整采样
+                </RouterLink>
+              </template>
+              <p>策略与柜台成交的归因须有原生关联记录。</p>
               <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">
+                <RouterLink v-if="typeof evidence.run_id === 'string' && Number.isInteger(evidence.sequence) && Number(evidence.sequence) > 0"
+                  :to="{ name: 'simulation-evidence', query: { source: 'paper', run: evidence.run_id, seq: String(evidence.sequence) } }">核对账本序号 {{ evidence.sequence }}</RouterLink>
                 <p>快照运行状态 {{ evidence.runtime_status }} · 组合权益 {{ text(asFacts(evidence.account).equity) }} · 保证金 {{ text(asFacts(evidence.account).margin) }} · 日内净损益 {{ text(evidence.day_net) }}</p>
                 <p v-if="Array.isArray(asFacts(evidence.account).valuation_unproven) && (asFacts(evidence.account).valuation_unproven as unknown[]).length">估值待核验 · {{ text(asFacts(evidence.account).valuation_unproven) }}</p>
                 <table>
