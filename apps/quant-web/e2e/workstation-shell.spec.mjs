@@ -64,6 +64,39 @@ for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
   })
 }
 
+test('desktop sidebar keeps its eight links and remembers collapse', async ({ page }) => {
+  await mockSources(page)
+  await page.setViewportSize({ width: 1164, height: 1315 })
+  await page.goto('/workstation')
+  const rail = page.locator('.ws-rail')
+  const nav = page.getByRole('navigation', { name: '工作站主导航' })
+  const collapse = page.getByRole('button', { name: '收起主导航' })
+  await expect(rail).toHaveCSS('width', '188px')
+  await expect(nav.getByRole('link')).toHaveCount(8)
+  await expect(nav.locator('.ws-nav-group')).toHaveText(['工作台', '量化运行', '研究分析', '基础设施'])
+  await collapse.press('Enter')
+  const expand = page.getByRole('button', { name: '展开主导航' })
+  await expect(expand).toBeFocused()
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expect(rail).toHaveCSS('width', '64px')
+  await expect(nav.getByRole('link', { name: '运行总览' })).toHaveAttribute('aria-current', 'page')
+  await nav.getByRole('link', { name: '研究中心' }).click()
+  await expect(page).toHaveURL(/\/research$/)
+  await page.reload()
+  await expect(rail).toHaveCSS('width', '64px')
+  await expand.click()
+  await expect(rail).toHaveCSS('width', '188px')
+  await expect(nav.getByRole('link', { name: '研究中心' })).toHaveAttribute('aria-current', 'page')
+  expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rail).toBeHidden()
+  const picker = page.getByRole('combobox', { name: '切换页面' })
+  await expect(picker).toBeVisible()
+  await picker.selectOption('backtests')
+  await expect(page).toHaveURL(/\/backtests$/)
+})
+
 test('system status shows process, business health, deployment, and partial read failures', async ({ page }) => {
   let reads = 0
   const commit = 'a'.repeat(40)

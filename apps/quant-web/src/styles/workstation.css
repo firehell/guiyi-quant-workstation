@@ -1,28 +1,58 @@
 .ws-shell {
   --ws-mast-height: 44px;
   --ws-content-height: calc(100dvh - var(--ws-mast-height));
-  --ws-rail-width: 108px;
+  --ws-rail-width: var(--gy-sidebar-width);
   display: grid; grid-template: var(--ws-mast-height) minmax(0, 1fr) / var(--ws-rail-width) minmax(0, 1fr);
   height: 100dvh; min-width: 0; background: var(--gy-bg-app); color: var(--gy-text-primary);
   font: var(--gy-font-size-md)/1.5 var(--gy-font-sans);
 }
+.ws-shell--rail-collapsed { --ws-rail-width: var(--gy-sidebar-collapsed-width); }
 .ws-mast { grid-column: 1 / -1; display: flex; align-items: center; gap: 18px; padding: 0 15px 0 10px; border-bottom: 1px solid var(--gy-border); background: var(--gy-bg-header); }
 .ws-brand { display: inline-flex; align-items: center; gap: 7px; font-weight: 700; font-size: 14px; line-height: 1.12; }
 .ws-brand small { display: block; font: 8px/1.4 var(--gy-font-mono); letter-spacing: .1em; color: #9baec4; }
 .ws-monogram { display: grid; place-items: center; width: 28px; height: 28px; background: #31547a; color: #e1edff; border: 1px solid #5382af; border-radius: 6px; font-size: 17px; }
 .ws-current { padding-left: 15px; border-left: 1px solid var(--gy-border); color: var(--gy-text-secondary); }
 .ws-mast-right { display: flex; align-items: center; gap: 18px; margin-left: auto; }
-.ws-mast-right a, .ws-rail a { display: flex; align-items: center; gap: 7px; }
+.ws-mast-right a { display: flex; align-items: center; gap: 7px; }
 .ws-mast-right a { color: var(--gy-text-secondary); }
 .ws-mast-right time { font: 12px var(--gy-font-mono); color: var(--gy-text-muted); font-variant-numeric: tabular-nums; }
-.ws-rail { display: flex; flex-direction: column; min-height: 0; padding: 8px 5px; border-right: 1px solid var(--gy-border); background: var(--gy-shell-bg); overflow-y: auto; }
+.ws-rail { display: flex; flex-direction: column; min-height: 0; padding: 8px; border-right: 1px solid var(--gy-border); background: var(--gy-shell-bg); overflow-y: auto; }
 .ws-rail > nav { display: flex; flex-direction: column; }
-.ws-rail a { position: relative; min-height: 35px; padding: 0 7px; margin: 1px 0; border-radius: 4px; color: var(--gy-text-secondary); font-size: 12px; white-space: nowrap; }
-.ws-rail a:hover, .ws-mast-right a:hover { color: var(--gy-text-primary); background: var(--gy-bg-hover); }
-.ws-rail a[aria-current=page] { background: var(--gy-bg-selected); color: var(--gy-link); font-weight: 650; }
-.ws-rail a[aria-current=page]::before { position: absolute; left: 0; width: 2px; height: 15px; border-radius: 2px; background: var(--gy-accent); content: ''; }
-.ws-nav-group { margin: 13px 7px 4px; color: var(--gy-text-muted); font-size: 10px; letter-spacing: .07em; }
-.ws-rail .ws-version { margin-top: auto; padding-top: 6px; font: 10px var(--gy-font-mono); color: var(--gy-text-muted); }
+.ws-rail-toggle {
+  display: grid;
+  place-items: center;
+  align-self: flex-end;
+  flex-shrink: 0;
+  width: var(--gy-control-height);
+  height: var(--gy-control-height);
+  border: 1px solid var(--gy-border-strong);
+  border-radius: var(--gy-radius-md);
+  background: var(--gy-bg-panel);
+  color: var(--gy-text-secondary);
+  cursor: pointer;
+}
+.ws-rail nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding-inline: 10px;
+  margin-block: 1px;
+  border-radius: var(--gy-radius-md);
+  color: var(--gy-text-secondary);
+  font-size: var(--gy-font-size-md);
+  white-space: nowrap;
+}
+.ws-rail a:hover, .ws-rail-toggle:hover, .ws-mast-right a:hover { color: var(--gy-text-primary); background: var(--gy-bg-hover); }
+.ws-rail nav a[aria-current=page] { background: var(--gy-bg-selected); color: var(--gy-link); font-weight: 600; }
+.ws-rail nav a[aria-current=page]::before { position: absolute; left: 0; width: 2px; height: 18px; border-radius: 2px; background: var(--gy-accent); content: ''; }
+.ws-nav-group { margin: 12px 10px 4px; color: var(--gy-text-muted); font-size: var(--gy-font-size-sm); }
+.ws-rail .ws-version { margin-top: auto; padding: 8px 0; text-align: center; font: 10px var(--gy-font-mono); color: var(--gy-text-muted); white-space: nowrap; }
+.ws-shell--rail-collapsed .ws-rail-toggle { align-self: center; }
+.ws-shell--rail-collapsed :is(.ws-nav-label, .ws-nav-group) { display: none; }
+.ws-shell--rail-collapsed .ws-rail nav a { justify-content: center; padding-inline: 0; }
+.ws-shell--rail-collapsed .ws-rail nav { padding-top: 8px; }
 .ws-picker { display: none; }
 #ws-mast-tools { min-width: 0; flex: 1; max-width: 520px; }
 #ws-mast-tools:empty { display: none; }

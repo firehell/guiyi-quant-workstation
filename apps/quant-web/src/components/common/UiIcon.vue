@@ -42,6 +42,7 @@ withDefaults(
     <path v-else-if="name === 'flask'" d="M9 3h6 M10 3v6L4 18q-1 3 2 3h12q3 0 2-3l-6-9V3 M7 15h10" />
     <path v-else-if="name === 'book'" d="M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3z M12 6v15" />
     <path v-else-if="name === 'server'" d="M3 3h18v7H3z M3 14h18v7H3z M6 6h2 M6 17h2" />
+    <path v-else-if="name === 'sidebar'" d="M4 4h16v16H4z M9 4v16" />
     <path v-else-if="name === 'bell'" d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5z M9 20q3 3 6 0" />
     <template v-else>
       <circle cx="12" cy="12" r="8" />
