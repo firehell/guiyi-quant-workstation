@@ -8,6 +8,7 @@ const labels: Record<string, string> = {
   passed: '通过', findings: '有质量问题', missed: '错过执行', stuck: '停滞', not_run: '尚未运行',
   running: '运行中', idle: '空闲', matched: '身份一致', mismatch: '身份不一致',
   invalid: '身份异常', skipped_busy: '资源占用已跳过',
+  completed: '已完成', success: '成功', retained: '已留存', interrupted: '已中断',
 }
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'

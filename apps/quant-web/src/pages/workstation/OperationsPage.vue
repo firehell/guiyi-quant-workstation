@@ -37,7 +37,8 @@ const exceptions = computed(() => {
         ? [archive.value.expected_trading_day && `应归档 ${archive.value.expected_trading_day}`,
           archive.value.last_successful_trading_day && `最近成功 ${archive.value.last_successful_trading_day}`,
           archive.value.current_run?.current_symbol].filter(Boolean).join(' · ') : null
-      return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage, progress].filter(Boolean).join(' · '), to: coverage ? '/system#quality' : '/system#runtime' }
+      const destination = coverage ? 'quality' : row.key === 'after_market' ? 'maintenance' : row.key === 'weekly_audit' ? 'logs' : 'runtime'
+      return { title: row.title, detail: [healthLabel(row.status), row.diagnostic, coverage, progress].filter(Boolean).join(' · '), to: '/system#' + destination }
     })
   if (healthState.value === 'error') list.push({ title: '运行健康', detail: '正式 Runtime 状态来源不可用', to: '/system#runtime' })
   if (simulationState.value === 'error') list.push({ title: 'SimNow 模拟账户', detail: '账户读取失败', to: '/simulations' })

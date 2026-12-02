@@ -7,6 +7,17 @@ export interface RuntimeComponentHealth {
   error_message: string | null
 }
 
+export interface RuntimeMarketCoverage {
+  state: string
+  trading_day?: string | null
+  contract?: string | null
+  sessions?: { start: string; end: string }[]
+  first_missing_bar_end?: string | null
+  expected_bar_end?: string | null
+  last_observed_bar_end?: string | null
+  expected_by_frequency?: Record<string, string>
+}
+
 export interface RuntimeLiveMarketHealth {
   status: string
   configured_enabled: boolean
@@ -16,7 +27,7 @@ export interface RuntimeLiveMarketHealth {
   last_bar_at: string | null
   phase_counts: Record<string, number>
   coverage_state?: string
-  coverage?: Record<string, { state: string; trading_day?: string | null; contract?: string | null; sessions?: {start: string; end: string}[]; first_missing_bar_end?: string | null; expected_bar_end?: string | null }>
+  coverage?: Record<string, RuntimeMarketCoverage>
   error_type: string | null
   error_message: string | null
 }

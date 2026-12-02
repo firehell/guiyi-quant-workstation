@@ -17,6 +17,7 @@ interface Coverage {
     source_revision: string | null; differences: Record<string, {observed: string; canonical: string}>}[]
   window_input_sha256: string
 }
+const props = defineProps<{ refreshRevision?: number }>()
 const route = useRoute()
 const router = useRouter()
 const fields = reactive({ symbol: '', contract: '', trading_day: '', endpoint: '', endpoint_kind: 'hour', observed_at: '' })
@@ -24,13 +25,16 @@ const result = ref<Coverage | null>(null)
 const issue = ref('')
 const busy = ref(false)
 function selectWindow() {
-  void router.push({ name: 'system', hash: '#quality', query: {
+  const window = { name: 'system', hash: '#quality', query: {
     symbol: fields.symbol.trim().toLowerCase(), contract: fields.contract.trim().toUpperCase(),
     trading_day: fields.trading_day, endpoint: fields.endpoint.trim(), endpoint_kind: fields.endpoint_kind,
     observed_at: fields.observed_at.trim() || undefined,
-  } })
+  } }
+  if (router.resolve(window).fullPath === route.fullPath) retry.value += 1
+  else void router.push(window)
 }
-watch(() => route.fullPath, async (_, __, onCleanup) => {
+const retry = ref(0)
+watch([() => route.fullPath, () => props.refreshRevision, retry], async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   result.value = null
@@ -66,7 +70,7 @@ watch(() => route.fullPath, async (_, __, onCleanup) => {
 <template>
   <section>
     <h3>60 分钟窗口核对</h3>
-    <form @submit.prevent="selectWindow">
+    <form class="system-filters" @submit.prevent="selectWindow">
       <label>品种 <input v-model="fields.symbol" required maxlength="8" placeholder="rb"></label>
       <label>物理合约 <input v-model="fields.contract" required maxlength="12" placeholder="RB2701"></label>
       <label>交易日 <input v-model="fields.trading_day" required type="date"></label>

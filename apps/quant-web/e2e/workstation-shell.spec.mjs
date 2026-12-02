@@ -53,9 +53,14 @@ for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
     const system = page.getByRole('main')
+    const sections = system.getByRole('navigation', { name: '数据与系统导航' })
+    await expect(sections.getByRole('link')).toHaveCount(6)
+    await expect(sections.getByRole('link', { name: '数据资产' })).toHaveAttribute('aria-current', 'page')
+    await expect(system.getByText('品种目录读取失败', { exact: true })).toBeVisible()
+    await sections.getByRole('link', { name: '版本管理' }).click()
     await expect(system.locator('#versions').getByText('fixture-api', { exact: true })).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
-    await expect(system.getByText('读取失败', { exact: true })).toBeVisible()
+    await sections.getByRole('link', { name: '系统服务' }).click()
     await system.getByLabel('Quant API 部署身份与诊断').click()
     await expect(system.getByText('fixture-sha')).toBeVisible()
     await expect(system.getByRole('row', { name: /Quant API.*业务待核验/ })).toBeVisible()
@@ -145,19 +150,91 @@ test('system status shows process, business health, deployment, and partial read
   await expect(archive.getByText('2026-11-26 · 通过')).toBeVisible()
   await expect(archive.getByText('v1.2.2')).toBeVisible()
   await expect(services.getByRole('row', { name: /预警/ })).toHaveCount(0)
-  await expect(page.locator('#quality')).toContainText('2026-11-26')
-  await expect(page.locator('#versions')).toContainText('fixture-api')
-  for (const section of ['quality', 'versions']) {
-    await page.evaluate(id => { window.location.hash = id }, section)
-    await expect(page.locator('#' + section).getByRole('heading', { level: 2 })).toBeInViewport()
+  const sections = page.getByRole('navigation', { name: '数据与系统导航' })
+  for (const [name, id] of [['数据质量', 'quality'], ['数据维护', 'maintenance'], ['版本管理', 'versions'], ['日志审计', 'logs']]) {
+    const section = sections.getByRole('link', { name })
+    await section.click()
+    await expect(section).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('#' + id).getByRole('heading', { level: 2 }).first()).toBeInViewport()
+    if (id === 'maintenance') await expect(page.locator('#maintenance')).toContainText('2026-11-26')
+    if (id === 'versions') await expect(page.locator('#versions')).toContainText('fixture-api')
   }
+  await sections.getByRole('link', { name: '系统服务' }).click()
   expect(reads).toBe(1)
 
   await page.getByRole('button', { name: '刷新读回' }).click()
   await expect(page.getByRole('alert').filter({ hasText: '正式 Runtime 状态来源不可用' })).toBeVisible()
   await expect(services).toHaveCount(0)
+  await sections.getByRole('link', { name: '版本管理' }).click()
   await expect(page.locator('#versions')).toContainText('fixture-api')
   expect(reads).toBe(2)
+})
+
+test('system follows a live gap through historical evidence and the archive readback', async ({ page }) => {
+  const endpoint = '2026-11-27T13:01:00Z'
+  const latest = '2026-11-27T13:08:00Z'
+  const expected = '2026-11-27T13:10:00Z'
+  const tradingDay = '2026-11-30'
+  let windowReads = 0
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: expected, components: {
+      live_market: { coverage_state: 'lagging', coverage: {
+        jm: { state: 'lagging', trading_day: tradingDay, contract: 'JM2701', expected_bar_end: expected,
+          last_observed_bar_end: latest, first_missing_bar_end: endpoint,
+          sessions: [{ start: '2026-11-27T13:00:00Z', end: '2026-11-27T15:00:00Z' }] },
+        rb: { state: 'ok', trading_day: tradingDay, contract: 'RB2701', last_observed_bar_end: latest },
+      } },
+      after_market: { status: 'ok', run_state: 'passed', last_successful_trading_day: tradingDay,
+        last_run: { trading_day: tradingDay, status: 'passed', products: ['jm'], attempts: 2 } },
+    },
+  } }))
+  await page.route(/\/api\/v1\/market\/contract-hour-coverage\?/, route => {
+    const params = new URL(route.request().url()).searchParams
+    expect(route.request().method()).toBe('GET')
+    expect(params.get('symbol')).toBe('jm')
+    expect(params.get('contract')).toBe('JM2701')
+    expect(params.get('trading_day')).toBe(tradingDay)
+    expect(params.get('endpoint')).toBe(endpoint)
+    expect(params.get('endpoint_kind')).toBe('minute')
+    windowReads += 1
+    return route.fulfill({ json: {
+      contract: 'JM2701', end: '2026-11-27T14:00:00Z', partition_available: true,
+      expected: [endpoint], verified: [endpoint], missing: [], first_missing: null, window_input_sha256: 'a'.repeat(64),
+    } })
+  })
+  await page.goto('/system#quality')
+  const table = page.getByRole('table', { name: '盘中覆盖' })
+  const row = table.getByRole('row', { name: /JM2701/ })
+  await expect(row.getByText('2026-11-27 21:10')).toBeVisible()
+  await expect(row.getByText('2026-11-27 21:08')).toBeVisible()
+  await expect(row.getByText('2026-11-27 21:01')).toBeVisible()
+  await page.getByRole('checkbox', { name: '只看需核对' }).check()
+  await expect(table.getByRole('row', { name: /RB2701/ })).toHaveCount(0)
+  const opener = row.getByRole('button', { name: '查看 JM 覆盖证据' })
+  await opener.click()
+  const drawer = page.getByRole('dialog', { name: 'JM 覆盖证据' })
+  await expect(drawer.getByText('首缺 1m 端点')).toBeVisible()
+  await expect(drawer.getByRole('button', { name: '关闭' })).toBeFocused()
+  await drawer.press('Escape')
+  await expect(drawer).toBeHidden()
+  await expect(opener).toBeFocused()
+
+  await opener.click()
+  await drawer.getByRole('link', { name: '核对历史窗口' }).click()
+  await expect(page.getByText(/Canonical 1m.*已核验 1 \/ 1/)).toBeVisible()
+  await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2701')
+  await page.getByRole('button', { name: '查询分钟覆盖' }).click()
+  await expect.poll(() => windowReads).toBe(2)
+  await opener.click()
+  await drawer.getByRole('link', { name: '查看维护任务' }).click()
+  await expect(page.getByRole('heading', { name: '待核对端点' })).toBeVisible()
+  await expect(page.getByText('最近归档涵盖该品种和交易日。', { exact: false })).toBeVisible()
+  await expect(page.getByText(tradingDay + ' · 通过')).toBeVisible()
+  await page.getByRole('link', { name: '返回历史窗口核对' }).click()
+  await expect(page.getByText(/Canonical 1m.*已核验 1 \/ 1/)).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect(windowReads).toBe(3)
 })
 
 test('research links retain the selected run and case without starting a task', async ({ page }) => {
