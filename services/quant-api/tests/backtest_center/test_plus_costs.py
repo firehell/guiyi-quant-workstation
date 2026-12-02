@@ -1,4 +1,5 @@
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,27 @@ def test_adjacent_cost_profiles_record_their_own_settlement_effective_days(tmp_p
         assert costs.margin_at_settlement[day]["trading_date"] == effective
         assert costs.snapshot()["margin_change_at_preceding_settlement"] == {previous: effective}
         assert costs.snapshot()["cost_profile_id"] == plus_costs.ADJACENT_COST_PROFILE
+
+
+def test_fu2701_uses_a_pinned_sibling_of_the_existing_cost_file(tmp_path, monkeypatch):
+    day = date(2026, 12, 2)
+    old_rows = [
+        {"contract": contract, "trading_date": str(day), "long_margin_ratio": "0.1"}
+        for contract in ("FU2603", "FU2604")
+    ]
+    new_rows = [{"contract": "FU2701", "trading_date": str(day), "long_margin_ratio": "0.2"}]
+    old = tmp_path / "original.json"
+    new = old.with_name(plus_costs.FU2701_TERMS_FILENAME)
+    for path, rows in ((old, old_rows), (new, new_rows)):
+        path.write_text(encode({"source": plus_costs.SOURCE, "rows": rows}))
+    monkeypatch.setattr(plus_costs, "ADJACENT_ROWS_SHA256", digest(old_rows))
+    monkeypatch.setattr(plus_costs, "FU2701_ROWS_SHA256", digest(new_rows))
+    monkeypatch.setattr(plus_costs, "FU2701_TERMS_SHA256", sha256(new.read_bytes()).hexdigest())
+
+    for contract in ("FU2603", "FU2604", "FU2701"):
+        costs = plus_costs.DatedCosts.load(old, contract, (day,))
+        assert costs.path == (new if contract == "FU2701" else old)
+        assert costs.rows[day]["contract"] == contract
+    new.write_text(new.read_text() + "\n")
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
+        plus_costs.DatedCosts.load(old, "FU2701", (day,))
