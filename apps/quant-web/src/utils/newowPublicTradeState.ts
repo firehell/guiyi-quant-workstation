@@ -2,6 +2,9 @@
  * The caller supplies exchange-session phases and page-reference facts as of one snapshot. */
 export type PublicSessionPhase = 'pre' | 'open' | 'near_close' | 'break' | 'post' | 'closed' | 'unknown'
 export interface NewowPublicTradeFacts {
+  tradingDay?: string | null
+  chartDay?: string
+  missingMinuteEnds?: string[]
   kind: 'trend' | 'osc'
   period: string
   clock: {
@@ -132,8 +135,8 @@ function oscCard(f: NewowPublicTradeFacts): TradeStateCard {
     c = phaseCard(f, phase === 'pre' ? 'OSC_PRE' : phase === 'closed' ? 'OSC_CLOSED' : 'OSC_BREAK', held)
   } else if (phase === 'post') {
     c = held
-      ? card('OSC_POST_HOLD', '今日已定稿持仓', '收盘定稿，持仓延续至下一交易日', '按最后一根已完成 K 线结算。', 'holding')
-      : card('OSC_POST_FLAT', '空仓等待中', '今日未建仓，已定稿', '按最后一根已完成 K 线定稿。', 'info')
+      ? card('OSC_POST_HOLD', '收盘已定稿持仓', '收盘定稿，持仓延续至下一交易日', '按最后一根已完成 K 线结算。', 'holding')
+      : card('OSC_POST_FLAT', '空仓等待中', '收盘未建仓，已定稿', '按最后一根已完成 K 线定稿。', 'info')
   } else {
     c = held
       ? card('OSC_OPEN_HOLD', '回测持仓中', '', '建仓价来自当前周期的历史参考记录，浮动盈亏随当前价格变化。', 'holding')
@@ -165,8 +168,8 @@ function trendCard(f: NewowPublicTradeFacts): TradeStateCard {
   }
   if (id === 'S7_HOLD' || id === 'S7_WAIT') {
     const c = id === 'S7_HOLD'
-      ? card(id, '回测持仓中', '今日已定稿持仓', '成交明细见历史参考记录。', 'holding')
-      : card(id, '空仓等待中', '今日未建仓，已定稿', '成交明细见历史参考记录。', 'info')
+      ? card(id, '回测持仓中', '收盘已定稿持仓', '成交明细见历史参考记录。', 'holding')
+      : card(id, '空仓等待中', '收盘未建仓，已定稿', '成交明细见历史参考记录。', 'info')
     if (id === 'S7_HOLD' && f.latestTrade === null) {
       c.action = '建仓 买入'
       addPrice(c, '建仓价', null, '触发价 · 回测口径')

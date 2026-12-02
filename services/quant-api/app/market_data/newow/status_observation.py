@@ -9,6 +9,7 @@ from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 from guiyi_quant.newow.trend_band import calculate_trend_band
 
 from app.market_data.aggregation import expected_intraday_ends
+from app.market_data.catalog import CatalogError
 from app.market_data.domain import BarFrequency, CanonicalBar, SeriesKind, SeriesQuery
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
@@ -81,8 +82,13 @@ def _cross(market, symbol, contract, day, at, windows, owner, phase, *, live_rea
         fields["minuteSource"] = "completed_live"
     else:
         fields["minuteSource"] = "canonical"
-    if tuple(b.bar_end for b in minute_bars) != expected or any(b.trading_day != day for b in minute_bars):
+    if any(b.trading_day != day for b in minute_bars):
         return {**fields, "reason": "STATUS_MINUTE_COVERAGE_MISSING"}
+    ends = tuple(b.bar_end for b in minute_bars)
+    if ends != expected:
+        present = set(ends)
+        return {**fields, "reason": "STATUS_MINUTE_COVERAGE_MISSING",
+                "missingMinuteEnds": [end for end in expected if end not in present]}
     crossed = False
     observed = []
     for minute in minute_bars:
@@ -148,13 +154,17 @@ def status_observation(session, market, *, symbol, contract, chart_day, at: date
     windows = tuple(item.window for item in resolved_session_windows_for_trading_day(
         session, exchange=exchange, symbol=symbol, trading_day=day,
     ) if not item.is_night or calendar.has_night_session)
+    result["tradingDay"] = day
     clock = _clock(at, day, windows, current.phase, current.trading_day is not None)
     if clock["phase"] == "unknown":
         return {**result, "reason": "STATUS_CLOCK_MISSING"}
-    owner = market.dominant_segment_for_day(symbol, day)
-    if (owner.contract != contract or chart_day < owner.start_trading_day
-            or not _eligible_chart_day(market, symbol, day, chart_day, at, weekly)):
-        return {**result, "reason": "STATUS_CHART_OWNER_MISMATCH"}
+    try:
+        owner = market.dominant_segment_for_day(symbol, day)
+        if (owner.contract != contract or chart_day < owner.start_trading_day
+                or not _eligible_chart_day(market, symbol, day, chart_day, at, weekly)):
+            return {**result, "reason": "STATUS_CHART_OWNER_MISMATCH"}
+    except (MarketDataError, CatalogError) as exc:
+        return {**result, "reason": exc.code}
     if clock["phase"] == "post" and chart_day != day:
         return {**result, "reason": "STATUS_CLOSE_NOT_IN_CHART"}
     result.update(clock, tradingDay=day, sessionCloseAt=windows[-1].end)

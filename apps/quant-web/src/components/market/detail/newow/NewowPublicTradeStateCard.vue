@@ -2,6 +2,8 @@
 import { computed, ref, useId, watch } from 'vue'
 import { newowPublicTradeCard, type NewowPublicTradeFacts } from '@/utils/newowPublicTradeState'
 
+import { formatBeijingInstant } from '@/utils/marketDisplay'
+
 const props = defineProps<{ facts: NewowPublicTradeFacts }>()
 const state = computed(() => newowPublicTradeCard(props.facts))
 const expanded = ref(false)
@@ -21,6 +23,8 @@ watch(() => [props.facts.kind, props.facts.period, props.facts.clock?.tradingDay
       <small v-if="state.scope" class="tag">{{ state.scope }}</small>
       <small v-if="state.volume" class="volume tag" :class="{ weak: state.volume.weak }">{{ state.volume.label }}</small>
     </header>
+    <p>观察交易日 {{ facts.tradingDay ?? '待确认' }}<template v-if="facts.chartDay && facts.chartDay !== facts.tradingDay"> · 图表交易日 {{ facts.chartDay }}</template></p>
+    <p v-if="facts.missingMinuteEnds?.length">缺 {{ facts.missingMinuteEnds.length }} 根已完成分钟线（北京时间） · {{ facts.missingMinuteEnds.map(end => formatBeijingInstant(end).replace(' 北京时间', '')).join('、') }}</p>
     <p v-if="state.line" class="state-line">{{ state.line }}</p>
     <p v-if="facts.kind === 'trend' && /^S[1-6]$/.test(state.id)" class="preview-basis">盘中预览 · 当日已完成分钟线合成日线状态，按分钟收盘价判定是否上穿上一交易日的趋势判定线。</p>
     <p v-if="state.scopeHint">{{ state.scopeHint }}</p>
