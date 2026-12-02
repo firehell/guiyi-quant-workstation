@@ -31,21 +31,31 @@ class ColdCutoverHost(TickCohortHost):
 
     def prove_predecessor(self, binding, pid):
         state = self.restored_owner_state(binding.service) or {}
-        if not (
+        reference = binding.service == "reference-worker"
+        live_failed = (
             binding.service == "live" and state.get("ready") is False
             and state.get("proof", {}).get("failure_code") == "OBSERVATION_COMMIT_UNKNOWN"
-        ):
+        )
+        if not (reference or live_failed):
             return super().prove_predecessor(binding, pid)
+        # The outgoing Reference service can stay inside an old computation
+        # longer than its readiness TTL. The loaded process and held lock prove
+        # whom to drain, and the native stop still requires park and exit.
         output = read_launchd_service(binding.label, root=Path(binding.root))
-        require(output is not None, "COLD_CUTOVER_LIVE_OWNER_UNPROVEN")
+        require(output is not None, "COLD_CUTOVER_OLD_OWNER_UNPROVEN")
         self.verify_loaded(binding, output)
         require(
             state.get("phase") == "active" and state.get("generation") == binding.generation
             and str(state.get("pid")) == str(pid) and owner_process_matches(state, binding)
-            and 0 <= (self.now() - datetime.fromisoformat(state["at"])).total_seconds() <= 30
+            and (reference or 0 <= (self.now() - datetime.fromisoformat(state["at"])).total_seconds() <= 30)
             and not self.free(binding.service),
-            "COLD_CUTOVER_LIVE_OWNER_UNPROVEN",
+            "COLD_CUTOVER_OLD_OWNER_UNPROVEN",
         )
+
+    def park_timeout(self, item):
+        if item.service == "reference-worker":
+            return 120
+        return super().park_timeout(item)
 
     def prove_alert_predecessor(self, binding, day, *, pid=None, restarted=False):
         if restarted:

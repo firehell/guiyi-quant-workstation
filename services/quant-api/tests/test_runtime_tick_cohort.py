@@ -516,6 +516,27 @@ def test_stopped_cutover_resumes_from_exact_new_binding(cold_cutover):
     assert "restore_old" not in host.calls
 
 
+def test_stopped_cutover_proves_stale_reference_by_process_and_owner_lock(monkeypatch):
+    from app import runtime_cold_cutover as cold
+
+    host = cold.ColdCutoverHost()
+    item = SimpleNamespace(service="reference-worker", label="reference", root="/old", generation=8)
+    owner = {"phase": "active", "generation": 8, "pid": 111, "ready": False,
+             "at": "2026-12-02T05:30:00+00:00"}
+    monkeypatch.setattr(host, "restored_owner_state", lambda _: owner)
+    monkeypatch.setattr(cold, "read_launchd_service", lambda *_, **__: "exact loaded job")
+    monkeypatch.setattr(host, "verify_loaded", lambda *args: None)
+    monkeypatch.setattr(cold, "owner_process_matches", lambda *_: True)
+    monkeypatch.setattr(host, "free", lambda _: False)
+    host.prove_predecessor(item, 111)
+    assert host.park_timeout(item) == 120
+    with pytest.raises(CohortError, match="COLD_CUTOVER_OLD_OWNER_UNPROVEN"):
+        host.prove_predecessor(item, 222)
+    monkeypatch.setattr(host, "free", lambda _: True)
+    with pytest.raises(CohortError, match="COLD_CUTOVER_OLD_OWNER_UNPROVEN"):
+        host.prove_predecessor(item, 111)
+
+
 def test_defer_only_frozen_reference_receipt(tmp_path):
     from app.market_data.newow.market_reference_after_close import (
         DEFERRED_REFERENCE_FILE,

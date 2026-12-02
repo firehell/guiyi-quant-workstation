@@ -450,6 +450,9 @@ class TickCohortHost(RecoveryHost):
         self._boundary(plan)
         return {"owners": owners, "frontier": plan["tick"]["frontier"]}
 
+    def park_timeout(self, item):
+        return 30
+
     def _park(self, item, plan):
         alert_predecessor = item.service == RETIRED_ALERT_SERVICE
         def record(request):
@@ -462,7 +465,7 @@ class TickCohortHost(RecoveryHost):
             item.service, generation=item.generation, runtime_dir=self.directory,
             before_install=record, alert_predecessor=alert_predecessor,
         )
-        deadline = min(self.deadline, monotonic() + 30)
+        deadline = min(self.deadline, monotonic() + self.park_timeout(item))
         pid = plan["installed"][item.service]["loaded_pid"]
         while monotonic() < deadline:
             proof = read_service_state(

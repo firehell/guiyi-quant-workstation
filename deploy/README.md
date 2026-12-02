@@ -401,7 +401,7 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM-DD
 ```
 
-### v2.0.11 停启切换
+### v2.0.12 停启切换
 
 对 API 和 Web 已为 v2.0.10、底层仍为 v2.0.0 的现场，从精确的发布树使用
 `install-local-services.sh --plan-runtime-cutover --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
