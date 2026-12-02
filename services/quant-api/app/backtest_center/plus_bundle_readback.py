@@ -12,7 +12,9 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
     import numpy as np
 
     from app.backtest_center.errors import BacktestError
-    from app.backtest_center.plus_inputs import BASE_FILES, _bundle_file, _cash_day, _day, _volume, finite
+    from app.backtest_center.plus_inputs import (
+        BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _volume, finite,
+    )
 
     if (re.fullmatch(r"[A-Z]{1,8}[0-9]{3,4}", contract) is None
             or not ends or tuple(sorted(set(ends))) != ends):
@@ -39,14 +41,8 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         stop = int(index[pos + 1]["line_no"]) if pos + 1 < len(index) else len(data)
         if not 0 <= start < stop <= len(data) or stop - start != len(ends):
             raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
-        expected_day = int(day.strftime("%Y%m%d"))
-        # The SDK can leave the per-row trading_date zero for recent futures
-        # minutes. The native day index plus exact official endpoints proves
-        # coverage without rewriting any field or relaxing Run admission.
         for end, row in zip(ends, data[start:stop], strict=True):
-            if (int(row["datetime"]) != int(end.strftime("%Y%m%d%H%M%S"))
-                    or int(row["trading_date"]) not in (0, expected_day)):
-                raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+            _validate_minute_identity(end, day, row)
             o, h, low, close = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
             if not facts.limit_down <= low <= min(o, close) <= max(o, close) <= h <= facts.limit_up:
                 raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
