@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 
 const pages = [
-  ['我的看盘', '/market/chart'], ['运行总览', '/workstation'], ['策略中心', '/strategies'],
+  ['我的看盘', '/market'], ['运行总览', '/workstation'], ['策略中心', '/strategies'],
   ['模拟交易', '/simulations'], ['回测中心', '/backtests'], ['研究中心', '/research'],
   ['交易复盘', '/trade-journal'], ['数据与系统', '/system'],
 ]
@@ -39,6 +39,9 @@ for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
     await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
     expect(new URL(page.url()).searchParams.get('contract')).toBe('JM2701')
     const nav = page.getByRole('navigation', { name: '工作站主导航' })
+    const market = nav.getByRole('link', { name: '我的看盘', exact: true })
+    await expect(market).toHaveAttribute('href', '/market')
+    await expect(market).toHaveAttribute('aria-current', 'page')
     for (const [title, path] of pages) {
       const link = nav.getByRole('link', { name: title, exact: true })
       await link.click()
@@ -95,6 +98,8 @@ test('desktop sidebar keeps its eight links and remembers collapse', async ({ pa
   await expect(picker).toBeVisible()
   await picker.selectOption('backtests')
   await expect(page).toHaveURL(/\/backtests$/)
+  await picker.selectOption('market')
+  await expect(page).toHaveURL(/\/market$/)
 })
 
 test('system status shows process, business health, deployment, and partial read failures', async ({ page }) => {

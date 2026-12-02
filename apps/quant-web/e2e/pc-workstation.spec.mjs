@@ -292,6 +292,8 @@ test('operations separates SimNow and Paper and restores the watchlist from the 
   await expect(page.getByRole('row').filter({ hasText: '苏冰独立量化' })).toContainText('尚无 run')
   await expect(page.getByText('苏冰 · 当前持仓与待处理动作待核验')).toBeVisible()
   await page.getByRole('link', { name: '我的看盘', exact: true }).click()
+  await expect(page).toHaveURL(/\/market$/)
+  await page.goto('/market/chart')
   await expect(page).toHaveURL(/view=free.*contract=JM2601/)
 })
 

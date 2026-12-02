@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import RouteErrorFallback from '@/components/common/RouteErrorFallback.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { workstationPages, workstationSection, workstationUiVersion } from '@/utils/workstationNavigation'
-import { lastWorkstationChart } from '@/utils/workstationRoutes'
 import { formalOperationsUrl } from '@/utils/formalOperations'
 import '@/styles/workstation.css'
 
@@ -36,9 +35,6 @@ watch(() => route.fullPath, () => {
   routeError.value = null
   document.title = `${String(route.meta.title ?? '工作台')} · 归一量化`
 }, { immediate: true })
-function destination(name: string) {
-  return name === 'market-chart' ? lastWorkstationChart() : { name }
-}
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   try {
@@ -49,7 +45,7 @@ function openPage(event: Event) {
   const name = (event.target as HTMLSelectElement).value
   const formalPage = formalOperationsUrl(mode, name)
   if (formalPage) window.location.assign(formalPage)
-  else void router.push(destination(name))
+  else void router.push({ name })
 }
 </script>
 
@@ -84,7 +80,7 @@ function openPage(event: Event) {
             :aria-label="page.title" :title="sidebarCollapsed ? page.title : undefined">
             <UiIcon :name="page.icon" :size="18" /><span class="ws-nav-label">{{ page.title }}</span>
           </a>
-          <RouterLink v-else :to="destination(page.name)" :aria-current="section === page.name ? 'page' : undefined"
+          <RouterLink v-else :to="{ name: page.name }" :aria-current="section === page.name ? 'page' : undefined"
             :aria-label="page.title" :title="sidebarCollapsed ? page.title : undefined">
             <UiIcon :name="page.icon" :size="18" /><span class="ws-nav-label">{{ page.title }}</span>
           </RouterLink>
