@@ -185,6 +185,24 @@ function text(value: unknown): string {
 }
 function at(value: unknown) { return formatBeijingInstant(typeof value === 'string' ? value : null) }
 
+function tradeEndpointLink(record: Facts, leg: 'entry' | 'exit') {
+  const source = asFacts(evidence.value?.result)
+  const period = NEWOW_FREQUENCIES.find(value => value === frequency.value)
+  const contract = record.physical_contract
+  const end = record[leg + '_bar_end']
+  const day = record[leg + '_trading_day']
+  if (!['OPEN', 'CLOSED'].includes(String(record.status)) || !period || !product.value || typeof contract !== 'string' || typeof end !== 'string'
+    || typeof day !== 'string' || !record[leg + '_action_id'] || (leg === 'exit' && record.status !== 'CLOSED')
+    || typeof record.reference_trade_id !== 'string' || typeof source.stream_id !== 'string'
+    || typeof source.cutoff !== 'string' || typeof source.through !== 'string'
+    || typeof evidence.value?.trade_snapshot !== 'string') return undefined
+  const chart = workstationChartLink({ view: 'free', seriesKind: 'contract', symbol: product.value,
+    contract, frequency: period, focusBarEnd: end })
+  return { ...chart, query: { ...chart.query, ref_stream: source.stream_id, ref_trade: record.reference_trade_id,
+    ref_leg: leg, ref_through: source.through, ref_cutoff: source.cutoff, ref_snapshot: evidence.value.trade_snapshot,
+    ref_day: day } }
+}
+
 const runtimeFacts = computed(() => {
   const value = currentRuntime.value
   if (!value) return []
@@ -328,6 +346,17 @@ const newowFacts = computed(() => [
                       {{ record.physical_contract }} · {{ record.status }} · 参考收益率 {{ text(record.reference_return) }}<br>
                       {{ at(record.entry_bar_end) }}<template v-if="record.exit_bar_end"> → {{ at(record.exit_bar_end) }}</template><br>
                       <code>{{ record.public_reference_trade_id }}</code>
+                      <template v-for="leg in (['entry', 'exit'] as const)" :key="leg">
+                        <RouterLink v-if="tradeEndpointLink(record, leg)" :to="tradeEndpointLink(record, leg)!">
+                          {{ leg === 'entry' ? '查看建仓 K 线' : '查看清仓 K 线' }}
+                        </RouterLink>
+                        <span v-else-if="leg === 'exit' && record.status === 'OPEN'">尚无清仓动作</span>
+                        <span v-else>
+                          {{ leg === 'entry' ? '建仓' : '清仓' }}端点无法定位 ·
+                          {{ record.interruption_reason || (!['OPEN', 'CLOSED'].includes(String(record.status))
+                            ? record.status : !record[leg + '_action_id'] ? '缺少原动作标识' : '归档定位信息不完整') }}
+                        </span>
+                      </template>
                     </p>
                     <small v-if="evidence.more_trades">此处展示最近 8 笔</small>
                   </div>

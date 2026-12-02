@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ArchivedTradeLocation from '@/components/market/detail/ArchivedTradeLocation.vue'
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
@@ -32,7 +33,7 @@ import MarketDetailViewNav from '@/components/market/detail/MarketDetailViewNav.
 import FreeChartWorkspace from '@/components/market/detail/free/FreeChartWorkspace.vue'
 import HtdyDetailWorkspace from '@/components/market/detail/htdy/HtdyDetailWorkspace.vue'
 import SubingDetailWorkspace from '@/components/market/detail/subing/SubingDetailWorkspace.vue'
-import { getMarketAfterClosePresentation } from '@/api/referenceTrading'
+import { getMarketAfterClosePresentation, type ArchivedTradeEndpoint } from '@/api/referenceTrading'
 import { projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import type { MarketAfterClosePresentation, MarketAfterCloseReference } from '@/types/referenceTrading'
 import NewowMarketReferencePanel from '@/components/market/detail/newow/NewowMarketReferencePanel.vue'
@@ -60,6 +61,7 @@ import {
 } from '@/utils/marketDetailPreferences'
 import { isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
 
+const archiveEndpoint = ref<ArchivedTradeEndpoint | null>(null)
 const route = useRoute()
 const router = useRouter()
 const seriesPreferenceMigrated = ref(false)
@@ -446,6 +448,7 @@ function toggleDeskEma(id: typeof emaChoices[number]) {
 }
 
 function resolveFocus(focusBarEnd: string) {
+  if (route.query.ref_trade || explicitIdentity.value?.seriesKind === 'contract') return
   const identity = explicitIdentity.value
   if ((identity?.view !== 'free' && identity?.view !== 'newow' && identity?.view !== 'htdy' && identity?.view !== 'subing') || identity.focusBarEnd !== focusBarEnd) return
   const { focusBarEnd: _focus, ...next } = identity
@@ -556,9 +559,11 @@ onUnmounted(() => chartSession.dispose())
         </template>
       </MarketDetailViewNav>
       <NewowAiAnalysisDialog v-if="isNewowView && !newowAfterMarketOnly" :open="aiOpen" :product="routeResult.identity.symbol" :as-of="aiAsOf" :identity-key="identityKey" @close="aiOpen = false" @adopt="adoptAiRecommendation" />
+        <ArchivedTradeLocation v-if="route.query.ref_trade" :query="route.query" :identity="routeResult.identity"
+          :bars="controller.bars.value" :loading="controller.state.value.loading" @verified="archiveEndpoint = $event" />
         <p v-if="migrationNotice" class="market-detail-page__notice" data-testid="market-detail-migration-notice" role="status">{{ migrationNotice }}</p>
-        <MarketChartDesk :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
-          :preferences="{ chart: preferences, workstation: workstationLayers }"
+        <MarketChartDesk v-if="!route.query.ref_trade || archiveEndpoint" :fixed-endpoint="!!route.query.ref_trade" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
+          :preferences="{ chart: preferences, workstation: workstationLayers, ...(route.query.ref_trade && archiveEndpoint ? { reference_endpoint: archiveEndpoint } : {}) }"
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
           @single="singleChartVisible = $event" @select="selectProduct" @period="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })">

@@ -151,3 +151,14 @@ export async function getForwardReferencePanel(streamId: string, window: Referen
     params: { since: window.since, through: window.through, ...(window.cutoff ? { cutoff: window.cutoff } : {}) }, signal: options.signal,
   }) as Promise<import('../types/referenceTrading.ts').ForwardReferencePanel>
 }
+
+export interface ArchivedTradeEndpoint {
+  product: string; frequency: string; contract: string; bar_end: string; trading_day: string
+  trade_id: string; action_id: string; leg: string; reference_price: string
+  segment_id: string; revision_id: string; seq: number; source_bar_sha256: string
+}
+
+export async function readTradeEndpoint(params: Record<string, string>, signal: AbortSignal) {
+  const { default: request } = await import('./request.ts')
+  return request.get<unknown, ArchivedTradeEndpoint>('/reference-trading/newow/trade-endpoint', { params, signal })
+}

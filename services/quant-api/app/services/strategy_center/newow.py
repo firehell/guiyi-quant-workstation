@@ -138,7 +138,7 @@ class Newow:
             presentation_status=chart["main_status"],
             actions=[item for frame in chart["frames"] for item in frame["actions"]][-8:],
             hints=[item for frame in chart["frames"] for item in frame["hints"]][-8:],
-            reference_trades=trades["items"],
+            reference_trades=trades["items"], trade_snapshot=trades["snapshot"],
             more_trades=trades["next_cursor"] is not None, dependencies=strategy.dependencies, **current,
         )
 

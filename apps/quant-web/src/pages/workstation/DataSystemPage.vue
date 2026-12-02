@@ -8,6 +8,7 @@ import { getMarketProductDirectory } from '@/api/market'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
@@ -171,6 +172,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       <section id="versions" class="ws-panel system-wide">
         <h2>组件与运行版本</h2>
         <table><thead><tr><th>组件</th><th>版本</th><th>来源</th></tr></thead><tbody>
+          <tr><th scope="row">行情中心</th><td><code>{{ marketCenterVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">系统运行中心</th><td><code>system-operations-center/v0.1.0</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站界面</th><td><code>{{ workstationUiVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站应用</th><td><code>{{ appVersion || '未注入版本' }}</code></td><td>当前浏览器加载的 Web 构建</td></tr>

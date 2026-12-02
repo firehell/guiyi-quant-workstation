@@ -27,7 +27,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.0"
+    assert result["version"] == "0.1.2"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16",
@@ -105,6 +105,7 @@ def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monk
     assert read["current_publication"] == "NOT_PUBLISHED"
     assert read["result"] == result
     assert read["hints"] == [hint]
+    assert read["trade_snapshot"] == "frozen"
     assert read["reference_trades"] == [{"reference_trade_id": "reference-original"}]
     assert read["dependencies"] == ("newow_trend", "newow_oscillation")
     monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kw: {**result, "receipt": "hash"})
@@ -266,3 +267,40 @@ def test_invalid_historical_window_preserves_current_publication_status(monkeypa
     assert result["status"] == "UNAVAILABLE"
     assert result["diagnostic"] == "MARKET_REFERENCE_RESULT_INVALID"
     assert result["current_publication"] == "NOT_PUBLISHED"
+
+
+def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
+    from app.api import reference_trading
+    from app.services import reference_trade_endpoint as archive
+
+    end = "2023-01-03T14:00:00+00:00"
+    day = "2023-01-04"
+    row = dict(reference_trade_id="trade", status="OPEN", physical_contract="RB2305",
+               entry_bar_end=end, entry_trading_day=day, entry_action_id="action",
+               entry_reference_price="4076.10", calculation_segment_id="calc", owner_segment_id="owner")
+    stream = dict(recording_mode="historical_replay", strategy_code="newow-trend", product="rb",
+                  frequency="60m", formula_versions=["v1"])
+    action = dict(signal_id="action", kind="BUILD", reference_price="4076.1")
+    frame = dict(product="rb", frequency="60m", formula_versions=["v1"], physical_contract="RB2305",
+                 bar_end=end, trading_day=day, calculation_segment_id="calc", segment_id="owner",
+                 actions=[action], source_bar_sha256="a" * 64)
+
+    def trades(stream_id, **window):
+        assert stream_id == "stream" and window["snapshot_token"] == "original"
+        return dict(items=[row], stream=stream, revision_id="revision", seq=42)
+
+    monkeypatch.setattr(reference_trading, "_reader", lambda _: SimpleNamespace(trades=trades))
+    monkeypatch.setattr(archive, "present_saved_chart", lambda *args, **kwargs: {"frames": [frame]})
+    url = "/api/v1/reference-trading/newow/trade-endpoint"
+    params = dict(snapshot="original", stream_id="stream", trade_id="trade", leg="entry", through=day, cutoff=end)
+    response = client.get(url, params=params)
+    assert response.status_code == 200 and response.json()["seq"] == 42
+    assert client.get(url, params={**params, "leg": "exit"}).status_code == 409
+    for field, mismatch in dict(physical_contract="RB2301", calculation_segment_id="other",
+                                formula_versions=["v2"], trading_day="2023-01-03",
+                                bar_end="2023-01-03T15:00:00+00:00", actions=[action, action]).items():
+        with monkeypatch.context() as change:
+            change.setitem(frame, field, mismatch)
+            assert client.get(url, params=params).json()["detail"]["code"] == "REFERENCE_TRADE_FRAME_UNVERIFIED"
+    row["status"] = "ROLLOVER_INTERRUPTED"
+    assert client.get(url, params=params).status_code == 409
