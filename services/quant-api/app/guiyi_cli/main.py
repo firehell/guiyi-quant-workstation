@@ -1,7 +1,7 @@
 """归一量化统一 CLI 入口（``uv run guiyi``）。
 
 子域：``data``（历史数据 audit/update/refresh）与 ``runtime``（健康、前台
-Live）、``reference``（计划、构建和续接）及
+Live）、``reference``（计划、构建和续接）、``backtest``（回填盘点）及
 ``home``（首页派生投影构建）。
 默认 JSON 输出至 stdout；参数错误与异常经 output 模块脱敏后写 stderr。
 """
@@ -52,6 +52,8 @@ LiveServiceFactory = Callable[[Any], Any]
 SessionAnchorRepairFactory = Callable[[Any], SessionAnchorRepairService]
 
 def _execution_is_readonly(args: argparse.Namespace) -> bool:
+    if args.domain == "backtest":
+        return True
     if args.domain == "home":
         return False
     if args.domain == "reference":
@@ -113,6 +115,11 @@ def build_parser() -> argparse.ArgumentParser:
     reference_resume.add_argument("--resume-token", required=True)
     reference_resume.add_argument("--expected-plan-hash", required=True)
     reference_resume.add_argument("--apply", action="store_true")
+    backtest = domains.add_parser("backtest", allow_abbrev=False)
+    backtest_commands = backtest.add_subparsers(dest="backtest_command", required=True)
+    inventory = backtest_commands.add_parser("inventory-newow", allow_abbrev=False)
+    inventory.add_argument("--through", type=date.fromisoformat, required=True)
+    inventory.add_argument("--bundle", type=Path)
     home = domains.add_parser('home', allow_abbrev=False)
     home_commands = home.add_subparsers(dest='home_command', required=True)
     projection = home_commands.add_parser('build', allow_abbrev=False)
@@ -163,6 +170,10 @@ def main(
             selected = set(args.products.split(',')) if args.products else {item['product'] for item in result['items']}
             selected_ready = sum(item['projection_status'] == 'ready' for item in result['items'] if item['product'] in selected)
             payload = {'command': 'home.build', 'status': 'passed' if selected_ready == len(selected) and result['overview_status'] == 'ready' else 'partial', 'overview_status': result['overview_status'], 'counts': counts, 'selected_count': len(selected), 'readonly': result.get('build_request', {}).get('readonly', False)}
+        elif args.domain == "backtest":
+            from app.backtest_center.newow_inventory import inventory_newow
+
+            payload = inventory_newow(args.through, session_factory=session_factory, bundle=args.bundle)
         elif args.domain == "reference":
             if reference_command_runner is None:
                 from app.guiyi_cli.reference_commands import run_reference_command

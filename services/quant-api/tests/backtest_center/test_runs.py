@@ -125,6 +125,50 @@ def test_research_publication_uses_read_only_verified_snapshot(store, tmp_path):
         reader.research_publication(run_id)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_fill_window_binds_run_contract_and_timestamp(store, client, legacy):
+    run_id = store.submit("fill-window", CONFIG)["run_id"]
+    assert store.claim()["run_id"] == run_id
+    assert store.admit(run_id, SNAPSHOT)
+    native = [
+        {"contract": "FU2603", "native_trade_id": identity, "modeled_fill_at": at, "price": "2701.10"}
+        for identity, at in (
+            ("before", "2026-01-06T09:06:00+08:00"),
+            ("first", "2026-01-06T09:06:00.01+08:00"),
+            ("second", "2026-01-06T01:07:00Z"),
+            ("later", "2026-01-06T09:07:00.01+08:00"),
+        )
+    ]
+    assert store.publish(run_id, {**RESULT, "report": {"native_fills": native}})
+    if legacy:
+        with sqlite3.connect(store.path) as db:
+            db.execute("DROP TABLE bt_native_fills")
+            db.execute("DROP TABLE bt_native_fill_index")
+    endpoint = f"/api/v1/backtests/runs/{run_id}/fills"
+    window = {"contract": "FU2603", "after": "2026-01-06T01:06:00Z", "through": "2026-01-06T09:07:00+08:00"}
+    reply = client.get(endpoint, params={**window, "limit": 1, "offset": 1})
+    assert reply.status_code == 200
+    result = reply.json()
+    assert result["total"] == 2
+    assert result["items"] == [native[2]]
+    assert result["input_sha256"] == SNAPSHOT["input_sha256"]
+    assert result["contract"] == "FU2603" and result["signal_frequency"] == "5m"
+    assert client.get(endpoint, params={**window, "contract": "FU2701"}).status_code == 409
+    assert client.get(endpoint, params={**window, "through": window["after"]}).status_code == 422
+    assert client.get(endpoint, params={**window, "after": "2026-01-06T01:06:00"}).status_code == 422
+    if not legacy:
+        with sqlite3.connect(store.path) as db:
+            db.execute("UPDATE bt_native_fills SET at='2026-02-01T01:06:00.010000+00:00' WHERE fill_id='first'")
+        reply = client.get(endpoint, params=window)
+        assert reply.status_code == 409
+        assert reply.json()["detail"]["code"] == "BACKTEST_NATIVE_FILL_INDEX_INVALID"
+        with sqlite3.connect(store.path) as db:
+            db.execute("DELETE FROM bt_native_fills WHERE fill_id='first'")
+        reply = client.get(endpoint, params=window)
+        assert reply.status_code == 409
+        assert reply.json()["detail"]["code"] == "BACKTEST_NATIVE_FILL_INDEX_INVALID"
+
+
 def test_cancel_publish_and_restart_readback(store):
     first = store.submit("first", CONFIG)["run_id"]
     second = store.submit("after", CONFIG)["run_id"]

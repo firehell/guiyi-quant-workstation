@@ -8,6 +8,7 @@ from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import AwareDatetime
 
 from app.api.local_write import require_workstation_origin
 from app.backtest_center import BACKTEST_CENTER_VERSION
@@ -197,6 +198,17 @@ def replay(run_id: Key, trade_id: Key, store: Store):
     try:
         return store.replay(run_id, trade_id)
     except BacktestError as exc:
+        raise _error(exc) from None
+
+
+@router.get("/runs/{run_id}/fills")
+def fills(run_id: Key, store: Store, contract: Key, after: AwareDatetime, through: AwareDatetime,
+          offset: Offset = 0, limit: Limit = 200):
+    try:
+        return store.native_fills(run_id, contract.upper(), after, through, offset, limit)
+    except BacktestError as exc:
+        if exc.code == "BACKTEST_FILL_WINDOW_INVALID":
+            raise HTTPException(422, detail={"code": exc.code}) from None
         raise _error(exc) from None
 
 

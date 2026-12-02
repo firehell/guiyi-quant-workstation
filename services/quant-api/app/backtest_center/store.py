@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import json
 from pathlib import Path
+import re
 import sqlite3
 from uuid import uuid4
 
@@ -48,6 +50,21 @@ CREATE TABLE IF NOT EXISTS bt_rows (
     payload TEXT NOT NULL,
     PRIMARY KEY(run_id, kind, seq),
     UNIQUE(run_id, kind, identity)
+);
+CREATE TABLE IF NOT EXISTS bt_native_fills (
+    run_id TEXT NOT NULL REFERENCES bt_runs(run_id),
+    contract TEXT NOT NULL,
+    at TEXT NOT NULL,
+    fill_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    PRIMARY KEY(run_id, contract, at, fill_id),
+    UNIQUE(run_id, contract, fill_id)
+);
+CREATE TABLE IF NOT EXISTS bt_native_fill_index (
+    run_id TEXT PRIMARY KEY REFERENCES bt_runs(run_id),
+    result_digest TEXT NOT NULL,
+    manifest TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bt_events (
     seq INTEGER PRIMARY KEY,
@@ -92,6 +109,44 @@ FROM bt_runs
 QUEUE_LIMIT = 64
 STATUSES = ("QUEUED", "RUNNING", "CANCELING", "SUCCEEDED", "FAILED", "CANCELED")
 _RESULT_FIELDS = ("trades", "equity", "bars", "markers")
+_PHYSICAL_CONTRACT = re.compile(r"[A-Z]{1,8}[0-9]{3,4}")
+
+
+def _fill_time_key(at: datetime) -> str:
+    return at.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def _native_fill_key(fill: dict) -> tuple[str, str, str]:
+    try:
+        contract, identity = fill["contract"], fill["native_trade_id"]
+        at = datetime.fromisoformat(fill["modeled_fill_at"])
+        if (not _PHYSICAL_CONTRACT.fullmatch(contract) or not isinstance(identity, str)
+                or not identity or at.utcoffset() is None):
+            raise ValueError
+    except (KeyError, ValueError, TypeError):
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
+    return contract, _fill_time_key(at), identity
+
+
+def _fill_index(report: dict):
+    """Index the modeled timestamp, keeping the native payload intact."""
+    fills = report.get("native_fills", [])
+    if not isinstance(fills, list):
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+    seen = set()
+    for fill in fills:
+        contract, at, identity = _native_fill_key(fill)
+        if (contract, identity) in seen:
+            raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+        seen.add((contract, identity))
+        yield contract, at, identity, fill
+
+
+def _fill_day_manifest(rows) -> dict:
+    by_day = defaultdict(list)
+    for at, identity, payload_digest in rows:
+        by_day[at[:10]].append((at, identity, payload_digest))
+    return {day: digest(sorted(records)) for day, records in by_day.items()}
 
 
 def _now() -> str:
@@ -478,8 +533,23 @@ class RunStore:
                     (run_id, kind, seq, payload.get("trade_id") if kind == "trades" else None, encode(payload))
                     for seq, payload in enumerate(result.get(kind, ()))
                 ))
+            self._index_native_fills(db, run_id, result_digest, result["report"])
             _record_event(db, row)
         return True
+
+    @staticmethod
+    def _index_native_fills(db, run_id, result_digest, report):
+        by_contract = defaultdict(list)
+
+        def records():
+            for contract, at, identity, fill in _fill_index(report):
+                payload_digest = digest(fill)
+                by_contract[contract].append((at, identity, payload_digest))
+                yield run_id, contract, at, identity, encode(fill), payload_digest
+
+        db.executemany("INSERT INTO bt_native_fills VALUES (?,?,?,?,?,?)", records())
+        manifest = {contract: _fill_day_manifest(rows) for contract, rows in by_contract.items()}
+        db.execute("INSERT INTO bt_native_fill_index VALUES (?,?,?)", (run_id, result_digest, encode(manifest)))
 
     def events(self, run_id: str) -> dict:
         with self.connection() as db:
@@ -532,6 +602,77 @@ class RunStore:
         with self.connection() as db:
             row = self._succeeded(db, run_id)
             return json.loads(row["report"])
+
+    def native_fills(self, run_id: str, contract: str, after: datetime, through: datetime,
+                     offset: int, limit: int) -> dict:
+        """Read (after, through] by physical contract from an immutable Run."""
+        if (not _PHYSICAL_CONTRACT.fullmatch(contract)
+                or after.utcoffset() is None or through.utcoffset() is None
+                or not timedelta(0) < through - after <= timedelta(days=31)):
+            raise BacktestError("BACKTEST_FILL_WINDOW_INVALID")
+        start_key, end_key = _fill_time_key(after), _fill_time_key(through)
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT status,config,snapshot,result_digest FROM bt_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+            if row["status"] != "SUCCEEDED":
+                raise BacktestError("BACKTEST_RESULT_UNAVAILABLE")
+            config, snapshot = json.loads(row["config"]), json.loads(row["snapshot"])
+            if config["contract_selection"] == "physical" and contract != config["contract"]:
+                raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH")
+            manifest = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bt_native_fill_index'"
+            ).fetchone() and db.execute(
+                "SELECT result_digest,manifest FROM bt_native_fill_index WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if manifest:
+                if manifest["result_digest"] != row["result_digest"]:
+                    raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                expected = {
+                    day: checksum for day, checksum in json.loads(manifest["manifest"]).get(contract, {}).items()
+                    if start_key[:10] <= day <= end_key[:10]
+                }
+                keys = db.execute(
+                    "SELECT at,fill_id,payload_digest FROM bt_native_fills WHERE run_id=? AND contract=? AND at>=? AND at<=?",
+                    (run_id, contract, start_key[:10], end_key[:10] + "T23:59:59.999999+00:00"),
+                )
+                if _fill_day_manifest(keys) != expected:
+                    raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                where = "FROM bt_native_fills WHERE run_id=? AND contract=? AND at>? AND at<=?"
+                params = (run_id, contract, start_key, end_key)
+                total = db.execute("SELECT COUNT(*) " + where, params).fetchone()[0]
+                items = []
+                for record in db.execute(
+                    "SELECT contract,at,fill_id,payload,payload_digest " + where + " ORDER BY at, fill_id LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                ):
+                    try:
+                        fill = json.loads(record["payload"])
+                    except ValueError:
+                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
+                    if (digest(fill) != record["payload_digest"]
+                            or _native_fill_key(fill) != (record["contract"], record["at"], record["fill_id"])):
+                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                    items.append(fill)
+            else:
+                # Archived Runs predate the index. Integrity-check the original publication.
+                artifact = self._artifact(db, self._succeeded(db, run_id))
+                if digest(artifact) != row["result_digest"]:
+                    raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
+                matches = sorted(
+                    (at, identity, fill) for owner, at, identity, fill in _fill_index(artifact["report"])
+                    if owner == contract and start_key < at <= end_key
+                )
+                total = len(matches)
+                items = [fill for _, _, fill in matches[offset:offset + limit]]
+        return {
+            "run_id": run_id, "contract": contract, "signal_frequency": config["signal_frequency"],
+            "data_revision": snapshot["data_revision"], "input_sha256": snapshot["input_sha256"],
+            "result_digest": row["result_digest"], "after": after.isoformat(), "through": through.isoformat(),
+            "items": items, "total": total,
+        }
 
     def research_publication(self, run_id: str) -> dict:
         """Read one intact immutable Run and its source identity in the same transaction."""
