@@ -7,7 +7,7 @@ type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'even
 type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
   qualification: string; formula_version: string; start: string; end: string }
 type Task = { id: string; status: string; reason?: string; started_at?: string;
-  request: { source: { kind: Kind; run_id?: string }; followup?: Followup }; result?: Analysis }
+  request: { source: { kind: Kind; run_id?: string; grouping?: string }; followup?: Followup }; result?: Analysis }
 type Analysis = {
   source: Record<string, string>
   question?: string
@@ -275,6 +275,12 @@ watch(() => [route.query.mode, route.query.run, route.query.case, route.params.t
   if (mode.value === 'backtest') runId.value = typeof run === 'string' ? run : ''
   if (mode.value === 'case') caseId.value = typeof caseKey === 'string' ? caseKey : ''
 }, { immediate: true })
+watch([() => route.query.mode, () => route.query.run, () => route.params.taskId, recent], ([kind, run, taskId, tasks]) => {
+  if (kind !== 'backtest' || typeof run !== 'string' || !run || taskId) return
+  const match = tasks.find(task => task.status === 'SUCCEEDED' && task.request.source.kind === 'backtest'
+    && task.request.source.run_id === run && !task.request.source.grouping)
+  if (match) void router.replace({ name: 'statistics-research', params: { taskId: match.id } })
+})
 watch(() => route.params.taskId, async (value) => {
   const id = typeof value === 'string' ? value : ''
   active.value = undefined
@@ -541,7 +547,11 @@ async function cancel() {
             <p>共 {{ sampleTotal }} 条<span v-if="month"> · {{ month }}</span></p>
             <table v-if="sampleRows.length">
               <thead><tr><th v-for="[key, label] in columns" :key="key">{{ label }}</th></tr></thead>
-              <tbody><tr v-for="(row, index) in sampleRows" :key="index"><td v-for="[key] in columns" :key="key">{{ show(row[key]) }}</td></tr></tbody>
+              <tbody><tr v-for="(row, index) in sampleRows" :key="index"><td v-for="[key] in columns" :key="key">
+                <RouterLink v-if="key === 'trade_id' && typeof row.trade_id === 'string' && result.source.kind === 'backtest' && result.source.run_id"
+                  :to="{ name: 'backtests', params: { runId: result.source.run_id }, query: { trade: row.trade_id } }">{{ row.trade_id }}</RouterLink>
+                <template v-else>{{ show(row[key]) }}</template>
+              </td></tr></tbody>
             </table>
             <div v-if="sampleTotal > 20" class="controls">
               <button :disabled="!sampleOffset" @click="loadSamples(active, sampleOffset - 20)">上一页证据</button>
