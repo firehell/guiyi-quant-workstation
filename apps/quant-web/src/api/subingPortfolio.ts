@@ -10,6 +10,7 @@ export interface SubingPortfolioContract {
 export interface SubingPortfolioStatus {
   run_id: string | null
   status: string
+  sequence?: number | null
   worker_at?: string
   worker_code?: string | null
   observed_at?: string | null

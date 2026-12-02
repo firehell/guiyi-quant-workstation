@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
 from itertools import groupby
 from typing import Iterable, Iterator
 from zoneinfo import ZoneInfo
@@ -29,12 +30,13 @@ from app.market_data.catalog import (
     MainMapFact,
     MarketCatalog,
 )
-from app.market_data.aggregation import SessionWindow
+from app.market_data.aggregation import SessionWindow, bucket_window_for_bar, expected_intraday_ends
 from app.market_data.domain import (
     ActualDominantRecentBarsQuery,
     ActualDominantTradingDayQuery,
     BarFrequency,
     CanonicalBar,
+    canonical_bar_source_sha256,
     ContractTradingDayQuery,
     DatasetKey,
     DatasetKind,
@@ -187,6 +189,49 @@ class MarketDataService:
             "partitions": proofs,
         }
 
+
+    def contract_hour_coverage(
+        self, *, symbol: str, contract: str, trading_day: date, endpoint: datetime,
+        minute_input: bool = False, as_of: datetime | None = None,
+    ) -> dict:
+        """Diagnose the published minutes of one physical Session bucket."""
+        windows = self.session_windows(symbol=symbol, trading_day=trading_day)
+        matching = [window for window in windows if window.start < endpoint <= window.end]
+        if len(matching) != 1 or endpoint.second or endpoint.microsecond:
+            raise MarketDataError("SESSION_WINDOW_UNPROVEN")
+        bucket = bucket_window_for_bar(matching[0], BarFrequency.H1, endpoint)
+        if not minute_input and bucket.end != endpoint:
+            raise MarketDataError("HOUR_ENDPOINT_NOT_EXPECTED")
+        if as_of is not None and bucket.end > as_of:
+            raise MarketDataError("HOUR_WINDOW_NOT_COMPLETED")
+        expected_hours = self.expected_contract_replay_endpoints(
+            symbol=symbol, contract=contract, trading_day=trading_day, since=trading_day,
+            cutoff=bucket.end, frequency=BarFrequency.H1,
+        )
+        if (bucket.end, trading_day) not in expected_hours:
+            raise MarketDataError("HOUR_ENDPOINT_NOT_EXPECTED")
+        expected = expected_intraday_ends((bucket,), BarFrequency.M1)
+        key = DatasetKey(DatasetKind.CONTRACT, symbol, contract, BarFrequency.M1)
+        partitions = self.catalog.partitions(key, bucket.start, bucket.end)
+        present = {}
+        for partition in partitions:
+            for bar in self._partition_bars(partition):
+                if bucket.start < bar.bar_end <= bucket.end:
+                    if (bar.trading_day != trading_day or bar.bar_end not in expected
+                            or bar.bar_end in present):
+                        raise MarketDataError("BAR_IDENTITY_CONFLICT")
+                    present[bar.bar_end] = canonical_bar_source_sha256(bar)
+        missing = [point for point in expected if point not in present]
+        return {
+            "symbol": symbol, "contract": contract, "trading_day": trading_day,
+            "frequency": "60m", "start": bucket.start, "end": bucket.end,
+            "source": "canonical_1m",
+            "window_input_sha256": sha256("".join(present[t] for t in sorted(present)).encode()).hexdigest(),
+            "expected": expected, "verified": sorted(present), "missing": missing if partitions else [],
+            "first_missing": missing[0] if missing and partitions else None,
+            "partition_available": bool(partitions),
+            "status": ("partition_unavailable" if not partitions else "incomplete" if missing else "complete"),
+        }
 
     def contract_lifecycle_start(self, *, symbol: str, contract: str) -> date:
         """Expose the Catalog physical listing boundary without reading Bar files."""

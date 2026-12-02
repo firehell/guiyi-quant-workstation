@@ -95,6 +95,45 @@ def market_home_overview(
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
 
 
+@router.get("/contract-hour-coverage")
+def contract_hour_coverage(
+    request: Request,
+    trading_day: date,
+    endpoint: str,
+    symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
+    contract: Annotated[str, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")],
+    endpoint_kind: Literal["hour", "minute"] = "hour",
+    observed_at: str | None = None,
+    session: Session = Depends(get_db),
+) -> dict:
+    try:
+        at = parse_rfc3339_instant(endpoint, field="endpoint")
+        cutoff = getattr(request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
+        observed = parse_rfc3339_instant(observed_at, field="observed_at") if observed_at else None
+        if at > cutoff or (observed is not None and observed > cutoff):
+            raise HTTPException(422, detail={"code": "ENDPOINT_AFTER_CUTOFF"})
+        with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=15):
+            result = build_market_data_service(snapshot).contract_hour_coverage(
+                symbol=symbol, contract=contract, trading_day=trading_day, endpoint=at,
+                minute_input=endpoint_kind == "minute", as_of=cutoff,
+            )
+            if getattr(request.state, "candidate_preview_as_of", None) is None:
+                from app.reference_trading.repository import RepositoryConflict
+                from app.reference_trading.source_revisions import hour_revision_history
+                try:
+                    result["hour_observations"] = hour_revision_history(
+                        snapshot, symbol=symbol, contract=contract, trading_day=trading_day,
+                        endpoint=result["end"], observed_at=observed,
+                    )
+                except RepositoryConflict:
+                    result["observation_issue"] = "SOURCE_REVISION_PROOF_UNVERIFIED"
+            return result
+    except ContractError as exc:
+        raise HTTPException(422, detail={"code": exc.code}) from None
+    except (MarketDataError, CatalogError, AggregationError, SessionClockError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+
+
 @router.get("/minute-session")
 def market_minute_session(
     request: Request,
