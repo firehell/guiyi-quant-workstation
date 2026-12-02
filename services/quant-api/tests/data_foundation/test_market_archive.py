@@ -132,6 +132,43 @@ def test_web_selection_reads_only_the_latest_committed_historical_reference(monk
     assert result["cutoff"] == fixtures.AT
     assert result["through"] == "2026-09-19"
 
+    from app.reference_trading.query import HistoricalReferenceQuery
+    from app.reference_trading.snapshot_observations import observed_snapshots, record_observation
+    from tests.reference_trading.test_repository_snapshots import _close_batch
+
+    record_observation(factory, result)
+    build_at = datetime.now(UTC)
+    record_observation(factory, result)
+    token, _ = repository.load_checkpoint(stream.stream_id, revision)
+    closed = repository.commit_batch(token, _close_batch(repository, stream, revision, manifest, token))
+    later = latest_reference("rb", "trend", "1d", session_factory=factory)
+    record_observation(factory, later)
+    history = observed_snapshots(factory, stream.stream_id, build_at, build_at)
+    assert [item["seq"] for item in history] == [opened.seq]
+    boundary = history[0]["observed_at"]
+    assert observed_snapshots(factory, stream.stream_id, boundary, boundary) == []
+    assert [item["seq"] for item in observed_snapshots(factory, stream.stream_id, build_at, datetime.now(UTC))] == [
+        opened.seq, closed.seq]
+    reader = HistoricalReferenceQuery(factory, market_scope=True)
+    old = history[0]
+    encoded = reader.observed_history_token(stream.stream_id, revision, old["seq"], end=DAY, cutoff=old["cutoff"])
+    assert encoded and old["seq"] != later["seq"]
+    token, _ = repository.load_checkpoint(stream.stream_id, revision)
+    second = repository.create_revision(stream.stream_id, token.row_version, fixtures._digest(manifest))
+    root = fixtures.sha256(b"next seed").hexdigest()
+    repository.stage_seed_chunk(second, fixtures.SeedChunk("seed", 0, 1, root, "next seed"))
+    checkpoint = fixtures.AdapterCheckpoint(fixtures.seed_replay_state(), stream=stream,
+                                            reference_state=fixtures.ReferenceState.flat(stream))
+    seed2 = repository.seal_seed(second, manifest, checkpoint, "newow_product_replay_v1")
+    repository.commit_batch(seed2, fixtures._open_batch(stream, second, manifest, seed2))
+    token2, _ = repository.load_checkpoint(stream.stream_id, second)
+    repository.publish_revision(stream.stream_id, second, token2.row_version, fixtures._digest(manifest))
+    record_observation(factory, latest_reference("rb", "trend", "1d", session_factory=factory))
+    assert reader.observed_history_token(stream.stream_id, revision, old["seq"], end=DAY, cutoff=old["cutoff"]) == encoded
+    assert observed_snapshots(factory, stream.stream_id, build_at, build_at)[0]["revision_id"] == revision
+    now = datetime.now(UTC)
+    assert observed_snapshots(factory, stream.stream_id, now, now)[0]["revision_id"] == second
+
 
 def test_reference_routes_use_the_requests_bound_sandbox_factory(tmp_path, monkeypatch):
     from fastapi import FastAPI

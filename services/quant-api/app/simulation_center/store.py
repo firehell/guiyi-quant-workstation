@@ -1,5 +1,6 @@
 """Account-isolated PostgreSQL persistence and read-only workstation queries."""
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -7,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import re
 
 import psycopg
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -59,14 +61,17 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
         reader.read_only = True
         reader_identity = reader.execute(identity_sql).fetchone()
         for table in ("accounts", "readbacks", "fills"):
-            columns = {"accounts": ("alias", "deployment", "status", "status_at"),
+            columns = {"accounts": ("alias", "deployment", "status", "status_at", "last_readback_failure"),
                        "readbacks": ("alias", "observed_at", "facts"),
                        "fills": ("alias", "native_id", "occurred_at", "facts")}[table]
             qualified = f"guiyi_simulation.{table}"
-            allowed = reader.execute("""SELECT bool_and(has_column_privilege(%s, name, 'SELECT')) AS readable,
+            allowed = reader.execute("""SELECT bool_and(COALESCE(has_column_privilege(%s, attribute.attnum, 'SELECT'), false)) AS readable,
                 NOT (has_any_column_privilege(%s, 'INSERT, UPDATE') OR
                      has_table_privilege(%s, 'DELETE, TRUNCATE, TRIGGER')) AS readonly
-                FROM unnest(%s::text[]) AS name""", (qualified, qualified, qualified, list(columns))).fetchone()
+                FROM unnest(%s::text[]) AS name LEFT JOIN pg_attribute attribute
+                  ON attribute.attrelid = %s::regclass AND attribute.attname = name
+                  AND attribute.attnum > 0 AND NOT attribute.attisdropped""",
+                (qualified, qualified, qualified, list(columns), qualified)).fetchone()
             if not allowed or not allowed["readable"] or not allowed["readonly"]:
                 raise ReadbackError("SIMULATION_READER_GRANTS_UNPROVEN")
     with connect(dsn) as conn:
@@ -95,7 +100,7 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
             has_column_privilege(attrelid, attnum, 'INSERT') AS can_insert
             FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
               AND attnum > 0 AND NOT attisdropped""").fetchall()
-        if ({item["attname"] for item in account_columns if item["can_update"]} != {"status", "status_at"}
+        if ({item["attname"] for item in account_columns if item["can_update"]} != {"status", "status_at", "last_readback_failure"}
                 or any(item["can_insert"] for item in account_columns)
                 or any(conn.execute("SELECT has_any_column_privilege(%s, 'UPDATE') AS allowed",
                                     (f"guiyi_simulation.{table}",)).fetchone()["allowed"]
@@ -141,6 +146,13 @@ class Writer:
             self.connection.execute(
                 """UPDATE guiyi_simulation.accounts SET status = %s, status_at = clock_timestamp()
                    WHERE alias = %s""", (status, self.alias))
+
+    def failed_readback(self, failure: dict):
+        with self.connection.transaction():
+            self.connection.execute(
+                """UPDATE guiyi_simulation.accounts SET status = 'READBACK_FAILED',
+                   status_at = clock_timestamp(), last_readback_failure = %s WHERE alias = %s""",
+                (Jsonb(failure), self.alias))
 
     def publish(self, *snapshots: dict):
         """Persist one round or a verified pair with their immutable fills atomically."""
@@ -193,10 +205,16 @@ def check_order_prefix(previous: dict, current: dict):
 
 
 def _accounts(conn, now):
+    diagnostic = conn.execute("""SELECT EXISTS (
+        SELECT 1 FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
+        AND attname = 'last_readback_failure' AND attnum > 0 AND NOT attisdropped
+    ) AS present""").fetchone()
+    failure = sql.SQL("a.last_readback_failure" if diagnostic["present"] else "NULL::jsonb")
     rows = conn.execute(
-        """SELECT a.alias, a.deployment, a.status, a.status_at,
+        sql.SQL("""SELECT a.alias, a.deployment, a.status, a.status_at,
+                  {} AS last_readback_failure,
                   (SELECT max(observed_at) FROM guiyi_simulation.readbacks r WHERE r.alias = a.alias) AS observed_at
-           FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128"""
+           FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128""").format(failure)
     ).fetchall()
     return [
         {**row, "status": "STALE" if row["status"] != "REGISTERED" and now - row["status_at"] > MAX_READ_AGE
@@ -259,3 +277,33 @@ def read_committed_fills(dsn: str, trading_day: str, alias: str | None, native_i
             ORDER BY occurred_at, native_id LIMIT 201
         """, (alias, trading_day + ":", trading_day + ";", native_id, native_id)).fetchall()
         return accounts, sampled is not None, [fill["facts"] for fill in fills]
+
+
+def read_sample(dsn: str, alias: str, observed_at: datetime):
+    """Only expose facts from the requested committed native query round."""
+    with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = conn.execute("""
+            SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s AND observed_at=%s
+        """, (alias, observed_at)).fetchone()
+    if row is None:
+        raise LookupError("SIMULATION_SAMPLE_NOT_FOUND")
+    sample = row["facts"]
+    if (datetime.fromisoformat(sample["observed_at"]) != observed_at
+            or not isinstance(sample.get("account"), dict) or "equity" not in sample["account"]
+            or not all(isinstance(sample.get(k), list) for k in ("orders", "fills", "positions"))
+            or type(sample.get("generation")) is not int):
+        raise ReadbackError("SIMULATION_SAMPLE_UNVERIFIED")
+    orders = {row["id"]: row for row in sample["orders"]}
+    fill_ids = set()
+    quantities = Counter()
+    for fill in sample["fills"]:
+        order = orders.get(fill["order_id"])
+        if (order is None or fill["id"] in fill_ids or type(fill["quantity"]) is not int
+                or fill["quantity"] <= 0 or any(order[k] != fill[k] for k in ("contract", "direction", "offset"))):
+            raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
+        fill_ids.add(fill["id"])
+        quantities[order["id"]] += fill["quantity"]
+    if len(orders) != len(sample["orders"]) or any(o["filled"] != quantities[o["id"]] for o in orders.values()):
+        raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
+    return {"source": SOURCE, "alias": alias, "sample": sample}

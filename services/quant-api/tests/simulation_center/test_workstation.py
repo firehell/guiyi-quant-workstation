@@ -5,13 +5,14 @@ import os
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import psycopg
 import pytest
 
 from app.api.simulation_center import router
 from app.simulation_center.config import ObserverConfig, SIMNOW_FIRST_FRONT, read_config
 from app.simulation_center.facts import normalize
 from app.simulation_center.readback import ReadbackError
-from app.simulation_center.store import Writer, connect, read_workstation, register_account
+from app.simulation_center.store import Writer, _accounts, connect, read_workstation, register_account
 from guiyi_quant.simnow_execution.credentials import Credentials, fingerprint_for
 from test_facts import sample
 
@@ -23,7 +24,7 @@ def test_api_is_read_only_and_distinguishes_unconfigured(monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/v1/simulations")
         assert (response.status_code, response.json()["status"]) == (200, "NOT_CONFIGURED")
-        assert response.json()["version"] == "0.1.2"
+        assert response.json()["version"] == "0.1.3"
         assert response.json()["readback"] is None
         assert client.post("/api/v1/simulations", json={}).status_code == 405
         assert client.get("/api/v1/simulations?account=../unsafe").status_code == 422
@@ -73,6 +74,41 @@ def test_observer_reads_matching_first_account_from_keychain(tmp_path, monkeypat
     with pytest.raises(ValueError, match="SIMNOW_CONFIGURATION_INVALID"):
         read_config(config_file)
     assert requested == [account]
+
+
+@pytest.mark.isolated_postgresql
+def test_column_scoped_account_reader_across_diagnostic_migration():
+    dsn = os.getenv("GUIYI_SIMULATION_ISOLATED_TEST_DSN")
+    if not dsn:
+        pytest.skip("isolated Simulation Center PostgreSQL required")
+    with connect(dsn) as conn, conn.transaction(force_rollback=True):
+        conn.execute("CREATE ROLE scoped_account_reader")
+        conn.execute("GRANT USAGE ON SCHEMA guiyi_simulation TO scoped_account_reader")
+        conn.execute("GRANT SELECT (alias, observed_at) ON guiyi_simulation.readbacks TO scoped_account_reader")
+        conn.execute("""GRANT SELECT (alias, deployment, status, status_at)
+                        ON guiyi_simulation.accounts TO scoped_account_reader""")
+        conn.execute("""INSERT INTO guiyi_simulation.accounts (alias, native_key)
+                        VALUES ('scoped-account', 'fixture-key')""")
+        conn.execute("ALTER TABLE guiyi_simulation.accounts DROP COLUMN last_readback_failure")
+
+        def selected():
+            return next(row for row in _accounts(conn, datetime.now(UTC)) if row["alias"] == "scoped-account")
+
+        conn.execute("SET LOCAL ROLE scoped_account_reader")
+        assert selected()["last_readback_failure"] is None
+        conn.execute("RESET ROLE")
+        conn.execute("ALTER TABLE guiyi_simulation.accounts ADD COLUMN last_readback_failure jsonb")
+        conn.execute("SET LOCAL ROLE scoped_account_reader")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            selected()
+        conn.execute("RESET ROLE")
+        conn.execute("GRANT SELECT (last_readback_failure) ON guiyi_simulation.accounts TO scoped_account_reader")
+        conn.execute("""UPDATE guiyi_simulation.accounts SET last_readback_failure = '{"code":"INCOMPLETE"}'
+                        WHERE alias = 'scoped-account'""")
+        conn.execute("SET LOCAL ROLE scoped_account_reader")
+        assert selected()["last_readback_failure"] == {"code": "INCOMPLETE"}
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            conn.execute("SELECT native_key FROM guiyi_simulation.accounts")
 
 
 @pytest.mark.isolated_postgresql
@@ -147,11 +183,14 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
                        "observed_at": (observed + timedelta(seconds=2)).isoformat()}
         with pytest.raises(ReadbackError, match="RETAINED_FILL_CONFLICT"):
             writer.publish(conflicting)
-        writer.status("READBACK_FAILED")
+        failure = {"generation": 2, "failed_at": (observed + timedelta(seconds=3)).isoformat(),
+                   "missing_sections": ["fills"], "reason": "NATIVE_QUERY_TIMEOUT"}
+        writer.failed_readback(failure)
         other.status("STOPPED")
         current = read_workstation(dsn, "case-a", None)
         assert current["readback"]["observed_at"] == duplicate["observed_at"]
         assert current["accounts"][0]["status"] == "READBACK_FAILED"
+        assert current["accounts"][0]["last_readback_failure"] == failure
         assert len(current["equity"]) == 2
 
     with pytest.raises(ReadbackError, match="ACCOUNT_BINDING_CONFLICT"):
@@ -165,8 +204,14 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
     app.include_router(router)
     with TestClient(app) as client:
         result = client.get("/api/v1/simulations?account=case-a").json()
-        assert result["version"] == "0.1.2"
+        assert result["version"] == "0.1.3"
         assert result["source"] == "SIMNOW_CTP"
+        url = "/api/v1/simulations/samples/"
+        params = {"observed_at": original["observed_at"]}
+        exact = client.get(url + "case-a", params=params)
+        assert exact.status_code == 200 and exact.json()["sample"] == original
+        assert client.get(url + "case-b", params=params).status_code == 404
+        assert client.get(url + "case-a", params={"observed_at": "2026-01-01T00:00:00"}).status_code == 422
         assert result["readback"]["account"]["equity"] == "100.01"
         assert "INV" not in str(result) and "fixture-pass" not in str(result)
         assert client.get("/api/v1/simulations?account=missing").status_code == 404

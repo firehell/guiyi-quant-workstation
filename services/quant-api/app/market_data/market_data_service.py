@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
 from itertools import groupby
 from typing import Iterable, Iterator
 from zoneinfo import ZoneInfo
@@ -29,12 +30,13 @@ from app.market_data.catalog import (
     MainMapFact,
     MarketCatalog,
 )
-from app.market_data.aggregation import SessionWindow
+from app.market_data.aggregation import SessionWindow, bucket_window_for_bar, expected_intraday_ends
 from app.market_data.domain import (
     ActualDominantRecentBarsQuery,
     ActualDominantTradingDayQuery,
     BarFrequency,
     CanonicalBar,
+    canonical_bar_source_sha256,
     ContractTradingDayQuery,
     DatasetKey,
     DatasetKind,
@@ -187,6 +189,49 @@ class MarketDataService:
             "partitions": proofs,
         }
 
+
+    def contract_hour_coverage(
+        self, *, symbol: str, contract: str, trading_day: date, endpoint: datetime,
+        minute_input: bool = False, as_of: datetime | None = None,
+    ) -> dict:
+        """Diagnose the published minutes of one physical Session bucket."""
+        windows = self.session_windows(symbol=symbol, trading_day=trading_day)
+        matching = [window for window in windows if window.start < endpoint <= window.end]
+        if len(matching) != 1 or endpoint.second or endpoint.microsecond:
+            raise MarketDataError("SESSION_WINDOW_UNPROVEN")
+        bucket = bucket_window_for_bar(matching[0], BarFrequency.H1, endpoint)
+        if not minute_input and bucket.end != endpoint:
+            raise MarketDataError("HOUR_ENDPOINT_NOT_EXPECTED")
+        if as_of is not None and bucket.end > as_of:
+            raise MarketDataError("HOUR_WINDOW_NOT_COMPLETED")
+        expected_hours = self.expected_contract_replay_endpoints(
+            symbol=symbol, contract=contract, trading_day=trading_day, since=trading_day,
+            cutoff=bucket.end, frequency=BarFrequency.H1,
+        )
+        if (bucket.end, trading_day) not in expected_hours:
+            raise MarketDataError("HOUR_ENDPOINT_NOT_EXPECTED")
+        expected = expected_intraday_ends((bucket,), BarFrequency.M1)
+        key = DatasetKey(DatasetKind.CONTRACT, symbol, contract, BarFrequency.M1)
+        partitions = self.catalog.partitions(key, bucket.start, bucket.end)
+        present = {}
+        for partition in partitions:
+            for bar in self._partition_bars(partition):
+                if bucket.start < bar.bar_end <= bucket.end:
+                    if (bar.trading_day != trading_day or bar.bar_end not in expected
+                            or bar.bar_end in present):
+                        raise MarketDataError("BAR_IDENTITY_CONFLICT")
+                    present[bar.bar_end] = canonical_bar_source_sha256(bar)
+        missing = [point for point in expected if point not in present]
+        return {
+            "symbol": symbol, "contract": contract, "trading_day": trading_day,
+            "frequency": "60m", "start": bucket.start, "end": bucket.end,
+            "source": "canonical_1m",
+            "window_input_sha256": sha256("".join(present[t] for t in sorted(present)).encode()).hexdigest(),
+            "expected": expected, "verified": sorted(present), "missing": missing if partitions else [],
+            "first_missing": missing[0] if missing and partitions else None,
+            "partition_available": bool(partitions),
+            "status": ("partition_unavailable" if not partitions else "incomplete" if missing else "complete"),
+        }
 
     def contract_lifecycle_start(self, *, symbol: str, contract: str) -> date:
         """Expose the Catalog physical listing boundary without reading Bar files."""
@@ -759,10 +804,36 @@ class MarketDataService:
                 raise MarketDataError("SOURCE_QUALITY_SCOPE_INVALID") from exc
         else:
             policy = None
+        before = None
+        daily_partitions = None
+        if normalized is BarFrequency.D1:
+            # The receipt clock may precede newer Canonical D1 publication.
+            # A bounded page must still prove every intervening session. Keep
+            # the normal latest-page semantics beyond the published tail.
+            try:
+                assert_not_retired(symbol)
+                daily_partitions = self.catalog.contract_partitions_before(symbol, normalized, None)
+            except ProductRetiredError as exc:
+                raise MarketDataError("PRODUCT_RETIRED") from exc
+            except CatalogError as exc:
+                raise MarketDataError(exc.code) from exc
+            cutoff = as_of.astimezone(UTC)
+            starts_before_cutoff = False
+            for row in daily_partitions:
+                start = row.source_coverage_start or row.coverage_start
+                end = row.source_coverage_end or row.coverage_end
+                if start is None or end is None or end < start:
+                    raise MarketDataError("PARTITION_INTEGRITY_INVALID")
+                starts_before_cutoff |= start <= cutoff
+                if end > cutoff:
+                    # Page cursors exclude themselves; as_of includes the completed bar.
+                    before = cutoff + timedelta(microseconds=1)
+            if before is not None and not starts_before_cutoff:
+                raise MarketDataError("AUTHORITATIVE_ENDPOINT_UNAVAILABLE")
         page_error = None
         try:
             page = self.query_page(SeriesPageQuery(
-                SeriesKind.ACTUAL_DOMINANT, symbol, normalized, before=None, limit=1,
+                SeriesKind.ACTUAL_DOMINANT, symbol, normalized, before=before, limit=1,
             ))
             price = page.bars[-1] if page.bars else None
             if price is not None and price.bar_end > as_of.astimezone(UTC):
@@ -785,9 +856,11 @@ class MarketDataService:
             raise MarketDataError("SOURCE_QUALITY_SCOPE_INVALID")
 
         try:
-            partitions = self.catalog.contract_partitions_before(
-                symbol, BarFrequency.D1, as_of.astimezone(UTC) + timedelta(microseconds=1),
-            )
+            partitions = daily_partitions
+            if partitions is None:
+                partitions = self.catalog.contract_partitions_before(
+                    symbol, BarFrequency.D1, as_of.astimezone(UTC) + timedelta(microseconds=1),
+                )
         except CatalogError as exc:
             raise MarketDataError(exc.code) from exc
         candidates = sorted(

@@ -5,45 +5,46 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestChart from './BacktestChart.vue'
 import { diagnosticLabel, displayValue, replayMarkerLabel, statusLabel } from './backtestDisplay'
 
-const props = defineProps<{ run: Run; trade: Trade }>()
+const props = defineProps<{ run: Run; trade?: Trade; tradeId?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const replay = shallowRef<Replay>()
 const error = ref('')
 const trade = computed(() => replay.value?.trade ?? props.trade)
-const markedAt = computed(() => trade.value.marked_at ?? trade.value.valuation_at)
+const markedAt = computed(() => trade.value?.marked_at ?? trade.value?.valuation_at)
 const legs = computed(() => (replay.value?.native_fills ?? []).map(fill => ({
   fill, attempt: replay.value?.attempts?.find(attempt => attempt.signal_id === fill.signal_id),
 })))
 const fillsById = computed(() => new Map(legs.value.map(({ fill }) => [fill.native_trade_id, fill])))
 const nativeIds = computed(() => new Set([
-  trade.value.native_entry_id, trade.value.native_exit_id, ...(trade.value.native_entry_ids ?? []),
-  ...(trade.value.native_exit_ids ?? []), ...fillsById.value.keys(),
+  trade.value?.native_entry_id, trade.value?.native_exit_id, ...(trade.value?.native_entry_ids ?? []),
+  ...(trade.value?.native_exit_ids ?? []), ...fillsById.value.keys(),
 ]))
 const signals = computed(() => new Set([
-  trade.value.entry_signal_id, trade.value.exit_signal_id, ...legs.value.map(({ fill }) => fill.signal_id),
+  trade.value?.entry_signal_id, trade.value?.exit_signal_id, ...legs.value.map(({ fill }) => fill.signal_id),
 ]))
 const markers = computed(() => (replay.value?.markers ?? []).map(marker => ({
   ...marker,
   quantity: marker.quantity ?? (marker.native_trade_id ? fillsById.value.get(marker.native_trade_id)?.quantity : undefined),
-  selected: marker.trade_id === trade.value.trade_id || (marker.native_trade_id
+  selected: marker.trade_id === trade.value?.trade_id || (marker.native_trade_id
     ? nativeIds.value.has(marker.native_trade_id) : Boolean(marker.signal_id && signals.value.has(marker.signal_id))),
 })))
 const fillMarkers = computed(() => markers.value.filter(marker => marker.selected && ['ENTRY', 'EXIT', 'VALUATION'].includes(marker.kind)))
 const positionEffects: Record<string, string> = { OPEN: '开仓', CLOSE: '平仓', CLOSE_TODAY: '平今' }
 
-watch([() => props.run.run_id, () => props.trade.trade_id], async (_, __, onCleanup) => {
+watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], async ([, id], __, onCleanup) => {
   replay.value = undefined
   error.value = ''
   const { run, trade: selected } = props
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   try {
-    const value = await readReplay(run.run_id, selected.trade_id, controller.signal)
+    if (!id) throw new Error('BACKTEST_TRADE_NOT_FOUND')
+    const value = await readReplay(run.run_id, id, controller.signal)
     if (controller.signal.aborted) return
     const snapshotRevision = run.snapshot?.data_revision
     const inputHash = run.snapshot?.input_sha256
-    if (value.run_id !== run.run_id || value.trade?.trade_id !== selected.trade_id
-      || value.trade.contract !== selected.contract || value.contract !== selected.contract
+    if (value.run_id !== run.run_id || value.trade?.trade_id !== id
+      || value.trade.contract !== (selected?.contract ?? run.config.contract) || value.contract !== value.trade.contract
       || value.frequency !== run.config.signal_frequency
       || (value.available && !value.revision) || (snapshotRevision && value.revision !== snapshotRevision)
       || (inputHash && value.input_sha256 !== inputHash)) {
@@ -60,7 +61,7 @@ watch([() => props.run.run_id, () => props.trade.trade_id], async (_, __, onClea
 <template>
   <section class="bt-replay" aria-labelledby="trade-replay-heading">
     <div class="bt-panel-header">
-      <h3 id="trade-replay-heading">逐笔回放 · {{ trade.contract }} · {{ trade.direction }}</h3>
+      <h3 id="trade-replay-heading">逐笔回放 · {{ trade?.contract ?? run.config.contract }} · {{ trade?.direction }}</h3>
       <button type="button" class="bt-button" @click="emit('close')">关闭回放</button>
     </div>
     <p v-if="error" class="bt-alert" role="alert">{{ diagnosticLabel(error) }}</p>
@@ -79,7 +80,7 @@ watch([() => props.run.run_id, () => props.trade.trade_id], async (_, __, onClea
       </template>
       <p v-else role="status" class="bt-note">{{ replay.reason ? diagnosticLabel(replay.reason) : '原修订的归档图窗不可重建' }}</p>
     </template>
-    <dl class="bt-facts">
+    <dl v-if="trade" class="bt-facts">
       <dt>交易身份</dt><dd>{{ trade.trade_id }}</dd>
       <dt>状态</dt><dd>{{ statusLabel(trade.status) }}</dd>
       <dt>交易手数</dt><dd>{{ trade.quantity }} 手</dd>
@@ -103,7 +104,7 @@ watch([() => props.run.run_id, () => props.trade.trade_id], async (_, __, onClea
         <thead><tr><th>原生成交</th><th>原生委托身份</th><th>合约</th><th>手数</th><th>信号收线</th><th>信号可用</th><th>原生委托</th><th>建模成交</th><th>原生成交回调</th><th>价格 / 费用</th></tr></thead>
         <tbody><tr v-for="{ fill, attempt } in legs" :key="fill.native_trade_id">
           <td>{{ fill.native_trade_id }} · {{ positionEffects[fill.position_effect ?? ''] ?? displayValue(fill.position_effect) }}</td>
-          <td>{{ displayValue(fill.native_order_id) }}</td><td>{{ fill.contract ?? trade.contract }}</td>
+          <td>{{ displayValue(fill.native_order_id) }}</td><td>{{ fill.contract ?? trade?.contract }}</td>
           <td>{{ fill.quantity == null ? '—' : `${fill.quantity} 手` }}</td>
           <td>{{ displayValue(attempt?.signal_bar_end) }}</td><td>{{ displayValue(attempt?.signal_available_at) }}</td>
           <td>{{ displayValue(fill.native_order_at) }}</td><td>{{ displayValue(fill.modeled_fill_at) }}</td>

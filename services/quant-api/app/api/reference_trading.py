@@ -227,6 +227,19 @@ def newow_after_close_presentation(
     ))
 
 
+@router.get("/newow/trade-endpoint")
+def reference_trade_endpoint(
+    request: Request, stream_id: str = Query(..., max_length=96),
+    trade_id: str = Query(..., max_length=160), leg: str = Query(..., pattern="^(entry|exit)$"),
+    through: date = Query(...), cutoff: datetime = Query(...), snapshot: str = Query(..., max_length=2048),
+):
+    from app.market_data.newow.market_reference_after_close import saved_trade_endpoint
+
+    _keys(request, frozenset({"stream_id", "trade_id", "leg", "through", "cutoff", "snapshot"}))
+    return _run(lambda: saved_trade_endpoint(_reader(request), stream_id, snapshot=snapshot,
+                through=through, cutoff=cutoff, trade_id=trade_id, leg=leg))
+
+
 @router.get("/newow/after-close/section")
 def newow_after_close_section(request: Request, product: str, strategy: str, frequency: str,
                               section: str, component: str | None = None):

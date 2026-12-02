@@ -14,7 +14,7 @@ from app.api.backtest_center import get_store as get_backtest_store
 from app.api.local_write import require_workstation_origin
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import BacktestError, Key, RunConfig
-from app.backtest_center.experiments import FoldConfig, create_experiment, experiment_id_for_request
+from app.backtest_center.experiments import FoldConfig, create_experiment, experiment_id_for_request, read_experiment
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings
 from app.db.session import get_db
@@ -22,7 +22,7 @@ from app.market_data.domain import ContractError
 from app.market_data.market_data_service import MarketDataError
 from app.research_center import VERSION
 from app.research_center.advanced import (
-    create_request, event_input, panel_input, search_input, verified_search_owner, verified_task,
+    alignment_member_origin, alignment_request, owner_path, run_binding, create_request, event_input, panel_input, search_input, verified_search_owner, verified_task,
 )
 from app.research_center.assistant import assistant_input, check_report, followup_origin, local_model_config
 from app.research_center.inputs import ResearchError, backtest_input, comparison_differences, published_runs
@@ -42,6 +42,8 @@ class Input(BaseModel):
 
 
 class Backtest(Input):
+    alignment_origin: UUID | None = None
+    grouping: Literal["build_day_week"] | None = None
     kind: Literal["backtest"]
     run_id: Key
 
@@ -236,8 +238,25 @@ def samples(task_id: UUID, db: Database, offset: Offset = 0, limit: Limit = 50,
 
 def prepare(request, db, source):
     if isinstance(source, Backtest):
-        reader = RunStore.open_reader(Settings.local().path)
-        return backtest_input(reader.research_publication(source.run_id))
+        reader = RunStore.open_reader(owner_path(request))
+        publication = reader.research_publication(source.run_id)
+        analysis = backtest_input(publication)
+        if source.alignment_origin is not None:
+            if source.grouping != "build_day_week":
+                raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
+            parent = verified_task(Store(db), source.alignment_origin, "backtest")
+            db.rollback()
+            if not parent["result"].get("alignment") or not parent["result"]["source"].get("run_binding"):
+                raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
+            _, original_reader = verified_search_owner(request, parent["result"])
+            experiment_id = experiment_id_for_request(original_reader, experiment_request_key(parent))
+            experiment = read_experiment(original_reader, experiment_id) if experiment_id else None
+            analysis["alignment_origin"] = alignment_member_origin(parent, publication, experiment)
+        if source.grouping:
+            from app.research_center.trend_alignment import add_alignment
+            add_alignment(db, publication, analysis)
+            analysis["source"]["run_binding"] = run_binding(reader.path, publication)
+        return analysis
     if isinstance(source, Case):
         return journal_input(db, request, source.case_id)
     if isinstance(source, Fills):
@@ -257,6 +276,10 @@ def prepare(request, db, source):
 def submit(body: Task, db: Database, request: Request):
     store = Store(db)
     config = body.model_dump(mode="json", exclude={"id"})
+    if isinstance(body.source, Backtest) and body.source.alignment_origin is None:
+        config["source"].pop("alignment_origin")
+    if isinstance(body.source, Backtest) and body.source.grouping is None:
+        config["source"].pop("grouping")
     if body.followup is None:
         config.pop("followup")
     try:
@@ -303,10 +326,37 @@ def experiment_request_key(task):
     return "statistics-v02:" + digest([str(task["id"]), task["result_digest"], result["source"]["run_binding"]])
 
 
+class AlignmentHoldout(Input):
+    test_start: date
+    test_end: date
+
+
+@router.post("/tasks/{task_id}/alignment-experiment", dependencies=writes, status_code=202)
+def confirm_alignment_experiment(task_id: UUID, body: AlignmentHoldout, db: Database, request: Request):
+    try:
+        task = verified_task(Store(db), task_id, "backtest")
+        if not task["result"].get("alignment") or not task["result"]["source"].get("run_binding"):
+            raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
+        owner, reader = verified_search_owner(request, task["result"])
+        native = reader.research_publication(task["result"]["source"]["run_id"])
+        plan = alignment_request(task, native, body.test_start, body.test_end, experiment_request_key(task))
+        store = get_backtest_store(request)
+        if store.path != owner or store.read_only:
+            raise ResearchError("RESEARCH_BACKTEST_OWNER_UNAVAILABLE")
+        return create_experiment(store, plan)
+    except (*EVIDENCE_ERRORS, ValidationError, sqlite3.Error, SQLAlchemyError, OSError) as exc:
+        raise fail(exc) from None
+
+
 @router.get("/tasks/{task_id}/experiment")
 def find_experiment(task_id: UUID, db: Database, request: Request):
     try:
-        task = verified_task(Store(db), task_id, "search")
+        store = Store(db)
+        task = store.get(task_id)
+        kind = (task or {}).get("request", {}).get("source", {}).get("kind")
+        task = verified_task(store, task_id, "backtest" if kind == "backtest" else "search")
+        if kind == "backtest" and not (task["result"].get("alignment") and task["result"]["source"].get("run_binding")):
+            raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
         _, reader = verified_search_owner(request, task["result"])
         return {"experiment_id": experiment_id_for_request(reader, experiment_request_key(task))}
     except (*EVIDENCE_ERRORS, sqlite3.Error, SQLAlchemyError, OSError) as exc:

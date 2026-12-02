@@ -938,7 +938,9 @@ class MarketDataHistoricalInputReader:
             max((item.trading_day for item in shadow.bars), default=None))
         actions, dependencies = self._fusion_sources(request,shadow.dependency_manifest,
             source_manifests=source_manifests, source_integrity=shadow.source_integrity,
-            target_completed_through=shadow.completed_through, target_trading_day=target_day)
+            target_completed_through=shadow.completed_through, target_trading_day=target_day,
+            **({"read_weekly_window": self._read_newow} if request.identity.frequency == "1w"
+               and shadow.source_integrity is not None else {}))
         source_manifests.clear()
         oscillator_snapshot = None  # Release its large manifest before fusion projection.
         bars = None

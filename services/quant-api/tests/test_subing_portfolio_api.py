@@ -83,3 +83,27 @@ def test_history_exposes_only_current_scope(tmp_path, monkeypatch):
         registration["sha256"] = "0" * 64
         assert client.get("/api/v1/subing-portfolio/history").status_code == 503
     assert path.read_bytes() == data
+
+
+def test_historical_commit_requires_contiguous_anchored_journal(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    from app.subing_model.store import ModelStore, metadata, events
+
+    store = object.__new__(ModelStore)
+    store.engine = create_engine(f"sqlite:///{tmp_path / 'journal.db'}")
+    metadata.create_all(store.engine)
+    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
+    store.create("sample", {"kind": api.KIND, "policy": policy}, {})
+    for sequence in range(3):
+        store.append("sample", {"event_id": str(sequence), "day": "2026-11-17",
+                                "observed_at": "2026-11-17T09:30:00+08:00"}, {}, sequence)
+    monkeypatch.setattr(api, "ModelStore", lambda _: store)
+    monkeypatch.setattr(api, "read_private_settings_content", lambda _: b"test")
+    assert api.portfolio_commit("sample", 2)["event_id"] == "1"
+    with store.engine.begin() as connection:
+        connection.execute(events.delete().where(events.c.sequence == 1))
+    with pytest.raises(HTTPException) as error:
+        api.portfolio_commit("sample", 2)
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "PORTFOLIO_COMMIT_UNVERIFIED"

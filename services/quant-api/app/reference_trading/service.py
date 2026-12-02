@@ -751,6 +751,16 @@ class HistoricalReferenceService:
         )
         return BatchReport(self._overall(reports), reports)
 
+    def advance_verified(self, plan, expected_plan_hash, guard):
+        self._validate_plan(plan, expected_plan_hash, operation="advance")
+        item, = plan.streams
+        deadline = self._clock() + plan.budget.max_elapsed_seconds
+        result = self._isolated_stream(
+            item.request.identity.stream_id,
+            partial(self._advance_stream, plan, item, deadline, guard),
+        )
+        return BatchReport(self._overall((result,)), (result,))
+
     def rebuild(
         self, plan: HistoricalReferencePlan, expected_plan_hash: str,
     ) -> BatchReport:
@@ -832,17 +842,22 @@ class HistoricalReferenceService:
                 stream_id, "failed", reason, 0, None, None, None, None,
             )
 
-    def _commit_once(self, token, prepared: PreparedBatch):
+    def _commit_once(self, token, prepared: PreparedBatch, *, commit_guard=None):
         """Commit once; on an uncertain transport failure, read the receipt only."""
         try:
+            if commit_guard is not None:
+                return self._repository.commit_batch(token, prepared, commit_guard=commit_guard)
             return self._repository.commit_batch(token, prepared)
         except RepositoryConflict:
             raise
         except Exception as error:  # noqa: BLE001 - commit outcome may be unknown
             try:
-                receipt = self._repository.read_batch(
-                    prepared.stream_id, prepared.revision_id, prepared.batch_key,
-                )
+                if commit_guard is not None:
+                    receipt = self._repository.read_prepared_batch(prepared)
+                else:
+                    receipt = self._repository.read_batch(
+                        prepared.stream_id, prepared.revision_id, prepared.batch_key,
+                    )
             except Exception as read_error:  # noqa: BLE001 - no authoritative result
                 raise CommitOutcomeUnknown("COMMIT_OUTCOME_UNKNOWN") from read_error
             if receipt is None:
@@ -1237,39 +1252,44 @@ class HistoricalReferenceService:
 
     def _advance_stream(
         self, plan: HistoricalReferencePlan, stream_plan: HistoricalStreamPlan,
-        deadline: float,
+        deadline: float, recovery_guard=None,
     ) -> StreamBatchReport:
-        with ExitStack() as inputs:
-            inputs.enter_context(_pin_stream_inputs(self._reader, stream_plan))
-            return self._advance_stream_impl(plan, stream_plan, deadline)
+        from app.market_data.newow.product_reader import NewowProductReadCancelled
 
-    def _advance_stream_impl(
-        self, plan: HistoricalReferencePlan, stream_plan: HistoricalStreamPlan,
-        deadline: float,
-    ) -> StreamBatchReport:
         stream = stream_plan.request.identity
-        try:
-            state = self._repository.read_state(stream.stream_id)
-        except RepositoryConflict as error:
-            return StreamBatchReport(
-                stream.stream_id, "blocked", str(error), 0, None, None, None, None,
-            )
-        if state.revision_status != "active":
-            return StreamBatchReport(
-                stream.stream_id, "blocked", "ACTIVE_REVISION_REQUIRED", 0,
-                state.revision_id, state.stream.active_revision_id, None, None,
-            )
-        snapshot = self._reader.load_stream(
-            stream_plan.request, expected_source_token=stream_plan.source_token,
-        )
-        try:
-            return self._advance_stream_loaded(plan, stream_plan, deadline, stream, state, snapshot)
-        finally:
-            release = getattr(self._reader, "release_snapshot", None)
-            if callable(release):
-                release(snapshot)
+        with ExitStack() as inputs:
+            try:
+                inputs.enter_context(_pin_stream_inputs(self._reader, stream_plan))
+                try:
+                    state = self._repository.read_state(stream.stream_id)
+                except RepositoryConflict as error:
+                    return StreamBatchReport(
+                        stream.stream_id, "blocked", str(error), 0, None, None, None, None,
+                    )
+                if state.revision_status != "active":
+                    return StreamBatchReport(
+                        stream.stream_id, "blocked", "ACTIVE_REVISION_REQUIRED", 0,
+                        state.revision_id, state.stream.active_revision_id, None, None,
+                    )
+                snapshot = self._reader.load_stream(
+                    stream_plan.request, expected_source_token=stream_plan.source_token,
+                )
+            except NewowProductReadCancelled:
+                # Pinning and loading inputs precede all advance mutations.
+                return StreamBatchReport(
+                    stream.stream_id, "partial", "INPUT_READ_INTERRUPTED", 0,
+                    None, None, None, None,
+                )
+            try:
+                if recovery_guard is not None:
+                    recovery_guard.check_origin(state)
+                return self._advance_stream_loaded(plan, stream_plan, deadline, stream, state, snapshot, recovery_guard)
+            finally:
+                release = getattr(self._reader, "release_snapshot", None)
+                if callable(release):
+                    release(snapshot)
 
-    def _advance_stream_loaded(self, plan, stream_plan, deadline, stream, state, snapshot):
+    def _advance_stream_loaded(self, plan, stream_plan, deadline, stream, state, snapshot, recovery_guard=None):
         if not self._snapshot_matches(stream_plan, snapshot):
             return StreamBatchReport(
                 stream.stream_id, "blocked", "SOURCE_CHANGED", 0,
@@ -1511,7 +1531,12 @@ class HistoricalReferenceService:
                         stream_plan.request, expected_source_token=stream_plan.source_token,
                     ):
                         raise RepositoryConflict("SOURCE_CHANGED")
-                    self._commit_once(token, prepared)
+                    if recovery_guard is None:
+                        self._commit_once(token, prepared)
+                    else:
+                        recovery_guard.check_token(token)
+                        receipt = self._commit_once(token, prepared, commit_guard=recovery_guard.before_commit)
+                        recovery_guard.accept_receipt(receipt)
             except CommitOutcomeUnknown:
                 return StreamBatchReport(
                     stream.stream_id, "partial", "COMMIT_OUTCOME_UNKNOWN", index,

@@ -80,7 +80,7 @@ SimNow v7普通完成记录的发布路径来自冻结的`snapshot.preimage.rele
 
 本入口适用于两端口正式服务与原释放目录均已缺席的工作站。它从六项合同和已发布 Git 对象复核原登记，逐项核对本机定义、PID 和 owner 锁，并在部署锁下对整份原登记执行一次 CAS。只有 API 与 Web 的 root、tag、commit、generation 和 label 更新。其他角色原登记与启动状态原样保留。
 
-在已构建、已打 annotated 应用 tag 的独立发布树内运行。正式库须先通过独立迁移流程达到 `20261128_0060`。计划检查 13 张新增表的列、主外键、检查约束和索引，以及六个迁移文件的摘要。
+在已构建、已打 annotated 应用 tag 的独立发布树内运行。正式库须先通过独立迁移流程达到 `20261202_0061`。计划检查 14 张新增表的列、主外键、检查约束和索引，以及七个迁移文件的摘要。
 
 ```sh
 ./scripts/ops/macos/install-local-services.sh --read-workstation-host --root "$PWD"
@@ -410,6 +410,8 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 从精确的 v2.0.0 旧 Tick 拓扑首次退役 Alert 时，计划命令额外传入 `--retire-alert`。预检冻结旧注册表、进程、完成流与游标、0050/0052 时代的历史投递表及 0060 Schema 的只读证据。获准后用 `--apply-tick-cohort --plan <absolute-plan>` 按同一计划执行，在权威休市窗口排空并停旧服务，保留旧定义和 Redis/数据库审计事实，在一次绑定提交中移除 Alert。启动顺序为保留的消费者、Feed、定时注册。后续升级使用正常入口。
 RS 退役跨日保留的源流和完成流使用原退役计划与已切换后继回执锚定前缀，再按退役后的映射验证后缀。
 前缀条数、末尾 ID、原件摘要或消费水位不一致时，整组预检停止。
+
+仍有 Alert 登记的 v2.0.0 先用采用 0060 合同的发布程序完成退役，恢复未完成的退役也使用该版本。读取新登记确认退役完成后，再通过独立迁移流程安装 0061。下一批 Tick 计划只接受新增原版观察决策迁移且其余数据库合同逐文件一致；预检、提交与未完成切换的向前恢复核对已安装的表结构。
 
 异常时先执行 `--read-tick-cohort --plan <absolute-plan>`。精确旧注册表允许
 `--restore-tick-cohort` 读取本次原始定义和停驻记录后恢复。精确新注册表仅使用 `--resume-tick-cohort`

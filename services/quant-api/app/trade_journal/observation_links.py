@@ -97,3 +97,37 @@ def linked_observations(store, target, offset):
         ORDER BY o.trading_day DESC, o.recorded_at DESC, o.id LIMIT 31 OFFSET :offset
     """, kind=target.kind, target=target.target_id, version=target.version, offset=offset)
     return {"items": rows[:30], "next_offset": offset+30 if len(rows)>30 else None}
+
+
+def append_decision(store, observation_id, decision_id, decision):
+    source = store.one("""
+        SELECT clock_timestamp() AS recorded_at FROM trade_journal_observations WHERE id=:id
+    """, id=observation_id)
+    if source is None:
+        raise JournalError("JOURNAL_OBSERVATION_NOT_FOUND", 404)
+    recorded = source["recorded_at"]
+    occurred = decision.occurred_at or recorded
+    if occurred > recorded:
+        raise JournalError("JOURNAL_DECISION_FROM_FUTURE", 422)
+    return store.one("""
+        INSERT INTO trade_journal_observation_decisions
+            (id,observation_id,trading_day,kind,retrospective,occurred_at,recorded_at,reason,plans)
+        SELECT :id,:observation,:day,:kind,:retrospective,:occurred,:recorded,:reason,
+            COALESCE(jsonb_agg(jsonb_build_object('id',l.plan_id,'version',l.plan_version,
+                              'title',r.content->>'title') ORDER BY l.linked_at,l.plan_id,l.plan_version), '[]'::jsonb)
+        FROM trade_journal_observation_links l JOIN trade_journal_plan_revisions r
+          ON r.plan_id=l.plan_id AND r.version=l.plan_version
+        WHERE l.observation_id=:observation AND l.linked_at <= :occurred
+        RETURNING id, observation_id, trading_day, kind, retrospective, occurred_at, recorded_at, reason
+    """, id=decision_id, observation=observation_id, day=decision.trading_day, kind=decision.kind,
+        retrospective=decision.occurred_at is not None, occurred=occurred, recorded=recorded, reason=decision.reason)
+
+
+def observation_decisions(store, observation_id, offset):
+    scope(store, observation_id)
+    rows = store.many("""
+        SELECT id,trading_day,kind,retrospective,occurred_at,recorded_at,reason,plans
+        FROM trade_journal_observation_decisions WHERE observation_id=:id
+        ORDER BY occurred_at, recorded_at, id LIMIT 31 OFFSET :offset
+    """, id=observation_id, offset=offset)
+    return {"items": rows[:30], "next_offset": offset + 30 if len(rows) > 30 else None}

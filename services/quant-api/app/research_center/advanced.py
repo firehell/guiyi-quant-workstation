@@ -1,7 +1,11 @@
 """Only published snapshots and explicit historical Run configurations enter V0.2."""
 
+from typing import Annotated, Literal
+
+from pydantic import Field
+
 from app.backtest_center.codec import digest
-from app.backtest_center.experiments import ExperimentRequest, validate_experiment_windows
+from app.backtest_center.experiments import ExperimentRequest, FoldConfig, validate_experiment_windows
 from app.backtest_center.contracts import RunConfig, admission_code
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings
@@ -114,3 +118,56 @@ def create_request(base, delays, folds, key):
     })
     validate_experiment_windows(request)
     return request
+
+class AlignmentExperiment(ExperimentRequest):
+    """One unchanged strategy; the comparison is between its realized trade cohorts."""
+    kind: Literal["oos"]
+    configs: Annotated[list[RunConfig], Field(min_length=1, max_length=1)]
+    axes: Annotated[list[str], Field(max_length=0)]
+    research_origin: dict
+
+
+def alignment_request(task, native, test_start, test_end, key):
+    result = task["result"]
+    source, alignment = result["source"], result.get("alignment", {})
+    groups = alignment.get("groups", {})
+    if (alignment.get("method") != "newow_build_completed_dw_long_v3"
+            or not all(groups.get(group, {}).get("closed", 0) > 0 for group in ("alignment_long", "alignment_other"))
+            or not source.get("cost_revision")):
+        raise ResearchError("RESEARCH_ALIGNMENT_COHORTS_INSUFFICIENT")
+    base = RunConfig.model_validate(native["config"])
+    if (admission_code(base) or source["digest"] != native["result_digest"]
+            or source["publication_identity"] != publication_identity(native)):
+        raise ResearchError("RESEARCH_ALIGNMENT_ORIGINAL_RUN_CHANGED")
+    if not base.end < test_start <= test_end:
+        raise ResearchError("RESEARCH_ALIGNMENT_HOLDOUT_OVERLAPS")
+    fold = FoldConfig(train_warmup_start=base.warmup_start, train_start=base.start, train_end=base.end,
+                      test_warmup_start=base.warmup_start, test_start=test_start, test_end=test_end)
+    required = ("input_sha256", "data_revision", "code_sha256", "cost_rows_sha256")
+    baseline = {key: native["snapshot"].get(key) for key in required}
+    if not all(baseline.values()) or baseline["cost_rows_sha256"] != source["cost_revision"]:
+        raise ResearchError("RESEARCH_ALIGNMENT_BASELINE_UNVERIFIED")
+    plan = AlignmentExperiment(request_key=key, kind="oos", configs=[base], axes=[], folds=[fold],
+        research_origin={"task_id": str(task["id"]), "result_digest": task["result_digest"],
+                         "run_id": source["run_id"], "run_binding": source["run_binding"],
+                         "method": alignment["method"], "cost_revision": source["cost_revision"],
+                         "training_snapshot": baseline, "comparison": ["alignment_long", "alignment_other"], "run_budget": 2})
+    validate_experiment_windows(plan)
+    return plan
+
+
+def alignment_member_origin(task, native, experiment):
+    origin = (experiment or {}).get("definition", {}).get("research_origin", {})
+    if (origin.get("task_id") != str(task["id"]) or origin.get("result_digest") != task["result_digest"]
+            or origin.get("method") != "newow_build_completed_dw_long_v3"):
+        raise ResearchError("RESEARCH_ALIGNMENT_EXPERIMENT_UNVERIFIED")
+    matching = [m for m in experiment["members"] if m["phase"] == "test" and m["status"] == "SUCCEEDED"
+                and m["run_id"] == native["run_id"] and m["research_config"] == native["config"]]
+    if len(matching) != 1:
+        raise ResearchError("RESEARCH_ALIGNMENT_MEMBER_UNVERIFIED")
+    member = matching[0]
+    if not any(f["status"] == "SUCCEEDED" and f["test_member_id"] == member["member_id"]
+               for f in experiment["folds"]):
+        raise ResearchError("RESEARCH_ALIGNMENT_FOLD_UNVERIFIED")
+    return {**origin, "experiment_id": experiment["experiment_id"], "member_id": member["member_id"],
+            "fold": member["fold"], "test_run_digest": native["result_digest"]}

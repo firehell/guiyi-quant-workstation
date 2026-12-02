@@ -216,7 +216,7 @@ def test_real_redis_preserves_both_acks_and_envelopes(prior_scope):
 def retirement(tmp_path, monkeypatch):
     from app.runtime_bindings import ALERT_PREDECESSOR
     from app.runtime_cohort import registry
-    from app.runtime_workstation_schema import HEAD
+    from app.runtime_alert_retirement import RETIREMENT_SCHEMA_HEAD
 
     monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
     monkeypatch.setattr(tick, "assert_no_unknown_deployment", lambda **_: None)
@@ -233,7 +233,7 @@ def retirement(tmp_path, monkeypatch):
     target = {"candidate_root": host.root, "tag": "v2.0.3", "commit": "f" * 40}
     with pytest.raises(CohortError, match="COHORT_SERVICE_SET_INVALID"):
         freeze_cohort(host, **target, same_redis_tick=True)
-    host.tick_intent = lambda _: {"schema": HEAD, "frontier": {"retired_alert": {"fixture": True}}}
+    host.tick_intent = lambda _: {"schema": RETIREMENT_SCHEMA_HEAD, "frontier": {"retired_alert": {"fixture": True}}}
     host._boundary = lambda plan: assert_retired_frontier(plan)
     plan = freeze_cohort(host, **target, same_redis_tick=True, retire_alert=True)
     return host, plan
@@ -351,13 +351,13 @@ def test_registry_cas_compares_exact_transition_preimage(retirement, tmp_path):
 def test_exact_retirement_schema_allows_metadata_updates_but_no_migration_change(monkeypatch):
     from app import runtime_schema_compatibility as schema
     from app.runtime_alert_retirement import verify_retirement_schema_sources
-    from app.runtime_workstation_schema import HEAD
+    from app.runtime_alert_retirement import RETIREMENT_SCHEMA_HEAD
 
     migration = "services/quant-api/alembic/versions/retained.py"
     metadata = "services/quant-api/alembic/env.py"
     before = {migration: "past", metadata: "registered-models"}
     after = {migration: "past", metadata: "current-models"}
-    monkeypatch.setattr(schema, "tracked_db_contract", lambda root: (root, [HEAD]))
+    monkeypatch.setattr(schema, "tracked_db_contract", lambda root: (root, [RETIREMENT_SCHEMA_HEAD]))
     verify_retirement_schema_sources(before, after)
     after[migration] = "modified-past"
     with pytest.raises(CohortError, match="ALERT_RETIREMENT_SCHEMA_CHANGE_UNSUPPORTED"):
@@ -430,3 +430,51 @@ def test_old_global_override_blocks_exact_restore(tmp_path, monkeypatch):
     monkeypatch.setattr(retirement, "read_command", read)
     with pytest.raises(CohortError, match="ALERT_RETIREMENT_OLD_TRANSPORT_UNPROVEN"):
         retirement.require_no_predecessor_transport_override(tmp_path)
+
+
+def test_tick_schema_transition_checks_sources_and_installed_layout(prepared, monkeypatch):
+    from app import runtime_schema_compatibility as source
+    from app import runtime_workstation_schema as schema
+    from app.runtime_cohort import validate
+
+    host, _ = prepared
+    before = {"services/quant-api/alembic/versions/previous.py": "f" * 40}
+    after = {**before, schema.DECISION_MIGRATION: schema.DECISION_BLOB}
+    old_hash, new_hash = source.digest(before), source.digest(after)
+    host.old = host.registry = BindingRegistry(1, {
+        key: replace(binding, contracts={**binding.contracts, "db": old_hash})
+        for key, binding in host.old.services.items()
+    })
+    contracts = {**host.contracts(host.root), "db": new_hash}
+    host.contracts = lambda root: contracts
+    host.settings = lambda: ({"DATABASE_URL": "test"}, {})
+    host.schema_compatibility = tick.TickCohortHost.schema_compatibility.__get__(host)
+    host.tick_intent = lambda plan: {"schema": schema.HEAD, "frontier": "same-instance"}
+    monkeypatch.setattr(source, "tracked_db_contract", lambda root: (
+        (after, [schema.HEAD]) if root == host.root else (before, ["20261128_0060"])
+    ))
+    checks = []
+    monkeypatch.setattr(tick, "verify_installed_schema", lambda root, url: checks.append((root, url)))
+    plan = freeze_cohort(host, candidate_root=host.root, tag="v1.16.5", commit="e" * 40, same_redis_tick=True)
+    old, new = validate(plan, host.now(), same_redis_tick=True)
+    assert checks == [(host.root, "test")]
+    assert plan["schema_compatibility"] == {old_hash: schema.expected_decision_proof(old_hash, new_hash)}
+    host.check_schema_compatibility = tick.TickCohortHost.check_schema_compatibility.__get__(host)
+    host.failure = "cas_unknown"
+    with pytest.raises(CohortError, match="COHORT_OUTCOME_UNKNOWN_READBACK_REQUIRED"):
+        apply_cohort(host, plan, same_redis_tick=True)
+    calls = host.calls.copy()
+    def drift(*_):
+        raise CohortError("WORKSTATION_SCHEMA_LAYOUT_DRIFT")
+    with monkeypatch.context() as patch:
+        patch.setattr(tick, "verify_installed_schema", drift)
+        with pytest.raises(CohortError, match="WORKSTATION_SCHEMA_LAYOUT_DRIFT"):
+            tick.resume(host, plan)
+    assert host.calls[len(calls):] == ["protected"]
+    after[next(iter(before))] = "c" * 40
+    with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+        host.schema_compatibility(old, new)
+    plan["schema_compatibility"][old_hash]["added_blob"] = "a" * 40
+    plan["plan_sha256"] = tick.digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+    with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+        validate(plan, host.now(), same_redis_tick=True)

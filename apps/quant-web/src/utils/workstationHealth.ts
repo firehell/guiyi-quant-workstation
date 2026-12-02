@@ -1,5 +1,7 @@
 import type { RuntimeHealthResponse } from '../api/runtime.ts'
 
+export const systemOperationsVersion = 'system-operations-center/v0.1.0'
+
 const labels: Record<string, string> = {
   ok: '正常', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
   unverified: '待核验', unknown: '未知', not_due: '未到期', lagging: '滞后', stale: '已过期',
@@ -35,4 +37,16 @@ export function marketGapGroups(health?: RuntimeHealthResponse) {
     if (at && Number.isFinite(Date.parse(at))) groups.set(at, (groups.get(at) ?? 0) + 1)
   }
   return [...groups].sort(([a], [b]) => Date.parse(a) - Date.parse(b))
+}
+
+/** An unresolved minute may belong to the previous trading day or owner. */
+export function coverageWindowLink(product: string, fact: NonNullable<RuntimeHealthResponse['components']['live_market']['coverage']>[string]) {
+  const point = fact.first_missing_bar_end
+  if (!point || !fact.trading_day || !fact.contract || !fact.sessions?.some(
+    window => Date.parse(window.start) < Date.parse(point) && Date.parse(point) <= Date.parse(window.end),
+  )) return null
+  return { name: 'system', hash: '#quality', query: {
+    symbol: product.toLowerCase(), contract: fact.contract, trading_day: fact.trading_day,
+    endpoint: point, endpoint_kind: 'minute',
+  } }
 }

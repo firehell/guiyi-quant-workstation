@@ -5,6 +5,7 @@ CREATE TABLE guiyi_simulation.accounts (
     alias text PRIMARY KEY,
     native_key text NOT NULL UNIQUE,
     deployment jsonb,
+    last_readback_failure jsonb,
     status text NOT NULL DEFAULT 'STOPPED',
     status_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );

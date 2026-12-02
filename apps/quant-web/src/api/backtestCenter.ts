@@ -155,6 +155,7 @@ export interface Trade extends EvidenceFields {
 }
 
 export interface Equity {
+  trading_day?: string
   at: string
   equity: Amount
   drawdown?: Amount | null
@@ -323,6 +324,24 @@ export const readTrades = (id: string, offset: number, limit: number, signal: Ab
 
 export const readEquity = (id: string, offset: number, limit: number, signal: AbortSignal) =>
   request.get<unknown, RunRows<Equity>>(`${runPath(id)}/equity`, { signal, params: { offset, limit } })
+
+export interface SettlementDay {
+  run_id: string
+  contract: string
+  trading_day: string
+  data_revision: string
+  equity: string
+  trade_links: Record<string, Trade | null>
+  previous_equity: string
+  change: string
+  fees: string
+  settlement: { settlement_price: string; after: { native_equity: { repr: string }; native_position: unknown } }
+  fills: NativeFill[]
+  bars: ReplayBar[]
+}
+
+export const readSettlementDay = (id: string, day: string, signal: AbortSignal) =>
+  request.get<unknown, SettlementDay>(`${runPath(id)}/settlements/${encodeURIComponent(day)}`, { signal })
 
 export const readReplay = (id: string, trade: string, signal: AbortSignal) =>
   request.get<unknown, Replay>(`${runPath(id)}/replay/${encodeURIComponent(trade)}`, { signal })

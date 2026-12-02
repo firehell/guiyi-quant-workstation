@@ -50,7 +50,8 @@ export interface SimulationWorkspace {
   source: 'SIMNOW_CTP'
   status: 'AVAILABLE' | 'NOT_CONFIGURED'
   selected: string | null
-  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string }>
+  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string
+    last_readback_failure?: { generation: number; failed_at: string; missing_sections: string[]; reason: string } | null }>
   readback: {
     observed_at: string
     trading_day: string
@@ -79,3 +80,26 @@ const accountStatuses: Record<string, string> = {
 export function simulationAccountLabel(status: string) {
   return accountStatuses[status] ?? status
 }
+
+export interface NativeSample {
+  source: 'SIMNOW_CTP'
+  alias: string
+  sample: NonNullable<SimulationWorkspace['readback']> & { generation: number; fills: Fill[] }
+}
+
+export interface PortfolioCommit {
+  source: 'SUBING_PORTFOLIO_JOURNAL'
+  run_id: string
+  sequence: number
+  trading_day: string
+  observed_at: string
+  event_id: string
+  event_hash: string
+  account: { equity: string; margin: string; valuation_unproven?: string[] } | null
+}
+
+export const readNativeSample = (account: string, observed_at: string, signal: AbortSignal) =>
+  request.get<unknown, NativeSample>(`/simulations/samples/${encodeURIComponent(account)}`, { signal, params: { observed_at } })
+
+export const readPortfolioCommit = (run: string, sequence: number, signal: AbortSignal) =>
+  request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })

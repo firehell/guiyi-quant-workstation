@@ -12,6 +12,23 @@ ZERO='0'*64
 
 def digest(x):return sha256(json.dumps(x,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
+def verify_journal(run_id, rows, sequence, tail_hash):
+    previous = ZERO
+    seen = set()
+    for expected, row in enumerate(rows, 1):
+        event_id = row["event_id"]
+        if (row["sequence"] != expected or row["previous_hash"] != previous
+                or event_id in seen or row["input_hash"] != digest(row["payload"])):
+            raise ValueError("MODEL_JOURNAL_INVALID")
+        previous = digest(dict(run_id=run_id, sequence=expected, event_id=event_id,
+                               input_hash=row["input_hash"], previous_hash=previous))
+        if previous != row["event_hash"]:
+            raise ValueError("MODEL_JOURNAL_INVALID")
+        seen.add(event_id)
+    if len(seen) != sequence or previous != tail_hash:
+        raise ValueError("MODEL_TAIL_INVALID")
+
+
 class ModelStore:
     def __init__(self,url,*,test_only=False):
         parsed=make_url(url)
@@ -42,13 +59,7 @@ class ModelStore:
         with self.engine.connect() as c:
             r=c.execute(select(runs).where(runs.c.run_id==run_id)).mappings().one()
             rows=c.execute(select(events).where(events.c.run_id==run_id).order_by(events.c.sequence)).mappings().all()
-        previous=ZERO;ids=set()
-        for i,e in enumerate(rows,1):
-            if e['sequence']!=i or e['previous_hash']!=previous or e['event_id'] in ids or e['input_hash']!=digest(e['payload']):raise ValueError('MODEL_JOURNAL_INVALID')
-            h=digest(dict(run_id=run_id,sequence=i,event_id=e['event_id'],input_hash=e['input_hash'],previous_hash=previous))
-            if h!=e['event_hash']:raise ValueError('MODEL_JOURNAL_INVALID')
-            previous=h;ids.add(e['event_id'])
-        if len(rows)!=r['sequence'] or previous!=r['tail_hash']:raise ValueError('MODEL_TAIL_INVALID')
+        verify_journal(run_id, rows, r["sequence"], r["tail_hash"])
         return dict(r),[e['payload'] for e in rows]
 
     def append(self,run_id,payload,state,expected_sequence):
