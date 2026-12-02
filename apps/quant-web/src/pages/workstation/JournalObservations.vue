@@ -100,6 +100,9 @@ function close() {
         <JournalObservationLinks :observation-id="detail.id" />
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
+            <RouterLink v-if="Number.isFinite(Date.parse(pane.window.to))" :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency, focus_bar_end: pane.window.to } }">
+              查看观察时的历史 K 线
+            </RouterLink>
             <RouterLink :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency } }">
               查看 {{ pane.physical_contract }} 当前行情
             </RouterLink>
@@ -132,6 +135,7 @@ h2 { margin: 0 0 12px; font-size: 17px; }
 h3 { margin: 0; font-size: 16px; }
 header, li, nav { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 article { margin-top: 1rem; }
+.current a + a { margin-inline-start: 1rem; }
 .note, li a { overflow-wrap: anywhere; white-space: pre-wrap; }
 li { padding: 8px 0; border-bottom: 1px solid var(--gy-border); }
 ul { margin: 0; padding: 0; }

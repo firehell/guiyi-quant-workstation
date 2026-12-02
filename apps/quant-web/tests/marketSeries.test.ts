@@ -42,6 +42,29 @@ function page(
 }
 
 describe('market historical series', () => {
+  it('loads a fixed contract endpoint at its historical cursor without opening Live', async () => {
+    const endpoint = '2023-01-03T14:00:00.000Z'
+    const before = '2023-01-03T14:00:00.001Z'
+    let requested: string | null | undefined
+    const series = useMarketSeries({
+      fetchPage: async (params) => {
+        requested = params.before
+        const response = page([{ bar_end: endpoint, close: 4076 }], { has_more_before: false, next_before: null })
+        response.request = { ...response.request, series_kind: 'contract', symbol: 'rb', contract: 'RB2305', frequency: '60m' }
+        return response
+      },
+      fetchState: async () => { throw new Error('Fixed archive must not query Live state') },
+      createWebSocket: () => { throw new Error('Fixed archive must not open a Live socket') },
+    })
+    try {
+      await series.replaceSeries({ seriesKind: 'contract', symbol: 'rb', contract: 'RB2305', frequency: '60m' }, { before })
+      assert.equal(requested, before)
+      assert.equal(Date.parse(series.bars.value.at(-1)!.time), Date.parse(endpoint))
+    } finally {
+      series.dispose()
+    }
+  })
+
   it('aborts the underlying old page on switching and disposal', async () => {
     const signals: AbortSignal[] = []
     const series = useMarketSeries({ fetchPage: (_params, signal) => {
