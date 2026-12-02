@@ -230,13 +230,14 @@ def alert_retirement_preimage(*, home: Path | None = None):
     return inventory, hashlib.sha256(raw).hexdigest() if raw is not None else None, raw
 
 
-def write_alert_retirement_bindings(registry, *, home=None, expected_sha256, before_write=None):
+def write_alert_retirement_bindings(registry, *, home=None, expected_sha256, before_write=None, cold_cutover=False):
     """Drop the retired identity through the ordinary compare-and-swap lock."""
     def previous_digest(*, home):
         old, digest, _ = alert_retirement_preimage(home=home)
-        from app.runtime_cohort import retirement_predecessor
+        from app.runtime_cohort import cold_retirement_predecessor, retirement_predecessor
 
-        if (old is None or not retirement_predecessor(old.services)
+        predecessor = cold_retirement_predecessor if cold_cutover else retirement_predecessor
+        if (old is None or not predecessor(old.services)
                 or old.services.keys() - {RETIRED_ALERT_SERVICE} != registry.services.keys()):
             raise RuntimeBindingError("ALERT_RETIREMENT_TOPOLOGY_DRIFT")
         if before_write is not None:

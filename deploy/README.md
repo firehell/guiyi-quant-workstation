@@ -401,6 +401,17 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM-DD
 ```
 
+### v2.0.11 停启切换
+
+对 API 和 Web 已为 v2.0.10、底层仍为 v2.0.0 的现场，从精确的发布树使用
+`install-local-services.sh --plan-runtime-cutover --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
+保存私有计划后，用 `--apply-runtime-cutover --plan <absolute-plan>` 停止旧服务并确认退出，再写入绑定。
+新版本按 API、Web、Live、Reference、Feed、日历的依赖启动。旧 Alert 保留审计历史并退出启用集合，首页投影维持关闭。
+下一段开市可属新的交易日。已冻结的旧 Reference 回执只延期计算，原件与 ACK 原样保留，新回执按现行流程处理。
+
+失败先使用 `--read-runtime-cutover --plan <absolute-plan>` 核对绑定。证实仍为旧绑定时使用
+`--restore-runtime-cutover` 恢复原态。证实为新绑定时使用 `--resume-runtime-cutover` 继续启动同一版本。
+
 ### 休市窗口整组发布
 
 现役 57 品种 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行

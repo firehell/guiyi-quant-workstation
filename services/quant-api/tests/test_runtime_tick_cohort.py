@@ -430,3 +430,92 @@ def test_old_global_override_blocks_exact_restore(tmp_path, monkeypatch):
     monkeypatch.setattr(retirement, "read_command", read)
     with pytest.raises(CohortError, match="ALERT_RETIREMENT_OLD_TRANSPORT_UNPROVEN"):
         retirement.require_no_predecessor_transport_override(tmp_path)
+
+
+@pytest.fixture
+def cold_cutover(retirement):
+    from app.runtime_cohort import registry
+
+    host, _ = retirement
+    old = asdict(host.old)
+    for name in ("api", "web"):
+        old["services"][name].update(
+            tag="v2.0.10",
+            commit="8b11b9aead5c7732bb939eaaa2d5e96b1a68887c",
+            generation=36,
+            launchd_label=f"com.guiyi.quant-{name}-candidate-{'a' * 32}",
+        )
+    host.old = host.registry = registry(old)
+    window = {"day": "2026-12-02", "next_session": "2026-12-02T21:00:00+08:00"}
+    host.session_proof = lambda: window
+    host.tick_intent = lambda _: {"schema": "20261128_0060", "frontier": {
+        "retired_alert": {}, "reference_receipt": "a" * 64, "reference_material_sha256": None,
+    }}
+    host._boundary = lambda _: None
+    host.root = host.root.with_name("release-v2.0.11")
+    host.root.mkdir()
+    host.prewarm = lambda plan: {"reference_archive_deferred": plan["tick"]["frontier"]["reference_receipt"]}
+    plan = freeze_cohort(
+        host, candidate_root=host.root, tag="v2.0.11", commit="a" * 40,
+        same_redis_tick=True, retire_alert=True, cold_cutover=True,
+    )
+    return host, plan
+
+
+def test_stopped_cutover_starts_after_old_exit_despite_pending_archive(cold_cutover):
+    from app.runtime_cohort import COLD_CUTOVER_KIND
+
+    host, plan = cold_cutover
+    assert plan["kind"] == COLD_CUTOVER_KIND
+    assert plan["tick"]["frontier"]["reference_material_sha256"] is None
+    assert apply_cohort(host, plan, same_redis_tick=True)["status"] == "switched"
+    assert host.calls.index("old_exited") < host.calls.index("commit") < host.calls.index("consumers")
+    assert host.calls.index("consumers") < host.calls.index("feed")
+    assert "alert" not in host.registry.services
+    assert not host.registry.services["home-projection"].enabled
+
+
+def test_stopped_cutover_restores_if_old_owners_do_not_exit(cold_cutover, monkeypatch):
+    host, plan = cold_cutover
+
+    def old_owner_still_running(*_):
+        raise CohortError("TICK_COHORT_OLD_OWNER_NOT_EXITED")
+
+    monkeypatch.setattr(host, "stop_old", old_owner_still_running)
+    with pytest.raises(CohortError, match="COHORT_PRECONDITION_CANCELLED"):
+        apply_cohort(host, plan, same_redis_tick=True)
+    assert host.registry == host.old
+    assert "consumers" not in host.calls and "commit" not in host.calls
+    assert host.calls[-1] == "restore_old"
+
+
+def test_stopped_cutover_resumes_from_exact_new_binding(cold_cutover):
+    host, plan = cold_cutover
+    host.failure = "cas_unknown"
+    with pytest.raises(CohortError, match="COHORT_OUTCOME_UNKNOWN_READBACK_REQUIRED"):
+        apply_cohort(host, plan, same_redis_tick=True)
+    assert tick.read_outcome(host, plan)["registry"] == "new"
+    host.failure = None
+
+    def old_frontier_no_longer_current(_):
+        pytest.fail("Forward resume must not require the retired predecessor frontier")
+
+    host._boundary = old_frontier_no_longer_current
+    assert tick.resume(host, plan)["status"] == "switched"
+    assert host.calls.count("commit") == 1
+    assert "restore_old" not in host.calls
+
+
+def test_defer_only_frozen_reference_receipt(tmp_path):
+    from app.market_data.newow.market_reference_after_close import (
+        DEFERRED_REFERENCE_FILE,
+        deferred_reference_receipt,
+    )
+
+    assert deferred_reference_receipt(tmp_path) is None
+    path = tmp_path / ".run" / DEFERRED_REFERENCE_FILE
+    tick._write(path, {"receipt": "b" * 64})
+    assert deferred_reference_receipt(tmp_path) == "b" * 64
+    tick._write(path, {"receipt": "invalid"})
+    with pytest.raises(ValueError, match="MARKET_REFERENCE_DEFERRED_RECEIPT_INVALID"):
+        deferred_reference_receipt(tmp_path)

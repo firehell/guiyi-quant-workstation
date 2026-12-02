@@ -294,6 +294,21 @@ def warmup_formal_receipts(*, archive_root: Path | None = None) -> dict:
             "receipt": None if receipt is None else receipt.identity, "natural_archive_verified": False}
 
 
+DEFERRED_REFERENCE_FILE = "reference-deferred-receipt.json"
+
+
+def deferred_reference_receipt(release_root: Path) -> str | None:
+    from app.runtime_handover import _read
+
+    record = _read(release_root / ".run" / DEFERRED_REFERENCE_FILE)
+    if record is None:
+        return None
+    if (set(record) != {"receipt"} or not isinstance(record["receipt"], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", record["receipt"])):
+        raise ValueError("MARKET_REFERENCE_DEFERRED_RECEIPT_INVALID")
+    return record["receipt"]
+
+
 def serve_formal_receipts(ownership, *, stop_requested):
     """Supervised, receipt-only Reference role. No Live subscription or transport."""
     from time import sleep
@@ -307,8 +322,11 @@ def serve_formal_receipts(ownership, *, stop_requested):
     from app.redis_connections import get_redis_connection
     from redis.exceptions import RedisError
 
+    from app.core.env import PROJECT_ROOT
+
     canonical = canonical_root()
     products = set(load_operational_products())
+    deferred_receipt = deferred_reference_receipt(PROJECT_ROOT)
     completed_receipt = None
 
     def stopping():
@@ -336,7 +354,9 @@ def serve_formal_receipts(ownership, *, stop_requested):
                     current_retained_receipt(root, now=datetime.now(UTC)), products,
                 )
                 status = "waiting_archive" if receipt is None else "current"
-                if receipt is not None and receipt.identity != completed_receipt:
+                if receipt is not None and receipt.identity == deferred_receipt:
+                    status = "deferred_previous_archive"
+                elif receipt is not None and receipt.identity != completed_receipt:
                     ownership.mark_ready({"reference_receipts": "calculating"})
                     try:
                         result = run_receipt(root, receipt, session_factory=SessionLocal,

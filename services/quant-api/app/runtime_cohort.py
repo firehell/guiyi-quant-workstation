@@ -50,6 +50,33 @@ TICK_COHORT_KIND = "same_redis_tick_cohort_v1"
 ALERT_RETIREMENT_KIND = "same_redis_alert_retirement_v1"
 
 
+COLD_CUTOVER_KIND = "stopped_runtime_alert_retirement_v1"
+ALERT_RETIREMENT_KINDS = frozenset({ALERT_RETIREMENT_KIND, COLD_CUTOVER_KIND})
+
+
+def cold_retirement_predecessor(services):
+    """Only the verified split workplace produced by application v2.0.10."""
+    ports = {"api", "web"}
+    if not ports <= services.keys() or not complete_service_set(set(services) - {RETIRED_ALERT_SERVICE}):
+        return False
+    runtime = {name: row for name, row in services.items() if name not in ports}
+    if RETIRED_ALERT_SERVICE not in runtime or "home-projection" not in runtime:
+        return False
+    generations = {row.generation for row in runtime.values()}
+    return (
+        len(generations) == 1 and len({row.root for row in runtime.values()}) == 1
+        and all((row.tag, row.commit) == ALERT_PREDECESSOR for row in runtime.values())
+        and all(row.enabled == (name != "home-projection") for name, row in runtime.items())
+        and all(
+            services[name].enabled and services[name].tag == "v2.0.10"
+            and services[name].commit == "8b11b9aead5c7732bb939eaaa2d5e96b1a68887c"
+            for name in ports
+        )
+        and len({(services[name].root, services[name].generation) for name in ports}) == 1
+        and services["api"].generation > next(iter(generations))
+    )
+
+
 def retirement_predecessor(services):
     if (
         not complete_service_set(set(services) - {RETIRED_ALERT_SERVICE})
@@ -203,7 +230,7 @@ def _require_forward_application_release(tag, previous):
 
 
 def freeze_cohort(
-        host, *, candidate_root, tag, commit, market_source=False, same_redis_tick=False, retire_alert=False,
+        host, *, candidate_root, tag, commit, market_source=False, same_redis_tick=False, retire_alert=False, cold_cutover=False,
 ):
     from app.market_data.market_foundation_scope import formal_tick_requested
 
@@ -215,7 +242,9 @@ def freeze_cohort(
         _market_host(host)
     require(not retire_alert or same_redis_tick, "ALERT_RETIREMENT_SAME_REDIS_REQUIRED")
     previous = host.bindings()
-    valid_topology = retirement_predecessor if retire_alert else complete_service_set
+    require(not cold_cutover or retire_alert, "COLD_CUTOVER_RETIREMENT_REQUIRED")
+    valid_topology = (cold_retirement_predecessor if cold_cutover else
+                      retirement_predecessor if retire_alert else complete_service_set)
     require(
         previous is not None and valid_topology(previous.services),
         "COHORT_SERVICE_SET_INVALID",
@@ -252,7 +281,7 @@ def freeze_cohort(
     now = host.now()
     result = {
         "schema_version": 1,
-        "kind": ALERT_RETIREMENT_KIND if retire_alert else (
+        "kind": COLD_CUTOVER_KIND if cold_cutover else ALERT_RETIREMENT_KIND if retire_alert else (
             TICK_COHORT_KIND if same_redis_tick else "stopped_world_release_v1"
         ),
         "old": asdict(previous),
@@ -291,8 +320,8 @@ def validate(
     allow_market_source=False, same_redis_tick=False,
 ):
     try:
-        retire_alert = plan["kind"] == ALERT_RETIREMENT_KIND
-        allowed_kinds = {TICK_COHORT_KIND, ALERT_RETIREMENT_KIND} if same_redis_tick else {"stopped_world_release_v1"}
+        retire_alert = plan["kind"] in ALERT_RETIREMENT_KINDS
+        allowed_kinds = {TICK_COHORT_KIND, *ALERT_RETIREMENT_KINDS} if same_redis_tick else {"stopped_world_release_v1"}
         require(
             plan["schema_version"] == 1
             and plan["kind"] in allowed_kinds
@@ -323,7 +352,8 @@ def validate(
         )
         old_names, new_names = set(old.services), set(new.services)
         if retire_alert:
-            valid_topology = retirement_predecessor(old.services) and old_names - {RETIRED_ALERT_SERVICE} == new_names
+            predecessor = cold_retirement_predecessor if plan["kind"] == COLD_CUTOVER_KIND else retirement_predecessor
+            valid_topology = predecessor(old.services) and old_names - {RETIRED_ALERT_SERVICE} == new_names
         elif historical and RETIRED_ALERT_SERVICE in old_names:
             valid_topology = old_names == new_names and complete_service_set(old_names - {RETIRED_ALERT_SERVICE})
         else:

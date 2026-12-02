@@ -34,6 +34,17 @@ case "$MODE" in
   --apply-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start apply "$@" ;;
   --read-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start read "$@" ;;
   --cancel-uncommitted-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start cancel-uncommitted "$@" ;;
+  --plan-runtime-cutover)
+    shift
+    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
+    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort plan --cold-cutover "$@"
+    ;;
+  --apply-runtime-cutover|--read-runtime-cutover|--resume-runtime-cutover|--restore-runtime-cutover)
+    operation="${MODE#--}"
+    shift
+    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
+    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort "${operation%-runtime-cutover}" "$@"
+    ;;
   --plan-tick-cohort|--apply-tick-cohort|--read-tick-cohort|--resume-tick-cohort|--restore-tick-cohort)
     operation="${MODE#--}"
     shift
