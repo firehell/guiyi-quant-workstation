@@ -4,6 +4,7 @@ import { mountChartHost, type ChartHost } from '@guiyi/quant-chart'
 import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineSeries, type SeriesMarker, type UTCTimestamp } from 'lightweight-charts'
 import type { Equity, ReplayBar, ReplayMarker } from '@/api/backtestCenter'
 import { formatChartAxisTimeInShanghai, formatChartTimeInShanghai } from '@/utils/barTime'
+import { resolveChartTheme } from '@/styles/chartTheme'
 
 import { replayMarkerLabel } from './backtestDisplay'
 
@@ -24,24 +25,26 @@ function render() {
   host = undefined
   failed.value = false
   const series = props.series
+  const theme = resolveChartTheme(canvas.value)
   try {
     const chartHost = mountChartHost(canvas.value, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: '#151e29' }, textColor: '#acb9ca', fontSize: 12 },
-      grid: { vertLines: { color: '#263242' }, horzLines: { color: '#263242' } },
-      rightPriceScale: { borderColor: '#36475c' },
-      timeScale: { borderColor: '#36475c', timeVisible: series.kind === 'trades', tickMarkFormatter: formatChartAxisTimeInShanghai },
+      layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily },
+      grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+      rightPriceScale: { borderColor: theme.axis },
+      timeScale: { borderColor: theme.axis, timeVisible: series.kind === 'trades', tickMarkFormatter: formatChartAxisTimeInShanghai },
       localization: { timeFormatter: formatChartTimeInShanghai },
     }, createChart)
     host = chartHost
     if (series.kind === 'equity') {
-      const equity = chartHost.chart.addSeries(LineSeries, { color: '#6dc3b2', lineWidth: 2, priceLineVisible: false })
+      const equity = chartHost.chart.addSeries(LineSeries, { color: theme.htdyZk1, lineWidth: 2, priceLineVisible: false, priceLineColor: theme.lastPrice })
       chartHost.own(() => chartHost.chart.removeSeries(equity))
       equity.setData(series.rows.map(row => ({ time: stamp(row.at), value: Number(row.equity) })))
     } else {
       const prices = chartHost.chart.addSeries(CandlestickSeries, {
-        upColor: '#c34646', wickUpColor: '#c34646', borderUpColor: '#c34646',
-        downColor: '#11786d', wickDownColor: '#11786d', borderDownColor: '#11786d',
+        upColor: theme.candleUp, wickUpColor: theme.candleUp, borderUpColor: theme.candleUp,
+        downColor: theme.candleDown, wickDownColor: theme.candleDown, borderDownColor: theme.candleDown,
+        priceLineColor: theme.lastPrice,
       })
       chartHost.own(() => chartHost.chart.removeSeries(prices))
       const rows = series.bars.map(bar => ({
@@ -61,7 +64,7 @@ function render() {
           id: marker.native_trade_id,
           time: marker.time,
           shape: entry ? 'arrowUp' as const : exit ? 'arrowDown' as const : 'circle' as const,
-          color: marker.selected ? valuation ? '#345d96' : entry ? '#6dc3b2' : exit ? '#992e37' : '#74521e' : '#70808c',
+          color: marker.selected ? valuation ? theme.ema10 : entry ? theme.htdyZk1 : exit ? theme.up : theme.htdy : theme.textMuted,
           text: replayMarkerLabel(marker),
         }
         const value = marker.price == null ? NaN : Number(marker.price)
@@ -81,7 +84,7 @@ function render() {
       const terminalPrice = valuation?.price ?? (exit?.time === terminal?.time ? exit?.price : undefined) ?? entry?.price
       if (entry?.price != null && terminal && entry.time < terminal.time) {
         const interval = chartHost.chart.addSeries(LineSeries, {
-          color: '#345d96', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          color: theme.ema10, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
         })
         chartHost.own(() => chartHost.chart.removeSeries(interval))
         interval.setData([

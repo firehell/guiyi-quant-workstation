@@ -22,12 +22,13 @@ async function mockSources(page, readRuntime) {
     return route.fulfill({ status: 503, json: {} })
   })
 }
-for (const [width, height] of [[1366, 768], [1920, 1080]]) {
+for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
   test(`desktop navigates all eight areas and preserves a physical chart at ${width}`, async ({ page }) => {
     await mockSources(page)
     const failures = []
     page.on('pageerror', error => failures.push(error.name))
     await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: width === 1440 ? 'dark' : 'light' })
     await page.addInitScript(() => {
       localStorage.setItem('guiyi.workstation.chart.v1', JSON.stringify({
         view: 'free', symbol: 'jm', series_kind: 'contract', contract: 'JM2701', frequency: '15m',
@@ -35,6 +36,7 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
     })
     await page.goto('/')
     await expect(page).toHaveURL(/\/market\/chart\?/)
+    await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
     expect(new URL(page.url()).searchParams.get('contract')).toBe('JM2701')
     const nav = page.getByRole('navigation', { name: '工作站主导航' })
     for (const [title, path] of pages) {
@@ -42,12 +44,13 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
       await link.click()
       await expect.poll(() => new URL(page.url()).pathname).toBe(path)
       await expect(link).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('.ws-shell')).toHaveCSS('background-color', 'rgb(13, 19, 27)')
       await expect(page.locator('.ws-content').locator('h1, [role=alert], .market-detail-page').first()).toBeVisible()
       expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
     const system = page.getByRole('main')
-    await expect(system.getByText('fixture-api')).toBeVisible()
+    await expect(system.locator('#versions').getByText('fixture-api', { exact: true })).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
     await expect(system.getByText('读取失败', { exact: true })).toBeVisible()
     await system.getByLabel('Quant API 部署身份与诊断').click()
@@ -108,7 +111,7 @@ test('system status shows process, business health, deployment, and partial read
   await expect(page.locator('#versions')).toContainText('fixture-api')
   for (const section of ['quality', 'versions']) {
     await page.evaluate(id => { window.location.hash = id }, section)
-    await expect(page.locator('#' + section).getByRole('heading')).toBeInViewport()
+    await expect(page.locator('#' + section).getByRole('heading', { level: 2 })).toBeInViewport()
   }
   expect(reads).toBe(1)
 

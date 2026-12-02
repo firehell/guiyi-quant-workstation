@@ -684,7 +684,9 @@ table{border-collapse:collapse;width:100%;text-align:left;font-variant-numeric:t
 th,td{padding:7px 10px;border-bottom:1px solid #50617445;white-space:nowrap}
 button,input,select,textarea{font:inherit;color:inherit;border:1px solid #50617477;border-radius:5px;padding:4px 8px;background:transparent}
 button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button[aria-pressed="true"]{border-color:#5089cb;background:#5089cb22}
-.primary{background:#2363a6;color:white}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(123px,1fr));gap:8px}
+.primary { background: var(--gy-accent); color: var(--gy-text-on-accent); }
+.primary:hover:not(:disabled) { background: var(--gy-accent-hover); }
+.primary:active:not(:disabled) { background: var(--gy-accent-pressed); }.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(123px,1fr));gap:8px}
 .metrics>div{border:1px solid #50617455;border-radius:6px;padding:10px}
 .metrics strong{display:block;font-size:17px;font-variant-numeric:tabular-nums}
 dl{display:grid;grid-template-columns:minmax(90px,auto) minmax(0,1fr);gap:3px 9px}dd{margin:0;overflow-wrap:anywhere}

@@ -455,9 +455,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
         >
       </aside>
     </div>
-    <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
+    <dialog ref="dialog" aria-labelledby="observation-dialog-title" @cancel="busy && $event.preventDefault()">
       <form @submit.prevent="save">
-        <h3>保存观察到复盘</h3>
+        <h3 id="observation-dialog-title">保存观察到复盘</h3>
         <p v-if="frozen">
           {{ frozen.snapshot.physical_contract }} ·
           {{ frozen.snapshot.panes.map((p) => p.frequency).join(' / ') }} · {{ frozen.tradingDay }}
@@ -485,7 +485,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
 <style scoped>
 .chart-desk {
   min-width: 0;
-  color: #d9e3ef;
+  color: var(--gy-text-primary);
   background: #101720;
   border: 1px solid #2a3848;
   border-radius: 5px;
@@ -512,7 +512,7 @@ aside header,
 .desk-tools span,
 small,
 code {
-  color: #a7bbd2;
+  color: var(--gy-text-secondary);
   font-size: 11px;
 }
 .chart-desk button,
@@ -520,9 +520,9 @@ code {
 .chart-desk textarea {
   font: inherit;
   color: inherit;
-  background: #1b2735;
-  border: 1px solid #354457;
-  border-radius: 4px;
+  background: var(--gy-bg-panel);
+  border: 1px solid var(--gy-border-strong);
+  border-radius: var(--gy-radius-md);
   padding: 4px 7px;
 }
 .chart-desk button {
@@ -530,11 +530,17 @@ code {
   font-size: 12px;
   min-height: 28px;
 }
-.chart-desk button[aria-pressed='true'],
-button.save {
-  color: #c6ddff;
-  background: #283c56;
+.chart-desk button[aria-pressed='true'] {
+  color: var(--gy-link);
+  background: var(--gy-bg-selected);
+  box-shadow: inset 0 -2px var(--gy-accent);
 }
+.chart-desk :is(.save, dialog button[type='submit']) {
+  color: var(--gy-text-on-accent);
+  background: var(--gy-accent);
+}
+.chart-desk :is(.save, dialog button[type='submit']):hover:not(:disabled) { background: var(--gy-accent-hover); }
+.chart-desk :is(.save, dialog button[type='submit']):active:not(:disabled) { background: var(--gy-accent-pressed); }
 .chart-desk button:disabled {
   opacity: 0.5;
 }
@@ -595,13 +601,14 @@ aside p,
   padding: 3px 6px;
 }
 .chart-desk dialog {
-  background: #17222f;
-  color: #e3ebf5;
-  border: 1px solid #4d6177;
-  border-radius: 6px;
+  background: var(--gy-bg-overlay);
+  color: var(--gy-text-primary);
+  border: 1px solid var(--gy-border-strong);
+  border-radius: var(--gy-radius-xl);
   max-width: 460px;
   width: 80%;
 }
+.chart-desk dialog::backdrop { background: var(--gy-overlay-backdrop); }
 .chart-desk dialog textarea {
   display: block;
   width: 100%;

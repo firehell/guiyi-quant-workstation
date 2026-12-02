@@ -254,7 +254,7 @@ function side(value: string) { return value === 'LONG' ? '买 / 多' : '卖 / �
 .simulation-tabs { display: flex; gap: 18px; margin: 22px 0 14px; border-bottom: 1px solid var(--gy-border-subtle); overflow: auto; }
 .simulation-tabs a { color: var(--gy-text-secondary); padding: 10px 2px; white-space: nowrap; }
 .simulation-tabs [aria-current] { border-bottom: 2px solid var(--gy-detail-accent); color: var(--gy-text-primary); font-weight: 700; }
-button, select { padding: 6px 12px; margin-inline-start: 4px; border: 1px solid var(--gy-border-subtle); border-radius: 6px; background: var(--gy-surface); color: inherit; font: inherit; }
+button, select { padding: 6px 12px; margin-inline-start: 4px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-surface); color: inherit; font: inherit; }
 button:enabled { cursor: pointer; }
 .panel, .metrics div { padding: 16px; border: 1px solid var(--gy-border-subtle); border-radius: 8px; background: var(--gy-surface); }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; }

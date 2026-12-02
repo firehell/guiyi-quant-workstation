@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import ChartReferenceToolbar from '../ChartReferenceToolbar.vue'
 import NewowMainRiseProcessLabels from './NewowMainRiseProcessLabels.vue'
-import {readNewowChartDisplayTheme} from '@/utils/newowChartDisplayTheme'
 import {layoutMainRiseProcessLabels} from '@/utils/newowProcessHintDisplay'
 import NewowBreakoutOverlay from './NewowBreakoutOverlay.vue'
 import {BREAKOUT_VERSION,breakoutBand,type BreakoutPoint,type NewowBreakoutEvent} from '@/utils/newowBreakoutEvents'
@@ -146,8 +145,7 @@ function actionTitle(callout: KlineReferenceCallout, strategy = props.strategy) 
 function actionWidth(callout: KlineReferenceCallout, strategy = props.strategy): number {
   return Math.max(ACTION_LABEL_BOX.width, Math.min(180, Math.max(actionTitle(callout, strategy).length, actionDisplay(callout, strategy).text.length) * 7 + 14))
 }
-const pageTheme=ref(readNewowChartDisplayTheme())
-let themeObserver:MutationObserver|null=null
+const pageTheme = "dark"
 const breakoutPoints=ref<BreakoutPoint[]>([]),showBreakoutShapes=ref(true),showBreakoutWicks=ref(true)
 const displayPoints=ref<DisplayPoint[]>([])
 watch(()=>[props.strategy,props.response?.meta.identity.product,props.response?.meta.identity.frequency,props.response?.meta.identity.formula_versions.join('|')],()=>{breakoutPoints.value=[]},{flush:'sync'})
@@ -403,14 +401,14 @@ function renderPriceAnnotations() {
   const source = props.loading ? null : strategySource.value
   const enabled = annotations.value.extrema || (!pure.value && (annotations.value.nineTurn || annotations.value.macdStructure || annotations.value.starMarks))
   syncPricePrimitive(id, indicator, priceAnnotations, marks.value.length > 0,
-    () => priceAnnotations.setData(marks.value, pageTheme.value === 'dark'))
+    () => priceAnnotations.setData(marks.value, pageTheme === 'dark'))
   writeMainDiagnostics(id, indicator, source, {
     status: enabled ? chartLayerStatus(source, !!source?.value?.bars.length) : 'hidden',
     formulaVersion: source ? NEWOW_CHART_MARKS_VERSION : null,
     dataCutoff: source?.value?.bars.at(-1)?.bar_end ?? null,
   })
 }
-watch([marks, pageTheme], renderPriceAnnotations, { flush: 'post' })
+watch(marks, renderPriceAnnotations, { flush: 'post' })
 function renderPattern() {
   const choice = props.patternSelection
   const value = model.value
@@ -544,16 +542,12 @@ const mainLines = new Map<string, ISeriesApi<'Line'> | null>()
 onMounted(async () => {
   await nextTick()
   if (container.value === null) return
-  pageTheme.value=readNewowChartDisplayTheme()
-  if(typeof MutationObserver!=='undefined'&&typeof document!=='undefined'){
-    themeObserver=new MutationObserver(()=>{pageTheme.value=readNewowChartDisplayTheme();dualBackground.setDark(pageTheme.value==='dark');renderVolume(model.value)})
-    for(const target of [document.documentElement,document.body])if(target)themeObserver.observe(target,{attributes:true,attributeFilter:['data-theme']})
-  }
+
   const theme = resolveChartTheme(container.value)
   host = mountChartHost(container.value, {
     width: container.value.clientWidth,
     height: container.value.clientHeight,
-    layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, panes: { enableResize: false, separatorColor: theme.grid } },
+    layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily, panes: { enableResize: false, separatorColor: theme.grid } },
     grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
     rightPriceScale: { borderColor: theme.axis, scaleMargins: { top: 0.05, bottom: 0.14 } },
     crosshair: { mode: CrosshairMode.Normal },
@@ -563,12 +557,13 @@ onMounted(async () => {
   chart = host.chart
   candles = host.layer('price', 'price', 'main').candles({
     priceFormat: NEWOW_CHART_PRICE_FORMAT,
+    priceLineColor: theme.lastPrice,
     upColor: theme.candleUp, downColor: theme.candleDown,
     borderUpColor: theme.candleUp, borderDownColor: theme.candleDown,
     wickUpColor: theme.candleUp, wickDownColor: theme.candleDown,
   })
   chart.panes()[0]!.setStretchFactor(5)
-  dualBackground.setDark(pageTheme.value==='dark')
+  dualBackground.setDark(pageTheme==='dark')
   // Public detail v3.4.49: volume shares the price pane on its own hidden scale.
   const profile = comparisonActive.value ? 'newow_dual' : `newow_${props.strategy}` as const
   const volumePolicy = CHART_PROFILES[profile].volume
@@ -599,7 +594,6 @@ onUnmounted(createNewowProductChartDisposer({
   unsubscribeRange: () => chart?.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange),
   disconnectResizeObserver: () => observer?.disconnect(),
   removeChart: () => {
-    themeObserver?.disconnect();themeObserver=null
     chart?.unsubscribeCrosshairMove?.(onCrosshair)
     rememberViewport()
     if (paginationArmFrame !== null) cancelAnimationFrame(paginationArmFrame)
@@ -686,7 +680,7 @@ function renderReferencePrices(): void {
     const visible = !pure.value && !!chartSource && !!model.value && Number.isFinite(price) && price > 0
     const indicator = 'newow_price_reference'
     if (visible) renderPriceLevel(id, indicator, { price, color, title, lineWidth: 1, lineStyle: 1,
-      axisLabelVisible: true, axisLabelColor: color, axisLabelTextColor: '#ffffff' })
+      axisLabelVisible: true, axisLabelColor: color, axisLabelTextColor: '#0d131b' })
     writeMainDiagnostics(id, indicator, null, {
       ...(visible ? source : undefined),
       status: pure.value ? 'hidden' : chartLayerStatus(chartSource, visible),
@@ -697,7 +691,7 @@ function renderReferencePrices(): void {
     ? newowOscillationBreakout(model.value) : null
   if (breakout) renderPriceLevel('breakout-reference', 'newow_breakout_reference', {
     price: breakout.price, color: '#FF9800', title: `突破 ${breakout.displayScore}/7`,
-    lineWidth: 1, lineStyle: 2, axisLabelVisible: true, axisLabelColor: '#FF9800', axisLabelTextColor: '#ffffff',
+    lineWidth: 1, lineStyle: 2, axisLabelVisible: true, axisLabelColor: '#FF9800', axisLabelTextColor: '#0d131b',
   })
   if (props.strategy === 'oscillation') writeMainDiagnostics('breakout-reference', 'newow_breakout_reference', chartSource, {
     status: pure.value || !showBreakoutShapes.value ? 'hidden' : chartLayerStatus(chartSource, breakout !== null),
@@ -742,7 +736,7 @@ function writeVolumeWindow(input: readonly DisplayVolumeBar[], frequency: string
   enabled: boolean, diagnostics: LayerPatch): void {
   if (!host || !volume) return
   const layer = host.layer('volume', 'newow_volume', 'volume')
-  const { colors } = volumePresentation('newow', input, { theme: pageTheme.value, enabled })
+  const { colors } = volumePresentation('newow', input, { theme: pageTheme, enabled })
   try {
     volumeWriter.write(volume, input.map((bar, index) => ({
       time: detailChartTime({ time: bar.time, trading_day: bar.tradingDay ?? bar.trading_day }, frequency),
@@ -1505,7 +1499,7 @@ function renderExtraAuxiliaries() {
     const aligned = !main || item.lifecycle === 'input_conflict' ? null : alignNewowAuxiliaryChartModel(props.response, item.response)
     const value = aligned?.component === item.component ? aligned : null
     const height = item.height ?? 120
-    const key = JSON.stringify([newowChartSnapshotKey(props.response), main?.bars[0]?.barEnd, main?.bars.at(-1)?.barEnd, value, height, pageTheme.value])
+    const key = JSON.stringify([newowChartSnapshotKey(props.response), main?.bars[0]?.barEnd, main?.bars.at(-1)?.barEnd, value, height, pageTheme])
     const response = value === null ? null : item.response
     const pane = current
     const changed = pane.snapshot !== key || response !== pane.response
@@ -1829,36 +1823,36 @@ defineExpose({ revealSignal, scrollToLatest, inspectLayers })
 </template>
 
 <style scoped>
-.newow-settings-trigger { min-height: 30px; padding: 0 9px; white-space: nowrap; border: 1px solid var(--gy-newow-overlay-border); border-radius: 6px; background: var(--gy-newow-overlay-control-bg); color: var(--gy-newow-overlay-control-text); cursor: pointer; }
+.newow-settings-trigger { min-height: 30px; padding: 0 9px; white-space: nowrap; border: 1px solid var(--gy-border-strong); border-radius: 6px; background: var(--gy-bg-panel); color: var(--gy-text-primary); cursor: pointer; }
 .newow-caution-overlay{position:absolute;pointer-events:none;z-index:8}.newow-caution-overlay button{position:absolute;transform:translateX(-50%);box-sizing:border-box;white-space:nowrap;pointer-events:auto;cursor:pointer}
 
 .newow-product-chart-stage__tools > summary { min-height:22px; padding:0 6px; line-height:22px; cursor:pointer; white-space:nowrap; }
 .newow-product-chart-stage__tools-body { position:absolute; right:0; top:100%; width:min(560px,calc(100vw - 48px)); padding:8px; border:1px solid var(--gy-border); border-radius:6px; background:var(--gy-bg-panel); box-shadow:0 4px 14px #0002; font-weight:400; }
 
-.newow-product-chart-stage { --gy-chart-bg:var(--gy-bg-panel); --gy-chart-text:var(--gy-text-muted); --gy-chart-grid:#F2F4F7; --gy-chart-axis:#EBEDF0; --gy-up:#FF403A; --gy-down:#22B95D; position:relative; min-width:0; height:auto; min-height:clamp(580px, 70vh, 920px); display:flex; flex-direction:column; border:1px solid #ebedf0; background:var(--gy-bg-panel); }
+.newow-product-chart-stage { position:relative; min-width:0; height:auto; min-height:clamp(580px, 70vh, 920px); display:flex; flex-direction:column; border:1px solid var(--gy-border); background:var(--gy-bg-panel); }
 .newow-product-chart-stage:fullscreen { height:100vh; width:100vw; padding:12px; box-sizing:border-box; }
 .newow-product-chart-stage:fullscreen .newow-product-chart-stage__chart { height:0; flex:1 1 auto; min-height:0; }
 .newow-product-chart-stage__chart { width:100%; flex:1 0 auto; height:calc(clamp(400px,48vh,650px) + 350px + var(--extra-pane-height, 0px)); min-height:690px; }
 .newow-product-chart-stage__action-callouts { position:absolute; pointer-events:none; z-index:9; overflow:hidden; }
 .newow-product-chart-stage__action-callouts svg { width:100%; height:100%; position:absolute; inset:0; stroke:#9B8169; stroke-width:1; }
-.newow-product-chart-stage__dual-summary { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin:0; padding:3px 12px 7px; background:#fafafa; color:var(--gy-text-muted); font-size:11px; font-weight:600; line-height:1.5; }
+.newow-product-chart-stage__dual-summary { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin:0; padding:3px 12px 7px; background:var(--gy-bg-panel-strong); color:var(--gy-text-muted); font-size:11px; font-weight:600; line-height:1.5; }
 .newow-product-chart-stage__reference-record-status { margin:0; padding:2px 12px; color:var(--gy-text-muted); font-size:10px; }
-.newow-product-chart-stage__dual-layer-menu { position:absolute; top:100%; right:0; min-width:128px; padding:4px; border:1px solid #ebedf0; border-radius:4px; background:var(--gy-bg-panel); box-shadow:0 6px 18px #20242b14; }
+.newow-product-chart-stage__dual-layer-menu { position:absolute; top:100%; right:0; min-width:128px; padding:4px; border:1px solid var(--gy-border); border-radius:4px; background:var(--gy-bg-panel); box-shadow:0 6px 18px #20242b14; }
 .newow-product-chart-stage__dual-layer-menu button { display:block; width:100%; text-align:left; white-space:nowrap; }
 .newow-product-chart-stage__dual-layer-menu button[aria-pressed="true"] { color:#ff6b35; }
 .newow-product-chart-stage__dual-switch { position:absolute; top:1px; transform:translateX(-50%); display:flex; height:16px; border-radius:4px; overflow:hidden; color:white; font-size:10px; line-height:16px; }
-.newow-product-chart-stage__dual-switch b { padding:0 3px; }.newow-product-chart-stage__dual-switch .trend { background:#0a84ff; }.newow-product-chart-stage__dual-switch .oscillation { background:#ff9500; }.newow-product-chart-stage__dual-switch span { padding:0 2px; background:#666; }
+.newow-product-chart-stage__dual-switch b { padding:0 3px; }.newow-product-chart-stage__dual-switch .trend { background:#0a84ff; }.newow-product-chart-stage__dual-switch .oscillation { background:var(--gy-status-warning); }.newow-product-chart-stage__dual-switch span { padding:0 2px; background:#666; }
 .newow-product-chart-stage__dual-tracks .dual-switch-line { stroke:var(--gy-text-muted); }
-.newow-product-chart-stage__toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; min-height:48px; flex-shrink:0; border-bottom:1px solid #ebedf0; padding:0 8px; }
+.newow-product-chart-stage__toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; min-height:48px; flex-shrink:0; border-bottom:1px solid var(--gy-border); padding:0 8px; }
 .newow-product-chart-stage__controls,.newow-product-chart-stage__legend { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
 button,summary { min-height:44px; padding:0 10px; border:0; color:var(--gy-text-muted); background:var(--gy-bg-panel); cursor:pointer; font-size:12px; flex-shrink:0; white-space:nowrap; }
 .newow-product-chart-stage__main-legend { display:flex; align-items:center; gap:6px; }
 button:focus-visible,summary:focus-visible { outline:2px solid #365af5; outline-offset:2px; }
 summary { display:flex; align-items:center; }
-.newow-product-chart-stage__cursor-card { position:absolute; right:76px; z-index:6; max-width:calc(100% - 100px); padding:8px 10px; border:1px solid #ebedf0; border-radius:8px; background:#ffffffed; color:var(--gy-text-muted); font-size:11px; line-height:18px; pointer-events:none; box-shadow:0 2px 8px #0000000a; }
+.newow-product-chart-stage__cursor-card { position:absolute; right:76px; z-index:6; max-width:calc(100% - 100px); padding:8px 10px; border:1px solid var(--gy-border); border-radius:8px; background:#ffffffed; color:var(--gy-text-muted); font-size:11px; line-height:18px; pointer-events:none; box-shadow:0 2px 8px #0000000a; }
 .newow-product-chart-stage__auxiliary-toolbar { position:absolute; left:1px; right:70px; min-height:32px; background:var(--gy-bg-panel); z-index:3; }
 details { position:relative; } details[open] { z-index:6; } details[open] > button { display:block; white-space:nowrap; }
-.newow-product-chart-stage__legend details[open] { position:absolute; top:0; left:90px; max-height:240px; max-width:calc(100% - 100px); overflow:auto; border:1px solid #ebedf0; background:var(--gy-bg-panel); box-shadow:0 8px 24px #20242b14; }
+.newow-product-chart-stage__legend details[open] { position:absolute; top:0; left:90px; max-height:240px; max-width:calc(100% - 100px); overflow:auto; border:1px solid var(--gy-border); background:var(--gy-bg-panel); box-shadow:0 8px 24px #20242b14; }
 .newow-product-chart-stage__hint-kind { display:inline-flex; min-width:28px; justify-content:center; border:1px solid currentColor; border-radius:3px; padding:2px 5px; font-weight:600; }
 .newow-product-chart-stage__hint-kind.is-risk { color:#DC2626; }
 .newow-product-chart-stage__hint-kind.is-entry { color:#16A34A; }
@@ -1881,7 +1875,7 @@ details { position:relative; } details[open] { z-index:6; } details[open] > butt
 .newow-attack-overlay span { position:absolute; transform:translateX(-50%); box-sizing:border-box; }
 .newow-attack-overlay .ZLGJ_BUY { background:#f00; border:1px solid white; }
 .newow-attack-overlay .ZLGJ_SELL { background:#0f0; border:1px solid white; }
-.newow-attack-overlay .OSCILLATION_J { color:#34c759; text-align:center; font:600 10px -apple-system,sans-serif; }
+.newow-attack-overlay .OSCILLATION_J { color:var(--gy-down); text-align:center; font:600 10px -apple-system,sans-serif; }
 </style>
 
 <style scoped>
@@ -1893,7 +1887,7 @@ details { position:relative; } details[open] { z-index:6; } details[open] > butt
 .newow-caution-overlay .caution-leader line{stroke:#00FF00;stroke-width:1}
 
 .newow-caution-overlay button:focus-visible { outline:2px solid #365af5; outline-offset:2px; }
-.newow-caution-explanation { position:absolute; top:56px; right:8px; z-index:15; max-width:min(340px,calc(100% - 16px)); box-sizing:border-box; padding:10px 12px; border:1px solid #d0d5dd; border-radius:8px; background:var(--gy-bg-panel,#fff); color:var(--gy-text-primary,#1d2939); box-shadow:0 4px 16px #0002; font-size:12px; line-height:1.6; }
+.newow-caution-explanation { position:absolute; top:56px; right:8px; z-index:15; max-width:min(340px,calc(100% - 16px)); box-sizing:border-box; padding:10px 12px; border:1px solid #d0d5dd; border-radius:8px; background:var(--gy-bg-panel,var(--gy-bg-panel)); color:var(--gy-text-primary,#1d2939); box-shadow:0 4px 16px #0002; font-size:12px; line-height:1.6; }
 .newow-caution-explanation header { display:flex; justify-content:space-between; align-items:center; gap:16px; }
 .newow-caution-explanation header button { cursor:pointer; color:inherit; background:transparent; border:1px solid #d0d5dd; border-radius:4px; }
 .newow-caution-explanation p { margin:8px 0 0; overflow-wrap:anywhere; }

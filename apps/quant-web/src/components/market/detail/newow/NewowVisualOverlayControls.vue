@@ -47,7 +47,11 @@ function analyze() { open.value = false; emit('analyze') }
 .donchian-popup{position:fixed;z-index:30;box-sizing:border-box;width:302px;max-width:calc(100vw - 32px);padding:8px 10px;border:1px solid #3a3a3c;border-radius:8px;background:var(--gy-bg-panel);color:var(--gy-text-primary);box-shadow:0 4px 16px #0008}
 .donchian-fields{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.donchian-fields label{display:flex;align-items:center;gap:6px}
 input{width:42px;padding:2px 4px;border:1px solid #3a3a3c;border-radius:4px;background:#2c2c2e;color:#fff;text-align:center;font-size:11px}
-.apply,.close{padding:2px 8px;border:0;border-radius:4px;color:white;background:#0a84ff;cursor:pointer}.close{background:#3a3a3c}
-.analyze{width:100%;margin-top:8px;padding:4px 8px;background:#ff9500;color:var(--gy-bg-panel);border:0;border-radius:4px;font-size:10px;cursor:pointer}
+.apply, .close, .analyze { min-height: var(--gy-toolbar-height); padding: 2px 8px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); cursor: pointer; }
+.apply, .analyze { color: var(--gy-text-on-accent); background: var(--gy-accent); }
+.apply:hover, .analyze:hover { background: var(--gy-accent-hover); }
+.apply:active, .analyze:active { background: var(--gy-accent-pressed); }
+.close { color: var(--gy-text-primary); background: var(--gy-bg-panel); }
+.analyze { width: 100%; margin-top: 8px; }
 p{margin:6px 0;color:#b42318}
 </style>

@@ -1,13 +1,6 @@
 /* The chart canvas reads this palette from its own mounted element. */
 .ws-content .market-detail-page.workstation-market {
-  --gy-chart-bg: #101720; --gy-chart-grid: #24313e; --gy-chart-axis: #364451;
-  --gy-chart-text: #aabace; --gy-chart-candle-up: #ef7179; --gy-chart-candle-down: #4db7a2;
-  --gy-chart-volume-up: #9e5864; --gy-chart-volume-down: #408679;
-  --gy-chart-ema-10: #7aa5ff; --gy-chart-ema: #e6b963; --gy-chart-ema-60: #bc98ef;
-  --gy-chart-macd-dif: #f8a16d; --gy-chart-macd-dea: #80a5ff;
-  --gy-chart-htdy-zk1: #60c9b4; --gy-chart-htdy-zd1: #74cce7; --gy-chart-htdy-zd2: #ebad62;
   --gy-detail-page-bg: var(--gy-bg-app); --gy-detail-section-bg: var(--gy-bg-panel);
-  --gy-up: #ef7179; --gy-down: #4db7a2; --gy-text-on-accent: #102136;
   color-scheme: dark; min-width: 0; min-height: var(--ws-content-height);
   padding: 0 7px 6px; color: var(--gy-text-primary); background: var(--gy-bg-app);
   font-variant-numeric: tabular-nums;
@@ -21,7 +14,7 @@
 .workstation-market .detail-topbar--stock-title .detail-topbar__name { color: var(--gy-text-primary); font-size: 17px; }
 .workstation-market .detail-topbar--stock-title .detail-topbar__contract { color: var(--gy-text-secondary); font: 12px var(--gy-font-mono); }
 .workstation-market .detail-topbar__date { color: var(--gy-text-muted); }
-.workstation-market .detail-topbar__action { min-height: 20px; padding: 0 4px; font-size: 11px; }
+.workstation-market .detail-topbar__action { min-height: var(--gy-toolbar-height); padding: 0 4px; font-size: 12px; }
 .workstation-market .quote-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 20px; padding: 0; border: none; }
 .workstation-market .quote-header__primary { justify-content: flex-start; gap: 8px; }
 .workstation-market .quote-header__price { gap: 5px; align-items: baseline; }
@@ -29,26 +22,26 @@
 .workstation-market .quote-header__price span { font: 12px var(--gy-font-mono); }
 .workstation-market .quote-header__price--up strong { color: var(--gy-up); }
 .workstation-market .quote-header__price--down strong { color: var(--gy-down); }
-.workstation-market .quote-header__status { gap: 3px; padding: 1px 6px; font-size: 11px; }
+.workstation-market .quote-header__status { gap: 3px; padding: 1px 6px; font-size: 12px; }
 .workstation-market .quote-header__status svg { width: 12px; height: 12px; }
 .workstation-market .quote-header__meta { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
-.workstation-market .quote-header__asof { order: 1; margin: 0; font-size: 10px; color: var(--gy-text-muted); }
+.workstation-market .quote-header__asof { order: 1; margin: 0; font-size: 12px; color: var(--gy-text-muted); }
 .workstation-market .quote-header__newow-facts, .workstation-market .quote-header__facts { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .workstation-market .quote-header__facts div { display: flex; align-items: baseline; gap: 4px; padding: 0; background: transparent; }
-.workstation-market .quote-header__facts :is(dt,dd) { margin: 0; font-size: 11px; }
+.workstation-market .quote-header__facts :is(dt,dd) { margin: 0; font-size: 12px; }
 .workstation-market .detail-view-nav { gap: 3px; padding: 3px 4px; }
-.workstation-market .detail-view-nav :is(button, summary) { min-height: 25px; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+.workstation-market .detail-view-nav :is(button, summary) { min-height: var(--gy-toolbar-height); padding: 2px 8px; border-radius: var(--gy-radius-md); font-size: 12px; }
 .workstation-market .detail-view-nav__views { gap: 3px; }
 .workstation-market .detail-view-nav__views :is(button,summary) { background: transparent; color: var(--gy-text-secondary); }
 .workstation-market .detail-view-nav__views :is(.is-active, [aria-selected=true]) { background: var(--gy-detail-accent-soft); color: var(--gy-link); }
-.workstation-market .chart-navigation button { min-height: 24px; }
+.workstation-market .chart-navigation button { min-height: var(--gy-toolbar-height); }
 .workstation-market .market-detail-page__workspace { min-width: 0; padding: 0; }
-.workstation-market .chart-progress { margin: 2px 6px; font-size: 11px; }
+.workstation-market .chart-progress { margin: 2px 6px; font-size: 12px; }
 .workstation-market .free-workspace__toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; border-bottom: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
 .workstation-market .free-workspace__toolbar .chart-reference-toolbar { flex: 1 1 auto; border: none; }
 .workstation-market .free-workspace { gap: 3px; }
 .workstation-market .free-workspace__indicators { min-height: 29px; padding: 2px 5px; gap: 4px; border: 0; border-radius: 0; }
-.workstation-market .free-workspace__indicators > button { min-height: 24px; padding: 2px 5px; }
+.workstation-market .free-workspace__indicators > button { min-height: var(--gy-toolbar-height); padding: 2px 5px; }
 .workstation-market .indicator-chip--ema10, .workstation-market .indicator-chip--range { --indicator-color: var(--gy-chart-ema-10); }
 .workstation-market .indicator-chip--ema21 { --indicator-color: var(--gy-chart-ema); }
 .workstation-market .indicator-chip--ema60 { --indicator-color: var(--gy-chart-ema-60); }
@@ -69,11 +62,11 @@
 .workstation-market :is(.htdy-legend, .kline-hover-legend, .newow-product-chart-stage__cursor-card, .newow-product-chart-stage__legend details[open]) {
   color: var(--gy-text-secondary); border-color: var(--gy-border); background: color-mix(in srgb, var(--gy-bg-panel) 92%, transparent);
 }
-.workstation-market .kline-hover-legend { border-radius: 3px; padding: 3px 5px; font-size: 11px; }
+.workstation-market .kline-hover-legend { border-radius: 3px; padding: 3px 5px; font-size: 12px; }
 .workstation-market .newow-product-chart-stage__dual-summary { color: var(--gy-text-secondary); background: var(--gy-bg-panel); }
 .workstation-market .newow-product-workspace__auxiliary-tabs button[aria-pressed=true] { color: var(--gy-link); border-bottom-color: var(--gy-detail-accent); }
 .workstation-market .contract-strip { padding: 5px; border: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
-.workstation-market .contract-strip button { min-height: 25px; }
+.workstation-market .contract-strip button { min-height: var(--gy-toolbar-height); }
 .workstation-market .market-detail-page__notice { color: var(--gy-status-warning); background: #30271d; border-color: #6b5132; }
 .workstation-market :focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
 @media(max-width: 960px) {

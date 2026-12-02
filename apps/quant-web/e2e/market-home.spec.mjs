@@ -316,12 +316,12 @@ for (const width of [1440, 390]) {
   })
 }
 
-test('white full-width market uses only overview and Runtime reads without a research observation panel', async ({ page }) => {
+test('dark full-width market uses only overview and Runtime reads without a research observation panel', async ({ page }) => {
   const requests = []
   await mockMarketHomeApi(page, requests, overview(), runtime('ready'))
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(page.locator('.market-dashboard-page')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.market-dashboard-page')).toHaveCSS('background-color', 'rgb(21, 30, 41)')
   await expect(page.locator('.n-layout-sider, .n-layout-header, .toolbar')).toHaveCount(0)
   await expect(page.getByRole('combobox', { name: '搜索60品种' })).toBeVisible()
   await expect(page.getByText(/非实时行情/)).toHaveCount(0)
@@ -363,7 +363,7 @@ test('quote badges and pending strategy icons never invent a target', async ({ p
   await expect(page.locator('.strategy-list-item')).toHaveCount(5)
   await expect(page.locator('.list-change').first()).toHaveText('+1.00%')
   await expect(page.locator('.list-change').nth(1)).toHaveText('-1.00%')
-  await expect(page.locator('.list-change').first().locator('span')).toHaveCSS('background-color', 'rgb(255, 235, 233)')
+  await expect(page.locator('.list-change').first().locator('span')).toHaveCSS('background-color', 'rgb(55, 37, 47)')
   await expect(page.locator('.list-reference')).toHaveCount(5)
   await expect(page.locator('.list-reference').first()).toHaveText('--')
   await expect(page.getByText('预估目标价')).toHaveCount(0)
@@ -589,7 +589,7 @@ test('initial unavailable snapshot invents no counts and no target or product ro
 })
 
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]) {
-  test(`60-product white home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
+  test(`60-product dark home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     const requests = []
     await mockMarketHomeApi(page, requests, lightHomeOverview())

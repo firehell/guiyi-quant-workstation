@@ -89,3 +89,19 @@ test('historical source keeps the selected day and exposes a missing Canonical w
     await expect(day).toHaveCount(0)
   }
 })
+
+test('four periods use the same dark canvas under a light system preference', async ({ page }, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await mockMarketDetail(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await page.getByRole('button', { name: '四周期' }).click()
+  const panes = page.locator('.four .period')
+  await expect(panes).toHaveCount(4)
+  for (const pane of await panes.all()) {
+    await expect(pane).toHaveCSS('background-color', 'rgb(16, 24, 34)')
+    await expect(pane.locator('canvas').first()).toBeVisible()
+  }
+  await page.screenshot({ path: testInfo.outputPath('four-period-chart.png') })
+  await page.getByRole('button', { name: '返回单图' }).click()
+  await expect(page.getByTestId('kline-shell')).toBeVisible()
+})

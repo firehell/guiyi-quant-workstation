@@ -58,5 +58,5 @@ h2 { margin: 0 0 12px; font-size: 16px; }
 .research nav small { color: var(--gy-text-secondary); }
 .selection { display: flex; align-items: center; gap: 16px; }
 section { margin-top: 16px; padding: 16px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); }
-select { padding: 4px 8px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); color: inherit; font: inherit; }
+select { padding: 4px 8px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); color: inherit; font: inherit; }
 </style>

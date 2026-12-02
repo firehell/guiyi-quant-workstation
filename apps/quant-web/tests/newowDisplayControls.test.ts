@@ -35,7 +35,7 @@ test('11-cycle help lives in expanded main-rise status card, emits existing dial
  app.unmount()
 })
 
-test('display canvas follows body theme before root, repaints on change, replaces old points and cleans up',async()=>{
+test('display canvas starts dark, ignores theme carriers and replaces old points',async()=>{
  const Overlay=await component('../src/components/market/detail/newow/NewowDisplayOverlay.vue')
  const previousDocument=globalThis.document,previousObserver=globalThis.MutationObserver
  let theme='light',disconnects=0;const callbacks:Array<()=>void>=[],strokes:string[]=[],texts:string[]=[]
@@ -45,10 +45,11 @@ test('display canvas follows body theme before root, repaints on change, replace
  const points=ref([{event:{event_id:'a'.repeat(64),kind:'MAIN_RISE_J',formula_version:'test',bar_end:'2026-10-31T07:00:00Z'},x:50,y:30}])
  const root=node('root'),app=renderer((type:string)=>Object.assign(node(type),type==='canvas'?{getContext:()=>ctx}:{})).createApp(defineComponent({setup:()=>()=>h(Overlay,{points:points.value,width:200,height:100})}))
  try{
-  app.mount(root);await nextTick();assert.equal(strokes.at(-1),'rgba(255,255,255,0.92)');assert.equal(texts.at(-1),'J')
-  theme='dark';callbacks.forEach(cb=>cb());await nextTick();assert.equal(strokes.at(-1),'rgba(0,0,0,0.78)')
+  app.mount(root);await nextTick();assert.equal(strokes.at(-1),'rgba(0,0,0,0.78)');assert.equal(texts.at(-1),'J')
+  assert.equal(callbacks.length, 0)
+  theme='dark'
   // Parent update, scheduled canvas redraw, then label-button render.
   points.value=[];await nextTick();await nextTick();await nextTick();assert.ok(!find(root,n=>n.type==='button'),'old buttons removed')
  }finally{app.unmount();globalThis.document=previousDocument;globalThis.MutationObserver=previousObserver}
- assert.equal(disconnects,1)
+ assert.equal(disconnects,0)
 })

@@ -9,7 +9,7 @@ type ThemeRecord = Record<string, any>
 
 function channelToLinear(channel: number) {
   const normalized = channel / 255
-  return normalized <= 0.03928
+  return normalized <= 0.04045
     ? normalized / 12.92
     : ((normalized + 0.055) / 1.055) ** 2.4
 }
@@ -47,6 +47,7 @@ describe('theme control contract', () => {
     assert.ok(button.colorPrimary)
     assert.ok(contrastRatio(button.textColorPrimary, button.colorPrimary) >= 4.5)
     assert.ok(contrastRatio(button.textColorHoverPrimary, button.colorHoverPrimary) >= 4.5)
+    assert.ok(contrastRatio(button.textColorPressedPrimary, button.colorPressedPrimary) >= 4.5)
     assert.notEqual(button.colorDisabledPrimary, button.colorPrimary)
     assert.notEqual(button.textColorDisabledPrimary, button.textColorPrimary)
   })
@@ -71,81 +72,57 @@ describe('theme control contract', () => {
   })
 })
 
-describe('light theme token contract', () => {
+describe('fixed dark theme tokens', () => {
   const css = readFileSync(new URL('../src/styles/tokens.css', import.meta.url), 'utf8')
-
-  function tokenValue(name: string): string {
-    const match = css.match(new RegExp(`${name}:\\s*(.+);`))
-    assert.ok(match, `expected ${name} to be defined in tokens.css`)
-    return match[1].trim()
+  function token(name: string): string {
+    const value = css.match(new RegExp(`--gy-${name}:\\s*([^;]+);`))?.[1].trim()
+    assert.ok(value, `missing --gy-${name}`)
+    return value
   }
 
-  it('declares a fixed light color scheme', () => {
-    assert.match(css, /color-scheme:\s*light/)
-    assert.doesNotMatch(css, /color-scheme:\s*dark/)
+  it('uses the approved dark surfaces for native and Naive UI controls', () => {
+    assert.match(css, /color-scheme:\s*dark/)
+    assert.doesNotMatch(css, /color-scheme:\s*light/)
+    const common = themeOverrides.common!
+    assert.equal(common.bodyColor?.toLowerCase(), token('bg-app'))
+    assert.equal(common.cardColor?.toLowerCase(), token('bg-panel'))
+    assert.equal(common.popoverColor?.toLowerCase(), token('bg-overlay'))
+    assert.equal(common.borderColor?.toLowerCase(), token('border-strong'))
+    assert.equal(common.primaryColor?.toLowerCase(), token('accent'))
+    assert.equal(common.primaryColorHover?.toLowerCase(), token('accent-hover'))
+    assert.equal(common.primaryColorPressed?.toLowerCase(), token('accent-pressed'))
+    assert.equal(themeOverrides.Button?.textColorPrimary?.toLowerCase(), token('text-on-accent'))
   })
 
-  it('uses the approved light surface and text palette', () => {
-    assert.match(css, /--gy-bg-app:\s*#ffffff/i)
-    assert.match(css, /--gy-bg-canvas:\s*#fff(?:fff)?/i)
-    assert.match(css, /--gy-bg-panel:\s*#fff(?:fff)?/i)
-    assert.match(css, /--gy-text-primary:\s*#20242b/i)
-    assert.match(css, /--gy-border:\s*#ebedf0/i)
+  it('keeps text, market direction, controls and focus visible on every surface', () => {
+    const text = ['text-primary', 'text-secondary', 'text-muted', 'up', 'down']
+    for (const background of ['bg-app', 'bg-canvas', 'bg-panel', 'bg-overlay', 'bg-selected']) {
+      for (const foreground of text) {
+        assert.ok(contrastRatio(token(foreground), token(background)) >= 4.5, `${foreground} on ${background}`)
+      }
+      for (const foreground of ['border-strong', 'border-focus']) {
+        assert.ok(contrastRatio(token(foreground), token(background)) >= 3, `${foreground} on ${background}`)
+      }
+    }
+    assert.equal(token('up'), '#ff707a')
+    assert.equal(token('down'), '#57cc91')
   })
 
-  it('keeps China futures direction colors: red up, green down', () => {
-    assert.match(css, /--gy-up:\s*var\(--gy-red-600\)/)
-    assert.match(css, /--gy-down:\s*var\(--gy-green-600\)/)
-    assert.match(css, /--gy-red-600:\s*#dc2626/i)
-    assert.match(css, /--gy-green-600:\s*#16a34a/i)
-  })
-
-  it('keeps accent and warning non-directional', () => {
-    assert.match(css, /--gy-accent:\s*#ff9601/i)
-    assert.match(css, /--gy-status-warning:\s*var\(--gy-orange-500\)/)
-    assert.notEqual(tokenValue('--gy-accent'), tokenValue('--gy-up'))
-  })
-
-  it('keeps the chart fallback aligned with CSS text and HTDY observation tokens', () => {
-    const fallback = resolveChartTheme({} as Element) as unknown as Record<string, string>
-    assert.equal(fallback.text.toLowerCase(), tokenValue('--gy-chart-text').toLowerCase())
-    assert.equal(fallback.htdy.toLowerCase(), '#f79009')
-    assert.equal(tokenValue('--gy-status-warning'), 'var(--gy-orange-500)')
-  })
-
-  it('resolves indicator series colors from the chart theme contract', () => {
-    const fallback = resolveChartTheme({} as Element) as unknown as Record<string, string>
-    assert.equal(fallback.ema10, '#2563EB')
-    assert.equal(fallback.ema21, '#F59E0B')
-    assert.equal(fallback.ema60, '#7C3AED')
-    assert.equal(fallback.htdyZk1, '#0F766E')
-    assert.equal(fallback.htdyZd1, '#0891B2')
-    assert.equal(fallback.htdyZd2, '#D97706')
-    assert.equal(fallback.candleUp, '#FF403A')
-    assert.equal(fallback.candleDown, '#22B95D')
-    assert.equal(fallback.volumeUp, '#FF8383')
-    assert.equal(fallback.volumeDown, '#80DCA1')
-    assert.equal(fallback.macdDif, '#FF6B2C')
-    assert.equal(fallback.macdDea, '#365AF5')
-    assert.equal('atr' in fallback, false)
-  })
-
-  it('defines the white shell with readable neutral text', () => {
-    assert.match(css, /--gy-shell-bg:\s*#ffffff/i)
-    assert.match(css, /--gy-shell-text:\s*#475467/i)
-    assert.match(css, /--gy-shell-text-active:\s*#20242b/i)
-    assert.match(css, /--gy-shell-accent:\s*#b54708/i)
-    assert.ok(
-      contrastRatio(tokenValue('--gy-shell-text'), tokenValue('--gy-shell-bg')) >= 4.5,
-      'shell text must meet WCAG AA on the white shell',
-    )
-    assert.ok(
-      contrastRatio(tokenValue('--gy-shell-text-active'), tokenValue('--gy-shell-bg')) >= 4.5,
-      'active shell text must meet WCAG AA on the white shell',
-    )
-    assert.ok(
-      contrastRatio(tokenValue('--gy-text-on-accent'), tokenValue('--gy-accent')) >= 4.5,
-      'selected text on the brand accent must meet WCAG AA',
-    )
+  it('keeps chart fallback colors aligned with the dark CSS palette', () => {
+    const chart = resolveChartTheme({} as Element)
+    for (const [field, name] of [
+      ['background', 'chart-bg'], ['text', 'chart-text'], ['grid', 'chart-grid'], ['lastPrice', 'chart-last-price'],
+      ['candleUp', 'chart-candle-up'], ['candleDown', 'chart-candle-down'],
+      ['volumeUp', 'chart-volume-up'], ['volumeDown', 'chart-volume-down'],
+      ['ema10', 'chart-ema-10'], ['ema21', 'chart-ema'], ['ema60', 'chart-ema-60'],
+      ['macdDif', 'chart-macd-dif'], ['macdDea', 'chart-macd-dea'],
+      ['htdy', 'status-warning'], ['htdyZk1', 'chart-htdy-zk1'], ['htdyZd1', 'chart-htdy-zd1'], ['htdyZd2', 'chart-htdy-zd2'],
+    ] as const) {
+      assert.equal(chart[field].toLowerCase(), token(name))
+    }
+    assert.ok(contrastRatio(chart.text, chart.background) >= 4.5)
+    assert.ok(contrastRatio('#ffffff', chart.lastPrice) >= 4.5)
+    assert.ok(contrastRatio(chart.lastPrice, chart.background) >= 3)
+    assert.equal('atr' in chart, false)
   })
 })

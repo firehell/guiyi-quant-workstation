@@ -1053,9 +1053,9 @@ onUnmounted(() => chartSession.dispose())
 .market-detail-page__notice {
   margin: var(--gy-space-2) 0 0;
   padding: 8px 12px;
-  border: 1px solid #F5C89A;
-  color: #9A4D12;
-  background: #FFF8F0;
+  border: 1px solid var(--gy-detail-warning-border);
+  color: var(--gy-status-warning);
+  background: var(--gy-status-warning-soft);
   font-size: var(--gy-font-size-sm);
 }
 

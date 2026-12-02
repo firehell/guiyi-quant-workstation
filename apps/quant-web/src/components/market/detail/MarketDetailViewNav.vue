@@ -171,7 +171,7 @@ defineExpose({ selectSymbol: chooseSymbol })
 
 <style scoped>
 .newow-test-menu { position:relative; }
-.newow-test-menu summary { display:flex; align-items:center; height:28px; padding:0 12px; border-radius:6px; background:#f2f2f7; color:#999; font-size:13px; font-weight:600; cursor:pointer; list-style:none; }
+.newow-test-menu summary { display:flex; align-items:center; height:28px; padding:0 12px; border-radius:6px; background:var(--gy-bg-panel-strong); color:var(--gy-text-muted); font-size:13px; font-weight:600; cursor:pointer; list-style:none; }
 .newow-test-menu summary::-webkit-details-marker { display:none; }
 .nav-test-options { position:absolute; z-index:100; top:100%; min-width:88px; background:var(--gy-bg-panel); box-shadow:0 4px 16px #0002; }
 .nav-test-options button { display:block; width:100%; }

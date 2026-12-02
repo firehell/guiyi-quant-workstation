@@ -163,7 +163,7 @@ section header { display: flex; justify-content: space-between; align-items: cen
 section p { margin: 8px 0; }
 .source-notes, small { color: var(--gy-text-secondary); font-size: 12px; }
 .source-filter { display: flex; gap: 6px; }
-.source-filter button { padding: 5px 10px; border: 1px solid var(--gy-border); border-radius: 5px; background: var(--gy-bg-panel); color: inherit; font: inherit; cursor: pointer; }
+.source-filter button { padding: 5px 10px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); color: inherit; font: inherit; cursor: pointer; }
 .source-filter button[aria-pressed=true] { background: var(--gy-detail-accent-soft); border-color: var(--gy-detail-accent); }
 .activity { margin-top: 16px; }
 .idle-positions { margin-top: 12px; }

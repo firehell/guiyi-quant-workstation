@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 import { calculateMinute, type MinuteMode } from '@/utils/newowMinuteFormula'
+import { resolveChartTheme } from '@/styles/chartTheme'
 import { minuteClock, minuteLayout, paintMinuteChart, type MinutePoint } from './newowMinuteRenderer'
 
 const props = defineProps<{
@@ -37,7 +38,6 @@ const display = (v: number | null | undefined) => v != null && Number.isFinite(v
 
 const plot = ref<HTMLElement>()
 const width = ref(0)
-const dark = ref(false)
 const zoom = ref(1)
 const start = ref(0)
 const lastSlot = computed(() => Math.max(0, props.totalSlots - 1))
@@ -69,7 +69,7 @@ const crosshair = computed(() => {
   const x = layout.value.x(i)
   const y = layout.value.y(point.price)
   const pct = 100 * (point.price - props.previousClose) / props.previousClose
-  const color = pct >= 0 ? '#ff3b30' : '#34c759'
+  const color = pct >= 0 ? 'var(--gy-up)' : 'var(--gy-down)'
   const style = { '--x': x + 'px', '--y': y + 'px', '--signal': color } as CSSProperties
   return {
     style, time: minuteClock(point.time), point, pct: (pct >= 0 ? '+' : '') + display(pct) + '%',
@@ -188,27 +188,17 @@ function keyboard(e: KeyboardEvent) {
 }
 
 let resizeObserver: ResizeObserver | undefined
-let themeObserver: MutationObserver | undefined
-let colorPreference: MediaQueryList | undefined
 let animationFrame = 0
-
-function updateTheme() {
-  const el = plot.value
-  if (!el) return
-  const explicit = el.closest('[data-theme]')?.getAttribute('data-theme')
-  const scheme = explicit || getComputedStyle(el).colorScheme
-  dark.value = scheme === 'dark' || (scheme !== 'light' && !!colorPreference?.matches)
-}
 
 function schedulePaint() {
   cancelAnimationFrame(animationFrame)
   animationFrame = requestAnimationFrame(() => {
     if (!plot.value || width.value <= 0) return
-    paintMinuteChart([...plot.value.querySelectorAll('canvas')], layout.value, props.points, formula.value, props.previousClose, dark.value, props.sessionTimes, props.incomplete)
+    paintMinuteChart([...plot.value.querySelectorAll('canvas')], layout.value, props.points, formula.value, props.previousClose, resolveChartTheme(plot.value), props.sessionTimes, props.incomplete)
   })
 }
 
-watch([layout, formula, dark, () => props.sessionTimes], schedulePaint, { flush: 'post' })
+watch([layout, formula, () => props.sessionTimes], schedulePaint, { flush: 'post' })
 onMounted(() => {
   const el = plot.value!
   width.value = el.getBoundingClientRect().width
@@ -217,26 +207,17 @@ onMounted(() => {
     schedulePaint()
   })
   resizeObserver.observe(el)
-  colorPreference = window.matchMedia('(prefers-color-scheme: dark)')
-  colorPreference.addEventListener('change', updateTheme)
-  themeObserver = new MutationObserver(updateTheme)
-  for (let parent: Element | null = el; parent; parent = parent.parentElement) {
-    themeObserver.observe(parent, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] })
-  }
-  updateTheme()
   schedulePaint()
 })
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
-  themeObserver?.disconnect()
-  colorPreference?.removeEventListener('change', updateTheme)
   cancelAnimationFrame(animationFrame)
 })
 </script>
 
 <template>
   <section
-    class="newow-minute" :class="{ 'minute-dark': dark }" aria-label="牛哇分时图"
+    class="newow-minute minute-dark" aria-label="牛哇分时图"
     data-testid="newow-minute-chart" :data-window-start="start" :data-window-end="end" :data-incomplete="!!incomplete"
   >
     <div class="minute-info">
@@ -283,26 +264,30 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .newow-minute {
-  --minute-surface: #fafafa; --minute-header: #fff; --minute-muted: #666; --minute-text: #333;
-  --minute-divider: #f0f0f0; --minute-border: #ccc; --minute-cross: rgba(0,0,0,.25);
-  box-sizing: border-box; min-width: 0; width: 100%; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-  background: var(--minute-surface); color: var(--minute-text);
-}
-.minute-dark {
-  --minute-surface: #1c1c1e; --minute-header: #2c2c2e; --minute-muted: #aeaeb2; --minute-text: #e5e5e7;
-  --minute-divider: #3a3a3c; --minute-border: #555; --minute-cross: rgba(255,255,255,.4);
+  --minute-surface: var(--gy-chart-bg);
+  --minute-header: var(--gy-bg-panel);
+  --minute-muted: var(--gy-text-muted);
+  --minute-text: var(--gy-text-primary);
+  --minute-divider: var(--gy-border);
+  --minute-border: var(--gy-border-strong);
+  --minute-cross: var(--gy-border-focus);
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  background: var(--minute-surface);
+  color: var(--minute-text);
 }
 .minute-info { padding: 4px 16px 6px; background: var(--minute-header); border-bottom: 1px solid var(--minute-divider); }
-.minute-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 2px 8px; color: var(--minute-muted); font-size: 11px; line-height: 1.5; }
+.minute-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 2px 8px; color: var(--minute-muted); font-size: 12px; line-height: 1.5; }
 .minute-row span { white-space: nowrap; }
 .minute-row b { margin-left: 2px; color: var(--minute-text); font-weight: 500; font-variant-numeric: tabular-nums; }
-.minute-row .sell-level, .minute-row .sell-level b, .minute-row .rise { color: #e53935; }
-.minute-row .buy-level, .minute-row .buy-level b, .minute-row .fall { color: #43a047; }
+.minute-row .sell-level, .minute-row .sell-level b, .minute-row .rise { color: var(--gy-up); }
+.minute-row .buy-level, .minute-row .buy-level b, .minute-row .fall { color: var(--gy-down); }
 .minute-modes { display: inline-flex; gap: 3px; }
-.minute-modes button { height: 24px; padding: 2px 8px; border: 1px solid var(--minute-border); border-radius: 4px; background: var(--minute-header); color: var(--minute-text); font: inherit; cursor: pointer; }
-.minute-modes button[aria-pressed="true"] { border-color: #007aff; background: #007aff; color: #fff; }
+.minute-modes button { min-height: var(--gy-toolbar-height); padding: 2px 8px; border: 1px solid var(--minute-border); border-radius: var(--gy-radius-md); background: var(--minute-header); color: var(--minute-text); font: inherit; cursor: pointer; }
+.minute-modes button[aria-pressed="true"] { border-color: var(--gy-accent); background: var(--gy-accent); color: var(--gy-text-on-accent); }
 .minute-plots { position: relative; width: 100%; min-width: 0; cursor: crosshair; touch-action: none; user-select: none; }
-.minute-plots:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
+.minute-plots:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: -2px; }
 .minute-plots canvas { display: block; width: 100%; background: var(--minute-surface); }
 .minute-price { height: 320px; }
 .minute-volume { height: 80px; }
@@ -313,11 +298,11 @@ onBeforeUnmount(() => {
 .horizontal { top: var(--y); left: 0; right: 0; border-top: 1px dashed var(--minute-cross); }
 .point { left: var(--x); top: var(--y); transform: translate(-50%, -50%); width: 6px; height: 6px; border-radius: 100%; background: var(--signal); }
 .price-tag, .time-tag { padding: 2px 5px; border-radius: 3px; }
-.price-tag { right: 3px; top: var(--y); transform: translateY(-50%); background: var(--signal); color: #fff; }
+.price-tag { right: 3px; top: var(--y); transform: translateY(-50%); background: var(--gy-chart-last-price); color: #fff; }
 .time-tag { left: var(--x); top: 300px; transform: translateX(-50%); color: var(--minute-text); background: var(--minute-header); border: 1px solid var(--minute-border); }
 .minute-tip { display: grid; min-width: 112px; padding: 5px 9px; background: rgba(18,18,18,.87); border-radius: 4px; line-height: 1.55; }
 .minute-tip small { font-size: 10px; color: #ccc; }
-.minute-tip strong { font-size: 11px; color: var(--signal); }
+.minute-tip strong { font-size: 12px; color: var(--signal); }
 @media (max-width: 520px) {
   .minute-info { padding-inline: 6px; }
   .minute-row { column-gap: 5px; row-gap: 3px; }

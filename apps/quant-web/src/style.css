@@ -23,6 +23,18 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"]),
+select,
+textarea {
+  border: 1px solid var(--gy-border-strong);
+  border-radius: var(--gy-radius-md);
+  background: var(--gy-bg-panel);
+  color: var(--gy-text-primary);
+}
+
+input::placeholder, textarea::placeholder { color: var(--gy-text-muted); }
+input:is([type="radio"], [type="checkbox"]) { accent-color: var(--gy-accent); }
+
 button,
 input,
 select,
@@ -61,8 +73,8 @@ button:disabled,
 }
 
 ::selection {
-  color: #fff;
-  background: rgba(37, 99, 235, 0.28);
+  color: var(--gy-text-primary);
+  background: var(--gy-bg-selected);
 }
 
 ::-webkit-scrollbar {

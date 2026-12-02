@@ -142,18 +142,19 @@ fieldset { margin: 12px 0 0; padding: 4px 0; border: 0; border-top: 1px solid va
 legend { font-size: 12px; font-weight: 650; color: var(--gy-text-muted); padding-right: 8px; }
 .window, .window label, .density { display: flex; align-items: center; gap: 8px; }
 .window { flex-wrap: wrap; padding: 3px 0 8px; }
-.window input { width: 52px; text-align: center; min-height: 34px; border-radius: 7px; border: 1px solid var(--gy-border); background: var(--gy-newow-dialog-inset); color: inherit; font: inherit; }
+.window input { width: 52px; text-align: center; min-height: 34px; border-radius: var(--gy-radius-md); border: 1px solid var(--gy-border-strong); background: var(--gy-newow-dialog-inset); color: inherit; font: inherit; }
 .window input[aria-invalid="true"] { border-color: #ffaaa2; }
-button { min-height: 34px; padding: 0 10px; color: var(--gy-text-primary); background: var(--gy-bg-elevated); border: 1px solid var(--gy-border); border-radius: 7px; font: inherit; cursor: pointer; }
+button { min-height: 34px; padding: 0 10px; color: var(--gy-text-primary); background: var(--gy-bg-elevated); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); font: inherit; cursor: pointer; }
 button:not(:disabled):hover { border-color: var(--gy-accent); color: var(--gy-accent); }
 button[aria-pressed="true"]:not(:disabled) { border-color: var(--gy-accent); background: var(--gy-newow-dialog-inset); color: var(--gy-accent); }
 button:disabled, input:disabled, fieldset:disabled { opacity: .55; cursor: default; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--gy-accent); outline-offset: 2px; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
 .analysis { min-height: 36px; }
 .settings-actions { display: flex; justify-content: flex-end; gap: 8px; width: 100%; font-size: 14px; }
 .settings-actions button { min-height: 42px; padding-inline: 14px; font-weight: 600; }
-.settings-actions button:last-child { background: var(--gy-accent); color: var(--gy-newow-dialog-inset); border-color: var(--gy-accent); }
-.settings-actions button:last-child:hover { background: var(--gy-text-primary); }
+.settings-actions button:last-child { background: var(--gy-accent); color: var(--gy-text-on-accent); }
+.settings-actions button:last-child:hover { background: var(--gy-accent-hover); color: var(--gy-text-on-accent); }
+.settings-actions button:last-child:active { background: var(--gy-accent-pressed); }
 p { margin: 2px 0 8px; font-size: 12px; color: #ffb7b1; }
 @media (forced-colors: active) {
   .setting-row input[type="checkbox"] { appearance: auto; inline-size: 20px; }

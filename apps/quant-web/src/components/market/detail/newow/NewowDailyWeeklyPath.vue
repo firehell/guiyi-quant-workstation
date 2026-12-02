@@ -71,9 +71,9 @@ const periodName=(frequency:string)=>({'1w':'周线','1d':'日线','60m':'60分'
 .period-path__body { padding:0 14px 12px; }
 .period-path__summary { display:flex; flex-wrap:wrap; gap:4px 10px; margin:8px 0; color:#888; font-size:11px; }
 .period-path__summary b { color:#303036; font-weight:600; }
-.period-path__estimate { max-width:720px; margin:8px auto 12px; padding:7px 10px; border-radius:7px; background:#edf6f7; font-size:12px; }
+.period-path__estimate { max-width:720px; margin:8px auto 12px; padding:7px 10px; border-radius:7px; background:var(--gy-status-info-soft); font-size:12px; }
 .period-path__estimate p { margin:0; }
-.period-path__estimate strong { padding:2px 5px; border-radius:3px; background:#ffb52e; font-size:11px; }
+.period-path__estimate strong { padding:2px 5px; border-radius:3px; background:var(--gy-status-warning-soft);color:var(--gy-status-warning); font-size:11px; }
 .period-path__estimate-detail { color:#888; font-size:11px; }
 .period-path__chart-caption,.period-path__note { color:#888; font-size:11px; margin:4px 0; }
 .canvas svg { max-height:290px; }
@@ -81,6 +81,6 @@ svg text { fill:#888; font-size:10px; }
 .buy-point,.sell-point { cursor:pointer; }
 .buy-point:focus,.sell-point:focus { outline:2px solid #ff9500; }
 .legend { border-top:1px solid #f1f1f4; padding-top:8px; margin:4px 0; color:#888; font-size:11px; gap:8px 14px; }
-.period-path__readout { color:#666; margin:0; }
+.period-path__readout { color:var(--gy-text-secondary); margin:0; }
 .period-path__readout button { border:0; background:transparent; cursor:pointer; }
 </style>

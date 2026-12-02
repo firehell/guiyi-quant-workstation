@@ -24,7 +24,7 @@ test('daily summary loads selected reference on visibility and keeps deferred ex
   expect(chartBox.y).toBeGreaterThanOrEqual(statusBox.y + statusBox.height)
   await page.getByTestId('newow-product-chart-stage').scrollIntoViewIfNeeded()
   await expect(page.getByTestId('newow-product-chart-stage')).toBeInViewport()
-  await expect(page.locator('.unified-detail-light')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect(page.locator('.workstation-market')).toHaveCSS('background-color', 'rgb(13, 19, 27)')
   expect(productRequests(fixture, 'explanation').filter(item => !item.url.searchParams.has('decision_v2'))).toHaveLength(0)
   expect(productRequests(fixture, 'comparator')).toHaveLength(0)
   expect(productRequests(fixture, 'reference').filter(item => item.url.searchParams.get('reference_part') === 'history')).toHaveLength(0)
@@ -42,7 +42,7 @@ test('daily summary loads selected reference on visibility and keeps deferred ex
   await expect(dialog).toContainText('尚未开放跨周期综合解释')
   await expect(dialog).toContainText('NEWOW_CROSS_FREQUENCY_INPUTS_NOT_OPEN')
   await expect(dialog.locator('[data-testid="newow-explanation-panel"]')).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: '知道了', exact: true })).toHaveCSS('background-color', 'rgb(0, 122, 255)')
+  await expect(dialog.getByRole('button', { name: '知道了', exact: true })).toHaveCSS('background-color', 'rgb(129, 173, 255)')
   await page.screenshot({ path: '/private/tmp/newow-task2-dialog.png' })
   expect(productRequests(fixture, 'comparator')).toHaveLength(0)
   for (let index = 0; index < 10; index++) {
@@ -97,7 +97,7 @@ test('passive chart marker keeps identity while the legend opens the current exp
   assertNoUnexpectedRequests(fixture)
 })
 
-for (const [mode, close, color] of [['up', 105, 'rgb(255, 64, 58)'], ['down', 95, 'rgb(34, 185, 93)'], ['neutral', 100, 'rgb(32, 36, 43)'], ['unavailable', null, 'rgb(32, 36, 43)']]) {
+for (const [mode, close, color] of [['up', 105, 'rgb(255, 112, 122)'], ['down', 95, 'rgb(87, 204, 145)'], ['neutral', 100, 'rgb(227, 234, 244)'], ['unavailable', null, 'rgb(227, 234, 244)']]) {
   test(`Newow headline quote uses ${mode} direction color`, async ({ page }) => {
     await installNewowProductFixtures(page, { recordsHistory: true, onProductRequest: async ({ route, url, section }) => {
       if (section !== 'chart' || url.searchParams.get('resolve_current') !== 'true') return
@@ -147,7 +147,7 @@ test('curve selection loads an older reminder without changing the current chart
 })
 
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [390, 844]]) {
-  test(`white detail ${width}x${height}: controlled rich rendering, vertical cards and disclosure`, async ({ page }, testInfo) => {
+  test(`dark detail ${width}x${height}: controlled rich rendering, vertical cards and disclosure`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height })
     const errors = []
     page.on('pageerror', error => errors.push(error.message))

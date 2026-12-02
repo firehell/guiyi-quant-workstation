@@ -4,6 +4,8 @@ export interface ChartTheme {
   grid: string
   axis: string
   text: string
+  lastPrice: string
+  fontFamily: string
   textMuted: string
   up: string
   down: string
@@ -27,33 +29,35 @@ export interface ChartTheme {
   rangeMid: string
 }
 
-/** SSR 或无 CSS 变量时的默认配色（与亮色 tokens.css 对齐） */
+/** SSR 或无 CSS 变量时的默认配色（与 tokens.css 对齐） */
 const FALLBACK: ChartTheme = {
-  background: '#FFFFFF',
-  grid: '#EDF1F7',
-  axis: '#98A2B3',
-  text: '#33507E',
-  textMuted: '#5B718F',
-  up: '#DC2626',
-  down: '#16A34A',
-  candleUp: '#FF403A',
-  candleDown: '#22B95D',
-  volumeUp: '#FF8383',
-  volumeDown: '#80DCA1',
-  ema10: '#2563EB',
-  ema21: '#F59E0B',
-  ema60: '#7C3AED',
-  macdDif: '#FF6B2C',
-  macdDea: '#365AF5',
-  htdy: '#F79009',
-  htdyZk1: '#0F766E',
-  htdyZd1: '#0891B2',
-  htdyZd2: '#D97706',
-  rangeIntact: '#2563EB',
-  rangeBrokenUp: '#16A34A',
-  rangeBrokenDown: '#DC2626',
-  rangeFill: 'rgba(37, 99, 235, 0.10)',
-  rangeMid: 'rgba(37, 99, 235, 0.65)',
+  background: '#101822',
+  grid: '#24313e',
+  axis: '#364451',
+  text: '#aabace',
+  lastPrice: '#5e738d',
+  fontFamily: "'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
+  textMuted: '#92a4b9',
+  up: '#ff707a',
+  down: '#57cc91',
+  candleUp: '#ef7179',
+  candleDown: '#4db7a2',
+  volumeUp: '#9e5864',
+  volumeDown: '#408679',
+  ema10: '#7aa5ff',
+  ema21: '#e6b963',
+  ema60: '#bc98ef',
+  macdDif: '#f8a16d',
+  macdDea: '#80a5ff',
+  htdy: '#e6ba74',
+  htdyZk1: '#60c9b4',
+  htdyZd1: '#74cce7',
+  htdyZd2: '#ebad62',
+  rangeIntact: '#7aa5ff',
+  rangeBrokenUp: '#57cc91',
+  rangeBrokenDown: '#ff707a',
+  rangeFill: 'rgba(122, 165, 255, 0.10)',
+  rangeMid: 'rgba(122, 165, 255, 0.65)',
 }
 
 function cssValue(style: CSSStyleDeclaration, name: string, fallback: string) {
@@ -69,6 +73,8 @@ export function resolveChartTheme(root: Element = document.documentElement): Cha
     grid: cssValue(style, '--gy-chart-grid', FALLBACK.grid),
     axis: cssValue(style, '--gy-chart-axis', FALLBACK.axis),
     text: cssValue(style, '--gy-chart-text', FALLBACK.text),
+    lastPrice: cssValue(style, '--gy-chart-last-price', FALLBACK.lastPrice),
+    fontFamily: cssValue(style, '--gy-font-sans', FALLBACK.fontFamily),
     textMuted: cssValue(style, '--gy-text-muted', FALLBACK.textMuted),
     up: cssValue(style, '--gy-up', FALLBACK.up),
     down: cssValue(style, '--gy-down', FALLBACK.down),

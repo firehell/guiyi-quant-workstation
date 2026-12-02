@@ -1,3 +1,4 @@
+import type { ChartTheme } from '@/styles/chartTheme'
 import type { calculateMinute } from '@/utils/newowMinuteFormula'
 
 export interface MinutePoint {
@@ -10,16 +11,9 @@ export interface MinutePoint {
 type Formula = ReturnType<typeof calculateMinute>
 type Ctx = CanvasRenderingContext2D
 
-const rise = '#e74c3c'
-const fall = '#27ae60'
-const trendColor = '#cc0066'
-const font = ' -apple-system, BlinkMacSystemFont, sans-serif'
-
-const palettes = {
-  dark: { bg: '#1c1c1e', grid: 'rgba(150,150,150,.25)', text: '#8e8e93', dim: '#8e8e93', line: '#5a5a5c', edge: '#1c1c1e' },
-  light: { bg: '#fafafa', grid: '#e8e8e8', text: '#666', dim: '#999', line: '#ccc', edge: '#fff' },
-}
-
+const rise = '#ff707a'
+const fall = '#57cc91'
+const trendColor = '#ff79bb'
 const shanghaiClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 export function minuteClock(value: string) {
@@ -45,8 +39,8 @@ export function minuteLayout(points: readonly MinutePoint[], previousClose: numb
   const padding = Math.max(high - low, previousClose * 0.02) * 0.15
   const min = Math.min(low - padding, previousClose * 0.98)
   const max = Math.max(high + padding, previousClose * 1.02)
-  const left = 48
-  const right = Math.max(left + 1, width - 48)
+  const left = 54
+  const right = Math.max(left + 1, width - 56)
   const step = (right - left) / Math.max(1, end - start)
   const x = (i: number) => left + (points[i].slot - start) * step
   const y = (price: number) => 292 - (price - min) / (max - min || 1) * 284
@@ -61,7 +55,7 @@ interface Scene {
   previousClose: number
   sessionTimes?: readonly string[]
   incomplete?: boolean
-  theme: typeof palettes.light
+  theme: { bg: string; grid: string; text: string; dim: string; line: string; edge: string }
 }
 
 function segment(ctx: Ctx, x: number, y: number, x2: number, y2: number) {
@@ -82,9 +76,9 @@ function dot(ctx: Ctx, x: number, y: number, radius: number, edge?: string) {
   }
 }
 
-function label(ctx: Ctx, text: string, x: number, y: number, color: string, align: CanvasTextAlign = 'left', size = '10px') {
+function label(ctx: Ctx, text: string, x: number, y: number, color: string, align: CanvasTextAlign = 'left', size = '12px') {
   ctx.fillStyle = color
-  ctx.font = size + font
+  ctx.font = size + " 'Inter', 'PingFang SC', 'Microsoft YaHei', sans-serif"
   ctx.textAlign = align
   ctx.fillText(text, x, y)
 }
@@ -138,7 +132,7 @@ function drawPrice(ctx: Ctx, scene: Scene) {
     const price = layout.max - i * (layout.max - layout.min) / 4
     const pct = 100 * (price - previousClose) / previousClose
     label(ctx, price.toFixed(2), left - 4, y(price) + 4, theme.text, 'right')
-    label(ctx, (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%', right + 4, y(price) + 4, pct >= 0 ? '#ff3b30' : '#34c759')
+    label(ctx, (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%', right + 4, y(price) + 4, pct >= 0 ? rise : fall)
   }
   const line = (data.prices[indexes[indexes.length - 1]] ?? previousClose) >= previousClose ? rise : fall
   ctx.save()
@@ -381,15 +375,18 @@ function drawForce(ctx: Ctx, scene: Scene) {
   const begin = Math.max(3, Math.min(left, scene.layout.width - 4 * spacing))
   forceLabels.forEach((name, j) => {
     const px = begin + spacing * j
-    label(ctx, name + ':' + readings[j], px, 16, ['#ff3b30', '#34c759', '#007aff', '#c99e00'][j], 'left', '9px')
+    label(ctx, name + ':' + readings[j], px, 16, [rise, fall, '#81adff', '#e6ba74'][j], 'left', '9px')
     ctx.fillStyle = forceColors[j]
     ctx.fillRect(px, 26, 8, 8)
     label(ctx, name, px + 10, 34, scene.theme.text, 'left', '9px')
   })
 }
 
-export function paintMinuteChart(canvases: readonly HTMLCanvasElement[], layout: Layout, points: readonly MinutePoint[], data: Formula, previousClose: number, dark: boolean, sessionTimes?: readonly string[], incomplete = false) {
-  const theme = palettes[dark ? 'dark' : 'light']
+export function paintMinuteChart(canvases: readonly HTMLCanvasElement[], layout: Layout, points: readonly MinutePoint[], data: Formula, previousClose: number, palette: ChartTheme, sessionTimes?: readonly string[], incomplete = false) {
+  const theme = {
+    bg: palette.background, grid: palette.grid, text: palette.text,
+    dim: palette.textMuted, line: palette.axis, edge: palette.background,
+  }
   const scene = { layout, points, data, previousClose, sessionTimes, incomplete, theme }
   const dpr = window.devicePixelRatio || 1
   const painters = [drawPrice, drawVolume, drawTrend, drawForce]

@@ -749,16 +749,17 @@ label { display: grid; gap: 5px; font-size: 13px; color: var(--subtle); min-widt
 label.inline { display: flex; }
 label.finish { align-self: end; margin-bottom: 8px; }
 input, textarea, select, button { font: inherit; color: inherit; }
-input:not([type="checkbox"]), textarea, select { width: 100%; box-sizing: border-box; min-height: 34px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border-strong); border-radius: 5px; padding: 6px 8px; color: var(--ink); }
+input:not([type="checkbox"]), textarea, select { width: 100%; box-sizing: border-box; min-height: 34px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); padding: 6px 8px; color: var(--ink); }
 textarea { resize: vertical; }
 input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
-button { width: fit-content; padding: 6px 11px; min-height: 33px; border: 1px solid var(--gy-border-strong); border-radius: 5px; background: var(--gy-bg-panel); cursor: pointer; color: var(--ink); }
+button { width: fit-content; padding: 6px 11px; min-height: var(--gy-control-height); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel); cursor: pointer; color: var(--ink); }
 button:hover:not(:disabled) { background: var(--gy-bg-hover); }
 button:disabled { cursor: default; opacity: 0.5; }
-button.primary { border-color: var(--accent); background: var(--accent); color: var(--gy-bg-app); }
-button.primary:hover:not(:disabled) { background: var(--gy-accent); }
+button.primary { border-color: transparent; background: var(--gy-accent); color: var(--gy-text-on-accent); }
+button.primary:hover:not(:disabled) { background: var(--gy-accent-hover); }
+button.primary:active:not(:disabled) { background: var(--gy-accent-pressed); }
 .quiet-button { color: var(--subtle); background: transparent; }
-.notice, .error { padding: 8px 12px; border-radius: 5px; }
+.notice, .error { padding: 8px 12px; border-radius: var(--gy-radius-md); }
 .notice { background: var(--gy-bg-elevated); color: var(--gy-status-ok); }
 .error { background: var(--gy-bg-elevated); color: var(--gy-status-error); }
 .checks { flex-wrap: wrap; padding: 6px 9px 8px; }

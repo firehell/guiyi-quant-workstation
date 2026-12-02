@@ -16,7 +16,7 @@ const trade = {
   status: 'OPEN', unrealized_pnl: '35', fees: '3',
 }
 
-test('keeps the open result and its Quant Chart replay bound to the selected Run', async ({ page }) => {
+test('keeps the open result and its Quant Chart replay bound to the selected Run', async ({ page }, testInfo) => {
   const requests = []
   let recent = ['A']
   await page.route('**/api/v1/backtests/**', async route => {
@@ -70,6 +70,8 @@ test('keeps the open result and its Quant Chart replay bound to the selected Run
   await expect(clocks.getByText('2026-02-02T09:05:02+08:00', { exact: true })).toBeVisible()
   await expect(clocks.getByText('2026-02-02T09:06:00+08:00', { exact: true })).toHaveCount(2)
   await expect(clocks.getByText('2026-02-02T09:07:00+08:00', { exact: true })).toBeVisible()
+  await clocks.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: testInfo.outputPath('backtest-results.png') })
   expect(requests.some(([, path, offset]) => path === '/runs/A/trades' && offset === '50')).toBe(true)
   expect(requests.every(([method]) => method === 'GET')).toBe(true)
   expect(requests.some(([, path]) => path.startsWith('/runs/B'))).toBe(false)
@@ -116,6 +118,13 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
 
   await page.goto('/backtests?view=config&strategy=newow_trend')
   await expect(page.getByLabel('回测接入资格').getByRole('row')).toHaveCount(9)
+  const evaluationDate = page.getByLabel('评价开始')
+  await expect(evaluationDate).toHaveAttribute('type', 'date')
+  await expect(evaluationDate).toHaveCSS('color-scheme', 'dark')
+  await expect(evaluationDate).toHaveCSS('border-color', 'rgb(117, 137, 160)')
+  await expect(evaluationDate).toHaveCSS('border-radius', '6px')
+  await evaluationDate.focus()
+  await expect(evaluationDate).toHaveCSS('outline-color', 'rgb(142, 180, 253)')
   const strategy = page.getByRole('combobox', { name: '策略', exact: true })
   await strategy.selectOption('bd_dual_tranche')
   await expect(page.getByLabel('信号周期')).toHaveValue('30m')

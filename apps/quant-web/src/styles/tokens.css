@@ -1,12 +1,12 @@
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 
   /* Primitive palette */
-  --gy-gray-50: #f8fafc;
-  --gy-gray-100: #f2f4f7;
+  --gy-gray-50: #1a2531;
+  --gy-gray-100: #202d3b;
   --gy-gray-200: #e4e7ec;
-  --gy-gray-300: #d0d5dd;
-  --gy-gray-400: #98a2b3;
+  --gy-gray-300: #52657e;
+  --gy-gray-400: #8090a5;
   --gy-gray-500: #667085;
   --gy-gray-600: #475467;
   --gy-gray-700: #344054;
@@ -22,116 +22,118 @@
   --gy-orange-500: #f79009;
 
   /* Semantic surfaces */
-  --gy-bg-app: #ffffff;
-  --gy-bg-canvas: #ffffff;
-  --gy-bg-panel: #ffffff;
-  --gy-bg-panel-strong: var(--gy-gray-50);
-  --gy-bg-elevated: var(--gy-gray-100);
-  --gy-bg-overlay: #ffffff;
-  --gy-bg-header: rgba(255, 255, 255, 0.92);
-  --gy-bg-selected: rgba(255, 150, 1, 0.12);
-  --gy-bg-hover: rgba(16, 24, 40, 0.04);
-  --gy-border-subtle: rgba(16, 24, 40, 0.06);
-  --gy-border: #ebedf0;
-  --gy-border-strong: var(--gy-gray-300);
-  --gy-border-focus: #b54708;
-  --gy-text-primary: #20242b;
-  --gy-text-secondary: #475467;
-  --gy-text-muted: #667085;
+  --gy-bg-app: #0d131b;
+  --gy-bg-canvas: #101822;
+  --gy-bg-panel: #151e29;
+  --gy-bg-panel-strong: #1a2531;
+  --gy-bg-elevated: #202d3b;
+  --gy-bg-overlay: #202d3b;
+  --gy-bg-header: #121a24;
+  --gy-bg-selected: #203651;
+  --gy-bg-hover: #1e2d40;
+  --gy-border-subtle: #263242;
+  --gy-border: #2b3848;
+  --gy-border-strong: #7589a0;
+  --gy-border-focus: #8eb4fd;
+  --gy-text-primary: #e3eaf4;
+  --gy-text-secondary: #acb9ca;
+  --gy-text-muted: #92a4b9;
   --gy-text-disabled: var(--gy-gray-400);
-  --gy-accent: #ff9601;
-  --gy-accent-hover: #f79009;
-  --gy-accent-pressed: #e88400;
-  --gy-accent-soft: rgba(255, 150, 1, 0.12);
-  --gy-text-on-accent: #20242b;
+  --gy-accent: #81adff;
+  --gy-accent-hover: #a1c2ff;
+  --gy-accent-pressed: #6596e6;
+  --gy-accent-soft: var(--gy-bg-selected);
+  --gy-link: #9ac0ff;
+  --gy-text-on-accent: #0d131b;
   --gy-control-active-bg: var(--gy-accent);
   --gy-control-active-text: var(--gy-text-on-accent);
   --gy-control-active-border: var(--gy-accent-hover);
   --gy-control-hover-bg: var(--gy-accent-hover);
   --gy-control-pressed-bg: var(--gy-accent-pressed);
-  --gy-control-disabled-bg: var(--gy-gray-100);
+  --gy-control-disabled-bg: #1a2431;
   --gy-control-disabled-text: var(--gy-gray-400);
 
   /* Brand shell (fixed deep navy chrome) */
-  --gy-shell-bg: #ffffff;
-  --gy-shell-item-hover: #fff2e5;
-  --gy-shell-text: #475467;
-  --gy-shell-text-active: #20242b;
-  --gy-shell-text-muted: #667085;
-  --gy-shell-accent: #b54708;
-  --gy-shell-border: #ebedf0;
+  --gy-shell-bg: #101821;
+  --gy-shell-item-hover: #1e2d40;
+  --gy-shell-text: var(--gy-text-secondary);
+  --gy-shell-text-active: var(--gy-text-primary);
+  --gy-shell-text-muted: var(--gy-text-muted);
+  --gy-shell-accent: var(--gy-accent);
+  --gy-shell-border: var(--gy-border);
 
   /* Domain direction: China futures convention, always pair with text. */
-  --gy-up: var(--gy-red-600);
-  --gy-up-soft: rgba(220, 38, 38, 0.1);
-  --gy-down: var(--gy-green-600);
-  --gy-down-soft: rgba(22, 163, 74, 0.1);
-  --gy-neutral: var(--gy-gray-400);
+  --gy-up: #ff707a;
+  --gy-up-soft: #37252f;
+  --gy-down: #57cc91;
+  --gy-down-soft: #1d352f;
+  --gy-neutral: var(--gy-text-muted);
 
   /* Semantic state: keep separate from direction. */
-  --gy-status-ok: var(--gy-green-600);
-  --gy-status-ok-soft: rgba(22, 163, 74, 0.12);
-  --gy-status-warning: var(--gy-orange-500);
-  --gy-status-warning-soft: rgba(247, 144, 9, 0.12);
-  --gy-status-error: var(--gy-red-600);
-  --gy-status-error-soft: rgba(220, 38, 38, 0.1);
-  --gy-status-info: var(--gy-blue-600);
-  --gy-status-info-soft: rgba(37, 99, 235, 0.1);
+  --gy-status-ok: #6acea7;
+  --gy-status-ok-soft: #20372f;
+  --gy-status-warning: #e6ba74;
+  --gy-status-warning-soft: #392e24;
+  --gy-status-error: #ff918b;
+  --gy-status-error-soft: #3e292d;
+  --gy-status-info: #9ac0ff;
+  --gy-status-info-soft: #203651;
   --gy-surface-warning: var(--gy-status-warning-soft);
   --gy-surface-error: var(--gy-status-error-soft);
   --gy-surface-info: var(--gy-status-info-soft);
 
-  /* Market Home only: frozen Niuwah-inspired state palette. */
-  --gy-market-icon-up: #E63935;
-  --gy-market-icon-aligned: #FF9601;
-  --gy-market-icon-down: #35C759;
-  --gy-market-icon-neutral: #017AFF;
-  --gy-market-icon-unavailable: #98A2B3;
-  --gy-market-pill-up-soft: #FFE9E6;
-  --gy-market-pill-down-soft: #E9F9EB;
-  --gy-market-pill-aligned-soft: #FFF2E5;
-  --gy-market-pill-neutral-soft: #EAF1FF;
+  /* Market overview state icons */
+  --gy-market-icon-up: var(--gy-up);
+  --gy-market-icon-aligned: #ffad57;
+  --gy-market-icon-down: var(--gy-down);
+  --gy-market-icon-neutral: var(--gy-status-info);
+  --gy-market-icon-unavailable: var(--gy-text-muted);
+  --gy-market-pill-up-soft: var(--gy-up-soft);
+  --gy-market-pill-down-soft: var(--gy-down-soft);
+  --gy-market-pill-aligned-soft: var(--gy-status-warning-soft);
+  --gy-market-pill-neutral-soft: var(--gy-status-info-soft);
 
   /* Unified Market detail shell. */
-  --gy-detail-accent: var(--gy-market-icon-aligned);
-  --gy-detail-accent-soft: var(--gy-market-pill-aligned-soft);
+  --gy-detail-accent: var(--gy-accent);
+  --gy-detail-accent-soft: var(--gy-accent-soft);
   --gy-detail-icon-muted: var(--gy-text-muted);
   --gy-detail-card-bg: var(--gy-bg-panel);
-  --gy-detail-section-bg: var(--gy-gray-50);
+  --gy-detail-section-bg: var(--gy-bg-panel);
   --gy-detail-warning-border: color-mix(in srgb, var(--gy-status-warning) 35%, transparent);
 
   /* Chart palette */
-  --gy-chart-bg: #ffffff;
-  --gy-chart-grid: #edf1f7;
-  --gy-chart-axis: #98a2b3;
-  --gy-chart-text: #33507e;
-  --gy-chart-ema-10: #2563eb;
-  --gy-chart-ema: #f59e0b;
-  --gy-chart-ema-60: #7c3aed;
-  --gy-chart-macd-dif: #ff6b2c;
-  --gy-chart-macd-dea: #365af5;
-  --gy-chart-candle-up: #ff403a;
-  --gy-chart-candle-down: #22b95d;
-  --gy-chart-volume-up: #ff8383;
-  --gy-chart-volume-down: #80dca1;
-  --gy-chart-htdy-zk1: #0f766e;
-  --gy-chart-htdy-zd1: #0891b2;
-  --gy-chart-htdy-zd2: #d97706;
-  --gy-chart-range-intact: #2563eb;
-  --gy-chart-range-broken-up: #16a34a;
-  --gy-chart-range-broken-down: #dc2626;
-  --gy-chart-range-fill: rgba(37, 99, 235, 0.10);
-  --gy-chart-range-mid: rgba(37, 99, 235, 0.65);
+  --gy-chart-bg: #101822;
+  --gy-chart-grid: #24313e;
+  --gy-chart-axis: #364451;
+  --gy-chart-text: #aabace;
+  --gy-chart-last-price: #5e738d;
+  --gy-chart-ema-10: #7aa5ff;
+  --gy-chart-ema: #e6b963;
+  --gy-chart-ema-60: #bc98ef;
+  --gy-chart-macd-dif: #f8a16d;
+  --gy-chart-macd-dea: #80a5ff;
+  --gy-chart-candle-up: #ef7179;
+  --gy-chart-candle-down: #4db7a2;
+  --gy-chart-volume-up: #9e5864;
+  --gy-chart-volume-down: #408679;
+  --gy-chart-htdy-zk1: #60c9b4;
+  --gy-chart-htdy-zd1: #74cce7;
+  --gy-chart-htdy-zd2: #ebad62;
+  --gy-chart-range-intact: #7aa5ff;
+  --gy-chart-range-broken-up: #57cc91;
+  --gy-chart-range-broken-down: #ff707a;
+  --gy-chart-range-fill: rgba(122, 165, 255, 0.10);
+  --gy-chart-range-mid: rgba(122, 165, 255, 0.65);
 
   /* Type */
-  --gy-font-sans: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --gy-font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
   --gy-font-mono: 'SFMono-Regular', 'SF Mono', 'Roboto Mono', Menlo, monospace;
-  --gy-font-size-xs: 11px;
+  --gy-font-size-xs: 12px;
   --gy-font-size-sm: 12px;
   --gy-font-size-base: 13px;
   --gy-font-size-md: 14px;
   --gy-font-size-lg: 16px;
-  --gy-font-size-xl: 20px;
+  --gy-font-size-xl: 22px;
   --gy-font-size-2xl: 26px;
 
   /* Spacing and shape */
@@ -142,44 +144,39 @@
   --gy-space-5: 20px;
   --gy-space-6: 24px;
   --gy-space-8: 32px;
-  --gy-radius-sm: 5px;
-  --gy-radius-md: 8px;
-  --gy-radius-lg: 10px;
-  --gy-radius-xl: 14px;
+  --gy-radius-sm: 6px;
+  --gy-radius-md: 6px;
+  --gy-radius-lg: 6px;
+  --gy-radius-xl: 12px;
   --gy-radius-pill: 999px;
 
   /* Elevation and motion */
-  --gy-shadow-panel: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.04);
-  --gy-shadow-overlay: 0 18px 44px rgba(16, 24, 40, 0.16);
-  --gy-shadow-focus: 0 0 0 3px rgba(255, 150, 1, 0.2);
+  --gy-shadow-panel: none;
+  --gy-shadow-overlay: 0 18px 44px #0006;
+  --gy-shadow-focus: 0 0 0 2px var(--gy-border-focus);
   --gy-transition-fast: 120ms cubic-bezier(0.4, 0, 0.2, 1);
   --gy-transition-base: 180ms cubic-bezier(0.4, 0, 0.2, 1);
 
-  /* Shared overlay behavior; Newow page-parity skin keeps its public visual values. */
+  /* Shared modal and drawer appearance */
   --gy-overlay-viewport-gap: 48px;
   --gy-overlay-shadow: 0 24px 70px #0003;
-  --gy-overlay-backdrop: #17202c66;
-  --gy-overlay-drawer-backdrop: rgba(15, 31, 56, 0.34);
+  --gy-overlay-backdrop: rgb(0 0 0 / 60%);
+  --gy-overlay-drawer-backdrop: var(--gy-overlay-backdrop);
   --gy-overlay-focus-width: 2px;
   --gy-overlay-touch-target: 44px;
-  --gy-newow-overlay-bg: #fff;
-  --gy-newow-overlay-border: #ebedf0;
-  --gy-newow-overlay-text: #20242b;
-  --gy-newow-overlay-control-bg: #f3f4f6;
-  --gy-newow-overlay-control-text: #667085;
-  --gy-newow-overlay-action: #007aff;
-  --gy-newow-ai-overlay-shadow: 0 8px 32px #0003;
-  --gy-newow-ai-overlay-backdrop: #0008;
 
   /* Component contracts */
+  --gy-control-height: 34px;
+  --gy-toolbar-height: 28px;
   --gy-sidebar-width: 220px;
   --gy-sidebar-collapsed-width: 64px;
   --gy-header-height: 56px;
   --gy-content-padding: 20px;
   --gy-panel-padding: 16px;
-  --gy-table-header: var(--gy-gray-50);
+  --gy-table-header: var(--gy-bg-panel-strong);
 
   /* Compatibility aliases used by existing pages. */
+  --gy-surface: var(--gy-bg-panel);
   --gy-bg-base: var(--gy-bg-app);
   --gy-text: var(--gy-text-primary);
 }

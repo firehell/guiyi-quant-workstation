@@ -412,7 +412,7 @@ article { min-width: 0; display: grid; gap: 12px; }
 .domain a small, dd small { display: block; }
 .domain a:hover { background: var(--gy-bg-hover); }
 .domain a[aria-current="page"] { background: var(--gy-detail-accent-soft); }
-button, select { padding: 5px 10px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); color: inherit; font: inherit; }
+button, select { padding: 5px 10px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); color: inherit; font: inherit; }
 button:not(:disabled) { cursor: pointer; }
 button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
 .selection { display: flex; align-items: center; gap: 16px; margin: 10px 0; }

@@ -14,7 +14,6 @@ import { PANE_HEIGHTS, type ArchivePane, type WorkstationStyles } from '@/utils/
 import { SubingVolumeTierPrimitive } from './subingVolumeTierPrimitive'
 import { CHART_PROFILES, DISPLAY_CATALOG, mountChartHost, type ChartHost, type ChartLayer, type ChartProfileId } from '@guiyi/quant-chart'
 import { volumePresentation, validVolume, VOLUME_DISPLAY_VERSION, VOLUME_SCALE_OPTIONS, type DisplayVolumeBar } from '@guiyi/quant-chart/volume'
-import { readNewowChartDisplayTheme } from '@/utils/newowChartDisplayTheme'
 
 import { formatDisplayNumber } from '@/utils/marketDisplay'
 import { DynamicRangePrimitive } from '@/components/kline/dynamicRangePrimitive'
@@ -419,7 +418,8 @@ onMounted(async () => {
     layout: {
       background: { type: ColorType.Solid, color: theme.background },
       textColor: theme.text,
-      ...(props.newowMain ? { fontSize: 12 } : {}),
+      fontSize: 12,
+      fontFamily: theme.fontFamily,
     },
     grid: {
       vertLines: { color: theme.grid },
@@ -462,7 +462,7 @@ onMounted(async () => {
     borderDownColor: candleDown,
     wickUpColor: candleUp,
     wickDownColor: candleDown,
-    priceLineColor: '',
+    priceLineColor: theme.lastPrice,
   })
   const profile = props.chartProfile ?? (props.subingVolumeTiers ? 'subing' : props.visibleMainIndicators.includes('htdy') ? 'htdy' : 'free')
   const volumeId = props.subingVolumeTiers && CHART_PROFILES[profile].volume === 'subing' ? 'subing_volume' : 'generic_volume'
@@ -511,22 +511,6 @@ onMounted(async () => {
   chartContainer.addEventListener('pointerup', syncMacdLabelTop)
   host.own(() => chartContainer.removeEventListener('pointerup', syncMacdLabelTop))
   replaceBars(props.bars, detailChartViewport(chart) !== null)
-  if (typeof MutationObserver !== 'undefined') {
-    const themeObserver = new MutationObserver(() => {
-      renderVolumeBars()
-      if (props.newowMain && container.value) {
-        const next = resolveChartTheme(container.value)
-        native.applyOptions({
-          layout: { background: { type: ColorType.Solid, color: next.background }, textColor: next.text },
-          grid: { vertLines: { color: next.grid }, horzLines: { color: next.grid } },
-          rightPriceScale: { borderColor: next.axis }, timeScale: { borderColor: next.axis },
-        })
-        renderNewowMain()
-      }
-    })
-    for (const root of [document.documentElement, document.body]) if (root) themeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
-    volumeLayer.own(() => themeObserver.disconnect())
-  }
 })
 
 onUnmounted(() => {
@@ -653,7 +637,7 @@ function barProvenance(bar: Pick<BarData, 'time' | 'sourceBarSha256'> | undefine
 function renderVolumeBars(): void {
   if (!volume) return
   const input = chart ? detailChartVolumeBars(chart, renderedBars) : renderedBars
-  const theme = readNewowChartDisplayTheme()
+  const theme = 'dark'
   const { colors, tiers, lastTierEvaluation } = volumePresentation(props.subingVolumeTiers ? 'subing' : 'generic', input, {
     theme, enabled: props.volumeScoring, allowTiers: !props.loading && !props.error, breaks: props.qualityBreaks,
   })
@@ -1040,12 +1024,6 @@ function renderAllSeries(): void {
   const retained = !renderedBars.length ? detailSession?.readBaseLayer('candles') : undefined
   try {
     candles.setData(barValues(renderedBars))
-    const latestBar = renderedBars.at(-1)
-    if (useWorkstationMainColors.value && latestBar && container.value) {
-      const theme = resolveChartTheme(container.value)
-      const palette = props.newowMain ? NEWOW_MAIN_COLORS : theme
-      candles.applyOptions({ priceLineColor: latestBar.close >= latestBar.open ? palette.candleUp : palette.candleDown })
-    }
     sharedPriceWritten = true
     const confirmed = lastMatching(renderedBars, bar => bar.confirmed !== false)
     const priceFact = retained ?? { ...barProvenance(confirmed), formulaVersion: null, cacheState: null, physicalContract: confirmed?.physicalContract }
@@ -1087,7 +1065,7 @@ function renderAllSeries(): void {
 function renderNewowMain() {
   if (!host || !candles || !props.newowMain) return
   const display = props.newowMain
-  const dark = readNewowChartDisplayTheme() === 'dark' || (!!container.value && getComputedStyle(container.value).colorScheme === 'dark')
+  const dark = true
   const bars = new Map(sharedPriceWritten ? renderedBars.map((bar, index) => [bar.time, { time: chartTime(bar), index }]) : [])
   const bands = display.bands.flatMap(point => {
     const bar = bars.get(point.time)
