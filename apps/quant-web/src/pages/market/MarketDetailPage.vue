@@ -375,13 +375,17 @@ const publicStatusChart = computed(() => {
   return matches(savedChart.value.matched, window.projection.matched) ? window.chart : null
 })
 const publicStatus = useHistoricalStatus(() => publicStatusChart.value)
-const publicObservationAt = computed(() => {
-  if (historyMode.value || explicitIdentity.value?.focusBarEnd || candidatePreview.enabled) return null
-  const chart = publicStatusChart.value, quote = detailQuote.quote.value
-  const bar = chart?.value?.bars.at(-1)
-  return chart && bar && quote?.source === 'completed_1m' && quote.physicalContract === bar.physical_contract
-    && Date.parse(quote.asOf) >= Date.parse(chart.meta.as_of) ? quote.asOf : null
-})
+// Ask the exchange calendar about the observation instant even when the latest quote is stale.
+const publicNow = ref(new Date().toISOString())
+watch(() => !!publicStatusChart.value && !historyMode.value && !explicitIdentity.value?.focusBarEnd && !candidatePreview.enabled,
+  (active, _, cleanup) => {
+    if (!active) return
+    publicNow.value = new Date().toISOString()
+    const timer = window.setInterval(() => { publicNow.value = new Date().toISOString() }, 60_000)
+    cleanup(() => window.clearInterval(timer))
+  }, { immediate: true })
+const publicObservationAt = computed(() => historyMode.value || explicitIdentity.value?.focusBarEnd || candidatePreview.enabled
+  ? null : publicNow.value)
 const publicDual = computed(() => {
   const base = publicStatusChart.value, peer = dualComparisonWindow.value?.chart
   if (savedStrategy.value !== 'dual_fusion' || !base || !peer || !newowComparisonCompatible(base, peer)) return null
@@ -873,8 +877,8 @@ onUnmounted(() => chartSession.dispose())
                 </div>
               </template>
             </MarketKlineStage>
-            <NewowPublicStatusPanels v-if="publicStatusChart && publicStatus.decision.value" :chart="publicStatusChart"
-              :decision="publicStatus.decision.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt && detailQuote.quote.value?.freshness === 'fresh'" :strategy="savedStrategy" :dominant="publicDual?.dominant"
+            <NewowPublicStatusPanels v-if="publicStatusChart" :chart="publicStatusChart"
+              :decision="publicStatus.decision.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt" :strategy="savedStrategy" :dominant="publicDual?.dominant"
               :dominant-ready="!!publicDual" :dominant-as-of="publicStatusChart.meta.as_of" />
             <p v-else-if="newowFrequencyOpen && !routeResult.identity.newowTest && savedStrategy !== 'main_rise'" role="status">
               {{ publicStatus.loading.value ? '正在核对周线、日线与60分钟状态…' : '当前快照缺少可核验的跨周期状态。' }}

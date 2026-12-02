@@ -46,11 +46,12 @@ def test_prior_close_on_line_does_not_retrigger_and_holes_never_mean_false():
     result = sample([101], "open", previous_on_line=True)
     assert result["buyToday"] is False and result["previewDailySignal"] == "hold"
     gap = sample([99, 101, 98], "open", skip=1)
+    assert gap["missingMinuteEnds"] == [datetime(2026, 10, 20, 1, 2, tzinfo=UTC)]
     assert gap["buyToday"] is None and gap["reason"] == "STATUS_MINUTE_COVERAGE_MISSING"
 
 
 @pytest.mark.parametrize("mismatch", [None, "contract", "date", "gap", "source"])
-def test_live_prefix_requires_one_complete_owner_snapshot(monkeypatch, mismatch):
+def test_live_prefix_preserves_gaps_only_from_same_owner_snapshot(monkeypatch, mismatch):
     from contextlib import nullcontext
     from app.market_data.newow import status_live_prefix as live
 
@@ -62,5 +63,6 @@ def test_live_prefix_requires_one_complete_owner_snapshot(monkeypatch, mismatch)
         trading_day=at.date() - timedelta(days=mismatch == "date"), bars=bars[:1] if mismatch == "gap" else bars)
     reader = SimpleNamespace(observation_snapshot=lambda *_: snapshot)
     monkeypatch.setattr(live, "open_market_read_service", lambda: nullcontext(reader))
+    expected_bars = bars[:1] if mismatch == "gap" else bars
     assert live.read_status_live_prefix(symbol="jm", contract="JM2701", trading_day=at.date(),
-                                        at=at, expected=ends) == (None if mismatch else bars)
+                                        at=at, expected=ends) == (expected_bars if mismatch in (None, "gap") else None)
