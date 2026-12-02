@@ -126,6 +126,9 @@ services/quant-api/.venv/bin/python -I -B -m app.workstation_port_release check 
 
 `check` 输出 `pending`，两项已生效时返回 `switched`。API 交接已结束而 Web 尚未开始时，重新执行同一命令只处理 Web。
 原生交接记录为未知时，先核对 `deployment-outcome.json`、登记、plist、owner 与端口，再决定恢复动作。
+若 Reference 已按同代请求有意停驻，正向端口交接可在三条命令中都附加
+`--reference-drain <当前 request_id>`。工具核对原停驻请求、launchd 进程、锁空闲及前后文件身份，
+并保持 Reference 停驻及登记。其它行情服务仍按原条件核对。
 
 现役 V2 的 `v1.16.159` 六项行情与提醒服务可与通过验证的退役候选并行。仅端口交接命令接受这组精确的公式包和启动器指纹变化，
 核对候选读取源码和依赖、六项服务各自的 tag、commit 和登记指纹。候选的真实指纹只写到 API 和 Web 登记。
