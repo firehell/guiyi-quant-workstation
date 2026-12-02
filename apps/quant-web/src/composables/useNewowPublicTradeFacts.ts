@@ -30,6 +30,7 @@ export interface StatusObservation {
   buyToday: boolean | null
   previewDailySignal?: 'buy' | 'hold' | 'sell' | 'wait' | null
   trendLine?: string
+  missingMinuteEnds?: string[]
   baseBarEnd?: string
   price?: string
   priceAt?: string
@@ -122,6 +123,7 @@ export function projectNewowPublicTradeFacts(chart: Chart | null, decision: Newo
   const tooOldForClose = o?.phase === 'post' && (o.tradingDay !== bar.trading_day ||
     (o.sessionCloseAt == null || !through(o.sessionCloseAt, bar.bar_end)))
   return {
+    tradingDay: o?.tradingDay ?? null, chartDay: bar.trading_day, missingMinuteEnds: o?.missingMinuteEnds,
     kind, period: frequency, ready: !!(daily || kind === 'osc' || decision || o || sameDayFrame),
     dailySignal: kind === 'trend' && (d === 'buy' || d === 'hold' || d === 'sell' || d === 'wait') ? d : null,
     clock: o && !tooOldForClose ? { phase: o.phase, tradingDay: o.tradingDay, asOf: o.asOf, minutesToOpen: o.minutesToOpen, minutesToConfirm: o.minutesToConfirm } : null,
