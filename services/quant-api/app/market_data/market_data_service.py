@@ -804,10 +804,36 @@ class MarketDataService:
                 raise MarketDataError("SOURCE_QUALITY_SCOPE_INVALID") from exc
         else:
             policy = None
+        before = None
+        daily_partitions = None
+        if normalized is BarFrequency.D1:
+            # The receipt clock may precede newer Canonical D1 publication.
+            # A bounded page must still prove every intervening session. Keep
+            # the normal latest-page semantics beyond the published tail.
+            try:
+                assert_not_retired(symbol)
+                daily_partitions = self.catalog.contract_partitions_before(symbol, normalized, None)
+            except ProductRetiredError as exc:
+                raise MarketDataError("PRODUCT_RETIRED") from exc
+            except CatalogError as exc:
+                raise MarketDataError(exc.code) from exc
+            cutoff = as_of.astimezone(UTC)
+            starts_before_cutoff = False
+            for row in daily_partitions:
+                start = row.source_coverage_start or row.coverage_start
+                end = row.source_coverage_end or row.coverage_end
+                if start is None or end is None or end < start:
+                    raise MarketDataError("PARTITION_INTEGRITY_INVALID")
+                starts_before_cutoff |= start <= cutoff
+                if end > cutoff:
+                    # Page cursors exclude themselves; as_of includes the completed bar.
+                    before = cutoff + timedelta(microseconds=1)
+            if before is not None and not starts_before_cutoff:
+                raise MarketDataError("AUTHORITATIVE_ENDPOINT_UNAVAILABLE")
         page_error = None
         try:
             page = self.query_page(SeriesPageQuery(
-                SeriesKind.ACTUAL_DOMINANT, symbol, normalized, before=None, limit=1,
+                SeriesKind.ACTUAL_DOMINANT, symbol, normalized, before=before, limit=1,
             ))
             price = page.bars[-1] if page.bars else None
             if price is not None and price.bar_end > as_of.astimezone(UTC):
@@ -830,9 +856,11 @@ class MarketDataService:
             raise MarketDataError("SOURCE_QUALITY_SCOPE_INVALID")
 
         try:
-            partitions = self.catalog.contract_partitions_before(
-                symbol, BarFrequency.D1, as_of.astimezone(UTC) + timedelta(microseconds=1),
-            )
+            partitions = daily_partitions
+            if partitions is None:
+                partitions = self.catalog.contract_partitions_before(
+                    symbol, BarFrequency.D1, as_of.astimezone(UTC) + timedelta(microseconds=1),
+                )
         except CatalogError as exc:
             raise MarketDataError(exc.code) from exc
         candidates = sorted(
