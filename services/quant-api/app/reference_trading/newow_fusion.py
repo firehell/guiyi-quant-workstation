@@ -322,7 +322,7 @@ class SavedFusionSources:
 
     def __call__(self, request, market_manifest, *, source_manifests=None,
                  source_integrity=None, target_completed_through=None,
-                 target_trading_day=None):
+                 target_trading_day=None, read_weekly_window=None):
         from contextlib import nullcontext
         from datetime import date, datetime
         from app.reference_trading.fusion_action_spool import FusionActionSpool
@@ -350,6 +350,9 @@ class SavedFusionSources:
             source_identity, manifest = self._persisted._manifest(
                 stream_id, summary["revision_id"], summary["seq"]
             )
+            expected_actions = None
+            source_binding = source_integrity
+            binding_since = request.since.isoformat()
             if expected_manifest.get("reader") == "newow_product_reader_prefix_v5":
                 from app.reference_trading.page_material_query import select_page_material
                 from app.reference_trading.page_material_storage import validate_input_integrity
@@ -366,6 +369,11 @@ class SavedFusionSources:
                     generation=(summary["revision_id"], summary["seq"]),
                 )
                 record = getattr(manifest, "input_integrity", None)
+                wider_week = (read_weekly_window is not None and request.identity.frequency == "1w"
+                              and manifest.get("query_since") != binding_since)
+                if wider_week and isinstance(record, dict):
+                    source_binding = record.get("source_integrity")
+                    binding_since = manifest.get("query_since")
                 digest = manifest_sha256(manifest)
                 if (material is None or material.cutoff != target_cutoff
                         or material.through != target_trading_day
@@ -375,18 +383,18 @@ class SavedFusionSources:
                         or manifest.get("input_count", count) != count
                         or count <= 0 or not isinstance(record, dict)
                         or source_integrity is None
-                        or record.get("source_integrity") != source_integrity):
+                        or record.get("source_integrity") != source_binding):
                     raise ValueError("REFERENCE_FUSION_SOURCE_NOT_READY")
                 expected_binding = {
                     "schema": "reference_input_integrity_v1",
                     "stream_id": stream_id, "revision_id": summary["revision_id"],
                     "seq": summary["seq"], "manifest_sha256": digest,
                     "source_token": digest,
-                    "source_integrity": source_integrity,
+                    "source_integrity": source_binding,
                     "request": {
                         "product": request.identity.product.lower(),
                         "frequency": request.identity.frequency,
-                        "since": request.since.isoformat(),
+                        "since": binding_since,
                         "through": request.through.isoformat(),
                         "as_of": request.as_of.isoformat(),
                     },
@@ -399,6 +407,13 @@ class SavedFusionSources:
                     del envelope
                 except (KeyError, TypeError, ValueError) as error:
                     raise ValueError("REFERENCE_FUSION_SOURCE_NOT_READY") from error
+                if wider_week:
+                    from app.reference_trading.fusion_recovery import verify_weekly_source_window
+
+                    expected_manifest, expected_actions = verify_weekly_source_window(
+                        read_weekly_window, request, source_stream, manifest, record,
+                        expected_manifest, source_integrity,
+                    )
             required = ("reader", "query_since", "quality_policy")
             if request.identity.frequency == "1d":
                 from app.reference_trading.inputs import NEWOW_D1_REFERENCE_BOUNDARY_POLICY
@@ -441,7 +456,11 @@ class SavedFusionSources:
             )) as facts:
                 for point in facts:
                     action = decode_source_action(point["value"], identity)
+                    if expected_actions is not None and not expected_actions.consume(action, point["value"]):
+                        continue
                     actions.append(action)
+            if expected_actions is not None and any(expected_actions.pending.values()):
+                raise ValueError("REFERENCE_FUSION_SOURCE_SNAPSHOT_CONFLICT")
 
         try:
             for strategy in (ProductStrategy.TREND, ProductStrategy.OSCILLATION):
