@@ -114,6 +114,54 @@ def test_resume_revalidation_typed_cancel_retains_exact_original_token():
     assert effects == ['pin', 'release']
 
 
+@pytest.mark.parametrize('stage', ['pin', 'load'])
+def test_advance_initial_typed_cancel_proves_checkpoint_unchanged(stage):
+    from tests.reference_trading.test_bootstrap import Reader, _plan, _repository
+    from tests.reference_trading.test_historical_incremental import _append_plan
+
+    reader, repository = Reader(), _repository()
+    initial = _plan(reader)
+    service = HistoricalReferenceService(repository, reader)
+    assert service.execute(initial, initial.plan_hash).status == 'completed'
+    plan = _append_plan(reader, initial, operation='advance')
+    stream_id = plan.streams[0].request.identity.stream_id
+    before = repository.read_state(stream_id)
+
+    def cancel(*_args, **_kwargs):
+        raise NewowProductReadCancelled('NEWOW_READ_CANCELLED')
+
+    if stage == 'pin':
+        reader.pin_stream = cancel
+    else:
+        reader.load_stream = cancel
+    report = service.advance(plan, plan.plan_hash).streams[0]
+    after = repository.read_state(stream_id)
+    assert (report.status, report.reason, report.completed_bars) == ('partial', 'INPUT_READ_INTERRUPTED', 0)
+    assert report.last_batch_key is None and report.resume_token is None
+    assert after.stream.row_version == before.stream.row_version
+    assert after.checkpoint_batch_key == before.checkpoint_batch_key
+
+
+def test_advance_read_cancel_after_commit_cannot_claim_prewrite_interruption():
+    from tests.reference_trading.test_bootstrap import Reader, _plan, _repository
+    from tests.reference_trading.test_historical_incremental import _append_plan
+
+    reader, repository = Reader(), _repository()
+    initial = _plan(reader)
+    assert HistoricalReferenceService(repository, reader).execute(initial, initial.plan_hash).status == 'completed'
+    plan = _append_plan(reader, initial, operation='advance')
+    stream_id = plan.streams[0].request.identity.stream_id
+    before = repository.read_state(stream_id).checkpoint_batch_key
+
+    def cancel_after_commit(_stage, _context):
+        raise NewowProductReadCancelled('NEWOW_READ_CANCELLED')
+
+    service = HistoricalReferenceService(repository, reader, after_batch=cancel_after_commit)
+    report = service.advance(plan, plan.plan_hash).streams[0]
+    assert (report.status, report.reason) == ('failed', 'NEWOW_READ_CANCELLED')
+    assert repository.read_state(stream_id).checkpoint_batch_key != before
+
+
 def test_advance_callback_follows_known_atomic_commit_without_resume_token():
     from tests.reference_trading.test_bootstrap import Reader, _plan, _repository
     from tests.reference_trading.test_historical_incremental import _append_plan

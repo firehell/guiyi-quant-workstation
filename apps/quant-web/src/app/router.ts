@@ -50,7 +50,7 @@ export const router = createRouter({
 })
 
 router.beforeEach(to => {
-  const destination = formalOperationsUrl(import.meta.env.MODE, to.name, to.hash)
+  const destination = formalOperationsUrl(import.meta.env.MODE, to.name, to.hash, to.query)
   if (destination) {
     window.location.replace(destination)
     return false

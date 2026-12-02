@@ -266,3 +266,50 @@ def resolved_mismatches(session, comparisons):
             raise RepositoryConflict("SOURCE_REVISION_RECEIPT_INVALID") from error
         result[identifier] = fact
     return result
+
+
+def hour_revision_history(session, *, symbol, contract, trading_day, endpoint, observed_at=None):
+    """Read saved H1 evidence for one owner and endpoint, across source revisions."""
+    from sqlalchemy import DateTime, cast, func, select
+    from app.reference_trading.models import ReferenceBatch, ReferenceCaptureReconciliation, ReferenceStream
+
+    capture = ReferenceBatch
+    comparison = ReferenceCaptureReconciliation
+    wire = capture.source_evidence["forward_capture_v1"]
+    query = (select(capture, comparison)
+             .join(ReferenceStream, ReferenceStream.stream_id == capture.stream_id)
+             .outerjoin(comparison, comparison.capture_batch_id == capture.batch_id)
+             .where(ReferenceStream.product == symbol, ReferenceStream.frequency == "60m",
+                    ReferenceStream.recording_mode == "forward_observation",
+                    capture.kind == "capture", wire["source_kind"].as_string() == "completed_live",
+                    wire["eligibility"].as_string() == "completed_observation",
+                    wire["input_payload"]["contract"].as_string() == contract,
+                    wire["input_payload"]["bar"]["trading_day"].as_string() == trading_day.isoformat()))
+    if observed_at is not None:
+        query = query.where(capture.observed_at == observed_at)
+    stamp = wire["bar_end"].as_string()
+    if session.get_bind().dialect.name == "sqlite":
+        query = query.where(func.julianday(stamp) == func.julianday(endpoint.isoformat()))
+    else:
+        query = query.where(cast(stamp, DateTime(timezone=True)) == endpoint)
+    rows = session.execute(query.order_by(capture.batch_id, comparison.checked_at,
+                                          comparison.reconciliation_id).limit(65)).all()
+    _require(len(rows) <= 64)
+    revisions = resolved_mismatches(session, [(item, row) for row, item in rows if item and item.status == "mismatch"])
+    result = []
+    for row, item in rows:
+        original = _capture_binding(row)
+        raw = original["input_payload"]["bar"]
+        _require(datetime.fromisoformat(original["bar_end"]) == endpoint
+                 and datetime.fromisoformat(raw["bar_end"]) == endpoint
+                 and manifest_sha256(raw) == original["input_payload"].get("source_bar_sha256"))
+        proof = revisions.get(item.reconciliation_id, {}).get("proof") if item else None
+        result.append({
+            "capture_id": row.batch_id, "comparison_id": item.reconciliation_id if item else None, "observed_at": original["observed_at"],
+            "captured_sha256": original["input_payload"]["source_bar_sha256"],
+            "status": "revised" if proof else item.status if item else "uncompared",
+            "canonical_sha256": proof["canonical_sha256"] if proof else None,
+            "source_revision": proof["source_revision"] if proof else None,
+            "differences": proof["differences"] if proof else {},
+        })
+    return result
