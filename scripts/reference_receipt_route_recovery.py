@@ -13,6 +13,7 @@ from app.market_data.market_archive import current_retained_receipt, formal_arch
 from app.market_data.newow.market_reference_after_close import _current_scope_receipt
 from app.reference_trading.advance_recovery import recover_cancelled_advance
 from app.reference_trading.completed_refresh_recovery import _lock_generation, reconcile_completed_refresh
+from app.reference_trading.endpoint_refresh_recovery import reconcile_endpoint_refresh, verify_endpoint_generation
 from app.reference_trading.historical_refresh import build_historical_refresh
 from app.reference_trading.models import ReferenceRevision
 from app.reference_trading.page_material_query import select_page_material
@@ -76,10 +77,15 @@ def recover(factory, root, receipt, current, stream_id, expected=None, *, verify
                                               apply=apply, expected_recovery_sha256=native, hold_for_verified_advance=True)
             return (result['recovery_sha256'], result['recovery_sha256'], result['recovery']['new_plan_hash'],
                     result['recovery']['readback']['append'])
-        require(reason == 'REFRESH_FAILED_READBACK_REQUIRED', 'REFRESH_RECOVERY_NOT_ELIGIBLE')
-        result = reconcile_completed_refresh(runner, stream_id, now=datetime.now(UTC), read_receipt=current,
-                                             apply=apply, expected_proof=native)
-        return result['recovery_sha256'], result['recovery_sha256'], None, result['proof']['generation']
+        require(reason in {'REFRESH_FAILED_READBACK_REQUIRED', 'AUTHORITATIVE_ENDPOINT_UNAVAILABLE'},
+                'REFRESH_RECOVERY_NOT_ELIGIBLE')
+        reconcile = (reconcile_endpoint_refresh if reason == 'AUTHORITATIVE_ENDPOINT_UNAVAILABLE'
+                     else reconcile_completed_refresh)
+        result = reconcile(runner, stream_id, now=datetime.now(UTC), read_receipt=current,
+                           apply=apply, expected_proof=native)
+        record = result['proof']
+        evidence = record if reason == 'AUTHORITATIVE_ENDPOINT_UNAVAILABLE' else record['generation']
+        return result['recovery_sha256'], result['recovery_sha256'], None, evidence
 
     if verify_archive is None:
         native, digest, plan_hash, generation = prove(False, None)
@@ -90,6 +96,10 @@ def recover(factory, root, receipt, current, stream_id, expected=None, *, verify
           and record['version'] == 'reference_refresh_planning_failure_recovery_v1'):
         generation = record['readback']['append']
         digest, plan_hash = canonical_sha256(record), record['new_plan_hash']
+    elif reason == 'AUTHORITATIVE_ENDPOINT_UNAVAILABLE':
+        require(record['version'] == 'reference_endpoint_refresh_reconciliation_v1',
+                'REFRESH_RECOVERY_ARCHIVE_CONFLICT')
+        generation, digest, plan_hash = record, canonical_sha256(record), None
     else:
         require(reason == 'REFRESH_FAILED_READBACK_REQUIRED'
                 and record['version'] == 'reference_completed_refresh_reconciliation_v1',
@@ -122,6 +132,11 @@ def recover(factory, root, receipt, current, stream_id, expected=None, *, verify
             completed = runner._execute(route, endpoint, trading_day, pending, state, receipt.finished_at,
                                         lambda: False, None, verified_advance=(plan_hash, generation))
             require(completed and stream_id not in runner.state.read()['routes'], 'REFRESH_RECOVERY_READBACK_REQUIRED')
+    if reason == 'AUTHORITATIVE_ENDPOINT_UNAVAILABLE':
+        saved = verify_endpoint_generation(runner, route, receipt, endpoint, trading_day, generation,
+                                           read_receipt=current)
+        return dict(status='verified', proof_sha256=proof_hash, revision=saved['revision_id'],
+                    seq=saved['seq'], **binding)
     repository = ReferenceRepository(factory)
     with _lock_generation(repository, stream_id):
         require(stream_id not in runner.state.read()['routes'], 'REFRESH_RECOVERY_READBACK_REQUIRED')
