@@ -17,6 +17,14 @@ SOURCE = "rqdatac.futures.get_trading_parameters"
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
+FU2701_ROWS_SHA256 = "f0bcc45bfff20a2c983fdc426b205a24ffd4019ba8175dd0f74bebc36627911b"
+FU2701_COST_PROFILE = "shfe_fu2701_rqdata_20261123_20261202_dated_terms_v1"
+FU2701_TERMS_FILENAME = "FU2701-reviewed-dated-parameters.json"
+FU2701_TERMS_SHA256 = "4b096e0e0c35742e4a4de6c4e732a60db2ddd17d050b9aac65e800a36f60faef"
+FU2701_EVIDENCE = (
+    "https://www.ricequant.com/doc/rqdata/python/futures-mod.html",
+    "https://www.shfe.com.cn/publicnotice/notice/202610/t20261030_833904.html",
+)
 POINT_IN_TIME_EVIDENCE = (
     "https://www.shfe.com.cn/publicnotice/notice/202405/t20240529_801782.html",
     "https://www.shfe.com.cn/publicnotice/notice/202512/t20251205_829720.html",
@@ -65,19 +73,28 @@ class DatedCosts:
 
     @classmethod
     def load(cls, path: Path | None, contract: str, days) -> "DatedCosts":
-        if path is None or not path.is_absolute() or contract not in ADJACENT_SETTLEMENT:
+        if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and contract != "FU2701"):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
+        if contract == "FU2701":
+            path = path.with_name(FU2701_TERMS_FILENAME)
         try:
             path = path.resolve(strict=True)
             if not path.is_file():
                 raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
             data = _read(path)
+            artifact_sha256 = sha256(data).hexdigest()
             raw = json.loads(data)
             rows = raw["rows"]
             rows_sha256 = digest(rows)
             if raw["source"] != SOURCE:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-            if rows_sha256 == ADJACENT_ROWS_SHA256:
+            if contract == "FU2701":
+                if artifact_sha256 != FU2701_TERMS_SHA256 or rows_sha256 != FU2701_ROWS_SHA256:
+                    raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+                # RQData margins agree from the preceding session through the
+                # successor of the last audited day. No settlement changes apply.
+                profile, evidence, effective = FU2701_COST_PROFILE, FU2701_EVIDENCE, {}
+            elif rows_sha256 == ADJACENT_ROWS_SHA256:
                 profile, evidence = ADJACENT_COST_PROFILE, POINT_IN_TIME_EVIDENCE + ADJACENT_EFFECTIVE_EVIDENCE
                 effective = ADJACENT_SETTLEMENT[contract]
             elif rows_sha256 == ROWS_SHA256:
@@ -98,7 +115,7 @@ class DatedCosts:
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
         return cls(
-            path, sha256(data).hexdigest(), rows_sha256, {day: by_day[day] for day in required}, settlement,
+            path, artifact_sha256, rows_sha256, {day: by_day[day] for day in required}, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
         )
 
