@@ -13,6 +13,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'workstation', name: 'operations', component: () => import('@/pages/workstation/OperationsPage.vue'), meta: { title: '运行总览' } },
       { path: 'strategies/:strategyId?', name: 'strategies', component: () => import('@/pages/workstation/StrategyCenterPage.vue'), meta: { title: '策略中心' } },
       { path: 'backtests/:runId?', name: 'backtests', component: () => import('@/pages/workstation/BacktestCenterPage.vue'), meta: { title: '回测中心' } },
+      { path: 'simulations/evidence', name: 'simulation-evidence', component: () => import('@/pages/workstation/SimulationEvidencePage.vue'), meta: { title: '账户证据' } },
       { path: 'simulations', name: 'simulations', component: () => import('@/pages/workstation/SimulationCenterPage.vue'), meta: { title: '模拟交易' } },
       { path: 'trade-journal/:caseId?', name: 'trade-journal', component: () => import('@/pages/workstation/TradeJournalPage.vue'), meta: { title: '交易复盘' } },
       { path: 'research/statistics/:taskId?', name: 'statistics-research', component: () => import('@/pages/workstation/StatisticsResearchPage.vue'), meta: { title: '统计与研究中心' } },

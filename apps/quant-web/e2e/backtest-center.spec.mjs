@@ -73,6 +73,28 @@ test('keeps the open result and its Quant Chart replay bound to the selected Run
   expect(requests.some(([, path, offset]) => path === '/runs/A/trades' && offset === '50')).toBe(true)
   expect(requests.every(([method]) => method === 'GET')).toBe(true)
   expect(requests.some(([, path]) => path.startsWith('/runs/B'))).toBe(false)
+  const task = {
+    id: 'historical-A', status: 'SUCCEEDED', request: { source: { kind: 'backtest', run_id: 'A' } },
+    result: { source: { kind: 'backtest', run_id: 'A' }, policy: {}, coverage: {},
+      groups: [{ group: 'day', closed: 1, win_rate: '1', net_closed_pnl: '35' }] },
+  }
+  await page.route('**/api/v1/statistics-research/**', async route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname.endsWith('/tasks')) return route.fulfill({ json: { items: [task] } })
+    if (pathname.endsWith('/tasks/historical-A')) return route.fulfill({ json: task })
+    if (pathname.endsWith('/samples')) return route.fulfill({ json: {
+      total: searchParams.get('group') === 'day' ? 1 : 0,
+      items: searchParams.get('group') === 'day' ? [trade] : [],
+    } })
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.getByRole('link', { name: '查看历史统计' }).click()
+  await page.getByRole('button', { name: 'day', exact: true }).click()
+  await page.getByRole('link', { name: 'trade-A', exact: true }).click()
+  await expect(page).toHaveURL(/backtests\/A\?trade=trade-A/)
+  await expect(page.getByRole('img', { name: '同 Run 的成交回放' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '查看历史统计' }))
+    .toHaveAttribute('href', /mode=backtest&run=A/)
 })
 
 test('diagnoses six strategies and submits a frozen historical configuration through the native entry', async ({ page }) => {

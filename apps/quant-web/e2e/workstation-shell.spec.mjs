@@ -108,7 +108,7 @@ test('system status shows process, business health, deployment, and partial read
   await expect(page.locator('#versions')).toContainText('fixture-api')
   for (const section of ['quality', 'versions']) {
     await page.evaluate(id => { window.location.hash = id }, section)
-    await expect(page.locator('#' + section).getByRole('heading')).toBeInViewport()
+    await expect(page.locator('#' + section).getByRole('heading', { level: 2 })).toBeInViewport()
   }
   expect(reads).toBe(1)
 

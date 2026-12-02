@@ -162,7 +162,7 @@ EVIDENCE_ERRORS = (ResearchError, BacktestError, JournalError, ContractError, Ma
 @router.get("/sources")
 def sources():
     configured = Settings.local().path.is_file()
-    return {"version": VERSION, "worker": worker_python().is_file(), "sources": [
+    return {"version": VERSION, "backtest_history_view_version": "0.3.1", "worker": worker_python().is_file(), "sources": [
         {"kind": "backtest", "status": "AVAILABLE" if configured else "NOT_CONFIGURED"},
         {"kind": "case", "status": "EXACT_CASE_REQUIRED"},
         {"kind": "factor", "status": "EXACT_MARKET_WINDOW_REQUIRED"},
