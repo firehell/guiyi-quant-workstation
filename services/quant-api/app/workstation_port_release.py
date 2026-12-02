@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -18,14 +19,16 @@ from app.backtest_center.experiments import _path as experiment_path
 from app.backtest_center.store import RunStore
 from app.core.env import PROJECT_ROOT
 from app.runtime_bindings import (
-    BindingRegistry, MARKET_RECOVERY_SERVICES, _digest, _tracked, _write_bindings,
+    BindingRegistry, MARKET_RECOVERY_SERVICES, _digest, _pairs, _tracked, _write_bindings,
     authorized_program_arguments, market_start_preimage,
 )
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
 from app.runtime_deployment import LaunchdBackend, assert_no_unknown_deployment, execute_handover
-from app.runtime_handover import deployment_lock
-from app.runtime_identity import launchd_environments, read_command, read_launchd_service
+from app.runtime_handover import deployment_lock, owner_lock_available
+from app.runtime_identity import (
+    file_snapshot, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
+)
 from app.runtime_market_recovery import RecoveryHost
 from app.runtime_workstation_forward import PAIR
 from app.version import APP_VERSION
@@ -159,7 +162,7 @@ def quiet_backtest(path, *, reserve):
         require(existed == os.path.lexists(experiments), "WORKSTATION_BACKTEST_STORE_DRIFT")
 
 
-def commit_port(previous, expected, candidate, *, home):
+def commit_port(previous, expected, candidate, *, home, recheck_peer=None):
     """CAS only one prepared and strictly live port; preserve every other inventory row."""
     name = candidate.service
     require(name in PAIR and candidate.enabled and candidate.launchd_label and previous.services[name].enabled,
@@ -178,6 +181,8 @@ def commit_port(previous, expected, candidate, *, home):
     def recheck(*, home):
         actual, digest, _ = market_start_preimage(home=home)
         require(actual == previous and digest == expected, "WORKSTATION_PORT_INVENTORY_DRIFT")
+        if recheck_peer is not None:
+            recheck_peer()
         return digest
 
     return _write_bindings(target, home, expected, recheck, live_services={name: candidate})
@@ -205,7 +210,46 @@ class WorkstationPortBackend(LaunchdBackend):
         return True
 
 
-def protected(host, registry, root, *, prepared_port=None):
+def parked_reference(host, item, request):
+    code = "WORKSTATION_REFERENCE_PARK_UNPROVEN"
+    control_path = host.directory / "reference-worker.handover.json"
+    owner_path = host.directory / "reference-worker.owner.json"
+    try:
+        control = file_snapshot(control_path, private=True, limit=65536)
+        owner = file_snapshot(owner_path, private=True, limit=65536)
+        handover = json.loads(control[0], object_pairs_hook=_pairs)
+        state = json.loads(owner[0], object_pairs_hook=_pairs)
+        expected = {"schema_version": 1, "service": "reference-worker", "generation": item.generation}
+        require(handover == {**expected, "phase": "drain", "request_id": request}
+                and type(handover["schema_version"]) is int and type(handover["generation"]) is int, code)
+        require(isinstance(state, dict) and all(state.get(k) == v for k, v in expected.items())
+                and type(state["schema_version"]) is int and type(state["generation"]) is int
+                and state.get("phase") == "parked" and state.get("ready") is False
+                and type(state.get("pid")) is int and state["pid"] > 1
+                and isinstance(state.get("at"), str), code)
+        parked_at = datetime.fromisoformat(state["at"])
+        require(parked_at.utcoffset() is not None and parked_at <= host.now(), code)
+        root = Path(item.root)
+        loaded = read_launchd_service(item.label, root=root)
+        require(loaded is not None, code)
+        host.verify_loaded(item, loaded)
+        fields = verify_loaded_service(loaded, root=root, commit=item.commit)
+        pid = str(state["pid"])
+        require(fields.get("pid") == pid, code)
+        started = read_command(["/bin/ps", "-o", "lstart=", "-p", pid], root=root)
+        start_time = datetime.strptime(started, "%a %b %d %H:%M:%S %Y").astimezone()
+        require(start_time <= parked_at
+                and owner_lock_available(item.service, runtime_dir=host.directory)
+                and file_snapshot(control_path, private=True, limit=65536) == control
+                and file_snapshot(owner_path, private=True, limit=65536) == owner, code)
+    except (OSError, ValueError):
+        raise CohortError(code) from None
+    return {"pid": state["pid"], "phase": "parked", "process_started_at": start_time.isoformat(),
+            "control_sha256": sha256(control[0]).hexdigest(),
+            "owner_sha256": sha256(owner[0]).hexdigest(), "control_identity": control[1], "owner_identity": owner[1]}
+
+
+def protected(host, registry, root, *, prepared_port=None, reference_drain=None):
     require(registry.services.keys() == MARKET_RECOVERY_SERVICES | RETIRED, "WORKSTATION_PEER_SET_DRIFT")
     retained = {name for name in RETIRED if os.path.lexists(registry.services[name].root)}
     old_peers = host.evidence(
@@ -218,8 +262,12 @@ def protected(host, registry, root, *, prepared_port=None):
         raw = host.bytes(host.path(item))
         require(item.enabled and item.launchd_label is None and raw == host._plist(item),
                 "WORKSTATION_PEER_PLIST_DRIFT")
-        proof = host.prove_running(item)
-        current_peers[name] = {"pid": proof["pid"] if proof else None, "plist": sha256(raw).hexdigest()}
+        if name == "reference-worker" and reference_drain is not None:
+            current_peers[name] = parked_reference(host, item, reference_drain)
+        else:
+            proof = host.prove_running(item)
+            current_peers[name] = {"pid": proof["pid"] if proof else None}
+        current_peers[name]["plist"] = sha256(raw).hexdigest()
     return {"legacy": old_peers, "running": current_peers}
 
 
@@ -238,7 +286,7 @@ def isolated_port(host, item, root):
     require(not any(env.keys() & isolated for env in launchd_environments(output)), "WORKSTATION_PORT_ENV_CONFLICT")
 
 
-def validate(host, root, tag, commit, *, rollback=False):
+def validate(host, root, tag, commit, *, rollback=False, reference_drain=None):
     assert_no_unknown_deployment()
     previous, _, _ = host.inventory()
     require(previous and (rollback or tag == "v" + APP_VERSION), "WORKSTATION_CANDIDATE_INVALID")
@@ -254,6 +302,9 @@ def validate(host, root, tag, commit, *, rollback=False):
     contracts = (verify_rollback_target(host, root, tag, commit) if rollback
                  else host.verify_application_release(root, tag, commit, prior))
     contract_mode = verify_contracts(host, previous, root, tag, commit, contracts, rollback=rollback)
+    require(reference_drain is None or (
+        not rollback and contract_mode == "exact" and re.fullmatch(r"[0-9a-f]{32}", reference_drain)
+    ), "WORKSTATION_REFERENCE_PARK_SCOPE_INVALID")
     settings, market_config = host.settings()
     from app.runtime_workstation_schema import verify_installed_schema
 
@@ -267,7 +318,7 @@ def validate(host, root, tag, commit, *, rollback=False):
             and Path(values["GUIYI_BACKTEST_PLUS_COST_PROFILE"]).is_file(), "WORKSTATION_API_PROFILE_INCOMPLETE")
     if not rollback:
         verify_archive_reader(values, required=contract_mode == "v2_retirement")
-    held = protected(host, previous, root)
+    held = protected(host, previous, root, reference_drain=reference_drain)
     for name in PAIR:
         item = previous.services[name]
         require(item.enabled, "WORKSTATION_PORT_SCOPE_INVALID")
@@ -294,11 +345,11 @@ def validate(host, root, tag, commit, *, rollback=False):
     return previous, completed, generation, market_config, profile_hash, held, path, contracts, contract_mode
 
 
-def run(host, operation, root, tag, commit):
+def run(host, operation, root, tag, commit, *, reference_drain=None):
     require(operation in {"check", "apply", "check-rollback", "rollback"}, "WORKSTATION_PORT_OPERATION_INVALID")
     rollback = operation in {"check-rollback", "rollback"}
     previous, completed, generation, market_config, profile_hash, peers, path, contracts, mode = validate(
-        host, root, tag, commit, rollback=rollback,
+        host, root, tag, commit, rollback=rollback, reference_drain=reference_drain,
     )
     pending = [name for name in PAIR if name not in completed]
     if operation in {"apply", "rollback"}:
@@ -316,7 +367,8 @@ def run(host, operation, root, tag, commit):
                 isolated_port(host, candidate, root)
                 require(plistlib.loads(host.bytes(host.path(candidate))) == expected_definition(host, candidate),
                         "WORKSTATION_PORT_PLIST_DRIFT")
-                require(protected(host, previous, root, prepared_port=candidate) == peers, "WORKSTATION_PEER_DRIFT")
+                require(protected(host, previous, root, prepared_port=candidate, reference_drain=reference_drain)
+                        == peers, "WORKSTATION_PEER_DRIFT")
                 require(host.settings()[1] == market_config
                         and api_profile(host.directory, include_archive=not rollback)[1] == profile_hash,
                         "WORKSTATION_CONFIGURATION_DRIFT")
@@ -327,9 +379,16 @@ def run(host, operation, root, tag, commit):
 
             backend = WorkstationPortBackend(path, check_candidate, host.ready)
 
+            def recheck_park():
+                item = previous.services["reference-worker"]
+                proof = parked_reference(host, item, reference_drain)
+                require({**proof, "plist": sha256(host.bytes(host.path(item))).hexdigest()}
+                        == peers["running"][item.service], "WORKSTATION_PEER_DRIFT")
+
             def commit_prepared():
                 check_candidate(backend.candidates[name])
-                commit_port(previous, expected, backend.candidates[name], home=host.home)
+                commit_port(previous, expected, backend.candidates[name], home=host.home,
+                            recheck_peer=recheck_park if reference_drain is not None else None)
 
             result = execute_handover(name, old, new, backend=backend, commit_binding=commit_prepared)
             require(result == "switched", "WORKSTATION_PORT_HANDOVER_INCOMPLETE")
@@ -338,7 +397,7 @@ def run(host, operation, root, tag, commit):
                     "WORKSTATION_PORT_INVENTORY_DRIFT")
             host.ready({name: actual.services[name]})
             previous = actual
-        require(protected(host, previous, root) == peers, "WORKSTATION_PEER_DRIFT")
+        require(protected(host, previous, root, reference_drain=reference_drain) == peers, "WORKSTATION_PEER_DRIFT")
         pending = []
     return {"status": "ready_to_switch" if pending else "switched", "pending": pending,
             "tag": tag, "commit": commit, "generation": generation, "market_config_sha256": market_config,
@@ -351,12 +410,14 @@ def main(argv=None):
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--root", type=Path)
+    parser.add_argument("--reference-drain", help="Preserve this already parked Reference drain during forward port handover")
     args = parser.parse_args(argv)
     if (args.root is not None) != (args.operation in {"check-rollback", "rollback"}):
         parser.error("--root is required for rollback operations only")
     try:
         with deployment_lock():
-            result = run(RecoveryHost(), args.operation, args.root or PROJECT_ROOT, args.tag, args.commit)
+            result = run(RecoveryHost(), args.operation, args.root or PROJECT_ROOT, args.tag, args.commit,
+                         reference_drain=args.reference_drain)
         print(json.dumps(result, sort_keys=True))
     except Exception as exc:
         code = str(exc) if isinstance(exc, (CohortError, RuntimeError, ValueError)) else ""
