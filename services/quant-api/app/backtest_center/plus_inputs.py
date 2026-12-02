@@ -221,9 +221,16 @@ def _volume(value) -> int:
     return int(raw)
 
 
-def _minute(expected: datetime, session: Session, row, daily: Day) -> Minute:
-    if int(row["datetime"]) != int(expected.strftime("%Y%m%d%H%M%S")) or _day(row["trading_date"]) != session.day:
+def _validate_minute_identity(expected: datetime, indexed_day: date, row) -> None:
+    # SDK rows may omit the trading day as zero. The caller has already
+    # selected the indexed day's rows and enumerated its exact session endpoints.
+    if (row["datetime"] != int(expected.strftime("%Y%m%d%H%M%S"))
+            or row["trading_date"] not in (0, int(indexed_day.strftime("%Y%m%d")))):
         raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+
+
+def _minute(expected: datetime, session: Session, row, daily: Day) -> Minute:
+    _validate_minute_identity(expected, session.day, row)
     o, h, low, c = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
     if not daily.limit_down <= low <= min(o, c) <= max(o, c) <= h <= daily.limit_up:
         raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")

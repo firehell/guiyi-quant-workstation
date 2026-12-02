@@ -49,6 +49,30 @@ def test_first_clock_and_holiday_coverage_fail_closed():
         _minute(clock(JAN5, 9, 1), session, row, None)
 
 
+@pytest.mark.parametrize(
+    ("stamp", "raw_day", "matches"),
+    [(20260105210100, 0, True), (20260105210100, 20260106, True),
+     (20260105210100, 20260105, False), (20260105210200, 0, False),
+     (20260105210100, 0.5, False), (20260105210100.5, 0, False)],
+)
+def test_plus_native_minute_uses_indexed_session_trading_day(stamp, raw_day, matches):
+    session = _sessions(JAN6, JAN5)[0]
+    expected = next(session.minute_ends())
+    daily = Day(JAN6, DEC(2800), DEC(2300), DEC(2500), DEC(2500), DEC(2500))
+    row = {
+        "datetime": stamp, "trading_date": raw_day, "open": 2500, "high": 2500, "low": 2500,
+        "close": 2500, "volume": 1, "open_interest": 10, "total_turnover": 2500,
+    }
+    if not matches:
+        with pytest.raises(BacktestError, match="PLUS_EXECUTION_MINUTE_COVERAGE_MISSING"):
+            _minute(expected, session, row, daily)
+        return
+    minute = _minute(expected, session, row, daily)
+    assert minute.end.date() == JAN5
+    assert minute.session.day == JAN6
+    assert row["trading_date"] == raw_day
+
+
 def test_urea_admission_has_only_day_sessions_and_no_overnight_predecessor():
     windows = session_windows("UR2605")
     ordinary = _sessions(JAN6, JAN5, windows)
