@@ -444,16 +444,19 @@ def install_source_recovery(store, state, recovery):
     return new
 
 
-def install_planning_failure_recovery(store, state, recovery):
+_WEEKLY_SOURCE_FAILURE = {'status': 'blocked', 'reason': 'REFERENCE_FUSION_SOURCE_NOT_READY'}
+_BUDGET_FAILURE = {'status': 'blocked', 'reason': 'REFERENCE_BUDGET_EXCEEDED'}
+
+
+def install_planning_failure_recovery(store, state, recovery, *, hold_for_verified_advance=False):
     """Archive one known pre-plan failure before installing a native pending plan."""
     if (not isinstance(recovery, dict) or set(recovery) != {
             'version', 'stream_id', 'prior',
             'readback', 'readback_sha256', 'since', 'endpoint', 'trading_day',
             'new_plan', 'new_plan_hash',
         } or recovery['version'] != 'reference_refresh_planning_failure_recovery_v1'
-            or recovery['prior'] != {
-                'status': 'blocked', 'reason': 'REFERENCE_BUDGET_EXCEEDED',
-            } or canonical_sha256(recovery['readback']) != recovery['readback_sha256']):
+            or recovery['prior'] not in (_BUDGET_FAILURE, _WEEKLY_SOURCE_FAILURE)
+            or canonical_sha256(recovery['readback']) != recovery['readback_sha256']):
         raise ValueError('REFRESH_RECOVERY_PLAN_CONFLICT')
     stream_id = recovery['stream_id']
     current = store.read()
@@ -465,7 +468,8 @@ def install_planning_failure_recovery(store, state, recovery):
         raise ValueError('REFRESH_RECOVERY_STATE_CHANGED')
     state_bytes_sha256 = sha256(store.path.read_bytes()).hexdigest()
     plan = plan_from_dict(recovery['new_plan'])
-    if (plan.plan_hash != recovery['new_plan_hash'] or plan.operation != 'rebuild'
+    weekly = recovery['prior'] == _WEEKLY_SOURCE_FAILURE
+    if (plan.plan_hash != recovery['new_plan_hash'] or plan.operation != ('advance' if weekly else 'rebuild')
             or len(plan.streams) != 1
             or plan.streams[0].request.identity.stream_id != stream_id
             or recovery['readback']['active']['stream']['stream_id'] != stream_id
@@ -473,6 +477,17 @@ def install_planning_failure_recovery(store, state, recovery):
             or plan.streams[0].request.through.isoformat() != recovery['trading_day']
             or plan.streams[0].target_completed_through.isoformat() != recovery['endpoint']):
         raise ValueError('REFRESH_RECOVERY_PLAN_CONFLICT')
+    if weekly:
+        item = plan.streams[0]
+        proof = recovery['readback'].get('append') or {}
+        if (item.request.identity.strategy_code != 'newow_dual_fusion'
+                or item.request.identity.frequency != '1w' or not _current_fusion_manifest(item.input_manifest)
+                or proof.get('stream_id') != stream_id
+                or proof.get('revision_id') != recovery['readback']['active']['revision_id']
+                or proof.get('prior_digest') != recovery['readback']['active']['dependency_digest']
+                or proof.get('frozen_digest') != item.dependency_digest
+                or proof.get('frozen_inputs') != item.input_count):
+            raise ValueError('REFRESH_RECOVERY_PLAN_CONFLICT')
     digest = _archive_recovery(store, recovery)
     if (not store.path.exists()
             or sha256(store.path.read_bytes()).hexdigest() != state_bytes_sha256):
@@ -483,7 +498,8 @@ def install_planning_failure_recovery(store, state, recovery):
             or sha256(store.path.read_bytes()).hexdigest() != state_bytes_sha256):
         raise ValueError('REFRESH_RECOVERY_STATE_CHANGED')
     updated['routes'][stream_id] = {
-        'status': 'pending', 'reason': None,
+        'status': 'blocked' if hold_for_verified_advance else 'pending',
+        'reason': 'VERIFIED_ADVANCE_PREPARED' if hold_for_verified_advance else None,
         'plan': plan_ref,
         'recovery_archive_sha256': digest,
     }
@@ -492,8 +508,8 @@ def install_planning_failure_recovery(store, state, recovery):
 
 
 def recover_blocked_planning(runner, stream_id, *, now, apply=False,
-                             expected_recovery_sha256=None, cancelled=lambda: False):
-    """Dry-run/CAS one Newow budget failure that occurred before any plan existed."""
+                             expected_recovery_sha256=None, cancelled=lambda: False, hold_for_verified_advance=False):
+    """Dry-run/CAS a proven budget or weekly fusion failure before a plan existed."""
     from datetime import date
     from app.reference_trading.historical_refresh import BUDGET, _history_route_supported, _strategy
 
@@ -502,7 +518,8 @@ def recover_blocked_planning(runner, stream_id, *, now, apply=False,
             raise ValueError('SOURCE_BUSY')
         state = runner.state.read()
         prior = state['routes'].get(stream_id)
-        if prior != {'status': 'blocked', 'reason': 'REFERENCE_BUDGET_EXCEEDED'}:
+        weekly = prior == _WEEKLY_SOURCE_FAILURE
+        if not weekly and (prior != _BUDGET_FAILURE or hold_for_verified_advance):
             raise ValueError('REFRESH_RECOVERY_NOT_ELIGIBLE')
         routes = [route for route in runner._routes() if route.identity.stream_id == stream_id]
         if len(routes) != 1:
@@ -514,6 +531,9 @@ def recover_blocked_planning(runner, stream_id, *, now, apply=False,
                 or route.reason not in {None, 'INPUT_PROOF_UPGRADE_REQUIRED',
                                          'CANONICAL_SOURCE_REVISION_CHANGED'}):
             raise ValueError('REFRESH_RECOVERY_NOT_ELIGIBLE')
+        if weekly and (route.identity.frequency != '1w' or _strategy(route.identity) != 'dual_fusion'
+                       or route.reason is not None or not callable(runner._verify_publication)):
+            raise ValueError('REFRESH_RECOVERY_NOT_ELIGIBLE')
         endpoint, trading_day = runner._endpoint(route, now)
         if (endpoint.tzinfo is None or endpoint.utcoffset() is None
                 or endpoint > now or type(trading_day) is not date):
@@ -522,9 +542,11 @@ def recover_blocked_planning(runner, stream_id, *, now, apply=False,
             if [fresh for fresh in runner._routes()
                     if fresh.identity.stream_id == stream_id] != [route]:
                 raise ValueError('REFRESH_RECOVERY_ROUTE_CHANGED')
+            if weekly:
+                runner._verify_publication(route.identity.product)
             before = _planning_failure_readback(service._repository, route, endpoint)
             plan = planner.plan(HistoricalReferenceRequest(
-                'rebuild', (HistoricalStreamRequest(
+                'advance' if weekly else 'rebuild', (HistoricalStreamRequest(
                     route.identity, route.since, trading_day, endpoint,
                 ),), BUDGET,
             ))
@@ -533,10 +555,16 @@ def recover_blocked_planning(runner, stream_id, *, now, apply=False,
                     or item.request.since != route.since
                     or item.target_completed_through != endpoint):
                 raise ValueError('AUTHORITATIVE_ENDPOINT_CONFLICT')
-            with _verified_plan_input(item, service):
+            with _verified_plan_input(item, service), ExitStack() as locks:
                 after = _planning_failure_readback(service._repository, route, endpoint)
                 if before != after:
                     raise ValueError('REFRESH_RECOVERY_READBACK_CHANGED')
+                if weekly:
+                    from app.reference_trading.advance_recovery import _readback, _readback_transaction
+
+                    session = locks.enter_context(service._repository._session_factory())
+                    locks.enter_context(_readback_transaction(session, apply))
+                    before['append'] = _readback(session, item, lock=apply)
                 recovery = {
                     'version': 'reference_refresh_planning_failure_recovery_v1',
                     'stream_id': stream_id, 'prior': deepcopy(prior),
@@ -547,10 +575,12 @@ def recover_blocked_planning(runner, stream_id, *, now, apply=False,
                     'new_plan_hash': plan.plan_hash,
                 }
                 digest = canonical_sha256(recovery)
+                if weekly:
+                    runner._verify_publication(route.identity.product)
                 if apply:
                     if expected_recovery_sha256 != digest:
                         raise ValueError('REFRESH_RECOVERY_HASH_CONFLICT')
-                    install_planning_failure_recovery(runner.state, state, recovery)
+                    install_planning_failure_recovery(runner.state, state, recovery, hold_for_verified_advance=hold_for_verified_advance)
                 return {
                     'status': 'installed' if apply else 'ready',
                     'recovery_sha256': digest, 'recovery': recovery,

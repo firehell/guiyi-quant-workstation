@@ -318,7 +318,7 @@ class HistoricalRefresh:
             return  # One selected stream per tick, even when planning fails.
         self.state.write(state)
 
-    def _execute(self, route, endpoint, trading_day, prior, state, now, cancelled, batch_limit, *, first_receipt=False):
+    def _execute(self, route, endpoint, trading_day, prior, state, now, cancelled, batch_limit, *, first_receipt=False, verified_advance=None):
         budget = BUDGET
         key = route.identity.stream_id
         storage_failure: RefreshStateError | None = None
@@ -389,6 +389,12 @@ class HistoricalRefresh:
                         or before.target_completed_through != after.target_completed_through):
                     raise ValueError('SOURCE_CHANGED')
                 return replacement
+            if verified_advance is not None and (
+                not prior or prior.get('status') != 'blocked' or prior.get('reason') != 'VERIFIED_ADVANCE_PREPARED'
+                or prior.get('resume')
+                or prior.get('rebuild_required') or not prior.get('recovery_archive_sha256')
+            ):
+                raise ValueError('REFRESH_RECOVERY_STATE_CHANGED')
             if prior:
                 try:
                     plan = plan_from_dict(self.state.read_plan(prior['plan']))
@@ -398,7 +404,12 @@ class HistoricalRefresh:
                         or plan.streams[0].request.since != since
                         or first_receipt and (plan.operation != 'build' or plan.streams[0].request.as_of != endpoint)):
                     raise ValueError('REFRESH_PLAN_SCOPE_DRIFT')
-                if not first_receipt and getattr(service, '_reader', None) is not None:
+                if verified_advance is not None:
+                    if (plan.operation != 'advance' or plan.plan_hash != verified_advance[0]
+                            or plan.streams[0].target_completed_through != endpoint
+                            or plan.streams[0].request.through != trading_day):
+                        raise ValueError('REFRESH_PLAN_SCOPE_DRIFT')
+                elif not first_receipt and getattr(service, '_reader', None) is not None:
                     from app.reference_trading.refresh_recovery import prepare_source_recovery, install_source_recovery
                     from app.market_data.newow.product_reader import NewowProductReadCancelled
                     try:
@@ -429,15 +440,25 @@ class HistoricalRefresh:
                 if plan.streams[0].target_completed_through != endpoint:
                     raise ValueError('AUTHORITATIVE_ENDPOINT_CONFLICT')
             pending = {'status': 'inflight', 'reason': None, 'plan': self.state.store_plan(plan_to_dict(plan))}
+            if verified_advance is not None:
+                pending['recovery_archive_sha256'] = prior['recovery_archive_sha256']
             if prior and prior.get('resume'):
                 pending['resume'] = prior['resume']
             state['routes'][key] = pending
             self.state.write(state)  # Must be durable before any repository mutation.
             if cancelled():
-                pending['status'] = 'pending'
+                if verified_advance is None:
+                    pending['status'] = 'pending'
+                else:
+                    pending.update(status='blocked', reason='REFRESH_READBACK_REQUIRED')
                 self.state.write(state)
                 return
-            if pending.get('resume'):
+            if verified_advance is not None:
+                from app.reference_trading.advance_recovery import VerifiedAdvance
+
+                guard = VerifiedAdvance(plan.streams[0], verified_advance[1], self._verify_publication)
+                report = service.advance_verified(plan, verified_advance[0], guard)
+            elif pending.get('resume'):
                 token = ResumeToken(**pending['resume'])
                 report = service.resume(plan, token, plan.plan_hash)
             else:
@@ -450,7 +471,7 @@ class HistoricalRefresh:
             if len(report.streams) != 1:
                 raise ValueError('REFRESH_REPORT_INVALID')
             result = report.streams[0]
-            if (plan.operation == 'advance' and result.status == 'blocked'
+            if (verified_advance is None and plan.operation == 'advance' and result.status == 'blocked'
                     and result.reason == 'REBUILD_REQUIRED'
                     and result.completed_bars == 0 and result.last_batch_key is None
                     and result.resume_token is None and committed_batches == 0):
@@ -480,6 +501,11 @@ class HistoricalRefresh:
                 if len(report.streams) != 1:
                     raise ValueError('REFRESH_REPORT_INVALID')
                 result = report.streams[0]
+            if verified_advance is not None:
+                failure = guard.finish_control(service._repository, self.state, state, result)
+                self.last_progress = {**self.last_progress, 'stage': 'blocked' if failure else 'completed',
+                                      'reason': failure}
+                return failure is None
             if result.status in {'completed', 'noop'}:
                 del state['routes'][key]
             elif result.reason == 'INPUT_READ_INTERRUPTED' and cancelled():
