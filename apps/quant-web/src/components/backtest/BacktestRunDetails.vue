@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
-  cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
+  cancelRun, diagnosticCode, extendRun, readEquity, readReplay, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
   type Equity, type EvidenceFields, type Run, type RunEvent, type RunRows, type Trade,
 } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -14,6 +14,7 @@ import { diagnosticLabel, displayValue, metricLabels, metricValue, sampleLabels,
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
+const route = useRoute()
 const run = shallowRef<Run>()
 const update = ref(0)
 const error = ref('')
@@ -43,6 +44,7 @@ watch(offset, () => { settlementDay.value = '' })
 watch(settlementDay, () => { replayTrade.value = undefined })
 const artifactLoading = ref(false)
 const artifactError = ref('')
+const replayLinkError = ref('')
 const report = shallowRef<EvidenceFields>()
 const replayTrade = shallowRef<Trade>()
 const events = shallowRef<RunEvent[]>([])
@@ -123,7 +125,26 @@ watch([tab, offset, () => run.value?.status], async ([section, start, status], _
   }
 }, { immediate: true })
 
+watch([() => props.runId, () => route.query.trade, () => run.value?.status], async ([runId, tradeId, status], _, onCleanup) => {
+  if (typeof tradeId !== 'string' || !tradeId || status !== 'SUCCEEDED' || run.value?.run_id !== runId) return
+  change('trades')
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const result = await readReplay(runId, tradeId, controller.signal)
+    if (controller.signal.aborted || tab.value !== 'trades') return
+    if (result.run_id !== runId || result.trade?.trade_id !== tradeId) {
+      replayLinkError.value = '交易身份与当前回测不一致。'
+      return
+    }
+    replayTrade.value = result.trade
+  } catch (reason) {
+    if (!controller.signal.aborted) replayLinkError.value = diagnosticCode(reason) ?? '指定交易读取失败'
+  }
+}, { immediate: true })
+
 function change(tabId: string) {
+  replayLinkError.value = ''
   offset.value = 0
   settlementDay.value = ''
   tab.value = tabId
@@ -213,7 +234,7 @@ onScopeDispose(() => {
       <span v-if="run.phase">阶段 {{ run.phase }}</span>
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
-      <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
+      <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">查看历史统计</RouterLink>
       <RouterLink v-if="sourceRunId" :to="{ name: 'backtests', params: { runId: sourceRunId } }">来源 Run {{ sourceRunId }}</RouterLink>
     </div>
     <form v-if="canExtend && extensionOpen" class="bt-actions bt-extension" aria-label="延长回测" novalidate @submit.prevent="requestExtension">
@@ -260,6 +281,7 @@ onScopeDispose(() => {
     <nav v-if="run.status === 'SUCCEEDED'" class="bt-tabs bt-result-tabs" aria-label="Run 结果">
       <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
     </nav>
+    <p v-if="replayLinkError" class="bt-alert" role="alert">{{ replayLinkError }}</p>
     <p v-if="artifactError" class="bt-alert" role="alert">{{ artifactError }}</p>
     <p v-else-if="artifactLoading" class="bt-note" role="status">正在读取已归档结果</p>
 
