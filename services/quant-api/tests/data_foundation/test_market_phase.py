@@ -430,7 +430,18 @@ def test_status_clock_uses_rank1_calendar_and_session_at_observation(session, sy
     assert (result["tradingDay"], result["phase"]) == (date(2025, 1, expected_day), expected_phase)
     if expected_phase == "post":
         prior = status_observation(session, market, symbol=symbol, contract=contract, chart_day=date(2025, 1, 3), at=when, trend=False)
+        assert prior["tradingDay"] == date(2025, 1, expected_day)
         assert (prior["phase"], prior["reason"]) == ("unknown", "STATUS_CLOSE_NOT_IN_CHART")
+
+
+def test_status_preserves_calendar_day_without_dominant_mapping(session):
+    from app.market_data.composition import build_market_data_service
+    from app.market_data.newow.status_observation import status_observation
+
+    result = status_observation(session, build_market_data_service(session), symbol="ag", contract="AG2503",
+                                chart_day=date(2025, 1, 3), at=_now(6, 15), trend=True)
+    assert result["tradingDay"] == date(2025, 1, 6)
+    assert result["phase"] == "unknown" and result["buyToday"] is None and result["reason"]
 
 
 def test_status_requested_cutoff_cannot_exceed_fixed_preview(session):
