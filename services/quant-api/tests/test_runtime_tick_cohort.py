@@ -204,6 +204,12 @@ def test_real_redis_preserves_both_acks_and_envelopes(prior_scope):
             redis.set(source.cursor_key("live", day), "0-0")
             with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_BACKLOG"):
                 tick.journal_frontier(redis, day, active)
+            if not prior_scope:
+                cold = tick.journal_frontier(redis, day, active, retain_source_backlog=True)
+                source_proof = cold["streams"]["source"][str(day)]
+                assert source_proof["cursors"] == {"live": "0-0"}
+                assert source_proof["sha256"] == proof["streams"]["source"][str(day)]["sha256"]
+                assert source.cursor("live", day) == "0-0"
             redis.set(source.cursor_key("live", day), proof["streams"]["source"][str(day)]["tail"])
             assert tick.journal_frontier(redis, day, active) == proof
         finally:
@@ -475,18 +481,22 @@ def test_stopped_cutover_starts_after_old_exit_despite_pending_archive(cold_cuto
     assert not host.registry.services["home-projection"].enabled
 
 
-def test_stopped_cutover_restores_if_old_owners_do_not_exit(cold_cutover, monkeypatch):
+def test_stopped_cutover_halts_if_old_owners_do_not_exit(cold_cutover, monkeypatch):
+    from app.runtime_cold_cutover import ColdCutoverHost
     host, plan = cold_cutover
 
     def old_owner_still_running(*_):
         raise CohortError("TICK_COHORT_OLD_OWNER_NOT_EXITED")
 
     monkeypatch.setattr(host, "stop_old", old_owner_still_running)
-    with pytest.raises(CohortError, match="COHORT_PRECONDITION_CANCELLED"):
+    monkeypatch.setattr(host, "restore_old", ColdCutoverHost().restore_old)
+    with pytest.raises(CohortError, match="COHORT_RESTORE_UNKNOWN_READBACK_REQUIRED"):
         apply_cohort(host, plan, same_redis_tick=True)
     assert host.registry == host.old
     assert "consumers" not in host.calls and "commit" not in host.calls
-    assert host.calls[-1] == "restore_old"
+    assert tick.read_outcome(host, plan)["phase"] == "restore_unknown"
+    with pytest.raises(CohortError, match="COLD_CUTOVER_FORWARD_ONLY"):
+        tick.restore(host, plan)
 
 
 def test_stopped_cutover_resumes_from_exact_new_binding(cold_cutover):

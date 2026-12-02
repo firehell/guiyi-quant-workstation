@@ -1,19 +1,22 @@
 """Stopped Runtime cutover from the exact v2.0.10 workstation deployment."""
 
-import os
+from datetime import datetime
 from pathlib import Path
 
 from app.market_data.newow.market_reference_after_close import (
     DEFERRED_REFERENCE_FILE,
     deferred_reference_receipt,
 )
-from app.runtime_cohort import CALENDARS, registry, require
+from app.runtime_cohort import registry, require
 from app.runtime_handover import _write, owner_lock_available
+from app.runtime_identity import read_launchd_service
 from app.runtime_tick_cohort import CONSUMERS, TickCohortHost, owner_process_matches
 
 
 class ColdCutoverHost(TickCohortHost):
     """Reuse the existing durable stop, binding CAS, and forward recovery."""
+
+    retain_source_backlog = True
 
     def session_proof(self):
         return self._session_proof(same_day=False)
@@ -25,6 +28,24 @@ class ColdCutoverHost(TickCohortHost):
 
     def prewarm(self, plan):
         return {"reference_archive_deferred": plan["tick"]["frontier"]["reference_receipt"]}
+
+    def prove_predecessor(self, binding, pid):
+        state = self.restored_owner_state(binding.service) or {}
+        if not (
+            binding.service == "live" and state.get("ready") is False
+            and state.get("proof", {}).get("failure_code") == "OBSERVATION_COMMIT_UNKNOWN"
+        ):
+            return super().prove_predecessor(binding, pid)
+        output = read_launchd_service(binding.label, root=Path(binding.root))
+        require(output is not None, "COLD_CUTOVER_LIVE_OWNER_UNPROVEN")
+        self.verify_loaded(binding, output)
+        require(
+            state.get("phase") == "active" and state.get("generation") == binding.generation
+            and str(state.get("pid")) == str(pid) and owner_process_matches(state, binding)
+            and 0 <= (self.now() - datetime.fromisoformat(state["at"])).total_seconds() <= 30
+            and not self.free(binding.service),
+            "COLD_CUTOVER_LIVE_OWNER_UNPROVEN",
+        )
 
     def prove_alert_predecessor(self, binding, day, *, pid=None, restarted=False):
         if restarted:
@@ -71,25 +92,20 @@ class ColdCutoverHost(TickCohortHost):
         return target
 
     def restore_old(self, plan):
-        # Remove only newly staged definitions with our known bytes, before
-        # restoring originals. Old registry ownership is checked by the caller.
-        old, new = registry(plan["old"]), registry(plan["new"])
-        require(self.bindings() == old, "COHORT_OLD_RESTORE_REGISTRY_UNKNOWN")
-        for name in ("api", "web"):
-            previous, successor = old.services[name], new.services[name]
-            path = self.path(successor)
-            if previous.label != successor.label and os.path.lexists(path):
-                require(self.definition_absent(successor) and self.bytes(path) == self._plist(successor),
-                        "COLD_CUTOVER_TARGET_DEFINITION_DRIFT")
-                path.unlink()
-                self._sync_directory(path.parent)
-        return super().restore_old(plan)
+        # The retired Alert may have unresolved deliveries. Once stop effects
+        # start, preserve the attempt for readback and never replay that owner.
+        require(False, "COLD_CUTOVER_FORWARD_ONLY")
 
     def consumers_ready(self, plan, proof):
         self.verify_alert_retired(plan)
         self._verify_deferred(plan)
         new = registry(plan["new"])
-        return {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
+        ready = {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
+        if plan["tick"]["frontier"]["reference_receipt"] is not None:
+            state = self.restored_owner_state("reference-worker") or {}
+            require(state.get("proof", {}).get("reference_receipts") == "deferred_previous_archive",
+                    "COLD_CUTOVER_REFERENCE_DEFER_UNPROVEN")
+        return ready
 
     def start_feed(self, plan):
         # The exact prior journal was verified under locks before commit.

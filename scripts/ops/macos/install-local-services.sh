@@ -39,7 +39,7 @@ case "$MODE" in
     export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
     exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort plan --cold-cutover "$@"
     ;;
-  --apply-runtime-cutover|--read-runtime-cutover|--resume-runtime-cutover|--restore-runtime-cutover)
+  --apply-runtime-cutover|--read-runtime-cutover|--resume-runtime-cutover)
     operation="${MODE#--}"
     shift
     export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"

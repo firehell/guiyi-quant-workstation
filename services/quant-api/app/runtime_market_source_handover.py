@@ -57,6 +57,7 @@ def _consumers(stream):
 
 def _journal_snapshot(
     stream, cutoff, consumers, *, retain, check_budget, terminals=None, validate_event=None, sealed_prefixes=None,
+    retain_source_backlog=False,
 ) -> dict:
     if _consumers(stream) != consumers:
         raise CohortError("MARKET_SOURCE_CONSUMER_SCOPE_CHANGED")
@@ -77,7 +78,9 @@ def _journal_snapshot(
         verified_terminals = set()
         tail = stream.tail(day)
         cursors = {consumer: stream.cursor(consumer, day) for consumer in consumers}
-        if any(cursor != tail for cursor in cursors.values()):
+        if not (retain_source_backlog and stream.kind == "source" and day == cutoff) and any(
+            cursor != tail for cursor in cursors.values()
+        ):
             raise CohortError("MARKET_SOURCE_OLD_BACKLOG")
         tally = 0
         frontier = "0-0"

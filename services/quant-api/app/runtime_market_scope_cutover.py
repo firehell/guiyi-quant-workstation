@@ -172,7 +172,7 @@ def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | No
     return candidates[0]
 
 
-def _tick_journals(client, day, products, *, completed_consumers=(), retirement=None):
+def _tick_journals(client, day, products, *, completed_consumers=(), retirement=None, retain_source_backlog=False):
     subscriptions = {}
     allowed = set(products)
     deadline = monotonic() + 30
@@ -216,6 +216,7 @@ def _tick_journals(client, day, products, *, completed_consumers=(), retirement=
             ObservationStream(client, kind=kind), day, consumers,
             retain=lambda _: None, check_budget=check_budget, validate_event=validate,
             sealed_prefixes={retirement.day: retirement.streams[kind]} if retirement else None,
+            retain_source_backlog=retain_source_backlog,
         )
         for kind, consumers in (("source", ("live",)), ("completed", completed_consumers))
     }

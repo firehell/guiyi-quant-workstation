@@ -71,12 +71,14 @@ MARKERS = {
 SCHEDULE_FIELDS = ("RunAtLoad", "KeepAlive", "StartCalendarInterval", "StartInterval", "WatchPaths", "QueueDirectories")
 
 
-def journal_frontier(redis, day, subscriptions, *, runtime_dir=None):
+def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_source_backlog=False):
     """Verify complete journals, indices and ACKs with the original envelope bytes."""
     require(RedisLiveStore(redis).subscriptions(day) == subscriptions, "TICK_COHORT_SUBSCRIPTIONS_DRIFT")
     retirement = retirement_prefix(redis, runtime_dir)
     if retirement is not None:
-        streams, mapping = _tick_journals(redis, day, tuple(subscriptions), retirement=retirement)
+        streams, mapping = _tick_journals(
+            redis, day, tuple(subscriptions), retirement=retirement, retain_source_backlog=retain_source_backlog,
+        )
         require(mapping == subscriptions and RedisLiveStore(redis).subscriptions(day) == subscriptions,
                 "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
         require(retirement_prefix(redis, runtime_dir) == retirement, "TICK_COHORT_RETAINED_SCOPE_UNPROVEN")
@@ -99,7 +101,9 @@ def journal_frontier(redis, day, subscriptions, *, runtime_dir=None):
         prior = proof["selection_sha256"]
         streams = proof["streams"]
     else:
-        streams, mapping = _tick_journals(redis, day, tuple(subscriptions))
+        streams, mapping = _tick_journals(
+            redis, day, tuple(subscriptions), retain_source_backlog=retain_source_backlog,
+        )
         require(mapping == subscriptions, "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
         prior = None
     return {"streams": streams, "prior_selection_sha256": prior}
@@ -230,6 +234,8 @@ class TickCohortHost(RecoveryHost):
             }
         return proof
 
+    retain_source_backlog = False
+
     def frontier(self, window, *, retire_alert=False):
         settings, config = self.settings()
         day = date.fromisoformat(window["day"])
@@ -239,7 +245,10 @@ class TickCohortHost(RecoveryHost):
             binding = require_formal_tick_binding(redis, *self._storage(settings))
             initial = formal_tick_initial_day(redis)
             require(initial is not None and initial <= day, "TICK_COHORT_REDIS_BINDING_DRIFT")
-            journals = journal_frontier(redis, day, window["subscriptions"], runtime_dir=self.directory)
+            journals = journal_frontier(
+                redis, day, window["subscriptions"], runtime_dir=self.directory,
+                retain_source_backlog=self.retain_source_backlog,
+            )
             retired = historical_redis(redis, day) if retire_alert else None
             require(redis_instance(redis) == instance, "TICK_COHORT_REDIS_INSTANCE_CHANGED")
         archive = formal_archive_directory()
@@ -308,10 +317,12 @@ class TickCohortHost(RecoveryHost):
                 if name == RETIRED_ALERT_SERVICE:
                     self.prove_alert_predecessor(previous, plan["window"]["day"], pid=preimage["loaded_pid"])
                 else:
-                    running = self.prove_running(previous)
-                    require(str(running["pid"]) == str(preimage["loaded_pid"]), "TICK_COHORT_OLD_OWNER_UNPROVEN")
+                    self.prove_predecessor(previous, preimage["loaded_pid"])
         for name in ("api", "web"):
             isolated_port(self, old.services[name], Path(target.root))
+
+    def prove_predecessor(self, binding, pid):
+        require(str(self.prove_running(binding)["pid"]) == str(pid), "TICK_COHORT_OLD_OWNER_UNPROVEN")
 
     def prove_alert_predecessor(self, binding, day, *, pid=None, restarted=False):
         state = self.restored_owner_state(RETIRED_ALERT_SERVICE) or {}
@@ -881,6 +892,7 @@ def read_outcome(host, plan):
 
 def restore(host, plan):
     """Restore the predecessor only when its exact pre-CAS binding won."""
+    require(plan["kind"] != COLD_CUTOVER_KIND, "COLD_CUTOVER_FORWARD_ONLY")
     with deployment_lock(runtime_dir=host.directory):
         proof = read_outcome(host, plan)
         require(proof["registry"] == "old" and proof["phase"] not in {"unclaimed", "switched"},

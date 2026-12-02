@@ -372,10 +372,12 @@ def serve_formal_receipts(ownership, *, stop_requested):
                         completed_receipt = receipt.identity
                     else:
                         status = "unavailable" if result["status"] == "unavailable" else "pending"
-                try:
-                    compute_status = compute.poll(root, receipt, stop_requested=check_owner)
-                except (OSError, ValueError, RuntimeError, SQLAlchemyError):
-                    compute_status = "pending"
+                compute_status = "deferred_previous_archive"
+                if status != "deferred_previous_archive":
+                    try:
+                        compute_status = compute.poll(root, receipt, stop_requested=check_owner)
+                    except (OSError, ValueError, RuntimeError, SQLAlchemyError):
+                        compute_status = "pending"
                 if stopping():
                     break
                 health = {"reference_receipts": status, "canonical_compute": compute_status}
