@@ -28,6 +28,7 @@ const { result, message, loading, disconnected, preview, refresh } = useNewowMin
         <span v-if="result.fallback">{{ result.baselineRestricted ? '预览范围内无合约昨收' : '昨收缺失' }} · 以首分钟价为参考</span>
       </header>
       <NewowMinuteChart :key="result.contract + result.day" :points="result.points" :previous-close="result.baseline"
+        :upper-limit="result.priceLimits?.upper" :lower-limit="result.priceLimits?.lower"
         :total-slots="result.times.length" :session-times="result.times" :incomplete="result.missing > 0" />
     </template>
     <p v-if="preview" class="minute-source" data-testid="minute-active-preview">

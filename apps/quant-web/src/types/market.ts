@@ -81,6 +81,8 @@ export interface MarketHomeOverviewResponse {
 }
 
 export interface CanonicalBarDto {
+  limit_up?: number
+  limit_down?: number
   bar_end: string
   trading_day: string
   open: number
@@ -97,6 +99,8 @@ export interface CanonicalBarDto {
 export type MarketNumericWire = number | string
 
 export interface MarketBarWireDto {
+  limit_up?: MarketNumericWire
+  limit_down?: MarketNumericWire
   bar_end: string
   trading_day: string
   open: MarketNumericWire

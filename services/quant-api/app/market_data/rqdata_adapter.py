@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import (
     MAX_EMAX,
@@ -16,6 +16,7 @@ from decimal import (
 )
 import hashlib
 import json
+import logging
 import os
 import re
 from typing import Any, Protocol
@@ -314,6 +315,15 @@ class RQDataMarketAdapter:
         bars: list[CanonicalBar] = []
         exceptions: list[PriceUnavailableFact] = []
         contracts = self._contracts_by_day(key, tuple(expected_by_day))
+        limits = {}
+        if key.kind is DatasetKind.CONTRACT:
+            read_limits = getattr(self.client, "daily_price_limits", None)
+            if callable(read_limits):
+                try:
+                    limits = read_limits(key.series_or_contract, tuple(expected_by_day))
+                except Exception as exc:
+                    # Display-only enrichment must not block valid exchange OHLCV.
+                    logging.getLogger(__name__).warning("RQDATA_DAILY_LIMITS_UNAVAILABLE %s", type(exc).__name__)
         for trading_day, row in sorted(rows.items()):
             if trading_day not in expected_by_day:
                 continue
@@ -332,7 +342,9 @@ class RQDataMarketAdapter:
                     request_sha256=proof[0], response_sha256=proof[1], observed_at=proof[2],
                 ))
             else:
-                bars.append(_canonical_bar(row, expected_by_day[trading_day], trading_day))
+                bar = _canonical_bar(row, expected_by_day[trading_day], trading_day)
+                pair = limits.get(trading_day)
+                bars.append(replace(bar, limit_up=pair[0], limit_down=pair[1]) if pair else bar)
         return BarBatch(tuple(bars), tuple(exceptions))
 
     def _weekly_bars(
@@ -642,6 +654,27 @@ class RQDataClient:
             end_date=end,
             market="cn",
         )
+
+    def daily_price_limits(self, contract: str, trading_days: tuple[date, ...]) -> dict[date, tuple[Decimal, Decimal]]:
+        """Read RQData's unadjusted limits for physical D1 only."""
+        days = set(trading_days)
+        first, last = min(days), max(days)
+        rows = _records(self.api.get_price(contract, start_date=first, end_date=last,
+                                          frequency="1d", fields=["limit_up", "limit_down"], adjust_type="none"))
+        result: dict[date, tuple[Decimal, Decimal]] = {}
+        seen: set[date] = set()
+        for row in rows:
+            day = _row_date(row)
+            if row.get("order_book_id") != contract or not first <= day <= last or day in seen:
+                raise InfrastructureError("RQDATA_PRICE_LIMIT_IDENTITY_INVALID")
+            seen.add(day)
+            upper = _optional_decimal(row.get("limit_up"))
+            lower = _optional_decimal(row.get("limit_down"))
+            if day in days and upper is not None and lower is not None:
+                if not upper.is_finite() or not lower.is_finite() or not 0 < lower < upper:
+                    raise InfrastructureError("RQDATA_PRICE_LIMIT_INVALID")
+                result[day] = (upper, lower)
+        return result
 
     @property
     def client_version(self) -> str:

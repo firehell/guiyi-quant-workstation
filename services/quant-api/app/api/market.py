@@ -221,6 +221,7 @@ def canonical_market_bars_page(
         getattr(http_request.app.state, "market_foundation_reference_sessions", None) is not None
         or getattr(http_request.app.state, "develop_canonical_chart_readonly", False)
     )
+    include_limits = request.series_kind is SeriesKind.CONTRACT and request.frequency is BarFrequency.D1
     return MarketBarsPageResponse(
         request=dict(result.request_identity),
         bars=[
@@ -234,6 +235,8 @@ def canonical_market_bars_page(
                 volume=bar.volume,
                 turnover=bar.turnover,
                 open_interest=bar.open_interest,
+                limit_up=bar.limit_up if include_limits else None,
+                limit_down=bar.limit_down if include_limits else None,
                 source_bar_sha256=canonical_bar_source_sha256(bar) if include_source_hash else None,
             )
             for bar in result.bars

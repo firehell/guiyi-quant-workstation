@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import cast
@@ -39,6 +40,17 @@ def test_bounded_catalog_reader_matches_tuple_reader(tmp_path) -> None:
     chunks = tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1))
     assert chunks == ((_bar(1),), (_bar(2),))
     assert tuple(bar for chunk in chunks for bar in chunk) == store.read_catalog_partition(partition)
+
+
+def test_physical_daily_price_limits_round_trip_in_both_readers(tmp_path) -> None:
+    bar = replace(_bar(1), limit_up=Decimal("120"), limit_down=Decimal("80"))
+    store = CanonicalMonthlyStore(tmp_path)
+    request = PublishRequest(DatasetKey("contract", "jm", "JM2505", "1d"), 2025, 1, (bar,), (bar.bar_end,))
+    partition = _partition(store.publish(request))
+    assert store.read_catalog_partition(partition) == (bar,)
+    assert tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1)) == ((bar,),)
+    with pytest.raises(StorageError, match="PRICE_LIMIT_OWNER_INVALID"):
+        store.publish(_request((bar,)))
 
 
 def test_bounded_catalog_reader_rejects_tampered_content_before_yield(tmp_path) -> None:

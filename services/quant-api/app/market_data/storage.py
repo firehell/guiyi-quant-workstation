@@ -38,6 +38,14 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("bar_end", pa.timestamp("us", tz="UTC"), nullable=False), pa.field("trading_day", pa.date32(), nullable=False),
     *[pa.field(name, pa.decimal128(38, 18), nullable=name in {"turnover", "open_interest"}) for name in CANONICAL_COLUMNS[2:]],
 ])
+CANONICAL_LIMIT_SCHEMA = CANONICAL_SCHEMA.append(
+    pa.field("limit_up", pa.decimal128(38, 18))
+).append(pa.field("limit_down", pa.decimal128(38, 18)))
+
+
+def _valid_bar_schema(schema: pa.Schema) -> bool:
+    return any(schema.equals(candidate, check_metadata=False)
+               for candidate in (CANONICAL_SCHEMA, CANONICAL_LIMIT_SCHEMA))
 
 # Immutable decoded facts only; active selection and Catalog quality are always
 # rechecked by the caller. Bounded across short-lived request/service instances.
@@ -168,7 +176,8 @@ class CanonicalMonthlyStore:
         temporary = f"part.{uuid.uuid4().hex}.tmp"
         directory_fd = self._directory_fd(directory, create=True)
         try:
-            expected = pa.Table.from_pylist([bar.as_record() for bar in request.bars], schema=CANONICAL_SCHEMA)
+            schema = CANONICAL_LIMIT_SCHEMA if any(bar.limit_up is not None for bar in request.bars) else CANONICAL_SCHEMA
+            expected = pa.Table.from_pylist([bar.as_record() for bar in request.bars], schema=schema)
             policy = approved_policy_for_partition(request.dataset, request.bars)
             if policy is not None:
                 expected = expected.replace_schema_metadata({b"guiyi.approved_local_ohlc_policy": json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()})
@@ -371,7 +380,7 @@ class CanonicalMonthlyStore:
                     raise StorageError("PARTITION_CONTENT_HASH_MISMATCH")
             with phase("parquet"):
                 table = pq.ParquetFile(pa.BufferReader(payload)).read()
-            if not table.schema.equals(CANONICAL_SCHEMA, check_metadata=False):
+            if not _valid_bar_schema(table.schema):
                 raise StorageError("PHYSICAL_CONSISTENCY_INVALID")
             # Arrow's timezone-aware scalar conversion repeatedly resolves the
             # same timezone module for every row.  The schema above already
@@ -525,7 +534,7 @@ class CanonicalMonthlyStore:
                 def batches() -> Iterator[tuple[CanonicalBar, ...]]:
                     stream.seek(0)
                     parquet = pq.ParquetFile(stream)
-                    if not parquet.schema_arrow.equals(CANONICAL_SCHEMA, check_metadata=False):
+                    if not _valid_bar_schema(parquet.schema_arrow):
                         raise StorageError("PHYSICAL_CONSISTENCY_INVALID")
                     for batch in parquet.iter_batches(batch_size=max_rows):
                         table = pa.Table.from_batches([batch])
@@ -627,6 +636,10 @@ class CanonicalMonthlyStore:
         for bar in request.bars:
             if bar.trading_day.year != request.year or bar.trading_day.month != request.month:
                 raise StorageError("PARTITION_MONTH_MISMATCH")
+            if bar.limit_up is not None and (
+                request.dataset.frequency is not BarFrequency.D1 or request.dataset.kind is not DatasetKind.CONTRACT
+            ):
+                raise StorageError("PRICE_LIMIT_OWNER_INVALID")
         for item in exceptions:
             if item.trading_day.year != request.year or item.trading_day.month != request.month:
                 raise StorageError("PARTITION_MONTH_MISMATCH")

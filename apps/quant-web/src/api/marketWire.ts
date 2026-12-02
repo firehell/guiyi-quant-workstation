@@ -10,7 +10,15 @@ export function normalizeMarketBarWire(payload: unknown, field = 'bar'): Canonic
   if (sourceHash !== undefined && (typeof sourceHash !== 'string' || !/^[a-f0-9]{64}$/.test(sourceHash))) {
     throw new Error('Invalid Canonical Bar fingerprint')
   }
+  let limits: Pick<CanonicalBarDto, 'limit_up' | 'limit_down'> = {}
+  if (value.limit_up !== undefined || value.limit_down !== undefined) {
+    const upper = displayNumber(value.limit_up, `${field}.limit_up`)
+    const lower = displayNumber(value.limit_down, `${field}.limit_down`)
+    if (lower <= 0 || upper <= lower) throw new Error('Invalid Canonical price limits')
+    limits = { limit_up: upper, limit_down: lower }
+  }
   return {
+    ...limits,
     bar_end: value.bar_end as string,
     trading_day: value.trading_day as string,
     open: displayNumber(value.open, `${field}.open`),
