@@ -787,6 +787,88 @@ def test_published_reference_endpoint_accepts_only_proven_quality_tail(
         as_of=end + timedelta(microseconds=1), quality_policy=policy,
     ) == (end, date(2025, 1, 3))
 
+    if frequency == "1d":
+        # A later published interruption must not conceal a usable earlier price.
+        assert market.published_reference_endpoint(
+            symbol="jm", frequency=frequency, as_of=end - timedelta(microseconds=1),
+            quality_policy=policy,
+        ) == (valid.bar_end, valid.trading_day)
+        assert market.published_reference_endpoint(
+            symbol="jm", frequency=frequency, as_of=end, quality_policy=policy,
+        ) == (end, date(2025, 1, 3))
+
+
+@pytest.mark.parametrize("missing_day", (False, True))
+def test_reference_daily_endpoint_includes_cutoff_and_proves_intervening_days(
+    session, tmp_path, missing_day,
+):
+    _add_page_contract(session)
+    catalog = MarketCatalog(session, tmp_path)
+    store = CanonicalMonthlyStore(tmp_path)
+    days = [date(2025, 1, day) for day in (2, 3, 6)]
+    for day in days:
+        session.add(TradingCalendar(exchange_code="DCE", trade_date=day, is_trading_day=True))
+        session.add(MainContractMap(symbol="jm", trade_date=day, contract_code="JM2509",
+                                    rank=1, rule="volume_open_interest"))
+    bars = tuple(_bar(day.day, 100) for day in days if not missing_day or day != days[1])
+    _publish(catalog, store, DatasetKey("contract", "jm", "JM2509", "1d"), bars)
+    session.commit()
+    market = MarketDataService(catalog, store)
+
+    def endpoint(at):
+        return market.published_reference_endpoint(
+            symbol="jm", frequency="1d", as_of=at, quality_policy="newow_input_quality_v1",
+        )
+
+    middle = datetime(2025, 1, 3, 7, tzinfo=UTC)
+    assert endpoint(middle - timedelta(microseconds=1)) == (bars[0].bar_end, days[0])
+    if missing_day:
+        with pytest.raises(MarketDataError, match="MAPPED_CONTRACT_DATASET_MISSING"):
+            endpoint(middle)
+    else:
+        assert endpoint(middle) == endpoint(middle + timedelta(hours=3)) == (middle, days[1])
+        assert endpoint(bars[-1].bar_end) == (bars[-1].bar_end, days[-1])
+
+
+def test_weekly_reference_endpoint_keeps_latest_price_contract(
+    session, tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+    market = MarketDataService(MarketCatalog(session, tmp_path), CanonicalMonthlyStore(tmp_path))
+    latest = _bar(3, 100)
+
+    def latest_page(query):
+        assert query.before is None
+        return SimpleNamespace(bars=(latest,))
+
+    monkeypatch.setattr(market, "query_page", latest_page)
+    with pytest.raises(MarketDataError, match="AUTHORITATIVE_ENDPOINT_UNAVAILABLE"):
+        market.published_reference_endpoint(symbol="jm", frequency="1w",
+            as_of=latest.bar_end - timedelta(microseconds=1), quality_policy="newow_input_quality_v1")
+
+
+@pytest.mark.parametrize("frequency", ("5m", "15m", "30m", "60m"))
+def test_intraday_reference_endpoint_uses_authoritative_receipt_cutoff(
+    session, tmp_path, monkeypatch, frequency,
+):
+    from types import SimpleNamespace
+
+    market = MarketDataService(MarketCatalog(session, tmp_path), CanonicalMonthlyStore(tmp_path))
+    completed, latest = _bar(2, 100), _bar(3, 102)
+    queries = []
+
+    def page(query):
+        queries.append(query)
+        bars = (latest,) if query.before is None else (completed,)
+        return SimpleNamespace(bars=bars)
+
+    monkeypatch.setattr(market, "query_page", page)
+    assert market.published_reference_endpoint(
+        symbol="jm", frequency=frequency, as_of=completed.bar_end,
+        quality_policy="newow_input_quality_v1",
+    ) == (completed.bar_end, completed.trading_day)
+    assert [query.before for query in queries] == [None, completed.bar_end + timedelta(microseconds=1)]
+
 
 def test_published_reference_endpoint_rejects_unpublished_calendar_tail(session, tmp_path):
     _add_page_contract(session, listed=date(2025, 1, 1))
