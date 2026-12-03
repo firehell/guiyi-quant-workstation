@@ -124,6 +124,8 @@ def publish(
             },
             "equity": valuations,
             "trades": list(trades),
+            "bars": [],
+            "markers": [],
         },
     )
     return run
@@ -388,19 +390,23 @@ def test_legacy_comparison_gets_strict_evidence_without_rewriting_its_record(tmp
 
 
 @pytest.mark.parametrize("revision", ["native-v1", "changed-input"])
-def test_run_comparison_uses_the_archived_member_and_pins_the_variant(tmp_path, revision):
+@pytest.mark.parametrize("axis, changes", [
+    ("parameters", {"parameters": {"execution_delay_minutes": "2"}}),
+    ("slippage", {"slippage_ticks": 1}),
+])
+def test_run_comparison_uses_the_archived_member_and_pins_the_variant(tmp_path, revision, axis, changes):
     store = RunStore(tmp_path / "results.sqlite3")
     baseline = store.submit("baseline", BASE)
     publish(store, "103")
     baseline_id = baseline["run_id"]
-    submitted = request(configs=[BASE, {**BASE, "parameters": {"execution_delay_minutes": "2"}}],
-                        axes=["parameters"], baseline_run_id=baseline_id)
+    submitted = request(configs=[BASE, {**BASE, **changes}], axes=[axis], baseline_run_id=baseline_id)
     state = create_experiment(store, submitted)
     assert state["members"][0]["run_id"] == baseline_id
     assert state["members"][0]["metrics"]["net_return"] == "0.03"
     advance_experiments(store)
     variant = publish(store, "105", revision=revision)
     assert variant["source_run_id"] == baseline_id
+    assert variant["config"][next(iter(changes))] == changes[next(iter(changes))]
     assert store.list(offset=0, limit=10)["total"] == 2
     advance_experiments(store)
     result = read_experiment(store, state["experiment_id"])
@@ -411,8 +417,8 @@ def test_run_comparison_uses_the_archived_member_and_pins_the_variant(tmp_path, 
     assert result["evidence"]["run_ids"] == [baseline_id, variant["run_id"]]
     assert result["definition"]["baseline_run_id"] == baseline_id
 
-    changed = {**BASE, "commission_multiplier": "2"}
-    mismatched = request(configs=[BASE, changed], axes=["parameters"], baseline_run_id=baseline_id,
+    changed = {**BASE, **changes, "commission_multiplier": "2"}
+    mismatched = request(configs=[BASE, changed], axes=[axis], baseline_run_id=baseline_id,
                          request_key="no-extra-axis")
     with pytest.raises(BacktestError, match="EXPERIMENT_BASELINE_COMPARISON_INVALID"):
         create_experiment(store, mismatched)

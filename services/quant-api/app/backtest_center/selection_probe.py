@@ -1,10 +1,54 @@
 """Verify pinned Plus inputs under its own interpreter without starting an engine."""
 
-from datetime import UTC
+from datetime import UTC, date, datetime
 import json
 from pathlib import Path
 import platform
 import sys
+
+
+def missing_minute_day(bundle, contract, sessions, code):
+    """Locate the first proven gap only after the native admission has rejected it."""
+    from app.backtest_center.errors import BacktestError
+    from app.backtest_center.plus_inputs import Session, _bundle_file, _day, _validate_minute_identity, local
+    import h5py
+
+    days = sorted(sessions)
+    if code == "PLUS_EXECUTION_MINUTES_MISSING":
+        return days[0] if days else None
+    try:
+        root = bundle.resolve(strict=True)
+        path = _bundle_file(root, f"h5/future/{contract}.h5", code)
+        with h5py.File(path, "r") as source:
+            index = [(str(_day(row["date"])), int(row["line_no"])) for row in source["index"]]
+            values = source["data"]
+            positions = {day: position for position, (day, _) in enumerate(index)}
+            if len(positions) != len(index) or list(positions) != sorted(positions):
+                return None
+            for day in days:
+                if day not in positions:
+                    return day
+                position = positions[day]
+                opening = index[position][1]
+                closing = index[position + 1][1] if position + 1 < len(index) else len(values)
+                if not 0 <= opening < closing <= len(values):
+                    return None
+                trading_day = date.fromisoformat(day)
+                expected = [
+                    t for start, end in sessions[day]
+                    for t in Session(trading_day, local(datetime.fromisoformat(start)),
+                                     local(datetime.fromisoformat(end))).minute_ends()
+                ]
+                if closing - opening != len(expected):
+                    return day
+                try:
+                    for end, row in zip(expected, values[opening:closing], strict=True):
+                        _validate_minute_identity(end, trading_day, row)
+                except BacktestError:
+                    return day
+    except (BacktestError, OSError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+    return None
 
 
 def main() -> None:
@@ -28,20 +72,35 @@ def main() -> None:
     payload = json.load(sys.stdin)
     try:
         config = NativeConfig.from_effective(payload["config"])
-        packet = preflight(config, Path(payload["bundle"]))
+        bundle = Path(payload["bundle"])
+        packet = preflight(config, bundle)
         actual = {}
         for window in packet.sessions:
             actual.setdefault(window.day.isoformat(), []).append(
                 [window.start.astimezone(UTC).isoformat(), window.end.astimezone(UTC).isoformat()]
             )
         if actual != payload["sessions"]:
-            raise BacktestError("BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH")
-        costs = DatedCosts.load(Path(payload["costs"]) if payload["costs"] else None, config.contract, packet.days)
+            different_day = next(day for day in sorted(actual.keys() | payload["sessions"].keys())
+                                 if actual.get(day) != payload["sessions"].get(day))
+            print(json.dumps({"error": "BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH", "trading_day": different_day}))
+            return
+        cost_path = Path(payload["costs"]) if payload["costs"] else None
+        costs = DatedCosts.load(cost_path, config.contract, packet.days)
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs), "data_revision": packet.dataset_revision}
     except BacktestError as exc:
         result = {"error": exc.code}
+        if exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
+            result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
+        elif exc.code == "PLUS_COST_PROFILE_COVERAGE_MISSING":
+            for day in packet.days:
+                try:
+                    DatedCosts.load(cost_path, config.contract, (day,))
+                except BacktestError as error:
+                    if error.code == exc.code:
+                        result["trading_day"] = day.isoformat()
+                    break
     print(json.dumps(result))
 
 

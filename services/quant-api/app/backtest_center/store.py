@@ -261,6 +261,9 @@ class RunStore:
         clauses, values = [], []
         for name, (column, operator) in columns.items():
             if (value := filters.get(name)) is not None:
+                if name == "sample_type" and value == "fixed_oos":
+                    clauses.append("json_type(submission_identity, '$.selection_proof.holdout') = 'object'")
+                    value = "oos"
                 clauses.append(f"{column}{operator}?")
                 values.append(value)
         where = " WHERE " + " AND ".join(clauses) if clauses else " WHERE 1"
@@ -315,9 +318,10 @@ class RunStore:
         return self._submit(request_key, config.model_dump(mode="json"), None, selection_proof=proof)
 
     def selection_retry(self, request_key: str, selection_request: dict) -> dict | None:
-        expected = digest({"source_run_id": None, **selection_request})
+        selection = selection_request["selection"]
+        expected = digest({"source_run_id": None, "selection": selection})
         with self.connection() as db:
-            return self._retry(db, request_key, expected)
+            return self._retry(db, request_key, expected, selection=selection)
 
     def selected_extension_retry(self, run_id: str, end: date, request_key: str) -> dict | None:
         with self.connection() as db:
@@ -349,13 +353,22 @@ class RunStore:
             return self._queue(db, request_key, effective, run_id, selection_proof={**proof, "holdout": holdout})
 
     @staticmethod
-    def _retry(db, request_key, identity):
-        row = db.execute("SELECT run_id, request_digest FROM bt_runs WHERE request_key=?", (request_key,)).fetchone()
+    def _retry(db, request_key, identity, *, selection=None):
+        row = db.execute("""
+            SELECT run_id, request_digest, source_run_id, submission_identity FROM bt_runs WHERE request_key=?
+            """, (request_key,)).fetchone()
         if row is None:
             return None
-        if row["request_digest"] != identity:
-            raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
-        return _read_run(db, row["run_id"])
+        if row["request_digest"] == identity:
+            return _read_run(db, row["run_id"])
+        if selection is not None and row["source_run_id"] is None and row["submission_identity"]:
+            # A previously queued selection bound its preflight ID into the request digest.
+            previous = json.loads(row["submission_identity"]).get("selection_proof") or {}
+            if previous.get("selection") == selection and "preflight_id" in previous:
+                legacy = {"source_run_id": None, "selection": selection, "preflight_id": previous["preflight_id"]}
+                if row["request_digest"] == digest(legacy):
+                    return _read_run(db, row["run_id"])
+        raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
 
     def _submit(self, request_key, config, source_run_id, *, selection_proof=None):
         with bundle_access(self.bundle), self.connection(write=True) as db:
@@ -369,8 +382,12 @@ class RunStore:
 
     def _queue(self, db, request_key, config, source_run_id, *, extension_source=None, selection_proof=None):
         request = {"source_run_id": source_run_id}
+        selection = None
         if selection_proof is None:
             request["config"] = config
+        elif source_run_id is None:
+            selection = selection_proof["selection"]
+            request["selection"] = selection
         else:
             request.update({key: selection_proof[key] for key in ("selection", "preflight_id")})
         holdout = (selection_proof or {}).get("holdout")
@@ -382,7 +399,7 @@ class RunStore:
             else:
                 request["action"] = "extend"
         identity = digest(request)
-        if (previous := self._retry(db, request_key, identity)) is not None:
+        if (previous := self._retry(db, request_key, identity, selection=selection)) is not None:
             return previous
         incremental = None
         if extension_source is not None:
@@ -746,15 +763,21 @@ class RunStore:
         """Read one intact immutable Run and its source identity in the same transaction."""
         with self.connection() as db:
             row = self._succeeded(db, run_id)
-            artifact = self._artifact(db, row)
-            if digest(artifact) != row["result_digest"]:
+            try:
+                artifact = self._artifact(db, row)
+                artifact_digest = digest(artifact)
+                snapshot = json.loads(row["snapshot"])
+                config = json.loads(row["config"])
+            except (TypeError, ValueError):
+                raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH") from None
+            if artifact_digest != row["result_digest"] or not isinstance(snapshot, dict) or not isinstance(config, dict):
                 raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
             return {
                 **artifact,
                 "run_id": run_id,
                 "result_digest": row["result_digest"],
-                "snapshot": json.loads(row["snapshot"]),
-                "config": json.loads(row["config"]),
+                "snapshot": snapshot,
+                "config": config,
             }
 
     def replay(self, run_id: str, trade_id: str) -> dict:

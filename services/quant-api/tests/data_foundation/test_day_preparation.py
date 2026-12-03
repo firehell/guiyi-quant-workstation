@@ -308,3 +308,47 @@ def test_index_fsync_failure_after_commit_retains_full_source_and_never_retries(
     assert retry_calls == []
     assert restarted.read_state()[DAY.isoformat()]["snapshot"]["snapshot_sha256"] == SNAPSHOT_HASH
     assert len(list(item.archive_root.glob("*.json"))) == 2
+
+
+def test_committed_archive_time_does_not_accept_backdated_mtime(tmp_path):
+    import os
+    from datetime import timedelta
+
+    from app.market_data.day_preparation import MetadataPreparationArchive
+
+    path = tmp_path / "state.json"
+    item, _ = service(path, apply=lambda *_: {
+        "status": "applied", "plan_sha256": PLAN_HASH, "trading_day": DAY.isoformat(),
+    })
+    assert item.tick(NOW) is None
+    reader = MetadataPreparationArchive(path, "test-catalog")
+    state = reader.read_state()
+    archive = item.archive_root / state[DAY.isoformat()]["archive"]["file"]
+    _, identity, bound, _ = reader.read_committed_day(DAY, state)
+    assert identity == state[DAY.isoformat()]["archive"]["sha256"]
+    backdated = datetime.now(UTC) - timedelta(days=1)
+    os.utime(archive, times=(backdated.timestamp(), backdated.timestamp()))
+    _, second_identity, second_bound, _ = reader.read_committed_day(DAY, state)
+    assert second_identity == identity
+    assert second_bound >= bound and second_bound > backdated
+
+
+def test_nonregular_metadata_index_and_archive_are_rejected_without_waiting(tmp_path):
+    import os
+    from app.market_data.day_preparation import MetadataArchiveError, MetadataPreparationArchive
+
+    fifo = tmp_path / "index.json"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError, match="METADATA_PREPARATION_STATE_INVALID"):
+        MetadataPreparationArchive(fifo, "test-catalog").read_state()
+
+    item, _ = service(tmp_path / "valid.json", apply=lambda *_: {
+        "status": "applied", "plan_sha256": PLAN_HASH, "trading_day": DAY.isoformat(),
+    })
+    assert item.tick(NOW) is None
+    index = item.read_state()
+    archive = item.archive_root / index[DAY.isoformat()]["archive"]["file"]
+    archive.unlink()
+    os.mkfifo(archive)
+    with pytest.raises(MetadataArchiveError, match="METADATA_PREPARATION_ARCHIVE_INVALID"):
+        item.read_committed_day(DAY, index)

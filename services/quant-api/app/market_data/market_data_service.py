@@ -489,11 +489,9 @@ class MarketDataService:
         """Authoritative rows, including closed days; callers must prove coverage."""
         return self.catalog.calendar_days(symbol, since, through)
 
-    def recorded_main_contracts(
-        self, *, symbol: str, since: date, through: date,
-    ) -> tuple[tuple[date, str, datetime, datetime], ...]:
-        """Read recorded rank1 and its actual Catalog audit clocks."""
-        return self.catalog.main_map_recorded(symbol, since, through)
+    def main_contracts(self, *, symbol: str, since: date, through: date) -> tuple[MainMapFact, ...]:
+        """Read the current Catalog mapping for comparison with past publication evidence."""
+        return self.catalog.main_map(symbol, since, through)
 
     def previous_trading_day(self, symbol: str, trading_day: date) -> date:
         """Resolve and prove the exact Calendar trading day before one quote day."""

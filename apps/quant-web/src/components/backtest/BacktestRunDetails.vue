@@ -2,7 +2,7 @@
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
+  backtestDiagnostic, cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
   type Equity, type EvidenceFields, type Run, type RunEvent, type RunRows, type Trade,
 } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -10,7 +10,7 @@ import BacktestSettlementDay from './BacktestSettlementDay.vue'
 import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
 import { pendingRunRequest } from './backtestSubmission'
-import { diagnosticLabel, displayValue, metricLabels, metricValue, sampleLabels, statusLabel } from './backtestDisplay'
+import { diagnosticLabel, displayValue, formatBacktestDiagnostic, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
@@ -36,11 +36,12 @@ const resultTabs = [['overview', '概览'], ['equity', '资金曲线与结算'],
 const showingResult = computed(() => resultTabs.some(([key]) => tab.value === key))
 const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
 const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
-const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED'
-  && (!run.value.config.sample_type || run.value.config.sample_type === 'historical')
-  && run.value.config.strategy_id === 'newow_trend' && run.value.config.signal_frequency === '5m'
-  && run.value.config.product.toLowerCase() === 'fu')
+const simplifiedTrend = computed(() => run.value?.config.strategy_id === 'newow_trend'
+  && run.value.config.signal_frequency === '5m' && run.value.config.product.toLowerCase() === 'fu')
+const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED' && simplifiedTrend.value
+  && (!run.value.config.sample_type || run.value.config.sample_type === 'historical'))
 const pageSize = 50
+const overviewEquity = shallowRef<Equity[]>()
 const equityPage = shallowRef<RunRows<Equity>>()
 const settlementDay = ref('')
 const tradePage = shallowRef<RunRows<Trade>>()
@@ -99,7 +100,24 @@ watch(update, async (_, __, onCleanup) => {
   await Promise.all([details, history])
 }, { immediate: true })
 
-watch([tab, offset, () => run.value?.status], async ([section, start, status], _, onCleanup) => {
+async function loadOverviewEquity(signal: AbortSignal) {
+  const limit = 200
+  const first = await readEquity(props.runId, 0, limit, signal)
+  const total = first.total
+  if (first.run_id !== props.runId || !Number.isInteger(total) || total < 0 || total > 730) {
+    throw new Error('权益曲线的 Run 或估值点数不一致。')
+  }
+  const pages = await Promise.all(Array.from({ length: Math.max(0, Math.ceil(total / limit) - 1) }, (_, index) =>
+    readEquity(props.runId, (index + 1) * limit, limit, signal)))
+  if (signal.aborted) return
+  if ([first, ...pages].some((page, index) => page.run_id !== props.runId || page.total !== total
+    || page.items.length !== Math.min(limit, total - index * limit))) {
+    throw new Error('权益曲线的 Run 或估值点数不一致。')
+  }
+  overviewEquity.value = [first, ...pages].flatMap(page => page.items)
+}
+
+watch([tab, offset, () => run.value?.status, update], async ([section, start, status], _, onCleanup) => {
   if (status !== 'SUCCEEDED') return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -107,8 +125,11 @@ watch([tab, offset, () => run.value?.status], async ([section, start, status], _
   if (section === 'equity') equityPage.value = undefined
   if (section === 'trades') tradePage.value = undefined
   artifactLoading.value = section === 'equity' || section === 'trades' || section === 'report'
+    || (section === 'overview' && !overviewEquity.value)
   try {
-    if (section === 'equity') {
+    if (section === 'overview' && !overviewEquity.value) {
+      await loadOverviewEquity(controller.signal)
+    } else if (section === 'equity') {
       const value = await readEquity(props.runId, start, pageSize, controller.signal)
       if (controller.signal.aborted) return
       if (value.run_id !== props.runId) artifactError.value = '权益页的 Run 身份不一致。'
@@ -180,7 +201,10 @@ async function requestExtension() {
     pending.accepted()
     if (!alive.signal.aborted) await router.push({ name: 'backtests', params: { runId: child.run_id } })
   } catch (reason) {
-    if (!alive.signal.aborted) actionError.value = diagnosticCode(reason) ?? '延长提交未确认。再次提交相同结束日将沿用原请求。'
+    if (!alive.signal.aborted) {
+      const diagnostic = backtestDiagnostic(reason)
+      actionError.value = diagnostic ? formatBacktestDiagnostic(diagnostic) : '延长提交未确认。再次提交相同结束日将沿用原请求。'
+    }
   } finally {
     busy.value = false
   }
@@ -221,7 +245,8 @@ onScopeDispose(() => {
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
       <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
-      <RouterLink :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
+      <RouterLink v-if="simplifiedTrend" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
+      <RouterLink v-else :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'experiments', source_run: run.run_id } }">以此 Run 对比</RouterLink>
       <RouterLink v-if="sourceRunId" :to="{ name: 'backtests', params: { runId: sourceRunId } }">来源 Run {{ sourceRunId }}</RouterLink>
@@ -277,6 +302,17 @@ onScopeDispose(() => {
           <dt>数据修订</dt><dd class="bt-id">{{ selectionProof.data_revision }}</dd>
           <dt>物理合约</dt><dd v-for="segment in selectionProof.segments" :key="segment.start">{{ segment.contract }} · {{ segment.start }} 至 {{ segment.end }}</dd>
         </dl>
+        <div v-if="selectionProof.rank1_proof?.length" class="bt-table-scroll">
+          <table class="bt-table" aria-label="逐日盘前主力证据">
+            <thead><tr><th>交易日</th><th>物理合约</th><th>最晚已读回</th><th>首场开盘</th><th>归档摘要</th></tr></thead>
+            <tbody><tr v-for="fact in selectionProof.rank1_proof" :key="fact.trading_day">
+              <td>{{ fact.trading_day }}</td><td>{{ fact.contract }}</td>
+              <td>{{ formatBeijingInstant(fact.readback_by) }}</td>
+              <td>{{ formatBeijingInstant(fact.first_session_open) }}</td>
+              <td class="bt-id" :title="fact.archive_sha256">{{ fact.archive_sha256.slice(0, 12) }}</td>
+            </tr></tbody>
+          </table>
+        </div>
       </details>
       <details class="bt-evidence">
         <summary>提交时冻结的配置请求</summary>
@@ -309,9 +345,13 @@ onScopeDispose(() => {
           <dd v-if="item.reason || item.definition || item.source" class="bt-metric-definition">{{ [item.source, item.definition, item.reason ? diagnosticLabel(item.reason) : null].filter(Boolean).join(' · ') }}</dd>
         </div>
       </dl>
+      <template v-if="tab === 'overview' && overviewEquity">
+        <BacktestChart v-if="overviewEquity.length" :series="{ kind: 'equity', rows: overviewEquity }" />
+        <p v-else class="bt-note">本 Run 没有归档的估值点。</p>
+      </template>
       <dl v-if="run.status === 'SUCCEEDED' && run.summary" class="bt-facts">
         <template v-for="(label, key) in evidenceLabels" :key="key">
-          <dt>{{ label }}</dt><dd>{{ key === 'sample_type' ? sampleLabels[run.summary.sample_type ?? run.config.sample_type ?? 'historical'] : displayValue(run.summary[key] ?? run.snapshot?.[key] ?? run.config[key] ?? (key === 'pairing_basis' ? metrics.trade_count?.definition : null)) }}</dd>
+          <dt>{{ label }}</dt><dd>{{ key === 'sample_type' ? runSampleLabel(run) : displayValue(run.summary[key] ?? run.snapshot?.[key] ?? run.config[key] ?? (key === 'pairing_basis' ? metrics.trade_count?.definition : null)) }}</dd>
         </template>
         <dt>手续费倍率 / 滑点</dt><dd>{{ run.config.commission_multiplier ?? '—' }} / {{ run.config.slippage_ticks ?? '—' }} 跳</dd>
         <dt>执行延迟</dt><dd>{{ run.config.parameters?.execution_delay_minutes ?? 0 }} 分钟</dd>

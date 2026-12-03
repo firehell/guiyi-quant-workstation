@@ -30,6 +30,10 @@ test('keeps the open result and its Quant Chart replay bound to the selected Run
     } })
     if (path === '/runs/A/events') return route.fulfill({ json: { run_id: 'A', items: [] } })
     if (path === '/runs/A') return route.fulfill({ json: run('A') })
+    if (path === '/runs/A/equity') return route.fulfill({ json: { run_id: 'A', total: 2, items: [
+      { at: '2026-02-02T15:00:00+08:00', equity: '100000', trading_day: '2026-02-02' },
+      { at: '2026-02-03T15:00:00+08:00', equity: '101200', trading_day: '2026-02-03' },
+    ] } })
     if (path === '/runs/A/trades') return route.fulfill({ json: {
       run_id: 'A', total: 51,
       items: [searchParams.get('offset') === '50' ? trade : { ...trade, trade_id: 'trade-first', unrealized_pnl: '29' }],
@@ -57,6 +61,9 @@ test('keeps the open result and its Quant Chart replay bound to the selected Run
   const workbench = page.getByRole('main')
   await expect(workbench.getByRole('heading', { name: '回测中心', exact: true })).toBeVisible()
   await workbench.getByRole('link', { name: 'A', exact: true }).first().click()
+  await expect(page.getByRole('img', { name: '本 Run 的资金曲线' })).toBeVisible()
+  await page.getByRole('button', { name: '资金曲线与结算' }).click()
+  await expect(page.getByRole('button', { name: '查看结算' })).toHaveCount(2)
   await page.getByRole('button', { name: '交易与回放' }).click()
   await expect(page.getByRole('button', { name: 'trade-first' })).toBeVisible()
   recent = ['B', 'A']
@@ -405,6 +412,7 @@ test('extends an eligible Run and keeps the same request key after a lost acknow
   await page.route('**/api/v1/backtests/runs/**', async route => {
     const path = new URL(route.request().url()).pathname.replace('/api/v1/backtests/runs/', '')
     if (path.endsWith('/events')) return route.fulfill({ json: { run_id: path.split('/')[0], items: [] } })
+    if (path.endsWith('/equity')) return route.fulfill({ json: { run_id: path.split('/')[0], total: 0, items: [] } })
     if (path === sourceId) return route.fulfill({ json: { ...run(sourceId), can_extend: true } })
     if (path === 'missing-checkpoint') return route.fulfill({ json: run('missing-checkpoint') })
     if (path === childId) return route.fulfill({ json: {
@@ -499,6 +507,7 @@ test('shows the old-contract mark only for a failed rollover Run', async ({ page
 
 test('new backtest checks only five inputs and invalidates stale eligibility before it queues', async ({ page }, testInfo) => {
   let blocked = true
+  let revision = 'a'
   const checks = []
   const submissions = []
   await page.route('**/api/v1/backtests/**', async route => {
@@ -512,7 +521,7 @@ test('new backtest checks only five inputs and invalidates stale eligibility bef
           { contract: 'FU2605', start: '2026-02-03', end: '2026-02-03' },
         ],
       } : {
-        status: 'READY', preflight_id: 'a'.repeat(64), qualification: 'TRIAL', data_revision: 'b'.repeat(64),
+        status: 'READY', preflight_id: revision.repeat(64), qualification: 'TRIAL', data_revision: revision.repeat(64),
         license_check: 'ON_ENGINE_ADMISSION', warmup_start: '2026-01-29',
         segments: [{ contract: 'FU2603', start: '2026-02-02', end: '2026-02-02' }],
       } })
@@ -554,20 +563,89 @@ test('new backtest checks only five inputs and invalidates stale eligibility bef
   await action.click()
   await start.click()
   await expect(page.getByRole('alert')).toContainText('再次点击将沿用原请求')
-  await start.click()
+  revision = 'c'
+  await page.reload()
+  await expect(page.getByLabel('开始日期')).toHaveValue('2026-02-02')
+  await expect(page.getByLabel('结束日期')).toHaveValue('2026-02-02')
+  await expect(page.getByLabel('结束日期')).toBeDisabled()
+  await page.getByRole('button', { name: '确认上次提交' }).click()
   await expect(page).toHaveURL(/\/backtests\/selection-run$/)
   expect(checks).toHaveLength(3)
   expect(checks[1]).toEqual({ strategy_id: 'newow_trend', product: 'fu', signal_frequency: '5m', start: '2026-02-02', end: '2026-02-02' })
   expect(submissions[1]).toEqual({ selection: checks[1], preflight_id: 'a'.repeat(64), request_key: submissions[0].request_key })
 })
 
+test('keeps the same request key when a rejected proof must be replaced', async ({ page }) => {
+  const submissions = []
+  let revision = 'a'
+  await page.route('**/api/v1/backtests/**', async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith('/preflight')) return route.fulfill({ json: {
+      status: 'READY', preflight_id: revision.repeat(64), qualification: 'TRIAL', data_revision: revision.repeat(64),
+      license_check: 'ON_ENGINE_ADMISSION', warmup_start: '2026-01-29', segments: [],
+    } })
+    if (pathname.endsWith('/runs') && route.request().method() === 'POST') {
+      submissions.push(route.request().postDataJSON())
+      if (submissions.length === 1) return route.abort('failed')
+      if (submissions.length === 2) return route.fulfill({ status: 409, json: { detail: { code: 'BACKTEST_PREFLIGHT_INPUT_CHANGED' } } })
+      return route.fulfill({ status: 202, json: run('confirmed-run', 'QUEUED') })
+    }
+    if (pathname.endsWith('/confirmed-run')) return route.fulfill({ json: run('confirmed-run', 'QUEUED') })
+    if (pathname.endsWith('/confirmed-run/events')) return route.fulfill({ json: { run_id: 'confirmed-run', items: [] } })
+    return route.fulfill({ json: { items: [] } })
+  })
+  await page.goto('/backtests?view=new')
+  await page.getByLabel('开始日期').fill('2026-02-02')
+  await page.getByLabel('结束日期').fill('2026-02-02')
+  await page.getByRole('button', { name: '核对资格' }).click()
+  await page.getByRole('button', { name: '开始回测' }).click()
+  await expect(page.getByRole('alert')).toContainText('再次点击将沿用原请求')
+  await page.reload()
+  await page.getByRole('button', { name: '确认上次提交' }).click()
+  await expect(page.getByRole('alert')).toContainText('资格检查后证据发生变化')
+  revision = 'b'
+  await page.getByRole('button', { name: '核对资格' }).click()
+  await page.getByRole('button', { name: '开始回测' }).click()
+  await expect(page).toHaveURL(/\/backtests\/confirmed-run$/)
+  expect(submissions).toHaveLength(3)
+  expect(submissions[1]).toEqual(submissions[0])
+  expect(submissions[2]).toEqual({ ...submissions[0], preflight_id: 'b'.repeat(64) })
+})
+
+test('can return to a blank new backtest while loading a source Run', async ({ page }) => {
+  let unblock
+  const blocked = new Promise(resolve => { unblock = resolve })
+  await page.route('**/api/v1/backtests/**', async route => {
+    if (route.request().url().endsWith('/runs/source')) {
+      await blocked
+      return route.fulfill({ json: run('source') }).catch(() => {})
+    }
+    return route.fulfill({ json: { items: [] } })
+  })
+  try {
+    await page.goto('/backtests?view=new&source_run=source')
+    await expect(page.getByRole('button', { name: '读取回测' })).toBeDisabled()
+    await page.getByRole('link', { name: '新建回测', exact: true }).click()
+    await expect(page.getByLabel('开始日期')).toBeEnabled()
+    await expect(page.getByRole('button', { name: '核对资格' })).toBeDisabled()
+  } finally {
+    unblock()
+  }
+})
+
 test('fixed holdout from a Run asks for the future interval and labels a revisited sample', async ({ page }) => {
   let submitted
+  let blocked = true
+  const historyQueries = []
   const proof = { holdout: { source_run_id: 'source', prior_run_overlap: true } }
   const holdout = { ...run('holdout', 'QUEUED'), config: { ...config, sample_type: 'oos' },
     source_run_id: 'source', submission_identity: { selection_proof: proof } }
   await page.route('**/api/v1/backtests/**', async route => {
-    const path = new URL(route.request().url()).pathname
+    const { pathname: path, searchParams } = new URL(route.request().url())
+    if (path.endsWith('/source/holdout/preflight')) return route.fulfill({ json: blocked ? {
+      status: 'BLOCKED', diagnostic: { code: 'POINT_IN_TIME_RANK1_EVIDENCE_MISSING', trading_day: '2026-02-05', contract: 'FU2605' },
+      segments: [],
+    } : { status: 'READY', preflight_id: 'a'.repeat(64), segments: [{ contract: 'FU2603' }] } })
     if (path.endsWith('/source/holdout')) {
       submitted = route.request().postDataJSON()
       return route.fulfill({ status: 202, json: holdout })
@@ -576,6 +654,10 @@ test('fixed holdout from a Run asks for the future interval and labels a revisit
     if (path.endsWith('/runs/holdout')) return route.fulfill({ json: holdout })
     if (path.endsWith('/source/events')) return route.fulfill({ json: { run_id: 'source', items: [] } })
     if (path.endsWith('/holdout/events')) return route.fulfill({ json: { run_id: 'holdout', items: [] } })
+    if (path.endsWith('/runs') && searchParams.get('sample_type') === 'fixed_oos') {
+      historyQueries.push(searchParams.get('offset'))
+      return route.fulfill({ json: { items: [searchParams.get('offset') === '0' ? holdout : { ...holdout, run_id: 'older-holdout' }], total: 31, counts: {} } })
+    }
     return route.fulfill({ json: { items: [], total: 0, counts: {} } })
   })
   await page.goto('/backtests/source')
@@ -583,15 +665,24 @@ test('fixed holdout from a Run asks for the future interval and labels a revisit
   await expect(page.getByRole('heading', { name: '固定配置样本外验证' })).toBeVisible()
   await expect(page.getByLabel('来源回测')).toHaveCount(0)
   await expect(page.getByLabel('测试预热')).toHaveCount(0)
-  const action = page.getByRole('button', { name: '开始样本外验证' })
+  await expect(page.getByText('排队 · 回顾性样本外')).toBeVisible()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(page.getByRole('link', { name: '2026-02-02 至 2026-02-03' })).toHaveAttribute('href', '/backtests/older-holdout')
+  expect(historyQueries).toEqual(['0', '30'])
+  const action = page.getByRole('button', { name: '核对样本外资格' })
   await page.getByLabel('测试开始日期').fill('2026-02-03')
   await page.getByLabel('测试结束日期').fill('2026-02-08')
   await expect(action).toBeDisabled()
   await page.getByLabel('测试开始日期').fill('2026-02-04')
   await action.click()
+  await expect(page.getByText(/缺少当时可知的主力映射证据。.*2026-02-05.*FU2605/)).toBeVisible()
+  expect(submitted).toBeUndefined()
+  blocked = false
+  await action.click()
+  await page.getByRole('button', { name: '开始样本外验证' }).click()
   await expect(page).toHaveURL(/\/backtests\/holdout$/)
   await expect(page.getByText(/回顾性样本外/)).toBeVisible()
-  expect(submitted).toEqual({ request_key: expect.any(String), start: '2026-02-04', end: '2026-02-08' })
+  expect(submitted).toEqual({ request_key: expect.any(String), start: '2026-02-04', end: '2026-02-08', preflight_id: 'a'.repeat(64) })
 })
 
 test('starts a one-field comparison against the existing baseline Run', async ({ page }) => {
@@ -611,11 +702,13 @@ test('starts a one-field comparison against the existing baseline Run', async ({
   })
   await page.goto('/backtests/source')
   await page.getByRole('link', { name: '以此 Run 对比' }).click()
-  await expect(page.getByRole('heading', { name: '对比执行延迟' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '单项对比' })).toBeVisible()
   await page.getByLabel('对比延迟').selectOption('2')
+  await page.getByLabel('调整项').selectOption('slippage')
+  await page.getByLabel('对比滑点').selectOption('2')
   await page.getByRole('button', { name: '开始对比' }).click()
   await expect(page).toHaveURL(new RegExp('experiment=' + id))
   await expect(page.getByRole('link', { name: 'source', exact: true })).toHaveAttribute('href', '/backtests/source')
-  expect(submitted).toMatchObject({ baseline_run_id: 'source', axes: ['parameters'],
-    configs: [config, { ...config, parameters: { execution_delay_minutes: 2 } }] })
+  expect(submitted).toEqual({ request_key: expect.any(String), kind: 'comparison', metric: 'net_return',
+    baseline_run_id: 'source', axes: ['slippage'], configs: [config, { ...config, slippage_ticks: 2 }] })
 })

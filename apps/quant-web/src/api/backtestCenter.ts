@@ -19,15 +19,30 @@ export interface ContractSegment {
   end: string
 }
 
+export interface BacktestDiagnostic {
+  code: string
+  trading_day?: string
+  contract?: string
+}
+
+export interface Rank1Publication {
+  trading_day: string
+  contract: string
+  archive_sha256: string
+  readback_by: string
+  first_session_open: string
+}
+
 export type BacktestPreflight =
-  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION' }
-  | { status: 'BLOCKED'; diagnostic: { code: string; trading_day?: string; contract?: string }; segments: ContractSegment[] }
+  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; rank1_proof?: Rank1Publication[] }
+  | { status: 'BLOCKED'; diagnostic: BacktestDiagnostic; segments: ContractSegment[] }
 
 export interface SelectionProof {
   selection: BacktestSelection
   preflight_id: string
   segments: ContractSegment[]
   data_revision: string
+  rank1_proof?: Rank1Publication[]
   holdout?: { source_run_id: string; prior_run_overlap: boolean; previously_reviewed?: boolean }
 }
 
@@ -111,7 +126,7 @@ export interface RunFilters {
   end: string
   status: string
   sort?: string
-  sample_type?: RunConfig['sample_type']
+  sample_type?: RunConfig['sample_type'] | 'fixed_oos'
 }
 
 export interface RunPage {
@@ -302,12 +317,20 @@ export function runInProgress(status?: string) {
   return status !== undefined && activePhases.has(status)
 }
 
-export function diagnosticCode(error: unknown): string | undefined {
-  const response = (error as { response?: { status?: number; data?: { detail?: { code?: unknown } } } })?.response
-  const value = response?.data?.detail?.code
-  if (typeof value === 'string' && /^[A-Z0-9_]{1,96}$/.test(value)) return value
-  return response?.status === 422 ? 'INPUT_VALIDATION_FAILED' : undefined
+export function backtestDiagnostic(error: unknown): BacktestDiagnostic | undefined {
+  const response = (error as { response?: { status?: number; data?: { detail?: Partial<Record<keyof BacktestDiagnostic, unknown>> } } })?.response
+  const { code, trading_day, contract } = response?.data?.detail ?? {}
+  if (typeof code === 'string' && /^[A-Z0-9_]{1,96}$/.test(code)) {
+    return {
+      code,
+      trading_day: typeof trading_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trading_day) ? trading_day : undefined,
+      contract: typeof contract === 'string' && /^[A-Z]{1,8}\d{3,4}$/.test(contract) ? contract : undefined,
+    }
+  }
+  return response?.status === 422 ? { code: 'INPUT_VALIDATION_FAILED' } : undefined
 }
+
+export const diagnosticCode = (error: unknown) => backtestDiagnostic(error)?.code
 
 export const readEligibility = (signal: AbortSignal) =>
   request.get<unknown, { items: Eligibility[] }>(`${root}/eligibility`, { signal })
@@ -352,8 +375,11 @@ export const rerun = (id: string, request_key: string) =>
 export const extendRun = (id: string, end: string, request_key: string) =>
   acceptRun(`${runPath(id)}/extend`, { end, request_key })
 
-export const submitHoldout = (id: string, start: string, end: string, request_key: string, previously_reviewed: boolean) =>
-  acceptRun(`${runPath(id)}/holdout`, { start, end, request_key, ...(previously_reviewed ? { previously_reviewed } : {}) })
+export const readHoldoutPreflight = (id: string, start: string, end: string, signal: AbortSignal) =>
+  request.post<unknown, BacktestPreflight>(`${runPath(id)}/holdout/preflight`, { start, end }, { signal, timeout: 55_000 })
+
+export const submitHoldout = (id: string, start: string, end: string, request_key: string, previously_reviewed: boolean, preflight_id: string) =>
+  acceptRun(`${runPath(id)}/holdout`, { start, end, request_key, preflight_id, ...(previously_reviewed ? { previously_reviewed } : {}) })
 
 export const readRunEvents = (id: string, signal: AbortSignal) =>
   request.get<unknown, { run_id: string; items: RunEvent[] }>(`${runPath(id)}/events`, { signal })

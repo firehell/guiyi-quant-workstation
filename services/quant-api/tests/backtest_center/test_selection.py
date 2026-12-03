@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api import backtest_center as api
 from app.backtest_center.contracts import BacktestSelection
-from app.backtest_center.selection import SelectionBlocked, resolve_selection
+from app.backtest_center.selection import Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection
 from app.backtest_center.store import RunStore
 import pytest
 
@@ -31,16 +31,23 @@ class Market:
         return day - timedelta(days=1)
 
 
-def mappings(second="FU2603", *, changed=False):
-    before = datetime(2026, 1, 4, tzinfo=UTC)
-    return [(DAY, "FU2603", before, before),
-            (DAY + timedelta(days=1), second, before,
-             datetime(2026, 1, 7, tzinfo=UTC) if changed else before)]
+def mappings(second="FU2603"):
+    return [(DAY, "FU2603"), (DAY + timedelta(days=1), second)]
+
+
+def plan_for(selection, rows, *, late=None, conflict=None, session_drift=False):
+    def publications(day, first_open):
+        bound = first_open if day == late else first_open - timedelta(minutes=30)
+        archived_open = first_open - timedelta(minutes=30) if session_drift else first_open
+        windows = ((archived_open.isoformat(), (first_open + timedelta(hours=5)).isoformat()),)
+        return (Rank1Publication(conflict or dict(rows)[day], "a" * 64, bound, windows),)
+
+    return resolve_selection(selection, Market(), rows, publications)
 
 
 def test_selection_keeps_requested_dates_and_derives_warmup():
     body = BacktestSelection.model_validate(SELECTION)
-    plan = resolve_selection(body, Market(), mappings())
+    plan = plan_for(body, mappings())
     assert plan.config.product == "fu"
     assert plan.config.contract == "FU2603"
     assert plan.config.start.isoformat() == SELECTION["start"]
@@ -51,13 +58,41 @@ def test_selection_keeps_requested_dates_and_derives_warmup():
 
 def test_late_catalog_edit_cannot_prove_historical_rank1():
     with pytest.raises(SelectionBlocked, match="POINT_IN_TIME_RANK1_EVIDENCE_MISSING") as error:
-        resolve_selection(BacktestSelection.model_validate(SELECTION), Market(), mappings(changed=True))
+        plan_for(BacktestSelection.model_validate(SELECTION), mappings(), late=DAY + timedelta(days=1))
     assert error.value.trading_day == DAY + timedelta(days=1)
+
+
+def test_catalog_row_alone_never_admits_and_archive_agreement_is_required():
+    selection = BacktestSelection.model_validate(SELECTION)
+    with pytest.raises(SelectionBlocked, match="POINT_IN_TIME_RANK1_EVIDENCE_MISSING"):
+        resolve_selection(selection, Market(), mappings(), lambda *_: ())
+    with pytest.raises(SelectionBlocked, match="MAIN_CONTRACT_MAP_CONFLICT"):
+        plan_for(selection, mappings(), conflict="FU2604")
+
+
+def test_later_catalog_open_cannot_make_a_changed_session_eligible():
+    with pytest.raises(SelectionBlocked, match="BACKTEST_RANK1_ARCHIVE_SESSION_MISMATCH") as error:
+        plan_for(BacktestSelection.model_validate(SELECTION), mappings(), session_drift=True)
+    assert error.value.trading_day == DAY
+
+
+def test_archive_respects_exact_day_session_after_holiday_even_when_fu_is_in_scope():
+    snapshot = SimpleNamespace(
+        calendars=({"exchange_code": "SHFE", "trade_date": DAY, "is_trading_day": True,
+                    "has_night_session": False, "provider": "rqdata", "night_session_products": ("fu",)},),
+        sessions=({"exchange_code": "SHFE", "instrument_symbol": "fu", "effective_from": DAY,
+                   "effective_to": DAY, "is_active": True, "provider": "rqdata", "session_name": "day",
+                   "start_time": time(9), "end_time": time(10, 15), "crosses_midnight": False},),
+    )
+    started = datetime.combine(DAY, time(0, 30), tzinfo=UTC)
+    assert _archived_windows(snapshot, "SHFE", "fu", DAY, started) == (
+        ("2026-01-06T01:00:00+00:00", "2026-01-06T02:15:00+00:00"),
+    )
 
 
 def test_cross_contract_is_visible_but_stays_blocked_without_native_rollover():
     with pytest.raises(SelectionBlocked, match="BACKTEST_ROLLOVER_NOT_VERIFIED") as error:
-        resolve_selection(BacktestSelection.model_validate(SELECTION), Market(), mappings("FU2604"))
+        plan_for(BacktestSelection.model_validate(SELECTION), mappings("FU2604"))
     assert error.value.trading_day == DAY + timedelta(days=1)
     assert [item["contract"] for item in error.value.segments] == ["FU2603", "FU2604"]
 
@@ -69,7 +104,7 @@ def test_preview_and_retry_do_not_queue_an_unverified_request(tmp_path, monkeypa
     calls = []
     proof = {}
     selection = BacktestSelection.model_validate(SELECTION)
-    plan = resolve_selection(selection, Market(), mappings())
+    plan = plan_for(selection, mappings())
 
     def prepare(body):
         assert body == selection
@@ -118,9 +153,8 @@ def test_fixed_holdout_binds_native_settlement_and_preserves_request_ack(tmp_pat
     opening = None
 
     def prepare(selection, *, holdout_source):
-        prior = datetime(2026, 1, 1, tzinfo=UTC)
-        rows = [(day, "FU2603", prior, prior) for day in (selection.start, selection.end)]
-        plan = holdout_plan(resolve_selection(selection, Market(), rows), holdout_source)
+        rows = [(day, "FU2603") for day in (selection.start, selection.end)]
+        plan = holdout_plan(plan_for(selection, rows), holdout_source)
         if opening:
             plan.sessions[selection.start.isoformat()][0][0] = opening
         return plan, {"preflight_id": "a" * 64, "code_sha256": "test-code-sha", "bundle_signature": "c" * 64,

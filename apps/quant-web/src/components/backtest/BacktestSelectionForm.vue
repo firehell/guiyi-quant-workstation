@@ -2,17 +2,19 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  diagnosticCode, readBacktestPreflight, readRun, submitSelection,
+  backtestDiagnostic, diagnosticCode, readBacktestPreflight, readRun, submitSelection,
   type BacktestPreflight, type BacktestSelection,
 } from '@/api/backtestCenter'
-import { diagnosticLabel } from './backtestDisplay'
-import { pendingRunRequest } from './backtestSubmission'
+import { diagnosticLabel, formatBacktestDiagnostic } from './backtestDisplay'
+import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
 
 const route = useRoute()
 const router = useRouter()
-const draft = reactive<BacktestSelection>({
+const unresolved = ref(readSelectionSubmission())
+const blankSelection = (): BacktestSelection => ({
   product: 'fu', strategy_id: 'newow_trend', signal_frequency: '5m', start: '', end: '',
 })
+const draft = reactive(unresolved.value ? { ...unresolved.value.selection } : blankSelection())
 const preview = ref<BacktestPreflight>()
 const checking = ref(false)
 const submitting = ref(false)
@@ -31,7 +33,10 @@ watch(draft, () => {
   preview.value = undefined
   error.value = ''
 }, { flush: 'sync' })
-watch(sourceRun, async (id, _, onCleanup) => {
+watch(sourceRun, async (id, previousId, onCleanup) => {
+  loadingSource.value = false
+  if (unresolved.value) return
+  if (previousId) Object.assign(draft, blankSelection())
   if (!id) return
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
     error.value = 'BACKTEST_RUN_NOT_FOUND'
@@ -60,9 +65,10 @@ onBeforeUnmount(() => {
 
 async function advance() {
   if (!complete.value || checking.value || submitting.value || loadingSource.value) return
-  const selection = { ...draft }
+  const selection = { ...draft, product: draft.product.toLowerCase() }
   error.value = ''
-  if (!ready.value) {
+  const checked = ready.value
+  if (!checked && !unresolved.value) {
     const controller = new AbortController()
     checkingRequest = controller
     checking.value = true
@@ -76,18 +82,30 @@ async function advance() {
     }
     return
   }
-  const preflight_id = ready.value.preflight_id
   submitting.value = true
   try {
-    const pending = await pendingRunRequest('submit', { selection, preflight_id })
-    const run = await submitSelection(pending.key, selection, preflight_id)
-    pending.accepted()
+    const key = await pendingRunRequest('selection', unresolved.value?.selection ?? selection)
+    const pending = unresolved.value ?? (checked && rememberSelectionSubmission(selection, checked.preflight_id, key.key))
+    if (!pending) return
+    unresolved.value = pending
+    const run = await submitSelection(pending.request_key, pending.selection, pending.preflight_id)
+    clearSelectionSubmission(pending.request_key)
+    if (key.key === pending.request_key) key.accepted()
+    unresolved.value = undefined
     if (!lifetime.signal.aborted) await router.push({ name: 'backtests', params: { runId: run.run_id } })
   } catch (reason) {
-    if (lifetime.signal.aborted) return
-    const code = diagnosticCode(reason)
-    if (code) preview.value = undefined
-    error.value = code ?? '提交结果未确认。再次点击将沿用原请求。'
+    const diagnostic = backtestDiagnostic(reason)
+    const status = (reason as { response?: { status?: number } })?.response?.status
+    if (diagnostic && status !== undefined && status >= 400 && status < 500 && diagnostic.code !== 'BACKTEST_PREFLIGHT_BUSY') {
+      if (unresolved.value) clearSelectionSubmission(unresolved.value.request_key)
+      unresolved.value = undefined
+      preview.value = undefined
+    }
+    if (!lifetime.signal.aborted) {
+      error.value = unresolved.value
+        ? '提交结果未确认。再次点击将沿用原请求。'
+        : diagnostic ? formatBacktestDiagnostic(diagnostic) : '无法提交回测。请重新核对资格。'
+    }
   } finally {
     submitting.value = false
   }
@@ -100,7 +118,7 @@ async function advance() {
       <h2 id="bt-selection-heading">新建回测</h2>
       <p class="bt-note">选择品种、策略和时间，系统核对历史主力、预热行情和费用。</p>
       <form class="bt-form" @submit.prevent="advance">
-        <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource">
+        <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource || !!unresolved">
           <legend class="bt-visually-hidden">回测范围</legend>
           <label>品种
             <select v-model="draft.product" required>
@@ -123,10 +141,11 @@ async function advance() {
           <label>开始日期 <input v-model="draft.start" type="date" :max="draft.end || undefined" required /></label>
           <label>结束日期 <input v-model="draft.end" type="date" :min="draft.start || undefined" required /></label>
         </fieldset>
+        <p v-if="unresolved && !submitting && !error" class="bt-note bt-form-wide">上次提交结果未确认。先确认原请求，再核对新的范围。</p>
         <p v-if="error" class="bt-alert bt-form-wide" role="alert">{{ diagnosticLabel(error) }}</p>
         <div class="bt-actions bt-form-wide">
           <button class="bt-button bt-primary" type="submit" :disabled="!complete || checking || submitting || loadingSource">
-            {{ loadingSource ? '读取回测' : submitting ? '正在提交' : checking ? '正在核对' : ready ? '开始回测' : '核对资格' }}
+            {{ loadingSource ? '读取回测' : submitting ? '正在提交' : checking ? '正在核对' : unresolved ? '确认上次提交' : ready ? '开始回测' : '核对资格' }}
           </button>
         </div>
       </form>
@@ -158,6 +177,9 @@ async function advance() {
             <dl class="bt-facts">
               <dt>自动预热起点</dt><dd>{{ preview.warmup_start }}</dd>
               <dt>数据修订</dt><dd class="bt-id">{{ preview.data_revision }}</dd>
+              <template v-if="preview.rank1_proof?.length">
+                <dt>主力依据</dt><dd>{{ preview.rank1_proof.length }} 个交易日的盘前归档</dd>
+              </template>
             </dl>
           </details>
         </template>

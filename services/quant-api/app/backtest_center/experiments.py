@@ -89,8 +89,9 @@ class ExperimentRequest(BaseModel):
 
     @model_validator(mode="after")
     def budget_and_order(self):
-        if self.baseline_run_id is not None and (self.kind != "comparison" or self.axes != ["parameters"]
-                                                  or len(self.configs) != 2):
+        if self.baseline_run_id is not None and (
+            self.kind != "comparison" or self.axes not in (["parameters"], ["slippage"]) or len(self.configs) != 2
+        ):
             raise ValueError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         low, high = {"comparison": (0, 0), "oos": (1, 1), "walk_forward": (2, 8)}[self.kind]
         if not low <= len(self.folds) <= high or len(self.axes) != len(set(self.axes)):
@@ -230,11 +231,15 @@ def create_experiment(store, request: ExperimentRequest) -> dict:
             return original
         if request.baseline_run_id is not None:
             baseline, variant = request.configs
+            allowed_fields = AXIS_FIELDS[request.axes[0]]
             if (baseline.sample_type != "historical" or variant.sample_type != "historical"
-                    or baseline.model_dump(exclude={"parameters"}) != variant.model_dump(exclude={"parameters"})):
+                    or baseline.model_dump(exclude=allowed_fields) != variant.model_dump(exclude=allowed_fields)):
                 raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
-            _observe(store, state["members"][0])
-            if state["members"][0]["status"] != "SUCCEEDED":
+            member = state["members"][0]
+            _observe(store, member)
+            if member["diagnostic"] == "BACKTEST_RESULT_DIGEST_MISMATCH":
+                raise BacktestError(member["diagnostic"])
+            if member["status"] != "SUCCEEDED":
                 raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         count = db.execute("SELECT COUNT(*) FROM experiments WHERE status IN ('QUEUED', 'RUNNING')").fetchone()[0]
         if count >= MAX_ACTIVE_EXPERIMENTS:
@@ -402,24 +407,24 @@ def _contract_digest(member: dict) -> str | None:
 
 
 def _observe(store, member):
-    run = store.get(member["run_id"])
-    if run is None:
-        member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_RUN_UNREADABLE")
-        return
-    member.update(status=run["status"], diagnostic=run.get("diagnostic"))
-    if run["status"] != "SUCCEEDED":
-        return
-    member["snapshot"] = run.get("snapshot")
     try:
-        if any(run["config"].get(key) != value for key, value in member["research_config"].items()):
+        run = store.get(member["run_id"])
+        if run is None:
+            member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_RUN_UNREADABLE")
+            return
+        member.update(status=run["status"], diagnostic=run.get("diagnostic"))
+        if run["status"] != "SUCCEEDED":
+            return
+        result = store.research_publication(member["run_id"])
+        member["snapshot"] = result["snapshot"]
+        if any(result["config"].get(key) != value for key, value in member["research_config"].items()):
             raise ValueError("EVALUATION_CONFIGURATION_MISMATCH")
         if not _contract_digest(member) or not all(
             member["snapshot"].get(key)
             for key in ("data_revision", "input_sha256", "engine", "code_revision", "code_sha256", "execution_policy")
         ):
             raise ValueError("EVALUATION_IDENTITY_UNPROVEN")
-        result = store.result(member["run_id"])
-        metrics = _statistics(_curve(run, result))
+        metrics = _statistics(_curve(result, result))
         report = result["report"]
         position = report["terminal_position"]
         if position is not None and (
@@ -433,6 +438,10 @@ def _observe(store, member):
         member["metrics"] = metrics
         member["first_evaluation_session_open"] = report["first_evaluation_session_open"]
         member["terminal_position"] = position
+    except BacktestError as exc:
+        member.update(status="INSUFFICIENT", diagnostic=exc.code)
+    except json.JSONDecodeError:
+        member.update(status="INSUFFICIENT", diagnostic="BACKTEST_RESULT_DIGEST_MISMATCH")
     except (DecimalException, KeyError, TypeError, ValueError, AttributeError):
         member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_EVALUATION_FACTS_INSUFFICIENT")
 
@@ -585,7 +594,8 @@ def _validation(store, state):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_FOLD_ENVIRONMENT_DRIFT")
             continue
         try:
-            portion = _curve(store.get(test["run_id"]), store.result(test["run_id"]))
+            publication = store.research_publication(test["run_id"])
+            portion = _curve(publication, publication)
         except (DecimalException, KeyError, TypeError, ValueError, AttributeError):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_TEST_CURVE_UNREADABLE")
             continue

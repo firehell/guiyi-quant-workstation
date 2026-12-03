@@ -427,8 +427,10 @@ class MarketCatalog:
                 row.rule = "volume_open_interest"
         self.session.flush()
 
-    def _main_map_rows(self, symbol: str, start: date, end: date):
-        return self.session.scalars(
+    @timed("mapping")
+    def main_map(self, symbol: str, start: date, end: date) -> tuple[MainMapFact, ...]:
+        """查询日期闭区间内的主力映射，按交易日升序。"""
+        rows = self.session.scalars(
             select(MainContractMap)
             .where(
                 MainContractMap.symbol == symbol.strip().lower(),
@@ -438,23 +440,8 @@ class MarketCatalog:
             )
             .order_by(MainContractMap.trade_date)
         )
-
-    @timed("mapping")
-    def main_map(self, symbol: str, start: date, end: date) -> tuple[MainMapFact, ...]:
-        """查询日期闭区间内的主力映射，按交易日升序。"""
         return tuple(
-            MainMapFact(row.symbol, row.trade_date, row.contract_code)
-            for row in self._main_map_rows(symbol, start, end)
-        )
-
-    @timed("mapping")
-    def main_map_recorded(
-        self, symbol: str, start: date, end: date,
-    ) -> tuple[tuple[date, str, datetime, datetime], ...]:
-        """Current rank1 rows with their Catalog audit clocks for historical decision checks."""
-        return tuple(
-            (row.trade_date, row.contract_code, row.created_at, row.updated_at)
-            for row in self._main_map_rows(symbol, start, end)
+            MainMapFact(row.symbol, row.trade_date, row.contract_code) for row in rows
         )
 
     @timed("mapping")

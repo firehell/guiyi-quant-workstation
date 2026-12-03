@@ -365,22 +365,14 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
         recovery_sessions_source = coverage_sessions
         recovery_guard_factory = recovery_guard
     rqdata = None if tick else RQDataClient()
-    from app.market_data.day_preparation import build_day_metadata_preparation
-    products = load_operational_products()
-    from app.market_data.product_retirement import (
-        MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA,
-    )
+    from app.market_data.day_preparation import build_day_metadata_preparation, day_metadata_archive_scopes
 
-    legacy_state = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
-    previous_tick_state = legacy_state.with_name("market-day-metadata-preparation-tick.json")
-    previous_scopes = (
-        (legacy_state, set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS),
-        (previous_tick_state, set(products) | RS_RETIREMENT_SCOPE_DELTA),
-    ) if tick else ()
+    scopes = day_metadata_archive_scopes()
+    products = scopes[-1][1]
     preparation = build_day_metadata_preparation(
         SessionLocal,
-        state_path=legacy_state.with_name("market-day-metadata-preparation-tick-57.json") if tick else legacy_state,
-        previous_scopes=previous_scopes,
+        state_path=scopes[-1 if tick else 0][0],
+        previous_scopes=scopes[:-1] if tick else (),
         products=products, canonical_root=canonical_root(),
     )
     market_data = build_market_data_service(session)

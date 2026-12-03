@@ -2,7 +2,7 @@
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { diagnosticCode, readExperiments, readRuns, runInProgress, type Experiment, type Run, type RunFilters, type RunPage } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import { diagnosticLabel, metricValue, sampleLabels, statusLabel } from './backtestDisplay'
+import { diagnosticLabel, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
 const filters = reactive<RunFilters>({ strategy_id: '', product: '', signal_frequency: '', start: '', end: '', status: '', sort: '' })
 const applied = shallowRef({ ...filters })
@@ -114,7 +114,7 @@ onScopeDispose(() => {
           <td>{{ item.config.strategy_id }} <small>{{ item.config.contract }}</small></td>
           <td>{{ item.config.signal_frequency }}</td>
           <td class="bt-nowrap">{{ item.config.start }} 至 {{ item.config.end }}</td>
-          <td>{{ statusLabel(item.qualification) }} <small>{{ sampleLabels[item.summary?.sample_type ?? item.config.sample_type ?? 'historical'] ?? '—' }}</small></td>
+          <td>{{ statusLabel(item.qualification) }} <small>{{ runSampleLabel(item) }}</small></td>
           <td>{{ metricValue('net_return', item.summary?.metrics?.net_return) }}</td>
           <td>{{ metricValue('max_drawdown', item.summary?.metrics?.max_drawdown) }}</td>
           <td>{{ metricValue('trade_count', item.summary?.metrics?.trade_count) }}</td>

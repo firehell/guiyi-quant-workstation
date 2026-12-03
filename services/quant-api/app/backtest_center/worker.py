@@ -379,9 +379,10 @@ class Worker:
 
                 plan = load_selection_plan(BacktestSelection.model_validate(proof["selection"]))
                 if holdout:
-                    baseline = self.store.get(holdout["source_run_id"])
-                    if baseline is None:
-                        raise BacktestError("BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE")
+                    baseline = self.store.research_publication(holdout["source_run_id"])
+                    if (holdout.get("source_result_digest") is not None
+                            and baseline["result_digest"] != holdout["source_result_digest"]):
+                        raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
                     plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):

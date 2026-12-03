@@ -6,13 +6,14 @@ and process interruptions require independent readback, never an automatic retry
 from __future__ import annotations
 
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 
 VERSION = "market_day_metadata_preparation_v1"
 
@@ -29,20 +30,27 @@ def metadata_preparation_binding(session, canonical_root, products):
     }, sort_keys=True).encode()).hexdigest()
 
 
-class DayMetadataPreparation:
-    def __init__(self, *, state_path, select_day, is_ready, capture, apply, acquire_lease, plan,
-                 binding_id, archive_cache=None, previous_states=()):
+def day_metadata_archive_scopes():
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA
+
+    products = load_operational_products()
+    legacy = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
+    return (
+        (legacy, set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS),
+        (legacy.with_name("market-day-metadata-preparation-tick.json"), set(products) | RS_RETIREMENT_SCOPE_DELTA),
+        (legacy.with_name("market-day-metadata-preparation-tick-57.json"), products),
+    )
+
+
+class MetadataPreparationArchive:
+    """Read the existing hash-bound, terminal Catalog readback archives."""
+
+    def __init__(self, state_path, binding_id, archive_cache=None):
         self.path = Path(state_path)
         self.binding_id = binding_id
         self.archive_root = self.path.with_name(self.path.name + ".archives")
         self._archive_cache = archive_cache if archive_cache is not None else {}
-        self.select_day = select_day
-        self.is_ready = is_ready
-        self.capture = capture
-        self.apply = apply
-        self.plan = plan
-        self.acquire_lease = acquire_lease
-        self.previous_states = previous_states
 
     def read_state(self):
         return self._read_state(self.path, self.binding_id)
@@ -54,13 +62,20 @@ class DayMetadataPreparation:
 
     @staticmethod
     def _read_state(path, binding_id):
-        if path.is_symlink():
-            raise ValueError("METADATA_PREPARATION_STATE_INVALID")
-        if not path.exists():
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
             return {}
-        if path.stat().st_size > 16_000_000:
-            raise ValueError("METADATA_PREPARATION_STATE_INVALID")
-        value = json.loads(path.read_text(encoding="utf-8"))
+        except OSError:
+            raise ValueError("METADATA_PREPARATION_STATE_INVALID") from None
+        with os.fdopen(fd, "rb") as file:
+            info = os.fstat(file.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 16_000_000:
+                raise ValueError("METADATA_PREPARATION_STATE_INVALID")
+            raw = file.read(16_000_001)
+            if len(raw) > 16_000_000:
+                raise ValueError("METADATA_PREPARATION_STATE_INVALID")
+            value = json.loads(raw)
         if (not isinstance(value, dict) or set(value) != {"version", "days", "binding_id"}
                 or value["version"] != VERSION or value["binding_id"] != binding_id
                 or not isinstance(value["days"], dict)
@@ -82,7 +97,7 @@ class DayMetadataPreparation:
                 summary[digest] = record[field][digest]
         return summary
 
-    def _read_archive(self, day, item):
+    def _read_archive(self, day, item, *, prove_time=False):
         try:
             proof = item["archive"]
             digest = proof["sha256"]
@@ -92,11 +107,13 @@ class DayMetadataPreparation:
                     or self.archive_root.is_symlink()):
                 raise MetadataArchiveError("METADATA_PREPARATION_ARCHIVE_INVALID")
             path = self.archive_root / name
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             try:
-                stat = os.fstat(fd)
-                identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-                if stat.st_size > 16_000_000 or stat.st_size != proof["size_bytes"]:
+                info = os.fstat(fd)
+                identity = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                if (not stat.S_ISREG(info.st_mode) or info.st_size > 16_000_000
+                        or info.st_size != proof["size_bytes"]
+                        or (prove_time and (info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o222))):
                     raise MetadataArchiveError("METADATA_PREPARATION_ARCHIVE_INVALID")
                 cached = self._archive_cache.get(name)
                 if cached is not None and cached[0] == identity:
@@ -116,7 +133,18 @@ class DayMetadataPreparation:
                     self._archive_cache[name] = (identity, record)
                 if self._summary(record) != {key: value for key, value in item.items() if key != "archive"}:
                     raise MetadataArchiveError("METADATA_PREPARATION_ARCHIVE_INVALID")
-                return record
+                if not prove_time:
+                    return record
+                after = os.fstat(fd)
+                if (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) != identity:
+                    raise MetadataArchiveError("METADATA_PREPARATION_ARCHIVE_INVALID")
+                # The writer creates these immutable bytes only after successful
+                # Catalog commit and readback. Inode change time bounds that event
+                # from above, including for legacy receipts with no clock field.
+                # Copying, restoring or changing permissions can only move it later.
+                sec, ns = divmod(max(info.st_ctime_ns, info.st_mtime_ns), 1_000_000_000)
+                upper_bound = datetime.fromtimestamp(sec, UTC) + timedelta(microseconds=(ns + 999) // 1000)
+                return record, digest, upper_bound
             finally:
                 os.close(fd)
         except MetadataArchiveError:
@@ -131,6 +159,36 @@ class DayMetadataPreparation:
             return None
         from copy import deepcopy
         return deepcopy(self._read_archive(key, item)) if "archive" in item else item
+
+    def read_committed_day(self, day, state):
+        item = state.get(day.isoformat())
+        if item is None or item.get("status") != "passed" or "archive" not in item:
+            return None
+        record, identity, bound = self._read_archive(day.isoformat(), item, prove_time=True)
+        try:
+            started = datetime.fromisoformat(record["started_at"])
+            receipt = record["receipt"]
+            if (started.utcoffset() is None or started > bound or receipt["status"] != "applied"
+                    or receipt["trading_day"] != day.isoformat()
+                    or receipt["plan_sha256"] != record["plan"]["plan_sha256"]
+                    or not re.fullmatch(r"[0-9a-f]{64}", receipt["plan_sha256"])):
+                raise ValueError
+            return record["snapshot"], identity, bound, started
+        except (KeyError, TypeError, ValueError):
+            raise MetadataArchiveError("METADATA_PREPARATION_ARCHIVE_INVALID") from None
+
+
+class DayMetadataPreparation(MetadataPreparationArchive):
+    def __init__(self, *, state_path, select_day, is_ready, capture, apply, acquire_lease, plan,
+                 binding_id, archive_cache=None, previous_states=()):
+        super().__init__(state_path, binding_id, archive_cache)
+        self.select_day = select_day
+        self.is_ready = is_ready
+        self.capture = capture
+        self.apply = apply
+        self.plan = plan
+        self.acquire_lease = acquire_lease
+        self.previous_states = previous_states
 
     def _archive_terminal(self, day, record):
         """Fsync immutable content before atomically replacing the index with its proof."""

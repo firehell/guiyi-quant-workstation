@@ -119,14 +119,18 @@ class SelectionSubmitRequest(BaseModel):
     preflight_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class HoldoutRequest(BaseModel):
+class HoldoutPreflightRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    request_key: Key
     start: date
     end: date
-    previously_reviewed: bool = Field(default=False, strict=True)
 
     date_only = field_validator("start", "end", mode="before")(BacktestSelection.date_only)
+
+
+class HoldoutRequest(HoldoutPreflightRequest):
+    request_key: Key
+    previously_reviewed: bool = Field(default=False, strict=True)
+    preflight_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class RetryRequest(BaseModel):

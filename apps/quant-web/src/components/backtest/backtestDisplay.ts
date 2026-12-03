@@ -1,4 +1,4 @@
-import type { Metric, ReplayMarker } from '@/api/backtestCenter'
+import type { BacktestDiagnostic, Metric, ReplayMarker, Run } from '@/api/backtestCenter'
 
 export const statusLabels: Record<string, string> = {
   QUEUED: '排队', RUNNING: '运行中', CANCELING: '取消中', SUCCEEDED: '成功', FAILED: '失败',
@@ -59,6 +59,8 @@ export const diagnosticLabels: Record<string, string> = {
   STRATEGY_PARAMETERS_UNSUPPORTED: '当前研究 Profile 暂不接受自定义参数。',
   ROLLOVER_INTERRUPTED: '原合约仍有未平仓仓位，回测在换月边界中断。',
   POINT_IN_TIME_RANK1_EVIDENCE_MISSING: '缺少当时可知的主力映射证据。',
+  BACKTEST_RANK1_ARCHIVE_SESSION_MISMATCH: '盘前归档的交易时段与当前目录不一致。',
+  BACKTEST_RANK1_ARCHIVE_UNVERIFIED: '盘前主力留档未通过核验。',
   BACKTEST_WINDOW_INVALID: '请核对开始日期和结束日期。',
   BACKTEST_WINDOW_TOO_LARGE: '所选区间与自动预热超过当前引擎支持的窗口。',
   BACKTEST_NO_TRADING_DAYS: '所选区间内没有交易日。',
@@ -80,6 +82,7 @@ export const diagnosticLabels: Record<string, string> = {
   BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE: '来源 Run 缺少可复核的历史完成记录和引擎身份。',
   BACKTEST_HOLDOUT_WINDOW_OVERLAP: '样本外开始日期须晚于来源回测的结束日期。',
   BACKTEST_HOLDOUT_SETTLEMENT_UNVERIFIED: '来源回测缺少可核对的末次原生结算。',
+  BACKTEST_RESULT_DIGEST_MISMATCH: '来源 Run 的归档结果未通过完整性校验。',
   EXPERIMENT_BASELINE_COMPARISON_INVALID: '来源 Run 的原生结算、配置或修订无法用作对比基线。',
   BACKTEST_HOLDOUT_SOURCE_CHANGED: '当前引擎或策略修订与来源 Run 不一致。',
   BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE: '固定样本外区间需要重新创建验证。',
@@ -106,6 +109,16 @@ export const diagnosticLabels: Record<string, string> = {
 }
 export const sampleLabels: Record<string, string> = { historical: '历史回测', experiment: '实验成员', train: '训练样本', oos: '样本外' }
 export const diagnosticLabel = (code: string) => diagnosticLabels[code] ?? code
+
+export function formatBacktestDiagnostic(diagnostic: BacktestDiagnostic) {
+  return [diagnosticLabel(diagnostic.code), diagnostic.trading_day, diagnostic.contract].filter(Boolean).join(' · ')
+}
+
+export function runSampleLabel(run: Run) {
+  const holdout = run.submission_identity?.selection_proof?.holdout
+  if (holdout) return holdout.prior_run_overlap || holdout.previously_reviewed ? '回顾性样本外' : '固定配置样本外 · 独立性待确认'
+  return sampleLabels[run.summary?.sample_type ?? run.config.sample_type ?? 'historical'] ?? '—'
+}
 
 export function replayMarkerLabel(marker: ReplayMarker) {
   const label = { ENTRY: '进场', EXIT: '出场', VALUATION: '估值' }[marker.kind]
