@@ -55,6 +55,7 @@ export function validateStoredMarketHomeOverview(payload: unknown): MarketHomeOv
   const items = array(value.items, 'items').map(item => {
     const row = { ...record(item, 'stored item') }
     for (const field of fields) row[field] = storedDecimal(row[field])
+    for (const field of ['volume', 'open_interest', 'ema21_slope_bps']) row[field] = storedDecimal(row[field] ?? null)
     return row
   })
   const sectors = array(value.sectors, 'sectors').map(item => {
@@ -66,7 +67,12 @@ export function validateStoredMarketHomeOverview(payload: unknown): MarketHomeOv
 
 function normalizeItem(payload: unknown, index: number): MarketHomeOverviewResponse['items'][number] {
   const value = record(payload, `items[${index}]`)
-  return { symbol: text(value.symbol, 'symbol').toLowerCase(), product_name: text(value.product_name, 'product_name'), sector: text(value.sector, 'sector'), exchange: text(value.exchange, 'exchange'), actual_contract: text(value.actual_contract, 'actual_contract'), dominant_mapping_date: day(value.dominant_mapping_date, 'dominant_mapping_date'), data_as_of: day(value.data_as_of, 'data_as_of'), close: requiredDecimal(value.close, 'close'), price_change_1d: decimal(value.price_change_1d, 'price_change_1d'), price_change_5d: decimal(value.price_change_5d, 'price_change_5d'), volume_ratio20: decimal(value.volume_ratio20, 'volume_ratio20'), oi_change_1d: decimal(value.oi_change_1d, 'oi_change_1d'), atr14_percentile252: decimal(value.atr14_percentile252, 'atr14_percentile252'), daily_trend: literal(value.daily_trend, [...MARKET_TRENDS], 'daily_trend'), weekly_trend: literal(value.weekly_trend, [...MARKET_TRENDS], 'weekly_trend'), reason_codes: array(value.reason_codes, 'reason_codes').map((reason) => text(reason, 'reason_code')) }
+  return {
+    daily_range_break: value.daily_range_break == null ? null : literal(value.daily_range_break, ['above', 'below', 'inside'] as const, 'daily_range_break'),
+    volume: decimal(value.volume ?? null, 'volume'),
+    open_interest: decimal(value.open_interest ?? null, 'open_interest'),
+    ema21_slope_bps: decimal(value.ema21_slope_bps ?? null, 'ema21_slope_bps'),
+    symbol: text(value.symbol, 'symbol').toLowerCase(), product_name: text(value.product_name, 'product_name'), sector: text(value.sector, 'sector'), exchange: text(value.exchange, 'exchange'), actual_contract: text(value.actual_contract, 'actual_contract'), dominant_mapping_date: day(value.dominant_mapping_date, 'dominant_mapping_date'), data_as_of: day(value.data_as_of, 'data_as_of'), close: requiredDecimal(value.close, 'close'), price_change_1d: decimal(value.price_change_1d, 'price_change_1d'), price_change_5d: decimal(value.price_change_5d, 'price_change_5d'), volume_ratio20: decimal(value.volume_ratio20, 'volume_ratio20'), oi_change_1d: decimal(value.oi_change_1d, 'oi_change_1d'), atr14_percentile252: decimal(value.atr14_percentile252, 'atr14_percentile252'), daily_trend: literal(value.daily_trend, [...MARKET_TRENDS], 'daily_trend'), weekly_trend: literal(value.weekly_trend, [...MARKET_TRENDS], 'weekly_trend'), reason_codes: array(value.reason_codes, 'reason_codes').map((reason) => text(reason, 'reason_code')) }
 }
 
 function normalizeSummary(payload: unknown, participantCount: number): MarketHomeOverviewResponse['summary'] {

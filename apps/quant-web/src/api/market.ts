@@ -39,10 +39,11 @@ export const getMarketProductDirectory = createConditionalHomeRead('/market/prod
 
 export const getMarketHomeOverview = createConditionalHomeRead('/market/research/home-overview', normalizeMarketHomeOverviewResponse)
 
-export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string }, signal?: AbortSignal) {
+export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean }, signal?: AbortSignal) {
   return request.get<never, ProductResearchResponse>('/market/research/product', {
     signal,
     params: {
+      include_hourly: params.includeHourly || undefined,
       symbol: params.symbol,
       series_kind: params.seriesKind,
       contract: params.seriesKind === 'contract' ? params.contract : undefined,
@@ -50,6 +51,7 @@ export function getProductResearch(params: { symbol: string; seriesKind: SeriesK
   }).then((payload) => ({
     ...payload,
     position20: toNumber(payload.position20),
+    ema21_slope_bps: toNumber(payload.ema21_slope_bps ?? null),
     distance_to_20d_high: toNumber(payload.distance_to_20d_high),
     distance_to_20d_low: toNumber(payload.distance_to_20d_low),
     volume_ratio20: toNumber(payload.volume_ratio20),

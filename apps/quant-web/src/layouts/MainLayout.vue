@@ -64,7 +64,7 @@ function openPage(event: Event) {
       <div id="ws-mast-tools" />
       <div class="ws-mast-right">
         <span v-if="mode === 'develop'" class="ws-attention">开发预览</span>
-        <RouterLink to="/market?tab=messages" :aria-current="route.name === 'market' && route.query.tab === 'messages' ? 'page' : undefined"><UiIcon name="bell" :size="14" />消息</RouterLink>
+        <RouterLink to="/market?panel=messages" :aria-current="route.name === 'market' && (route.query.panel === 'messages' || (!route.query.panel && route.query.tab === 'messages')) ? 'page' : undefined"><UiIcon name="bell" :size="14" />消息</RouterLink>
         <time :datetime="now.toISOString()">北京 {{ clockText }}</time>
       </div>
     </header>

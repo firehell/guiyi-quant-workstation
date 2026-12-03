@@ -11,12 +11,13 @@ from decimal import Decimal
 from typing import Literal, Sequence
 
 from guiyi_quant.indicators.atr import atr_series
-from guiyi_quant.indicators.ema import ema_series
+from guiyi_quant.indicators.ema import ema21_slope_10_bps_per_bar, ema_series
 
 from app.market_data.domain import CanonicalBar
 
 
 Trend = Literal["up", "down", "neutral", "unavailable"]
+RangeBreak = Literal["above", "below", "inside"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,8 @@ class ResearchMetrics:
     oi_change_1d: Decimal | None
     turnover_change_5d: Decimal | None
     atr14_percentile252: Decimal | None
+    ema21_slope_bps: Decimal | None = None
+    daily_range_break: RangeBreak | None = None
 
 
 def calculate_research_metrics(
@@ -43,11 +46,15 @@ def calculate_research_metrics(
     """计算 P0 冻结的共享研究指标，不以缺失数据替代为零。"""
     daily = _after_last_no_trade(tuple(daily_bars))
     weekly = _after_last_no_trade(tuple(weekly_bars))
+    daily_trend, slope = _trend_and_slope(daily)
+    weekly_trend, _ = _trend_and_slope(weekly)
     return ResearchMetrics(
+        ema21_slope_bps=slope,
+        daily_range_break=_prior_range(daily),
         price_change_1d=_change(daily, 1, field="close"),
         price_change_5d=_change(daily, 5, field="close"),
-        daily_trend=_trend(daily),
-        weekly_trend=_trend(weekly),
+        daily_trend=daily_trend,
+        weekly_trend=weekly_trend,
         position20=_position20(daily),
         distance_to_20d_high=_distance_to_extreme(daily, field="high"),
         distance_to_20d_low=_distance_to_extreme(daily, field="low"),
@@ -88,9 +95,9 @@ def _change(
     return _relative_change(current, previous)
 
 
-def _trend(bars: Sequence[CanonicalBar]) -> Trend:
+def _trend_and_slope(bars: Sequence[CanonicalBar]) -> tuple[Trend, Decimal | None]:
     if len(bars) < 2:
-        return "unavailable"
+        return "unavailable", None
     series = ema_series(
         [float(item.close) for item in bars],
         period=21,
@@ -105,15 +112,34 @@ def _trend(bars: Sequence[CanonicalBar]) -> Trend:
         and previous.valid
         and previous.value is not None
     ):
-        return "unavailable"
+        return "unavailable", None
+    tail = series.points[-10:]
+    slope = ema21_slope_10_bps_per_bar([p.value if p.ready and p.valid else None for p in tail]) if len(tail) == 10 else None
+    slope_bps = Decimal(str(slope)) if slope is not None else None
     close = bars[-1].close
     latest_ema = Decimal(str(latest.value))
     previous_ema = Decimal(str(previous.value))
     if close > latest_ema and latest_ema > previous_ema:
-        return "up"
+        return "up", slope_bps
     if close < latest_ema and latest_ema < previous_ema:
-        return "down"
-    return "neutral"
+        return "down", slope_bps
+    return "neutral", slope_bps
+
+
+def completed_trend(bars: Sequence[CanonicalBar]) -> Trend:
+    return _trend_and_slope(_after_last_no_trade(tuple(bars)))[0]
+
+
+def _prior_range(bars: Sequence[CanonicalBar]) -> RangeBreak | None:
+    if len(bars) < 21:
+        return None
+    prior = bars[-21:-1]
+    close = bars[-1].close
+    if close > max(bar.high for bar in prior):
+        return "above"
+    if close < min(bar.low for bar in prior):
+        return "below"
+    return "inside"
 
 
 def _position20(bars: Sequence[CanonicalBar]) -> Decimal | None:

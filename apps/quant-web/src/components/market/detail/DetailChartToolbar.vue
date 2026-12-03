@@ -5,6 +5,7 @@ import { MARKET_FREQUENCIES, type MarketFrequency } from '../../../types/market.
 import type { MarketDetailIdentity } from '../../../types/marketDetail.ts'
 const props = withDefaults(defineProps<{
   identity: MarketDetailIdentity
+  disabled?: boolean
   frequencies?: readonly MarketFrequency[]
   targetPrice?: string | null
   absorbPrice?: string | null
@@ -19,7 +20,7 @@ const label = (period: MarketFrequency) => period === '1d' ? '日线' : period =
 <template>
   <ChartReferenceToolbar :show-reference-prices="showReferencePrices" :target-price="targetPrice" :absorb-price="absorbPrice" :status="status" :reference-price-source="referencePriceSource">
     <div class="newow-chart-frequency" role="group" aria-label="周期">
-      <button v-for="period in periods" :key="period" type="button" :aria-pressed="identity.frequency === period"
+      <button v-for="period in periods" :key="period" type="button" :disabled="disabled" :aria-pressed="identity.frequency === period"
         :class="{ 'is-active': identity.frequency === period }" @click="emit('select', period)">{{ label(period) }}</button>
     </div>
   </ChartReferenceToolbar>

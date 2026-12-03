@@ -67,19 +67,10 @@ footer button:active { background: var(--gy-accent-pressed); }
 .newow-detail-dialog--ai-analysis { width: min(410px, calc(100vw - 32px)); --gy-ai-emphasis: #ff9a68; }
 .newow-detail-dialog { --gy-newow-dialog-inset: var(--gy-bg-app); }
 .newow-detail-dialog--chart-settings {
-  margin: 0 0 0 auto;
-  width: min(380px, 100%);
-  height: 100dvh;
-  max-height: 100dvh;
-  border-radius: var(--gy-radius-xl) 0 0 var(--gy-radius-xl);
+  margin: auto;
+  width: min(700px, calc(100vw - 24px));
+  max-height: min(88dvh, 860px);
+  border-radius: var(--gy-radius-lg);
 }
-.newow-detail-dialog--chart-settings .newow-detail-dialog__body { flex: 1 1 auto; }
-@media (max-width: 600px) {
-  .newow-detail-dialog--chart-settings {
-    margin: auto 0 0;
-    width: 100%;
-    max-height: 90dvh;
-    border-radius: var(--gy-radius-xl) var(--gy-radius-xl) 0 0;
-  }
-}
+.newow-detail-dialog--chart-settings .newow-detail-dialog__body { min-height:0; }
 </style>

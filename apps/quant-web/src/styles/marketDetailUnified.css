@@ -81,3 +81,26 @@
   .workstation-market .quote-header__facts { gap: 2px 7px; }
   .workstation-market .detail-view-nav__views, .workstation-market .detail-view-nav__controls { padding-inline: 0; }
 }
+
+/* The quote band uses the independent quote's contract and timestamp. */
+@media (min-width: 900px) {
+  .workstation-market .quote-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:0 20px; align-items:center; }
+  .workstation-market .quote-header__primary, .workstation-market .quote-header__meta { display:contents; }
+  .workstation-market .quote-header__price { display:grid; grid-template-columns:auto auto; grid-row:1/3; }
+  .workstation-market .quote-header__price strong { grid-column:1/-1; font-size:27px; }
+  .workstation-market .quote-header__facts-row { grid-column:2; grid-row:1/3; }
+  .workstation-market .quote-header__newow-facts { display:flex; gap:clamp(8px,1.5vw,30px); }
+  .workstation-market .quote-header__facts { display:flex; gap:clamp(8px,1.5vw,30px); }
+  .workstation-market .quote-header__facts div { display:grid; gap:3px; }
+  .workstation-market .quote-header__facts dt { font-size:11px; color:var(--gy-text-muted); }
+  .workstation-market .quote-header__facts dd { font-family:var(--gy-font-mono); color:var(--gy-text-primary); }
+  .workstation-market .quote-header__status { grid-column:3; grid-row:1; justify-self:end; }
+  .workstation-market .quote-header__asof { grid-column:3; grid-row:2; max-width:200px; text-align:right; font-size:10px; }
+}
+.workstation-market .detail-view-nav { padding:4px 6px; gap:4px; background:var(--gy-bg-panel); }
+.workstation-market .detail-view-nav__row { flex-wrap:wrap; }
+.workstation-market .detail-view-nav__strategy-row { padding-top:4px; border-top:1px solid var(--gy-border); }
+.workstation-market .detail-view-nav__views { background:var(--gy-bg-app); border:1px solid var(--gy-border); border-radius:4px; padding:1px; }
+.workstation-market .detail-view-nav__strategy-row .detail-view-nav__views { border:0; background:transparent; }
+.workstation-market .chart-desk { margin:0; border-top:0; border-radius:0 0 5px 5px; }
+.workstation-market .market-kline-stage__controls:empty { display:none; }

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { readProductFavorites, saveProductFavorites } from '@/utils/marketProductFavorites'
+import ChartBarFacts from '@/components/market/detail/ChartBarFacts.vue'
+import GenericChartSettings from '@/components/market/detail/GenericChartSettings.vue'
+import NewowDetailDialog from '@/components/market/detail/newow/NewowDetailDialog.vue'
+import MarketDetailIcon from '@/components/market/detail/MarketDetailIcon.vue'
 import ArchivedTradeLocation from '@/components/market/detail/ArchivedTradeLocation.vue'
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
@@ -54,7 +59,6 @@ import NewowProductWorkspace from '@/components/market/detail/newow/NewowProduct
 import NewowAiAnalysisDialog from '@/components/market/detail/newow/NewowAiAnalysisDialog.vue'
 import type { AiCombo } from '@/api/newowAiAnalysis'
 import '@/styles/marketDetailUnified.css'
-import { useNewowProduct } from '@/composables/useNewowProduct'
 import { projectNewowDetail } from '@/utils/newowDetailPresentation'
 import { useNewowCapabilities } from '@/composables/useNewowCapabilities'
 import { useMarketDetailController } from '@/composables/useMarketDetailController'
@@ -62,8 +66,10 @@ import { buildMarketDetailHeaderModel } from '@/utils/marketDetailViewModel'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import type { NewowProductSectionResponse } from '@/types/newowProduct'
 import type { ProductOption } from '@/utils/productSearch'
+import { productSectorLabel } from '@/utils/productDirectory'
 import { normalizeProductOptions } from '@/utils/productSearch'
 import {
+  defaultMarketDetailPreferences,
   loadMarketDetailPreferences,
   replaceFreeDetailPreferences,
   replaceHtdyDetailPreferences,
@@ -83,13 +89,19 @@ if (seriesPreferenceMigrated.value) saveMarketDetailPreferences(preferences.valu
 const workspaceVisible = ref(true)
 const minuteView = ref(false)
 const contractsOpen = ref(false)
-const productSelector = ref<InstanceType<typeof ProductSelector> | null>(null)
+const sourceOpen = ref(false)
+const favorites = ref(readProductFavorites())
+watch(favorites, saveProductFavorites)
+function toggleFavorite(symbol: string) {
+  favorites.value = favorites.value.includes(symbol) ? favorites.value.filter(value => value !== symbol) : [...favorites.value, symbol]
+}
 const controller = useMarketDetailController({ routeQuery: () => ({ ...route.query }) })
 const routeResult = computed(() => parseMarketDetailRoute({ ...route.query }))
 const explicitIdentity = computed(() => routeResult.value.kind === 'valid' ? routeResult.value.identity : null)
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
 const canRecomputeNewow = (marketFoundation || import.meta.env.MODE === 'develop') && !candidatePreview.enabled
-const historical = useNewowHistoricalChart(explicitIdentity)
+const historicalRequest = ref(0)
+const historical = useNewowHistoricalChart(explicitIdentity, () => String(historicalRequest.value))
 const historyMode = historical.enabled
 const settingsOpen = ref(false)
 const chartAnnotations = ref(readChartAnnotationPreferences())
@@ -195,30 +207,6 @@ watch([positionedExecutions, showExecutions, pureNewow], ([points, enabled, pure
 
 const isWorkspacePreview = computed(() => ['newow', 'free', 'htdy'].includes(explicitIdentity.value?.view ?? 'invalid'))
 const isNewowView = computed(() => explicitIdentity.value?.view === 'newow')
-const toolbarPriceIdentity = computed<MarketDetailIdentity | null>(() => {
-  const identity = explicitIdentity.value
-  const currentReference = identity?.view === 'newow'
-    ? newowAfterMarketOnly.value && !historyMode.value && !identity.focusBarEnd
-    : identity && ['htdy', 'free'].includes(identity.view)
-  return currentReference && identity?.seriesKind === 'actual_dominant' && identity.frequency !== '1m'
-    ? { view: 'newow', symbol: identity.symbol, seriesKind: 'actual_dominant', frequency: identity.frequency, strategy: 'trend' } : null
-})
-const toolbarPrices = useNewowProduct({ identity: toolbarPriceIdentity })
-const toolbarPriceSummary = computed(() => projectNewowDetail(
-  toolbarPrices.sections.chart.data.value as NewowProductSectionResponse<'chart'> | null,
-  toolbarPrices.sections.chart.state.value, null, 'not_requested', false,
-  null, 'not_requested', false, toolbarPrices.currentChartWindow.value, toolbarPrices.historicalChartWindow.value,
-))
-const toolbarPriceStatus = computed(() => historyMode.value ? '复算未提供参考价'
-  : toolbarPrices.sections.chart.state.value === 'loading' ? '读取中' : '不可用')
-const toolbarPriceSource = computed(() => {
-  if (!isNewowView.value || !newowAfterMarketOnly.value) return undefined
-  const anchor = toolbarPriceSummary.value.target?.chartSource?.dataCutoff
-    ?? toolbarPriceSummary.value.absorb?.chartSource?.dataCutoff
-  return anchor ? `参考行情截至 ${formatBeijingInstant(anchor)}` : undefined
-})
-onBeforeUnmount(toolbarPrices.dispose)
-
 const detailPricePreview = {
   bars: computed(() => controller.bars.value), cached: ref(false), loading: computed(() => controller.state.value.loading),
   error: computed(() => controller.state.value.error), refresh: () => { if (explicitIdentity.value) void controller.switchIdentity(explicitIdentity.value) },
@@ -348,6 +336,8 @@ const displayChart = computed(() => historyMode.value ? historical.window.value?
   : usingCanonicalChart.value ? automaticWindow.value?.chart
     : archivePanes.value.find(pane => pane.chart)?.chart)
 const displayChartModel = computed(() => displayChart.value ? buildNewowProductChartModel(displayChart.value) : null)
+const chartPriceSummary = computed(() => projectNewowDetail(displayChart.value ?? null, displayChart.value ? 'ready' : 'not_requested',
+  null, 'not_requested', false, null, 'not_requested', false, !historyMode.value, historyMode.value))
 const dualComparisonIdentity = computed<MarketDetailIdentity | null>((previous) => {
   const id = automaticIdentity.value, window = automaticHistory.window.value
   if (savedStrategy.value !== 'dual_fusion' || !id || !window) return null
@@ -638,20 +628,37 @@ function updateHtdyPreferences(htdy: FlexibleDetailPreferences) {
   saveMarketDetailPreferences(preferences.value)
 }
 
-const emaChoices = ['ema_10', 'ema_21', 'ema_60'] as const
 const flexibleView = computed(() => {
   const view = explicitIdentity.value?.view
   return view === 'free' || view === 'htdy' ? view : null
 })
-function toggleDeskEma(id: typeof emaChoices[number]) {
+function updateGenericSettings(settings: FreeDetailPreferences) {
+  if (flexibleView.value === 'free') updateFreePreferences(settings)
+  if (flexibleView.value === 'htdy') updateHtdyPreferences(settings)
+}
+function resetGenericSettings() {
   const view = flexibleView.value
   if (!view) return
-  const current = preferences.value[view]
-  const ids = current.optionalEmaIndicators
-  const next = { ...current, optionalEmaIndicators: ids.includes(id) ? ids.filter(i => i !== id) : [...ids, id] }
-  if (view === 'free') updateFreePreferences(next)
-  else updateHtdyPreferences(next)
+  updateGenericSettings({ ...defaultMarketDetailPreferences()[view], frequency: preferences.value[view].frequency })
+  if (chartStudyContext.value?.talibMacd) chartStudyContext.value.toggleMacd()
 }
+const historicalBlock = computed(() => {
+  const id = explicitIdentity.value
+  if (!canRecomputeNewow) return '当前运行环境未开放历史复算'
+  if (route.query.ref_trade) return '当前图表固定在参考交易端点'
+  if (id?.seriesKind !== 'actual_dominant') return '历史复算需要真实主力序列'
+  if (id.newowMode === 'dual' || id.frequency === '1m') return '当前策略与周期没有独立历史复算结果'
+  return ''
+})
+const lastChartBar = computed(() => chartBars.value.at(-1))
+const chartSourceLabel = computed(() => {
+  if (historyMode.value) return 'Canonical 历史复算'
+  const kind = lastChartBar.value?.marketSource
+  if (kind === 'canonical') return 'Canonical 历史行情'
+  if (kind === 'completed_live') return 'Live 已完成行情'
+  if (kind === 'retained') return '保留行情'
+  return '行情来源待核验'
+})
 
 function resolveFocus(focusBarEnd: string) {
   if (route.query.ref_trade || explicitIdentity.value?.seriesKind === 'contract') return
@@ -671,9 +678,18 @@ function goBack() {
   void router.push('/market')
 }
 
+function selectDominant(symbol: string) {
+  const identity = explicitIdentity.value
+  if (!identity) return
+  contractsOpen.value = false
+  selectIdentity({ ...identity, symbol, seriesKind: 'actual_dominant', contract: undefined, focusBarEnd: undefined,
+    newowSource: historyMode.value ? 'after-market' : identity.newowSource, newowTradingDay: undefined, newowRevision: undefined, homeContext: undefined })
+}
+
 function selectPhysicalContract(item: { product: string; contract: string }) {
   const identity = explicitIdentity.value
   if (!identity) return
+  contractsOpen.value = false
   selectIdentity({ ...identity, symbol: item.product, contract: item.contract, seriesKind: 'contract',
     ...(historyMode.value ? { view: 'free' as const, strategy: undefined, newowMode: undefined,
       newowSource: undefined, newowTradingDay: undefined, newowRevision: undefined } : {}),
@@ -700,7 +716,6 @@ onUnmounted(() => chartSession.dispose())
     <MarketNavigation active-tab="market" mast>
       <template #search>
         <ProductSelector
-          ref="productSelector"
           :options="productOptions"
           :selected-symbol="explicitIdentity?.symbol ?? null"
           :status="productSelectorStatus"
@@ -724,11 +739,14 @@ onUnmounted(() => chartSession.dispose())
     </template>
 
     <template v-else-if="routeResult.kind === 'valid'">
-      <ContractStrip v-if="contractsOpen" id="ws-physical-contracts" :active-contract="routeResult.identity.contract ?? header?.displayContract" :active-product="routeResult.identity.symbol"
-        :activity="accountActivity" :verified-sources="verifiedAccountSources" @select="selectPhysicalContract" />
+      <NewowDetailDialog v-if="contractsOpen" :open="contractsOpen" :identity-key="identityKey" wide title="合约列表" @close="contractsOpen = false">
+      <ContractStrip id="ws-physical-contracts" :active-contract="routeResult.identity.contract ?? header?.displayContract" :active-product="routeResult.identity.symbol"
+        :series-kind="routeResult.identity.seriesKind" :activity="accountActivity" :verified-sources="verifiedAccountSources" @select="selectPhysicalContract" @dominant="selectDominant" />
+      </NewowDetailDialog>
       <div class="ws-quote-band">
       <MarketDetailTopBar
-        static-identity
+        static-identity selectable
+        :series-label="(routeResult.identity.seriesKind === 'contract' ? '指定物理合约' : '真实主力') + (header?.sector ? ' · ' + productSectorLabel(header.sector) : '')"
         :display-date="header?.tradingDay"
         hide-back
         :product-name="header?.productName ?? routeResult.identity.symbol.toUpperCase()"
@@ -737,10 +755,12 @@ onUnmounted(() => chartSession.dispose())
         history-label="参考记录"
         :actions="{ canOpenHistory: !newowAfterMarketOnly && routeResult.identity.view === 'newow' && newowFrequencyOpen && newowCapabilities.state.value === 'ready' && newowCapabilities.isSectionOpen('reference') }"
         @back="goBack"
-        @select-symbol="productSelector?.focus()"
+        @select-symbol="contractsOpen = true"
         @open-history="openHistory"
       />
       <MarketDetailQuoteHeader v-if="header" :header="header" :source-note="quoteSourceNote" :identity-key="identityKey" :unified="isWorkspacePreview" :newow="true" :hide-extended-facts="['htdy', 'free'].includes(routeResult.identity.view)" />
+      <div v-else class="quote-pending"><b>—</b><span>{{ controller.state.value.loading ? '读取报价…' : '详情报价不可用' }}</span></div>
+      <button type="button" class="quote-favorite" :aria-pressed="favorites.includes(routeResult.identity.symbol)" :aria-label="favorites.includes(routeResult.identity.symbol) ? '移出自选' : '加入自选'" @click="toggleFavorite(routeResult.identity.symbol)">{{ favorites.includes(routeResult.identity.symbol) ? '★' : '☆' }}</button>
       </div>
       <MarketDetailViewNav
         :identity="routeResult.identity"
@@ -751,12 +771,9 @@ onUnmounted(() => chartSession.dispose())
         :show-reference-prices="!pureNewow && (isNewowView || !newowAfterMarketOnly)"
         :ai-available="aiAvailable"
         :settings-open="settingsOpen"
+        :single-chart="singleChartVisible"
         :minute-view="minuteView"
-        :target-price="toolbarPriceSummary.target?.display_value ?? null"
-        :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null"
-        :reference-price-status="toolbarPriceStatus"
-        :reference-price-source="toolbarPriceSource"
-        :frequency-in-workspace="(isNewowView && newowAfterMarketOnly) || (workspaceVisible && ((!newowAfterMarketOnly && routeResult.identity.view === 'newow' && !!newowCapabilities.capabilities.value && newowFrequencyOpen) || (!!header && ['htdy', 'free'].includes(routeResult.identity.view))))"
+        :frequency-in-workspace="true"
         :restore="{ newow: preferences.newow, htdy: preferences.htdy, free: preferences.free }"
         @select="selectIdentity"
         @contract-cleared="selectContractCleared"
@@ -769,11 +786,8 @@ onUnmounted(() => chartSession.dispose())
             <button type="button" :aria-pressed="minuteView" @click="minuteView = true">分时</button>
           </div>
           <label v-if="!historyMode && !pureNewow" class="execution-toggle"><input v-model="showExecutions" type="checkbox"> 委托/成交</label>
-          <div v-if="isWorkspacePreview && !minuteView" class="chart-navigation" role="group" aria-label="图表视窗">
-            <button type="button" :disabled="!chartBars.length" @click="chartSession.zoom('out')">缩小</button>
-            <button type="button" :disabled="!chartBars.length" @click="chartSession.zoom('in')">放大</button>
-            <button type="button" :disabled="!chartBars.length" @click="chartSession.scrollToLatest()">回到最新</button>
-          </div>
+          <button v-if="isNewowView" class="history-tool" type="button" :aria-pressed="historyMode" :disabled="minuteView || !!historicalBlock"
+            :title="historicalBlock || '选择已归档行情的交易日'" @click="chooseChartSource(!historyMode)"><MarketDetailIcon name="history" :size="16" />历史回看</button>
         </template>
       </MarketDetailViewNav>
       <NewowAiAnalysisDialog v-if="isNewowView && aiAvailable" :open="aiOpen" :product="routeResult.identity.symbol" :as-of="newowAiCutoff" :identity-key="identityKey" @close="aiOpen = false" @adopt="adoptAiRecommendation" />
@@ -782,35 +796,50 @@ onUnmounted(() => chartSession.dispose())
         :dual="savedStrategy === 'dual_fusion'" :oscillation="savedStrategy === 'oscillation' || savedStrategy === 'dual_fusion'"
         :track-controls="usingCanonicalChart"
         @close="settingsOpen = false" @reset="resetNewowSettings" />
+      <NewowDetailDialog v-if="settingsOpen && flexibleView && chartStudyContext" :open="settingsOpen" :identity-key="identityKey" title="图表设置" wide @close="settingsOpen = false">
+        <p class="dialog-context">{{ header?.productName ?? routeResult.identity.symbol.toUpperCase() }} · {{ routeResult.identity.frequency }} · {{ flexibleView === 'free' ? '自由看盘' : '火天大有' }}</p>
+        <GenericChartSettings :profile="flexibleView" :settings="preferences[flexibleView]" :macd="chartStudyContext.talibMacd" @update="updateGenericSettings" @toggle-macd="chartStudyContext.toggleMacd()" />
+        <template #footer><div class="dialog-footer"><button type="button" @click="resetGenericSettings">恢复默认</button><button type="button" @click="settingsOpen = false">完成</button></div></template>
+      </NewowDetailDialog>
+      <NewowDetailDialog v-if="sourceOpen" :open="sourceOpen" :identity-key="identityKey" title="行情来源" @close="sourceOpen = false">
+        <dl class="source-facts">
+          <dt>行情来源</dt><dd>{{ chartSourceLabel }}</dd>
+          <dt>物理合约</dt><dd>{{ lastChartBar?.physicalContract ?? routeResult.identity.contract ?? '待核验' }}</dd>
+          <dt>图表周期</dt><dd>{{ routeResult.identity.frequency }}</dd>
+          <dt>图表截止</dt><dd>{{ lastChartBar ? formatBeijingInstant(lastChartBar.time) : '尚无已核验行情' }}</dd>
+          <dt v-if="sourceEvidence">策略来源</dt><dd v-if="sourceEvidence">{{ sourceEvidence.kind === 'formal_archive' ? '盘后归档' : 'Canonical 历史复算' }}</dd>
+          <dt v-if="sourceEvidence">参考截止</dt><dd v-if="sourceEvidence">{{ formatBeijingInstant(sourceEvidence.cutoff) }}</dd>
+          <dt v-if="sourceEvidence">参考版本</dt><dd v-if="sourceEvidence">{{ sourceEvidence.revision }}</dd>
+        </dl>
+      </NewowDetailDialog>
         <ArchivedTradeLocation v-if="route.query.ref_trade" :query="route.query" :identity="routeResult.identity"
           :bars="controller.bars.value" :loading="controller.state.value.loading" @verified="archiveEndpoint = $event" />
         <p v-if="migrationNotice" class="market-detail-page__notice" data-testid="market-detail-migration-notice" role="status">{{ migrationNotice }}</p>
         <NewowMinuteWorkspace v-if="minuteView && minuteIdentity" :identity="minuteIdentity"
           :as-of="historyMode ? historical.window.value?.evidence.cutoff : candidatePreview.enabled ? candidatePreview.asOf : newowHistoricalAsOf" />
         <p v-else-if="minuteView" role="status">{{ historical.error.value ?? '正在核对复算交易日、合约与截止时间…' }}</p>
-        <MarketChartDesk v-if="!route.query.ref_trade || archiveEndpoint" v-show="!minuteView" :fixed-endpoint="!!route.query.ref_trade" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
+        <MarketChartDesk v-if="!route.query.ref_trade || archiveEndpoint" v-show="!minuteView" v-model:favorites="favorites" :inactive="minuteView" :frequencies="isNewowView ? newowOpenFrequencies : undefined" :quotes="historyMode || candidatePreview.enabled ? undefined : detailQuote.items.value" :stale-quotes="detailQuote.stale.value" :fixed-endpoint="!!route.query.ref_trade" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
           :preferences="{ chart: preferences, workstation: workstationLayers, ...(route.query.ref_trade && archiveEndpoint ? { reference_endpoint: archiveEndpoint } : {}) }"
           :free-studies="preferences.free.studies" @toggle-free-study="toggleFreeStudy"
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
           @single="singleChartVisible = $event" @select="selectProduct" @period="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })">
-          <template v-if="isNewowView && newowAfterMarketOnly" #below-tools>
-            <DetailChartToolbar :identity="routeResult.identity" :frequencies="newowOpenFrequencies"
-              :show-reference-prices="!pureNewow" :target-price="toolbarPriceSummary.target?.display_value ?? null"
-              :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null" :status="toolbarPriceStatus"
-              :reference-price-source="toolbarPriceSource"
+          <template #periods="{ quad }">
+            <DetailChartToolbar :identity="routeResult.identity" :disabled="quad" :frequencies="isNewowView ? newowOpenFrequencies : undefined" :show-reference-prices="false"
               @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
+          </template>
+          <template #below-tools="{ quad }">
+            <div v-if="!quad" class="chart-source-bar"><span class="source-dot" aria-hidden="true" /><strong>{{ chartSourceLabel }}</strong>
+              <span v-if="lastChartBar">{{ lastChartBar.physicalContract }} · {{ formatBeijingInstant(lastChartBar.time) }}</span>
+              <span v-if="sourceEvidence && isNewowView">· 策略{{ sourceEvidence.kind === 'formal_archive' ? '盘后归档' : '历史复算' }}</span>
+              <button type="button" @click="sourceOpen = true">来源详情</button>
+            </div>
           </template>
           <template #settings>
             <WorkstationChartSettings v-if="routeResult.identity.view === 'newow' && newowAfterMarketOnly" v-model="workstationLayers" :strategy="savedStrategy" />
-            <fieldset v-else-if="chartStudyContext" class="desk-generic-studies">
-              <legend>Quant Core · 显示设置</legend>
-              <template v-if="flexibleView">
-                <label v-for="id in emaChoices" :key="id"><input type="checkbox" :checked="preferences[flexibleView].optionalEmaIndicators.includes(id)" @change="toggleDeskEma(id)"/>主图 {{ id.replace('_', '').toUpperCase() }}</label>
-              </template>
-              <label v-if="flexibleView === 'free'"><input type="checkbox" :checked="preferences.free.showBoll" @change="updateFreePreferences({ ...preferences.free, showBoll: preferences.free.showBoll ? undefined : true })"/>主图 BOLL (20, 2)</label>
-              <label><input type="checkbox" :checked="chartStudyContext.talibMacd" @change="chartStudyContext.toggleMacd()"/>副图 MACD (12, 26, 9)</label>
-            </fieldset>
+            <GenericChartSettings v-else-if="flexibleView && chartStudyContext" :profile="flexibleView" :settings="preferences[flexibleView]" :macd="chartStudyContext.talibMacd"
+              @update="updateGenericSettings" @toggle-macd="chartStudyContext.toggleMacd()" />
+            <button v-if="flexibleView || newowAfterMarketOnly" type="button" class="settings-link" @click="settingsOpen = true">图表详细设置</button>
           </template>
         <section
           class="market-detail-page__workspace"
@@ -821,27 +850,43 @@ onUnmounted(() => chartSession.dispose())
         >
           <p v-if="controller.state.value.loading && routeResult.identity.view !== 'newow'" class="market-detail-page__loading" role="status">正在加载当前图表…</p>
           <MarketDetailUnavailable
-            v-else-if="routeResult.identity.view !== 'newow' && (controller.state.value.error || !header)"
-            title="行情事实不可用"
+            v-else-if="routeResult.identity.view !== 'newow' && (controller.state.value.error || !header || !chartBars.length)"
+            title="当前窗口缺少可核验的行情"
+            :can-recover="true" recovery-label="重新读取当前窗口" @recover="controller.switchIdentity(routeResult.identity, true)"
             :message="controller.state.value.error || '当前身份没有可用的已完成 Bar。'"
             :can-return-market="true"
             @return-market="goBack"
           />
-          <template v-if="routeResult.identity.view === 'newow' && newowAfterMarketOnly">
-            <div v-if="historyMode && canRecomputeNewow" class="workstation-quick-pane" role="group" aria-label="历史回看">
-              <label>交易日 <input type="date" aria-label="复算交易日" :max="newowRecordingWindow().through"
+          <template v-else-if="routeResult.identity.view === 'newow' && newowAfterMarketOnly">
+            <div v-if="historyMode && canRecomputeNewow" class="workstation-quick-pane history-bar" role="group" aria-label="历史回看">
+              <strong>历史回看</strong><label>交易日 <input type="date" aria-label="复算交易日" :max="newowRecordingWindow().through"
                 :value="routeResult.identity.newowTradingDay ?? historical.window.value?.evidence.trading_day ?? ''"
                 @change="chooseChartSource(true, ($event.target as HTMLInputElement).value)" /></label>
               <button type="button" @click="chooseChartSource(false)">返回最新图表</button>
             </div>
-            <p v-if="historyMode" role="status" data-testid="newow-recompute-source">
+            <p v-if="historyMode && !historical.error.value" role="status" data-testid="newow-recompute-source">
               <template v-if="historical.loading.value">正在核对 Canonical 行情与牛哇复算输入…</template>
-              <template v-else-if="historical.error.value">{{ historical.error.value }}</template>
               <template v-else-if="historical.window.value">Canonical 历史复算 · {{ historical.window.value.evidence.trading_day }} ·
                 {{ historical.window.value.bars.at(-1)?.physicalContract }} · {{ historical.window.value.bars.length }} 根已核验
                 · 输入 {{ historical.window.value.evidence.revision.slice(0, 12) }}</template>
             </p>
-            <MarketKlineStage v-if="!historyMode || historical.window.value" hide-layer-diagnostics
+            <div v-if="!pureNewow && !historyMode" class="chart-context-cards">
+            <NewowPublicStatusPanels v-if="publicStatusChart" :chart="publicStatusChart"
+              :decision="publicStatus.decision.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt" :strategy="savedStrategy" :dominant="publicDual?.dominant"
+              :dominant-ready="!!publicDual" :dominant-as-of="publicStatusChart.meta.as_of" />
+            <p v-else-if="newowFrequencyOpen && !routeResult.identity.newowTest && savedStrategy !== 'main_rise'" role="status">
+              {{ publicStatus.loading.value ? '正在核对周线、日线与60分钟状态…' : '当前快照缺少可核验的跨周期状态。' }}
+            </p>
+              <div v-if="chartPriceSummary.target || chartPriceSummary.absorb" class="chart-price-card"><h3>参考价格</h3><div>目标参考 <b>{{ chartPriceSummary.target?.display_value ?? '—' }}</b></div><div>吸筹参考 <b>{{ chartPriceSummary.absorb?.display_value ?? '—' }}</b></div></div>
+            </div>
+            <ChartBarFacts :bar="lastChartBar" :period="routeResult.identity.frequency" />
+            <MarketDetailUnavailable v-if="historyMode && historical.error.value"
+              title="当前窗口缺少可核验的行情" :message="historical.error.value" :can-recover="true" :can-return-market="false"
+              recovery-label="重新读取当前交易日" @recover="historicalRequest++" />
+            <MarketDetailUnavailable v-else-if="!historyMode && !controller.state.value.loading && !chartBars.length"
+              title="当前窗口缺少可核验的行情" :message="controller.state.value.error || '当前合约和周期没有可用的已完成 K 线。'"
+              :can-recover="true" recovery-label="重新读取当前窗口" @recover="controller.switchIdentity(routeResult.identity, true)" @return-market="goBack" />
+            <MarketKlineStage v-else-if="!historyMode || historical.window.value" hide-layer-diagnostics
               :workstation-panes="pureNewow ? [] : workstationPanes" :workstation-styles="workstationLayers.strokes" :log-price="workstationLayers.logPrice"
               :key="marketAxisKey" :identity-key="marketAxisKey" :bars="chartBars" :mutation="historyMode ? historicalMutation : controller.mutation.value"
               :loading="historyMode ? historical.loading.value : controller.state.value.loading" :error="historyMode ? historical.error.value : controller.state.value.error"
@@ -877,12 +922,6 @@ onUnmounted(() => chartSession.dispose())
                 </div>
               </template>
             </MarketKlineStage>
-            <NewowPublicStatusPanels v-if="publicStatusChart" :chart="publicStatusChart"
-              :decision="publicStatus.decision.value" :observation-at="publicObservationAt" :live-observation="!!publicObservationAt" :strategy="savedStrategy" :dominant="publicDual?.dominant"
-              :dominant-ready="!!publicDual" :dominant-as-of="publicStatusChart.meta.as_of" />
-            <p v-else-if="newowFrequencyOpen && !routeResult.identity.newowTest && savedStrategy !== 'main_rise'" role="status">
-              {{ publicStatus.loading.value ? '正在核对周线、日线与60分钟状态…' : '当前快照缺少可核验的跨周期状态。' }}
-            </p>
             <p v-if="!historyMode && routeResult.identity.newowTest" role="status">此历史策略入口不属于盘后系列。</p>
             <p v-else-if="!newowFrequencyOpen" role="status">当前周期没有牛哇盘后结果，保留行情底图。</p>
             <div v-if="newowFrequencyOpen && !historyMode && (!usingCanonicalChart || marketFoundation)" class="market-detail-page__reference-note">
@@ -921,15 +960,6 @@ onUnmounted(() => chartSession.dispose())
             @analysis-as-of="aiAsOf = $event"
             @select-identity="selectIdentity"
           >
-            <template #chart-frequency>
-              <div class="newow-chart-frequency" role="group" aria-label="图表周期">
-                <button v-for="frequency in newowOpenFrequencies" :key="frequency" type="button"
-                  :class="{ 'is-active': routeResult.identity.frequency === frequency }"
-                  :aria-pressed="routeResult.identity.frequency === frequency"
-                  @click="selectIdentity({ ...routeResult.identity, frequency, focusBarEnd: undefined })"
-                >{{ frequency === '1d' ? '日线' : frequency === '1w' ? '周线' : frequency.replace('m', '分钟') }}</button>
-              </div>
-            </template>
           </NewowProductWorkspace>
           <template v-else-if="routeResult.identity.view === 'newow'">
           <DetailPricePreview :identity="routeResult.identity" :preview="detailPricePreview" :axis-key="marketAxisKey"
@@ -968,11 +998,7 @@ onUnmounted(() => chartSession.dispose())
             @update-preferences="updateFreePreferences"
             @focus-resolved="resolveFocus"
           >
-            <template #chart-toolbar>
-              <DetailChartToolbar :show-reference-prices="toolbarPriceSummary.target?.display_value != null || toolbarPriceSummary.absorb?.display_value != null" :identity="routeResult.identity" :target-price="toolbarPriceSummary.target?.display_value ?? null"
-                :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null" :status="toolbarPriceStatus"
-                @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
-            </template>
+
           </FreeChartWorkspace>
           <HtdyDetailWorkspace
             v-else-if="routeResult.identity.view === 'htdy' && header"
@@ -991,11 +1017,7 @@ onUnmounted(() => chartSession.dispose())
             @update-preferences="updateHtdyPreferences"
             @focus-resolved="resolveFocus"
           >
-            <template #chart-toolbar>
-              <DetailChartToolbar :identity="routeResult.identity" :target-price="toolbarPriceSummary.target?.display_value ?? null"
-                :absorb-price="toolbarPriceSummary.absorb?.display_value ?? null" :status="toolbarPriceStatus"
-                @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
-            </template>
+
           </HtdyDetailWorkspace>
           <MarketChartProgress v-if="!candidatePreview.enabled && !historyMode" :key="identityKey"
             :identity="routeResult.identity" :historical="!!newowHistoricalAsOf" />
@@ -1022,6 +1044,34 @@ onUnmounted(() => chartSession.dispose())
 </template>
 
 <style scoped>
+.workstation-market .ws-quote-band { grid-template-columns: max-content minmax(0,1fr) auto; min-height: 64px; padding: 7px 12px; background: var(--gy-bg-panel); }
+.quote-favorite { background:transparent; border:none; color:var(--gy-text-muted); font-size:21px; cursor:pointer; }
+.quote-favorite[aria-pressed=true] { color:#e6ba74; }
+.quote-pending { display:flex; align-items:center; gap:14px; color:var(--gy-text-muted); font-size:12px; }
+.quote-pending b { color:var(--gy-text-primary); font-size:25px; }
+.history-tool, .chart-source-bar { display:flex; align-items:center; gap:6px; }
+.chart-source-bar { padding:5px 9px; min-height:24px; background:var(--gy-bg-selected); border-bottom:1px solid var(--gy-border); color:var(--gy-text-secondary); font-size:11px; }
+.chart-source-bar strong { font-weight:500; }
+.chart-source-bar button { margin-left:auto; padding:0; color:var(--gy-link); border:0; background:none; cursor:pointer; }
+.source-dot { width:6px; height:6px; border-radius:50%; background:var(--gy-link); }
+.source-facts { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 16px; margin:0; }
+.source-facts dt, .dialog-context { color:var(--gy-text-muted); font-size:12px; }
+.source-facts dd { margin:0; overflow-wrap:anywhere; }
+.dialog-context { margin:0 0 12px; }
+.dialog-footer { display:flex; align-items:center; justify-content:space-between; width:100%; gap:12px; }
+.dialog-footer button, .settings-link { cursor:pointer; padding:5px 10px; border:1px solid var(--gy-border); border-radius:4px; background:var(--gy-bg-panel); color:inherit; }
+.dialog-footer button:last-child { background:var(--gy-accent); color:var(--gy-text-on-accent); }
+.history-bar { align-items:center; background:var(--gy-status-warning-soft); color:var(--gy-status-warning); font-size:12px; }
+.history-bar button { margin-inline-start:auto; }
+.history-bar input { padding:3px 5px; font:inherit; color:var(--gy-text-primary); background:var(--gy-bg-app); border:1px solid var(--gy-border); }
+.chart-context-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); gap:6px; padding:6px; background:var(--gy-bg-app); }
+.chart-context-cards:empty { display:none; }
+.chart-context-cards > :deep(section), .chart-price-card, .chart-context-cards > p { background:var(--gy-bg-panel); border:1px solid var(--gy-border); border-radius:5px; padding:6px 9px; margin:0; min-width:0; }
+.chart-context-cards > p { color:var(--gy-text-muted); font-size:12px; }
+.chart-price-card { display:grid; grid-template-columns:1fr 1fr; gap:4px 8px; font-size:11px; color:var(--gy-text-secondary); }
+.chart-price-card h3 { grid-column:1/-1; font-size:12px; margin:0; color:var(--gy-text-primary); }
+.chart-price-card b { display:block; color:var(--gy-text-primary); font:600 17px var(--gy-font-mono); }
+@media(max-width:650px) { .workstation-market .ws-quote-band { grid-template-columns:minmax(0,1fr) auto; } .ws-quote-band > :deep(.quote-header), .quote-pending { grid-row:2; grid-column:1/-1; } .quote-favorite { grid-row:1; grid-column:2; } }
 .execution-toggle { padding-inline: 8px; white-space: nowrap; }
 .execution-details { padding: 12px; border-top: 1px solid var(--gy-border); }
 .execution-details h2 { margin: 0; font-size: 16px; }

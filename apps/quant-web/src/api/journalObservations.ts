@@ -63,8 +63,8 @@ export async function saveObservation(id: string, input: ObservationInput, png: 
   })
 }
 
-export const listObservations = (anchor: string, period: Period, offset: number, signal: AbortSignal) =>
-  request.get<unknown, { items: ObservationRow[]; next_offset: number | null }>(root, { params: { anchor, period, offset }, signal })
+export const listObservations = (anchor: string, period: Period, offset: number, signal: AbortSignal, product?: string) =>
+  request.get<unknown, { items: ObservationRow[]; next_offset: number | null }>(root, { params: { anchor, period, offset, product }, signal })
 
 export const readObservation = (id: string, signal: AbortSignal) =>
   request.get<unknown, { observation: ObservationInput & { id: string; recorded_at: string } }>(observationPath(id), { signal })

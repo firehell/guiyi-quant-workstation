@@ -128,3 +128,12 @@ def test_feed_rejects_unknown_scope(kwargs):
         read_messages(
             None, since=date(2026, 9, 19), through=date(2026, 9, 19), **kwargs
         )
+
+
+def test_action_is_applied_before_source_limit_and_excludes_hints():
+    factory = saved()
+    args = dict(since=date(2026, 9, 19), through=date(2026, 9, 19), limit=1)
+    page = read_messages(factory, **args, action="BUILD")
+    assert [row["point"]["value"]["kind"] for row in page["items"]] == ["BUILD"]
+    assert page["truncated"] is False
+    assert read_messages(factory, **args, action="CLEAR")["items"] == []

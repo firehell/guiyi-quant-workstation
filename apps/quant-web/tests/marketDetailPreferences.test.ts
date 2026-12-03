@@ -111,3 +111,14 @@ test('TA-Lib MACD preferences round trip without changing another workspace defa
   saveMarketDetailPreferences({ ...defaults, talibMacd: ['subing', 'free', 'free'] }, target)
   assert.deepEqual(loadMarketDetailPreferences(target).talibMacd, ['free', 'subing'])
 })
+
+test('generic chart styles and research overlays round trip only for their selected profile', () => {
+  const target = storage()
+  const preferences = defaultMarketDetailPreferences()
+  const free = { ...preferences.free, logPrice: true as const, showDynamicRange: true as const,
+    strokes: { ema_21: { color: '#3157bd', lineWidth: 3 as const } } }
+  saveMarketDetailPreferences(replaceFreeDetailPreferences(preferences, free), target)
+  const restored = loadMarketDetailPreferences(target)
+  assert.deepEqual(restored.free, free)
+  assert.deepEqual(restored.htdy, preferences.htdy)
+})

@@ -5,6 +5,7 @@ import { useDynamicRange } from '@/composables/useDynamicRange'
 import NewowPublicPatternsPanel from '@/components/market/detail/newow/NewowPublicPatternsPanel.vue'
 import { buildNewowPatternGeometry, type PatternChoice } from '@/utils/newowPatternDisplay'
 import type { NewowProductChartBar } from '@/components/market/detail/newow/newowProductChartPrimitives'
+import ChartBarFacts from '../ChartBarFacts.vue'
 import FreeChartStage from '@/components/market/detail/free/FreeChartStage.vue'
 import { rangeDetectorStatusText } from '@/utils/rangeDetectorStatus'
 import { useRangeDetectorOverlayWarmup } from '@/composables/useRangeDetectorOverlayWarmup'
@@ -59,7 +60,7 @@ const visibleFrom = ref<string | null>(null)
 const rangeCount = ref(0)
 watch(sourceIdentity, () => { visibleFrom.value = null; rangeCount.value = 0 }, { flush: 'sync' })
 const bars = computed(() => props.bars)
-const showDynamicRange = ref(false)
+const showDynamicRange = ref(props.preferences.showDynamicRange === true)
 const showBoll = ref(props.preferences.showBoll === true)
 const dynamicRange = useDynamicRange({ enabled: showDynamicRange, bars,
   canonicalEnd: computed(() => props.canonicalEnd ?? null), identity: sourceIdentity,
@@ -92,15 +93,17 @@ const emaIndicatorControls = [
 const rangeIndicatorLabel = computed(() => rangeState.value === 'loading' ? '箱体识别 · 加载中' : '箱体识别')
 function updatePreferences(identity: MarketDetailIdentity) {
   emit('updatePreferences', {
+    ...props.preferences,
     seriesKind: 'actual_dominant',
     frequency: identity.frequency,
     optionalEmaIndicators: [...optionalEmaIndicators.value],
     showRangeDetector: showRangeDetector.value,
-    ...(showBoll.value ? { showBoll: true } : {}),
+    showDynamicRange: showDynamicRange.value ? true : undefined,
+    showBoll: showBoll.value ? true : undefined,
   })
 }
 
-watch([optionalEmaIndicators, showRangeDetector, showBoll], () => {
+watch([optionalEmaIndicators, showRangeDetector, showBoll, showDynamicRange], () => {
   updatePreferences(props.identity)
   if (!showRangeDetector.value) rangeWarmup.reset()
 }, { deep: true })
@@ -117,6 +120,7 @@ watch(() => props.preferences, (preferences) => {
   if (preferences.showRangeDetector !== showRangeDetector.value) {
     showRangeDetector.value = preferences.showRangeDetector
   }
+  showDynamicRange.value = preferences.showDynamicRange === true
   showBoll.value = preferences.showBoll === true
 }, { deep: true })
 
@@ -202,8 +206,10 @@ function loadEarlier() { void props.loadEarlier() }
         </tbody>
       </table>
     </details>
+    <ChartBarFacts :bar="bars.at(-1)" :period="identity.frequency" />
     <FreeChartStage
       :bars="bars"
+      :log-price="preferences.logPrice" :workstation-styles="preferences.strokes"
       :active-bar="activeBar"
       :dynamic-range="dynamicRange.display.value"
       :pattern-geometry="patternGeometry"

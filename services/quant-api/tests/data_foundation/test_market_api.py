@@ -132,6 +132,8 @@ class FakeResearchService:
                 daily_trend="up",
                 weekly_trend="neutral",
                 position20=Decimal("0.5"),
+                ema21_slope_bps=Decimal("1.25"),
+                daily_range_break="above",
                 distance_to_20d_high=Decimal("-0.1"),
                 distance_to_20d_low=Decimal("0.2"),
                 volume_ratio20=Decimal("2"),
@@ -161,6 +163,8 @@ def test_product_research_api_supports_actual_dominant_and_continuous(monkeypatc
     assert continuous.status_code == 200
     assert actual.json()["symbol"] == "jm"
     assert actual.json()["recent_daily"][0]["close"] == "100"
+    assert actual.json()["ema21_slope_bps"] == "1.25"
+    assert actual.json()["daily_range_break"] == "above"
     assert [item.series_kind.value for item in fake.requests] == ["actual_dominant", "continuous"]
 
 

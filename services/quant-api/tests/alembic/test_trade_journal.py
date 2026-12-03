@@ -450,6 +450,10 @@ def test_independent_chart_capture_image_atomicity_retry_and_review(client, owne
         rows = client.get(BASE + "/observations", params={"anchor": DAY, "period": period}).json()["items"]
         assert [(r["id"], r["physical_contract"], r["frequency"]) for r in rows] == [(str(observation_id), "RB2701", "1m")]
         assert "snapshot" not in rows[0] and "image" not in rows[0]
+    for product, expected in [("RB", [str(observation_id)]), ("CU", [])]:
+        scoped = client.get(BASE + "/observations", params={"anchor": DAY, "product": product})
+        assert scoped.status_code == 200
+        assert [item["id"] for item in scoped.json()["items"]] == expected
     assert client.get(BASE + "/observations", params={"anchor": "2026-12-01"}).json()["items"] == []
     with engine.begin() as conn:
         conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')

@@ -158,7 +158,7 @@ HTTP 409；API 不得泄露内部异常。已分类的指标窗口历史缺失�
 不得从 overview 的参与行情行推导目录，也不得用目录补造缺失行情。消息按需加载且不阻塞市场列表。页面 MUST 保留各资源最后一次成功快照，并把失败单独标识为
 stale/unavailable；它不得由 Runtime heartbeat 推导 overview 状态，也不得由消息空列表推导 Runtime 健康。品种目录只使用上述单一批量目录读取；日周策略事实另外读取只读
 `/api/v1/market/newow/home-cards`，每次请求一个品种、最多两个并发，逐卡显示，不复用详情连接。
-不得发起其他 per-product 行情请求或任何写请求；行情增量
+打开行情总览时，仅选中品种可额外读取物理合约的已完成日线研究与图形。按板块批量读取由用户触发，最多三个并发，可取消；首页不进行数据写入。行情增量
 只允许一个 server 固定 operational Scope 的批量 WebSocket，不复用60个单品种详情连接。
 
 返回首页 SHALL 立即恢复已成功的列表、筛选、排序和滚动位置；有效缓存不得因重新挂载或浏览器重新
@@ -187,10 +187,10 @@ stale/unavailable；它不得由 Runtime heartbeat 推导 overview 状态，也�
 ### Requirement: Market Home uses frozen non-trading visual semantics
 
 共享图标默认色值 SHALL 为上行 `#E63935`、周期同向 `#FF9601`、下行 `#35C759`、中性 `#017AFF`、数据不足
-`#98A2B3`，默认尺寸为 Legend 40px、表格状态 28px、Trend/HTDY micro 24px。白色首页 SHALL 仅在自身根节点将上行设为 `#FF403A`、下行设为 `#22B95D`、中性蓝设为 `#365AF5`、Legend 压缩为28px，保留表格28px与方向 micro 24px；不得改变详情页或全局指标颜色。图标必须有中文可访问语义，
+`#98A2B3`，默认尺寸为 Legend 40px、表格状态 28px、Trend/HTDY micro 24px。深色工作站使用共享的涨跌色和文字状态。图标必须有中文可访问语义，
 generic overview及共享默认图标的业务文案只能使用上行、周期同向、下行、中性、日周未同向、数据不足，不得据此推断交易状态。下文独立身份的Newow策略卡可展示其已验证的页面买入、持股、卖出、空仓状态，不代表账户成交或订单。
 
-日周不同向 SHALL 使用浅灰底分向图标与“日周未同向”可访问语义，不使用无解释横线；数据不足
+日周不同向 SHALL 使用分向图标与“日周未同向”可访问语义，不使用无解释横线；数据不足
 MUST 保持独立图标与状态，不得改写为未同向。PC Web SHALL 使用一致映射。
 
 #### Scenario: A user reads a state icon without color
@@ -201,9 +201,9 @@ MUST 保持独立图标与状态，不得改写为未同向。PC Web SHALL 使�
 
 ### Requirement: Market Home uses approved daily and weekly strategy cards
 
-`/market` SHALL 使用白色全宽布局、市场/消息 Tab、全局品种搜索、期货板块选择、报价和本地排序。
-市场主体显示日周策略卡，替代旧行情表格；不恢复研究观察侧栏或底部移动导航。板块与总数来自
-overview authority，卡片仅为真实参与行情品种生成；目录不得补造缺失报价。卡片标题进入 Newow
+`/market` SHALL 使用深色工作站布局，提供行情总览、市场扫描、合约列表和消息与信号。总览支持品种搜索、板块选择、报价、本地排序及选中品种详情。
+市场扫描按经验证的 rank1 映射读取物理合约，分别呈现映射日与最新已完成日线日期。60m 与周线方向只取截至该日线收盘已完成的 K 线；区间突破将当日收盘与此前 20 根已完成日线的最高、最低比较。点击扫描结果须保持该物理合约和所选周期。
+日周策略摘要在数据源支持时按需展开，卡片只展示真实参与行情品种；目录不得补造缺失报价。卡片标题进入 Newow
 趋势 actual_dominant 1d；各策略图表入口保留自身策略与选定周期。板块按钮换行不得拉伸尾项。
 
 #### Scenario: A user compares independent daily and weekly strategy facts
@@ -216,7 +216,7 @@ overview authority，卡片仅为真实参与行情品种生成；目录不得�
 #### Scenario: A user opens the composite strategy card
 
 - **WHEN** 用户展开已发布的日周策略摘要
-- **THEN** 主卡采用白底圆角、价格标题、信号胶囊、日周说明、空仓/买入/持股/卖出进度与底部控盘/普通参考收益标签
+- **THEN** 主卡采用深色面板、价格标题、信号胶囊、日周说明、空仓/买入/持股/卖出进度与底部控盘/普通参考收益标签
 - **AND** 当前节点使用对应信号色及光环，已过节点为灰色勾选、未来节点为减号，进度蓝线止于当前节点；未知状态不绘制已完成进度
 - **AND** 文案只消费既有综合状态与已绑定的成本/目标/吸筹/确认收盘事实；周线未确认不写成日周共振，缺价格不补造数值
 - **AND** 成本来自有效BUILD时可显示“预估当前…附近可以买入”；没有成本时仅使用既有吸筹参考，不另算价格；卖出状态以确认收盘为观察锚点
