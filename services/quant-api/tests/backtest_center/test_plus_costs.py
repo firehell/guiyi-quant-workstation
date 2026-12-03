@@ -119,6 +119,9 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("PG2701", date(2026, 11, 5), "0.11", "0.14"),
     ("PG2701", date(2026, 11, 6), "0.14", "0.11"),
     ("LH2703", date(2026, 10, 30), "0.08", "0.1"),
+    ("LH2701", date(2026, 11, 23), "0.1", "0.11"),
+    ("LH2701", date(2026, 11, 24), "0.11", "0.1"),
+    ("PG2612", date(2026, 11, 19), "0.11", "0.11"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -130,6 +133,16 @@ def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contr
     costs.verify_unchanged()
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 3),))
+
+
+def test_livestock_outgoing_contract_successor_margin_is_settlement_only():
+    switch = date(2026, 11, 24)
+    successor = date(2026, 11, 25)
+    costs = plus_costs.DatedCosts.load(None, "LH2701", (switch,))
+    assert costs.effective_at_settlement[switch] == successor
+    assert costs.margin_at_settlement[switch]["trading_date"] == successor.isoformat()
+    with pytest.raises(BacktestError, match="PLUS_ONE_LOT_NOT_ADMITTED"):
+        plus_costs.DatedCosts.load(None, "LH2701", (successor,))
 
 
 def test_energy_exchange_costs_keep_ordinary_fee_and_close_today_tiers():
