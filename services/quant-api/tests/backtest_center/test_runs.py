@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 import sqlite3
 import sys
@@ -9,7 +10,7 @@ import pytest
 
 from app.api.backtest_center import router
 from app.backtest_center.contracts import BacktestError
-from app.backtest_center.store import RunStore
+from app.backtest_center.store import RunStore, read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings, Worker
 
 
@@ -125,6 +126,50 @@ def test_research_publication_uses_read_only_verified_snapshot(store, tmp_path):
         reader.research_publication(run_id)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_fill_window_binds_run_contract_and_timestamp(store, client, legacy):
+    run_id = store.submit("fill-window", CONFIG)["run_id"]
+    assert store.claim()["run_id"] == run_id
+    assert store.admit(run_id, SNAPSHOT)
+    native = [
+        {"contract": "FU2603", "native_trade_id": identity, "modeled_fill_at": at, "price": "2701.10"}
+        for identity, at in (
+            ("before", "2026-01-06T09:06:00+08:00"),
+            ("first", "2026-01-06T09:06:00.01+08:00"),
+            ("second", "2026-01-06T01:07:00Z"),
+            ("later", "2026-01-06T09:07:00.01+08:00"),
+        )
+    ]
+    assert store.publish(run_id, {**RESULT, "report": {"native_fills": native}})
+    if legacy:
+        with sqlite3.connect(store.path) as db:
+            db.execute("DROP TABLE bt_native_fills")
+            db.execute("DROP TABLE bt_native_fill_index")
+    endpoint = f"/api/v1/backtests/runs/{run_id}/fills"
+    window = {"contract": "FU2603", "after": "2026-01-06T01:06:00Z", "through": "2026-01-06T09:07:00+08:00"}
+    reply = client.get(endpoint, params={**window, "limit": 1, "offset": 1})
+    assert reply.status_code == 200
+    result = reply.json()
+    assert result["total"] == 2
+    assert result["items"] == [native[2]]
+    assert result["input_sha256"] == SNAPSHOT["input_sha256"]
+    assert result["contract"] == "FU2603" and result["signal_frequency"] == "5m"
+    assert client.get(endpoint, params={**window, "contract": "FU2701"}).status_code == 409
+    assert client.get(endpoint, params={**window, "through": window["after"]}).status_code == 422
+    assert client.get(endpoint, params={**window, "after": "2026-01-06T01:06:00"}).status_code == 422
+    if not legacy:
+        with sqlite3.connect(store.path) as db:
+            db.execute("UPDATE bt_native_fills SET at='2026-02-01T01:06:00.010000+00:00' WHERE fill_id='first'")
+        reply = client.get(endpoint, params=window)
+        assert reply.status_code == 409
+        assert reply.json()["detail"]["code"] == "BACKTEST_NATIVE_FILL_INDEX_INVALID"
+        with sqlite3.connect(store.path) as db:
+            db.execute("DELETE FROM bt_native_fills WHERE fill_id='first'")
+        reply = client.get(endpoint, params=window)
+        assert reply.status_code == 409
+        assert reply.json()["detail"]["code"] == "BACKTEST_NATIVE_FILL_INDEX_INVALID"
+
+
 def test_cancel_publish_and_restart_readback(store):
     first = store.submit("first", CONFIG)["run_id"]
     second = store.submit("after", CONFIG)["run_id"]
@@ -170,7 +215,12 @@ def test_publication_is_all_or_nothing_and_no_redispatch_after_unknown(store, mo
 
 
 def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store):
-    assert len(client.get("/api/v1/backtests/eligibility").json()["items"]) == 6
+    items = client.get("/api/v1/backtests/eligibility").json()["items"]
+    assert len({item["strategy_id"] for item in items}) == 7
+    assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
+            if x["strategy_id"] == "bd_dual_tranche"] == [
+                ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),
+            ]
     assert client.put("/api/v1/backtests/templates/fu", json={"name": "原", "config": CONFIG},
                       headers={"Origin": "http://127.0.0.1:5175"}).status_code == 200
     original = client.post("/api/v1/backtests/runs", json={"config": CONFIG, "request_key": "first"}).json()
@@ -245,7 +295,7 @@ serialized = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
 }}))
 """)
     monkeypatch.setattr("app.backtest_center.worker._ENTRY", entry)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     worker = Worker(Settings(store.path, Path(sys.executable), tmp_path), store)
     store.submit("process", CONFIG)
     run = store.claim()
@@ -272,6 +322,53 @@ def test_delay_parameter_is_named_and_bounded(client, store):
     assert admission_code(unsupported) == "STRATEGY_PARAMETERS_UNSUPPORTED"
 
 
+def test_bd_config_pins_strategy_scope_and_rejects_incremental(client):
+    from app.backtest_center.contracts import RunConfig, admission_code
+
+    config = dict(CONFIG, strategy_id="bd_dual_tranche", product="i", contract="I2605", signal_frequency="30m")
+    response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": "bd-independent"})
+    assert response.status_code == 202
+    run = response.json()
+    assert run["config"]["formula_version"] == "bd_dual_tranche_30m_v1"
+    assert run["config"]["profile_id"] == "bd_lecture_research_v1"
+    assert admission_code(RunConfig.model_validate(config)) == "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
+    assert admission_code(RunConfig.model_validate(dict(config, product="rb", contract="RB2605"))) is None
+    assert admission_code(RunConfig.model_validate(dict(config, product="ur", contract="UR2605"))) is None
+    for override, diagnostic in (
+        ({"signal_frequency": "5m"}, "STRATEGY_COMBINATION_UNVERIFIED"),
+        ({"product": "fu", "contract": "FU2603"}, "STRATEGY_COMBINATION_UNVERIFIED"),
+        ({"profile_id": "unverified"}, "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"),
+        ({"parameters": {"execution_delay_minutes": 1}}, "STRATEGY_PARAMETERS_UNSUPPORTED"),
+    ):
+        assert admission_code(RunConfig.model_validate({**config, **override})) == diagnostic
+    error = client.post(f"/api/v1/backtests/runs/{run['run_id']}/extend",
+                        json={"end": "2026-01-10", "request_key": "bd-extend"})
+    assert error.json()["detail"]["code"] == "BD_INCREMENTAL_UNSUPPORTED"
+
+
+def test_bd_rollover_requires_every_open_lot_to_reconcile():
+    from app.backtest_center.codec import digest
+    from app.backtest_center.contracts import BD_EXECUTION_POLICY
+    from app.backtest_center.worker import _interruption
+
+    marked_at = "2026-05-15T15:30:00+08:00"
+    entered = "2026-05-14T10:01:00+08:00"
+    snapshot = {"execution_policy": BD_EXECUTION_POLICY, "physical_contract": "RB2605",
+                "contract_expiry": "2026-05-15", "evaluation_trading_days": ["2026-05-15"], "contract_multiplier": 10}
+    lot = {"contract": "RB2605", "direction": "SHORT", "mark_price": "3000", "marked_at": marked_at,
+           "status": "OPEN", "entry_at": entered, "sleeve": "core", "quantity": 2, "entry_price": "3001",
+           "unrealized_pnl": "20", "native_entry_id": "a"}
+    other = {**lot, "native_entry_id": "b", "sleeve": "tactical", "quantity": 1, "entry_price": "3002"}
+    evidence = {"status": "ROLLOVER_INTERRUPTED", "contract": "RB2605", "trading_day": "2026-05-15",
+                "mark_price": "3000", "marked_at": marked_at, "quantity": 3, "direction": "SHORT", "entry_at": entered,
+                "entry_price": "3001.33333333", "unrealized_pnl": "40", "lots": [lot, other]}
+    message = {"run_id": "x", "snapshot_sha256": digest(snapshot), "interruption": evidence}
+    assert _interruption(message, "x", snapshot) == evidence
+    other["native_entry_id"] = "a"
+    with pytest.raises(BacktestError, match="BACKTEST_INTERRUPTION_EVIDENCE_INVALID"):
+        _interruption(message, "x", snapshot)
+
+
 def test_performance_filter_orders_exact_positive_returns_with_closed_trades(store):
     for index, (net, count) in enumerate((
         ("0.100000000000000000001", 1), ("0.100000000000000000002", 2),
@@ -290,7 +387,7 @@ def test_performance_filter_orders_exact_positive_returns_with_closed_trades(sto
 
 def test_changed_submitted_bundle_is_fenced_before_starting_a_process(tmp_path, monkeypatch):
     settings = Settings(tmp_path / "ledger.db", Path(sys.executable), tmp_path)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     store = RunStore(settings.path, settings.submission)
     store.submit("before-updated-bundle", CONFIG)
     (tmp_path / "trading_dates.npy").touch()
@@ -310,7 +407,7 @@ while True:
     time.sleep(.05)
 """)
     monkeypatch.setattr("app.backtest_center.worker._ENTRY", entry)
-    monkeypatch.setattr(Settings, "code_identity", lambda _: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
+    monkeypatch.setattr(Settings, "code_identity", lambda _, strategy_id: {"code_revision": "c" * 40, "code_sha256": "d" * 64})
     worker = Worker(Settings(store.path, Path(sys.executable), tmp_path), store)
     identifier = store.submit("cancel-real-subprocess", CONFIG)["run_id"]
     worker.start()
@@ -479,6 +576,97 @@ def test_replay_refuses_unbound_chart_and_preserves_the_archived_trade(client, s
     assert replay["trade"] == TRADE and not replay["available"] and not replay["bars"] and not replay["markers"]
     assert replay["reason"] == ("RUN_CHART_EVIDENCE_MISMATCH" if failure in ("other-input", "bad-result-hash")
                                 else "RUN_CHART_WINDOW_UNAVAILABLE")
+
+
+def test_rollover_publication_is_bound_to_each_physical_contract_and_settlement(store, client):
+    from app.backtest_center.rollover_trial import POLICY, settlement_attribution
+
+    old, new = "FU2603", "FU2604"
+    first, second = "2026-01-06", "2026-01-07"
+    snapshot = {**SNAPSHOT, "physical_contract": old, "rollover_policy": POLICY,
+                "physical_contracts": [old, new], "contract_segments": [
+                    {"contract": old, "start": first, "end": first},
+                    {"contract": new, "start": second, "end": second},
+                ]}
+
+    def fill(contract, identity, day, clock, price, effect, side):
+        return {"contract": contract, "native_trade_id": identity, "trading_day": day,
+                "modeled_fill_at": f"{day}T{clock}:00+08:00", "quantity": 1,
+                "position_effect": effect, "price": price, "side": side, "fee": "1"}
+
+    def bar(contract, day, clock, price):
+        return {"contract": contract, "trading_day": day, "at": f"{day}T{clock}:00+08:00",
+                **dict.fromkeys(("open", "high", "low", "close"), price)}
+
+    def settlement(day, contract, equity, marks, fills, previous_positions, positions):
+        settlement_attribution(marks, fills, previous_positions)
+        return {"trading_day": day, "at": f"{day}T15:00:00+08:00", "contract": contract,
+                "settlement_price": next(mark["settlement"] for mark in marks if mark["contract"] == contract),
+                "marks": marks, "positions": positions,
+                "after": {"native_equity": {"repr": equity}, "native_position": positions}}
+
+    old_entry = fill(old, "old-build", first, "09:06", "100", "OPEN", "BUY")
+    old_close = fill(old, "old-close", second, "09:06", "104", "CLOSE", "SELL")
+    new_entry = fill(new, "new-build", second, "09:11", "200", "OPEN", "BUY")
+    old_close.update(role="ROLL_CLOSE_OLD", native_fill_at=f"{second}T09:07:00+08:00",
+                     positions_before={old: 1}, positions_after={})
+    new_entry.update(role="ROLL_OPEN_NEW", native_fill_at=f"{second}T09:12:00+08:00",
+                     signal_available_at=f"{second}T09:10:02+08:00", positions_before={}, positions_after={new: 1})
+    switches = [{"old_contract": old, "new_contract": new, "trading_day": second,
+                 "old_close": old_close, "new_entry": new_entry, "switch_at": f"{second}T09:00:00+08:00",
+                 "old_flat_at": old_close["native_fill_at"], "outcome": "REOPENED"}]
+    marks = [{"contract": old, "settlement": "105", "previous_settlement": "102", "quantity": 0},
+             {"contract": new, "settlement": "203", "previous_settlement": "199", "quantity": 1}]
+    report = {"native_fills": [old_entry, old_close, new_entry], "rollovers": switches,
+              "native_analysis_source": "rqalpha-plus/sys_analyser", "evaluation_initial_equity": "100000",
+              "native_settlements": [
+                  settlement(first, old, "100019", [{"contract": old, "settlement": "102",
+                             "previous_settlement": "98", "quantity": 1}], [old_entry], {}, {old: 1}),
+                  settlement(second, new, "100067", marks, [old_close, new_entry], {old: 1}, {new: 1}),
+              ]}
+    old_trade = {"trade_id": "old-trade", "contract": old, "status": "CLOSED", "native_entry_id": "old-build",
+                 "native_exit_id": "old-close", "entry_at": old_entry["modeled_fill_at"],
+                 "exit_at": old_close["modeled_fill_at"]}
+    new_trade = {"trade_id": "new-trade", "contract": new, "status": "OPEN", "native_entry_id": "new-build",
+                 "entry_at": new_entry["modeled_fill_at"], "marked_at": f"{second}T15:00:00+08:00"}
+    result = {"summary": {"rollovers": switches}, "report": report, "trades": [old_trade, new_trade], "markers": [],
+              "equity": [{"trading_day": day, "at": f"{day}T15:00:00+08:00", "equity": equity, "drawdown": "0"}
+                         for day, equity in ((first, "100019"), (second, "100067"))],
+              "bars": [bar(old, first, "09:10", "101"), bar(old, second, "09:10", "104"),
+                       bar(new, second, "09:15", "201"), bar(new, second, "15:00", "203")]}
+    run_id = store.submit("rollover-publication", CONFIG)["run_id"]
+    assert store.claim()["run_id"] == run_id
+    assert store.admit(run_id, snapshot)
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        store.publish(run_id, {**result, "trades": [{**old_trade, "native_exit_id": "new-build"}, new_trade]})
+    too_early = {**new_entry, "signal_available_at": old_close["native_fill_at"]}
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        store.publish(run_id, {**result, "report": {**report, "native_fills": [old_entry, old_close, too_early],
+                                                  "rollovers": [{**switches[0], "new_entry": too_early}]}})
+    assert store.get(run_id)["status"] == "RUNNING"
+    assert store.publish(run_id, result)
+    endpoint = f"/api/v1/backtests/runs/{run_id}"
+
+    for trade in (old_trade, new_trade):
+        replay = client.get(f"{endpoint}/replay/{trade['trade_id']}").json()
+        assert replay["available"] and replay["contract"] == trade["contract"]
+        assert {row["contract"] for row in replay["bars"] + replay["native_fills"]} == {trade["contract"]}
+
+    reply = client.get(f"{endpoint}/settlements/{second}")
+    assert reply.status_code == 200
+    day = reply.json()
+    assert day["change"] == "48" and day["fees"] == "2" and day["contract"] == new
+    assert [mark["net"] for mark in day["settlement"]["marks"]] == ["19.00000000", "29.00000000"]
+    assert day["trade_links"] == {"old-close": old_trade, "new-build": new_trade}
+    assert day["bars_by_contract"] == {old: [result["bars"][1]], new: result["bars"][2:]}
+
+    window = {"after": f"{second}T09:00:00+08:00", "through": f"{second}T10:00:00+08:00"}
+    assert client.get(f"{endpoint}/fills", params={**window, "contract": new}).json()["items"] == [new_entry]
+    assert client.get(f"{endpoint}/fills", params={**window, "contract": "FU2605"}).status_code == 409
+    assert read_published_runs(store.path, date.fromisoformat(second), new) == [(run_id, "newow_trend")]
+    assert read_published_runs(store.path, date.fromisoformat(first), new) == []
+    assert read_published_trades(store.path, run_id, date.fromisoformat(second), None, contract=new) == [new_trade]
+    assert read_published_trades(store.path, run_id, date.fromisoformat(second), None, contract=old) == []
 
 
 def test_single_physical_run_rejects_a_self_consistent_foreign_trade_and_chart(client, store):

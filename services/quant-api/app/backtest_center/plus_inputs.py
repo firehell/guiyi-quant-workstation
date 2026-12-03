@@ -1,23 +1,30 @@
 """Read-only admission for the pinned Plus HDF5 futures bundle."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from hashlib import file_digest, sha256
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-import re
 from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
+from . import ec_transition
+from .execution_ticks import CHANGES, execution_tick
 from .plus_costs import RESEARCH_PROFILE
+from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
+from .native_strategy import strategy_for
+from .verified_physical_close import (
+    CARRY_SHA256, DELIVERY_SHA256, confirmed_delivery_settlement, confirmed_physical_close, confirmed_zero_carry,
+)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 MINUTE = timedelta(minutes=1)
 ENGINE_DEPENDENCIES = {"rqalpha-plus": "4.5.0", "rqalpha": "6.3.0", "rqalpha-mod-ricequant-data": "2.6.3"}
 BASE_FILES = ("instruments.pk", "trading_dates.npy", "future_info.json", "futures.h5", "yield_curve.h5")
 DAY_SESSIONS = ((time(9), time(10, 15)), (time(10, 30), time(11, 30)), (time(13, 30), time(15)))
+NIGHT_AND_DAY_SESSIONS = ((time(21), time(23)), *DAY_SESSIONS)
 
 
 def engine_versions() -> dict[str, str]:
@@ -54,6 +61,13 @@ class NativeConfig:
     slippage_ticks: int
     sample_type: str
     execution_delay_minutes: int = 0
+    signal_frequency: str = "5m"
+    strategy_id: str = "newow_trend"
+    signal_publications: tuple[dict, ...] = ()
+
+    @property
+    def product(self) -> str:
+        return self.contract[:-4].lower()
 
     @classmethod
     def from_effective(cls, raw: dict) -> NativeConfig:
@@ -62,10 +76,11 @@ class NativeConfig:
         parameters = raw["parameters"]
         delay = finite(parameters.get("execution_delay_minutes", 0))
         if (
-            not re.fullmatch(r"FU[0-9]{2}(?:0[1-9]|1[0-2])", contract)
-            or not dates[0] < dates[1] <= dates[2] or (dates[2] - dates[0]).days > 730
-            or raw["strategy_id"] != "newow_trend" or raw["contract_selection"] != "physical"
-            or raw["signal_frequency"] != "5m" or raw["execution_frequency"] != "1m"
+            not physical_contract(raw.get("product", contract[:-4].lower()), contract)
+            or not dates[0] < dates[1] <= dates[2]
+            or not supported_history_window(*dates, raw["signal_frequency"])
+            or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
+            or not strategy_for(raw["strategy_id"]).selects(raw["signal_frequency"]) or raw["execution_frequency"] != "1m"
             or raw["rollover_policy"] != "interrupt" or raw["benchmark"] != "cash"
             or parameters.keys() - {"execution_delay_minutes"} or delay > 3 or delay != int(delay)
         ):
@@ -75,7 +90,8 @@ class NativeConfig:
         slippage = raw["slippage_ticks"]
         if not 1 <= capital <= 1_000_000_000 or commission > 10 or type(slippage) is not int or not 0 <= slippage <= 20:
             raise BacktestError("PLUS_NATIVE_CONFIG_NOT_ADMITTED")
-        return cls(contract, *dates, capital, commission, slippage, raw["sample_type"], int(delay))
+        return cls(contract, *dates, capital, commission, slippage, raw["sample_type"], int(delay),
+                   raw["signal_frequency"], raw["strategy_id"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +115,8 @@ class Minute:
     close: Decimal
     volume: int
     turnover: Decimal
-    open_interest: int
+    open_interest: int | None
+    native_volume: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +127,14 @@ class Day:
     settlement: Decimal
     previous_settlement: Decimal
     last_close: Decimal
+    minute_close: Decimal | None = None
+    intraday_margin_reference: Decimal | None = None
+    verified_carry_price: Decimal | None = None
+    delivery_settlement: bool = False
+
+    @property
+    def pre_settlement_close(self) -> Decimal:
+        return self.last_close if self.minute_close is None else self.minute_close
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +152,7 @@ class InputSlice:
     prefix_by_day: dict[date, str]
 
     def snapshot(self) -> dict:
-        return {
+        value = {
             "data_revision": self.dataset_revision,
             "input_sha256": self.slice_hash,
             "engine": {"name": "rqalpha-plus", "version": self.compatibility["rqalpha-plus"],
@@ -137,6 +162,14 @@ class InputSlice:
             "data_source": "rqalpha_plus_local_bundle",
             "data_files": dict(zip((*BASE_FILES, self.paths[-1].name), self.file_hashes, strict=True)),
         }
+        if self.ec_transition_identity:
+            value["ec_transition"] = self.ec_transition_identity
+        return value
+
+    @property
+    def ec_transition_identity(self) -> list[dict]:
+        contract = self.paths[-1].stem
+        return [item for day in self.days if (item := ec_transition.identity(contract, day)) is not None]
 
     def verify_unchanged(self) -> None:
         hashes = tuple(_hash(path) for path in self.paths)
@@ -175,27 +208,55 @@ def _calendar_days(path: Path, start: date, end: date, np) -> tuple[tuple[date, 
     return tuple((day, previous) for previous, day in zip(calendar, calendar[1:]) if start <= day <= end)
 
 
-def _sessions(day: date, previous: date) -> tuple[Session, ...]:
+def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
+    product = contract.rstrip("0123456789")
+    if spec := GUIDED_PRODUCTS.get(product.lower()):
+        return DAY_SESSIONS if spec.night_close is None else ((time(21), spec.night_close), *DAY_SESSIONS)
+    if product == "I":
+        return NIGHT_AND_DAY_SESSIONS
+    raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
+
+
+def _sessions(day: date, previous: date, windows=NIGHT_AND_DAY_SESSIONS) -> tuple[Session, ...]:
     # A normal Friday night belongs to Monday. No night session is attached
     # across a statutory interruption with an intervening closed weekday.
     next_weekday = previous + timedelta(days=1)
     while next_weekday.weekday() > 4:
         next_weekday += timedelta(days=1)
     clock = SHANGHAI
-    night = (Session(day, datetime.combine(previous, time(21), clock),
-                     datetime.combine(previous, time(23), clock)),) if next_weekday == day else ()
-    return night + tuple(
-        Session(day, datetime.combine(day, opening, clock), datetime.combine(day, closing, clock))
-        for opening, closing in DAY_SESSIONS
-    )
+    result = []
+    for opening, closing in windows:
+        calendar_day = day
+        if opening >= time(21):
+            if next_weekday != day:
+                continue
+            calendar_day = previous
+        closing_day = calendar_day + timedelta(days=closing < opening)
+        result.append(Session(day, datetime.combine(calendar_day, opening, clock),
+                              datetime.combine(closing_day, closing, clock)))
+    return tuple(result)
 
 
-def _cash_day(day: date, row) -> Day:
+def native_trading_hours(contract: str) -> tuple[tuple[time, time], ...]:
+    ranges = []
+    for opening, closing in session_windows(contract):
+        first_bar = time(opening.hour, opening.minute + 1)
+        # RQAlpha exposes civil-day pieces for sessions that cross midnight.
+        if closing < opening:
+            ranges.extend(((first_bar, time(23, 59)), (time(0), closing)))
+        else:
+            ranges.append((first_bar, closing))
+    return tuple(ranges)
+
+
+def _cash_day(day: date, row, *, delivery=False) -> Day:
     result = Day(day, *(finite(row[key], positive=True)
-                       for key in ("limit_up", "limit_down", "settlement", "prev_settlement", "close")))
-    if not result.limit_down <= result.settlement <= result.limit_up or not (
-        result.limit_down <= result.last_close <= result.limit_up
-    ) or result.limit_down >= result.limit_up:
+                       for key in ("limit_up", "limit_down", "settlement", "prev_settlement", "close")),
+                 delivery_settlement=delivery)
+    if result.limit_down >= result.limit_up or (not delivery and (
+        not result.limit_down <= result.settlement <= result.limit_up
+        or not result.limit_down <= result.last_close <= result.limit_up
+    )):
         raise BacktestError("PLUS_DAILY_TRADING_FACTS_INVALID")
     return result
 
@@ -215,13 +276,50 @@ def _validate_minute_identity(expected: datetime, indexed_day: date, row) -> Non
         raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
 
 
-def _minute(expected: datetime, session: Session, row, daily: Day) -> Minute:
-    _validate_minute_identity(expected, session.day, row)
+def _verified_minute_prices(row, daily: Day, carry: Decimal | None) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     o, h, low, c = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
     if not daily.limit_down <= low <= min(o, c) <= max(o, c) <= h <= daily.limit_up:
-        raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
-    return Minute(expected, session, o, h, low, c, _volume(row["volume"]),
-                  finite(row["total_turnover"]), _volume(row["open_interest"]))
+        if not (carry is not None and o == h == low == c == carry
+                and _volume(row["volume"]) == 0 and finite(row["total_turnover"]) == 0):
+            raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
+    return o, h, low, c
+
+
+def _minute(expected: datetime, session: Session, row, daily: Day, carry: Decimal | None = None,
+            *, settlement_only: bool = False) -> Minute:
+    _validate_minute_identity(expected, session.day, row)
+    o, h, low, c = _verified_minute_prices(row, daily, carry)
+    volume, turnover = _volume(row["volume"]), finite(row["total_turnover"])
+    open_interest = _volume(row["open_interest"])
+    return Minute(expected, session, o, h, low, c, 0 if settlement_only else volume,
+                  Decimal(0) if settlement_only else turnover, None if settlement_only else open_interest,
+                  native_volume=volume if settlement_only else None)
+
+
+def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows, *,
+                        contract=None, carry: Decimal | None = None, delivery=None) -> str | None:
+    if delivery is not None:
+        if last_minute_close != Decimal(delivery["physical_mark"]) or daily.settlement != Decimal(delivery["delivery_settlement"]):
+            raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+        return DELIVERY_SHA256
+    if contract is not None:
+        certified = confirmed_physical_close(contract, daily, daily_row, minute_rows, last_minute_close)
+        if certified is not None:
+            return certified
+    if last_minute_close == daily.last_close:
+        return None
+    previous_close = finite(daily_row["prev_close"], positive=True)
+    # A no-trade day can carry the previous close in minutes and the previous
+    # settlement in D1 close. The current settlement keeps its own value.
+    expected_carry = previous_close if carry is None else carry
+    close_reference = daily.previous_settlement if carry is None else daily.settlement
+    if (daily.last_close != close_reference or last_minute_close != expected_carry
+            or _volume(daily_row["volume"]) or finite(daily_row["total_turnover"])
+            or any(_volume(row["volume"]) or finite(row["total_turnover"])
+                   or any(finite(row[field], positive=True) != expected_carry
+                          for field in ("open", "high", "low", "close")) for row in minute_rows)):
+        raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+    return None
 
 
 def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
@@ -244,7 +342,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
         dates = _calendar_days(paths[1], config.warmup_start, config.end, np)
         if not dates or not dates[0][0] < config.start <= dates[-1][0]:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
-        sessions_by_day = {day: _sessions(day, previous) for day, previous in dates}
+        windows = session_windows(config.contract)
+        sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
         days = {}
         minutes = {}
         selection_hash = sha256()
@@ -270,26 +369,54 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 if day not in positions:
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 daily_record = daily_by_day[day]
-                daily_fact = _cash_day(day, daily_record)
-                if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
-                    raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
-                days[day] = daily_fact
                 position = positions[day]
                 opening = int(index[position]["line_no"])
                 closing = int(index[position + 1]["line_no"]) if position + 1 < len(index) else len(values)
                 if not 0 <= opening < closing <= len(values):
                     raise BacktestError("PLUS_NATIVE_MINUTE_INDEX_INVALID")
                 rows = values[opening:closing]
+                delivery = confirmed_delivery_settlement(config.contract, day, daily_record, rows)
+                daily_fact = _cash_day(day, daily_record, delivery=delivery is not None)
+                if config.product == "ec":
+                    daily_fact = ec_transition.project_day(config.contract, daily_fact)
+                if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
+                    raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
                 coverage = tuple((session, stamp) for session in sessions for stamp in session.minute_ends())
                 if len(coverage) != len(rows):
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+                carry = confirmed_zero_carry(config.contract, daily_fact, daily_record, rows)
+                settlement_rows = frozenset() if delivery is None else frozenset(delivery["excluded_settlement_rows"])
+                tick = execution_tick(config.product, day)
                 for (session, stamp), row in zip(coverage, rows, strict=True):
-                    minutes[stamp] = _minute(stamp, session, row, daily_fact)
-                if minutes[sessions[-1].end].close != daily_fact.last_close:
-                    raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+                    minute = _minute(stamp, session, row, daily_fact, carry,
+                                     settlement_only=int(row["datetime"]) in settlement_rows)
+                    if any(price % tick for price in (minute.open, minute.high, minute.low, minute.close)):
+                        raise BacktestError("PLUS_INPUT_PRICE_OFF_TICK_GRID")
+                    minutes[stamp] = minute
+                final_minute_close = minutes[sessions[-1].end].close
+                physical_close = _verify_dated_close(
+                    final_minute_close, daily_fact, daily_record, rows, contract=config.contract, carry=carry,
+                    delivery=delivery,
+                )
+                days[day] = replace(daily_fact, minute_close=final_minute_close, verified_carry_price=carry)
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())
+                if physical_close is not None:
+                    selection_hash.update(physical_close.encode())
+                    prefix.update(physical_close.encode())
+                if carry is not None:
+                    selection_hash.update(CARRY_SHA256.encode())
+                    prefix.update(CARRY_SHA256.encode())
+                if bridge := ec_transition.identity(config.contract, day):
+                    auxiliary = (bridge["policy"] + bridge["official_daily_sha256"]
+                                 + bridge["observed_and_economic_values_sha256"]).encode()
+                    selection_hash.update(auxiliary)
+                    prefix.update(auxiliary)
+                if config.product in CHANGES:
+                    dated_tick = f"tick={tick}\n".encode()
+                    selection_hash.update(dated_tick)
+                    prefix.update(dated_tick)
                 for session in sessions:
                     prefix.update(session.start.isoformat().encode())
                     prefix.update(session.end.isoformat().encode())

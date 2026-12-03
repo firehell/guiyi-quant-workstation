@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.backtest_center.codec import encode
-from app.backtest_center.contracts import BacktestError, RunConfig
+from app.backtest_center.contracts import BacktestError, Key, RunConfig
 from app.backtest_center.plus_reconcile import ACCOUNT_BINARY_TOLERANCE
 
 Axis = Literal["parameters", "strategy", "product", "frequency", "commission", "slippage"]
@@ -85,9 +85,14 @@ class ExperimentRequest(BaseModel):
     configs: Annotated[list[RunConfig], Field(min_length=2, max_length=12)]
     metric: Metric = "net_return"
     folds: Annotated[list[FoldConfig], Field(max_length=8)] = Field(default_factory=list)
+    baseline_run_id: Key | None = None
 
     @model_validator(mode="after")
     def budget_and_order(self):
+        if self.baseline_run_id is not None and (
+            self.kind != "comparison" or self.axes not in (["parameters"], ["slippage"]) or len(self.configs) != 2
+        ):
+            raise ValueError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         low, high = {"comparison": (0, 0), "oos": (1, 1), "walk_forward": (2, 8)}[self.kind]
         if not low <= len(self.folds) <= high or len(self.axes) != len(set(self.axes)):
             raise ValueError("EXPERIMENT_PLAN_INVALID")
@@ -156,15 +161,19 @@ def validate_experiment_windows(request: ExperimentRequest) -> None:
 def _initial(request: ExperimentRequest) -> dict:
     validate_experiment_windows(request)
     definition = request.model_dump(mode="json", exclude={"request_key"})
+    if definition["baseline_run_id"] is None:
+        definition.pop("baseline_run_id")
     definition["tie_break"] = "submitted_candidate_order"
     experiment_id = uuid4().hex
     members = []
     folds = []
     if request.kind == "comparison":
         for candidate, config in enumerate(definition["configs"], 1):
-            members.append(
-                _member(experiment_id, {**config, "sample_type": "experiment"}, phase="comparison", candidate=candidate)
-            )
+            baseline = request.baseline_run_id if candidate == 1 else None
+            comparison_config = config if baseline else {**config, "sample_type": "experiment"}
+            member = _member(experiment_id, comparison_config, phase="comparison", candidate=candidate)
+            member["run_id"] = baseline
+            members.append(member)
     else:
         for number, fold in enumerate(definition["folds"], 1):
             fold_members = [
@@ -220,6 +229,18 @@ def create_experiment(store, request: ExperimentRequest) -> dict:
             if original["definition"] != state["definition"]:
                 raise BacktestError("EXPERIMENT_REQUEST_KEY_CONFLICT")
             return original
+        if request.baseline_run_id is not None:
+            baseline, variant = request.configs
+            allowed_fields = AXIS_FIELDS[request.axes[0]]
+            if (baseline.sample_type != "historical" or variant.sample_type != "historical"
+                    or baseline.model_dump(exclude=allowed_fields) != variant.model_dump(exclude=allowed_fields)):
+                raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
+            member = state["members"][0]
+            _observe(store, member)
+            if member["diagnostic"] == "BACKTEST_RESULT_DIGEST_MISMATCH":
+                raise BacktestError(member["diagnostic"])
+            if member["status"] != "SUCCEEDED":
+                raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         count = db.execute("SELECT COUNT(*) FROM experiments WHERE status IN ('QUEUED', 'RUNNING')").fetchone()[0]
         if count >= MAX_ACTIVE_EXPERIMENTS:
             raise BacktestError("EXPERIMENT_QUEUE_FULL")
@@ -386,24 +407,26 @@ def _contract_digest(member: dict) -> str | None:
 
 
 def _observe(store, member):
-    run = store.get(member["run_id"])
-    if run is None:
-        member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_RUN_UNREADABLE")
-        return
-    member.update(status=run["status"], diagnostic=run.get("diagnostic"))
-    if run["status"] != "SUCCEEDED":
-        return
-    member["snapshot"] = run.get("snapshot")
     try:
-        if any(run["config"].get(key) != value for key, value in member["research_config"].items()):
+        run = store.get(member["run_id"])
+        if run is None:
+            member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_RUN_UNREADABLE")
+            return
+        member.update(status=run["status"], diagnostic=run.get("diagnostic"))
+        if run["status"] != "SUCCEEDED":
+            return
+        result = store.research_publication(member["run_id"])
+        member["snapshot"] = result["snapshot"]
+        if member["snapshot"].get("rollover_policy"):
+            raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
+        if any(result["config"].get(key) != value for key, value in member["research_config"].items()):
             raise ValueError("EVALUATION_CONFIGURATION_MISMATCH")
         if not _contract_digest(member) or not all(
             member["snapshot"].get(key)
             for key in ("data_revision", "input_sha256", "engine", "code_revision", "code_sha256", "execution_policy")
         ):
             raise ValueError("EVALUATION_IDENTITY_UNPROVEN")
-        result = store.result(member["run_id"])
-        metrics = _statistics(_curve(run, result))
+        metrics = _statistics(_curve(result, result))
         report = result["report"]
         position = report["terminal_position"]
         if position is not None and (
@@ -417,18 +440,26 @@ def _observe(store, member):
         member["metrics"] = metrics
         member["first_evaluation_session_open"] = report["first_evaluation_session_open"]
         member["terminal_position"] = position
+    except BacktestError as exc:
+        member.update(status="INSUFFICIENT", diagnostic=exc.code)
+    except json.JSONDecodeError:
+        member.update(status="INSUFFICIENT", diagnostic="BACKTEST_RESULT_DIGEST_MISMATCH")
     except (DecimalException, KeyError, TypeError, ValueError, AttributeError):
         member.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_EVALUATION_FACTS_INSUFFICIENT")
 
 
-def _differences(members: list[dict], axes: list[Axis]) -> list[str]:
+def _differences(members: list[dict], axes: list[Axis], *, archived_baseline: bool = False) -> list[str]:
     varied = set().union(*(AXIS_FIELDS[axis] for axis in axes))
+    if archived_baseline:
+        varied.add("sample_type")
     conflicts = []
     for field in sorted(set().union(*(member["research_config"].keys() for member in members)) - varied):
         if len({encode(member["research_config"].get(field)) for member in members}) > 1:
             conflicts.append(field)
     successful = [member for member in members if member["status"] == "SUCCEEDED"]
     for field in ENVIRONMENT_FIELDS:
+        if archived_baseline and field == "code_revision":
+            continue  # The pinned code hash still has to match the archived baseline.
         if len({encode(member["snapshot"].get(field)) for member in successful}) > 1:
             conflicts.append(field)
     # Within one selected physical contract and window, candidates must see the same native slice.
@@ -470,6 +501,10 @@ def _select(state: dict):
         if differences or any(member["status"] != "SUCCEEDED" for member in candidates):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_TRAINING_NOT_COMPARABLE")
             continue
+        origin = definition.get("research_origin")
+        if origin and any(candidates[0]["snapshot"].get(k) != v for k, v in origin["training_snapshot"].items()):
+            fold.update(status="INSUFFICIENT", diagnostic="RESEARCH_ALIGNMENT_BASELINE_CHANGED")
+            continue
         cutoff = datetime.fromisoformat(fold["selection_cutoff"])
         latest_valuation = max(datetime.fromisoformat(item["metrics"]["last_valuation_at"]) for item in candidates)
         if latest_valuation > cutoff:
@@ -508,7 +543,7 @@ def _compare(state):
     if any(member["status"] not in TERMINAL for member in members):
         return
     successful = [member for member in members if member["status"] == "SUCCEEDED"]
-    differences = _differences(members, definition["axes"])
+    differences = _differences(members, definition["axes"], archived_baseline=bool(definition.get("baseline_run_id")))
     comparable = not differences and len(successful) == len(members)
     state["comparison"] = {
         "comparable": comparable,
@@ -561,7 +596,8 @@ def _validation(store, state):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_FOLD_ENVIRONMENT_DRIFT")
             continue
         try:
-            portion = _curve(store.get(test["run_id"]), store.result(test["run_id"]))
+            publication = store.research_publication(test["run_id"])
+            portion = _curve(publication, publication)
         except (DecimalException, KeyError, TypeError, ValueError, AttributeError):
             fold.update(status="INSUFFICIENT", diagnostic="EXPERIMENT_TEST_CURVE_UNREADABLE")
             continue
@@ -599,7 +635,8 @@ def _advance(store, state):
             continue
         if member["run_id"] is None:
             try:
-                run = store.submit(f"experiment:{member['member_id']}", member["research_config"])
+                baseline = state["definition"].get("baseline_run_id")
+                run = store.submit(f"experiment:{member['member_id']}", member["research_config"], source_run_id=baseline)
             except BacktestError as exc:
                 if exc.code in {"BACKTEST_QUEUE_FULL", "BACKTEST_RUN_QUEUE_FULL", "BACKTEST_SUBMIT_UNKNOWN"}:
                     break

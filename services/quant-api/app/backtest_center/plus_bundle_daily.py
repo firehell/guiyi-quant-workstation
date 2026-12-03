@@ -22,7 +22,7 @@ from .worker import Settings
 def _targets(manager, archive_root: Path, day: date, now: datetime) -> dict[str, tuple[datetime, ...]]:
     operational = load_operational_products()
     products = tuple(sorted({
-        item["product"] for item in eligibility() if item["status"] in {"TRIAL", "QUALIFIED"}
+        item["product"] for item in eligibility() if item["daily_bundle_update"] and item["status"] in {"TRIAL", "QUALIFIED"}
     }))
     if not products or not set(products) <= set(operational):
         raise BacktestError("PLUS_BUNDLE_SCOPE_UNAVAILABLE")
