@@ -35,7 +35,7 @@ export interface Rank1Publication {
 }
 
 export type BacktestPreflight =
-  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; rank1_proof?: Rank1Publication[]; rollover_policy?: string }
+  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; initial_capital?: string; rank1_proof?: Rank1Publication[]; rollover_policy?: string }
   | { status: 'BLOCKED'; diagnostic: BacktestDiagnostic; segments: ContractSegment[] }
 
 export interface SelectionProof {

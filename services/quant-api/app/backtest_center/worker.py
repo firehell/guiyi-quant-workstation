@@ -410,6 +410,8 @@ class Worker:
                             and baseline["result_digest"] != holdout["source_result_digest"]):
                         raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
                     plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
+                else:
+                    plan = plan.with_capital_policy(proof.get("initial_capital_policy"))
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")

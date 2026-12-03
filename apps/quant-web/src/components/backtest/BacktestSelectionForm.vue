@@ -5,7 +5,7 @@ import {
   backtestDiagnostic, diagnosticCode, readBacktestPreflight, readEligibility, readRun, submitSelection,
   type BacktestPreflight, type BacktestSelection, type GuidedBacktestChoice,
 } from '@/api/backtestCenter'
-import { diagnosticLabel, formatBacktestDiagnostic } from './backtestDisplay'
+import { diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
 import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
 
 const route = useRoute()
@@ -205,6 +205,9 @@ async function advance() {
           <dl class="bt-facts">
             <dt>回测区间</dt><dd>{{ draft.start }} 至 {{ draft.end }}</dd>
             <dt>信号 / 成交</dt><dd>{{ frequencyLabel(draft.signal_frequency) }} / 原生 1 分钟</dd>
+            <template v-if="preview.initial_capital">
+              <dt>回测初始本金</dt><dd>{{ formatCny(preview.initial_capital) }}</dd>
+            </template>
           </dl>
           <details class="bt-evidence">
             <summary>数据证据</summary>

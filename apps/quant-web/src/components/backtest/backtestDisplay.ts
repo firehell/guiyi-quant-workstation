@@ -20,6 +20,8 @@ const ratios = new Set(['net_return', 'total_return', 'max_drawdown', 'win_rate'
 export const statusLabel = (value?: string | null) => value ? statusLabels[value] ?? value : '—'
 export const displayValue = (value: unknown) => typeof value === 'number' || typeof value === 'string' ? String(value) : '—'
 export const formatRatio = (value: number | string) => new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2 }).format(Number(value))
+const yuan = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+export const formatCny = (value: number | string) => yuan.format(Number(value))
 
 export function metricValue(key: string, value?: Metric | number | string | null) {
   const raw = typeof value === 'object' && value !== null ? value.value : value

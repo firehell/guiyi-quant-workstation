@@ -10,7 +10,7 @@ import BacktestSettlementDay from './BacktestSettlementDay.vue'
 import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
 import { pendingRunRequest } from './backtestSubmission'
-import { diagnosticLabel, displayValue, formatBacktestDiagnostic, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
+import { diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
@@ -383,6 +383,7 @@ onScopeDispose(() => {
         <template v-for="(label, key) in evidenceLabels" :key="key">
           <dt>{{ label }}</dt><dd>{{ key === 'sample_type' ? runSampleLabel(run) : displayValue(run.summary[key] ?? run.snapshot?.[key] ?? run.config[key] ?? (key === 'pairing_basis' ? metrics.trade_count?.definition : null)) }}</dd>
         </template>
+        <dt>回测初始本金</dt><dd>{{ formatCny(run.config.initial_capital) }}</dd>
         <dt>手续费倍率 / 滑点</dt><dd>{{ run.config.commission_multiplier ?? '—' }} / {{ run.config.slippage_ticks ?? '—' }} 跳</dd>
         <dt>执行延迟</dt><dd>{{ run.config.parameters?.execution_delay_minutes ?? 0 }} 分钟</dd>
       </dl>

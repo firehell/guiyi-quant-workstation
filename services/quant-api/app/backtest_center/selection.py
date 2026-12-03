@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from itertools import groupby
 import json
 import os
@@ -44,6 +45,9 @@ from .provenance import signal_authority_digest
 from .rollover_identity import product_policy
 
 _POLICY = "committed_catalog_archive_before_first_session_v2"
+GUIDED_CAPITAL_POLICY = "guided_one_lot_research_capital_v1"
+_LEGACY_GUIDED_CAPITAL = Decimal(100_000)
+_GUIDED_PRODUCT_CAPITAL = {"au": Decimal(150_000), "sc": Decimal(200_000)}
 _PROBE = Path(__file__).with_name("selection_probe.py")
 _PROBE_SLOT = BoundedSemaphore()
 _HEX = re.compile(r"[a-f0-9]{64}")
@@ -77,6 +81,20 @@ class SelectionPlan:
     rank1_proof: tuple[dict, ...] = ()
     rollover_legs: tuple[RunConfig, ...] = ()
     signal_publications: tuple[tuple[dict, ...], ...] = ()
+
+    def with_capital_policy(self, policy: str | None) -> "SelectionPlan":
+        capital = _guided_capital(self.config.product, policy)
+        settings = {"initial_capital": capital}
+        return replace(self, config=self.config.model_copy(update=settings),
+                       rollover_legs=tuple(leg.model_copy(update=settings) for leg in self.rollover_legs))
+
+
+def _guided_capital(product: str, policy: str | None) -> Decimal:
+    if policy is None:
+        return _LEGACY_GUIDED_CAPITAL
+    if policy != GUIDED_CAPITAL_POLICY:
+        raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+    return _GUIDED_PRODUCT_CAPITAL.get(product, _LEGACY_GUIDED_CAPITAL)
 
 
 @dataclass(frozen=True)
@@ -273,7 +291,8 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
             raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
 
     warmup = _warmup_start(market, selection, trading_days[0], through, sessions)
-    config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup)
+    config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup,
+                       initial_capital=_guided_capital(product, GUIDED_CAPITAL_POLICY))
     legs = []
     if len(segments) > 1:
         segment_starts = [date.fromisoformat(segment["start"]) for segment in segments]
@@ -414,17 +433,24 @@ def holdout_plan(plan: SelectionPlan, source: RunConfig) -> SelectionPlan:
                    rollover_legs=tuple(leg.model_copy(update=settings) for leg in plan.rollover_legs))
 
 
-def prepare_selection(selection: BacktestSelection, *, holdout_source: RunConfig | None = None) -> tuple[SelectionPlan, dict]:
+def prepare_selection(
+    selection: BacktestSelection, *, holdout_source: RunConfig | None = None,
+    capital_policy: str | None = GUIDED_CAPITAL_POLICY,
+) -> tuple[SelectionPlan, dict]:
     from .worker import Settings
 
     plan = load_selection_plan(selection)
     if holdout_source is not None:
         plan = holdout_plan(plan, holdout_source)
+    else:
+        plan = plan.with_capital_policy(capital_policy)
     settings = Settings.local()
     identity = {"code_sha256": settings.code_identity(plan.config.strategy_id)["code_sha256"],
                 "mapping_sha256": plan.mapping_sha256, "sessions_sha256": digest(plan.sessions),
                 "rank1_proof": plan.rank1_proof,
                 **_probe_native(settings, plan)}
+    if holdout_source is None and capital_policy is not None:
+        identity["initial_capital_policy"] = capital_policy
     if plan.signal_publications:
         identity["signal_publications_sha256"] = digest(plan.signal_publications)
         identity["signal_authority_sha256"] = signal_authority_digest()

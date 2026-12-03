@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.api import backtest_center as api
 from app.backtest_center.contracts import BacktestSelection
-from app.backtest_center.selection import Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection
+from app.backtest_center.selection import GUIDED_CAPITAL_POLICY, Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection
 from app.backtest_center.store import RunStore
 import pytest
 
@@ -57,6 +57,25 @@ def test_selection_keeps_requested_dates_and_derives_warmup():
     assert plan.config.end.isoformat() == SELECTION["end"]
     assert plan.config.warmup_start == DAY - timedelta(days=2)
     assert len(plan.mapping_sha256) == 64
+
+
+@pytest.mark.parametrize(("product", "old", "new", "expected"), [
+    ("sc", "SC2701", "SC2702", 200_000),
+    ("au", "AU2702", "AU2704", 150_000),
+    ("rb", "RB2701", "RB2705", 100_000),
+])
+def test_guided_capital_is_frozen_for_each_leg_and_legacy_runs_remain_replayable(product, old, new, expected):
+    selection = BacktestSelection.model_validate({**SELECTION, "product": product})
+    rows = [(DAY, old), (DAY + timedelta(days=1), new)]
+    plan = plan_for(selection, rows)
+    assert plan.config.initial_capital == expected
+    assert all(leg.initial_capital == expected for leg in plan.rollover_legs)
+    legacy = plan.with_capital_policy(None)
+    assert legacy.config.initial_capital == 100_000
+    assert all(leg.initial_capital == 100_000 for leg in legacy.rollover_legs)
+    assert legacy.with_capital_policy(GUIDED_CAPITAL_POLICY) == plan
+    with pytest.raises(SelectionBlocked, match="BACKTEST_PREFLIGHT_INPUT_CHANGED"):
+        plan.with_capital_policy("unknown")
 
 
 def test_late_catalog_edit_cannot_prove_historical_rank1():
@@ -293,8 +312,8 @@ def test_selected_extension_reads_ack_before_rechecking_new_evidence(tmp_path, m
     assert store.publish(source_id, RESULT, checkpoint={"through": "2026-01-06"})
     calls = []
 
-    def prepare(body):
-        calls.append(body.end)
+    def prepare(body, *, capital_policy):
+        calls.append((body.end, capital_policy))
         return SelectionPlan(original.model_copy(update={"end": body.end}), (), "", {}), identity
 
     monkeypatch.setattr(api, "prepare_selection", prepare)
@@ -310,4 +329,4 @@ def test_selected_extension_reads_ack_before_rechecking_new_evidence(tmp_path, m
         assert client.post(endpoint, json=body).json()["run_id"] == run_id
         conflict = client.post(endpoint, json={**body, "end": "2026-01-09"})
         assert conflict.json()["detail"]["code"] == "BACKTEST_REQUEST_KEY_CONFLICT"
-        assert calls == [date(2026, 1, 8)]
+        assert calls == [(date(2026, 1, 8), None)]

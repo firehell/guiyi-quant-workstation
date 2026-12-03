@@ -129,6 +129,7 @@ def _ready_preflight(plan, identity) -> dict:
     result = {"status": "READY", "qualification": "TRIAL", "preflight_id": identity["preflight_id"],
               "segments": plan.segments, "warmup_start": plan.config.warmup_start,
               "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION",
+              "initial_capital": str(plan.config.initial_capital),
               "rank1_proof": identity.get("rank1_proof", ())}
     if rollover := identity.get("rollover"):
         result["rollover_policy"] = rollover["policy"]
@@ -326,7 +327,7 @@ def extend(run_id: Key, body: ExtendRequest, store: Store):
             if previous.get("rollover"):
                 raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
             selection = BacktestSelection.model_validate({**previous["selection"], "end": body.end})
-            plan, identity = prepare_selection(selection)
+            plan, identity = prepare_selection(selection, capital_policy=previous.get("initial_capital_policy"))
             if identity.get("rollover"):
                 switch = plan.segments[1]
                 raise SelectionBlocked("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE", date.fromisoformat(switch["start"]),
