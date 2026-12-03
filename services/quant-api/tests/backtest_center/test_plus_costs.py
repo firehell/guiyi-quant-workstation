@@ -274,12 +274,12 @@ def test_czce_no_published_limit_requires_both_exchange_sources_for_every_day():
 
 @pytest.mark.parametrize(("contract", "last", "open_fee", "today_fee", "margin"), [
     ("AP2701", date(2026, 11, 23), "5.0", "10.0", "0.09"),
-    ("PF2701", date(2026, 11, 25), "2.0", "0.0", "0.07"),
-    ("PK2703", date(2026, 11, 25), "2.0", "2.0", "0.07"),
-    ("PL2701", date(2026, 11, 25), "3.0", "0.0", "0.07"),
-    ("PR2701", date(2026, 11, 25), "0.00005", "0.0", "0.07"),
-    ("PX2701", date(2026, 11, 25), "0.0001", "0.0", "0.09"),
-    ("SF2701", date(2026, 11, 25), "2.0", "0.0", "0.07"),
+    ("PF2701", date(2026, 12, 1), "2.0", "0.0", "0.07"),
+    ("PK2703", date(2026, 12, 1), "2.0", "2.0", "0.07"),
+    ("PL2701", date(2026, 12, 1), "3.0", "0.0", "0.07"),
+    ("PR2701", date(2026, 12, 1), "0.00005", "0.0", "0.07"),
+    ("PX2701", date(2026, 12, 1), "0.0001", "0.0", "0.10"),
+    ("SF2701", date(2026, 12, 1), "2.0", "0.0", "0.07"),
 ])
 def test_reviewed_czce_contracts_preserve_uncapped_exchange_rows_and_dated_terms(
     contract, last, open_fee, today_fee, margin,
@@ -301,6 +301,7 @@ def test_reviewed_czce_contracts_preserve_uncapped_exchange_rows_and_dated_terms
     ("PR2701", date(2026, 11, 5), date(2026, 11, 6), "0.11"),
     ("PR2701", date(2026, 11, 6), date(2026, 11, 9), "0.07"),
     ("PX2701", date(2026, 10, 26), date(2026, 10, 27), "0.09"),
+    ("PX2701", date(2026, 11, 30), date(2026, 12, 1), "0.10"),
 ])
 def test_czce_margin_changes_apply_after_the_clearing_snapshot(contract, closing, successor, margin):
     costs = plus_costs.DatedCosts.load(None, contract, (closing,), signal_frequency="60m")
