@@ -10,7 +10,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
-from .execution_ticks import CHANGES, EC_SETTLEMENT_BRIDGE_DAYS, execution_tick
+from . import ec_transition
+from .execution_ticks import CHANGES, execution_tick
 from .plus_costs import RESEARCH_PROFILE
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
@@ -123,6 +124,7 @@ class Day:
     previous_settlement: Decimal
     last_close: Decimal
     minute_close: Decimal | None = None
+    intraday_margin_reference: Decimal | None = None
 
     @property
     def pre_settlement_close(self) -> Decimal:
@@ -144,7 +146,7 @@ class InputSlice:
     prefix_by_day: dict[date, str]
 
     def snapshot(self) -> dict:
-        return {
+        value = {
             "data_revision": self.dataset_revision,
             "input_sha256": self.slice_hash,
             "engine": {"name": "rqalpha-plus", "version": self.compatibility["rqalpha-plus"],
@@ -154,6 +156,14 @@ class InputSlice:
             "data_source": "rqalpha_plus_local_bundle",
             "data_files": dict(zip((*BASE_FILES, self.paths[-1].name), self.file_hashes, strict=True)),
         }
+        if self.ec_transition_identity:
+            value["ec_transition"] = self.ec_transition_identity
+        return value
+
+    @property
+    def ec_transition_identity(self) -> list[dict]:
+        contract = self.paths[-1].stem
+        return [item for day in self.days if (item := ec_transition.identity(contract, day)) is not None]
 
     def verify_unchanged(self) -> None:
         hashes = tuple(_hash(path) for path in self.paths)
@@ -301,8 +311,6 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
         dates = _calendar_days(paths[1], config.warmup_start, config.end, np)
         if not dates or not dates[0][0] < config.start <= dates[-1][0]:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
-        if config.product == "ec" and any(day in EC_SETTLEMENT_BRIDGE_DAYS for day, _ in dates):
-            raise BacktestError("PLUS_EC_SETTLEMENT_BRIDGE_UNVERIFIED")
         windows = session_windows(config.contract)
         sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
         days = {}
@@ -331,6 +339,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 daily_record = daily_by_day[day]
                 daily_fact = _cash_day(day, daily_record)
+                if config.product == "ec":
+                    daily_fact = ec_transition.project_day(config.contract, daily_fact)
                 if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
                     raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
                 position = positions[day]
@@ -354,6 +364,11 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())
+                if bridge := ec_transition.identity(config.contract, day):
+                    auxiliary = (bridge["policy"] + bridge["official_daily_sha256"]
+                                 + bridge["observed_and_economic_values_sha256"]).encode()
+                    selection_hash.update(auxiliary)
+                    prefix.update(auxiliary)
                 if config.product in CHANGES:
                     dated_tick = f"tick={tick}\n".encode()
                     selection_hash.update(dated_tick)

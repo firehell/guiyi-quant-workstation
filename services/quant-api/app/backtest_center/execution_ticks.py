@@ -29,13 +29,6 @@ CHANGES = {
                      "https://www.guoshengqh.com/jiaoyisuotongzhi/6064.html"),
 }
 
-# INE notice [2026] 3 distinguishes the 5/8 raw settlement from the
-# normalized 5/11 display/limit reference. Plus exposes a single prior
-# settlement value and the current bundle replaces the raw settlement for
-# some contracts. The two exchange facts must be recovered before replay.
-EC_SETTLEMENT_BRIDGE_DAYS = (date(2026, 5, 8), date(2026, 5, 11))
-
-
 def execution_tick(product: str, trading_day: date) -> Decimal:
     if change := CHANGES.get(product):
         return change.previous if trading_day < change.first_trading_day else change.current

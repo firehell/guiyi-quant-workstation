@@ -245,10 +245,13 @@ class NativeRollover(CheckedRun):
                 item.settle_signal_clock(clock)
         facts = leg.packet.days[day]
         self.before_settlement, _ = leg.witness.account(self.account, day, facts.pre_settlement_close,
-                                                         leg.rates[day]["margin"], settled=False)
+                                                         leg.rates[day]["margin"], settled=False,
+                                                         carried_margin_mark=facts.intraday_margin_reference)
         for item in self.legs:
             if day in item.execution_day_set:
                 self.router.routes[item.contract].begin_settlement(day, item.instrument)
+                if item.ec_transition is not None:
+                    item.ec_transition.begin_settlement(day)
 
     def post_settlement(self, _):
         day, clock = self.env.trading_dt.date(), local(self.env.calendar_dt)
@@ -416,6 +419,9 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         for code, days in days_by_contract.items()
     }
     snapshot = first.snapshot()
+    bridges = [item for _, packet, _ in specs for item in packet.ec_transition_identity]
+    if bridges:
+        snapshot["ec_transition"] = bridges
     spec = GUIDED_PRODUCTS[run_config.product]
     snapshot.update(physical_contract=run_config.contract, physical_contracts=list(days_by_contract),
                     decision_policy=strategy.decision_policy,

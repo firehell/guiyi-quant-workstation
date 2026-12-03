@@ -8,6 +8,7 @@ from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
 from .errors import BacktestError
+from .ec_transition import bind_native_transition
 from .execution_ticks import bind_native_tick
 from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
@@ -88,6 +89,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
     run.board = SubmissionPrice(env.price_board)
     env.set_price_board(run.board)
     env.data_proxy._price_board = run.board
+    for leg in legs:
+        leg.ec_transition = bind_native_transition(env, leg.contract, leg.packet.days)
     for leg in legs:
         code = leg.contract
         spec = GUIDED_PRODUCTS[leg.config.product]

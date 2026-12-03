@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from .codec import digest
+from . import ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import COST_PROFILE as HISTORICAL_COST_PROFILE, HistoricalCostSlice, read_cost_slice
 from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
@@ -271,6 +272,8 @@ class DatedCosts:
     intraday_reference_dates: dict[date, date] | None = None
     historical_costs: HistoricalCostSlice | None = None
     order_terms_sha256: str | None = None
+    order_policy: str | None = None
+    order_policy_evidence_sha256: str | None = None
 
     @classmethod
     def read_historical_costs(cls, index: Path, contract: str, days) -> "DatedCosts":
@@ -321,6 +324,15 @@ class DatedCosts:
     ) -> "DatedCosts":
         required = tuple(days)
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
+        if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
+            ec_transition.check_limit_order_terms(required, historical.historical_costs.rows,
+                                                  historical.margin_at_settlement, signal_frequency)
+            return replace(
+                historical, rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.POLICY,
+                                               "order_sources": ec_transition.ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + ec_transition.EXECUTION_EVIDENCE,
+                order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
+            )
         reviewed = REVIEWED_COSTS.get(contract)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
@@ -436,6 +448,10 @@ class DatedCosts:
             snapshot["historical_cost_index_sha256"] = self.historical_costs.index_sha256
             if self.order_terms_sha256 is not None:
                 snapshot["historical_order_terms_sha256"] = self.order_terms_sha256
+        if self.order_policy is not None:
+            snapshot.update(order_policy=self.order_policy,
+                            order_policy_evidence_sha256=self.order_policy_evidence_sha256,
+                            limit_order_trading_days=[day.isoformat() for day in self.rows])
         return snapshot
 
     def verify_unchanged(self) -> None:

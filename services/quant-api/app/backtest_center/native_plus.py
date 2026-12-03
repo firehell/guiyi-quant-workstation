@@ -24,6 +24,7 @@ from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
+from .ec_transition import POLICY as EC_LIMIT_ORDER_POLICY, bind_native_transition, limit_price as ec_limit_price
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
@@ -275,6 +276,8 @@ class NativeRun(CheckedRun):
         self.costs = costs
         self.execution_identity = identity
         self.continuation = continuation
+        self.ec_transition = None
+        self.ec_limit_orders = costs is not None and costs.order_policy == EC_LIMIT_ORDER_POLICY
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -390,6 +393,7 @@ class NativeRun(CheckedRun):
         self.cost_data_source = DatedCostDataSource(env.data_source, self.costs)
         env.set_data_source(self.cost_data_source)
         env.data_proxy._data_source = self.cost_data_source
+        self.ec_transition = bind_native_transition(env, self.contract, self.packet.days)
         self.rates = {
             day: parse_rates(env.data_proxy.get_futures_trading_parameters(self.contract, datetime.combine(day, datetime.min.time())))
             for day in self.execution_days
@@ -560,12 +564,22 @@ class NativeRun(CheckedRun):
         reference = payload.bar.bar.close
         attempt.update(candidate_open_at=opening.isoformat(), candidate_bar_end=(opening + MINUTE).isoformat(),
                        modeled_order_at=opening.isoformat(), order_reference_price=text(reference))
+        arguments = {}
+        freeze_price = reference
+        if self.ec_limit_orders:
+            from rqalpha.model.order import LimitOrder
+
+            day = self.env.trading_dt.date()
+            facts = self.packet.days[day]
+            freeze_price = ec_limit_price(day, facts, buy=action is ActionKind.BUILD)
+            arguments["style"] = LimitOrder(float(freeze_price))
+            raw_money(ZERO, self.account.frozen_cash, account=True)
         with self.board.freeze(self.contract, reference):
             if action is ActionKind.BUILD:
-                order = api.buy_open(self.contract, 1)
+                order = api.buy_open(self.contract, 1, **arguments)
             else:
                 position, = (p for p in self.account.get_positions() if p.quantity)
-                order = api.sell_close(self.contract, 1, close_today=position.today_quantity == 1)
+                order = api.sell_close(self.contract, 1, close_today=position.today_quantity == 1, **arguments)
         if not order:
             attempt["reason"] = "NATIVE_ORDER_REJECTED"
             return
@@ -573,8 +587,27 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
         attempt.update(native_order_id=str(order.order_id), native_order_at=local(order.datetime).isoformat(),
                        native_order_trading_at=local(order.trading_datetime).isoformat(),
-                       native_frozen_price=raw_money(reference, order.frozen_price))
+                       native_frozen_price=raw_money(freeze_price, order.frozen_price))
+        if self.ec_limit_orders:
+            if order.type.name != "LIMIT" or Decimal(str(order.price)) != freeze_price:
+                raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
+            reserve = ZERO
+            if not order.is_final():
+                reserve = finite(order.estimated_transaction_cost)
+                if action is ActionKind.BUILD:
+                    reserve += freeze_price * self.multiplier * self.rates[day]["margin"]
+            attempt.update(order_type=order.type.name, order_limit_price=text(freeze_price),
+                           native_order_status=order.status.name,
+                           native_frozen_cash_after_submit=raw_money(reserve, self.account.frozen_cash, account=True))
         self.outstanding = order, attempt
+
+    def cancel_candidate(self, order, attempt) -> None:
+        self.env.broker.cancel_order(order)
+        if self.ec_limit_orders:
+            if order.status.name != "CANCELLED":
+                raise BacktestError("PLUS_NATIVE_ORDER_CANCELLATION_UNVERIFIED")
+            attempt.update(native_order_status=order.status.name,
+                           native_frozen_cash_after_cancel=raw_money(ZERO, self.account.frozen_cash, account=True))
 
     def guard_candidate(self, _) -> None:
         # In PRE_BAR the native candidate is available to the matcher. A
@@ -595,7 +628,7 @@ class NativeRun(CheckedRun):
             buying=attempt["action"] == ActionKind.BUILD.value,
         )
         if reason and not order.is_final():
-            self.env.broker.cancel_order(order)
+            self.cancel_candidate(order, attempt)
             attempt["candidate_guard"] = reason
 
     def fill(self, event) -> None:
@@ -642,6 +675,9 @@ class NativeRun(CheckedRun):
         self.fills_hash = strategy_input_fingerprint({"prior": self.fills_hash, "fill": row})
         self.account_as_of = stamp
         self.witness.trade(row, candidate.session.day, price, fee)
+        if self.ec_limit_orders:
+            attempt.update(native_order_status=order.status.name,
+                           native_frozen_cash_after_fill=raw_money(ZERO, self.account.frozen_cash, account=True))
         self.markers.append({"at": modeled.isoformat(), "kind": "ENTRY" if effect == "OPEN" else "EXIT",
                              "price": text(price), "label": effect, "signal_id": attempt["signal_id"],
                              "native_trade_id": row["native_trade_id"], "contract": self.contract})
@@ -666,7 +702,7 @@ class NativeRun(CheckedRun):
             if at.isoformat() != attempt["candidate_bar_end"]:
                 raise BacktestError("PLUS_NATIVE_ORDER_EXPIRY_CLOCK_MISMATCH")
             if not order.is_final():
-                env.broker.cancel_order(order)
+                self.cancel_candidate(order, attempt)
                 attempt["reason"] = "FIRST_CANDIDATE_EXPIRED"
             else:
                 attempt["reason"] = attempt.get("candidate_guard", "NATIVE_" + order.status.name)
@@ -709,7 +745,8 @@ class NativeRun(CheckedRun):
         clock = local(self.env.calendar_dt)
         self.settle_signal_clock(clock)
         self.pre_settlement_account, _ = self.witness.account(self.account, day, facts.pre_settlement_close,
-                                                              self.rates[day]["margin"], settled=False)
+                                                              self.rates[day]["margin"], settled=False,
+                                                              carried_margin_mark=facts.intraday_margin_reference)
         if day == self.expiry and self.witness.open_fill is not None:
             if clock.date() != day or clock.time() < time(15):
                 raise BacktestError("PLUS_NATIVE_SETTLEMENT_CLOCK_MISMATCH")
@@ -723,6 +760,8 @@ class NativeRun(CheckedRun):
                 )
             } | {"trading_day": day.isoformat()})
         self.cost_data_source.begin_settlement(day, self.instrument)
+        if self.ec_transition is not None:
+            self.ec_transition.begin_settlement(day)
 
     def post_settlement(self, _) -> None:
         day = self.env.trading_dt.date()

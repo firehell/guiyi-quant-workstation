@@ -52,6 +52,7 @@ def missing_minute_day(bundle, contract, sessions, code):
 
 
 def probe_leg(bundle: Path, payload: dict) -> dict:
+    from app.backtest_center.ec_transition import TransitionBlocked
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.native_plus import _input_identity
     from app.backtest_center.native_signal_bars import (
@@ -89,14 +90,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
     except BacktestError as exc:
         result = {"error": exc.code}
-        if isinstance(exc, SignalPublicationBlocked) and exc.trading_day is not None:
+        if isinstance(exc, (SignalPublicationBlocked, TransitionBlocked)) and exc.trading_day is not None:
             result["trading_day"] = exc.trading_day.isoformat()
-        elif exc.code == "PLUS_EC_SETTLEMENT_BRIDGE_UNVERIFIED":
-            from app.backtest_center.execution_ticks import EC_SETTLEMENT_BRIDGE_DAYS
-
-            result["trading_day"] = next(
-                (str(day) for day in EC_SETTLEMENT_BRIDGE_DAYS if str(day) in payload["sessions"]), None
-            )
         elif exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
             result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
         elif exc.code in {

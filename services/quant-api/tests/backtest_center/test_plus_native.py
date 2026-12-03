@@ -222,6 +222,7 @@ def test_pre_settlement_marks_a_carried_position_at_the_last_native_minute():
     run.rates, run.expiry = {JAN6: {"margin": DEC(".2")}}, date(2026, 3, 1)
     run.settle_signal_clock = lambda _: None
     run.cost_data_source = SimpleNamespace(begin_settlement=lambda *_: None)
+    run.ec_transition = None
     run.instrument = None
     run.pre_settlement(None)
     assert run.pre_settlement_account["native_position"]["last_price"]["repr"] == "2501.0"
@@ -249,6 +250,7 @@ def test_prematch_slippage_outside_daily_limit_cancels_only_on_candidate_callbac
     packet = SimpleNamespace(minutes={at: minute(session, at, DEC(2799))}, days={JAN5: daily})
     run = NativeRun.__new__(NativeRun)
     run.config, run.packet, run.tick = replace(config(), slippage_ticks=2), packet, DEC(1)
+    run.ec_limit_orders = False
     order = SimpleNamespace(is_final=lambda: False)
     attempt = {"action": "BUILD", "candidate_bar_end": at.isoformat()}
     canceled = []
