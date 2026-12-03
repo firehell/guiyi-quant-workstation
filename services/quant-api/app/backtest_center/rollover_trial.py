@@ -8,6 +8,7 @@ from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
 from .errors import BacktestError
+from .native_products import contract_price_tick
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
 from .plus_costs import DatedCostDataSource
 from .plus_inputs import DAY_SESSIONS, MINUTE, finite, local
@@ -81,7 +82,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
         leg.instrument = ins = env.data_proxy.instrument(code)
         last = next(reversed(leg.packet.days))
         _require(ins is not None and ins.order_book_id == code and ins.type is INSTRUMENT_TYPE.FUTURE
-                 and ins.market is MARKET.CN and ins.exchange == "SHFE" and ins.underlying_symbol == "FU"
+                 and ins.market is MARKET.CN and ins.exchange == "SHFE"
+                 and ins.underlying_symbol == leg.config.product.upper()
                  and ins.listed_date.date() <= leg.engine_start
                  and last <= ins.de_listed_date.date() and (allow_expiry or last < ins.de_listed_date.date()),
                  "ROLLOVER_CONTRACT_IDENTITY_UNVERIFIED")
@@ -91,7 +93,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
         leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
         leg.tick = finite(ins.tick_size(), positive=True)
         actual_multiplier = finite(ins.contract_multiplier, positive=True)
-        _require(actual_multiplier == 10 and leg.tick == 1, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
+        _require(actual_multiplier == 10 and leg.tick == contract_price_tick(leg.config.product),
+                 "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
         leg.multiplier = int(actual_multiplier)
         _require(all(price % leg.tick == 0 for row in leg.packet.minutes.values()
                      for price in (row.open, row.high, row.low, row.close)),

@@ -16,7 +16,8 @@ def _engine():
     run = object.__new__(NativeRollover)
     run.active = 0
     run.legs = [
-        SimpleNamespace(index=index, contract=contract, witness=SimpleNamespace(cash_basis=Decimal(cash)))
+        SimpleNamespace(index=index, contract=contract, pending=None,
+                        witness=SimpleNamespace(cash_basis=Decimal(cash)))
         for index, contract, cash in ((0, "FU2606", "99800.09"), (1, "FU2609", "100000"), (2, "FU2606", "100000"))
     ]
     run.rollovers = [{"new_entry": None, "switch_at": opening.isoformat()},
@@ -64,3 +65,23 @@ def test_flat_handoffs_keep_single_account_cash_when_a_physical_contract_reappea
     run._release_roll(third, switch + timedelta(days=1))
     assert third.contract == old.contract
     assert run.active == 2 and third.witness.cash_basis == Decimal("99902.62")
+
+
+@pytest.mark.parametrize("eligible", [False, True])
+def test_handoff_drains_prior_signal_before_moving_account_clock(eligible):
+    run, _, switch = _engine()
+    successor = run.legs[1]
+    raw = SimpleNamespace(observation_eligible=eligible)
+    successor.pending = SimpleNamespace(bar=SimpleNamespace(bar=raw), available_at=switch - timedelta(seconds=1))
+    successor.account_as_of = switch - timedelta(days=1)
+    warmup_clock = successor.account_as_of
+    consumed = []
+
+    def drain(at, *, trading):
+        consumed.append((at, trading, successor.account_as_of))
+        successor.pending = None
+
+    successor.advance = drain
+    run._release_roll(successor, switch)
+    assert consumed == [(switch, eligible, warmup_clock)]
+    assert successor.account_as_of == switch and successor.pending is None

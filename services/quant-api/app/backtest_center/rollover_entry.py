@@ -17,7 +17,7 @@ def main(scratch: Path, bundle: Path) -> None:
     from app.backtest_center.codec import digest, encode
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.provenance import code_digest
-    from app.backtest_center.rollover_identity import POLICY, rollover_code_digest
+    from app.backtest_center.rollover_identity import rollover_code_digest
 
     def deny_process(event, _):
         if event in {"subprocess.Popen", "os.posix_spawn", "os.fork", "os.forkpty", "os.exec", "os.system"}:
@@ -37,7 +37,7 @@ def main(scratch: Path, bundle: Path) -> None:
         nonlocal snapshot
         if snapshot is not None:
             raise BacktestError("PLUS_ADMISSION_ALREADY_RECORDED")
-        snapshot = {**native, **request["identity"], "execution_policy": POLICY}
+        snapshot = {**native, **request["identity"], "execution_policy": native["rollover_policy"]}
         send("admission.json", snapshot)
         deadline = monotonic() + 30
         while not (scratch / "admission.ok").is_file():
@@ -56,7 +56,8 @@ def main(scratch: Path, bundle: Path) -> None:
 
         cost_profile = Path(request["cost_profile"]) if request.get("cost_profile") else None
         result = execute(request["config"], request["run_id"], bundle, request["rollover"],
-                         request["rank1_proof"], admit, cost_profile=cost_profile)
+                         request["rank1_proof"], admit, cost_profile=cost_profile,
+                         signal_publications=tuple(request.get("signal_publications", ())))
         if snapshot is None:
             raise BacktestError("PLUS_ADMISSION_NOT_CONFIRMED")
         verify_code()

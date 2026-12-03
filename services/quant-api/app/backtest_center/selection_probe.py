@@ -54,6 +54,7 @@ def missing_minute_day(bundle, contract, sessions, code):
 def probe_leg(bundle: Path, payload: dict) -> dict:
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.native_plus import _input_identity
+    from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked, published_schedule
     from app.backtest_center.plus_costs import DatedCosts
     from app.backtest_center.plus_inputs import NativeConfig, preflight
 
@@ -70,13 +71,20 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             different_day = next(day for day in sorted(actual.keys() | payload["sessions"].keys())
                                  if actual.get(day) != payload["sessions"].get(day))
             return {"error": "BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH", "trading_day": different_day}
+        signals = tuple(payload.get("signal_publications", ()))
+        if config.signal_frequency in PUBLISHED_FREQUENCIES:
+            if "signal_through" not in payload:
+                raise BacktestError("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")
+            published_schedule(packet, config.signal_frequency, signals, date.fromisoformat(payload["signal_through"]))
         costs = DatedCosts.load(cost_path, config.contract, packet.days)
         costs.verify_unchanged()
         packet.verify_unchanged()
-        result = {"input_sha256": _input_identity(packet, costs), "data_revision": packet.dataset_revision}
+        result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
     except BacktestError as exc:
         result = {"error": exc.code}
-        if exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
+        if isinstance(exc, SignalPublicationBlocked) and exc.trading_day is not None:
+            result["trading_day"] = exc.trading_day.isoformat()
+        elif exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
             result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
         elif exc.code == "PLUS_COST_PROFILE_COVERAGE_MISSING":
             for day in packet.days:

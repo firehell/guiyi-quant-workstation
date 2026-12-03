@@ -13,6 +13,7 @@ from threading import BoundedSemaphore
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.readonly import ReadOnlyTransactionError, readonly_transaction
+from app.market_data.aggregation import SessionWindow, expected_intraday_ends
 from app.market_data.catalog import CatalogError
 from app.market_data.composition import build_market_data_service
 from app.market_data.current_day_metadata_recovery import decode_current_day_snapshot
@@ -27,9 +28,20 @@ from app.market_data.session_clock import SHANGHAI, SessionClockError, resolve_s
 from app.models import TradingSession
 
 from .codec import digest, encode
-from .contracts import TREND, BacktestSelection, RunConfig
+from .contracts import BacktestSelection, RunConfig
 from .errors import BacktestError
-from .rollover_identity import POLICY as ROLLOVER_POLICY
+from .native_products import (
+    GUIDED_PRODUCTS,
+    GUIDED_SIGNAL_PERIODS,
+    MAX_WEEKLY_WARMUP_DAYS,
+    physical_contract,
+    supported_history_window,
+)
+from .native_published_signals import read_signal_publications
+from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
+from .native_strategy import strategy_for
+from .provenance import signal_authority_digest
+from .rollover_identity import product_policy
 
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 _PROBE = Path(__file__).with_name("selection_probe.py")
@@ -64,6 +76,7 @@ class SelectionPlan:
     sessions: dict[str, list[list[str]]]
     rank1_proof: tuple[dict, ...] = ()
     rollover_legs: tuple[RunConfig, ...] = ()
+    signal_publications: tuple[tuple[dict, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -133,7 +146,9 @@ def _dated_sessions(market, product, day):
 
 
 def _check_selection(selection: BacktestSelection) -> None:
-    if (selection.strategy_id, selection.product, selection.signal_frequency) != ("newow_trend", "fu", "5m"):
+    if (not selection.strategy_id.startswith("newow_") or selection.product not in GUIDED_PRODUCTS
+            or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
+            or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)):
         raise SelectionBlocked("STRATEGY_COMBINATION_UNVERIFIED")
     if not date(2000, 1, 1) < selection.start <= selection.end:
         raise SelectionBlocked("BACKTEST_WINDOW_INVALID")
@@ -141,12 +156,33 @@ def _check_selection(selection: BacktestSelection) -> None:
         raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE")
 
 
-def _warmup_start(market, product, first_day, through, sessions):
+def _warmup_start(market, selection, first_day, through, sessions):
     # Reuse completed physical buckets while deriving warm-up independently for each signal leg.
-    needed = max(TREND.ma120_period, TREND.trend_weight_period + TREND.trend_signal_period - 1)
+    needed = strategy_for(selection.strategy_id).warmup_bars
+    if selection.signal_frequency == "1w":
+        # A partially elapsed ISO week cannot warm an entire W1 signal.
+        monday = first_day - timedelta(days=first_day.weekday() + 7)
+        while True:
+            if (first_day - monday).days > MAX_WEEKLY_WARMUP_DAYS + 6:
+                raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE", monday)
+            week = market.calendar_week_facts(symbol=selection.product, week_monday=monday)
+            days = tuple(day for day, trading in week if trading)
+            if days:
+                needed -= 1
+            if needed == 0:
+                warmup = days[0]
+                if not supported_history_window(warmup, first_day, through, selection.signal_frequency):
+                    raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE", warmup)
+                for day, trading in market.calendar_day_facts(
+                    symbol=selection.product, since=warmup, through=first_day - timedelta(days=1),
+                ):
+                    if trading and day.isoformat() not in sessions:
+                        sessions[day.isoformat()] = _dated_sessions(market, selection.product, day)
+                return warmup
+            monday -= timedelta(days=7)
     warmup = first_day
     while needed > 0:
-        previous = market.previous_trading_day(product, warmup)
+        previous = market.previous_trading_day(selection.product, warmup)
         if not date(2000, 1, 1) <= previous < warmup:
             raise SelectionBlocked("BACKTEST_WARMUP_UNVERIFIED", warmup)
         warmup = previous
@@ -154,11 +190,13 @@ def _warmup_start(market, product, first_day, through, sessions):
             raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE", warmup)
         day_key = warmup.isoformat()
         if day_key not in sessions:
-            sessions[day_key] = _dated_sessions(market, product, warmup)
-        needed -= sum(
-            (datetime.fromisoformat(end) - datetime.fromisoformat(start)) // timedelta(minutes=5)
-            for start, end in sessions[day_key]
-        )
+            sessions[day_key] = _dated_sessions(market, selection.product, warmup)
+        if selection.signal_frequency == "1d":
+            needed -= 1
+            continue
+        windows = tuple(SessionWindow(datetime.fromisoformat(start), datetime.fromisoformat(end))
+                        for start, end in sessions[day_key])
+        needed -= len(expected_intraday_ends(windows, selection.signal_frequency))
     return warmup
 
 
@@ -181,7 +219,7 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         contract = rows.get(day)
         if contract is None:
             raise SelectionBlocked("MAIN_CONTRACT_MAP_MISSING", day)
-        if not isinstance(contract, str) or not re.fullmatch(product.upper() + r"[0-9]{2}(?:0[1-9]|1[0-2])", contract):
+        if not isinstance(contract, str) or not physical_contract(product, contract):
             raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day)
     segments = []
     for contract, group in groupby(trading_days, key=rows.__getitem__):
@@ -222,18 +260,35 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         raise SelectionBlocked("POINT_IN_TIME_RANK1_EVIDENCE_MISSING", day, contract=contract,
                                segments=segments, missing_rank1=tuple(missing_rank1))
 
-    warmup = _warmup_start(market, product, trading_days[0], through, sessions)
+    warmup = _warmup_start(market, selection, trading_days[0], through, sessions)
     config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup)
     legs = []
     if len(segments) > 1:
         segment_starts = [date.fromisoformat(segment["start"]) for segment in segments]
         for segment, start, end in zip(segments, segment_starts, [*segment_starts[1:], through], strict=True):
             # The old contract needs its own execution facts through the successor's first trading day.
-            leg_warmup = warmup if start == trading_days[0] else _warmup_start(market, product, start, end, sessions)
+            leg_warmup = warmup if start == trading_days[0] else _warmup_start(market, selection, start, end, sessions)
             legs.append(config.model_copy(update={
                 "contract": segment["contract"], "start": start, "end": end, "warmup_start": leg_warmup,
             }))
-    return SelectionPlan(config, segments, digest({"policy": _POLICY, "rows": proof}), sessions, tuple(proof), tuple(legs))
+    signal_publications = []
+    if config.signal_frequency in PUBLISHED_FREQUENCIES:
+        for leg, segment in zip(legs or (config,), segments, strict=True):
+            try:
+                signal_publications.append(read_signal_publications(
+                    market, product=leg.product, contract=leg.contract, frequency=leg.signal_frequency,
+                    since=leg.warmup_start, through=date.fromisoformat(segment["end"]), now=now,
+                ))
+            except SignalPublicationBlocked as exc:
+                raise SelectionBlocked(exc.code, exc.trading_day, contract=leg.contract, segments=segments) from exc
+        if config.signal_frequency == "1w" and not any(
+            segment["start"] <= signal["bar"]["trading_day"] <= segment["end"]
+            for segment, signals in zip(segments, signal_publications, strict=True) for signal in signals
+        ):
+            last = trading_days[-1]
+            raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
+    return SelectionPlan(config, segments, digest({"policy": _POLICY, "rows": proof}), sessions, tuple(proof),
+                         tuple(legs), tuple(signal_publications))
 
 
 def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
@@ -271,15 +326,18 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
         raise SelectionBlocked("BACKTEST_PREFLIGHT_BUSY")
     try:
         primary_signature = settings.bundle_signature(config.contract)
-        signature_for = settings.rollover_bundle_signature if plan.rollover_legs else settings.bundle_signature
-        before = {leg.contract: signature_for(leg.contract) for leg in legs}
+        before = {leg.contract: settings.bundle_signature(leg.contract) for leg in legs}
         requests = []
-        for leg in legs:
+        for index, leg in enumerate(legs):
             costs = settings.costs_for(leg.contract)
             beginning, ending = leg.warmup_start.isoformat(), leg.end.isoformat()
-            requests.append({"config": leg.model_dump(mode="json"), "costs": str(costs) if costs else None,
-                             "sessions": {day: windows for day, windows in plan.sessions.items()
-                                          if beginning <= day <= ending}})
+            request = {"config": leg.model_dump(mode="json"), "costs": str(costs) if costs else None,
+                       "sessions": {day: windows for day, windows in plan.sessions.items()
+                                    if beginning <= day <= ending}}
+            if plan.signal_publications:
+                request.update(signal_publications=plan.signal_publications[index],
+                               signal_through=plan.segments[index]["end"])
+            requests.append(request)
         result = subprocess.run(
             [str(python), "-I", "-B", str(_PROBE)], input=encode({"bundle": str(bundle), "legs": requests}),
             encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -289,7 +347,7 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
         if not isinstance(data, dict):
             raise ValueError
         if primary_signature is None or primary_signature != settings.bundle_signature(config.contract) or any(
-            previous is None or signature_for(contract) != previous for contract, previous in before.items()
+            previous is None or settings.bundle_signature(contract) != previous for contract, previous in before.items()
         ):
             raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
         if isinstance((code := data.get("error")), str) and _CODE.fullmatch(code):
@@ -312,7 +370,7 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
             return {"bundle_signature": primary_signature, "input_sha256": results[0]["input_sha256"],
                     "data_revision": data_revision}
         rollover = {
-            "policy": ROLLOVER_POLICY, "code_sha256": settings.rollover_code_sha256(), "segments": plan.segments,
+            "policy": product_policy(config.product), "code_sha256": settings.rollover_code_sha256(), "segments": plan.segments,
             "legs": [{"config": request["config"], "bundle_signature": before[leg.contract],
                       "input_sha256": item["input_sha256"], "data_revision": item["data_revision"]}
                      for leg, request, item in zip(legs, requests, results, strict=True)],
@@ -354,6 +412,9 @@ def prepare_selection(selection: BacktestSelection, *, holdout_source: RunConfig
                 "mapping_sha256": plan.mapping_sha256, "sessions_sha256": digest(plan.sessions),
                 "rank1_proof": plan.rank1_proof,
                 **_probe_native(settings, plan)}
+    if plan.signal_publications:
+        identity["signal_publications_sha256"] = digest(plan.signal_publications)
+        identity["signal_authority_sha256"] = signal_authority_digest()
     return plan, {**identity, "preflight_id": digest({"identity": identity, "policy": _POLICY,
                                                       "config": plan.config.model_dump(mode="json")})}
 

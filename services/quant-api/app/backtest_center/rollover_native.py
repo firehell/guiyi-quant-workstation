@@ -1,4 +1,4 @@
-"""Execute a verified calendar of FU main contracts in one native futures account."""
+"""Execute a verified calendar of main contracts in one native futures account."""
 
 from bisect import bisect_right
 from dataclasses import replace
@@ -8,15 +8,17 @@ from math import isfinite
 from pathlib import Path
 
 from guiyi_quant.newow.product_contracts import ActionKind
-from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
 from .codec import digest
-from .native_plus import AVAILABILITY, AVAILABILITY_POLICY, CheckedRun, LicenseChannel, NativeRun
-from .native_plus import _bar_input, _input_identity, run_engine
+from .native_products import contract_price_tick
+from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun
+from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
+from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
+from .native_strategy import strategy_for
 from .plus_costs import DatedCosts
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
-from .rollover_identity import POLICY
+from .rollover_identity import product_policy
 from .rollover_trial import _require, init_account, settlement_attribution
 
 
@@ -32,7 +34,7 @@ def _rollover_summary(roll):
 class _Leg(NativeRun):
     def __init__(self, owner, index, config, packet, costs, through):
         super().__init__(packet, config, owner.run_id, lambda _: None, owner.license_channel, costs,
-                         digest({"run": owner.identity, "segment": index}))
+                         digest({"run": owner.identity, "segment": index}), signal_through=through)
         self.manager, self.index, self.through = owner, index, through
         self.minute_ends = tuple(packet.minutes)
 
@@ -57,7 +59,7 @@ class _Leg(NativeRun):
 class NativeRollover(CheckedRun):
     def __init__(self, config, run_id, specs, terms, segments, rank1_proof, snapshot, admit):
         self.config, self.run_id, self.terms = config, run_id, terms
-        self.identity = digest({"input_sha256": snapshot["input_sha256"], "policy": POLICY,
+        self.identity = digest({"input_sha256": snapshot["input_sha256"], "policy": product_policy(config.product),
                                 "mapping": rank1_proof})
         self.admit, self.snapshot = admit, snapshot
         self.license_channel = LicenseChannel()
@@ -139,6 +141,8 @@ class NativeRollover(CheckedRun):
 
     def _release_roll(self, successor, at, close=None):
         event = self.rollovers[successor.index - 1]
+        if successor.pending is not None and successor.pending.available_at <= at:
+            successor.advance(at, trading=successor.pending.bar.bar.observation_eligible)
         event.update(old_flat_at=at.isoformat(), old_close=close)
         successor.witness.cash_basis = self.legs[successor.index - 1].witness.cash_basis
         successor.account_as_of = at
@@ -231,9 +235,7 @@ class NativeRollover(CheckedRun):
         _require(day != leg.expiry or leg.witness.open_fill is None, "ROLLOVER_INTERRUPTED")
         for item in self.legs:
             if day in item.packet.days:
-                item.advance(clock, trading=False)
-                _require(item.outstanding is None and item.awaiting_submission is None,
-                         "PLUS_SETTLEMENT_WITH_LIVE_ORDER")
+                item.settle_signal_clock(clock)
         facts = leg.packet.days[day]
         self.before_settlement, _ = leg.witness.account(self.account, day, facts.last_close,
                                                          leg.rates[day]["margin"], settled=False)
@@ -337,36 +339,47 @@ class NativeRollover(CheckedRun):
                 "terminal_position": terminal, "attempts": attempts, "native_fills": self.fills,
                 "native_settlements": self.settlements, "benchmark": "cash",
                 "native_analysis_source": "rqalpha-plus/sys_analyser", "native_analysis": analysis,
-                "native_analysis_scope": "configured_warmup_and_evaluation", "availability_policy": AVAILABILITY_POLICY,
+                "native_analysis_scope": "configured_warmup_and_evaluation",
+                "availability_policy": availability_policy(self.config.signal_frequency),
                 "money_policy": MONEY_POLICY, "account_binary_tolerance_cny": text(ACCOUNT_BINARY_TOLERANCE),
                 "input_minute_count": sum(len(leg.packet.minutes) for leg in self.legs),
                 "first_evaluation_state": self.legs[0].first_evaluation_state,
                 "dated_cost_profiles": {code: profile.snapshot() for code, profile in self.terms.items()},
                 "execution_delay_minutes": self.config.execution_delay_minutes,
+                "decision_policy": last.strategy.decision_policy,
+                "strategy_hints": [hint for leg in self.legs for hint in leg.hints],
             },
         }
 
 
-def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None):
-    profile = NEWOW_TREND_D1_PAGE_V2
-    _require(config["formula_version"] == profile.trend_band_formula and config["profile_id"] == profile.profile_id,
+def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None,
+            signal_publications: tuple[tuple[dict, ...], ...] = ()):
+    strategy = strategy_for(config["strategy_id"])
+    _require(config["formula_version"] == strategy.formula_version and config["profile_id"] == strategy.profile_id,
              "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
     run_config = NativeConfig.from_effective(config)
+    policy = product_policy(run_config.product)
     segments, inputs = rollover["segments"], rollover["legs"]
-    _require(rollover["policy"] == POLICY and len(segments) == len(inputs) >= 2,
+    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= 2,
              "ROLLOVER_INPUT_CONTRACT_MISMATCH")
+    published = run_config.signal_frequency in PUBLISHED_FREQUENCIES
+    if published:
+        _require(len(signal_publications) == len(inputs), "PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")
     specs, days_by_contract, files = [], {}, {}
     for index, (segment, expected) in enumerate(zip(segments, inputs, strict=True)):
         leg = NativeConfig.from_effective(expected["config"])
+        if published:
+            leg = replace(leg, signal_publications=tuple(signal_publications[index]))
         end = date.fromisoformat(segments[index + 1]["start"]) if index + 1 < len(segments) else run_config.end
-        _require(leg.contract == segment["contract"]
+        _require(leg.product == run_config.product and leg.contract == segment["contract"]
+                 and leg.strategy_id == run_config.strategy_id and leg.signal_frequency == run_config.signal_frequency
                  and leg.start == date.fromisoformat(segment["start"])
                  and date.fromisoformat(segment["end"]) <= leg.end
                  and leg.end == end,
                  "ROLLOVER_INPUT_CONTRACT_MISMATCH")
         packet = preflight(leg, bundle)
         costs = DatedCosts.load(cost_profile, leg.contract, packet.days)
-        _require(_input_identity(packet, costs) == expected["input_sha256"]
+        _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
         files.update(packet.snapshot()["data_files"])
@@ -379,9 +392,14 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     terms = {code: DatedCosts.load(cost_profile, code, sorted(days)) for code, days in days_by_contract.items()}
     snapshot = first.snapshot()
     snapshot.update(physical_contract=run_config.contract, physical_contracts=list(days_by_contract),
-                    contract_segments=segments, rollover_policy=POLICY, rollover_code_sha256=rollover["code_sha256"],
-                    input_sha256=digest(rollover), data_files=files, execution_policy_version=POLICY,
-                    tick_size="1", contract_multiplier=10, source_instrument="SHFE",
-                    money_policy=MONEY_POLICY, availability_policy=AVAILABILITY_POLICY,
+                    decision_policy=strategy.decision_policy,
+                    research_profile_id=strategy.research_profile(run_config.product, run_config.signal_frequency),
+                    contract_segments=segments, rollover_policy=policy, rollover_code_sha256=rollover["code_sha256"],
+                    input_sha256=digest(rollover), data_files=files, execution_policy_version=policy,
+                    tick_size=text(contract_price_tick(run_config.product)), contract_multiplier=10, source_instrument="SHFE",
+                    money_policy=MONEY_POLICY, availability_policy=availability_policy(run_config.signal_frequency),
                     evaluation_trading_days=[row["trading_day"] for row in rank1_proof])
+    if published:
+        snapshot.update(signal_publications_sha256=digest(signal_publications),
+                        signal_execution_policy=PUBLISHED_EXECUTION_POLICY)
     return run_engine(NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit))

@@ -917,7 +917,7 @@ def _read_publication(path: Path):
 
 def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str, str]]:
     """List successful publications for one physical contract and trading day."""
-    from .rollover_trial import POLICY
+    from .rollover_identity import product_policy
 
     key = day.isoformat()
     with _read_publication(path) as db:
@@ -933,7 +933,7 @@ def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str,
                                  AND json_extract(value, '$.start')<=? AND json_extract(value, '$.end')>=?
                          ) END
             ORDER BY seq DESC LIMIT 100
-        """, (key, key, contract, POLICY, contract, key, key)).fetchall()
+        """, (key, key, contract, product_policy(contract[:-4].lower()), contract, key, key)).fetchall()
 
 
 def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | None, *,

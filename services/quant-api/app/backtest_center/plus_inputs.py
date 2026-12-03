@@ -7,11 +7,12 @@ from decimal import Decimal
 from hashlib import file_digest, sha256
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-import re
 from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
 from .plus_costs import RESEARCH_PROFILE
+from .native_products import GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
+from .native_strategy import strategy_for
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 MINUTE = timedelta(minutes=1)
@@ -55,6 +56,13 @@ class NativeConfig:
     slippage_ticks: int
     sample_type: str
     execution_delay_minutes: int = 0
+    signal_frequency: str = "5m"
+    strategy_id: str = "newow_trend"
+    signal_publications: tuple[dict, ...] = ()
+
+    @property
+    def product(self) -> str:
+        return self.contract[:-4].lower()
 
     @classmethod
     def from_effective(cls, raw: dict) -> NativeConfig:
@@ -63,10 +71,11 @@ class NativeConfig:
         parameters = raw["parameters"]
         delay = finite(parameters.get("execution_delay_minutes", 0))
         if (
-            not re.fullmatch(r"FU[0-9]{2}(?:0[1-9]|1[0-2])", contract)
-            or not dates[0] < dates[1] <= dates[2] or (dates[2] - dates[0]).days > 730
-            or raw["strategy_id"] != "newow_trend" or raw["contract_selection"] != "physical"
-            or raw["signal_frequency"] != "5m" or raw["execution_frequency"] != "1m"
+            not physical_contract(raw.get("product", contract[:-4].lower()), contract)
+            or not dates[0] < dates[1] <= dates[2]
+            or not supported_history_window(*dates, raw["signal_frequency"])
+            or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
+            or not strategy_for(raw["strategy_id"]).selects(raw["signal_frequency"]) or raw["execution_frequency"] != "1m"
             or raw["rollover_policy"] != "interrupt" or raw["benchmark"] != "cash"
             or parameters.keys() - {"execution_delay_minutes"} or delay > 3 or delay != int(delay)
         ):
@@ -76,7 +85,8 @@ class NativeConfig:
         slippage = raw["slippage_ticks"]
         if not 1 <= capital <= 1_000_000_000 or commission > 10 or type(slippage) is not int or not 0 <= slippage <= 20:
             raise BacktestError("PLUS_NATIVE_CONFIG_NOT_ADMITTED")
-        return cls(contract, *dates, capital, commission, slippage, raw["sample_type"], int(delay))
+        return cls(contract, *dates, capital, commission, slippage, raw["sample_type"], int(delay),
+                   raw["signal_frequency"], raw["strategy_id"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,7 +190,7 @@ def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     product = contract.rstrip("0123456789")
     if product == "UR":
         return DAY_SESSIONS
-    if product in {"FU", "RB", "I"}:
+    if product in {"FU", "RB", "HC", "BU", "RU", "I"}:
         return NIGHT_AND_DAY_SESSIONS
     raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
 

@@ -1,0 +1,152 @@
+"""Completed signal bars and allowed order callbacks over verified native minutes."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+import re
+
+from app.market_data.aggregation import AggregationError, SessionWindow, expected_intraday_ends
+from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
+
+from .errors import BacktestError
+from .plus_inputs import MINUTE, InputSlice, Session
+
+
+def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozenset[datetime]:
+    """Use the same Session buckets as Market Foundation, including short tails."""
+    try:
+        return frozenset(expected_intraday_ends(
+            tuple(SessionWindow(session.start, session.end) for session in sessions), frequency,
+        ))
+    except (AggregationError, ValueError) as exc:
+        raise BacktestError("PLUS_SIGNAL_SESSION_UNVERIFIED") from exc
+
+
+PUBLISHED_FREQUENCIES = frozenset(("1d", "1w"))
+PUBLISHED_AVAILABILITY_POLICY = "historical_physical_archive_readback_v1"
+PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v1"
+_SHA = re.compile(r"[a-f0-9]{64}")
+_DECIMAL_FIELDS = ("open", "high", "low", "close", "volume", "turnover", "open_interest")
+
+
+class SignalPublicationBlocked(BacktestError):
+    def __init__(self, code: str, trading_day: date | None = None):
+        super().__init__(code)
+        self.trading_day = trading_day
+
+
+def _week(day: date) -> tuple[int, int]:
+    iso = day.isocalendar()
+    return iso.year, iso.week
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedSignalBar:
+    bar: CanonicalBar
+    available_at: datetime
+    receipt: str
+    archive_sha256: str
+    partition_sha256: str
+    source_sha256: str
+    trading_days: tuple[date, ...]
+
+    @classmethod
+    def from_proof(cls, proof: dict, frequency: str) -> "PublishedSignalBar":
+        try:
+            stamp = datetime.fromisoformat(proof["available_at"])
+            raw = proof["bar"]
+            bar = CanonicalBar(
+                datetime.fromisoformat(raw["bar_end"]), date.fromisoformat(raw["trading_day"]),
+                *(Decimal(raw[name]) if raw[name] is not None else None for name in _DECIMAL_FIELDS),
+            )
+            receipt, archive, partition, checksum = (proof[name] for name in (
+                "receipt", "archive_sha256", "partition_sha256", "source_sha256",
+            ))
+            days = tuple(date.fromisoformat(day) for day in proof["trading_days"])
+            if (
+                stamp.utcoffset() is None or stamp <= bar.bar_end
+                or any(not _SHA.fullmatch(value) for value in (receipt, archive, partition, checksum))
+                or canonical_bar_source_sha256(bar) != checksum
+                or not days or days != tuple(sorted(set(days))) or days[-1] != bar.trading_day
+                or frequency == "1d" and len(days) != 1
+                or frequency == "1w" and any(_week(day) != _week(days[-1]) for day in days)
+                or bar.low <= 0 or int(bar.volume) != bar.volume
+                or bar.open_interest is not None and int(bar.open_interest) != bar.open_interest
+            ):
+                raise ValueError
+            return cls(bar, stamp, receipt, archive, partition, checksum, days)
+        except (KeyError, TypeError, ValueError, OverflowError, InvalidOperation) as exc:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID") from exc
+
+    def proof(self) -> dict:
+        return {
+            "bar": {"bar_end": self.bar.bar_end.isoformat(), "trading_day": self.bar.trading_day.isoformat(),
+                    **{key: str(value) if (value := getattr(self.bar, key)) is not None else None
+                       for key in _DECIMAL_FIELDS}},
+            "available_at": self.available_at.isoformat(), "receipt": self.receipt,
+            "archive_sha256": self.archive_sha256,
+            "partition_sha256": self.partition_sha256, "source_sha256": self.source_sha256,
+            "trading_days": [day.isoformat() for day in self.trading_days],
+        }
+
+
+def published_schedule(
+    packet: InputSlice, frequency: str, proofs: tuple[dict, ...], through: date,
+) -> dict[datetime, PublishedSignalBar]:
+    """Verify that a dated Canonical bar matches its complete physical execution prefix."""
+    if frequency not in PUBLISHED_FREQUENCIES or not proofs:
+        raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")
+    sessions = {session.day: session for session in packet.sessions if session.day <= through}
+    minutes = defaultdict(list)
+    for row in packet.minutes.values():
+        if row.session.day <= through:
+            minutes[row.session.day].append(row)
+    result = {}
+    previous = None
+    covered_days = set()
+    for proof in proofs:
+        item = PublishedSignalBar.from_proof(proof, frequency)
+        bar, days = item.bar, item.trading_days
+        if (any(day not in sessions or day in covered_days or not minutes[day] for day in days)
+                or sessions[bar.trading_day].end != bar.bar_end
+                or previous is not None and previous.available_at >= bar.bar_end):
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
+        expected = (bar.trading_day,) if frequency == "1d" else tuple(
+            day for day in sessions if _week(day) == _week(bar.trading_day)
+        )
+        if days != expected:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
+        rows = [minute for day in days for minute in minutes[day]]
+        if (
+            (bar.open, bar.high, bar.low, bar.close, bar.volume)
+            != (rows[0].open, max(row.high for row in rows), min(row.low for row in rows),
+                rows[-1].close, sum(row.volume for row in rows))
+            or bar.open_interest is not None and bar.open_interest != rows[-1].open_interest
+        ):
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
+        result[bar.bar_end] = item
+        previous = item
+        covered_days.update(days)
+    if frequency == "1d" and covered_days != set(sessions):
+        raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", min(set(sessions) - covered_days))
+    if frequency == "1w":
+        # Any later native trading week proves that the preceding one is over.
+        # The Market Calendar resolves closure of a final short or clipped week.
+        final_week = _week(next(reversed(sessions)))
+        missing = next((day for day in sessions if _week(day) != final_week and day not in covered_days), None)
+        if missing is not None:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
+    return result
+
+
+def next_published_open(
+    sessions: tuple[Session, ...], available_at: datetime, delay: int,
+) -> datetime | None:
+    """Next 1m callback with both order submission and fill in a verified Session."""
+    strict_next_minute = available_at.replace(second=0, microsecond=0) + MINUTE
+    for session in sessions:
+        opening = max(session.start + MINUTE, strict_next_minute) + delay * MINUTE
+        if opening + MINUTE <= session.end:
+            return opening
+    return None

@@ -2,7 +2,9 @@
 
 from bisect import bisect_left
 from datetime import date, datetime, timedelta
-import re
+
+from .native_products import physical_contract
+from .rollover_identity import product_policy
 
 
 def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
@@ -15,10 +17,9 @@ def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
             raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
         return (contract,)
 
-    from .rollover_trial import POLICY
-
     contracts, segments = snapshot.get("physical_contracts"), snapshot.get("contract_segments")
-    if (snapshot.get("rollover_policy") != POLICY or config["contract_selection"] != "physical"
+    product = config["product"]
+    if (snapshot.get("rollover_policy") != product_policy(product) or config["contract_selection"] != "physical"
             or not isinstance(contracts, list) or len(contracts) < 2
             or not isinstance(segments, list) or len(segments) < 2
             or snapshot.get("physical_contract") != config["contract"] or contracts[0] != config["contract"]):
@@ -26,7 +27,7 @@ def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
     previous_end, previous_contract = "", None
     for segment in segments:
         contract, start, end = (segment[key] for key in ("contract", "start", "end"))
-        if (not isinstance(contract, str) or not re.fullmatch(r"FU[0-9]{2}(?:0[1-9]|1[0-2])", contract)
+        if (not isinstance(contract, str) or not physical_contract(product, contract)
                 or contract == previous_contract or not config["start"] <= start <= end <= config["end"]
                 or any(date.fromisoformat(day).isoformat() != day for day in (start, end))
                 or start <= previous_end):

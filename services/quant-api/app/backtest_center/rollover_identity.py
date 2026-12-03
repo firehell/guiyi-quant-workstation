@@ -6,7 +6,12 @@ from pathlib import Path
 from .codec import digest
 
 POLICY = "fu_native_flat_then_fresh_build_v1"
+SHFE_POLICY = "shfe_native_flat_then_fresh_build_v1"
 _ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py")
+
+
+def product_policy(product: str) -> str:
+    return POLICY if product == "fu" else SHFE_POLICY
 
 
 def rollover_code_digest() -> str:

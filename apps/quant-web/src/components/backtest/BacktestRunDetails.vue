@@ -42,6 +42,7 @@ const rollovers = computed(() => run.value?.summary?.rollovers ?? [])
 const crossedMainContracts = computed(() => (run.value?.snapshot?.physical_contracts?.length ?? 0) > 1)
 const simplifiedTrend = computed(() => run.value?.config.strategy_id === 'newow_trend'
   && run.value.config.signal_frequency === '5m' && run.value.config.product.toLowerCase() === 'fu')
+const guidedRun = computed(() => Boolean(selectionProof.value) || simplifiedTrend.value)
 const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED' && simplifiedTrend.value && !crossedMainContracts.value
   && (!run.value.config.sample_type || run.value.config.sample_type === 'historical'))
 const pageSize = 50
@@ -255,7 +256,7 @@ onScopeDispose(() => {
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
       <RouterLink v-if="run.status === 'SUCCEEDED' && !crossedMainContracts" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
-      <RouterLink v-if="simplifiedTrend" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
+      <RouterLink v-if="guidedRun" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
       <RouterLink v-else :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'experiments', source_run: run.run_id } }">以此 Run 对比</RouterLink>
@@ -428,7 +429,7 @@ onScopeDispose(() => {
 
     <template v-if="tab === 'report' && report">
       <details v-for="(fact, key) in report" :key="key" class="bt-evidence" :open="['summary', 'metrics'].includes(key)">
-        <summary>{{ evidenceLabels[key] ?? key }}</summary>
+        <summary>{{ key === 'strategy_hints' ? '策略提示' : evidenceLabels[key] ?? key }}</summary>
         <pre>{{ JSON.stringify(fact, null, 2) }}</pre>
       </details>
     </template>

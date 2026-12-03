@@ -1,5 +1,4 @@
 from datetime import date
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -76,25 +75,29 @@ def test_adjacent_cost_profiles_record_their_own_settlement_effective_days(tmp_p
         assert costs.snapshot()["cost_profile_id"] == plus_costs.ADJACENT_COST_PROFILE
 
 
-def test_fu2701_uses_a_pinned_sibling_of_the_existing_cost_file(tmp_path, monkeypatch):
-    day = date(2026, 12, 2)
-    old_rows = [
-        {"contract": contract, "trading_date": str(day), "long_margin_ratio": "0.1"}
-        for contract in ("FU2603", "FU2604")
-    ]
-    new_rows = [{"contract": "FU2701", "trading_date": str(day), "long_margin_ratio": "0.2"}]
-    old = tmp_path / "original.json"
-    new = old.with_name(plus_costs.FU2701_TERMS_FILENAME)
-    for path, rows in ((old, old_rows), (new, new_rows)):
-        path.write_text(encode({"source": plus_costs.SOURCE, "rows": rows}))
-    monkeypatch.setattr(plus_costs, "ADJACENT_ROWS_SHA256", digest(old_rows))
-    monkeypatch.setattr(plus_costs, "FU2701_ROWS_SHA256", digest(new_rows))
-    monkeypatch.setattr(plus_costs, "FU2701_TERMS_SHA256", sha256(new.read_bytes()).hexdigest())
-
-    for contract in ("FU2603", "FU2604", "FU2701"):
-        costs = plus_costs.DatedCosts.load(old, contract, (day,))
-        assert costs.path == (new if contract == "FU2701" else old)
-        assert costs.rows[day]["contract"] == contract
-    new.write_text(new.read_text() + "\n")
+def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, monkeypatch):
+    source = plus_costs.reviewed_cost_path("FU2701")
+    changed = tmp_path / source.name
+    changed.write_bytes(source.read_bytes() + b"\n")
+    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _: changed)
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
-        plus_costs.DatedCosts.load(old, "FU2701", (day,))
+        plus_costs.DatedCosts.load(None, "FU2701", (date(2026, 12, 2),))
+
+
+@pytest.mark.parametrize(("contract", "day", "during", "at_settlement"), [
+    ("FU2701", date(2026, 11, 3), "0.18", "0.2"),
+    ("RB2701", date(2026, 11, 30), "0.07", "0.1"),
+    ("HC2705", date(2026, 12, 2), "0.07", "0.07"),
+    ("BU2701", date(2026, 11, 3), "0.14", "0.16"),
+    ("RU2701", date(2026, 11, 30), "0.09", "0.1"),
+])
+def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
+    from decimal import Decimal
+
+    costs = plus_costs.DatedCosts.load(None, contract, (day,))
+    assert Decimal(costs.rows[day]["min_order_quantity"]) <= 1
+    assert costs.rows[day]["long_margin_ratio"] == during
+    assert costs.settlement_long_margin(day) == Decimal(at_settlement)
+    costs.verify_unchanged()
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 3),))

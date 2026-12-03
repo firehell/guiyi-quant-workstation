@@ -137,8 +137,7 @@ def test_native_probe_binds_each_leg_input_and_reports_second_leg_date(tmp_path,
     plan = plan_for(BacktestSelection.model_validate(SELECTION), mappings("FU2604"))
     settings = SimpleNamespace(
         python=Path(sys.executable), bundle_path=lambda: tmp_path, costs_for=lambda contract: None,
-        bundle_signature=lambda contract: "legacy-" + contract,
-        rollover_bundle_signature=lambda contract: "rollover-" + contract,
+        bundle_signature=lambda contract: "bundle-" + contract,
         rollover_code_sha256=lambda: "a" * 64,
     )
     reply = {"legs": [{"input_sha256": key * 64, "data_revision": "b" * 64} for key in "cd"]}
@@ -156,10 +155,10 @@ def test_native_probe_binds_each_leg_input_and_reports_second_leg_date(tmp_path,
     monkeypatch.setenv("RQSDK_LICENSE", "test-presence-only")
     monkeypatch.setattr(selection.subprocess, "run", native_probe)
     identity = selection._probe_native(settings, plan)
-    assert identity["bundle_signature"] == "legacy-FU2603"
+    assert identity["bundle_signature"] == "bundle-FU2603"
     assert identity["input_sha256"] == digest(identity["rollover"])
     assert [leg["input_sha256"] for leg in identity["rollover"]["legs"]] == ["c" * 64, "d" * 64]
-    assert [leg["bundle_signature"] for leg in identity["rollover"]["legs"]] == ["rollover-FU2603", "rollover-FU2604"]
+    assert [leg["bundle_signature"] for leg in identity["rollover"]["legs"]] == ["bundle-FU2603", "bundle-FU2604"]
 
     reply = {"error": "PLUS_COST_PROFILE_COVERAGE_MISSING", "leg_index": 1, "trading_day": SELECTION["end"]}
     with pytest.raises(SelectionBlocked, match="PLUS_COST_PROFILE_COVERAGE_MISSING") as error:

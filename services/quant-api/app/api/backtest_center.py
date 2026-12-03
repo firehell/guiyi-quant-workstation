@@ -31,8 +31,10 @@ from app.backtest_center.contracts import (
     SubmitRequest,
     TemplateRequest,
     eligibility,
+    guided_choices,
 )
 from app.backtest_center.experiments import SELECTION_CUTOFF_LOCAL, SHANGHAI, evaluation_settlements
+from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES
 from app.backtest_center.settlement import settlement_day
 from app.backtest_center.selection import SelectionBlocked, prepare_selection, selection_key
 from app.backtest_center.rollover_evidence import load_rollover_evidence
@@ -143,7 +145,7 @@ def rollover_evidence():
 
 @router.get("/eligibility")
 def combinations():
-    return {"version": BACKTEST_CENTER_VERSION, "items": eligibility()}
+    return {"version": BACKTEST_CENTER_VERSION, "items": eligibility(), "guided": guided_choices()}
 
 
 @router.post("/preflight", dependencies=Writes)
@@ -188,6 +190,8 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
         if isinstance(body, SubmitRequest):
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
+            if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
+                raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             return get_store(request).submit(body.request_key, body.config.model_dump(mode="json"))
         key = selection_key(body.selection, body.preflight_id)
         reader = getattr(request.app.state, "backtest_store", None)

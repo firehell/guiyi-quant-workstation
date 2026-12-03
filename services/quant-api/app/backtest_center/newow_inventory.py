@@ -12,7 +12,7 @@ from app.market_data.operational_universe import load_operational_products
 from app.models.market_tables import MainContractMap, MarketDataset, MarketPartition
 from app.reference_trading.models import ReferenceStream
 
-from .contracts import Frequency, eligibility
+from .contracts import Frequency, eligibility, guided_choices
 from .plus_inputs import SHANGHAI
 from .worker import Settings
 
@@ -107,7 +107,10 @@ def inventory_newow(through: date, *, session_factory, bundle: Path | None = Non
         "through": through,
         "target_combinations": len(products) * len(frequencies) * len(native),
         "current_physical_trial_combinations": trial_count,
-        "blockers": ["POINT_IN_TIME_RANK1_EVIDENCE_MISSING", "NEWOW_DOMINANT_BACKTEST_NOT_ADMITTED"],
+        "guided_candidate_combinations": sum(len(row["frequencies"]) for row in guided_choices()
+                                             if row["product"] in products),
+        "blockers": ["POINT_IN_TIME_RANK1_EVIDENCE_MISSING", "PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING",
+                     "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"],
         "strategy_admission": [
             {key: row[key] for key in ("strategy_id", "status", "product", "signal_frequency", "reason")}
             for row in native.values()

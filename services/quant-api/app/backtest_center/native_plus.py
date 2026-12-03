@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import datetime, time, timedelta
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, localcontext
 from math import isfinite
 import os
@@ -13,21 +14,27 @@ from urllib.parse import urlsplit
 
 from guiyi_quant.newow.decision_adapter import (
     CompletedMarketPayload,
-    ExecutionContext,
     MarketSource,
-    V2Strategy,
-    seed_decision_state,
-    step_completed,
 )
 from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
-from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
+from .native_products import contract_price_tick
+from .native_signal_bars import (
+    PUBLISHED_AVAILABILITY_POLICY,
+    PUBLISHED_EXECUTION_POLICY,
+    PUBLISHED_FREQUENCIES,
+    PublishedSignalBar,
+    intraday_endpoints,
+    next_published_open,
+    published_schedule,
+)
+from .native_strategy import strategy_for
 from .plus_costs import DatedCostDataSource, DatedCosts
 from .plus_inputs import DAY_SESSIONS, MINUTE, InputSlice, Minute, NativeConfig, finite, local, preflight
 from .plus_reconcile import (
@@ -49,6 +56,12 @@ AVAILABILITY = timedelta(seconds=2)
 AVAILABILITY_POLICY = "historical_completed_5m_plus_2_seconds_v1"
 EXECUTION_POLICY_VERSION = "single_physical_long_next_same_session_1m_v1"
 ROLL_POLICY_VERSION = "interrupt_single_physical_v1"
+
+
+def availability_policy(frequency: str) -> str:
+    if frequency in PUBLISHED_FREQUENCIES:
+        return PUBLISHED_AVAILABILITY_POLICY
+    return AVAILABILITY_POLICY if frequency == "5m" else f"historical_completed_{frequency}_plus_2_seconds_v1"
 
 
 class LicenseChannel:
@@ -141,7 +154,7 @@ class SubmissionPrice:
 def _bar_input(rows: list[Minute], revision: str, config: NativeConfig, owner: str) -> CompletedMarketPayload:
     first, last = rows[0], rows[-1]
     bar = NewowDailyBar(
-        product="fu", physical_contract=config.contract, segment_id=owner,
+        product=config.product, physical_contract=config.contract, segment_id=owner,
         trading_day=last.session.day, bar_end=last.end, open=first.open,
         high=max(row.high for row in rows), low=min(row.low for row in rows),
         close=last.close, volume=sum(row.volume for row in rows), open_interest=last.open_interest,
@@ -149,10 +162,31 @@ def _bar_input(rows: list[Minute], revision: str, config: NativeConfig, owner: s
         completed=True, series_kind="physical_futures",
     )
     return CompletedMarketPayload(
-        ProductBar(bar, ProductFrequency.FIVE_MINUTE, series_kind="physical_futures"),
+        ProductBar(bar, ProductFrequency(config.signal_frequency), series_kind="physical_futures"),
         MarketSource.RQALPHA_PLUS, revision, f"{config.contract}:1m:{last.end.isoformat()}", owner,
-        (last.session.start, last.session.end), last.end + AVAILABILITY, AVAILABILITY_POLICY,
+        (last.session.start, last.session.end), last.end + AVAILABILITY,
+        availability_policy(config.signal_frequency),
         confirmed_at=last.end + AVAILABILITY, observed_at=last.end, turnover=sum((row.turnover for row in rows), ZERO),
+    )
+
+
+def _published_payload(
+    item: PublishedSignalBar, session, revision: str, config: NativeConfig, owner: str,
+) -> CompletedMarketPayload:
+    official = item.bar
+    bar = NewowDailyBar(
+        product=config.product, physical_contract=config.contract, segment_id=owner,
+        trading_day=official.trading_day, bar_end=official.bar_end, open=official.open,
+        high=official.high, low=official.low, close=official.close, volume=int(official.volume),
+        open_interest=int(official.open_interest) if official.open_interest is not None else None,
+        source_identity=item.source_sha256, observation_eligible=official.trading_day >= config.start,
+        completed=True, series_kind="physical_futures",
+    )
+    return CompletedMarketPayload(
+        ProductBar(bar, ProductFrequency(config.signal_frequency), series_kind="physical_futures"),
+        MarketSource.RQALPHA_PLUS, revision, f"{item.archive_sha256}:{item.partition_sha256}:{item.source_sha256}", owner,
+        (session.start, session.end), item.available_at, PUBLISHED_AVAILABILITY_POLICY,
+        confirmed_at=item.available_at, observed_at=item.available_at, turnover=official.turnover,
     )
 
 
@@ -200,8 +234,11 @@ def _config(native: NativeConfig, packet: InputSlice, engine_start):
     return cfg
 
 
-def _input_identity(packet: InputSlice, costs: DatedCosts) -> str:
-    return digest({"market_slice": packet.slice_hash, "cost_rows": costs.rows_sha256})
+def _input_identity(packet: InputSlice, costs: DatedCosts, signal_publications=()) -> str:
+    identity = {"market_slice": packet.slice_hash, "cost_rows": costs.rows_sha256}
+    if signal_publications:
+        identity["signal_publications"] = digest(signal_publications)
+    return digest(identity)
 
 
 class CheckedRun:
@@ -222,7 +259,7 @@ class CheckedRun:
 class NativeRun(CheckedRun):
     def __init__(self, packet: InputSlice, config: NativeConfig, run_id: str, admit: Callable[[dict], None],
                  license_channel: LicenseChannel, costs: DatedCosts, identity: str | None = None,
-                 continuation: Continuation | None = None):
+                 continuation: Continuation | None = None, *, signal_through: date | None = None):
         self.packet = packet
         self.config = config
         self.run_id = run_id
@@ -234,7 +271,19 @@ class NativeRun(CheckedRun):
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
-        self.state = seed_decision_state()
+        self.strategy = strategy_for(config.strategy_id)
+        self.state = self.strategy.seed()
+        frequency = config.signal_frequency
+        self.publication_signals = frequency in PUBLISHED_FREQUENCIES
+        self.signal_through = signal_through or config.end
+        if self.publication_signals:
+            if continuation is not None:
+                raise BacktestError("BACKTEST_INCREMENTAL_SIGNAL_PERIOD_UNSUPPORTED")
+            self.published = published_schedule(packet, frequency, config.signal_publications, self.signal_through)
+            self.signal_ends = self.published.keys()
+            self.order_sessions = tuple(session for session in packet.sessions if session.day <= self.signal_through)
+        else:
+            self.signal_ends = intraday_endpoints(packet.sessions, frequency)
         self.rows: list[Minute] = []
         self.pending: CompletedMarketPayload | None = None
         self.outstanding: tuple[object, dict] | None = None
@@ -244,6 +293,7 @@ class NativeRun(CheckedRun):
         self.equity: list[dict] = []
         self.bars: list[dict] = []
         self.markers: list[dict] = []
+        self.hints: list[dict] = []
         self.settlements: list[dict] = []
         self.pre_settlement_account: dict | None = None
         self.fills_hash = strategy_input_fingerprint({"run_id": run_id, "native_fills": []})
@@ -280,7 +330,7 @@ class NativeRun(CheckedRun):
         ins = env.data_proxy.instrument(self.contract)
         if (
             ins is None or ins.type != INSTRUMENT_TYPE.FUTURE or ins.exchange != "SHFE" or ins.market is not MARKET.CN
-            or ins.order_book_id != self.contract or ins.underlying_symbol != "FU"
+            or ins.order_book_id != self.contract or ins.underlying_symbol != self.config.product.upper()
             or ins.listed_date.date() > next(iter(self.packet.days))
             or ins.de_listed_date.date() < next(reversed(self.packet.days))
         ):
@@ -293,8 +343,8 @@ class NativeRun(CheckedRun):
         self.owner = f"rqalpha_plus:{self.contract}:{ins.listed_date.date().isoformat()}"
         self.tick = finite(ins.tick_size(), positive=True)
         multiplier = finite(ins.contract_multiplier, positive=True)
-        if multiplier != int(multiplier):
-            raise BacktestError("PLUS_NATIVE_CONTRACT_MULTIPLIER_INVALID")
+        if multiplier != 10 or self.tick != contract_price_tick(self.config.product):
+            raise BacktestError("PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
         self.multiplier = int(multiplier)
         self.instrument_identity = digest({
             "contract": self.contract, "exchange": ins.exchange, "listed": ins.listed_date.isoformat(),
@@ -334,18 +384,24 @@ class NativeRun(CheckedRun):
         snapshot = self.packet.snapshot()
         snapshot.update(self.costs.snapshot())
         snapshot["data_files"]["dated_cost_profile.json"] = self.costs.artifact_sha256
-        snapshot["input_sha256"] = _input_identity(self.packet, self.costs)
+        snapshot["input_sha256"] = _input_identity(self.packet, self.costs, self.config.signal_publications)
         snapshot.update({
+            "decision_policy": self.strategy.decision_policy,
+            "research_profile_id": self.strategy.research_profile(self.config.product, self.config.signal_frequency),
             "evaluation_trading_days": self.evaluation_days,
             "physical_contract": self.contract, "contract_expiry": self.expiry.isoformat(),
             "tick_size": text(self.tick), "contract_multiplier": self.multiplier,
             "source_instrument": "SHFE", "execution_policy_version": EXECUTION_POLICY_VERSION,
             "roll_policy_version": ROLL_POLICY_VERSION, "money_policy": MONEY_POLICY,
-            "availability_policy": AVAILABILITY_POLICY, "execution_delay_minutes": self.config.execution_delay_minutes,
+            "availability_policy": availability_policy(self.config.signal_frequency),
+            "execution_delay_minutes": self.config.execution_delay_minutes,
             "effective_costs": {day.isoformat(): {
                 name: text(value) if isinstance(value, Decimal) else value for name, value in rates.items()
             } for day, rates in self.rates.items()},
         })
+        if self.publication_signals:
+            snapshot.update(signal_publications_sha256=digest((self.config.signal_publications,)),
+                            signal_execution_policy=PUBLISHED_EXECUTION_POLICY)
         if self.execution_identity is not None:
             snapshot["continuation_policy"] = INCREMENTAL_VERSION
         if self.continuation is not None:
@@ -366,12 +422,12 @@ class NativeRun(CheckedRun):
         self.pending = None
         eligible = payload.bar.bar.observation_eligible
         position = Decimal(self.witness.open_fill is not None)
-        context = ExecutionContext(
-            self.execution_identity or self.run_id, self.execution_identity or self.packet.slice_hash,
-            (V2Strategy.TREND,), V2Strategy.TREND,
-            self.account_as_of, self.fills_hash, self.fills_hash, position, self.contract,
+        self.state, decision = self.strategy.advance(
+            self.state, payload, scope_id=self.execution_identity or self.run_id,
+            config_revision=self.execution_identity or self.packet.slice_hash,
+            account_as_of=self.account_as_of, fill_prefix_ref=self.fills_hash,
+            position=position, position_contract=self.contract,
         )
-        self.state, (decision,) = step_completed(self.state, payload.completed_input(), context)
         if not eligible:
             return
         if self.first_evaluation_state is None:
@@ -386,10 +442,18 @@ class NativeRun(CheckedRun):
         self.bars.append({"at": local(bar.bar_end).isoformat(), "open": text(bar.open),
                           "high": text(bar.high), "low": text(bar.low), "close": text(bar.close),
                           "trading_day": bar.trading_day.isoformat(), "contract": self.contract})
+        self.hints.extend({"kind": hint.kind, "hint_id": hint.hint_id, "contract": self.contract,
+                           "bar_end": local(hint.bar_end).isoformat(),
+                           "known_at": max(hint.known_at, payload.available_at).isoformat(),
+                           "anchor_price": text(hint.anchor_price) if hint.anchor_price is not None else None,
+                           "quantity_effect": hint.quantity_effect}
+                          for hint in getattr(decision, "hints", ()))
         if decision.main_action is None:
             return
         reason = decision.reason
-        opening = _candidate(payload, self.config.execution_delay_minutes)
+        delay = self.config.execution_delay_minutes
+        opening = (next_published_open(self.order_sessions, payload.available_at, delay)
+                   if self.publication_signals else _candidate(payload, delay))
         attempt = {
             "signal_id": decision.decision_id, "action": decision.main_action.value, "reason": reason,
             "signal_bar_end": local(bar.bar_end).isoformat(), "signal_observed_at": payload.observed_at.isoformat(),
@@ -398,6 +462,10 @@ class NativeRun(CheckedRun):
             "formula_versions": decision.formula_versions, "product_profiles": decision.profiles,
             "contract": self.contract, "trading_day": bar.trading_day.isoformat(),
         }
+        if self.publication_signals:
+            attempt["signal_execution_policy"] = PUBLISHED_EXECUTION_POLICY
+            if opening is not None:
+                attempt["execution_trading_day"] = self.packet.minutes[opening + MINUTE].session.day.isoformat()
         self.attempts.append(attempt)
         self.markers.append({"at": local(bar.bar_end).isoformat(), "kind": decision.main_action.value,
                              "price": text(bar.close), "label": decision.main_action.value,
@@ -405,7 +473,8 @@ class NativeRun(CheckedRun):
         if not decision.execution_candidate:
             return
         if opening is None:
-            attempt["reason"] = "NO_SAME_SESSION_CANDIDATE"
+            attempt["reason"] = ("NO_VERIFIED_NATIVE_SESSION_CANDIDATE" if self.publication_signals
+                                 else "NO_SAME_SESSION_CANDIDATE")
             return
         if not trading or at > opening or self.awaiting_submission is not None:
             raise BacktestError("PLUS_NATIVE_ORDER_CALLBACK_MISSING")
@@ -474,7 +543,7 @@ class NativeRun(CheckedRun):
             or trade.last_quantity != 1 or trade.position_direction.name != "LONG"
             or trade.position_effect.name != effect or trade.side.name != ("BUY" if effect == "OPEN" else "SELL")
             or stamp != modeled + MINUTE or candidate is None or candidate.session.day != native_trading.date()
-            or native_trading.date().isoformat() != attempt["trading_day"]
+            or native_trading.date().isoformat() != attempt.get("execution_trading_day", attempt["trading_day"])
             or (effect != "OPEN" and trade.close_today_amount != int(effect == "CLOSE_TODAY"))
         ):
             raise BacktestError("PLUS_NATIVE_TRADE_IDENTITY_OR_TIME_MISMATCH")
@@ -534,18 +603,32 @@ class NativeRun(CheckedRun):
             if at == opening:
                 self.awaiting_submission = None
                 self.submit(action, payload, opening, attempt)
+        revision = self.execution_identity or self.packet.dataset_revision
+        if self.publication_signals:
+            if at in self.signal_ends:
+                if self.pending is not None:
+                    raise BacktestError("PLUS_SIGNAL_PUBLICATION_ORDER_INVALID")
+                self.pending = _published_payload(self.published[at], source.session, revision, self.config, self.owner)
+            return
         self.rows.append(source)
-        if len(self.rows) == 5:
-            self.pending = _bar_input(self.rows, self.execution_identity or self.packet.dataset_revision, self.config, self.owner)
+        if at in self.signal_ends:
+            self.pending = _bar_input(self.rows, revision, self.config, self.owner)
             self.rows.clear()
+
+    def settle_signal_clock(self, clock: datetime) -> None:
+        # A published signal may queue only at a native trading callback.
+        # Leave it pending through settlement for the next verified Session.
+        if not self.publication_signals:
+            self.advance(clock, trading=False)
+        queued = self.awaiting_submission
+        if self.outstanding is not None or (queued is not None and (not self.publication_signals or queued[2] <= clock)):
+            raise BacktestError("PLUS_SETTLEMENT_WITH_LIVE_ORDER")
 
     def pre_settlement(self, _) -> None:
         day = self.env.trading_dt.date()
         facts = self.packet.days[day]
         clock = local(self.env.calendar_dt)
-        self.advance(clock, trading=False)
-        if self.outstanding is not None or self.awaiting_submission is not None:
-            raise BacktestError("PLUS_SETTLEMENT_WITH_LIVE_ORDER")
+        self.settle_signal_clock(clock)
         self.pre_settlement_account, _ = self.witness.account(self.account, day, facts.last_close,
                                                               self.rates[day]["margin"], settled=False)
         if day == self.expiry and self.witness.open_fill is not None:
@@ -589,7 +672,7 @@ class NativeRun(CheckedRun):
             self.env.mod_dict["sys_analyser"].generate_benchmark_daily_returns_and_portfolio(event)
         if self.pending is not None:
             self.advance(self.pending.available_at, trading=False)
-        if next(reversed(self.packet.days)) != self.expiry:
+        if not self.publication_signals and next(reversed(self.packet.days)) != self.expiry:
             self.native_checkpoint = capture_native(self)
 
     def result(self, native: dict) -> dict:
@@ -644,12 +727,14 @@ class NativeRun(CheckedRun):
                 "terminal_position": terminal, "attempts": self.attempts, "native_fills": self.fills,
                 "native_settlements": self.settlements, "benchmark": "cash",
                 "native_analysis_source": "rqalpha-plus/sys_analyser", "native_analysis": native_summary,
-                "native_analysis_scope": "configured_warmup_and_evaluation", "availability_policy": AVAILABILITY_POLICY,
+                "native_analysis_scope": "configured_warmup_and_evaluation",
+                "availability_policy": availability_policy(self.config.signal_frequency),
                 "money_policy": MONEY_POLICY, "account_binary_tolerance_cny": text(ACCOUNT_BINARY_TOLERANCE),
                 "input_minute_count": len(self.packet.minutes),
                 "first_evaluation_state": self.first_evaluation_state,
                 "dated_cost_profile": self.costs.snapshot(),
                 "execution_delay_minutes": self.config.execution_delay_minutes,
+                "decision_policy": self.strategy.decision_policy, "strategy_hints": self.hints,
             },
         }
         if self.continuation is not None:
@@ -662,27 +747,29 @@ class NativeRun(CheckedRun):
 
 def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | None,
             admit: Callable[[dict], None], *, cost_profile: Path | None = None,
-            source: dict | None = None, checkpoint_out: Callable[[dict], None] | None = None) -> dict:
+            source: dict | None = None, checkpoint_out: Callable[[dict], None] | None = None,
+            signal_publications: tuple[dict, ...] = (), signal_through: date | None = None) -> dict:
     """Authorize, freeze local inputs, and execute through the pinned Plus engine."""
-    if (
-        config["formula_version"] != NEWOW_TREND_D1_PAGE_V2.trend_band_formula
-        or config["profile_id"] != NEWOW_TREND_D1_PAGE_V2.profile_id
-    ):
+    strategy = strategy_for(config["strategy_id"])
+    if config["formula_version"] != strategy.formula_version or config["profile_id"] != strategy.profile_id:
         raise BacktestError("STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
-    native = NativeConfig.from_effective(config)
+    native = replace(NativeConfig.from_effective(config), signal_publications=tuple(signal_publications))
     packet = preflight(native, bundle)
     costs = DatedCosts.load(cost_profile, native.contract, packet.days)
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision
-        or expected_snapshot.get("input_sha256") != _input_identity(packet, costs)
+        or expected_snapshot.get("input_sha256") != _input_identity(packet, costs, native.signal_publications)
         or expected_snapshot.get("cost_artifact_sha256") != costs.artifact_sha256
     ):
         raise BacktestError("PLUS_ORIGINAL_INPUT_UNREPRODUCIBLE")
-    identity = execution_identity(config, packet, costs) if native.sample_type == "historical" else None
+    can_checkpoint = strategy.incremental_supported and native.signal_frequency == "5m"
+    if source is not None and not can_checkpoint:
+        raise BacktestError("BACKTEST_CHECKPOINT_UNAVAILABLE")
+    identity = execution_identity(config, packet, costs) if can_checkpoint and native.sample_type == "historical" else None
     continuation = Continuation.verify(source, packet, costs, identity) if source is not None else None
     channel = LicenseChannel()
-    run = NativeRun(packet, native, run_id, admit, channel, costs, identity, continuation)
-    return run_engine(run, checkpoint_out)
+    run = NativeRun(packet, native, run_id, admit, channel, costs, identity, continuation, signal_through=signal_through)
+    return run_engine(run, checkpoint_out if can_checkpoint else None)
 
 
 def run_engine(run, checkpoint_out=None):

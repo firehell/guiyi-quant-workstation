@@ -1,6 +1,7 @@
 """Run the fixed adapter under the configured Plus interpreter."""
 
 import json
+from datetime import date
 from pathlib import Path
 import platform
 import sys
@@ -65,9 +66,14 @@ def main(scratch: Path, bundle: Path) -> None:
         profile_path = Path(request["cost_profile"]) if request.get("cost_profile") else None
         continuation = scratch / "continuation.json"
         source = json.loads(continuation.read_text()) if continuation.is_file() else None
+        publication_options = {}
+        if "signal_publications" in request:
+            publication_options.update(signal_publications=tuple(request["signal_publications"][0]),
+                                       signal_through=date.fromisoformat(request["signal_through"][0]))
         result = execute(
             request["config"], request["run_id"], bundle, request["expected"], admit,
             cost_profile=profile_path, source=source, checkpoint_out=lambda data: send("checkpoint.json", data),
+            **publication_options,
         )
         if snapshot is None:
             raise BacktestError("PLUS_ADMISSION_NOT_CONFIRMED")

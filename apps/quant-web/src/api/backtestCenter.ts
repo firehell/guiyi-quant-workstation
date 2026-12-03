@@ -353,8 +353,16 @@ export function backtestDiagnostic(error: unknown): BacktestDiagnostic | undefin
 
 export const diagnosticCode = (error: unknown) => backtestDiagnostic(error)?.code
 
+export interface GuidedBacktestChoice {
+  product: string
+  product_label: string
+  strategy_id: string
+  strategy_label: string
+  frequencies: string[]
+}
+
 export const readEligibility = (signal: AbortSignal) =>
-  request.get<unknown, { items: Eligibility[] }>(`${root}/eligibility`, { signal })
+  request.get<unknown, { items: Eligibility[]; guided?: GuidedBacktestChoice[] }>(`${root}/eligibility`, { signal })
 
 export const readTemplates = (signal: AbortSignal) =>
   request.get<unknown, { items: Template[] }>(`${root}/templates`, { signal })

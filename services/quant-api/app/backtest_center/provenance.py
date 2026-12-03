@@ -7,7 +7,7 @@ from .codec import digest
 
 _EXECUTION_FILES = (
     "codec.py", "errors.py", "incremental.py", "native_plus.py", "plus_costs.py", "plus_entry.py", "plus_inputs.py",
-    "plus_reconcile.py", "provenance.py",
+    "plus_reconcile.py", "provenance.py", "native_products.py", "native_signal_bars.py", "native_strategy.py",
 )
 
 
@@ -21,6 +21,18 @@ def code_digest(strategy_id: str = "newow_trend") -> str:
         names += ("bd_account.py", "bd_inputs.py", "bd_native.py")
     files = {
         **{f"adapter/{name}": adapter / name for name in names},
+        **{f"market_data/{name}": adapter.parent / "market_data" / name for name in ("aggregation.py", "domain.py")},
         **{f"quant_core/{path.relative_to(core).as_posix()}": path for path in core.rglob("*.py")},
     }
     return digest({name: sha256(path.read_bytes()).hexdigest() for name, path in files.items()})
+
+
+def signal_authority_digest() -> str:
+    """Bind the publication verifier without changing the legacy intraday identity."""
+    root = Path(__file__).resolve().parents[1]
+    files = (
+        "backtest_center/native_published_signals.py", "market_data/after_market.py",
+        "market_data/after_market_history.py", "market_data/market_archive.py",
+        "market_data/market_data_service.py", "market_data/storage.py",
+    )
+    return digest({name: sha256((root / name).read_bytes()).hexdigest() for name in files})

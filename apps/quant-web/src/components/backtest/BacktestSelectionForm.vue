@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  backtestDiagnostic, diagnosticCode, readBacktestPreflight, readRun, submitSelection,
-  type BacktestPreflight, type BacktestSelection,
+  backtestDiagnostic, diagnosticCode, readBacktestPreflight, readEligibility, readRun, submitSelection,
+  type BacktestPreflight, type BacktestSelection, type GuidedBacktestChoice,
 } from '@/api/backtestCenter'
 import { diagnosticLabel, formatBacktestDiagnostic } from './backtestDisplay'
 import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
@@ -21,6 +21,26 @@ const submitting = ref(false)
 const loadingSource = ref(false)
 const error = ref('')
 const lifetime = new AbortController()
+const choices = ref<GuidedBacktestChoice[]>([{
+  product: 'fu', product_label: '燃料油 · FU', strategy_id: 'newow_trend', strategy_label: '牛哇趋势', frequencies: ['5m'],
+}])
+const products = computed(() => new Map(choices.value.map(row => [row.product, row.product_label])))
+const strategies = computed(() => new Map(choices.value.filter(row => row.product === draft.product)
+  .map(row => [row.strategy_id, row.strategy_label])))
+const frequencies = computed(() => choices.value.find(row => row.product === draft.product
+  && row.strategy_id === draft.strategy_id)?.frequencies ?? [])
+const frequencyLabel = (frequency: string) => frequency === '1d' ? '日线' : frequency === '1w' ? '周线'
+  : frequency.endsWith('m') ? `${frequency.slice(0, -1)} 分钟` : frequency
+onMounted(async () => {
+  try {
+    const { guided } = await readEligibility(lifetime.signal)
+    if (guided?.length) choices.value = guided
+  } catch { /* The original FU option still validates against the backend on submit. */ }
+})
+function updateChoice() {
+  if (!strategies.value.has(draft.strategy_id)) draft.strategy_id = strategies.value.keys().next().value ?? ''
+  if (!frequencies.value.includes(draft.signal_frequency)) draft.signal_frequency = frequencies.value[0] ?? ''
+}
 let checkingRequest: AbortController | undefined
 const sourceRun = computed(() => typeof route.query.source_run === 'string' ? route.query.source_run : '')
 const ready = computed(() => preview.value?.status === 'READY' ? preview.value : undefined)
@@ -121,21 +141,21 @@ async function advance() {
         <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource || !!unresolved">
           <legend class="bt-visually-hidden">回测范围</legend>
           <label>品种
-            <select v-model="draft.product" required>
-              <option v-if="draft.product !== 'fu'" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
-              <option value="fu">燃料油 · FU</option>
+            <select v-model="draft.product" required @change="updateChoice">
+              <option v-if="!products.has(draft.product)" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
+              <option v-for="[product, label] in products" :key="product" :value="product">{{ label }}</option>
             </select>
           </label>
           <label>策略
-            <select v-model="draft.strategy_id" required>
-              <option v-if="draft.strategy_id !== 'newow_trend'" :value="draft.strategy_id">{{ draft.strategy_id }}</option>
-              <option value="newow_trend">牛哇趋势</option>
+            <select v-model="draft.strategy_id" required @change="updateChoice">
+              <option v-if="!strategies.has(draft.strategy_id)" :value="draft.strategy_id">{{ draft.strategy_id }}</option>
+              <option v-for="[strategy, label] in strategies" :key="strategy" :value="strategy">{{ label }}</option>
             </select>
           </label>
           <label class="bt-form-wide">信号周期
             <select v-model="draft.signal_frequency" required>
-              <option v-if="draft.signal_frequency !== '5m'" :value="draft.signal_frequency">{{ draft.signal_frequency }}</option>
-              <option value="5m">5 分钟</option>
+              <option v-if="!frequencies.includes(draft.signal_frequency)" :value="draft.signal_frequency">{{ frequencyLabel(draft.signal_frequency) }}</option>
+              <option v-for="frequency in frequencies" :key="frequency" :value="frequency">{{ frequencyLabel(frequency) }}</option>
             </select>
           </label>
           <label>开始日期 <input v-model="draft.start" type="date" :max="draft.end || undefined" required /></label>
@@ -159,7 +179,7 @@ async function advance() {
       </div>
       <div aria-live="polite" :aria-busy="checking">
         <p v-if="checking" class="bt-note">正在核对历史主力、交易时段和回测数据。</p>
-        <p v-else-if="!preview" class="bt-note">选择起止日期后核对。当前简化入口支持燃料油的牛哇趋势 5 分钟回测。</p>
+        <p v-else-if="!preview" class="bt-note">选择起止日期后，核对这段历史的主力档案、执行分钟和费用。</p>
         <template v-else-if="preview.status === 'BLOCKED'">
           <p class="bt-alert">{{ diagnosticLabel(preview.diagnostic.code) }}</p>
           <p v-if="preview.diagnostic.trading_day || preview.diagnostic.contract" class="bt-note">
@@ -184,7 +204,7 @@ async function advance() {
           </p>
           <dl class="bt-facts">
             <dt>回测区间</dt><dd>{{ draft.start }} 至 {{ draft.end }}</dd>
-            <dt>信号 / 成交</dt><dd>5 分钟 / 原生 1 分钟</dd>
+            <dt>信号 / 成交</dt><dd>{{ frequencyLabel(draft.signal_frequency) }} / 原生 1 分钟</dd>
           </dl>
           <details class="bt-evidence">
             <summary>数据证据</summary>

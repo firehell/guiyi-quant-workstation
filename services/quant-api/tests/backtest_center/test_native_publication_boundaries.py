@@ -1,0 +1,154 @@
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+
+import pytest
+
+from app.backtest_center import selection
+from app.backtest_center.contracts import BacktestSelection
+from app.backtest_center.errors import BacktestError
+from app.backtest_center.native_plus import NativeRun, _published_payload
+from app.backtest_center.native_signal_bars import PublishedSignalBar
+from app.backtest_center.plus_inputs import Minute, NativeConfig, Session, SHANGHAI
+from app.backtest_center.rollover_native import NativeRollover
+from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
+from guiyi_quant.newow.product_contracts import ActionKind, MainState
+
+
+FIRST = date(2026, 11, 26)
+NEXT = date(2026, 11, 27)
+PRICE = Decimal("2000")
+
+
+def close(day):
+    return datetime.combine(day, time(15), SHANGHAI)
+
+
+def published_bar(sessions):
+    last = sessions[-1]
+    volume = sum(len(tuple(s.minute_ends())) for s in sessions)
+    canonical = CanonicalBar(last.end, last.day, PRICE, PRICE, PRICE, PRICE, Decimal(volume), None, Decimal(3))
+    return PublishedSignalBar(
+        canonical, canonical.bar_end + timedelta(minutes=1), "a" * 64, "b" * 64, "c" * 64,
+        canonical_bar_source_sha256(canonical), (last.day,),
+    )
+
+
+@pytest.mark.parametrize("rollover", [False, True], ids=["single-contract", "rollover-leg"])
+def test_published_signal_due_during_settlement_waits_for_native_order_callback(rollover):
+    day_session = Session(FIRST, close(FIRST) - timedelta(minutes=3), close(FIRST))
+    night = Session(NEXT, close(FIRST) + timedelta(hours=6), close(FIRST) + timedelta(hours=6, minutes=3))
+    next_day_session = Session(NEXT, close(NEXT) - timedelta(minutes=3), close(NEXT))
+    source, target = published_bar((day_session,)), published_bar((night, next_day_session))
+    config = NativeConfig(
+        "FU2701", FIRST - timedelta(days=3), FIRST, NEXT, Decimal("100000"), Decimal(1), 0, "historical",
+        signal_frequency="1d", signal_publications=(source.proof(), target.proof()),
+    )
+    sessions = (day_session, night, next_day_session)
+    minutes = {at: Minute(at, session, PRICE, PRICE, PRICE, PRICE, 1, PRICE, 3)
+               for session in sessions for at in session.minute_ends()}
+    days = {day: SimpleNamespace(last_close=PRICE) for day in (FIRST, NEXT)}
+    packet = SimpleNamespace(sessions=sessions, days=days, minutes=minutes, dataset_revision="revision", slice_hash="input")
+    run = NativeRun(packet, config, "run", lambda *_: None, None, None)
+    run.owner = "owner"
+    run.pending = _published_payload(source, day_session, "revision", config, run.owner)
+    pending = run.pending
+    run.env = SimpleNamespace(calendar_dt=close(FIRST) + timedelta(minutes=2),
+                              trading_dt=close(FIRST), get_account=lambda _: object())
+    run.witness = SimpleNamespace(open_fill=None, account=lambda *_a, **_k: ({}, None))
+    run.expiry = NEXT + timedelta(days=30)
+    run.rates = {FIRST: {"margin": Decimal("0.1")}}
+    run.instrument = object()
+    run.cost_data_source = SimpleNamespace(begin_settlement=lambda *_: None)
+    decision = SimpleNamespace(state=MainState.BUILD, main_action=ActionKind.BUILD, reason="BUILD",
+                               decision_id="decision", input_ref="input", formula_versions=(),
+                               profiles=(), execution_candidate=True)
+    run.strategy = SimpleNamespace(advance=lambda state, *_a, **_k: (state, decision))
+    submitted = []
+    run.submit = lambda action, payload, at, evidence: submitted.append(
+        (action, payload, at, evidence["execution_trading_day"]),
+    )
+
+    if rollover:
+        manager = object.__new__(NativeRollover)
+        manager.active, manager.legs, manager.days = 0, [run], {}
+        manager.env, manager.config = run.env, config
+        manager.router = SimpleNamespace(routes={run.contract: run.cost_data_source})
+        manager.pre_settlement(None)
+    else:
+        run.pre_settlement(None)
+
+    assert run.pending is pending
+    assert run.awaiting_submission is None
+    assert not submitted
+    opening = night.start + timedelta(minutes=1)
+    run.env.calendar_dt, run.env.trading_dt = opening, close(NEXT)
+    run.visited = iter((opening,))
+    native_bar = SimpleNamespace(datetime=opening, open=PRICE, high=PRICE, low=PRICE, close=PRICE, volume=1)
+    run.handle_bar(None, {run.contract: native_bar})
+    assert submitted == [(ActionKind.BUILD, pending, opening, NEXT.isoformat())]
+    assert run.pending is None and run.awaiting_submission is None
+
+
+def test_published_future_intent_survives_settlement_but_live_or_overdue_orders_fail():
+    run = object.__new__(NativeRun)
+    run.publication_signals = True
+    run.outstanding = None
+    clock = close(FIRST)
+    queued = (ActionKind.BUILD, object(), clock + timedelta(hours=6, minutes=1), {})
+    run.awaiting_submission = queued
+    run.settle_signal_clock(clock)
+    assert run.awaiting_submission == queued
+
+    with pytest.raises(BacktestError, match="PLUS_SETTLEMENT_WITH_LIVE_ORDER"):
+        run.settle_signal_clock(queued[2])
+
+    run.outstanding = object()
+    with pytest.raises(BacktestError, match="PLUS_SETTLEMENT_WITH_LIVE_ORDER"):
+        run.settle_signal_clock(clock)
+
+
+def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool):
+    monday = date(2026, 1, 5)
+    friday = monday + timedelta(days=4)
+    previous_friday = monday - timedelta(days=3)
+    body = BacktestSelection(product="fu", strategy_id="newow_trend", signal_frequency="1w", start=monday, end=friday)
+
+    def session_windows(*, symbol, trading_day):
+        at = datetime.combine(trading_day, time(9), UTC)
+        return (SimpleNamespace(start=at, end=at+timedelta(hours=5)),)
+
+    market = SimpleNamespace(
+        calendar_day_facts=lambda *, symbol, since, through: tuple(
+            (since + timedelta(days=i), True) for i in range((through - since).days + 1)
+        ),
+        session_windows=session_windows,
+    )
+    rows = {monday + timedelta(days=i): "FU2604" if rollover and i else "FU2603" for i in range(5)}
+
+    def rank(day, at):
+        window, = session_windows(symbol="fu", trading_day=day)
+        return (selection.Rank1Publication(rows[day], "a" * 64, at - timedelta(minutes=5),
+                                           ((window.start.isoformat(), window.end.isoformat()),)),)
+
+    def received(_market, *, through, **_unused):
+        days = [previous_friday, friday] if second_closed and through == friday else [previous_friday]
+        return tuple({"bar": {"trading_day": day.isoformat()}} for day in days)
+
+    monkeypatch.setattr(selection, "_warmup_start", lambda *_a: previous_friday)
+    monkeypatch.setattr(selection, "read_signal_publications", received)
+    return selection.resolve_selection(body, market, rows.items(), rank)
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_weekly_selection_with_only_warmup_is_blocked(monkeypatch, rollover):
+    with pytest.raises(selection.SelectionBlocked, match="BACKTEST_WEEKLY_NO_CLOSED_PERIOD") as error:
+        weekly_plan(monkeypatch, second_closed=False, rollover=rollover)
+    assert error.value.trading_day == date(2026, 1, 9)
+    assert error.value.contract == ("FU2604" if rollover else "FU2603")
+
+
+def test_weekly_rollover_accepts_if_one_segment_has_a_completed_evaluation_week(monkeypatch):
+    plan = weekly_plan(monkeypatch, second_closed=True, rollover=True)
+    assert len(plan.signal_publications[0]) == 1
+    assert len(plan.signal_publications[1]) == 2

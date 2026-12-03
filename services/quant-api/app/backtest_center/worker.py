@@ -22,10 +22,13 @@ from guiyi_quant import bd_strategy
 
 from .bd_inputs import TERMS_PATH, UR_TERMS_PATH
 from .errors import ExpiryInterrupted
-from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
+from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, BacktestError, RunConfig, admission_code
 from .codec import digest, encode
+from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
 from .plus_bundle_access import bundle_access
-from .provenance import code_digest
+from .plus_costs import reviewed_cost_path
+from .native_strategy import strategy_for
+from .provenance import code_digest, signal_authority_digest
 from .store import RunStore
 
 log = logging.getLogger(__name__)
@@ -91,6 +94,8 @@ class Settings:
         return path
 
     def costs_for(self, contract: str) -> Path | None:
+        if reviewed := reviewed_cost_path(contract):
+            return reviewed
         product = contract.rstrip("0123456789")
         if product == "UR":
             return self.ur_cost_profile
@@ -129,22 +134,8 @@ class Settings:
 
         return rollover_code_digest()
 
-    def rollover_bundle_signature(self, contract: str) -> str | None:
-        signature = self.bundle_signature(contract)
-        costs = self.costs_for(contract)
-        if signature is None or contract != "FU2701" or costs is None:
-            return signature
-        from .plus_costs import FU2701_TERMS_FILENAME
-
-        try:
-            record = costs.with_name(FU2701_TERMS_FILENAME).stat()
-            actual = (record.st_dev, record.st_ino, record.st_size, record.st_mtime_ns, record.st_ctime_ns)
-        except OSError:
-            actual = None
-        return digest({"base": signature, "dated_cost_profile": actual})
-
     def verify_rollover_bundles(self, rollover: dict) -> None:
-        if any(self.rollover_bundle_signature(leg["config"]["contract"]) != leg["bundle_signature"]
+        if any(self.bundle_signature(leg["config"]["contract"]) != leg["bundle_signature"]
                for leg in rollover["legs"]):
             raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
 
@@ -394,6 +385,13 @@ class Worker:
         submitted = run["submission_identity"]
         proof = (submitted or {}).get("selection_proof") or {}
         holdout, rollover = proof.get("holdout"), proof.get("rollover")
+        if config.signal_frequency in PUBLISHED_FREQUENCIES and not proof.get("signal_publications_sha256"):
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
+        if proof.get("signal_publications_sha256"):
+            authority = signal_authority_digest()
+            if proof.get("signal_authority_sha256") != authority:
+                raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
+            identity["signal_authority_sha256"] = authority
         if rollover and (holdout or run.get("incremental")):
             raise BacktestError("BACKTEST_ROLLOVER_DERIVATION_UNVERIFIED")
         if submitted is not None:
@@ -414,6 +412,9 @@ class Worker:
                     plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                published_digest = digest(plan.signal_publications) if plan.signal_publications else None
+                if proof.get("signal_publications_sha256") != published_digest:
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
                 if bool(plan.rollover_legs) != bool(rollover):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -444,10 +445,19 @@ class Worker:
             scratch = Path(temp)
             bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
             costs = self.settings.costs_for(config.contract)
+            research_profile = bd_strategy.PROFILE_ID if bd_run else strategy_for(config.strategy_id).research_profile(
+                config.product, config.signal_frequency,
+            )
+            execution_policy = BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY
+            if not bd_run and config.signal_frequency in PUBLISHED_FREQUENCIES:
+                execution_policy = PUBLISHED_EXECUTION_POLICY
             request = {"run_id": run_id, "config": run["config"], "expected": expected, "identity": identity,
-                       "execution_policy": BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY,
-                       "research_profile_id": bd_strategy.PROFILE_ID if bd_run else RESEARCH_PROFILE,
+                       "execution_policy": execution_policy,
+                       "research_profile_id": research_profile,
                        "cost_profile": str(costs) if costs else None}
+            if not bd_run and proof.get("signal_publications_sha256"):
+                request.update(signal_publications=plan.signal_publications,
+                               signal_through=[segment["end"] for segment in plan.segments])
             if rollover:
                 request.update(rollover=rollover, rank1_proof=plan.rank1_proof)
             (scratch / "request.json").write_text(encode(request))
@@ -527,6 +537,10 @@ class Worker:
                     raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
                 proof = (submitted or {}).get("selection_proof")
                 if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if proof and any(snapshot.get(key) != proof.get(key) for key in (
+                    "signal_publications_sha256", "signal_authority_sha256",
+                )):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
                 if proof and (rollover := proof.get("rollover")):
                     self.settings.verify_rollover_bundles(rollover)

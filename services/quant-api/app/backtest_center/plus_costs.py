@@ -17,14 +17,18 @@ SOURCE = "rqdatac.futures.get_trading_parameters"
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
-FU2701_ROWS_SHA256 = "f0bcc45bfff20a2c983fdc426b205a24ffd4019ba8175dd0f74bebc36627911b"
-FU2701_COST_PROFILE = "shfe_fu2701_rqdata_20261123_20261202_dated_terms_v1"
-FU2701_TERMS_FILENAME = "FU2701-reviewed-dated-parameters.json"
-FU2701_TERMS_SHA256 = "4b096e0e0c35742e4a4de6c4e732a60db2ddd17d050b9aac65e800a36f60faef"
-FU2701_EVIDENCE = (
-    "https://www.ricequant.com/doc/rqdata/python/futures-mod.html",
-    "https://www.shfe.com.cn/publicnotice/notice/202610/t20261030_833904.html",
-)
+REVIEWED_COSTS = {
+    "FU2701": ("fu2701-20261030-20261202", "7b6d6ced40e4a9481da71a2976c6a69df3a172613fd371795665d64208fc4fbc",
+               "shfe_fu2701_20261030_20261202_dated_terms_v1"),
+    **dict.fromkeys(("RB2701", "RB2705", "HC2701", "HC2705"), (
+        "rb-hc-20261030-20261202", "6db5b8549fa3eb179a9e27680f12bfc708f9831635fabda5371d7ea3b0996a46",
+        "shfe_rb_hc_20261030_20261202_dated_terms_v1",
+    )),
+    **dict.fromkeys(("BU2701", "RU2701"), (
+        "bu-ru-20261030-20261201", "f05d5851df59f30301dace530d0f34e56de892cbbb73ac388c4a939d4dc8c940",
+        "shfe_bu_ru_20261030_20261201_dated_terms_v1",
+    )),
+}
 POINT_IN_TIME_EVIDENCE = (
     "https://www.shfe.com.cn/publicnotice/notice/202405/t20240529_801782.html",
     "https://www.shfe.com.cn/publicnotice/notice/202512/t20251205_829720.html",
@@ -59,6 +63,12 @@ def _read(path: Path) -> bytes:
     return data
 
 
+def reviewed_cost_path(contract: str) -> Path | None:
+    if terms := REVIEWED_COSTS.get(contract):
+        return Path(__file__).with_name("inputs") / f"shfe-{terms[0]}.json"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class DatedCosts:
     path: Path
@@ -75,10 +85,11 @@ class DatedCosts:
 
     @classmethod
     def load(cls, path: Path | None, contract: str, days) -> "DatedCosts":
-        if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and contract != "FU2701"):
+        reviewed = REVIEWED_COSTS.get(contract)
+        if reviewed:
+            path = reviewed_cost_path(contract)
+        if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
-        if contract == "FU2701":
-            path = path.with_name(FU2701_TERMS_FILENAME)
         try:
             path = path.resolve(strict=True)
             if not path.is_file():
@@ -90,12 +101,13 @@ class DatedCosts:
             rows_sha256 = digest(rows)
             if raw["source"] != SOURCE:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-            if contract == "FU2701":
-                if artifact_sha256 != FU2701_TERMS_SHA256 or rows_sha256 != FU2701_ROWS_SHA256:
+            if reviewed:
+                _, expected, profile = reviewed
+                if artifact_sha256 != expected:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-                # RQData margins agree from the preceding session through the
-                # successor of the last audited day. No settlement changes apply.
-                profile, evidence, effective = FU2701_COST_PROFILE, FU2701_EVIDENCE, {}
+                evidence = (raw["evidence"]["shfe_monthly_article"], raw["evidence"]["shfe_monthly_sheet"])
+                effective = {date.fromisoformat(day): date.fromisoformat(successor)
+                             for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:
                 profile, evidence = ADJACENT_COST_PROFILE, POINT_IN_TIME_EVIDENCE + ADJACENT_EFFECTIVE_EVIDENCE
                 effective = ADJACENT_SETTLEMENT[contract]
@@ -111,6 +123,11 @@ class DatedCosts:
                 day not in by_day or effective.get(day, day) not in by_day for day in required
             ):
                 raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
+            if reviewed and any(
+                not Decimal(0) < Decimal(by_day[day]["min_order_quantity"]) <= 1 <= Decimal(by_day[day]["max_order_quantity"])
+                for day in required
+            ):
+                raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError):
