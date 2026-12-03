@@ -43,6 +43,10 @@ REVIEWED_COSTS = {
         "ni-sn-20261030-20261202", "d593cf9ae4194b974ca8c173b1c0ff7dcc893831b69d67b12ee0ce7760403877",
         "shfe_ni_sn_20261030_20261202_dated_terms_v1",
     )),
+    **dict.fromkeys(("NI2612", "ZN2612"), (
+        "ni-zn2612-20261023-20261113", "b74ff5d451327c8ba0534be0ce075bb800ddd425de01b0e115f59a00071f76bf",
+        "shfe_ni_zn2612_20261023_20261113_dated_terms_v1",
+    )),
     **dict.fromkeys(("AU2702", "AG2702"), (
         "au-ag-20261030-20261202", "c2451b8d53a870221cdd68c9037b1435830bb95a2274a7e7bf599eaef50ab6e3",
         "shfe_au_ag_20261030_20261202_dated_terms_v1",
@@ -209,6 +213,8 @@ def _verify_order_budgets(
         # A forced rollover submission can only close the old contract.
         max_open_lots = sum((minutes + period - 1) // period for minutes in session_minutes)
     published_limit = market_order["separate_daily_opening_limit"]
+    if isinstance(published_limit, dict):
+        published_limit = published_limit[contract]
     if published_limit is None:
         _verify_czce_no_published_limit(contract, dated_rows, czce_daily_limit_evidence)
     else:

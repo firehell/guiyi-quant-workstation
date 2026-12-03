@@ -50,11 +50,23 @@ _REVIEWED_WEEKLY_READBACKS = {
         "publications.json": "ad303fb5bc84c83bac69e011dd7f0ba2fc7c500824459e85a93887f2ff7ed339",
         "verified.json": "3b491b3da44b77d60d2cf7d61793f2869f453340f77ab00ddd71b107c8bfddca",
     }),
+    ("NI2612", date(2026, 10, 23)): ("weekly-ni-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
+        "intent.json": "0755f5365cd67ef339356474ee44e6145764a3f6ad6eb523236a90e63e753d67",
+        "result.json": "b69fc5851c551202495c5f0be5caadfa2baf528dc8c726c1cb010affb2732723",
+        "publications.json": "5526e8e9188e6c8975ef7c493e384cf3dae6ede2a633504304a4463cc0f55f5f",
+        "verified.json": "a4debbdcba81d1149d5e0cdaa2b496a0a0872d22cc94a937e7199ac6dcafa1ca",
+    }),
     ("SI2612", date(2026, 10, 23)): ("weekly-si-attempt001", datetime(2026, 10, 26, 1, tzinfo=UTC), {
         "intent.json": "28cb39cece6f278e0f42be6943a4fb1329061e9a331bb2be6c5cda8d1d3f8e1b",
         "result.json": "2a8ee6b9c3a70454a54233eaa87b33de01c909998ce1aae452135f50871d07b0",
         "publications.json": "77d0b40b757ee347342f17dafaa49ce75449dfec00adfd49baa7cfebdddaf2be",
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
+    }),
+    ("ZN2612", date(2026, 10, 23)): ("weekly-zn-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
+        "intent.json": "07f8a191da6c43ab9c06ceab57997ca6806c2ebf289ffbcd2cc06a5ebaafe83f",
+        "result.json": "8f9436b28a2812c73e32cb774e954a419106e0dec71ceb10be5fac85343aee82",
+        "publications.json": "3d5570c548eb1b0ec9fc7c9057403c23b5f55a429c084dd3b8ca70db8128f4e9",
+        "verified.json": "df6b1466398cee3f07505bde21979269bfd1ec4004f7dd345d2401cc4036782b",
     }),
 }
 @dataclass(frozen=True, slots=True)

@@ -105,6 +105,24 @@ def test_dated_shfe_costs_enforce_the_verified_order_reporting_budget(tmp_path, 
         plus_costs.DatedCosts.load(None, contract, (day,), signal_frequency="1d")
 
 
+def test_combined_shfe_profiles_use_the_physical_contract_opening_limit():
+    day = date(2026, 10, 23)
+    profile = plus_costs.reviewed_cost_path("ZN2612")
+    evidence = json.loads(profile.read_bytes())["evidence"]
+    market_order = evidence["shfe_market_order_quantity"]
+    reporting = evidence["shfe_order_report_fee"]
+    assert market_order["separate_daily_opening_limit"] == {"NI2612": 2500, "ZN2612": 3000}
+    nickel = plus_costs.DatedCosts.load(None, "NI2612", (day,), signal_frequency="1w")
+    zinc = plus_costs.DatedCosts.load(None, "ZN2612", (day,), signal_frequency="1w")
+    assert nickel.rows[day]["close_commission_today"] == "3.0"
+    assert zinc.rows[day]["close_commission_today"] == "0.0"
+    limits = {**market_order["separate_daily_opening_limit"], "NI2612": 1}
+    constrained = {**market_order, "separate_daily_opening_limit": limits}
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs._verify_order_budgets("NI2612", nickel.rows, constrained, reporting, "1w")
+    plus_costs._verify_order_budgets("ZN2612", zinc.rows, constrained, reporting, "1w")
+
+
 @pytest.mark.parametrize(("contract", "day", "during", "at_settlement"), [
     ("FU2701", date(2026, 10, 23), "0.18", "0.18"),
     ("FU2701", date(2026, 10, 26), "0.18", "0.18"),
@@ -119,6 +137,10 @@ def test_dated_shfe_costs_enforce_the_verified_order_reporting_budget(tmp_path, 
     ("CU2701", date(2026, 12, 1), "0.11", "0.11"),
     ("ZN2701", date(2026, 12, 1), "0.11", "0.11"),
     ("NI2701", date(2026, 12, 1), "0.12", "0.12"),
+    ("NI2612", date(2026, 10, 23), "0.12", "0.12"),
+    ("NI2612", date(2026, 11, 13), "0.12", "0.12"),
+    ("ZN2612", date(2026, 10, 23), "0.11", "0.11"),
+    ("ZN2612", date(2026, 11, 13), "0.11", "0.11"),
     ("SN2701", date(2026, 12, 1), "0.14", "0.14"),
     ("AU2702", date(2026, 12, 1), "0.16", "0.16"),
     ("AG2702", date(2026, 12, 1), "0.22", "0.22"),
