@@ -15,6 +15,7 @@ from app.backtest_center.native_plus import _bar_input, _candidate, _published_p
 from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
+    PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
     intraday_endpoints,
@@ -79,10 +80,10 @@ def dated_proof(bar, available, days, **changes):
     return {**receipt.proof(), **changes}
 
 
-def warmup_proof(bar, available):
+def warmup_proof(bar, available, scope=PUBLISHED_WARMUP_POLICY):
     return PublishedSignalBar(
         bar, available, "a" * 64, "c" * 64, "b" * 64, canonical_bar_source_sha256(bar),
-        (bar.trading_day,), warmup_only=True,
+        (bar.trading_day,), proof_scope=scope,
     ).proof()
 
 
@@ -128,6 +129,27 @@ def test_preactivation_prefix_allows_later_joint_evidence_but_cannot_enter_evalu
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID"):
         published_schedule(packet, "1d", ({**warmup[0], "archive_sha256": None}, warmup[1], observation),
                            evaluation.day, activation_start=evaluation.day)
+
+
+def test_deferred_warmup_must_match_the_same_first_evaluation_readback():
+    prior = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 2))
+    evaluation = Session(prior.day + timedelta(days=1), prior.start + timedelta(days=1), prior.end + timedelta(days=1))
+    sessions = (prior, evaluation)
+    packet = SimpleNamespace(sessions=sessions, minutes={
+        at: Minute(at, session, *([Decimal(2000)] * 4), 1, Decimal(2000), 3)
+        for session in sessions for at in session.minute_ends()
+    })
+    available = evaluation.end + timedelta(hours=1)
+    warmup = warmup_proof(daily_bar(prior), available, PUBLISHED_JOINT_WARMUP_POLICY)
+    evaluated = dated_proof(daily_bar(evaluation), available, (evaluation.day,))
+    schedule = published_schedule(packet, "1d", (warmup, evaluated), evaluation.day, activation_start=evaluation.day)
+    assert schedule[prior.end].warmup_only and not schedule[evaluation.end].warmup_only
+    for change in ({"receipt": "d" * 64}, {"partition_sha256": "d" * 64},
+                   {"available_at": (available + timedelta(seconds=1)).isoformat()}):
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID") as rejected:
+            published_schedule(packet, "1d", ({**warmup, **change}, evaluated),
+                               evaluation.day, activation_start=evaluation.day)
+        assert rejected.value.trading_day == prior.day
 
 
 def test_published_daily_signal_requires_both_receipt_time_and_matching_physical_bar():
@@ -272,6 +294,13 @@ def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluatio
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING") as rejected:
         native_published_signals.read_signal_publications(market, **params)
     assert rejected.value.trading_day == prior.day
+
+    # The same immutable partition and readback can prove both bars at once.
+    files[eval_name] = (old_bar, eval_bar)
+    prefix, evaluated = native_published_signals.read_signal_publications(market, **params)
+    fields = ("receipt", "partition_sha256", "archive_sha256", "available_at")
+    assert prefix["proof_scope"] == PUBLISHED_JOINT_WARMUP_POLICY
+    assert [prefix[key] for key in fields] == [evaluated[key] for key in fields]
 
     eval_receipts.clear()
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING") as rejected:

@@ -3,7 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue
 import { useRoute, useRouter } from 'vue-router'
 import {
   backtestDiagnostic, cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
-  type Equity, type EvidenceFields, type Run, type RunEvent, type RunRows, type Trade,
+  type BacktestReport, type Equity, type Run, type RunEvent, type RunRows, type Trade,
 } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestSettlementDay from './BacktestSettlementDay.vue'
@@ -55,7 +55,10 @@ watch(offset, () => { settlementDay.value = '' })
 watch(settlementDay, () => { replayTrade.value = undefined })
 const artifactLoading = ref(false)
 const artifactError = ref('')
-const report = shallowRef<EvidenceFields>()
+const report = shallowRef<BacktestReport>()
+const publishedEvaluation = computed(() =>
+  ['1d', '1w'].includes(run.value?.config.signal_frequency ?? '') ? report.value?.first_evaluation_state : null)
+const signalStateLabels: Record<string, string> = { BUILD: '建仓', HOLD: '持有', CLEAR: '清仓', FLAT: '空仓' }
 const replayTrade = shallowRef<Trade>()
 const events = shallowRef<RunEvent[]>([])
 const eventsError = ref('')
@@ -429,10 +432,21 @@ onScopeDispose(() => {
       :key="replayTrade.trade_id" :run="run" :trade="replayTrade" @close="replayTrade = undefined" />
 
     <template v-if="tab === 'report' && report">
-      <details v-for="(fact, key) in report" :key="key" class="bt-evidence" :open="['summary', 'metrics'].includes(key)">
-        <summary>{{ key === 'strategy_hints' ? '策略提示' : evidenceLabels[key] ?? key }}</summary>
-        <pre>{{ JSON.stringify(fact, null, 2) }}</pre>
-      </details>
+      <template v-for="(fact, key) in report" :key="key">
+        <details v-if="key === 'first_evaluation_state' && publishedEvaluation" class="bt-evidence" open>
+          <summary>首次策略评估</summary>
+          <dl class="bt-facts">
+            <dt>物理合约</dt><dd>{{ publishedEvaluation.contract }}</dd>
+            <dt>K 线收盘</dt><dd><time :datetime="publishedEvaluation.completed_at" :title="publishedEvaluation.completed_at">{{ formatBeijingInstant(publishedEvaluation.completed_at, true) }}</time></dd>
+            <dt>评估可用</dt><dd><time :datetime="publishedEvaluation.signal_available_at" :title="publishedEvaluation.signal_available_at">{{ formatBeijingInstant(publishedEvaluation.signal_available_at, true) }}</time></dd>
+            <dt>策略状态</dt><dd>{{ signalStateLabels[publishedEvaluation.state] ?? statusLabel(publishedEvaluation.state) }}</dd>
+          </dl>
+        </details>
+        <details v-else class="bt-evidence" :open="['summary', 'metrics'].includes(key)">
+          <summary>{{ key === 'strategy_hints' ? '策略提示' : evidenceLabels[key] ?? key }}</summary>
+          <pre>{{ JSON.stringify(fact, null, 2) }}</pre>
+        </details>
+      </template>
     </template>
   </section>
   <section v-else>

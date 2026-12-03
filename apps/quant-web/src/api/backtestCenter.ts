@@ -5,6 +5,15 @@ export type RunStatus = 'QUEUED' | 'RUNNING' | 'CANCELING' | 'SUCCEEDED' | 'FAIL
 export type Amount = string | number
 export type EvidenceFields = Record<string, unknown>
 
+export interface BacktestReport extends EvidenceFields {
+  first_evaluation_state?: {
+    contract: string
+    completed_at: string
+    signal_available_at: string
+    state: string
+  } | null
+}
+
 export interface BacktestSelection {
   strategy_id: string
   product: string
@@ -455,7 +464,7 @@ export const readReplay = (id: string, trade: string, signal: AbortSignal) =>
   request.get<unknown, Replay>(`${runPath(id)}/replay/${encodeURIComponent(trade)}`, { signal })
 
 export const readReport = (id: string, signal: AbortSignal) =>
-  request.get<unknown, EvidenceFields>(`${runPath(id)}/report`, { signal })
+  request.get<unknown, BacktestReport>(`${runPath(id)}/report`, { signal })
 
 export const readExperiments = (signal: AbortSignal) =>
   request.get<unknown, Rows<Experiment>>(`${root}/experiments`, { signal })

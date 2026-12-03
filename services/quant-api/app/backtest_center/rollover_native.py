@@ -122,8 +122,6 @@ class NativeRollover(CheckedRun):
         init_account(self, self.legs, self.terms, allow_expiry=True)
         _require((self.env.config.base.start_date, self.env.config.base.end_date)
                  == (self.engine_start, next(reversed(self.packet.days))), "PLUS_NATIVE_RUNTIME_CONTRACT_MISMATCH")
-        for leg in self.legs:
-            leg.seed_published_warmup()
         self.admit(self.snapshot)
         self.started = True
 

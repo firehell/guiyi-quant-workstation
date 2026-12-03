@@ -22,7 +22,13 @@ from app.market_data.market_archive import RECEIPT_DIRECTORY, archive_receipt, f
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.storage import StorageError
 
-from .native_signal_bars import PUBLISHED_FREQUENCIES, PublishedSignalBar, SignalPublicationBlocked
+from .native_signal_bars import (
+    PUBLISHED_FREQUENCIES,
+    PUBLISHED_JOINT_WARMUP_POLICY,
+    PUBLISHED_WARMUP_POLICY,
+    PublishedSignalBar,
+    SignalPublicationBlocked,
+)
 
 
 def expected_signal_periods(market, product: str, frequency: str, since: date, through: date):
@@ -101,13 +107,17 @@ def _partitions_for(publications, dataset: DatasetKey, day: date):
             return
 
 
-def _warmup_proofs(market, dataset, periods, bars, before, receipts):
+def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
     # Content-addressed candidates can exist before commit. Only archived Catalog
     # readback naming the exact bytes establishes official prior availability.
-    earlier = sorted(
-        (item for day in receipts.values() for item in day if item[2] < before),
-        key=lambda item: item[2],
+    candidates = sorted(
+        ((record, PUBLISHED_WARMUP_POLICY, None)
+         for entries in receipts.values() for record in entries if record[2] < before),
+        key=lambda candidate: candidate[0][2],
     )
+    if joint is not None:
+        record, partition = joint
+        candidates.append((record, PUBLISHED_JOINT_WARMUP_POLICY, partition))
     months = defaultdict(dict)
     for day, days in periods.items():
         bar = bars[day]
@@ -115,8 +125,11 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts):
     proofs = {}
     for (year, month), unmatched in months.items():
         month_key = date(year, month, 1)
-        for receipt, publications, bound, archive in earlier:
+        for (receipt, publications, bound, archive), scope, required_partition in candidates:
             for name in _partitions_for(publications, dataset, month_key):
+                partition = name.split(".")[1]
+                if required_partition is not None and partition != required_partition:
+                    continue
                 try:
                     retained = market.store.read_receipted_month(dataset, year, month, name)
                 except StorageError:
@@ -128,7 +141,7 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts):
                     bar, days, source = item
                     if canonical_bar_source_sha256(row) == source:
                         proofs[row.trading_day] = PublishedSignalBar(
-                            bar, bound, receipt.identity, archive, name.split(".")[1], source, days, warmup_only=True,
+                            bar, bound, receipt.identity, archive, partition, source, days, proof_scope=scope,
                         )
                         del unmatched[row.trading_day]
             if not unmatched:
@@ -180,13 +193,14 @@ def read_signal_publications(
     if tuple(by_day) != tuple(expected) or len(by_day) != len(page.bars):
         missing = next((day for day in expected if day not in by_day), None)
         raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", missing)
-    warmup = {day: days for day, days in expected.items() if day not in evaluation}
-    proofs = _warmup_proofs(market, dataset, warmup, by_day, first_open, receipts) if first_open is not None else {}
+    proofs = {}
+    joint = None
     for day, days in evaluation.items():
         bar = by_day[day]
         source = canonical_bar_source_sha256(bar)
         matched = None
-        for receipt, publications, bound, archive in sorted(receipts[day], key=lambda entry: entry[2]):
+        for record in sorted(receipts[day], key=lambda entry: entry[2]):
+            receipt, publications, bound, archive = record
             if bound <= bar.bar_end:
                 continue
             for name in _partitions_for(publications, dataset, day):
@@ -199,8 +213,13 @@ def read_signal_publications(
                     matched = PublishedSignalBar(bar, bound, receipt.identity, archive, name.split(".")[1], source, days)
                     break
             if matched:
+                if joint is None:
+                    joint = (record, matched.partition_sha256)
                 break
         if not matched:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH", day)
         proofs[day] = matched
+    if first_open is not None:
+        warmup = {day: days for day, days in expected.items() if day not in evaluation}
+        proofs.update(_warmup_proofs(market, dataset, warmup, by_day, first_open, receipts, joint))
     return tuple(proofs[day].proof() for day in expected)

@@ -75,8 +75,9 @@ def test_plus_native_minute_uses_indexed_session_trading_day(stamp, raw_day, mat
     assert row["trading_date"] == raw_day
 
 
-def test_urea_admission_has_only_day_sessions_and_no_overnight_predecessor():
-    windows = session_windows("UR2605")
+@pytest.mark.parametrize("contract", ["UR2605", "EC2701"])
+def test_day_only_admission_has_no_overnight_predecessor(contract):
+    windows = session_windows(contract)
     ordinary = _sessions(JAN6, JAN5, windows)
     monday = date(2026, 1, 12)
     after_weekend = _sessions(monday, date(2026, 1, 9), windows)

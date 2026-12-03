@@ -43,6 +43,8 @@ REVIEWED_COSTS = {
     )),
     "SC2701": ("sc-20261030-20261201", "d67e54386545f16ac401c7063bb4e89bc1b47580ab12a1c8302290570332d836",
                "ine_sc_20261030_20261201_dated_terms_v1"),
+    "EC2701": ("ec-20261028-20261201", "045611869a195ba9401048f23e4c7ca662203d7cca53fcf9c23c8ae66a4ae490",
+               "ine_ec_20261028_20261201_dated_terms_v1"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
         "ao-pb-ss-20261030-20261201", "fb652a9843ee0cd36905d27536231850244e2f8840f785bd0a02bd363ee96f42",
         "shfe_ao_pb_ss_20261030_20261201_dated_terms_v1",

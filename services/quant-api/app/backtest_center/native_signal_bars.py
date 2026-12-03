@@ -26,6 +26,7 @@ def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozens
 PUBLISHED_FREQUENCIES = frozenset(("1d", "1w"))
 PUBLISHED_AVAILABILITY_POLICY = "historical_physical_archive_readback_v1"
 PUBLISHED_WARMUP_POLICY = "pre_activation_canonical_archive_readback_v1"
+PUBLISHED_JOINT_WARMUP_POLICY = "first_evaluation_partition_warmup_readback_v1"
 PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v1"
 _SHA = re.compile(r"[a-f0-9]{64}")
 _DECIMAL_FIELDS = ("open", "high", "low", "close", "volume", "turnover", "open_interest")
@@ -51,7 +52,15 @@ class PublishedSignalBar:
     partition_sha256: str
     source_sha256: str
     trading_days: tuple[date, ...]
-    warmup_only: bool = False
+    proof_scope: str | None = None
+
+    @property
+    def warmup_only(self) -> bool:
+        return self.proof_scope is not None
+
+    @property
+    def readback_identity(self) -> tuple[str, str, str, datetime]:
+        return self.receipt, self.archive_sha256, self.partition_sha256, self.available_at
 
     @classmethod
     def from_proof(cls, proof: dict, frequency: str) -> "PublishedSignalBar":
@@ -65,11 +74,11 @@ class PublishedSignalBar:
             receipt, archive, partition, checksum = (proof[name] for name in (
                 "receipt", "archive_sha256", "partition_sha256", "source_sha256",
             ))
-            warmup_only = proof.get("proof_scope") == PUBLISHED_WARMUP_POLICY
+            scope = proof.get("proof_scope")
             days = tuple(date.fromisoformat(day) for day in proof["trading_days"])
             if (
                 stamp.utcoffset() is None or stamp <= bar.bar_end
-                or ("proof_scope" in proof and not warmup_only)
+                or ("proof_scope" in proof and scope not in (PUBLISHED_WARMUP_POLICY, PUBLISHED_JOINT_WARMUP_POLICY))
                 or any(not _SHA.fullmatch(value) for value in (receipt, archive, partition, checksum))
                 or canonical_bar_source_sha256(bar) != checksum
                 or not days or days != tuple(sorted(set(days))) or days[-1] != bar.trading_day
@@ -79,7 +88,7 @@ class PublishedSignalBar:
                 or bar.open_interest is not None and int(bar.open_interest) != bar.open_interest
             ):
                 raise ValueError
-            return cls(bar, stamp, receipt, archive, partition, checksum, days, warmup_only)
+            return cls(bar, stamp, receipt, archive, partition, checksum, days, scope)
         except (KeyError, TypeError, ValueError, OverflowError, InvalidOperation) as exc:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID") from exc
 
@@ -94,7 +103,7 @@ class PublishedSignalBar:
             "trading_days": [day.isoformat() for day in self.trading_days],
         }
         if self.warmup_only:
-            proof["proof_scope"] = PUBLISHED_WARMUP_POLICY
+            proof["proof_scope"] = self.proof_scope
         return proof
 
 
@@ -113,15 +122,21 @@ def published_schedule(
             minutes[row.session.day].append(row)
     result = {}
     previous = None
+    joint_warmup = []
+    first_evaluation = None
     covered_days = set()
     for proof in proofs:
         item = PublishedSignalBar.from_proof(proof, frequency)
         bar, days = item.bar, item.trading_days
         should_warmup = activation_start is not None and bar.trading_day < activation_start
         if item.warmup_only != should_warmup or (
-            item.warmup_only and (first_open is None or item.available_at >= first_open)
+            item.proof_scope == PUBLISHED_WARMUP_POLICY and (first_open is None or item.available_at >= first_open)
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", bar.trading_day)
+        if item.proof_scope == PUBLISHED_JOINT_WARMUP_POLICY:
+            joint_warmup.append(item)
+        elif not item.warmup_only and first_evaluation is None:
+            first_evaluation = item
         if (any(day not in sessions or day in covered_days or not minutes[day] for day in days)
                 or sessions[bar.trading_day].end != bar.bar_end
                 or previous is not None and previous.bar.bar_end >= bar.bar_end
@@ -143,6 +158,9 @@ def published_schedule(
         result[bar.bar_end] = item
         previous = item
         covered_days.update(days)
+    for item in joint_warmup:
+        if first_evaluation is None or item.readback_identity != first_evaluation.readback_identity:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", item.bar.trading_day)
     if frequency == "1d" and covered_days != set(sessions):
         raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", min(set(sessions) - covered_days))
     if frequency == "1w":

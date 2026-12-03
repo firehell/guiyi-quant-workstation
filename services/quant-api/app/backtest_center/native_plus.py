@@ -374,7 +374,6 @@ class NativeRun(CheckedRun):
             if finite(settlement, positive=True) != facts.settlement:
                 raise BacktestError("PLUS_NATIVE_SETTLEMENT_PRICE_MISMATCH")
         self.witness = AccountWitness(self.config.initial_capital, self.contract, self.multiplier)
-        self.seed_published_warmup()
         self.board = SubmissionPrice(env.price_board)
         env.set_price_board(self.board)
         env.data_proxy._price_board = self.board
@@ -407,7 +406,8 @@ class NativeRun(CheckedRun):
         })
         if self.publication_signals:
             snapshot.update(signal_publications_sha256=digest((self.config.signal_publications,)),
-                            signal_execution_policy=PUBLISHED_EXECUTION_POLICY)
+                            signal_execution_policy=PUBLISHED_EXECUTION_POLICY,
+                            signal_warmup_scopes=sorted({item.proof_scope for item in self.signal_warmup}))
         if self.execution_identity is not None:
             snapshot["continuation_policy"] = INCREMENTAL_VERSION
         if self.continuation is not None:
@@ -421,12 +421,14 @@ class NativeRun(CheckedRun):
     def account(self):
         return self.env.get_account(self.contract)
 
-    def seed_published_warmup(self) -> None:
-        if not self.publication_signals:
-            return
+    def seed_published_warmup(self, through: datetime) -> None:
+        if (self.witness.open_fill is not None or self.account_as_of > through
+                or any(item.available_at > through for item in self.signal_warmup)):
+            raise BacktestError("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID")
         revision = self.execution_identity or self.packet.dataset_revision
         prefix_available_at = self.account_as_of
-        for item in self.signal_warmup:
+        warmup, self.signal_warmup = self.signal_warmup, ()
+        for item in warmup:
             # Consume an ordered formula prefix once all input up to each bar is known.
             prefix_available_at = max(prefix_available_at, item.available_at)
             session = self.packet.minutes[item.bar.bar_end].session
@@ -441,6 +443,8 @@ class NativeRun(CheckedRun):
             return
         self.pending = None
         eligible = payload.bar.bar.observation_eligible
+        if eligible and self.publication_signals and self.signal_warmup:
+            self.seed_published_warmup(payload.available_at)
         position = Decimal(self.witness.open_fill is not None)
         self.state, decision = self.strategy.advance(
             self.state, payload, scope_id=self.execution_identity or self.run_id,

@@ -59,6 +59,7 @@ test('labels daily and current-period changes by their actual comparison basis',
 
 test('formats market instants in Beijing time and keeps trading day separate', () => {
   assert.equal(formatBeijingInstant('2026-09-14T07:00:00Z'), '2026-09-14 15:00 北京时间')
+  assert.equal(formatBeijingInstant('2026-12-02T10:07:27.121234Z', true), '2026-12-02 18:07:27 北京时间')
   assert.equal(formatBeijingInstant('not-a-time'), '—')
   assert.equal(formatMarketTime('2026-12-31T16:15:00Z', '15m'), '2027-01-01 00:15 北京时间')
   assert.equal(formatMarketTime('2026-12-31T07:00:00Z', '1d', '2026-12-31'), '2026-12-31 · 交易日')

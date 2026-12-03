@@ -191,7 +191,7 @@ def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     if product == "UR":
         return DAY_SESSIONS
     if spec := GUIDED_PRODUCTS.get(product.lower()):
-        return ((time(21), spec.night_close), *DAY_SESSIONS)
+        return DAY_SESSIONS if spec.night_close is None else ((time(21), spec.night_close), *DAY_SESSIONS)
     if product == "I":
         return NIGHT_AND_DAY_SESSIONS
     raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")

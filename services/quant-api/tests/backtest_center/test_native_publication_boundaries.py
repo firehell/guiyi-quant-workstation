@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from app.backtest_center import selection
 from app.backtest_center.contracts import BacktestSelection
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_plus import NativeRun, _published_payload
-from app.backtest_center.native_signal_bars import PublishedSignalBar
+from app.backtest_center.native_signal_bars import PUBLISHED_JOINT_WARMUP_POLICY, PublishedSignalBar
 from app.backtest_center.plus_inputs import Minute, NativeConfig, Session, SHANGHAI
 from app.backtest_center.rollover_native import NativeRollover
 from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
@@ -32,6 +33,42 @@ def published_bar(sessions):
         canonical, canonical.bar_end + timedelta(minutes=1), "a" * 64, "b" * 64, "c" * 64,
         canonical_bar_source_sha256(canonical), (last.day,),
     )
+
+
+def test_same_receipt_warmup_is_ineligible_until_the_first_evaluation_signal_is_due():
+    prior = Session(FIRST, close(FIRST) - timedelta(minutes=2), close(FIRST))
+    evaluation = Session(NEXT, close(NEXT) - timedelta(minutes=2), close(NEXT))
+    sessions = (prior, evaluation)
+    evaluated = published_bar((evaluation,))
+    prefix = replace(published_bar((prior,)), available_at=evaluated.available_at,
+                     proof_scope=PUBLISHED_JOINT_WARMUP_POLICY)
+    config = NativeConfig(
+        "FU2701", FIRST, NEXT, NEXT, Decimal("100000"), Decimal(1), 0, "historical",
+        signal_frequency="1d", signal_publications=(prefix.proof(), evaluated.proof()),
+    )
+    minutes = {at: Minute(at, session, PRICE, PRICE, PRICE, PRICE, 1, PRICE, 3)
+               for session in sessions for at in session.minute_ends()}
+    packet = SimpleNamespace(sessions=sessions, days={FIRST: None, NEXT: None}, minutes=minutes,
+                             dataset_revision="revision", slice_hash="input")
+    run = NativeRun(packet, config, "run", lambda *_: None, None, None)
+    run.owner = "owner"
+    run.witness = SimpleNamespace(open_fill=None)
+    seen = []
+    decision = SimpleNamespace(state=MainState.FLAT, main_action=None)
+
+    def advance(state, payload, **_):
+        raw = payload.bar.bar
+        seen.append((raw.trading_day, raw.observation_eligible, payload.available_at))
+        return state, decision
+
+    run.strategy = SimpleNamespace(advance=advance)
+    run.pending = _published_payload(evaluated, evaluation, "revision", config, run.owner)
+    run.advance(evaluated.available_at - timedelta(microseconds=1), trading=False)
+    assert not seen and not run.bars and not run.attempts
+    run.advance(evaluated.available_at, trading=False)
+    assert seen == [(FIRST, False, evaluated.available_at), (NEXT, True, evaluated.available_at)]
+    assert [bar["trading_day"] for bar in run.bars] == [NEXT.isoformat()]
+    assert not run.attempts
 
 
 @pytest.mark.parametrize("rollover", [False, True], ids=["single-contract", "rollover-leg"])

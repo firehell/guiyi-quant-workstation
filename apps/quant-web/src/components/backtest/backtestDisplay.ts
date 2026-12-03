@@ -56,7 +56,7 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_EXECUTION_MINUTE_COVERAGE_MISSING: '原生执行分钟缺失。请核对合约和评价窗口。',
   PLUS_SIGNAL_SELECTION_REQUIRED: '日线和周线请从普通新建回测核对盘后归档。',
   PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING: '缺少该交易日对应周期的盘后归档。',
-  PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING: '缺少该交易日的历史 K 线凭证，无法证明它在回测首个会话开盘前已可用于预热。',
+  PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING: '缺少该交易日的预热 K 线凭证，无法确认它在首次策略评估时已可用。',
   PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID: '预热凭证的交易日或可用时间与回测起点不符。',
   PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID: '盘后归档或实际读回时点无法核验。',
   PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH: '盘后归档中的物理合约 K 线与当前行情目录不一致。',
