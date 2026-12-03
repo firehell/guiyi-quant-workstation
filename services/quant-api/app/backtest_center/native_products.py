@@ -51,6 +51,7 @@ GUIDED_PRODUCTS = {
     "sa": NativeProduct("纯碱 · SA", "CZCE", Decimal(1), 20, time(23)),
     "sm": NativeProduct("锰硅 · SM", "CZCE", Decimal(2), 5, None),
     "sr": NativeProduct("白糖 · SR", "CZCE", Decimal(1), 10, time(23)),
+    "si": NativeProduct("工业硅 · SI", "GFEX", Decimal(5), 5, None),
     "ao": NativeProduct("氧化铝 · AO", "SHFE", Decimal(1), 20, time(1)),
     "pb": NativeProduct("铅 · PB", "SHFE", Decimal(5), 5, time(1)),
     "ss": NativeProduct("不锈钢 · SS", "SHFE", Decimal(5), 5, time(1)),

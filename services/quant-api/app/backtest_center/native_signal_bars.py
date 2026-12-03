@@ -66,6 +66,20 @@ def execution_minute_digest(rows: Iterable[CanonicalBar | Minute]) -> str:
     ) for row in rows))
 
 
+def _first_native_trade_open(rows: list[Minute], published_open: Decimal) -> Decimal:
+    first = rows[0]
+    if first.open == published_open:
+        return first.open
+    for row in rows:
+        if row.session.day != first.session.day:
+            break
+        if row.volume and row.turnover > 0:
+            return row.open
+        if row.volume or row.turnover or not row.open == row.high == row.low == row.close:
+            break
+    return first.open
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedSignalBar:
     bar: CanonicalBar
@@ -197,7 +211,8 @@ def published_schedule(
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
         rows = [minute for day in days for minute in minutes[day]]
         if (bar.open, bar.high, bar.low, bar.close) != (
-            rows[0].open, max(row.high for row in rows), min(row.low for row in rows), rows[-1].close,
+            _first_native_trade_open(rows, bar.open), max(row.high for row in rows),
+            min(row.low for row in rows), rows[-1].close,
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
         volume_matches = bar.volume == sum(row.volume for row in rows)

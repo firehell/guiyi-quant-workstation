@@ -36,13 +36,19 @@ from .native_signal_bars import (
 )
 
 
-_FU_WEEKLY_READBACK_DAY = date(2026, 10, 23)
-_FU_WEEKLY_READBACK_NEXT_OPEN = datetime(2026, 10, 23, 13, tzinfo=UTC)
-_FU_WEEKLY_READBACK_FILES = {
-    "intent.json": "6b6a569202a9ecd4a9616cf1eb10870fc40684455b162a2388f97c55b66600e3",
-    "result.json": "fcc763ad445abdc406d0637ab87d0082dbd84224064812652f81a47a9ceb89cd",
-    "publications.json": "ad303fb5bc84c83bac69e011dd7f0ba2fc7c500824459e85a93887f2ff7ed339",
-    "verified.json": "3b491b3da44b77d60d2cf7d61793f2869f453340f77ab00ddd71b107c8bfddca",
+_REVIEWED_WEEKLY_READBACKS = {
+    ("FU2701", date(2026, 10, 23)): ("weekly-fu-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
+        "intent.json": "6b6a569202a9ecd4a9616cf1eb10870fc40684455b162a2388f97c55b66600e3",
+        "result.json": "fcc763ad445abdc406d0637ab87d0082dbd84224064812652f81a47a9ceb89cd",
+        "publications.json": "ad303fb5bc84c83bac69e011dd7f0ba2fc7c500824459e85a93887f2ff7ed339",
+        "verified.json": "3b491b3da44b77d60d2cf7d61793f2869f453340f77ab00ddd71b107c8bfddca",
+    }),
+    ("SI2612", date(2026, 10, 23)): ("weekly-si-attempt001", datetime(2026, 10, 26, 1, tzinfo=UTC), {
+        "intent.json": "28cb39cece6f278e0f42be6943a4fb1329061e9a331bb2be6c5cda8d1d3f8e1b",
+        "result.json": "2a8ee6b9c3a70454a54233eaa87b33de01c909998ce1aae452135f50871d07b0",
+        "publications.json": "77d0b40b757ee347342f17dafaa49ce75449dfec00adfd49baa7cfebdddaf2be",
+        "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
+    }),
 }
 
 
@@ -121,12 +127,14 @@ def _received_periods(root: Path, product: str, now: datetime):
     return receipts
 
 
-def _reviewed_weekly_readback(root: Path, now: datetime):
+def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetime):
+    directory, next_open, hashes = _REVIEWED_WEEKLY_READBACKS[contract, day]
+    root = root / directory
     if not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
     docs = {}
     bounds = {}
-    for name, expected in _FU_WEEKLY_READBACK_FILES.items():
+    for name, expected in hashes.items():
         raw, bounds[name] = _observed_archive(root / name)
         if sha256(raw).hexdigest() != expected:
             raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
@@ -143,21 +151,21 @@ def _reviewed_weekly_readback(root: Path, now: datetime):
     bound = max(bounds.values())
     if (
         result["command"] != "data.contract-warmup" or result["status"] != "passed" or result["readonly"]
-        or result["provider"] != "rqdata" or result["contract"] != "FU2701" or result["frequency"] != "1w"
-        or result["effective_window"]["through"] != _FU_WEEKLY_READBACK_DAY.isoformat()
+        or result["provider"] != "rqdata" or result["contract"] != contract or result["frequency"] != "1w"
+        or result["effective_window"]["through"] != day.isoformat()
         or intent["plan_sha256"] != result["plan_sha256"] or result["blocked"] or result["failed"]
         or not len(applied) == len(set(applied)) == result["applied"] or set(applied) != set(checked)
         or set(applied) != {check_key(row) for row in result["targets"]}
         or verified["status"] != "EXACT_NATIVE_POSTPLAN_EMPTY" or not postplan["readonly"]
         or postplan["contract"] != result["contract"] or postplan["effective_window"] != result["effective_window"]
         or postplan["targets"] or any(row["planned"] or row["reason_codes"] for row in postplan["scope_diagnostics"])
-        or not datetime.fromisoformat(intent["at"]) < finished <= bound < _FU_WEEKLY_READBACK_NEXT_OPEN
+        or not datetime.fromisoformat(intent["at"]) < finished <= bound < next_open
         or bound > now
         or any(row["provenance"]["input_source"] != "rqdata" for row in publications)
     ):
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
     kind = WeeklyMaintenanceReadback(result["plan_sha256"])
-    return kind, publications, bound, digest(_FU_WEEKLY_READBACK_FILES)
+    return kind, publications, bound, digest(hashes)
 
 
 def _partitions_for(publications, dataset: DatasetKey, day: date):
@@ -267,13 +275,15 @@ def read_signal_publications(
             if first_open.utcoffset() is None or first_open >= now:
                 raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", activation_start)
         receipts = _received_periods(archive_root or formal_archive_root(), product, now)
-        if (frequency == "1w" and contract == "FU2701" and _FU_WEEKLY_READBACK_DAY in expected
-                and (weekly_dir := os.getenv("GUIYI_BACKTEST_WEEKLY_READBACK_DIR"))):
-            try:
-                reviewed = _reviewed_weekly_readback(Path(weekly_dir), now)
-            except (OSError, ValueError, TypeError, KeyError) as exc:
-                raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", _FU_WEEKLY_READBACK_DAY) from exc
-            receipts.setdefault(_FU_WEEKLY_READBACK_DAY, []).append(reviewed)
+        if frequency == "1w" and (weekly_dir := os.getenv("GUIYI_BACKTEST_WEEKLY_READBACK_DIR")):
+            for reviewed_contract, day in _REVIEWED_WEEKLY_READBACKS:
+                if reviewed_contract != contract or day not in expected:
+                    continue
+                try:
+                    reviewed = _reviewed_weekly_readback(Path(weekly_dir), contract, day, now)
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", day) from exc
+                receipts.setdefault(day, []).append(reviewed)
         if missing := next((day for day in evaluation if not receipts.get(day)), None):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
         selected = BarFrequency(frequency)

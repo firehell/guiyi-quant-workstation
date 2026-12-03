@@ -204,6 +204,29 @@ def test_published_daily_signal_requires_both_receipt_time_and_matching_physical
         published_schedule(packet, "1d", (dated_proof(daily_bar(session, Decimal(2001)), available, (day,)),), day)
 
 
+def test_weekly_open_can_match_first_actual_trade_after_a_flat_zero_volume_quote():
+    day = stamp(9, 0).date()
+    session = Session(day, stamp(9, 0), stamp(9, 2))
+    quote_time, trade_time = session.minute_ends()
+    quote = Minute(quote_time, session, *([Decimal(1990)] * 4), 0, Decimal(0), 3)
+    trade = Minute(trade_time, session, Decimal(2000), Decimal(2010), Decimal(1990), Decimal(2000), 2, Decimal(4000), 3)
+    published = replace(daily_bar(session), high=trade.high, low=trade.low)
+
+    def schedule(opening, observation):
+        packet = SimpleNamespace(sessions=(session,), minutes={quote_time: opening, trade_time: trade})
+        return published_schedule(packet, "1w", (dated_proof(observation, stamp(18, 0), (day,)),), day)
+
+    assert schedule(quote, published)[trade_time].bar == published
+    for invalid, altered_publication in (
+        (replace(quote, turnover=Decimal(1)), published),
+        (replace(quote, high=Decimal(1991)), published),
+        (replace(quote, volume=1, turnover=Decimal(1990)), replace(published, volume=Decimal(3))),
+        (quote, replace(published, open=Decimal(2001))),
+    ):
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+            schedule(invalid, altered_publication)
+
+
 def test_published_order_needs_strict_after_and_two_minute_callbacks():
     next_day = date(2026, 11, 30)
     sessions = (Session(next_day, stamp(18, 0), stamp(18, 1)),
