@@ -256,6 +256,17 @@ test('tail proof distinguishes completed Live from exact preview observation', (
   wrongSource.segments[0]!.bars[0]!.source = 'retained'
   assert.throws(() => projectMarketChartStudyTail(wrongSource, demand), /MARKET_CHART_STUDY_BAR_MISMATCH/)
   assert.throws(() => projectMarketChartStudyTail({ ...payload, source_revision: 'f'.repeat(64) }, demand), /MARKET_CHART_STUDY_SOURCE_INVALID/)
+
+  const afterGap = { ...completed, time: '2026-11-20T08:15:00Z' }
+  const withGap = marketChartStudyTailRequest(request, history, [...request.bars, completed, afterGap], true, null)!
+  assert.throws(() => projectMarketChartStudyTail(payload, withGap), /MARKET_CHART_STUDY_WINDOW_MISMATCH/)
+  const partial = { ...payload, tail_unavailable_reason: 'MARKET_CHART_STUDY_LIVE_GAP' }
+  const beforeGap = projectMarketChartStudyTail(partial, withGap)
+  assert.equal(beforeGap.completed?.points.ema_21?.[completed.time]?.status, 'READY')
+  assert.equal(beforeGap.completed?.points.ema_21?.[afterGap.time], undefined)
+  assert.equal(beforeGap.preview, null)
+  assert.equal(beforeGap.issue?.reason, 'MARKET_CHART_STUDY_LIVE_GAP')
+  assert.throws(() => projectMarketChartStudyTail({ ...partial, segments: [segment(afterGap)] }, withGap), /MARKET_CHART_STUDY_BAR_MISMATCH/)
 })
 
 test('TA-Lib MACD requires its own formula and three aligned outputs', () => {

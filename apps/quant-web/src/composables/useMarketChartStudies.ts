@@ -116,13 +116,17 @@ export function useMarketChartStudies(
         if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return
         const result = projectMarketChartStudyTail(payload, current)
         if (result.completed || result.preview || result.issue === null) recoveredBase = null
-        if (result.completed && completedResult.value?.demand.completedKey !== current.completedKey) {
+        if (result.completed && (
+          completedResult.value?.demand.completedKey !== current.completedKey
+          || Object.keys(completedResult.value.display.segmentsByTime).length !== Object.keys(result.completed.segmentsByTime).length
+        )) {
           completedResult.value = { demand: current, display: result.completed }
         } else if (!result.completed && requested.key === current.key) {
           completedResult.value = null
         }
         previewResult.value = result.preview ? { key: current.key, value: result.preview } : null
-        tailIssue.value = requested.key === current.key ? result.issue : null
+        tailIssue.value = requested.key === current.key || result.issue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'
+          ? result.issue : null
       } catch (error) {
         const current = wanted.value
         if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return

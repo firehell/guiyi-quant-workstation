@@ -33,7 +33,7 @@ import DetailPricePreview from '@/components/market/detail/DetailPricePreview.vu
 import { useMarketDetailQuote, projectMarketDetailQuoteHeader } from '@/composables/useMarketDetailQuote'
 import { formatBeijingInstant, marketFrequencyLabel } from '@/utils/marketDisplay'
 import { candidatePreview } from '@/utils/candidatePreview'
-import { isGenericChartProfile, MARKET_CHART_STUDY_CONTEXT, type FreeChartStudy } from '@/utils/marketChartStudies'
+import { isGenericChartProfile, MARKET_CHART_STUDY_CONTEXT } from '@/utils/marketChartStudies'
 import { computed, onBeforeUnmount, onUnmounted, provide, ref, watch } from 'vue'
 import { createChart } from 'lightweight-charts'
 import { createDetailChartSession, detailChartTime, DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
@@ -144,7 +144,6 @@ const chartStudyContext = computed(() => {
   return {
     identity: { ...identity, profile },
     talibMacd,
-    freeStudies: profile === 'free' ? preferences.value.free.studies : undefined,
     toggleMacd() {
       const current = preferences.value.talibMacd ?? []
       preferences.value = {
@@ -217,7 +216,7 @@ const detailQuote = useMarketDetailQuote({ identity: explicitIdentity,
   enabled: computed(() => !candidatePreview.enabled && !historyMode.value), snapshotBefore: computed(() => newowHistoricalAsOf.value) })
 const aiOpen = ref(false)
 const aiAsOf = ref<string | null>(null)
-const aiAvailable = computed(() => !newowAfterMarketOnly.value || (canRecomputeNewow && !marketFoundation))
+const aiAvailable = computed(() => !newowAfterMarketOnly.value || canRecomputeNewow)
 function adoptAiRecommendation(combo: AiCombo) {
   const identity = explicitIdentity.value
   if (!identity || identity.view !== 'newow' || !newowOpenFrequencies.value.includes(combo.frequency)) return
@@ -640,12 +639,6 @@ function updateFreePreferences(free: FreeDetailPreferences) {
   saveMarketDetailPreferences(preferences.value)
 }
 
-function toggleFreeStudy(id: FreeChartStudy) {
-  const free = preferences.value.free
-  const selected = free.studies ?? []
-  updateFreePreferences({ ...free, studies: selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id] })
-}
-
 function updateHtdyPreferences(htdy: FlexibleDetailPreferences) {
   preferences.value = replaceHtdyDetailPreferences(preferences.value, htdy)
   saveMarketDetailPreferences(preferences.value)
@@ -844,7 +837,6 @@ onUnmounted(() => chartSession.dispose())
         <p v-else-if="minuteView" role="status">{{ historical.error.value ?? '正在核对复算交易日、合约与截止时间…' }}</p>
         <MarketChartDesk v-if="!route.query.ref_trade || archiveEndpoint" v-show="!minuteView" v-model:favorites="favorites" :inactive="minuteView" :frequencies="isNewowView ? newowOpenFrequencies : undefined" :quotes="historyMode || candidatePreview.enabled ? undefined : detailQuote.items.value" :stale-quotes="detailQuote.stale.value" :fixed-endpoint="!!route.query.ref_trade" :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
           :preferences="{ chart: preferences, workstation: workstationLayers, ...(route.query.ref_trade && archiveEndpoint ? { reference_endpoint: archiveEndpoint } : {}) }"
-          :free-studies="preferences.free.studies" @toggle-free-study="toggleFreeStudy"
           :newow-evidence="sourceEvidence"
           :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
           @single="singleChartVisible = $event" @select="selectProduct" @period="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })">

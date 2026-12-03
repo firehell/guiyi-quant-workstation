@@ -165,3 +165,32 @@ def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_
         assert response.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
         market._CHART_STUDY_GATE.release()
+
+
+def test_live_study_keeps_only_the_verified_prefix_before_a_missing_bar(monkeypatch):
+    from types import SimpleNamespace
+    from app.market_data import chart_study_live
+
+    ends = tuple(END + timedelta(minutes=index) for index in range(1, 5))
+    trading_day = END.date()
+    rank = SimpleNamespace(contract="RB2605", start_trading_day=trading_day)
+    market_data = SimpleNamespace(
+        dominant_segment_for_day=lambda symbol, day: rank,
+        expected_contract_replay_endpoints=lambda **kwargs: tuple((at, trading_day) for at in ends),
+    )
+    monkeypatch.setattr(chart_study_live, "_owner_segment", lambda scope, segment: "owner")
+    scope = SimpleNamespace(symbol="rb", contract=rank.contract, frequency=None)
+    seed = SimpleNamespace(block=SimpleNamespace(rows=(
+        SimpleNamespace(bar=SimpleNamespace(bar_end=END, trading_day=trading_day), owner_segment="owner"),
+    )))
+    for observed in ((ends[0], ends[1], ends[3]), (ends[0], ends[1])):
+        display = SimpleNamespace(
+            state=SimpleNamespace(canonical_end=END, phase="TRADING", trading_day=trading_day),
+            source="live", trading_day=trading_day, contract=rank.contract,
+            bars=tuple(SimpleNamespace(bar_end=at, trading_day=trading_day) for at in observed), preview=None,
+        )
+        rows, preview, reason = chart_study_live._verified_tail(market_data, scope, display, seed, ends[-1], False, ends[-1])
+        assert tuple(row.bar.bar_end for row in rows) == ends[:2]
+        assert all(row.contract == "RB2605" for row in rows)
+        assert preview is None
+        assert reason == "MARKET_CHART_STUDY_LIVE_GAP"

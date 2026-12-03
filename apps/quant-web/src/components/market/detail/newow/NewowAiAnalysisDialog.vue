@@ -179,3 +179,5 @@ onBeforeUnmount(stop)
 .ai-actions button.ai-primary:active:not(:disabled) { background:var(--gy-accent-pressed); }
 .ai-refresh:hover:not(:disabled), .ai-actions button.ai-ghost:hover { background:var(--gy-bg-hover); }
 button:disabled { opacity:.45; cursor:default; }button:focus-visible { outline:2px solid var(--gy-border-focus); outline-offset:2px; }
+.ai-loading { text-align:center; padding:18px; color:var(--gy-text-muted); font-size:13px; }.ai-spinner { display:block; width:20px; height:20px; border:3px solid var(--gy-border); border-top-color:var(--gy-accent); border-radius:50%; margin:0 auto 8px; animation:ai-spin .8s linear infinite; }.ai-error { background:#37272d; color:#ffb7b1; border:1px solid #734651; border-radius:12px; padding:10px 14px; font-size:12px; }@keyframes ai-spin { to { transform:rotate(360deg); } }@media(prefers-reduced-motion:reduce) { .ai-spinner { animation:none; } }
+</style>
