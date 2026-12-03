@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { listObservations, readObservation, readObservationImage, type ObservationInput, type ObservationRow } from '@/api/journalObservations'
 import type { Period } from '@/api/tradeJournal'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import JournalObservationDecisions from './JournalObservationDecisions.vue'
 import JournalObservationLinks from './JournalObservationLinks.vue'
 import ChartObservationReplay from '@/components/workstation/ChartObservationReplay.vue'
 
@@ -97,7 +98,9 @@ function close() {
         <ChartObservationReplay v-if="sourceUrl" :snapshot="detail.snapshot" :image-url="sourceUrl" />
         <p v-else-if="imageError" role="alert">{{ imageError }} <button type="button" @click="detailRetry++">重试</button></p>
         <p v-else role="status">正在读取原图…</p>
+        <JournalObservationDecisions :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
         <JournalObservationLinks :observation-id="detail.id" />
+        <RouterLink :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
             <RouterLink v-if="Number.isFinite(Date.parse(pane.window.to))" :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency, focus_bar_end: pane.window.to } }">
@@ -114,7 +117,7 @@ function close() {
     <template v-else>
       <p v-if="listError" role="alert">{{ listError }} <button type="button" @click="retry++">重试</button></p>
       <p v-else-if="loading" role="status">正在读取观察笔记…</p>
-      <p v-else-if="!rows.length" class="meta">本{{ period === 'day' ? '日' : '周' }}没有行情观察笔记。</p>
+      <p v-else-if="!rows.length" class="meta">本{{ period === 'day' ? '日' : period === 'week' ? '周' : '月' }}没有行情观察笔记。</p>
       <ul v-else>
         <li v-for="item in rows" :key="item.id">
           <RouterLink :to="{ query: { ...route.query, observation: item.id } }">{{ item.physical_contract }} · {{ item.frequency }} · {{ item.note }}</RouterLink>

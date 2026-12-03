@@ -1,4 +1,4 @@
-"""Installed PostgreSQL 16 contract for the six additive workstation revisions."""
+"""Installed PostgreSQL 16 contract for the additive workstation revisions."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -10,7 +10,7 @@ from sqlalchemy.engine import make_url
 from app.db.url import normalize_database_url
 from app.runtime_cohort import require
 
-HEAD = "20261128_0060"
+HEAD = "20261203_0062"
 MIGRATIONS = {
     "20261124_0055_newow_backtest_results.py": "d198601aedbbbfb84804624bf13b8863b58ec27ee7585efba9c27f3559e9e6e5",
     "20261124_0056_newow_publication_watermark.py": "7e01be93bce40e7cd7c1147c43ade2f6dec94c29d2749fa1c02a724ff82a0de7",
@@ -18,16 +18,21 @@ MIGRATIONS = {
     "20261128_0058_research_tasks.py": "8c154e3238f9dc16a31126085452f3d52ec9d9a52f435d10d75693967342a4d9",
     "20261128_0059_trade_journal_observations.py": "90e97a9964f96e7101c2fa516d3801e83e6ecc7fcd5bc834a603cf7c061dcbe7",
     "20261128_0060_trade_journal_observation_links.py": "7408a262cadc66003ebd306fb86b4d4c8fe0e2b2eefeccc2b54f8720038d8f70",
+    "20261202_0061_observation_decisions.py": "9f101e33916c81c4de92899213258fe30852bb2ce1aaec48ecbaec80aad12b45",
+    "20261203_0062_trade_journal_review.py": "8282092d35e1a20cf3bfdca660ab72cfb04e5201fb2b74d6e46e5237beaae8e0",
 }
 # PG16 catalogs from the isolated, migrated reference schema. Includes every column,
 # default, key, check constraint, foreign key and index for each new table.
 TABLES = {
     "newow_backtest_runs": "af0f9d43534f56dfc7294514a23e8ee920c653c27db856eb93c2f7bd5b33a579",
-    "trade_journal_summaries": "81e196fac901dcb4c08e7451d44f7be3d0a95283fc29653981ada6c703d29295",
+    "trade_journal_summaries": "078c3964bb60fced670b443da0d66d7c751725785a347ef45d5309e0ef4d2029",
     "trade_journal_plans": "ec55f60aa7bab0c10bf1fa59c4a0bbf4f8fadc0a15009e06fa3b3fc5f6fe39e7",
-    "trade_journal_cases": "c1da76b13153f74662f3ceee27023abf99e9a249b113498ffd8f1f5c300e0bf2",
+    "trade_journal_cases": "f4b4afb43100286dfe3e00df94b2a9ed6fe2905ee245317e9683b18fe731df70",
     "trade_journal_observations": "e4c835a5f99bc0c4f84037126e7525d54d1317cceef82b65402b0ae50321fc63",
     "newow_backtest_equity": "c43492ab02de3ba77980043c667917cd7e221ef86f1ae629a34cd10e7beb8624",
+    "trade_journal_observation_decisions": "528a3dc31067b036e4a25db3e33c4854e5c2097bf4867cdedc100547e4c8270d",
+    "trade_journal_library": "f56ab364d2ef70ed131a98371102261a40517bb8dc6724bcb1f4532222b6c652",
+    "trade_journal_tag_preferences": "92ae030453bd58d173fadffef1db3481c0af6e8bdbb396895a6a4cefbd866c09",
     "trade_journal_observation_links": "e861d09bbf547cab5bf23da006b8c1f599d849f98423d7232d8e290dc5a8a6a9",
     "statistics_research_tasks": "f289b584b5ff3c5fe1c029fda146e2a8ab298aa5b92bac2385bb91ee4a97fa30",
     "trade_journal_mutations": "01ac1dfe279753ba8f9cf7d63e5ee2033a2e6f0d553628752217d6af7cbaa401",

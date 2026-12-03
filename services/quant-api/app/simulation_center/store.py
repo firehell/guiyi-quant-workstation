@@ -259,3 +259,22 @@ def read_committed_fills(dsn: str, trading_day: str, alias: str | None, native_i
             ORDER BY occurred_at, native_id LIMIT 201
         """, (alias, trading_day + ":", trading_day + ";", native_id, native_id)).fetchall()
         return accounts, sampled is not None, [fill["facts"] for fill in fills]
+
+
+def read_execution_days(dsn: str, start: str, end: str, alias: str | None):
+    with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        accounts = [account["alias"] for account in _accounts(conn, datetime.now(UTC))]
+        if alias not in accounts:
+            return accounts, {}
+        days = {row["day"]: [] for row in conn.execute("""
+            SELECT DISTINCT facts->>'trading_day' AS day FROM guiyi_simulation.readbacks
+            WHERE alias=%s AND facts->>'trading_day' BETWEEN %s AND %s
+        """, (alias, start, end))}
+        for row in conn.execute("""
+            SELECT substring(native_id, 1, 10) AS day, facts FROM guiyi_simulation.fills
+            WHERE alias=%s AND native_id >= %s AND native_id < %s
+        """, (alias, start + ":", end + ";")):
+            if row["day"] in days:
+                days[row["day"]].append(row["facts"])
+        return accounts, days

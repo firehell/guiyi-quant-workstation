@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from datetime import date, timedelta
+from datetime import date
 from hashlib import sha256
 import json
 import math
@@ -14,7 +14,7 @@ import zlib
 from pydantic import AwareDatetime, Field, JsonValue, ValidationError, model_validator
 
 from .contracts import Contract, Identity, Input, Note, Product
-from .store import JournalError, JournalStore, encode
+from .store import period_end, JournalError, JournalStore, encode
 
 PNG_LIMIT = 6 * 1024 * 1024
 METADATA_LIMIT = 1024 * 1024
@@ -177,13 +177,15 @@ def write_observation(store: JournalStore, observation_id: UUID, key: UUID, capt
 
 
 def list_observations(store: JournalStore, period: str, anchor: date, offset: int):
-    end = anchor + timedelta(days=6) if period == "week" else anchor
+    end = period_end(period, anchor)
     rows = store.many("""
         SELECT id, trading_day, left(note,180) AS note, recorded_at, snapshot->>'product' AS product,
             snapshot->>'physical_contract' AS physical_contract, snapshot->>'captured_at' AS captured_at,
             (SELECT p->>'frequency' FROM jsonb_array_elements(snapshot->'panes') p
              WHERE p->>'id'=snapshot->>'active_pane') AS frequency
-        FROM trade_journal_observations WHERE trading_day BETWEEN :start AND :end
+        FROM trade_journal_observations o WHERE trading_day BETWEEN :start AND :end OR EXISTS (
+            SELECT 1 FROM trade_journal_observation_decisions d
+            WHERE d.observation_id=o.id AND d.trading_day BETWEEN :start AND :end)
         ORDER BY trading_day DESC, recorded_at DESC, id LIMIT 31 OFFSET :offset
     """, start=anchor, end=end, offset=offset)
     return {"items": rows[:30], "next_offset": offset + 30 if len(rows) > 30 else None}

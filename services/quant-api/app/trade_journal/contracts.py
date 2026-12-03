@@ -14,7 +14,7 @@ Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=8000)]
 Tag = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 Identity = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 Direction = Literal["LONG", "SHORT"]
-Period = Literal["day", "week"]
+Period = Literal["day", "week", "month"]
 Source = Literal["SIMNOW", "SUBING_PAPER", "TQKQ_HISTORY", "NEWOW_REFERENCE", "RQALPHA_BACKTEST"]
 Dimension = Literal["market", "entry", "management", "exit", "execution"]
 Rating = Literal["MET", "PARTLY_MET", "MISSED", "UNASSESSED", "NOT_APPLICABLE"]
@@ -50,6 +50,7 @@ class CaseCreate(Input):
     title: Title
     plan_id: UUID | None = None
     plan_version: int | None = Field(default=None, ge=1)
+    strategy: Tag | None = None
 
     @model_validator(mode="after")
     def check_identity(self):
@@ -75,6 +76,7 @@ class Review(Input):
 class CaseUpdate(Input):
     expected_version: int = Field(ge=1)
     title: Title
+    strategy: Tag | None = None
     closed: bool
     review: Review | None = None
 
@@ -86,10 +88,11 @@ class ManualEvent(Input):
     note: Note = ""
     price: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
     quantity: int | None = Field(default=None, gt=0, le=1_000_000)
+    fee: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=8)
 
     @model_validator(mode="after")
     def check_note(self):
-        if self.kind == "NOTE" and (not self.note or self.price is not None or self.quantity is not None):
+        if self.kind == "NOTE" and (not self.note or self.price is not None or self.quantity is not None or self.fee is not None):
             raise ValueError("备注须包含文字，价格和手数应填写在操作记录中")
         return self
 
@@ -117,3 +120,31 @@ class Summary(Input):
     execution: Note = ""
     next_action: Note = ""
     case_ids: list[UUID] = Field(default_factory=list, max_length=100)
+
+
+class ObservationDecision(Input):
+    kind: Literal["PARTICIPATE", "WAIT", "PASS", "COMMENT"]
+    trading_day: date
+    occurred_at: AwareDatetime | None = None
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+
+
+class LibraryEntry(Input):
+    expected_version: int = Field(ge=0)
+    kind: Literal["GOOD_CASE", "MISTAKE", "PATTERN", "RULE"]
+    title: Title
+    note: Note
+    case_id: UUID | None = None
+    observation_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def check_origin(self):
+        if (self.case_id is None) == (self.observation_id is None):
+            raise ValueError("请选择一个来源案例或观察笔记")
+        return self
+
+
+class LibraryTag(Input):
+    tag: Tag
+    label: Tag
+    disabled: bool = False

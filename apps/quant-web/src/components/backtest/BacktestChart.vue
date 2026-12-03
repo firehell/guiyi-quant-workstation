@@ -9,7 +9,8 @@ import { resolveChartTheme } from '@/styles/chartTheme'
 import { replayMarkerLabel } from './backtestDisplay'
 
 const props = defineProps<{
-  series: { kind: 'equity'; rows: Equity[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }> }
+  label?: string
+  series: { kind: 'equity'; rows: Equity[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }>; levels?: { price: number; label: string }[] }
 }>()
 const canvas = ref<HTMLElement | null>(null)
 const failed = ref(false)
@@ -54,6 +55,9 @@ function render() {
       }))
       if (!rows.length || rows.some(row => !Object.values(row).every(Number.isFinite))) throw new Error('REPLAY_BARS_INVALID')
       prices.setData(rows)
+      for (const level of series.levels ?? []) {
+        prices.createPriceLine({ price: level.price, title: level.label, color: theme.ema10, lineStyle: 2, lineWidth: 1 })
+      }
 
       const times = new Set(rows.map(row => row.time))
       const markers = series.markers.map(marker => ({ ...marker, time: stamp(marker.at) }))
@@ -110,6 +114,6 @@ onScopeDispose(() => host?.dispose())
 
 <template>
   <div ref="canvas" class="backtest-chart" :class="{ 'bt-equity-chart': series.kind === 'equity' }"
-       role="img" :aria-label="series.kind === 'equity' ? '本 Run 的资金曲线' : '同 Run 的成交回放'" />
+       role="img" :aria-label="label ?? (series.kind === 'equity' ? '本 Run 的资金曲线' : '同 Run 的成交回放')" />
   <p v-if="failed" class="bt-alert" role="alert">无法绘制已归档图窗，请查阅明细。</p>
 </template>

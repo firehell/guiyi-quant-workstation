@@ -1,5 +1,6 @@
 """Transactional persistence for user-authored records and source identities."""
 
+from calendar import monthrange
 from datetime import date, timedelta
 from hashlib import sha256
 import json
@@ -19,6 +20,12 @@ _CASES_IN_PERIOD = '''
             AND activity.kind <> 'COMPARISON' AND activity.trading_day BETWEEN :anchor AND :end
     ))
 '''
+
+
+def period_end(period, anchor):
+    if period == "month":
+        return anchor.replace(day=monthrange(anchor.year, anchor.month)[1])
+    return anchor + timedelta(days=6) if period == "week" else anchor
 
 
 class JournalError(Exception):
@@ -46,7 +53,13 @@ class JournalStore:
         return [dict(row) for row in self.execute(sql, **values).mappings()]
 
     def mutate(self, key: UUID, action: str, payload, write):
-        fingerprint = sha256(encode([action, payload]).encode()).hexdigest()
+        identity = jsonable_encoder(payload)
+        # New optional fields must preserve the identity of retries sent before the migration.
+        if isinstance(payload, (CaseCreate, CaseUpdate)) and "strategy" not in payload.model_fields_set:
+            identity.pop("strategy", None)
+        if isinstance(payload, ManualEvent) and payload.fee is None:
+            identity.pop("fee", None)
+        fingerprint = sha256(encode([action, identity]).encode()).hexdigest()
         claimed = self.one("""
             INSERT INTO trade_journal_mutations (id, fingerprint) VALUES (:key, :fingerprint)
             ON CONFLICT DO NOTHING RETURNING id
@@ -104,9 +117,11 @@ class JournalStore:
             INSERT INTO trade_journal_cases (id, trading_day, product, contract, direction, title, plan_id, plan_version)
             VALUES (:id, :trading_day, :product, :contract, :direction, :title, :plan_id, :plan_version)
             ON CONFLICT DO NOTHING RETURNING id, version
-        """, id=case_id, **case.model_dump())
+        """, id=case_id, **case.model_dump(exclude={"strategy"}))
         if not row:
             raise JournalError("JOURNAL_CASE_EXISTS")
+        if case.strategy is not None:
+            self.execute("UPDATE trade_journal_cases SET strategy=:strategy WHERE id=:id", id=case_id, strategy=case.strategy)
         return row
 
     def case(self, case_id: UUID):
@@ -126,6 +141,8 @@ class JournalStore:
         if not row:
             self.case(case_id)
             raise JournalError("JOURNAL_CASE_VERSION_CONFLICT")
+        if "strategy" in case.model_fields_set:
+            self.execute("UPDATE trade_journal_cases SET strategy=:strategy WHERE id=:id", id=case_id, strategy=case.strategy)
         return row
 
     def timeline(self, case_id: UUID):
@@ -202,8 +219,8 @@ class JournalStore:
             raise JournalError("JOURNAL_EVENT_NOT_ACTIVE", 404)
         return row
 
-    def overview(self, period, anchor, product, source, tag, offset):
-        end = anchor + timedelta(days=6) if period == "week" else anchor
+    def overview(self, period, anchor, product, source, tag, offset, direction=None, strategy=None, all_cases=False):
+        end = period_end(period, anchor)
         plans = self.many("""
             SELECT p.id, p.trading_day, p.product, p.version, r.content
             FROM trade_journal_plans p JOIN trade_journal_plan_revisions r
@@ -214,11 +231,16 @@ class JournalStore:
         """, anchor=anchor, end=end, product=product)
         cases = self.many(f"""
             SELECT c.id, c.title, c.trading_day, c.product, c.contract, c.direction,
-                c.closed, c.review IS NOT NULL AS reviewed, c.tags
+                c.closed, to_jsonb(c)->>'strategy' AS strategy, (
+                    SELECT COUNT(*)=5 FROM jsonb_each(COALESCE(c.review->'dimensions', '{{}}'::jsonb)) AS a
+                    WHERE a.value->>'rating' <> 'UNASSESSED'
+                ) AS reviewed, c.tags
             FROM trade_journal_cases c
             WHERE {_CASES_IN_PERIOD}
                 AND (CAST(:product AS text) IS NULL OR c.product=:product)
                 AND (CAST(:tag AS text) IS NULL OR :tag=ANY(c.tags))
+                AND (CAST(:direction AS text) IS NULL OR c.direction=:direction)
+                AND (CAST(:strategy AS text) IS NULL OR to_jsonb(c)->>'strategy'=:strategy)
                 AND (
                     CAST(:source AS text) IS NULL
                     OR (:source='MANUAL' AND NOT EXISTS (
@@ -230,14 +252,14 @@ class JournalStore:
                         WHERE e.case_id=c.id AND e.source=:source AND e.removed_at IS NULL
                     )
                 )
-            ORDER BY c.trading_day DESC, c.recorded_at DESC, c.id LIMIT 51 OFFSET :offset
-        """, anchor=anchor, end=end, product=product, source=source, tag=tag, offset=offset)
-        return {"plans": plans, "cases": cases[:50], "next_offset": offset + 50 if len(cases) > 50 else None,
+            ORDER BY c.trading_day DESC, c.recorded_at DESC, c.id LIMIT :limit OFFSET :offset
+        """, anchor=anchor, end=end, product=product, source=source, tag=tag, offset=0 if all_cases else offset, direction=direction, strategy=strategy, limit=None if all_cases else 51)
+        return {"plans": plans, "cases": cases if all_cases else cases[:50], "next_offset": offset + 50 if not all_cases and len(cases) > 50 else None,
                 "summary": self.one("SELECT * FROM trade_journal_summaries WHERE period=:period AND anchor=:anchor",
                                     period=period, anchor=anchor)}
 
     def save_summary(self, period: str, anchor: date, summary: Summary):
-        end = anchor + timedelta(days=6) if period == "week" else anchor
+        end = period_end(period, anchor)
         case_ids = set(summary.case_ids)
         if case_ids:
             admitted = self.many(f"""
