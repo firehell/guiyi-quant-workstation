@@ -6,8 +6,8 @@ from pathlib import Path
 from .codec import digest
 
 _EXECUTION_FILES = (
-    "codec.py", "errors.py", "incremental.py", "native_plus.py", "plus_costs.py", "plus_entry.py", "plus_inputs.py",
-    "plus_reconcile.py", "provenance.py", "native_products.py", "native_signal_bars.py", "native_strategy.py",
+    "codec.py", "errors.py", "execution_ticks.py", "incremental.py", "native_plus.py", "plus_costs.py", "plus_entry.py",
+    "plus_inputs.py", "plus_reconcile.py", "provenance.py", "native_products.py", "native_signal_bars.py", "native_strategy.py",
 )
 
 

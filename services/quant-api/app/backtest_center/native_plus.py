@@ -22,6 +22,7 @@ from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
+from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
@@ -362,21 +363,19 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         self.expiry = ins.de_listed_date.date()
         self.owner = f"rqalpha_plus:{self.contract}:{ins.listed_date.date().isoformat()}"
-        self.tick = finite(ins.tick_size(), positive=True)
         multiplier = finite(ins.contract_multiplier, positive=True)
-        if multiplier != spec.multiplier or self.tick != spec.tick:
+        if multiplier != spec.multiplier:
             raise BacktestError("PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
+        bind_native_tick(env, ins, self.config.product, "PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
         self.multiplier = int(multiplier)
         self.instrument_identity = digest({
             "contract": self.contract, "exchange": ins.exchange, "listed": ins.listed_date.isoformat(),
-            "expiry": ins.de_listed_date.isoformat(), "tick": text(self.tick), "multiplier": self.multiplier,
+            "expiry": ins.de_listed_date.isoformat(), "tick": text(spec.tick), "multiplier": self.multiplier,
             "trading_hours": [[w.start.isoformat(), w.end.isoformat()] for w in ins.trading_hours],
+            **({"tick_policy_version": TICK_POLICY} if self.config.product in CHANGES else {}),
         })
         if self.continuation is not None and self.continuation.checkpoint.get("instrument") != self.instrument_identity:
             raise BacktestError("BACKTEST_INCREMENTAL_PREFIX_CHANGED")
-        if any(price % self.tick for row in self.packet.minutes.values()
-               for price in (row.open, row.high, row.low, row.close)):
-            raise BacktestError("PLUS_INPUT_PRICE_OFF_TICK_GRID")
         self.instrument = ins
         self.cost_data_source = DatedCostDataSource(env.data_source, self.costs)
         env.set_data_source(self.cost_data_source)
@@ -412,7 +411,8 @@ class NativeRun(CheckedRun):
             "research_profile_id": self.strategy.research_profile(self.config.product, self.config.signal_frequency),
             "evaluation_trading_days": self.evaluation_days,
             "physical_contract": self.contract, "contract_expiry": self.expiry.isoformat(),
-            "tick_size": text(self.tick), "contract_multiplier": self.multiplier,
+            "tick_size": text(execution_tick(self.config.product, self.execution_days[0])),
+            "contract_multiplier": self.multiplier, **tick_identity(self.config.product, self.execution_days[-1]),
             "source_instrument": spec.exchange, "execution_policy_version": EXECUTION_POLICY_VERSION,
             "roll_policy_version": ROLL_POLICY_VERSION, "money_policy": MONEY_POLICY,
             "availability_policy": availability_policy(self.config.signal_frequency),
@@ -561,7 +561,8 @@ class NativeRun(CheckedRun):
         if candidate is None:
             raise BacktestError("PLUS_NATIVE_CANDIDATE_MINUTE_MISSING")
         _, reason = candidate_quote(
-            candidate, self.packet.days[candidate.session.day], self.tick, self.config.slippage_ticks,
+            candidate, self.packet.days[candidate.session.day],
+            execution_tick(self.config.product, candidate.session.day), self.config.slippage_ticks,
             buying=attempt["action"] == ActionKind.BUILD.value,
         )
         if reason and not order.is_final():
@@ -594,7 +595,8 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_TRADE_IDENTITY_OR_TIME_MISMATCH")
         price, fee = trade_amounts(
             self.rates[candidate.session.day], effect, candidate, self.packet.days[candidate.session.day],
-            self.tick, self.multiplier, slippage=self.config.slippage_ticks,
+            execution_tick(self.config.product, candidate.session.day), self.multiplier,
+            slippage=self.config.slippage_ticks,
             commission_multiplier=self.config.commission_multiplier,
         )
         row = {

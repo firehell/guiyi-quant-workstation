@@ -8,6 +8,7 @@ from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
 from .errors import BacktestError
+from .execution_ticks import bind_native_tick
 from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
 from .native_signal_bars import PUBLISHED_FREQUENCIES
@@ -103,14 +104,10 @@ def init_account(run, legs, terms, *, allow_expiry=False):
                  "PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         leg.expiry = ins.de_listed_date.date()
         leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
-        leg.tick = finite(ins.tick_size(), positive=True)
         actual_multiplier = finite(ins.contract_multiplier, positive=True)
-        _require(actual_multiplier == spec.multiplier and leg.tick == spec.tick,
-                 "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
+        _require(actual_multiplier == spec.multiplier, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
+        bind_native_tick(env, ins, leg.config.product, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
         leg.multiplier = int(actual_multiplier)
-        _require(all(price % leg.tick == 0 for row in leg.packet.minutes.values()
-                     for price in (row.open, row.high, row.low, row.close)),
-                 "PLUS_INPUT_PRICE_OFF_TICK_GRID")
         leg.witness = AccountWitness(leg.config.initial_capital, code, leg.multiplier)
         leg.rates = {}
         for day in leg.execution_days:

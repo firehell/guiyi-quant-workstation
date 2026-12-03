@@ -10,6 +10,7 @@ from pathlib import Path
 from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
+from .execution_ticks import execution_tick, tick_identity
 from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun
 from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
@@ -415,9 +416,11 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                     research_profile_id=strategy.research_profile(run_config.product, run_config.signal_frequency),
                     contract_segments=segments, rollover_policy=policy, rollover_code_sha256=rollover["code_sha256"],
                     input_sha256=digest(rollover), data_files=files, execution_policy_version=policy,
-                    tick_size=text(spec.tick), contract_multiplier=spec.multiplier, source_instrument=spec.exchange,
+                    tick_size=text(execution_tick(run_config.product, specs[0][0].start)),
+                    contract_multiplier=spec.multiplier, source_instrument=spec.exchange,
                     money_policy=MONEY_POLICY, availability_policy=availability_policy(run_config.signal_frequency),
                     evaluation_trading_days=[row["trading_day"] for row in rank1_proof])
+    snapshot.update(tick_identity(run_config.product, run_config.end))
     if published:
         snapshot.update(signal_publications_sha256=digest(signal_publications),
                         signal_execution_policy=PUBLISHED_EXECUTION_POLICY,

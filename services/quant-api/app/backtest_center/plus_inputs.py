@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
+from .execution_ticks import CHANGES, EC_SETTLEMENT_BRIDGE_DAYS, execution_tick
 from .plus_costs import RESEARCH_PROFILE
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
@@ -193,8 +194,6 @@ def _calendar_days(path: Path, start: date, end: date, np) -> tuple[tuple[date, 
 
 def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     product = contract.rstrip("0123456789")
-    if product == "UR":
-        return DAY_SESSIONS
     if spec := GUIDED_PRODUCTS.get(product.lower()):
         return DAY_SESSIONS if spec.night_close is None else ((time(21), spec.night_close), *DAY_SESSIONS)
     if product == "I":
@@ -302,6 +301,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
         dates = _calendar_days(paths[1], config.warmup_start, config.end, np)
         if not dates or not dates[0][0] < config.start <= dates[-1][0]:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
+        if config.product == "ec" and any(day in EC_SETTLEMENT_BRIDGE_DAYS for day, _ in dates):
+            raise BacktestError("PLUS_EC_SETTLEMENT_BRIDGE_UNVERIFIED")
         windows = session_windows(config.contract)
         sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
         days = {}
@@ -341,14 +342,22 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 coverage = tuple((session, stamp) for session in sessions for stamp in session.minute_ends())
                 if len(coverage) != len(rows):
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+                tick = execution_tick(config.product, day)
                 for (session, stamp), row in zip(coverage, rows, strict=True):
-                    minutes[stamp] = _minute(stamp, session, row, daily_fact)
+                    minute = _minute(stamp, session, row, daily_fact)
+                    if any(price % tick for price in (minute.open, minute.high, minute.low, minute.close)):
+                        raise BacktestError("PLUS_INPUT_PRICE_OFF_TICK_GRID")
+                    minutes[stamp] = minute
                 final_minute_close = minutes[sessions[-1].end].close
                 _verify_dated_close(final_minute_close, daily_fact, daily_record, rows)
                 days[day] = replace(daily_fact, minute_close=final_minute_close)
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())
+                if config.product in CHANGES:
+                    dated_tick = f"tick={tick}\n".encode()
+                    selection_hash.update(dated_tick)
+                    prefix.update(dated_tick)
                 for session in sessions:
                     prefix.update(session.start.isoformat().encode())
                     prefix.update(session.end.isoformat().encode())
