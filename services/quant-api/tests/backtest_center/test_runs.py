@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.api.backtest_center import router
-from app.backtest_center.contracts import BacktestError
+from app.backtest_center.contracts import BacktestError, RunConfig
 from app.backtest_center.store import RunStore, read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings, Worker
 
@@ -576,6 +577,56 @@ def test_replay_refuses_unbound_chart_and_preserves_the_archived_trade(client, s
     assert replay["trade"] == TRADE and not replay["available"] and not replay["bars"] and not replay["markers"]
     assert replay["reason"] == ("RUN_CHART_EVIDENCE_MISMATCH" if failure in ("other-input", "bad-result-hash")
                                 else "RUN_CHART_WINDOW_UNAVAILABLE")
+
+
+@pytest.mark.parametrize("primary_contract", ["FU2603", "FU2604"])
+def test_worker_acknowledges_rollover_only_with_the_configured_primary_contract(
+    store, tmp_path, monkeypatch, primary_contract
+):
+    from app.backtest_center.rollover_trial import POLICY
+
+    config = RunConfig.model_validate(CONFIG)
+    old, new = config.contract, "FU2604"
+    segments = [
+        {"contract": old, "start": "2026-01-06", "end": "2026-01-06"},
+        {"contract": new, "start": "2026-01-07", "end": "2026-01-08"},
+    ]
+    monkeypatch.setattr(Settings, "bundle_signature", lambda self, contract, strategy_id: contract)
+    proof = {
+        "data_revision": SNAPSHOT["data_revision"],
+        "input_sha256": SNAPSHOT["input_sha256"],
+        "rollover": {
+            "policy": POLICY, "code_sha256": "c" * 64, "segments": segments,
+            "legs": [
+                {"config": {"contract": contract, "strategy_id": config.strategy_id}, "bundle_signature": contract}
+                for contract in (old, new)
+            ],
+        },
+    }
+    snapshot = {
+        **SNAPSHOT, "physical_contract": primary_contract, "physical_contracts": [old, new],
+        "contract_segments": segments, "rollover_policy": POLICY, "rollover_code_sha256": "c" * 64,
+    }
+    run_id = store.submit("rollover-admission", CONFIG)["run_id"]
+    assert store.claim()["run_id"] == run_id
+    (tmp_path / "admission.json").write_text(json.dumps(snapshot))
+    ack = tmp_path / "admission.ok"
+
+    class Engine:
+        def poll(self):
+            return 0 if ack.exists() else None
+
+    worker = Worker(Settings(store.path, None, None), store)
+    submitted = {"bundle_signature": old, "selection_proof": proof}
+    if primary_contract == old:
+        assert worker._monitor(Engine(), tmp_path, run_id, None, submitted, config) == snapshot
+        assert ack.is_file()
+        assert store.get(run_id)["snapshot"] == snapshot
+    else:
+        with pytest.raises(BacktestError, match="BACKTEST_PREFLIGHT_INPUT_CHANGED"):
+            worker._monitor(Engine(), tmp_path, run_id, None, submitted, config)
+        assert not ack.exists()
+        assert store.get(run_id)["snapshot"] is None
 
 
 def test_rollover_publication_is_bound_to_each_physical_contract_and_settlement(store, client):

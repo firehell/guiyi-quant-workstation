@@ -559,7 +559,7 @@ class Worker:
                             or snapshot.get("rollover_code_sha256") != rollover["code_sha256"]
                             or snapshot.get("contract_segments") != rollover["segments"]
                             or snapshot.get("physical_contracts") != contracts
-                            or snapshot.get("physical_contract") != contract):
+                            or snapshot.get("physical_contract") != config.contract):
                         raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
                 holdout = (proof or {}).get("holdout")
                 if holdout and snapshot.get("engine") != holdout["source_engine"]:
