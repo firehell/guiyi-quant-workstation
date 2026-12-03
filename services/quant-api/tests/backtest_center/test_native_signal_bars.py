@@ -534,6 +534,34 @@ def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluatio
     assert prefix["proof_scope"] == PUBLISHED_JOINT_WARMUP_POLICY
     assert [prefix[key] for key in fields] == [evaluated[key] for key in fields]
 
+    # A separate reviewed maintenance batch can initialize the strategy only
+    # with a prior readback. Evaluation still uses its own dated publication.
+    files[eval_name] = (eval_bar,)
+    monkeypatch.setenv("GUIYI_BACKTEST_DAILY_WARMUP_READBACK_DIR", "/reviewed")
+    monkeypatch.setattr(native_published_signals, "_FU_DAILY_WARMUP_WINDOW", (prior.day, prior.day))
+    maintenance = native_published_signals.DailyWarmupMaintenanceReadback("4" * 64)
+    maintenance_readback = [maintenance, (old_name, eval_name), proof_clock, "5" * 64]
+    monkeypatch.setattr(native_published_signals, "_reviewed_fu_daily_warmup",
+                        lambda *_: tuple(maintenance_readback))
+    prefix, evaluated = native_published_signals.read_signal_publications(market, **params)
+    assert prefix["proof_scope"] == PUBLISHED_WARMUP_POLICY
+    assert prefix["receipt"] == maintenance.identity and evaluated["receipt"] == receipt.identity
+    maintenance_readback[2] = evaluation.start
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING"):
+        native_published_signals.read_signal_publications(market, **params)
+    maintenance_readback[2] = proof_clock
+
+    def invalid_maintenance(*_):
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+
+    with monkeypatch.context() as invalid_batch:
+        invalid_batch.setattr(native_published_signals, "_reviewed_fu_daily_warmup", invalid_maintenance)
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING"):
+            native_published_signals.read_signal_publications(market, **params)
+        older_receipts[-1] = (older_receipts[-1][0], (old_name,), proof_clock, "b" * 64)
+        prefix, _ = native_published_signals.read_signal_publications(market, **params)
+        assert prefix["receipt"] == older_receipts[-1][0].identity
+
     eval_receipts.clear()
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING") as rejected:
         native_published_signals.read_signal_publications(market, **params)

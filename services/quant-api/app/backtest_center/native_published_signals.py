@@ -50,6 +50,13 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
     }),
 }
+_FU_DAILY_WARMUP_HASHES = {
+    "attempt001/intent.json": "505bb272370925fdbb612ade7dce83544bac6d3bdcc6a77682bf9de1dca014c2",
+    "attempt001/result.json": "9fdf4337bf5adcca89f0eadb29190c6a90928d437f072d21ed6c16cf77eb2c13",
+    "attempt001/publication-evidence.json": "3d499085bde4223e7ff916521aec65ad69246ddbe440d4a9868bddd595ac8234",
+    "verification.json": "dbb85c8a8633a6dff95211b0226175c6e805614603715ce51d83d5ca66d7e3af",
+}
+_FU_DAILY_WARMUP_WINDOW = date(2026, 1, 5), date(2026, 10, 21)
 _REVIEWED_LEGACY_MARKET_READBACKS = {
     date(2026, 10, 30): (
         "fecd0a90fe71ab10983d453e80037fea0b22e95ea1e12610c447a240971bd83f",
@@ -136,6 +143,11 @@ _REVIEWED_LEGACY_MARKET_READBACKS = {
 
 @dataclass(frozen=True, slots=True)
 class WeeklyMaintenanceReadback:
+    identity: str
+
+
+@dataclass(frozen=True, slots=True)
+class DailyWarmupMaintenanceReadback:
     identity: str
 
 
@@ -255,6 +267,53 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     return kind, publications, bound, digest(hashes)
 
 
+def _reviewed_fu_daily_warmup(root: Path, now: datetime):
+    root = root / "fu-daily-warmup-20261021"
+    if not root.is_absolute() or root.resolve(strict=True) != root:
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+    docs = []
+    observed = []
+    for name, expected in _FU_DAILY_WARMUP_HASHES.items():
+        raw, bound = _observed_archive(root / name)
+        if sha256(raw).hexdigest() != expected:
+            raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+        docs.append(json.loads(raw))
+        observed.append(bound)
+    intent, result, publications, verified = docs
+    postplan = verified["postplan"]
+    dataset = ("contract", "fu", "FU2701", "1d")
+    since, through = _FU_DAILY_WARMUP_WINDOW
+    window = {"start": since.isoformat(), "through": through.isoformat()}
+
+    def months(rows):
+        return {(tuple(row["dataset"]), row["year"], row["month"]) for row in rows}
+
+    applied = months(publications)
+    checked = {(row["month"], Path(row["file"]).name, row["sha256"])
+               for row in verified["active_partitions"]}
+    pointers = {(f'{row["year"]}-{row["month"]:02d}', row["file_name"], row["file_name"].split(".")[1])
+                for row in publications}
+    if (
+        result["command"] != "data.contract-warmup" or result["status"] != "passed" or result["readonly"]
+        or result["provider"] != "rqdata" or result["blocked"] or result["failed"]
+        or any((doc["symbol"], doc["contract"], doc["frequency"]) != dataset[1:] for doc in (intent, result, postplan))
+        or intent["plan_sha256"] != result["plan_sha256"]
+        or result["effective_window"] != window or postplan["effective_window"] != window
+        or not len(publications) == len(applied) == result["applied"]
+        or applied != {(dataset, since.year, month) for month in range(since.month, through.month + 1)}
+        or applied != months(result["targets"]) or applied != months(postplan["scope_diagnostics"])
+        or verified["status"] != "FU_DAILY_WARMUP_VERIFIED" or not verified["readonly"] or verified["provider_requests"]
+        or verified["bars"]["count"] != result["expected_bar_count"] or verified["bars"]["quality_facts"]
+        or not postplan["readonly"] or postplan["targets"]
+        or any(row["planned"] or row["reason_codes"] for row in postplan["scope_diagnostics"])
+        or not datetime.fromisoformat(intent["at"]) <= observed[0] < observed[1] <= observed[2] < observed[3] <= now
+        or observed[3] >= datetime(2026, 10, 22, tzinfo=UTC)
+        or not pointers <= checked or any(row["provenance"]["input_source"] != "rqdata" for row in publications)
+    ):
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+    return DailyWarmupMaintenanceReadback(result["plan_sha256"]), publications, observed[3], digest(_FU_DAILY_WARMUP_HASHES)
+
+
 def _reviewed_legacy_market_readback(
     path: Path, day: date, now: datetime, product: str, contract: str, frequency: str,
 ):
@@ -300,10 +359,10 @@ def _partitions_for(publications, dataset: DatasetKey, day: date):
             return
 
 
-def _with_dated_execution_minutes(market, dataset, proofs, receipts):
+def _with_dated_execution_minutes(market, dataset, proofs, readbacks):
     minute_dataset = replace(dataset, frequency=BarFrequency.M1)
     publications_by_receipt = {(receipt.identity, archive): publications
-                               for records in receipts.values() for receipt, publications, _, archive in records}
+                               for receipt, publications, _, archive in readbacks}
     months = {}
     for day, proof in proofs.items():
         publications = publications_by_receipt[proof.receipt, proof.archive_sha256]
@@ -326,12 +385,12 @@ def _with_dated_execution_minutes(market, dataset, proofs, receipts):
                 proofs[day] = replace(proof, execution_minutes=(name.split(".")[1], execution_minute_digest(rows)))
 
 
-def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
+def _warmup_proofs(market, dataset, periods, bars, before, readbacks, joint):
     # Content-addressed candidates can exist before commit. Only archived Catalog
     # readback naming the exact bytes establishes official prior availability.
     candidates = sorted(
         ((record, PUBLISHED_WARMUP_POLICY, None)
-         for entries in receipts.values() for record in entries if record[2] < before),
+         for record in readbacks if record[2] < before),
         key=lambda candidate: candidate[0][2],
     )
     if joint is not None:
@@ -478,9 +537,19 @@ def read_signal_publications(
         if not matched:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH", day)
         proofs[day] = matched
+    readbacks = [record for records in receipts.values() for record in records]
     if first_open is not None:
         warmup = {day: days for day, days in expected.items() if day not in evaluation}
-        proofs.update(_warmup_proofs(market, dataset, warmup, by_day, first_open, receipts, joint))
+        daily_warmup_dir = os.getenv("GUIYI_BACKTEST_DAILY_WARMUP_READBACK_DIR")
+        if daily_warmup_dir and dataset.as_tuple() == ("contract", "fu", "FU2701", "1d"):
+            since_warmup, through_warmup = _FU_DAILY_WARMUP_WINDOW
+            if any(since_warmup <= day <= through_warmup for day in warmup):
+                try:
+                    readbacks.append(_reviewed_fu_daily_warmup(Path(daily_warmup_dir), now))
+                except (OSError, ValueError, TypeError, KeyError, IndexError):
+                    # A bad optional batch cannot disqualify independently proven warmup.
+                    pass
+        proofs.update(_warmup_proofs(market, dataset, warmup, by_day, first_open, readbacks, joint))
     if selected is BarFrequency.D1:
-        _with_dated_execution_minutes(market, dataset, proofs, receipts)
+        _with_dated_execution_minutes(market, dataset, proofs, readbacks)
     return tuple(proofs[day].proof() for day in expected)
