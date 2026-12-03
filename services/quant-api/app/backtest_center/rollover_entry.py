@@ -37,7 +37,7 @@ def main(scratch: Path, bundle: Path) -> None:
         nonlocal snapshot
         if snapshot is not None:
             raise BacktestError("PLUS_ADMISSION_ALREADY_RECORDED")
-        snapshot = {**native, **request["identity"], "execution_policy": native["rollover_policy"]}
+        snapshot = {**native, **request["identity"], "execution_policy": native["execution_policy_version"]}
         send("admission.json", snapshot)
         deadline = monotonic() + 30
         while not (scratch / "admission.ok").is_file():
@@ -55,9 +55,12 @@ def main(scratch: Path, bundle: Path) -> None:
         from app.backtest_center.rollover_native import execute
 
         cost_profile = Path(request["cost_profile"]) if request.get("cost_profile") else None
+        continuation = scratch / "continuation.json"
+        source = json.loads(continuation.read_text()) if continuation.is_file() else None
         result = execute(request["config"], request["run_id"], bundle, request["rollover"],
                          request["rank1_proof"], admit, cost_profile=cost_profile,
-                         signal_publications=tuple(request.get("signal_publications", ())))
+                         signal_publications=tuple(request.get("signal_publications", ())), source=source,
+                         checkpoint_out=lambda data: send("checkpoint.json", data))
         if snapshot is None:
             raise BacktestError("PLUS_ADMISSION_NOT_CONFIRMED")
         verify_code()

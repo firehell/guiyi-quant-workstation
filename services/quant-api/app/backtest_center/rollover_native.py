@@ -11,8 +11,9 @@ from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
 from .execution_ticks import execution_tick, tick_identity
+from .incremental import TIMELINE_VERSION, execution_identity
 from .native_products import GUIDED_PRODUCTS
-from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun
+from .native_plus import AVAILABILITY, EXECUTION_POLICY_VERSION, ROLL_POLICY_VERSION, CheckedRun, LicenseChannel, NativeRun
 from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
 from .native_signal_bars import PUBLISHED_ACCOUNT_SCOPE, PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES, execution_days
 from .native_strategy import strategy_for
@@ -20,6 +21,7 @@ from .plus_costs import DatedCosts
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
 from .rank1_replay import REPLAY_POLICY
+from . import rollover_checkpoint
 from .rollover_identity import product_policy
 from .rollover_trial import _require, init_account, settlement_attribution
 
@@ -35,8 +37,15 @@ def _rollover_summary(roll):
 
 class _Leg(NativeRun):
     def __init__(self, owner, index, config, packet, costs, through):
+        identity = owner.identity
+        if owner.checkpointed:
+            identity = execution_identity({"contract": config.contract, "start": config.start.isoformat(),
+                                           "warmup_start": config.warmup_start.isoformat(), "strategy": config.strategy_id,
+                                           "frequency": config.signal_frequency, "slippage": config.slippage_ticks,
+                                           "delay": config.execution_delay_minutes, "capital": str(config.initial_capital),
+                                           "commission": str(config.commission_multiplier), "segment": index}, packet, costs)
         super().__init__(packet, config, owner.run_id, lambda _: None, owner.license_channel, costs,
-                         digest({"run": owner.identity, "segment": index}), signal_through=through)
+                         digest({"run": identity, "segment": index}), signal_through=through)
         self.manager, self.index, self.through = owner, index, through
         self.minute_ends = tuple(packet.minutes)
 
@@ -57,13 +66,30 @@ class _Leg(NativeRun):
     def submit(self, action, payload, opening, attempt):
         self.manager.submit_leg(self, action, payload, opening, attempt)
 
+    def warm_before(self, engine_start):
+        if self.publication_signals:
+            return
+        rows = []
+        for stamp, minute in self.packet.minutes.items():
+            if minute.session.day >= engine_start:
+                break
+            rows.append(minute)
+            if stamp in self.signal_ends:
+                self.pending = _bar_input(rows, self.execution_identity, self.config, self.owner)
+                self.advance(self.pending.available_at, trading=False)
+                rows.clear()
+        _require(not rows, "BACKTEST_INCREMENTAL_ENGINE_STATE_INVALID")
+
 
 class NativeRollover(CheckedRun):
-    def __init__(self, config, run_id, specs, terms, segments, rank1_proof, snapshot, admit):
+    def __init__(self, config, run_id, specs, terms, segments, rank1_proof, snapshot, admit, *,
+                 checkpointed=False, source=None):
         self.config, self.run_id, self.terms = config, run_id, terms
         self.identity = digest({"input_sha256": snapshot["input_sha256"], "policy": product_policy(config.product),
                                 "mapping": rank1_proof})
         self.admit, self.snapshot = admit, snapshot
+        self.rank1, self.checkpointed, self.source = rank1_proof, checkpointed, source
+        self.previous = {key: [] for key in ("trades", "bars", "markers", "attempts", "strategy_hints")}
         self.license_channel = LicenseChannel()
         self.legs = [
             _Leg(self, index, native, packet, profile, date.fromisoformat(segment["end"]))
@@ -118,6 +144,12 @@ class NativeRollover(CheckedRun):
         self.fills, self.settlements, self.equity = [], [], []
         self.native_daily_equity = {}
         self.peak = config.initial_capital
+        if self.source is not None:
+            self.through, self.engine_start = rollover_checkpoint.verify(self, source)
+            for leg in self.legs:
+                leg.visited = (stamp for stamp, minute in leg.packet.minutes.items()
+                               if minute.session.day >= self.engine_start and minute.session.day in leg.execution_day_set)
+            self.snapshot["incremental"] = {"source_run_id": source["run_id"], "through": self.through.isoformat()}
 
     def verify_unchanged(self):
         for leg in self.legs:
@@ -126,11 +158,26 @@ class NativeRollover(CheckedRun):
             profile.verify_unchanged()
 
     def init(self, _):
+        from rqalpha.core.events import EVENT
+
         init_account(self, self.legs, self.terms, allow_expiry=True)
         _require((self.env.config.base.start_date, self.env.config.base.end_date)
                  == (self.engine_start, next(reversed(self.packet.days))), "PLUS_NATIVE_RUNTIME_CONTRACT_MISMATCH")
+        if self.source is not None:
+            rollover_checkpoint.restore(self, self.source, self.through)
+            for leg in self.legs[self.active + 1:]:
+                leg.warm_before(self.engine_start)
+        if self.checkpointed:
+            self.env.event_bus.add_listener(EVENT.POST_STRATEGY_RUN, self.checked(self.capture_boundary))
         self.admit(self.snapshot)
         self.started = True
+
+    def capture_boundary(self, event):
+        if self.source is not None:
+            self.env.config.base.start_date = self.execution_days[0]
+            self.env.mod_dict["sys_analyser"].generate_benchmark_daily_returns_and_portfolio(event)
+        if next(reversed(self.days)) != self.legs[self.active].expiry:
+            self.native_checkpoint = rollover_checkpoint.capture(self)
 
     @property
     def account(self):
@@ -329,9 +376,12 @@ class NativeRollover(CheckedRun):
         last = self.legs[-1]
         terminal = last.witness.terminal(datetime.fromisoformat(self.equity[-1]["at"]),
                                          last.packet.days[next(reversed(self.days))].settlement)
-        trades = sorted((row for leg in self.legs for row in leg.witness.trades), key=lambda row: row["entry_at"])
-        attempts = sorted((row for leg in self.legs for row in leg.attempts), key=lambda row: row["signal_available_at"])
-        bars_by_key = {(row["at"], row["contract"]): row for leg in self.legs for row in leg.bars}
+        trades = sorted([*self.previous["trades"], *(row for leg in self.legs for row in leg.witness.trades)],
+                        key=lambda row: row["entry_at"])
+        attempts = sorted([*self.previous["attempts"], *(row for leg in self.legs for row in leg.attempts)],
+                          key=lambda row: row["signal_available_at"])
+        bars_by_key = {(row["at"], row["contract"]): row for row in self.previous["bars"]}
+        bars_by_key.update({(row["at"], row["contract"]): row for leg in self.legs for row in leg.bars})
         output = {
             "summary": {"metrics": metrics(self.equity, trades, self.config.initial_capital),
                         "sample_type": self.config.sample_type, "qualification": "TRIAL", "currency": "CNY",
@@ -340,7 +390,8 @@ class NativeRollover(CheckedRun):
                         "physical_contracts": self.snapshot["physical_contracts"]},
             "equity": self.equity, "trades": trades,
             "bars": [bars_by_key[key] for key in sorted(bars_by_key)],
-            "markers": sorted((row for leg in self.legs for row in leg.markers), key=lambda row: row["at"]),
+            "markers": sorted([*self.previous["markers"], *(row for leg in self.legs for row in leg.markers)],
+                              key=lambda row: row["at"]),
             "report": {
                 "rollovers": self.rollovers, "evaluation_trading_days": days,
                 "first_evaluation_session_open": self.initial_session.isoformat(),
@@ -357,13 +408,14 @@ class NativeRollover(CheckedRun):
                 "dated_cost_profiles": {code: profile.snapshot() for code, profile in self.terms.items()},
                 "execution_delay_minutes": self.config.execution_delay_minutes,
                 "decision_policy": last.strategy.decision_policy,
-                "strategy_hints": [hint for leg in self.legs for hint in leg.hints],
+                "strategy_hints": [*self.previous["strategy_hints"], *(hint for leg in self.legs for hint in leg.hints)],
             },
         }
         if self.config.signal_frequency in PUBLISHED_FREQUENCIES:
             output["report"].update(
                 native_analysis_scope="evaluation_only",
-                native_execution_minute_count_by_leg=[leg.executed_minutes for leg in self.legs],
+                native_execution_minute_count_by_leg=[sum(row.session.day in leg.execution_day_set
+                                                          for row in leg.packet.minutes.values()) for leg in self.legs],
             )
             if proofs := [proof for leg in self.legs for proof in leg.daily_signal_execution_proofs]:
                 output["report"]["daily_signal_execution_proofs"] = proofs
@@ -373,18 +425,26 @@ class NativeRollover(CheckedRun):
                 output["report"]["legacy_daily_signal_proofs"] = proofs
             if proofs := [proof for leg in self.legs for proof in leg.legacy_weekly_signal_proofs]:
                 output["report"]["legacy_weekly_signal_proofs"] = proofs
+        if self.source is not None:
+            output["report"]["incremental"] = {
+                **self.snapshot["incremental"],
+                "appended_trading_days": [day for day in days if day > self.through.isoformat()],
+                "executed_minutes": sum(leg.executed_minutes for leg in self.legs),
+            }
         return output
 
 
 def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None,
-            signal_publications: tuple[tuple[dict, ...], ...] = ()):
+            signal_publications: tuple[tuple[dict, ...], ...] = (), source=None, checkpoint_out=None):
     strategy = strategy_for(config["strategy_id"])
     _require(config["formula_version"] == strategy.formula_version and config["profile_id"] == strategy.profile_id,
              "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
-    run_config = NativeConfig.from_effective(config)
+    checkpointed = rollover.get("checkpoint_policy") == TIMELINE_VERSION
+    run_config = NativeConfig.from_effective(config, logical=checkpointed)
     policy = product_policy(run_config.product)
     segments, inputs = rollover["segments"], rollover["legs"]
-    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= 2,
+    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= (1 if checkpointed else 2)
+             and (source is None or checkpointed),
              "ROLLOVER_INPUT_CONTRACT_MISMATCH")
     published = run_config.signal_frequency in PUBLISHED_FREQUENCIES
     if published:
@@ -441,4 +501,15 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                         native_account_trading_days_by_contract={
                             code: [day.isoformat() for day in sorted(days)] for code, days in days_by_contract.items()
                         })
-    return run_engine(NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit))
+    if len(segments) == 1:
+        snapshot["execution_policy_version"] = PUBLISHED_EXECUTION_POLICY if published else EXECUTION_POLICY_VERSION
+        snapshot["roll_policy_version"] = ROLL_POLICY_VERSION
+        snapshot.update(specs[0][2].snapshot())
+    if checkpointed:
+        snapshot["continuation_policy"] = TIMELINE_VERSION
+    run = NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit,
+                         checkpointed=checkpointed, source=source)
+    output = run_engine(run)
+    if checkpoint_out is not None and run.native_checkpoint is not None:
+        checkpoint_out(run.native_checkpoint)
+    return output

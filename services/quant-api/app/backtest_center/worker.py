@@ -23,6 +23,7 @@ from guiyi_quant import bd_strategy
 from .bd_inputs import TERMS_PATH, UR_TERMS_PATH
 from .errors import ExpiryInterrupted
 from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, BacktestError, RunConfig, admission_code
+from .incremental import TIMELINE_VERSION
 from .codec import digest, encode
 from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
 from .plus_bundle_access import bundle_access
@@ -378,7 +379,11 @@ class Worker:
 
     def _execute(self, run, fd, bundle_fds=()):
         run_id = run["run_id"]
-        config = RunConfig.model_validate(run["config"])
+        submitted = run["submission_identity"]
+        proof = (submitted or {}).get("selection_proof") or {}
+        holdout, rollover = proof.get("holdout"), proof.get("rollover")
+        checkpointed = bool(rollover and rollover.get("checkpoint_policy") == TIMELINE_VERSION)
+        config = RunConfig.model_validate(run["config"], context={"physical_timeline": checkpointed})
         code = admission_code(config)
         if code:
             raise BacktestError(code)
@@ -388,9 +393,6 @@ class Worker:
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
         identity = self.settings.code_identity(config.strategy_id)
-        submitted = run["submission_identity"]
-        proof = (submitted or {}).get("selection_proof") or {}
-        holdout, rollover = proof.get("holdout"), proof.get("rollover")
         if config.signal_frequency in PUBLISHED_FREQUENCIES and not proof.get("signal_publications_sha256"):
             raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if proof.get("signal_publications_sha256"):
@@ -398,7 +400,7 @@ class Worker:
             if proof.get("signal_authority_sha256") != authority:
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
             identity["signal_authority_sha256"] = authority
-        if rollover and (holdout or run.get("incremental")):
+        if rollover and (holdout or run.get("incremental") and not checkpointed):
             raise BacktestError("BACKTEST_ROLLOVER_DERIVATION_UNVERIFIED")
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
@@ -409,7 +411,8 @@ class Worker:
                 from .contracts import BacktestSelection
                 from .selection import holdout_plan, load_selection_plan
 
-                plan = load_selection_plan(BacktestSelection.model_validate(proof["selection"]))
+                selection = BacktestSelection.model_validate(proof["selection"])
+                plan = load_selection_plan(selection, checkpointed=True) if checkpointed else load_selection_plan(selection)
                 if holdout:
                     baseline = self.store.research_publication(holdout["source_run_id"])
                     if (holdout.get("source_result_digest") is not None
@@ -424,11 +427,11 @@ class Worker:
                 published_digest = digest(plan.signal_publications) if plan.signal_publications else None
                 if proof.get("signal_publications_sha256") != published_digest:
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
-                if bool(plan.rollover_legs) != bool(rollover):
+                if bool(plan.rollover_legs or plan.checkpointed) != bool(rollover):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
                 if rollover:
                     if (encode(plan.segments) != encode(rollover["segments"])
-                            or [leg.model_dump(mode="json") for leg in plan.rollover_legs]
+                            or [leg.model_dump(mode="json") for leg in plan.native_legs]
                             != [leg["config"] for leg in rollover["legs"]]
                             or digest(rollover) != proof["input_sha256"]
                             or encode(plan.rank1_proof) != encode(proof["rank1_proof"])):
@@ -442,6 +445,9 @@ class Worker:
             if continuation["checkpoint"]["through"] != run["incremental"]["through"]:
                 raise BacktestError("BACKTEST_CHECKPOINT_INVALID")
             if source_snapshot.get("code_sha256") != identity["code_sha256"]:
+                raise BacktestError("BACKTEST_CHECKPOINT_VERSION_CHANGED")
+            if checkpointed and (source_snapshot.get("rollover_code_sha256") != rollover["code_sha256"]
+                                 or continuation["checkpoint"].get("version") != TIMELINE_VERSION):
                 raise BacktestError("BACKTEST_CHECKPOINT_VERSION_CHANGED")
         elif run["source_run_id"] and (not holdout or run["source_run_id"] != holdout["source_run_id"]):
             source = self.store.get(run["source_run_id"])

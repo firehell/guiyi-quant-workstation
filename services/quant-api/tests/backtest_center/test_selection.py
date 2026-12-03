@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.api import backtest_center as api
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import BacktestSelection
+from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.rank1_replay import Rank1Reconstruction, REPLAY_POLICY
 from app.backtest_center.selection import (
     GUIDED_CAPITAL_POLICY, Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection,
@@ -43,14 +44,16 @@ def mappings(second="FU2603"):
     return [(DAY, "FU2603"), (DAY + timedelta(days=1), second)]
 
 
-def plan_for(selection, rows, *, late=None, conflict=None, session_drift=False):
+def plan_for(selection, rows, *, late=None, conflict=None, session_drift=False, checkpointed=False):
+    contracts = dict(rows)
+
     def publications(day, first_open):
         bound = first_open if day == late else first_open - timedelta(minutes=30)
         archived_open = first_open - timedelta(minutes=30) if session_drift else first_open
         windows = ((archived_open.isoformat(), (first_open + timedelta(hours=5)).isoformat()),)
-        return (Rank1Publication(conflict or dict(rows)[day], "a" * 64, bound, windows),)
+        return (Rank1Publication(conflict or contracts[day], "a" * 64, bound, windows),)
 
-    return resolve_selection(selection, Market(), rows, publications)
+    return resolve_selection(selection, Market(), rows, publications, checkpointed=checkpointed)
 
 
 def test_selection_keeps_requested_dates_and_derives_warmup():
@@ -62,6 +65,20 @@ def test_selection_keeps_requested_dates_and_derives_warmup():
     assert plan.config.end.isoformat() == SELECTION["end"]
     assert plan.config.warmup_start == DAY - timedelta(days=2)
     assert len(plan.mapping_sha256) == 64
+
+
+def test_guided_timeline_can_exceed_730_days_while_each_physical_leg_is_bounded():
+    start = date(2023, 1, 3)
+    end = start + timedelta(days=790)
+    selection = BacktestSelection.model_validate({**SELECTION, "start": start, "end": end})
+    rows = [(start + timedelta(days=i), ("FU2306", "FU2406", "FU2506")[i // 280]) for i in range(791)]
+    with pytest.raises(SelectionBlocked, match="BACKTEST_WINDOW_TOO_LARGE"):
+        plan_for(selection, rows)
+    plan = plan_for(selection, rows, checkpointed=True)
+    assert plan.config.start == start and plan.config.end == end
+    assert len(plan.native_legs) == 3
+    assert all(supported_history_window(leg.warmup_start, leg.start, leg.end, leg.signal_frequency)
+               for leg in plan.native_legs)
 
 
 @pytest.mark.parametrize(("product", "old", "new", "expected"), [
@@ -358,7 +375,8 @@ def test_selected_extension_reads_ack_before_rechecking_new_evidence(tmp_path, m
     assert store.publish(source_id, RESULT, checkpoint={"through": "2026-01-06"})
     calls = []
 
-    def prepare(body, *, capital_policy):
+    def prepare(body, *, capital_policy, checkpointed):
+        assert not checkpointed
         calls.append((body.end, capital_policy))
         return SelectionPlan(original.model_copy(update={"end": body.end}), (), "", {}), identity
 

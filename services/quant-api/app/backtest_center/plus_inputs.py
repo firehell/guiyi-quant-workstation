@@ -71,7 +71,7 @@ class NativeConfig:
         return self.contract[:-4].lower()
 
     @classmethod
-    def from_effective(cls, raw: dict) -> NativeConfig:
+    def from_effective(cls, raw: dict, *, logical: bool = False) -> NativeConfig:
         contract = raw["contract"]
         dates = tuple(date.fromisoformat(raw[name]) for name in ("warmup_start", "start", "end"))
         parameters = raw["parameters"]
@@ -79,7 +79,7 @@ class NativeConfig:
         if (
             not physical_contract(raw.get("product", contract[:-4].lower()), contract)
             or not dates[0] < dates[1] <= dates[2]
-            or not supported_history_window(*dates, raw["signal_frequency"])
+            or (not logical and not supported_history_window(*dates, raw["signal_frequency"]))
             or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(raw["strategy_id"]).selects(raw["signal_frequency"]) or raw["execution_frequency"] != "1m"
             or raw["rollover_policy"] != "interrupt" or raw["benchmark"] != "cash"

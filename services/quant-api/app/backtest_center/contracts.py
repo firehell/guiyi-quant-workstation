@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from guiyi_quant import bd_strategy
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
@@ -49,7 +49,7 @@ class RunConfig(BaseModel):
     rollover_policy: Literal["interrupt"] = "interrupt"
 
     @model_validator(mode="after")
-    def resolve(self):
+    def resolve(self, info: ValidationInfo):
         if self.strategy_id not in CATALOG:
             raise ValueError("STRATEGY_NOT_FOUND")
         product, contract = self.product.lower(), self.contract.upper()
@@ -57,7 +57,8 @@ class RunConfig(BaseModel):
             raise ValueError("PHYSICAL_CONTRACT_PRODUCT_MISMATCH")
         if not date(2000, 1, 1) <= self.warmup_start < self.start <= self.end:
             raise ValueError("BACKTEST_WINDOW_INVALID")
-        if not supported_history_window(self.warmup_start, self.start, self.end, self.signal_frequency):
+        if (not (info.context or {}).get("physical_timeline")
+                and not supported_history_window(self.warmup_start, self.start, self.end, self.signal_frequency)):
             raise ValueError("BACKTEST_WINDOW_TOO_LARGE")
         object.__setattr__(self, "product", product)
         object.__setattr__(self, "contract", contract)
@@ -144,6 +145,7 @@ class ExtendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_key: Key
     end: date
+    preflight_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("end", mode="before")
     @classmethod

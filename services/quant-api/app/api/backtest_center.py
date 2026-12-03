@@ -34,7 +34,9 @@ from app.backtest_center.contracts import (
     guided_choices,
 )
 from app.backtest_center.experiments import SELECTION_CUTOFF_LOCAL, SHANGHAI, evaluation_settlements
+from app.backtest_center.incremental import TIMELINE_VERSION
 from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES
+from app.backtest_center.replay import crosses_main_contracts
 from app.backtest_center.settlement import settlement_day
 from app.backtest_center.selection import SelectionBlocked, prepare_selection, selection_key
 from app.backtest_center.rollover_evidence import load_rollover_evidence
@@ -131,7 +133,7 @@ def _ready_preflight(plan, identity) -> dict:
               "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION",
               "initial_capital": str(plan.config.initial_capital),
               "rank1_proof": identity.get("rank1_proof", ())}
-    if rollover := identity.get("rollover"):
+    if (rollover := identity.get("rollover")) and len(plan.segments) > 1:
         result["rollover_policy"] = rollover["policy"]
     return result
 
@@ -249,7 +251,7 @@ def _prepare_holdout(store: RunStore, run_id: str, body: HoldoutPreflightRequest
     except ValidationError:
         raise BacktestError("BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE") from None
     snapshot = source["snapshot"]
-    if snapshot.get("rollover_policy"):
+    if crosses_main_contracts(snapshot):
         raise BacktestError("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE")
     engine = snapshot.get("engine")
     if (config.sample_type != "historical" or config.strategy_id != "newow_trend"
@@ -323,12 +325,22 @@ def extend(run_id: Key, body: ExtendRequest, store: Store):
         extension = None
         if previous is not None and not previous.get("holdout"):
             if (accepted := store.selected_extension_retry(run_id, body.end, body.request_key)) is not None:
+                acknowledged = accepted["submission_identity"]["selection_proof"]["preflight_id"]
+                if body.preflight_id is not None and body.preflight_id != acknowledged:
+                    raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
                 return accepted
-            if previous.get("rollover"):
+            timeline = (previous.get("rollover") or {}).get("checkpoint_policy") == TIMELINE_VERSION
+            if previous.get("rollover") and not timeline:
                 raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
             selection = BacktestSelection.model_validate({**previous["selection"], "end": body.end})
-            plan, identity = prepare_selection(selection, capital_policy=previous.get("initial_capital_policy"))
-            if identity.get("rollover"):
+            if timeline:
+                plan, identity = prepare_selection(selection, capital_policy=previous.get("initial_capital_policy"))
+            else:
+                plan, identity = prepare_selection(selection, capital_policy=previous.get("initial_capital_policy"),
+                                                   checkpointed=False)
+            if body.preflight_id is not None and identity["preflight_id"] != body.preflight_id:
+                raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+            if identity.get("rollover") and not timeline:
                 switch = plan.segments[1]
                 raise SelectionBlocked("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE", date.fromisoformat(switch["start"]),
                                        contract=switch["contract"], segments=plan.segments)
