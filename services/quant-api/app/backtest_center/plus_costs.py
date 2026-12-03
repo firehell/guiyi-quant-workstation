@@ -87,6 +87,14 @@ REVIEWED_COSTS = {
                "czce_sm2701_20261028_20261201_dated_terms_v1"),
     "SR2701": ("sr2701-20261102-20261201", "1aab55f40fd47206170814e56a6b5ccb34d86e941348d0bd98b732ffe25bec5a",
                "czce_sr2701_20261102_20261201_dated_terms_v1"),
+    "SI2612": ("si2612-20261023-20261026", "c4c6767b5da28c0daad99eff5dbbaa8f04a0941ebcd56420068a99525482380c",
+               "gfex_si2612_20261023_20261026_dated_terms_v1"),
+    "SI2701": ("si2701-20261028-20261201", "778b42e35171a527e56c3db59d8b607031585cfff0a687abe81481027b2a5346",
+               "gfex_si2701_20261028_20261201_dated_terms_v1"),
+    "LC2605": ("lc2605-20251121-20251225", "9aa51ef0f9d7b2900d883834566e748a81ddc5e435ca5a2852d00fe4e245b21f",
+               "gfex_lc2605_20251121_20251225_dated_terms_v1"),
+    "PS2601": ("ps2601-20251106-20251210", "00dc6d5297eafe89f71399606cc4aa0883d3015dc0c7faa428ce1dd5bf6ceb6f",
+               "gfex_ps2601_20251106_20251210_dated_terms_v1"),
     "LH2701": ("lh2701-20261112-20261124", "d7f799506be4ab17ce131e32025854b939b971e2d1f3f5ea652707dcbaa9b7ea",
                "dce_lh2701_20261112_20261124_dated_terms_v1"),
     "PG2612": ("pg2612-20261110-20261119", "be34370f580d6fbb00cd53b01a1063d50d2f99fa6c883e8d8724be0fa6ccc6c2",
@@ -215,7 +223,7 @@ class DatedCosts:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
                 exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
                 sources = raw["evidence"]
-                if exchange in {"dce", "czce"}:
+                if exchange in {"dce", "czce", "gfex"}:
                     reporting = sources[f"{exchange}_order_report_fee"]
                     fee_basis = sources[f"{exchange}_trade_fee_basis"]
                     evidence = (

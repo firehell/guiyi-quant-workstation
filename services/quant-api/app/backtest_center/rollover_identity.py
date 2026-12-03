@@ -19,9 +19,9 @@ def product_policy(product: str) -> str:
     if product == "fu":
         return POLICY
     spec = GUIDED_PRODUCTS.get(product)
-    return {
-        "INE": INE_POLICY, "DCE": DCE_POLICY, "CZCE": CZCE_POLICY, "GFEX": GFEX_POLICY,
-    }.get(spec.exchange if spec else None, SHFE_POLICY)
+    return {"INE": INE_POLICY, "DCE": DCE_POLICY, "CZCE": CZCE_POLICY, "GFEX": GFEX_POLICY}.get(
+        spec.exchange if spec else None, SHFE_POLICY,
+    )
 
 
 def rollover_code_digest() -> str:
