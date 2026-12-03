@@ -52,6 +52,23 @@ def test_holdout_preflight_preserves_day_and_does_not_enqueue(workspace, monkeyp
     assert store.list(offset=0, limit=10)["total"] == 1
 
 
+def test_holdout_does_not_queue_a_cross_main_window(workspace, monkeypatch):
+    store, run_id, client = workspace
+    day = WINDOW["end"]
+    segments = ({"contract": "FU2603", "start": WINDOW["start"], "end": WINDOW["start"]},
+                {"contract": "FU2604", "start": day, "end": day})
+    monkeypatch.setattr(api, "prepare_selection", lambda *args, **kwargs: (
+        SimpleNamespace(segments=segments), {"rollover": {"policy": "verified"}}
+    ))
+    endpoint = f"/api/v1/backtests/runs/{run_id}/holdout"
+    result = client.post(f"{endpoint}/preflight", json=WINDOW).json()
+    assert result["status"] == "BLOCKED"
+    assert result["diagnostic"] == {"code": "BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE",
+                                   "trading_day": day, "contract": "FU2604"}
+    assert client.post(endpoint, json={**WINDOW, "request_key": "cross-holdout"}).status_code == 409
+    assert store.list(offset=0, limit=10)["total"] == 1
+
+
 def test_holdout_preflight_does_not_initialize_a_missing_store(tmp_path, monkeypatch):
     missing = tmp_path / "missing.sqlite3"
     monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(missing))

@@ -1,7 +1,7 @@
 """One-transition native FU research, with both physical contracts in one account."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, time
 from decimal import Decimal
 
 from guiyi_quant.newow.product_contracts import ActionKind
@@ -10,10 +10,9 @@ from .codec import digest
 from .errors import BacktestError
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
 from .plus_costs import DatedCostDataSource
-from .plus_inputs import MINUTE, finite, local
-from .plus_reconcile import AccountWitness, ZERO, money, raw_money, text
-
-POLICY = "fu_native_flat_then_fresh_build_v1"
+from .plus_inputs import DAY_SESSIONS, MINUTE, finite, local
+from .plus_reconcile import AccountWitness, ZERO, money, text
+from .rollover_identity import POLICY
 
 
 def _require(condition: bool, reason: str) -> None:
@@ -52,6 +51,65 @@ class _Terms:
 
     def __getattr__(self, name):
         return getattr(self.base, name)
+
+
+def init_account(run, legs, terms, *, allow_expiry=False):
+    from rqalpha import api
+    from rqalpha.const import INSTRUMENT_TYPE, MARKET, MATCHING_TYPE
+    from rqalpha.core.events import EVENT
+    from rqalpha.environment import Environment
+    from rqalpha.mod.rqalpha_mod_sys_simulation.simulation_broker import SimulationBroker
+    from rqalpha_mod_ricequant_data.data_sources.bundle_data_source import BundleDataSource
+    from .plus_reconcile import parse_rates
+
+    run.env = env = Environment.get_instance()
+    _require(run.license_channel.granted_transport and isinstance(env.broker, SimulationBroker)
+             and isinstance(env.data_source, BundleDataSource) and not env.rqdatac_init
+             and env.config.mod.sys_simulation.matching_type is MATCHING_TYPE.NEXT_BAR_OPEN,
+             "ROLLOVER_NATIVE_ENGINE_UNVERIFIED")
+    run.router = _Terms(env.data_source, terms)
+    env.set_data_source(run.router)
+    env.data_proxy._data_source = run.router
+    run.board = SubmissionPrice(env.price_board)
+    env.set_price_board(run.board)
+    env.data_proxy._price_board = run.board
+    windows = ((time(21), time(23)), *DAY_SESSIONS)
+    expected_sessions = tuple((time(opening.hour, opening.minute + 1), close) for opening, close in windows)
+    for leg in legs:
+        code = leg.contract
+        leg.env, leg.board = env, run.board
+        leg.instrument = ins = env.data_proxy.instrument(code)
+        last = next(reversed(leg.packet.days))
+        _require(ins is not None and ins.order_book_id == code and ins.type is INSTRUMENT_TYPE.FUTURE
+                 and ins.market is MARKET.CN and ins.exchange == "SHFE" and ins.underlying_symbol == "FU"
+                 and ins.listed_date.date() <= leg.engine_start
+                 and last <= ins.de_listed_date.date() and (allow_expiry or last < ins.de_listed_date.date()),
+                 "ROLLOVER_CONTRACT_IDENTITY_UNVERIFIED")
+        _require(tuple((window.start, window.end) for window in ins.trading_hours) == expected_sessions,
+                 "PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
+        leg.expiry = ins.de_listed_date.date()
+        leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
+        leg.tick = finite(ins.tick_size(), positive=True)
+        actual_multiplier = finite(ins.contract_multiplier, positive=True)
+        _require(actual_multiplier == 10 and leg.tick == 1, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
+        leg.multiplier = int(actual_multiplier)
+        _require(all(price % leg.tick == 0 for row in leg.packet.minutes.values()
+                     for price in (row.open, row.high, row.low, row.close)),
+                 "PLUS_INPUT_PRICE_OFF_TICK_GRID")
+        leg.witness = AccountWitness(leg.config.initial_capital, code, leg.multiplier)
+        leg.rates = {}
+        for day, facts in leg.packet.days.items():
+            query_at = datetime.combine(day, datetime.min.time())
+            leg.rates[day] = parse_rates(env.data_proxy.get_futures_trading_parameters(code, query_at))
+            _require(finite(env.data_proxy.get_settle_price(code, query_at), positive=True) == facts.settlement,
+                     "ROLLOVER_NATIVE_SETTLEMENT_PRICE_MISMATCH")
+    for code in terms:
+        api.subscribe(code)
+    _require(run.positions() == {}, "ROLLOVER_INITIAL_POSITION_NOT_FLAT")
+    env.event_bus.add_listener(EVENT.PRE_BAR, run.checked(run.before_bar))
+    env.event_bus.add_listener(EVENT.TRADE, run.checked(run.fill))
+    env.event_bus.add_listener(EVENT.PRE_SETTLEMENT, run.checked(run.pre_settlement))
+    env.event_bus.add_listener(EVENT.POST_SETTLEMENT, run.checked(run.post_settlement))
 
 
 class _Leg(NativeRun):
@@ -108,52 +166,7 @@ class NativeRolloverTrial(CheckedRun):
             profile.verify_unchanged()
 
     def init(self, _):
-        from rqalpha import api
-        from rqalpha.const import INSTRUMENT_TYPE, MARKET, MATCHING_TYPE
-        from rqalpha.core.events import EVENT
-        from rqalpha.environment import Environment
-        from rqalpha.mod.rqalpha_mod_sys_simulation.simulation_broker import SimulationBroker
-        from rqalpha_mod_ricequant_data.data_sources.bundle_data_source import BundleDataSource
-        from .plus_reconcile import parse_rates
-
-        self.env = env = Environment.get_instance()
-        _require(self.license_channel.granted_transport and isinstance(env.broker, SimulationBroker)
-                 and isinstance(env.data_source, BundleDataSource) and not env.rqdatac_init
-                 and env.config.mod.sys_simulation.matching_type is MATCHING_TYPE.NEXT_BAR_OPEN,
-                 "ROLLOVER_NATIVE_ENGINE_UNVERIFIED")
-        self.router = _Terms(env.data_source, self.terms)
-        env.set_data_source(self.router)
-        env.data_proxy._data_source = self.router
-        self.board = SubmissionPrice(env.price_board)
-        env.set_price_board(self.board)
-        env.data_proxy._price_board = self.board
-        for code, leg in self.legs.items():
-            leg.env, leg.board = env, self.board
-            leg.instrument = ins = env.data_proxy.instrument(code)
-            _require(ins is not None and ins.order_book_id == code and ins.type is INSTRUMENT_TYPE.FUTURE
-                     and ins.market is MARKET.CN and ins.exchange == "SHFE" and ins.underlying_symbol == "FU"
-                     and ins.listed_date.date() <= self.engine_start
-                     and next(reversed(leg.packet.days)) < ins.de_listed_date.date(),
-                     "ROLLOVER_CONTRACT_IDENTITY_UNVERIFIED")
-            leg.expiry = ins.de_listed_date.date()
-            leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
-            leg.tick = finite(ins.tick_size(), positive=True)
-            actual_multiplier = finite(ins.contract_multiplier, positive=True)
-            _require(actual_multiplier == 10 and leg.tick == 1, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
-            leg.multiplier = int(actual_multiplier)
-            leg.witness = AccountWitness(leg.config.initial_capital, code, leg.multiplier)
-            leg.rates = {}
-            for day, facts in leg.packet.days.items():
-                query_at = datetime.combine(day, datetime.min.time())
-                leg.rates[day] = parse_rates(env.data_proxy.get_futures_trading_parameters(code, query_at))
-                _require(finite(env.data_proxy.get_settle_price(code, query_at), positive=True) == facts.settlement,
-                         "ROLLOVER_NATIVE_SETTLEMENT_PRICE_MISMATCH")
-            api.subscribe(code)
-        _require(self.positions() == {}, "ROLLOVER_INITIAL_POSITION_NOT_FLAT")
-        env.event_bus.add_listener(EVENT.PRE_BAR, self.checked(self.before_bar))
-        env.event_bus.add_listener(EVENT.TRADE, self.checked(self.fill))
-        env.event_bus.add_listener(EVENT.PRE_SETTLEMENT, self.checked(self.pre_settlement))
-        env.event_bus.add_listener(EVENT.POST_SETTLEMENT, self.checked(self.post_settlement))
+        init_account(self, self.legs.values(), self.terms)
         self.started = True
 
     @property

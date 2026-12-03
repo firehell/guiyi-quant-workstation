@@ -84,6 +84,7 @@ def backtest_input(publication):
     if (
         s.get("engine", {}).get("name") != "rqalpha-plus"
         or report.get("native_analysis_source") != "rqalpha-plus/sys_analyser"
+        or s.get("rollover_policy")
         or c.get("contract_selection") != "physical"
         or not c.get("contract") or c["contract"] != s.get("physical_contract")
         or c["contract"] != summary.get("contract") or s.get("qualification") != summary.get("qualification")

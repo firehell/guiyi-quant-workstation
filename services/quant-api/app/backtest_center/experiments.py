@@ -417,6 +417,8 @@ def _observe(store, member):
             return
         result = store.research_publication(member["run_id"])
         member["snapshot"] = result["snapshot"]
+        if member["snapshot"].get("rollover_policy"):
+            raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         if any(result["config"].get(key) != value for key, value in member["research_config"].items()):
             raise ValueError("EVALUATION_CONFIGURATION_MISMATCH")
         if not _contract_digest(member) or not all(

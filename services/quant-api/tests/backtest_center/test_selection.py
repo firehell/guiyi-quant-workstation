@@ -1,4 +1,7 @@
 from datetime import date, datetime, time, timedelta, timezone
+import json
+from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -90,11 +93,79 @@ def test_archive_respects_exact_day_session_after_holiday_even_when_fu_is_in_sco
     )
 
 
-def test_cross_contract_is_visible_but_stays_blocked_without_native_rollover():
-    with pytest.raises(SelectionBlocked, match="BACKTEST_ROLLOVER_NOT_VERIFIED") as error:
-        plan_for(BacktestSelection.model_validate(SELECTION), mappings("FU2604"))
-    assert error.value.trading_day == DAY + timedelta(days=1)
+def test_cross_contract_builds_physical_legs_with_independent_warmup_and_switch_overlap():
+    third = DAY + timedelta(days=2)
+    selection = BacktestSelection.model_validate({**SELECTION, "end": third.isoformat()})
+    plan = plan_for(selection, [*mappings("FU2604"), (third, "FU2603")])
+    assert plan.config.start == DAY and plan.config.end == third
+    assert [item["contract"] for item in plan.segments] == ["FU2603", "FU2604", "FU2603"]
+    assert [(leg.contract, leg.warmup_start, leg.start, leg.end) for leg in plan.rollover_legs] == [
+        ("FU2603", DAY - timedelta(days=2), DAY, DAY + timedelta(days=1)),
+        ("FU2604", DAY - timedelta(days=1), DAY + timedelta(days=1), third),
+        ("FU2603", DAY, third, third),
+    ]
+    assert [item["trading_day"] for item in plan.rank1_proof] == [
+        DAY.isoformat(), (DAY + timedelta(days=1)).isoformat(), third.isoformat(),
+    ]
+
+
+def test_cross_contract_preview_lists_each_missing_rank1_date_without_admitting():
+    second = DAY + timedelta(days=1)
+    third = second + timedelta(days=1)
+    selection = BacktestSelection.model_validate({**SELECTION, "end": third.isoformat()})
+
+    def publications(day, first_open):
+        if day != DAY:
+            return ()
+        return (Rank1Publication("FU2603", "a" * 64, first_open - timedelta(minutes=1),
+                ((first_open.isoformat(), (first_open + timedelta(hours=5)).isoformat()),)),)
+
+    with pytest.raises(SelectionBlocked, match="POINT_IN_TIME_RANK1_EVIDENCE_MISSING") as error:
+        resolve_selection(selection, Market(), [*mappings("FU2604"), (third, "FU2604")], publications)
+    assert error.value.diagnostic() == {
+        "code": "POINT_IN_TIME_RANK1_EVIDENCE_MISSING", "trading_day": second, "contract": "FU2604",
+        "missing_rank1": [{"trading_day": second, "contract": "FU2604"},
+                          {"trading_day": third, "contract": "FU2604"}],
+    }
     assert [item["contract"] for item in error.value.segments] == ["FU2603", "FU2604"]
+
+
+def test_native_probe_binds_each_leg_input_and_reports_second_leg_date(tmp_path, monkeypatch):
+    from app.backtest_center import selection
+    from app.backtest_center.codec import digest
+
+    plan = plan_for(BacktestSelection.model_validate(SELECTION), mappings("FU2604"))
+    settings = SimpleNamespace(
+        python=Path(sys.executable), bundle_path=lambda: tmp_path, costs_for=lambda contract: None,
+        bundle_signature=lambda contract: "legacy-" + contract,
+        rollover_bundle_signature=lambda contract: "rollover-" + contract,
+        rollover_code_sha256=lambda: "a" * 64,
+    )
+    reply = {"legs": [{"input_sha256": key * 64, "data_revision": "b" * 64} for key in "cd"]}
+
+    def native_probe(_, *, input, **kwargs):
+        request = json.loads(input)
+        assert request["bundle"] == str(tmp_path)
+        assert [leg["config"]["contract"] for leg in request["legs"]] == ["FU2603", "FU2604"]
+        assert [list(leg["sessions"]) for leg in request["legs"]] == [
+            [(DAY + timedelta(days=i)).isoformat() for i in (-2, -1, 0, 1)],
+            [(DAY + timedelta(days=i)).isoformat() for i in (-1, 0, 1)],
+        ]
+        return SimpleNamespace(stdout=json.dumps(reply))
+
+    monkeypatch.setenv("RQSDK_LICENSE", "test-presence-only")
+    monkeypatch.setattr(selection.subprocess, "run", native_probe)
+    identity = selection._probe_native(settings, plan)
+    assert identity["bundle_signature"] == "legacy-FU2603"
+    assert identity["input_sha256"] == digest(identity["rollover"])
+    assert [leg["input_sha256"] for leg in identity["rollover"]["legs"]] == ["c" * 64, "d" * 64]
+    assert [leg["bundle_signature"] for leg in identity["rollover"]["legs"]] == ["rollover-FU2603", "rollover-FU2604"]
+
+    reply = {"error": "PLUS_COST_PROFILE_COVERAGE_MISSING", "leg_index": 1, "trading_day": SELECTION["end"]}
+    with pytest.raises(SelectionBlocked, match="PLUS_COST_PROFILE_COVERAGE_MISSING") as error:
+        selection._probe_native(settings, plan)
+    assert error.value.trading_day == date.fromisoformat(SELECTION["end"])
+    assert error.value.contract == "FU2604"
 
 
 def test_preview_and_retry_do_not_queue_an_unverified_request(tmp_path, monkeypatch):

@@ -1,0 +1,14 @@
+"""Pin the additional native execution code independently of physical runs."""
+
+from hashlib import sha256
+from pathlib import Path
+
+from .codec import digest
+
+POLICY = "fu_native_flat_then_fresh_build_v1"
+_ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py")
+
+
+def rollover_code_digest() -> str:
+    root = Path(__file__).resolve().parent
+    return digest({name: sha256((root / name).read_bytes()).hexdigest() for name in _ADAPTERS})

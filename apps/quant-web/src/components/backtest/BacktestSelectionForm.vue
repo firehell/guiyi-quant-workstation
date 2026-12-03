@@ -116,7 +116,7 @@ async function advance() {
   <div class="bt-columns bt-config bt-selection">
     <section aria-labelledby="bt-selection-heading">
       <h2 id="bt-selection-heading">新建回测</h2>
-      <p class="bt-note">选择品种、策略和时间，系统核对历史主力、预热行情和费用。</p>
+      <p class="bt-note">选择品种、策略、周期和日期，系统自动选约、预热并处理换月。</p>
       <form class="bt-form" @submit.prevent="advance">
         <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource || !!unresolved">
           <legend class="bt-visually-hidden">回测范围</legend>
@@ -165,9 +165,23 @@ async function advance() {
           <p v-if="preview.diagnostic.trading_day || preview.diagnostic.contract" class="bt-note">
             {{ [preview.diagnostic.trading_day, preview.diagnostic.contract].filter(Boolean).join(' · ') }}
           </p>
+          <p v-if="preview.diagnostic.code === 'POINT_IN_TIME_RANK1_EVIDENCE_MISSING'" class="bt-note">
+            需要首个交易时段开盘前的主力归档。
+          </p>
+          <details v-if="(preview.diagnostic.missing_rank1?.length ?? 0) > 1" class="bt-evidence">
+            <summary>查看全部 {{ preview.diagnostic.missing_rank1?.length }} 个缺证交易日</summary>
+            <ul class="bt-note bt-missing-rank1">
+              <li v-for="day in preview.diagnostic.missing_rank1" :key="day.trading_day">
+                <time :datetime="day.trading_day">{{ day.trading_day }}</time> · {{ day.contract }}
+              </li>
+            </ul>
+          </details>
         </template>
         <template v-else>
           <p class="bt-note">本地行情与费用证据已核对。引擎授权会在启动时复核。</p>
+          <p v-if="preview.rollover_policy" class="bt-note">
+            共 {{ preview.segments.length - 1 }} 次换月。旧合约有仓时先平仓，新合约独立预热，等待新的建仓信号。
+          </p>
           <dl class="bt-facts">
             <dt>回测区间</dt><dd>{{ draft.start }} 至 {{ draft.end }}</dd>
             <dt>信号 / 成交</dt><dd>5 分钟 / 原生 1 分钟</dd>
@@ -184,6 +198,9 @@ async function advance() {
           </details>
         </template>
         <div v-if="preview?.segments.length" class="bt-table-scroll">
+          <p v-if="preview.status === 'BLOCKED' && preview.diagnostic.code === 'POINT_IN_TIME_RANK1_EVIDENCE_MISSING'" class="bt-note">
+            下表来自当前历史目录。缺证交易日尚未通过盘前核验。
+          </p>
           <table class="bt-table" aria-label="历史主力合约">
             <thead><tr><th>历史主力</th><th>首个交易日</th><th>最后交易日</th></tr></thead>
             <tbody><tr v-for="segment in preview.segments" :key="segment.start">
@@ -195,3 +212,11 @@ async function advance() {
     </section>
   </div>
 </template>
+
+<style scoped>
+.bt-missing-rank1 {
+  max-block-size: 13rem;
+  overflow-y: auto;
+  padding-inline-start: 1.25rem;
+}
+</style>

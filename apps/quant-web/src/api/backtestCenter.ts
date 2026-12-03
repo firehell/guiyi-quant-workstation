@@ -23,6 +23,7 @@ export interface BacktestDiagnostic {
   code: string
   trading_day?: string
   contract?: string
+  missing_rank1?: { trading_day: string; contract: string }[]
 }
 
 export interface Rank1Publication {
@@ -34,7 +35,7 @@ export interface Rank1Publication {
 }
 
 export type BacktestPreflight =
-  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; rank1_proof?: Rank1Publication[] }
+  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; rank1_proof?: Rank1Publication[]; rollover_policy?: string }
   | { status: 'BLOCKED'; diagnostic: BacktestDiagnostic; segments: ContractSegment[] }
 
 export interface SelectionProof {
@@ -78,6 +79,24 @@ export interface Summary extends EvidenceFields {
   sample_type?: string
   cost_basis?: string
   pairing_basis?: string
+  rollovers?: RolloverEvent[]
+}
+
+export interface RolloverEvent {
+  trading_day: string
+  old_contract: string
+  new_contract: string
+  switch_at: string
+  old_flat_at: string
+  close_fill_id: string | null
+  close_at: string | null
+  close_price?: Amount | null
+  close_fee?: Amount | null
+  open_fill_id: string | null
+  open_at: string | null
+  open_price?: Amount | null
+  open_fee?: Amount | null
+  outcome: 'REOPENED' | 'FLAT'
 }
 
 export interface IncrementalRun {
@@ -114,7 +133,7 @@ export interface Run {
   interruption?: RunInterruption | null
   qualification?: string | null
   summary?: Summary | null
-  snapshot?: EvidenceFields | null
+  snapshot?: (EvidenceFields & { physical_contracts?: string[]; contract_segments?: ContractSegment[] }) | null
   submission_identity?: { selection_proof?: SelectionProof } | null
 }
 
@@ -236,6 +255,8 @@ export interface NativeFill extends EvidenceFields {
   quantity?: Amount | null
   price?: Amount | null
   fee?: Amount | null
+  role?: string
+  modeled_fill_at?: string | null
 }
 
 export interface Replay {
@@ -400,9 +421,23 @@ export interface SettlementDay {
   previous_equity: string
   change: string
   fees: string
-  settlement: { settlement_price: string; after: { native_equity: { repr: string }; native_position: unknown } }
+  settlement: {
+    settlement_price: string
+    after: { native_equity: { repr: string }; native_position: unknown }
+    marks?: Array<{
+      contract: string
+      settlement: string
+      previous_settlement: string
+      previous_quantity: number
+      quantity: number
+      gross: string
+      fees: string
+      net: string
+    }>
+  }
   fills: NativeFill[]
   bars: ReplayBar[]
+  bars_by_contract?: Record<string, ReplayBar[]>
 }
 
 export const readSettlementDay = (id: string, day: string, signal: AbortSignal) =>

@@ -1,7 +1,40 @@
 """Locate recorded trade evidence on the chart saved with a Run."""
 
 from bisect import bisect_left
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+import re
+
+
+def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
+    """Return the contracts admitted for a physical or verified rollover Run."""
+    if "physical_contracts" not in snapshot and "contract_segments" not in snapshot:
+        if config["contract_selection"] != "physical":
+            return None
+        contract = config["contract"]
+        if (snapshot.get("physical_contract") or contract) != contract:
+            raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+        return (contract,)
+
+    from .rollover_trial import POLICY
+
+    contracts, segments = snapshot.get("physical_contracts"), snapshot.get("contract_segments")
+    if (snapshot.get("rollover_policy") != POLICY or config["contract_selection"] != "physical"
+            or not isinstance(contracts, list) or len(contracts) < 2
+            or not isinstance(segments, list) or len(segments) < 2
+            or snapshot.get("physical_contract") != config["contract"] or contracts[0] != config["contract"]):
+        raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+    previous_end, previous_contract = "", None
+    for segment in segments:
+        contract, start, end = (segment[key] for key in ("contract", "start", "end"))
+        if (not isinstance(contract, str) or not re.fullmatch(r"FU[0-9]{2}(?:0[1-9]|1[0-2])", contract)
+                or contract == previous_contract or not config["start"] <= start <= end <= config["end"]
+                or any(date.fromisoformat(day).isoformat() != day for day in (start, end))
+                or start <= previous_end):
+            raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+        previous_end, previous_contract = end, contract
+    if list(dict.fromkeys(segment["contract"] for segment in segments)) != contracts:
+        raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+    return tuple(contracts)
 
 
 def fill_roles(trade: dict) -> dict:
@@ -23,13 +56,19 @@ def fill_roles(trade: dict) -> dict:
 
 def scoped_chart(bars: list, markers: list, contract: str, config: dict, snapshot: dict) -> tuple[list, list]:
     recorded_contract = snapshot.get("physical_contract") or config["contract"]
-    if config["contract_selection"] == "physical" and not contract == config["contract"] == recorded_contract:
+    contracts = physical_scope(config, snapshot)
+    if contracts is not None and contract not in contracts:
         raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
     scope = {"data_revision": snapshot["data_revision"], "input_sha256": snapshot["input_sha256"],
              "frequency": config["signal_frequency"]}
     selected = []
     for rows in (bars, markers):
-        matching = [row for row in rows if row.get("contract", recorded_contract) == contract]
+        if contracts and len(contracts) > 1:
+            if any(row.get("contract") not in contracts for row in rows):
+                raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+            matching = [row for row in rows if row["contract"] == contract]
+        else:
+            matching = [row for row in rows if row.get("contract", recorded_contract) == contract]
         if any(row.get(field, expected) != expected for row in matching for field, expected in scope.items()):
             raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
         selected.append(matching)
@@ -85,7 +124,8 @@ def chart_window(bars: list, markers: list, trade: dict, fills: list, roles: dic
                 raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
             scoped.append({"at": bars[anchor]["at"], "event_at": at.isoformat(), "kind": kind,
                            "price": fill["price"], "quantity": fill["quantity"], "label": kind,
-                           "trade_id": trade["trade_id"], "native_trade_id": native_id})
+                           "trade_id": trade["trade_id"], "native_trade_id": native_id,
+                           "contract": trade["contract"]})
     else:
         # Older archives can link a paired record without a separate list of execution legs.
         for leg, kind, event_at, anchor in (("entry", "ENTRY", entry, first), ("exit", "EXIT", end, last)):

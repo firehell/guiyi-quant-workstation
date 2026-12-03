@@ -505,7 +505,7 @@ test('shows the old-contract mark only for a failed rollover Run', async ({ page
   await expect(mark).toHaveCount(0)
 })
 
-test('new backtest checks only five inputs and invalidates stale eligibility before it queues', async ({ page }, testInfo) => {
+test('new backtest shows missing rank1 days and submits verified rollover with the same five fields', async ({ page }, testInfo) => {
   let blocked = true
   let revision = 'a'
   const checks = []
@@ -515,15 +515,19 @@ test('new backtest checks only five inputs and invalidates stale eligibility bef
     if (url.pathname.endsWith('/preflight')) {
       checks.push(route.request().postDataJSON())
       return route.fulfill({ json: blocked ? {
-        status: 'BLOCKED', diagnostic: { code: 'BACKTEST_ROLLOVER_NOT_VERIFIED', trading_day: '2026-02-03', contract: 'FU2605' },
+        status: 'BLOCKED', diagnostic: { code: 'POINT_IN_TIME_RANK1_EVIDENCE_MISSING', trading_day: '2026-02-02', contract: 'FU2603',
+          missing_rank1: [{ trading_day: '2026-02-02', contract: 'FU2603' }, { trading_day: '2026-02-03', contract: 'FU2605' }] },
         segments: [
           { contract: 'FU2603', start: '2026-02-02', end: '2026-02-02' },
           { contract: 'FU2605', start: '2026-02-03', end: '2026-02-03' },
         ],
       } : {
         status: 'READY', preflight_id: revision.repeat(64), qualification: 'TRIAL', data_revision: revision.repeat(64),
-        license_check: 'ON_ENGINE_ADMISSION', warmup_start: '2026-01-29',
-        segments: [{ contract: 'FU2603', start: '2026-02-02', end: '2026-02-02' }],
+        license_check: 'ON_ENGINE_ADMISSION', warmup_start: '2026-01-29', rollover_policy: 'verified_rollover',
+        segments: [
+          { contract: 'FU2603', start: '2026-02-02', end: '2026-02-02' },
+          { contract: 'FU2605', start: '2026-02-03', end: '2026-02-03' },
+        ],
       } })
     }
     if (url.pathname.endsWith('/runs') && route.request().method() === 'POST') {
@@ -546,16 +550,17 @@ test('new backtest checks only five inputs and invalidates stale eligibility bef
   await page.getByLabel('结束日期').fill('2026-02-03')
   await action.click()
   await expect(page.getByText('当前范围不可运行')).toBeVisible()
+  await page.getByText('查看全部 2 个缺证交易日').click()
+  await expect(page.getByRole('listitem').filter({ hasText: '2026-02-03 · FU2605' })).toBeVisible()
   await expect(page.getByRole('table', { name: '历史主力合约' }).getByText('FU2605')).toBeVisible()
   expect(submissions).toHaveLength(0)
   await page.screenshot({ path: testInfo.outputPath('backtest-preflight-blocked.png') })
 
   blocked = false
-  await page.getByLabel('结束日期').fill('2026-02-02')
-  await expect(page.getByText('当前范围不可运行')).toHaveCount(0)
   await action.click()
   const start = page.getByRole('button', { name: '开始回测' })
   await expect(start).toBeEnabled()
+  await expect(page.getByText(/共 1 次换月/)).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('backtest-preflight-ready.png') })
   await page.getByLabel('开始日期').fill('2026-02-01')
   await expect(start).toHaveCount(0)
@@ -566,12 +571,12 @@ test('new backtest checks only five inputs and invalidates stale eligibility bef
   revision = 'c'
   await page.reload()
   await expect(page.getByLabel('开始日期')).toHaveValue('2026-02-02')
-  await expect(page.getByLabel('结束日期')).toHaveValue('2026-02-02')
+  await expect(page.getByLabel('结束日期')).toHaveValue('2026-02-03')
   await expect(page.getByLabel('结束日期')).toBeDisabled()
   await page.getByRole('button', { name: '确认上次提交' }).click()
   await expect(page).toHaveURL(/\/backtests\/selection-run$/)
   expect(checks).toHaveLength(3)
-  expect(checks[1]).toEqual({ strategy_id: 'newow_trend', product: 'fu', signal_frequency: '5m', start: '2026-02-02', end: '2026-02-02' })
+  expect(checks[1]).toEqual({ strategy_id: 'newow_trend', product: 'fu', signal_frequency: '5m', start: '2026-02-02', end: '2026-02-03' })
   expect(submissions[1]).toEqual({ selection: checks[1], preflight_id: 'a'.repeat(64), request_key: submissions[0].request_key })
 })
 
@@ -711,4 +716,69 @@ test('starts a one-field comparison against the existing baseline Run', async ({
   await expect(page.getByRole('link', { name: 'source', exact: true })).toHaveAttribute('href', '/backtests/source')
   expect(submitted).toEqual({ request_key: expect.any(String), kind: 'comparison', metric: 'net_return',
     baseline_run_id: 'source', axes: ['slippage'], configs: [config, { ...config, slippage_ticks: 2 }] })
+})
+
+test('shows ordinary rollover records, separate settlements, and the new leg replay', async ({ page }) => {
+  const id = 'guided-rollover'
+  const day = '2026-02-03'
+  const old = 'FU2603'
+  const next = 'FU2604'
+  const revision = 'fixed-rollover-revision'
+  const hash = 'a'.repeat(64)
+  const at = `${day}T15:00:00+08:00`
+  const nextTrade = { ...trade, trade_id: 'new-leg', contract: next, entry_at: `${day}T09:07:00+08:00` }
+  const oldClose = { native_trade_id: 'close-old', contract: old, position_effect: 'CLOSE', quantity: 1,
+    modeled_fill_at: `${day}T09:02:00+08:00`, price: '2700', fee: '2' }
+  const newEntry = { ...oldClose, native_trade_id: 'open-new', contract: next, position_effect: 'OPEN',
+    modeled_fill_at: nextTrade.entry_at, price: '2800', fee: '3', role: 'ROLL_OPEN_NEW' }
+  const switchRecord = { trading_day: day, old_contract: old, new_contract: next, switch_at: `${day}T09:00:00+08:00`,
+    old_flat_at: oldClose.modeled_fill_at, close_fill_id: oldClose.native_trade_id, close_at: oldClose.modeled_fill_at,
+    close_price: oldClose.price, close_fee: oldClose.fee, open_fill_id: newEntry.native_trade_id,
+    open_at: newEntry.modeled_fill_at, open_price: newEntry.price, open_fee: newEntry.fee, outcome: 'REOPENED' }
+  const source = run(id)
+  const current = { ...source, summary: { ...source.summary, rollovers: [switchRecord] }, snapshot: {
+    physical_contracts: [old, next], data_revision: revision, input_sha256: hash,
+    contract_segments: [{ contract: old, start: config.start, end: config.start }, { contract: next, start: day, end: day }],
+  } }
+  const rows = [{ trading_day: day, at, equity: '100045', drawdown: '0' }]
+  const bar = { at, open: '2800', high: '2808', low: '2798', close: '2806' }
+  await page.route('**/api/v1/backtests/**', route => {
+    const path = new URL(route.request().url()).pathname.replace(`/api/v1/backtests/runs/${id}`, '')
+    if (path === '') return route.fulfill({ json: current })
+    if (path === '/events') return route.fulfill({ json: { run_id: id, items: [] } })
+    if (path === '/equity') return route.fulfill({ json: { run_id: id, items: rows, total: 1 } })
+    if (path === `/settlements/${day}`) return route.fulfill({ json: {
+      run_id: id, trading_day: day, contract: next, data_revision: revision, previous_equity: '100000', equity: '100045',
+      change: '45', fees: '5', fills: [oldClose, newEntry], trade_links: { 'open-new': nextTrade }, bars: [bar],
+      bars_by_contract: { [old]: [{ ...bar, open: '2700', low: '2690', high: '2708', close: '2706' }], [next]: [bar] },
+      settlement: { settlement_price: '2806', after: { native_position: { [next]: 1 }, native_equity: { repr: '100045' } },
+        marks: [
+          { contract: old, previous_settlement: '2701', settlement: '2706', quantity: 0, previous_quantity: 1, gross: '-10', fees: '2', net: '-12' },
+          { contract: next, previous_settlement: '2805', settlement: '2806', quantity: 1, previous_quantity: 0, gross: '60', fees: '3', net: '57' },
+        ] },
+    } })
+    if (path === '/replay/new-leg') return route.fulfill({ json: {
+      run_id: id, contract: next, trade: nextTrade, available: true, frequency: '5m', revision, input_sha256: hash,
+      bars: [bar], markers: [], native_fills: [newEntry], attempts: [],
+    } })
+    return route.fulfill({ json: { items: [], total: 0, counts: {} } })
+  })
+
+  await page.goto(`/backtests/${id}`)
+  await expect(page.getByRole('heading', { name: /FU2603 → FU2604/ })).toBeVisible()
+  const rollover = page.getByRole('region', { name: '主力换月记录' })
+  await expect(rollover.getByRole('row').nth(1)).toContainText('2800 · 费用 3')
+  await rollover.getByRole('button', { name: '查看切换日结算' }).click()
+  const settlement = page.getByRole('region', { name: '原生结算详情' })
+  await expect(settlement.getByRole('table', { name: '物理合约结算明细' }).getByRole('row').nth(1)).toContainText('-12')
+  await expect(settlement.getByRole('table', { name: '物理合约结算明细' }).getByRole('row').nth(2)).toContainText('57')
+  await settlement.getByRole('button', { name: old }).click()
+  await expect(settlement.getByRole('button', { name: old })).toHaveAttribute('aria-pressed', 'true')
+  await expect(settlement.getByText(/Run 图窗 · FU2603/)).toBeVisible()
+
+  await page.goto(`/backtests/${id}?trade=new-leg`)
+  const replay = page.getByRole('region', { name: /逐笔回放 · FU2604/ })
+  await expect(replay.getByRole('img', { name: '同 Run 的成交回放' })).toBeVisible()
+  await expect(replay.getByText(/open-new · 切换后首次建仓/)).toBeVisible()
+  await expect(replay.getByText(old, { exact: true })).toHaveCount(0)
 })

@@ -29,6 +29,7 @@ from app.models import TradingSession
 from .codec import digest, encode
 from .contracts import TREND, BacktestSelection, RunConfig
 from .errors import BacktestError
+from .rollover_identity import POLICY as ROLLOVER_POLICY
 
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 _PROBE = Path(__file__).with_name("selection_probe.py")
@@ -40,14 +41,19 @@ _CODE = re.compile(r"[A-Z][A-Z0-9_]{0,95}")
 
 class SelectionBlocked(BacktestError):
     def __init__(self, code: str, trading_day: date | None = None, *,
-                 contract: str | None = None, segments: tuple[dict, ...] = ()):
+                 contract: str | None = None, segments: tuple[dict, ...] = (),
+                 missing_rank1: tuple[tuple[date, str], ...] = ()):
         super().__init__(code)
         self.trading_day = trading_day
         self.contract = contract
         self.segments = segments
+        self.missing_rank1 = missing_rank1
 
     def diagnostic(self) -> dict:
-        return {"code": self.code, "trading_day": self.trading_day, "contract": self.contract}
+        result = {"code": self.code, "trading_day": self.trading_day, "contract": self.contract}
+        if self.missing_rank1:
+            result["missing_rank1"] = [{"trading_day": day, "contract": contract} for day, contract in self.missing_rank1]
+        return result
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,7 @@ class SelectionPlan:
     mapping_sha256: str
     sessions: dict[str, list[list[str]]]
     rank1_proof: tuple[dict, ...] = ()
+    rollover_legs: tuple[RunConfig, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,6 +141,27 @@ def _check_selection(selection: BacktestSelection) -> None:
         raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE")
 
 
+def _warmup_start(market, product, first_day, through, sessions):
+    # Reuse completed physical buckets while deriving warm-up independently for each signal leg.
+    needed = max(TREND.ma120_period, TREND.trend_weight_period + TREND.trend_signal_period - 1)
+    warmup = first_day
+    while needed > 0:
+        previous = market.previous_trading_day(product, warmup)
+        if not date(2000, 1, 1) <= previous < warmup:
+            raise SelectionBlocked("BACKTEST_WARMUP_UNVERIFIED", warmup)
+        warmup = previous
+        if (through - warmup).days > 730:
+            raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE", warmup)
+        day_key = warmup.isoformat()
+        if day_key not in sessions:
+            sessions[day_key] = _dated_sessions(market, product, warmup)
+        needed -= sum(
+            (datetime.fromisoformat(end) - datetime.fromisoformat(start)) // timedelta(minutes=5)
+            for start, end in sessions[day_key]
+        )
+    return warmup
+
+
 def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1_for_day) -> SelectionPlan:
     _check_selection(selection)
     product, since, through = selection.product, selection.start, selection.end
@@ -149,14 +177,25 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     rows = dict(recorded_rows)
     if len(rows) != len(recorded_rows) or set(rows) - set(trading_days):
         raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT")
-    sessions, proof = {}, []
     for day in trading_days:
         contract = rows.get(day)
         if contract is None:
             raise SelectionBlocked("MAIN_CONTRACT_MAP_MISSING", day)
+        if not isinstance(contract, str) or not re.fullmatch(product.upper() + r"[0-9]{2}(?:0[1-9]|1[0-2])", contract):
+            raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day)
+    segments = []
+    for contract, group in groupby(trading_days, key=rows.__getitem__):
+        days = tuple(group)
+        segments.append({"contract": contract, "start": days[0].isoformat(), "end": days[-1].isoformat()})
+    segments = tuple(segments)
+
+    sessions, proof, missing_rank1 = {}, [], []
+    now = datetime.now(UTC)
+    for day in trading_days:
+        contract = rows[day]
         windows = _dated_sessions(market, product, day)
         first_open = datetime.fromisoformat(windows[0][0])
-        if datetime.fromisoformat(windows[-1][1]) > datetime.now(UTC):
+        if datetime.fromisoformat(windows[-1][1]) > now:
             raise SelectionBlocked("BACKTEST_TRADING_DAY_NOT_COMPLETED", day, contract=contract)
         try:
             publications = rank1_for_day(day, first_open)
@@ -164,9 +203,9 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
             raise SelectionBlocked("BACKTEST_RANK1_ARCHIVE_UNVERIFIED", day, contract=contract) from None
         eligible = [item for item in publications if item.readback_by.utcoffset() is not None
                     and item.readback_by < first_open and _HEX.fullmatch(item.archive_sha256)]
-        if (not re.fullmatch(product.upper() + r"[0-9]{2}(?:0[1-9]|1[0-2])", contract)
-                or not eligible):
-            raise SelectionBlocked("POINT_IN_TIME_RANK1_EVIDENCE_MISSING", day, contract=contract)
+        if not eligible:
+            missing_rank1.append((day, contract))
+            continue
         if any(item.contract != contract for item in eligible):
             raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day, contract=contract)
         current_windows = tuple(map(tuple, windows))
@@ -178,34 +217,23 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
                       "archive_sha256": published.archive_sha256, "readback_by": published.readback_by.isoformat(),
                       "first_session_open": first_open.isoformat()})
 
-    segments = []
-    for contract, group in groupby(trading_days, key=rows.__getitem__):
-        days = tuple(group)
-        segments.append({"contract": contract, "start": days[0].isoformat(), "end": days[-1].isoformat()})
-    if len(segments) > 1:
-        raise SelectionBlocked("BACKTEST_ROLLOVER_NOT_VERIFIED", date.fromisoformat(segments[1]["start"]),
-                               contract=segments[1]["contract"], segments=tuple(segments))
+    if missing_rank1:
+        day, contract = missing_rank1[0]
+        raise SelectionBlocked("POINT_IN_TIME_RANK1_EVIDENCE_MISSING", day, contract=contract,
+                               segments=segments, missing_rank1=tuple(missing_rank1))
 
-    # Count only completed physical buckets. The existing native adapter consumes
-    # the same pre-window 5m bars and suppresses execution during warm-up.
-    needed = max(TREND.ma120_period, TREND.trend_weight_period + TREND.trend_signal_period - 1)
-    warmup = trading_days[0]
-    while needed > 0:
-        previous = market.previous_trading_day(product, warmup)
-        if previous >= warmup:
-            raise SelectionBlocked("BACKTEST_WARMUP_UNVERIFIED", warmup)
-        warmup = previous
-        if (through - warmup).days > 730:
-            raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE", warmup)
-        windows = _dated_sessions(market, product, warmup)
-        sessions[warmup.isoformat()] = windows
-        completed = sum(
-            (datetime.fromisoformat(end) - datetime.fromisoformat(start)) // timedelta(minutes=5)
-            for start, end in windows
-        )
-        needed -= completed
+    warmup = _warmup_start(market, product, trading_days[0], through, sessions)
     config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup)
-    return SelectionPlan(config, tuple(segments), digest({"policy": _POLICY, "rows": proof}), sessions, tuple(proof))
+    legs = []
+    if len(segments) > 1:
+        segment_starts = [date.fromisoformat(segment["start"]) for segment in segments]
+        for segment, start, end in zip(segments, segment_starts, [*segment_starts[1:], through], strict=True):
+            # The old contract needs its own execution facts through the successor's first trading day.
+            leg_warmup = warmup if start == trading_days[0] else _warmup_start(market, product, start, end, sessions)
+            legs.append(config.model_copy(update={
+                "contract": segment["contract"], "start": start, "end": end, "warmup_start": leg_warmup,
+            }))
+    return SelectionPlan(config, segments, digest({"policy": _POLICY, "rows": proof}), sessions, tuple(proof), tuple(legs))
 
 
 def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
@@ -231,6 +259,7 @@ def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
 
 def _probe_native(settings, plan: SelectionPlan) -> dict:
     config = plan.config
+    legs = plan.rollover_legs or (config,)
     python, bundle = settings.python, settings.bundle_path()
     if not python or not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
         raise SelectionBlocked("PLUS_PYTHON_UNAVAILABLE")
@@ -241,28 +270,55 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
     if not _PROBE_SLOT.acquire(blocking=False):
         raise SelectionBlocked("BACKTEST_PREFLIGHT_BUSY")
     try:
-        before = settings.bundle_signature(config.contract)
-        costs = settings.costs_for(config.contract)
-        payload = {"config": config.model_dump(mode="json"), "bundle": str(bundle),
-                   "costs": str(costs) if costs else None, "sessions": plan.sessions}
+        primary_signature = settings.bundle_signature(config.contract)
+        signature_for = settings.rollover_bundle_signature if plan.rollover_legs else settings.bundle_signature
+        before = {leg.contract: signature_for(leg.contract) for leg in legs}
+        requests = []
+        for leg in legs:
+            costs = settings.costs_for(leg.contract)
+            beginning, ending = leg.warmup_start.isoformat(), leg.end.isoformat()
+            requests.append({"config": leg.model_dump(mode="json"), "costs": str(costs) if costs else None,
+                             "sessions": {day: windows for day, windows in plan.sessions.items()
+                                          if beginning <= day <= ending}})
         result = subprocess.run(
-            [str(python), "-I", "-B", str(_PROBE)], input=encode(payload),
+            [str(python), "-I", "-B", str(_PROBE)], input=encode({"bundle": str(bundle), "legs": requests}),
             encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={"PATH": os.defpath}, timeout=35, check=True,
         )
         data = json.loads(result.stdout)
         if not isinstance(data, dict):
             raise ValueError
-        if before is None or settings.bundle_signature(config.contract) != before:
+        if primary_signature is None or primary_signature != settings.bundle_signature(config.contract) or any(
+            previous is None or signature_for(contract) != previous for contract, previous in before.items()
+        ):
             raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
         if isinstance((code := data.get("error")), str) and _CODE.fullmatch(code):
+            index = data.get("leg_index")
+            if type(index) is not int or not 0 <= index < len(legs):
+                raise ValueError
             day = data.get("trading_day")
-            trading_day = date.fromisoformat(day) if isinstance(day, str) and day in plan.sessions else None
-            raise SelectionBlocked(code, trading_day, contract=config.contract, segments=plan.segments)
-        if not _HEX.fullmatch(str(data.get("input_sha256"))) or not _REVISION.fullmatch(str(data.get("data_revision"))):
+            trading_day = date.fromisoformat(day) if isinstance(day, str) and day in requests[index]["sessions"] else None
+            raise SelectionBlocked(code, trading_day, contract=legs[index].contract, segments=plan.segments)
+        results = data.get("legs")
+        if not isinstance(results, list) or len(results) != len(legs) or any(
+            not isinstance(item, dict) or not _HEX.fullmatch(str(item.get("input_sha256")))
+            or not _REVISION.fullmatch(str(item.get("data_revision"))) for item in results
+        ):
             raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
-        return {"bundle_signature": before, "input_sha256": data["input_sha256"],
-                "data_revision": data["data_revision"]}
+        data_revision = results[0]["data_revision"]
+        if any(item["data_revision"] != data_revision for item in results):
+            raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+        if not plan.rollover_legs:
+            return {"bundle_signature": primary_signature, "input_sha256": results[0]["input_sha256"],
+                    "data_revision": data_revision}
+        rollover = {
+            "policy": ROLLOVER_POLICY, "code_sha256": settings.rollover_code_sha256(), "segments": plan.segments,
+            "legs": [{"config": request["config"], "bundle_signature": before[leg.contract],
+                      "input_sha256": item["input_sha256"], "data_revision": item["data_revision"]}
+                     for leg, request, item in zip(legs, requests, results, strict=True)],
+        }
+        return {"rollover": rollover, "bundle_signature": primary_signature, "input_sha256": digest(rollover),
+                "data_revision": data_revision}
     except SelectionBlocked:
         raise
     except subprocess.TimeoutExpired:
@@ -278,12 +334,13 @@ def holdout_plan(plan: SelectionPlan, source: RunConfig) -> SelectionPlan:
         source.strategy_id, source.formula_version, source.profile_id
     ):
         raise SelectionBlocked("BACKTEST_HOLDOUT_SOURCE_CHANGED")
-    config = plan.config.model_copy(update={
+    settings = {
         "sample_type": "oos", "initial_capital": source.initial_capital,
         "commission_multiplier": source.commission_multiplier, "slippage_ticks": source.slippage_ticks,
         "parameters": source.parameters,
-    })
-    return replace(plan, config=config)
+    }
+    return replace(plan, config=plan.config.model_copy(update=settings),
+                   rollover_legs=tuple(leg.model_copy(update=settings) for leg in plan.rollover_legs))
 
 
 def prepare_selection(selection: BacktestSelection, *, holdout_source: RunConfig | None = None) -> tuple[SelectionPlan, dict]:

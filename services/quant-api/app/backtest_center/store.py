@@ -19,7 +19,7 @@ from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .plus_bundle_access import bundle_access
-from .replay import chart_window, fill_roles, scoped_chart
+from .replay import chart_window, fill_roles, physical_scope, scoped_chart
 
 
 _SCHEMA = """
@@ -147,6 +147,80 @@ def _fill_day_manifest(rows) -> dict:
     for at, identity, payload_digest in rows:
         by_day[at[:10]].append((at, identity, payload_digest))
     return {day: digest(sorted(records)) for day, records in by_day.items()}
+
+
+def _rollover_clock(value) -> datetime:
+    at = datetime.fromisoformat(value)
+    if at.utcoffset() is None:
+        raise ValueError("rollover timestamp requires an offset")
+    return at
+
+
+def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, selection_proof: dict) -> None:
+    if "physical_contracts" not in snapshot and "contract_segments" not in snapshot:
+        return
+    try:
+        contracts = physical_scope(config, snapshot)
+        if any(row.get("contract") not in contracts for kind in ("trades", "bars", "markers") for row in result[kind]):
+            raise ValueError
+        report = result["report"]
+        fills = {identity: fill for _, _, identity, fill in _fill_index(report)}
+        if len(fills) != len(report["native_fills"]) or any(fill["contract"] not in contracts for fill in fills.values()):
+            raise ValueError
+        for trade in result["trades"]:
+            roles = fill_roles(trade)
+            if not roles or any(role not in ("ENTRY", "EXIT") or fills[identity]["contract"] != trade["contract"]
+                                for identity, role in roles.items()):
+                raise ValueError
+        segments = snapshot["contract_segments"]
+        switches = report["rollovers"]
+        proved_sessions = {row["trading_day"]: row["first_session_open"]
+                           for row in selection_proof.get("rank1_proof", ())}
+        if len(switches) != len(segments) - 1:
+            raise ValueError
+        linked_switch_fills = set()
+        for i, (switch, old, new) in enumerate(zip(switches, segments[:-1], segments[1:], strict=True)):
+            if (switch["old_contract"], switch["new_contract"], switch["trading_day"]) != (
+                old["contract"], new["contract"], new["start"]
+            ):
+                raise ValueError
+            boundary = _rollover_clock(switch["switch_at"])
+            if proved_sessions and boundary != _rollover_clock(proved_sessions[new["start"]]):
+                raise ValueError
+            flat_at = _rollover_clock(switch["old_flat_at"])
+            old_close, new_entry = switch["old_close"], switch["new_entry"]
+            if old_close is None:
+                if flat_at != boundary:
+                    raise ValueError
+            elif (old_close["contract"] != old["contract"] or old_close["trading_day"] != new["start"]
+                  or old_close["role"] != "ROLL_CLOSE_OLD" or old_close["side"] != "SELL"
+                  or old_close["position_effect"] not in {"CLOSE", "CLOSE_TODAY"}
+                  or old_close["positions_before"] != {old["contract"]: 1} or old_close["positions_after"] != {}
+                  or not boundary < flat_at == _rollover_clock(old_close["native_fill_at"])):
+                raise ValueError
+            if switch["outcome"] != ("REOPENED" if new_entry is not None else "FLAT"):
+                raise ValueError
+            if new_entry is not None:
+                entry_at = _rollover_clock(new_entry["native_fill_at"])
+                next_boundary = _rollover_clock(switches[i + 1]["switch_at"]) if i + 1 < len(switches) else None
+                if (new_entry["contract"] != new["contract"] or new_entry["role"] != "ROLL_OPEN_NEW"
+                        or new_entry["side"] != "BUY" or new_entry["position_effect"] != "OPEN"
+                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: 1}
+                        or not new["start"] <= new_entry["trading_day"] <= new["end"]
+                        or not flat_at < _rollover_clock(new_entry["signal_available_at"]) < entry_at
+                        or next_boundary is not None and entry_at >= next_boundary):
+                    raise ValueError
+            for fill in (old_close, new_entry):
+                if fill is not None:
+                    identity = fill["native_trade_id"]
+                    if identity in linked_switch_fills or fill != fills[identity]:
+                        raise ValueError
+                    linked_switch_fills.add(identity)
+        if linked_switch_fills != {identity for identity, fill in fills.items()
+                                  if fill.get("role") in {"ROLL_CLOSE_OLD", "ROLL_OPEN_NEW"}}:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise BacktestError("BACKTEST_ROLLOVER_PUBLICATION_INVALID") from None
 
 
 def _now() -> str:
@@ -599,6 +673,9 @@ class RunStore:
                 """, (_now(), result_digest, summary, report, run_id)).fetchone()
             if row is None:
                 return False
+            snapshot = json.loads(row["snapshot"])
+            proof = (json.loads(row["submission_identity"]) if row["submission_identity"] else {}).get("selection_proof", {})
+            _validate_rollover_publication(json.loads(row["config"]), snapshot, result, proof)
             self._record_incremental_result(db, row, result)
             if checkpoint is not None:
                 try:
@@ -705,7 +782,11 @@ class RunStore:
             if row["status"] != "SUCCEEDED":
                 raise BacktestError("BACKTEST_RESULT_UNAVAILABLE")
             config, snapshot = json.loads(row["config"]), json.loads(row["snapshot"])
-            if config["contract_selection"] == "physical" and contract != config["contract"]:
+            try:
+                contracts = physical_scope(config, snapshot)
+            except (KeyError, TypeError, ValueError):
+                raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH") from None
+            if contracts is not None and contract not in contracts:
                 raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH")
             manifest = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bt_native_fill_index'"
@@ -801,13 +882,17 @@ class RunStore:
         try:
             if not intact:
                 raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+            contracts = physical_scope(config, snapshot)
+            if contracts is not None and contract not in contracts:
+                raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
             roles = fill_roles(trade)
             fills = [fill for fill in report.get("native_fills", ()) if fill.get("native_trade_id") in roles
                      and fill.get("contract") == contract]
             signal_ids = {trade[key] for key in ("entry_signal_id", "exit_signal_id") if trade.get(key)}
             signal_ids.update(fill["signal_id"] for fill in fills if fill.get("signal_id"))
+            default_contract = None if contracts and len(contracts) > 1 else contract
             attempts = [item for item in report.get("attempts", ()) if item.get("signal_id") in signal_ids
-                        and item.get("contract", contract) == contract]
+                        and item.get("contract", default_contract) == contract]
             series, events = scoped_chart(artifact["bars"], artifact["markers"], contract, config, snapshot)
             bars, markers = chart_window(series, events, trade, fills, roles, frequency)
         except (KeyError, TypeError, ValueError):
@@ -832,17 +917,27 @@ def _read_publication(path: Path):
 
 def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str, str]]:
     """List successful publications for one physical contract and trading day."""
+    from .rollover_trial import POLICY
+
+    key = day.isoformat()
     with _read_publication(path) as db:
         return db.execute("""
             SELECT run_id, json_extract(config, '$.strategy_id')
             FROM bt_runs WHERE status='SUCCEEDED'
-                AND upper(json_extract(config, '$.contract'))=?
                 AND json_extract(config, '$.start')<=? AND json_extract(config, '$.end')>=?
+                AND CASE WHEN json_type(snapshot, '$.contract_segments') IS NULL
+                         THEN upper(json_extract(config, '$.contract'))=?
+                         ELSE json_extract(snapshot, '$.rollover_policy')=? AND EXISTS (
+                             SELECT 1 FROM json_each(snapshot, '$.contract_segments')
+                             WHERE json_extract(value, '$.contract')=?
+                                 AND json_extract(value, '$.start')<=? AND json_extract(value, '$.end')>=?
+                         ) END
             ORDER BY seq DESC LIMIT 100
-        """, (contract, day.isoformat(), day.isoformat())).fetchall()
+        """, (key, key, contract, POLICY, contract, key, key)).fetchall()
 
 
-def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | None) -> list[dict]:
+def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | None, *,
+                          contract: str | None = None) -> list[dict]:
     """Read completed native result rows without opening a writer or starting a worker."""
     with _read_publication(path) as db:
         rows = db.execute("""
@@ -852,9 +947,14 @@ def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | No
             JOIN json_each(runs.report, '$.native_fills') fills
                 ON json_extract(fills.value, '$.native_trade_id')=
                 COALESCE(json_extract(trades.payload, '$.native_entry_id'), trades.identity)
+                AND (json_extract(fills.value, '$.contract') IS NULL
+                     OR json_extract(fills.value, '$.contract')=COALESCE(json_extract(trades.payload, '$.contract'),
+                                                                         json_extract(runs.config, '$.contract')))
             WHERE runs.run_id=? AND runs.status='SUCCEEDED'
                 AND json_extract(fills.value, '$.trading_day')=?
+                AND (? IS NULL OR COALESCE(json_extract(trades.payload, '$.contract'),
+                                           json_extract(runs.config, '$.contract'))=?)
                 AND (? IS NULL OR trades.identity=?)
             ORDER BY trades.seq LIMIT 201
-        """, (run_id, day.isoformat(), trade_id, trade_id)).fetchall()
+        """, (run_id, day.isoformat(), contract, contract, trade_id, trade_id)).fetchall()
         return [json.loads(row[0]) for row in rows]

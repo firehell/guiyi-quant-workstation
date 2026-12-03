@@ -51,28 +51,15 @@ def missing_minute_day(bundle, contract, sessions, code):
     return None
 
 
-def main() -> None:
-    api = Path(__file__).resolve().parents[2]
-    core = api.parents[1] / "packages/quant-core"
-    sys.path.insert(0, str(api))
-    if core.exists():
-        sys.path.insert(0, str(core))
-
+def probe_leg(bundle: Path, payload: dict) -> dict:
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.native_plus import _input_identity
     from app.backtest_center.plus_costs import DatedCosts
     from app.backtest_center.plus_inputs import NativeConfig, preflight
 
-    def deny_side_effects(event, _):
-        if event.startswith("socket.") or event in {"subprocess.Popen", "os.posix_spawn", "os.fork", "os.exec", "os.system"}:
-            raise BacktestError("BACKTEST_PREFLIGHT_EXTERNAL_ACCESS_BLOCKED")
-
-    platform.processor()
-    sys.addaudithook(deny_side_effects)
-    payload = json.load(sys.stdin)
+    config = NativeConfig.from_effective(payload["config"])
+    cost_path = Path(payload["costs"]) if payload["costs"] else None
     try:
-        config = NativeConfig.from_effective(payload["config"])
-        bundle = Path(payload["bundle"])
         packet = preflight(config, bundle)
         actual = {}
         for window in packet.sessions:
@@ -82,9 +69,7 @@ def main() -> None:
         if actual != payload["sessions"]:
             different_day = next(day for day in sorted(actual.keys() | payload["sessions"].keys())
                                  if actual.get(day) != payload["sessions"].get(day))
-            print(json.dumps({"error": "BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH", "trading_day": different_day}))
-            return
-        cost_path = Path(payload["costs"]) if payload["costs"] else None
+            return {"error": "BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH", "trading_day": different_day}
         costs = DatedCosts.load(cost_path, config.contract, packet.days)
         costs.verify_unchanged()
         packet.verify_unchanged()
@@ -100,8 +85,38 @@ def main() -> None:
                 except BacktestError as error:
                     if error.code == exc.code:
                         result["trading_day"] = day.isoformat()
-                    break
-    print(json.dumps(result))
+                        break
+        elif exc.code == "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE":
+            result["trading_day"] = next((day for day in sorted(payload["sessions"])
+                                          if day >= config.start.isoformat()), None)
+    return result
+
+
+def main() -> None:
+    api = Path(__file__).resolve().parents[2]
+    core = api.parents[1] / "packages/quant-core"
+    sys.path.insert(0, str(api))
+    if core.exists():
+        sys.path.insert(0, str(core))
+
+    from app.backtest_center.errors import BacktestError
+
+    def deny_side_effects(event, _):
+        if event.startswith("socket.") or event in {"subprocess.Popen", "os.posix_spawn", "os.fork", "os.exec", "os.system"}:
+            raise BacktestError("BACKTEST_PREFLIGHT_EXTERNAL_ACCESS_BLOCKED")
+
+    platform.processor()
+    sys.addaudithook(deny_side_effects)
+    payload = json.load(sys.stdin)
+    bundle = Path(payload["bundle"])
+    results = []
+    for index, request in enumerate(payload["legs"]):
+        result = probe_leg(bundle, request)
+        if "error" in result:
+            print(json.dumps({**result, "leg_index": index}))
+            return
+        results.append(result)
+    print(json.dumps({"legs": results}))
 
 
 if __name__ == "__main__":

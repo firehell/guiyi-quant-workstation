@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 import sqlite3
 import sys
@@ -9,7 +10,7 @@ import pytest
 
 from app.api.backtest_center import router
 from app.backtest_center.contracts import BacktestError
-from app.backtest_center.store import RunStore
+from app.backtest_center.store import RunStore, read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings, Worker
 
 
@@ -575,6 +576,97 @@ def test_replay_refuses_unbound_chart_and_preserves_the_archived_trade(client, s
     assert replay["trade"] == TRADE and not replay["available"] and not replay["bars"] and not replay["markers"]
     assert replay["reason"] == ("RUN_CHART_EVIDENCE_MISMATCH" if failure in ("other-input", "bad-result-hash")
                                 else "RUN_CHART_WINDOW_UNAVAILABLE")
+
+
+def test_rollover_publication_is_bound_to_each_physical_contract_and_settlement(store, client):
+    from app.backtest_center.rollover_trial import POLICY, settlement_attribution
+
+    old, new = "FU2603", "FU2604"
+    first, second = "2026-01-06", "2026-01-07"
+    snapshot = {**SNAPSHOT, "physical_contract": old, "rollover_policy": POLICY,
+                "physical_contracts": [old, new], "contract_segments": [
+                    {"contract": old, "start": first, "end": first},
+                    {"contract": new, "start": second, "end": second},
+                ]}
+
+    def fill(contract, identity, day, clock, price, effect, side):
+        return {"contract": contract, "native_trade_id": identity, "trading_day": day,
+                "modeled_fill_at": f"{day}T{clock}:00+08:00", "quantity": 1,
+                "position_effect": effect, "price": price, "side": side, "fee": "1"}
+
+    def bar(contract, day, clock, price):
+        return {"contract": contract, "trading_day": day, "at": f"{day}T{clock}:00+08:00",
+                **dict.fromkeys(("open", "high", "low", "close"), price)}
+
+    def settlement(day, contract, equity, marks, fills, previous_positions, positions):
+        settlement_attribution(marks, fills, previous_positions)
+        return {"trading_day": day, "at": f"{day}T15:00:00+08:00", "contract": contract,
+                "settlement_price": next(mark["settlement"] for mark in marks if mark["contract"] == contract),
+                "marks": marks, "positions": positions,
+                "after": {"native_equity": {"repr": equity}, "native_position": positions}}
+
+    old_entry = fill(old, "old-build", first, "09:06", "100", "OPEN", "BUY")
+    old_close = fill(old, "old-close", second, "09:06", "104", "CLOSE", "SELL")
+    new_entry = fill(new, "new-build", second, "09:11", "200", "OPEN", "BUY")
+    old_close.update(role="ROLL_CLOSE_OLD", native_fill_at=f"{second}T09:07:00+08:00",
+                     positions_before={old: 1}, positions_after={})
+    new_entry.update(role="ROLL_OPEN_NEW", native_fill_at=f"{second}T09:12:00+08:00",
+                     signal_available_at=f"{second}T09:10:02+08:00", positions_before={}, positions_after={new: 1})
+    switches = [{"old_contract": old, "new_contract": new, "trading_day": second,
+                 "old_close": old_close, "new_entry": new_entry, "switch_at": f"{second}T09:00:00+08:00",
+                 "old_flat_at": old_close["native_fill_at"], "outcome": "REOPENED"}]
+    marks = [{"contract": old, "settlement": "105", "previous_settlement": "102", "quantity": 0},
+             {"contract": new, "settlement": "203", "previous_settlement": "199", "quantity": 1}]
+    report = {"native_fills": [old_entry, old_close, new_entry], "rollovers": switches,
+              "native_analysis_source": "rqalpha-plus/sys_analyser", "evaluation_initial_equity": "100000",
+              "native_settlements": [
+                  settlement(first, old, "100019", [{"contract": old, "settlement": "102",
+                             "previous_settlement": "98", "quantity": 1}], [old_entry], {}, {old: 1}),
+                  settlement(second, new, "100067", marks, [old_close, new_entry], {old: 1}, {new: 1}),
+              ]}
+    old_trade = {"trade_id": "old-trade", "contract": old, "status": "CLOSED", "native_entry_id": "old-build",
+                 "native_exit_id": "old-close", "entry_at": old_entry["modeled_fill_at"],
+                 "exit_at": old_close["modeled_fill_at"]}
+    new_trade = {"trade_id": "new-trade", "contract": new, "status": "OPEN", "native_entry_id": "new-build",
+                 "entry_at": new_entry["modeled_fill_at"], "marked_at": f"{second}T15:00:00+08:00"}
+    result = {"summary": {"rollovers": switches}, "report": report, "trades": [old_trade, new_trade], "markers": [],
+              "equity": [{"trading_day": day, "at": f"{day}T15:00:00+08:00", "equity": equity, "drawdown": "0"}
+                         for day, equity in ((first, "100019"), (second, "100067"))],
+              "bars": [bar(old, first, "09:10", "101"), bar(old, second, "09:10", "104"),
+                       bar(new, second, "09:15", "201"), bar(new, second, "15:00", "203")]}
+    run_id = store.submit("rollover-publication", CONFIG)["run_id"]
+    assert store.claim()["run_id"] == run_id
+    assert store.admit(run_id, snapshot)
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        store.publish(run_id, {**result, "trades": [{**old_trade, "native_exit_id": "new-build"}, new_trade]})
+    too_early = {**new_entry, "signal_available_at": old_close["native_fill_at"]}
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        store.publish(run_id, {**result, "report": {**report, "native_fills": [old_entry, old_close, too_early],
+                                                  "rollovers": [{**switches[0], "new_entry": too_early}]}})
+    assert store.get(run_id)["status"] == "RUNNING"
+    assert store.publish(run_id, result)
+    endpoint = f"/api/v1/backtests/runs/{run_id}"
+
+    for trade in (old_trade, new_trade):
+        replay = client.get(f"{endpoint}/replay/{trade['trade_id']}").json()
+        assert replay["available"] and replay["contract"] == trade["contract"]
+        assert {row["contract"] for row in replay["bars"] + replay["native_fills"]} == {trade["contract"]}
+
+    reply = client.get(f"{endpoint}/settlements/{second}")
+    assert reply.status_code == 200
+    day = reply.json()
+    assert day["change"] == "48" and day["fees"] == "2" and day["contract"] == new
+    assert [mark["net"] for mark in day["settlement"]["marks"]] == ["19.00000000", "29.00000000"]
+    assert day["trade_links"] == {"old-close": old_trade, "new-build": new_trade}
+    assert day["bars_by_contract"] == {old: [result["bars"][1]], new: result["bars"][2:]}
+
+    window = {"after": f"{second}T09:00:00+08:00", "through": f"{second}T10:00:00+08:00"}
+    assert client.get(f"{endpoint}/fills", params={**window, "contract": new}).json()["items"] == [new_entry]
+    assert client.get(f"{endpoint}/fills", params={**window, "contract": "FU2605"}).status_code == 409
+    assert read_published_runs(store.path, date.fromisoformat(second), new) == [(run_id, "newow_trend")]
+    assert read_published_runs(store.path, date.fromisoformat(first), new) == []
+    assert read_published_trades(store.path, run_id, date.fromisoformat(second), None, contract=new) == [new_trade]
+    assert read_published_trades(store.path, run_id, date.fromisoformat(second), None, contract=old) == []
 
 
 def test_single_physical_run_rejects_a_self_consistent_foreign_trade_and_chart(client, store):

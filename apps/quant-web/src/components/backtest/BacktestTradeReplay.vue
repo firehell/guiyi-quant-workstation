@@ -30,6 +30,7 @@ const markers = computed(() => (replay.value?.markers ?? []).map(marker => ({
 })))
 const fillMarkers = computed(() => markers.value.filter(marker => marker.selected && ['ENTRY', 'EXIT', 'VALUATION'].includes(marker.kind)))
 const positionEffects: Record<string, string> = { OPEN: '开仓', CLOSE: '平仓', CLOSE_TODAY: '平今' }
+const rolloverRoles: Record<string, string> = { ROLL_CLOSE_OLD: '换月平旧', ROLL_OPEN_NEW: '切换后首次建仓' }
 
 watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], async ([, id], __, onCleanup) => {
   replay.value = undefined
@@ -43,8 +44,10 @@ watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], as
     if (controller.signal.aborted) return
     const snapshotRevision = run.snapshot?.data_revision
     const inputHash = run.snapshot?.input_sha256
+    const contracts = run.snapshot?.physical_contracts ?? [run.config.contract]
     if (value.run_id !== run.run_id || value.trade?.trade_id !== id
-      || value.trade.contract !== (selected?.contract ?? run.config.contract) || value.contract !== value.trade.contract
+      || !contracts.includes(value.trade.contract) || (selected && value.trade.contract !== selected.contract)
+      || value.contract !== value.trade.contract
       || value.frequency !== run.config.signal_frequency
       || (value.available && !value.revision) || (snapshotRevision && value.revision !== snapshotRevision)
       || (inputHash && value.input_sha256 !== inputHash)) {
@@ -103,7 +106,7 @@ watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], as
       <table class="bt-table" aria-label="成交时钟与对账">
         <thead><tr><th>原生成交</th><th>原生委托身份</th><th>合约</th><th class="bt-nowrap">手数</th><th>信号收线</th><th>信号可用</th><th>原生委托</th><th>建模成交</th><th>原生成交回调</th><th>价格 / 费用</th></tr></thead>
         <tbody><tr v-for="{ fill, attempt } in legs" :key="fill.native_trade_id">
-          <td>{{ fill.native_trade_id }} · {{ positionEffects[fill.position_effect ?? ''] ?? displayValue(fill.position_effect) }}</td>
+          <td>{{ fill.native_trade_id }} · {{ rolloverRoles[fill.role ?? ''] ?? positionEffects[fill.position_effect ?? ''] ?? displayValue(fill.position_effect) }}</td>
           <td>{{ displayValue(fill.native_order_id) }}</td><td>{{ fill.contract ?? trade?.contract }}</td>
           <td class="bt-nowrap">{{ fill.quantity == null ? '—' : `${fill.quantity} 手` }}</td>
           <td>{{ displayValue(attempt?.signal_bar_end) }}</td><td>{{ displayValue(attempt?.signal_available_at) }}</td>

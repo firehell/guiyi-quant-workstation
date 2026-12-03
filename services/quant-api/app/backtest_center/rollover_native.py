@@ -1,0 +1,387 @@
+"""Execute a verified calendar of FU main contracts in one native futures account."""
+
+from bisect import bisect_right
+from dataclasses import replace
+from datetime import date, datetime, time
+from decimal import Decimal
+from math import isfinite
+from pathlib import Path
+
+from guiyi_quant.newow.product_contracts import ActionKind
+from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
+
+from .codec import digest
+from .native_plus import AVAILABILITY, AVAILABILITY_POLICY, CheckedRun, LicenseChannel, NativeRun
+from .native_plus import _bar_input, _input_identity, run_engine
+from .plus_costs import DatedCosts
+from .plus_inputs import MINUTE, NativeConfig, local, preflight
+from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
+from .rollover_identity import POLICY
+from .rollover_trial import _require, init_account, settlement_attribution
+
+
+def _rollover_summary(roll):
+    summary = {name: value for name, value in roll.items() if name not in {"old_close", "new_entry"}}
+    for side, fill in (("close", roll["old_close"]), ("open", roll["new_entry"])):
+        summary.update({f"{side}_{name}": fill[field] if fill else None
+                        for name, field in (("fill_id", "native_trade_id"), ("at", "native_fill_at"),
+                                            ("price", "price"), ("fee", "fee"))})
+    return summary
+
+
+class _Leg(NativeRun):
+    def __init__(self, owner, index, config, packet, costs, through):
+        super().__init__(packet, config, owner.run_id, lambda _: None, owner.license_channel, costs,
+                         digest({"run": owner.identity, "segment": index}))
+        self.manager, self.index, self.through = owner, index, through
+        self.minute_ends = tuple(packet.minutes)
+
+    def advance(self, at, *, trading):
+        payload = self.pending
+        if payload is None or payload.available_at > at:
+            return
+        bar = payload.bar.bar
+        if bar.trading_day <= self.through:
+            return super().advance(at, trading=trading)
+        # Preserve overlap for replaying the old leg's physical close. Its
+        # strategy no longer owns this contract on the switch trading day.
+        self.pending = None
+        self.bars.append({"at": local(bar.bar_end).isoformat(), "open": text(bar.open),
+                          "high": text(bar.high), "low": text(bar.low), "close": text(bar.close),
+                          "trading_day": bar.trading_day.isoformat(), "contract": self.contract})
+
+    def submit(self, action, payload, opening, attempt):
+        self.manager.submit_leg(self, action, payload, opening, attempt)
+
+
+class NativeRollover(CheckedRun):
+    def __init__(self, config, run_id, specs, terms, segments, rank1_proof, snapshot, admit):
+        self.config, self.run_id, self.terms = config, run_id, terms
+        self.identity = digest({"input_sha256": snapshot["input_sha256"], "policy": POLICY,
+                                "mapping": rank1_proof})
+        self.admit, self.snapshot = admit, snapshot
+        self.license_channel = LicenseChannel()
+        self.legs = [
+            _Leg(self, index, native, packet, profile, date.fromisoformat(segment["end"]))
+            for index, ((native, packet, profile), segment) in enumerate(zip(specs, segments, strict=True))
+        ]
+        days, sessions = {}, {}
+        for leg in self.legs:
+            days.update(leg.packet.days)
+            leg_sessions = {}
+            for window in leg.packet.sessions:
+                leg_sessions.setdefault(window.day, []).append(window)
+            for day, windows in leg_sessions.items():
+                _require(day not in sessions or sessions[day] == windows, "ROLLOVER_NATIVE_INPUT_CLOCK_MISMATCH")
+                sessions[day] = windows
+        self.packet = replace(self.legs[0].packet, days=dict(sorted(days.items())))
+        self.engine_start = next(iter(self.packet.days))
+        _require(self.engine_start == self.legs[0].engine_start, "ROLLOVER_NATIVE_INPUT_CLOCK_MISMATCH")
+        self.initial_session = self.legs[0].initial_session
+        mapping = {item["trading_day"]: item for item in rank1_proof}
+        self.days = {}
+        self.rollovers = []
+        for index, leg in enumerate(self.legs):
+            for day in leg.packet.days:
+                if leg.config.start <= day <= leg.through:
+                    _require(day not in self.days and mapping.get(day.isoformat(), {}).get("contract") == leg.contract,
+                             "ROLLOVER_NATIVE_MAPPING_MISMATCH")
+                    self.days[day] = leg
+            if index == 0:
+                continue
+            old = self.legs[index - 1]
+            day = leg.config.start
+            row = mapping.get(day.isoformat(), {})
+            switch = local(datetime.fromisoformat(row["first_session_open"]))
+            _require(row["contract"] == leg.contract and local(datetime.fromisoformat(row["readback_by"])) < switch
+                     and day in old.packet.days and day in leg.packet.days and sessions[day][0].start == switch
+                     and old.contract != leg.contract, "ROLLOVER_DECISION_CLOCK_UNVERIFIED")
+            self.rollovers.append({"trading_day": day.isoformat(), "switch_at": switch.isoformat(),
+                                   "old_contract": old.contract, "new_contract": leg.contract,
+                                   "old_close": None, "new_entry": None, "old_flat_at": None})
+        _require(tuple(day.isoformat() for day in self.days) == tuple(mapping)
+                 and tuple(self.days) == tuple(day for day in self.packet.days if config.start <= day <= config.end),
+                 "ROLLOVER_NATIVE_MAPPING_MISMATCH")
+        self.costs = self
+        self.active = 0
+        self.started = False
+        self.interruption = self.error = self.native_checkpoint = self.before_settlement = None
+        self.fills, self.settlements, self.equity = [], [], []
+        self.native_daily_equity = {}
+        self.peak = config.initial_capital
+
+    def verify_unchanged(self):
+        for leg in self.legs:
+            leg.packet.verify_unchanged()
+        for profile in self.terms.values():
+            profile.verify_unchanged()
+
+    def init(self, _):
+        init_account(self, self.legs, self.terms, allow_expiry=True)
+        _require((self.env.config.base.start_date, self.env.config.base.end_date)
+                 == (self.engine_start, next(reversed(self.packet.days))), "PLUS_NATIVE_RUNTIME_CONTRACT_MISMATCH")
+        self.admit(self.snapshot)
+        self.started = True
+
+    @property
+    def account(self):
+        return self.env.get_account(self.config.contract)
+
+    def positions(self):
+        found = {}
+        for ins in self.account.get_positions():
+            if ins.quantity:
+                _require(ins.direction.name == "LONG" and ins.quantity == 1 and ins.order_book_id in self.terms,
+                         "ROLLOVER_UNEXPECTED_NATIVE_POSITION")
+                found[ins.order_book_id] = 1
+        _require(len(found) <= 1, "ROLLOVER_SIMULTANEOUS_PHYSICAL_POSITIONS")
+        return found
+
+    def _release_roll(self, successor, at, close=None):
+        event = self.rollovers[successor.index - 1]
+        event.update(old_flat_at=at.isoformat(), old_close=close)
+        successor.witness.cash_basis = self.legs[successor.index - 1].witness.cash_basis
+        successor.account_as_of = at
+        self.active = successor.index
+
+    def submit_leg(self, leg, action, payload, opening, attempt):
+        old_close = attempt.get("role") == "ROLL_CLOSE_OLD"
+        next_leg = self.days.get(payload.bar.bar.trading_day)
+        if not old_close and next_leg is not leg:
+            attempt["reason"] = "ROLLOVER_OLD_CONTRACT_REVOKED"
+            return
+        if self.active != leg.index:
+            attempt["reason"] = "ROLLOVER_WAITING_FOR_OLD_CLOSE"
+            return
+        first_open = action is ActionKind.BUILD and leg.index and not self.rollovers[leg.index - 1]["new_entry"]
+        if first_open and payload.available_at <= datetime.fromisoformat(self.rollovers[leg.index - 1]["old_flat_at"]):
+            attempt["reason"] = "ROLLOVER_WAITING_FOR_FRESH_BUILD"
+            return
+        positions = self.positions()
+        _require(positions == ({} if action is ActionKind.BUILD else {leg.contract: 1}),
+                 "ROLLOVER_ORDER_POSITION_MISMATCH")
+        attempt["positions_before"] = positions
+        if not old_close:
+            attempt["role"] = ("ROLL_OPEN_NEW" if first_open else "STRATEGY_OPEN" if action is ActionKind.BUILD
+                               else "STRATEGY_CLOSE")
+        NativeRun.submit(leg, action, payload, opening, attempt)
+
+    def before_bar(self, event):
+        self.legs[self.active].guard_candidate(event)
+
+    def fill(self, event):
+        leg = self.legs[self.active]
+        _require(event.trade.order_book_id == leg.contract and leg.outstanding is not None,
+                 "ROLLOVER_UNEXPECTED_NATIVE_FILL")
+        _, attempt = leg.outstanding
+        leg.fill(event)
+        row = {**leg.fills[-1], "role": attempt["role"], "signal_bar_end": attempt.get("signal_bar_end"),
+               "signal_available_at": attempt["signal_available_at"], "positions_before": attempt["positions_before"],
+               "order_reference_available_at": attempt.get("order_reference_available_at", attempt["signal_available_at"]),
+               "order_reference_price": attempt["order_reference_price"]}
+        row["positions_after"] = {} if row["side"] == "SELL" else {leg.contract: 1}
+        _require(self.positions() == row["positions_after"], "ROLLOVER_FILL_NATIVE_POSITION_MISMATCH")
+        self.fills.append(row)
+        if row["role"] == "ROLL_CLOSE_OLD":
+            self._release_roll(self.legs[leg.index + 1], datetime.fromisoformat(row["native_fill_at"]), close=row)
+        elif row["role"] == "ROLL_OPEN_NEW":
+            self.rollovers[leg.index - 1]["new_entry"] = row
+
+    def handle_bar(self, context, bars):
+        at, day = local(self.env.calendar_dt), self.env.trading_dt.date()
+        active = self.legs[self.active]
+        expected = self.days.get(day, active)
+        if expected is not active and not self.positions():
+            _require(expected.index == self.active + 1 and active.outstanding is None
+                     and active.witness.open_fill is None, "ROLLOVER_HANDOFF_INVALID")
+            self._release_roll(expected, datetime.fromisoformat(self.rollovers[self.active]["switch_at"]))
+        for leg in self.legs:
+            if day in leg.packet.days:
+                leg.handle_bar(context, bars)
+        if expected.index == self.active:
+            return
+        _require(expected.index == self.active + 1 and self.positions() == {active.contract: 1}
+                 and active.witness.open_fill is not None, "ROLLOVER_HANDOFF_INVALID")
+        self._close_old(active, day, at)
+
+    def _close_old(self, old, day, at):
+        event = self.rollovers[old.index]
+        switch = datetime.fromisoformat(event["switch_at"])
+        source = old.packet.minutes[at]
+        next_bar = old.packet.minutes.get(at + MINUTE)
+        if at <= switch or next_bar is None or next_bar.session != source.session:
+            return
+        index = bisect_right(old.minute_ends, at - AVAILABILITY)
+        _require(index > 0, "ROLLOVER_ORDER_REFERENCE_UNVERIFIED")
+        reference = old.packet.minutes[old.minute_ends[index - 1]]
+        payload = _bar_input([reference], old.packet.dataset_revision, old.config, old.owner)
+        attempt = {"signal_id": digest({"run": self.identity, "switch_at": event["switch_at"]}),
+                   "role": "ROLL_CLOSE_OLD", "action": ActionKind.CLEAR.value, "contract": old.contract,
+                   "trading_day": day.isoformat(), "signal_available_at": event["switch_at"],
+                   "effective_after": event["switch_at"],
+                   "order_reference_available_at": payload.available_at.isoformat()}
+        old.attempts.append(attempt)
+        old.submit(ActionKind.CLEAR, payload, at, attempt)
+
+    def pre_settlement(self, _):
+        day, clock = self.env.trading_dt.date(), local(self.env.calendar_dt)
+        leg = self.legs[self.active]
+        _require(self.days.get(day, leg) is leg, "ROLLOVER_OLD_CLOSE_UNFILLED")
+        _require(clock.date() == day and clock.time() >= time(15), "PLUS_NATIVE_SETTLEMENT_CLOCK_MISMATCH")
+        _require(day != leg.expiry or leg.witness.open_fill is None, "ROLLOVER_INTERRUPTED")
+        for item in self.legs:
+            if day in item.packet.days:
+                item.advance(clock, trading=False)
+                _require(item.outstanding is None and item.awaiting_submission is None,
+                         "PLUS_SETTLEMENT_WITH_LIVE_ORDER")
+        facts = leg.packet.days[day]
+        self.before_settlement, _ = leg.witness.account(self.account, day, facts.last_close,
+                                                         leg.rates[day]["margin"], settled=False)
+        for item in self.legs:
+            if day in item.packet.days:
+                self.router.routes[item.contract].begin_settlement(day, item.instrument)
+
+    def post_settlement(self, _):
+        day, clock = self.env.trading_dt.date(), local(self.env.calendar_dt)
+        leg = self.legs[self.active]
+        facts = leg.packet.days[day]
+        margin = leg.costs.settlement_long_margin(day)
+        after, equity = leg.witness.account(self.account, day, facts.settlement, margin, settled=True)
+        _require(day.isoformat() not in self.native_daily_equity and self.before_settlement is not None,
+                 "ROLLOVER_NATIVE_SETTLEMENT_TRACE_INCOMPLETE")
+        self.native_daily_equity[day.isoformat()] = after["native_equity"]["repr"]
+        if day in self.days:
+            self._record_settlement(day, clock, equity, leg, margin, after)
+        self.before_settlement = None
+        for source in self.router.routes.values():
+            source._settling = None
+
+    def _record_settlement(self, day, clock, equity, leg, margin, after):
+        previous = Decimal(self.equity[-1]["equity"]) if self.equity else self.config.initial_capital
+        previous_positions = self.settlements[-1]["positions"] if self.settlements else {}
+        day_fills = [row for row in self.fills if row["trading_day"] == day.isoformat()]
+        fees = sum((Decimal(row["fee"]) for row in day_fills), ZERO)
+        positions = self.positions()
+        marked = [leg]
+        if leg.index and day == leg.config.start:
+            marked.insert(0, self.legs[leg.index - 1])
+        marks = [{"contract": item.contract, "settlement": text(item.packet.days[day].settlement),
+                  "previous_settlement": text(item.packet.days[day].previous_settlement),
+                  "quantity": positions.get(item.contract, 0)} for item in marked]
+        _require(settlement_attribution(marks, day_fills, previous_positions) == money(equity - previous),
+                 "ROLLOVER_SETTLEMENT_ATTRIBUTION_MISMATCH")
+        self.settlements.append({"trading_day": day.isoformat(), "at": clock.isoformat(), "equity": text(equity),
+                                 "previous_equity": text(previous), "fees": text(money(fees)), "contract": leg.contract,
+                                 "settlement_price": text(leg.packet.days[day].settlement),
+                                 "settlement_long_margin": text(margin), "before": self.before_settlement,
+                                 "after": after, "positions": positions, "marks": marks})
+        self.peak = max(self.peak, equity)
+        self.equity.append({"at": clock.isoformat(), "trading_day": day.isoformat(), "equity": text(equity),
+                            "drawdown": text(1 - equity / self.peak)})
+
+    def _verify_analysis(self, native):
+        analysis = native.get("sys_analyser", {}) if isinstance(native, dict) else {}
+        trades, portfolio = analysis.get("trades"), analysis.get("portfolio")
+        _require(trades is not None and portfolio is not None and len(trades) == len(self.fills)
+                 and len(portfolio) == len(self.native_daily_equity), "ROLLOVER_NATIVE_ANALYSER_MISMATCH")
+        for (_, native), fill in zip(trades.iterrows(), self.fills, strict=True):
+            _require((str(native["exec_id"]), str(native["order_id"]), native["order_book_id"],
+                      int(native["last_quantity"]))
+                     == (fill["native_trade_id"], fill["native_order_id"], fill["contract"], fill["quantity"]),
+                     "ROLLOVER_NATIVE_ANALYSER_MISMATCH")
+        for (day, native), (witness_day, equity) in zip(portfolio.iterrows(), self.native_daily_equity.items(), strict=True):
+            _require(day.date().isoformat() == witness_day and float(native["total_value"]) == round(float(equity), 4),
+                     "ROLLOVER_NATIVE_ANALYSER_MISMATCH")
+        return {
+            key: str(analysis["summary"][key])
+            for key in ("total_value", "cash", "total_returns", "unit_net_value", "max_drawdown", "annualized_returns")
+            if key in analysis.get("summary", {}) and isfinite(float(analysis["summary"][key]))
+        }
+
+    def result(self, native):
+        days = [day.isoformat() for day in self.days]
+        _require(self.started and self.active == len(self.legs) - 1
+                 and list(self.native_daily_equity) == [day.isoformat() for day in self.packet.days]
+                 and days == [row["trading_day"] for row in self.equity]
+                 and self.before_settlement is None and all(
+                     next(leg.visited, None) is None and not leg.rows and leg.outstanding is None
+                     and leg.awaiting_submission is None for leg in self.legs
+                 ), "ROLLOVER_NATIVE_EXECUTION_TRACE_INCOMPLETE")
+        for leg in self.legs:
+            if leg.pending is not None:
+                leg.advance(leg.pending.available_at, trading=False)
+        for roll in self.rollovers:
+            _require(roll["old_flat_at"] is not None, "ROLLOVER_NATIVE_EXECUTION_TRACE_INCOMPLETE")
+            roll["outcome"] = "REOPENED" if roll["new_entry"] else "FLAT"
+        analysis = self._verify_analysis(native)
+        last = self.legs[-1]
+        terminal = last.witness.terminal(datetime.fromisoformat(self.equity[-1]["at"]),
+                                         last.packet.days[next(reversed(self.days))].settlement)
+        trades = sorted((row for leg in self.legs for row in leg.witness.trades), key=lambda row: row["entry_at"])
+        attempts = sorted((row for leg in self.legs for row in leg.attempts), key=lambda row: row["signal_available_at"])
+        bars_by_key = {(row["at"], row["contract"]): row for leg in self.legs for row in leg.bars}
+        return {
+            "summary": {"metrics": metrics(self.equity, trades, self.config.initial_capital),
+                        "sample_type": self.config.sample_type, "qualification": "TRIAL", "currency": "CNY",
+                        "cost_basis": MONEY_POLICY, "contract": self.config.contract,
+                        "rollovers": [_rollover_summary(roll) for roll in self.rollovers],
+                        "physical_contracts": self.snapshot["physical_contracts"]},
+            "equity": self.equity, "trades": trades,
+            "bars": [bars_by_key[key] for key in sorted(bars_by_key)],
+            "markers": sorted((row for leg in self.legs for row in leg.markers), key=lambda row: row["at"]),
+            "report": {
+                "rollovers": self.rollovers, "evaluation_trading_days": days,
+                "first_evaluation_session_open": self.initial_session.isoformat(),
+                "evaluation_start_at": self.initial_session.isoformat(), "initial_position": "FLAT",
+                "evaluation_initial_position": "FLAT", "evaluation_initial_equity": text(self.config.initial_capital),
+                "terminal_position": terminal, "attempts": attempts, "native_fills": self.fills,
+                "native_settlements": self.settlements, "benchmark": "cash",
+                "native_analysis_source": "rqalpha-plus/sys_analyser", "native_analysis": analysis,
+                "native_analysis_scope": "configured_warmup_and_evaluation", "availability_policy": AVAILABILITY_POLICY,
+                "money_policy": MONEY_POLICY, "account_binary_tolerance_cny": text(ACCOUNT_BINARY_TOLERANCE),
+                "input_minute_count": sum(len(leg.packet.minutes) for leg in self.legs),
+                "first_evaluation_state": self.legs[0].first_evaluation_state,
+                "dated_cost_profiles": {code: profile.snapshot() for code, profile in self.terms.items()},
+                "execution_delay_minutes": self.config.execution_delay_minutes,
+            },
+        }
+
+
+def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None):
+    profile = NEWOW_TREND_D1_PAGE_V2
+    _require(config["formula_version"] == profile.trend_band_formula and config["profile_id"] == profile.profile_id,
+             "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
+    run_config = NativeConfig.from_effective(config)
+    segments, inputs = rollover["segments"], rollover["legs"]
+    _require(rollover["policy"] == POLICY and len(segments) == len(inputs) >= 2,
+             "ROLLOVER_INPUT_CONTRACT_MISMATCH")
+    specs, days_by_contract, files = [], {}, {}
+    for index, (segment, expected) in enumerate(zip(segments, inputs, strict=True)):
+        leg = NativeConfig.from_effective(expected["config"])
+        end = date.fromisoformat(segments[index + 1]["start"]) if index + 1 < len(segments) else run_config.end
+        _require(leg.contract == segment["contract"]
+                 and leg.start == date.fromisoformat(segment["start"])
+                 and date.fromisoformat(segment["end"]) <= leg.end
+                 and leg.end == end,
+                 "ROLLOVER_INPUT_CONTRACT_MISMATCH")
+        packet = preflight(leg, bundle)
+        costs = DatedCosts.load(cost_profile, leg.contract, packet.days)
+        _require(_input_identity(packet, costs) == expected["input_sha256"]
+                 and packet.dataset_revision == expected["data_revision"],
+                 "BACKTEST_PREFLIGHT_INPUT_CHANGED")
+        files.update(packet.snapshot()["data_files"])
+        files[f"{leg.contract}.dated_cost_profile.json"] = costs.artifact_sha256
+        specs.append((leg, packet, costs))
+        days_by_contract.setdefault(leg.contract, set()).update(packet.days)
+    first = specs[0][1]
+    _require(all(packet.dataset_revision == first.dataset_revision and packet.compatibility == first.compatibility
+                 for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
+    terms = {code: DatedCosts.load(cost_profile, code, sorted(days)) for code, days in days_by_contract.items()}
+    snapshot = first.snapshot()
+    snapshot.update(physical_contract=run_config.contract, physical_contracts=list(days_by_contract),
+                    contract_segments=segments, rollover_policy=POLICY, rollover_code_sha256=rollover["code_sha256"],
+                    input_sha256=digest(rollover), data_files=files, execution_policy_version=POLICY,
+                    tick_size="1", contract_multiplier=10, source_instrument="SHFE",
+                    money_policy=MONEY_POLICY, availability_policy=AVAILABILITY_POLICY,
+                    evaluation_trading_days=[row["trading_day"] for row in rank1_proof])
+    return run_engine(NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit))

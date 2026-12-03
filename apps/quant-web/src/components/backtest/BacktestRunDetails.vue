@@ -36,9 +36,13 @@ const resultTabs = [['overview', '概览'], ['equity', '资金曲线与结算'],
 const showingResult = computed(() => resultTabs.some(([key]) => tab.value === key))
 const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
 const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
+const contractPath = computed(() => (run.value?.snapshot?.contract_segments ?? selectionProof.value?.segments)
+  ?.map(segment => segment.contract).join(' → ') || run.value?.config.contract)
+const rollovers = computed(() => run.value?.summary?.rollovers ?? [])
+const crossedMainContracts = computed(() => (run.value?.snapshot?.physical_contracts?.length ?? 0) > 1)
 const simplifiedTrend = computed(() => run.value?.config.strategy_id === 'newow_trend'
   && run.value.config.signal_frequency === '5m' && run.value.config.product.toLowerCase() === 'fu')
-const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED' && simplifiedTrend.value
+const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED' && simplifiedTrend.value && !crossedMainContracts.value
   && (!run.value.config.sample_type || run.value.config.sample_type === 'historical'))
 const pageSize = 50
 const overviewEquity = shallowRef<Equity[]>()
@@ -72,6 +76,7 @@ const eventCode = (value: string) => /^[A-Z0-9_]{1,100}$/.test(value) ? diagnost
 const evidenceLabels: Record<string, string> = {
   source: '指标来源', sample_type: '样本类型', cost_basis: '成本口径', pairing_basis: '配对口径',
   benchmark: '基准', engine_version: '引擎版本', data_revision: '数据修订',
+  rollovers: '主力换月记录',
 }
 
 watch(update, async (_, __, onCleanup) => {
@@ -157,6 +162,11 @@ function change(tabId: string) {
   replayTrade.value = undefined
 }
 
+function openRolloverSettlement(day: string) {
+  change('equity')
+  settlementDay.value = day
+}
+
 async function act(action: 'cancel' | 'rerun') {
   if (busy.value) return
   busy.value = true
@@ -226,7 +236,7 @@ onScopeDispose(() => {
   <section v-if="run" aria-labelledby="bt-run-heading">
     <div class="bt-panel-header">
       <div>
-        <h2 id="bt-run-heading">{{ run.config.strategy_id }} · {{ run.config.contract }} · {{ run.config.signal_frequency }}</h2>
+        <h2 id="bt-run-heading">{{ run.config.strategy_id }} · {{ contractPath }} · {{ run.config.signal_frequency }}</h2>
         <p class="bt-id">Run {{ run.run_id }}</p>
       </div>
       <div class="bt-actions">
@@ -244,7 +254,7 @@ onScopeDispose(() => {
       <span v-if="run.phase">阶段 {{ run.phase }}</span>
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
-      <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
+      <RouterLink v-if="run.status === 'SUCCEEDED' && !crossedMainContracts" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
       <RouterLink v-if="simplifiedTrend" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
       <RouterLink v-else :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>
@@ -349,6 +359,25 @@ onScopeDispose(() => {
         <BacktestChart v-if="overviewEquity.length" :series="{ kind: 'equity', rows: overviewEquity }" />
         <p v-else class="bt-note">本 Run 没有归档的估值点。</p>
       </template>
+      <section v-if="tab === 'overview' && rollovers.length" aria-labelledby="bt-rollovers-heading">
+        <h3 id="bt-rollovers-heading">主力换月记录</h3>
+        <div class="bt-table-scroll">
+          <table class="bt-table">
+            <thead><tr><th>切换交易日 / 时点</th><th>物理合约</th><th>旧合约平仓</th><th>新合约建仓</th><th>原生证据</th></tr></thead>
+            <tbody>
+              <tr v-for="event in rollovers" :key="event.trading_day">
+                <td class="bt-nowrap">{{ event.trading_day }} · {{ formatBeijingInstant(event.switch_at) }}</td>
+                <td class="bt-nowrap">{{ event.old_contract }} → {{ event.new_contract }}</td>
+                <td v-if="event.close_fill_id">{{ formatBeijingInstant(event.close_at) }}<span v-if="event.close_price != null"> · {{ event.close_price }} · 费用 {{ event.close_fee }}</span></td>
+                <td v-else>切换时已空仓</td>
+                <td v-if="event.open_fill_id">{{ formatBeijingInstant(event.open_at) }}<span v-if="event.open_price != null"> · {{ event.open_price }} · 费用 {{ event.open_fee }}</span></td>
+                <td v-else>新合约未建仓</td>
+                <td><button type="button" class="bt-link" @click="openRolloverSettlement(event.trading_day)">查看切换日结算</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
       <dl v-if="run.status === 'SUCCEEDED' && run.summary" class="bt-facts">
         <template v-for="(label, key) in evidenceLabels" :key="key">
           <dt>{{ label }}</dt><dd>{{ key === 'sample_type' ? runSampleLabel(run) : displayValue(run.summary[key] ?? run.snapshot?.[key] ?? run.config[key] ?? (key === 'pairing_basis' ? metrics.trade_count?.definition : null)) }}</dd>
@@ -368,7 +397,8 @@ onScopeDispose(() => {
             <td><button v-if="row.trading_day" type="button" class="bt-link" @click="settlementDay = row.trading_day">查看结算</button><span v-else>交易日未归档</span></td></tr></tbody>
         </table>
       </div>
-      <BacktestSettlementDay v-if="settlementDay" :run-id="runId" :contract="run.config.contract" :day="settlementDay" @replay="replayTrade = $event" />
+      <BacktestSettlementDay v-if="settlementDay" :run-id="runId" :contract="run.config.contract"
+        :contracts="run.snapshot?.physical_contracts" :day="settlementDay" @replay="replayTrade = $event" />
     </template>
 
     <template v-if="tab === 'trades' && tradePage">

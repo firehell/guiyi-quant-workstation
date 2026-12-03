@@ -124,10 +124,13 @@ def _blocked_preflight(exc: BacktestError) -> dict:
 
 
 def _ready_preflight(plan, identity) -> dict:
-    return {"status": "READY", "qualification": "TRIAL", "preflight_id": identity["preflight_id"],
-            "segments": plan.segments, "warmup_start": plan.config.warmup_start,
-            "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION",
-            "rank1_proof": identity.get("rank1_proof", ())}
+    result = {"status": "READY", "qualification": "TRIAL", "preflight_id": identity["preflight_id"],
+              "segments": plan.segments, "warmup_start": plan.config.warmup_start,
+              "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION",
+              "rank1_proof": identity.get("rank1_proof", ())}
+    if rollover := identity.get("rollover"):
+        result["rollover_policy"] = rollover["policy"]
+    return result
 
 
 @router.get("/rollover-evidence")
@@ -241,6 +244,8 @@ def _prepare_holdout(store: RunStore, run_id: str, body: HoldoutPreflightRequest
     except ValidationError:
         raise BacktestError("BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE") from None
     snapshot = source["snapshot"]
+    if snapshot.get("rollover_policy"):
+        raise BacktestError("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE")
     engine = snapshot.get("engine")
     if (config.sample_type != "historical" or config.strategy_id != "newow_trend"
             or config.product != "fu" or config.signal_frequency != "5m"
@@ -256,6 +261,10 @@ def _prepare_holdout(store: RunStore, run_id: str, body: HoldoutPreflightRequest
     selection = BacktestSelection(product=config.product, strategy_id=config.strategy_id,
                                   signal_frequency=config.signal_frequency, start=body.start, end=body.end)
     plan, identity = prepare_selection(selection, holdout_source=config)
+    if identity.get("rollover"):
+        switch = plan.segments[1]
+        raise SelectionBlocked("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE", date.fromisoformat(switch["start"]),
+                               contract=switch["contract"], segments=plan.segments)
     if snapshot.get("code_sha256") != identity["code_sha256"]:
         raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
     first_open = plan.sessions[plan.segments[0]["start"]][0][0]
@@ -310,8 +319,14 @@ def extend(run_id: Key, body: ExtendRequest, store: Store):
         if previous is not None and not previous.get("holdout"):
             if (accepted := store.selected_extension_retry(run_id, body.end, body.request_key)) is not None:
                 return accepted
+            if previous.get("rollover"):
+                raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
             selection = BacktestSelection.model_validate({**previous["selection"], "end": body.end})
             plan, identity = prepare_selection(selection)
+            if identity.get("rollover"):
+                switch = plan.segments[1]
+                raise SelectionBlocked("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE", date.fromisoformat(switch["start"]),
+                                       contract=switch["contract"], segments=plan.segments)
             extension = (plan.config, {**identity, **selection_key(selection, identity["preflight_id"]),
                                        "segments": plan.segments})
         return store.extend(run_id, body.end, body.request_key, extension_plan=extension)

@@ -31,6 +31,7 @@ from .store import RunStore
 log = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parents[4]
 _ENTRY = Path(__file__).with_name("plus_entry.py")
+_ROLLOVER_ENTRY = Path(__file__).with_name("rollover_entry.py")
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,100}$")
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^(?:rqalpha_plus_bundle_)?[0-9a-f]{64}$")
@@ -122,6 +123,30 @@ class Settings:
         except BacktestError:
             code = {}
         return {**code, "bundle_signature": self.bundle_signature(config["contract"])}
+
+    def rollover_code_sha256(self) -> str:
+        from .rollover_identity import rollover_code_digest
+
+        return rollover_code_digest()
+
+    def rollover_bundle_signature(self, contract: str) -> str | None:
+        signature = self.bundle_signature(contract)
+        costs = self.costs_for(contract)
+        if signature is None or contract != "FU2701" or costs is None:
+            return signature
+        from .plus_costs import FU2701_TERMS_FILENAME
+
+        try:
+            record = costs.with_name(FU2701_TERMS_FILENAME).stat()
+            actual = (record.st_dev, record.st_ino, record.st_size, record.st_mtime_ns, record.st_ctime_ns)
+        except OSError:
+            actual = None
+        return digest({"base": signature, "dated_cost_profile": actual})
+
+    def verify_rollover_bundles(self, rollover: dict) -> None:
+        if any(self.rollover_bundle_signature(leg["config"]["contract"]) != leg["bundle_signature"]
+               for leg in rollover["legs"]):
+            raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
 
 
 def _read(path: Path, limit: int) -> dict:
@@ -367,13 +392,16 @@ class Worker:
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
         identity = self.settings.code_identity(config.strategy_id)
         submitted = run["submission_identity"]
-        holdout = (submitted or {}).get("selection_proof", {}).get("holdout")
+        proof = (submitted or {}).get("selection_proof") or {}
+        holdout, rollover = proof.get("holdout"), proof.get("rollover")
+        if rollover and (holdout or run.get("incremental")):
+            raise BacktestError("BACKTEST_ROLLOVER_DERIVATION_UNVERIFIED")
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
             if self.settings.bundle_signature(config.contract) != submitted.get("bundle_signature"):
                 raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
-            if proof := submitted.get("selection_proof"):
+            if proof:
                 from .contracts import BacktestSelection
                 from .selection import holdout_plan, load_selection_plan
 
@@ -387,6 +415,18 @@ class Worker:
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if bool(plan.rollover_legs) != bool(rollover):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if rollover:
+                    if (encode(plan.segments) != encode(rollover["segments"])
+                            or [leg.model_dump(mode="json") for leg in plan.rollover_legs]
+                            != [leg["config"] for leg in rollover["legs"]]
+                            or digest(rollover) != proof["input_sha256"]
+                            or encode(plan.rank1_proof) != encode(proof["rank1_proof"])):
+                        raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                    if rollover["code_sha256"] != self.settings.rollover_code_sha256():
+                        raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
+                    self.settings.verify_rollover_bundles(rollover)
         continuation, expected = None, None
         if run.get("incremental"):
             continuation, source_snapshot = self._continuation(run["source_run_id"])
@@ -408,6 +448,8 @@ class Worker:
                        "execution_policy": BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY,
                        "research_profile_id": bd_strategy.PROFILE_ID if bd_run else RESEARCH_PROFILE,
                        "cost_profile": str(costs) if costs else None}
+            if rollover:
+                request.update(rollover=rollover, rank1_proof=plan.rank1_proof)
             (scratch / "request.json").write_text(encode(request))
             if continuation is not None:
                 encoded = encode(continuation)
@@ -415,7 +457,7 @@ class Worker:
                     raise BacktestError("BACKTEST_ARTIFACT_LIMIT")
                 (scratch / "continuation.json").write_text(encoded)
             process = subprocess.Popen(
-                [str(python), "-I", "-B", str(_ENTRY), str(scratch), str(bundle.resolve())],
+                [str(python), "-I", "-B", str(_ROLLOVER_ENTRY if rollover else _ENTRY), str(scratch), str(bundle.resolve())],
                 cwd=scratch,
                 env={"PATH": os.defpath, **{name: os.environ[name] for name in _ENV if name in os.environ}},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -436,6 +478,8 @@ class Worker:
                 raise BacktestError(error if isinstance(error, str) and _CODE.fullmatch(error) else "PLUS_RUN_FAILED")
             if snapshot is None or process.returncode != 0:
                 raise BacktestError("PLUS_ADMISSION_NOT_CONFIRMED")
+            if rollover:
+                self.settings.verify_rollover_bundles(rollover)
             result = _result(data, run_id, snapshot)
             self.store.phase(run_id, "PUBLISHING")
             checkpoint = None
@@ -484,6 +528,15 @@ class Worker:
                 proof = (submitted or {}).get("selection_proof")
                 if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if proof and (rollover := proof.get("rollover")):
+                    self.settings.verify_rollover_bundles(rollover)
+                    contracts = list(dict.fromkeys(segment["contract"] for segment in rollover["segments"]))
+                    if (snapshot.get("rollover_policy") != rollover["policy"]
+                            or snapshot.get("rollover_code_sha256") != rollover["code_sha256"]
+                            or snapshot.get("contract_segments") != rollover["segments"]
+                            or snapshot.get("physical_contracts") != contracts
+                            or snapshot.get("physical_contract") != contract):
+                        raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
                 holdout = (proof or {}).get("holdout")
                 if holdout and snapshot.get("engine") != holdout["source_engine"]:
                     raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
