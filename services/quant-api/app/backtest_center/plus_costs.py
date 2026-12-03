@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .codec import digest
 from .errors import BacktestError
-from .native_products import GUIDED_PRODUCTS
+from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
@@ -91,6 +91,8 @@ REVIEWED_COSTS = {
                "czce_sr2701_20261102_20261201_dated_terms_v1"),
     "SH2601": ("sh2601-20251013-20251111", "baa7bdbcfce6e98a7a57f9d35a1c411630fe179a7be081b60b4b73cee64c940b",
                "czce_sh2601_20251013_20251111_dated_terms_v1"),
+    "CJ2409": ("cj2409-20240619-20240725", "2fe80792e05241db782b5dc63fff1dfed5999a01f8ca94de2be9e5dde16df4fd",
+               "czce_cj2409_20240619_20240725_dated_terms_v1"),
     "UR2409": ("ur2409-20240701-20240814", "8ae58eee062910e8e4bf96b6eee43814037f7b08850e7acc1fce69fa05a15968",
                "czce_ur2409_20240701_20240814_dated_terms_v1"),
     "SI2612": ("si2612-20261023-20261103", "cfbdb4d2eb7e12d0b7603a0d7d9400d0f8e56d2c5ff547442cc48ccfae5c273c",
@@ -168,23 +170,38 @@ def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: 
                 and all(value.is_finite() and value >= 1 for value in maxima))
 
 
-def _verify_order_report_budget(contract: str, days: tuple[date, ...], market_order: dict, reporting: dict) -> None:
+def _verify_order_budgets(
+    contract: str, dated_rows: dict[date, dict], market_order: dict, reporting: dict,
+    signal_frequency: str | None,
+) -> None:
     from .plus_inputs import session_windows
 
-    continuous_minutes = sum(
+    session_minutes = tuple(
         ((closing.hour - opening.hour) * 60 + closing.minute - opening.minute) % (24 * 60)
         for opening, closing in session_windows(contract)
     )
-    # One submission and at most two cancellation calls per native minute.
-    # Each submission can open at most one lot, without any auction orders.
+    continuous_minutes = sum(session_minutes)
+    max_open_lots = continuous_minutes
+    if signal_frequency in GUIDED_INTRADAY_PERIODS:
+        period = int(signal_frequency[:-1])
+        # At most one buy for each completed signal bucket, including the short
+        # tail. Intraday orders stay in their signal Session and are not retried.
+        # A forced rollover submission can only close the old contract.
+        max_open_lots = sum((minutes + period - 1) // period for minutes in session_minutes)
+    daily_limit = Decimal(str(market_order["separate_daily_opening_limit"]))
+    dated_limits = tuple(Decimal(row["max_order_quantity"]) for row in dated_rows.values())
+    if any(not limit.is_finite() or limit < max_open_lots for limit in (daily_limit, *dated_limits)):
+        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
+
+    # The reporting bound also covers forced closes and cancellation attempts.
     max_messages = 3 * continuous_minutes
     first = date.fromisoformat(reporting["effective_from_trading_date"])
     last = date.fromisoformat(reporting["valid_through_sample_trading_date"])
     if (
-        not 0 < continuous_minutes <= min(reporting["modeled_max_native_minutes"], market_order["separate_daily_opening_limit"])
+        not 0 < continuous_minutes <= reporting["modeled_max_native_minutes"]
         or max_messages > min(reporting["max_modeled_messages_per_contract_per_day"], reporting["zero_fee_max_daily_messages"])
         or Decimal(reporting["zero_fee_cny_per_message"]) != 0
-        or any(not first <= day <= last for day in days)
+        or any(not first <= day <= last for day in dated_rows)
     ):
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
 
@@ -204,7 +221,9 @@ class DatedCosts:
     intraday_reference_dates: dict[date, date] | None = None
 
     @classmethod
-    def load(cls, path: Path | None, contract: str, days) -> "DatedCosts":
+    def load(
+        cls, path: Path | None, contract: str, days, *, signal_frequency: str | None = None,
+    ) -> "DatedCosts":
         reviewed = REVIEWED_COSTS.get(contract)
         if reviewed:
             path = reviewed_cost_path(contract)
@@ -259,15 +278,16 @@ class DatedCosts:
                 raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
+            requested_rows = {day: by_day[day] for day in required}
             if reporting is not None:
-                _verify_order_report_budget(contract, required, market_order, reporting)
+                _verify_order_budgets(contract, requested_rows, market_order, reporting, signal_frequency)
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
         return cls(
-            path, artifact_sha256, rows_sha256, {day: by_day[day] for day in required}, settlement,
+            path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
         )
 

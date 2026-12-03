@@ -815,7 +815,9 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
         raise BacktestError("STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
     native = replace(NativeConfig.from_effective(config), signal_publications=tuple(signal_publications))
     packet = preflight(native, bundle)
-    costs = DatedCosts.load(cost_profile, native.contract, execution_days(native, packet))
+    costs = DatedCosts.load(
+        cost_profile, native.contract, execution_days(native, packet), signal_frequency=native.signal_frequency,
+    )
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision
         or expected_snapshot.get("input_sha256") != _input_identity(packet, costs, native.signal_publications)

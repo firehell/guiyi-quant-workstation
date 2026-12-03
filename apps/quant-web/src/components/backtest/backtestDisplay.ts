@@ -70,6 +70,7 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_INPUT_PRICE_OFF_TICK_GRID: '原生分钟价格与当日交易所最小变动价位不符。',
   PLUS_EC_SETTLEMENT_BRIDGE_UNVERIFIED: '欧线换档日的原始结算价与盘中参考前结尚未对账。',
   PLUS_COST_PROFILE_COVERAGE_MISSING: '该窗口超出已核验的逐日成本和结算覆盖。',
+  PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT: '按所选信号周期计算的最大开仓量超过该合约当日开仓限额。',
   PLUS_ORDER_REPORT_FEE_UNVERIFIED: '无法核验该区间的委托和撤单次数是否符合零申报费档位。',
   PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE: '当前 Plus 本地数据缺少按交易日生效的手续费和保证金依据。',
   PLUS_DECIMAL_RECONCILIATION_FAILED: '原生成交或结算未通过 Decimal 对账。',

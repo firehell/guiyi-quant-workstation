@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from decimal import Decimal
 import json
 from pathlib import Path
 
@@ -194,9 +195,54 @@ def test_corn_fees_preserve_distinct_order_limits_and_report_budget():
     orders, reporting = sources["dce_market_order_quantity"], sources["dce_order_report_fee"]
     assert reporting["exchange_document_copy"] in costs.evidence
     with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
-        plus_costs._verify_order_report_budget("C2701", (day,), orders, {**reporting, "zero_fee_max_daily_messages": 1034})
+        plus_costs._verify_order_budgets(
+            "C2701", costs.rows, orders, {**reporting, "zero_fee_max_daily_messages": 1034}, "5m",
+        )
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, "C2701", (date(2026, 12, 2),))
+
+
+@pytest.mark.parametrize(("frequency", "opening_limit"), [("5m", 45), ("15m", 15), ("30m", 8), ("60m", 5)])
+def test_daily_opening_bound_counts_signal_buckets_and_short_session_tails(frequency, opening_limit):
+    day = date(2024, 7, 25)
+    rows = {day: {"max_order_quantity": str(opening_limit)}}
+    market = {"separate_daily_opening_limit": opening_limit}
+    reporting = {
+        "effective_from_trading_date": day.isoformat(), "valid_through_sample_trading_date": day.isoformat(),
+        "modeled_max_native_minutes": 225, "max_modeled_messages_per_contract_per_day": 675,
+        "zero_fee_max_daily_messages": 675, "zero_fee_cny_per_message": "0",
+    }
+    plus_costs._verify_order_budgets("CJ2409", rows, market, reporting, frequency)
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs._verify_order_budgets(
+            "CJ2409", rows, {"separate_daily_opening_limit": opening_limit - 1}, reporting, frequency,
+        )
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs._verify_order_budgets(
+            "CJ2409", {day: {"max_order_quantity": str(opening_limit - 1)}}, market, reporting, frequency,
+        )
+
+
+@pytest.mark.parametrize("frequency", [None, "1d", "1w", "unsupported"])
+def test_opening_bound_preserves_the_native_minute_ceiling_for_other_signal_paths(frequency):
+    day = date(2024, 7, 25)
+    rows = {day: {"max_order_quantity": "100"}}
+    market = {"separate_daily_opening_limit": 100}
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs._verify_order_budgets("CJ2409", rows, market, {}, frequency)
+
+
+@pytest.mark.parametrize("frequency", ["5m", "15m", "30m", "60m"])
+def test_historical_red_date_costs_keep_the_special_market_and_daily_opening_limits(frequency):
+    first, last = date(2024, 6, 19), date(2024, 7, 25)
+    costs = plus_costs.DatedCosts.load(None, "CJ2409", (first, last), signal_frequency=frequency)
+    for day, row in costs.rows.items():
+        assert row["exchange_market_order_max_quantity"] == "20"
+        assert row["max_order_quantity"] == "100.0"
+        assert row["open_commission"] == row["close_commission"] == row["close_commission_today"] == "10.0"
+        assert costs.settlement_long_margin(day) == Decimal("0.15")
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, "CJ2409", (date(2024, 7, 26),), signal_frequency=frequency)
 
 
 @pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today"), [

@@ -399,7 +399,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                  "ROLLOVER_INPUT_CONTRACT_MISMATCH")
         packet = preflight(leg, bundle)
         cost_days = execution_days(leg, packet)
-        costs = DatedCosts.load(cost_profile, leg.contract, cost_days)
+        costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -410,7 +410,10 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     first = specs[0][1]
     _require(all(packet.dataset_revision == first.dataset_revision and packet.compatibility == first.compatibility
                  for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
-    terms = {code: DatedCosts.load(cost_profile, code, sorted(days)) for code, days in days_by_contract.items()}
+    terms = {
+        code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency)
+        for code, days in days_by_contract.items()
+    }
     snapshot = first.snapshot()
     spec = GUIDED_PRODUCTS[run_config.product]
     snapshot.update(physical_contract=run_config.contract, physical_contracts=list(days_by_contract),

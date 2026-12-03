@@ -83,7 +83,7 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
                 activation_start=next(day for day in packet.days if day >= config.start),
             )
         cost_days = execution_days(config, packet)
-        costs = DatedCosts.load(cost_path, config.contract, cost_days)
+        costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency)
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
@@ -99,10 +99,10 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             )
         elif exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
             result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
-        elif exc.code == "PLUS_COST_PROFILE_COVERAGE_MISSING":
+        elif exc.code in {"PLUS_COST_PROFILE_COVERAGE_MISSING", "PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"}:
             for day in cost_days:
                 try:
-                    DatedCosts.load(cost_path, config.contract, (day,))
+                    DatedCosts.load(cost_path, config.contract, (day,), signal_frequency=config.signal_frequency)
                 except BacktestError as error:
                     if error.code == exc.code:
                         result["trading_day"] = day.isoformat()
