@@ -54,12 +54,15 @@ def missing_minute_day(bundle, contract, sessions, code):
 def probe_leg(bundle: Path, payload: dict) -> dict:
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.native_plus import _input_identity
-    from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked, published_schedule
+    from app.backtest_center.native_signal_bars import (
+        PUBLISHED_FREQUENCIES, SignalPublicationBlocked, execution_days, published_schedule,
+    )
     from app.backtest_center.plus_costs import DatedCosts
     from app.backtest_center.plus_inputs import NativeConfig, preflight
 
     config = NativeConfig.from_effective(payload["config"])
     cost_path = Path(payload["costs"]) if payload["costs"] else None
+    cost_days = ()
     try:
         packet = preflight(config, bundle)
         actual = {}
@@ -79,7 +82,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
                 packet, config.signal_frequency, signals, date.fromisoformat(payload["signal_through"]),
                 activation_start=next(day for day in packet.days if day >= config.start),
             )
-        costs = DatedCosts.load(cost_path, config.contract, packet.days)
+        cost_days = execution_days(config, packet)
+        costs = DatedCosts.load(cost_path, config.contract, cost_days)
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
@@ -90,7 +94,7 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
         elif exc.code in {"PLUS_EXECUTION_MINUTE_COVERAGE_MISSING", "PLUS_EXECUTION_MINUTES_MISSING"}:
             result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
         elif exc.code == "PLUS_COST_PROFILE_COVERAGE_MISSING":
-            for day in packet.days:
+            for day in cost_days:
                 try:
                     DatedCosts.load(cost_path, config.contract, (day,))
                 except BacktestError as error:

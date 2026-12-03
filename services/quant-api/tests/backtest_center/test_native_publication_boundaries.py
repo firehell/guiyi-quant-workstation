@@ -8,8 +8,8 @@ import pytest
 from app.backtest_center import selection
 from app.backtest_center.contracts import BacktestSelection
 from app.backtest_center.errors import BacktestError
-from app.backtest_center.native_plus import NativeRun, _published_payload
-from app.backtest_center.native_signal_bars import PUBLISHED_JOINT_WARMUP_POLICY, PublishedSignalBar
+from app.backtest_center.native_plus import NativeRun, _input_identity, _published_payload
+from app.backtest_center.native_signal_bars import PUBLISHED_JOINT_WARMUP_POLICY, PublishedSignalBar, execution_days
 from app.backtest_center.plus_inputs import Minute, NativeConfig, Session, SHANGHAI
 from app.backtest_center.rollover_native import NativeRollover
 from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
@@ -51,14 +51,17 @@ def test_same_receipt_warmup_is_ineligible_until_the_first_evaluation_signal_is_
     packet = SimpleNamespace(sessions=sessions, days={FIRST: None, NEXT: None}, minutes=minutes,
                              dataset_revision="revision", slice_hash="input")
     run = NativeRun(packet, config, "run", lambda *_: None, None, None)
+    assert run.engine_start == NEXT
+    assert run.execution_days == (NEXT,)
+    assert tuple(run.visited) == tuple(evaluation.minute_ends())
     run.owner = "owner"
     run.witness = SimpleNamespace(open_fill=None)
     seen = []
     decision = SimpleNamespace(state=MainState.FLAT, main_action=None)
 
-    def advance(state, payload, **_):
+    def advance(state, payload, *, account_as_of, **_):
         raw = payload.bar.bar
-        seen.append((raw.trading_day, raw.observation_eligible, payload.available_at))
+        seen.append((raw.trading_day, raw.observation_eligible, payload.available_at, account_as_of))
         return state, decision
 
     run.strategy = SimpleNamespace(advance=advance)
@@ -66,9 +69,25 @@ def test_same_receipt_warmup_is_ineligible_until_the_first_evaluation_signal_is_
     run.advance(evaluated.available_at - timedelta(microseconds=1), trading=False)
     assert not seen and not run.bars and not run.attempts
     run.advance(evaluated.available_at, trading=False)
-    assert seen == [(FIRST, False, evaluated.available_at), (NEXT, True, evaluated.available_at)]
+    assert seen == [(FIRST, False, evaluated.available_at, prior.start),
+                    (NEXT, True, evaluated.available_at, evaluation.start)]
     assert [bar["trading_day"] for bar in run.bars] == [NEXT.isoformat()]
     assert not run.attempts
+
+
+@pytest.mark.parametrize("frequency", ["1d", "1w"])
+def test_published_cost_scope_preserves_the_outgoing_close_day_and_input_identity(frequency):
+    switch = NEXT + timedelta(days=3)
+    packet = SimpleNamespace(days=dict.fromkeys((FIRST, NEXT, switch)), slice_hash="same physical input")
+    config = NativeConfig("FU2701", FIRST, NEXT, switch, Decimal("100000"), Decimal(1), 0, "historical",
+                          signal_frequency=frequency)
+
+    assert execution_days(config, packet) == (NEXT, switch)
+    assert execution_days(replace(config, signal_frequency="5m"), packet) == (FIRST, NEXT, switch)
+    full = SimpleNamespace(rows_sha256="same source", rows=packet.days)
+    scoped = SimpleNamespace(rows_sha256=full.rows_sha256, rows=dict.fromkeys((NEXT, switch)))
+    proofs = ({"receipt": "same receipt"},)
+    assert _input_identity(packet, full, proofs) != _input_identity(packet, scoped, proofs)
 
 
 @pytest.mark.parametrize("rollover", [False, True], ids=["single-contract", "rollover-leg"])

@@ -26,10 +26,12 @@ from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
 from .native_signal_bars import (
+    PUBLISHED_ACCOUNT_SCOPE,
     PUBLISHED_AVAILABILITY_POLICY,
     PUBLISHED_EXECUTION_POLICY,
     PUBLISHED_FREQUENCIES,
     PublishedSignalBar,
+    execution_days,
     intraday_endpoints,
     next_published_open,
     published_schedule,
@@ -239,6 +241,8 @@ def _input_identity(packet: InputSlice, costs: DatedCosts, signal_publications=(
     identity = {"market_slice": packet.slice_hash, "cost_rows": costs.rows_sha256}
     if signal_publications:
         identity["signal_publications"] = digest(signal_publications)
+        identity["native_account_scope"] = PUBLISHED_ACCOUNT_SCOPE
+        identity["dated_cost_trading_days"] = [day.isoformat() for day in costs.rows]
     return digest(identity)
 
 
@@ -304,7 +308,9 @@ class NativeRun(CheckedRun):
         self.pre_settlement_account: dict | None = None
         self.fills_hash = strategy_input_fingerprint({"run_id": run_id, "native_fills": []})
         self.account_as_of = packet.sessions[0].start
-        self.engine_start = next(day for day in packet.days if continuation is None or day > continuation.through)
+        self.execution_days = execution_days(config, packet)
+        self.execution_day_set = frozenset(self.execution_days)
+        self.engine_start = next(day for day in self.execution_days if continuation is None or day > continuation.through)
         self.visited = (stamp for stamp, row in packet.minutes.items() if row.session.day >= self.engine_start)
         self.executed_minutes = 0
         self.peak = config.initial_capital
@@ -367,9 +373,10 @@ class NativeRun(CheckedRun):
         env.data_proxy._data_source = self.cost_data_source
         self.rates = {
             day: parse_rates(env.data_proxy.get_futures_trading_parameters(self.contract, datetime.combine(day, datetime.min.time())))
-            for day in self.packet.days
+            for day in self.execution_days
         }
-        for day, facts in self.packet.days.items():
+        for day in self.execution_days:
+            facts = self.packet.days[day]
             settlement = env.data_proxy.get_settle_price(self.contract, datetime.combine(day, datetime.min.time()))
             if finite(settlement, positive=True) != facts.settlement:
                 raise BacktestError("PLUS_NATIVE_SETTLEMENT_PRICE_MISMATCH")
@@ -407,6 +414,8 @@ class NativeRun(CheckedRun):
         if self.publication_signals:
             snapshot.update(signal_publications_sha256=digest((self.config.signal_publications,)),
                             signal_execution_policy=PUBLISHED_EXECUTION_POLICY,
+                            native_account_scope=PUBLISHED_ACCOUNT_SCOPE,
+                            native_account_trading_days=self.evaluation_days,
                             signal_warmup_scopes=sorted({item.proof_scope for item in self.signal_warmup}))
         if self.execution_identity is not None:
             snapshot["continuation_policy"] = INCREMENTAL_VERSION
@@ -443,8 +452,10 @@ class NativeRun(CheckedRun):
             return
         self.pending = None
         eligible = payload.bar.bar.observation_eligible
-        if eligible and self.publication_signals and self.signal_warmup:
-            self.seed_published_warmup(payload.available_at)
+        if eligible and self.publication_signals:
+            if self.signal_warmup:
+                self.seed_published_warmup(payload.available_at)
+            self.account_as_of = max(self.account_as_of, self.initial_session)
         position = Decimal(self.witness.open_fill is not None)
         self.state, decision = self.strategy.advance(
             self.state, payload, scope_id=self.execution_identity or self.run_id,
@@ -704,7 +715,7 @@ class NativeRun(CheckedRun):
             not self.started or next(self.visited, None) is not None or self.rows or self.outstanding is not None
             or self.awaiting_submission is not None
             or [row["trading_day"] for row in self.equity] != self.evaluation_days
-            or [row["trading_day"] for row in self.settlements] != [day.isoformat() for day in self.packet.days]
+            or [row["trading_day"] for row in self.settlements] != [day.isoformat() for day in self.execution_days]
         ):
             raise BacktestError("PLUS_NATIVE_EXECUTION_TRACE_INCOMPLETE")
         if self.pending is not None:
@@ -761,6 +772,9 @@ class NativeRun(CheckedRun):
                 "decision_policy": self.strategy.decision_policy, "strategy_hints": self.hints,
             },
         }
+        if self.publication_signals:
+            output["report"].update(native_analysis_scope="evaluation_only",
+                                    native_execution_minute_count=self.executed_minutes)
         if self.continuation is not None:
             increment = self.continuation.public(self.packet)
             if self.executed_minutes != increment["executed_minutes"]:
@@ -779,7 +793,7 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
         raise BacktestError("STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
     native = replace(NativeConfig.from_effective(config), signal_publications=tuple(signal_publications))
     packet = preflight(native, bundle)
-    costs = DatedCosts.load(cost_profile, native.contract, packet.days)
+    costs = DatedCosts.load(cost_profile, native.contract, execution_days(native, packet))
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision
         or expected_snapshot.get("input_sha256") != _input_identity(packet, costs, native.signal_publications)

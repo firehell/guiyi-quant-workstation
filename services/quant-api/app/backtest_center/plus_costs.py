@@ -26,28 +26,28 @@ REVIEWED_COSTS = {
         "shfe_rb_hc_20261030_20261202_dated_terms_v1",
     )),
     **dict.fromkeys(("BU2701", "RU2701"), (
-        "bu-ru-20261030-20261201", "f05d5851df59f30301dace530d0f34e56de892cbbb73ac388c4a939d4dc8c940",
-        "shfe_bu_ru_20261030_20261201_dated_terms_v1",
+        "bu-ru-20261030-20261202", "0cc6254cc2b06054cbb5bbd45926f926d4dcb33270a9e0868f47e00cd0340587",
+        "shfe_bu_ru_20261030_20261202_dated_terms_v1",
     )),
     **dict.fromkeys(("AL2701", "ZN2701", "CU2701"), (
-        "al-zn-cu-20261030-20261201", "32574d7411a6597ea5960bc08e3da42396dac79daf06abd2d27e86b9af8c9e8e",
-        "shfe_al_zn_cu_20261030_20261201_dated_terms_v1",
+        "al-zn-cu-20261030-20261202", "40e22309d01c749df5d1ae7a6e0ba55043a138de2ba7848088abcd0d9b54f5e9",
+        "shfe_al_zn_cu_20261030_20261202_dated_terms_v1",
     )),
     **dict.fromkeys(("NI2701", "SN2701"), (
-        "ni-sn-20261030-20261201", "5692b7e230820fc957e2670f9d54c2a33f8e62bfe185d5dcb15bef4271457b6c",
-        "shfe_ni_sn_20261030_20261201_dated_terms_v1",
+        "ni-sn-20261030-20261202", "d593cf9ae4194b974ca8c173b1c0ff7dcc893831b69d67b12ee0ce7760403877",
+        "shfe_ni_sn_20261030_20261202_dated_terms_v1",
     )),
     **dict.fromkeys(("AU2702", "AG2702"), (
-        "au-ag-20261030-20261201", "8f39a755aec6269c89f382abc06636430854d039a22894e4e62f4826d843ca20",
-        "shfe_au_ag_20261030_20261201_dated_terms_v1",
+        "au-ag-20261030-20261202", "c2451b8d53a870221cdd68c9037b1435830bb95a2274a7e7bf599eaef50ab6e3",
+        "shfe_au_ag_20261030_20261202_dated_terms_v1",
     )),
     "SC2701": ("sc-20261030-20261201", "d67e54386545f16ac401c7063bb4e89bc1b47580ab12a1c8302290570332d836",
                "ine_sc_20261030_20261201_dated_terms_v1"),
     "EC2701": ("ec-20261028-20261201", "045611869a195ba9401048f23e4c7ca662203d7cca53fcf9c23c8ae66a4ae490",
                "ine_ec_20261028_20261201_dated_terms_v1"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
-        "ao-pb-ss-20261030-20261201", "fb652a9843ee0cd36905d27536231850244e2f8840f785bd0a02bd363ee96f42",
-        "shfe_ao_pb_ss_20261030_20261201_dated_terms_v1",
+        "ao-pb-ss-20261030-20261202", "c14d79660ed4bf5c0630b5daea5e6ef9aa4c7853ee4f57aa623cb72a1c384842",
+        "shfe_ao_pb_ss_20261030_20261202_dated_terms_v1",
     )),
 }
 POINT_IN_TIME_EVIDENCE = (

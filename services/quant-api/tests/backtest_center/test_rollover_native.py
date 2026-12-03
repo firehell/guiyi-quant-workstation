@@ -7,6 +7,7 @@ import pytest
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_plus import NativeRun
 from app.backtest_center.rollover_native import NativeRollover
+from app.backtest_center import rollover_trial
 from guiyi_quant.newow.product_contracts import ActionKind
 
 
@@ -85,3 +86,26 @@ def test_handoff_drains_prior_signal_before_moving_account_clock(eligible):
     run._release_roll(successor, switch)
     assert consumed == [(switch, eligible, warmup_clock)]
     assert successor.account_as_of == switch and successor.pending is None
+
+
+def test_published_native_clock_includes_only_contracts_executing_that_day(monkeypatch):
+    _, switch, _ = _engine()
+    before, after, reentry = (
+        switch - timedelta(days=3), switch + timedelta(days=1), switch + timedelta(days=2),
+    )
+    old, new = (SimpleNamespace(order_book_id=code) for code in ("FU2606", "FU2609"))
+    monkeypatch.setattr(rollover_trial, "DatedCostDataSource", lambda _, costs: costs)
+    base = SimpleNamespace(get_trading_minutes_for=lambda instrument, day: (instrument.order_book_id, day))
+    terms = {old.order_book_id: SimpleNamespace(rows=dict.fromkeys((before, switch, reentry))),
+             new.order_book_id: SimpleNamespace(rows=dict.fromkeys((switch, after, reentry)))}
+    router = rollover_trial._Terms(base, terms, scope_trading_clock=True)
+
+    assert router.get_trading_minutes_for(new, before) is None
+    assert router.get_trading_minutes_for(old, before) == (old.order_book_id, before)
+    assert router.get_trading_minutes_for(old, after) is None
+    for day in (switch, reentry):
+        assert router.get_trading_minutes_for(old, day) == (old.order_book_id, day)
+        assert router.get_trading_minutes_for(new, day) == (new.order_book_id, day)
+
+    intraday_router = rollover_trial._Terms(base, terms)
+    assert intraday_router.get_trading_minutes_for(new, before) == (new.order_book_id, before)

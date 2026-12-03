@@ -103,6 +103,11 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("AO2701", date(2026, 12, 1), "0.11", "0.11"),
     ("PB2701", date(2026, 12, 1), "0.11", "0.11"),
     ("SS2701", date(2026, 11, 30), "0.07", "0.1"),
+    ("BU2701", date(2026, 12, 2), "0.16", "0.16"),
+    ("CU2701", date(2026, 12, 2), "0.11", "0.11"),
+    ("NI2701", date(2026, 12, 2), "0.12", "0.12"),
+    ("AG2702", date(2026, 12, 2), "0.22", "0.22"),
+    ("SS2701", date(2026, 12, 2), "0.1", "0.1"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -135,7 +140,7 @@ def test_separately_proven_market_order_bound_does_not_hide_provider_conflict():
     assert plus_costs._one_lot_admitted(row, market_order, "AO2701", day)
     assert not plus_costs._one_lot_admitted(row, None, "AO2701", day)
     assert not plus_costs._one_lot_admitted(row, market_order, "AU2702", day)
-    assert not plus_costs._one_lot_admitted(row, market_order, "AO2701", date(2026, 12, 2))
+    assert not plus_costs._one_lot_admitted(row, market_order, "AO2701", date(2026, 12, 3))
     assert not plus_costs._one_lot_admitted({**row, "min_order_quantity": "2"}, market_order, "AO2701", day)
 
 

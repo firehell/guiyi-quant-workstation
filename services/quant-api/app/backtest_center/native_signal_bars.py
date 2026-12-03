@@ -10,7 +10,7 @@ from app.market_data.aggregation import AggregationError, SessionWindow, expecte
 from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
 
 from .errors import BacktestError
-from .plus_inputs import MINUTE, InputSlice, Session
+from .plus_inputs import MINUTE, InputSlice, NativeConfig, Session
 
 
 def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozenset[datetime]:
@@ -28,8 +28,17 @@ PUBLISHED_AVAILABILITY_POLICY = "historical_physical_archive_readback_v1"
 PUBLISHED_WARMUP_POLICY = "pre_activation_canonical_archive_readback_v1"
 PUBLISHED_JOINT_WARMUP_POLICY = "first_evaluation_partition_warmup_readback_v1"
 PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v1"
+PUBLISHED_ACCOUNT_SCOPE = "evaluation_trading_days_v1"
 _SHA = re.compile(r"[a-f0-9]{64}")
 _DECIMAL_FIELDS = ("open", "high", "low", "close", "volume", "turnover", "open_interest")
+
+
+def execution_days(config: NativeConfig, packet: InputSlice) -> tuple[date, ...]:
+    if config.signal_frequency in PUBLISHED_FREQUENCIES:
+        # Archived physical bars warm the strategy. The flat native account
+        # starts at evaluation, including an outgoing leg's close-only day.
+        return tuple(day for day in packet.days if day >= config.start)
+    return tuple(packet.days)
 
 
 class SignalPublicationBlocked(BacktestError):

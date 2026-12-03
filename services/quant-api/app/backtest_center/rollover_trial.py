@@ -10,6 +10,7 @@ from .codec import digest
 from .errors import BacktestError
 from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
+from .native_signal_bars import PUBLISHED_FREQUENCIES
 from .plus_costs import DatedCostDataSource
 from .plus_inputs import MINUTE, finite, local, native_trading_hours
 from .plus_reconcile import AccountWitness, ZERO, money, text
@@ -44,12 +45,22 @@ def settlement_attribution(marks, fills, previous_positions, *, multiplier: int 
 
 
 class _Terms:
-    def __init__(self, base, costs):
+    def __init__(self, base, costs, *, scope_trading_clock=False):
         self.base = base
         self.routes = {code: DatedCostDataSource(base, profile) for code, profile in costs.items()}
+        self.trading_days = {code: frozenset(profile.rows) for code, profile in costs.items()} if scope_trading_clock else {}
 
     def get_futures_trading_parameters(self, instrument, at):
         return self.routes[instrument.order_book_id].get_futures_trading_parameters(instrument, at)
+
+    def get_trading_minutes_for(self, instrument, trading_date):
+        # Plus unions every subscribed future's minutes. A contract whose
+        # strategy is still warming up must contribute no account callbacks.
+        day = trading_date.date() if isinstance(trading_date, datetime) else trading_date
+        days = self.trading_days.get(instrument.order_book_id)
+        if days is not None and day not in days:
+            return None
+        return self.base.get_trading_minutes_for(instrument, trading_date)
 
     def __getattr__(self, name):
         return getattr(self.base, name)
@@ -69,7 +80,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
              and isinstance(env.data_source, BundleDataSource) and not env.rqdatac_init
              and env.config.mod.sys_simulation.matching_type is MATCHING_TYPE.NEXT_BAR_OPEN,
              "ROLLOVER_NATIVE_ENGINE_UNVERIFIED")
-    run.router = _Terms(env.data_source, terms)
+    run.router = _Terms(env.data_source, terms,
+                        scope_trading_clock=run.config.signal_frequency in PUBLISHED_FREQUENCIES)
     env.set_data_source(run.router)
     env.data_proxy._data_source = run.router
     run.board = SubmissionPrice(env.price_board)
@@ -84,7 +96,7 @@ def init_account(run, legs, terms, *, allow_expiry=False):
         _require(ins is not None and ins.order_book_id == code and ins.type is INSTRUMENT_TYPE.FUTURE
                  and ins.market is MARKET.CN and ins.exchange == spec.exchange
                  and ins.underlying_symbol == leg.config.product.upper()
-                 and ins.listed_date.date() <= leg.engine_start
+                 and ins.listed_date.date() <= next(iter(leg.packet.days))
                  and last <= ins.de_listed_date.date() and (allow_expiry or last < ins.de_listed_date.date()),
                  "ROLLOVER_CONTRACT_IDENTITY_UNVERIFIED")
         _require(tuple((window.start, window.end) for window in ins.trading_hours) == native_trading_hours(code),
@@ -101,7 +113,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
                  "PLUS_INPUT_PRICE_OFF_TICK_GRID")
         leg.witness = AccountWitness(leg.config.initial_capital, code, leg.multiplier)
         leg.rates = {}
-        for day, facts in leg.packet.days.items():
+        for day in leg.execution_days:
+            facts = leg.packet.days[day]
             query_at = datetime.combine(day, datetime.min.time())
             leg.rates[day] = parse_rates(env.data_proxy.get_futures_trading_parameters(code, query_at))
             _require(finite(env.data_proxy.get_settle_price(code, query_at), positive=True) == facts.settlement,

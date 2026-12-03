@@ -13,7 +13,7 @@ from .codec import digest
 from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun
 from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
-from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
+from .native_signal_bars import PUBLISHED_ACCOUNT_SCOPE, PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES, execution_days
 from .native_strategy import strategy_for
 from .plus_costs import DatedCosts
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
@@ -78,7 +78,8 @@ class NativeRollover(CheckedRun):
                 _require(day not in sessions or sessions[day] == windows, "ROLLOVER_NATIVE_INPUT_CLOCK_MISMATCH")
                 sessions[day] = windows
         self.packet = replace(self.legs[0].packet, days=dict(sorted(days.items())))
-        self.engine_start = next(iter(self.packet.days))
+        self.execution_days = tuple(sorted({day for leg in self.legs for day in leg.execution_days}))
+        self.engine_start = self.execution_days[0]
         _require(self.engine_start == self.legs[0].engine_start, "ROLLOVER_NATIVE_INPUT_CLOCK_MISMATCH")
         self.initial_session = self.legs[0].initial_session
         mapping = {item["trading_day"]: item for item in rank1_proof}
@@ -205,7 +206,7 @@ class NativeRollover(CheckedRun):
                      and active.witness.open_fill is None, "ROLLOVER_HANDOFF_INVALID")
             self._release_roll(expected, datetime.fromisoformat(self.rollovers[self.active]["switch_at"]))
         for leg in self.legs:
-            if day in leg.packet.days:
+            if day in leg.execution_day_set:
                 leg.handle_bar(context, bars)
         if expected.index == self.active:
             return
@@ -239,13 +240,13 @@ class NativeRollover(CheckedRun):
         _require(clock.date() == day and clock.time() >= time(15), "PLUS_NATIVE_SETTLEMENT_CLOCK_MISMATCH")
         _require(day != leg.expiry or leg.witness.open_fill is None, "ROLLOVER_INTERRUPTED")
         for item in self.legs:
-            if day in item.packet.days:
+            if day in item.execution_day_set:
                 item.settle_signal_clock(clock)
         facts = leg.packet.days[day]
         self.before_settlement, _ = leg.witness.account(self.account, day, facts.last_close,
                                                          leg.rates[day]["margin"], settled=False)
         for item in self.legs:
-            if day in item.packet.days:
+            if day in item.execution_day_set:
                 self.router.routes[item.contract].begin_settlement(day, item.instrument)
 
     def post_settlement(self, _):
@@ -309,7 +310,7 @@ class NativeRollover(CheckedRun):
     def result(self, native):
         days = [day.isoformat() for day in self.days]
         _require(self.started and self.active == len(self.legs) - 1
-                 and list(self.native_daily_equity) == [day.isoformat() for day in self.packet.days]
+                 and list(self.native_daily_equity) == [day.isoformat() for day in self.execution_days]
                  and days == [row["trading_day"] for row in self.equity]
                  and self.before_settlement is None and all(
                      next(leg.visited, None) is None and not leg.rows and leg.outstanding is None
@@ -328,7 +329,7 @@ class NativeRollover(CheckedRun):
         trades = sorted((row for leg in self.legs for row in leg.witness.trades), key=lambda row: row["entry_at"])
         attempts = sorted((row for leg in self.legs for row in leg.attempts), key=lambda row: row["signal_available_at"])
         bars_by_key = {(row["at"], row["contract"]): row for leg in self.legs for row in leg.bars}
-        return {
+        output = {
             "summary": {"metrics": metrics(self.equity, trades, self.config.initial_capital),
                         "sample_type": self.config.sample_type, "qualification": "TRIAL", "currency": "CNY",
                         "cost_basis": MONEY_POLICY, "contract": self.config.contract,
@@ -356,6 +357,12 @@ class NativeRollover(CheckedRun):
                 "strategy_hints": [hint for leg in self.legs for hint in leg.hints],
             },
         }
+        if self.config.signal_frequency in PUBLISHED_FREQUENCIES:
+            output["report"].update(
+                native_analysis_scope="evaluation_only",
+                native_execution_minute_count_by_leg=[leg.executed_minutes for leg in self.legs],
+            )
+        return output
 
 
 def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None,
@@ -384,14 +391,15 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                  and leg.end == end,
                  "ROLLOVER_INPUT_CONTRACT_MISMATCH")
         packet = preflight(leg, bundle)
-        costs = DatedCosts.load(cost_profile, leg.contract, packet.days)
+        cost_days = execution_days(leg, packet)
+        costs = DatedCosts.load(cost_profile, leg.contract, cost_days)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
         files.update(packet.snapshot()["data_files"])
         files[f"{leg.contract}.dated_cost_profile.json"] = costs.artifact_sha256
         specs.append((leg, packet, costs))
-        days_by_contract.setdefault(leg.contract, set()).update(packet.days)
+        days_by_contract.setdefault(leg.contract, set()).update(cost_days)
     first = specs[0][1]
     _require(all(packet.dataset_revision == first.dataset_revision and packet.compatibility == first.compatibility
                  for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
@@ -408,5 +416,10 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                     evaluation_trading_days=[row["trading_day"] for row in rank1_proof])
     if published:
         snapshot.update(signal_publications_sha256=digest(signal_publications),
-                        signal_execution_policy=PUBLISHED_EXECUTION_POLICY)
+                        signal_execution_policy=PUBLISHED_EXECUTION_POLICY,
+                        native_account_scope=PUBLISHED_ACCOUNT_SCOPE,
+                        native_account_trading_days=snapshot["evaluation_trading_days"],
+                        native_account_trading_days_by_contract={
+                            code: [day.isoformat() for day in sorted(days)] for code, days in days_by_contract.items()
+                        })
     return run_engine(NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit))
