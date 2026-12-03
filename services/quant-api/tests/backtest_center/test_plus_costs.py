@@ -123,6 +123,12 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("FG2701", date(2026, 12, 1), "0.09", "0.09"),
     ("MA2701", date(2026, 12, 1), "0.09", "0.09"),
     ("TA2701", date(2026, 12, 1), "0.09", "0.09"),
+    ("OI2701", date(2026, 12, 1), "0.07", "0.07"),
+    ("RM2701", date(2026, 12, 1), "0.07", "0.07"),
+    ("SA2701", date(2026, 12, 1), "0.08", "0.08"),
+    ("SM2701", date(2026, 10, 28), "0.07", "0.07"),
+    ("SM2701", date(2026, 12, 1), "0.07", "0.07"),
+    ("SR2701", date(2026, 12, 1), "0.06", "0.06"),
     ("LH2701", date(2026, 11, 23), "0.1", "0.11"),
     ("LH2701", date(2026, 11, 24), "0.11", "0.1"),
     ("PG2612", date(2026, 11, 19), "0.11", "0.11"),
@@ -199,6 +205,11 @@ def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today
     ("FG2701", "2.0", "2.0"),
     ("MA2701", "0.0001", "0.0001"),
     ("TA2701", "3.0", "0.0"),
+    ("OI2701", "2.0", "2.0"),
+    ("RM2701", "1.5", "0.0"),
+    ("SA2701", "0.0001", "0.0001"),
+    ("SM2701", "2.0", "0.0"),
+    ("SR2701", "2.0", "0.0"),
 ])
 def test_zhengzhou_dated_terms_keep_order_limits_and_close_today_fees(contract, ordinary, close_today):
     day = date(2026, 12, 1)
