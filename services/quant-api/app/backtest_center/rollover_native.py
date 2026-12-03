@@ -318,8 +318,7 @@ class NativeRollover(CheckedRun):
                      and leg.awaiting_submission is None for leg in self.legs
                  ), "ROLLOVER_NATIVE_EXECUTION_TRACE_INCOMPLETE")
         for leg in self.legs:
-            if leg.pending is not None:
-                leg.advance(leg.pending.available_at, trading=False)
+            leg.finish_signals()
         for roll in self.rollovers:
             _require(roll["old_flat_at"] is not None, "ROLLOVER_NATIVE_EXECUTION_TRACE_INCOMPLETE")
             roll["outcome"] = "REOPENED" if roll["new_entry"] else "FLAT"

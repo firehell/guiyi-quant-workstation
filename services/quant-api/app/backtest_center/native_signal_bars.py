@@ -33,7 +33,7 @@ PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY = "first_evaluation_maintained_weekly_
 WEEKLY_MAINTENANCE_READBACK = "reviewed_physical_weekly_maintenance_readback_v1"
 LEGACY_DAILY_READBACK = "reviewed_legacy_daily_after_market_readback_v1"
 LEGACY_WEEKLY_READBACK = "reviewed_legacy_weekly_after_market_readback_v1"
-PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v1"
+PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v2"
 PUBLISHED_ACCOUNT_SCOPE = "evaluation_trading_days_v1"
 EXECUTION_MINUTE_PROOF = "same_receipt_physical_execution_minutes_v1"
 _SHA = re.compile(r"[a-f0-9]{64}")
@@ -212,9 +212,10 @@ def published_schedule(
             first_evaluation = item
         if (any(day not in sessions or day in covered_days or not minutes[day] for day in days)
                 or sessions[bar.trading_day].end != bar.bar_end
-                or previous is not None and previous.bar.bar_end >= bar.bar_end
-                or previous is not None and not previous.warmup_only and previous.available_at >= bar.bar_end):
+                or previous is not None and previous.bar.bar_end >= bar.bar_end):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
+        if previous is not None and not previous.warmup_only and previous.available_at >= item.available_at:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_ORDER_INVALID", bar.trading_day)
         expected = (bar.trading_day,) if frequency == "1d" else tuple(
             day for day in sessions if _week(day) == _week(bar.trading_day)
         )

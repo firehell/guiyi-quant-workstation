@@ -65,6 +65,8 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH: '盘后 K 线与原生执行分钟的物理合约行情无法对账。',
   PLUS_SIGNAL_EXECUTION_MINUTE_EVIDENCE_MISMATCH: '归档的物理分钟与回测所用的原生分钟不一致。',
   PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH: '盘后 K 线的交易日或完整周范围与已核对的回测时段不一致。',
+  PLUS_SIGNAL_PUBLICATION_ORDER_INVALID: '盘后凭证的读回顺序与 K 线顺序不一致，无法按当时可知的信息回放。',
+  PLUS_SIGNAL_PUBLICATION_EXECUTION_CONFLICT: '前一个盘后信号尚待提交，已有新的可执行动作，本次回测已中止。',
   BACKTEST_WEEKLY_NO_CLOSED_PERIOD: '所选评价区间没有一根已收盘周线可用于回测，请调整起止日期。',
   PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING: 'Plus 数据无法覆盖预热或评价窗口。',
   PLUS_INPUT_PRICE_OFF_TICK_GRID: '原生分钟价格与当日交易所最小变动价位不符。',

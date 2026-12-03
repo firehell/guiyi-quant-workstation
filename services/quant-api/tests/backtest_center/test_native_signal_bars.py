@@ -1,3 +1,4 @@
+from collections import deque
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -13,7 +14,7 @@ import pytest
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import RunConfig, guided_choices
-from app.backtest_center.native_plus import _bar_input, _candidate, _published_payload
+from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate, _published_payload
 from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
@@ -259,6 +260,46 @@ def test_late_legacy_terminal_daily_readback_cannot_create_an_in_window_order():
     assert schedule[first.end].legacy_daily_readback and schedule[terminal.end].legacy_daily_readback
     assert next_published_open(sessions, schedule[first.end].available_at, 0) == next_open + timedelta(minutes=1)
     assert next_published_open(sessions, schedule[terminal.end].available_at, 0) is None
+
+
+def test_late_daily_publications_remain_ordered_across_multiple_completed_bars():
+    opening = datetime(2026, 11, 9, 1, tzinfo=UTC)
+    sessions = tuple(Session(start.date(), start, start + timedelta(minutes=4))
+                     for start in (opening + timedelta(days=offset) for offset in range(3)))
+    first, second, third = sessions
+    packet = SimpleNamespace(sessions=sessions, minutes={
+        at: Minute(at, session, *([Decimal(2000)] * 4), 1, Decimal(2000), 3)
+        for session in sessions for at in session.minute_ends()
+    })
+    times = (second.end + timedelta(hours=1), second.end + timedelta(hours=3), third.end + timedelta(hours=2))
+    proofs = tuple(dated_proof(replace(daily_bar(session), volume=Decimal(4)), at, (session.day,))
+                   for session, at in zip(sessions, times, strict=True))
+    schedule = published_schedule(packet, "1d", proofs, third.day, activation_start=first.day)
+    pending = tuple(SimpleNamespace(available_at=item.available_at) for item in schedule.values())
+    runner = NativeRun.__new__(NativeRun)
+    runner.pending = None
+    runner.pending_publications = deque(pending)
+    observed = []
+
+    def advance(at, *, trading):
+        observed.append((runner.pending, at, trading))
+        runner.pending = None
+
+    runner.advance = advance
+    runner.advance_publications(second.end)
+    assert not observed
+    callback = next_published_open(sessions, times[0], 0)
+    assert callback == next_published_open(sessions, times[1], 0) == third.start + timedelta(minutes=1)
+    runner.advance_publications(callback)
+    assert observed == [(pending[0], callback, True), (pending[1], callback, True)]
+    runner.finish_signals()
+    assert observed[-1] == (pending[2], times[2], False)
+    assert not runner.pending_publications and runner.pending is None
+
+    reversed_readback = dict(proofs[1], available_at=(times[0] - timedelta(minutes=1)).isoformat())
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_ORDER_INVALID") as rejected:
+        published_schedule(packet, "1d", (proofs[0], reversed_readback, proofs[2]), third.day)
+    assert rejected.value.trading_day == second.day
 
 
 def test_weekly_calendar_excludes_unfinished_and_leading_partial_weeks():

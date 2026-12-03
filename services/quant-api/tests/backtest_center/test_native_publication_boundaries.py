@@ -107,8 +107,8 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
     packet = SimpleNamespace(sessions=sessions, days=days, minutes=minutes, dataset_revision="revision", slice_hash="input")
     run = NativeRun(packet, config, "run", lambda *_: None, None, None)
     run.owner = "owner"
-    run.pending = _published_payload(source, day_session, "revision", config, run.owner)
-    pending = run.pending
+    pending = _published_payload(source, day_session, "revision", config, run.owner)
+    run.pending_publications.append(pending)
     run.env = SimpleNamespace(calendar_dt=close(FIRST) + timedelta(minutes=2),
                               trading_dt=close(FIRST), get_account=lambda _: object())
     run.witness = SimpleNamespace(open_fill=None, account=lambda *_a, **_k: ({}, None))
@@ -134,7 +134,8 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
     else:
         run.pre_settlement(None)
 
-    assert run.pending is pending
+    assert tuple(run.pending_publications) == (pending,)
+    assert run.pending is None
     assert run.awaiting_submission is None
     assert not submitted
     opening = night.start + timedelta(minutes=1)
@@ -143,7 +144,48 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
     native_bar = SimpleNamespace(datetime=opening, open=PRICE, high=PRICE, low=PRICE, close=PRICE, volume=1)
     run.handle_bar(None, {run.contract: native_bar})
     assert submitted == [(ActionKind.BUILD, pending, opening, NEXT.isoformat())]
+    assert not run.pending_publications
     assert run.pending is None and run.awaiting_submission is None
+
+
+@pytest.mark.parametrize(("earlier_action", "later_action", "position", "later_reason"), [
+    (ActionKind.BUILD, ActionKind.CLEAR, None, "NO_CONFIRMED_POSITION"),
+    (ActionKind.CLEAR, ActionKind.BUILD, object(), "POSITION_ALREADY_LONG"),
+])
+def test_late_opposing_signal_cannot_submit_the_old_action(earlier_action, later_action, position, later_reason):
+    last_day = NEXT + timedelta(days=3)
+    sessions = tuple(Session(day, close(day) - timedelta(minutes=3), close(day))
+                     for day in (FIRST, NEXT, last_day))
+    first, second, last = sessions
+    earlier = replace(published_bar((first,)), available_at=second.end + timedelta(minutes=1))
+    later = replace(published_bar((second,)), available_at=second.end + timedelta(minutes=2))
+    final = published_bar((last,))
+    minutes = {at: Minute(at, session, PRICE, PRICE, PRICE, PRICE, 1, PRICE, 3)
+               for session in sessions for at in session.minute_ends()}
+    packet = SimpleNamespace(sessions=sessions, days=dict.fromkeys(s.day for s in sessions), minutes=minutes,
+                             dataset_revision="revision", slice_hash="input")
+    config = NativeConfig(
+        "FU2701", FIRST - timedelta(days=3), FIRST, last_day, Decimal("100000"), Decimal(1), 0, "historical",
+        signal_frequency="1d", signal_publications=(earlier.proof(), later.proof(), final.proof()),
+    )
+    run = NativeRun(packet, config, "run", lambda *_: None, None, None)
+    run.owner = "owner"
+    run.witness = SimpleNamespace(open_fill=position)
+    run.pending_publications.extend((
+        _published_payload(earlier, first, "revision", config, run.owner),
+        _published_payload(later, second, "revision", config, run.owner),
+    ))
+    decisions = iter((
+        SimpleNamespace(state=MainState.BUILD, main_action=earlier_action, reason=earlier_action.value,
+                        decision_id="earlier", input_ref="input", formula_versions=(), profiles=(), execution_candidate=True),
+        SimpleNamespace(state=MainState.BUILD, main_action=later_action, reason=later_reason,
+                        decision_id="later", input_ref="input", formula_versions=(), profiles=(), execution_candidate=False),
+    ))
+    run.strategy = SimpleNamespace(advance=lambda state, *_args, **_kwargs: (state, next(decisions)))
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EXECUTION_CONFLICT"):
+        run.advance_publications(last.start + timedelta(minutes=1))
+    assert [attempt["signal_id"] for attempt in run.attempts] == ["earlier", "later"]
+    assert not run.fills
 
 
 def test_published_future_intent_survives_settlement_but_live_or_overdue_orders_fail():

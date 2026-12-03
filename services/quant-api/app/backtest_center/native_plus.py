@@ -1,6 +1,7 @@
 """Native one-lot execution for an admitted physical contract."""
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
@@ -315,6 +316,7 @@ class NativeRun(CheckedRun):
             self.signal_ends = intraday_endpoints(packet.sessions, frequency)
         self.rows: list[Minute] = []
         self.pending: CompletedMarketPayload | None = None
+        self.pending_publications: deque[CompletedMarketPayload] = deque()
         self.outstanding: tuple[object, dict] | None = None
         self.awaiting_submission: tuple[ActionKind, CompletedMarketPayload, datetime, dict] | None = None
         self.fills: list[dict] = []
@@ -464,6 +466,18 @@ class NativeRun(CheckedRun):
             )
             self.advance(prefix_available_at, trading=False)
 
+    def advance_publications(self, at: datetime | None) -> None:
+        while self.pending_publications and (at is None or self.pending_publications[0].available_at <= at):
+            payload = self.pending_publications.popleft()
+            self.pending = payload
+            self.advance(payload.available_at if at is None else at, trading=at is not None)
+
+    def finish_signals(self) -> None:
+        # Late terminal publications still enter analysis at their own clock.
+        self.advance_publications(None)
+        if self.pending is not None:
+            self.advance(self.pending.available_at, trading=False)
+
     def advance(self, at: datetime, *, trading: bool) -> None:
         payload = self.pending
         if payload is None or payload.available_at > at:
@@ -523,6 +537,13 @@ class NativeRun(CheckedRun):
         self.markers.append({"at": local(bar.bar_end).isoformat(), "kind": decision.main_action.value,
                              "price": text(bar.close), "label": decision.main_action.value,
                              "signal_id": decision.decision_id, "contract": self.contract})
+        if self.publication_signals and self.awaiting_submission is not None:
+            queued_action = self.awaiting_submission[0]
+            opposing_position_action = (
+                decision.main_action != queued_action and reason in {"NO_CONFIRMED_POSITION", "POSITION_ALREADY_LONG"}
+            )
+            if decision.execution_candidate or opposing_position_action:
+                raise BacktestError("PLUS_SIGNAL_PUBLICATION_EXECUTION_CONFLICT")
         if not decision.execution_candidate:
             return
         if opening is None:
@@ -650,7 +671,10 @@ class NativeRun(CheckedRun):
             else:
                 attempt["reason"] = attempt.get("candidate_guard", "NATIVE_" + order.status.name)
             self.outstanding = None
-        self.advance(at, trading=True)
+        if self.publication_signals:
+            self.advance_publications(at)
+        else:
+            self.advance(at, trading=True)
         if self.awaiting_submission is not None:
             action, payload, opening, attempt = self.awaiting_submission
             if at > opening:
@@ -661,9 +685,9 @@ class NativeRun(CheckedRun):
         revision = self.execution_identity or self.packet.dataset_revision
         if self.publication_signals:
             if at in self.signal_ends:
-                if self.pending is not None:
-                    raise BacktestError("PLUS_SIGNAL_PUBLICATION_ORDER_INVALID")
-                self.pending = _published_payload(self.published[at], source.session, revision, self.config, self.owner)
+                self.pending_publications.append(
+                    _published_payload(self.published[at], source.session, revision, self.config, self.owner)
+                )
             return
         self.rows.append(source)
         if at in self.signal_ends:
@@ -725,8 +749,7 @@ class NativeRun(CheckedRun):
             # benchmark during init using the suffix dates.
             self.env.config.base.start_date = next(iter(self.packet.days))
             self.env.mod_dict["sys_analyser"].generate_benchmark_daily_returns_and_portfolio(event)
-        if self.pending is not None:
-            self.advance(self.pending.available_at, trading=False)
+        self.finish_signals()
         if not self.publication_signals and next(reversed(self.packet.days)) != self.expiry:
             self.native_checkpoint = capture_native(self)
 
@@ -738,10 +761,7 @@ class NativeRun(CheckedRun):
             or [row["trading_day"] for row in self.settlements] != [day.isoformat() for day in self.execution_days]
         ):
             raise BacktestError("PLUS_NATIVE_EXECUTION_TRACE_INCOMPLETE")
-        if self.pending is not None:
-            # The final completed bar may become available after the 15:00 settlement callback.
-            # Its signal is still available for analysis, with no eligible execution candidate.
-            self.advance(self.pending.available_at, trading=False)
+        self.finish_signals()
         analysis = native.get("sys_analyser") if isinstance(native, dict) else None
         if not isinstance(analysis, dict) or "portfolio" not in analysis or "trades" not in analysis:
             raise BacktestError("PLUS_NATIVE_ANALYSER_OUTPUT_MISSING")
