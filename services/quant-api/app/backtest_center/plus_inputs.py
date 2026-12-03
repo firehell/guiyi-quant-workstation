@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
 from .plus_costs import RESEARCH_PROFILE
-from .native_products import GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
+from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -190,7 +190,9 @@ def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     product = contract.rstrip("0123456789")
     if product == "UR":
         return DAY_SESSIONS
-    if product in {"FU", "RB", "HC", "BU", "RU", "I"}:
+    if spec := GUIDED_PRODUCTS.get(product.lower()):
+        return ((time(21), spec.night_close), *DAY_SESSIONS)
+    if product == "I":
         return NIGHT_AND_DAY_SESSIONS
     raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
 
@@ -209,9 +211,22 @@ def _sessions(day: date, previous: date, windows=NIGHT_AND_DAY_SESSIONS) -> tupl
             if next_weekday != day:
                 continue
             calendar_day = previous
+        closing_day = calendar_day + timedelta(days=closing < opening)
         result.append(Session(day, datetime.combine(calendar_day, opening, clock),
-                              datetime.combine(calendar_day, closing, clock)))
+                              datetime.combine(closing_day, closing, clock)))
     return tuple(result)
+
+
+def native_trading_hours(contract: str) -> tuple[tuple[time, time], ...]:
+    ranges = []
+    for opening, closing in session_windows(contract):
+        first_bar = time(opening.hour, opening.minute + 1)
+        # RQAlpha exposes civil-day pieces for sessions that cross midnight.
+        if closing < opening:
+            ranges.extend(((first_bar, time(23, 59)), (time(0), closing)))
+        else:
+            ranges.append((first_bar, closing))
+    return tuple(ranges)
 
 
 def _cash_day(day: date, row) -> Day:

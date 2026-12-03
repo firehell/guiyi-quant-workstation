@@ -9,7 +9,9 @@ import pytest
 from app.backtest_center.errors import BacktestError
 from app.backtest_center import native_plus
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate
-from app.backtest_center.plus_inputs import Day, Minute, NativeConfig, Session, SHANGHAI, _minute, _sessions, session_windows
+from app.backtest_center.plus_inputs import (
+    Day, Minute, NativeConfig, Session, SHANGHAI, _minute, _sessions, native_trading_hours, session_windows,
+)
 from app.backtest_center.plus_reconcile import AccountWitness, raw_money, trade_amounts
 from guiyi_quant.newow.decision_adapter import ExecutionContext, MarketSource, V2Strategy, seed_decision_state, step_completed
 from guiyi_quant.newow.product_adapters import build_product_identity, replay_strategy
@@ -88,6 +90,22 @@ def test_urea_admission_has_only_day_sessions_and_no_overnight_predecessor():
     assert _sessions(monday, date(2026, 1, 9), session_windows("RB2605"))[0].start == clock(date(2026, 1, 9), 21)
     with pytest.raises(BacktestError, match="PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED"):
         session_windows("OTHER2605")
+
+
+@pytest.mark.parametrize("contract", ["AL2701", "CU2701", "ZN2701", "NI2701", "SN2701", "AU2702", "AG2702"])
+def test_overnight_session_crosses_civil_midnight_under_one_indexed_trading_day(contract):
+    friday, saturday, monday = date(2026, 11, 27), date(2026, 11, 28), date(2026, 11, 30)
+    windows = session_windows(contract)
+    sessions = _sessions(monday, friday, windows)
+    night = sessions[0]
+    close, minute_count = (time(2, 30), 330) if contract in {"AU2702", "AG2702"} else (time(1), 240)
+    assert (night.start, night.end, night.day) == (clock(friday, 21), datetime.combine(saturday, close, SHANGHAI), monday)
+    ends = tuple(night.minute_ends())
+    assert len(ends) == minute_count
+    assert ends[178:181] == (clock(friday, 23, 59), clock(saturday, 0), clock(saturday, 0, 1))
+    assert sum(len(tuple(session.minute_ends())) for session in sessions) == minute_count + 225
+    assert native_trading_hours(contract)[:2] == ((time(21, 1), time(23, 59)), (time(0), close))
+    assert len(_sessions(monday, date(2026, 11, 26), windows)) == 3
 
 
 def test_5m_information_is_strictly_before_modeled_open_and_stays_in_session():

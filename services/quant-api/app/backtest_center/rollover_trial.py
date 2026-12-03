@@ -1,17 +1,17 @@
 """One-transition native FU research, with both physical contracts in one account."""
 
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime
 from decimal import Decimal
 
 from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
 from .errors import BacktestError
-from .native_products import contract_price_tick
+from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
 from .plus_costs import DatedCostDataSource
-from .plus_inputs import DAY_SESSIONS, MINUTE, finite, local
+from .plus_inputs import MINUTE, finite, local, native_trading_hours
 from .plus_reconcile import AccountWitness, ZERO, money, text
 from .rollover_identity import POLICY
 
@@ -21,8 +21,9 @@ def _require(condition: bool, reason: str) -> None:
         raise BacktestError(reason)
 
 
-def settlement_attribution(marks, fills, previous_positions):
+def settlement_attribution(marks, fills, previous_positions, *, multiplier: int = 10):
     """Reconcile the one-account daily change by applying each fill to its own mark."""
+    _require(type(multiplier) is int and multiplier > 0, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
     for mark in marks:
         contract = mark["contract"]
         start_quantity = previous_positions.get(contract, 0)
@@ -30,12 +31,12 @@ def settlement_attribution(marks, fills, previous_positions):
         prior = Decimal(mark["previous_settlement"])
         trades = [row for row in fills if row["contract"] == contract]
         fees = sum((Decimal(row["fee"]) for row in trades), ZERO)
-        gross = (current - prior) * start_quantity * 10
+        gross = (current - prior) * start_quantity * multiplier
         inventory = start_quantity
         for row in trades:
             change = row["quantity"] * (1 if row["side"] == "BUY" else -1)
             inventory += change
-            gross += (current - Decimal(row["price"])) * change * 10
+            gross += (current - Decimal(row["price"])) * change * multiplier
         _require(inventory == mark["quantity"], "ROLLOVER_SETTLEMENT_INVENTORY_MISMATCH")
         mark.update(previous_quantity=start_quantity, gross=text(money(gross)), fees=text(money(fees)),
                     net=text(money(gross - fees)))
@@ -74,26 +75,25 @@ def init_account(run, legs, terms, *, allow_expiry=False):
     run.board = SubmissionPrice(env.price_board)
     env.set_price_board(run.board)
     env.data_proxy._price_board = run.board
-    windows = ((time(21), time(23)), *DAY_SESSIONS)
-    expected_sessions = tuple((time(opening.hour, opening.minute + 1), close) for opening, close in windows)
     for leg in legs:
         code = leg.contract
+        spec = GUIDED_PRODUCTS[leg.config.product]
         leg.env, leg.board = env, run.board
         leg.instrument = ins = env.data_proxy.instrument(code)
         last = next(reversed(leg.packet.days))
         _require(ins is not None and ins.order_book_id == code and ins.type is INSTRUMENT_TYPE.FUTURE
-                 and ins.market is MARKET.CN and ins.exchange == "SHFE"
+                 and ins.market is MARKET.CN and ins.exchange == spec.exchange
                  and ins.underlying_symbol == leg.config.product.upper()
                  and ins.listed_date.date() <= leg.engine_start
                  and last <= ins.de_listed_date.date() and (allow_expiry or last < ins.de_listed_date.date()),
                  "ROLLOVER_CONTRACT_IDENTITY_UNVERIFIED")
-        _require(tuple((window.start, window.end) for window in ins.trading_hours) == expected_sessions,
+        _require(tuple((window.start, window.end) for window in ins.trading_hours) == native_trading_hours(code),
                  "PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         leg.expiry = ins.de_listed_date.date()
         leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
         leg.tick = finite(ins.tick_size(), positive=True)
         actual_multiplier = finite(ins.contract_multiplier, positive=True)
-        _require(actual_multiplier == 10 and leg.tick == contract_price_tick(leg.config.product),
+        _require(actual_multiplier == spec.multiplier and leg.tick == spec.tick,
                  "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
         leg.multiplier = int(actual_multiplier)
         _require(all(price % leg.tick == 0 for row in leg.packet.minutes.values()

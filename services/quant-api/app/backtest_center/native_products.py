@@ -1,12 +1,35 @@
 """Instrument families admitted by the guided Plus execution adapter."""
 
 import re
+from dataclasses import dataclass
+from datetime import date, time
 from decimal import Decimal
-from datetime import date
 
 
-PRODUCT_LABELS = {"fu": "燃料油 · FU", "rb": "螺纹钢 · RB", "hc": "热卷 · HC", "bu": "沥青 · BU", "ru": "天然橡胶 · RU"}
-GUIDED_PRODUCTS = tuple(PRODUCT_LABELS)
+@dataclass(frozen=True)
+class NativeProduct:
+    label: str
+    exchange: str
+    tick: Decimal
+    multiplier: int
+    night_close: time
+
+
+GUIDED_PRODUCTS = {
+    "fu": NativeProduct("燃料油 · FU", "SHFE", Decimal(1), 10, time(23)),
+    "rb": NativeProduct("螺纹钢 · RB", "SHFE", Decimal(1), 10, time(23)),
+    "hc": NativeProduct("热卷 · HC", "SHFE", Decimal(1), 10, time(23)),
+    "bu": NativeProduct("沥青 · BU", "SHFE", Decimal(1), 10, time(23)),
+    "ru": NativeProduct("天然橡胶 · RU", "SHFE", Decimal(5), 10, time(23)),
+    "al": NativeProduct("铝 · AL", "SHFE", Decimal(5), 5, time(1)),
+    "zn": NativeProduct("锌 · ZN", "SHFE", Decimal(5), 5, time(1)),
+    "cu": NativeProduct("铜 · CU", "SHFE", Decimal(10), 5, time(1)),
+    "ni": NativeProduct("镍 · NI", "SHFE", Decimal(10), 1, time(1)),
+    "sn": NativeProduct("锡 · SN", "SHFE", Decimal(10), 1, time(1)),
+    "au": NativeProduct("黄金 · AU", "SHFE", Decimal("0.02"), 1000, time(2, 30)),
+    "ag": NativeProduct("白银 · AG", "SHFE", Decimal(1), 15, time(2, 30)),
+}
+PRODUCT_LABELS = {product: spec.label for product, spec in GUIDED_PRODUCTS.items()}
 GUIDED_INTRADAY_PERIODS = ("5m", "15m", "30m", "60m")
 GUIDED_SIGNAL_PERIODS = (*GUIDED_INTRADAY_PERIODS, "1d", "1w")
 MAX_RUN_DAYS = 730
@@ -25,7 +48,3 @@ def physical_contract(product: str, contract: str) -> bool:
     return product in GUIDED_PRODUCTS and re.fullmatch(r"[A-Z]+[0-9]{2}(?:0[1-9]|1[0-2])", contract) is not None and (
         contract[:-4] == product.upper()
     )
-
-
-def contract_price_tick(product: str) -> Decimal:
-    return Decimal(5 if product == "ru" else 1)

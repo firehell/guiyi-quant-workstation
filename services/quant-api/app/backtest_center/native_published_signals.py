@@ -1,4 +1,4 @@
-"""Freeze dated physical Canonical signal bars backed by retained Market receipts."""
+"""Freeze physical Canonical warmup and dated Market publication evidence."""
 
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -27,17 +27,28 @@ from .native_signal_bars import PUBLISHED_FREQUENCIES, PublishedSignalBar, Signa
 
 def _expected_periods(market, product: str, frequency: str, since: date, through: date):
     if frequency == "1d":
-        calendar = market.calendar_day_facts(symbol=product, since=since, through=through)
+        calendar = _exact_calendar(market.calendar_day_facts(symbol=product, since=since, through=through),
+                                   since, through)
         return {day: (day,) for day, trading in calendar if trading}
     monday = since - timedelta(days=since.weekday())
     periods = {}
     while monday <= through:
-        calendar = market.calendar_week_facts(symbol=product, week_monday=monday)
+        calendar = _exact_calendar(market.calendar_week_facts(symbol=product, week_monday=monday),
+                                   monday, monday + timedelta(days=6))
         dates = tuple(day for day, trading in calendar if trading)
         if dates and since <= dates[0] and dates[-1] <= through:
             periods[dates[-1]] = dates
         monday += timedelta(days=7)
     return periods
+
+
+def _exact_calendar(calendar, since, through):
+    rows = tuple(calendar)
+    expected = tuple(since + timedelta(days=offset) for offset in range((through - since).days + 1))
+    if tuple(day for day, _ in rows) != expected:
+        present = dict(rows)
+        raise SignalPublicationBlocked("TRADING_CALENDAR_MISSING", next((day for day in expected if day not in present), since))
+    return rows
 
 
 def _verified_receipt(path: Path, *, now: datetime):
@@ -60,10 +71,10 @@ def _verified_receipt(path: Path, *, now: datetime):
     return receipt, status["last_run"]["historical_publications"], bound, sha256(raw).hexdigest()
 
 
-def _received_periods(root: Path, product: str, expected, now: datetime):
+def _received_periods(root: Path, product: str, now: datetime):
     directory = root / RECEIPT_DIRECTORY
     if directory.resolve() != directory or not directory.is_dir():
-        raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", next(iter(expected)))
+        return {}
     candidates = tuple(islice(directory.iterdir(), 4097))
     if len(candidates) > 4096:
         raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_ARCHIVES_LIMIT")
@@ -75,22 +86,61 @@ def _received_periods(root: Path, product: str, expected, now: datetime):
             receipt, retained, bound, digest = _verified_receipt(path, now=now)
         except (OSError, ValueError) as exc:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID") from exc
-        if receipt.trading_day in expected and product in receipt.revisions:
+        if product in receipt.revisions:
             receipts[receipt.trading_day].append((receipt, retained, bound, digest))
     return receipts
 
 
 def _partitions_for(publications, dataset: DatasetKey, day: date):
     key = dataset.as_tuple()
-    for publication in publications:
-        if (tuple(publication["dataset"]) == key and (publication["year"], publication["month"]) == (day.year, day.month)
-                and publication["provenance"]["input_source"] in {"rqdata", "historical_provider"}):
-            yield publication["file_name"]
+    # The archive readback checks the final registered pointer for each month.
+    for publication in reversed(publications):
+        if tuple(publication["dataset"]) == key and (publication["year"], publication["month"]) == (day.year, day.month):
+            if publication["provenance"]["input_source"] in {"rqdata", "historical_provider"}:
+                yield publication["file_name"]
+            return
+
+
+def _warmup_proofs(market, dataset, periods, bars, before, receipts):
+    # Content-addressed candidates can exist before commit. Only archived Catalog
+    # readback naming the exact bytes establishes official prior availability.
+    earlier = sorted(
+        (item for day in receipts.values() for item in day if item[2] < before),
+        key=lambda item: item[2],
+    )
+    months = defaultdict(dict)
+    for day, days in periods.items():
+        bar = bars[day]
+        months[day.year, day.month][day] = (bar, days, canonical_bar_source_sha256(bar))
+    proofs = {}
+    for (year, month), unmatched in months.items():
+        month_key = date(year, month, 1)
+        for receipt, publications, bound, archive in earlier:
+            for name in _partitions_for(publications, dataset, month_key):
+                try:
+                    retained = market.store.read_receipted_month(dataset, year, month, name)
+                except StorageError:
+                    continue
+                for row in retained:
+                    item = unmatched.get(row.trading_day)
+                    if item is None or not row.bar_end < bound:
+                        continue
+                    bar, days, source = item
+                    if canonical_bar_source_sha256(row) == source:
+                        proofs[row.trading_day] = PublishedSignalBar(
+                            bar, bound, receipt.identity, archive, name.split(".")[1], source, days, warmup_only=True,
+                        )
+                        del unmatched[row.trading_day]
+            if not unmatched:
+                break
+        if unmatched:
+            raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING", next(iter(unmatched)))
+    return proofs
 
 
 def read_signal_publications(
     market, *, product: str, contract: str, frequency: str, since: date, through: date,
-    archive_root: Path | None = None, now: datetime | None = None,
+    archive_root: Path | None = None, now: datetime | None = None, activation_start: date | None = None,
 ) -> tuple[dict, ...]:
     """Read each due D1/W1 bar and authenticate its content and availability time."""
     if frequency not in PUBLISHED_FREQUENCIES:
@@ -100,9 +150,18 @@ def read_signal_publications(
         expected = _expected_periods(market, product, frequency, since, through)
         if not expected:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", since)
-        root = archive_root or formal_archive_root()
-        receipts = _received_periods(root, product, expected, now)
-        if missing := next((day for day in expected if not receipts.get(day)), None):
+        evaluation = {day: days for day, days in expected.items() if activation_start is None or day >= activation_start}
+        first_open = None
+        if activation_start is not None:
+            if not since <= activation_start <= through:
+                raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", activation_start)
+            first_open = min(window.start for window in market.session_windows(
+                symbol=product, trading_day=activation_start,
+            ))
+            if first_open.utcoffset() is None or first_open >= now:
+                raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", activation_start)
+        receipts = _received_periods(archive_root or formal_archive_root(), product, now)
+        if missing := next((day for day in evaluation if not receipts.get(day)), None):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
         selected = BarFrequency(frequency)
         dataset = DatasetKey(DatasetKind.CONTRACT, product, contract, selected)
@@ -121,8 +180,9 @@ def read_signal_publications(
     if tuple(by_day) != tuple(expected) or len(by_day) != len(page.bars):
         missing = next((day for day in expected if day not in by_day), None)
         raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", missing)
-    proofs = []
-    for day, days in expected.items():
+    warmup = {day: days for day, days in expected.items() if day not in evaluation}
+    proofs = _warmup_proofs(market, dataset, warmup, by_day, first_open, receipts) if first_open is not None else {}
+    for day, days in evaluation.items():
         bar = by_day[day]
         source = canonical_bar_source_sha256(bar)
         matched = None
@@ -142,5 +202,5 @@ def read_signal_publications(
                 break
         if not matched:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH", day)
-        proofs.append(matched.proof())
-    return tuple(proofs)
+        proofs[day] = matched
+    return tuple(proofs[day].proof() for day in expected)

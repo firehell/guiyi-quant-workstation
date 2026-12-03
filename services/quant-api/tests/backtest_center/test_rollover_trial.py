@@ -13,14 +13,15 @@ from app.backtest_center.rollover_trial import POLICY, NativeRolloverTrial, sett
 from guiyi_quant.newow.product_contracts import ActionKind
 
 
-def test_settlement_applies_old_close_to_old_pre_settle_and_new_open_to_new_mark():
+@pytest.mark.parametrize(("multiplier", "gross"), [(5, "330"), (10, "660"), (60, "3960")])
+def test_settlement_applies_old_close_to_old_pre_settle_and_new_open_to_new_mark(multiplier, gross):
     old, new = "FU2606", "FU2609"
     marks = [{"contract": old, "settlement": "4576", "previous_settlement": "4417", "quantity": 0},
              {"contract": new, "settlement": "4206", "previous_settlement": "4074", "quantity": 1}]
     fills = [{"contract": old, "side": "SELL", "quantity": 1, "price": "4483", "fee": "4.483"},
              {"contract": new, "side": "BUY", "quantity": 1, "price": "4140", "fee": "4.140"}]
-    assert settlement_attribution(marks, fills, {old: 1}) == Decimal("1311.377")
-    assert [Decimal(mark["net"]) for mark in marks] == [Decimal("655.517"), Decimal("655.860")]
+    assert settlement_attribution(marks, fills, {old: 1}, multiplier=multiplier) == 2 * Decimal(gross) - Decimal("8.623")
+    assert [Decimal(mark["net"]) for mark in marks] == [Decimal(gross) - Decimal(fee) for fee in ("4.483", "4.140")]
     with pytest.raises(BacktestError, match="ROLLOVER_SETTLEMENT_INVENTORY_MISMATCH"):
         settlement_attribution(marks, fills[1:], {old: 1})
 

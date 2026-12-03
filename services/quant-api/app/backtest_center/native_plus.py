@@ -1,4 +1,4 @@
-"""Fixed native execution for a single SHFE FU physical contract."""
+"""Native one-lot execution for an admitted physical contract."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -24,7 +24,7 @@ from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
-from .native_products import contract_price_tick
+from .native_products import GUIDED_PRODUCTS
 from .native_signal_bars import (
     PUBLISHED_AVAILABILITY_POLICY,
     PUBLISHED_EXECUTION_POLICY,
@@ -36,7 +36,7 @@ from .native_signal_bars import (
 )
 from .native_strategy import strategy_for
 from .plus_costs import DatedCostDataSource, DatedCosts
-from .plus_inputs import DAY_SESSIONS, MINUTE, InputSlice, Minute, NativeConfig, finite, local, preflight
+from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, finite, local, native_trading_hours, preflight
 from .plus_reconcile import (
     ACCOUNT_BINARY_TOLERANCE,
     MONEY_CONTEXT,
@@ -179,12 +179,13 @@ def _published_payload(
         trading_day=official.trading_day, bar_end=official.bar_end, open=official.open,
         high=official.high, low=official.low, close=official.close, volume=int(official.volume),
         open_interest=int(official.open_interest) if official.open_interest is not None else None,
-        source_identity=item.source_sha256, observation_eligible=official.trading_day >= config.start,
+        source_identity=item.source_sha256, observation_eligible=not item.warmup_only and official.trading_day >= config.start,
         completed=True, series_kind="physical_futures",
     )
     return CompletedMarketPayload(
         ProductBar(bar, ProductFrequency(config.signal_frequency), series_kind="physical_futures"),
-        MarketSource.RQALPHA_PLUS, revision, f"{item.archive_sha256}:{item.partition_sha256}:{item.source_sha256}", owner,
+        MarketSource.RQALPHA_PLUS, revision,
+        f"{item.archive_sha256 or 'warmup'}:{item.partition_sha256}:{item.source_sha256}", owner,
         (session.start, session.end), item.available_at, PUBLISHED_AVAILABILITY_POLICY,
         confirmed_at=item.available_at, observed_at=item.available_at, turnover=official.turnover,
     )
@@ -276,10 +277,15 @@ class NativeRun(CheckedRun):
         frequency = config.signal_frequency
         self.publication_signals = frequency in PUBLISHED_FREQUENCIES
         self.signal_through = signal_through or config.end
+        initial_session = next(session for session in packet.sessions if session.day >= config.start)
         if self.publication_signals:
             if continuation is not None:
                 raise BacktestError("BACKTEST_INCREMENTAL_SIGNAL_PERIOD_UNSUPPORTED")
-            self.published = published_schedule(packet, frequency, config.signal_publications, self.signal_through)
+            published = published_schedule(
+                packet, frequency, config.signal_publications, self.signal_through, activation_start=initial_session.day,
+            )
+            self.signal_warmup = tuple(item for item in published.values() if item.warmup_only)
+            self.published = {stamp: item for stamp, item in published.items() if not item.warmup_only}
             self.signal_ends = self.published.keys()
             self.order_sessions = tuple(session for session in packet.sessions if session.day <= self.signal_through)
         else:
@@ -303,7 +309,7 @@ class NativeRun(CheckedRun):
         self.executed_minutes = 0
         self.peak = config.initial_capital
         self.evaluation_days = [day.isoformat() for day in packet.days if day >= config.start]
-        self.initial_session = next(session.start for session in packet.sessions if session.day >= config.start)
+        self.initial_session = initial_session.start
         self.started = False
         self.error: str | None = None
         self.interruption: ExpiryInterrupted | None = None
@@ -328,22 +334,21 @@ class NativeRun(CheckedRun):
         if not self.license_channel.granted_transport:
             raise BacktestError("PLUS_LICENSE_UNVERIFIED")
         ins = env.data_proxy.instrument(self.contract)
+        spec = GUIDED_PRODUCTS[self.config.product]
         if (
-            ins is None or ins.type != INSTRUMENT_TYPE.FUTURE or ins.exchange != "SHFE" or ins.market is not MARKET.CN
+            ins is None or ins.type != INSTRUMENT_TYPE.FUTURE or ins.exchange != spec.exchange or ins.market is not MARKET.CN
             or ins.order_book_id != self.contract or ins.underlying_symbol != self.config.product.upper()
             or ins.listed_date.date() > next(iter(self.packet.days))
             or ins.de_listed_date.date() < next(reversed(self.packet.days))
         ):
             raise BacktestError("PLUS_PHYSICAL_CONTRACT_OUTSIDE_LIFETIME")
-        clocks = ((time(21), time(23)), *DAY_SESSIONS)
-        expected_sessions = tuple((time(opening.hour, opening.minute + 1), close) for opening, close in clocks)
-        if tuple((window.start, window.end) for window in ins.trading_hours) != expected_sessions:
+        if tuple((window.start, window.end) for window in ins.trading_hours) != native_trading_hours(self.contract):
             raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         self.expiry = ins.de_listed_date.date()
         self.owner = f"rqalpha_plus:{self.contract}:{ins.listed_date.date().isoformat()}"
         self.tick = finite(ins.tick_size(), positive=True)
         multiplier = finite(ins.contract_multiplier, positive=True)
-        if multiplier != 10 or self.tick != contract_price_tick(self.config.product):
+        if multiplier != spec.multiplier or self.tick != spec.tick:
             raise BacktestError("PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
         self.multiplier = int(multiplier)
         self.instrument_identity = digest({
@@ -369,6 +374,7 @@ class NativeRun(CheckedRun):
             if finite(settlement, positive=True) != facts.settlement:
                 raise BacktestError("PLUS_NATIVE_SETTLEMENT_PRICE_MISMATCH")
         self.witness = AccountWitness(self.config.initial_capital, self.contract, self.multiplier)
+        self.seed_published_warmup()
         self.board = SubmissionPrice(env.price_board)
         env.set_price_board(self.board)
         env.data_proxy._price_board = self.board
@@ -391,7 +397,7 @@ class NativeRun(CheckedRun):
             "evaluation_trading_days": self.evaluation_days,
             "physical_contract": self.contract, "contract_expiry": self.expiry.isoformat(),
             "tick_size": text(self.tick), "contract_multiplier": self.multiplier,
-            "source_instrument": "SHFE", "execution_policy_version": EXECUTION_POLICY_VERSION,
+            "source_instrument": spec.exchange, "execution_policy_version": EXECUTION_POLICY_VERSION,
             "roll_policy_version": ROLL_POLICY_VERSION, "money_policy": MONEY_POLICY,
             "availability_policy": availability_policy(self.config.signal_frequency),
             "execution_delay_minutes": self.config.execution_delay_minutes,
@@ -414,6 +420,20 @@ class NativeRun(CheckedRun):
     @property
     def account(self):
         return self.env.get_account(self.contract)
+
+    def seed_published_warmup(self) -> None:
+        if not self.publication_signals:
+            return
+        revision = self.execution_identity or self.packet.dataset_revision
+        prefix_available_at = self.account_as_of
+        for item in self.signal_warmup:
+            # Consume an ordered formula prefix once all input up to each bar is known.
+            prefix_available_at = max(prefix_available_at, item.available_at)
+            session = self.packet.minutes[item.bar.bar_end].session
+            self.pending = _published_payload(
+                replace(item, available_at=prefix_available_at), session, revision, self.config, self.owner,
+            )
+            self.advance(prefix_available_at, trading=False)
 
     def advance(self, at: datetime, *, trading: bool) -> None:
         payload = self.pending

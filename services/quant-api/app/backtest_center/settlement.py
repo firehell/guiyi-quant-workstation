@@ -6,7 +6,7 @@ from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE
 from .replay import fill_roles, physical_scope, scoped_chart
 
 
-def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change):
+def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change, multiplier):
     from .rollover_trial import settlement_attribution
 
     contract = settlement["contract"]
@@ -29,7 +29,7 @@ def _verify_rollover_settlement(report, settlement, fills, contracts, previous_d
             or by_contract[contract]["settlement"] != settlement["settlement_price"]):
         raise ValueError
     checked_marks = [dict(mark) for mark in marks]
-    attributed = settlement_attribution(checked_marks, fills, previous_positions)
+    attributed = settlement_attribution(checked_marks, fills, previous_positions, multiplier=multiplier)
     if checked_marks != marks or abs(equity_change - attributed) > ACCOUNT_BINARY_TOLERANCE:
         raise ValueError
     return [code for code in contracts if code in by_contract]
@@ -81,6 +81,7 @@ def settlement_day(publication: dict, day: str) -> dict:
         leg_bars = {}
         day_contracts = _verify_rollover_settlement(
             report, settlement, fills, contracts, curve[index - 1]["trading_day"] if index else None, equity - previous,
+            snapshot.get("contract_multiplier", 10),
         ) if rollover else [contract]
         for code in day_contracts:
             bars, _ = scoped_chart(publication["bars"], [], code, config, snapshot)

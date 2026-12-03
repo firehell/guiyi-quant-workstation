@@ -15,6 +15,7 @@ from app.backtest_center.native_plus import _bar_input, _candidate, _published_p
 from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
+    PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
     intraday_endpoints,
     next_published_open,
@@ -22,7 +23,7 @@ from app.backtest_center.native_signal_bars import (
 )
 from app.backtest_center.plus_inputs import Minute, NativeConfig, Session
 from app.backtest_center import selection, worker
-from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
+from app.market_data.domain import BarFrequency, CanonicalBar, DatasetKey, DatasetKind, canonical_bar_source_sha256
 
 
 def stamp(h, m):
@@ -76,6 +77,57 @@ def daily_bar(session, price=Decimal("2000")):
 def dated_proof(bar, available, days, **changes):
     receipt = PublishedSignalBar(bar, available, "a" * 64, "c" * 64, "b" * 64, canonical_bar_source_sha256(bar), days)
     return {**receipt.proof(), **changes}
+
+
+def warmup_proof(bar, available):
+    return PublishedSignalBar(
+        bar, available, "a" * 64, "c" * 64, "b" * 64, canonical_bar_source_sha256(bar),
+        (bar.trading_day,), warmup_only=True,
+    ).proof()
+
+
+def test_archive_uses_only_the_final_readback_pointer_for_a_physical_month():
+    dataset = DatasetKey(DatasetKind.CONTRACT, "fu", "FU2701", BarFrequency.D1)
+    old = {
+        "dataset": dataset.as_tuple(), "year": 2026, "month": 11, "file_name": "old",
+        "provenance": {"input_source": "rqdata"},
+    }
+    new = {**old, "file_name": "checked"}
+    day = date(2026, 11, 27)
+    assert tuple(native_published_signals._partitions_for([old, new], dataset, day)) == ("checked",)
+    new["provenance"] = {"input_source": "live_observation"}
+    assert tuple(native_published_signals._partitions_for([old, new], dataset, day)) == ()
+
+
+def test_preactivation_prefix_allows_later_joint_evidence_but_cannot_enter_evaluation():
+    sessions = tuple(Session(
+        stamp(9, 0).date() + timedelta(days=offset),
+        stamp(9, 0) + timedelta(days=offset), stamp(9, 2) + timedelta(days=offset),
+    ) for offset in range(3))
+    packet = SimpleNamespace(sessions=sessions, minutes={
+        at: Minute(at, session, *([Decimal(2000)] * 4), 1, Decimal(2000), 3)
+        for session in sessions for at in session.minute_ends()
+    })
+    first, second, evaluation = sessions
+    prefix_seen = second.end + timedelta(hours=3)
+    warmup = tuple(warmup_proof(daily_bar(session), prefix_seen) for session in (first, second))
+    observation = dated_proof(daily_bar(evaluation), evaluation.end + timedelta(hours=1), (evaluation.day,))
+    schedule = published_schedule(packet, "1d", (*warmup, observation), evaluation.day, activation_start=evaluation.day)
+    assert [item.warmup_only for item in schedule.values()] == [True, True, False]
+    assert warmup[0]["proof_scope"] == PUBLISHED_WARMUP_POLICY
+    assert warmup[0]["receipt"] == "a" * 64 and warmup[0]["archive_sha256"] == "c" * 64
+    assert warmup[0]["available_at"] == prefix_seen.isoformat()
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID") as rejected:
+        published_schedule(packet, "1d", (*warmup, warmup_proof(daily_bar(evaluation), evaluation.end + timedelta(hours=1))),
+                           evaluation.day, activation_start=evaluation.day)
+    assert rejected.value.trading_day == evaluation.day
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID") as rejected:
+        published_schedule(packet, "1d", ({**warmup[0], "available_at": evaluation.start.isoformat()}, warmup[1], observation),
+                           evaluation.day, activation_start=evaluation.day)
+    assert rejected.value.trading_day == first.day
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID"):
+        published_schedule(packet, "1d", ({**warmup[0], "archive_sha256": None}, warmup[1], observation),
+                           evaluation.day, activation_start=evaluation.day)
 
 
 def test_published_daily_signal_requires_both_receipt_time_and_matching_physical_bar():
@@ -176,6 +228,60 @@ def test_canonical_signal_uses_matching_retained_file_and_clear_missing_day(tmp_
             market, product="fu", contract="FU2701", frequency="1d", since=day, through=day, archive_root=tmp_path,
         )
     assert rejected.value.trading_day == day
+
+
+def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluation_receipt(monkeypatch):
+    prior = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 2))
+    evaluation = Session(prior.day + timedelta(days=1), stamp(9, 0) + timedelta(days=1), stamp(9, 2) + timedelta(days=1))
+    old_bar, eval_bar = daily_bar(prior), daily_bar(evaluation)
+    proof_clock = prior.end + timedelta(hours=1)
+    old_name, different_name, eval_name = (f"part.{char * 64}.parquet" for char in "dba")
+    files = {
+        different_name: (daily_bar(prior, Decimal(2026)),),
+        old_name: (old_bar,),
+        eval_name: (eval_bar,),
+    }
+    market = SimpleNamespace(
+        calendar_day_facts=lambda **_: ((prior.day, True), (evaluation.day, True)),
+        session_windows=lambda **_: (evaluation,),
+        query_contract_trading_days=lambda _: SimpleNamespace(
+            bars=(old_bar, eval_bar), requested_trading_day_window=(prior.day, evaluation.day),
+        ),
+        store=SimpleNamespace(read_receipted_month=lambda _, year, month, name: files[name]),
+    )
+    older_receipts = [
+        (SimpleNamespace(identity="b" * 64), (different_name,), proof_clock - timedelta(minutes=1), "f" * 64),
+        (SimpleNamespace(identity="d" * 64), (old_name,), proof_clock, "b" * 64),
+    ]
+    receipt = SimpleNamespace(identity="e" * 64)
+    eval_receipts = [(receipt, (eval_name,), evaluation.end + timedelta(hours=1), "c" * 64)]
+    monkeypatch.setattr(native_published_signals, "_received_periods", lambda *_: {
+        prior.day: older_receipts, evaluation.day: eval_receipts,
+    })
+    monkeypatch.setattr(native_published_signals, "_partitions_for", lambda names, *_: names)
+    params = dict(product="fu", contract="FU2701", frequency="1d", since=prior.day, through=evaluation.day,
+                  activation_start=evaluation.day, now=evaluation.end + timedelta(hours=2))
+    prefix, evaluated = native_published_signals.read_signal_publications(market, **params)
+    assert prefix["partition_sha256"] == "d" * 64 and prefix["available_at"] == proof_clock.isoformat()
+    assert prefix["proof_scope"] == PUBLISHED_WARMUP_POLICY
+    assert prefix["receipt"] == "d" * 64 and prefix["archive_sha256"] == "b" * 64
+    assert evaluated["receipt"] == receipt.identity and evaluated["archive_sha256"] == "c" * 64
+
+    # The exact physical file still exists. Its Catalog readback was too late.
+    older_receipts[-1] = (older_receipts[-1][0], (old_name,), evaluation.start, "b" * 64)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING") as rejected:
+        native_published_signals.read_signal_publications(market, **params)
+    assert rejected.value.trading_day == prior.day
+
+    eval_receipts.clear()
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING") as rejected:
+        native_published_signals.read_signal_publications(market, **params)
+    assert rejected.value.trading_day == evaluation.day
+
+    market.calendar_day_facts = lambda **_: ((evaluation.day, True),)
+    with pytest.raises(BacktestError, match="TRADING_CALENDAR_MISSING") as rejected:
+        native_published_signals.read_signal_publications(market, **params)
+    assert rejected.value.trading_day == prior.day
 
 
 def test_receipt_time_cannot_precede_the_observed_archive_file(tmp_path, monkeypatch):

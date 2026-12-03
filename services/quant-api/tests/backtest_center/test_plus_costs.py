@@ -90,6 +90,13 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("HC2705", date(2026, 12, 2), "0.07", "0.07"),
     ("BU2701", date(2026, 11, 3), "0.14", "0.16"),
     ("RU2701", date(2026, 11, 30), "0.09", "0.1"),
+    ("AL2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("CU2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("ZN2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("NI2701", date(2026, 12, 1), "0.12", "0.12"),
+    ("SN2701", date(2026, 12, 1), "0.14", "0.14"),
+    ("AU2702", date(2026, 12, 1), "0.16", "0.16"),
+    ("AG2702", date(2026, 12, 1), "0.22", "0.22"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal

@@ -75,7 +75,10 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
         if config.signal_frequency in PUBLISHED_FREQUENCIES:
             if "signal_through" not in payload:
                 raise BacktestError("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")
-            published_schedule(packet, config.signal_frequency, signals, date.fromisoformat(payload["signal_through"]))
+            published_schedule(
+                packet, config.signal_frequency, signals, date.fromisoformat(payload["signal_through"]),
+                activation_start=next(day for day in packet.days if day >= config.start),
+            )
         costs = DatedCosts.load(cost_path, config.contract, packet.days)
         costs.verify_unchanged()
         packet.verify_unchanged()

@@ -278,6 +278,7 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
                 signal_publications.append(read_signal_publications(
                     market, product=leg.product, contract=leg.contract, frequency=leg.signal_frequency,
                     since=leg.warmup_start, through=date.fromisoformat(segment["end"]), now=now,
+                    activation_start=date.fromisoformat(segment["start"]),
                 ))
             except SignalPublicationBlocked as exc:
                 raise SelectionBlocked(exc.code, exc.trading_day, contract=leg.contract, segments=segments) from exc

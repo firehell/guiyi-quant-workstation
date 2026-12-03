@@ -1,4 +1,4 @@
-"""Audited, offline execution terms for the supported SHFE FU research windows."""
+"""Audited, offline execution terms for supported native backtest windows."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -27,6 +27,18 @@ REVIEWED_COSTS = {
     **dict.fromkeys(("BU2701", "RU2701"), (
         "bu-ru-20261030-20261201", "f05d5851df59f30301dace530d0f34e56de892cbbb73ac388c4a939d4dc8c940",
         "shfe_bu_ru_20261030_20261201_dated_terms_v1",
+    )),
+    **dict.fromkeys(("AL2701", "ZN2701", "CU2701"), (
+        "al-zn-cu-20261030-20261201", "32574d7411a6597ea5960bc08e3da42396dac79daf06abd2d27e86b9af8c9e8e",
+        "shfe_al_zn_cu_20261030_20261201_dated_terms_v1",
+    )),
+    **dict.fromkeys(("NI2701", "SN2701"), (
+        "ni-sn-20261030-20261201", "5692b7e230820fc957e2670f9d54c2a33f8e62bfe185d5dcb15bef4271457b6c",
+        "shfe_ni_sn_20261030_20261201_dated_terms_v1",
+    )),
+    **dict.fromkeys(("AU2702", "AG2702"), (
+        "au-ag-20261030-20261201", "8f39a755aec6269c89f382abc06636430854d039a22894e4e62f4826d843ca20",
+        "shfe_au_ag_20261030_20261201_dated_terms_v1",
     )),
 }
 POINT_IN_TIME_EVIDENCE = (

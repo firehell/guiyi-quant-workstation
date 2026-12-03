@@ -10,7 +10,7 @@ from pathlib import Path
 from guiyi_quant.newow.product_contracts import ActionKind
 
 from .codec import digest
-from .native_products import contract_price_tick
+from .native_products import GUIDED_PRODUCTS
 from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun
 from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
 from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
@@ -122,6 +122,8 @@ class NativeRollover(CheckedRun):
         init_account(self, self.legs, self.terms, allow_expiry=True)
         _require((self.env.config.base.start_date, self.env.config.base.end_date)
                  == (self.engine_start, next(reversed(self.packet.days))), "PLUS_NATIVE_RUNTIME_CONTRACT_MISMATCH")
+        for leg in self.legs:
+            leg.seed_published_warmup()
         self.admit(self.snapshot)
         self.started = True
 
@@ -270,7 +272,8 @@ class NativeRollover(CheckedRun):
         marks = [{"contract": item.contract, "settlement": text(item.packet.days[day].settlement),
                   "previous_settlement": text(item.packet.days[day].previous_settlement),
                   "quantity": positions.get(item.contract, 0)} for item in marked]
-        _require(settlement_attribution(marks, day_fills, previous_positions) == money(equity - previous),
+        _require(settlement_attribution(marks, day_fills, previous_positions, multiplier=leg.multiplier)
+                 == money(equity - previous),
                  "ROLLOVER_SETTLEMENT_ATTRIBUTION_MISMATCH")
         self.settlements.append({"trading_day": day.isoformat(), "at": clock.isoformat(), "equity": text(equity),
                                  "previous_equity": text(previous), "fees": text(money(fees)), "contract": leg.contract,
@@ -391,12 +394,13 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                  for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
     terms = {code: DatedCosts.load(cost_profile, code, sorted(days)) for code, days in days_by_contract.items()}
     snapshot = first.snapshot()
+    spec = GUIDED_PRODUCTS[run_config.product]
     snapshot.update(physical_contract=run_config.contract, physical_contracts=list(days_by_contract),
                     decision_policy=strategy.decision_policy,
                     research_profile_id=strategy.research_profile(run_config.product, run_config.signal_frequency),
                     contract_segments=segments, rollover_policy=policy, rollover_code_sha256=rollover["code_sha256"],
                     input_sha256=digest(rollover), data_files=files, execution_policy_version=policy,
-                    tick_size=text(contract_price_tick(run_config.product)), contract_multiplier=10, source_instrument="SHFE",
+                    tick_size=text(spec.tick), contract_multiplier=spec.multiplier, source_instrument=spec.exchange,
                     money_policy=MONEY_POLICY, availability_policy=availability_policy(run_config.signal_frequency),
                     evaluation_trading_days=[row["trading_day"] for row in rank1_proof])
     if published:
