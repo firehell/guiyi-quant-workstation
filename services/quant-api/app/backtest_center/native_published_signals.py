@@ -50,7 +50,7 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
     }),
 }
-_SI2612_LEGACY_DAILY_READBACKS = {
+_REVIEWED_LEGACY_D1_READBACKS = {
     date(2026, 10, 30): (
         "fecd0a90fe71ab10983d453e80037fea0b22e95ea1e12610c447a240971bd83f",
         "3007dc0078e78f98847127bdd489aab25c8a9813", datetime(2026, 11, 2, 1, tzinfo=UTC),
@@ -62,6 +62,74 @@ _SI2612_LEGACY_DAILY_READBACKS = {
     date(2026, 11, 3): (
         "4072a1c8ae354bbe5bf24d42e2bad64cff880a06215e0f513e7a350c1026d40c",
         "237d488ebed2b79705dc2b8bf28fd3d6c5da6915", datetime(2026, 11, 5, 1, tzinfo=UTC),
+    ),
+    date(2026, 10, 20): (
+        "8fc2a9d2c76ba9ec0985ca55c9a53416af163e24ce2a0f1a06283e1cdaf246db",
+        "13c86b7351b8977b8bca96e17feb2399f181a159", datetime(2026, 10, 21, 12, tzinfo=UTC),
+    ),
+    date(2026, 10, 26): (
+        "2b0405534aa3b6b891292bf9063ce235dbf9ccbfab1a6738ae975fec67f9518e",
+        "44de0c4a8f7208a5da71b9c0b4ce26c0249b14fa", datetime(2026, 10, 26, 11, tzinfo=UTC),
+    ),
+    date(2026, 10, 27): (
+        "c432a35b44e15c6a4961f10ca49093c6a410f04c3da81861b997442679835f09",
+        "5587cd1483a43ef591ee686ebd4cc53606d201b0", datetime(2026, 10, 27, 12, tzinfo=UTC),
+    ),
+    date(2026, 10, 28): (
+        "c6cc2b2a3124590501c28bb8fef1deb95f93a1c7d0a66c0a16119b50f3f12988",
+        "94b488896c4078c57f057bbfe73fd091c13a905d", datetime(2026, 10, 28, 11, tzinfo=UTC),
+    ),
+    date(2026, 10, 29): (
+        "064e1ec313ec7cc85535119117d9bb17cff18a0f3e3df9e5600143c69080ce8e",
+        "8d27fa548ed8750f28f221a7eb2e8001aad1642d", datetime(2026, 10, 29, 11, tzinfo=UTC),
+    ),
+    date(2026, 11, 4): (
+        "660e4dad7fab30a7e9adcdf946a29b2603ac89c283c7bbd24f6c0a8e3e6a9358",
+        "f8c062d4c349644779dbedf60f2dec23d1dd2761", datetime(2026, 11, 4, 11, tzinfo=UTC),
+    ),
+    date(2026, 11, 5): (
+        "d52ef086fbb5db2c78eb19f750705c8a917554925811cfc8956485501270d934",
+        "9de9c146beb9f447a1847122bf53a1ed591a15fb", datetime(2026, 11, 6, 1, tzinfo=UTC),
+    ),
+    date(2026, 11, 6): (
+        "bc258ee43efb2d1b295873ad296333f433276a7afc157e75462624fd3c66a582",
+        "d2e4ddae38d8d6b94fdef07e714b599a2950b5fb", datetime(2026, 11, 6, 11, tzinfo=UTC),
+    ),
+    date(2026, 11, 9): (
+        "38020db0ec1489d02ec6aabb2fd5e1a18f1775bbf25c95a03dd590313e3ff355",
+        "befb1e0e07b7f87c5b9603b7f2ace2fc7f1e32f6", datetime(2026, 11, 10, 8, tzinfo=UTC),
+    ),
+    date(2026, 11, 10): (
+        "64a94d8abe3bc31426a3fad79ab1182d5ab474109cdf27e49215af706c9332a8",
+        "43ea1e4ce41a1a6101108895698de0297b0a84eb", datetime(2026, 11, 10, 12, tzinfo=UTC),
+    ),
+    date(2026, 11, 11): (
+        "561c3e05c3e219e488e2b99af1d5b0f33caede9fe35bb6a00ee9afbfcae1f8a8",
+        "4a7e5dfe57dcbce0c61fc17a5947d687b2922072", datetime(2026, 11, 11, 12, tzinfo=UTC),
+    ),
+    date(2026, 11, 12): (
+        "15005acb9296a21b4918e8c500c0f815efbdeec928b35769930f5cf531c4eec7",
+        "9bf0954a3901c72d9d02af311891899ea8eeda10", datetime(2026, 11, 12, 11, tzinfo=UTC),
+    ),
+    date(2026, 11, 13): (
+        "9a4a969dc355edd9958f267250a22ef3b0042cbb5fd32dfeaddb2dfca5a5f9dd",
+        "859e6c88b0fac2a433a4a547a941fc0960583d38", datetime(2026, 11, 14, 4, tzinfo=UTC),
+    ),
+    date(2026, 11, 16): (
+        "31af4694c459196f4a5bd1f921cdfc3af8780d4b386aebd9ca0b79fd0d3a7494",
+        "fcf1b9e9f986048ce964f06d5b4f82200860ca1a", datetime(2026, 11, 16, 11, tzinfo=UTC),
+    ),
+    date(2026, 11, 17): (
+        "792563959fa9556e2d4154f56f0f2f18b803da180ef661183355fd6dbbf71453",
+        "fa5bd643715b3eacb418025d1eddf5eff91854f0", datetime(2026, 11, 17, 19, tzinfo=UTC),
+    ),
+    date(2026, 11, 18): (
+        "4ed792e61c48f49dfa27cd254de05f9bbd9974667a31e7a890e1d7eb7b102710",
+        "e1e3311d29e30a7b09a8c7b10052bd5b07d73bad", datetime(2026, 11, 19, 1, tzinfo=UTC),
+    ),
+    date(2026, 11, 19): (
+        "db143549325ffbbefaad91d4163d2b1acc9a585a0b7735a8746268a222f8470f",
+        "2be7a62af8cd38be67d9d1b671e132673e44f91e", datetime(2026, 11, 20, 0, tzinfo=UTC),
     ),
 }
 
@@ -187,8 +255,8 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     return kind, publications, bound, digest(hashes)
 
 
-def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime):
-    expected, code, cutoff = _SI2612_LEGACY_DAILY_READBACKS[day]
+def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime, product: str, contract: str):
+    expected, code, cutoff = _REVIEWED_LEGACY_D1_READBACKS[day]
     if not path.is_absolute():
         raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
     raw, bound = _observed_archive(path)
@@ -200,7 +268,6 @@ def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime):
     started, reconciled, cleaned, finished = (datetime.fromisoformat(value) for value in (
         run["started_at"], live["reconciled_at"], live["cleanup_checked_at"], run["finished_at"],
     ))
-    publications = [row for row in run["historical_publications"] if row["dataset"][:3] == ["contract", "si", "SI2612"]]
     if (
         status["schema_version"] != 3 or status["current_run"] is not None or status["last_failure"] is not None
         or run["status"] != "passed" or run["attempts"] != 1 or run["error_code"] is not None
@@ -211,10 +278,12 @@ def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime):
         or not live["cleanup_verified"] or live["remaining_bar_keys"] != 0 or live["subscription_present"]
         or live["canonical_live_exclusion"] != "historical_publications_recorded"
         or not started <= reconciled <= cleaned <= finished <= bound < cutoff or bound > now
-        or not {"1d", "1m"} <= {row["dataset"][3] for row in publications
-                                if row["provenance"]["input_source"] == "rqdata"}
     ):
         raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
+    publications = [row for row in run["historical_publications"]
+                    if row["dataset"][:3] == ["contract", product, contract]]
+    if not {"1d", "1m"} <= {row["dataset"][3] for row in publications if row["provenance"]["input_source"] == "rqdata"}:
+        return None
     receipt = LegacyDailyReadback(digest({"trading_day": day.isoformat(), "code_revision": code, "archive": expected}))
     return receipt, publications, bound, expected
 
@@ -336,18 +405,21 @@ def read_signal_publications(
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", day) from exc
                 receipts.setdefault(day, []).append(reviewed)
-        if frequency == "1d" and contract == "SI2612" and (daily_paths := os.getenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS")):
+        if frequency == "1d" and (daily_paths := os.getenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS")):
             paths = json.loads(daily_paths)
             if not isinstance(paths, dict):
                 raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", since)
-            for day in _SI2612_LEGACY_DAILY_READBACKS:
+            for day in _REVIEWED_LEGACY_D1_READBACKS:
                 if day not in expected or day.isoformat() not in paths:
                     continue
                 try:
-                    reviewed = _reviewed_legacy_daily_readback(Path(paths[day.isoformat()]), day, now)
+                    reviewed = _reviewed_legacy_daily_readback(Path(paths[day.isoformat()]), day, now, product, contract)
                 except (OSError, ValueError, TypeError, KeyError) as exc:
-                    raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", day) from exc
-                receipts.setdefault(day, []).append(reviewed)
+                    if day in evaluation and not receipts.get(day):
+                        raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", day) from exc
+                    continue
+                if reviewed is not None:
+                    receipts.setdefault(day, []).append(reviewed)
         if missing := next((day for day in evaluation if not receipts.get(day)), None):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
         selected = BarFrequency(frequency)
