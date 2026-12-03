@@ -364,7 +364,8 @@ def validate(
                 complete_service_set(new_names) and not new.services["home-projection"].enabled
                 and all(new.services[k].enabled for k in REQUIRED_SERVICES)
                 and isinstance(plan.get("tick"), dict)
-                and not {"schema_compatibility", "reference_receiving_handover", "market_source_handover"} & plan.keys(),
+                and not {"reference_receiving_handover", "market_source_handover"} & plan.keys()
+                and (not retire_alert or "schema_compatibility" not in plan),
                 "TICK_COHORT_PLAN_INVALID",
             )
         require(plan["downtime_seconds"] == 600, "COHORT_BUDGET_INVALID")
@@ -417,6 +418,13 @@ def validate(
                 "COHORT_SCHEMA_CHANGE_UNSUPPORTED",
             )
             for fingerprint in changed:
+                if same_redis_tick:
+                    from app.runtime_workstation_schema import HEAD, journal_schema_transition
+
+                    require(plan["tick"].get("schema") == HEAD and
+                            proof[fingerprint] == journal_schema_transition(fingerprint, target.contracts["db"]),
+                            "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED")
+                    continue
                 try:
                     validate_transition_proof(
                         proof[fingerprint],
