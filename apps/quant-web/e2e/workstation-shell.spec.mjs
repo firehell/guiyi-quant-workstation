@@ -361,10 +361,12 @@ test('operations keeps verified coverage and task links when other sources fail'
     runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
     components: { db: { status: 'ok' }, redis: { status: 'ok' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
-      live_market: { status: 'degraded', operational_count: 2, coverage: {
+      live_market: { status: 'degraded', operational_count: 3, coverage: {
         jm: { state: 'lagging', trading_day: '2026-11-27', contract: 'JM2701', expected_bar_end: bar(31),
           last_observed_bar_end: bar(28), first_missing_bar_end: bar(29), sessions: [{ start: bar('00'), end: bar(59) }] },
         cu: { state: 'unverified', contract: 'CU2701' },
+        sf: { state: 'lagging', trading_day: '2026-11-27', contract: 'SF2701', expected_bar_end: bar(31),
+          last_observed_bar_end: bar(31), first_missing_bar_end: bar('05'), sessions: [{ start: bar('00'), end: bar(59) }] },
       } },
     },
   } }))
@@ -379,13 +381,19 @@ test('operations keeps verified coverage and task links when other sources fail'
   await page.setViewportSize({ width: 1164, height: 960 })
   await page.goto('/workstation')
   await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
-  await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 1 品种')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 2 品种')
   await expect(page.locator('.op-strip .missing')).toHaveCount(3)
   await expect(page.getByText('应到 — · 实际 — · 首缺 —')).toBeVisible()
-  await page.getByRole('button', { name: /JM2701 完成分钟落后/ }).click()
+  const gap = page.getByRole('button', { name: /行情完成分钟缺口/ })
+  await expect(gap).toHaveCount(1)
+  await expect(gap).toContainText('影响 2 个品种')
+  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('4 项')
+  await gap.click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('14:31')
-  await expect(dialog.getByRole('link')).toHaveAttribute('href', /\/system\?.*contract=JM2701.*#quality/)
+  await expect(dialog).toContainText('1 / 2 个受影响品种')
+  await expect(dialog.getByRole('article').filter({ hasText: 'JM2701' })).toContainText('14:29')
+  await expect(dialog.getByRole('article').filter({ hasText: 'SF2701' })).toContainText('14:05')
+  await expect(dialog.getByRole('link', { name: '诊断 JM2701' })).toHaveAttribute('href', /\/system\?.*contract=JM2701.*#quality/)
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
   expect(backtestReads).toBe(0)
