@@ -217,6 +217,10 @@ function json(value: unknown) {
       <h2 id="experiment-details-heading">{{ experimentKinds[current.kind] }}结果</h2><span class="bt-status" :data-status="current.status">{{ statusLabel(current.status) }}</span>
     </div>
     <p class="bt-id">{{ current.experiment_id }}</p>
+    <p v-if="typeof current.definition?.baseline_run_id === 'string'" class="bt-note">
+      基线 Run
+      <RouterLink :to="{ name: 'backtests', params: { runId: current.definition.baseline_run_id } }">{{ current.definition.baseline_run_id }}</RouterLink>
+    </p>
     <p v-if="current.comparison" class="bt-note">{{ current.comparison.comparable ? '同口径比较' : '条件不同或证据不足，按成员并列展示' }}</p>
     <p v-if="Array.isArray(current.comparison?.ranked_member_ids) && current.comparison.ranked_member_ids.length" class="bt-note">
       按 {{ metricLabels[displayValue(current.comparison?.metric)] ?? displayValue(current.comparison?.metric) }} 排序 · {{ current.comparison.ranked_member_ids.join(' → ') }}
@@ -257,7 +261,8 @@ function json(value: unknown) {
     <p v-if="evidenceError" class="bt-note" role="status">{{ evidenceError }}</p>
     <template v-if="evidence">
       <h3>{{ props.validation ? '样本外证据' : '对比证据' }} · {{ statusLabel(displayValue(evidence.status)) }}</h3>
-      <dl class="bt-metrics" v-if="evidence.metrics">
+      <p v-if="props.validation && evidence.status !== 'SUCCEEDED'" class="bt-note">部分折缺少证据。请按上方折和成员查看已完成结果。</p>
+      <dl class="bt-metrics" v-if="evidence.metrics && (!props.validation || evidence.status === 'SUCCEEDED')">
         <div v-for="(value, key) in values(evidence.metrics)" :key="key"><dt>{{ metricLabels[key] ?? key }}</dt><dd>{{ metricValue(key, value) }}</dd></div>
       </dl>
       <details class="bt-evidence"><summary>{{ props.validation ? '证据标识、成员、缺失折与合并口径' : '证据标识与成员 Run' }}</summary><pre>{{ json(evidence) }}</pre></details>

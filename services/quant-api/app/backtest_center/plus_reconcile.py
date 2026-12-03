@@ -115,7 +115,8 @@ class AccountWitness:
         })
         self.open_fill = self.settlement_basis = None
 
-    def account(self, actual, day: date, mark: Decimal, margin_rate: Decimal, *, settled: bool) -> tuple[dict, Decimal]:
+    def account(self, actual, day: date, mark: Decimal, margin_rate: Decimal, *, settled: bool,
+                carried_margin_mark: Decimal | None = None) -> tuple[dict, Decimal]:
         positions = tuple(position for position in actual.get_positions() if position.quantity)
         entry = self.open_fill
         if len(positions) != int(entry is not None):
@@ -131,7 +132,8 @@ class AccountWitness:
             ):
                 raise BacktestError("PLUS_NATIVE_POSITION_RECONCILIATION_FAILED")
             unrealized = (mark - entry["economic_price"]) * self.multiplier
-            margin = mark * self.multiplier * margin_rate
+            margin_mark = carried_margin_mark if not settled and not today and carried_margin_mark is not None else mark
+            margin = margin_mark * self.multiplier * margin_rate
             basis = mark if settled else self.settlement_basis
             position_pnl = (mark - basis) * self.multiplier
             position_witness = {

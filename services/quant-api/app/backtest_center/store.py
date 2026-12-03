@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import json
 from pathlib import Path
+import re
 import sqlite3
 from uuid import uuid4
 
 from pydantic import ValidationError
 
+from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
+
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .plus_bundle_access import bundle_access
-from .replay import chart_window, fill_roles, scoped_chart
+from .replay import chart_window, fill_roles, physical_scope, scoped_chart
 
 
 _SCHEMA = """
@@ -46,6 +50,21 @@ CREATE TABLE IF NOT EXISTS bt_rows (
     payload TEXT NOT NULL,
     PRIMARY KEY(run_id, kind, seq),
     UNIQUE(run_id, kind, identity)
+);
+CREATE TABLE IF NOT EXISTS bt_native_fills (
+    run_id TEXT NOT NULL REFERENCES bt_runs(run_id),
+    contract TEXT NOT NULL,
+    at TEXT NOT NULL,
+    fill_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    payload_digest TEXT NOT NULL,
+    PRIMARY KEY(run_id, contract, at, fill_id),
+    UNIQUE(run_id, contract, fill_id)
+);
+CREATE TABLE IF NOT EXISTS bt_native_fill_index (
+    run_id TEXT PRIMARY KEY REFERENCES bt_runs(run_id),
+    result_digest TEXT NOT NULL,
+    manifest TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bt_events (
     seq INTEGER PRIMARY KEY,
@@ -90,6 +109,118 @@ FROM bt_runs
 QUEUE_LIMIT = 64
 STATUSES = ("QUEUED", "RUNNING", "CANCELING", "SUCCEEDED", "FAILED", "CANCELED")
 _RESULT_FIELDS = ("trades", "equity", "bars", "markers")
+_PHYSICAL_CONTRACT = re.compile(r"[A-Z]{1,8}[0-9]{3,4}")
+
+
+def _fill_time_key(at: datetime) -> str:
+    return at.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def _native_fill_key(fill: dict) -> tuple[str, str, str]:
+    try:
+        contract, identity = fill["contract"], fill["native_trade_id"]
+        at = datetime.fromisoformat(fill["modeled_fill_at"])
+        if (not _PHYSICAL_CONTRACT.fullmatch(contract) or not isinstance(identity, str)
+                or not identity or at.utcoffset() is None):
+            raise ValueError
+    except (KeyError, ValueError, TypeError):
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
+    return contract, _fill_time_key(at), identity
+
+
+def _fill_index(report: dict):
+    """Index the modeled timestamp, keeping the native payload intact."""
+    fills = report.get("native_fills", [])
+    if not isinstance(fills, list):
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+    seen = set()
+    for fill in fills:
+        contract, at, identity = _native_fill_key(fill)
+        if (contract, identity) in seen:
+            raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+        seen.add((contract, identity))
+        yield contract, at, identity, fill
+
+
+def _fill_day_manifest(rows) -> dict:
+    by_day = defaultdict(list)
+    for at, identity, payload_digest in rows:
+        by_day[at[:10]].append((at, identity, payload_digest))
+    return {day: digest(sorted(records)) for day, records in by_day.items()}
+
+
+def _rollover_clock(value) -> datetime:
+    at = datetime.fromisoformat(value)
+    if at.utcoffset() is None:
+        raise ValueError("rollover timestamp requires an offset")
+    return at
+
+
+def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, selection_proof: dict) -> None:
+    if "physical_contracts" not in snapshot and "contract_segments" not in snapshot:
+        return
+    try:
+        contracts = physical_scope(config, snapshot)
+        if any(row.get("contract") not in contracts for kind in ("trades", "bars", "markers") for row in result[kind]):
+            raise ValueError
+        report = result["report"]
+        fills = {identity: fill for _, _, identity, fill in _fill_index(report)}
+        if len(fills) != len(report["native_fills"]) or any(fill["contract"] not in contracts for fill in fills.values()):
+            raise ValueError
+        for trade in result["trades"]:
+            roles = fill_roles(trade)
+            if not roles or any(role not in ("ENTRY", "EXIT") or fills[identity]["contract"] != trade["contract"]
+                                for identity, role in roles.items()):
+                raise ValueError
+        segments = snapshot["contract_segments"]
+        switches = report["rollovers"]
+        proved_sessions = {row["trading_day"]: row["first_session_open"]
+                           for row in selection_proof.get("rank1_proof", ())}
+        if len(switches) != len(segments) - 1:
+            raise ValueError
+        linked_switch_fills = set()
+        for i, (switch, old, new) in enumerate(zip(switches, segments[:-1], segments[1:], strict=True)):
+            if (switch["old_contract"], switch["new_contract"], switch["trading_day"]) != (
+                old["contract"], new["contract"], new["start"]
+            ):
+                raise ValueError
+            boundary = _rollover_clock(switch["switch_at"])
+            if proved_sessions and boundary != _rollover_clock(proved_sessions[new["start"]]):
+                raise ValueError
+            flat_at = _rollover_clock(switch["old_flat_at"])
+            old_close, new_entry = switch["old_close"], switch["new_entry"]
+            if old_close is None:
+                if flat_at != boundary:
+                    raise ValueError
+            elif (old_close["contract"] != old["contract"] or old_close["trading_day"] != new["start"]
+                  or old_close["role"] != "ROLL_CLOSE_OLD" or old_close["side"] != "SELL"
+                  or old_close["position_effect"] not in {"CLOSE", "CLOSE_TODAY"}
+                  or old_close["positions_before"] != {old["contract"]: 1} or old_close["positions_after"] != {}
+                  or not boundary < flat_at == _rollover_clock(old_close["native_fill_at"])):
+                raise ValueError
+            if switch["outcome"] != ("REOPENED" if new_entry is not None else "FLAT"):
+                raise ValueError
+            if new_entry is not None:
+                entry_at = _rollover_clock(new_entry["native_fill_at"])
+                next_boundary = _rollover_clock(switches[i + 1]["switch_at"]) if i + 1 < len(switches) else None
+                if (new_entry["contract"] != new["contract"] or new_entry["role"] != "ROLL_OPEN_NEW"
+                        or new_entry["side"] != "BUY" or new_entry["position_effect"] != "OPEN"
+                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: 1}
+                        or not new["start"] <= new_entry["trading_day"] <= new["end"]
+                        or not flat_at < _rollover_clock(new_entry["signal_available_at"]) < entry_at
+                        or next_boundary is not None and entry_at >= next_boundary):
+                    raise ValueError
+            for fill in (old_close, new_entry):
+                if fill is not None:
+                    identity = fill["native_trade_id"]
+                    if identity in linked_switch_fills or fill != fills[identity]:
+                        raise ValueError
+                    linked_switch_fills.add(identity)
+        if linked_switch_fills != {identity for identity, fill in fills.items()
+                                  if fill.get("role") in {"ROLL_CLOSE_OLD", "ROLL_OPEN_NEW"}}:
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        raise BacktestError("BACKTEST_ROLLOVER_PUBLICATION_INVALID") from None
 
 
 def _now() -> str:
@@ -195,6 +326,7 @@ class RunStore:
     def list(self, *, offset: int, limit: int, **filters) -> dict:
         columns = {
             "strategy_id": ("json_extract(config,'$.strategy_id')", "="),
+            "sample_type": ("json_extract(config,'$.sample_type')", "="),
             "product": ("json_extract(config,'$.product')", "="),
             "signal_frequency": ("json_extract(config,'$.signal_frequency')", "="),
             "start": ("json_extract(config,'$.end')", ">="),
@@ -203,6 +335,9 @@ class RunStore:
         clauses, values = [], []
         for name, (column, operator) in columns.items():
             if (value := filters.get(name)) is not None:
+                if name == "sample_type" and value == "fixed_oos":
+                    clauses.append("json_type(submission_identity, '$.selection_proof.holdout') = 'object'")
+                    value = "oos"
                 clauses.append(f"{column}{operator}?")
                 values.append(value)
         where = " WHERE " + " AND ".join(clauses) if clauses else " WHERE 1"
@@ -253,9 +388,65 @@ class RunStore:
         model = RunConfig.model_validate(config)
         return self._submit(request_key, model.model_dump(mode="json"), source_run_id)
 
-    def _submit(self, request_key, config, source_run_id):
+    def submit_selection(self, request_key: str, config: RunConfig, proof: dict) -> dict:
+        return self._submit(request_key, config.model_dump(mode="json"), None, selection_proof=proof)
+
+    def selection_retry(self, request_key: str, selection_request: dict) -> dict | None:
+        selection = selection_request["selection"]
+        expected = digest({"source_run_id": None, "selection": selection})
+        with self.connection() as db:
+            return self._retry(db, request_key, expected, selection=selection)
+
+    def selected_extension_retry(self, run_id: str, end: date, request_key: str) -> dict | None:
+        with self.connection() as db:
+            return self._retry(db, request_key, digest(self._selected_extension_request(run_id, end.isoformat())))
+
+    @staticmethod
+    def _selected_extension_request(run_id, end):
+        return {"source_run_id": run_id, "end": end, "action": "extend_selection"}
+
+    def holdout_retry(self, run_id: str, start: date, end: date, request_key: str, previously_reviewed: bool) -> dict | None:
+        expected = self._holdout_request(run_id, start.isoformat(), end.isoformat(), previously_reviewed)
+        with self.connection() as db:
+            return self._retry(db, request_key, digest(expected))
+
+    @staticmethod
+    def _holdout_request(run_id, start, end, previously_reviewed):
+        return {"source_run_id": run_id, "start": start, "end": end,
+                "previously_reviewed": previously_reviewed, "action": "holdout"}
+
+    def submit_holdout(self, run_id: str, request_key: str, config: RunConfig, proof: dict) -> dict:
+        effective = config.model_dump(mode="json")
         with bundle_access(self.bundle), self.connection(write=True) as db:
-            return self._queue(db, request_key, config, source_run_id)
+            prior = db.execute("""
+                SELECT 1 FROM bt_runs WHERE json_extract(config,'$.strategy_id')=?
+                    AND json_extract(config,'$.product')=? AND json_extract(config,'$.start')<=?
+                    AND json_extract(config,'$.end')>=? LIMIT 1
+                """, (config.strategy_id, config.product, effective["end"], effective["start"])).fetchone()
+            holdout = {**proof["holdout"], "prior_run_overlap": prior is not None}
+            return self._queue(db, request_key, effective, run_id, selection_proof={**proof, "holdout": holdout})
+
+    @staticmethod
+    def _retry(db, request_key, identity, *, selection=None):
+        row = db.execute("""
+            SELECT run_id, request_digest, source_run_id, submission_identity FROM bt_runs WHERE request_key=?
+            """, (request_key,)).fetchone()
+        if row is None:
+            return None
+        if row["request_digest"] == identity:
+            return _read_run(db, row["run_id"])
+        if selection is not None and row["source_run_id"] is None and row["submission_identity"]:
+            # A previously queued selection bound its preflight ID into the request digest.
+            previous = json.loads(row["submission_identity"]).get("selection_proof") or {}
+            if previous.get("selection") == selection and "preflight_id" in previous:
+                legacy = {"source_run_id": None, "selection": selection, "preflight_id": previous["preflight_id"]}
+                if row["request_digest"] == digest(legacy):
+                    return _read_run(db, row["run_id"])
+        raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
+
+    def _submit(self, request_key, config, source_run_id, *, selection_proof=None):
+        with bundle_access(self.bundle), self.connection(write=True) as db:
+            return self._queue(db, request_key, config, source_run_id, selection_proof=selection_proof)
 
     def has_active_runs(self) -> bool:
         with self.connection() as db:
@@ -263,16 +454,27 @@ class RunStore:
                 "SELECT 1 FROM bt_runs WHERE status IN ('QUEUED','RUNNING','CANCELING') LIMIT 1"
             ).fetchone() is not None
 
-    def _queue(self, db, request_key, config, source_run_id, *, extension_source=None):
-        request = {"source_run_id": source_run_id, "config": config}
+    def _queue(self, db, request_key, config, source_run_id, *, extension_source=None, selection_proof=None):
+        request = {"source_run_id": source_run_id}
+        selection = None
+        if selection_proof is None:
+            request["config"] = config
+        elif source_run_id is None:
+            selection = selection_proof["selection"]
+            request["selection"] = selection
+        else:
+            request.update({key: selection_proof[key] for key in ("selection", "preflight_id")})
+        holdout = (selection_proof or {}).get("holdout")
+        if holdout and holdout["source_run_id"] == source_run_id:
+            request = self._holdout_request(source_run_id, config["start"], config["end"], holdout["previously_reviewed"])
         if extension_source is not None:
-            request["action"] = "extend"
+            if selection_proof is not None:
+                request = self._selected_extension_request(source_run_id, config["end"])
+            else:
+                request["action"] = "extend"
         identity = digest(request)
-        row = db.execute("SELECT run_id, request_digest FROM bt_runs WHERE request_key=?", (request_key,)).fetchone()
-        if row is not None:
-            if row["request_digest"] != identity:
-                raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
-            return _read_run(db, row["run_id"])
+        if (previous := self._retry(db, request_key, identity, selection=selection)) is not None:
+            return previous
         incremental = None
         if extension_source is not None:
             checkpoint = self._checkpoint(db, extension_source)
@@ -286,6 +488,12 @@ class RunStore:
             raise BacktestError("BACKTEST_QUEUE_FULL")
         now = _now()
         submitted = self.submission_identity(config) if self.submission_identity is not None else None
+        if selection_proof is not None:
+            if submitted is not None and any(submitted.get(key) != selection_proof[key]
+                                             for key in ("code_sha256", "bundle_signature")):
+                raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+            submitted = {**(submitted or {}), "code_sha256": selection_proof["code_sha256"],
+                         "bundle_signature": selection_proof["bundle_signature"], "selection_proof": selection_proof}
         row = db.execute("""
             INSERT INTO bt_runs (run_id,request_key,request_digest,source_run_id,created_at,updated_at,
                 status,phase,config,submission_identity) VALUES (?,?,?,?,?,?,'QUEUED','QUEUED',?,?) RETURNING *
@@ -296,19 +504,28 @@ class RunStore:
         _record_event(db, row)
         return _read_run(db, row["run_id"])
 
-    def extend(self, run_id: str, end: date, request_key: str) -> dict:
+    def extend(self, run_id: str, end: date, request_key: str, *, extension_plan=None) -> dict:
         with bundle_access(self.bundle), self.connection(write=True) as db:
             source = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             config = json.loads(source["config"])
+            if config["sample_type"] == "oos":
+                raise BacktestError("BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE")
+            if config["strategy_id"] == BD_STRATEGY:
+                raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
             if end <= date.fromisoformat(config["end"]):
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
             try:
                 effective = RunConfig.model_validate({**config, "end": end}).model_dump(mode="json")
             except ValidationError:
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID") from None
-            return self._queue(db, request_key, effective, run_id, extension_source=source)
+            submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
+            if submitted.get("selection_proof") is not None:
+                if extension_plan is None or effective != extension_plan[0].model_dump(mode="json"):
+                    raise BacktestError("BACKTEST_EXTENSION_SELECTION_CHANGED")
+            return self._queue(db, request_key, effective, run_id, extension_source=source,
+                               selection_proof=extension_plan[1] if extension_plan is not None else None)
 
     def rerun(self, run_id: str, request_key: str) -> dict:
         run = self.get(run_id)
@@ -318,7 +535,8 @@ class RunStore:
             raise BacktestError("BACKTEST_RERUN_REQUIRES_TERMINAL")
         if run["incremental"] is not None:
             raise BacktestError("BACKTEST_INCREMENTAL_RERUN_UNAVAILABLE")
-        return self._submit(request_key, run["config"], run_id)
+        selected = (run["submission_identity"] or {}).get("selection_proof")
+        return self._submit(request_key, run["config"], run_id, selection_proof=selected)
 
     def cancel(self, run_id: str) -> dict:
         with self.connection(write=True) as db:
@@ -455,6 +673,9 @@ class RunStore:
                 """, (_now(), result_digest, summary, report, run_id)).fetchone()
             if row is None:
                 return False
+            snapshot = json.loads(row["snapshot"])
+            proof = (json.loads(row["submission_identity"]) if row["submission_identity"] else {}).get("selection_proof", {})
+            _validate_rollover_publication(json.loads(row["config"]), snapshot, result, proof)
             self._record_incremental_result(db, row, result)
             if checkpoint is not None:
                 try:
@@ -474,8 +695,23 @@ class RunStore:
                     (run_id, kind, seq, payload.get("trade_id") if kind == "trades" else None, encode(payload))
                     for seq, payload in enumerate(result.get(kind, ()))
                 ))
+            self._index_native_fills(db, run_id, result_digest, result["report"])
             _record_event(db, row)
         return True
+
+    @staticmethod
+    def _index_native_fills(db, run_id, result_digest, report):
+        by_contract = defaultdict(list)
+
+        def records():
+            for contract, at, identity, fill in _fill_index(report):
+                payload_digest = digest(fill)
+                by_contract[contract].append((at, identity, payload_digest))
+                yield run_id, contract, at, identity, encode(fill), payload_digest
+
+        db.executemany("INSERT INTO bt_native_fills VALUES (?,?,?,?,?,?)", records())
+        manifest = {contract: _fill_day_manifest(rows) for contract, rows in by_contract.items()}
+        db.execute("INSERT INTO bt_native_fill_index VALUES (?,?,?)", (run_id, result_digest, encode(manifest)))
 
     def events(self, run_id: str) -> dict:
         with self.connection() as db:
@@ -529,19 +765,100 @@ class RunStore:
             row = self._succeeded(db, run_id)
             return json.loads(row["report"])
 
+    def native_fills(self, run_id: str, contract: str, after: datetime, through: datetime,
+                     offset: int, limit: int) -> dict:
+        """Read (after, through] by physical contract from an immutable Run."""
+        if (not _PHYSICAL_CONTRACT.fullmatch(contract)
+                or after.utcoffset() is None or through.utcoffset() is None
+                or not timedelta(0) < through - after <= timedelta(days=31)):
+            raise BacktestError("BACKTEST_FILL_WINDOW_INVALID")
+        start_key, end_key = _fill_time_key(after), _fill_time_key(through)
+        with self.connection() as db:
+            row = db.execute(
+                "SELECT status,config,snapshot,result_digest FROM bt_runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+            if row["status"] != "SUCCEEDED":
+                raise BacktestError("BACKTEST_RESULT_UNAVAILABLE")
+            config, snapshot = json.loads(row["config"]), json.loads(row["snapshot"])
+            try:
+                contracts = physical_scope(config, snapshot)
+            except (KeyError, TypeError, ValueError):
+                raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH") from None
+            if contracts is not None and contract not in contracts:
+                raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH")
+            manifest = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bt_native_fill_index'"
+            ).fetchone() and db.execute(
+                "SELECT result_digest,manifest FROM bt_native_fill_index WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if manifest:
+                if manifest["result_digest"] != row["result_digest"]:
+                    raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                expected = {
+                    day: checksum for day, checksum in json.loads(manifest["manifest"]).get(contract, {}).items()
+                    if start_key[:10] <= day <= end_key[:10]
+                }
+                keys = db.execute(
+                    "SELECT at,fill_id,payload_digest FROM bt_native_fills WHERE run_id=? AND contract=? AND at>=? AND at<=?",
+                    (run_id, contract, start_key[:10], end_key[:10] + "T23:59:59.999999+00:00"),
+                )
+                if _fill_day_manifest(keys) != expected:
+                    raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                where = "FROM bt_native_fills WHERE run_id=? AND contract=? AND at>? AND at<=?"
+                params = (run_id, contract, start_key, end_key)
+                total = db.execute("SELECT COUNT(*) " + where, params).fetchone()[0]
+                items = []
+                for record in db.execute(
+                    "SELECT contract,at,fill_id,payload,payload_digest " + where + " ORDER BY at, fill_id LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                ):
+                    try:
+                        fill = json.loads(record["payload"])
+                    except ValueError:
+                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
+                    if (digest(fill) != record["payload_digest"]
+                            or _native_fill_key(fill) != (record["contract"], record["at"], record["fill_id"])):
+                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                    items.append(fill)
+            else:
+                # Archived Runs predate the index. Integrity-check the original publication.
+                artifact = self._artifact(db, self._succeeded(db, run_id))
+                if digest(artifact) != row["result_digest"]:
+                    raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
+                matches = sorted(
+                    (at, identity, fill) for owner, at, identity, fill in _fill_index(artifact["report"])
+                    if owner == contract and start_key < at <= end_key
+                )
+                total = len(matches)
+                items = [fill for _, _, fill in matches[offset:offset + limit]]
+        return {
+            "run_id": run_id, "contract": contract, "signal_frequency": config["signal_frequency"],
+            "data_revision": snapshot["data_revision"], "input_sha256": snapshot["input_sha256"],
+            "result_digest": row["result_digest"], "after": after.isoformat(), "through": through.isoformat(),
+            "items": items, "total": total,
+        }
+
     def research_publication(self, run_id: str) -> dict:
         """Read one intact immutable Run and its source identity in the same transaction."""
         with self.connection() as db:
             row = self._succeeded(db, run_id)
-            artifact = self._artifact(db, row)
-            if digest(artifact) != row["result_digest"]:
+            try:
+                artifact = self._artifact(db, row)
+                artifact_digest = digest(artifact)
+                snapshot = json.loads(row["snapshot"])
+                config = json.loads(row["config"])
+            except (TypeError, ValueError):
+                raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH") from None
+            if artifact_digest != row["result_digest"] or not isinstance(snapshot, dict) or not isinstance(config, dict):
                 raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
             return {
                 **artifact,
                 "run_id": run_id,
                 "result_digest": row["result_digest"],
-                "snapshot": json.loads(row["snapshot"]),
-                "config": json.loads(row["config"]),
+                "snapshot": snapshot,
+                "config": config,
             }
 
     def replay(self, run_id: str, trade_id: str) -> dict:
@@ -565,13 +882,17 @@ class RunStore:
         try:
             if not intact:
                 raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
+            contracts = physical_scope(config, snapshot)
+            if contracts is not None and contract not in contracts:
+                raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
             roles = fill_roles(trade)
             fills = [fill for fill in report.get("native_fills", ()) if fill.get("native_trade_id") in roles
                      and fill.get("contract") == contract]
             signal_ids = {trade[key] for key in ("entry_signal_id", "exit_signal_id") if trade.get(key)}
             signal_ids.update(fill["signal_id"] for fill in fills if fill.get("signal_id"))
+            default_contract = None if contracts and len(contracts) > 1 else contract
             attempts = [item for item in report.get("attempts", ()) if item.get("signal_id") in signal_ids
-                        and item.get("contract", contract) == contract]
+                        and item.get("contract", default_contract) == contract]
             series, events = scoped_chart(artifact["bars"], artifact["markers"], contract, config, snapshot)
             bars, markers = chart_window(series, events, trade, fills, roles, frequency)
         except (KeyError, TypeError, ValueError):
@@ -596,17 +917,27 @@ def _read_publication(path: Path):
 
 def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str, str]]:
     """List successful publications for one physical contract and trading day."""
+    from .rollover_identity import product_policy
+
+    key = day.isoformat()
     with _read_publication(path) as db:
         return db.execute("""
             SELECT run_id, json_extract(config, '$.strategy_id')
             FROM bt_runs WHERE status='SUCCEEDED'
-                AND upper(json_extract(config, '$.contract'))=?
                 AND json_extract(config, '$.start')<=? AND json_extract(config, '$.end')>=?
+                AND CASE WHEN json_type(snapshot, '$.contract_segments') IS NULL
+                         THEN upper(json_extract(config, '$.contract'))=?
+                         ELSE json_extract(snapshot, '$.rollover_policy')=? AND EXISTS (
+                             SELECT 1 FROM json_each(snapshot, '$.contract_segments')
+                             WHERE json_extract(value, '$.contract')=?
+                                 AND json_extract(value, '$.start')<=? AND json_extract(value, '$.end')>=?
+                         ) END
             ORDER BY seq DESC LIMIT 100
-        """, (contract, day.isoformat(), day.isoformat())).fetchall()
+        """, (key, key, contract, product_policy(contract[:-4].lower()), contract, key, key)).fetchall()
 
 
-def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | None) -> list[dict]:
+def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | None, *,
+                          contract: str | None = None) -> list[dict]:
     """Read completed native result rows without opening a writer or starting a worker."""
     with _read_publication(path) as db:
         rows = db.execute("""
@@ -614,10 +945,16 @@ def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | No
             FROM bt_runs runs
             JOIN bt_rows trades ON trades.run_id=runs.run_id AND trades.kind='trades'
             JOIN json_each(runs.report, '$.native_fills') fills
-                ON json_extract(fills.value, '$.native_trade_id')=trades.identity
+                ON json_extract(fills.value, '$.native_trade_id')=
+                COALESCE(json_extract(trades.payload, '$.native_entry_id'), trades.identity)
+                AND (json_extract(fills.value, '$.contract') IS NULL
+                     OR json_extract(fills.value, '$.contract')=COALESCE(json_extract(trades.payload, '$.contract'),
+                                                                         json_extract(runs.config, '$.contract')))
             WHERE runs.run_id=? AND runs.status='SUCCEEDED'
                 AND json_extract(fills.value, '$.trading_day')=?
+                AND (? IS NULL OR COALESCE(json_extract(trades.payload, '$.contract'),
+                                           json_extract(runs.config, '$.contract'))=?)
                 AND (? IS NULL OR trades.identity=?)
             ORDER BY trades.seq LIMIT 201
-        """, (run_id, day.isoformat(), trade_id, trade_id)).fetchall()
+        """, (run_id, day.isoformat(), contract, contract, trade_id, trade_id)).fetchall()
         return [json.loads(row[0]) for row in rows]

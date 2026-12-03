@@ -68,10 +68,10 @@ def resolved_session_windows_for_trading_day(
             TradingCalendar.is_trading_day.is_(True),
         )
     )
-    return _resolve_templates(templates, trading_day, prior)
+    return resolve_session_templates(templates, trading_day, prior)
 
 
-def _resolve_templates(
+def resolve_session_templates(
     templates: Sequence[TradingSession], trading_day: date, prior: date | None
 ) -> tuple[ResolvedSessionWindow, ...]:
     if not templates:
@@ -193,5 +193,5 @@ class SessionWindowBatch:
         index = bisect_left(self.calendar, trading_day)
         prior = self.calendar[index - 1] if index else None
         return tuple(
-            item.window for item in _resolve_templates(templates, trading_day, prior)
+            item.window for item in resolve_session_templates(templates, trading_day, prior)
         )

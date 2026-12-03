@@ -5,6 +5,60 @@ export type RunStatus = 'QUEUED' | 'RUNNING' | 'CANCELING' | 'SUCCEEDED' | 'FAIL
 export type Amount = string | number
 export type EvidenceFields = Record<string, unknown>
 
+export interface BacktestReport extends EvidenceFields {
+  first_evaluation_state?: {
+    contract: string
+    completed_at: string
+    signal_available_at: string
+    state: string
+  } | null
+}
+
+export interface BacktestSelection {
+  strategy_id: string
+  product: string
+  signal_frequency: string
+  start: string
+  end: string
+}
+
+export interface ContractSegment {
+  contract: string
+  start: string
+  end: string
+}
+
+export interface BacktestDiagnostic {
+  code: string
+  trading_day?: string
+  contract?: string
+  missing_rank1?: { trading_day: string; contract: string }[]
+}
+
+interface Rank1Evidence {
+  trading_day: string
+  contract: string
+  first_session_open: string
+}
+
+export type Rank1Publication = Rank1Evidence & (
+  | { archive_sha256: string; readback_by: string }
+  | { replay_policy: string; evidence_sha256: string; source_day: string; source_closed_at: string; source_available_at?: string }
+)
+
+export type BacktestPreflight =
+  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; initial_capital?: string; rank1_proof?: Rank1Publication[]; rollover_policy?: string }
+  | { status: 'BLOCKED'; diagnostic: BacktestDiagnostic; segments: ContractSegment[] }
+
+export interface SelectionProof {
+  selection: BacktestSelection
+  preflight_id: string
+  segments: ContractSegment[]
+  data_revision: string
+  rank1_proof?: Rank1Publication[]
+  holdout?: { source_run_id: string; prior_run_overlap: boolean; previously_reviewed?: boolean }
+}
+
 export interface RunConfig {
   strategy_id: string
   formula_version?: string
@@ -37,6 +91,24 @@ export interface Summary extends EvidenceFields {
   sample_type?: string
   cost_basis?: string
   pairing_basis?: string
+  rollovers?: RolloverEvent[]
+}
+
+export interface RolloverEvent {
+  trading_day: string
+  old_contract: string
+  new_contract: string
+  switch_at: string
+  old_flat_at: string
+  close_fill_id: string | null
+  close_at: string | null
+  close_price?: Amount | null
+  close_fee?: Amount | null
+  open_fill_id: string | null
+  open_at: string | null
+  open_price?: Amount | null
+  open_fee?: Amount | null
+  outcome: 'REOPENED' | 'FLAT'
 }
 
 export interface IncrementalRun {
@@ -73,7 +145,8 @@ export interface Run {
   interruption?: RunInterruption | null
   qualification?: string | null
   summary?: Summary | null
-  snapshot?: EvidenceFields | null
+  snapshot?: (EvidenceFields & { physical_contracts?: string[]; contract_segments?: ContractSegment[] }) | null
+  submission_identity?: { selection_proof?: SelectionProof } | null
 }
 
 export interface RunFilters {
@@ -84,6 +157,7 @@ export interface RunFilters {
   end: string
   status: string
   sort?: string
+  sample_type?: RunConfig['sample_type'] | 'fixed_oos'
 }
 
 export interface RunPage {
@@ -105,6 +179,7 @@ export interface Eligibility {
   signal_frequency?: string | null
   execution_frequency?: string | null
   links?: Record<string, string>
+  cost_windows?: Record<string, [string, string]>
   research_parameters?: { execution_delay_minutes?: { min: number; max: number; default: number } }
 }
 
@@ -192,6 +267,8 @@ export interface NativeFill extends EvidenceFields {
   quantity?: Amount | null
   price?: Amount | null
   fee?: Amount | null
+  role?: string
+  modeled_fill_at?: string | null
 }
 
 export interface Replay {
@@ -227,6 +304,7 @@ export interface ExperimentConfig {
   axes: ExperimentAxis[]
   configs: RunConfig[]
   metric: SelectionMetric
+  baseline_run_id?: string
   folds?: FoldConfig[]
 }
 
@@ -272,15 +350,31 @@ export function runInProgress(status?: string) {
   return status !== undefined && activePhases.has(status)
 }
 
-export function diagnosticCode(error: unknown): string | undefined {
-  const response = (error as { response?: { status?: number; data?: { detail?: { code?: unknown } } } })?.response
-  const value = response?.data?.detail?.code
-  if (typeof value === 'string' && /^[A-Z0-9_]{1,96}$/.test(value)) return value
-  return response?.status === 422 ? 'INPUT_VALIDATION_FAILED' : undefined
+export function backtestDiagnostic(error: unknown): BacktestDiagnostic | undefined {
+  const response = (error as { response?: { status?: number; data?: { detail?: Partial<Record<keyof BacktestDiagnostic, unknown>> } } })?.response
+  const { code, trading_day, contract } = response?.data?.detail ?? {}
+  if (typeof code === 'string' && /^[A-Z0-9_]{1,96}$/.test(code)) {
+    return {
+      code,
+      trading_day: typeof trading_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trading_day) ? trading_day : undefined,
+      contract: typeof contract === 'string' && /^[A-Z]{1,8}\d{3,4}$/.test(contract) ? contract : undefined,
+    }
+  }
+  return response?.status === 422 ? { code: 'INPUT_VALIDATION_FAILED' } : undefined
+}
+
+export const diagnosticCode = (error: unknown) => backtestDiagnostic(error)?.code
+
+export interface GuidedBacktestChoice {
+  product: string
+  product_label: string
+  strategy_id: string
+  strategy_label: string
+  frequencies: string[]
 }
 
 export const readEligibility = (signal: AbortSignal) =>
-  request.get<unknown, { items: Eligibility[] }>(`${root}/eligibility`, { signal })
+  request.get<unknown, { items: Eligibility[]; guided?: GuidedBacktestChoice[] }>(`${root}/eligibility`, { signal })
 
 export const readTemplates = (signal: AbortSignal) =>
   request.get<unknown, { items: Template[] }>(`${root}/templates`, { signal })
@@ -293,8 +387,11 @@ export const readRuns = (filters: RunFilters, offset: number, limit: number, sig
     params: { ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), offset, limit }, signal,
   })
 
-async function acceptRun(path: string, body: { request_key: string; config?: RunConfig; end?: string }) {
-  const response = await request.post<unknown, AxiosResponse<Run>>(path, body, { preserveResponse: true } as ConditionalRequestConfig)
+export const readBacktestPreflight = (selection: BacktestSelection, signal: AbortSignal) =>
+  request.post<unknown, BacktestPreflight>(`${root}/preflight`, selection, { signal, timeout: 55_000 })
+
+async function acceptRun(path: string, body: { request_key: string; config?: RunConfig; end?: string; selection?: BacktestSelection; preflight_id?: string; start?: string; previously_reviewed?: boolean }) {
+  const response = await request.post<unknown, AxiosResponse<Run>>(path, body, { preserveResponse: true, timeout: 55_000 } as ConditionalRequestConfig)
   const id = response.data?.run_id
   if (response.status !== 202 || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
     throw new Error('BACKTEST_SUBMISSION_UNCONFIRMED')
@@ -304,6 +401,9 @@ async function acceptRun(path: string, body: { request_key: string; config?: Run
 
 export const submitRun = (request_key: string, config: RunConfig) =>
   acceptRun(`${root}/runs`, { request_key, config })
+
+export const submitSelection = (request_key: string, selection: BacktestSelection, preflight_id: string) =>
+  acceptRun(`${root}/runs`, { request_key, selection, preflight_id })
 
 export const readRun = (id: string, signal: AbortSignal) =>
   request.get<unknown, Run>(runPath(id), { signal })
@@ -315,6 +415,12 @@ export const rerun = (id: string, request_key: string) =>
 
 export const extendRun = (id: string, end: string, request_key: string) =>
   acceptRun(`${runPath(id)}/extend`, { end, request_key })
+
+export const readHoldoutPreflight = (id: string, start: string, end: string, signal: AbortSignal) =>
+  request.post<unknown, BacktestPreflight>(`${runPath(id)}/holdout/preflight`, { start, end }, { signal, timeout: 55_000 })
+
+export const submitHoldout = (id: string, start: string, end: string, request_key: string, previously_reviewed: boolean, preflight_id: string) =>
+  acceptRun(`${runPath(id)}/holdout`, { start, end, request_key, preflight_id, ...(previously_reviewed ? { previously_reviewed } : {}) })
 
 export const readRunEvents = (id: string, signal: AbortSignal) =>
   request.get<unknown, { run_id: string; items: RunEvent[] }>(`${runPath(id)}/events`, { signal })
@@ -335,9 +441,23 @@ export interface SettlementDay {
   previous_equity: string
   change: string
   fees: string
-  settlement: { settlement_price: string; after: { native_equity: { repr: string }; native_position: unknown } }
+  settlement: {
+    settlement_price: string
+    after: { native_equity: { repr: string }; native_position: unknown }
+    marks?: Array<{
+      contract: string
+      settlement: string
+      previous_settlement: string
+      previous_quantity: number
+      quantity: number
+      gross: string
+      fees: string
+      net: string
+    }>
+  }
   fills: NativeFill[]
   bars: ReplayBar[]
+  bars_by_contract?: Record<string, ReplayBar[]>
 }
 
 export const readSettlementDay = (id: string, day: string, signal: AbortSignal) =>
@@ -347,7 +467,7 @@ export const readReplay = (id: string, trade: string, signal: AbortSignal) =>
   request.get<unknown, Replay>(`${runPath(id)}/replay/${encodeURIComponent(trade)}`, { signal })
 
 export const readReport = (id: string, signal: AbortSignal) =>
-  request.get<unknown, EvidenceFields>(`${runPath(id)}/report`, { signal })
+  request.get<unknown, BacktestReport>(`${runPath(id)}/report`, { signal })
 
 export const readExperiments = (signal: AbortSignal) =>
   request.get<unknown, Rows<Experiment>>(`${root}/experiments`, { signal })

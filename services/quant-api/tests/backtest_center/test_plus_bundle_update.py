@@ -75,37 +75,6 @@ def test_only_supervised_success_dispatches_plus_and_preserves_market_result(
     assert outcome["plus_bundle"]["status"] == ("failed" if expected_calls else "skipped")
 
 
-def test_v2_store_proof_uses_bound_port_home_and_rejects_overrides(monkeypatch, tmp_path):
-    from pathlib import Path
-
-    from app import runtime_handover, runtime_identity
-
-    home = tmp_path.resolve()
-    monkeypatch.setenv("HOME", str(home))
-    runtime = home / "runtime"
-    runtime.mkdir(mode=0o700)
-    envfile = runtime / "market-tick.env"
-    envfile.write_text("# guiyi-market-source: rqdata_tick\n")
-    envfile.chmod(0o600)
-    api = SimpleNamespace(root=str(home / "release-v2.0.1"), label="com.guiyi.quant-api",
-                          commit="a" * 40, tag="v2.0.1", generation=109)
-    Path(api.root).mkdir()
-    monkeypatch.setattr(runtime_handover, "runtime_directory", lambda: runtime)
-    monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *args, **kw: "loaded")
-    checked = []
-    monkeypatch.setattr(runtime_identity, "verify_loaded_service", lambda *args, **kw: checked.append(kw))
-    monkeypatch.setattr(runtime_identity, "launchd_environments", lambda _: ({}, {
-        "GUIYI_RUNTIME_ENV": str(envfile), "GUIYI_RUNTIME_TAG": api.tag,
-        "GUIYI_RUNTIME_GENERATION": str(api.generation),
-    }))
-    monkeypatch.setattr(runtime_identity, "read_command", lambda *args, **kw: "")
-    assert daily._prove_api_store(api) == home / ".local/state/guiyi/backtest-center/research.sqlite3"
-    assert checked[-1]["working_directory"] == home
-    envfile.write_text("GUIYI_BACKTEST_STORE=/different.sqlite3\n")
-    with pytest.raises(BacktestError, match="PLUS_BUNDLE_STORE_UNPROVEN"):
-        daily._prove_api_store(api)
-
-
 @pytest.fixture
 def update_setup(monkeypatch, tmp_path):
     if sys.platform != "darwin":

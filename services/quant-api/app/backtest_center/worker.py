@@ -18,16 +18,23 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 
+from guiyi_quant import bd_strategy
+
+from .bd_inputs import TERMS_PATH, UR_TERMS_PATH
 from .errors import ExpiryInterrupted
-from .contracts import EXECUTION_POLICY, RESEARCH_PROFILE, BacktestError, RunConfig, admission_code
+from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, BacktestError, RunConfig, admission_code
 from .codec import digest, encode
+from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
 from .plus_bundle_access import bundle_access
-from .provenance import code_digest
+from .plus_costs import reviewed_cost_path
+from .native_strategy import strategy_for
+from .provenance import code_digest, signal_authority_digest
 from .store import RunStore
 
 log = logging.getLogger(__name__)
 _ROOT = Path(__file__).resolve().parents[4]
 _ENTRY = Path(__file__).with_name("plus_entry.py")
+_ROLLOVER_ENTRY = Path(__file__).with_name("rollover_entry.py")
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,100}$")
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 _REVISION = re.compile(r"^(?:rqalpha_plus_bundle_)?[0-9a-f]{64}$")
@@ -47,6 +54,8 @@ class Settings:
     bundle: Path | None
     revision: str | None = None
     cost_profile: Path | None = None
+    bd_cost_profile: Path = TERMS_PATH
+    ur_cost_profile: Path = UR_TERMS_PATH
 
     @classmethod
     def local(cls):
@@ -60,9 +69,11 @@ class Settings:
             Path(bundle).expanduser() if bundle else None,
             os.getenv("GUIYI_BACKTEST_CODE_REVISION"),
             Path(costs).expanduser() if costs else None,
+            Path(os.getenv("GUIYI_BACKTEST_BD_COST_PROFILE", TERMS_PATH)).expanduser(),
+            Path(os.getenv("GUIYI_BACKTEST_UR_COST_PROFILE", UR_TERMS_PATH)).expanduser(),
         )
 
-    def code_identity(self) -> dict:
+    def code_identity(self, strategy_id="newow_trend") -> dict:
         revision = self.revision
         if revision is None and (_ROOT / ".git").exists():
             try:
@@ -74,7 +85,7 @@ class Settings:
                 pass
         if not revision or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
             raise BacktestError("BACKTEST_CODE_REVISION_UNAVAILABLE")
-        return {"code_revision": revision, "code_sha256": code_digest()}
+        return {"code_revision": revision, "code_sha256": code_digest(strategy_id)}
 
     def bundle_path(self) -> Path | None:
         path = self.bundle
@@ -82,15 +93,31 @@ class Settings:
             return path / "bundle"
         return path
 
-    def bundle_signature(self, contract: str) -> str | None:
+    def costs_for(self, contract: str, strategy_id: str = "newow_trend") -> Path | None:
+        if strategy_id.startswith("newow_") and self.cost_profile and self.cost_profile.name == "index.json":
+            return self.cost_profile
+        if reviewed := reviewed_cost_path(contract):
+            return reviewed
+        product = contract.rstrip("0123456789")
+        if product == "UR":
+            return self.ur_cost_profile
+        if product in {"RB", "I"}:
+            return self.bd_cost_profile
+        return self.cost_profile
+
+    def bundle_signature(self, contract: str, strategy_id: str = "newow_trend") -> str | None:
         bundle = self.bundle_path()
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             return None
         from .plus_inputs import BASE_FILES
 
         paths = [(name, bundle / name) for name in (*BASE_FILES, f"h5/future/{contract}.h5")]
-        if self.cost_profile:
-            paths.append(("dated_cost_profile", self.cost_profile))
+        if costs := self.costs_for(contract, strategy_id):
+            paths.append(("dated_cost_profile", costs))
+            if costs.name == "index.json":
+                paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
+                if order_terms := reviewed_cost_path(contract):
+                    paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:
             try:
@@ -103,10 +130,20 @@ class Settings:
 
     def submission(self, config: dict) -> dict:
         try:
-            code = self.code_identity()
+            code = self.code_identity(config["strategy_id"])
         except BacktestError:
             code = {}
-        return {**code, "bundle_signature": self.bundle_signature(config["contract"])}
+        return {**code, "bundle_signature": self.bundle_signature(config["contract"], config["strategy_id"])}
+
+    def rollover_code_sha256(self) -> str:
+        from .rollover_identity import rollover_code_digest
+
+        return rollover_code_digest()
+
+    def verify_rollover_bundles(self, rollover: dict) -> None:
+        if any(self.bundle_signature(leg["config"]["contract"], leg["config"]["strategy_id"]) != leg["bundle_signature"]
+               for leg in rollover["legs"]):
+            raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
 
 
 def _read(path: Path, limit: int) -> dict:
@@ -145,21 +182,59 @@ def _result(data: dict, run_id: str, snapshot: dict) -> dict:
     return result
 
 
+def _bd_expiry_lots(evidence, snapshot, mark, entry, pnl):
+    from .plus_reconcile import money
+
+    lots = evidence["lots"]
+    if not isinstance(lots, list) or not lots:
+        raise ValueError
+    qty, basis, signed_profit = 0, Decimal(0), Decimal(0)
+    seen = set()
+    timestamps = []
+    side = 1 if evidence["direction"] == "LONG" else -1
+    for lot in lots:
+        key = lot["native_entry_id"]
+        n = lot["quantity"]
+        price = Decimal(lot["entry_price"])
+        entered = datetime.fromisoformat(lot["entry_at"])
+        if (not isinstance(key, str) or not key or key in seen or type(n) is not int or n <= 0
+                or not price.is_finite() or price <= 0 or lot["sleeve"] not in ("core", "tactical")
+                or entered.utcoffset() is None or entered >= datetime.fromisoformat(evidence["marked_at"])
+                or lot["status"] != "OPEN" or any(lot[field] != evidence[field]
+                                                   for field in ("contract", "direction", "mark_price", "marked_at"))):
+            raise ValueError
+        expected = (mark - price) * side * n * snapshot["contract_multiplier"]
+        if Decimal(lot["unrealized_pnl"]) != expected:
+            raise ValueError
+        timestamps.append(entered)
+        seen.add(key)
+        qty += n
+        basis += price * n
+        signed_profit += expected
+    if (qty != evidence["quantity"] or money(basis / qty) != entry or pnl != signed_profit
+            or min(timestamps) != datetime.fromisoformat(evidence["entry_at"])):
+        raise ValueError
+
+
 def _interruption(data: dict, run_id: str, snapshot: dict | None):
     evidence = data["interruption"]
     try:
         if snapshot is None or data.get("run_id") != run_id or data.get("snapshot_sha256") != digest(snapshot):
             raise ValueError
-        if set(evidence) != {
+        is_bd = snapshot.get("execution_policy") == BD_EXECUTION_POLICY
+        fields = {
             "status", "contract", "trading_day", "marked_at", "mark_price",
             "quantity", "direction", "entry_at", "entry_price", "unrealized_pnl",
-        }:
+        }
+        if set(evidence) != (fields | {"lots"} if is_bd else fields):
             raise ValueError
         if (
             evidence["status"] != "ROLLOVER_INTERRUPTED" or evidence["contract"] != snapshot["physical_contract"]
             or evidence["trading_day"] != snapshot["contract_expiry"]
             or evidence["trading_day"] not in snapshot["evaluation_trading_days"]
-            or evidence["direction"] != "LONG" or type(evidence["quantity"]) is not int or evidence["quantity"] != 1
+            or evidence["direction"] not in ("LONG", "SHORT")
+            or type(evidence["quantity"]) is not int or evidence["quantity"] < 1
+            or not is_bd and (evidence["quantity"] != 1 or evidence["direction"] != "LONG")
         ):
             raise ValueError
         marked, entered = (datetime.fromisoformat(evidence[k]) for k in ("marked_at", "entry_at"))
@@ -167,8 +242,11 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
                 or marked.date().isoformat() != evidence["trading_day"]):
             raise ValueError
         mark, entry, pnl = (Decimal(evidence[k]) for k in ("mark_price", "entry_price", "unrealized_pnl"))
-        if (not all(value.is_finite() for value in (mark, entry, pnl)) or min(mark, entry) <= 0
-                or pnl != (mark - entry) * snapshot["contract_multiplier"]):
+        if not all(value.is_finite() for value in (mark, entry, pnl)) or min(mark, entry) <= 0:
+            raise ValueError
+        if is_bd:
+            _bd_expiry_lots(evidence, snapshot, mark, entry, pnl)
+        elif pnl != (mark - entry) * snapshot["contract_multiplier"]:
             raise ValueError
         return evidence
     except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
@@ -309,13 +387,55 @@ class Worker:
             raise BacktestError("PLUS_PYTHON_UNAVAILABLE")
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
-        identity = self.settings.code_identity()
+        identity = self.settings.code_identity(config.strategy_id)
         submitted = run["submission_identity"]
+        proof = (submitted or {}).get("selection_proof") or {}
+        holdout, rollover = proof.get("holdout"), proof.get("rollover")
+        if config.signal_frequency in PUBLISHED_FREQUENCIES and not proof.get("signal_publications_sha256"):
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
+        if proof.get("signal_publications_sha256"):
+            authority = signal_authority_digest()
+            if proof.get("signal_authority_sha256") != authority:
+                raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
+            identity["signal_authority_sha256"] = authority
+        if rollover and (holdout or run.get("incremental")):
+            raise BacktestError("BACKTEST_ROLLOVER_DERIVATION_UNVERIFIED")
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
-            if self.settings.bundle_signature(config.contract) != submitted.get("bundle_signature"):
+            if self.settings.bundle_signature(config.contract, config.strategy_id) != submitted.get("bundle_signature"):
                 raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+            if proof:
+                from .contracts import BacktestSelection
+                from .selection import holdout_plan, load_selection_plan
+
+                plan = load_selection_plan(BacktestSelection.model_validate(proof["selection"]))
+                if holdout:
+                    baseline = self.store.research_publication(holdout["source_run_id"])
+                    if (holdout.get("source_result_digest") is not None
+                            and baseline["result_digest"] != holdout["source_result_digest"]):
+                        raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
+                    plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
+                else:
+                    plan = plan.with_capital_policy(proof.get("initial_capital_policy"))
+                if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
+                        or digest(plan.sessions) != proof["sessions_sha256"]):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                published_digest = digest(plan.signal_publications) if plan.signal_publications else None
+                if proof.get("signal_publications_sha256") != published_digest:
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if bool(plan.rollover_legs) != bool(rollover):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if rollover:
+                    if (encode(plan.segments) != encode(rollover["segments"])
+                            or [leg.model_dump(mode="json") for leg in plan.rollover_legs]
+                            != [leg["config"] for leg in rollover["legs"]]
+                            or digest(rollover) != proof["input_sha256"]
+                            or encode(plan.rank1_proof) != encode(proof["rank1_proof"])):
+                        raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                    if rollover["code_sha256"] != self.settings.rollover_code_sha256():
+                        raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
+                    self.settings.verify_rollover_bundles(rollover)
         continuation, expected = None, None
         if run.get("incremental"):
             continuation, source_snapshot = self._continuation(run["source_run_id"])
@@ -323,7 +443,7 @@ class Worker:
                 raise BacktestError("BACKTEST_CHECKPOINT_INVALID")
             if source_snapshot.get("code_sha256") != identity["code_sha256"]:
                 raise BacktestError("BACKTEST_CHECKPOINT_VERSION_CHANGED")
-        elif run["source_run_id"]:
+        elif run["source_run_id"] and (not holdout or run["source_run_id"] != holdout["source_run_id"]):
             source = self.store.get(run["source_run_id"])
             expected = source["snapshot"] if source else None
         if expected and expected.get("code_sha256") != identity["code_sha256"]:
@@ -331,9 +451,23 @@ class Worker:
 
         with TemporaryDirectory(prefix="plus-", dir=self.store.path.parent) as temp:
             scratch = Path(temp)
+            bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
+            costs = self.settings.costs_for(config.contract, config.strategy_id)
+            research_profile = bd_strategy.PROFILE_ID if bd_run else strategy_for(config.strategy_id).research_profile(
+                config.product, config.signal_frequency,
+            )
+            execution_policy = BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY
+            if not bd_run and config.signal_frequency in PUBLISHED_FREQUENCIES:
+                execution_policy = PUBLISHED_EXECUTION_POLICY
             request = {"run_id": run_id, "config": run["config"], "expected": expected, "identity": identity,
-                       "execution_policy": EXECUTION_POLICY, "research_profile_id": RESEARCH_PROFILE,
-                       "cost_profile": str(self.settings.cost_profile) if self.settings.cost_profile else None}
+                       "execution_policy": execution_policy,
+                       "research_profile_id": research_profile,
+                       "cost_profile": str(costs) if costs else None}
+            if not bd_run and proof.get("signal_publications_sha256"):
+                request.update(signal_publications=plan.signal_publications,
+                               signal_through=[segment["end"] for segment in plan.segments])
+            if rollover:
+                request.update(rollover=rollover, rank1_proof=plan.rank1_proof)
             (scratch / "request.json").write_text(encode(request))
             if continuation is not None:
                 encoded = encode(continuation)
@@ -341,14 +475,14 @@ class Worker:
                     raise BacktestError("BACKTEST_ARTIFACT_LIMIT")
                 (scratch / "continuation.json").write_text(encoded)
             process = subprocess.Popen(
-                [str(python), "-I", "-B", str(_ENTRY), str(scratch), str(bundle.resolve())],
+                [str(python), "-I", "-B", str(_ROLLOVER_ENTRY if rollover else _ENTRY), str(scratch), str(bundle.resolve())],
                 cwd=scratch,
                 env={"PATH": os.defpath, **{name: os.environ[name] for name in _ENV if name in os.environ}},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 start_new_session=True, pass_fds=(fd, *bundle_fds),
             )
             try:
-                snapshot = self._monitor(process, scratch, run_id, expected, submitted, config.contract)
+                snapshot = self._monitor(process, scratch, run_id, expected, submitted, config)
             finally:
                 _stop(process)
 
@@ -362,10 +496,14 @@ class Worker:
                 raise BacktestError(error if isinstance(error, str) and _CODE.fullmatch(error) else "PLUS_RUN_FAILED")
             if snapshot is None or process.returncode != 0:
                 raise BacktestError("PLUS_ADMISSION_NOT_CONFIRMED")
+            if rollover:
+                self.settings.verify_rollover_bundles(rollover)
             result = _result(data, run_id, snapshot)
             self.store.phase(run_id, "PUBLISHING")
             checkpoint = None
             if (scratch / "checkpoint.json").is_file():
+                if bd_run:
+                    raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
                 content = _read(scratch / "checkpoint.json", _MAX_CHECKPOINT_BYTES)
                 if content.get("through") != result["equity"][-1].get("trading_day") or "hmac" in content:
                     raise BacktestError("BACKTEST_CHECKPOINT_INVALID")
@@ -388,7 +526,7 @@ class Worker:
             raise BacktestError("BACKTEST_CHECKPOINT_UNAUTHENTICATED")
         return {"checkpoint": checkpoint, "run_id": source_run_id, "result": result}, snapshot
 
-    def _monitor(self, process, scratch, run_id, expected, submitted, contract):
+    def _monitor(self, process, scratch, run_id, expected, submitted, config):
         deadline = monotonic() + _MAX_RUNTIME_SECONDS
         admission, ack = scratch / "admission.json", scratch / "admission.ok"
         snapshot = None
@@ -403,8 +541,29 @@ class Worker:
             if snapshot is None and admission.is_file():
                 snapshot = _read(admission, 128 * 1024)
                 _snapshot(snapshot)
-                if submitted is not None and self.settings.bundle_signature(contract) != submitted["bundle_signature"]:
+                if submitted is not None and (
+                    self.settings.bundle_signature(config.contract, config.strategy_id) != submitted["bundle_signature"]
+                ):
                     raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+                proof = (submitted or {}).get("selection_proof")
+                if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if proof and any(snapshot.get(key) != proof.get(key) for key in (
+                    "signal_publications_sha256", "signal_authority_sha256",
+                )):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                if proof and (rollover := proof.get("rollover")):
+                    self.settings.verify_rollover_bundles(rollover)
+                    contracts = list(dict.fromkeys(segment["contract"] for segment in rollover["segments"]))
+                    if (snapshot.get("rollover_policy") != rollover["policy"]
+                            or snapshot.get("rollover_code_sha256") != rollover["code_sha256"]
+                            or snapshot.get("contract_segments") != rollover["segments"]
+                            or snapshot.get("physical_contracts") != contracts
+                            or snapshot.get("physical_contract") != contract):
+                        raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                holdout = (proof or {}).get("holdout")
+                if holdout and snapshot.get("engine") != holdout["source_engine"]:
+                    raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
                 if expected and any(snapshot.get(key) != expected.get(key)
                                     for key in ("data_revision", "input_sha256", "engine", "data_files")):
                     raise BacktestError("REPLAY_INPUT_REVISION_UNAVAILABLE")

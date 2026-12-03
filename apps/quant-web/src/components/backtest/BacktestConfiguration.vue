@@ -38,6 +38,8 @@ const strategyOptions = computed(() => [...new Map(items.value.map(item => [item
 
 function selectStrategy(id: string) {
   const option = items.value.find(item => item.strategy_id === id)
+  if (id !== fields.strategy_id) fields.contract = ''
+  if (!option?.research_parameters?.execution_delay_minutes) executionDelay.value = 0
   fields.strategy_id = id
   fields.formula_version = option?.formula_version ?? undefined
   fields.profile_id = option?.profile_id ?? undefined
@@ -96,7 +98,7 @@ function effectiveConfiguration(): RunConfig | undefined {
   const contract = fields.contract.trim().toUpperCase()
   const product = fields.product.trim().toUpperCase()
   if (!/^[A-Z]{1,8}$/.test(product) || !new RegExp('^' + product + '[0-9]{3,4}$').test(contract)) {
-    error.value = '物理合约须属于所填品种，例如 FU2603。'
+    error.value = '物理合约代码须与所填品种一致。'
     return
   }
   if (!fields.warmup_start || !fields.start || !fields.end || fields.warmup_start >= fields.start || fields.start > fields.end) {
@@ -171,7 +173,7 @@ async function submit() {
         <label>策略 <select :value="fields.strategy_id" :disabled="loading" @change="selectStrategy(($event.target as HTMLSelectElement).value)">
           <option v-for="[id, label] in strategyOptions" :key="id" :value="id">{{ label }}</option>
         </select></label>
-        <label>物理合约 <input v-model="fields.contract" maxlength="12" placeholder="FU2603" required /></label>
+        <label>物理合约 <input v-model="fields.contract" maxlength="12" :placeholder="fields.product.toUpperCase() + '2605'" required /></label>
         <label>品种 <input v-model="fields.product" maxlength="8" required /></label>
         <label>信号周期 <select v-model="fields.signal_frequency"><option v-for="value in ['5m','15m','30m','60m','1d','1w']" :key="value">{{ value }}</option></select></label>
         <label>公式版本 <input :value="fields.formula_version || selected?.formula_version || '待核验'" readonly /></label>
@@ -217,7 +219,9 @@ async function submit() {
                 <RouterLink v-if="safeLocalLink(link)" :to="link">{{ linkLabels[label] ?? label }}</RouterLink>
               </template>
             </td>
-            <td>{{ [item.product, item.signal_frequency, item.execution_frequency].filter(Boolean).join(' / ') || '—' }}</td>
+            <td>{{ [item.product, item.signal_frequency, item.execution_frequency].filter(Boolean).join(' / ') || '—' }}
+              <p v-for="(window, contract) in item.cost_windows" :key="contract">{{ contract }} · {{ window[0] }} 至 {{ window[1] }}</p>
+            </td>
           </tr></tbody>
         </table>
       </div>

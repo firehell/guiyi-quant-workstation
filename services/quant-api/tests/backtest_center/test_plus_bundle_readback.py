@@ -1,9 +1,25 @@
+from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.plus_bundle_readback import verify_day
+from app.backtest_center.plus_inputs import _cash_day, _verify_dated_close
+
+
+@pytest.mark.parametrize("changes", [{"volume": 1}, {"total_turnover": 1}, {"open": 8221}])
+def test_dated_close_divergence_is_only_valid_for_a_native_no_trade_carry(changes):
+    raw = {"limit_up": 8826, "limit_down": 7518, "settlement": 8370, "prev_settlement": 8172,
+           "close": 8172, "prev_close": 8222, "volume": 0, "total_turnover": 0}
+    day = _cash_day(date(2026, 12, 2), raw)
+    minute = {"open": 8222, "high": 8222, "low": 8222, "close": 8222, "volume": 0, "total_turnover": 0}
+    _verify_dated_close(Decimal(8222), day, raw, [minute, minute])
+    captured = replace(day, minute_close=Decimal(8222))
+    assert (captured.last_close, captured.pre_settlement_close, captured.settlement) == (8172, 8222, 8370)
+    with pytest.raises(BacktestError, match="PLUS_DAILY_MINUTE_CLOSE_MISMATCH"):
+        _verify_dated_close(Decimal(8222), day, raw, [minute | changes, minute])
 
 
 @pytest.mark.parametrize(

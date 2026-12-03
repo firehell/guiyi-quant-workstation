@@ -1,0 +1,728 @@
+{
+  "contract_specs": {
+    "NI2612": {
+      "catalog_identity_match": true,
+      "exchange": "SHFE",
+      "expired": "2026-12-15",
+      "listed": "2025-12-16",
+      "multiplier": "1",
+      "product": "ni",
+      "tick_size": "10.0"
+    },
+    "ZN2612": {
+      "catalog_identity_match": true,
+      "exchange": "SHFE",
+      "expired": "2026-12-15",
+      "listed": "2025-12-16",
+      "multiplier": "5",
+      "product": "zn",
+      "tick_size": "5.0"
+    }
+  },
+  "effective_at_settlement": {},
+  "evidence": {
+    "historical_cost_index_sha256": "0d6f76f0b052a457873994ebb7027a1fc96d0e296e6c9613a3e046db297ec043",
+    "rqdata_contract_specs_sha256": "2837295d571da75bccf6697d8bc38d3730bd34e0b347a27bf302ce84cb6b5b48",
+    "rqdata_execution_sources": {
+      "ni-02.json.gz": {
+        "archive_relpath": "output/newow-full-execution-inputs-20261202/rqdata-trading-parameters/ni-02.json.gz",
+        "bytes_sha256": "53bab04c166a34fb5bbca0b06ef7e94c93138158b66352e8a7a7ee600f60611f",
+        "receipt_sha256": "a850669f4cd934d2810592357704e62a87d7ad7ec6894f5c7f64de49eacdf2fa"
+      },
+      "zn-02.json.gz": {
+        "archive_relpath": "output/newow-full-execution-inputs-20261202/rqdata-trading-parameters/zn-02.json.gz",
+        "bytes_sha256": "398a0880c90796fd86359fb0bcbb53132f65ed71dade90797f5343b36a9bc203",
+        "receipt_sha256": "1b130cee80ce0176ddee8049816f1613321b11ff2e7b253737cfae9d038f2d05"
+      }
+    },
+    "shfe_market_order_quantity": {
+      "contracts": [
+        "NI2612",
+        "ZN2612"
+      ],
+      "daily_opening_limit_field": "https://www.ricequant.com/doc/sources/rqdata/python/futures-mod.md#rqdata-API-futures-get_trading_parameters-return",
+      "effective_trading_date": "2026-07-06",
+      "maximum_modeled_open_lots_per_session_day": 465,
+      "maximum_per_order": 60,
+      "minimum_per_order": 1,
+      "official_notice": "https://www.shfe.com.cn/publicnotice/notice/202606/t20260618_832171.html",
+      "order_type": "MarketOrder",
+      "separate_daily_opening_limit": {
+        "NI2612": 2500,
+        "ZN2612": 3000
+      },
+      "valid_through_sample_trading_date": "2026-11-13"
+    },
+    "shfe_monthly_article": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202610/t20261029_833873.html",
+    "shfe_monthly_contract_cells": {
+      "2026-10": {
+        "article": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202609/t20260929_833593.html",
+        "cells": {
+          "NI2612": [
+            {
+              "fee_column": 4,
+              "margin_column": 2,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "9月30日(周三)"
+            },
+            {
+              "fee_column": 8,
+              "margin_column": 6,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "10月12日(周一)"
+            },
+            {
+              "fee_column": 12,
+              "margin_column": 10,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "10月16日(周五)"
+            }
+          ],
+          "ZN2612": [
+            {
+              "fee_column": 4,
+              "margin_column": 2,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "9月30日(周三)"
+            },
+            {
+              "fee_column": 8,
+              "margin_column": 6,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "10月12日(周一)"
+            },
+            {
+              "fee_column": 12,
+              "margin_column": 10,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "10月16日(周五)"
+            }
+          ]
+        },
+        "sha256": "bcc43426f1b7551edad89e6b54d505e464a965da73fd1fb5345a7a5d516fd5f9",
+        "sheet": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202609/W020260929590866354150.xls"
+      },
+      "2026-11": {
+        "article": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202610/t20261029_833873.html",
+        "cells": {
+          "NI2612": [
+            {
+              "fee_column": 4,
+              "margin_column": 2,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "10月30日(周五)"
+            },
+            {
+              "fee_column": 8,
+              "margin_column": 6,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "11月11日(周三)"
+            },
+            {
+              "fee_column": 12,
+              "margin_column": 10,
+              "ordinary_margin": "0.12",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 263,
+              "settlement_heading": "11月17日(周二)"
+            }
+          ],
+          "ZN2612": [
+            {
+              "fee_column": 4,
+              "margin_column": 2,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "10月30日(周五)"
+            },
+            {
+              "fee_column": 8,
+              "margin_column": 6,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "11月11日(周三)"
+            },
+            {
+              "fee_column": 12,
+              "margin_column": 10,
+              "ordinary_margin": "0.11",
+              "ordinary_per_lot_fee": "3.0",
+              "row": 486,
+              "settlement_heading": "11月17日(周二)"
+            }
+          ]
+        },
+        "sha256": "b5f7eb892ad87ee3896eff6cad77f24d7ff3db40ccbe12552787ff43a1360f04",
+        "sheet": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202610/W020261029576059179132.xls"
+      }
+    },
+    "shfe_monthly_sheet": "https://www.shfe.com.cn/reports/businessdata/adjtomonthlysettlementprm/202610/W020261029576059179132.xls",
+    "shfe_order_report_fee": {
+      "effective_from_trading_date": "2024-06-03",
+      "max_modeled_messages_per_contract_per_day": 1395,
+      "modeled_max_native_minutes": 465,
+      "notice": "https://www.shfe.com.cn/publicnotice/notice/202405/t20240522_801753.html",
+      "official_table": "https://www.shfe.com.cn/publicnotice/notice/202405/W020240522551308661454.jpg",
+      "valid_through_sample_trading_date": "2026-11-13",
+      "zero_fee_cny_per_message": "0",
+      "zero_fee_max_daily_messages": 4000
+    }
+  },
+  "preceding_margins": {
+    "NI2612": {
+      "long_margin_ratio": "0.12",
+      "short_margin_ratio": "0.12",
+      "trading_day": "2026-10-22"
+    },
+    "ZN2612": {
+      "long_margin_ratio": "0.11",
+      "short_margin_ratio": "0.11",
+      "trading_day": "2026-10-22"
+    }
+  },
+  "rows": [
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-23"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-26"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-27"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-28"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-29"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-10-30"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-02"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-03"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-04"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-05"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-06"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-09"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-10"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-11"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-12"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "3.0",
+      "commission_type": "by_volume",
+      "contract": "NI2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.12",
+      "max_order_quantity": "2500.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.12",
+      "trade_unit": "1吨/手",
+      "trading_date": "2026-11-13"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-23"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-26"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-27"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-28"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-29"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-10-30"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-02"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-03"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-04"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-05"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-06"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-09"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-10"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-11"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-12"
+    },
+    {
+      "close_commission": "3.0",
+      "close_commission_today": "0.0",
+      "commission_type": "by_volume",
+      "contract": "ZN2612",
+      "exchange_market_order_max_quantity": 60,
+      "exchange_market_order_min_quantity": 1,
+      "long_margin_ratio": "0.11",
+      "max_order_quantity": "3000.0",
+      "min_order_quantity": "1.0",
+      "open_commission": "3.0",
+      "price_unit": "元(人民币)/吨",
+      "short_margin_ratio": "0.11",
+      "trade_unit": "5吨/手",
+      "trading_date": "2026-11-13"
+    }
+  ],
+  "source": "rqdatac.futures.get_trading_parameters",
+  "successor_margins": {
+    "NI2612": {
+      "long_margin_ratio": "0.12",
+      "short_margin_ratio": "0.12",
+      "trading_day": "2026-11-16"
+    },
+    "ZN2612": {
+      "long_margin_ratio": "0.11",
+      "short_margin_ratio": "0.11",
+      "trading_day": "2026-11-16"
+    }
+  }
+}

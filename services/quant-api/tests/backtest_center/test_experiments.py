@@ -73,6 +73,7 @@ def publish(
     effective_days=None,
     snapshot_days=True,
     native_settlement_repr=None,
+    engine="test-engine",
 ):
     run = store.claim()
     assert run is not None
@@ -92,7 +93,7 @@ def publish(
             "code_sha256": "test-code-sha",
             "execution_policy": "test-execution",
             "data_files": {config["contract"] + ".h5": physical_digest},
-            "engine": "test-engine",
+            "engine": engine,
             "qualification": "TRIAL",
             **({"evaluation_trading_days": days} if snapshot_days else {}),
         },
@@ -123,6 +124,8 @@ def publish(
             },
             "equity": valuations,
             "trades": list(trades),
+            "bars": [],
+            "markers": [],
         },
     )
     return run
@@ -384,3 +387,38 @@ def test_legacy_comparison_gets_strict_evidence_without_rewriting_its_record(tmp
     assert result["evidence"] == current["evidence"]
     with sqlite3.connect(path) as db:
         assert json.loads(db.execute("SELECT state FROM experiments").fetchone()[0])["evidence"] is None
+
+
+@pytest.mark.parametrize("revision", ["native-v1", "changed-input"])
+@pytest.mark.parametrize("axis, changes", [
+    ("parameters", {"parameters": {"execution_delay_minutes": "2"}}),
+    ("slippage", {"slippage_ticks": 1}),
+])
+def test_run_comparison_uses_the_archived_member_and_pins_the_variant(tmp_path, revision, axis, changes):
+    store = RunStore(tmp_path / "results.sqlite3")
+    baseline = store.submit("baseline", BASE)
+    publish(store, "103")
+    baseline_id = baseline["run_id"]
+    submitted = request(configs=[BASE, {**BASE, **changes}], axes=[axis], baseline_run_id=baseline_id)
+    state = create_experiment(store, submitted)
+    assert state["members"][0]["run_id"] == baseline_id
+    assert state["members"][0]["metrics"]["net_return"] == "0.03"
+    advance_experiments(store)
+    variant = publish(store, "105", revision=revision)
+    assert variant["source_run_id"] == baseline_id
+    assert variant["config"][next(iter(changes))] == changes[next(iter(changes))]
+    assert store.list(offset=0, limit=10)["total"] == 2
+    advance_experiments(store)
+    result = read_experiment(store, state["experiment_id"])
+    assert result["comparison"]["comparable"] == (revision == "native-v1")
+    if revision != "native-v1":
+        assert result["status"] == "INSUFFICIENT"
+        assert result["comparison"]["ranked_member_ids"] == []
+    assert result["evidence"]["run_ids"] == [baseline_id, variant["run_id"]]
+    assert result["definition"]["baseline_run_id"] == baseline_id
+
+    changed = {**BASE, **changes, "commission_multiplier": "2"}
+    mismatched = request(configs=[BASE, changed], axes=[axis], baseline_run_id=baseline_id,
+                         request_key="no-extra-axis")
+    with pytest.raises(BacktestError, match="EXPERIMENT_BASELINE_COMPARISON_INVALID"):
+        create_experiment(store, mismatched)

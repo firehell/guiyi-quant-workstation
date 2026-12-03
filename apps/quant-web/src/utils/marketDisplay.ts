@@ -177,7 +177,7 @@ export function formatMarketTime(
   return formatBeijingInstant(value)
 }
 
-export function formatBeijingInstant(value: string | null | undefined): string {
+export function formatBeijingInstant(value: string | null | undefined, includeSeconds = false): string {
   if (!value) return '—'
   const instant = new Date(value)
   if (!Number.isFinite(instant.getTime())) return '—'
@@ -185,7 +185,9 @@ export function formatBeijingInstant(value: string | null | undefined): string {
     timeZone: SHANGHAI_TIME_ZONE,
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    ...(includeSeconds ? { second: '2-digit' } : {}),
   }).formatToParts(instant)
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
-  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute} 北京时间`
+  const clock = [values.hour, values.minute, values.second].filter(Boolean).join(':')
+  return `${values.year}-${values.month}-${values.day} ${clock} 北京时间`
 }

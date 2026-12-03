@@ -19,9 +19,13 @@ PLUS_PATHS = frozenset({
     "GUIYI_BACKTEST_PLUS_PYTHON", "GUIYI_BACKTEST_PLUS_BUNDLE", "GUIYI_BACKTEST_PLUS_COST_PROFILE",
 })
 PLUS = PLUS_PATHS | {"RQSDK_LICENSE"}
+RANK1_DIRECTORY = "GUIYI_BACKTEST_RANK1_REPLAY_DIR"
+RANK1_DIGEST = "GUIYI_BACKTEST_RANK1_REPLAY_SHA256"
+RANK1_REPLAY = {RANK1_DIRECTORY, RANK1_DIGEST}
 READER = "GUIYI_SIMULATION_READER_DSN"
 ARCHIVE_READER = "GUIYI_NEWOW_BACKTEST_READ_DSN"
 READERS = {READER, ARCHIVE_READER}
+API_PROFILE_KEYS = PLUS | {READER} | RANK1_REPLAY
 PROFILE = "workstation-api.json"
 ARCHIVE_PROFILE = "workstation-newow-archive.json"
 RESEARCH_PROFILE = "workstation-research.json"
@@ -31,22 +35,22 @@ RESEARCH_MODEL_DIGESTS = {name + "_SHA256" for name in RESEARCH_MODEL_PATHS}
 RESEARCH_MODEL = RESEARCH_MODEL_PATHS | RESEARCH_MODEL_DIGESTS
 
 
-def profile(path, *, allowed=PLUS | READERS, research=False):
+def profile(path, *, allowed=API_PROFILE_KEYS | {ARCHIVE_READER}, research=False):
     """Only a current-user 0600 file under a real private directory is accepted."""
     try:
         raw = file_snapshot(path, private=True, limit=65536)[0]
         values = json.loads(raw, object_pairs_hook=_pairs)
         allowed = RESEARCH_WORKER_PATHS | RESEARCH_MODEL if research else allowed
-        paths = RESEARCH_WORKER_PATHS | RESEARCH_MODEL_PATHS if research else PLUS_PATHS
-        groups = (RESEARCH_WORKER_PATHS, RESEARCH_MODEL) if research else (PLUS,)
+        paths = RESEARCH_WORKER_PATHS | RESEARCH_MODEL_PATHS if research else PLUS_PATHS | {RANK1_DIRECTORY}
+        groups = (RESEARCH_WORKER_PATHS, RESEARCH_MODEL) if research else (PLUS, RANK1_REPLAY)
+        digests = RESEARCH_MODEL_DIGESTS if research else {RANK1_DIGEST}
         if (not isinstance(values, dict) or not values or values.keys() - allowed
                 or any(values.keys() & group and not group <= values.keys() for group in groups)
                 or any(not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v)
                        for v in values.values())
                 or any(not Path(values[k]).is_absolute() or ".." in Path(values[k]).parts
                        for k in values.keys() & paths)
-                or research and any(not re.fullmatch(r"[a-f0-9]{64}", values[k])
-                                    for k in values.keys() & RESEARCH_MODEL_DIGESTS)):
+                or any(not re.fullmatch(r"[a-f0-9]{64}", values[k]) for k in values.keys() & digests)):
             raise ValueError
         return values, hashlib.sha256(raw).hexdigest()
     except (ValueError, OSError, RecursionError):
@@ -54,7 +58,7 @@ def profile(path, *, allowed=PLUS | READERS, research=False):
 
 
 def api_profile(directory, *, include_archive=True):
-    values, checksum = profile(directory / PROFILE, allowed=PLUS | {READER})
+    values, checksum = profile(directory / PROFILE, allowed=API_PROFILE_KEYS)
     archive = directory / ARCHIVE_PROFILE
     if include_archive and os.path.lexists(archive):
         reader, archive_checksum = profile(archive, allowed={ARCHIVE_READER})
@@ -106,7 +110,7 @@ async def api_lifespan(app):
 def install(source, directory, *, research=False):
     incoming, _ = profile(source, research=research)
     archive = ARCHIVE_READER in incoming
-    allowed = {ARCHIVE_READER} if archive else PLUS | {READER}
+    allowed = {ARCHIVE_READER} if archive else API_PROFILE_KEYS
     if not research and incoming.keys() - allowed:
         raise ValueError("WORKSTATION_API_PROFILE_INVALID")
     name = RESEARCH_PROFILE if research else ARCHIVE_PROFILE if archive else PROFILE
