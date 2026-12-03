@@ -49,7 +49,7 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
 
 <template>
   <NewowDetailDialog :open="open" :identity-key="identityKey" title="图表设置" variant="chart-settings" @close="emit('close')">
-    <div class="chart-settings">
+    <div class="chart-settings" :class="{ 'workstation-settings': workstation }">
       <label class="setting-row" :class="{ 'pure-setting': workstation }"><span>纯净模式<small v-if="workstation">只保留 K 线和成交量</small></span><input type="checkbox" aria-label="纯净模式" :checked="annotations.pure" @change="emit('update:annotations', { ...annotations, pure: !annotations.pure })" /></label>
       <label class="setting-row"><span>高低点标注（±10）</span><input type="checkbox" :disabled="workstation && annotations.pure" :checked="annotations.extrema" @change="emit('update:annotations', { ...annotations, extrema: !annotations.extrema })" /></label>
       <label class="setting-row"><span>九转序列</span><input type="checkbox" :disabled="annotations.pure" :checked="annotations.nineTurn" @change="emit('update:annotations', { ...annotations, nineTurn: !annotations.nineTurn })" /></label>
@@ -103,6 +103,11 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
 </template>
 
 <style scoped>
+@media (min-width:620px) {
+  .workstation-settings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; }
+  .workstation-settings .pure-setting { grid-column:1/-1; margin-bottom:10px; }
+}
+
 .chart-settings { padding-bottom: 8px; font-size: 14px; line-height: 1.5; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
 label.setting-row:has(input:not(:disabled)) { cursor: pointer; }

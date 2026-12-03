@@ -453,6 +453,7 @@ watch(() => route.fullPath, () => {
   editPlan()
   planEditor.value!.product = product.toUpperCase()
   planEditor.value!.content.frequencies = [frequency]
+  planEditor.value!.content.title = product.toUpperCase() + ' · ' + frequency + ' 观察计划'
   const origin = window.history.state?.sourceChart
   if (typeof origin === 'string' && origin.startsWith('/market/chart?')) sourceChart.value = origin
   void router.replace({ name: 'trade-journal', query: { day, tab: 'plans' } })

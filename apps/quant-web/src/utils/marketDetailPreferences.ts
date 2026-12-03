@@ -9,6 +9,7 @@ import {
   type NewowFrequency,
   type NewowStrategy,
 } from '../types/marketDetail.ts'
+import { readWorkstationLayers, type WorkstationStyles } from './workstationChartPanes.ts'
 import { normalizeOptionalEmaIndicators } from './mainIndicators.ts'
 import type { GenericChartProfile } from './marketChartStudies.ts'
 
@@ -22,10 +23,17 @@ const NEWOW_STRATEGY_SET = new Set<string>(NEWOW_STRATEGIES)
 export interface FlexibleDetailPreferences extends FlexibleViewRestore {
   optionalEmaIndicators: OptionalEmaIndicatorId[]
   showRangeDetector: boolean
+  strokes?: WorkstationStyles
+  logPrice?: true
 }
 
 export interface FreeDetailPreferences extends FlexibleDetailPreferences {
   showBoll?: true
+<<<<<<< HEAD
+=======
+  showDynamicRange?: true
+  studies?: FreeChartStudy[]
+>>>>>>> 1ed283d04 (Build the market watch workspace and verified scanner)
 }
 
 export interface MarketDetailPreferences {
@@ -146,7 +154,10 @@ function defaultFlexiblePreferences(): FlexibleDetailPreferences {
 
 function normalizeFlexible(value: unknown): FlexibleDetailPreferences {
   if (!isRecord(value)) return defaultFlexiblePreferences()
+  const { strokes, logPrice } = readWorkstationLayers(value)
   return {
+    ...(strokes ? { strokes } : {}),
+    ...(logPrice ? { logPrice: true } : {}),
     seriesKind: 'actual_dominant',
     frequency: normalizeFrequency(value.frequency),
     optionalEmaIndicators: normalizeOptionalEmaIndicators(value.optionalEmaIndicators),
@@ -158,6 +169,11 @@ function normalizeFree(value: unknown): FreeDetailPreferences {
   return {
     ...normalizeFlexible(value),
     ...(isRecord(value) && value.showBoll === true ? { showBoll: true } : {}),
+<<<<<<< HEAD
+=======
+    ...(isRecord(value) && value.showDynamicRange === true ? { showDynamicRange: true } : {}),
+    ...(studies.length ? { studies } : {}),
+>>>>>>> 1ed283d04 (Build the market watch workspace and verified scanner)
   }
 }
 

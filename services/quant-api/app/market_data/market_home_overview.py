@@ -26,7 +26,7 @@ from app.market_data.market_data_service import (
 )
 from app.market_data.product_retirement import normalize_symbol
 from app.market_data.product_taxonomy import ProductTaxonomyEntry
-from app.market_data.research_metrics import ResearchMetrics, Trend, calculate_research_metrics
+from app.market_data.research_metrics import RangeBreak, ResearchMetrics, Trend, calculate_research_metrics
 from app.market_data.newow.snapshot_cache import SnapshotCache
 from app.market_data.source_quality import SourceQualityFact
 from app.market_data.weekly_quality import (
@@ -36,7 +36,7 @@ from app.market_data.weekly_quality import (
 
 MarketHomeStatus = Literal["ready", "degraded"]
 MarketHomeFreshness = Literal["fresh", "stale", "unavailable"]
-METRIC_POLICY_VERSION = "physical_owner_quality_v5"
+METRIC_POLICY_VERSION = "physical_owner_quality_scan_v6"
 
 # Results only: every caller first reads current owner, complete D1/W1 and
 # quality facts through MDS. TTL bounds retention, never proves authority.
@@ -75,6 +75,10 @@ class MarketHomeItem:
     daily_trend: Trend
     weekly_trend: Trend
     reason_codes: tuple[str, ...]
+    volume: Decimal | None = None
+    open_interest: Decimal | None = None
+    ema21_slope_bps: Decimal | None = None
+    daily_range_break: RangeBreak | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +244,10 @@ class MarketHomeOverviewService:
                     dominant_mapping_date=target_as_of,
                     data_as_of=target_as_of,
                     close=daily[-1].close,
+                    volume=daily[-1].volume,
+                    open_interest=daily[-1].open_interest,
+                    ema21_slope_bps=metrics.ema21_slope_bps,
+                    daily_range_break=metrics.daily_range_break,
                     price_change_1d=metrics.price_change_1d,
                     price_change_5d=metrics.price_change_5d,
                     volume_ratio20=metrics.volume_ratio20,

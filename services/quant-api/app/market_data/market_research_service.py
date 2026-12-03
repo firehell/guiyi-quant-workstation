@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 
 from app.market_data.domain import BarFrequency, CanonicalBar, SeriesKind, SeriesPageQuery
 from app.market_data.market_data_service import MarketDataError, MarketDataService
-from app.market_data.research_metrics import ResearchMetrics, calculate_research_metrics
+from app.market_data.research_metrics import ResearchMetrics, Trend, calculate_research_metrics, completed_trend
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +54,17 @@ class MarketResearchService:
 
     def __init__(self, market_data: MarketDataService) -> None:
         self._market_data = market_data
+
+    def hourly_snapshot(self, identity: ResearchSeriesIdentity, daily: CanonicalBar) -> tuple[Trend, date | None, datetime | None]:
+        if identity.series_kind is not SeriesKind.CONTRACT:
+            raise MarketDataError("PHYSICAL_CONTRACT_REQUIRED")
+        bars = self._market_data.query_page_inclusive(SeriesPageQuery(
+            SeriesKind.CONTRACT, identity.symbol, BarFrequency.H1, before=daily.bar_end,
+            limit=300, contract=identity.contract,
+        )).bars
+        if not bars or bars[-1].trading_day != daily.trading_day:
+            return "unavailable", None, None
+        return completed_trend(bars), bars[-1].trading_day, bars[-1].bar_end
 
     def product_snapshot(self, identity: ResearchSeriesIdentity) -> ProductResearchSnapshot:
         daily = self._market_data.query_page(
@@ -103,6 +114,12 @@ class MarketResearchService:
                 trading_day=daily[-1].trading_day,
                 limit=80,
             )
+        elif identity.series_kind is SeriesKind.CONTRACT and weekly and weekly[-1].bar_end > daily[-1].bar_end:
+            metric_weekly = self._market_data.query_physical_bars_as_of(
+                symbol=identity.symbol, contract=identity.contract, frequency=BarFrequency.W1,
+                trading_day=daily[-1].trading_day, limit=80,
+            )
+        metric_weekly = tuple(bar for bar in metric_weekly if bar.bar_end <= daily[-1].bar_end)
         return ProductResearchSnapshot(
             symbol=identity.symbol,
             product_name=dominant.product_name,

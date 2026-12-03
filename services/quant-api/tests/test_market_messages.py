@@ -75,3 +75,19 @@ def test_newow_unready_streams_make_coverage_partial(messages, monkeypatch):
 
 def test_alert_api_has_no_routes():
     assert all(not path.startswith("/api/alerts") for path in app.openapi()["paths"])
+
+
+def test_action_filter_is_proven_and_bound_to_pagination(messages, monkeypatch):
+    at = datetime(2026, 10, 12, tzinfo=UTC).isoformat()
+
+    def load(*_, action, **kwargs):
+        assert action == "BUILD"
+        return {"items": [dict(id=str(i), symbol="ag", bar_end=at) for i in range(25)],
+                "truncated": False}
+
+    monkeypatch.setattr(api, "read_messages", load)
+    first = messages.get("/api/market/messages", params=PARAMS | {"action": "BUILD"}).json()
+    assert first["sources"]["newow"]["action_filter"] == "BUILD"
+    assert first["available_count"] == 25
+    stale = messages.get("/api/market/messages", params=PARAMS | {"action": "CLEAR", "cursor": first["next_cursor"]})
+    assert stale.status_code == 409

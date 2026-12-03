@@ -6,11 +6,12 @@ export interface UnifiedMessageQuery {
   symbol: string
   strategy: string
   frequency: string
+  action?: '' | 'BUILD' | 'CLEAR' | 'REDUCE'
   search: string
 }
 
 export function messageQueryIdentity(query: UnifiedMessageQuery): string {
-  return JSON.stringify([query.startDay, query.endDay, query.symbol, query.strategy, query.frequency, query.search])
+  return JSON.stringify([query.startDay, query.endDay, query.symbol, query.strategy, query.frequency, query.search, query.action || ''])
 }
 
 export interface UnifiedMessage {
@@ -23,6 +24,7 @@ export interface UnifiedMessage {
 
 interface NewowMessageSource {
   status: 'ready' | 'unavailable'
+  action_filter?: string
   truncated: boolean
   limit: number
   window_days?: number
@@ -45,7 +47,7 @@ export interface UnifiedMessagePage {
 
 export async function getMarketMessages(query: UnifiedMessageQuery, signal: AbortSignal, cursor?: string, resumeCount?: number): Promise<UnifiedMessagePage> {
   const { default: request } = await import('./request.ts')
-  return request.get<never, UnifiedMessagePage>('/api/market/messages', {
+  const result = await request.get<never, UnifiedMessagePage>('/api/market/messages', {
     signal,
     timeout: 60_000,
     params: {
@@ -54,9 +56,12 @@ export async function getMarketMessages(query: UnifiedMessageQuery, signal: Abor
       symbol: query.symbol || undefined,
       strategy: query.strategy || undefined,
       frequency: query.frequency || undefined,
+      action: query.action || undefined,
       search: query.search.trim() || undefined,
       cursor,
       resume_count: cursor ? undefined : resumeCount,
     },
   })
+  if (query.action && result.sources?.newow?.action_filter !== query.action) throw new Error('MESSAGE_ACTION_FILTER_UNVERIFIED')
+  return result
 }

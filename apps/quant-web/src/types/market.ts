@@ -43,6 +43,10 @@ export interface MarketHomeOverviewItem {
   actual_contract: string
   dominant_mapping_date: string
   data_as_of: string
+  volume?: number | null
+  open_interest?: number | null
+  ema21_slope_bps?: number | null
+  daily_range_break?: 'above' | 'below' | 'inside' | null
   close: number
   price_change_1d: number | null
   price_change_5d: number | null
@@ -183,6 +187,11 @@ export interface ProductResearchResponse {
   oi_change_1d: number | null
   turnover_change_5d: number | null
   atr14_percentile252: number | null
+  ema21_slope_bps?: number | null
+  daily_range_break?: 'above' | 'below' | 'inside' | null
+  hourly_trend?: MarketHomeTrend | null
+  hourly_trading_day?: string | null
+  hourly_bar_end?: string | null
   recent_daily: CanonicalBarDto[]
 }
 

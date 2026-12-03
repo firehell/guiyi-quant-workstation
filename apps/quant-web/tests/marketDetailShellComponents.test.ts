@@ -83,7 +83,13 @@ test('view navigation exposes the three analysis views and three Newow strategy 
   const toolbar = parsedComponent('DetailChartToolbar')
   assert.match(toolbar.template, /role="group" aria-label="周期"/)
   assert.doesNotMatch(template, /Newow策略|detail-view-nav__mobile/)
+<<<<<<< HEAD
   assert.doesNotMatch(template, /disabled/)
+=======
+  assert.match(template, /:disabled="minuteView"/)
+  assert.match(template, /:disabled="minuteView \|\| !singleChart"/)
+  assert.match(template, /:disabled="minuteView \|\| aiAvailable === false"/)
+>>>>>>> 1ed283d04 (Build the market watch workspace and verified scanner)
 })
 
 test('facts and disclosures preserve the strict presentation contract', () => {

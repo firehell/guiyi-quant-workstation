@@ -79,14 +79,14 @@ test('Market Foundation opens the remaining products without requesting legacy c
   }
 })
 
-test('restored sector filters visible strategy rows', async () => {
+test('restored sector and the complete product universe reach the quote board', async () => {
   const Page = await loadPage('agriculture'), root = element('root')
   const app = createRenderer(nodeOperations()).createApp(Page)
   try {
     app.mount(root); await nextTick()
     const list = findNode(root, node => node.type === 'button' && node.text === 'OPEN_AG')!
-    assert.deepEqual(new Set(list.props.products as string[]), new Set(['cu', 'a']))
-    assert.deepEqual((list.props.rows as { symbol: string }[]).map(row => row.symbol), ['a'])
+    assert.equal(list.props.sector, 'agriculture')
+    assert.deepEqual((list.props.rows as { symbol: string }[]).map(row => row.symbol), ['a', 'cu'])
   } finally { app.unmount() }
 })
 
@@ -103,9 +103,9 @@ async function loadPage(initialSector = '', marketFoundation = false) {
   const productComponent = moduleUrl(`
     import { defineComponent, h } from '${vueUrl}'
     export default defineComponent({
-      props: ['rows', 'products'],
-      emits: ['open'],
-      setup(props, { emit }) { return () => h('button', { rows: props.rows, products: props.products, onClick: () => emit('open', { symbol: 'ag' }) }, 'OPEN_AG') },
+      props: ['rows', 'sector'],
+      emits: ['openView'],
+      setup(props, { emit }) { return () => h('button', { rows: props.rows, sector: props.sector, onClick: () => emit('openView', 'newow','ag') }, props.rows.some(row => row.name === '白银') ? '白银 AG' : 'OPEN_AG') },
     })
   `)
   const headerComponent = moduleUrl(`
@@ -169,7 +169,7 @@ async function loadPage(initialSector = '', marketFoundation = false) {
   }).outputText
     .replace('import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION', JSON.stringify(marketFoundation ? '1' : '0'))
     .replace(/import ['"]@\/styles\/marketHome.css['"];?/g, '')
-    .replace(/from ['"]@\/utils\/(newowBacktestReader|marketDisplay)['"]/g,
+    .replace(/from ['"]@\/utils\/(newowBacktestReader|marketDisplay|marketHomeBoard)['"]/g,
       (_match, specifier: string) => `from '${new URL(`../src/utils/${specifier}.ts`, import.meta.url).href}'`)
     .replace(/from ['"]@\/utils\/marketHomeTab['"]/g, `from '${new URL('../src/utils/marketHomeTab.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/utils\/productSearch['"]/g, `from '${new URL('../src/utils/productSearch.ts', import.meta.url).href}'`)
@@ -178,12 +178,13 @@ async function loadPage(initialSector = '', marketFoundation = false) {
     .replace(/from ['"]vue-router['"]/g, `from '${routerModule}'`)
     .replace(/from ['"]naive-ui['"]/g, `from '${naiveModule}'`)
     .replace(/from ['"]@\/components\/market\/([^'"]+\.vue)['"]/g, (_match, file: string) => (
-      `from '${file === 'MarketHomeHeader.vue' ? headerComponent : file === 'MarketHomeStrategyCards.vue' ? productComponent : plainComponent}'`
+      `from '${file === 'MarketHomeHeader.vue' ? headerComponent : file === 'MarketHomeQuoteBoard.vue' ? productComponent : plainComponent}'`
     ))
     .replace(/from ['"]@\/api\/homeSnapshotCache['"]/g, `from '${moduleUrl("export const homeCacheNamespace='test';export const homeSnapshotCache=null")}'`)
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
+    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),running:ref(false),status:ref(''),owners:ref([]),run(){},inspect(){},cancel(){}}}")}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeLive['"]/g, `from '${liveModule}'`)
     .replace(/from ['"]@\/composables\/useNewowCapabilities['"]/g, `from '${capabilitiesModule}'`)

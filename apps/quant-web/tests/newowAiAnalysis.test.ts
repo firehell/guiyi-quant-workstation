@@ -16,6 +16,7 @@ test('transport binds exact cutoff, product and page contract; rejects invalid m
   for(const mutate of [(v:any)=>{v.combos[0].frequency='60m'},(v:any)=>{v.executable=true},(v:any)=>{v.combos[0]=v.combos[1]},(v:any)=>{v.combos[0].score='NaN'},(v:any)=>{v.combos[0].summary.terminal_valuation_count=11},(v:any)=>{v.combos[0].is_best=true},(v:any)=>{v.combos[0].input_sha256=null}]){const v=output();mutate(v);assert.equal(validateAiAnalysis(v,'jm',asOf),false)}
   await assert.rejects(getNewowAiAnalysis('jm',asOf,{request:async()=>output('rb')}),/NEWOW_AI_RESPONSE_INVALID/)
   await assert.rejects(getNewowAiAnalysis('jm',asOf,{request:async()=>{throw {response:{status:429,data:{detail:{code:'NEWOW_RESOURCE_BUSY'}}}}}}),/NEWOW_RESOURCE_BUSY/)
+  await assert.rejects(getNewowAiAnalysis('jm',asOf,{request:async()=>{throw {response:{status:409,data:{detail:{code:'NEWOW_AFTER_MARKET_ONLY'}}}}}}),/NEWOW_AFTER_MARKET_ONLY/)
   await assert.rejects(getNewowAiAnalysis('jm',asOf,{request:async()=>{throw new Error('private_transport_detail')}}),/NEWOW_AI_REQUEST_UNAVAILABLE/)
 })
 const mockUrl=`data:text/javascript;base64,${Buffer.from('export const calls=[];export function getNewowAiAnalysis(product,asOf,options){return new Promise((resolve,reject)=>calls.push({product,asOf,options,resolve,reject}));}').toString('base64')}`
@@ -30,13 +31,13 @@ const host={patchProp(n:N,k:string,_p:any,v:any){n.props[k]=v},insert(n:N,p:N,a:
 test('dialog request/loading/rerun/adopt/error and stale/close/unmount cancellation',async()=>{
   const Panel=await component(),root=element('root'),open=ref(false),product=ref('jm');let adopted:any;const base=mock.calls.length
   const app=createRenderer(host).createApp(defineComponent({setup:()=>()=>h(Panel,{open:open.value,product:product.value,asOf,identityKey:product.value,onAdopt:(c:any)=>{adopted=c}})}))
-  app.mount(root);assert.equal(mock.calls.length,base);open.value=true;await nextTick();assert.equal(mock.calls.length,base+1);assert.match(text(root),/正在回测/)
-  mock.calls[base].resolve(output());await nextTick();await nextTick();assert.match(text(root),/AI策略分析推荐.*趋势策略.*周线/)
+  app.mount(root);assert.equal(mock.calls.length,base);open.value=true;await nextTick();assert.equal(mock.calls.length,base+1);assert.match(text(root),/正在比较/)
+  mock.calls[base].resolve(output());await nextTick();await nextTick();assert.match(text(root),/牛哇页面参考比较.*趋势策略.*周线/)
   find(root,n=>n.type==='button'&&text(n)==='采纳推荐')!.props.onClick();assert.equal(adopted.frequency,'1w');assert.equal(adopted.strategy,'trend')
-  find(root,n=>n.type==='button'&&text(n)==='重新回测')!.props.onClick();await nextTick();assert.equal(mock.calls.length,base+2);assert.equal(find(root,n=>n.type==='button'&&text(n)==='采纳推荐')!.props.disabled,true)
-  product.value='rb';await nextTick();assert.equal(mock.calls[base+1].options.signal.aborted,true);mock.calls[base+1].resolve(output());await nextTick();await nextTick();assert.match(text(root),/正在回测/)
+  find(root,n=>n.type==='button'&&text(n)==='重新比较')!.props.onClick();await nextTick();assert.equal(mock.calls.length,base+2);assert.equal(find(root,n=>n.type==='button'&&text(n)==='采纳推荐')!.props.disabled,true)
+  product.value='rb';await nextTick();assert.equal(mock.calls[base+1].options.signal.aborted,true);mock.calls[base+1].resolve(output());await nextTick();await nextTick();assert.match(text(root),/正在比较/)
   mock.calls[base+2].reject(new Error('private_error_detail'));await nextTick();await nextTick();assert.match(text(root),/分析数据暂不可用/);assert.doesNotMatch(text(root),/private_error_detail/)
-  find(root,n=>n.type==='button'&&text(n)==='重新回测')!.props.onClick();await nextTick();const last=mock.calls.at(-1);open.value=false;await nextTick();assert.equal(last.options.signal.aborted,true);assert.doesNotMatch(text(root),/推荐/)
+  find(root,n=>n.type==='button'&&text(n)==='重新比较')!.props.onClick();await nextTick();const last=mock.calls.at(-1);open.value=false;await nextTick();assert.equal(last.options.signal.aborted,true);assert.doesNotMatch(text(root),/推荐/)
   open.value=true;await nextTick();const final=mock.calls.at(-1);app.unmount();assert.equal(final.options.signal.aborted,true)
 })
 

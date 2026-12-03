@@ -180,6 +180,11 @@ class ProductResearchResponse(BaseModel):
     oi_change_1d: Decimal | None
     turnover_change_5d: Decimal | None
     atr14_percentile252: Decimal | None
+    ema21_slope_bps: Decimal | None = None
+    daily_range_break: Literal["above", "below", "inside"] | None = None
+    hourly_trend: Literal["up", "down", "neutral", "unavailable"] | None = None
+    hourly_trading_day: date | None = None
+    hourly_bar_end: datetime | None = None
     recent_daily: list[MarketBarOut]
 
 
@@ -209,6 +214,10 @@ class MarketHomeItemOut(BaseModel):
     dominant_mapping_date: date
     data_as_of: date
     close: Decimal
+    volume: Decimal | None = None
+    open_interest: Decimal | None = None
+    ema21_slope_bps: Decimal | None = None
+    daily_range_break: Literal["above", "below", "inside"] | None = None
     price_change_1d: Decimal | None
     price_change_5d: Decimal | None
     volume_ratio20: Decimal | None

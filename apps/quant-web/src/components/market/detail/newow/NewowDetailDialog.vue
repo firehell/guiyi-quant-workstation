@@ -61,34 +61,7 @@ footer { justify-content:center; } footer button { width:108px; background:var(-
 .newow-detail-dialog--ai-analysis .newow-detail-dialog__body { padding: 0 20px 10px; scrollbar-color: #52657e transparent; }
 .newow-detail-dialog--ai-analysis footer { padding: 12px 20px; border-top: 1px solid var(--gy-border); }
 .newow-detail-dialog--chart-settings {
-  margin: 0 0 0 auto;
-  width: min(380px, 100%);
-  height: 100dvh;
-  max-height: 100dvh;
-  border: 1px solid var(--gy-border);
-  border-radius: 14px 0 0 14px;
-}
-.newow-detail-dialog--chart-settings::backdrop { background: rgb(7 13 21 / .56); }
-.newow-detail-dialog--chart-settings header { border-bottom: 1px solid var(--gy-border); }
-.newow-detail-dialog--chart-settings h2 { font-size: 18px; font-weight: 700; }
-.newow-detail-dialog--chart-settings header button {
-  background: var(--gy-bg-elevated);
-  color: var(--gy-text-muted);
-  border: 1px solid var(--gy-border);
-  font-size: 21px;
-  line-height: 1;
-}
-.newow-detail-dialog--chart-settings header button:hover {
-  color: var(--gy-text-primary);
-  border-color: var(--gy-accent);
-}
-.newow-detail-dialog--chart-settings .newow-detail-dialog__body {
-  flex: 1 1 auto;
-  padding-block-start: 12px;
-  scrollbar-color: #52657e transparent;
-}
-.newow-detail-dialog--chart-settings footer { border-top: 1px solid var(--gy-border); }
-@media (max-width: 600px) {
-  .newow-detail-dialog--chart-settings { margin: auto 0 0; width: 100%; max-width: 100%; height: auto; max-height: 90dvh; border-radius: 16px 16px 0 0; }
-}
-</style>
+  margin: auto;
+  width: min(700px, calc(100vw - 24px));
+  max-height: min(88dvh, 860px);
+  border-radius: var(--gy-radius-lg);

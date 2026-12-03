@@ -2,22 +2,28 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { CHART_PROFILES, DISPLAY_CATALOG, type ChartProfileId } from '@guiyi/quant-chart'
+import JournalObservations from '@/pages/workstation/JournalObservations.vue'
+import UiIcon from '@/components/common/UiIcon.vue'
 import PricePeriodPane from './PricePeriodPane.vue'
 import { captureObservationPane, fixedParameters, freezeObservation, type NewowObservationSource } from '@/utils/observationCapture'
 import { chartLayerStatusLabels } from '@/utils/chartLayerStatus'
 import { saveObservation } from '@/api/journalObservations'
 import { type DetailChartSession, type ManualChartLevel } from '@/utils/detailChartSession'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
-import { MARKET_FREQUENCIES, type BarData, type MarketFrequency } from '@/types/market'
+import { MARKET_FREQUENCIES, type BarData, type MarketHomeLiveItem, type MarketFrequency } from '@/types/market'
 import type { ProductOption } from '@/utils/productSearch'
 
 const props = defineProps<{
   identity: MarketDetailIdentity
+  inactive?: boolean
+  frequencies?: readonly MarketFrequency[]
   fixedEndpoint?: boolean
   newowEvidence?: NewowObservationSource
   session: DetailChartSession
   bars: BarData[]
   products: ProductOption[]
+  quotes?: ReadonlyMap<string, MarketHomeLiveItem>
+  staleQuotes?: boolean
   preferences: Record<string, unknown>
   status: string
 }>()
@@ -33,6 +39,7 @@ watch(
   router.currentRoute,
   () => {
     viewGeneration++
+    reviewDialog.value?.close()
     dialog.value?.close()
     frozen.value = null
   },
@@ -89,10 +96,7 @@ function resizeWithKey(event: KeyboardEvent) {
   setDockWidth(dockWidth.value + (event.key === 'ArrowLeft' ? 16 : -16))
   persist('dockWidth', dockWidth.value)
 }
-const names = read('favorites')
-const favorites = ref<string[]>(
-  Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : [],
-)
+const favorites = defineModel<string[]>('favorites', { required: true })
 const onlyFavorites = ref(favorites.value.length > 0),
   search = ref(''),
   layerSearch = ref('')
@@ -100,7 +104,7 @@ const products = computed(() =>
   props.products.filter(
     (p) =>
       (!onlyFavorites.value || favorites.value.includes(p.symbol)) &&
-      (p.name + p.symbol + (p.contract ?? '')).toLowerCase().includes(search.value.trim().toLowerCase()),
+      (p.name + p.symbol + (props.quotes?.get(p.symbol)?.physicalContract ?? p.contract ?? '')).toLowerCase().includes(search.value.trim().toLowerCase()),
   ),
 )
 const quadPreference = ref(read('quad') === true)
@@ -120,6 +124,15 @@ const message = ref(''),
   busy = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const frozen = shallowRef<Awaited<ReturnType<typeof freezeObservation>> | null>(null)
+const previewUrl = ref('')
+watch(frozen, (frame, _, cleanup) => {
+  previewUrl.value = frame ? URL.createObjectURL(frame.png) : ''
+  const url = previewUrl.value
+  if (url) cleanup(() => URL.revokeObjectURL(url))
+})
+const reviewDialog = ref<HTMLDialogElement>()
+const reviewOpen = ref(false)
+const reviewDay = ref('')
 const attempted = ref(false)
 let captureId = ''
 const key = computed(() =>
@@ -190,11 +203,14 @@ function closeDock() {
   persist('dock', dock.value)
   toggle.value?.focus()
 }
+function quoteChange(symbol: string) {
+  const change = props.quotes?.get(symbol)?.priceChange
+  return change == null ? '—' : (change > 0 ? '+' : '') + (change * 100).toFixed(2) + '%'
+}
 function favorite(symbol: string) {
   favorites.value = favorites.value.includes(symbol)
     ? favorites.value.filter((v) => v !== symbol)
     : [...favorites.value, symbol]
-  persist('favorites', favorites.value)
 }
 const layerFacts = shallowRef<ReturnType<DetailChartSession['inspectDisplayedLayers']>>([])
 function refreshLayers() {
@@ -224,11 +240,20 @@ function expand(p: MarketFrequency) {
   if (quad.value) layout()
   emit('period', p)
 }
-function writePlan() {
+function activeChartDay() {
   const frequency = quad.value ? activePeriod.value : props.identity.frequency
   const day = quad.value
     ? charts.value.find((c) => c.$props.period === frequency)?.tradingDay()
     : props.bars.at(-1)?.trading_day
+  return { day, frequency }
+}
+function review() {
+  reviewDay.value = activeChartDay().day ?? ''
+  reviewOpen.value = true
+  reviewDialog.value?.showModal()
+}
+function writePlan() {
+  const { day, frequency } = activeChartDay()
   if (!day) {
     message.value = '当前周期还没有可核对的交易日。'
     return
@@ -295,11 +320,12 @@ async function save() {
 }
 function keys(event: KeyboardEvent) {
   if (
+    props.inactive ||
     event.altKey ||
     event.metaKey ||
     event.ctrlKey ||
     event.repeat ||
-    dialog.value?.open ||
+    dialog.value?.open || reviewDialog.value?.open ||
     (event.target instanceof HTMLElement &&
       event.target.closest('input,select,textarea,dialog,[contenteditable=true]'))
   )
@@ -307,7 +333,10 @@ function keys(event: KeyboardEvent) {
   if (event.key.toLowerCase() === 'w') toggleDock('watch')
   if (event.key.toLowerCase() === 'i') toggleDock('layers')
   const i = Number(event.key) - 1
-  if (/^[1-7]$/.test(event.key) && MARKET_FREQUENCIES[i]) expand(MARKET_FREQUENCIES[i]!)
+  const frequency = MARKET_FREQUENCIES[i]
+  if (!frequency || !/^[1-7]$/.test(event.key) || fixedHistory.value || quad.value) return
+  if (props.identity.view === 'htdy' && frequency === '1m') return
+  if (!props.frequencies || props.frequencies.includes(frequency)) expand(frequency)
 }
 onMounted(() => document.addEventListener('keydown', keys))
 onBeforeUnmount(() => document.removeEventListener('keydown', keys))
@@ -315,21 +344,28 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
 <template>
   <section class="chart-desk" aria-label="我的看盘">
     <div class="desk-tools">
-      <div>
-        <strong>我的看盘</strong><span>{{ identity.symbol.toUpperCase() }} · {{ identity.frequency }}</span>
+      <slot name="periods" :quad="quad" />
+      <div class="layout-switch" role="group" aria-label="图表布局">
+        <button type="button" :aria-pressed="!quad" @click="quad && layout()"><UiIcon name="chart" :size="14" />单图</button>
+        <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '当前图表绑定固定端点' : undefined" :aria-pressed="quad" @click="!quad && layout()">四周期</button>
       </div>
       <button ref="watchDockToggle" type="button" title="打开或收起品种列表（W）"
-        :aria-pressed="dock === 'watch'" aria-keyshortcuts="W" @click="toggleDock('watch')">品种列表 W</button>
-      <button ref="layerDockToggle" type="button" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')">指标库 I</button>
-      <button type="button" :disabled="fixedHistory" :title="fixedHistory ? '历史复算绑定当前周期' : undefined" :aria-pressed="quad" @click="layout">{{ quad ? '返回单图' : '四周期' }}</button>
+        :aria-pressed="dock === 'watch'" aria-keyshortcuts="W" @click="toggleDock('watch')"><UiIcon name="sidebar" :size="14" />品种 <kbd>W</kbd></button>
+      <button ref="layerDockToggle" type="button" aria-keyshortcuts="I" :aria-pressed="dock === 'layers'" @click="toggleDock('layers')"><UiIcon name="layers" :size="14" />指标 <kbd>I</kbd></button>
       <button type="button" :disabled="quad" :aria-pressed="drawing" @click="pick">水平线</button>
       <button v-if="levels.length && !quad" type="button" @click="levels = levels.slice(0, -1)">
         撤销画线
       </button>
-      <button type="button" @click="writePlan">写计划</button>
+      <div class="zoom-tools" role="group" aria-label="图表视窗">
+        <button type="button" aria-label="缩小" title="缩小" :disabled="quad || !bars.length" @click="session.zoom('out')">−</button>
+        <button type="button" aria-label="放大" title="放大" :disabled="quad || !bars.length" @click="session.zoom('in')">＋</button>
+        <button type="button" :disabled="quad || !bars.length" @click="session.scrollToLatest()">回到最新</button>
+      </div>
+      <button type="button" @click="writePlan">品种观察计划</button>
       <button class="save" type="button" :disabled="busy" @click="capture">保存观察</button>
+      <button type="button" @click="review">观察回看</button>
     </div>
-    <slot name="below-tools" />
+    <slot name="below-tools" :quad="quad" />
     <p v-if="message && !dialog?.open" role="status">{{ message }}</p>
     <div class="desk-columns" :class="{ 'has-dock': dock }" :style="{ '--desk-dock-width': dockWidth + 'px' }">
       <div class="desk-plot">
@@ -345,6 +381,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
             @expand="expand(p)"
           />
         </div>
+        <p v-if="quad" class="quad-caption"><strong>四周期</strong>周线 / 日线 / 15分钟 / 5分钟 · 独立价格与成交量<span>双击图窗进入单图</span></p>
         <slot v-else />
       </div>
       <aside v-if="dock">
@@ -373,10 +410,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
           </div>
           <input v-model="search" aria-label="搜索列表" placeholder="品种、代码或合约" />
           <div class="list">
-            <div v-for="p in products" :key="p.symbol" class="item">
+            <div v-for="p in products" :key="p.symbol" class="item" :class="{ selected: p.symbol === identity.symbol }">
               <button :aria-pressed="p.symbol === identity.symbol" @click="emit('select', p)">
-                {{ p.name }} <small>{{ p.contract ?? p.symbol.toUpperCase() }}</small></button
+                <span>{{ p.name }} <small>{{ quotes?.get(p.symbol)?.physicalContract ?? p.contract ?? p.symbol.toUpperCase() }}</small></span>
+                <span v-if="quotes?.get(p.symbol)?.price != null" class="watch-quote" :title="(staleQuotes ? '保留快照 · ' : '') + (quotes.get(p.symbol)?.barEnd ?? '')">
+                  {{ quotes.get(p.symbol)?.price?.toLocaleString('zh-CN', { maximumFractionDigits: 4 }) }}
+                  <small :class="(quotes.get(p.symbol)?.priceChange ?? 0) > 0 ? 'up' : (quotes.get(p.symbol)?.priceChange ?? 0) < 0 ? 'down' : ''">{{ quoteChange(p.symbol) }}</small>
+                </span></button
               ><button
+                :aria-pressed="favorites.includes(p.symbol)"
                 :aria-label="(favorites.includes(p.symbol) ? '移出' : '加入') + '自选 ' + p.name"
                 @click="favorite(p.symbol)"
               >
@@ -396,11 +438,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
         >
         <p v-else-if="quad">四周期显示价格与成交量。双击一个周期可进入单图设置指标。</p>
         <template v-else
-          ><slot name="settings" /><input
+          ><input
             v-model="layerSearch"
             aria-label="查找指标"
             placeholder="查找指标或来源 ID"
           />
+          <slot v-if="!layerSearch.trim()" name="settings" />
           <div class="list">
             <details v-for="{ id, d } in catalog" :key="id" @toggle="refreshLayers">
               <summary>
@@ -441,193 +484,5 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
         >
       </aside>
     </div>
-    <dialog ref="dialog" @cancel="busy && $event.preventDefault()">
-      <form @submit.prevent="save">
-        <h3>保存观察到复盘</h3>
-        <p v-if="frozen">
-          {{ frozen.snapshot.physical_contract }} ·
-          {{ frozen.snapshot.panes.map((p) => p.frequency).join(' / ') }} · {{ frozen.tradingDay }}
-        </p>
-        <label
-          >观察依据<textarea
-            v-model="note"
-            maxlength="2000"
-            required
-            :readonly="attempted"
-            placeholder="记下现在看到了什么，以及后续要核对什么。"
-          ></textarea>
-        </label>
-        <p v-if="message" role="status">{{ message }}</p>
-        <div>
-          <button type="button" :disabled="busy" @click="dialog?.close()">取消</button
-          ><button type="submit" :disabled="busy || !note.trim()">
-            {{ attempted ? '核对并保存' : '保存原图与观察' }}
-          </button>
-        </div>
-      </form>
-    </dialog>
-  </section>
-</template>
-<style scoped>
-.chart-desk {
-  min-width: 0;
-  color: #d9e3ef;
-  background: #101720;
-  border: 1px solid #2a3848;
-  border-radius: 5px;
-  margin-block: 6px;
-}
-.desk-tools,
-.desk-tools > div,
-aside header,
-.switch,
-.item {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.desk-tools {
-  padding: 6px;
-  background: #192432;
-  flex-wrap: wrap;
-}
-.desk-tools > div {
-  margin-right: auto;
-  gap: 10px;
-}
-.desk-tools span,
-small,
-code {
-  color: #a7bbd2;
-  font-size: 11px;
-}
-.chart-desk button,
-.chart-desk input,
-.chart-desk textarea {
-  font: inherit;
-  color: inherit;
-  background: #1b2735;
-  border: 1px solid #354457;
-  border-radius: 4px;
-  padding: 4px 7px;
-}
-.chart-desk button {
-  cursor: pointer;
-  font-size: 12px;
-  min-height: 28px;
-}
-.chart-desk button[aria-pressed='true'],
-button.save {
-  color: #c6ddff;
-  background: #283c56;
-}
-.chart-desk button:disabled {
-  opacity: 0.5;
-}
-.desk-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-.desk-columns.has-dock {
-  grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 255px);
-}
-.desk-plot {
-  min-width: 0;
-}
-.four {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  min-width: 0;
-}
-.four > * {
-  min-width: 0;
-}
-aside {
-  background: #151f2b;
-  border-left: 1px solid #2a3848;
-  min-width: 0;
-  padding: 8px;
-  overflow-wrap: anywhere;
-}
-.chart-desk aside header {
-  justify-content: space-between;
-}
-.chart-desk aside input {
-  box-sizing: border-box;
-  width: 100%;
-  margin: 6px 0;
-}
-.list {
-  max-height: 65vh;
-  overflow: auto;
-}
-.item {
-  margin: 2px 0;
-}
-.item button:first-child {
-  flex: 1;
-  text-align: left;
-}
-.item small {
-  display: block;
-}
-summary {
-  cursor: pointer;
-  padding: 5px 0;
-}
-aside p,
-.chart-desk > p {
-  font-size: 12px;
-  padding: 3px 6px;
-}
-.chart-desk dialog {
-  background: #17222f;
-  color: #e3ebf5;
-  border: 1px solid #4d6177;
-  border-radius: 6px;
-  max-width: 460px;
-  width: 80%;
-}
-.chart-desk dialog textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 85px;
-  margin: 5px 0;
-}
-.desk-columns.has-dock {
-  grid-template-columns: minmax(0, 1fr) min(var(--desk-dock-width), 32%);
-}
-aside {
-  position: relative;
-}
-.desk-resize {
-  position: absolute;
-  left: -3px;
-  top: 0;
-  bottom: 0;
-  width: 6px;
-  cursor: col-resize;
-  touch-action: none;
-}
-.desk-resize:focus-visible,
-.desk-resize:hover {
-  background: #4883a7;
-}
-.chart-desk aside :deep(.desk-generic-studies) {
-  border: 0;
-  padding: 8px 0;
-  margin: 8px 0;
-  display: grid;
-  gap: 5px;
-}
-.chart-desk aside :deep(.desk-generic-studies input) {
-  width: auto;
-  margin-right: 6px;
-}
-@media (max-width: 920px) {
-  .desk-columns.has-dock {
-    grid-template-columns: minmax(0, 1fr) min(var(--desk-dock-width), 34%);
-  }
-}
-</style>
+  color: var(--gy-text-primary);
+  background: var(--gy-chart-bg);

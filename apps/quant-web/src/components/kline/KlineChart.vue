@@ -431,7 +431,7 @@ onMounted(async () => {
     },
   }, detailSession?.acquire ?? createChart)
   chart = host.chart
-  if (props.workstationPanes) chart.priceScale('right', 0).applyOptions({ mode: props.logPrice ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
+  if (props.workstationPanes || props.logPrice) chart.priceScale('right', 0).applyOptions({ mode: props.logPrice ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal })
   if (!props.workstationPanes) {
     chart.addPane()
     host.addAuxiliary('default')
