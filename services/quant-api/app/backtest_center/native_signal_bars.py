@@ -28,6 +28,7 @@ def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozens
 PUBLISHED_FREQUENCIES = frozenset(("1d", "1w"))
 PUBLISHED_AVAILABILITY_POLICY = "historical_physical_archive_readback_v1"
 PUBLISHED_WARMUP_POLICY = "pre_activation_canonical_archive_readback_v1"
+PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY = "pre_activation_daily_trade_range_readback_v1"
 PUBLISHED_JOINT_WARMUP_POLICY = "first_evaluation_partition_warmup_readback_v1"
 PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY = "first_evaluation_maintained_weekly_prefix_v1"
 WEEKLY_MAINTENANCE_READBACK = "reviewed_physical_weekly_maintenance_readback_v1"
@@ -80,6 +81,19 @@ def _first_native_trade_open(rows: list[Minute], published_open: Decimal) -> Dec
         if row.volume or row.turnover or not row.open == row.high == row.low == row.close:
             break
     return first.open
+
+
+def _published_range_matches(bar: CanonicalBar, rows: list[Minute], *, allow_flat_quotes: bool) -> bool:
+    if (bar.high, bar.low) == (max(row.high for row in rows), min(row.low for row in rows)):
+        return True
+    if not allow_flat_quotes:
+        return False
+    # Outside the published range, a minute must be entirely a flat no-trade quote.
+    if any((row.high > bar.high or row.low < bar.low)
+           and (row.volume or row.turnover or not row.open == row.high == row.low == row.close) for row in rows):
+        return False
+    traded = [row for row in rows if row.volume > 0 and row.turnover > 0]
+    return bool(traded) and (bar.high, bar.low) == (max(row.high for row in traded), min(row.low for row in traded))
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +153,9 @@ class PublishedSignalBar:
             if (
                 stamp.utcoffset() is None or stamp <= bar.bar_end
                 or ("proof_scope" in proof and scope not in (PUBLISHED_WARMUP_POLICY, PUBLISHED_JOINT_WARMUP_POLICY,
-                                                             PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY))
+                                                             PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
+                                                             PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY))
+                or (scope == PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY and frequency != "1d")
                 or (scope == PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY and not maintenance)
                 or any(not _SHA.fullmatch(value) for value in (receipt, archive, partition, checksum))
                 or canonical_bar_source_sha256(bar) != checksum
@@ -202,8 +218,9 @@ def published_schedule(
         item = PublishedSignalBar.from_proof(proof, frequency)
         bar, days = item.bar, item.trading_days
         should_warmup = activation_start is not None and bar.trading_day < activation_start
+        preactivation_scope = item.proof_scope in (PUBLISHED_WARMUP_POLICY, PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY)
         if item.warmup_only != should_warmup or (
-            item.proof_scope == PUBLISHED_WARMUP_POLICY and (first_open is None or item.available_at >= first_open)
+            preactivation_scope and (first_open is None or item.available_at >= first_open)
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", bar.trading_day)
         if item.proof_scope in (PUBLISHED_JOINT_WARMUP_POLICY, PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY):
@@ -222,9 +239,8 @@ def published_schedule(
         if days != expected:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
         rows = [minute for day in days for minute in minutes[day]]
-        if (bar.open, bar.high, bar.low, bar.close) != (
-            _first_native_trade_open(rows, bar.open), max(row.high for row in rows),
-            min(row.low for row in rows), rows[-1].close,
+        if (bar.open, bar.close) != (_first_native_trade_open(rows, bar.open), rows[-1].close) or not _published_range_matches(
+            bar, rows, allow_flat_quotes=item.proof_scope == PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
         volume_matches = bar.volume == sum(row.volume for row in rows)

@@ -21,6 +21,7 @@ from app.backtest_center.native_signal_bars import (
     EXECUTION_MINUTE_PROOF,
     LEGACY_DAILY_READBACK,
     LEGACY_WEEKLY_READBACK,
+    PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
@@ -137,6 +138,46 @@ def test_preactivation_prefix_allows_later_joint_evidence_but_cannot_enter_evalu
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID"):
         published_schedule(packet, "1d", ({**warmup[0], "archive_sha256": None}, warmup[1], observation),
                            evaluation.day, activation_start=evaluation.day)
+
+
+def test_reviewed_daily_warmup_checks_traded_range_but_keeps_all_quote_minutes():
+    prior = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 4))
+    following = timedelta(days=1)
+    evaluation = Session(prior.day + following, prior.start + following, stamp(9, 2) + following)
+    at = tuple(prior.minute_ends())
+    price = Decimal(2000)
+    first = Minute(at[0], prior, price, Decimal(2010), Decimal(1990), price, 1, price, 3)
+    high_quote = Minute(at[1], prior, *([Decimal(2020)] * 4), 0, Decimal(0), 3)
+    low_quote = Minute(at[2], prior, *([Decimal(1980)] * 4), 0, Decimal(0), 3)
+    last = Minute(at[3], prior, *([price] * 4), 1, price, 3)
+    bar = replace(daily_bar(prior), high=first.high, low=first.low)
+    availability = prior.end + timedelta(hours=2)
+    proof = warmup_proof(bar, availability, PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY)
+    observed = dated_proof(daily_bar(evaluation), evaluation.end + timedelta(hours=1), (evaluation.day,))
+    evaluation_minutes = {
+        end: Minute(end, evaluation, *([price] * 4), 1, price, 3) for end in evaluation.minute_ends()
+    }
+
+    def schedule(prefix, high=high_quote, traded=first):
+        packet = SimpleNamespace(sessions=(prior, evaluation), minutes={
+            row.end: row for row in (traded, high, low_quote, last, *evaluation_minutes.values())
+        })
+        return published_schedule(packet, "1d", (prefix, observed), evaluation.day, activation_start=evaluation.day)
+
+    assert schedule(proof)[prior.end].bar == bar
+    for prefix, high, traded in (
+        (warmup_proof(bar, availability), high_quote, first),
+        (proof, replace(high_quote, volume=1, turnover=high_quote.open), first),
+        (proof, replace(high_quote, turnover=Decimal(1)), first),
+        (proof, replace(high_quote, close=Decimal(2021), high=Decimal(2021)), first),
+        (proof, high_quote, replace(first, high=Decimal(2005))),
+    ):
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+            schedule(prefix, high, traded)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+        schedule({**proof, "available_at": evaluation.start.isoformat()})
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID"):
+        PublishedSignalBar.from_proof(proof, "1w")
 
 
 def test_deferred_warmup_must_match_the_same_first_evaluation_readback():
@@ -538,10 +579,12 @@ def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluatio
     # with a prior readback. Evaluation still uses its own dated publication.
     files[eval_name] = (eval_bar,)
     monkeypatch.setenv("GUIYI_BACKTEST_DAILY_WARMUP_READBACK_DIR", "/reviewed")
-    monkeypatch.setattr(native_published_signals, "_FU_DAILY_WARMUP_WINDOW", (prior.day, prior.day))
+    key = ("contract", "fu", "FU2701", "1d")
+    archives = native_published_signals._REVIEWED_DAILY_WARMUP_ARCHIVES
+    monkeypatch.setitem(archives, key, replace(archives[key], since=prior.day, through=prior.day))
     maintenance = native_published_signals.DailyWarmupMaintenanceReadback("4" * 64)
     maintenance_readback = [maintenance, (old_name, eval_name), proof_clock, "5" * 64]
-    monkeypatch.setattr(native_published_signals, "_reviewed_fu_daily_warmup",
+    monkeypatch.setattr(native_published_signals, "_reviewed_daily_warmup",
                         lambda *_: tuple(maintenance_readback))
     prefix, evaluated = native_published_signals.read_signal_publications(market, **params)
     assert prefix["proof_scope"] == PUBLISHED_WARMUP_POLICY
@@ -555,7 +598,7 @@ def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluatio
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
 
     with monkeypatch.context() as invalid_batch:
-        invalid_batch.setattr(native_published_signals, "_reviewed_fu_daily_warmup", invalid_maintenance)
+        invalid_batch.setattr(native_published_signals, "_reviewed_daily_warmup", invalid_maintenance)
         with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING"):
             native_published_signals.read_signal_publications(market, **params)
         older_receipts[-1] = (older_receipts[-1][0], (old_name,), proof_clock, "b" * 64)

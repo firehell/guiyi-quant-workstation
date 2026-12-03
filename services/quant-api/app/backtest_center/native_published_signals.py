@@ -26,6 +26,7 @@ from app.market_data.storage import StorageError
 
 from .codec import digest
 from .native_signal_bars import (
+    PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
     PUBLISHED_FREQUENCIES,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
@@ -50,13 +51,33 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
     }),
 }
-_FU_DAILY_WARMUP_HASHES = {
-    "attempt001/intent.json": "505bb272370925fdbb612ade7dce83544bac6d3bdcc6a77682bf9de1dca014c2",
-    "attempt001/result.json": "9fdf4337bf5adcca89f0eadb29190c6a90928d437f072d21ed6c16cf77eb2c13",
-    "attempt001/publication-evidence.json": "3d499085bde4223e7ff916521aec65ad69246ddbe440d4a9868bddd595ac8234",
-    "verification.json": "dbb85c8a8633a6dff95211b0226175c6e805614603715ce51d83d5ca66d7e3af",
+@dataclass(frozen=True, slots=True)
+class DailyWarmupArchive:
+    directory: str
+    since: date
+    through: date
+    hashes: dict[str, str]
+    proof_scope: str = PUBLISHED_WARMUP_POLICY
+
+
+_REVIEWED_DAILY_WARMUP_ARCHIVES = {
+    ("contract", "fu", "FU2701", "1d"): DailyWarmupArchive(
+        "fu-daily-warmup-20261021", date(2026, 1, 5), date(2026, 10, 21), {
+            "attempt001/intent.json": "505bb272370925fdbb612ade7dce83544bac6d3bdcc6a77682bf9de1dca014c2",
+            "attempt001/result.json": "9fdf4337bf5adcca89f0eadb29190c6a90928d437f072d21ed6c16cf77eb2c13",
+            "attempt001/publication-evidence.json": "3d499085bde4223e7ff916521aec65ad69246ddbe440d4a9868bddd595ac8234",
+            "verification.json": "dbb85c8a8633a6dff95211b0226175c6e805614603715ce51d83d5ca66d7e3af",
+        },
+    ),
+    ("contract", "si", "SI2612", "1d"): DailyWarmupArchive(
+        "data-repair-three-20261022", date(2025, 12, 15), date(2026, 10, 22), {
+            "daily-si-attempt001/intent.json": "b5fa553c7f78c0d22e568cb4720a3ca921b504dd077a6b1ed49c3e4503d782fa",
+            "daily-si-attempt001/result.json": "8ebb5d490821c54f505d9e8d2ceb822f7307bec7c8476cc7d7aa428817068bdd",
+            "daily-si-attempt001/publication-evidence.json": "9d7ba99f5e907143d61f77dca320e0f902e0e47088ef23ad352c32305f17500d",
+            "daily-si-verification.json": "691b447615a8cae5030bd74e33e558f831b6888e1b8c638592bd035283874eee",
+        }, PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
+    ),
 }
-_FU_DAILY_WARMUP_WINDOW = date(2026, 1, 5), date(2026, 10, 21)
 _REVIEWED_LEGACY_MARKET_READBACKS = {
     date(2026, 10, 30): (
         "fecd0a90fe71ab10983d453e80037fea0b22e95ea1e12610c447a240971bd83f",
@@ -149,6 +170,7 @@ class WeeklyMaintenanceReadback:
 @dataclass(frozen=True, slots=True)
 class DailyWarmupMaintenanceReadback:
     identity: str
+    proof_scope: str = PUBLISHED_WARMUP_POLICY
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,13 +289,13 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     return kind, publications, bound, digest(hashes)
 
 
-def _reviewed_fu_daily_warmup(root: Path, now: datetime):
-    root = root / "fu-daily-warmup-20261021"
+def _reviewed_daily_warmup(root: Path, dataset: tuple[str, ...], archive: DailyWarmupArchive, now: datetime):
+    root = root / archive.directory
     if not root.is_absolute() or root.resolve(strict=True) != root:
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
     docs = []
     observed = []
-    for name, expected in _FU_DAILY_WARMUP_HASHES.items():
+    for name, expected in archive.hashes.items():
         raw, bound = _observed_archive(root / name)
         if sha256(raw).hexdigest() != expected:
             raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
@@ -281,37 +303,60 @@ def _reviewed_fu_daily_warmup(root: Path, now: datetime):
         observed.append(bound)
     intent, result, publications, verified = docs
     postplan = verified["postplan"]
-    dataset = ("contract", "fu", "FU2701", "1d")
-    since, through = _FU_DAILY_WARMUP_WINDOW
+    since, through = archive.since, archive.through
     window = {"start": since.isoformat(), "through": through.isoformat()}
+    count = result["expected_bar_count"]
+    if verified["status"] == "FU_DAILY_WARMUP_VERIFIED":
+        checked_rows = ((row["file"], row["sha256"]) for row in verified["active_partitions"])
+        complete = (verified["readonly"] and not verified["provider_requests"]
+                    and verified["bars"]["count"] == count and not verified["bars"]["quality_facts"])
+    elif verified["status"] == "FULL_D1_PREFIX_VERIFIED":
+        checked_rows = ((row["path"], row["sha256"]) for row in verified["active_files"])
+        complete = (
+            (verified["symbol"], verified["contract"]) == dataset[1:3]
+            and verified["bars"] == count and not verified["facts"]
+            and datetime.fromisoformat(verified["first"]).date() == since
+            and datetime.fromisoformat(verified["last"]).date() == through
+            and observed[2] < datetime.fromisoformat(verified["at"]) <= observed[3]
+        )
+    else:
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
 
     def months(rows):
         return {(tuple(row["dataset"]), row["year"], row["month"]) for row in rows}
 
     applied = months(publications)
-    checked = {(row["month"], Path(row["file"]).name, row["sha256"])
-               for row in verified["active_partitions"]}
-    pointers = {(f'{row["year"]}-{row["month"]:02d}', row["file_name"], row["file_name"].split(".")[1])
+    checked = {
+        (int(path.parent.parent.name.removeprefix("year=")), int(path.parent.name.removeprefix("month=")),
+         path.name, sha)
+        for name, sha in checked_rows if (path := Path(name)).is_absolute()
+    }
+    pointers = {(row["year"], row["month"], row["file_name"], row["file_name"].split(".")[1])
                 for row in publications}
+    expected_months = set(range(since.year * 12 + since.month, through.year * 12 + through.month + 1))
     if (
         result["command"] != "data.contract-warmup" or result["status"] != "passed" or result["readonly"]
         or result["provider"] != "rqdata" or result["blocked"] or result["failed"]
-        or any((doc["symbol"], doc["contract"], doc["frequency"]) != dataset[1:] for doc in (intent, result, postplan))
+        or any((doc["symbol"], doc["contract"], doc["frequency"]) != dataset[1:] for doc in (result, postplan))
+        or any(field in intent and intent[field] != value for field, value in zip(
+            ("symbol", "contract", "frequency"), dataset[1:], strict=True,
+        ))
         or intent["plan_sha256"] != result["plan_sha256"]
         or result["effective_window"] != window or postplan["effective_window"] != window
         or not len(publications) == len(applied) == result["applied"]
-        or applied != {(dataset, since.year, month) for month in range(since.month, through.month + 1)}
+        or any(key != dataset or not 1 <= month <= 12 for key, _, month in applied)
+        or {year * 12 + month for _, year, month in applied} != expected_months
         or applied != months(result["targets"]) or applied != months(postplan["scope_diagnostics"])
-        or verified["status"] != "FU_DAILY_WARMUP_VERIFIED" or not verified["readonly"] or verified["provider_requests"]
-        or verified["bars"]["count"] != result["expected_bar_count"] or verified["bars"]["quality_facts"]
+        or not complete
         or not postplan["readonly"] or postplan["targets"]
         or any(row["planned"] or row["reason_codes"] for row in postplan["scope_diagnostics"])
         or not datetime.fromisoformat(intent["at"]) <= observed[0] < observed[1] <= observed[2] < observed[3] <= now
-        or observed[3] >= datetime(2026, 10, 22, tzinfo=UTC)
+        or observed[3].date() != through
         or not pointers <= checked or any(row["provenance"]["input_source"] != "rqdata" for row in publications)
     ):
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
-    return DailyWarmupMaintenanceReadback(result["plan_sha256"]), publications, observed[3], digest(_FU_DAILY_WARMUP_HASHES)
+    receipt = DailyWarmupMaintenanceReadback(result["plan_sha256"], archive.proof_scope)
+    return receipt, publications, observed[3], digest(archive.hashes)
 
 
 def _reviewed_legacy_market_readback(
@@ -389,7 +434,8 @@ def _warmup_proofs(market, dataset, periods, bars, before, readbacks, joint):
     # Content-addressed candidates can exist before commit. Only archived Catalog
     # readback naming the exact bytes establishes official prior availability.
     candidates = sorted(
-        ((record, PUBLISHED_WARMUP_POLICY, None)
+        ((record, record[0].proof_scope if isinstance(record[0], DailyWarmupMaintenanceReadback)
+          else PUBLISHED_WARMUP_POLICY, None)
          for record in readbacks if record[2] < before),
         key=lambda candidate: candidate[0][2],
     )
@@ -541,11 +587,11 @@ def read_signal_publications(
     if first_open is not None:
         warmup = {day: days for day, days in expected.items() if day not in evaluation}
         daily_warmup_dir = os.getenv("GUIYI_BACKTEST_DAILY_WARMUP_READBACK_DIR")
-        if daily_warmup_dir and dataset.as_tuple() == ("contract", "fu", "FU2701", "1d"):
-            since_warmup, through_warmup = _FU_DAILY_WARMUP_WINDOW
-            if any(since_warmup <= day <= through_warmup for day in warmup):
+        dataset_identity = dataset.as_tuple()
+        if daily_warmup_dir and (daily_archive := _REVIEWED_DAILY_WARMUP_ARCHIVES.get(dataset_identity)):
+            if any(daily_archive.since <= day <= daily_archive.through for day in warmup):
                 try:
-                    readbacks.append(_reviewed_fu_daily_warmup(Path(daily_warmup_dir), now))
+                    readbacks.append(_reviewed_daily_warmup(Path(daily_warmup_dir), dataset_identity, daily_archive, now))
                 except (OSError, ValueError, TypeError, KeyError, IndexError):
                     # A bad optional batch cannot disqualify independently proven warmup.
                     pass
