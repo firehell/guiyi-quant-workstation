@@ -1,6 +1,7 @@
 """API for the workstation's personal plans, execution notes and reviews."""
 
 from datetime import date
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -13,7 +14,7 @@ from app.db.readonly import readonly_transaction
 from app.db.session import get_db
 from app.trade_journal import TRADE_JOURNAL_CENTER_VERSION
 from app.trade_journal.contracts import (
-    CaseCreate, CaseUpdate, Contract, EventRemoval, Identity, Link, ManualEvent, ObservationDecision, Period, Plan,
+    CaseCreate, CaseUpdate, Contract, Direction, EventRemoval, Identity, LibraryEntry, LibraryTag, Link, ManualEvent, ObservationDecision, Period, Plan,
     Product, Source, Summary, Tag,
 )
 from app.trade_journal.observation_links import (
@@ -22,6 +23,7 @@ from app.trade_journal.observation_links import (
 from app.trade_journal.observations import (
     BODY_LIMIT, decode_capture, get_observation, list_observations, write_observation,
 )
+from app.trade_journal.review import case_amounts, case_execution, fill_inbox, list_library, read_calendar, save_entry, save_tag
 from app.trade_journal.sources import read_evidence, resolve
 from app.trade_journal.store import JournalError, JournalStore
 
@@ -49,16 +51,36 @@ def run(operation):
 def validate_anchor(period: Period, anchor: date):
     if period == "week" and anchor.weekday() != 0:
         raise JournalError("JOURNAL_WEEK_ANCHOR_MUST_BE_MONDAY", 422)
+    if period == "month" and anchor.day != 1:
+        raise JournalError("JOURNAL_MONTH_ANCHOR_MUST_BE_FIRST", 422)
 
 
 @router.get("")
 def overview(db: Database, anchor: date, period: Period = "day", product: Product | None = None,
              source: Source | Literal["MANUAL"] | None = None, tag: Tag | None = None,
-             offset: Annotated[int, Query(ge=0)] = 0):
+             offset: Annotated[int, Query(ge=0)] = 0, direction: Direction | None = None,
+             strategy: Tag | None = None, pnl: Literal["profit", "loss", "zero", "unknown"] | None = None,
+             include_amounts: bool = False):
     def read():
         validate_anchor(period, anchor)
         with readonly_transaction(db, timeout_seconds=5):
-            return JournalStore(db).overview(period, anchor, product, source, tag, offset)
+            store = JournalStore(db)
+            result = store.overview(period, anchor, product, source, tag, offset, direction, strategy, bool(pnl))
+            if not (pnl or include_amounts):
+                return result
+            amounts = case_amounts(store, [row["id"] for row in result["cases"]])
+            for row in result["cases"]:
+                row["net"] = amounts.get(row["id"])
+        if pnl:
+            def outcome(row):
+                if row["net"] is None:
+                    return "unknown"
+                amount = Decimal(row["net"])
+                return "profit" if amount > 0 else "loss" if amount < 0 else "zero"
+            matches = [row for row in result["cases"] if outcome(row) == pnl]
+            result["cases"] = matches[offset:offset + 50]
+            result["next_offset"] = offset + 50 if len(matches) > offset + 50 else None
+        return result
     return run(read)
 
 
@@ -116,7 +138,8 @@ def case_detail(request: Request, case_id: UUID, db: Database):
             case = store.case(case_id)
             plan = store.plan_revision(case["plan_id"], case["plan_version"]) if case["plan_id"] else None
             events = store.timeline(case_id)
-        return {"case": case, "plan": plan, "timeline": project_timeline(request, events, case["contract"])}
+        timeline = project_timeline(request, events, case["contract"])
+        return {"case": case, "plan": plan, "timeline": timeline, "linked_net": case_execution(timeline)}
     return run(read)
 
 
@@ -264,3 +287,53 @@ def record_decision(observation_id: UUID, decision_id: UUID, data: ObservationDe
     store = JournalStore(db)
     return run(lambda: store.mutate(key, f"decision:{observation_id}:{decision_id}", data,
                                     lambda: append_decision(store, observation_id, decision_id, data)))
+
+
+@router.get("/calendar")
+def calendar(db: Database, month: date, source: Literal["SUBING_PAPER", "SIMNOW"], scope: Identity | None = None):
+    def read():
+        validate_anchor("month", month)
+        with readonly_transaction(db, timeout_seconds=5):
+            return read_calendar(JournalStore(db), month, source, scope)
+    return run(read)
+
+
+@router.get("/library")
+def library(db: Database):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            return list_library(JournalStore(db))
+    return run(read)
+
+
+@router.put("/library/{entry_id}", dependencies=writes)
+def library_entry(entry_id: UUID, entry: LibraryEntry, db: Database, key: Key):
+    store = JournalStore(db)
+    return run(lambda: store.mutate(key, f"library:{entry_id}", entry, lambda: save_entry(store, entry_id, entry)))
+
+
+@router.put("/library-tag-preferences", dependencies=writes)
+def library_tag(preference: LibraryTag, db: Database, key: Key):
+    store = JournalStore(db)
+    return run(lambda: store.mutate(key, f"tag:{preference.tag}", preference, lambda: save_tag(store, preference)))
+
+
+@router.get("/fills")
+def fills(db: Database, day: date, source: Literal["SUBING_PAPER", "SIMNOW"], scope: Identity | None = None):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            return fill_inbox(JournalStore(db), day, source, scope)
+    return run(read)
+
+
+@router.get("/plans/{plan_id}/revisions")
+def plan_revisions(plan_id: UUID, db: Database):
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            items = JournalStore(db).many("""
+                SELECT p.id, p.trading_day, p.product, r.version, r.content, r.recorded_at
+                FROM trade_journal_plans p JOIN trade_journal_plan_revisions r ON r.plan_id=p.id
+                WHERE p.id=:id ORDER BY r.version DESC
+            """, id=plan_id)
+        return {"items": items}
+    return run(read)

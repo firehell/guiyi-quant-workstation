@@ -146,6 +146,7 @@ export interface MarketBarsPageRequest {
   contract?: string
   frequency: MarketFrequency
   before?: string
+  inclusive_before?: boolean
   limit?: number
 }
 

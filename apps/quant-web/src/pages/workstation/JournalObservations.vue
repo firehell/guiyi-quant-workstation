@@ -111,6 +111,7 @@ function close() {
         <RouterLink v-if="chartProduct" :to="{ name: 'trade-journal', query: { observation: detail.id, day: detail.trading_day } }">在交易复盘中查看</RouterLink>
         <JournalObservationDecisions v-else :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
         <JournalObservationLinks v-if="!chartProduct" :observation-id="detail.id" />
+        <RouterLink v-if="!chartProduct" :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
             <RouterLink :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency } }">
@@ -124,7 +125,7 @@ function close() {
     <template v-else>
       <p v-if="listError" role="alert">{{ listError }} <button type="button" @click="retry++">重试</button></p>
       <p v-else-if="loading" role="status">正在读取观察笔记…</p>
-      <p v-else-if="!rows.length" class="meta">本{{ period === 'day' ? '日' : '周' }}没有行情观察笔记。</p>
+      <p v-else-if="!rows.length" class="meta">本{{ period === 'day' ? '日' : period === 'week' ? '周' : '月' }}没有行情观察笔记。</p>
       <ul v-else>
         <li v-for="item in rows" :key="item.id">
           <button v-if="chartProduct" type="button" @click="inlineId = item.id">{{ item.physical_contract }} · {{ item.frequency }} · {{ item.note }}</button>

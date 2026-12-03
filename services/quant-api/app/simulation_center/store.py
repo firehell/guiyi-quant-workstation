@@ -307,3 +307,22 @@ def read_sample(dsn: str, alias: str, observed_at: datetime):
     if len(orders) != len(sample["orders"]) or any(o["filled"] != quantities[o["id"]] for o in orders.values()):
         raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
     return {"source": SOURCE, "alias": alias, "sample": sample}
+
+
+def read_execution_days(dsn: str, start: str, end: str, alias: str | None):
+    with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        accounts = [account["alias"] for account in _accounts(conn, datetime.now(UTC))]
+        if alias not in accounts:
+            return accounts, {}
+        days = {row["day"]: [] for row in conn.execute("""
+            SELECT DISTINCT facts->>'trading_day' AS day FROM guiyi_simulation.readbacks
+            WHERE alias=%s AND facts->>'trading_day' BETWEEN %s AND %s
+        """, (alias, start, end))}
+        for row in conn.execute("""
+            SELECT substring(native_id, 1, 10) AS day, facts FROM guiyi_simulation.fills
+            WHERE alias=%s AND native_id >= %s AND native_id < %s
+        """, (alias, start + ":", end + ";")):
+            if row["day"] in days:
+                days[row["day"]].append(row["facts"])
+        return accounts, days
