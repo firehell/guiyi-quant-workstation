@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { NModal } from 'naive-ui'
+import StrategyReferencePreview from '@/components/workstation/StrategyReferencePreview.vue'
 import { NEWOW_FREQUENCIES, NEWOW_STRATEGIES } from '@/types/marketDetail'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import {
@@ -33,21 +35,80 @@ const recordKinds: Record<string, string> = { signal: '观察信号', risk: '风
 type Facts = Record<string, unknown>
 
 const route = useRoute()
+const router = useRouter()
+const tabs = { overview: '策略总览', detail: '策略详情', signals: '信号记录', trades: '参考交易', versions: '版本与验证' } as const
+const sections = { summary: '策略概览', logic: '策略逻辑', scope: '品种与周期', runtime: '运行状态',
+  signals: '信号记录', performance: '策略表现', versions: '版本与证据' } as const
+type Tab = keyof typeof tabs
+type Section = keyof typeof sections
+const family = ref<StrategyDomain | ''>('')
+const search = ref('')
+const signalType = ref('')
+const tradeStatus = ref('')
+const versionTab = ref<'identity' | 'validation' | 'candidate'>('identity')
+const activeTab = computed(() => Object.keys(tabs).find(key => key === route.query.tab) as Tab | undefined
+  ?? (route.params.strategyId ? 'detail' : 'overview'))
+const section = computed(() => Object.keys(sections).find(key => key === route.query.section) as Section | undefined ?? 'summary')
+const view = computed(() => activeTab.value === 'detail' ? section.value : activeTab.value)
+const activeDialog = shallowRef<{ kind: 'action' | 'hint' | 'trade' | 'simulation'; record: Facts }>()
+const dialogOpen = computed({ get: () => !!activeDialog.value, set: (value: boolean) => { if (!value) activeDialog.value = undefined } })
+function nameOf(item: StrategyDefinition) {
+  if (item.domain === 'newow') return `牛哇${item.name}`
+  if (item.domain === 'subing') return '苏冰独立量化'
+  return item.name
+}
+function domainOf(item: StrategyDefinition) { return domains.find(domain => domain.id === item.domain)! }
+function kindOf(item: StrategyDefinition) { return item.lifecycle === 'RESEARCH' ? '历史研究' : kinds[item.kind] ?? item.kind }
+
 const items = shallowRef<StrategyDefinition[]>([])
 const componentVersion = ref('')
 const runtime = shallowRef<Partial<Record<StrategyDomain, StrategyProjection>>>({})
 const error = ref(false)
 const refreshing = ref(false)
 const selectedId = computed(() => String(route.params.strategyId ?? ''))
-const selected = computed(() => items.value.find(item => item.strategy_id === selectedId.value))
+const filtered = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return items.value.filter(item => (!family.value || item.domain === family.value)
+    && [nameOf(item), item.strategy_id, domainOf(item).label].some(value => value.toLowerCase().includes(query)))
+})
+const selected = computed(() => {
+  const explicit = items.value.find(item => item.strategy_id === selectedId.value)
+  if (activeTab.value === 'overview' && (family.value || search.value.trim())) {
+    return explicit && filtered.value.includes(explicit) ? explicit : filtered.value[0]
+  }
+  return selectedId.value ? explicit : items.value[0]
+})
+function locationFor(tab: Tab, item = selected.value, sub?: Section) {
+  const keepSelection = item?.strategy_id === selected.value?.strategy_id && item?.domain === 'newow'
+  return { name: 'strategies', params: { strategyId: item?.strategy_id ?? '' }, query: {
+    tab, section: sub, product: keepSelection ? route.query.product : undefined,
+    frequency: keepSelection ? route.query.frequency : undefined,
+  } }
+}
+function changeStrategy(event: Event) {
+  const item = items.value.find(value => value.strategy_id === (event.target as HTMLSelectElement).value)
+  if (item) void router.push(locationFor(activeTab.value, item, section.value))
+}
+function changeScope(key: 'product' | 'frequency', event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  void router.push({ query: { ...route.query, [key]: value, ...(key === 'frequency' ? { product: undefined } : {}) } })
+}
 const detail = shallowRef<StrategyDetail>()
 const detailError = ref(false)
 const bindings = shallowRef<StrategyProjection>()
 const evidence = shallowRef<StrategyProjection>()
-const product = ref('')
-const frequency = ref('')
 const frequencies = computed(() => Object.keys(detail.value?.capability ?? {}))
+const frequency = computed(() => {
+  const requested = route.query.frequency
+  if (typeof requested === 'string' && frequencies.value.includes(requested)) return requested
+  return frequencies.value.includes('60m') ? '60m' : frequencies.value[0] ?? ''
+})
 const products = computed(() => detail.value?.capability?.[frequency.value] ?? [])
+const product = computed(() => {
+  const requested = route.query.product
+  if (typeof requested === 'string' && products.value.includes(requested)) return requested
+  return products.value.includes('jm') ? 'jm' : products.value[0] ?? ''
+})
 const currentRuntime = computed(() => selected.value && runtime.value[selected.value.domain])
 const references = computed(() => [
   ...(detail.value?.references ?? []),
@@ -107,8 +168,6 @@ async function refresh() {
 watch([selected, refreshEpoch], async ([item], _, onCleanup) => {
   detail.value = undefined
   detailError.value = false
-  product.value = ''
-  frequency.value = ''
   if (!item) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -116,41 +175,44 @@ watch([selected, refreshEpoch], async ([item], _, onCleanup) => {
     const value = await readStrategyDetail(item.strategy_id, controller.signal)
     if (controller.signal.aborted) return
     detail.value = value
-    if (item.domain === 'newow') frequency.value = frequencies.value.includes('60m') ? '60m' : frequencies.value[0] ?? ''
   } catch {
     if (!controller.signal.aborted) detailError.value = true
   }
-})
-
-watch(products, (options) => {
-  if (!options.includes(product.value)) product.value = options[0] ?? ''
 }, { flush: 'sync' })
 
-watch([detail, selection], async ([metadata, params], _, onCleanup) => {
+watch([() => detail.value?.strategy.strategy_id, product, frequency], ([id], _, onCleanup) => {
   bindings.value = undefined
   evidence.value = undefined
-  if (!metadata || (metadata.strategy.domain === 'newow' && !params)) return
+  signalType.value = ''
+  tradeStatus.value = ''
+  activeDialog.value = undefined
+  if (!id || id !== selected.value?.strategy_id || !detail.value?.capability || (selected.value.domain === 'newow' && !selection.value)) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  for (const resource of ['bindings', 'evidence'] as const) {
-    const read = () => readStrategyProjection(metadata.strategy.strategy_id, resource, controller.signal, params)
-      .catch(() => failed())
-    let value = await read()
-    for (const delay of [120, 280, 600]) {
-      if (controller.signal.aborted || value.diagnostic !== 'SOURCE_BUSY') break
-      await new Promise<void>(resolve => window.setTimeout(resolve, delay))
+  const params = selection.value
+  void (async () => {
+    for (const resource of ['evidence', 'bindings'] as const) {
       if (controller.signal.aborted) return
-      value = await read()
+      const value = await readWithBusyRetry(() => readStrategyProjection(id, resource, controller.signal, params), controller.signal)
+      if (!controller.signal.aborted) (resource === 'bindings' ? bindings : evidence).value = value
     }
-    if (controller.signal.aborted) return
-    if (resource === 'bindings') bindings.value = value
-    else evidence.value = value
-  }
-})
+  })()
+}, { flush: 'sync' })
 
+watch(view, () => { activeDialog.value = undefined })
 onScopeDispose(() => directoryRequest?.abort())
 void refresh()
 
+async function readWithBusyRetry(read: () => Promise<StrategyProjection>, signal: AbortSignal) {
+  let value = await read().catch(failed)
+  for (const delay of [120, 280, 600, 1000]) {
+    if (signal.aborted || value.diagnostic !== 'SOURCE_BUSY') break
+    await new Promise<void>(resolve => window.setTimeout(resolve, delay))
+    if (signal.aborted) break
+    value = await read().catch(failed)
+  }
+  return value
+}
 function failed(): StrategyProjection {
   return { source: '策略中心 API', status: 'UNAVAILABLE', diagnostic: 'READ_FAILED' }
 }
@@ -200,10 +262,72 @@ const runtimeFacts = computed(() => [
   ['读回时间', currentRuntime.value?.readback_at ? at(currentRuntime.value.readback_at) : null],
 ].filter(([, value]) => value != null))
 const sourceGaps = computed(() => rows(asFacts(currentRuntime.value?.diagnostics).missing_observations))
-const newowFacts = computed(() => [
-  { label: '策略动作', items: rows(evidence.value?.actions), id: 'signal_id', time: 'bar_end', state: 'action' },
-  { label: '提示', items: rows(evidence.value?.hints), id: 'hint_id', time: 'bar_end', state: 'quantity_effect' },
-])
+const trades = computed(() => rows(evidence.value?.reference_trades))
+const tradeStates: Record<string, string> = { OPEN: '持有中', CLOSED: '已关闭', ROLLOVER_INTERRUPTED: '换月中断', DATA_CONFLICT: '数据冲突' }
+const actionLabels: Record<string, string> = { BUILD: '建仓', HOLD: '持有', REDUCE: '减仓', CLEAR: '清仓', FLAT: '空仓' }
+const signals = computed(() => [
+  ...rows(evidence.value?.actions).map(record => ({ kind: 'action' as const, record, time: record.bar_end })),
+  ...rows(evidence.value?.hints).map(record => ({ kind: 'hint' as const, record, time: record.bar_end })),
+  ...rows(asFacts(evidence.value?.records).signal).map(record => ({ kind: 'simulation' as const, record, time: record.at })),
+].sort((a, b) => Date.parse(text(b.time)) - Date.parse(text(a.time))))
+const shownSignals = computed(() => signals.value.filter(item => !signalType.value || item.kind === signalType.value))
+function signalName(record: Facts) {
+  const key = text(record.action ?? record.kind ?? record.label ?? record.quantity_effect)
+  return actionLabels[key] ?? key
+}
+function pairedTrades(point: Facts) {
+  const key = point.signal_id ?? point.source_signal_id
+  if (typeof key !== 'string' || !key) return []
+  return trades.value.filter(trade => trade.physical_contract === point.physical_contract
+    && trade.calculation_segment_id && trade.calculation_segment_id === point.calculation_segment_id
+    && (trade.entry_signal_id === key || trade.exit_signal_id === key
+      || trade.entry_action_id === key || trade.exit_action_id === key
+      || trade.entry_action_id === `${key}:open` || trade.exit_action_id === `${key}:close`))
+}
+const returnFormatter = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' })
+function referenceReturn(value: unknown) {
+  return (typeof value === 'string' && value.trim() || typeof value === 'number') && Number.isFinite(Number(value))
+    ? returnFormatter.format(Number(value) / 100) : '—'
+}
+const evidenceTitle = computed(() => selected.value ? domainOf(selected.value).result : '')
+const resultSource = computed(() => asFacts(evidence.value?.result))
+const graphSource = computed(() => {
+  const { stream_id, cutoff, through } = resultSource.value
+  const snapshot = evidence.value?.trade_snapshot
+  const period = NEWOW_FREQUENCIES.find(value => value === frequency.value)
+  const owner = selected.value?.owner_key
+  if (!period || !owner || !product.value || evidence.value?.presentation_status !== 'saved' ||
+      typeof stream_id !== 'string' || typeof snapshot !== 'string' || typeof through !== 'string' ||
+      typeof cutoff !== 'string' || !Number.isFinite(Date.parse(cutoff))) return
+  return { streamId: stream_id, cutoff, through, snapshot, product: product.value, frequency: period, owner }
+})
+const validationKinds = ['回测', 'OOS', 'Walk-forward', 'Paper', 'Shadow']
+const dependencies = shallowRef<{ key: string; evidence?: StrategyProjection }[]>([])
+watch([() => selected.value?.strategy_id, selection, view, refreshEpoch], ([id, params, panel], _, onCleanup) => {
+  const keys = selected.value?.dependencies ?? []
+  dependencies.value = []
+  if (!id || detail.value?.strategy.strategy_id !== id || !keys.length || !params
+      || !['summary', 'logic'].includes(panel)) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  dependencies.value = keys.map(key => ({ key }))
+  void (async () => {
+    for (const key of keys) {
+      if (controller.signal.aborted) return
+      const projection = await readWithBusyRetry(() => readStrategyProjection(key, 'evidence', controller.signal, params), controller.signal)
+      if (controller.signal.aborted) return
+      dependencies.value = dependencies.value.map(input => input.key === key ? { key, evidence: projection } : input)
+    }
+  })()
+})
+function dependencyName(key: string) {
+  const item = items.value.find(value => value.strategy_id === key)
+  return item ? nameOf(item) : key
+}
+function latestAction(value?: StrategyProjection) {
+  const action = rows(value?.actions).at(-1)
+  return action ? `${signalName(action)} · ${at(action.bar_end)}` : value ? '该窗口无动作记录' : '正在读取'
+}
 </script>
 
 <template>
@@ -214,21 +338,79 @@ const newowFacts = computed(() => [
         <button type="button" :disabled="refreshing" @click="refresh">{{ refreshing ? '正在读取' : '刷新' }}</button>
       </header>
       <p v-if="error" role="alert">策略目录读取失败</p>
-      <div class="workspace">
-        <aside aria-label="策略目录">
-          <section v-for="domain in domains" :key="domain.id" class="domain">
-            <header><h2>{{ domain.label }}</h2><span>{{ statusOf(runtime[domain.id]) }}</span></header>
-            <RouterLink v-for="item in items.filter(entry => entry.domain === domain.id)" :key="item.strategy_id"
-              :to="{ name: 'strategies', params: { strategyId: item.strategy_id } }"
-              :aria-current="selectedId === item.strategy_id ? 'page' : undefined">
-              <strong>{{ item.name }}</strong><small>{{ kinds[item.kind] }} · {{ domain.result }}</small>
-            </RouterLink>
-          </section>
-        </aside>
-
-        <article v-if="selected" aria-label="策略详情">
-          <header class="detail-heading">
-            <div><h2>{{ selected.name }}</h2><p>{{ selected.description }}</p><code>{{ selected.strategy_id }}</code></div>
+      <nav class="center-tabs" aria-label="策略中心页面">
+        <RouterLink v-for="(label, tab) in tabs" :key="tab" :to="locationFor(tab)" :aria-current="activeTab === tab ? 'page' : undefined">{{ label }}</RouterLink>
+      </nav>
+      <div v-if="activeTab === 'overview'" class="overview">
+        <section class="directory panel" aria-label="策略目录">
+          <header class="panel-heading"><h2>策略目录 <small>{{ filtered.length }}</small></h2></header>
+          <div class="directory-controls">
+            <div class="segmented" aria-label="策略家族">
+              <button type="button" :aria-pressed="!family" @click="family = ''">全部</button>
+              <button v-for="domain in domains" :key="domain.id" type="button" :aria-pressed="family === domain.id" @click="family = domain.id">{{ domain.label }}</button>
+            </div>
+            <input v-model="search" type="search" aria-label="搜索策略" placeholder="搜索策略名或代码">
+          </div>
+          <div v-if="filtered.length" class="table-scroll">
+            <table>
+              <thead><tr><th scope="col">策略名称</th><th scope="col">适用范围</th><th scope="col">结果口径</th><th scope="col">运行读回</th></tr></thead>
+              <tbody>
+                <tr v-for="item in filtered" :key="item.strategy_id" :class="{ chosen: selected === item }">
+                  <th scope="row"><RouterLink :to="locationFor('overview', item)" :aria-current="selected === item ? 'true' : undefined">{{ nameOf(item) }}</RouterLink><small>{{ kindOf(item) }}</small></th>
+                  <td>{{ item.domain === 'htdy' ? '60m' : item.domain === 'subing' ? '16 品种共享' : item.domain === 'bd' ? '30m' : '按品种与周期' }}</td>
+                  <td>{{ domainOf(item).result }}</td>
+                  <td><span class="status">{{ statusOf(runtime[item.domain]) }}</span><small v-if="runtime[item.domain]?.source_as_of">{{ at(runtime[item.domain]?.source_as_of) }}</small></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p v-else class="placeholder">{{ items.length ? '没有符合筛选条件的策略' : refreshing ? '正在读取策略目录' : '暂无策略目录' }}</p>
+        </section>
+        <section v-if="selected" class="panel summary" aria-label="当前策略">
+          <header class="panel-heading">
+            <div><small>当前策略</small><h2>{{ nameOf(selected) }}</h2><code>{{ selected.strategy_id }}</code></div>
+            <span class="status">{{ kindOf(selected) }}</span>
+          </header>
+          <StrategyReferencePreview v-if="graphSource" :source="graphSource" @action="activeDialog = { kind: 'action', record: $event }" />
+          <div class="summary-body">
+            <p>{{ selected.description }}</p>
+            <dl><dt>结果来源</dt><dd>{{ evidenceTitle }}</dd>
+              <dt>适用范围</dt><dd>{{ frequencies.join(' / ') || (detailError ? '读取失败' : '待来源确认') }}</dd>
+              <dt>{{ domainOf(selected).label }}运行读回</dt><dd>{{ statusOf(currentRuntime) }}</dd>
+              <dt v-if="currentRuntime?.source_as_of">读回时间</dt><dd v-if="currentRuntime?.source_as_of">{{ at(currentRuntime.source_as_of) }}</dd>
+              <dt>最近结果</dt><dd>{{ evidence ? statusOf(evidence) : detailError ? '详情读取失败' : selection || selected.domain !== 'newow' ? '读取中' : '请选择品种和周期' }}</dd>
+            </dl>
+            <div v-if="selected.domain === 'newow' && frequencies.length" class="selection">
+              <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
+              <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
+            </div>
+            <RouterLink class="primary-link" :to="locationFor('detail')">查看策略详情 →</RouterLink>
+          </div>
+        </section>
+        <section v-if="selected" class="panel recent">
+          <header class="panel-heading"><h2>最近信号</h2><RouterLink :to="locationFor('signals')">查看信号记录 →</RouterLink></header>
+          <ul v-if="signals.length" class="event-list">
+            <li v-for="(signal, index) in signals.slice(0, 2)" :key="index">
+              <span>{{ at(signal.time) }}</span><span>{{ signalName(signal.record) }}</span>
+              <button class="text-button" type="button" @click="activeDialog = signal">查看依据</button>
+            </li>
+          </ul>
+          <p v-else class="placeholder">{{ evidence ? (evidence.presentation_status === 'saved' ? '当前窗口暂无信号' : statusOf(evidence)) : '暂无信号读回' }}</p>
+        </section>
+      </div>
+      <article v-else-if="selected" aria-label="策略详情">
+        <div class="selection strategy-selection">
+          <label>策略 <select :value="selected.strategy_id" @change="changeStrategy"><option v-for="item in items" :key="item.strategy_id" :value="item.strategy_id">{{ nameOf(item) }}</option></select></label>
+          <template v-if="selected.domain === 'newow' && frequencies.length">
+            <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
+            <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
+          </template>
+        </div>
+        <nav v-if="activeTab === 'detail'" class="detail-tabs segmented" aria-label="策略详情分区">
+          <RouterLink v-for="(label, key) in sections" :key="key" :to="locationFor('detail', selected, key)" :aria-current="section === key ? 'page' : undefined">{{ label }}</RouterLink>
+        </nav>
+          <header v-if="view === 'summary'" class="detail-heading">
+            <div><h2>{{ nameOf(selected) }}</h2><p>{{ selected.description }}</p><code>{{ selected.strategy_id }}</code></div>
             <div class="strategy-links">
               <span>{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart" :to="selectedChart">在看盘中查看 {{ product.toUpperCase() }} · {{ frequency }}</RouterLink>
@@ -236,29 +418,58 @@ const newowFacts = computed(() => [
             </div>
           </header>
           <p v-if="detailError" role="alert">策略详情读取失败</p>
-          <section v-else-if="detail">
-            <h3>支持范围与版本</h3>
+          <p v-else-if="!detail" class="placeholder">正在读取策略详情</p>
+          <section v-if="detail && (view === 'scope' || view === 'logic')">
+            <h3>{{ view === 'scope' ? '支持范围' : '策略逻辑' }}</h3>
+            <p>{{ selected.description }}</p>
+            <p v-if="detail.input_requirements?.length">输入要求 · {{ detail.input_requirements.join(' / ') }}</p>
             <p class="source">{{ detail.source }} <code v-if="detail.capability_version">{{ detail.capability_version }}</code></p>
             <p v-if="detail.status">{{ statusOf(detail as StrategyProjection) }} · {{ detail.diagnostic }}</p>
             <p v-else>{{ frequencies.join(' / ') }}</p>
-            <p v-if="selected.dependencies.length">融合来源 · {{ selected.dependencies.map(key => items.find(item => item.strategy_id === key)?.name ?? key).join(' + ') }}</p>
+            <div v-if="selected.dependencies.length" class="result-grid">
+              <div v-for="input in dependencies" :key="input.key"><h4>{{ dependencyName(input.key) }}</h4><p>{{ statusOf(input.evidence) }} · {{ latestAction(input.evidence) }}</p></div>
+              <div><h4>融合结果</h4><p>{{ statusOf(evidence) }} · {{ latestAction(evidence) }}</p><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></div>
+            </div>
             <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
             <p v-if="selected.domain === 'bd'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
             <p v-if="detail.policy">初始资金 {{ detail.policy.initial_cash }} · 每品种 {{ detail.policy.max_lots }} 手 · 单笔预算 {{ detail.policy.trade_loss_budget }} · 日亏预算 {{ detail.policy.daily_loss_budget }} · 保证金比例 {{ detail.policy.margin_fraction }}</p>
-            <div v-if="selected.domain === 'newow' && frequencies.length" class="selection">
-              <label>周期 <select v-model="frequency"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
-              <label>品种 <select v-model="product"><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
+            <p v-if="selected.domain === 'newow' && products.length">当前周期支持 {{ products.length }} 个品种 · {{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
+          </section>
+
+          <section v-if="detail && view === 'versions'">
+            <h3>版本与验证</h3>
+            <div class="segmented version-controls">
+              <button type="button" :aria-pressed="versionTab === 'identity'" @click="versionTab = 'identity'">版本身份</button>
+              <button type="button" :aria-pressed="versionTab === 'validation'" @click="versionTab = 'validation'">验证记录</button>
+              <button type="button" :aria-pressed="versionTab === 'candidate'" @click="versionTab = 'candidate'">候选记录</button>
             </div>
+            <template v-if="versionTab === 'identity'">
             <dl v-if="references.length">
-              <template v-for="item in references" :key="item.kind + item.value">
+              <template v-for="item in references" :key="item.kind + item.value + item.source">
                 <dt>{{ versionKinds[item.kind] ?? item.kind }}</dt><dd><code>{{ item.value }}</code><small>{{ item.source }}</small></dd>
               </template>
             </dl>
+              <p v-else>暂无可读的公式、参数或政策版本。</p>
+              <p class="source">当前来源提供版本引用，历史修订及字段差异暂无可读记录。</p>
+            </template>
+            <div v-else-if="versionTab === 'validation'" class="table-scroll">
+              <table><thead><tr><th scope="col">证据类别</th><th scope="col">结果与来源</th></tr></thead><tbody>
+                <tr v-for="label in validationKinds" :key="label">
+                  <th scope="row">{{ label }}</th>
+                  <td>
+                    <RouterLink v-if="label === '回测' && selected.domain === 'bd' && typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看归档 Run</RouterLink>
+                    <RouterLink v-else-if="label === '回测'" :to="{ name: 'backtests', query: backtestQuery }">查看回测中心</RouterLink>
+                    <RouterLink v-else-if="label === 'Paper' && selected.domain === 'subing'" to="/research/subing-decision">查看共享模型运行</RouterLink>
+                    <span v-else>当前来源未提供验证记录</span>
+                  </td>
+                </tr>
+              </tbody></table>
+            </div>
+            <p v-else>当前策略目录暂无可读的候选版本或人工评审记录。</p>
           </section>
-          <p v-else>正在读取策略详情</p>
 
-          <section>
+          <section v-if="view === 'runtime'">
             <h3>运行与授权</h3>
             <p>{{ statusOf(currentRuntime) }} <code v-if="currentRuntime?.diagnostic">{{ currentRuntime.diagnostic }}</code></p>
             <p v-if="currentRuntime" class="source">{{ currentRuntime.source }} · {{ at(currentRuntime.source_as_of) }}</p>
@@ -272,7 +483,7 @@ const newowFacts = computed(() => [
             </ul>
           </section>
 
-          <section v-if="detail?.capability && selected.domain !== 'bd'">
+          <section v-if="detail?.capability && selected.domain !== 'bd' && view === 'runtime'">
             <h3>已登记绑定</h3>
             <p>{{ statusOf(bindings) }} <code v-if="bindings?.diagnostic">{{ bindings.diagnostic }}</code></p>
             <p v-if="bindings" class="source">{{ bindings.source }} · {{ at(bindings.source_as_of ?? bindings.read_at) }}</p>
@@ -285,49 +496,61 @@ const newowFacts = computed(() => [
             <p v-if="selected.domain === 'subing' && bindings?.run_id">共享成员 · {{ text(bindings.products) }}</p>
           </section>
 
-          <section v-if="detail?.capability">
-            <h3>{{ selected.domain === 'newow' ? '参考结果' : selected.domain === 'htdy' ? '原生模拟账户与回报' : selected.domain === 'bd' ? '历史回测' : '模型账户与历史回放' }}</h3>
+          <section v-if="detail && (view === 'summary' || view === 'signals' || view === 'trades' || view === 'performance')">
+            <h3>{{ view === 'signals' ? '信号记录' : view === 'trades' ? '参考交易' : evidenceTitle }}</h3>
             <p>{{ statusOf(evidence) }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></p>
             <p v-if="evidence" class="source">{{ evidence.source }} · {{ at(evidence.source_as_of) }}</p>
-            <template v-if="selected.domain === 'newow'">
+            <template v-if="view === 'signals'">
+              <label v-if="selected.domain === 'newow'" class="selection">记录类别
+                <select v-model="signalType"><option value="">全部</option><option value="action">策略动作</option><option value="hint">辅助提示</option></select>
+              </label>
+              <div v-if="shownSignals.length" class="table-scroll">
+                <table><thead><tr><th scope="col">北京时间</th><th scope="col">物理合约</th><th scope="col">类别</th><th scope="col">记录</th><th scope="col">快照</th></tr></thead><tbody>
+                  <tr v-for="(signal, index) in shownSignals" :key="index">
+                    <td>{{ at(signal.time) }}</td><td>{{ text(signal.record.physical_contract ?? signal.record.contract) }}</td>
+                    <td>{{ signal.kind === 'hint' ? '辅助提示' : signal.kind === 'simulation' ? '观察信号' : '策略动作' }}</td>
+                    <td>{{ signalName(signal.record) }}</td><td><button type="button" class="text-button" @click="activeDialog = signal">查看依据</button></td>
+                  </tr>
+                </tbody></table>
+              </div>
+              <p v-else-if="evidence">{{ evidence.presentation_status === 'not_materialized' ? '该窗口缺少归档图表证据' : '当前筛选下无可展示的信号' }}</p>
+              <p v-if="selected.domain === 'subing'" class="source">品种的最近决策可在策略表现中查看。</p>
+            </template>
+            <template v-else-if="view === 'trades' && selected.domain !== 'newow'">
+              <p>此策略的结果来源为{{ evidenceTitle }}。<RouterLink :to="locationFor('detail', selected, 'performance')">查看策略表现</RouterLink></p>
+            </template>
+            <template v-else-if="selected.domain === 'newow'">
+              <div v-if="view === 'summary' && selected.dependencies.length" class="result-grid">
+                <div v-for="input in dependencies" :key="input.key"><h4>{{ dependencyName(input.key) }}</h4><p>{{ statusOf(input.evidence) }} · {{ latestAction(input.evidence) }}</p></div>
+                <div><h4>融合结果</h4><p>{{ statusOf(evidence) }} · {{ latestAction(evidence) }}</p></div>
+              </div>
+              <StrategyReferencePreview v-if="view === 'summary' && graphSource" :source="graphSource" @action="activeDialog = { kind: 'action', record: $event }" />
               <p v-if="evidence?.current_publication === 'NOT_PUBLISHED'">当前盘后凭证尚无已发布结果</p>
               <p v-if="evidence?.current_publication === 'UNAVAILABLE'">当前盘后结果待核验 <code>{{ evidence.current_diagnostic }}</code></p>
               <template v-if="evidence && ['PUBLISHED', 'HISTORICAL_RESULT'].includes(evidence.status)">
-                <p>交易日 {{ text(evidence.action_trading_day) }} · 修订 <code>{{ asFacts(evidence.result).revision_id }}</code> · 序号 {{ asFacts(evidence.result).seq }}</p>
-                <p v-if="asFacts(evidence.result).receipt">盘后凭证 <code>{{ asFacts(evidence.result).receipt }}</code></p>
-                <div class="result-grid">
-                  <div v-for="group in newowFacts" :key="group.label">
-                    <h4>{{ group.label }}</h4>
-                    <p v-if="!group.items.length">{{ evidence.presentation_status === 'not_materialized' ? '该窗口缺少已保存图表证据' : '该窗口暂无记录' }}</p>
-                    <p v-for="(point, index) in group.items" :key="text(point[group.id]) + index">
-                      {{ text(point[group.state] ?? point.kind) }} · {{ at(point[group.time]) }}<br>
-                      <code>{{ text(point[group.id] ?? point.source_signal_id) }}</code>
-                    </p>
+                <p class="source">交易日 {{ text(evidence.action_trading_day) }} · 截至 {{ at(evidence.trade_cutoff) }} · 修订 <code>{{ resultSource.revision_id }}</code> · 序号 {{ resultSource.seq }}</p>
+                <p v-if="resultSource.receipt" class="source">盘后凭证 <code>{{ resultSource.receipt }}</code></p>
+                <p v-if="view === 'summary'"><RouterLink :to="locationFor('signals')">查看信号记录</RouterLink> · <RouterLink :to="locationFor('trades')">查看参考交易</RouterLink></p>
+                <template v-else>
+                  <label class="selection">交易状态
+                    <select v-model="tradeStatus"><option value="">全部</option><option v-for="(label, state) in tradeStates" :key="state" :value="state">{{ label }}</option></select>
+                  </label>
+                  <div class="table-scroll">
+                    <table><thead><tr><th scope="col">状态</th><th scope="col">物理合约</th><th scope="col">建仓</th><th scope="col">清仓</th><th scope="col">单笔参考收益</th><th scope="col">依据</th></tr></thead><tbody>
+                      <tr v-for="record in trades.filter(value => !tradeStatus || value.status === tradeStatus)" :key="text(record.reference_trade_id)">
+                        <td><span class="status">{{ tradeStates[text(record.status)] ?? text(record.status) }}</span></td>
+                        <td>{{ text(record.physical_contract) }}</td><td>{{ text(record.entry_reference_price) }}<small>{{ at(record.entry_bar_end) }}</small></td>
+                        <td>{{ text(record.exit_reference_price) }}<small>{{ at(record.exit_bar_end) }}</small></td>
+                        <td>{{ referenceReturn(record.reference_return) }}</td>
+                        <td><button type="button" class="text-button" @click="activeDialog = { kind: 'trade', record }">查看配对</button></td>
+                      </tr>
+                    </tbody></table>
                   </div>
-                  <div><h4>最近参考交易</h4>
-                    <small>截至 {{ at(evidence.trade_cutoff) }}</small>
-                    <p v-if="!rows(evidence.reference_trades).length">暂无参考交易</p>
-                    <p v-for="record in rows(evidence.reference_trades)" :key="String(record.reference_trade_id)">
-                      {{ record.physical_contract }} · {{ record.status }} · 参考收益率 {{ text(record.reference_return) }}<br>
-                      {{ at(record.entry_bar_end) }}<template v-if="record.exit_bar_end"> → {{ at(record.exit_bar_end) }}</template><br>
-                      <code>{{ record.public_reference_trade_id }}</code>
-                      <template v-for="leg in (['entry', 'exit'] as const)" :key="leg">
-                        <RouterLink v-if="tradeEndpointLink(record, leg)" :to="tradeEndpointLink(record, leg)!">
-                          {{ leg === 'entry' ? '查看建仓 K 线' : '查看清仓 K 线' }}
-                        </RouterLink>
-                        <span v-else-if="leg === 'exit' && record.status === 'OPEN'">尚无清仓动作</span>
-                        <span v-else>
-                          {{ leg === 'entry' ? '建仓' : '清仓' }}端点无法定位 ·
-                          {{ record.interruption_reason || (!['OPEN', 'CLOSED'].includes(String(record.status))
-                            ? record.status : !record[leg + '_action_id'] ? '缺少原动作标识' : '归档定位信息不完整') }}
-                        </span>
-                      </template>
-                    </p>
-                    <small v-if="evidence.more_trades">此处展示最近 8 笔</small>
-                  </div>
-                </div>
+                  <p v-if="!trades.some(value => !tradeStatus || value.status === tradeStatus)">当前筛选下无可展示的交易</p>
+                  <small>页面参考收益 · 零手续费、零滑点 · 当前窗口返回 {{ trades.length }} 笔{{ evidence.more_trades ? '，来源还有更早记录' : '' }}</small>
+                </template>
               </template>
-              <RouterLink to="/research">牛哇盘后研究</RouterLink>
+              <p><RouterLink to="/research">牛哇盘后研究</RouterLink></p>
             </template>
             <template v-else-if="selected.domain === 'htdy'">
               <p v-if="evidence?.account">原生读回 {{ evidence.readback_status }} · 账户权益 {{ text(asFacts(evidence.metrics).equity) }} · 已用保证金 {{ text(asFacts(evidence.metrics).used_margin) }}</p>
@@ -372,56 +595,108 @@ const newowFacts = computed(() => [
               <div class="selection"><RouterLink to="/research/subing-decision">持续模型</RouterLink><RouterLink to="/research/subing-decision?mode=history">历史回放</RouterLink></div>
             </template>
           </section>
-        </article>
-        <section v-else-if="!selectedId && items.length" aria-label="策略一览" class="strategy-overview">
-          <h2>策略一览</h2>
-          <table><thead><tr><th>策略</th><th>目录身份</th><th>证据来源</th><th>领域状态</th></tr></thead><tbody>
-            <tr v-for="item in items" :key="item.strategy_id"><th><RouterLink :to="{ name: 'strategies', params: { strategyId: item.strategy_id } }">{{ item.name }}</RouterLink></th>
-              <td><code>{{ item.strategy_id }}</code></td><td>{{ domains.find(domain => domain.id === item.domain)?.result }}</td><td>{{ statusOf(runtime[item.domain]) }}</td></tr>
-          </tbody></table>
-        </section>
-        <p v-else class="empty">{{ selectedId && items.length ? '策略不存在' : error ? '请刷新目录' : items.length ? '选择策略查看详情' : '正在读取策略目录' }}</p>
-      </div>
+      </article>
+      <p v-else class="placeholder">{{ refreshing ? '正在读取策略目录' : selectedId && items.length ? '策略不存在' : '暂无策略可选' }}</p>
     </main>
+    <NModal v-model:show="dialogOpen" preset="card" :title="activeDialog?.kind === 'trade' ? '参考交易 · 入退场配对' : '信号快照'" class="strategy-dialog">
+      <template v-if="activeDialog">
+        <dl v-if="activeDialog.kind === 'trade'">
+          <dt>参考交易</dt><dd><code>{{ text(activeDialog.record.public_reference_trade_id ?? activeDialog.record.reference_trade_id) }}</code></dd>
+          <dt>物理合约</dt><dd>{{ text(activeDialog.record.physical_contract) }}</dd>
+          <dt>状态</dt><dd>{{ tradeStates[text(activeDialog.record.status)] ?? text(activeDialog.record.status) }}</dd>
+          <dt v-if="activeDialog.record.interruption_reason">中断原因</dt><dd v-if="activeDialog.record.interruption_reason">{{ text(activeDialog.record.interruption_reason) }}</dd>
+          <template v-for="leg in (['entry', 'exit'] as const)" :key="leg">
+            <dt>{{ leg === 'entry' ? '建仓' : '清仓' }}</dt>
+            <dd>{{ at(activeDialog.record[leg + '_bar_end']) }} · {{ text(activeDialog.record[leg + '_reference_price']) }}
+              <RouterLink v-if="tradeEndpointLink(activeDialog.record, leg)" :to="tradeEndpointLink(activeDialog.record, leg)!" @click="dialogOpen = false">
+                {{ leg === 'entry' ? '查看建仓 K 线' : '查看清仓 K 线' }}
+              </RouterLink>
+            </dd>
+          </template>
+          <dt>单笔参考收益</dt><dd>{{ referenceReturn(activeDialog.record.reference_return) }} · 零手续费、零滑点</dd>
+        </dl>
+        <template v-else>
+          <dl>
+            <dt>策略</dt><dd>{{ selected ? nameOf(selected) : '—' }} {{ frequency }}</dd>
+            <dt>记录</dt><dd>{{ signalName(activeDialog.record) }}</dd>
+            <dt>物理合约</dt><dd>{{ text(activeDialog.record.physical_contract ?? activeDialog.record.contract) }}</dd>
+            <dt>记录时间</dt><dd>{{ at(activeDialog.record.bar_end ?? activeDialog.record.at) }}</dd>
+            <dt>确认时间</dt><dd>{{ at(activeDialog.record.confirmed_at) }}</dd>
+            <dt>触发依据</dt><dd>{{ text(activeDialog.record.reason ?? activeDialog.record.reason_code ?? activeDialog.record.trigger) }}</dd>
+            <dt>记录身份</dt><dd><code>{{ text(activeDialog.record.signal_id ?? activeDialog.record.source_signal_id ?? activeDialog.record.hint_id ?? activeDialog.record.id) }}</code></dd>
+            <dt>修订</dt><dd><code>{{ text(resultSource.revision_id) }}</code></dd>
+            <dt>来源</dt><dd>{{ evidence?.source }} · {{ at(evidence?.source_as_of) }}</dd>
+          </dl>
+          <p v-for="trade in pairedTrades(activeDialog.record)" :key="text(trade.reference_trade_id)">
+            <button type="button" class="text-button" @click="activeDialog = { kind: 'trade', record: trade }">查看关联参考交易 · {{ text(trade.public_reference_trade_id) }}</button>
+          </p>
+        </template>
+      </template>
+    </NModal>
   </div>
 </template>
 
 <style scoped>
-.strategy-overview { min-width: 0; overflow: auto; padding: 16px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: 6px; }
-.strategy-overview h2 { margin: 0 0 10px; }
-@media(max-width: 760px) { .strategy-center .workspace { grid-template-columns: minmax(0,1fr); } }
-.strategy-links { display: grid; gap: 7px; justify-items: end; }
 .strategy-center { min-height: 100%; background: var(--gy-bg-app); }
-main { max-width: 1550px; margin: auto; padding: 24px 32px; }
-.heading, .detail-heading, .domain header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-h1 { display: inline-block; margin: 0 12px 0 0; font-size: 24px; }
+main { max-width: 1630px; margin: auto; padding: 20px var(--gy-content-padding) 32px; }
+.heading, .detail-heading, .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+h1 { display: inline-block; margin: 0 12px 0 0; font-size: var(--gy-font-size-xl); }
 h2, h3, h4 { margin: 0; }
-.detail-heading h2 { font-size: 21px; }
-h3 { font-size: 16px; }
-h4 { font-size: 14px; }
+h2, h3 { font-size: var(--gy-font-size-lg); }
+h4 { font-size: var(--gy-font-size-md); }
 p, ul { margin: 8px 0; }
-small, .source, .empty, .heading small, .detail-heading span, .domain header span { color: var(--gy-text-secondary); }
-.workspace { display: grid; grid-template-columns: 232px minmax(0, 1fr); align-items: start; gap: 16px; margin-top: 18px; }
-aside { display: grid; gap: 12px; }
+small, .source, .placeholder { color: var(--gy-text-secondary); }
+code { font-family: var(--gy-font-mono); overflow-wrap: anywhere; }
+.center-tabs, .detail-tabs { display: flex; gap: 18px; overflow: auto; }
+.center-tabs { margin: 10px 0 16px; border-bottom: 1px solid var(--gy-border); }
+.center-tabs a { padding: 11px 1px; border-bottom: 2px solid transparent; color: var(--gy-text-secondary); white-space: nowrap; text-decoration: none; }
+.center-tabs a[aria-current="page"] { border-color: var(--gy-accent); color: var(--gy-link); font-weight: 650; }
+.overview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(270px, .85fr); gap: 14px; align-items: start; }
+.panel, article > section, .detail-heading { min-width: 0; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
+.panel-heading, .summary-body, article > section, .detail-heading, .placeholder { padding: 14px 16px; }
+.summary { overflow: hidden; }
+.summary h2 { font-size: 20px; }
+.summary code { color: var(--gy-text-muted); font-size: 12px; }
+.summary-body p { margin-top: 0; color: var(--gy-text-secondary); }
+.summary-body dl { row-gap: 9px; }
+.recent { grid-column: 1 / -1; }
+.directory-controls, .selection { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.directory-controls { padding: 0 16px 14px; }
+.segmented { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--gy-radius-sm); background: var(--gy-bg-canvas); }
+.segmented button, .segmented a { min-height: 28px; padding: 4px 9px; border: 0; color: var(--gy-text-secondary); text-decoration: none; border-radius: var(--gy-radius-sm); }
+.segmented button[aria-pressed="true"], .segmented a[aria-current="page"] { color: var(--gy-link); background: var(--gy-bg-selected); }
+.version-controls { width: fit-content; margin: 10px 0; }
+table { width: 100%; border-collapse: collapse; }
+.table-scroll { overflow: auto; }
+th, td { padding: 10px 12px; text-align: left; border-top: 1px solid var(--gy-border-subtle); }
+thead th { font-size: 12px; font-weight: 500; color: var(--gy-text-secondary); background: var(--gy-table-header); white-space: nowrap; }
+table small { display: block; margin-top: 2px; }
+tr.chosen > * { background: var(--gy-bg-selected); }
+tr.chosen th { box-shadow: inset 3px 0 var(--gy-accent); }
+.status { display: inline-block; border-radius: var(--gy-radius-sm); background: var(--gy-bg-elevated); color: var(--gy-text-secondary); padding: 2px 7px; white-space: nowrap; font-size: 12px; }
 article { min-width: 0; display: grid; gap: 12px; }
-.domain, article > section, .detail-heading, .empty { padding: 16px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
-.domain header { margin-bottom: 8px; }
-.domain h2 { font-size: 15px; }
-.domain header span { font-size: 12px; }
-.domain a { display: block; padding: 8px; border-radius: var(--gy-radius-sm); color: inherit; text-decoration: none; }
-.domain a small, dd small { display: block; }
-.domain a:hover { background: var(--gy-bg-hover); }
-.domain a[aria-current="page"] { background: var(--gy-detail-accent-soft); }
-button, select { padding: 5px 10px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); color: inherit; font: inherit; }
-button:not(:disabled) { cursor: pointer; }
-button:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
-.selection { display: flex; align-items: center; gap: 16px; margin: 10px 0; }
-dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 10px 0 0; }
+.strategy-links { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+button, select, input { min-height: var(--gy-control-height); padding: 4px 10px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-sm); background: var(--gy-bg-canvas); color: inherit; font: inherit; }
+input { min-width: 0; max-width: 100%; }
+input::placeholder { color: var(--gy-text-muted); }
+button:not(:disabled), select { cursor: pointer; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: -2px; }
+a { color: var(--gy-link); }
+.text-button { min-height: 28px; background: transparent; color: var(--gy-link); border: 0; padding: 0; text-align: left; }
+.text-button:hover { text-decoration: underline; }
+.primary-link { display: inline-flex; align-items: center; margin-top: 14px; padding: 6px 12px; min-height: var(--gy-control-height); border-radius: var(--gy-radius-sm); color: var(--gy-text-on-accent); background: var(--gy-control-active-bg); font-weight: 600; text-decoration: none; }
+.primary-link:hover { background: var(--gy-control-hover-bg); }
+.selection { margin: 8px 0; }
+.strategy-selection { margin: 0; }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 10px 0 0; }
 dt { color: var(--gy-text-secondary); }
 dd { margin: 0; overflow-wrap: anywhere; }
-code { overflow-wrap: anywhere; }
-.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr)); gap: 12px; margin: 14px 0; }
-.result-grid > div { padding: 10px; border: 1px solid var(--gy-border-subtle); border-radius: var(--gy-radius-sm); }
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 8px; text-align: left; border-bottom: 1px solid var(--gy-border-subtle); }
+dd small { display: block; }
+.result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(174px, 1fr)); gap: 12px; margin: 14px 0; }
+.result-grid > div { padding: 10px; border: 1px solid var(--gy-border-subtle); border-radius: var(--gy-radius-sm); min-width: 0; }
+.event-list { list-style: none; padding: 0; margin: 0; }
+.event-list li { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: center; border-top: 1px solid var(--gy-border-subtle); padding: 8px 16px; }
+:global(.strategy-dialog) { width: min(560px, calc(100vw - 32px)); }
+@media (max-width: 1000px) { .overview { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 650px) { main { padding-inline: 12px; } .detail-heading { align-items: flex-start; flex-direction: column; } }
 </style>

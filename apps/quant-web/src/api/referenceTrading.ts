@@ -35,7 +35,7 @@ export async function getMarketAfterCloseReference(identity: ReferenceIdentity, 
 }
 
 export async function getMarketAfterClosePresentation(
-  source: MarketAfterCloseReference, snapshot: string, span: { since: string; through: string; from: string; to: string },
+  source: Pick<MarketAfterCloseReference, 'stream_id' | 'cutoff'>, snapshot: string, span: { since: string; through: string; from: string; to: string },
   options: ReferenceRequestOptions = {},
 ): Promise<MarketAfterClosePresentation> {
   const value = await transport(options)('/reference-trading/newow/after-close/presentation', {
