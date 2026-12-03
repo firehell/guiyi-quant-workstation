@@ -215,7 +215,7 @@ async function advance() {
               <dt>自动预热起点</dt><dd>{{ preview.warmup_start }}</dd>
               <dt>数据修订</dt><dd class="bt-id">{{ preview.data_revision }}</dd>
               <template v-if="preview.rank1_proof?.length">
-                <dt>主力依据</dt><dd>{{ preview.rank1_proof.length }} 个交易日的盘前归档</dd>
+                <dt>主力依据</dt><dd>{{ preview.rank1_proof.length }} 个交易日已通过盘前核验</dd>
               </template>
             </dl>
           </details>

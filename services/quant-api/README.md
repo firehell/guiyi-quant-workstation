@@ -34,6 +34,10 @@ P3/P4 从原 Newow 试验面读取。
   绝对路径。执行时核验 Plus、RQAlpha 和米筐数据模块的配套版本。
 - `GUIYI_BACKTEST_PLUS_BUNDLE` 指向已下载的米筐数据根或其 `bundle` 子目录。
   本机使用 `/Volumes/扩展盘/.rqalpha-plus/bundle`。
+- `GUIYI_BACKTEST_RANK1_REPLAY_DIR` 与 `GUIYI_BACKTEST_RANK1_REPLAY_SHA256` 一起配置，
+  分别指向已核验的只读主力复算目录和其中 `rank1-replay-index.json` 的 SHA-256。
+  可通过支持该键组的工作站私有配置入口安装。复算资料由 `app.backtest_center.rank1_replay_build`
+  从原生行情、固定的日历时段和交易所证据构建。预检核对完整来源时段和目标合约。
 - `GUIYI_BACKTEST_PLUS_COST_PROFILE` 指向已经审计的本地 RQData 逐日成本文件。
   原文件覆盖 FU2603 的 2025-12-22 至 2026-01-23。相邻合约版本保留该区间，
   另覆盖 FU2603 的 2026-02-05 至 02-27 和 FU2604 的 2026-02-12 至 03-02。

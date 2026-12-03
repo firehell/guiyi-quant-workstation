@@ -18,6 +18,7 @@ from .native_strategy import strategy_for
 from .plus_costs import DatedCosts
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
+from .rank1_replay import REPLAY_POLICY
 from .rollover_identity import product_policy
 from .rollover_trial import _require, init_account, settlement_attribution
 
@@ -95,7 +96,11 @@ class NativeRollover(CheckedRun):
             day = leg.config.start
             row = mapping.get(day.isoformat(), {})
             switch = local(datetime.fromisoformat(row["first_session_open"]))
-            _require(row["contract"] == leg.contract and local(datetime.fromisoformat(row["readback_by"])) < switch
+            if row.get("replay_policy") == REPLAY_POLICY:
+                proof_time = row.get("source_available_at", row["source_closed_at"])
+            else:
+                proof_time = row["readback_by"]
+            _require(row["contract"] == leg.contract and local(datetime.fromisoformat(proof_time)) < switch
                      and day in old.packet.days and day in leg.packet.days and sessions[day][0].start == switch
                      and old.contract != leg.contract, "ROLLOVER_DECISION_CLOCK_UNVERIFIED")
             self.rollovers.append({"trading_day": day.isoformat(), "switch_at": switch.isoformat(),

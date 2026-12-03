@@ -78,6 +78,7 @@ export const diagnosticLabels: Record<string, string> = {
   POINT_IN_TIME_RANK1_EVIDENCE_MISSING: '缺少当时可知的主力映射证据。',
   BACKTEST_RANK1_ARCHIVE_SESSION_MISMATCH: '盘前归档的交易时段与当前目录不一致。',
   BACKTEST_RANK1_ARCHIVE_UNVERIFIED: '盘前主力留档未通过核验。',
+  BACKTEST_RANK1_REPLAY_UNVERIFIED: '盘前主力复算证据未通过核验。',
   BACKTEST_WINDOW_INVALID: '请核对开始日期和结束日期。',
   BACKTEST_WINDOW_TOO_LARGE: '所选区间与自动预热超过当前引擎支持的窗口。',
   BACKTEST_NO_TRADING_DAYS: '所选区间内没有交易日。',

@@ -1,5 +1,6 @@
 import json
 import os
+from hashlib import sha256
 
 import pytest
 
@@ -70,6 +71,24 @@ def test_profile_rejects_untrusted_or_extra_settings(tmp_path):
     os.link(p, link)
     with pytest.raises(ValueError, match="PROFILE_INVALID"):
         config.profile(p)
+
+
+def test_api_rank1_replay_directory_and_pin_are_installed_together(tmp_path):
+    from app.backtest_center.rank1_replay import REPLAY_INDEX
+
+    root = tmp_path.resolve() / "private"
+    root.mkdir(mode=0o700)
+    evidence = root / "evidence"
+    index = write(evidence / REPLAY_INDEX, {"products": {}})
+    pin = sha256(index.read_bytes()).hexdigest()
+    source = root / "input"
+    with pytest.raises(ValueError, match="PROFILE_INVALID"):
+        config.install(write(source, {config.RANK1_DIR: str(evidence)}), root)
+    with pytest.raises(ValueError, match="RANK1_REPLAY_MISMATCH"):
+        config.install(write(source, {config.RANK1_DIR: str(evidence), config.RANK1_PIN: "0" * 64}), root)
+    pair = {config.RANK1_DIR: str(evidence), config.RANK1_PIN: pin}
+    config.install(write(source, pair), root)
+    assert config.profile(root / config.PROFILE)[0] == pair
 
 
 def service(name, root):

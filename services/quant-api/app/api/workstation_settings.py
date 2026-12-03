@@ -19,6 +19,9 @@ PLUS_PATHS = frozenset({
     "GUIYI_BACKTEST_PLUS_PYTHON", "GUIYI_BACKTEST_PLUS_BUNDLE", "GUIYI_BACKTEST_PLUS_COST_PROFILE",
 })
 PLUS = PLUS_PATHS | {"RQSDK_LICENSE"}
+RANK1_DIR = "GUIYI_BACKTEST_RANK1_REPLAY_DIR"
+RANK1_PIN = "GUIYI_BACKTEST_RANK1_REPLAY_SHA256"
+RANK1_REPLAY = {RANK1_DIR, RANK1_PIN}
 READER = "GUIYI_SIMULATION_READER_DSN"
 READERS = {READER, "GUIYI_NEWOW_BACKTEST_READ_DSN"}
 PROFILE = "workstation-api.json"
@@ -34,17 +37,17 @@ def profile(path, *, research=False):
     try:
         raw = file_snapshot(path, private=True, limit=65536)[0]
         values = json.loads(raw, object_pairs_hook=_pairs)
-        allowed = RESEARCH_WORKER_PATHS | RESEARCH_MODEL if research else PLUS | READERS
-        paths = RESEARCH_WORKER_PATHS | RESEARCH_MODEL_PATHS if research else PLUS_PATHS
-        groups = (RESEARCH_WORKER_PATHS, RESEARCH_MODEL) if research else (PLUS,)
+        allowed = RESEARCH_WORKER_PATHS | RESEARCH_MODEL if research else PLUS | READERS | RANK1_REPLAY
+        paths = RESEARCH_WORKER_PATHS | RESEARCH_MODEL_PATHS if research else PLUS_PATHS | {RANK1_DIR}
+        groups = (RESEARCH_WORKER_PATHS, RESEARCH_MODEL) if research else (PLUS, RANK1_REPLAY)
+        digests = RESEARCH_MODEL_DIGESTS if research else {RANK1_PIN}
         if (not isinstance(values, dict) or not values or values.keys() - allowed
                 or any(values.keys() & group and not group <= values.keys() for group in groups)
                 or any(not isinstance(v, str) or not v.strip() or any(ord(c) < 32 for c in v)
                        for v in values.values())
                 or any(not Path(values[k]).is_absolute() or ".." in Path(values[k]).parts
                        for k in values.keys() & paths)
-                or research and any(not re.fullmatch(r"[a-f0-9]{64}", values[k])
-                                    for k in values.keys() & RESEARCH_MODEL_DIGESTS)):
+                or any(not re.fullmatch(r"[a-f0-9]{64}", values[k]) for k in values.keys() & digests)):
             raise ValueError
         return values, hashlib.sha256(raw).hexdigest()
     except (ValueError, OSError, RecursionError):
@@ -109,6 +112,12 @@ def install(source, directory, *, research=False):
                         raise ValueError("WORKSTATION_RESEARCH_ASSET_MISMATCH")
             if "GUIYI_RESEARCH_LLAMA" in desired and not os.access(desired["GUIYI_RESEARCH_LLAMA"], os.X_OK):
                 raise ValueError("WORKSTATION_RESEARCH_RUNNER_UNAVAILABLE")
+        elif RANK1_REPLAY <= desired.keys():
+            from app.backtest_center.rank1_replay import REPLAY_INDEX
+
+            with (Path(desired[RANK1_DIR]) / REPLAY_INDEX).open("rb") as handle:
+                if hashlib.file_digest(handle, "sha256").hexdigest() != desired[RANK1_PIN]:
+                    raise ValueError("WORKSTATION_BACKTEST_RANK1_REPLAY_MISMATCH")
         encoded = json.dumps(desired, sort_keys=True, separators=(",", ":")).encode()
         if len(encoded) > 65536:
             raise ValueError("WORKSTATION_API_PROFILE_INVALID")

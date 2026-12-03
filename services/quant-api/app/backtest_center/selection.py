@@ -42,6 +42,7 @@ from .native_published_signals import expected_signal_periods, read_signal_publi
 from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
 from .native_strategy import strategy_for
 from .provenance import signal_authority_digest
+from .rank1_replay import REPLAY_POLICY, read_approved_reconstructions
 from .rollover_identity import product_policy
 
 _POLICY = "committed_catalog_archive_before_first_session_v2"
@@ -163,6 +164,34 @@ def _dated_sessions(market, product, day):
     return [list(_utc_window(window)) for window in windows]
 
 
+def _validate_replay_chain(market, product, replay, day, first_open, rows, verified):
+    checked = set()
+    while replay is not None and replay.evidence_sha256 not in verified:
+        recorded = rows.get(day)
+        if recorded is None:
+            outside = market.main_contracts(symbol=product, since=day, through=day)
+            if len(outside) > 1 or any(item.trade_date != day for item in outside):
+                return False
+            recorded = outside[0].contract if outside else None
+        if recorded is not None and recorded != replay.contract:
+            raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day, contract=recorded)
+        prior = market.previous_trading_day(product, day)
+        windows = _dated_sessions(market, product, prior)
+        close = datetime.fromisoformat(windows[-1][1])
+        available = replay.source_available_at or replay.source_closed_at
+        if (replay.trading_day != day or replay.source_day != prior or replay.source_closed_at != close
+                or replay.source_sessions_sha256 != digest(windows)
+                or replay.first_session_open != first_open or available.utcoffset() is None
+                or not close <= available < first_open or not _HEX.fullmatch(replay.evidence_sha256)):
+            return False
+        checked.add(replay.evidence_sha256)
+        replay, day, first_open = replay.predecessor, prior, datetime.fromisoformat(windows[0][0])
+        if replay is not None and (replay.trading_day != day or replay.first_session_open != first_open):
+            return False
+    verified.update(checked)
+    return True
+
+
 def _check_selection(selection: BacktestSelection) -> None:
     if (not selection.strategy_id.startswith("newow_") or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
@@ -218,7 +247,8 @@ def _warmup_start(market, selection, first_day, through, sessions):
     return warmup
 
 
-def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1_for_day) -> SelectionPlan:
+def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1_for_day,
+                      replay_for_day=None) -> SelectionPlan:
     _check_selection(selection)
     product, since, through = selection.product, selection.start, selection.end
     calendar = market.calendar_day_facts(symbol=product, since=since, through=through)
@@ -246,6 +276,7 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     segments = tuple(segments)
 
     sessions, proof, missing_rank1 = {}, [], []
+    verified_replays = set()
     now = datetime.now(UTC)
     for day in trading_days:
         contract = rows[day]
@@ -260,7 +291,27 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         eligible = [item for item in publications if item.readback_by.utcoffset() is not None
                     and item.readback_by < first_open and _HEX.fullmatch(item.archive_sha256)]
         if not eligible:
-            missing_rank1.append((day, contract))
+            try:
+                replay = replay_for_day(day) if replay_for_day is not None else None
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                raise SelectionBlocked("BACKTEST_RANK1_REPLAY_UNVERIFIED", day, contract=contract) from None
+            if replay is None:
+                missing_rank1.append((day, contract))
+                continue
+            if replay.contract != contract:
+                raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day, contract=contract)
+            if not _validate_replay_chain(market, product, replay, day, first_open, rows, verified_replays):
+                raise SelectionBlocked("BACKTEST_RANK1_REPLAY_UNVERIFIED", day, contract=contract)
+            sessions[day.isoformat()] = windows
+            record = {"trading_day": day.isoformat(), "contract": contract,
+                      "replay_policy": REPLAY_POLICY, "evidence_sha256": replay.evidence_sha256,
+                      "source_day": replay.source_day.isoformat(),
+                      "source_sessions_sha256": replay.source_sessions_sha256,
+                      "source_closed_at": replay.source_closed_at.astimezone(UTC).isoformat(),
+                      "first_session_open": first_open.isoformat()}
+            if replay.source_available_at is not None:
+                record["source_available_at"] = replay.source_available_at.astimezone(UTC).isoformat()
+            proof.append(record)
             continue
         if any(item.contract != contract for item in eligible):
             raise SelectionBlocked("MAIN_CONTRACT_MAP_CONFLICT", day, contract=contract)
@@ -319,7 +370,8 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         ):
             last = trading_days[-1]
             raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
-    return SelectionPlan(config, segments, digest({"policy": _POLICY, "rows": proof}), sessions, tuple(proof),
+    policy = [_POLICY, REPLAY_POLICY] if any("replay_policy" in row for row in proof) else _POLICY
+    return SelectionPlan(config, segments, digest({"policy": policy, "rows": proof}), sessions, tuple(proof),
                          tuple(legs), tuple(signal_publications))
 
 
@@ -331,9 +383,20 @@ def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
         with SessionLocal() as session, readonly_transaction(session, timeout_seconds=12):
             market = build_market_data_service(session)
             rows = market.main_contracts(symbol=selection.product, since=selection.start, through=selection.end)
+            replay_directory = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_DIR")
+            replay_index = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_SHA256")
+            replay_rows = None
+
+            def replay_for_day(day):
+                nonlocal replay_rows
+                if replay_rows is None and (replay_directory is not None or replay_index is not None):
+                    replay_rows = read_approved_reconstructions(Path(replay_directory or ""), replay_index or "",
+                                                               selection.product)
+                return replay_rows.get(day) if replay_rows is not None else None
+
             return resolve_selection(selection, market, [(row.trade_date, row.contract) for row in rows],
                                      _rank1_reader(session, market.catalog.canonical_root, selection.product,
-                                                   market.catalog.exchange_for_symbol(selection.product)))
+                                                   market.catalog.exchange_for_symbol(selection.product)), replay_for_day)
     except SelectionBlocked:
         raise
     except (CatalogError, MarketDataError) as exc:

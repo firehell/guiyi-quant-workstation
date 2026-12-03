@@ -318,12 +318,14 @@ onScopeDispose(() => {
         </dl>
         <div v-if="selectionProof.rank1_proof?.length" class="bt-table-scroll">
           <table class="bt-table" aria-label="逐日盘前主力证据">
-            <thead><tr><th>交易日</th><th>物理合约</th><th>最晚已读回</th><th>首场开盘</th><th>归档摘要</th></tr></thead>
+            <thead><tr><th>交易日</th><th>物理合约</th><th>证据</th><th>盘前依据时间</th><th>首场开盘</th><th>证据摘要</th></tr></thead>
             <tbody><tr v-for="fact in selectionProof.rank1_proof" :key="fact.trading_day">
               <td>{{ fact.trading_day }}</td><td>{{ fact.contract }}</td>
-              <td>{{ formatBeijingInstant(fact.readback_by) }}</td>
+              <td>{{ 'replay_policy' in fact ? '盘前复算' : '盘前归档' }}</td>
+              <td>{{ formatBeijingInstant('replay_policy' in fact ? fact.source_available_at ?? fact.source_closed_at : fact.readback_by) }}</td>
               <td>{{ formatBeijingInstant(fact.first_session_open) }}</td>
-              <td class="bt-id" :title="fact.archive_sha256">{{ fact.archive_sha256.slice(0, 12) }}</td>
+              <td v-if="'replay_policy' in fact" class="bt-id" :title="fact.evidence_sha256">{{ fact.evidence_sha256.slice(0, 12) }}</td>
+              <td v-else class="bt-id" :title="fact.archive_sha256">{{ fact.archive_sha256.slice(0, 12) }}</td>
             </tr></tbody>
           </table>
         </div>

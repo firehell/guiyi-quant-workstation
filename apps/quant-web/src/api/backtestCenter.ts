@@ -35,13 +35,16 @@ export interface BacktestDiagnostic {
   missing_rank1?: { trading_day: string; contract: string }[]
 }
 
-export interface Rank1Publication {
+interface Rank1Evidence {
   trading_day: string
   contract: string
-  archive_sha256: string
-  readback_by: string
   first_session_open: string
 }
+
+export type Rank1Publication = Rank1Evidence & (
+  | { archive_sha256: string; readback_by: string }
+  | { replay_policy: string; evidence_sha256: string; source_day: string; source_closed_at: string; source_available_at?: string }
+)
 
 export type BacktestPreflight =
   | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION'; initial_capital?: string; rank1_proof?: Rank1Publication[]; rollover_policy?: string }

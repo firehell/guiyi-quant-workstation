@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -8,8 +9,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import backtest_center as api
+from app.backtest_center.codec import digest
 from app.backtest_center.contracts import BacktestSelection
-from app.backtest_center.selection import GUIDED_CAPITAL_POLICY, Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection
+from app.backtest_center.rank1_replay import Rank1Reconstruction, REPLAY_POLICY
+from app.backtest_center.selection import (
+    GUIDED_CAPITAL_POLICY, Rank1Publication, SelectionBlocked, _archived_windows, resolve_selection,
+)
 from app.backtest_center.store import RunStore
 import pytest
 
@@ -90,6 +95,47 @@ def test_catalog_row_alone_never_admits_and_archive_agreement_is_required():
         resolve_selection(selection, Market(), mappings(), lambda *_: ())
     with pytest.raises(SelectionBlocked, match="MAIN_CONTRACT_MAP_CONFLICT"):
         plan_for(selection, mappings(), conflict="FU2604")
+
+
+def test_reconstructed_evidence_can_admit_a_cross_contract_selection():
+    selection = BacktestSelection.model_validate(SELECTION)
+    second = DAY + timedelta(days=1)
+    first_open = datetime.combine(second, time(), UTC)
+    source_close = datetime.combine(DAY, time(5), UTC)
+    source_start = datetime.combine(DAY, time(), UTC)
+    source_sessions = digest([[source_start.isoformat(), source_close.isoformat()]])
+    reconstructed = Rank1Reconstruction(second, "FU2604", DAY, source_close, first_open, "b" * 64,
+                                        source_sessions_sha256=source_sessions)
+
+    def historical(day, opening):
+        if day != DAY:
+            return ()
+        windows = ((opening.isoformat(), (opening + timedelta(hours=5)).isoformat()),)
+        return (Rank1Publication("FU2603", "a" * 64, opening - timedelta(minutes=1), windows),)
+
+    def resolve(item):
+        return resolve_selection(selection, Market(), mappings("FU2604"), historical, lambda _: item)
+
+    result = resolve(reconstructed)
+    assert [x["contract"] for x in result.segments] == ["FU2603", "FU2604"]
+    assert result.rank1_proof[-1] == {
+        "trading_day": second.isoformat(), "contract": "FU2604", "replay_policy": REPLAY_POLICY,
+        "evidence_sha256": "b" * 64, "source_day": DAY.isoformat(),
+        "source_sessions_sha256": source_sessions,
+        "source_closed_at": source_close.isoformat(), "first_session_open": first_open.isoformat(),
+    }
+    assert result.mapping_sha256 != resolve(replace(reconstructed, evidence_sha256="c" * 64)).mapping_sha256
+    with pytest.raises(SelectionBlocked, match="BACKTEST_RANK1_REPLAY_UNVERIFIED"):
+        resolve(replace(reconstructed, source_closed_at=first_open))
+    with pytest.raises(SelectionBlocked, match="BACKTEST_RANK1_REPLAY_UNVERIFIED"):
+        resolve(replace(reconstructed, source_sessions_sha256="d" * 64))
+    with pytest.raises(SelectionBlocked, match="MAIN_CONTRACT_MAP_CONFLICT"):
+        resolve(replace(reconstructed, contract="FU2605"))
+    wrong_incumbent = Rank1Reconstruction(DAY, "FU2605", DAY - timedelta(days=1),
+                                           source_close - timedelta(days=1), source_start, "e" * 64)
+    with pytest.raises(SelectionBlocked, match="MAIN_CONTRACT_MAP_CONFLICT") as conflict:
+        resolve(replace(reconstructed, predecessor=wrong_incumbent))
+    assert conflict.value.trading_day == DAY
 
 
 def test_later_catalog_open_cannot_make_a_changed_session_eligible():
