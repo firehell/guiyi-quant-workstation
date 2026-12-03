@@ -95,7 +95,7 @@ async def isolate_legacy_newow_calculation(request, call_next):
     if market_reference_receipts_only() and path.startswith(prefix):
         allowed = {prefix + "product-capabilities", prefix + "home-projection"}
         if not after_market_only():
-            allowed.add(prefix + "historical-chart")
+            allowed.update({prefix + "historical-chart", prefix + "ai-analysis"})
         if path not in allowed:
             return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)

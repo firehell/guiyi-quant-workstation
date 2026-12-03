@@ -217,7 +217,7 @@ const detailQuote = useMarketDetailQuote({ identity: explicitIdentity,
   enabled: computed(() => !candidatePreview.enabled && !historyMode.value), snapshotBefore: computed(() => newowHistoricalAsOf.value) })
 const aiOpen = ref(false)
 const aiAsOf = ref<string | null>(null)
-const aiAvailable = computed(() => !newowAfterMarketOnly.value || (canRecomputeNewow && !marketFoundation))
+const aiAvailable = computed(() => !newowAfterMarketOnly.value || canRecomputeNewow)
 function adoptAiRecommendation(combo: AiCombo) {
   const identity = explicitIdentity.value
   if (!identity || identity.view !== 'newow' || !newowOpenFrequencies.value.includes(combo.frequency)) return
