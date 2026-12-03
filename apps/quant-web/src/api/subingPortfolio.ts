@@ -3,6 +3,8 @@ export interface SubingPortfolioContract {
   valuation_at: string | null
   summary: { open_quantity: number }
   open_layers: { side: string }[]
+  latest_decision?: { at: string } | null
+  decisions_with_actions?: { at: string; actions: unknown[] }[]
   pending: { kind: string; at: string } | null
   fills: { fill_at: string; price: string; action: string; quantity?: number }[]
 }
@@ -12,6 +14,7 @@ export interface SubingPortfolioStatus {
   status: string
   sequence?: number | null
   worker_at?: string
+  missing_observations?: [at: string, product: string, frequency: string][]
   worker_code?: string | null
   observed_at?: string | null
   trading_day?: string | null

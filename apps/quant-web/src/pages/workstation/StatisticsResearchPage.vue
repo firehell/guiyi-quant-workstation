@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { readResearchTasks } from '@/api/statisticsResearch'
 
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
@@ -241,7 +242,7 @@ async function loadRuns(offset = 0) {
   }
 }
 async function loadTasks() {
-  try { recent.value = (await request.get<unknown, { items: Task[] }>(root + '/tasks')).items; listError.value = '' }
+  try { recent.value = (await readResearchTasks<Task>()).items; listError.value = '' }
   catch (error) { listError.value = message(error) }
 }
 let sampleSequence = 0
