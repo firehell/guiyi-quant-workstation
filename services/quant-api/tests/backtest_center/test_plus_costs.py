@@ -135,6 +135,8 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("SH2601", date(2025, 11, 11), "0.08", "0.08"),
     ("UR2409", date(2024, 7, 1), "0.1", "0.1"),
     ("UR2409", date(2024, 8, 14), "0.1", "0.1"),
+    ("B2312", date(2023, 10, 11), "0.08", "0.08"),
+    ("B2312", date(2023, 11, 17), "0.08", "0.08"),
     ("SI2612", date(2026, 10, 23), "0.1", "0.1"),
     ("SI2612", date(2026, 10, 26), "0.1", "0.1"),
     ("SI2612", date(2026, 11, 2), "0.1", "0.1"),
@@ -272,6 +274,18 @@ def test_historical_urea_costs_are_scoped_to_the_reviewed_main_contract_window()
     assert row["max_order_quantity"] == "2000.0"
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, "UR2409", (date(2024, 8, 15),))
+
+
+def test_historical_soybean_two_keeps_its_fixed_fee_and_separate_daily_opening_limit():
+    day = date(2023, 11, 17)
+    costs = plus_costs.DatedCosts.load(None, "B2312", (day,))
+    row = costs.rows[day]
+    assert row["commission_type"] == "by_volume"
+    assert row["open_commission"] == row["close_commission"] == row["close_commission_today"] == "1.0"
+    assert row["exchange_market_order_max_quantity"] == "1000"
+    assert row["max_order_quantity"] == "2000.0"
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, "B2312", (date(2023, 11, 20),))
 
 
 @pytest.mark.parametrize(("contract", "day", "market_limit", "day_limit", "fee"), [
