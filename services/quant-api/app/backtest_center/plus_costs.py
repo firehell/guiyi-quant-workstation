@@ -47,6 +47,12 @@ REVIEWED_COSTS = {
                "ine_ec_20261028_20261201_dated_terms_v1"),
     "C2701": ("c2701-20261102-20261201", "2663abbf1e2c5d6ceb8ab06b1f76495f14904a296a5ed4597307eb85d1e07afa",
               "dce_c2701_20261102_20261201_dated_terms_v1"),
+    "I2701": ("i2701-20261102-20261201", "a4020cae4b428b8cdc9d5e88c96f3f57ca3932a695fd21746b75b960a99204b2",
+              "dce_i2701_20261102_20261201_dated_terms_v1"),
+    "J2701": ("j2701-20261102-20261201", "fa2d496f60ee317cbd28fc5f5895eea0a90d4ee8cb8bb87bab5d8f0b63e67f1c",
+              "dce_j2701_20261102_20261201_dated_terms_v1"),
+    "JM2701": ("jm2701-20261102-20261201", "a7c11d2e68b8f6daaeded17794aec233cc6893720c5108f3838ec828ad3f8329",
+               "dce_jm2701_20261102_20261201_dated_terms_v1"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
         "ao-pb-ss-20261030-20261202", "c14d79660ed4bf5c0630b5daea5e6ef9aa4c7853ee4f57aa623cb72a1c384842",
         "shfe_ao_pb_ss_20261030_20261202_dated_terms_v1",
@@ -173,8 +179,11 @@ class DatedCosts:
                 sources = raw["evidence"]
                 if exchange == "dce":
                     reporting = sources["dce_order_report_fee"]
-                    evidence = (sources["dce_trade_fee_basis"]["exchange_notice_republication"],
-                                reporting["exchange_document_copy"])
+                    fee_basis = sources["dce_trade_fee_basis"]
+                    evidence = (
+                        fee_basis.get("exchange_notice_republication") or fee_basis["exchange_rule_or_corroboration"],
+                        reporting.get("exchange_document_copy") or reporting["exchange_notice_republication"],
+                    )
                 else:
                     evidence = tuple(sources[f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
                 if market_order := sources.get(f"{exchange}_market_order_quantity"):

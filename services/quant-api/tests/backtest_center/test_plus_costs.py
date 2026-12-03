@@ -109,6 +109,9 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("AG2702", date(2026, 12, 2), "0.22", "0.22"),
     ("SS2701", date(2026, 12, 2), "0.1", "0.1"),
     ("C2701", date(2026, 12, 1), "0.07", "0.07"),
+    ("I2701", date(2026, 12, 1), "0.08", "0.08"),
+    ("J2701", date(2026, 12, 1), "0.12", "0.12"),
+    ("JM2701", date(2026, 12, 1), "0.12", "0.12"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -145,6 +148,26 @@ def test_corn_fees_preserve_distinct_order_limits_and_report_budget():
         plus_costs._verify_dce_report_budget("C2701", (day,), orders, {**reporting, "zero_fee_max_daily_messages": 1034})
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, "C2701", (date(2026, 12, 2),))
+
+
+@pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today"), [
+    ("I2701", "1000", 5000, "0.0001"),
+    ("J2701", "500", 500, "0.00014"),
+    ("JM2701", "1000", 2000, "0.0001"),
+])
+def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today_fee(
+    contract, market_max, daily_open, close_today,
+):
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, contract, (day,))
+    row = costs.rows[day]
+    assert row["open_commission"] == row["close_commission"] == "0.0001"
+    assert row["close_commission_today"] == close_today
+    assert row["exchange_market_order_max_quantity"] == market_max
+    orders = json.loads(costs.path.read_bytes())["evidence"]["dce_market_order_quantity"]
+    assert orders["separate_daily_opening_limit"] == daily_open
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 2),))
 
 
 def test_separately_proven_market_order_bound_does_not_hide_provider_conflict():
