@@ -342,7 +342,7 @@ function latestAction(value?: StrategyProjection) {
         <RouterLink v-for="(label, tab) in tabs" :key="tab" :to="locationFor(tab)" :aria-current="activeTab === tab ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
       <div v-if="activeTab === 'overview'" class="overview">
-        <section class="directory panel" aria-label="策略目录">
+        <section class="directory strategy-panel" aria-label="策略目录">
           <header class="panel-heading"><h2>策略目录 <small>{{ filtered.length }}</small></h2></header>
           <div class="directory-controls">
             <div class="segmented" aria-label="策略家族">
@@ -366,7 +366,7 @@ function latestAction(value?: StrategyProjection) {
           </div>
           <p v-else class="placeholder">{{ items.length ? '没有符合筛选条件的策略' : refreshing ? '正在读取策略目录' : '暂无策略目录' }}</p>
         </section>
-        <section v-if="selected" class="panel summary" aria-label="当前策略">
+        <section v-if="selected" class="strategy-panel summary" aria-label="当前策略">
           <header class="panel-heading">
             <div><small>当前策略</small><h2>{{ nameOf(selected) }}</h2><code>{{ selected.strategy_id }}</code></div>
             <span class="status">{{ kindOf(selected) }}</span>
@@ -378,7 +378,7 @@ function latestAction(value?: StrategyProjection) {
               <dt>适用范围</dt><dd>{{ frequencies.join(' / ') || (detailError ? '读取失败' : '待来源确认') }}</dd>
               <dt>{{ domainOf(selected).label }}运行读回</dt><dd>{{ statusOf(currentRuntime) }}</dd>
               <dt v-if="currentRuntime?.source_as_of">读回时间</dt><dd v-if="currentRuntime?.source_as_of">{{ at(currentRuntime.source_as_of) }}</dd>
-              <dt>最近结果</dt><dd>{{ evidence ? statusOf(evidence) : detailError ? '详情读取失败' : selection || selected.domain !== 'newow' ? '读取中' : '请选择品种和周期' }}</dd>
+              <dt>最近结果</dt><dd>{{ evidence ? statusOf(evidence) : detailError ? '详情读取失败' : selection || selected.domain !== 'newow' ? '读取中' : '请选择品种和周期' }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></dd>
             </dl>
             <div v-if="selected.domain === 'newow' && frequencies.length" class="selection">
               <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
@@ -387,7 +387,7 @@ function latestAction(value?: StrategyProjection) {
             <RouterLink class="primary-link" :to="locationFor('detail')">查看策略详情 →</RouterLink>
           </div>
         </section>
-        <section v-if="selected" class="panel recent">
+        <section v-if="selected" class="strategy-panel recent">
           <header class="panel-heading"><h2>最近信号</h2><RouterLink :to="locationFor('signals')">查看信号记录 →</RouterLink></header>
           <ul v-if="signals.length" class="event-list">
             <li v-for="(signal, index) in signals.slice(0, 2)" :key="index">
@@ -652,7 +652,7 @@ code { font-family: var(--gy-font-mono); overflow-wrap: anywhere; }
 .center-tabs a { padding: 11px 1px; border-bottom: 2px solid transparent; color: var(--gy-text-secondary); white-space: nowrap; text-decoration: none; }
 .center-tabs a[aria-current="page"] { border-color: var(--gy-accent); color: var(--gy-link); font-weight: 650; }
 .overview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(270px, .85fr); gap: 14px; align-items: start; }
-.panel, article > section, .detail-heading { min-width: 0; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
+.strategy-panel, article > section, .detail-heading { min-width: 0; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
 .panel-heading, .summary-body, article > section, .detail-heading, .placeholder { padding: 14px 16px; }
 .summary { overflow: hidden; }
 .summary h2 { font-size: 20px; }
