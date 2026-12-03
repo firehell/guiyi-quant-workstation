@@ -168,7 +168,7 @@ def test_weekly_calendar_excludes_unfinished_and_leading_partial_weeks():
                      for day in days)
 
     market = SimpleNamespace(calendar_week_facts=week)
-    assert native_published_signals._expected_periods(  # test the API's Calendar contract
+    assert native_published_signals.expected_signal_periods(
         market, "fu", "1w", date(2026, 11, 19), date(2026, 12, 3),
     ) == {date(2026, 11, 26): tuple(date(2026, 11, n) for n in range(23, 27))}
 
@@ -313,8 +313,11 @@ def test_weekly_evaluation_budget_is_independent_of_bounded_warmup():
     assert not supported_history_window(warmup, start, start + timedelta(days=731), "1w")
     assert not supported_history_window(start - timedelta(days=1100), start, start, "1w")
     assert not supported_history_window(warmup, start, start, "1d")
-    row = next(row for row in guided_choices() if (row["product"], row["strategy_id"]) == ("fu", "newow_trend"))
-    assert row["frequencies"] == ["5m", "15m", "30m", "60m", "1d", "1w"]
+    choices = [row for row in guided_choices() if row["product"] == "fu"]
+    assert {row["strategy_id"] for row in choices} == {
+        "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
+    }
+    assert all(row["frequencies"] == ["5m", "15m", "30m", "60m", "1d", "1w"] for row in choices)
 
 
 def test_worker_rechecks_dated_receipt_identity_before_launch(tmp_path, monkeypatch):

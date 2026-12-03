@@ -25,7 +25,7 @@ from app.market_data.storage import StorageError
 from .native_signal_bars import PUBLISHED_FREQUENCIES, PublishedSignalBar, SignalPublicationBlocked
 
 
-def _expected_periods(market, product: str, frequency: str, since: date, through: date):
+def expected_signal_periods(market, product: str, frequency: str, since: date, through: date):
     if frequency == "1d":
         calendar = _exact_calendar(market.calendar_day_facts(symbol=product, since=since, through=through),
                                    since, through)
@@ -147,7 +147,7 @@ def read_signal_publications(
         return ()
     now = now or datetime.now(UTC)
     try:
-        expected = _expected_periods(market, product, frequency, since, through)
+        expected = expected_signal_periods(market, product, frequency, since, through)
         if not expected:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", since)
         evaluation = {day: days for day, days in expected.items() if activation_start is None or day >= activation_start}

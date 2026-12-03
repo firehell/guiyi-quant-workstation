@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .codec import digest
 from .errors import BacktestError
+from .native_products import GUIDED_PRODUCTS
 
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
@@ -40,6 +41,8 @@ REVIEWED_COSTS = {
         "au-ag-20261030-20261201", "8f39a755aec6269c89f382abc06636430854d039a22894e4e62f4826d843ca20",
         "shfe_au_ag_20261030_20261201_dated_terms_v1",
     )),
+    "SC2701": ("sc-20261030-20261201", "d67e54386545f16ac401c7063bb4e89bc1b47580ab12a1c8302290570332d836",
+               "ine_sc_20261030_20261201_dated_terms_v1"),
 }
 POINT_IN_TIME_EVIDENCE = (
     "https://www.shfe.com.cn/publicnotice/notice/202405/t20240529_801782.html",
@@ -77,7 +80,8 @@ def _read(path: Path) -> bytes:
 
 def reviewed_cost_path(contract: str) -> Path | None:
     if terms := REVIEWED_COSTS.get(contract):
-        return Path(__file__).with_name("inputs") / f"shfe-{terms[0]}.json"
+        exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
+        return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
     return None
 
 
@@ -117,7 +121,8 @@ class DatedCosts:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-                evidence = (raw["evidence"]["shfe_monthly_article"], raw["evidence"]["shfe_monthly_sheet"])
+                exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
+                evidence = tuple(raw["evidence"][f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:

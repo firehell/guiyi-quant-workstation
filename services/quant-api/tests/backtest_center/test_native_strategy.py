@@ -55,7 +55,8 @@ def test_new_completed_modes_use_a_single_confirmed_physical_target(strategy_id,
     assert not strategy.incremental_supported
 
 
-def test_main_rise_reduction_is_archived_as_a_hint_without_liquidating_one_lot():
+@pytest.mark.parametrize("frequency", ["5m", "15m", "30m", "60m", "1d", "1w"])
+def test_main_rise_reduction_is_archived_as_a_hint_without_liquidating_one_lot(frequency):
     strategy = strategy_for("newow_main_rise")
     state = strategy.seed()
     price_path = ([160 - min(i, 120) // 2 for i in range(145)] + [100 + i for i in range(45)]
@@ -63,7 +64,7 @@ def test_main_rise_reduction_is_archived_as_a_hint_without_liquidating_one_lot()
     position = 0
     fills, held_hints = [], []
     for index, price in enumerate(price_path):
-        item = _bar(index, price, eligible=index >= strategy.warmup_bars)
+        item = _bar(index, price, frequency=frequency, eligible=index >= strategy.warmup_bars)
         state, decision = _advance(strategy, state, item, position=position)
         if index < strategy.warmup_bars:
             assert decision.reason == "WARMUP_ONLY" and not decision.hints and not decision.execution_candidate
@@ -86,9 +87,7 @@ def test_strategy_binding_stays_conservative_and_preserves_original_trend_identi
     assert trend.research_profile("rb", "5m") != RESEARCH_PROFILE
     assert trend.incremental_supported
     main_rise = strategy_for("newow_main_rise")
-    assert main_rise.periods == frozenset(("60m", "1d", "1w"))
-    with pytest.raises(BacktestError, match="STRATEGY_COMBINATION_UNVERIFIED"):
-        _advance(main_rise, main_rise.seed(), _bar(0, 100, frequency="15m"))
+    assert main_rise.periods == frozenset(("5m", "15m", "30m", "60m", "1d", "1w"))
     item = _bar(0, 100)
     with pytest.raises(BacktestError, match="STRATEGY_COMBINATION_UNVERIFIED"):
         _advance(main_rise, main_rise.seed(), replace(item, source=MarketSource.CANONICAL,

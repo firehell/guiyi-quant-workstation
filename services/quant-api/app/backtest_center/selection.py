@@ -37,7 +37,7 @@ from .native_products import (
     physical_contract,
     supported_history_window,
 )
-from .native_published_signals import read_signal_publications
+from .native_published_signals import expected_signal_periods, read_signal_publications
 from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
 from .native_strategy import strategy_for
 from .provenance import signal_authority_digest
@@ -259,6 +259,18 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         day, contract = missing_rank1[0]
         raise SelectionBlocked("POINT_IN_TIME_RANK1_EVIDENCE_MISSING", day, contract=contract,
                                segments=segments, missing_rank1=tuple(missing_rank1))
+
+    if selection.signal_frequency == "1w":
+        # An evaluation may start on its week-end day. The physical week
+        # still uses all its trading dates, including before activation.
+        containing_monday = since - timedelta(days=since.weekday())
+        try:
+            weeks = expected_signal_periods(market, product, "1w", containing_monday, through)
+        except SignalPublicationBlocked as exc:
+            raise SelectionBlocked(exc.code, exc.trading_day, segments=segments) from exc
+        last = trading_days[-1]
+        if not any(since <= day <= last for day in weeks):
+            raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
 
     warmup = _warmup_start(market, selection, trading_days[0], through, sessions)
     config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup)

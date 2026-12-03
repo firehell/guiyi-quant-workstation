@@ -38,7 +38,6 @@ from .plus_costs import RESEARCH_PROFILE
 
 
 ALL_SIGNAL_FREQUENCIES = frozenset(("5m", "15m", "30m", "60m", "1d", "1w"))
-MAIN_RISE_FREQUENCIES = frozenset(("60m", "1d", "1w"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,7 +168,7 @@ _STRATEGIES = {rule.strategy_id: rule for rule in (
                    "newow_dual_fusion_completed_long_v1", "newow_dual_fusion_completed_one_lot_target_v1",
                    max(_TREND.ma120_period, 14), ALL_SIGNAL_FREQUENCIES, V2Strategy.DUAL_FUSION),
     NativeStrategy("newow_main_rise", MAIN_RISE_PAGE_V1.band_formula, "newow_main_rise_completed_long_v1",
-                   "newow_main_rise_band_j_hint_one_lot_v1", 120, MAIN_RISE_FREQUENCIES, None),
+                   "newow_main_rise_band_j_hint_one_lot_v1", 120, ALL_SIGNAL_FREQUENCIES, None),
 )}
 
 

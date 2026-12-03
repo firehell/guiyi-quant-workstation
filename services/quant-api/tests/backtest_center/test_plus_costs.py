@@ -97,6 +97,7 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("SN2701", date(2026, 12, 1), "0.14", "0.14"),
     ("AU2702", date(2026, 12, 1), "0.16", "0.16"),
     ("AG2702", date(2026, 12, 1), "0.22", "0.22"),
+    ("SC2701", date(2026, 11, 3), "0.18", "0.2"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -108,3 +109,12 @@ def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contr
     costs.verify_unchanged()
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 3),))
+
+
+def test_energy_exchange_costs_keep_ordinary_fee_and_close_today_tiers():
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, "SC2701", (day,))
+    assert costs.profile_id == "ine_sc_20261030_20261201_dated_terms_v1"
+    row = costs.rows[day]
+    assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == ("20.0", "20.0", "0.0")
+    assert row["max_order_quantity"] == "500.0"

@@ -4,14 +4,19 @@ from hashlib import sha256
 from pathlib import Path
 
 from .codec import digest
+from .native_products import GUIDED_PRODUCTS
 
 POLICY = "fu_native_flat_then_fresh_build_v1"
 SHFE_POLICY = "shfe_native_flat_then_fresh_build_v1"
+INE_POLICY = "ine_native_flat_then_fresh_build_v1"
 _ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py")
 
 
 def product_policy(product: str) -> str:
-    return POLICY if product == "fu" else SHFE_POLICY
+    if product == "fu":
+        return POLICY
+    spec = GUIDED_PRODUCTS.get(product)
+    return INE_POLICY if spec and spec.exchange == "INE" else SHFE_POLICY
 
 
 def rollover_code_digest() -> str:

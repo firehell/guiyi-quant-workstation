@@ -108,11 +108,12 @@ def test_published_future_intent_survives_settlement_but_live_or_overdue_orders_
         run.settle_signal_clock(clock)
 
 
-def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool):
+def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool, stop_before_close=False):
     monday = date(2026, 1, 5)
     friday = monday + timedelta(days=4)
     previous_friday = monday - timedelta(days=3)
-    body = BacktestSelection(product="fu", strategy_id="newow_trend", signal_frequency="1w", start=monday, end=friday)
+    end = friday - timedelta(days=1) if stop_before_close else friday
+    body = BacktestSelection(product="fu", strategy_id="newow_trend", signal_frequency="1w", start=monday, end=end)
 
     def session_windows(*, symbol, trading_day):
         at = datetime.combine(trading_day, time(9), UTC)
@@ -122,9 +123,13 @@ def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool):
         calendar_day_facts=lambda *, symbol, since, through: tuple(
             (since + timedelta(days=i), True) for i in range((through - since).days + 1)
         ),
+        calendar_week_facts=lambda *, symbol, week_monday: tuple(
+            (week_monday + timedelta(days=i), i < 5) for i in range(7)
+        ),
         session_windows=session_windows,
     )
-    rows = {monday + timedelta(days=i): "FU2604" if rollover and i else "FU2603" for i in range(5)}
+    rows = {monday + timedelta(days=i): "FU2604" if rollover and i else "FU2603"
+            for i in range((end - monday).days + 1)}
 
     def rank(day, at):
         window, = session_windows(symbol="fu", trading_day=day)
@@ -132,6 +137,7 @@ def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool):
                                            ((window.start.isoformat(), window.end.isoformat()),)),)
 
     def received(_market, *, through, **_unused):
+        assert not stop_before_close, "a clipped week should be rejected before checking historical receipts"
         days = [previous_friday, friday] if second_closed and through == friday else [previous_friday]
         return tuple({"bar": {"trading_day": day.isoformat()}} for day in days)
 
@@ -152,3 +158,10 @@ def test_weekly_rollover_accepts_if_one_segment_has_a_completed_evaluation_week(
     plan = weekly_plan(monkeypatch, second_closed=True, rollover=True)
     assert len(plan.signal_publications[0]) == 1
     assert len(plan.signal_publications[1]) == 2
+
+
+def test_weekly_selection_rejects_an_open_week_before_fetching_receipts(monkeypatch):
+    with pytest.raises(selection.SelectionBlocked, match="BACKTEST_WEEKLY_NO_CLOSED_PERIOD") as error:
+        weekly_plan(monkeypatch, second_closed=False, rollover=False, stop_before_close=True)
+    assert error.value.trading_day == date(2026, 1, 8)
+    assert error.value.contract == "FU2603"
