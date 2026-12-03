@@ -15,6 +15,9 @@ from .execution_ticks import CHANGES, execution_tick
 from .plus_costs import RESEARCH_PROFILE
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
+from .verified_physical_close import (
+    CARRY_SHA256, DELIVERY_SHA256, confirmed_delivery_settlement, confirmed_physical_close, confirmed_zero_carry,
+)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 MINUTE = timedelta(minutes=1)
@@ -112,7 +115,8 @@ class Minute:
     close: Decimal
     volume: int
     turnover: Decimal
-    open_interest: int
+    open_interest: int | None
+    native_volume: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +129,8 @@ class Day:
     last_close: Decimal
     minute_close: Decimal | None = None
     intraday_margin_reference: Decimal | None = None
+    verified_carry_price: Decimal | None = None
+    delivery_settlement: bool = False
 
     @property
     def pre_settlement_close(self) -> Decimal:
@@ -243,12 +249,14 @@ def native_trading_hours(contract: str) -> tuple[tuple[time, time], ...]:
     return tuple(ranges)
 
 
-def _cash_day(day: date, row) -> Day:
+def _cash_day(day: date, row, *, delivery=False) -> Day:
     result = Day(day, *(finite(row[key], positive=True)
-                       for key in ("limit_up", "limit_down", "settlement", "prev_settlement", "close")))
-    if not result.limit_down <= result.settlement <= result.limit_up or not (
-        result.limit_down <= result.last_close <= result.limit_up
-    ) or result.limit_down >= result.limit_up:
+                       for key in ("limit_up", "limit_down", "settlement", "prev_settlement", "close")),
+                 delivery_settlement=delivery)
+    if result.limit_down >= result.limit_up or (not delivery and (
+        not result.limit_down <= result.settlement <= result.limit_up
+        or not result.limit_down <= result.last_close <= result.limit_up
+    )):
         raise BacktestError("PLUS_DAILY_TRADING_FACTS_INVALID")
     return result
 
@@ -268,27 +276,50 @@ def _validate_minute_identity(expected: datetime, indexed_day: date, row) -> Non
         raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
 
 
-def _minute(expected: datetime, session: Session, row, daily: Day) -> Minute:
-    _validate_minute_identity(expected, session.day, row)
+def _verified_minute_prices(row, daily: Day, carry: Decimal | None) -> tuple[Decimal, Decimal, Decimal, Decimal]:
     o, h, low, c = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
     if not daily.limit_down <= low <= min(o, c) <= max(o, c) <= h <= daily.limit_up:
-        raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
-    return Minute(expected, session, o, h, low, c, _volume(row["volume"]),
-                  finite(row["total_turnover"]), _volume(row["open_interest"]))
+        if not (carry is not None and o == h == low == c == carry
+                and _volume(row["volume"]) == 0 and finite(row["total_turnover"]) == 0):
+            raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
+    return o, h, low, c
 
 
-def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows) -> None:
+def _minute(expected: datetime, session: Session, row, daily: Day, carry: Decimal | None = None,
+            *, settlement_only: bool = False) -> Minute:
+    _validate_minute_identity(expected, session.day, row)
+    o, h, low, c = _verified_minute_prices(row, daily, carry)
+    volume, turnover = _volume(row["volume"]), finite(row["total_turnover"])
+    open_interest = _volume(row["open_interest"])
+    return Minute(expected, session, o, h, low, c, 0 if settlement_only else volume,
+                  Decimal(0) if settlement_only else turnover, None if settlement_only else open_interest,
+                  native_volume=volume if settlement_only else None)
+
+
+def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows, *,
+                        contract=None, carry: Decimal | None = None, delivery=None) -> str | None:
+    if delivery is not None:
+        if last_minute_close != Decimal(delivery["physical_mark"]) or daily.settlement != Decimal(delivery["delivery_settlement"]):
+            raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+        return DELIVERY_SHA256
+    if contract is not None:
+        certified = confirmed_physical_close(contract, daily, daily_row, minute_rows, last_minute_close)
+        if certified is not None:
+            return certified
     if last_minute_close == daily.last_close:
-        return
+        return None
     previous_close = finite(daily_row["prev_close"], positive=True)
     # A no-trade day can carry the previous close in minutes and the previous
     # settlement in D1 close. The current settlement keeps its own value.
-    if (daily.last_close != daily.previous_settlement or last_minute_close != previous_close
+    expected_carry = previous_close if carry is None else carry
+    close_reference = daily.previous_settlement if carry is None else daily.settlement
+    if (daily.last_close != close_reference or last_minute_close != expected_carry
             or _volume(daily_row["volume"]) or finite(daily_row["total_turnover"])
             or any(_volume(row["volume"]) or finite(row["total_turnover"])
-                   or any(finite(row[field], positive=True) != previous_close
+                   or any(finite(row[field], positive=True) != expected_carry
                           for field in ("open", "high", "low", "close")) for row in minute_rows)):
         raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+    return None
 
 
 def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
@@ -338,32 +369,45 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 if day not in positions:
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 daily_record = daily_by_day[day]
-                daily_fact = _cash_day(day, daily_record)
-                if config.product == "ec":
-                    daily_fact = ec_transition.project_day(config.contract, daily_fact)
-                if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
-                    raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
                 position = positions[day]
                 opening = int(index[position]["line_no"])
                 closing = int(index[position + 1]["line_no"]) if position + 1 < len(index) else len(values)
                 if not 0 <= opening < closing <= len(values):
                     raise BacktestError("PLUS_NATIVE_MINUTE_INDEX_INVALID")
                 rows = values[opening:closing]
+                delivery = confirmed_delivery_settlement(config.contract, day, daily_record, rows)
+                daily_fact = _cash_day(day, daily_record, delivery=delivery is not None)
+                if config.product == "ec":
+                    daily_fact = ec_transition.project_day(config.contract, daily_fact)
+                if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
+                    raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
                 coverage = tuple((session, stamp) for session in sessions for stamp in session.minute_ends())
                 if len(coverage) != len(rows):
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
+                carry = confirmed_zero_carry(config.contract, daily_fact, daily_record, rows)
+                settlement_rows = frozenset() if delivery is None else frozenset(delivery["excluded_settlement_rows"])
                 tick = execution_tick(config.product, day)
                 for (session, stamp), row in zip(coverage, rows, strict=True):
-                    minute = _minute(stamp, session, row, daily_fact)
+                    minute = _minute(stamp, session, row, daily_fact, carry,
+                                     settlement_only=int(row["datetime"]) in settlement_rows)
                     if any(price % tick for price in (minute.open, minute.high, minute.low, minute.close)):
                         raise BacktestError("PLUS_INPUT_PRICE_OFF_TICK_GRID")
                     minutes[stamp] = minute
                 final_minute_close = minutes[sessions[-1].end].close
-                _verify_dated_close(final_minute_close, daily_fact, daily_record, rows)
-                days[day] = replace(daily_fact, minute_close=final_minute_close)
+                physical_close = _verify_dated_close(
+                    final_minute_close, daily_fact, daily_record, rows, contract=config.contract, carry=carry,
+                    delivery=delivery,
+                )
+                days[day] = replace(daily_fact, minute_close=final_minute_close, verified_carry_price=carry)
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())
+                if physical_close is not None:
+                    selection_hash.update(physical_close.encode())
+                    prefix.update(physical_close.encode())
+                if carry is not None:
+                    selection_hash.update(CARRY_SHA256.encode())
+                    prefix.update(CARRY_SHA256.encode())
                 if bridge := ec_transition.identity(config.contract, day):
                     auxiliary = (bridge["policy"] + bridge["official_daily_sha256"]
                                  + bridge["observed_and_economic_values_sha256"]).encode()

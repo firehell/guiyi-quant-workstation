@@ -11,7 +11,10 @@ import re
 from .codec import digest
 from . import ec_transition
 from .errors import BacktestError
-from .historical_plus_costs import COST_PROFILE as HISTORICAL_COST_PROFILE, HistoricalCostSlice, read_cost_slice
+from .historical_plus_costs import (
+    COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
+    HistoricalCostSlice, read_cost_slice,
+)
 from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
@@ -313,9 +316,10 @@ class DatedCosts:
             "member": historical.member_sha256,
             "rows": [historical.rows[day] for day in sorted(historical.rows)],
         })
+        profile = COMBINED_COST_PROFILE if historical.index_sha256 == COMBINED_COST_INDEX_SHA256 else HISTORICAL_COST_PROFILE
         return cls(
             historical.member, historical.member_sha256, rows_hash, rows, settlement, contract,
-            HISTORICAL_COST_PROFILE, (historical.index_sha256,), effective, historical_costs=historical,
+            profile, (historical.index_sha256,), effective, historical_costs=historical,
         )
 
     @classmethod

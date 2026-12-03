@@ -10,12 +10,12 @@ from app.backtest_center.errors import BacktestError
 from app.backtest_center import native_plus
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate
 from app.backtest_center.plus_inputs import (
-    Day, Minute, NativeConfig, Session, SHANGHAI, _minute, _sessions, native_trading_hours, session_windows,
+    Day, Minute, NativeConfig, Session, SHANGHAI, _cash_day, _minute, _sessions, native_trading_hours, session_windows,
 )
-from app.backtest_center.plus_reconcile import AccountWitness, raw_money, trade_amounts
+from app.backtest_center.plus_reconcile import AccountWitness, candidate_quote, raw_money, trade_amounts
 from guiyi_quant.newow.decision_adapter import ExecutionContext, MarketSource, V2Strategy, seed_decision_state, step_completed
 from guiyi_quant.newow.product_adapters import build_product_identity, replay_strategy
-from guiyi_quant.newow.product_contracts import ProductBar
+from guiyi_quant.newow.product_contracts import ActionKind, ProductBar
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
 DEC = Decimal
@@ -33,6 +33,35 @@ def minute(session, at, price=DEC("2485"), volume=100):
 
 def config():
     return NativeConfig("FU2603", date(2025, 12, 31), JAN5, JAN6, DEC("10000"), DEC(1), 0, "historical")
+
+
+def test_verified_outside_limit_carry_cannot_freeze_cash_for_a_later_order():
+    quote = DEC("2299")
+    facts = Day(JAN5, DEC("2800"), DEC("2300"), DEC("2500"), DEC("2500"), DEC("2510"),
+                verified_carry_price=quote)
+    run = NativeRun.__new__(NativeRun)
+    run.packet = SimpleNamespace(days={JAN5: facts})
+    payload = SimpleNamespace(bar=SimpleNamespace(bar=SimpleNamespace(close=quote, trading_day=JAN5)))
+    attempt = {}
+    run.submit(ActionKind.BUILD, payload, clock(JAN5, 9, 7), attempt)
+    assert attempt["reason"] == "OBSERVATION_ONLY_CARRY_REFERENCE"
+
+
+def test_verified_delivery_notional_is_separate_from_matching_volume():
+    row = {"limit_up": "2800", "limit_down": "2300", "settlement": "2810", "prev_settlement": "2500",
+           "close": "2810", "open": "2500", "high": "2500", "low": "2500", "volume": 3, "open_interest": 2,
+           "total_turnover": 84300, "datetime": 20260105150000, "trading_date": 20260105}
+    with pytest.raises(BacktestError, match="PLUS_DAILY_TRADING_FACTS_INVALID"):
+        _cash_day(JAN5, row)
+    daily = _cash_day(JAN5, row, delivery=True)
+    minute_row = {**row, "close": "2500"}
+    market = _minute(clock(JAN5, 15), _sessions(JAN5, date(2025, 12, 31))[-1], minute_row, daily,
+                     settlement_only=True)
+    assert market.volume == market.turnover == 0
+    assert market.open_interest is None
+    assert market.native_volume == 3 and market.close == DEC("2500") and daily.settlement == DEC("2810")
+    for buying in (False, True):
+        assert candidate_quote(market, daily, DEC(1), 0, buying=buying)[1] == "FIRST_CANDIDATE_ZERO_VOLUME"
 
 
 def test_first_clock_and_holiday_coverage_fail_closed():

@@ -15,7 +15,9 @@ from .native_products import GUIDED_PRODUCTS
 
 COST_INDEX_SCHEMA = "newow_historical_settlement_terms_candidate_v1"
 COST_INDEX_SHA256 = "0d6f76f0b052a457873994ebb7027a1fc96d0e296e6c9613a3e046db297ec043"
+COMBINED_COST_INDEX_SHA256 = "178372a223c925ddcbdb4f1ba58e093f1a8b1286c69a330c47b9c2bf6338eb06"
 COST_PROFILE = "newow_historical_settlement_terms_2023_2026_v1"
+COMBINED_COST_PROFILE = "newow_historical_settlement_terms_2023_2026_v2"
 _INDEX_BYTES = 512 * 1024
 _MEMBER_BYTES = 16 * 1024
 _DECOMPRESSED_BYTES = 256 * 1024
@@ -59,7 +61,8 @@ def read_cost_slice(index: Path, contract: str, days: tuple[date, ...]) -> Histo
         raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
     try:
         index_data = _read_regular(index, _INDEX_BYTES)
-        if sha256(index_data).hexdigest() != COST_INDEX_SHA256:
+        index_sha = sha256(index_data).hexdigest()
+        if index_sha not in (COST_INDEX_SHA256, COMBINED_COST_INDEX_SHA256):
             raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
         manifest = json.loads(index_data)
         if manifest["schema"] != COST_INDEX_SCHEMA or manifest["unresolved_settlement_fields"]:
@@ -95,4 +98,4 @@ def read_cost_slice(index: Path, contract: str, days: tuple[date, ...]) -> Histo
         raise
     except (OSError, ValueError, KeyError, TypeError, EOFError, ZlibError):
         raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
-    return HistoricalCostSlice(index, COST_INDEX_SHA256, member, member_sha, {day: by_day[day] for day in days})
+    return HistoricalCostSlice(index, index_sha, member, member_sha, {day: by_day[day] for day in days})

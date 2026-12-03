@@ -106,6 +106,8 @@ def init_account(run, legs, terms, *, allow_expiry=False):
         _require(tuple((window.start, window.end) for window in ins.trading_hours) == native_trading_hours(code),
                  "PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         leg.expiry = ins.de_listed_date.date()
+        _require(all(not facts.delivery_settlement or day == leg.expiry for day, facts in leg.packet.days.items()),
+                 "PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
         leg.owner = f"rqalpha_plus:{code}:{ins.listed_date.date().isoformat()}"
         actual_multiplier = finite(ins.contract_multiplier, positive=True)
         _require(actual_multiplier == spec.multiplier, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")

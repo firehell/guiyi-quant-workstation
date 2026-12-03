@@ -13,8 +13,10 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
 
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.plus_inputs import (
-        BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _verify_dated_close, _volume, finite,
+        BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _verified_minute_prices,
+        _verify_dated_close, _volume, finite,
     )
+    from app.backtest_center.verified_physical_close import confirmed_delivery_settlement, confirmed_zero_carry
 
     if (re.fullmatch(r"[A-Z]{1,8}[0-9]{3,4}", contract) is None
             or not ends or tuple(sorted(set(ends))) != ends):
@@ -30,7 +32,6 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         day_rows = [row for row in daily[contract][:] if _day(int(row["datetime"]) // 1_000_000) == day]
         if len(day_rows) != 1:
             raise BacktestError("PLUS_PHYSICAL_DAILY_FACTS_MISSING")
-        facts = _cash_day(day, day_rows[0])
         index = minutes["index"][:]
         dates = tuple(_day(row["date"]) for row in index)
         if tuple(sorted(set(dates))) != dates or day not in dates:
@@ -42,15 +43,16 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         if not 0 <= start < stop <= len(data) or stop - start != len(ends):
             raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
         minute_rows = data[start:stop]
+        delivery = confirmed_delivery_settlement(contract, day, day_rows[0], minute_rows)
+        facts = _cash_day(day, day_rows[0], delivery=delivery is not None)
+        carry = confirmed_zero_carry(contract, facts, day_rows[0], minute_rows)
         for end, row in zip(ends, minute_rows, strict=True):
             _validate_minute_identity(end, day, row)
-            o, h, low, close = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
-            if not facts.limit_down <= low <= min(o, close) <= max(o, close) <= h <= facts.limit_up:
-                raise BacktestError("PLUS_MINUTE_PRICE_OR_LIMITS_INVALID")
+            _, _, _, close = _verified_minute_prices(row, facts, carry)
             _volume(row["volume"])
             _volume(row["open_interest"])
             finite(row["total_turnover"])
-        _verify_dated_close(close, facts, day_rows[0], minute_rows)
+        _verify_dated_close(close, facts, day_rows[0], minute_rows, contract=contract, carry=carry, delivery=delivery)
     return len(ends)
 
 

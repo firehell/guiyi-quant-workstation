@@ -375,6 +375,8 @@ class NativeRun(CheckedRun):
         if tuple((window.start, window.end) for window in ins.trading_hours) != native_trading_hours(self.contract):
             raise BacktestError("PLUS_NATIVE_INSTRUMENT_SESSIONS_UNVERIFIED")
         self.expiry = ins.de_listed_date.date()
+        if any(facts.delivery_settlement and day != self.expiry for day, facts in self.packet.days.items()):
+            raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
         self.owner = f"rqalpha_plus:{self.contract}:{ins.listed_date.date().isoformat()}"
         multiplier = finite(ins.contract_multiplier, positive=True)
         if multiplier != spec.multiplier:
@@ -559,11 +561,16 @@ class NativeRun(CheckedRun):
         self.awaiting_submission = (decision.main_action, payload, opening, attempt)
 
     def submit(self, action: ActionKind, payload: CompletedMarketPayload, opening: datetime, attempt: dict) -> None:
-        from rqalpha import api
-
         reference = payload.bar.bar.close
         attempt.update(candidate_open_at=opening.isoformat(), candidate_bar_end=(opening + MINUTE).isoformat(),
                        modeled_order_at=opening.isoformat(), order_reference_price=text(reference))
+        source_day = self.packet.days.get(payload.bar.bar.trading_day)
+        if (source_day is not None and source_day.verified_carry_price == reference
+                and not source_day.limit_down <= reference <= source_day.limit_up):
+            attempt["reason"] = "OBSERVATION_ONLY_CARRY_REFERENCE"
+            return
+        from rqalpha import api
+
         arguments = {}
         freeze_price = reference
         if self.ec_limit_orders:
@@ -694,7 +701,7 @@ class NativeRun(CheckedRun):
             env.trading_dt.date() != source.session.day or local(bar.datetime) != at
             or any(finite(getattr(bar, key), positive=True) != getattr(source, key)
                    for key in ("open", "high", "low", "close"))
-            or finite(bar.volume) != source.volume
+            or finite(bar.volume) != (source.volume if source.native_volume is None else source.native_volume)
         ):
             raise BacktestError("PLUS_NATIVE_CALLBACK_BAR_MISMATCH")
         if self.outstanding is not None:
