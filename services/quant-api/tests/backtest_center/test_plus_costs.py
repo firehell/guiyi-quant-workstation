@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 
@@ -135,6 +135,11 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("SI2612", date(2026, 10, 26), "0.1", "0.1"),
     ("SI2701", date(2026, 10, 28), "0.1", "0.1"),
     ("SI2701", date(2026, 12, 1), "0.1", "0.1"),
+    ("LC2605", date(2025, 11, 21), "0.11", "0.14"),
+    ("LC2605", date(2025, 11, 24), "0.14", "0.11"),
+    ("LC2605", date(2025, 12, 25), "0.11", "0.11"),
+    ("PS2601", date(2025, 12, 3), "0.11", "0.13"),
+    ("PS2601", date(2025, 12, 10), "0.13", "0.13"),
     ("LH2701", date(2026, 11, 23), "0.1", "0.11"),
     ("LH2701", date(2026, 11, 24), "0.11", "0.1"),
     ("PG2612", date(2026, 11, 19), "0.11", "0.11"),
@@ -238,6 +243,22 @@ def test_industrial_silicon_fee_and_market_order_bounds_are_not_the_daily_open_l
     assert row["close_commission_today"] == "0.0"
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, "SI2612", (date(2026, 10, 27),))
+
+
+@pytest.mark.parametrize(("contract", "day", "market_limit", "day_limit", "fee"), [
+    ("LC2605", date(2025, 12, 25), "1000", "800.0", "0.00032"),
+    ("PS2601", date(2025, 12, 10), "1000", "500.0", "0.0001"),
+])
+def test_historical_gfex_one_lot_windows_have_their_own_limit_and_exclude_later_terms(
+    contract, day, market_limit, day_limit, fee,
+):
+    costs = plus_costs.DatedCosts.load(None, contract, (day,))
+    row = costs.rows[day]
+    assert row["exchange_market_order_max_quantity"] == market_limit
+    assert row["max_order_quantity"] == day_limit
+    assert row["open_commission"] == row["close_commission"] == row["close_commission_today"] == fee
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, contract, (day + timedelta(days=1),))
 
 
 def test_separately_proven_market_order_bound_does_not_hide_provider_conflict():
