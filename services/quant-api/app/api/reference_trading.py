@@ -232,12 +232,13 @@ def reference_trade_endpoint(
     request: Request, stream_id: str = Query(..., max_length=96),
     trade_id: str = Query(..., max_length=160), leg: str = Query(..., pattern="^(entry|exit)$"),
     through: date = Query(...), cutoff: datetime = Query(...), snapshot: str = Query(..., max_length=2048),
+    since: date | None = None, cursor: str | None = Query(None, max_length=2048),
 ):
     from app.services.reference_trade_endpoint import saved_trade_endpoint
 
-    _keys(request, frozenset({"stream_id", "trade_id", "leg", "through", "cutoff", "snapshot"}))
+    _keys(request, frozenset({"stream_id", "trade_id", "leg", "through", "cutoff", "snapshot", "since", "cursor"}))
     return _run(lambda: saved_trade_endpoint(_reader(request), stream_id, snapshot=snapshot,
-                through=through, cutoff=cutoff, trade_id=trade_id, leg=leg))
+                through=through, cutoff=cutoff, trade_id=trade_id, leg=leg, since=since, cursor=cursor))
 
 
 @router.get("/newow/after-close/section")
