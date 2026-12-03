@@ -25,7 +25,7 @@ from app.market_data.market_foundation_scope import formal_tick_initial_day, req
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
-from app.market_data.newow.market_reference_after_close import _acknowledged_routes, _current_scope_receipt
+from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED, _current_scope_receipt
 from app.market_data.session_clock import session_windows_for_trading_day
 from app.market_data.storage import CanonicalMonthlyStore
 from app.reference_trading.recovery_campaign import digest
@@ -60,7 +60,7 @@ from app.runtime_scheduled import ScheduledBackend
 from app.runtime_workstation_forward import EXTERNAL
 from app.runtime_workstation_schema import verify_installed_schema
 from app.version import APP_VERSION
-from app.workstation_port_release import isolated_port, quiet_backtest, verify_archive_reader
+from app.workstation_port_release import isolated_port, parked_reference, quiet_backtest, verify_archive_reader
 
 CONSUMERS = ("api", "web", "live", "reference-worker")
 MARKERS = {
@@ -109,41 +109,22 @@ def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_sour
     return {"streams": streams, "prior_selection_sha256": prior}
 
 
-def reference_frontier(archive, receipt, *, check_budget):
-    """Check that the successor will find saved outputs for the current receipt."""
-    from app.compute_runtime.canonical_publications import PublicationProgress, _PublicationState
+def canonical_compute_inputs(archive):
+    """Freeze the independent research subscription, without waiting for legacy Reference outputs."""
+    from app.market_data.after_market_history import _bytes
     from app.compute_runtime.formal_publications import configured_windows
-    from app.db.session import SessionLocal
-    from app.market_data.newow.market_reference_after_close import latest_reference
-    from app.market_data.newow.market_reference_sections import _load
-    from app.reference_trading.recording_scope import FREQUENCIES, STRATEGIES
 
+    path = archive / "canonical-compute-windows.json"
+    try:
+        raw = _bytes(path, max_bytes=65536)
+    except FileNotFoundError:
+        raw = None
     windows = configured_windows(archive)
-    if receipt is None:
-        return None
-    routes = _acknowledged_routes(archive, receipt.identity)
-    require(routes, "TICK_COHORT_REFERENCE_RECEIPT_PENDING")
-    completed = PublicationProgress(archive, windows).load(_PublicationState) if windows else {}
-    for index, window in enumerate(windows):
-        product = window.scope.product
-        if product in receipt.revisions and window.since <= receipt.trading_day:
-            require(index in completed and completed[index].identity == receipt.identity,
-                    "TICK_COHORT_COMPUTE_RECEIPT_PENDING")
-    checksums = []
-    for product in receipt.revisions:
-        for frequency in FREQUENCIES:
-            for strategy in STRATEGIES:
-                if strategy == "dual_fusion":
-                    continue
-                check_budget()
-                reference = latest_reference(product, strategy, frequency, session_factory=SessionLocal)
-                require(reference and reference["stream_id"] in routes and reference["cutoff"] <= receipt.finished_at,
-                        "TICK_COHORT_REFERENCE_RECEIPT_PENDING")
-                section = _load(archive, {**reference, "receipt": receipt.identity})
-                require(section is not None, "TICK_COHORT_REFERENCE_SECTION_PENDING")
-                checksums.append(digest(section))
-    return digest({"routes": routes, "sections": checksums,
-                   "compute": sorted((index, row.input_digest) for index, row in completed.items())})
+    require(raw is not None or not windows, "TICK_COHORT_COMPUTE_INPUTS_CHANGED")
+    if raw is not None:
+        require(_bytes(path, max_bytes=65536) == raw, "TICK_COHORT_COMPUTE_INPUTS_CHANGED")
+    return digest({"reference_calculation": REFERENCE_CALCULATION_PAUSED,
+                   "canonical_compute_config": sha256(raw).hexdigest() if raw is not None else None})
 
 
 class TickCohortHost(RecoveryHost):
@@ -276,7 +257,8 @@ class TickCohortHost(RecoveryHost):
         }
 
     def reference_material(self, archive, reference, *, check_budget):
-        return reference_frontier(archive, reference, check_budget=check_budget)
+        check_budget()
+        return canonical_compute_inputs(archive)
 
     def definitions(self, plan):
         old, new = registry(plan["old"]), registry(plan["new"])
@@ -304,8 +286,8 @@ class TickCohortHost(RecoveryHost):
                 require(scheduler.idle(previous), "TICK_COHORT_CALENDAR_BUSY")
                 BootstrapBackend()._assert_recovery_calendar_safe(wanted, ahead_minutes=12)
             elif previous.enabled:
-                require(preimage["loaded"] and preimage["loaded_pid"] is not None
-                        and "parked_drain" not in preimage, "TICK_COHORT_OLD_OWNER_UNPROVEN")
+                require(preimage["loaded"] and preimage["loaded_pid"] is not None,
+                        "TICK_COHORT_OLD_OWNER_UNPROVEN")
                 output = read_launchd_service(previous.label, root=Path(previous.root))
                 environments = launchd_environments(output) if output else ()
                 require(any(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config) for env in environments),
@@ -316,13 +298,25 @@ class TickCohortHost(RecoveryHost):
                     require_predecessor_launch_environment(env, environments)
                 if name == RETIRED_ALERT_SERVICE:
                     self.prove_alert_predecessor(previous, plan["window"]["day"], pid=preimage["loaded_pid"])
+                elif name == "reference-worker" and "parked_drain" in preimage:
+                    self._prove_preserved_reference(plan, previous)
                 else:
+                    require("parked_drain" not in preimage, "TICK_COHORT_OLD_OWNER_UNPROVEN")
                     self.prove_predecessor(previous, preimage["loaded_pid"])
         for name in ("api", "web"):
             isolated_port(self, old.services[name], Path(target.root))
 
     def prove_predecessor(self, binding, pid):
         require(str(self.prove_running(binding)["pid"]) == str(pid), "TICK_COHORT_OLD_OWNER_UNPROVEN")
+
+    def _prove_preserved_reference(self, plan, binding):
+        control = self._preserved_drain(plan, "reference-worker")
+        require(control is not None, "TICK_COHORT_OLD_OWNER_UNPROVEN")
+        proof = parked_reference(self, binding, control["request_id"],
+                                 owner_guard_held=getattr(self, "_holding_old_owner_guards", False))
+        require(str(proof["pid"]) == str(plan["installed"][binding.service]["loaded_pid"]),
+                "TICK_COHORT_OLD_OWNER_UNPROVEN")
+        return proof
 
     def prove_alert_predecessor(self, binding, day, *, pid=None, restarted=False):
         state = self.restored_owner_state(RETIRED_ALERT_SERVICE) or {}
@@ -454,6 +448,8 @@ class TickCohortHost(RecoveryHost):
         return 30
 
     def _park(self, item, plan):
+        if item.service == "reference-worker" and "parked_drain" in plan["installed"][item.service]:
+            return self._prove_preserved_reference(plan, item)
         alert_predecessor = item.service == RETIRED_ALERT_SERVICE
         def record(request):
             self.drains[item.service] = request
@@ -487,7 +483,11 @@ class TickCohortHost(RecoveryHost):
         settings, _ = self.settings()
         with (self.guards_for_direct_start(registry(plan["old"]), settings),
               quiet_backtest(self.backtest_path, reserve=True)):
-            yield
+            self._holding_old_owner_guards = True
+            try:
+                yield
+            finally:
+                self._holding_old_owner_guards = False
 
     def schedule_history(self, old):
         from app.market_data.after_market_history import NAME, read_history
@@ -545,7 +545,16 @@ class TickCohortHost(RecoveryHost):
         return super()._bootout_old_once(binding, pid, deadline=deadline)
 
     def stop_old(self, plan, proof):
-        return CohortHost.stop_old(self, plan, proof)
+        result = CohortHost.stop_old(self, plan, proof)
+        if "parked_drain" in plan["installed"]["reference-worker"]:
+            return {**result, "old_pids_exited": False, "reference_parked_until_commit": True}
+        return result
+
+    def _retain_parked_predecessor(self, binding, plan):
+        if binding.service != "reference-worker" or "parked_drain" not in plan["installed"][binding.service]:
+            return False
+        self._prove_preserved_reference(plan, binding)
+        return True
 
     def _check_safe_old_transport(self, plan):
         if plan["kind"] in ALERT_RETIREMENT_KINDS:
@@ -618,7 +627,7 @@ class TickCohortHost(RecoveryHost):
                     except CohortError:
                         require(monotonic() < deadline, "ALERT_RETIREMENT_OLD_READINESS_UNPROVEN")
                         sleep(0.25)
-            else:
+            elif name != "reference-worker" or self._preserved_drain(plan, name) is None:
                 self._wait_ready(item)
         self._boundary(plan)
         request = getattr(self, "drains", {}).get("market-feed")
@@ -752,9 +761,52 @@ class TickCohortHost(RecoveryHost):
 
     def start_consumers(self, plan):
         new = registry(plan["new"])
+        self._close_parked_reference_after_commit(plan, new)
         for name in CONSUMERS:
             self._start_bound(new.services[name])
         return {"started": list(CONSUMERS)}
+
+    def _close_parked_reference_after_commit(self, plan, new):
+        name = "reference-worker"
+        previous = registry(plan["old"]).services[name]
+        before = plan["installed"][name]
+        if "parked_drain" not in before:
+            return
+        require(self.bindings() == new, "TICK_COHORT_REFERENCE_CAS_UNPROVEN")
+        pid = int(before["loaded_pid"])
+        bootout = _read(self.attempt / f"bootout-{name}.json")
+        started = _read(self.attempt / f"start-{name}.json")
+        deadline = min(self.deadline, monotonic() + 30)
+        if bootout is None:
+            require(started is None, "TICK_COHORT_REFERENCE_BOOTOUT_READBACK_REQUIRED")
+            self._preserved_drain(plan, name)
+            loaded_pid = self.loaded(previous, allow_idle=True)
+            if loaded_pid is not None:
+                try:
+                    self._prove_preserved_reference(plan, previous)
+                except CohortError:
+                    # The parked supervisor exits on a new binding. A failed
+                    # live proof only admits the exact idle old definition.
+                    loaded_pid = self.loaded(previous, allow_idle=True)
+                    if loaded_pid is not None:
+                        raise
+            if loaded_pid is None:
+                require(owner_lock_available(name, runtime_dir=self.directory),
+                        "TICK_COHORT_REFERENCE_BOOTOUT_READBACK_REQUIRED")
+            self.launch("disable", f"gui/{os.getuid()}/{previous.label}")
+            self._bootout_old_once(previous, pid, deadline=deadline)
+            return
+        require(bootout == {"label": previous.label, "pid": pid}, "TICK_COHORT_REFERENCE_BOOTOUT_READBACK_REQUIRED")
+        if started is None:
+            self._await_old_absent(previous, pid, deadline=deadline)
+        else:
+            require(started == {"label": new.services[name].label, "generation": new.services[name].generation},
+                    "TICK_COHORT_REFERENCE_BOOTOUT_READBACK_REQUIRED")
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            raise CohortError("TICK_COHORT_REFERENCE_BOOTOUT_READBACK_REQUIRED")
 
     def _wait_ready(self, item):
         deadline = min(self.deadline, monotonic() + 45)
@@ -776,8 +828,12 @@ class TickCohortHost(RecoveryHost):
         ready = {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
         state = read_service_state("reference-worker", runtime_dir=self.directory) or {}
         receipt = plan["tick"]["frontier"]["reference_receipt"]
-        require(state.get("proof", {}).get("reference_receipts") == ("waiting_archive" if receipt is None else "current"),
-                "TICK_COHORT_REFERENCE_RECEIPT_NOT_READY")
+        reference = state.get("proof", {})
+        require(reference.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
+                and "market_archive_receipt" in reference and reference["market_archive_receipt"] == receipt,
+                "TICK_COHORT_REFERENCE_PAUSE_UNPROVEN")
+        ready["reference-worker"] = {**ready["reference-worker"], "legacy_reference": REFERENCE_CALCULATION_PAUSED,
+                                     "canonical_compute": reference.get("canonical_compute")}
         self._boundary(plan)
         return ready
 
@@ -819,6 +875,9 @@ class TickCohortHost(RecoveryHost):
             return
         failed = []
         for name in ("market-feed", *CONSUMERS):
+            if (name == "reference-worker" and "parked_drain" in plan["installed"][name]
+                    and not os.path.lexists(self.attempt / f"start-{name}.json")):
+                continue
             item = new.services[name]
             try:
                 if not self.definition_absent(item):

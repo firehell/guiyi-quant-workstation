@@ -158,6 +158,117 @@ def test_bootstrap_never_retries_an_unproved_start(tmp_path):
     assert calls == ["api"]
 
 
+def test_uses_parked_reference_preimage_without_replacing_drain(prepared, monkeypatch):
+    host, plan = prepared
+    binding = host.old.services["reference-worker"]
+    plan["installed"][binding.service] = {"parked_drain": {"request_id": "a" * 32}, "loaded_pid": 123}
+    host._preserved_drain = lambda value, name: value["installed"][name]["parked_drain"]
+    host._prove_preserved_reference = tick.TickCohortHost._prove_preserved_reference.__get__(host)
+    def prove(_host, old, request, *, owner_guard_held):
+        assert old == binding and request == "a" * 32
+        assert not owner_guard_held
+        return {"pid": 123}
+    monkeypatch.setattr(tick, "parked_reference", prove)
+    monkeypatch.setattr(tick, "request_drain", lambda *_a, **_kw: pytest.fail("replaced existing drain"))
+    assert tick.TickCohortHost._park(host, binding, plan) == {"pid": 123}
+    plan["installed"][binding.service]["loaded_pid"] = 124
+    with pytest.raises(CohortError, match="TICK_COHORT_OLD_OWNER_UNPROVEN"):
+        tick.TickCohortHost._park(host, binding, plan)
+
+
+def test_new_cohort_requires_pause_proof_from_same_archive_receipt(prepared, monkeypatch):
+    host, plan = prepared
+    class BoundHost:
+        directory = host.directory
+        def verify_alert_retired(self, *_):
+            pass
+        def _boundary(self, *_):
+            pass
+        def _wait_ready(self, binding):
+            return {"service": binding.service}
+
+    plan["tick"]["frontier"] = {"reference_receipt": "b" * 64}
+    reference = {"reference_receipts": tick.REFERENCE_CALCULATION_PAUSED, "market_archive_receipt": "b" * 64}
+    monkeypatch.setattr(tick, "read_service_state", lambda *_a, **_k: {"proof": reference})
+    readback = tick.TickCohortHost.consumers_ready(BoundHost(), plan, None)
+    assert readback["reference-worker"]["legacy_reference"] == tick.REFERENCE_CALCULATION_PAUSED
+    reference["market_archive_receipt"] = "c" * 64
+    with pytest.raises(CohortError, match="TICK_COHORT_REFERENCE_PAUSE_UNPROVEN"):
+        tick.TickCohortHost.consumers_ready(BoundHost(), plan, None)
+
+
+def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from app import redis_connections
+    from app.compute_runtime import formal_publications
+    from app.market_data import market_archive, market_foundation_scope
+    from app.market_data.newow import market_reference_after_close as reference
+
+    receipt = SimpleNamespace(identity="a" * 64, revisions=dict.fromkeys(load_operational_products()))
+    actual = []
+    published = []
+    def poll(root, witnessed, *, stop_requested):
+        assert root == tmp_path and witnessed is receipt and not stop_requested()
+        actual.append(witnessed)
+        return "current"
+    monkeypatch.setattr(formal_publications, "FormalCanonicalPublications",
+                        lambda *_a, **_k: nullcontext(SimpleNamespace(poll=poll)))
+    monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: nullcontext(None))
+    monkeypatch.setattr(market_foundation_scope, "require_formal_tick_binding", lambda *_: None)
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: tmp_path)
+    monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
+    monkeypatch.setattr(reference, "deferred_reference_receipt", lambda *_: None)
+    monkeypatch.setattr(reference, "run_receipt", lambda *_a, **_k: pytest.fail("legacy Reference ran"))
+    owner = SimpleNamespace(assert_owned=lambda: None, should_drain=lambda: False,
+                            mark_ready=published.append, mark_not_ready=pytest.fail)
+    reference.serve_formal_receipts(owner, stop_requested=lambda: bool(published))
+    assert actual == [receipt]
+    assert published == [{"reference_receipts": tick.REFERENCE_CALCULATION_PAUSED,
+                          "market_archive_receipt": receipt.identity, "canonical_compute": "current"}]
+
+
+@pytest.mark.parametrize("old_exit", ["parked", "idle", "while_reading"])
+def test_parked_reference_bootout_runs_only_after_cas_and_is_not_repeated(prepared, monkeypatch, old_exit):
+    host, plan = prepared
+    name = "reference-worker"
+    binding = host.old.services[name]
+    new = tick.registry(plan["new"])
+    plan["installed"][name] = {"parked_drain": {"request_id": "a" * 32}, "loaded_pid": 123}
+    effects = []
+    loaded = iter([None] if old_exit == "idle" else [123, None])
+    monkeypatch.setattr(tick, "owner_lock_available", lambda *_a, **_kw: True)
+    class Cutover:
+        directory = host.directory
+        attempt = host.directory
+        deadline = float("inf")
+        bindings = lambda self: host.registry
+        def _prove_preserved_reference(self, value, previous):
+            assert value is plan and previous == binding
+            if old_exit == "while_reading":
+                raise CohortError("WORKSTATION_REFERENCE_PARK_UNPROVEN")
+        def _preserved_drain(self, value, service):
+            assert value is plan and service == name
+        def loaded(self, previous, *, allow_idle):
+            assert previous == binding and allow_idle
+            return next(loaded)
+        def launch(self, operation, *_):
+            effects.append(operation)
+        def _bootout_old_once(self, previous, pid, *, deadline):
+            effects.append("bootout")
+            tick._write(self.attempt / f"bootout-{name}.json", {"label": previous.label, "pid": pid})
+        def _await_old_absent(self, previous, pid, *, deadline):
+            assert previous == binding and pid == 123
+            effects.append("readback")
+
+    with pytest.raises(CohortError, match="TICK_COHORT_REFERENCE_CAS_UNPROVEN"):
+        tick.TickCohortHost._close_parked_reference_after_commit(Cutover(), plan, new)
+    assert effects == []
+    host.registry = new
+    tick.TickCohortHost._close_parked_reference_after_commit(Cutover(), plan, new)
+    tick.TickCohortHost._close_parked_reference_after_commit(Cutover(), plan, new)
+    assert effects == ["disable", "bootout", "readback"]
+
+
 @pytest.mark.parametrize("prior_scope", [False, True])
 def test_real_redis_preserves_both_acks_and_envelopes(prior_scope):
     from redis import Redis
