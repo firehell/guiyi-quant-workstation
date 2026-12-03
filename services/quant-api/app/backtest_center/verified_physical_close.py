@@ -14,9 +14,11 @@ CARRY_ARTIFACT = "inputs/reviewed-zero-volume-previous-close-carry-v1.json"
 CARRY_SHA256 = "ab80516ec4a2d2a06765d42e4bda4e64fd623552ca56d76901a34db0c47caed5"
 DELIVERY_ARTIFACT = "inputs/reviewed-physical-delivery-settlement-v1.json"
 DELIVERY_SHA256 = "2bc318fadf6423b25d5f172e1bc4aed5ec0ce714da23ccb7f36cad14881d6654"
+POST_SESSION_ARTIFACT = "inputs/reviewed-post-session-reported-volume-v1.json"
+POST_SESSION_SHA256 = "d1f609e11a086930b68871699f68c0b17a027cdfb3ed22ddc6876af666aadb75"
 
 
-@lru_cache(maxsize=3)
+@lru_cache(maxsize=4)
 def _proofs(name, fingerprint, schema) -> dict:
     try:
         with (Path(__file__).parent / name).open("rb") as source:
@@ -63,6 +65,18 @@ def confirmed_zero_carry(contract, daily, daily_row, minute_rows):
 
 def confirmed_delivery_settlement(contract, day, daily_row, minute_rows):
     proof = _proofs(DELIVERY_ARTIFACT, DELIVERY_SHA256, "reviewed_physical_delivery_settlement_v1").get(
+        (contract, day.isoformat())
+    )
+    if proof is None:
+        return None
+    if (sha256(daily_row.tobytes()).hexdigest() != proof["native_daily_row_sha256"]
+            or sha256(minute_rows.tobytes()).hexdigest() != proof["physical_minutes_sha256"]):
+        raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+    return proof
+
+
+def confirmed_post_session_report(contract, day, daily_row, minute_rows):
+    proof = _proofs(POST_SESSION_ARTIFACT, POST_SESSION_SHA256, "reviewed_post_session_reported_volume_v1").get(
         (contract, day.isoformat())
     )
     if proof is None:

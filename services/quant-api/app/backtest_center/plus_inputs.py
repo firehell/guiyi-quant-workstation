@@ -16,7 +16,8 @@ from .plus_costs import RESEARCH_PROFILE
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
 from .verified_physical_close import (
-    CARRY_SHA256, DELIVERY_SHA256, confirmed_delivery_settlement, confirmed_physical_close, confirmed_zero_carry,
+    CARRY_SHA256, DELIVERY_SHA256, POST_SESSION_SHA256, confirmed_delivery_settlement, confirmed_physical_close,
+    confirmed_post_session_report, confirmed_zero_carry,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -297,7 +298,12 @@ def _minute(expected: datetime, session: Session, row, daily: Day, carry: Decima
 
 
 def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows, *,
-                        contract=None, carry: Decimal | None = None, delivery=None) -> str | None:
+                        contract=None, carry: Decimal | None = None, delivery=None, post_session=None) -> str | None:
+    if post_session is not None:
+        if (delivery is not None or last_minute_close != Decimal(post_session["physical_mark"])
+                or daily.last_close != daily.settlement or daily.settlement != Decimal(post_session["daily_settlement"])):
+            raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+        return POST_SESSION_SHA256
     if delivery is not None:
         if last_minute_close != Decimal(delivery["physical_mark"]) or daily.settlement != Decimal(delivery["delivery_settlement"]):
             raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
@@ -385,7 +391,10 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 if len(coverage) != len(rows):
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 carry = confirmed_zero_carry(config.contract, daily_fact, daily_record, rows)
+                post_session = confirmed_post_session_report(config.contract, day, daily_record, rows)
                 settlement_rows = frozenset() if delivery is None else frozenset(delivery["excluded_settlement_rows"])
+                if post_session is not None:
+                    settlement_rows |= {post_session["last_minute"]}
                 tick = execution_tick(config.product, day)
                 for (session, stamp), row in zip(coverage, rows, strict=True):
                     minute = _minute(stamp, session, row, daily_fact, carry,
@@ -396,7 +405,7 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 final_minute_close = minutes[sessions[-1].end].close
                 physical_close = _verify_dated_close(
                     final_minute_close, daily_fact, daily_record, rows, contract=config.contract, carry=carry,
-                    delivery=delivery,
+                    delivery=delivery, post_session=post_session,
                 )
                 days[day] = replace(daily_fact, minute_close=final_minute_close, verified_carry_price=carry)
                 selection_hash.update(daily_record.tobytes())

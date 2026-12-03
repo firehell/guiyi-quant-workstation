@@ -10,9 +10,11 @@ from app.backtest_center.errors import BacktestError
 from app.backtest_center import native_plus
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate
 from app.backtest_center.plus_inputs import (
-    Day, Minute, NativeConfig, Session, SHANGHAI, _cash_day, _minute, _sessions, native_trading_hours, session_windows,
+    Day, Minute, NativeConfig, Session, SHANGHAI, _cash_day, _minute, _sessions, _verify_dated_close,
+    native_trading_hours, session_windows,
 )
 from app.backtest_center.plus_reconcile import AccountWitness, candidate_quote, raw_money, trade_amounts
+from app.backtest_center.verified_physical_close import POST_SESSION_SHA256, confirmed_post_session_report
 from guiyi_quant.newow.decision_adapter import ExecutionContext, MarketSource, V2Strategy, seed_decision_state, step_completed
 from guiyi_quant.newow.product_adapters import build_product_identity, replay_strategy
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar
@@ -62,6 +64,23 @@ def test_verified_delivery_notional_is_separate_from_matching_volume():
     assert market.native_volume == 3 and market.close == DEC("2500") and daily.settlement == DEC("2810")
     for buying in (False, True):
         assert candidate_quote(market, daily, DEC(1), 0, buying=buying)[1] == "FIRST_CANDIDATE_ZERO_VOLUME"
+
+
+def test_post_session_report_preserves_the_regular_close_without_weakening_daily_limits():
+    day = date(2023, 7, 14)
+    with pytest.raises(BacktestError, match="PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID"):
+        changed = SimpleNamespace(tobytes=lambda: b"changed")
+        confirmed_post_session_report("A2307", day, changed, changed)
+
+    row = {key: "5273" for key in ("settlement", "prev_settlement", "close")}
+    row.update(limit_down="5000", limit_up="5500")
+    daily = _cash_day(day, row)
+    proof = {"physical_mark": "5174", "daily_settlement": "5273"}
+    assert _verify_dated_close(DEC("5174"), daily, row, [], post_session=proof) == POST_SESSION_SHA256
+    with pytest.raises(BacktestError, match="PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID"):
+        _verify_dated_close(DEC("5173"), daily, row, [], post_session=proof)
+    with pytest.raises(BacktestError, match="PLUS_DAILY_TRADING_FACTS_INVALID"):
+        _cash_day(day, {**row, "limit_up": "5200"})
 
 
 def test_first_clock_and_holiday_coverage_fail_closed():
