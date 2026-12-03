@@ -101,11 +101,11 @@ watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], as
     </dl>
     <div v-if="legs.length" class="bt-table-scroll">
       <table class="bt-table" aria-label="成交时钟与对账">
-        <thead><tr><th>原生成交</th><th>原生委托身份</th><th>合约</th><th>手数</th><th>信号收线</th><th>信号可用</th><th>原生委托</th><th>建模成交</th><th>原生成交回调</th><th>价格 / 费用</th></tr></thead>
+        <thead><tr><th>原生成交</th><th>原生委托身份</th><th>合约</th><th class="bt-nowrap">手数</th><th>信号收线</th><th>信号可用</th><th>原生委托</th><th>建模成交</th><th>原生成交回调</th><th>价格 / 费用</th></tr></thead>
         <tbody><tr v-for="{ fill, attempt } in legs" :key="fill.native_trade_id">
           <td>{{ fill.native_trade_id }} · {{ positionEffects[fill.position_effect ?? ''] ?? displayValue(fill.position_effect) }}</td>
           <td>{{ displayValue(fill.native_order_id) }}</td><td>{{ fill.contract ?? trade?.contract }}</td>
-          <td>{{ fill.quantity == null ? '—' : `${fill.quantity} 手` }}</td>
+          <td class="bt-nowrap">{{ fill.quantity == null ? '—' : `${fill.quantity} 手` }}</td>
           <td>{{ displayValue(attempt?.signal_bar_end) }}</td><td>{{ displayValue(attempt?.signal_available_at) }}</td>
           <td>{{ displayValue(fill.native_order_at) }}</td><td>{{ displayValue(fill.modeled_fill_at) }}</td>
           <td>{{ displayValue(fill.native_fill_at) }}</td><td>{{ displayValue(fill.price) }} / {{ displayValue(fill.fee) }}</td>

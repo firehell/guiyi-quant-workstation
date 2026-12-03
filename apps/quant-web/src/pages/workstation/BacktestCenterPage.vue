@@ -3,9 +3,11 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BacktestWorkbench from '@/components/backtest/BacktestWorkbench.vue'
 import BacktestConfiguration from '@/components/backtest/BacktestConfiguration.vue'
+import BacktestSelectionForm from '@/components/backtest/BacktestSelectionForm.vue'
 import BacktestRunDetails from '@/components/backtest/BacktestRunDetails.vue'
 import NewowBacktestPanel from '@/components/market/detail/newow/NewowBacktestPanel.vue'
 import { backtestFrequencies } from '@/utils/newowBacktestReader'
+import BacktestRunExperiment from '@/components/backtest/BacktestRunExperiment.vue'
 import BacktestExperiments from '@/components/backtest/BacktestExperiments.vue'
 import './backtestCenter.css'
 
@@ -18,9 +20,14 @@ const archivedProduct = ref(typeof route.query.product === 'string' && /^[a-z]{1
 const archivedStrategy = ref(route.query.strategy === 'oscillation' || route.query.strategy === 'dual_fusion' ? route.query.strategy : 'trend')
 const archivedFrequency = ref(backtestFrequencies.find(frequency => frequency === route.query.frequency) ?? '5m')
 const views = [
-  ['workbench', '工作台'], ['config', '配置'], ['experiments', '参数实验'], ['validation', '样本外验证'], ['archive', '历史实验 P3/P4'],
+  ['workbench', '工作台'], ['new', '新建回测'], ['experiments', '实验与验证'],
 ] as const
-const view = computed(() => views.find(([key]) => key === route.query.view)?.[0] ?? 'workbench')
+const pages = ['workbench', 'new', 'config', 'experiments', 'validation', 'archive'] as const
+const view = computed(() => pages.find(key => key === route.query.view) ?? 'workbench')
+const secondary = { workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', archive: 'workbench' } as const
+const selected = computed(() => secondary[view.value])
+const advancedValidation = computed(() => route.query.mode === 'advanced' || !!route.query.experiment)
+const runExperiment = computed(() => view.value === 'validation' ? !advancedValidation.value : !!route.query.source_run)
 </script>
 
 <template>
@@ -28,17 +35,17 @@ const view = computed(() => views.find(([key]) => key === route.query.view)?.[0]
     <main class="backtest-center">
       <div class="bt-heading">
         <h1>回测中心</h1>
-        <RouterLink v-if="!runId && view === 'workbench'" class="bt-button bt-primary" :to="{ name: 'backtests', query: { view: 'config' } }">新建回测</RouterLink>
+        <RouterLink v-if="!runId && view === 'workbench'" class="bt-button bt-primary" :to="{ name: 'backtests', query: { view: 'new' } }">新建回测</RouterLink>
         <RouterLink v-else-if="runId" class="bt-button" :to="{ name: 'backtests' }">返回工作台</RouterLink>
       </div>
-      <nav class="bt-tabs" aria-label="回测中心导航">
+      <nav class="bt-tabs bt-main-navigation" aria-label="回测中心导航">
         <RouterLink v-for="[key, label] in views" :key="key"
           :to="{ name: 'backtests', query: key === 'workbench' ? {} : { view: key } }"
-          :aria-current="view === key && !runId ? 'page' : undefined">{{ label }}</RouterLink>
-        <RouterLink class="bt-legacy" :to="{ name: 'research' }">盘后参考研究</RouterLink>
+          :aria-current="selected === key && !runId ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
       <BacktestRunDetails v-if="runId" :key="runId" :run-id="runId" />
       <BacktestWorkbench v-else-if="view === 'workbench'" />
+      <BacktestSelectionForm v-else-if="view === 'new'" />
       <BacktestConfiguration v-else-if="view === 'config'" />
       <section v-else-if="view === 'archive'" class="bt-panel" aria-label="P3/P4 历史实验">
         <h2>牛哇历史实验 P3/P4</h2>
@@ -55,7 +62,15 @@ const view = computed(() => views.find(([key]) => key === route.query.view)?.[0]
         <NewowBacktestPanel v-if="archivedRun || /^[a-z]{1,12}$/i.test(archivedProduct)" :archived-run="archivedRun" :product="archivedProduct"
           :strategy="archivedStrategy" :frequency="archivedFrequency" after-market />
       </section>
-      <BacktestExperiments v-else :key="view" :validation="view === 'validation'" />
+      <template v-else>
+        <nav class="bt-tabs" aria-label="实验与验证">
+          <RouterLink :to="{ name: 'backtests', query: { view: 'experiments' } }" :aria-current="view === 'experiments' ? 'page' : undefined">参数实验</RouterLink>
+          <RouterLink :to="{ name: 'backtests', query: { view: 'validation' } }" :aria-current="view === 'validation' && !advancedValidation ? 'page' : undefined">固定样本外</RouterLink>
+          <RouterLink :to="{ name: 'backtests', query: { view: 'validation', mode: 'advanced' } }" :aria-current="view === 'validation' && advancedValidation ? 'page' : undefined">滚动与多模板</RouterLink>
+        </nav>
+        <BacktestRunExperiment v-if="runExperiment" :key="[view, route.query.source_run].join('/')" :validation="view === 'validation'" />
+        <BacktestExperiments v-else :key="view" :validation="view === 'validation'" />
+      </template>
     </main>
   </div>
 </template>

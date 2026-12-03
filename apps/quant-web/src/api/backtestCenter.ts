@@ -5,6 +5,32 @@ export type RunStatus = 'QUEUED' | 'RUNNING' | 'CANCELING' | 'SUCCEEDED' | 'FAIL
 export type Amount = string | number
 export type EvidenceFields = Record<string, unknown>
 
+export interface BacktestSelection {
+  strategy_id: string
+  product: string
+  signal_frequency: string
+  start: string
+  end: string
+}
+
+export interface ContractSegment {
+  contract: string
+  start: string
+  end: string
+}
+
+export type BacktestPreflight =
+  | { status: 'READY'; preflight_id: string; qualification: 'TRIAL'; segments: ContractSegment[]; data_revision: string; warmup_start: string; license_check: 'ON_ENGINE_ADMISSION' }
+  | { status: 'BLOCKED'; diagnostic: { code: string; trading_day?: string; contract?: string }; segments: ContractSegment[] }
+
+export interface SelectionProof {
+  selection: BacktestSelection
+  preflight_id: string
+  segments: ContractSegment[]
+  data_revision: string
+  holdout?: { source_run_id: string; prior_run_overlap: boolean; previously_reviewed?: boolean }
+}
+
 export interface RunConfig {
   strategy_id: string
   formula_version?: string
@@ -74,6 +100,7 @@ export interface Run {
   qualification?: string | null
   summary?: Summary | null
   snapshot?: EvidenceFields | null
+  submission_identity?: { selection_proof?: SelectionProof } | null
 }
 
 export interface RunFilters {
@@ -84,6 +111,7 @@ export interface RunFilters {
   end: string
   status: string
   sort?: string
+  sample_type?: RunConfig['sample_type']
 }
 
 export interface RunPage {
@@ -228,6 +256,7 @@ export interface ExperimentConfig {
   axes: ExperimentAxis[]
   configs: RunConfig[]
   metric: SelectionMetric
+  baseline_run_id?: string
   folds?: FoldConfig[]
 }
 
@@ -294,8 +323,11 @@ export const readRuns = (filters: RunFilters, offset: number, limit: number, sig
     params: { ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), offset, limit }, signal,
   })
 
-async function acceptRun(path: string, body: { request_key: string; config?: RunConfig; end?: string }) {
-  const response = await request.post<unknown, AxiosResponse<Run>>(path, body, { preserveResponse: true } as ConditionalRequestConfig)
+export const readBacktestPreflight = (selection: BacktestSelection, signal: AbortSignal) =>
+  request.post<unknown, BacktestPreflight>(`${root}/preflight`, selection, { signal, timeout: 55_000 })
+
+async function acceptRun(path: string, body: { request_key: string; config?: RunConfig; end?: string; selection?: BacktestSelection; preflight_id?: string; start?: string; previously_reviewed?: boolean }) {
+  const response = await request.post<unknown, AxiosResponse<Run>>(path, body, { preserveResponse: true, timeout: 55_000 } as ConditionalRequestConfig)
   const id = response.data?.run_id
   if (response.status !== 202 || typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
     throw new Error('BACKTEST_SUBMISSION_UNCONFIRMED')
@@ -305,6 +337,9 @@ async function acceptRun(path: string, body: { request_key: string; config?: Run
 
 export const submitRun = (request_key: string, config: RunConfig) =>
   acceptRun(`${root}/runs`, { request_key, config })
+
+export const submitSelection = (request_key: string, selection: BacktestSelection, preflight_id: string) =>
+  acceptRun(`${root}/runs`, { request_key, selection, preflight_id })
 
 export const readRun = (id: string, signal: AbortSignal) =>
   request.get<unknown, Run>(runPath(id), { signal })
@@ -316,6 +351,9 @@ export const rerun = (id: string, request_key: string) =>
 
 export const extendRun = (id: string, end: string, request_key: string) =>
   acceptRun(`${runPath(id)}/extend`, { end, request_key })
+
+export const submitHoldout = (id: string, start: string, end: string, request_key: string, previously_reviewed: boolean) =>
+  acceptRun(`${runPath(id)}/holdout`, { start, end, request_key, ...(previously_reviewed ? { previously_reviewed } : {}) })
 
 export const readRunEvents = (id: string, signal: AbortSignal) =>
   request.get<unknown, { run_id: string; items: RunEvent[] }>(`${runPath(id)}/events`, { signal })

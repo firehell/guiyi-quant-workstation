@@ -2,9 +2,11 @@
 
 from asyncio import to_thread
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
+from decimal import DecimalException
 import os
 from threading import Lock
+import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -14,16 +16,22 @@ from app.api.local_write import require_workstation_origin
 from app.backtest_center import BACKTEST_CENTER_VERSION
 from app.backtest_center.contracts import (
     BacktestError,
+    BacktestSelection,
     ExtendRequest,
     Frequency,
+    HoldoutRequest,
     Key,
     RetryRequest,
+    RunConfig,
+    SelectionSubmitRequest,
     Status,
     SubmitRequest,
     TemplateRequest,
     eligibility,
 )
+from app.backtest_center.experiments import SELECTION_CUTOFF_LOCAL, SHANGHAI, evaluation_settlements
 from app.backtest_center.settlement import settlement_day
+from app.backtest_center.selection import SelectionBlocked, prepare_selection, selection_key
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings, Worker
 
@@ -86,6 +94,8 @@ Writes = [Depends(require_local_write)]
 def _error(exc: BacktestError) -> HTTPException:
     if exc.code.endswith("_NOT_FOUND"):
         status = 404
+    elif exc.code == "BACKTEST_STORE_UNAVAILABLE":
+        status = 503
     elif exc.code == "BACKTEST_QUEUE_FULL":
         status = 429
     elif exc.code == "BACKTEST_EXTENSION_WINDOW_INVALID":
@@ -98,6 +108,19 @@ def _error(exc: BacktestError) -> HTTPException:
 @router.get("/eligibility")
 def combinations():
     return {"version": BACKTEST_CENTER_VERSION, "items": eligibility()}
+
+
+@router.post("/preflight", dependencies=Writes)
+def preflight(body: BacktestSelection):
+    try:
+        plan, identity = prepare_selection(body)
+    except SelectionBlocked as exc:
+        return {"status": "BLOCKED", "diagnostic": exc.diagnostic(), "segments": exc.segments}
+    except BacktestError as exc:
+        return {"status": "BLOCKED", "diagnostic": {"code": exc.code}, "segments": []}
+    return {"status": "READY", "qualification": "TRIAL", "preflight_id": identity["preflight_id"],
+            "segments": plan.segments, "warmup_start": plan.config.warmup_start,
+            "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION"}
 
 
 @router.get("/templates")
@@ -116,23 +139,39 @@ def save_template(template_id: Key, body: TemplateRequest, store: Store):
 def runs(
     store: Store, strategy_id: Key | None = None, product: str | None = None,
     signal_frequency: Frequency | None = None, start: date | None = None, end: date | None = None,
-    status: Status | None = None, sort: Literal["net_return"] | None = None, offset: Offset = 0, limit: Limit = 50,
+    status: Status | None = None, sample_type: Literal["historical", "oos"] | None = None, sort: Literal["net_return"] | None = None, offset: Offset = 0, limit: Limit = 50,
 ):
     if start and end and start > end:
         raise HTTPException(422, detail={"code": "BACKTEST_WINDOW_INVALID"})
     return store.list(
         offset=offset, limit=limit, strategy_id=strategy_id, product=product.lower() if product else None,
         signal_frequency=signal_frequency, start=start.isoformat() if start else None,
-        end=end.isoformat() if end else None, status=status, sort=sort,
+        end=end.isoformat() if end else None, status=status, sample_type=sample_type, sort=sort,
     )
 
 
 @router.post("/runs", status_code=202, dependencies=Writes)
-def submit(body: SubmitRequest, store: Store):
-    if body.config.sample_type != "historical":
-        raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
+def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
     try:
-        return store.submit(body.request_key, body.config.model_dump(mode="json"))
+        if isinstance(body, SubmitRequest):
+            if body.config.sample_type != "historical":
+                raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
+            return get_store(request).submit(body.request_key, body.config.model_dump(mode="json"))
+        key = selection_key(body.selection, body.preflight_id)
+        reader = getattr(request.app.state, "backtest_store", None)
+        path = Settings.local().path
+        if reader is None and path.is_file():
+            try:
+                reader = RunStore.open_reader(path)
+            except (OSError, sqlite3.Error):
+                raise BacktestError("BACKTEST_STORE_UNAVAILABLE") from None
+        if reader is not None and (previous := reader.selection_retry(body.request_key, key)) is not None:
+            return previous
+        plan, identity = prepare_selection(body.selection)
+        if identity["preflight_id"] != body.preflight_id:
+            raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+        proof = {**identity, **key, "segments": plan.segments}
+        return get_store(request).submit_selection(body.request_key, plan.config, proof)
     except BacktestError as exc:
         raise _error(exc) from None
 
@@ -161,10 +200,63 @@ def rerun(run_id: Key, body: RetryRequest, store: Store):
         raise _error(exc) from None
 
 
+@router.post("/runs/{run_id}/holdout", status_code=202, dependencies=Writes)
+def holdout(run_id: Key, body: HoldoutRequest, store: Store):
+    try:
+        if (previous := store.holdout_retry(run_id, body.start, body.end, body.request_key, body.previously_reviewed)) is not None:
+            return previous
+        source = store.get(run_id)
+        if source is None:
+            raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+        snapshot = source["snapshot"] or {}
+        config = RunConfig.model_validate(source["config"])
+        if (source["status"] != "SUCCEEDED" or config.sample_type != "historical"
+                or config.strategy_id != "newow_trend" or config.product != "fu"
+                or config.signal_frequency != "5m" or not snapshot.get("engine", {}).get("version")):
+            raise BacktestError("BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE")
+        if not config.end < body.start <= body.end:
+            raise BacktestError("BACKTEST_HOLDOUT_WINDOW_OVERLAP")
+        try:
+            settlements = evaluation_settlements(source, store.result(run_id))
+            last_at = datetime.fromisoformat(settlements[-1]["at"])
+        except (DecimalException, KeyError, TypeError, ValueError, AttributeError):
+            raise BacktestError("BACKTEST_HOLDOUT_SETTLEMENT_UNVERIFIED") from None
+        selection = BacktestSelection(product=config.product, strategy_id=config.strategy_id,
+                                      signal_frequency=config.signal_frequency, start=body.start, end=body.end)
+        plan, identity = prepare_selection(selection, holdout_source=config)
+        if snapshot.get("code_sha256") != identity["code_sha256"]:
+            raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
+        first_open = plan.sessions[plan.segments[0]["start"]][0][0]
+        selection_cutoff = max(last_at, datetime.combine(config.end, SELECTION_CUTOFF_LOCAL, SHANGHAI))
+        if selection_cutoff >= datetime.fromisoformat(first_open):
+            raise BacktestError("BACKTEST_HOLDOUT_WINDOW_OVERLAP")
+        proof = {**identity, **selection_key(selection, identity["preflight_id"]), "segments": plan.segments,
+                 "holdout": {"source_run_id": run_id, "source_engine": snapshot["engine"],
+                             "previously_reviewed": body.previously_reviewed, "source_valuation_at": last_at.isoformat(),
+                             "selection_cutoff": selection_cutoff.isoformat(), "first_test_session_open": first_open}}
+        return store.submit_holdout(run_id, body.request_key, plan.config, proof)
+    except BacktestError as exc:
+        raise _error(exc) from None
+
+
 @router.post("/runs/{run_id}/extend", status_code=202, dependencies=Writes)
 def extend(run_id: Key, body: ExtendRequest, store: Store):
     try:
-        return store.extend(run_id, body.end, body.request_key)
+        source = store.get(run_id)
+        if source is None:
+            raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+        if body.end <= date.fromisoformat(source["config"]["end"]):
+            raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
+        previous = (source["submission_identity"] or {}).get("selection_proof")
+        extension = None
+        if previous is not None and not previous.get("holdout"):
+            if (accepted := store.selected_extension_retry(run_id, body.end, body.request_key)) is not None:
+                return accepted
+            selection = BacktestSelection.model_validate({**previous["selection"], "end": body.end})
+            plan, identity = prepare_selection(selection)
+            extension = (plan.config, {**identity, **selection_key(selection, identity["preflight_id"]),
+                                       "segments": plan.segments})
+        return store.extend(run_id, body.end, body.request_key, extension_plan=extension)
     except BacktestError as exc:
         raise _error(exc) from None
 

@@ -88,6 +88,47 @@ class SubmitRequest(BaseModel):
     config: RunConfig
 
 
+class BacktestSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+    product: str = Field(pattern=r"^[a-zA-Z]{1,8}$")
+    strategy_id: Policy
+    signal_frequency: Frequency
+    start: date
+    end: date
+
+    @field_validator("product")
+    @classmethod
+    def normalize_product(cls, value: str) -> str:
+        return value.lower()
+
+
+    @field_validator("start", "end", mode="before")
+    @classmethod
+    def date_only(cls, value):
+        if type(value) is date:
+            return value
+        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            raise ValueError("BACKTEST_WINDOW_INVALID")
+        return value
+
+
+class SelectionSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_key: Key
+    selection: BacktestSelection
+    preflight_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class HoldoutRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_key: Key
+    start: date
+    end: date
+    previously_reviewed: bool = Field(default=False, strict=True)
+
+    date_only = field_validator("start", "end", mode="before")(BacktestSelection.date_only)
+
+
 class RetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_key: Key

@@ -367,11 +367,25 @@ class Worker:
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
         identity = self.settings.code_identity(config.strategy_id)
         submitted = run["submission_identity"]
+        holdout = (submitted or {}).get("selection_proof", {}).get("holdout")
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
             if self.settings.bundle_signature(config.contract) != submitted.get("bundle_signature"):
                 raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+            if proof := submitted.get("selection_proof"):
+                from .contracts import BacktestSelection
+                from .selection import holdout_plan, load_selection_plan
+
+                plan = load_selection_plan(BacktestSelection.model_validate(proof["selection"]))
+                if holdout:
+                    baseline = self.store.get(holdout["source_run_id"])
+                    if baseline is None:
+                        raise BacktestError("BACKTEST_HOLDOUT_SOURCE_UNAVAILABLE")
+                    plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
+                if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
+                        or digest(plan.sessions) != proof["sessions_sha256"]):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
         continuation, expected = None, None
         if run.get("incremental"):
             continuation, source_snapshot = self._continuation(run["source_run_id"])
@@ -379,7 +393,7 @@ class Worker:
                 raise BacktestError("BACKTEST_CHECKPOINT_INVALID")
             if source_snapshot.get("code_sha256") != identity["code_sha256"]:
                 raise BacktestError("BACKTEST_CHECKPOINT_VERSION_CHANGED")
-        elif run["source_run_id"]:
+        elif run["source_run_id"] and (not holdout or run["source_run_id"] != holdout["source_run_id"]):
             source = self.store.get(run["source_run_id"])
             expected = source["snapshot"] if source else None
         if expected and expected.get("code_sha256") != identity["code_sha256"]:
@@ -466,6 +480,12 @@ class Worker:
                 _snapshot(snapshot)
                 if submitted is not None and self.settings.bundle_signature(contract) != submitted["bundle_signature"]:
                     raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+                proof = (submitted or {}).get("selection_proof")
+                if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):
+                    raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+                holdout = (proof or {}).get("holdout")
+                if holdout and snapshot.get("engine") != holdout["source_engine"]:
+                    raise BacktestError("BACKTEST_HOLDOUT_SOURCE_CHANGED")
                 if expected and any(snapshot.get(key) != expected.get(key)
                                     for key in ("data_revision", "input_sha256", "engine", "data_files")):
                     raise BacktestError("REPLAY_INPUT_REVISION_UNAVAILABLE")

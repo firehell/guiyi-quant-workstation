@@ -1,0 +1,175 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  diagnosticCode, readBacktestPreflight, readRun, submitSelection,
+  type BacktestPreflight, type BacktestSelection,
+} from '@/api/backtestCenter'
+import { diagnosticLabel } from './backtestDisplay'
+import { pendingRunRequest } from './backtestSubmission'
+
+const route = useRoute()
+const router = useRouter()
+const draft = reactive<BacktestSelection>({
+  product: 'fu', strategy_id: 'newow_trend', signal_frequency: '5m', start: '', end: '',
+})
+const preview = ref<BacktestPreflight>()
+const checking = ref(false)
+const submitting = ref(false)
+const loadingSource = ref(false)
+const error = ref('')
+const lifetime = new AbortController()
+let checkingRequest: AbortController | undefined
+const sourceRun = computed(() => typeof route.query.source_run === 'string' ? route.query.source_run : '')
+const ready = computed(() => preview.value?.status === 'READY' ? preview.value : undefined)
+const complete = computed(() => Boolean(draft.product && draft.strategy_id && draft.signal_frequency
+  && draft.start && draft.end && draft.start <= draft.end))
+
+watch(draft, () => {
+  checkingRequest?.abort()
+  checking.value = false
+  preview.value = undefined
+  error.value = ''
+}, { flush: 'sync' })
+watch(sourceRun, async (id, _, onCleanup) => {
+  if (!id) return
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
+    error.value = 'BACKTEST_RUN_NOT_FOUND'
+    return
+  }
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  loadingSource.value = true
+  try {
+    const run = await readRun(id, controller.signal)
+    if (controller.signal.aborted) return
+    if (run.run_id !== id) throw new Error('BACKTEST_RUN_IDENTITY_MISMATCH')
+    for (const key of ['product', 'strategy_id', 'signal_frequency', 'start', 'end'] as const) {
+      draft[key] = run.config[key]
+    }
+  } catch (reason) {
+    if (!controller.signal.aborted) error.value = diagnosticCode(reason) ?? '来源回测读取失败'
+  } finally {
+    if (!controller.signal.aborted) loadingSource.value = false
+  }
+}, { immediate: true })
+onBeforeUnmount(() => {
+  lifetime.abort()
+  checkingRequest?.abort()
+})
+
+async function advance() {
+  if (!complete.value || checking.value || submitting.value || loadingSource.value) return
+  const selection = { ...draft }
+  error.value = ''
+  if (!ready.value) {
+    const controller = new AbortController()
+    checkingRequest = controller
+    checking.value = true
+    try {
+      const result = await readBacktestPreflight(selection, controller.signal)
+      if (!controller.signal.aborted) preview.value = result
+    } catch (reason) {
+      if (!controller.signal.aborted) error.value = diagnosticCode(reason) ?? '资格读取失败，请重试。'
+    } finally {
+      if (checkingRequest === controller) checking.value = false
+    }
+    return
+  }
+  const preflight_id = ready.value.preflight_id
+  submitting.value = true
+  try {
+    const pending = await pendingRunRequest('submit', { selection, preflight_id })
+    const run = await submitSelection(pending.key, selection, preflight_id)
+    pending.accepted()
+    if (!lifetime.signal.aborted) await router.push({ name: 'backtests', params: { runId: run.run_id } })
+  } catch (reason) {
+    if (lifetime.signal.aborted) return
+    const code = diagnosticCode(reason)
+    if (code) preview.value = undefined
+    error.value = code ?? '提交结果未确认。再次点击将沿用原请求。'
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="bt-columns bt-config bt-selection">
+    <section aria-labelledby="bt-selection-heading">
+      <h2 id="bt-selection-heading">新建回测</h2>
+      <p class="bt-note">选择品种、策略和时间，系统核对历史主力、预热行情和费用。</p>
+      <form class="bt-form" @submit.prevent="advance">
+        <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource">
+          <legend class="bt-visually-hidden">回测范围</legend>
+          <label>品种
+            <select v-model="draft.product" required>
+              <option v-if="draft.product !== 'fu'" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
+              <option value="fu">燃料油 · FU</option>
+            </select>
+          </label>
+          <label>策略
+            <select v-model="draft.strategy_id" required>
+              <option v-if="draft.strategy_id !== 'newow_trend'" :value="draft.strategy_id">{{ draft.strategy_id }}</option>
+              <option value="newow_trend">牛哇趋势</option>
+            </select>
+          </label>
+          <label class="bt-form-wide">信号周期
+            <select v-model="draft.signal_frequency" required>
+              <option v-if="draft.signal_frequency !== '5m'" :value="draft.signal_frequency">{{ draft.signal_frequency }}</option>
+              <option value="5m">5 分钟</option>
+            </select>
+          </label>
+          <label>开始日期 <input v-model="draft.start" type="date" :max="draft.end || undefined" required /></label>
+          <label>结束日期 <input v-model="draft.end" type="date" :min="draft.start || undefined" required /></label>
+        </fieldset>
+        <p v-if="error" class="bt-alert bt-form-wide" role="alert">{{ diagnosticLabel(error) }}</p>
+        <div class="bt-actions bt-form-wide">
+          <button class="bt-button bt-primary" type="submit" :disabled="!complete || checking || submitting || loadingSource">
+            {{ loadingSource ? '读取回测' : submitting ? '正在提交' : checking ? '正在核对' : ready ? '开始回测' : '核对资格' }}
+          </button>
+        </div>
+      </form>
+    </section>
+    <section aria-labelledby="bt-preflight-heading">
+      <div class="bt-panel-header">
+        <h2 id="bt-preflight-heading">回测资格</h2>
+        <span v-if="preview" class="bt-status" :data-status="preview.status === 'READY' ? 'QUALIFIED' : 'BLOCKED'">
+          {{ preview.status === 'READY' ? '可试运行' : '当前范围不可运行' }}
+        </span>
+      </div>
+      <div aria-live="polite" :aria-busy="checking">
+        <p v-if="checking" class="bt-note">正在核对历史主力、交易时段和回测数据。</p>
+        <p v-else-if="!preview" class="bt-note">选择起止日期后核对。当前简化入口支持燃料油的牛哇趋势 5 分钟回测。</p>
+        <template v-else-if="preview.status === 'BLOCKED'">
+          <p class="bt-alert">{{ diagnosticLabel(preview.diagnostic.code) }}</p>
+          <p v-if="preview.diagnostic.trading_day || preview.diagnostic.contract" class="bt-note">
+            {{ [preview.diagnostic.trading_day, preview.diagnostic.contract].filter(Boolean).join(' · ') }}
+          </p>
+        </template>
+        <template v-else>
+          <p class="bt-note">本地行情与费用证据已核对。引擎授权会在启动时复核。</p>
+          <dl class="bt-facts">
+            <dt>回测区间</dt><dd>{{ draft.start }} 至 {{ draft.end }}</dd>
+            <dt>信号 / 成交</dt><dd>5 分钟 / 原生 1 分钟</dd>
+          </dl>
+          <details class="bt-evidence">
+            <summary>数据证据</summary>
+            <dl class="bt-facts">
+              <dt>自动预热起点</dt><dd>{{ preview.warmup_start }}</dd>
+              <dt>数据修订</dt><dd class="bt-id">{{ preview.data_revision }}</dd>
+            </dl>
+          </details>
+        </template>
+        <div v-if="preview?.segments.length" class="bt-table-scroll">
+          <table class="bt-table" aria-label="历史主力合约">
+            <thead><tr><th>历史主力</th><th>首个交易日</th><th>最后交易日</th></tr></thead>
+            <tbody><tr v-for="segment in preview.segments" :key="segment.start">
+              <td>{{ segment.contract }}</td><td>{{ segment.start }}</td><td>{{ segment.end }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>

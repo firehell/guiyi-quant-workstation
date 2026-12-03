@@ -32,9 +32,14 @@ const rolloverInterruption = computed(() => {
 })
 const loading = ref(false)
 const tab = ref('overview')
-const tabs = [
-  ['overview', '概览'], ['equity', '资金曲线'], ['trades', '交易明细'], ['risk', '风险分析'], ['report', '报告'],
-] as const
+const resultTabs = [['overview', '概览'], ['equity', '资金曲线与结算'], ['risk', '风险分析']] as const
+const showingResult = computed(() => resultTabs.some(([key]) => tab.value === key))
+const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
+const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
+const historicalTrend = computed(() => run.value?.status === 'SUCCEEDED'
+  && (!run.value.config.sample_type || run.value.config.sample_type === 'historical')
+  && run.value.config.strategy_id === 'newow_trend' && run.value.config.signal_frequency === '5m'
+  && run.value.config.product.toLowerCase() === 'fu')
 const pageSize = 50
 const equityPage = shallowRef<RunRows<Equity>>()
 const settlementDay = ref('')
@@ -211,12 +216,21 @@ onScopeDispose(() => {
     <div class="bt-run-meta">
       <span class="bt-status" :data-status="run.status">{{ statusLabel(run.status) }}</span>
       <span>研究资格 {{ statusLabel(run.qualification) }}</span>
+      <span>{{ run.config.start }} 至 {{ run.config.end }}</span>
       <span v-if="run.phase">阶段 {{ run.phase }}</span>
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
       <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
+      <RouterLink :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
+      <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>
+      <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'experiments', source_run: run.run_id } }">以此 Run 对比</RouterLink>
       <RouterLink v-if="sourceRunId" :to="{ name: 'backtests', params: { runId: sourceRunId } }">来源 Run {{ sourceRunId }}</RouterLink>
     </div>
+    <p v-if="selectionProof?.holdout" class="bt-note">
+      {{ selectionProof.holdout.previously_reviewed ? '回顾性样本外 · 提交时注明该区间已查看或用于调参。'
+        : selectionProof.holdout.prior_run_overlap ? '回顾性样本外 · 工作站已有同策略同品种的重叠 Run。'
+        : '固定配置样本外 · 工作站无重叠 Run 记录，窗口独立性待确认。' }}
+    </p>
     <form v-if="canExtend && extensionOpen" class="bt-actions bt-extension" aria-label="延长回测" novalidate @submit.prevent="requestExtension">
       <p class="bt-note">来源 Run 评价结束日 <time :datetime="run.config.end">{{ run.config.end }}</time></p>
       <label>新的评价结束日 <input v-model="extensionEnd" type="date" required :disabled="busy" /></label>
@@ -248,7 +262,32 @@ onScopeDispose(() => {
       </dl>
     </section>
     <p v-if="error || actionError" class="bt-alert" role="alert">{{ diagnosticLabel(actionError || error) }}</p>
-    <details v-if="events.length || eventsError" class="bt-evidence">
+    <nav class="bt-tabs bt-result-tabs" aria-label="Run 页面">
+      <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="showingResult" @click="change('overview')">结果</button>
+      <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="tab === 'trades'" @click="change('trades')">交易与回放</button>
+      <button type="button" :aria-pressed="showingEvidence" @click="change('report')">运行与证据</button>
+    </nav>
+    <nav v-if="run.status === 'SUCCEEDED' && showingResult" class="bt-tabs bt-result-tabs" aria-label="结果明细">
+      <button v-for="[key, label] in resultTabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
+    </nav>
+    <template v-if="showingEvidence">
+      <details v-if="selectionProof" class="bt-evidence">
+        <summary>历史主力与数据修订</summary>
+        <dl class="bt-facts">
+          <dt>数据修订</dt><dd class="bt-id">{{ selectionProof.data_revision }}</dd>
+          <dt>物理合约</dt><dd v-for="segment in selectionProof.segments" :key="segment.start">{{ segment.contract }} · {{ segment.start }} 至 {{ segment.end }}</dd>
+        </dl>
+      </details>
+      <details class="bt-evidence">
+        <summary>提交时冻结的配置请求</summary>
+        <pre>{{ JSON.stringify(run.config, null, 2) }}</pre>
+      </details>
+      <details v-if="run.snapshot" class="bt-evidence">
+        <summary>引擎准入快照</summary>
+        <pre>{{ JSON.stringify(run.snapshot, null, 2) }}</pre>
+      </details>
+    </template>
+    <details v-if="showingEvidence && (events.length || eventsError)" class="bt-evidence">
       <summary>任务日志 <span v-if="events.length">（最近 {{ events.length }} 条）</span></summary>
       <p v-if="eventsError" class="bt-note">{{ diagnosticLabel(eventsError) }}</p>
       <ol v-if="events.length" class="bt-list" aria-label="任务状态事件">
@@ -260,9 +299,6 @@ onScopeDispose(() => {
     </details>
     <BacktestTradeReplay v-if="run.status === 'SUCCEEDED' && typeof route.query.trade === 'string'"
       :run="run" :trade-id="route.query.trade" @close="router.replace({ query: { ...route.query, trade: undefined } })" />
-    <nav v-if="run.status === 'SUCCEEDED'" class="bt-tabs bt-result-tabs" aria-label="Run 结果">
-      <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
-    </nav>
     <p v-if="artifactError" class="bt-alert" role="alert">{{ artifactError }}</p>
     <p v-else-if="artifactLoading" class="bt-note" role="status">正在读取已归档结果</p>
 
@@ -280,14 +316,6 @@ onScopeDispose(() => {
         <dt>手续费倍率 / 滑点</dt><dd>{{ run.config.commission_multiplier ?? '—' }} / {{ run.config.slippage_ticks ?? '—' }} 跳</dd>
         <dt>执行延迟</dt><dd>{{ run.config.parameters?.execution_delay_minutes ?? 0 }} 分钟</dd>
       </dl>
-      <details v-if="tab === 'overview'" class="bt-evidence">
-        <summary>提交时冻结的配置请求</summary>
-        <pre>{{ JSON.stringify(run.config, null, 2) }}</pre>
-      </details>
-      <details v-if="tab === 'overview' && run.snapshot" class="bt-evidence">
-        <summary>引擎准入快照</summary>
-        <pre>{{ JSON.stringify(run.snapshot, null, 2) }}</pre>
-      </details>
     </template>
 
     <template v-if="tab === 'equity' && equityPage">

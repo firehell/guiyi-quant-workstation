@@ -252,6 +252,7 @@ class RunStore:
     def list(self, *, offset: int, limit: int, **filters) -> dict:
         columns = {
             "strategy_id": ("json_extract(config,'$.strategy_id')", "="),
+            "sample_type": ("json_extract(config,'$.sample_type')", "="),
             "product": ("json_extract(config,'$.product')", "="),
             "signal_frequency": ("json_extract(config,'$.signal_frequency')", "="),
             "start": ("json_extract(config,'$.end')", ">="),
@@ -310,9 +311,55 @@ class RunStore:
         model = RunConfig.model_validate(config)
         return self._submit(request_key, model.model_dump(mode="json"), source_run_id)
 
-    def _submit(self, request_key, config, source_run_id):
+    def submit_selection(self, request_key: str, config: RunConfig, proof: dict) -> dict:
+        return self._submit(request_key, config.model_dump(mode="json"), None, selection_proof=proof)
+
+    def selection_retry(self, request_key: str, selection_request: dict) -> dict | None:
+        expected = digest({"source_run_id": None, **selection_request})
+        with self.connection() as db:
+            return self._retry(db, request_key, expected)
+
+    def selected_extension_retry(self, run_id: str, end: date, request_key: str) -> dict | None:
+        with self.connection() as db:
+            return self._retry(db, request_key, digest(self._selected_extension_request(run_id, end.isoformat())))
+
+    @staticmethod
+    def _selected_extension_request(run_id, end):
+        return {"source_run_id": run_id, "end": end, "action": "extend_selection"}
+
+    def holdout_retry(self, run_id: str, start: date, end: date, request_key: str, previously_reviewed: bool) -> dict | None:
+        expected = self._holdout_request(run_id, start.isoformat(), end.isoformat(), previously_reviewed)
+        with self.connection() as db:
+            return self._retry(db, request_key, digest(expected))
+
+    @staticmethod
+    def _holdout_request(run_id, start, end, previously_reviewed):
+        return {"source_run_id": run_id, "start": start, "end": end,
+                "previously_reviewed": previously_reviewed, "action": "holdout"}
+
+    def submit_holdout(self, run_id: str, request_key: str, config: RunConfig, proof: dict) -> dict:
+        effective = config.model_dump(mode="json")
         with bundle_access(self.bundle), self.connection(write=True) as db:
-            return self._queue(db, request_key, config, source_run_id)
+            prior = db.execute("""
+                SELECT 1 FROM bt_runs WHERE json_extract(config,'$.strategy_id')=?
+                    AND json_extract(config,'$.product')=? AND json_extract(config,'$.start')<=?
+                    AND json_extract(config,'$.end')>=? LIMIT 1
+                """, (config.strategy_id, config.product, effective["end"], effective["start"])).fetchone()
+            holdout = {**proof["holdout"], "prior_run_overlap": prior is not None}
+            return self._queue(db, request_key, effective, run_id, selection_proof={**proof, "holdout": holdout})
+
+    @staticmethod
+    def _retry(db, request_key, identity):
+        row = db.execute("SELECT run_id, request_digest FROM bt_runs WHERE request_key=?", (request_key,)).fetchone()
+        if row is None:
+            return None
+        if row["request_digest"] != identity:
+            raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
+        return _read_run(db, row["run_id"])
+
+    def _submit(self, request_key, config, source_run_id, *, selection_proof=None):
+        with bundle_access(self.bundle), self.connection(write=True) as db:
+            return self._queue(db, request_key, config, source_run_id, selection_proof=selection_proof)
 
     def has_active_runs(self) -> bool:
         with self.connection() as db:
@@ -320,16 +367,23 @@ class RunStore:
                 "SELECT 1 FROM bt_runs WHERE status IN ('QUEUED','RUNNING','CANCELING') LIMIT 1"
             ).fetchone() is not None
 
-    def _queue(self, db, request_key, config, source_run_id, *, extension_source=None):
-        request = {"source_run_id": source_run_id, "config": config}
+    def _queue(self, db, request_key, config, source_run_id, *, extension_source=None, selection_proof=None):
+        request = {"source_run_id": source_run_id}
+        if selection_proof is None:
+            request["config"] = config
+        else:
+            request.update({key: selection_proof[key] for key in ("selection", "preflight_id")})
+        holdout = (selection_proof or {}).get("holdout")
+        if holdout and holdout["source_run_id"] == source_run_id:
+            request = self._holdout_request(source_run_id, config["start"], config["end"], holdout["previously_reviewed"])
         if extension_source is not None:
-            request["action"] = "extend"
+            if selection_proof is not None:
+                request = self._selected_extension_request(source_run_id, config["end"])
+            else:
+                request["action"] = "extend"
         identity = digest(request)
-        row = db.execute("SELECT run_id, request_digest FROM bt_runs WHERE request_key=?", (request_key,)).fetchone()
-        if row is not None:
-            if row["request_digest"] != identity:
-                raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
-            return _read_run(db, row["run_id"])
+        if (previous := self._retry(db, request_key, identity)) is not None:
+            return previous
         incremental = None
         if extension_source is not None:
             checkpoint = self._checkpoint(db, extension_source)
@@ -343,6 +397,12 @@ class RunStore:
             raise BacktestError("BACKTEST_QUEUE_FULL")
         now = _now()
         submitted = self.submission_identity(config) if self.submission_identity is not None else None
+        if selection_proof is not None:
+            if submitted is not None and any(submitted.get(key) != selection_proof[key]
+                                             for key in ("code_sha256", "bundle_signature")):
+                raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+            submitted = {**(submitted or {}), "code_sha256": selection_proof["code_sha256"],
+                         "bundle_signature": selection_proof["bundle_signature"], "selection_proof": selection_proof}
         row = db.execute("""
             INSERT INTO bt_runs (run_id,request_key,request_digest,source_run_id,created_at,updated_at,
                 status,phase,config,submission_identity) VALUES (?,?,?,?,?,?,'QUEUED','QUEUED',?,?) RETURNING *
@@ -353,12 +413,14 @@ class RunStore:
         _record_event(db, row)
         return _read_run(db, row["run_id"])
 
-    def extend(self, run_id: str, end: date, request_key: str) -> dict:
+    def extend(self, run_id: str, end: date, request_key: str, *, extension_plan=None) -> dict:
         with bundle_access(self.bundle), self.connection(write=True) as db:
             source = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             config = json.loads(source["config"])
+            if config["sample_type"] == "oos":
+                raise BacktestError("BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE")
             if config["strategy_id"] == BD_STRATEGY:
                 raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
             if end <= date.fromisoformat(config["end"]):
@@ -367,7 +429,12 @@ class RunStore:
                 effective = RunConfig.model_validate({**config, "end": end}).model_dump(mode="json")
             except ValidationError:
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID") from None
-            return self._queue(db, request_key, effective, run_id, extension_source=source)
+            submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
+            if submitted.get("selection_proof") is not None:
+                if extension_plan is None or effective != extension_plan[0].model_dump(mode="json"):
+                    raise BacktestError("BACKTEST_EXTENSION_SELECTION_CHANGED")
+            return self._queue(db, request_key, effective, run_id, extension_source=source,
+                               selection_proof=extension_plan[1] if extension_plan is not None else None)
 
     def rerun(self, run_id: str, request_key: str) -> dict:
         run = self.get(run_id)
@@ -377,7 +444,8 @@ class RunStore:
             raise BacktestError("BACKTEST_RERUN_REQUIRES_TERMINAL")
         if run["incremental"] is not None:
             raise BacktestError("BACKTEST_INCREMENTAL_RERUN_UNAVAILABLE")
-        return self._submit(request_key, run["config"], run_id)
+        selected = (run["submission_identity"] or {}).get("selection_proof")
+        return self._submit(request_key, run["config"], run_id, selection_proof=selected)
 
     def cancel(self, run_id: str) -> dict:
         with self.connection(write=True) as db:

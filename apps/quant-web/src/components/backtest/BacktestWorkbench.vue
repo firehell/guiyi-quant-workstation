@@ -75,7 +75,15 @@ onScopeDispose(() => {
 
 <template>
   <section aria-labelledby="workbench-heading">
-    <div class="bt-panel-header"><h2 id="workbench-heading">历史任务</h2><button class="bt-button" :disabled="loading" @click="refresh += 1; refreshExperiments()">刷新</button></div>
+    <div class="bt-panel-header">
+      <h2 id="workbench-heading">历史任务</h2>
+      <div class="bt-actions">
+        <RouterLink :to="{ name: 'backtests', query: { view: 'config' } }">配置与历史模板</RouterLink>
+        <RouterLink :to="{ name: 'backtests', query: { view: 'archive' } }">历史实验 P3/P4</RouterLink>
+        <RouterLink :to="{ name: 'research' }">盘后参考研究</RouterLink>
+        <button class="bt-button" :disabled="loading" @click="refresh += 1; refreshExperiments()">刷新</button>
+      </div>
+    </div>
     <dl class="bt-metrics" aria-label="任务计数">
       <div v-for="count in counts" :key="count.label"><dt>{{ count.label }}</dt><dd>{{ count.value ?? '—' }}</dd></div>
     </dl>
@@ -126,7 +134,7 @@ onScopeDispose(() => {
     <section aria-labelledby="recent-strategies">
       <h2 id="recent-strategies">近期策略</h2>
       <ul v-if="strategies.length" class="bt-list">
-        <li v-for="strategy in strategies" :key="strategy"><RouterLink :to="{ name: 'backtests', query: { view: 'config', strategy } }">{{ strategy }}</RouterLink></li>
+        <li v-for="strategy in strategies" :key="strategy"><RouterLink :to="{ name: 'backtests', query: { view: strategy === 'newow_trend' ? 'new' : 'config', strategy } }">{{ strategy }}</RouterLink></li>
       </ul>
       <p v-else-if="state && !failure" class="bt-note">暂无近期策略</p>
     </section>
