@@ -16,6 +16,7 @@ from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
     EXECUTION_MINUTE_PROOF,
+    LEGACY_DAILY_READBACK,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
@@ -235,6 +236,26 @@ def test_published_order_needs_strict_after_and_two_minute_callbacks():
     assert next_published_open(sessions, stamp(21, 1), 0) == stamp(21, 2)
     assert next_published_open(sessions, stamp(21, 1), 2) == stamp(21, 4)
     assert next_published_open(sessions, stamp(21, 1), 3) is None
+
+
+def test_late_legacy_terminal_daily_readback_cannot_create_an_in_window_order():
+    first_open = datetime(2026, 11, 2, 1, tzinfo=UTC)
+    next_open = first_open + timedelta(days=1)
+    first, terminal = (Session(start.date(), start, start + timedelta(minutes=2))
+                       for start in (first_open, next_open))
+    sessions = (first, terminal)
+    packet = SimpleNamespace(sessions=sessions, minutes={
+        at: Minute(at, session, *([Decimal(2000)] * 4), 1, Decimal(2000), 3)
+        for session in sessions for at in session.minute_ends()
+    })
+    first_available = first.end + timedelta(hours=9)
+    terminal_available = terminal.end + timedelta(days=1)
+    earlier = dated_proof(daily_bar(first), first_available, (first.day,), readback_kind=LEGACY_DAILY_READBACK)
+    late = dated_proof(daily_bar(terminal), terminal_available, (terminal.day,), readback_kind=LEGACY_DAILY_READBACK)
+    schedule = published_schedule(packet, "1d", (earlier, late), terminal.day, activation_start=first.day)
+    assert schedule[first.end].legacy_daily_readback and schedule[terminal.end].legacy_daily_readback
+    assert next_published_open(sessions, schedule[first.end].available_at, 0) == next_open + timedelta(minutes=1)
+    assert next_published_open(sessions, schedule[terminal.end].available_at, 0) is None
 
 
 def test_weekly_calendar_excludes_unfinished_and_leading_partial_weeks():

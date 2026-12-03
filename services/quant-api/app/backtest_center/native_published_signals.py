@@ -50,10 +50,29 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
     }),
 }
+_SI2612_LEGACY_DAILY_READBACKS = {
+    date(2026, 10, 30): (
+        "fecd0a90fe71ab10983d453e80037fea0b22e95ea1e12610c447a240971bd83f",
+        "3007dc0078e78f98847127bdd489aab25c8a9813", datetime(2026, 11, 2, 1, tzinfo=UTC),
+    ),
+    date(2026, 11, 2): (
+        "bbaff20502697c6c863fec47758393ee7ab4f28e2564220030ea1caa9ac2376d",
+        "3e8229fe8cf2da1bd9f14d5035a32136199c0025", datetime(2026, 11, 3, 1, tzinfo=UTC),
+    ),
+    date(2026, 11, 3): (
+        "4072a1c8ae354bbe5bf24d42e2bad64cff880a06215e0f513e7a350c1026d40c",
+        "237d488ebed2b79705dc2b8bf28fd3d6c5da6915", datetime(2026, 11, 5, 1, tzinfo=UTC),
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
 class WeeklyMaintenanceReadback:
+    identity: str
+
+
+@dataclass(frozen=True, slots=True)
+class LegacyDailyReadback:
     identity: str
 
 
@@ -168,6 +187,38 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     return kind, publications, bound, digest(hashes)
 
 
+def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime):
+    expected, code, cutoff = _SI2612_LEGACY_DAILY_READBACKS[day]
+    if not path.is_absolute():
+        raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
+    raw, bound = _observed_archive(path)
+    if sha256(raw).hexdigest() != expected:
+        raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
+    status = public_after_market_status(json.loads(raw))
+    run = status["last_run"]
+    live = run["live_evidence"]
+    started, reconciled, cleaned, finished = (datetime.fromisoformat(value) for value in (
+        run["started_at"], live["reconciled_at"], live["cleanup_checked_at"], run["finished_at"],
+    ))
+    publications = [row for row in run["historical_publications"] if row["dataset"][:3] == ["contract", "si", "SI2612"]]
+    if (
+        status["schema_version"] != 3 or status["current_run"] is not None or status["last_failure"] is not None
+        or run["status"] != "passed" or run["attempts"] != 1 or run["error_code"] is not None
+        or run["trading_day"] != day.isoformat() or status["last_successful_trading_day"] != run["trading_day"]
+        or live["code_commit"] != code or live["run_started_at"] != run["started_at"]
+        or live["attempt"] != run["attempts"] or live["trading_day"] != run["trading_day"]
+        or not live["rank1_matches_snapshot"] or live["snapshot_sha256"] != live["formal_rank1_sha256"]
+        or not live["cleanup_verified"] or live["remaining_bar_keys"] != 0 or live["subscription_present"]
+        or live["canonical_live_exclusion"] != "historical_publications_recorded"
+        or not started <= reconciled <= cleaned <= finished <= bound < cutoff or bound > now
+        or not {"1d", "1m"} <= {row["dataset"][3] for row in publications
+                                if row["provenance"]["input_source"] == "rqdata"}
+    ):
+        raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
+    receipt = LegacyDailyReadback(digest({"trading_day": day.isoformat(), "code_revision": code, "archive": expected}))
+    return receipt, publications, bound, expected
+
+
 def _partitions_for(publications, dataset: DatasetKey, day: date):
     key = dataset.as_tuple()
     # The archive readback checks the final registered pointer for each month.
@@ -243,6 +294,7 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
                         proofs[row.trading_day] = PublishedSignalBar(
                             bar, bound, receipt.identity, archive, partition, source, days, proof_scope=scope,
                             maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
+                            legacy_daily_readback=isinstance(receipt, LegacyDailyReadback),
                         )
                         del unmatched[row.trading_day]
             if not unmatched:
@@ -284,6 +336,18 @@ def read_signal_publications(
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", day) from exc
                 receipts.setdefault(day, []).append(reviewed)
+        if frequency == "1d" and contract == "SI2612" and (daily_paths := os.getenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS")):
+            paths = json.loads(daily_paths)
+            if not isinstance(paths, dict):
+                raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", since)
+            for day in _SI2612_LEGACY_DAILY_READBACKS:
+                if day not in expected or day.isoformat() not in paths:
+                    continue
+                try:
+                    reviewed = _reviewed_legacy_daily_readback(Path(paths[day.isoformat()]), day, now)
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", day) from exc
+                receipts.setdefault(day, []).append(reviewed)
         if missing := next((day for day in evaluation if not receipts.get(day)), None):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
         selected = BarFrequency(frequency)
@@ -323,6 +387,7 @@ def read_signal_publications(
                     matched = PublishedSignalBar(
                         bar, bound, receipt.identity, archive, name.split(".")[1], source, days,
                         maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
+                        legacy_daily_readback=isinstance(receipt, LegacyDailyReadback),
                     )
                     break
             if matched:

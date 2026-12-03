@@ -133,6 +133,8 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("SR2701", date(2026, 12, 1), "0.06", "0.06"),
     ("SI2612", date(2026, 10, 23), "0.1", "0.1"),
     ("SI2612", date(2026, 10, 26), "0.1", "0.1"),
+    ("SI2612", date(2026, 11, 2), "0.1", "0.1"),
+    ("SI2612", date(2026, 11, 3), "0.1", "0.1"),
     ("SI2701", date(2026, 10, 28), "0.1", "0.1"),
     ("SI2701", date(2026, 12, 1), "0.1", "0.1"),
     ("LC2605", date(2025, 11, 21), "0.11", "0.14"),
@@ -234,7 +236,7 @@ def test_zhengzhou_dated_terms_keep_order_limits_and_close_today_fees(contract, 
 
 
 def test_industrial_silicon_fee_and_market_order_bounds_are_not_the_daily_open_limit():
-    day = date(2026, 10, 26)
+    day = date(2026, 11, 3)
     costs = plus_costs.DatedCosts.load(None, "SI2612", (day,))
     row = costs.rows[day]
     assert row["max_order_quantity"] == "10000.0"
@@ -242,7 +244,7 @@ def test_industrial_silicon_fee_and_market_order_bounds_are_not_the_daily_open_l
     assert row["open_commission"] == row["close_commission"] == "0.0001"
     assert row["close_commission_today"] == "0.0"
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
-        plus_costs.DatedCosts.load(None, "SI2612", (date(2026, 10, 27),))
+        plus_costs.DatedCosts.load(None, "SI2612", (date(2026, 11, 4),))
 
 
 @pytest.mark.parametrize(("contract", "day", "market_limit", "day_limit", "fee"), [
