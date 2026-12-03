@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from datetime import date, timedelta
+from datetime import date
 from hashlib import sha256
 import json
 import math
@@ -14,7 +14,7 @@ import zlib
 from pydantic import AwareDatetime, Field, JsonValue, ValidationError, model_validator
 
 from .contracts import Contract, Identity, Input, Note, Product
-from .store import JournalError, JournalStore, encode
+from .store import period_end, JournalError, JournalStore, encode
 
 PNG_LIMIT = 6 * 1024 * 1024
 METADATA_LIMIT = 1024 * 1024
@@ -177,7 +177,7 @@ def write_observation(store: JournalStore, observation_id: UUID, key: UUID, capt
 
 
 def list_observations(store: JournalStore, period: str, anchor: date, offset: int):
-    end = anchor + timedelta(days=6) if period == "week" else anchor
+    end = period_end(period, anchor)
     rows = store.many("""
         SELECT id, trading_day, left(note,180) AS note, recorded_at, snapshot->>'product' AS product,
             snapshot->>'physical_contract' AS physical_contract, snapshot->>'captured_at' AS captured_at,

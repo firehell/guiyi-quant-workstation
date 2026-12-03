@@ -192,12 +192,11 @@ def history(index: int | None = Query(default=None, ge=0)):
         raise HTTPException(503, detail={"code": "PORTFOLIO_HISTORY_UNAVAILABLE"}) from None
 
 
-def read_committed_fills(trading_day, contract: str, run_id: str | None, native_id: str | None):
-    """Bound one physical contract in a retained continuous Paper Run."""
+def _read_committed_execution(run_id, *columns):
     if run_id is None:
         active = read_registration(ACTIVE_PORTFOLIO)
         if active is None:
-            return None, False, []
+            return None, None
         run_id = active["run_id"]
     store = ModelStore(read_private_settings_content(DB_PATH).decode())
     try:
@@ -206,21 +205,46 @@ def read_committed_fills(trading_day, contract: str, run_id: str | None, native_
         ) as connection:
             row = connection.execute(
                 select(runs.c.identity, runs.c.sequence, runs.c.state["kind"], runs.c.state["sequence"],
-                       runs.c.state["result"]["policy"], runs.c.state["result"]["daily"][trading_day.isoformat()],
-                       runs.c.state["result"]["accounts"][contract]["fills"])
-                .where(runs.c.run_id == run_id)
+                       runs.c.state["result"]["policy"], *columns).where(runs.c.run_id == run_id)
             ).one_or_none()
         if row is None:
             raise LookupError("PORTFOLIO_RUN_NOT_FOUND")
-        identity, sequence, kind, state_sequence, policy, daily, fills = row
+        identity, sequence, kind, state_sequence, policy, *values = row
         if (identity["kind"] not in (KIND, LEGACY_KIND) or kind != identity["kind"]
                 or sequence != state_sequence or policy != identity["policy"]
                 or verified_scope(policy) != EXPANDED_PORTFOLIO_PRODUCTS):
             raise ValueError("PORTFOLIO_SNAPSHOT_INVALID")
-        return run_id, daily is not None, [fill for fill in (fills or []) if fill["trading_day"] == trading_day.isoformat()
-                        and (native_id is None or fill["fill_id"] == native_id)]
+        return run_id, values
     finally:
         store.engine.dispose()
+
+
+def read_committed_fills(trading_day, contract: str, run_id: str | None, native_id: str | None):
+    """Bound one physical contract in a retained continuous Paper Run."""
+    result = runs.c.state["result"]
+    scope, values = _read_committed_execution(
+        run_id, result["daily"][trading_day.isoformat()], result["accounts"][contract]["fills"],
+    )
+    if values is None:
+        return scope, False, []
+    daily, fills = values
+    return scope, daily is not None, [fill for fill in (fills or []) if fill["trading_day"] == trading_day.isoformat()
+                                    and (native_id is None or fill["fill_id"] == native_id)]
+
+
+def read_execution_days(start, end, run_id):
+    result = runs.c.state["result"]
+    scope, values = _read_committed_execution(run_id, result["daily"], result["accounts"])
+    if values is None:
+        return scope, {}
+    daily, accounts = values
+    days = {day: [] for day in daily if start <= day <= end}
+    for account in accounts.values():
+        for fill in account["fills"]:
+            day = fill["trading_day"]
+            if day in days:
+                days[day].append(fill)
+    return scope, days
 
 
 @router.get("/runs/{run_id}/commits/{sequence}")

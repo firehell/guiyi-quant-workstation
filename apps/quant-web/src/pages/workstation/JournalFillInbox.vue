@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { readFillInbox, type CalendarSource, type FillInbox } from '@/api/tradeJournal'
+import { formatBeijingInstant } from '@/utils/marketDisplay'
+
+const props = defineProps<{ day: string }>()
+const route = useRoute()
+const router = useRouter()
+const source = ref<CalendarSource>('SUBING_PAPER')
+const scope = ref('')
+const response = shallowRef<FillInbox>()
+const loading = ref(false)
+const message = ref('')
+const retry = ref(0)
+const statuses: Record<string, string> = {
+  VERIFIED_EMPTY: '当前已采集的账户记录中无成交。', NO_EVIDENCE: '该交易日缺少可核验证据。',
+  UNAVAILABLE: '成交来源暂时无法读取。', NOT_CONFIGURED: '该来源尚未配置。', SCOPE_REQUIRED: '请选择账户。',
+}
+watch([() => props.day, source, scope, retry], async (_, __, cleanup) => {
+  const abort = new AbortController()
+  cleanup(() => abort.abort())
+  response.value = undefined
+  message.value = ''
+  loading.value = !!props.day
+  if (!props.day) return
+  try {
+    const value = await readFillInbox(props.day, source.value, scope.value, abort.signal)
+    if (abort.signal.aborted) return
+    response.value = value
+    message.value = statuses[value.status] ?? ''
+  } catch {
+    if (!abort.signal.aborted) message.value = '成交读取失败。'
+  } finally {
+    if (!abort.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+function archive(fill: FillInbox['items'][number]) {
+  void router.push({ query: { ...route.query, archiveSource: source.value, archiveScope: response.value?.scope,
+    archiveId: fill.native_id, archiveContract: fill.contract, archiveDirection: fill.direction } })
+}
+</script>
+
+<template>
+  <div class="inbox">
+    <div class="controls">
+      <label>来源 <select v-model="source" @change="scope = ''"><option value="SUBING_PAPER">苏冰共享 Paper</option><option value="SIMNOW">SimNow</option></select></label>
+      <label v-if="response?.scopes.length">账户 <select :value="response?.scope ?? ''" @change="scope = ($event.target as HTMLSelectElement).value">
+        <option v-if="!response.scope" value="">请选择</option><option v-for="id in response.scopes" :key="id" :value="id">{{ id }}</option>
+      </select></label>
+      <small>实盘待接入</small>
+    </div>
+    <p v-if="loading" role="status">正在读取原生成交…</p>
+    <p v-else-if="message">{{ message }} <button @click="retry++">刷新</button></p>
+    <article v-for="fill in response?.items" :key="fill.native_id">
+      <div><strong>{{ fill.contract }}</strong> · {{ fill.direction === 'LONG' ? '多' : '空' }} · {{ fill.quantity }} 手 · {{ fill.price ?? '价格未提供' }}
+        <small>{{ formatBeijingInstant(fill.occurred_at) }} · {{ fill.action }}</small>
+      </div>
+      <RouterLink v-if="fill.case_id" :to="{ name: 'trade-journal', params: { caseId: fill.case_id }, query: route.query }">查看归档案例</RouterLink>
+      <button v-else @click="archive(fill)">建案例并归案</button>
+    </article>
+    <p v-if="response?.items.some(row => !row.case_id)">同一案例继续添加多笔成交，可在案例的「成交记录」查询并关联。</p>
+  </div>
+</template>
+
+<style scoped>
+.controls, article { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+article { justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--gy-border); }
+article small { display: block; }
+p, small { color: var(--gy-text-secondary); }
+button, select { border: 1px solid var(--gy-border-strong); background: var(--gy-bg-panel-strong); color: var(--gy-text-primary); border-radius: var(--gy-radius-md); padding: 5px 9px; }
+button { cursor: pointer; }
+a { color: var(--gy-link); }
+</style>

@@ -538,3 +538,49 @@ def test_chart_observation_link_existing_plan_version_and_same_contract_case(cli
         assert conn.scalar(text("SELECT count(*) FROM trade_journal_events")) == 0
         with Operations.context(MigrationContext.configure(conn)), pytest.raises(DBAPIError, match="LINKS_NOT_EMPTY"), conn.begin_nested():
             migration.downgrade()
+
+
+@pytest.mark.isolated_postgresql
+def test_calendar_monthly_review_and_library_preserve_old_records(client, owner, monkeypatch):
+    from app.api import subing_portfolio
+
+    case_id = create(client)
+    initial = {"expected_version": 0, "missed": "旧周复盘", "case_ids": [case_id]}
+    assert put(client, "/summaries/week/2026-11-30", initial).status_code == 200
+    engine, schema = owner
+    path = API_ROOT / "alembic/versions/20261203_0062_trade_journal_review.py"
+    spec = importlib.util.spec_from_file_location("journal_review", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f'SET LOCAL search_path TO "{schema}"')
+        observation_path = API_ROOT / "alembic/versions/20261128_0059_trade_journal_observations.py"
+        observation_spec = importlib.util.spec_from_file_location("journal_observations", observation_path)
+        observations = importlib.util.module_from_spec(observation_spec)
+        observation_spec.loader.exec_module(observations)
+        migration.op = observations.op = Operations(MigrationContext.configure(conn))
+        observations.upgrade()
+        migration.upgrade()
+
+    month = "2026-11-01"
+    assert put(client, f"/summaries/month/{month}", initial | {"missed": "月复盘"}).status_code == 200
+    assert client.get(BASE, params={"period": "month", "anchor": month}).json()["summary"]["content"]["missed"] == "月复盘"
+    assert client.get(BASE, params={"period": "week", "anchor": DAY}).json()["summary"]["content"]["missed"] == "旧周复盘"
+    assert put(client, "/summaries/month/2026-11-02", initial).status_code == 422
+
+    origin = {"expected_version": 0, "kind": "RULE", "title": "回抽确认", "note": "先看收盘", "case_id": case_id}
+    assert put(client, f"/library/{uuid4()}", origin).status_code == 200
+    assert client.get(BASE + "/library").json()["entries"][0]["case_id"] == case_id
+
+    fills = [{"fill_id": "unfiled-open", "action": "OPEN", "fee": "12"},
+             {"fill_id": "unfiled-close", "action": "CLOSE", "fee": "12", "gross_realized": "720"}]
+    monkeypatch.setattr(subing_portfolio, "read_execution_days", lambda *_: ("paper-run", {DAY: fills, "2026-11-27": []}))
+    result = client.get(BASE + "/calendar", params={"month": month, "source": "SUBING_PAPER"})
+    assert result.status_code == 200, result.text
+    assert result.json()["days"][DAY] == {"status": "AVAILABLE", "fills": 2, "net": "696"}
+    assert result.json()["days"]["2026-11-27"] == {"status": "OBSERVED_EMPTY", "fills": 0, "net": None}
+    assert "2026-11-26" not in result.json()["days"]
+    assert result.json()["cases"] == []
+    fills[1]["fee"] = None
+    result = client.get(BASE + "/calendar", params={"month": month, "source": "SUBING_PAPER"})
+    assert result.json()["days"][DAY] == {"status": "PNL_UNAVAILABLE", "fills": 2, "net": None}

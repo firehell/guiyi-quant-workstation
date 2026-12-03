@@ -192,6 +192,7 @@ def canonical_market_bars_page(
     limit: int = Query(default=1200, ge=1, le=2000),
     contract: str | None = Query(default=None),
     session: Session = Depends(get_db),
+    inclusive_before: bool = Query(False),
 ) -> MarketBarsPageResponse:
     try:
         request = SeriesPageQuery(
@@ -206,7 +207,13 @@ def canonical_market_bars_page(
             ),
             limit=limit,
         )
-        result = build_market_data_service(session).query_page(request)
+        service = build_market_data_service(session)
+        if inclusive_before:
+            if request.series_kind is not SeriesKind.CONTRACT or request.before is None:
+                raise MarketDataError("INCLUSIVE_PAGE_PHYSICAL_REQUIRED")
+            result = service.query_page_inclusive(request)
+        else:
+            result = service.query_page(request)
     except ContractError as exc:
         raise HTTPException(
             status_code=422,
