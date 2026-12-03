@@ -128,14 +128,15 @@ class Newow:
                 return projection(EVIDENCE, "UNVERIFIED", diagnostic="REFERENCE_SNAPSHOT_CHANGED")
             chart = present_saved_chart(
                 self.reader, result["stream_id"], snapshot=trades["snapshot"],
-                bar_from=result["cutoff"] - timedelta(days=7), bar_through=result["cutoff"], **window,
+                bar_from=result["cutoff"] - timedelta(days=7), bar_through=result["cutoff"],
+                include_closed_trades=False, **window,
             )
         except QueryConflict as error:
             return projection(EVIDENCE, "UNAVAILABLE", diagnostic=error.code)
         return projection(
             EVIDENCE, status, source_as_of=result["computed_at"], result=result,
             action_trading_day=through, trade_cutoff=result["cutoff"],
-            presentation_status=chart["main_status"],
+            presentation_status=chart["main_status"], chart_frames=chart["frames"],
             actions=[item for frame in chart["frames"] for item in frame["actions"]][-8:],
             hints=[item for frame in chart["frames"] for item in frame["hints"]][-8:],
             reference_trades=trades["items"], trade_snapshot=trades["snapshot"],

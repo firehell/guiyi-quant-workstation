@@ -80,7 +80,7 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有' }
+const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有', bd: 'BD 双仓趋势' }
 const paperVerified = computed(() => subing.status.value === 'ready' && subingAccount.value.verified)
 const paperAt = computed(() => latest(model.value?.products.flatMap(product =>
   product.accounts.map(account => account.valuation_at)) ?? []))

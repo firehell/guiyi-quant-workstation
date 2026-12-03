@@ -21,6 +21,13 @@ watch(() => props.query, async (query, _, onCleanup) => {
     if (typeof value !== 'string' || !value) { issue.value = '参考交易定位信息不完整'; return }
     params[key] = value
   }
+  for (const [key, field] of Object.entries({ since: 'ref_since', cursor: 'ref_cursor' })) {
+    const value = query[field]
+    if (value !== undefined) {
+      if (typeof value !== 'string' || !value) { issue.value = '参考交易定位信息不完整'; return }
+      params[key] = value
+    }
+  }
   try {
     const value = await readTradeEndpoint(params, controller.signal)
     if (!controller.signal.aborted) proof.value = value

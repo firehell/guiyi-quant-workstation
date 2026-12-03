@@ -1,5 +1,6 @@
 """Read the single existing SuBing Paper snapshot and its replay registration."""
 
+from decimal import Decimal, DecimalException
 from pathlib import Path
 import re
 
@@ -79,6 +80,43 @@ def history():
         return projection(HISTORY_SOURCE, "UNAVAILABLE", diagnostic="PORTFOLIO_HISTORY_UNAVAILABLE")
 
 
+def performance(account, products):
+    """Summarize the existing committed Paper valuations for this Run."""
+    unproven = set(account.get("valuation_unproven") or [])
+    days = account.get("daily") or {}
+    try:
+        equity = [(day, Decimal(str(row["equity"]))) for day, row in sorted(days.items())]
+        initial = Decimal(str(days[equity[0][0]]["day_start"])) if equity else None
+        if initial is not None and (not initial.is_finite() or initial <= 0 or any(not value.is_finite() for _, value in equity)):
+            raise ValueError("PAPER_EQUITY_INVALID")
+    except (DecimalException, KeyError, TypeError, ValueError):
+        return {"status": "UNAVAILABLE", "diagnostic": "PAPER_EQUITY_INVALID"}
+    contributions = []
+    for row in products:
+        contracts = row["accounts"]
+        try:
+            values = [Decimal(str(contract["summary"]["net_pnl"])) for contract in contracts]
+            if any(not value.is_finite() for value in values) or any(c["contract"] in unproven for c in contracts):
+                raise ValueError("PAPER_PRODUCT_VALUATION_UNPROVEN")
+            net = str(sum(values, Decimal(0))) if values else None
+        except (DecimalException, KeyError, TypeError, ValueError):
+            net = None
+        contributions.append({"product": row["product"], "net_pnl": net})
+    if initial is None or unproven:
+        return {"status": "UNAVAILABLE", "diagnostic": "PAPER_VALUATION_UNPROVEN" if unproven else "PAPER_VALUATIONS_MISSING",
+                "contributions": contributions}
+    peak, drawdown = initial, Decimal(0)
+    for _, value in equity:
+        peak = max(peak, value)
+        drawdown = max(drawdown, (peak - value) / peak)
+    return {
+        "status": "AVAILABLE", "since": equity[0][0], "through": equity[-1][0],
+        "initial_equity": str(initial), "final_equity": str(equity[-1][1]),
+        "net_pnl": str(equity[-1][1] - initial), "max_drawdown_pct": str(drawdown * 100),
+        "valuation_days": len(equity), "recent_equity": [{"day": day, "equity": str(value)} for day, value in equity[-30:]],
+        "contributions": contributions,
+    }
+
 def evidence(data=None):
     replay = history()
     if data is None:
@@ -89,15 +127,16 @@ def evidence(data=None):
     if not data["run_id"]:
         return projection(SOURCE, "NOT_PUBLISHED", history=replay)
     account = data["account"]
+    products = [row for row in data["products"] if row["enabled"]]
     return projection(
         SOURCE, "PUBLISHED", source_as_of=data.get("observed_at"), runtime_status=data["status"],
         run_id=data["run_id"], sequence=data.get("sequence"), history=replay,
         account={key: account.get(key) for key in
                  ("cash", "equity", "margin", "valuation_unproven", "pending_exit_contracts")},
-        day_net=data.get("day_net"),
+        day_net=data.get("day_net"), performance=performance(account, products),
         products=[{"product": row["product"], "contracts": [
             {key: contract[key] for key in ("contract", "status", "valuation_at", "latest_decision")}
             | {"fills": contract["fills"][-3:]}
             for contract in row["accounts"]
-        ]} for row in data["products"] if row["enabled"]],
+        ]} for row in products],
     )
