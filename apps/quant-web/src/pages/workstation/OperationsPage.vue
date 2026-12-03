@@ -138,21 +138,46 @@ function contractChart(contract: string, frequency: '15m' | '30m', at?: string) 
 }
 
 interface Issue {
-  id: string; title: string; detail: string; to: RouteLocationRaw; fields: [string, string][]
+  id: string
+  title: string
+  detail: string
+  to: RouteLocationRaw
+  fields: [string, string][]
+  gaps?: MarketGap[]
 }
+
+const marketGaps = computed(() => marketRows.value.filter(row => row.fact.state === 'lagging')
+  .sort((left, right) => (instant(left.fact.first_missing_bar_end) || Infinity)
+    - (instant(right.fact.first_missing_bar_end) || Infinity) || left.product.localeCompare(right.product))
+  .map(({ product, fact, to }) => ({
+    product,
+    contract: fact.contract,
+    firstMissing: fact.first_missing_bar_end,
+    expected: fact.expected_bar_end,
+    observed: fact.last_observed_bar_end,
+    waitingInputs: (model.value?.missing_observations ?? [])
+      .filter(([, symbol]) => symbol.toLowerCase() === product.toLowerCase()),
+    to,
+  })))
+type MarketGap = (typeof marketGaps.value)[number]
+
 const issues = computed<Issue[]>(() => {
   const result: Issue[] = []
-  for (const row of marketRows.value.filter(row => row.fact.state === 'lagging')) {
-    const { product, fact, to } = row
-    const affected = (model.value?.missing_observations ?? [])
-      .filter(([, symbol]) => symbol.toLowerCase() === product.toLowerCase())
-    result.push({ id: 'gap-' + product, title: `${fact.contract ?? product.toUpperCase()} 完成分钟落后`,
-      detail: `首缺 ${minuteStamp(fact.first_missing_bar_end)} · 应到 ${minuteStamp(fact.expected_bar_end)}`, to, fields: [
-        ['影响范围', `${fact.contract ?? product.toUpperCase()} · 1m`],
-        ['行情心跳', time(live.value?.last_heartbeat_at)], ['应到端点', time(fact.expected_bar_end)],
-        ['实际端点', time(fact.last_observed_bar_end)], ['首个缺失分钟', time(fact.first_missing_bar_end)],
-        ...(affected.length ? [['苏冰同品种待输入', affected.map(([at, , frequency]) => `${time(at)} · ${frequency}`).join('，')]] as [string, string][] : []),
-      ] })
+  const gaps = marketGaps.value
+  if (gaps.length) {
+    const caughtUp = gaps.filter(row => instant(row.observed) >= instant(row.expected)).length
+    const first = gaps.find(row => Number.isFinite(instant(row.firstMissing)))?.firstMissing
+    result.push({
+      id: 'market-coverage-gap',
+      title: '行情完成分钟缺口',
+      detail: `影响 ${gaps.length} 个品种${first ? ' · 最早首缺 ' + minuteStamp(first) : ''}`,
+      to: '/system#quality',
+      fields: [
+        ['行情心跳', time(live.value?.last_heartbeat_at)],
+        ['最新端点已到', `${caughtUp} / ${gaps.length} 个受影响品种`],
+      ],
+      gaps,
+    })
   }
   for (const row of componentRows(health.value).filter(row => needsAttention(row.status))) {
     if (row.key === 'live_market' && result.length && !row.diagnostic) continue
@@ -186,11 +211,6 @@ const issues = computed<Issue[]>(() => {
       fields: [['来源', row.fact?.source ?? '苏冰模型账本'], ['最近核验', time(row.at)], ['诊断', row.fact?.diagnostic ?? '—']] })
   }
   return result
-})
-const issuePreview = computed(() => {
-  const marketIssues = issues.value.filter(row => row.id.startsWith('gap-'))
-  const otherIssues = issues.value.filter(row => !row.id.startsWith('gap-'))
-  return [...marketIssues.slice(0, 1), ...otherIssues, ...marketIssues.slice(1)].slice(0, 3)
 })
 const taskRows = computed(() => {
   const current = archive.value?.current_run
@@ -293,7 +313,7 @@ function refresh() {
               </div>
               <small v-else>应到 {{ minuteStamp(fact.expected_bar_end) }} · 实际 {{ minuteStamp(fact.last_observed_bar_end) }} · 首缺 {{ minuteStamp(fact.first_missing_bar_end) }}</small>
               <small v-if="minutes.length" class="op-num">{{ hours(fact.last_observed_bar_end) }}</small>
-              <span class="op-status" :class="tone(fact.state)">{{ label(fact.state) }}</span>
+              <span class="op-status" :class="tone(fact.state)">{{ fact.state === 'lagging' && instant(fact.last_observed_bar_end) >= instant(fact.expected_bar_end) ? '有历史缺口' : label(fact.state) }}</span>
             </div>
           </template>
           <div class="op-track op-paper-track">
@@ -315,7 +335,7 @@ function refresh() {
           <RouterLink v-else :to="tab('tasks', 'exceptions')">查看全部 ›</RouterLink>
         </header>
         <p v-if="!issues.length" class="op-empty">{{ loading ? '正在核对数据来源…' : '本次读回未报告异常' }}</p>
-        <button v-for="row in view ? issues : issuePreview" :key="row.id" class="op-listrow" type="button" @click="openIssue(row)">
+        <button v-for="row in view ? issues : issues.slice(0, 3)" :key="row.id" class="op-listrow" type="button" @click="openIssue(row)">
           <span class="op-alert-icon" aria-hidden="true"><UiIcon name="bell" :size="17" /></span>
           <span><strong>{{ row.title }}</strong><small>{{ row.detail }}</small></span><span aria-hidden="true">›</span>
         </button>
@@ -457,7 +477,7 @@ function refresh() {
       </table></div>
     </section>
 
-    <dialog ref="drawer" class="op-drawer" aria-labelledby="operation-issue-title"
+    <dialog ref="drawer" class="op-drawer" :class="{ 'has-market-gaps': issue?.gaps }" aria-labelledby="operation-issue-title"
       @click.self="event => { if (event.clientX < (event.currentTarget as HTMLDialogElement).getBoundingClientRect().left) drawer?.close() }">
       <template v-if="issue">
         <header><h2 id="operation-issue-title">{{ issue.title }}</h2><button class="ws-button" type="button" autofocus @click="drawer?.close()">关闭</button></header>
@@ -466,6 +486,23 @@ function refresh() {
           <dl v-if="issue.fields.length">
             <div v-for="[field, value] in issue.fields" :key="field"><dt>{{ field }}</dt><dd>{{ value }}</dd></div>
           </dl>
+          <section v-if="issue.gaps" aria-labelledby="market-gap-detail">
+            <h3 id="market-gap-detail">受影响品种（{{ issue.gaps.length }}）</h3>
+            <article v-for="gap in issue.gaps" :key="gap.product" class="op-gap-detail">
+              <div class="op-gap-heading">
+                <h4>{{ gap.product.toUpperCase() }}<small v-if="gap.contract">{{ gap.contract }}</small></h4>
+                <RouterLink :to="gap.to" :aria-label="`诊断 ${gap.contract ?? gap.product.toUpperCase()}`">行情质量 ›</RouterLink>
+              </div>
+              <dl>
+                <div><dt>首个缺失分钟</dt><dd>{{ time(gap.firstMissing) }}</dd></div>
+                <div><dt>应到端点</dt><dd>{{ time(gap.expected) }}</dd></div>
+                <div><dt>实际端点</dt><dd>{{ time(gap.observed) }}</dd></div>
+                <div v-if="gap.waitingInputs.length"><dt>苏冰同品种待输入</dt>
+                  <dd v-for="[at, , frequency] in gap.waitingInputs" :key="at + frequency">{{ time(at) }} · {{ frequency }}</dd>
+                </div>
+              </dl>
+            </article>
+          </section>
           <RouterLink class="op-destination" :to="issue.to">查看原始诊断 ›</RouterLink>
         </div>
       </template>
@@ -567,6 +604,16 @@ small { display: block; }
   border-left: 1px solid var(--gy-border-strong);
   box-shadow: -12px 0 40px #0005;
 }
+.op-drawer.has-market-gaps { width: min(580px, 100%); }
+.op-drawer > header { position: sticky; top: 0; background: var(--gy-bg-overlay); }
+.op-drawer h3 { font-size: var(--gy-font-size-md); margin: 18px 0 8px; }
+.op-gap-detail { padding: 10px 12px; margin-bottom: 8px; background: var(--gy-bg-panel); border: 1px solid var(--gy-border); border-radius: var(--gy-radius-sm); }
+.op-gap-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.op-gap-heading h4 { margin: 0; }
+.op-gap-heading small { display: inline; margin-left: 8px; }
+.op-gap-detail dl { margin: 4px 0 0; }
+.op-drawer .op-gap-detail dl > div { padding: 4px 0; border: 0; }
+.op-gap-detail dd { grid-column: 2; }
 .op-drawer::backdrop { background: #050a11a8; }
 .op-drawer .op-body { padding: 18px; }
 .op-drawer dl > div { display: grid; grid-template-columns: 108px 1fr; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--gy-border); }
