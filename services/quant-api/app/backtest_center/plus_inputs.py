@@ -1,7 +1,7 @@
 """Read-only admission for the pinned Plus HDF5 futures bundle."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from hashlib import file_digest, sha256
@@ -121,6 +121,11 @@ class Day:
     settlement: Decimal
     previous_settlement: Decimal
     last_close: Decimal
+    minute_close: Decimal | None = None
+
+    @property
+    def pre_settlement_close(self) -> Decimal:
+        return self.last_close if self.minute_close is None else self.minute_close
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,6 +268,20 @@ def _minute(expected: datetime, session: Session, row, daily: Day) -> Minute:
                   finite(row["total_turnover"]), _volume(row["open_interest"]))
 
 
+def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows) -> None:
+    if last_minute_close == daily.last_close:
+        return
+    previous_close = finite(daily_row["prev_close"], positive=True)
+    # A no-trade day can carry the previous close in minutes and the previous
+    # settlement in D1 close. The current settlement keeps its own value.
+    if (daily.last_close != daily.previous_settlement or last_minute_close != previous_close
+            or _volume(daily_row["volume"]) or finite(daily_row["total_turnover"])
+            or any(_volume(row["volume"]) or finite(row["total_turnover"])
+                   or any(finite(row[field], positive=True) != previous_close
+                          for field in ("open", "high", "low", "close")) for row in minute_rows)):
+        raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+
+
 def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
     compatibility = engine_versions()
     try:
@@ -313,7 +332,6 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 daily_fact = _cash_day(day, daily_record)
                 if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
                     raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
-                days[day] = daily_fact
                 position = positions[day]
                 opening = int(index[position]["line_no"])
                 closing = int(index[position + 1]["line_no"]) if position + 1 < len(index) else len(values)
@@ -325,8 +343,9 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 for (session, stamp), row in zip(coverage, rows, strict=True):
                     minutes[stamp] = _minute(stamp, session, row, daily_fact)
-                if minutes[sessions[-1].end].close != daily_fact.last_close:
-                    raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+                final_minute_close = minutes[sessions[-1].end].close
+                _verify_dated_close(final_minute_close, daily_fact, daily_record, rows)
+                days[day] = replace(daily_fact, minute_close=final_minute_close)
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())

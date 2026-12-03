@@ -243,7 +243,7 @@ class NativeRollover(CheckedRun):
             if day in item.execution_day_set:
                 item.settle_signal_clock(clock)
         facts = leg.packet.days[day]
-        self.before_settlement, _ = leg.witness.account(self.account, day, facts.last_close,
+        self.before_settlement, _ = leg.witness.account(self.account, day, facts.pre_settlement_close,
                                                          leg.rates[day]["margin"], settled=False)
         for item in self.legs:
             if day in item.execution_day_set:

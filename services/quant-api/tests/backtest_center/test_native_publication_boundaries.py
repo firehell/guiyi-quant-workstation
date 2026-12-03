@@ -10,7 +10,7 @@ from app.backtest_center.contracts import BacktestSelection
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_plus import NativeRun, _input_identity, _published_payload
 from app.backtest_center.native_signal_bars import PUBLISHED_JOINT_WARMUP_POLICY, PublishedSignalBar, execution_days
-from app.backtest_center.plus_inputs import Minute, NativeConfig, Session, SHANGHAI
+from app.backtest_center.plus_inputs import Day, Minute, NativeConfig, Session, SHANGHAI
 from app.backtest_center.rollover_native import NativeRollover
 from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
 from guiyi_quant.newow.product_contracts import ActionKind, MainState
@@ -103,7 +103,7 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
     sessions = (day_session, night, next_day_session)
     minutes = {at: Minute(at, session, PRICE, PRICE, PRICE, PRICE, 1, PRICE, 3)
                for session in sessions for at in session.minute_ends()}
-    days = {day: SimpleNamespace(last_close=PRICE) for day in (FIRST, NEXT)}
+    days = {day: Day(day, PRICE + 10, PRICE - 10, PRICE, PRICE, PRICE) for day in (FIRST, NEXT)}
     packet = SimpleNamespace(sessions=sessions, days=days, minutes=minutes, dataset_revision="revision", slice_hash="input")
     run = NativeRun(packet, config, "run", lambda *_: None, None, None)
     run.owner = "owner"

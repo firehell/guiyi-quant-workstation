@@ -13,7 +13,7 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
 
     from app.backtest_center.errors import BacktestError
     from app.backtest_center.plus_inputs import (
-        BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _volume, finite,
+        BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _verify_dated_close, _volume, finite,
     )
 
     if (re.fullmatch(r"[A-Z]{1,8}[0-9]{3,4}", contract) is None
@@ -41,7 +41,8 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         stop = int(index[pos + 1]["line_no"]) if pos + 1 < len(index) else len(data)
         if not 0 <= start < stop <= len(data) or stop - start != len(ends):
             raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
-        for end, row in zip(ends, data[start:stop], strict=True):
+        minute_rows = data[start:stop]
+        for end, row in zip(ends, minute_rows, strict=True):
             _validate_minute_identity(end, day, row)
             o, h, low, close = (finite(row[field], positive=True) for field in ("open", "high", "low", "close"))
             if not facts.limit_down <= low <= min(o, close) <= max(o, close) <= h <= facts.limit_up:
@@ -49,8 +50,7 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
             _volume(row["volume"])
             _volume(row["open_interest"])
             finite(row["total_turnover"])
-        if close != facts.last_close:
-            raise BacktestError("PLUS_DAILY_MINUTE_CLOSE_MISMATCH")
+        _verify_dated_close(close, facts, day_rows[0], minute_rows)
     return len(ends)
 
 

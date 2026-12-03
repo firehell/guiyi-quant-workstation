@@ -273,7 +273,7 @@ class NativeRolloverTrial(CheckedRun):
         day = self.env.trading_dt.date()
         leg = self._account_leg()
         facts = leg.packet.days[day]
-        self.before_settlement, _ = leg.witness.account(self.account, day, facts.last_close,
+        self.before_settlement, _ = leg.witness.account(self.account, day, facts.pre_settlement_close,
                                                          leg.rates[day]["margin"], settled=False)
         for code, source in self.router.routes.items():
             source.begin_settlement(day, self.legs[code].instrument)

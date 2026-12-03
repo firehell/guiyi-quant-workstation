@@ -416,7 +416,7 @@ class BDRun(CheckedRun):
         if at.date() != day or at.time() < time(15):
             raise BacktestError("PLUS_NATIVE_SETTLEMENT_CLOCK_MISMATCH")
         key = "margin" if self.witness.side >= 0 else "short_margin"
-        self.pre_account, _ = self.witness.reconcile(self.account, day, facts.last_close, self.rates[day][key])
+        self.pre_account, _ = self.witness.reconcile(self.account, day, facts.pre_settlement_close, self.rates[day][key])
         if day == self.expiry and self.witness.lots:
             lots = self.witness.marked(at, facts.settlement)
             qty = self.witness.quantity()

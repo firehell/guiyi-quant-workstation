@@ -664,7 +664,7 @@ class NativeRun(CheckedRun):
         facts = self.packet.days[day]
         clock = local(self.env.calendar_dt)
         self.settle_signal_clock(clock)
-        self.pre_settlement_account, _ = self.witness.account(self.account, day, facts.last_close,
+        self.pre_settlement_account, _ = self.witness.account(self.account, day, facts.pre_settlement_close,
                                                               self.rates[day]["margin"], settled=False)
         if day == self.expiry and self.witness.open_fill is not None:
             if clock.date() != day or clock.time() < time(15):

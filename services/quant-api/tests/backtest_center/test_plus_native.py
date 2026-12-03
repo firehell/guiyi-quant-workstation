@@ -204,6 +204,30 @@ def test_zero_volume_or_limit_does_not_accept_inferred_fill():
                           commission_multiplier=DEC(1))
 
 
+def test_pre_settlement_marks_a_carried_position_at_the_last_native_minute():
+    daily = Day(JAN6, DEC(2800), DEC(2300), DEC(2510), DEC(2485), DEC(2485), minute_close=DEC(2501))
+    witness = AccountWitness(DEC(10000), "FU2603", 10)
+    witness.trade({"signal_id": "open", "modeled_fill_at": clock(JAN5, 9, 6).isoformat(),
+                   "native_trade_id": "1", "position_effect": "OPEN", "price": "2500"}, JAN5, DEC(2500), DEC(0))
+    witness.settlement_basis = DEC(2485)
+    position = SimpleNamespace(quantity=1, order_book_id="FU2603", direction=SimpleNamespace(name="LONG"),
+                               today_quantity=0, old_quantity=1, last_price=2501.0, avg_price=2485.0, equity=160.0)
+    run = NativeRun.__new__(NativeRun)
+    account = SimpleNamespace(get_positions=lambda: [position], cash=4848.0, total_value=10010.0,
+                              margin=5002.0, frozen_cash=0.0)
+    run.contract = "FU2603"
+    run.env = SimpleNamespace(trading_dt=clock(JAN6, 15), calendar_dt=clock(JAN6, 15),
+                              get_account=lambda _: account)
+    run.packet, run.witness = SimpleNamespace(days={JAN6: daily}), witness
+    run.rates, run.expiry = {JAN6: {"margin": DEC(".2")}}, date(2026, 3, 1)
+    run.settle_signal_clock = lambda _: None
+    run.cost_data_source = SimpleNamespace(begin_settlement=lambda *_: None)
+    run.instrument = None
+    run.pre_settlement(None)
+    assert run.pre_settlement_account["native_position"]["last_price"]["repr"] == "2501.0"
+    assert witness.settlement_basis == DEC(2485)
+
+
 def test_cost_mismatch_and_at_expiry_mark_never_look_like_a_closed_trade():
     witness = AccountWitness(DEC("10000"), "FU2603", 10)
     entry = {"signal_id": "open", "modeled_fill_at": clock(JAN5, 9, 6).isoformat(),
