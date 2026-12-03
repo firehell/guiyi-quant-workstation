@@ -1,13 +1,14 @@
 import type { RuntimeHealthResponse } from '../api/runtime.ts'
 
-export const systemOperationsVersion = 'system-operations-center/v0.1.0'
+export const systemOperationsVersion = 'system-operations-center/v0.2.0'
 
 const labels: Record<string, string> = {
   ok: '正常', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
   unverified: '待核验', unknown: '未知', not_due: '未到期', lagging: '滞后', stale: '已过期',
   passed: '通过', findings: '有质量问题', missed: '错过执行', stuck: '停滞', not_run: '尚未运行',
   running: '运行中', idle: '空闲', matched: '身份一致', mismatch: '身份不一致',
-  invalid: '身份异常', skipped_busy: '资源占用已跳过',
+  invalid: '身份异常', skipped: '已跳过', skipped_busy: '资源占用已跳过',
+  completed: '已完成', success: '成功', retained: '已留存', interrupted: '已中断',
 }
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'
