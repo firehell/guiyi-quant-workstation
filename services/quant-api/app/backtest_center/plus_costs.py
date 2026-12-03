@@ -19,8 +19,8 @@ ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_COSTS = {
-    "FU2701": ("fu2701-20261030-20261202", "7b6d6ced40e4a9481da71a2976c6a69df3a172613fd371795665d64208fc4fbc",
-               "shfe_fu2701_20261030_20261202_dated_terms_v1"),
+    "FU2701": ("fu2701-20261023-20261202", "23bee0ca85465f707e12484c0190556ef823a780c7bb9ef7a14e6fab8bfef2ac",
+               "shfe_fu2701_20261023_20261202_dated_terms_v2"),
     **dict.fromkeys(("RB2701", "RB2705", "HC2701", "HC2705"), (
         "rb-hc-20261030-20261202", "6db5b8549fa3eb179a9e27680f12bfc708f9831635fabda5371d7ea3b0996a46",
         "shfe_rb_hc_20261030_20261202_dated_terms_v1",

@@ -1,12 +1,13 @@
 """Freeze physical Canonical warmup and dated Market publication evidence."""
 
 from collections import defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from itertools import islice
 import json
 from math import ceil
+import os
 from pathlib import Path
 import re
 
@@ -23,14 +24,31 @@ from app.market_data.market_archive import RECEIPT_DIRECTORY, archive_receipt, f
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.storage import StorageError
 
+from .codec import digest
 from .native_signal_bars import (
     PUBLISHED_FREQUENCIES,
+    PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
     SignalPublicationBlocked,
     execution_minute_digest,
 )
+
+
+_FU_WEEKLY_READBACK_DAY = date(2026, 10, 23)
+_FU_WEEKLY_READBACK_NEXT_OPEN = datetime(2026, 10, 23, 13, tzinfo=UTC)
+_FU_WEEKLY_READBACK_FILES = {
+    "intent.json": "6b6a569202a9ecd4a9616cf1eb10870fc40684455b162a2388f97c55b66600e3",
+    "result.json": "fcc763ad445abdc406d0637ab87d0082dbd84224064812652f81a47a9ceb89cd",
+    "publications.json": "ad303fb5bc84c83bac69e011dd7f0ba2fc7c500824459e85a93887f2ff7ed339",
+    "verified.json": "3b491b3da44b77d60d2cf7d61793f2869f453340f77ab00ddd71b107c8bfddca",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class WeeklyMaintenanceReadback:
+    identity: str
 
 
 def expected_signal_periods(market, product: str, frequency: str, since: date, through: date):
@@ -59,7 +77,7 @@ def _exact_calendar(calendar, since, through):
     return rows
 
 
-def _verified_receipt(path: Path, *, now: datetime):
+def _observed_archive(path: Path):
     before = path.lstat()
     raw = _bytes(path)
     after = path.lstat()
@@ -67,13 +85,17 @@ def _verified_receipt(path: Path, *, now: datetime):
         after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns,
     ) or after.st_nlink != 1:
         raise ValueError("PLUS_SIGNAL_PUBLICATION_ARCHIVE_CHANGED")
-    status = public_after_market_status(json.loads(raw))
-    receipt = archive_receipt(status, now=now)
-    # The logical receipt identifier omits wall-clock times. Bound observed
-    # availability by the immutable byte snapshot and the file's latest change.
+    # Bound observed availability by the immutable snapshot's latest change.
     latest = max(after.st_mtime_ns, after.st_ctime_ns, ceil(getattr(after, "st_birthtime", 0) * 10**9))
     seconds, nanoseconds = divmod(latest, 10**9)
     bound = datetime.fromtimestamp(seconds, UTC) + timedelta(microseconds=(nanoseconds + 999) // 1000)
+    return raw, bound
+
+
+def _verified_receipt(path: Path, *, now: datetime):
+    raw, bound = _observed_archive(path)
+    status = public_after_market_status(json.loads(raw))
+    receipt = archive_receipt(status, now=now)
     if receipt is None or path.name != f"{receipt.identity}.json" or not receipt.finished_at <= bound <= now:
         raise ValueError("PLUS_SIGNAL_PUBLICATION_ARCHIVE_CLOCK_INVALID")
     return receipt, status["last_run"]["historical_publications"], bound, sha256(raw).hexdigest()
@@ -97,6 +119,45 @@ def _received_periods(root: Path, product: str, now: datetime):
         if product in receipt.revisions:
             receipts[receipt.trading_day].append((receipt, retained, bound, digest))
     return receipts
+
+
+def _reviewed_weekly_readback(root: Path, now: datetime):
+    if not root.is_absolute() or root.resolve(strict=True) != root:
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+    docs = {}
+    bounds = {}
+    for name, expected in _FU_WEEKLY_READBACK_FILES.items():
+        raw, bounds[name] = _observed_archive(root / name)
+        if sha256(raw).hexdigest() != expected:
+            raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+        docs[name] = json.loads(raw)
+    intent, result, publications, verified = (docs[name] for name in ("intent.json", "result.json", "publications.json", "verified.json"))
+    postplan = verified["postplan"]
+
+    def check_key(row):
+        return tuple(row["dataset"]), row["year"], row["month"]
+
+    checked = tuple(check_key(row) for row in postplan["scope_diagnostics"])
+    applied = tuple(check_key(row) for row in publications)
+    finished = datetime.fromisoformat(verified["at"])
+    bound = max(bounds.values())
+    if (
+        result["command"] != "data.contract-warmup" or result["status"] != "passed" or result["readonly"]
+        or result["provider"] != "rqdata" or result["contract"] != "FU2701" or result["frequency"] != "1w"
+        or result["effective_window"]["through"] != _FU_WEEKLY_READBACK_DAY.isoformat()
+        or intent["plan_sha256"] != result["plan_sha256"] or result["blocked"] or result["failed"]
+        or not len(applied) == len(set(applied)) == result["applied"] or set(applied) != set(checked)
+        or set(applied) != {check_key(row) for row in result["targets"]}
+        or verified["status"] != "EXACT_NATIVE_POSTPLAN_EMPTY" or not postplan["readonly"]
+        or postplan["contract"] != result["contract"] or postplan["effective_window"] != result["effective_window"]
+        or postplan["targets"] or any(row["planned"] or row["reason_codes"] for row in postplan["scope_diagnostics"])
+        or not datetime.fromisoformat(intent["at"]) < finished <= bound < _FU_WEEKLY_READBACK_NEXT_OPEN
+        or bound > now
+        or any(row["provenance"]["input_source"] != "rqdata" for row in publications)
+    ):
+        raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+    kind = WeeklyMaintenanceReadback(result["plan_sha256"])
+    return kind, publications, bound, digest(_FU_WEEKLY_READBACK_FILES)
 
 
 def _partitions_for(publications, dataset: DatasetKey, day: date):
@@ -145,7 +206,10 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
     )
     if joint is not None:
         record, partition = joint
-        candidates.append((record, PUBLISHED_JOINT_WARMUP_POLICY, partition))
+        if isinstance(record[0], WeeklyMaintenanceReadback):
+            candidates.append((record, PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY, None))
+        else:
+            candidates.append((record, PUBLISHED_JOINT_WARMUP_POLICY, partition))
     months = defaultdict(dict)
     for day, days in periods.items():
         bar = bars[day]
@@ -170,6 +234,7 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
                     if canonical_bar_source_sha256(row) == source:
                         proofs[row.trading_day] = PublishedSignalBar(
                             bar, bound, receipt.identity, archive, partition, source, days, proof_scope=scope,
+                            maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
                         )
                         del unmatched[row.trading_day]
             if not unmatched:
@@ -202,6 +267,13 @@ def read_signal_publications(
             if first_open.utcoffset() is None or first_open >= now:
                 raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", activation_start)
         receipts = _received_periods(archive_root or formal_archive_root(), product, now)
+        if (frequency == "1w" and contract == "FU2701" and _FU_WEEKLY_READBACK_DAY in expected
+                and (weekly_dir := os.getenv("GUIYI_BACKTEST_WEEKLY_READBACK_DIR"))):
+            try:
+                reviewed = _reviewed_weekly_readback(Path(weekly_dir), now)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", _FU_WEEKLY_READBACK_DAY) from exc
+            receipts.setdefault(_FU_WEEKLY_READBACK_DAY, []).append(reviewed)
         if missing := next((day for day in evaluation if not receipts.get(day)), None):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING", missing)
         selected = BarFrequency(frequency)
@@ -238,7 +310,10 @@ def read_signal_publications(
                     continue
                 matching = tuple(row for row in archived if row.trading_day == day and row.bar_end == bar.bar_end)
                 if len(matching) == 1 and canonical_bar_source_sha256(matching[0]) == source:
-                    matched = PublishedSignalBar(bar, bound, receipt.identity, archive, name.split(".")[1], source, days)
+                    matched = PublishedSignalBar(
+                        bar, bound, receipt.identity, archive, name.split(".")[1], source, days,
+                        maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
+                    )
                     break
             if matched:
                 if joint is None:

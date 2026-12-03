@@ -59,6 +59,7 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING: '缺少该交易日的预热 K 线凭证，无法确认它在首次策略评估时已可用。',
   PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID: '预热凭证的交易日或可用时间与回测起点不符。',
   PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID: '盘后归档或实际读回时点无法核验。',
+  PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID: '该交易日的历史周线维护回执或实际读回时间无法核验。',
   PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH: '盘后归档中的物理合约 K 线与当前行情目录不一致。',
   PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH: '盘后 K 线与原生执行分钟的物理合约行情无法对账。',
   PLUS_SIGNAL_EXECUTION_MINUTE_EVIDENCE_MISMATCH: '归档的物理分钟与回测所用的原生分钟不一致。',

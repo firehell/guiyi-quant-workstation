@@ -86,6 +86,8 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
 
 
 @pytest.mark.parametrize(("contract", "day", "during", "at_settlement"), [
+    ("FU2701", date(2026, 10, 23), "0.18", "0.18"),
+    ("FU2701", date(2026, 10, 26), "0.18", "0.18"),
     ("FU2701", date(2026, 11, 3), "0.18", "0.2"),
     ("RB2701", date(2026, 11, 30), "0.07", "0.1"),
     ("HC2705", date(2026, 12, 2), "0.07", "0.07"),

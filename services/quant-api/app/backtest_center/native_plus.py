@@ -281,6 +281,7 @@ class NativeRun(CheckedRun):
         frequency = config.signal_frequency
         self.publication_signals = frequency in PUBLISHED_FREQUENCIES
         self.daily_signal_execution_proofs: list[dict] = []
+        self.weekly_maintenance_signal_proofs: list[dict] = []
         self.signal_through = signal_through or config.end
         initial_session = next(session for session in packet.sessions if session.day >= config.start)
         if self.publication_signals:
@@ -293,6 +294,9 @@ class NativeRun(CheckedRun):
                 {"contract": self.contract, "signal_source": "rqdata_exchange_daily", "execution_source": "rqalpha_plus_1m",
                  **item.proof()}
                 for item in published.values() if item.execution_minutes is not None
+            ]
+            self.weekly_maintenance_signal_proofs = [
+                {"contract": self.contract, **item.proof()} for item in published.values() if item.maintenance_readback
             ]
             self.signal_warmup = tuple(item for item in published.values() if item.warmup_only)
             self.published = {stamp: item for stamp, item in published.items() if not item.warmup_only}
@@ -783,6 +787,8 @@ class NativeRun(CheckedRun):
                                     native_execution_minute_count=self.executed_minutes)
         if self.daily_signal_execution_proofs:
             output["report"]["daily_signal_execution_proofs"] = self.daily_signal_execution_proofs
+        if self.weekly_maintenance_signal_proofs:
+            output["report"]["weekly_maintenance_signal_proofs"] = self.weekly_maintenance_signal_proofs
         if self.continuation is not None:
             increment = self.continuation.public(self.packet)
             if self.executed_minutes != increment["executed_minutes"]:

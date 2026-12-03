@@ -16,8 +16,10 @@ from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
     EXECUTION_MINUTE_PROOF,
+    PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
+    WEEKLY_MAINTENANCE_READBACK,
     PublishedSignalBar,
     intraday_endpoints,
     next_published_open,
@@ -151,6 +153,35 @@ def test_deferred_warmup_must_match_the_same_first_evaluation_readback():
             published_schedule(packet, "1d", ({**warmup, **change}, evaluated),
                                evaluation.day, activation_start=evaluation.day)
         assert rejected.value.trading_day == prior.day
+
+
+def test_reviewed_weekly_batch_can_bind_different_month_partitions_at_the_same_observed_time():
+    prior_start = datetime(2026, 10, 30, 9, tzinfo=UTC)
+    evaluation_start = prior_start + timedelta(days=7)
+    prior, evaluation = (Session(start.date(), start, start + timedelta(minutes=2))
+                         for start in (prior_start, evaluation_start))
+    sessions = (prior, evaluation)
+    packet = SimpleNamespace(sessions=sessions, minutes={
+        at: Minute(at, session, *([Decimal(2000)] * 4), 1, Decimal(2000), 3)
+        for session in sessions for at in session.minute_ends()
+    })
+    observed = evaluation.end + timedelta(hours=1)
+    warmup = dated_proof(daily_bar(prior), observed, (prior.day,),
+                         readback_kind=WEEKLY_MAINTENANCE_READBACK,
+                         proof_scope=PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY)
+    evaluated = dated_proof(daily_bar(evaluation), observed, (evaluation.day,),
+                            readback_kind=WEEKLY_MAINTENANCE_READBACK, partition_sha256="d" * 64)
+    policy = {"activation_start": evaluation.day}
+    schedule = published_schedule(packet, "1w", (warmup, evaluated), evaluation.day, **policy)
+    assert schedule[prior.end].warmup_only and not schedule[evaluation.end].warmup_only
+    assert schedule[prior.end].partition_sha256 != schedule[evaluation.end].partition_sha256
+    for change in ({"receipt": "e" * 64}, {"archive_sha256": "e" * 64},
+                   {"available_at": (observed + timedelta(seconds=1)).isoformat()}):
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+            published_schedule(packet, "1w", (warmup, {**evaluated, **change}), evaluation.day, **policy)
+    evaluated.pop("readback_kind")
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+        published_schedule(packet, "1w", (warmup, evaluated), evaluation.day, **policy)
 
 
 def test_published_daily_signal_requires_both_receipt_time_and_matching_physical_bar():
