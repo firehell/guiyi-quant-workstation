@@ -65,6 +65,7 @@ export const diagnosticLabels: Record<string, string> = {
   BACKTEST_WEEKLY_NO_CLOSED_PERIOD: '所选评价区间没有一根已收盘周线可用于回测，请调整起止日期。',
   PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING: 'Plus 数据无法覆盖预热或评价窗口。',
   PLUS_COST_PROFILE_COVERAGE_MISSING: '该窗口超出已核验的逐日成本和结算覆盖。',
+  PLUS_ORDER_REPORT_FEE_UNVERIFIED: '无法核验该区间的委托和撤单次数是否符合零申报费档位。',
   PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE: '当前 Plus 本地数据缺少按交易日生效的手续费和保证金依据。',
   PLUS_DECIMAL_RECONCILIATION_FAILED: '原生成交或结算未通过 Decimal 对账。',
   STRATEGY_PARAMETERS_UNSUPPORTED: '当前研究 Profile 暂不接受自定义参数。',

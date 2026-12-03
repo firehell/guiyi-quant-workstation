@@ -30,6 +30,7 @@ GUIDED_PRODUCTS = {
     "ag": NativeProduct("白银 · AG", "SHFE", Decimal(1), 15, time(2, 30)),
     "sc": NativeProduct("原油 · SC", "INE", Decimal("0.1"), 1000, time(2, 30)),
     "ec": NativeProduct("集运欧线 · EC", "INE", Decimal("0.5"), 50, None),
+    "c": NativeProduct("玉米 · C", "DCE", Decimal(1), 10, time(23)),
     "ao": NativeProduct("氧化铝 · AO", "SHFE", Decimal(1), 20, time(1)),
     "pb": NativeProduct("铅 · PB", "SHFE", Decimal(5), 5, time(1)),
     "ss": NativeProduct("不锈钢 · SS", "SHFE", Decimal(5), 5, time(1)),

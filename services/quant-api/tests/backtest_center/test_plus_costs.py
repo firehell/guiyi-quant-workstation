@@ -108,6 +108,7 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("NI2701", date(2026, 12, 2), "0.12", "0.12"),
     ("AG2702", date(2026, 12, 2), "0.22", "0.22"),
     ("SS2701", date(2026, 12, 2), "0.1", "0.1"),
+    ("C2701", date(2026, 12, 1), "0.07", "0.07"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -128,6 +129,22 @@ def test_energy_exchange_costs_keep_ordinary_fee_and_close_today_tiers():
     row = costs.rows[day]
     assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == ("20.0", "20.0", "0.0")
     assert row["max_order_quantity"] == "500.0"
+
+
+def test_corn_fees_preserve_distinct_order_limits_and_report_budget():
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, "C2701", (day,))
+    row = costs.rows[day]
+    assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == ("1.2", "1.2", "1.2")
+    assert row["max_order_quantity"] == "8000.0"
+    assert row["exchange_market_order_max_quantity"] == "2000"
+    sources = json.loads(costs.path.read_bytes())["evidence"]
+    orders, reporting = sources["dce_market_order_quantity"], sources["dce_order_report_fee"]
+    assert reporting["exchange_document_copy"] in costs.evidence
+    with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
+        plus_costs._verify_dce_report_budget("C2701", (day,), orders, {**reporting, "zero_fee_max_daily_messages": 1034})
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, "C2701", (date(2026, 12, 2),))
 
 
 def test_separately_proven_market_order_bound_does_not_hide_provider_conflict():

@@ -45,6 +45,8 @@ REVIEWED_COSTS = {
                "ine_sc_20261030_20261201_dated_terms_v1"),
     "EC2701": ("ec-20261028-20261201", "045611869a195ba9401048f23e4c7ca662203d7cca53fcf9c23c8ae66a4ae490",
                "ine_ec_20261028_20261201_dated_terms_v1"),
+    "C2701": ("c2701-20261102-20261201", "2663abbf1e2c5d6ceb8ab06b1f76495f14904a296a5ed4597307eb85d1e07afa",
+              "dce_c2701_20261102_20261201_dated_terms_v1"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
         "ao-pb-ss-20261030-20261202", "c14d79660ed4bf5c0630b5daea5e6ef9aa4c7853ee4f57aa623cb72a1c384842",
         "shfe_ao_pb_ss_20261030_20261202_dated_terms_v1",
@@ -108,6 +110,27 @@ def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: 
                 and all(value.is_finite() and value >= 1 for value in maxima))
 
 
+def _verify_dce_report_budget(contract: str, days: tuple[date, ...], market_order: dict, reporting: dict) -> None:
+    from .plus_inputs import session_windows
+
+    continuous_minutes = sum(
+        ((closing.hour - opening.hour) * 60 + closing.minute - opening.minute) % (24 * 60)
+        for opening, closing in session_windows(contract)
+    )
+    # One submission and at most two cancellation calls per native minute.
+    # Each submission can open at most one lot, without any auction orders.
+    max_messages = 3 * continuous_minutes
+    first = date.fromisoformat(reporting["effective_from_trading_date"])
+    last = date.fromisoformat(reporting["valid_through_sample_trading_date"])
+    if (
+        not 0 < continuous_minutes <= min(reporting["modeled_max_native_minutes"], market_order["separate_daily_opening_limit"])
+        or max_messages > min(reporting["max_modeled_messages_per_contract_per_day"], reporting["zero_fee_max_daily_messages"])
+        or Decimal(reporting["zero_fee_cny_per_message"]) != 0
+        or any(not first <= day <= last for day in days)
+    ):
+        raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+
+
 @dataclass(frozen=True, slots=True)
 class DatedCosts:
     path: Path
@@ -141,13 +164,20 @@ class DatedCosts:
             if raw["source"] != SOURCE:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
             market_order = None
+            reporting = None
             if reviewed:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
                 exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
-                evidence = tuple(raw["evidence"][f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
-                if market_order := raw["evidence"].get(f"{exchange}_market_order_quantity"):
+                sources = raw["evidence"]
+                if exchange == "dce":
+                    reporting = sources["dce_order_report_fee"]
+                    evidence = (sources["dce_trade_fee_basis"]["exchange_notice_republication"],
+                                reporting["exchange_document_copy"])
+                else:
+                    evidence = tuple(sources[f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
+                if market_order := sources.get(f"{exchange}_market_order_quantity"):
                     evidence += (market_order["official_notice"],)
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
@@ -168,6 +198,8 @@ class DatedCosts:
                 raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
+            if reporting is not None:
+                _verify_dce_report_budget(contract, required, market_order, reporting)
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
