@@ -10,7 +10,9 @@ import os
 from pathlib import Path
 
 from app.services.newow_reference_mode import after_market_only, market_foundation_isolated
-from app.private_settings import PrivateSettingsError, load_private_readonly_settings
+from app.private_settings import (
+    PrivateSettingsError, load_private_readonly_settings, read_only_dependency_environment,
+)
 
 
 def prepare_home_projection():
@@ -106,9 +108,41 @@ def create_develop_app():
     return app
 
 
+def create_strategy_preview_app():
+    """Expose the strategy directory and archived trade endpoints without a worker lifespan."""
+    from fastapi import FastAPI
+
+    from app.api.reference_trading import router as reference_router
+    from app.api.strategy_center import router as strategies_router
+    from app.db.session import SessionLocal
+
+    app = FastAPI(title="Guiyi Strategy Center Develop")
+    app.state.market_foundation_reference_sessions = SessionLocal
+    app.include_router(strategies_router)
+    trade_endpoint = "/api/v1/reference-trading/newow/trade-endpoint"
+    app.router.routes.extend(route for route in reference_router.routes if route.path == trade_endpoint)
+    return app
+
+
+def run_strategy_preview(settings):
+    from sqlalchemy import text
+    import uvicorn
+
+    os.environ.update(read_only_dependency_environment(settings))
+    os.environ["GUIYI_MARKET_SOURCE"] = "rqdata_tick"
+
+    from app.db.session import engine
+
+    with engine.connect() as connection:
+        if connection.scalar(text("SHOW default_transaction_read_only")) != "on":
+            raise SystemExit("DEVELOP_STRATEGY_READ_ONLY_REQUIRED")
+    uvicorn.run(create_strategy_preview_app(), host="127.0.0.1", port=8004, lifespan="off")
+
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=('api', 'build'))
+    parser.add_argument('command', choices=('api', 'build', 'strategies'))
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
     if market_foundation_isolated():
@@ -124,6 +158,9 @@ def main():
             Path.home() / 'Library/Application Support/GuiyiQuant/project.env')
     except PrivateSettingsError:
         raise SystemExit('DEVELOP_PRIVATE_SETTINGS_UNAVAILABLE') from None
+    if args.command == 'strategies':
+        run_strategy_preview(settings)
+        return
     # Same dependency URL normalization as the existing local service launcher.
     redis_url = settings.get('REDIS_URL', '')
     if not redis_url or redis_url == 'redis://127.0.0.1:6379/0':

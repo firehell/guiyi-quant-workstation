@@ -4,6 +4,7 @@ import { CandlestickSeries, ColorType, createChart, createSeriesMarkers } from '
 import { getMarketBarsPage } from '@/api/market'
 import { getMarketAfterClosePresentation } from '@/api/referenceTrading'
 import { resolveChartTheme } from '@/styles/chartTheme'
+import type { MarketAfterCloseFrame } from '@/types/referenceTrading'
 import type { NewowFrequency } from '@/types/marketDetail'
 import { detailChartTime } from '@/utils/detailChartSession'
 import { historicalDisplayBar } from '@/utils/marketBarDisplay'
@@ -11,7 +12,7 @@ import { projectMarketReferenceChart } from '@/utils/newowMarketReference'
 
 const props = defineProps<{ source: {
   streamId: string; cutoff: string; through: string; snapshot: string
-  product: string; frequency: NewowFrequency; owner: string
+  product: string; frequency: NewowFrequency; owner: string; frames?: MarketAfterCloseFrame[]
 } }>()
 const emit = defineEmits<{ action: [point: Record<string, unknown>] }>()
 const host = ref<HTMLDivElement>()
@@ -31,10 +32,10 @@ watch([() => props.source, host], ([source, element], _, onCleanup) => {
     if (!element) return
     const end = Date.parse(source.cutoff)
     try {
-      const [archive, page] = await Promise.all([
-        getMarketAfterClosePresentation({ stream_id: source.streamId, cutoff: source.cutoff }, source.snapshot, {
+      const [frames, page] = await Promise.all([
+        source.frames ?? getMarketAfterClosePresentation({ stream_id: source.streamId, cutoff: source.cutoff }, source.snapshot, {
           since: source.through, through: source.through, from: new Date(end - 7 * 86400_000).toISOString(), to: source.cutoff,
-        }, { signal: controller.signal }),
+        }, { signal: controller.signal }).then(archive => archive.frames),
         getMarketBarsPage({ symbol: source.product, frequency: source.frequency, series_kind: 'actual_dominant',
           before: new Date(end + 1).toISOString(), limit: 64 }, controller.signal),
       ])
@@ -42,7 +43,7 @@ watch([() => props.source, host], ([source, element], _, onCleanup) => {
       if (page.request.symbol.toLowerCase() !== source.product || page.request.frequency !== source.frequency
         || page.request.series_kind !== 'actual_dominant') throw new Error('REFERENCE_INPUT_MISMATCH')
       const bars = page.bars.map(bar => historicalDisplayBar(page, bar))
-      const projection = projectMarketReferenceChart(archive.frames, bars, source.product, source.owner, source.frequency)
+      const projection = projectMarketReferenceChart(frames, bars, source.product, source.owner, source.frequency)
       if (!projection.matched.length) {
         note.value = '当前归档缺少可与行情对应的 K 线。'
         return

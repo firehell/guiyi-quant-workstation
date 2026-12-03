@@ -27,7 +27,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.2"
+    assert result["version"] == "0.1.3"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
@@ -102,6 +102,7 @@ def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monk
     assert read["current_publication"] == "NOT_PUBLISHED"
     assert read["result"] == result
     assert read["hints"] == [hint]
+    assert read["chart_frames"][0]["hints"] == [hint]
     assert read["trade_snapshot"] == "frozen"
     assert read["reference_trades"] == [{"reference_trade_id": "reference-original"}]
     assert read["dependencies"] == ("newow_trend", "newow_oscillation")
@@ -247,6 +248,7 @@ def test_newow_evidence_uses_committed_presentation_and_owner_identity(tmp_path,
     assert result["action_trading_day"] == day
     assert result["trade_cutoff"] == fixtures.AT
     assert result["actions"] == [action["value"]]
+    assert result["chart_frames"][0]["actions"] == [action["value"]]
     assert result["hints"] == [hint["value"]]
     assert result["reference_trades"][0]["public_reference_trade_id"] == "public-one"
 
@@ -286,3 +288,13 @@ def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
             assert client.get(url, params=params).json()["detail"]["code"] == "REFERENCE_TRADE_FRAME_UNVERIFIED"
     row["status"] = "ROLLOVER_INTERRUPTED"
     assert client.get(url, params=params).status_code == 409
+
+def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
+    from app.develop_preview import create_strategy_preview_app
+
+    with TestClient(create_strategy_preview_app()) as client:
+        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "bd_dual_tranche"
+        assert client.post(PREFIX).status_code == 405
+        assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 422
+        assert client.get("/api/v1/market/dominants").status_code == 404
+        assert client.get("/api/v1/backtests/runs").status_code == 404

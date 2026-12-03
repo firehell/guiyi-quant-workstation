@@ -11,6 +11,7 @@ import { previewInstant } from './src/utils/candidatePreviewInstant.ts'
 export default defineConfig(({ mode, command }) => {
   const apiProxyTarget = mode === 'develop' ? 'http://127.0.0.1:8002' : process.env.VITE_PROXY_API_TARGET || 'http://127.0.0.1:8000'
   const wsProxyTarget = mode === 'develop' ? 'ws://127.0.0.1:8002' : process.env.VITE_PROXY_WS_TARGET || apiProxyTarget.replace(/^http/, 'ws')
+  const strategyProxyTarget = mode === 'develop' ? process.env.VITE_STRATEGY_API_TARGET : undefined
   const candidate = mode === 'candidate-preview'
   const cutoff = process.env.GUIYI_PREVIEW_AS_OF || ''
   const defaultWeekly = candidate && process.env.GUIYI_PREVIEW_DEFAULT_WEEKLY === '1'
@@ -73,6 +74,10 @@ export default defineConfig(({ mode, command }) => {
       port: candidate ? candidatePreviewWebPort(candidateOrigin) : 5173,
       strictPort: candidate,
       proxy: candidate ? candidatePreviewProxy(candidateOrigin) : {
+        ...(strategyProxyTarget ? {
+          '^/api/v1/strategies(?:[/?]|$)': { target: strategyProxyTarget, changeOrigin: true },
+          '^/api/v1/reference-trading/newow/trade-endpoint(?:[?]|$)': { target: strategyProxyTarget, changeOrigin: true },
+        } : {}),
         '/api': {
           target: apiProxyTarget,
           changeOrigin: true,

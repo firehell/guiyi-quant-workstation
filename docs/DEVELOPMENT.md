@@ -109,6 +109,16 @@ owner 控制任务、架构与节奏，Codex 负责定位、实现、必要验�
 
 ### 独立 develop 首页联调
 
+只联调策略中心时，从 develop 根目录启动只读策略 API，再使用同一个 5175 工作站入口：
+
+```sh
+PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m app.develop_preview strategies
+# 在 apps/quant-web 启动 Web
+VITE_STRATEGY_API_TARGET=http://127.0.0.1:8004 pnpm dev:develop
+```
+
+这组代理只承接策略中心和归档参考交易端点。策略 API 复用本机归档及回测存储，启动时校验数据库连接为只读。
+
 在 develop checkout 的仓库根目录启动独立 API：
 
 ```sh

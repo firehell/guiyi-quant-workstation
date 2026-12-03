@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 
 @dataclass(frozen=True, slots=True)

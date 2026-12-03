@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NModal } from 'naive-ui'
 import StrategyReferencePreview from '@/components/workstation/StrategyReferencePreview.vue'
 import { NEWOW_FREQUENCIES, NEWOW_STRATEGIES } from '@/types/marketDetail'
+import type { MarketAfterCloseFrame } from '@/types/referenceTrading'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import {
   readStrategies, readStrategyDetail, readStrategyProjection, readStrategyRuntime,
@@ -91,7 +92,7 @@ function changeStrategy(event: Event) {
 }
 function changeScope(key: 'product' | 'frequency', event: Event) {
   const value = (event.target as HTMLSelectElement).value
-  void router.push({ query: { ...route.query, [key]: value, ...(key === 'frequency' ? { product: undefined } : {}) } })
+  void router.push({ query: { ...route.query, [key]: value, ...(key === 'frequency' ? { product: product.value || undefined } : {}) } })
 }
 const detail = shallowRef<StrategyDetail>()
 const detailError = ref(false)
@@ -263,7 +264,7 @@ const runtimeFacts = computed(() => [
 ].filter(([, value]) => value != null))
 const sourceGaps = computed(() => rows(asFacts(currentRuntime.value?.diagnostics).missing_observations))
 const trades = computed(() => rows(evidence.value?.reference_trades))
-const tradeStates: Record<string, string> = { OPEN: '持有中', CLOSED: '已关闭', ROLLOVER_INTERRUPTED: '换月中断', DATA_CONFLICT: '数据冲突' }
+const tradeStates: Record<string, string> = { OPEN: '持有中', CLOSED: '已关闭', ROLLOVER_INTERRUPTED: '换月中断', DATA_INTERRUPTED: '数据中断', OBSERVATION_INTERRUPTED: '观察中断' }
 const actionLabels: Record<string, string> = { BUILD: '建仓', HOLD: '持有', REDUCE: '减仓', CLEAR: '清仓', FLAT: '空仓' }
 const signals = computed(() => [
   ...rows(evidence.value?.actions).map(record => ({ kind: 'action' as const, record, time: record.bar_end })),
@@ -299,7 +300,8 @@ const graphSource = computed(() => {
   if (!period || !owner || !product.value || evidence.value?.presentation_status !== 'saved' ||
       typeof stream_id !== 'string' || typeof snapshot !== 'string' || typeof through !== 'string' ||
       typeof cutoff !== 'string' || !Number.isFinite(Date.parse(cutoff))) return
-  return { streamId: stream_id, cutoff, through, snapshot, product: product.value, frequency: period, owner }
+  return { streamId: stream_id, cutoff, through, snapshot, product: product.value, frequency: period, owner,
+    frames: Array.isArray(evidence.value.chart_frames) ? evidence.value.chart_frames as MarketAfterCloseFrame[] : undefined }
 })
 const validationKinds = ['回测', 'OOS', 'Walk-forward', 'Paper', 'Shadow']
 const dependencies = shallowRef<{ key: string; evidence?: StrategyProjection }[]>([])
