@@ -119,8 +119,14 @@ def create_strategy_preview_app():
     app = FastAPI(title="Guiyi Strategy Center Develop")
     app.state.market_foundation_reference_sessions = SessionLocal
     app.include_router(strategies_router)
-    trade_endpoint = "/api/v1/reference-trading/newow/trade-endpoint"
-    app.router.routes.extend(route for route in reference_router.routes if route.path == trade_endpoint)
+    reference_paths = {
+        "/newow/trade-endpoint", "/streams", "/streams/{stream_id}/trades",
+        "/streams/{stream_id}/signals", "/streams/{stream_id}/summary",
+    }
+    app.router.routes.extend(
+        route for route in reference_router.routes
+        if route.path.removeprefix(reference_router.prefix) in reference_paths and route.methods == {"GET"}
+    )
     return app
 
 

@@ -56,3 +56,34 @@ export const readStrategyDetail = (id: string, signal: AbortSignal) =>
 
 export const readStrategyProjection = (id: string, resource: 'bindings' | 'evidence', signal: AbortSignal, params?: Selection) =>
   request.get<unknown, StrategyProjection>(`/strategies/${encodeURIComponent(id)}/${resource}`, { signal, params })
+
+export interface StrategyCandidateReview {
+  review_id: string
+  strategy_id: string
+  experiment_id: string
+  member_id: string
+  reviewed_at: string
+  reviewer: string
+  decision: 'CONTINUE_RESEARCH' | 'REJECTED' | 'APPROVAL_RECORDED'
+  reason: string
+}
+
+export interface StrategyShadowEvidence {
+  strategy_id: string
+  evidence_id: string
+  run_id: string
+  formula_version: string
+  profile_id: string
+  source: string
+  source_sha256: string
+  since: string
+  through: string
+  recorded_at: string
+  outcome: 'OBSERVED' | 'INSUFFICIENT' | 'INTERRUPTED'
+  note: string
+}
+
+export const readStrategyResearchRecords = (id: string, signal: AbortSignal) =>
+  request.get<unknown, { source: string; reviews: StrategyCandidateReview[]; shadow: StrategyShadowEvidence[] }>(
+    `/strategies/${encodeURIComponent(id)}/research-records`, { signal },
+  )

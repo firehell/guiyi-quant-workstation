@@ -115,3 +115,14 @@ async def bindings(request: Request, strategy_id: str, product: Product = None, 
 @router.get("/{strategy_id}/evidence")
 async def evidence(request: Request, strategy_id: str, product: Product = None, frequency: Frequency = None):
     return await _resource(request, definition(strategy_id), product, frequency, "evidence")
+
+
+@router.get("/{strategy_id}/research-records")
+def research_records(strategy_id: str):
+    from app.strategy_center.research_records import read_records
+
+    strategy = definition(strategy_id)
+    try:
+        return {"source": "策略研究证据登记", **read_records(strategy.strategy_id)}
+    except ValueError:
+        raise HTTPException(503, detail={"code": "STRATEGY_RESEARCH_RECORDS_UNAVAILABLE"}) from None

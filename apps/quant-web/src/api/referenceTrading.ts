@@ -102,7 +102,7 @@ export async function getReferenceSummary(
 
 export async function getReferencePoints(
   streamId: string, kind: 'signals' | 'indicators', window: ReferenceWindow,
-  snapshot: string, options: ReferenceRequestOptions & { cursor?: string; limit?: number } = {},
+  snapshot: string | undefined, options: ReferenceRequestOptions & { cursor?: string; limit?: number } = {},
 ): Promise<ReferencePage<ReferencePoint>> {
   return transport(options)(`/reference-trading/streams/${encodeURIComponent(streamId)}/${kind}`, {
     params: { since: window.since, through: window.through, ...(window.cutoff ? { cutoff: window.cutoff } : {}), snapshot,

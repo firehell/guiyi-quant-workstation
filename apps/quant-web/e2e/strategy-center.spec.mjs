@@ -183,3 +183,104 @@ test('switching strategy during a pending read keeps only the selected source', 
     finish()
   }
 })
+
+test('history filters, pages and locates trades within the same archive snapshot', async ({ page }) => {
+  const strategy = fixtures[0]
+  const cutoff = '2026-11-20T07:00:00Z'
+  const since = '2026-11-01'
+  const through = '2026-11-20'
+  await page.route('**/api/v1/strategies**', async route => {
+    const [, , , , id, view] = new URL(route.request().url()).pathname.split('/')
+    if (!id) return route.fulfill({ json: { version: 'test', items: [strategy] } })
+    if (id === 'runtime') return route.fulfill({ json: { domains: {} } })
+    if (!view) return route.fulfill({ json: { strategy, source: '目录', capability: { '60m': ['jm'] } } })
+    if (view === 'bindings') return route.fulfill({ json: { source: '绑定', status: 'REGISTERED' } })
+    return route.fulfill({ json: { source: '归档', status: 'HISTORICAL_RESULT',
+      result: { stream_id: 'archive', since, through, cutoff, revision_id: 'v1', seq: 4 }, reference_trades: [] } })
+  })
+  const queries = []
+  await page.route('**/api/v1/reference-trading/streams/archive/**', route => {
+    const url = new URL(route.request().url())
+    const query = Object.fromEntries(url.searchParams)
+    queries.push(query)
+    const window = { since: query.since, through: query.through }
+    if (url.pathname.endsWith('/summary')) return route.fulfill({ json: {
+      snapshot: 'signed', closed_count: 5, open_count: 1, interrupted_count: 2,
+      win_rate_pct: '60', mean_return_pct: '2.5', sum_return_percentage_points: '12.5',
+    } })
+    const next = query.cursor === 'next'
+    return route.fulfill({ json: {
+      items: [{ reference_trade_id: next ? 'second-trade' : 'first-trade', status: 'CLOSED',
+        public_reference_trade_id: next ? '第二页交易' : '第一页交易', physical_contract: next ? 'JM2609' : 'JM2701',
+        entry_bar_end: cutoff, entry_trading_day: through, entry_action_id: 'action', entry_reference_price: '1500',
+        exit_bar_end: cutoff, exit_trading_day: through, exit_action_id: 'exit', exit_reference_price: '1510', reference_return: '0.66' }],
+      snapshot: 'signed', revision_id: 'v1', seq: 4, window, cutoff, next_cursor: next ? null : 'next',
+      coverage: { complete_window_proven: false },
+    } })
+  })
+  await page.goto('/strategies/newow_trend?tab=trades&product=jm&frequency=60m')
+  await page.getByRole('button', { name: '查阅历史归档' }).click()
+  await page.getByLabel('开始交易日').fill(since)
+  await page.getByLabel('结束交易日').fill(through)
+  await page.getByRole('button', { name: '查询归档' }).click()
+  await expect(page.getByText('第 1 页', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(page.getByText('第 2 页', { exact: true })).toBeVisible()
+  expect(queries.at(-1)).toMatchObject({ snapshot: 'signed', since, through, cursor: 'next' })
+  await page.getByRole('button', { name: '查看归档配对' }).click()
+  const endpoint = page.getByRole('link', { name: '查看建仓 K 线' })
+  await expect(endpoint).toHaveAttribute('href', /ref_trade=second-trade/)
+  await expect(endpoint).toHaveAttribute('href', /ref_since=2026-11-01/)
+  await expect(endpoint).toHaveAttribute('href', /ref_cursor=next/)
+  await page.keyboard.press('Escape')
+  await page.goto('/strategies/newow_trend?tab=detail&section=performance&product=jm&frequency=60m')
+  await page.getByLabel('开始交易日').fill(since)
+  await page.getByRole('button', { name: '查询归档' }).click()
+  await expect(page.getByText('12.50 pp')).toBeVisible()
+  expect(queries.at(-1)).toMatchObject({ snapshot: 'signed', since, through })
+})
+
+test('shows exact experimental members and separately registered research evidence', async ({ page }) => {
+  const strategy = fixtures[0]
+  const experimentId = 'a'.repeat(32)
+  const memberId = experimentId + ':0:comparison:2'
+  const stamp = '2026-11-20T09:00:00+08:00'
+  await page.route('**/api/v1/strategies**', async route => {
+    const [, , , , id, view] = new URL(route.request().url()).pathname.split('/')
+    if (!id) return route.fulfill({ json: { version: 'test', items: [strategy] } })
+    if (id === 'runtime') return route.fulfill({ json: { domains: {} } })
+    if (!view) return route.fulfill({ json: { strategy, source: '目录', capability: { '60m': ['jm'] } } })
+    if (view === 'research-records') return route.fulfill({ json: {
+      source: '记录登记',
+      reviews: [{ strategy_id: id, experiment_id: experimentId, member_id: memberId,
+        review_id: 'r1', reviewed_at: stamp, reviewer: 'owner', decision: 'CONTINUE_RESEARCH', reason: '继续独立窗口验证' }],
+      shadow: [{ strategy_id: id, evidence_id: 's1', run_id: 'shadow1', formula_version: 'v1', profile_id: 'p1',
+        source: '观察档案', source_sha256: 'b'.repeat(64), since: '2026-11-05', through: '2026-11-19',
+        recorded_at: stamp, outcome: 'INSUFFICIENT', note: '观察样本不足' }],
+    } })
+    return route.fulfill({ json: { source: '归档', status: 'NOT_PUBLISHED' } })
+  })
+  await page.route('**/api/v1/backtests/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/runs')) return route.fulfill({ json: { items: [], total: 0 } })
+    const overview = { experiment_id: experimentId, kind: 'comparison', status: 'SUCCEEDED', updated_at: stamp }
+    if (url.pathname.endsWith('/experiments')) return route.fulfill({ json: { items: [overview], total: 1 } })
+    return route.fulfill({ json: { ...overview, members: [
+      { member_id: memberId, phase: 'comparison', run_id: 'run1', status: 'SUCCEEDED',
+        research_config: { strategy_id: strategy.strategy_id, formula_version: 'v1', profile_id: 'p1',
+          product: 'jm', signal_frequency: '60m', start: '2026-11-01', end: '2026-11-20' } },
+      { member_id: 'unrelated', phase: 'comparison', status: 'SUCCEEDED', research_config: { strategy_id: 'different', product: 'rb' } },
+    ] } })
+  })
+  await page.goto('/strategies/newow_trend?tab=versions')
+  await page.getByRole('button', { name: '验证记录' }).click()
+  await expect(page.getByText(/证据不足 · 2026-11-05/)).toBeVisible()
+  await page.getByText(/证据不足 · 2026-11-05/).click()
+  await expect(page.getByText('观察样本不足', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '候选记录' }).click()
+  await page.getByText(/JM · 60m · 提交比较/).click()
+  await expect(page.getByRole('link', { name: '查看 Run' })).toHaveAttribute('href', /run1/)
+  await page.getByText(/继续研究 ·/).click()
+  await expect(page.getByText('继续独立窗口验证', { exact: true })).toBeVisible()
+  await expect(page.getByText('unrelated', { exact: true })).toHaveCount(0)
+})

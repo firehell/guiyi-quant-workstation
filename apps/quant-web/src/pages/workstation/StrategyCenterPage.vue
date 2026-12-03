@@ -1,16 +1,21 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import StrategyArchiveHistory from '@/components/workstation/strategy/StrategyArchiveHistory.vue'
+import StrategyLogicEvidence from '@/components/workstation/strategy/StrategyLogicEvidence.vue'
+import StrategyResearchRecords from '@/components/workstation/strategy/StrategyResearchRecords.vue'
+import StrategyVersionHistory from '@/components/workstation/strategy/StrategyVersionHistory.vue'
 import { NModal } from 'naive-ui'
 import StrategyReferencePreview from '@/components/workstation/StrategyReferencePreview.vue'
 import { NEWOW_FREQUENCIES, NEWOW_STRATEGIES } from '@/types/marketDetail'
-import type { MarketAfterCloseFrame } from '@/types/referenceTrading'
+import type { MarketAfterCloseFrame, MarketAfterCloseReference } from '@/types/referenceTrading'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import {
   readStrategies, readStrategyDetail, readStrategyProjection, readStrategyRuntime,
   type StrategyDefinition, type StrategyDetail, type StrategyDomain, type StrategyProjection, type VersionReference,
 } from '@/api/strategyCenter'
-import { formatBeijingInstant } from '@/utils/marketDisplay'
+import { isRecordingTradingDay } from '@/utils/newowRecording'
+import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
 
 const domains = [
   { id: 'newow', label: '牛哇', result: '参考交易' },
@@ -51,7 +56,8 @@ const activeTab = computed(() => Object.keys(tabs).find(key => key === route.que
   ?? (route.params.strategyId ? 'detail' : 'overview'))
 const section = computed(() => Object.keys(sections).find(key => key === route.query.section) as Section | undefined ?? 'summary')
 const view = computed(() => activeTab.value === 'detail' ? section.value : activeTab.value)
-const activeDialog = shallowRef<{ kind: 'action' | 'hint' | 'trade' | 'simulation'; record: Facts }>()
+type TradeArchive = { since: string; through: string; snapshot: string; cursor?: string }
+const activeDialog = shallowRef<{ kind: 'action' | 'hint' | 'trade' | 'simulation' | 'diagnostic'; record: Facts; archive?: TradeArchive }>()
 const dialogOpen = computed({ get: () => !!activeDialog.value, set: (value: boolean) => { if (!value) activeDialog.value = undefined } })
 function nameOf(item: StrategyDefinition) {
   if (item.domain === 'newow') return `牛哇${item.name}`
@@ -232,6 +238,8 @@ function at(value: unknown) { return formatBeijingInstant(typeof value === 'stri
 
 function tradeEndpointLink(record: Facts, leg: 'entry' | 'exit') {
   const source = asFacts(evidence.value?.result)
+  const archive = activeDialog.value?.archive
+  const snapshot = archive?.snapshot ?? evidence.value?.trade_snapshot
   const period = NEWOW_FREQUENCIES.find(value => value === frequency.value)
   const contract = record.physical_contract
   const end = record[leg + '_bar_end']
@@ -240,12 +248,12 @@ function tradeEndpointLink(record: Facts, leg: 'entry' | 'exit') {
     || typeof day !== 'string' || !record[leg + '_action_id'] || (leg === 'exit' && record.status !== 'CLOSED')
     || typeof record.reference_trade_id !== 'string' || typeof source.stream_id !== 'string'
     || typeof source.cutoff !== 'string' || typeof source.through !== 'string'
-    || typeof evidence.value?.trade_snapshot !== 'string') return undefined
+    || typeof snapshot !== 'string') return undefined
   const chart = workstationChartLink({ view: 'free', seriesKind: 'contract', symbol: product.value,
     contract, frequency: period, focusBarEnd: end })
   return { ...chart, query: { ...chart.query, ref_stream: source.stream_id, ref_trade: record.reference_trade_id,
-    ref_leg: leg, ref_through: source.through, ref_cutoff: source.cutoff, ref_snapshot: evidence.value.trade_snapshot,
-    ref_day: day } }
+    ref_leg: leg, ref_through: archive?.through ?? source.through, ref_cutoff: source.cutoff, ref_snapshot: snapshot,
+    ref_day: day, ref_since: archive?.since, ref_cursor: archive?.cursor } }
 }
 
 const runtimeFacts = computed(() => [
@@ -292,6 +300,14 @@ function referenceReturn(value: unknown) {
 }
 const evidenceTitle = computed(() => selected.value ? domainOf(selected.value).result : '')
 const resultSource = computed(() => asFacts(evidence.value?.result))
+const historySource = computed(() => {
+  const source = resultSource.value
+  if (selected.value?.domain !== 'newow' || typeof source.stream_id !== 'string' ||
+    typeof source.revision_id !== 'string' || typeof source.seq !== 'number' ||
+    !isRecordingTradingDay(source.since) || !isRecordingTradingDay(source.through) ||
+    typeof source.cutoff !== 'string' || !Number.isFinite(Date.parse(source.cutoff))) return
+  return source as unknown as MarketAfterCloseReference
+})
 const graphSource = computed(() => {
   const { stream_id, cutoff, through } = resultSource.value
   const snapshot = evidence.value?.trade_snapshot
@@ -303,7 +319,15 @@ const graphSource = computed(() => {
   return { streamId: stream_id, cutoff, through, snapshot, product: product.value, frequency: period, owner,
     frames: Array.isArray(evidence.value.chart_frames) ? evidence.value.chart_frames as MarketAfterCloseFrame[] : undefined }
 })
-const validationKinds = ['回测', 'OOS', 'Walk-forward', 'Paper', 'Shadow']
+const paperPerformance = computed(() => asFacts(evidence.value?.performance))
+function exactAmount(value: unknown) {
+  return formatDecimalText(typeof value === 'string' ? value : null, { grouping: true, maximumFractionDigits: 2 })
+}
+const versionStream = computed(() => {
+  const code = asFacts(bindings.value?.historical).strategy_code
+  return typeof code === 'string' && product.value && frequency.value
+    ? { code, product: product.value, frequency: frequency.value } : undefined
+})
 const dependencies = shallowRef<{ key: string; evidence?: StrategyProjection }[]>([])
 watch([() => selected.value?.strategy_id, selection, view, refreshEpoch], ([id, params, panel], _, onCleanup) => {
   const keys = selected.value?.dependencies ?? []
@@ -326,6 +350,12 @@ function dependencyName(key: string) {
   const item = items.value.find(value => value.strategy_id === key)
   return item ? nameOf(item) : key
 }
+function archiveFrames(value?: StrategyProjection) {
+  return Array.isArray(value?.chart_frames) ? value.chart_frames as MarketAfterCloseFrame[] : undefined
+}
+const dependencyFrames = computed(() => dependencies.value.map(input => ({
+  name: dependencyName(input.key), frames: archiveFrames(input.evidence),
+})))
 function latestAction(value?: StrategyProjection) {
   const action = rows(value?.actions).at(-1)
   return action ? `${signalName(action)} · ${at(action.bar_end)}` : value ? '该窗口无动作记录' : '正在读取'
@@ -425,13 +455,12 @@ function latestAction(value?: StrategyProjection) {
             <h3>{{ view === 'scope' ? '支持范围' : '策略逻辑' }}</h3>
             <p>{{ selected.description }}</p>
             <p v-if="detail.input_requirements?.length">输入要求 · {{ detail.input_requirements.join(' / ') }}</p>
+            <StrategyLogicEvidence v-if="view === 'logic' && selected.domain === 'newow'" :frames="archiveFrames(evidence)"
+              :inputs="dependencyFrames" @action="record => activeDialog = { kind: 'action', record }" />
             <p class="source">{{ detail.source }} <code v-if="detail.capability_version">{{ detail.capability_version }}</code></p>
             <p v-if="detail.status">{{ statusOf(detail as StrategyProjection) }} · {{ detail.diagnostic }}</p>
             <p v-else>{{ frequencies.join(' / ') }}</p>
-            <div v-if="selected.dependencies.length" class="result-grid">
-              <div v-for="input in dependencies" :key="input.key"><h4>{{ dependencyName(input.key) }}</h4><p>{{ statusOf(input.evidence) }} · {{ latestAction(input.evidence) }}</p></div>
-              <div><h4>融合结果</h4><p>{{ statusOf(evidence) }} · {{ latestAction(evidence) }}</p><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></div>
-            </div>
+            <p v-if="view === 'logic' && selected.dependencies.length"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
             <p v-if="selected.domain === 'bd'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
@@ -453,22 +482,20 @@ function latestAction(value?: StrategyProjection) {
               </template>
             </dl>
               <p v-else>暂无可读的公式、参数或政策版本。</p>
-              <p class="source">当前来源提供版本引用，历史修订及字段差异暂无可读记录。</p>
+              <StrategyVersionHistory :strategy="selected.strategy_id" :references="references"
+                :kinds="versionKinds" :stream="versionStream" />
             </template>
-            <div v-else-if="versionTab === 'validation'" class="table-scroll">
-              <table><thead><tr><th scope="col">证据类别</th><th scope="col">结果与来源</th></tr></thead><tbody>
-                <tr v-for="label in validationKinds" :key="label">
-                  <th scope="row">{{ label }}</th>
-                  <td>
-                    <RouterLink v-if="label === '回测' && selected.domain === 'bd' && typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看归档 Run</RouterLink>
-                    <RouterLink v-else-if="label === '回测'" :to="{ name: 'backtests', query: backtestQuery }">查看回测中心</RouterLink>
-                    <RouterLink v-else-if="label === 'Paper' && selected.domain === 'subing'" to="/research/subing-decision">查看共享模型运行</RouterLink>
-                    <span v-else>当前来源未提供验证记录</span>
-                  </td>
-                </tr>
-              </tbody></table>
-            </div>
-            <p v-else>当前策略目录暂无可读的候选版本或人工评审记录。</p>
+            <template v-else>
+              <StrategyResearchRecords :key="selected.strategy_id + versionTab" :strategy="selected.strategy_id" :view="versionTab" />
+              <div v-if="versionTab === 'validation'">
+                <h4>Paper 记录</h4>
+                <p v-if="selected.domain === 'subing' && typeof evidence?.run_id === 'string'">
+                  Paper Run <code>{{ evidence.run_id }}</code> · 序号 {{ text(evidence.sequence) }} · {{ at(evidence.source_as_of) }}
+                  <RouterLink to="/research/subing-decision">查看共享模型运行</RouterLink>
+                </p>
+                <p v-else>当前来源暂无 Paper 验证记录。</p>
+              </div>
+            </template>
           </section>
 
           <section v-if="view === 'runtime'">
@@ -502,6 +529,10 @@ function latestAction(value?: StrategyProjection) {
             <h3>{{ view === 'signals' ? '信号记录' : view === 'trades' ? '参考交易' : evidenceTitle }}</h3>
             <p>{{ statusOf(evidence) }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></p>
             <p v-if="evidence" class="source">{{ evidence.source }} · {{ at(evidence.source_as_of) }}</p>
+            <StrategyArchiveHistory v-if="historySource && (view === 'signals' || view === 'trades' || view === 'performance')"
+              :source="historySource" :mode="view" :states="tradeStates"
+              @signal="(kind, record) => activeDialog = { kind, record }"
+              @trade="(record, archive) => activeDialog = { kind: 'trade', record, archive }" />
             <template v-if="view === 'signals'">
               <label v-if="selected.domain === 'newow'" class="selection">记录类别
                 <select v-model="signalType"><option value="">全部</option><option value="action">策略动作</option><option value="hint">辅助提示</option></select>
@@ -576,6 +607,7 @@ function latestAction(value?: StrategyProjection) {
             </template>
             <template v-else-if="selected.domain === 'bd'">
               <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
+              <StrategyResearchRecords v-if="view === 'performance'" :strategy="selected.strategy_id" view="performance" />
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">
@@ -583,7 +615,31 @@ function latestAction(value?: StrategyProjection) {
                   :to="{ name: 'simulation-evidence', query: { source: 'paper', run: evidence.run_id, seq: String(evidence.sequence) } }">核对账本序号 {{ evidence.sequence }}</RouterLink>
                 <p>快照运行状态 {{ evidence.runtime_status }} · 组合权益 {{ text(asFacts(evidence.account).equity) }} · 保证金 {{ text(asFacts(evidence.account).margin) }} · 日内净损益 {{ text(evidence.day_net) }}</p>
                 <p v-if="Array.isArray(asFacts(evidence.account).valuation_unproven) && (asFacts(evidence.account).valuation_unproven as unknown[]).length">估值待核验 · {{ text(asFacts(evidence.account).valuation_unproven) }}</p>
-                <table>
+                <template v-if="view === 'performance'">
+                  <h4>共享 Paper 组合表现</h4>
+                  <p v-if="paperPerformance.status !== 'AVAILABLE'">组合统计暂不可用 <code>{{ text(paperPerformance.diagnostic) }}</code></p>
+                  <template v-else>
+                    <p>已保存估值 · {{ paperPerformance.since }} 至 {{ paperPerformance.through }} · {{ paperPerformance.valuation_days }} 个估值日</p>
+                    <div class="result-grid">
+                      <div><small>组合净权益</small><p>{{ exactAmount(paperPerformance.final_equity) }} 元</p></div>
+                      <div><small>区间净损益</small><p>{{ exactAmount(paperPerformance.net_pnl) }} 元</p></div>
+                      <div><small>按已保存日估值计算的最大回撤</small><p>{{ exactAmount(paperPerformance.max_drawdown_pct) }}%</p></div>
+                    </div>
+                    <details v-if="rows(paperPerformance.recent_equity).length">
+                      <summary>最近估值明细</summary>
+                      <table><thead><tr><th>交易日</th><th>组合权益（元）</th></tr></thead>
+                        <tbody><tr v-for="point in rows(paperPerformance.recent_equity)" :key="text(point.day)"><td>{{ point.day }}</td><td>{{ exactAmount(point.equity) }}</td></tr></tbody>
+                      </table>
+                    </details>
+                  </template>
+                  <details v-if="rows(paperPerformance.contributions).length">
+                    <summary>品种净损益贡献</summary>
+                    <table><thead><tr><th>品种</th><th>模型净损益（元）</th></tr></thead>
+                      <tbody><tr v-for="point in rows(paperPerformance.contributions)" :key="text(point.product)"><td>{{ text(point.product).toUpperCase() }}</td><td>{{ exactAmount(point.net_pnl) }}</td></tr></tbody>
+                    </table>
+                  </details>
+                </template>
+                <div class="table-scroll"><table>
                   <thead><tr><th scope="col">品种</th><th scope="col">合约与状态</th><th scope="col">最近决策</th><th scope="col">模型成交</th></tr></thead>
                   <tbody><tr v-for="row in rows(evidence.products)" :key="String(row.product)">
                     <th scope="row">{{ String(row.product).toUpperCase() }}</th>
@@ -591,7 +647,7 @@ function latestAction(value?: StrategyProjection) {
                     <td><p v-for="contract in rows(row.contracts)" :key="String(contract.contract)">{{ text(asFacts(contract.latest_decision).status ?? asFacts(contract.latest_decision).reason) }}</p></td>
                     <td><template v-for="contract in rows(row.contracts)" :key="String(contract.contract)"><p v-for="(fill, index) in rows(contract.fills)" :key="index">{{ contract.contract }} {{ fill.action }} · {{ fill.price }} · {{ at(fill.fill_at) }}</p></template></td>
                   </tr></tbody>
-                </table>
+                </table></div>
               </template>
               <p v-if="evidence?.history">历史回放 · {{ statuses[String(asFacts(evidence.history).status)] ?? text(asFacts(evidence.history).status) }} <code v-if="asFacts(evidence.history).run_id">{{ asFacts(evidence.history).run_id }}</code></p>
               <div class="selection"><RouterLink to="/research/subing-decision">持续模型</RouterLink><RouterLink to="/research/subing-decision?mode=history">历史回放</RouterLink></div>
@@ -615,6 +671,7 @@ function latestAction(value?: StrategyProjection) {
               </RouterLink>
             </dd>
           </template>
+          <dt v-if="activeDialog.archive">归档窗口</dt><dd v-if="activeDialog.archive">{{ activeDialog.archive.since }} 至 {{ activeDialog.archive.through }}</dd>
           <dt>单笔参考收益</dt><dd>{{ referenceReturn(activeDialog.record.reference_return) }} · 零手续费、零滑点</dd>
         </dl>
         <template v-else>
@@ -624,8 +681,18 @@ function latestAction(value?: StrategyProjection) {
             <dt>物理合约</dt><dd>{{ text(activeDialog.record.physical_contract ?? activeDialog.record.contract) }}</dd>
             <dt>记录时间</dt><dd>{{ at(activeDialog.record.bar_end ?? activeDialog.record.at) }}</dd>
             <dt>确认时间</dt><dd>{{ at(activeDialog.record.confirmed_at) }}</dd>
-            <dt>触发依据</dt><dd>{{ text(activeDialog.record.reason ?? activeDialog.record.reason_code ?? activeDialog.record.trigger) }}</dd>
+            <dt>触发依据</dt><dd>{{ text(activeDialog.record.reason ?? activeDialog.record.reason_code ?? activeDialog.record.trigger ?? activeDialog.record.source_marker_id) }}</dd>
+            <template v-if="activeDialog.record.trade_eligibility">
+              <dt>参考交易资格</dt><dd>{{ text(activeDialog.record.trade_eligibility) }}</dd>
+            </template>
+            <template v-if="activeDialog.record.reference_price">
+              <dt>动作参考价</dt><dd>{{ text(activeDialog.record.reference_price) }}</dd>
+            </template>
+            <template v-if="activeDialog.record.related_build_id">
+              <dt>关联建仓动作</dt><dd><code>{{ text(activeDialog.record.related_build_id) }}</code></dd>
+            </template>
             <dt>记录身份</dt><dd><code>{{ text(activeDialog.record.signal_id ?? activeDialog.record.source_signal_id ?? activeDialog.record.hint_id ?? activeDialog.record.id) }}</code></dd>
+            <dt v-if="activeDialog.record.formula_versions">公式版本</dt><dd v-if="activeDialog.record.formula_versions"><code>{{ text(activeDialog.record.formula_versions) }}</code></dd>
             <dt>修订</dt><dd><code>{{ text(resultSource.revision_id) }}</code></dd>
             <dt>来源</dt><dd>{{ evidence?.source }} · {{ at(evidence?.source_as_of) }}</dd>
           </dl>

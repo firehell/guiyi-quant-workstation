@@ -117,7 +117,12 @@ PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/p
 VITE_STRATEGY_API_TARGET=http://127.0.0.1:8004 pnpm dev:develop
 ```
 
-这组代理只承接策略中心和归档参考交易端点。策略 API 复用本机归档及回测存储，启动时校验数据库连接为只读。
+这组代理承接策略中心、归档信号、参考交易和同快照统计。策略 API 复用本机归档及回测存储，启动时校验数据库连接为只读。
+
+策略中心的候选评审及 Shadow 证据可引用运行目录内 owner 登记的 `strategy-research-records.json`。
+文件采用当前用户所有的 0600 权限，字段由 `strategy_center/research_records.py` 校验。
+`reviews` 按策略、实验及成员身份登记人工判断，`shadow` 按策略版本、Run、覆盖区间和原件 SHA256 登记观察证据。
+页面展示登记及其来源，登记内容不参与策略晋升或运行授权。
 
 在 develop checkout 的仓库根目录启动独立 API：
 

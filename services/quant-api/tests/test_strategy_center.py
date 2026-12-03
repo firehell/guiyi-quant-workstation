@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier, Event
 from types import SimpleNamespace
 import asyncio
@@ -27,7 +28,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.3"
+    assert result["version"] == "0.1.4"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
@@ -279,6 +280,18 @@ def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
     params = dict(snapshot="original", stream_id="stream", trade_id="trade", leg="entry", through=day, cutoff=end)
     response = client.get(url, params=params)
     assert response.status_code == 200 and response.json()["seq"] == 42
+    archived_reads = []
+
+    def archived_trades(stream_id, **window):
+        archived_reads.append(window)
+        return trades(stream_id, **window)
+
+    monkeypatch.setattr(reference_trading, "_reader", lambda _: SimpleNamespace(trades=archived_trades))
+    assert client.get(url, params={**params, "since": "2023-01-01", "cursor": "next"}).status_code == 200
+    assert archived_reads[-1]["since"].isoformat() == "2023-01-01"
+    assert archived_reads[-1]["limit"] == 30
+    assert archived_reads[-1]["cursor"] == "next"
+    assert client.get(url, params={**params, "cursor": "next"}).json()["detail"]["code"] == "CURSOR_CONFLICT"
     assert client.get(url, params={**params, "leg": "exit"}).status_code == 409
     for field, mismatch in dict(physical_contract="RB2301", calculation_segment_id="other",
                                 formula_versions=["v2"], trading_day="2023-01-03",
@@ -298,3 +311,58 @@ def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
         assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 422
         assert client.get("/api/v1/market/dominants").status_code == 404
         assert client.get("/api/v1/backtests/runs").status_code == 404
+
+def test_paper_performance_uses_committed_daily_marks_and_exact_product_pnl():
+    account = {"daily": {
+        "2026-11-26": {"day_start": "1000000.00", "equity": "1010000.00"},
+        "2026-11-27": {"day_start": "1010000.00", "equity": "999900.00"},
+    }}
+    products = [{"product": "jm", "accounts": [
+        {"contract": "JM2701", "summary": {"net_pnl": "-100.00"}},
+    ]}]
+    data = subing.performance(account, products)
+    assert data["net_pnl"] == "-100.00"
+    assert Decimal(data["max_drawdown_pct"]) == Decimal("1")
+    assert data["contributions"] == [{"product": "jm", "net_pnl": "-100.00"}]
+    rejected = subing.performance({**account, "valuation_unproven": ["JM2701"]}, products)
+    assert rejected["status"] == "UNAVAILABLE"
+    assert rejected["contributions"][0]["net_pnl"] is None
+    assert "max_drawdown_pct" not in rejected
+
+
+def test_research_records_keep_candidate_decisions_and_shadow_identity(client, tmp_path, monkeypatch):
+    import json
+
+    from app.strategy_center import research_records
+
+    strategy = "newow_trend"
+    path = tmp_path / "strategy-research-records.json"
+    monkeypatch.setattr(research_records, "runtime_directory", lambda: tmp_path)
+    url = f"{PREFIX}/{strategy}/research-records"
+    assert client.get(url).json()["reviews"] == []
+    experiment = "a" * 32
+    member = f"{experiment}:0:comparison:2"
+    records = {
+        "reviews": [{
+            "review_id": "review1", "strategy_id": strategy, "experiment_id": experiment, "member_id": member,
+            "reviewed_at": "2026-11-20T09:00:00+08:00", "reviewer": "owner",
+            "decision": "CONTINUE_RESEARCH", "reason": "等待更长验证区间",
+        }],
+        "shadow": [{
+            "strategy_id": strategy, "evidence_id": "obs1", "run_id": "run1",
+            "formula_version": "formula1", "profile_id": "profile1", "source": "archive",
+            "source_sha256": "b" * 64, "since": "2026-11-01", "through": "2026-11-12",
+            "recorded_at": "2026-11-20T09:00:00+08:00", "outcome": "INSUFFICIENT", "note": "记录示例",
+        }],
+    }
+    path.write_text(json.dumps(records))
+    path.chmod(0o600)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.json()["reviews"][0]["member_id"] == member
+    assert response.json()["shadow"][0]["run_id"] == "run1"
+    assert client.get(f"{PREFIX}/newow_oscillation/research-records").json()["shadow"] == []
+    assert client.post(url).status_code == 405
+    records["reviews"][0]["member_id"] = "unrelated"
+    path.write_text(json.dumps(records))
+    assert client.get(url).status_code == 503

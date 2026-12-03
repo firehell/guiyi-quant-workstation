@@ -77,6 +77,7 @@ export default defineConfig(({ mode, command }) => {
         ...(strategyProxyTarget ? {
           '^/api/v1/strategies(?:[/?]|$)': { target: strategyProxyTarget, changeOrigin: true },
           '^/api/v1/reference-trading/newow/trade-endpoint(?:[?]|$)': { target: strategyProxyTarget, changeOrigin: true },
+          '^/api/v1/reference-trading/streams(?:/[^/?]+/(?:trades|signals|summary))?(?:[?]|$)': { target: strategyProxyTarget, changeOrigin: true },
         } : {}),
         '/api': {
           target: apiProxyTarget,

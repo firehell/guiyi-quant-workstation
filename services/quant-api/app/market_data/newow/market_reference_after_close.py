@@ -264,13 +264,15 @@ def present_saved_chart(
             "comparator_status": "not_materialized"}
 
 
-def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_id, leg):
+def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_id, leg, since=None, cursor=None):
     """Resolve an endpoint from the same bounded trade page as Strategy Center."""
     from decimal import Decimal
     from app.reference_trading.query import QueryConflict
 
-    page = reader.trades(stream_id, since=through, through=through, cutoff=cutoff,
-                         snapshot_token=snapshot, limit=8)
+    if since is None and cursor is not None:
+        raise QueryConflict("CURSOR_CONFLICT")
+    page = reader.trades(stream_id, since=since or through, through=through, cutoff=cutoff,
+                         snapshot_token=snapshot, limit=8 if since is None else 30, cursor=cursor)
     stream = page["stream"]
     if stream["recording_mode"] != "historical_replay" or not stream["strategy_code"].replace("-", "_").startswith("newow_"):
         raise QueryConflict("REFERENCE_TRADE_ENDPOINT_UNAVAILABLE")
