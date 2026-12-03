@@ -93,7 +93,9 @@ class Settings:
             return path / "bundle"
         return path
 
-    def costs_for(self, contract: str) -> Path | None:
+    def costs_for(self, contract: str, strategy_id: str = "newow_trend") -> Path | None:
+        if strategy_id.startswith("newow_") and self.cost_profile and self.cost_profile.name == "index.json":
+            return self.cost_profile
         if reviewed := reviewed_cost_path(contract):
             return reviewed
         product = contract.rstrip("0123456789")
@@ -103,15 +105,19 @@ class Settings:
             return self.bd_cost_profile
         return self.cost_profile
 
-    def bundle_signature(self, contract: str) -> str | None:
+    def bundle_signature(self, contract: str, strategy_id: str = "newow_trend") -> str | None:
         bundle = self.bundle_path()
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             return None
         from .plus_inputs import BASE_FILES
 
         paths = [(name, bundle / name) for name in (*BASE_FILES, f"h5/future/{contract}.h5")]
-        if costs := self.costs_for(contract):
+        if costs := self.costs_for(contract, strategy_id):
             paths.append(("dated_cost_profile", costs))
+            if costs.name == "index.json":
+                paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
+                if order_terms := reviewed_cost_path(contract):
+                    paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:
             try:
@@ -127,7 +133,7 @@ class Settings:
             code = self.code_identity(config["strategy_id"])
         except BacktestError:
             code = {}
-        return {**code, "bundle_signature": self.bundle_signature(config["contract"])}
+        return {**code, "bundle_signature": self.bundle_signature(config["contract"], config["strategy_id"])}
 
     def rollover_code_sha256(self) -> str:
         from .rollover_identity import rollover_code_digest
@@ -135,7 +141,7 @@ class Settings:
         return rollover_code_digest()
 
     def verify_rollover_bundles(self, rollover: dict) -> None:
-        if any(self.bundle_signature(leg["config"]["contract"]) != leg["bundle_signature"]
+        if any(self.bundle_signature(leg["config"]["contract"], leg["config"]["strategy_id"]) != leg["bundle_signature"]
                for leg in rollover["legs"]):
             raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
 
@@ -397,7 +403,7 @@ class Worker:
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
-            if self.settings.bundle_signature(config.contract) != submitted.get("bundle_signature"):
+            if self.settings.bundle_signature(config.contract, config.strategy_id) != submitted.get("bundle_signature"):
                 raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
             if proof:
                 from .contracts import BacktestSelection
@@ -446,7 +452,7 @@ class Worker:
         with TemporaryDirectory(prefix="plus-", dir=self.store.path.parent) as temp:
             scratch = Path(temp)
             bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
-            costs = self.settings.costs_for(config.contract)
+            costs = self.settings.costs_for(config.contract, config.strategy_id)
             research_profile = bd_strategy.PROFILE_ID if bd_run else strategy_for(config.strategy_id).research_profile(
                 config.product, config.signal_frequency,
             )
@@ -476,7 +482,7 @@ class Worker:
                 start_new_session=True, pass_fds=(fd, *bundle_fds),
             )
             try:
-                snapshot = self._monitor(process, scratch, run_id, expected, submitted, config.contract)
+                snapshot = self._monitor(process, scratch, run_id, expected, submitted, config)
             finally:
                 _stop(process)
 
@@ -520,7 +526,7 @@ class Worker:
             raise BacktestError("BACKTEST_CHECKPOINT_UNAUTHENTICATED")
         return {"checkpoint": checkpoint, "run_id": source_run_id, "result": result}, snapshot
 
-    def _monitor(self, process, scratch, run_id, expected, submitted, contract):
+    def _monitor(self, process, scratch, run_id, expected, submitted, config):
         deadline = monotonic() + _MAX_RUNTIME_SECONDS
         admission, ack = scratch / "admission.json", scratch / "admission.ok"
         snapshot = None
@@ -535,7 +541,9 @@ class Worker:
             if snapshot is None and admission.is_file():
                 snapshot = _read(admission, 128 * 1024)
                 _snapshot(snapshot)
-                if submitted is not None and self.settings.bundle_signature(contract) != submitted["bundle_signature"]:
+                if submitted is not None and (
+                    self.settings.bundle_signature(config.contract, config.strategy_id) != submitted["bundle_signature"]
+                ):
                     raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
                 proof = (submitted or {}).get("selection_proof")
                 if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):

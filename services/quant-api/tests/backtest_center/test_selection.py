@@ -201,8 +201,8 @@ def test_native_probe_binds_each_leg_input_and_reports_second_leg_date(tmp_path,
 
     plan = plan_for(BacktestSelection.model_validate(SELECTION), mappings("FU2604"))
     settings = SimpleNamespace(
-        python=Path(sys.executable), bundle_path=lambda: tmp_path, costs_for=lambda contract: None,
-        bundle_signature=lambda contract: "bundle-" + contract,
+        python=Path(sys.executable), bundle_path=lambda: tmp_path, costs_for=lambda _contract, _strategy: None,
+        bundle_signature=lambda contract, _: "bundle-" + contract,
         rollover_code_sha256=lambda: "a" * 64,
     )
     reply = {"legs": [{"input_sha256": key * 64, "data_revision": "b" * 64} for key in "cd"]}

@@ -1,6 +1,6 @@
 """Audited, offline execution terms for supported native backtest windows."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -10,6 +10,7 @@ import re
 
 from .codec import digest
 from .errors import BacktestError
+from .historical_plus_costs import COST_PROFILE as HISTORICAL_COST_PROFILE, HistoricalCostSlice, read_cost_slice
 from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
@@ -260,12 +261,61 @@ class DatedCosts:
     effective_at_settlement: dict[date, date]
     source: str = SOURCE
     intraday_reference_dates: dict[date, date] | None = None
+    historical_costs: HistoricalCostSlice | None = None
+    order_terms_sha256: str | None = None
+
+    @classmethod
+    def read_historical_costs(cls, index: Path, contract: str, days) -> "DatedCosts":
+        """Read exact money inputs independently of the order admission check."""
+        historical = read_cost_slice(index, contract, tuple(days))
+        settlement = {}
+        effective = {}
+        cost_keys = (
+            "long_margin_ratio", "short_margin_ratio", "open_commission", "close_commission",
+            "close_commission_today", "commission_type",
+        )
+        try:
+            rows = {day: {key: row[key] for key in cost_keys} for day, row in historical.rows.items()}
+            for day, archived in historical.rows.items():
+                row = rows[day]
+                margins = archived["settlement_margin"]
+                for key in ("long_margin_ratio", "short_margin_ratio"):
+                    margin = Decimal(margins[key])
+                    if not margin.is_finite() or margin <= 0:
+                        raise ValueError()
+                    if margin != Decimal(row[key]):
+                        change = archived["settlement_changes"][key]
+                        successor = date.fromisoformat(change["successor"])
+                        if change["phase"] != "preceding_close_settlement" or successor <= day:
+                            raise ValueError()
+                        if effective.setdefault(day, successor) != successor:
+                            raise ValueError()
+                if (row["commission_type"] not in {"by_volume", "by_money"}
+                        or any(not Decimal(row[key]).is_finite() or Decimal(row[key]) <= 0 for key in cost_keys[:2])
+                        or any(not Decimal(row[key]).is_finite() or Decimal(row[key]) < 0 for key in cost_keys[2:5])):
+                    raise ValueError()
+                settlement[day] = margins
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED") from None
+        rows_hash = digest({
+            "index": historical.index_sha256,
+            "member": historical.member_sha256,
+            "rows": [historical.rows[day] for day in sorted(historical.rows)],
+        })
+        return cls(
+            historical.member, historical.member_sha256, rows_hash, rows, settlement, contract,
+            HISTORICAL_COST_PROFILE, (historical.index_sha256,), effective, historical_costs=historical,
+        )
 
     @classmethod
     def load(
         cls, path: Path | None, contract: str, days, *, signal_frequency: str | None = None,
     ) -> "DatedCosts":
+        required = tuple(days)
+        historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
         reviewed = REVIEWED_COSTS.get(contract)
+        if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
+            raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
             path = reviewed_cost_path(contract)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
@@ -315,14 +365,16 @@ class DatedCosts:
             else:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
             by_day = {date.fromisoformat(row["trading_date"]): row for row in rows if row["contract"] == contract}
-            required = tuple(days)
             if not required or any(
                 day not in by_day or effective.get(day, day) not in by_day for day in required
             ):
-                raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
+                raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED" if historical
+                                    else "PLUS_COST_PROFILE_COVERAGE_MISSING")
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             requested_rows = {day: by_day[day] for day in required}
+            if historical and (market_order is None or reporting is None):
+                raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             if reporting is not None:
                 _verify_order_budgets(
                     contract, requested_rows, market_order, reporting, signal_frequency,
@@ -333,6 +385,22 @@ class DatedCosts:
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
+        if historical:
+            for day in required:
+                recorded = historical.rows[day]
+                if (
+                    recorded["commission_type"] != requested_rows[day]["commission_type"]
+                    or any(Decimal(recorded[key]) != Decimal(requested_rows[day][key])
+                           for key in recorded if key != "commission_type")
+                    or any(Decimal(value) != Decimal(settlement[day][key])
+                           for key, value in historical.margin_at_settlement[day].items())
+                ):
+                    raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
+            return replace(
+                historical, path=path, order_terms_sha256=artifact_sha256,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}),
+                evidence=historical.evidence + evidence,
+            )
         return cls(
             path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
@@ -351,12 +419,20 @@ class DatedCosts:
             snapshot["intraday_cost_reference_dates"] = {
                 day.isoformat(): previous.isoformat() for day, previous in self.intraday_reference_dates.items()
             }
+        if self.historical_costs is not None:
+            snapshot["historical_cost_index_sha256"] = self.historical_costs.index_sha256
+            if self.order_terms_sha256 is not None:
+                snapshot["historical_order_terms_sha256"] = self.order_terms_sha256
         return snapshot
 
     def verify_unchanged(self) -> None:
+        if self.historical_costs is not None:
+            self.historical_costs.verify_unchanged()
+            if self.order_terms_sha256 is None:
+                return
         try:
-            unchanged = sha256(_read(self.path)).hexdigest() == self.artifact_sha256
-        except OSError:
+            unchanged = sha256(_read(self.path)).hexdigest() == (self.order_terms_sha256 or self.artifact_sha256)
+        except (OSError, BacktestError):
             unchanged = False
         if not unchanged:
             raise BacktestError("PLUS_COST_PROFILE_CHANGED_DURING_RUN")

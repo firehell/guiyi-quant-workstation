@@ -101,7 +101,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             result["trading_day"] = missing_minute_day(bundle, config.contract, payload["sessions"], exc.code)
         elif exc.code in {
             "PLUS_COST_PROFILE_COVERAGE_MISSING", "PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT",
-            "PLUS_DAILY_OPENING_LIMIT_UNVERIFIED",
+            "PLUS_DAILY_OPENING_LIMIT_UNVERIFIED", "PLUS_HISTORICAL_COST_CONFLICT",
+            "PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED",
         }:
             for day in cost_days:
                 try:
