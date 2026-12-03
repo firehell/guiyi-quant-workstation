@@ -5,6 +5,7 @@ from pathlib import Path
 
 from app.market_data.newow.market_reference_after_close import (
     DEFERRED_REFERENCE_FILE,
+    REFERENCE_CALCULATION_PAUSED,
     deferred_reference_receipt,
 )
 from app.runtime_cohort import registry, require
@@ -113,7 +114,9 @@ class ColdCutoverHost(TickCohortHost):
         ready = {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
         if plan["tick"]["frontier"]["reference_receipt"] is not None:
             state = self.restored_owner_state("reference-worker") or {}
-            require(state.get("proof", {}).get("reference_receipts") == "deferred_previous_archive",
+            receipt_proof = state.get("proof", {})
+            require(receipt_proof.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
+                    and receipt_proof.get("canonical_compute") == "deferred_previous_archive",
                     "COLD_CUTOVER_REFERENCE_DEFER_UNPROVEN")
         return ready
 

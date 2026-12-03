@@ -262,7 +262,13 @@ def _reference_owner_health(binding, identity, state, now):
     from app.market_data.market_foundation_scope import formal_tick_requested
 
     if formal_tick_requested():
+        from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
+
         receipt_stage = outer_proof.get("reference_receipts")
+        if receipt_stage == REFERENCE_CALCULATION_PAUSED:
+            return {"status": RUNTIME_STATUS_DISABLED, "error_type": None, "last_heartbeat_at": _iso(stamp),
+                    "stage": receipt_stage, "receipt_stage": receipt_stage,
+                    "canonical_compute": outer_proof.get("canonical_compute")}
         if receipt_stage not in {"waiting_archive", "calculating", "current", "pending", "unavailable"}:
             return unavailable
         return {

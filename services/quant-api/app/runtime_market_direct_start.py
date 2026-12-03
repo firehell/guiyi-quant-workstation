@@ -27,6 +27,7 @@ from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
     formal_tick_fingerprint, formal_tick_initial_day, require_formal_tick_binding,
 )
+from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
@@ -644,7 +645,7 @@ class MarketDirectStartHost(MarketCohortHost):
                         and 0 <= (now - datetime.fromisoformat(state["at"])).total_seconds() <= 30):
                     return False
                 if name == "reference-worker" and state.get("proof", {}).get("reference_receipts") not in {
-                    "waiting_archive", "current",
+                    "waiting_archive", "current", REFERENCE_CALCULATION_PAUSED,
                 }:
                     return False
                 key = {"live": "live:heartbeat", "market-feed": "live:feed:heartbeat"}.get(name)

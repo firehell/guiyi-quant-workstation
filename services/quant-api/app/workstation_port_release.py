@@ -210,7 +210,7 @@ class WorkstationPortBackend(LaunchdBackend):
         return True
 
 
-def parked_reference(host, item, request):
+def parked_reference(host, item, request, *, owner_guard_held=False):
     code = "WORKSTATION_REFERENCE_PARK_UNPROVEN"
     control_path = host.directory / "reference-worker.handover.json"
     owner_path = host.directory / "reference-worker.owner.json"
@@ -239,7 +239,7 @@ def parked_reference(host, item, request):
         started = read_command(["/bin/ps", "-o", "lstart=", "-p", pid], root=root)
         start_time = datetime.strptime(started, "%a %b %d %H:%M:%S %Y").astimezone()
         require(start_time <= parked_at
-                and owner_lock_available(item.service, runtime_dir=host.directory)
+                and (owner_guard_held or owner_lock_available(item.service, runtime_dir=host.directory))
                 and file_snapshot(control_path, private=True, limit=65536) == control
                 and file_snapshot(owner_path, private=True, limit=65536) == owner, code)
     except (OSError, ValueError):

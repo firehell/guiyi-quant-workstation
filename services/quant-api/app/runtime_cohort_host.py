@@ -702,6 +702,8 @@ class CohortHost(FaultRecoveryHost):
         old = registry(plan["old"])
         for name in continuous_services(old):
             binding = old.services[name]
+            if self._retain_parked_predecessor(binding, plan):
+                continue
             self.launch("disable", f"gui/{os.getuid()}/{binding.label}")
             pid = proof["owners"][name]["pid"]
             require(pid is not None, "COHORT_OLD_PID_UNPROVEN")
@@ -715,6 +717,9 @@ class CohortHost(FaultRecoveryHost):
             "old_pids_exited": True,
             "bootout_requests": dict(self.bootout_requests),
         }
+
+    def _retain_parked_predecessor(self, binding, plan):
+        return False
 
     @staticmethod
     def _sync_directory(path):
@@ -1010,7 +1015,8 @@ class CohortHost(FaultRecoveryHost):
             "COHORT_REGISTRY_DRIFT",
         )
         require(
-            all(self.definition_absent(v) for v in old.services.values()),
+            all(self._retain_parked_predecessor(v, plan) or self.definition_absent(v)
+                for v in old.services.values()),
             "COHORT_OLD_LABEL_PRESENT",
         )
         for binding in new.services.values():

@@ -146,6 +146,7 @@ class Newow:
 
 def _formal_runtime():
     """Project only the bound worker's heartbeat and acknowledged current receipt."""
+    from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
     from app.runtime_bindings import resolve_service_binding
     from app.runtime_deployment import owner_process_matches
     from app.runtime_handover import read_service_state
@@ -180,6 +181,10 @@ def _formal_runtime():
         diagnostic = "REFERENCE_WORKER_IDENTITY_UNPROVEN"
     elif not ready or receipt_status == "unavailable":
         status = "BLOCKED"
+    elif receipt_status == REFERENCE_CALCULATION_PAUSED:
+        status = "DISABLED"
+        facts["authorization"] = {"status": "DISABLED"}
+        diagnostic = "REFERENCE_CALCULATION_PAUSED"
     elif receipt_status in {"waiting_archive", "calculating", "pending"}:
         status = "WAITING"
     elif receipt_status == "current":

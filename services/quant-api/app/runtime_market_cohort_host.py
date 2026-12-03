@@ -796,8 +796,10 @@ class MarketCohortHost(CohortHost):
                         return None
                 mode = "closed_idle" if name == "market-feed" else "active"
                 if name == "reference-worker":
+                    from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
+
                     mode = state.get("proof", {}).get("reference_receipts")
-                    if mode not in {"waiting_archive", "current"}:
+                    if mode not in {"waiting_archive", "current", REFERENCE_CALCULATION_PAUSED}:
                         return None
                 modes[name] = mode
             return modes

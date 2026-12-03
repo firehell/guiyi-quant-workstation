@@ -427,8 +427,14 @@ class JournalPreservingMarketStartHost(MarketDirectStartHost):
                     if (closed.get("status") != "CLOSED_CLEANED"
                             or closed.get("trading_day") != plan["authority"]["prior_day"]):
                         return None
-                if name == "reference-worker" and state.get("proof", {}).get("reference_receipts") != "waiting_archive":
-                    return None
+                if name == "reference-worker":
+                    from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
+
+                    proof = state.get("proof", {})
+                    if (proof.get("reference_receipts") != "waiting_archive"
+                            and not (proof.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
+                                     and "market_archive_receipt" in proof and proof["market_archive_receipt"] is None)):
+                        return None
                 modes[name] = "active"
         return modes
 

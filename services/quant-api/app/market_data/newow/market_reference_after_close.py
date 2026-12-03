@@ -295,6 +295,7 @@ def warmup_formal_receipts(*, archive_root: Path | None = None) -> dict:
 
 
 DEFERRED_REFERENCE_FILE = "reference-deferred-receipt.json"
+REFERENCE_CALCULATION_PAUSED = "calculation_paused"
 
 
 def deferred_reference_receipt(release_root: Path) -> str | None:
@@ -310,11 +311,11 @@ def deferred_reference_receipt(release_root: Path) -> str | None:
 
 
 def serve_formal_receipts(ownership, *, stop_requested):
-    """Supervised, receipt-only Reference role. No Live subscription or transport."""
+    """Keep formal Canonical publications running during the legacy Reference pause."""
     from time import sleep
 
     from app.compute_runtime.formal_publications import FormalCanonicalPublications
-    from app.db.session import SessionLocal, engine
+    from app.db.session import engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
     from app.market_data.market_foundation_scope import require_formal_tick_binding
@@ -327,7 +328,6 @@ def serve_formal_receipts(ownership, *, stop_requested):
     canonical = canonical_root()
     products = set(load_operational_products())
     deferred_receipt = deferred_reference_receipt(PROJECT_ROOT)
-    completed_receipt = None
 
     def stopping():
         return stop_requested() or ownership.should_drain()
@@ -340,7 +340,8 @@ def serve_formal_receipts(ownership, *, stop_requested):
         if stopping():
             return True
         if monotonic() - heartbeat_at >= 5:
-            ownership.mark_ready({"reference_receipts": "calculating"})
+            ownership.mark_not_ready({"reference_receipts": REFERENCE_CALCULATION_PAUSED,
+                                      "canonical_compute": "calculating"})
             heartbeat_at = monotonic()
         return False
 
@@ -353,38 +354,17 @@ def serve_formal_receipts(ownership, *, stop_requested):
                 receipt = _current_scope_receipt(
                     current_retained_receipt(root, now=datetime.now(UTC)), products,
                 )
-                status = "waiting_archive" if receipt is None else "current"
-                if receipt is not None and receipt.identity == deferred_receipt:
-                    status = "deferred_previous_archive"
-                elif receipt is not None and receipt.identity != completed_receipt:
-                    ownership.mark_ready({"reference_receipts": "calculating"})
-                    try:
-                        result = run_receipt(root, receipt, session_factory=SessionLocal,
-                                             canonical_root=canonical, stop_requested=check_owner, formal=True)
-                    except RuntimeError as error:
-                        if str(error) != "LIVE_RECOVERY_BUSY":
-                            raise
-                        result = {"status": "pending"}
-                    except (OSError, ValueError, SQLAlchemyError):
-                        result = {"status": "unavailable"}
-                    if (result["status"] in {"completed", "already_consumed"}
-                            and result.get("sections", {}).get("status") == "completed"):
-                        completed_receipt = receipt.identity
-                    else:
-                        status = "unavailable" if result["status"] == "unavailable" else "pending"
                 compute_status = "deferred_previous_archive"
-                if status != "deferred_previous_archive":
+                if receipt is None or receipt.identity != deferred_receipt:
                     try:
                         compute_status = compute.poll(root, receipt, stop_requested=check_owner)
                     except (OSError, ValueError, RuntimeError, SQLAlchemyError):
                         compute_status = "pending"
                 if stopping():
                     break
-                health = {"reference_receipts": status, "canonical_compute": compute_status}
-                if status == "unavailable":
-                    ownership.mark_not_ready({**health, "failure_code": "MARKET_REFERENCE_RECEIPT_UNAVAILABLE"})
-                else:
-                    ownership.mark_ready(health)
+                ownership.mark_ready({"reference_receipts": REFERENCE_CALCULATION_PAUSED,
+                                      "market_archive_receipt": None if receipt is None else receipt.identity,
+                                      "canonical_compute": compute_status})
             except (OSError, ValueError, RedisError, SQLAlchemyError):
                 ownership.mark_not_ready({"reference_receipts": "unavailable",
                                           "failure_code": "MARKET_REFERENCE_RECEIPT_UNAVAILABLE"})
