@@ -2,12 +2,14 @@
 import { computed } from 'vue'
 import { newowLevelTimeframes, renderLevelCard, type NewowLevelInput } from '@/utils/newowLevelCard'
 
-const props = defineProps<NewowLevelInput>()
+const props = defineProps<NewowLevelInput & { workstation?: boolean; checking?: boolean }>()
 const level = computed(() => renderLevelCard(newowLevelTimeframes(props)))
 </script>
 
 <template>
-  <section v-if="level" class="level-card" aria-label="多周期级别" data-testid="newow-level-card">
+  <section v-if="level || workstation" class="level-card" aria-label="多周期级别" data-testid="newow-level-card">
+    <h3 v-if="workstation">多周期级别</h3>
+    <template v-if="level">
     <strong class="level-badge" :class="level.cls" :data-level="level.key">{{ level.text }}</strong>
     <div class="level-cells">
       <div v-for="cell in level.cells" :key="cell.key" class="level-cell">
@@ -17,6 +19,11 @@ const level = computed(() => renderLevelCard(newowLevelTimeframes(props)))
       </div>
     </div>
     <div class="level-exit"><b>{{ level.exitKey }}</b> {{ level.exitWho }}</div>
+    </template>
+    <template v-else>
+      <div class="level-cells"><div v-for="period in ['周线', '日线', '60分钟']" :key="period" class="level-cell"><span>{{ period }}</span><b>—</b></div></div>
+      <small>{{ checking ? '正在核验跨周期状态…' : '当前快照缺少可核验的跨周期状态' }}</small>
+    </template>
   </section>
 </template>
 

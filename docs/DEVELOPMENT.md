@@ -109,6 +109,8 @@ owner 控制任务、架构与节奏，Codex 负责定位、实现、必要验�
 
 ### 独立 develop 首页联调
 
+看盘中心统一使用 `http://localhost:5175/market`。在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，Vite 会启动同目录的只读行情 API，代理行情 HTTP、WebSocket、参考记录及消息查询。修改行情后端源码时会重载。默认使用 `services/quant-api/.venv/bin/python`，复用其他虚拟环境可设置 `GUIYI_DEVELOP_PYTHON`。行情子进程只读取本机已有的 DB、Canonical、Redis，不启动采集或后台任务。
+
 只联调策略中心时，从 develop 根目录启动只读策略 API，再使用同一个 5175 工作站入口：
 
 ```sh
@@ -130,7 +132,7 @@ VITE_STRATEGY_API_TARGET=http://127.0.0.1:8004 pnpm dev:develop
 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m app.develop_preview api
 ```
 
-在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，页面为 `http://localhost:5175/market`，HTTP 与 WebSocket 默认代理到同一 develop API8002。正式5173/8000不随此命令切换。
+在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，页面为 `http://localhost:5175/market`，未单独指定的联调服务沿用 develop 通用代理。正式5173/8000不随此命令切换。
 开发预览顶部显示环境身份。运行总览和系统状态的导航、直达链接均进入本机 5173 正式页面，系统状态保留 `#runtime`、`#quality`、`#versions` 锚点。
 
 首页控盘复用确认 Bar 的现有控盘指标；日线收益展示现有 ordinary 页面参考收益及参考交易数，零手续费与滑点，不是牛哇私有最佳周期准确率或账户收益。目标／吸筹空间以确认收盘价计算；日周综合信号与日线参考价格分别表达。缺失或身份不匹配的数据继续显示待确认。

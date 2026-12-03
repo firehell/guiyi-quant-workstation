@@ -70,9 +70,17 @@ export function useMarketHomeResearch() {
       if (!controller.signal.aborted && !running.value) reads.value = new Map(reads.value).set(symbol, researchBoardItem(owner, result))
     } catch { /* The quote card keeps the recorded coverage gap. */ }
   }
-  function invalidate() { cancel(); reads.value = new Map(); owners.value = []; total.value = 0; done.value = 0; failed.value = []; error.value = ''; cancelled.value = false }
+  function clearStatus() {
+    cancel()
+    total.value = 0
+    done.value = 0
+    failed.value = []
+    error.value = ''
+    cancelled.value = false
+  }
+  function invalidate() { clearStatus(); reads.value = new Map(); owners.value = [] }
   onScopeDispose(cancel)
   const status = computed(() => error.value || ((running.value || done.value || cancelled.value)
     ? (cancelled.value ? '已取消' : running.value ? '正在读取' : '已读取') + ' ' + done.value + ' / ' + total.value + (failed.value.length ? ' · 缺失 ' + failed.value.join('、') : '') : ''))
-  return { run, cancel, inspect, invalidate, running, reads, owners, status }
+  return { run, cancel, clearStatus, inspect, invalidate, running, reads, owners, status }
 }

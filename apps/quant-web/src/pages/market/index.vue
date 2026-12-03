@@ -41,13 +41,15 @@ const panel = computed(() => {
 const activeTab = computed(() => panel.value === 'messages' ? 'messages' : 'market')
 const strategyOpen = ref(false)
 const research = useMarketHomeResearch()
-watch(panel, () => research.cancel())
+watch(panel, () => { research.clearStatus(); navigationError.value = null })
 const messageReloadSequence = ref(0)
 const cardReloadSequence = ref(0)
 const navigationError = ref<string | null>(null)
 const newowCapabilities = useNewowCapabilities()
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
 const receiptOnlyHome = marketFoundation || newowAfterMarketOnly
+const developHome = import.meta.env?.MODE === 'develop'
+const homeNewowSource = receiptOnlyHome ? 'after-market' : developHome ? 'canonical-recompute' : undefined
 const home = useMarketHome({
   fetchOverview: receiptOnlyHome ? undefined : getMarketHomeOverview,
   overviewNeedsRefresh: value => Boolean(value.projection_status && value.projection_status !== 'ready'),
@@ -63,7 +65,7 @@ const productOptions = computed(() => normalizeProductOptions(home.directory.dat
 const directoryStatus = computed(() => home.directory.unavailable.value ? 'error' : home.directory.data.value == null ? 'loading' : 'ready')
 const overviewOutdated = computed(() => home.overview.stale.value || Boolean(home.overview.data.value?.projection_status && home.overview.data.value.projection_status !== 'ready'))
 const model = computed(() => buildMarketHomeViewModel({ overview: home.overview.data.value ?? null, overviewStale: overviewOutdated.value, runtime: home.runtime.data.value ?? null, runtimeStale: home.runtime.stale.value ?? false }))
-const live = useMarketHomeLive({ onAuthorityChanged: () => { research.invalidate(); home.invalidateOverview(); void home.refreshOverviewIfExpired() } })
+const live = useMarketHomeLive({ onAuthorityChanged: () => { research.invalidate(); home.authorityChanged() } })
 const loading = computed(() => Boolean(home.overview.loading.value))
 const displayRows = computed(() => projectMarketHomeLiveRows(model.value.rows, live.items.value))
 const rows = computed(() => filterAndSortMarketHomeRows(displayRows.value, { query: '', sector: sector.value, filter: 'all', sort: sort.value, sortDirection: sortDirection.value }))
@@ -109,6 +111,7 @@ async function refreshAll() {
 }
 
 function openProduct(item: MarketHomeRow) {
+  if (homeNewowSource) { openView('newow', item.symbol); return }
   const frequencies = newowCapabilities.openFrequenciesFor(item.symbol)
   const frequency = frequencies.includes('1d') ? '1d' : frequencies[0]
   if (newowCapabilities.state.value !== 'ready' || !frequency) {
@@ -123,8 +126,24 @@ function openProduct(item: MarketHomeRow) {
   })
 }
 
-function openNewowEvent(event: NewowMessage) { rememberPageState(); void router.push({ name: 'market-chart', query: { ...newowMessageChartQuery(event), focus_bar_end: event.bar_end } }) }
+function openNewowEvent(event: NewowMessage) {
+  rememberPageState()
+  const canRecompute = marketFoundation || developHome
+  const source = canRecompute && event.strategy !== 'dual_fusion' ? 'canonical-recompute'
+    : homeNewowSource ? 'after-market' : undefined
+  void router.push({ name: 'market-chart', query: {
+    ...newowMessageChartQuery(event), focus_bar_end: event.bar_end,
+    ...(source ? { newow_source: source } : {}),
+    ...(source === 'canonical-recompute' ? { trading_day: event.trading_day } : {}),
+  } })
+}
 function openCardChart(symbol: string, strategy: 'trend' | 'oscillation', frequency: '1d' | '1w', focusBarEnd?: string, context?: import('@/utils/newowHomeContext').NewowHomeContext) {
+  if (homeNewowSource) {
+    rememberPageState()
+    void router.push({ name: 'market-chart', query: { ...marketHomeUnifiedProductChartQuery(symbol, frequency, strategy),
+      newow_source: homeNewowSource, ...(focusBarEnd ? { focus_bar_end: focusBarEnd } : {}) } })
+    return
+  }
   if (newowCapabilities.state.value !== 'ready' || !newowCapabilities.openFrequenciesFor(symbol).includes(frequency)) {
     navigationError.value = newowCapabilities.error.value ?? '当前品种尚未开放此周期。'
     return
@@ -134,16 +153,16 @@ function openCardChart(symbol: string, strategy: 'trend' | 'oscillation', freque
   void router.push({ name: 'market-chart', query: {...marketHomeUnifiedProductChartQuery(symbol, frequency, strategy),...(focusBarEnd ? {focus_bar_end:focusBarEnd} : {}),...(context?{home_context:JSON.stringify(context)}:{})} })
 }
 function openView(view: 'newow' | 'htdy' | 'free', symbol: string) {
-  const frequencies = receiptOnlyHome ? (['1d'] as const) : newowCapabilities.openFrequenciesFor(symbol)
+  const frequencies = homeNewowSource ? (['1d'] as const) : newowCapabilities.openFrequenciesFor(symbol)
   const frequency = frequencies.includes('1d') ? '1d' : frequencies[0] ?? null
-  if (view === 'newow' && !receiptOnlyHome
+  if (view === 'newow' && !homeNewowSource
     && (newowCapabilities.state.value !== 'ready' || frequency === null)) {
     navigationError.value = newowCapabilities.error.value ?? '牛哇开放能力仍在读取，暂不能安全进入。'
     return
   }
   rememberPageState()
   navigationError.value = null
-  void router.push({ name: 'market-chart', query: marketHomeViewChartQuery(view, symbol, frequency) })
+  void router.push({ name: 'market-chart', query: { ...marketHomeViewChartQuery(view, symbol, frequency), ...(view === 'newow' && homeNewowSource ? { newow_source: homeNewowSource } : {}) } })
 }
 
 function rememberPageState() {
@@ -183,7 +202,7 @@ watch([sector, sort, sortDirection, compactDensity], () => saveMarketHomePrefere
 onMounted(() => {
   home.start()
   live.start()
-  if (!receiptOnlyHome) void newowCapabilities.load()
+  if (!homeNewowSource) void newowCapabilities.load()
   void nextTick(restorePageScroll)
 })
 

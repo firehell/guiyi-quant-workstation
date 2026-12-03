@@ -91,11 +91,24 @@ export interface BoardScan {
 }
 export const defaultScan: BoardScan = { sector: '', period: '1d', direction: '', volumeMin: null, oiMin: null, slopeMin: null, resonance: false, breakout: false }
 
+export function missingScanInputs(row: BoardRow, scan: BoardScan): string[] {
+  if (!row.dailyAsOf) return ['同合约日线']
+  const missing: string[] = []
+  if (scan.period === '60m' && (!row.hourlyBarEnd || row.hourly === 'unavailable')) missing.push('60分钟方向')
+  if ((scan.resonance || scan.direction && scan.period === '1d') && row.daily === 'unavailable') missing.push('日线方向')
+  if ((scan.resonance || scan.period === '1w') && row.weekly === 'unavailable') missing.push('周线方向')
+  if (scan.volumeMin !== null && row.ratio === null) missing.push('量比')
+  if (scan.oiMin !== null && row.oiChange === null) missing.push('增仓率')
+  if (scan.slopeMin !== null && row.slope === null) missing.push('EMA21斜率')
+  if (scan.breakout && row.breakout === null) missing.push('区间突破')
+  return missing
+}
+
 export function scanBoardRows(rows: readonly BoardRow[], scan: BoardScan) {
   return sortBoardRows(rows.filter(row => {
     if (!row.dailyAsOf || (scan.sector && scan.sector !== row.sector)) return false
     const direction = scan.period === '60m' ? row.hourly : scan.period === '1d' ? row.daily : row.weekly
-    if (scan.period === '60m' && (!row.hourlyBarEnd || direction === 'unavailable')) return false
+    if (missingScanInputs(row, scan).length) return false
     return (!scan.direction || direction === scan.direction)
       && (scan.volumeMin === null || row.ratio !== null && row.ratio >= scan.volumeMin)
       && (scan.oiMin === null || row.oiChange !== null && row.oiChange * 100 >= scan.oiMin)

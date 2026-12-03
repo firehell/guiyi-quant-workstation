@@ -164,8 +164,8 @@ defineExpose({ selectSymbol: chooseSymbol })
       </div>
       <div class="detail-view-nav__actions">
         <span class="reference-tag">仅供参考</span>
-        <button class="detail-view-nav__ai" type="button" :disabled="minuteView || aiAvailable === false" aria-haspopup="dialog"
-          :title="aiAvailable === false ? '当前运行环境未开放页面比较' : '比较各策略与周期的页面参考结果'" @click="openAiAnalysis">页面比较</button>
+        <button class="detail-view-nav__ai" type="button" :disabled="minuteView" aria-haspopup="dialog"
+          :title="aiAvailable === false ? '查看页面参考比较的范围与开放状态' : '比较各策略与周期的页面参考结果'" @click="openAiAnalysis">页面比较</button>
         <small v-if="aiAvailable === false" class="detail-view-nav__label">当前环境未开放</small>
       </div>
     </div>

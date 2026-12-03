@@ -20,13 +20,17 @@ export function activityChartLink(row: Pick<WorkstationContractActivity, 'source
   }
 }
 
-export function lastWorkstationChart() {
+export function lastWorkstationChartIdentity(): MarketDetailIdentity | null {
   try {
     const stored = localStorage.getItem(chartKey)
     const route = stored && parseMarketDetailRoute(JSON.parse(stored))
-    if (route && route.kind === 'valid') return workstationChartLink(route.identity)
+    if (route && route.kind === 'valid') return route.identity
   } catch { /* Storage can be unavailable in private browsing. */ }
-  return workstationChartLink({ view: 'free', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '60m' })
+  return null
+}
+
+export function lastWorkstationChart() {
+  return workstationChartLink(lastWorkstationChartIdentity() ?? { view: 'free', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '60m' })
 }
 
 export function rememberWorkstationChart(identity: MarketDetailIdentity) {

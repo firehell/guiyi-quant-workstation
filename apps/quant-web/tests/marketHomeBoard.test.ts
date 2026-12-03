@@ -40,3 +40,15 @@ test('message cursor and cache identities include the requested action', () => {
   assert.notEqual(messageQueryIdentity({...q,action:'BUILD'}),messageQueryIdentity({...q,action:'CLEAR'}))
   assert.equal(messageQueryIdentity(q),messageQueryIdentity({...q,action:''}))
 })
+
+test('scan distinguishes unknown inputs from a fully evaluated zero match', async () => {
+  const { missingScanInputs } = await import('../src/utils/marketHomeBoard.ts')
+  const row = read()[0]!
+  const criteria = { ...defaultScan, volumeMin: 100, breakout:true, period:'60m' as const }
+  assert.deepEqual(missingScanInputs(row, criteria),[])
+  assert.equal(scanBoardRows([row],criteria).length,0)
+  assert.deepEqual(missingScanInputs({...row, ratio:null, breakout:null, hourlyBarEnd:null}, criteria),['60分钟方向','量比','区间突破'])
+  const weeklyScan = { ...defaultScan, period: '1w' as const }
+  assert.deepEqual(missingScanInputs({ ...row, weekly: 'unavailable' }, weeklyScan), ['周线方向'])
+  assert.equal(scanBoardRows([{ ...row, weekly: 'unavailable' }], weeklyScan).length, 0)
+})

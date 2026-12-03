@@ -64,7 +64,7 @@ footer button {
 footer button:hover { background: var(--gy-accent-hover); }
 footer button:active { background: var(--gy-accent-pressed); }
 .newow-detail-dialog--niuwa-indicator { width: min(360px, calc(100vw - 32px)); }
-.newow-detail-dialog--ai-analysis { width: min(410px, calc(100vw - 32px)); --gy-ai-emphasis: #ff9a68; }
+.newow-detail-dialog--ai-analysis { width: min(900px, calc(100vw - 32px)); --gy-ai-emphasis: #ff9a68; }
 .newow-detail-dialog { --gy-newow-dialog-inset: var(--gy-bg-app); }
 .newow-detail-dialog--chart-settings {
   margin: auto;

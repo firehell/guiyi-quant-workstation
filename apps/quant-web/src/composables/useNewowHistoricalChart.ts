@@ -22,15 +22,35 @@ type HistoricalResponse = {
   closed_trades?: NewowChartClosedTrade[]
 }
 
+function apiErrorCode(error: unknown): string | undefined {
+  return (error as { response?: { data?: { detail?: { code?: string } } } })?.response?.data?.detail?.code
+}
+
+async function readSection<T>(params: Record<string, string | undefined>, signal: AbortSignal): Promise<T> {
+  // The historical endpoint shares one bounded calculation slot across chart and status reads.
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    try {
+      return await request.get<never, T>('/market/newow/historical-chart', { params, signal, timeout: 120_000 })
+    } catch (error) {
+      if (apiErrorCode(error) !== 'NEWOW_RESOURCE_BUSY' || attempt >= 2) throw error
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, 750 * (attempt + 1))
+        function abort() { clearTimeout(timer); reject(signal.reason) }
+        if (signal.aborted) abort()
+        else signal.addEventListener('abort', abort, { once: true })
+      })
+    }
+  }
+}
+
 async function readHistoricalChart(selected: MarketDetailIdentity, signal: AbortSignal) {
   const product = selected.symbol, strategy = selected.strategy ?? 'trend'
   const frequency = NEWOW_PRODUCT_FREQUENCIES.find(f => f === selected.frequency)
   if (selected.newowMode === 'dual' || selected.seriesKind !== 'actual_dominant' || !frequency)
     throw new Error('当前组合没有可核验的历史复算主体。')
   const identity = { product, strategy, frequency, seriesKind: 'actual_dominant' as const }
-  const result = await request.get<never, HistoricalResponse>('/market/newow/historical-chart', {
-    params: { product, strategy, frequency, trading_day: selected.newowTradingDay }, signal, timeout: 120_000,
-  })
+  const result = await readSection<HistoricalResponse>({ product, strategy, frequency, trading_day: selected.newowTradingDay }, signal)
   const { cutoff, revision, frames } = result
   const fail = () => new Error('牛哇复算与行情输入身份不一致。')
   if (result.source !== 'canonical_recompute' || !isRecordingTradingDay(result.trading_day)
@@ -84,8 +104,8 @@ export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdent
       if (!abort.signal.aborted) window.value = next
     } catch (err) {
       if (!abort.signal.aborted) {
-        const code = (err as { response?: { data?: { detail?: { code?: string } } } }).response?.data?.detail?.code
-        error.value = err instanceof Error && /^[牛当原]/.test(err.message) ? err.message
+        const code = apiErrorCode(err)
+        error.value = code === 'NEWOW_RESOURCE_BUSY' ? '复算资源繁忙，可重新读取当前策略。' : err instanceof Error && /^[牛当原]/.test(err.message) ? err.message
           : '当前交易日或周期没有可核验的牛哇复算结果。' + (typeof code === 'string' && /^[A-Z_0-9]{1,80}$/.test(code) ? ' ' + code : '')
       }
     } finally {
@@ -99,7 +119,17 @@ export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdent
 export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'chart'> | null) {
   const decision = shallowRef<NewowDecisionV2 | null>(null)
   const loading = shallowRef(false)
-  watch(chart, async (selected, _prior, cleanup) => {
+  const retry = shallowRef(0)
+  const unavailable = shallowRef(false)
+  // Updating live bars can create a new chart object for the same verified snapshot.
+  const snapshot = () => {
+    const section = chart()
+    return section ? JSON.stringify([section.meta.identity, section.meta.as_of, section.meta.snapshot_token,
+      section.meta.shared_input_proof?.market_input_sha256]) : null
+  }
+  watch([snapshot, retry], async (_, _prior, cleanup) => {
+    const selected = chart()
+    unavailable.value = false
     decision.value = null
     loading.value = false
     const bar = selected?.value?.bars.at(-1)
@@ -111,19 +141,18 @@ export function useHistoricalStatus(chart: () => NewowProductSectionResponse<'ch
     const { product, strategy, frequency } = selected.meta.identity
     const cutoff = selected.meta.as_of
     try {
-      const result = await request.get<never, { trading_day: string; cutoff: string; revision: string; explanation: unknown }>(
-        '/market/newow/historical-chart', { params: { product, strategy, frequency, trading_day: bar.trading_day,
-          section: 'status' }, signal: abort.signal, timeout: 120_000 })
+      const result = await readSection<{ trading_day: string; cutoff: string; revision: string; explanation: unknown }>(
+        { product, strategy, frequency, trading_day: bar.trading_day, section: 'status' }, abort.signal)
       if (abort.signal.aborted || result.revision !== revision || result.trading_day !== bar.trading_day
         || previewInstant(result.cutoff) !== previewInstant(cutoff)) return
       const section = normalizeNewowProductResponse(result.explanation, { identity: decisionContextIdentity(selected.meta.identity).identity,
         asOf: cutoff, section: 'explanation' })
       if (section.section === 'explanation') decision.value = section.value?.decision_v2 ?? null
     } catch {
-      // Keep missing evidence local to the status cards.
+      if (!abort.signal.aborted) unavailable.value = true
     } finally {
       if (!abort.signal.aborted) loading.value = false
     }
   }, { immediate: true, flush: 'sync' })
-  return { decision, loading }
+  return { decision, loading, unavailable, refresh: () => retry.value++ }
 }

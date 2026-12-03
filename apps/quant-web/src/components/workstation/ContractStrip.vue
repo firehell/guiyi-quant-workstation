@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
+import MarketContractMonths from '@/components/market/MarketContractMonths.vue'
 import { getMarketDominants } from '@/api/market'
 import type { DominantContractItem } from '@/types/market'
 import { physicalContract, type WorkstationAccountSource, type WorkstationContractActivity } from '@/utils/workstationAccounts'
@@ -15,6 +16,11 @@ function readWatched(): ContractChoice[] {
     return value.filter(item => item && typeof item.product === 'string' && typeof item.contract === 'string'
       && typeof item.name === 'string' && physicalContract(item.product, item.contract) === item.contract)
   } catch { return [] }
+}
+const monthProduct = ref(props.activeProduct)
+function openMonth(product: string, contract?: string) {
+  if (!contract) { emit('dominant', product); return }
+  emit('select', { product, contract, name: productNames.value.get(product) ?? product.toUpperCase() })
 }
 const watched = shallowRef(readWatched())
 const dominants = shallowRef<DominantContractItem[]>([])
@@ -62,6 +68,8 @@ const filters = [{ id: 'active', label: '持仓/挂单' }, { id: 'watched', labe
 
 <template>
   <section class="contract-strip" aria-label="合约列表">
+    <MarketContractMonths :owners="dominants" :product="monthProduct" :active-product="activeProduct" :active-contract="activeContract" :series-kind="seriesKind"
+      @product="monthProduct = $event" @select="openMonth"/>
     <div class="contract-strip__controls">
       <div role="group" aria-label="合约筛选">
         <button v-for="option in filters" :key="option.id" type="button" :aria-pressed="filter === option.id" @click="filter = option.id">{{ option.label }}</button>

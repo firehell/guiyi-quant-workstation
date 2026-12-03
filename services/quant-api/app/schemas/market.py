@@ -162,6 +162,16 @@ class MarketProductDirectoryResponse(BaseModel):
     items: list[MarketProductDirectoryItem]
 
 
+class PhysicalContractDirectoryItem(BaseModel):
+    contract: str
+    frequencies: list[str]
+
+
+class PhysicalContractDirectoryResponse(BaseModel):
+    symbol: str
+    items: list[PhysicalContractDirectoryItem]
+
+
 class ProductResearchResponse(BaseModel):
     symbol: str
     product_name: str

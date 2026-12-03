@@ -76,6 +76,12 @@ export function fixedParameters(id: string) {
   if (isFreeChartStudy(id)) return { period: freeChartStudyPeriod(id) }
   return {}
 }
+export function capturedIndicatorLabels(pane: ObservationPane): string[] {
+  return [...new Set(pane.indicators.filter(indicator => indicator.source.status === 'ready').map(indicator =>
+    (DISPLAY_CATALOG[indicator.id]?.label ?? indicator.id) + (indicator.source.retrospective ? '（回看重绘）' : ''),
+  ))]
+}
+
 export type PaneCapture = ReturnType<typeof captureObservationPane>
 
 export async function freezeObservation(product: string, captured: PaneCapture[], activeId: string) {
@@ -102,10 +108,7 @@ export async function freezeObservation(product: string, captured: PaneCapture[]
       source.trading_day, source.revision.slice(0, 12)].join(' · ') : ''
     ctx.fillText([product.toUpperCase(), pane.physical_contract, pane.frequency, pane.source.view, pane.source.strategy, sourceLabel].filter(Boolean).join(' · '), x + 8, y + 18)
     ctx.font = '12px sans-serif'
-    const labels = new Set(pane.indicators.filter(indicator => indicator.source.status === 'ready').map(indicator =>
-      (DISPLAY_CATALOG[indicator.id]?.label ?? indicator.id) + (indicator.source.retrospective ? '（回看重绘）' : ''),
-    ))
-    ctx.fillText([...labels].join(' · '), x + 8, y + 37, width - 16)
+    ctx.fillText(capturedIndicatorLabels(pane).join(' · '), x + 8, y + 37, width - 16)
     ctx.drawImage(image, x, y + header)
     pane.ranges.image_rect = [x * scale / canvas.width, (y + header) * scale / canvas.height,
       image.width * scale / canvas.width, image.height * scale / canvas.height]

@@ -1,4 +1,6 @@
 import request from './request'
+import { MARKET_FREQUENCIES } from '../types/market.ts'
+import { physicalContract } from '../utils/workstationAccounts.ts'
 import { createConditionalHomeRead } from './homeConditionalRead'
 import { READ_PRIORITY } from '../utils/readAdmission.ts'
 import { retryMarketStudyWhenBusy, type MarketChartStudyQuery, type MarketChartStudyTailQuery } from '../utils/marketChartStudies.ts'
@@ -23,6 +25,17 @@ export function normalizeHomeDirectory(value: unknown): DominantContractListResp
   return body
 }
 export const getMarketDominants = createConditionalHomeRead('/market/dominants', normalizeHomeDirectory)
+
+export interface PhysicalContractMonth { contract: string; frequencies: MarketFrequency[] }
+
+export async function getMarketContractDirectory(symbol: string, signal: AbortSignal): Promise<PhysicalContractMonth[]> {
+  const result = await request.get<never, { symbol: string; items: PhysicalContractMonth[] }>('/market/contract-directory', { params: { symbol }, signal })
+  if (result.symbol !== symbol || !Array.isArray(result.items)
+    || result.items.some(item => typeof item?.contract !== 'string' || physicalContract(symbol, item.contract) !== item.contract
+      || !Array.isArray(item.frequencies) || !item.frequencies.length || item.frequencies.some(frequency => !MARKET_FREQUENCIES.includes(frequency)))
+    || new Set(result.items.map(item => item.contract)).size !== result.items.length) throw new Error('INVALID_CONTRACT_DIRECTORY')
+  return result.items
+}
 
 export function normalizeMarketProductDirectory(value: unknown): MarketProductDirectoryResponse {
   const body = value as MarketProductDirectoryResponse

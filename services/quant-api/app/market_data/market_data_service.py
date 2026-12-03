@@ -2764,6 +2764,15 @@ class MarketDataService:
             for symbol, item in sorted(taxonomy.items())
         )
 
+    def list_physical_contracts(self, symbol: str) -> dict[str, list[str]]:
+        try:
+            assert_not_retired(symbol)
+        except ProductRetiredError as exc:
+            raise MarketDataError("PRODUCT_RETIRED") from exc
+        if symbol not in load_product_taxonomy():
+            raise MarketDataError("PRODUCT_DIRECTORY_INCOMPLETE")
+        return self.catalog.physical_contract_directory(symbol)
+
     def list_latest_dominants(self) -> tuple[DominantContractSummary, ...]:
         """返回每个品种最近一条主力映射（按 trade_date 降序取首条）。"""
         retired = load_retired_products()

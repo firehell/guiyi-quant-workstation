@@ -50,7 +50,7 @@ export function defaultMarketDetailPreferences(): MarketDetailPreferences {
     lastView: 'newow',
     newow: { strategy: 'trend', frequency: '1d' },
     htdy: defaultFlexiblePreferences(),
-    free: defaultFlexiblePreferences(),
+    free: { ...defaultFlexiblePreferences(), optionalEmaIndicators: ['ema_10', 'ema_21'] },
   }
 }
 

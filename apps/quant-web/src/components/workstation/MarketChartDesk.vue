@@ -5,7 +5,8 @@ import { CHART_PROFILES, DISPLAY_CATALOG, type ChartProfileId } from '@guiyi/qua
 import JournalObservations from '@/pages/workstation/JournalObservations.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import PricePeriodPane from './PricePeriodPane.vue'
-import { captureObservationPane, fixedParameters, freezeObservation, type NewowObservationSource } from '@/utils/observationCapture'
+import { capturedIndicatorLabels, captureObservationPane, fixedParameters, freezeObservation, type NewowObservationSource } from '@/utils/observationCapture'
+import { formatBeijingInstant, marketFrequencyLabel } from '@/utils/marketDisplay'
 import { chartLayerStatusLabels } from '@/utils/chartLayerStatus'
 import { saveObservation } from '@/api/journalObservations'
 import { type DetailChartSession, type ManualChartLevel } from '@/utils/detailChartSession'
@@ -66,7 +67,8 @@ function persist(key: string, value: unknown) {
   }
 }
 const initialDock = read('dock')
-const dock = ref<'watch' | 'layers' | ''>(
+type DeskDock = 'watch' | 'layers' | ''
+const singleDock = ref<DeskDock>(
   initialDock === 'layers' || initialDock === '' ? initialDock : 'watch',
 )
 const watchDockToggle = ref<HTMLButtonElement>()
@@ -114,6 +116,16 @@ const quadPreference = ref(read('quad') === true)
 const fixedHistory = computed(() => props.fixedEndpoint || props.identity.newowSource === 'canonical-recompute')
 const quad = computed(() => !fixedHistory.value && quadPreference.value),
   periods = ['1w', '1d', '15m', '5m'] as const
+const initialQuadDock = read('quadDock')
+const quadDock = ref<DeskDock>(initialQuadDock === 'watch' || initialQuadDock === 'layers' ? initialQuadDock : '')
+const dock = computed({
+  get: () => quad.value ? quadDock.value : singleDock.value,
+  set: (value: DeskDock) => {
+    if (quad.value) quadDock.value = value
+    else singleDock.value = value
+    persist(quad.value ? 'quadDock' : 'dock', value)
+  },
+})
 const lastQuadPeriod = read('activeQuadPeriod')
 const activePeriod = ref<MarketFrequency>(
   periods.find((p) => p === lastQuadPeriod) ?? periods.find((p) => p === props.identity.frequency) ?? '15m',
@@ -127,6 +139,11 @@ const message = ref(''),
   busy = ref(false)
 const dialog = ref<HTMLDialogElement>()
 const frozen = shallowRef<Awaited<ReturnType<typeof freezeObservation>> | null>(null)
+const selectedProductName = computed(() => props.products.find(p => p.symbol === props.identity.symbol)?.name ?? props.identity.symbol.toUpperCase())
+const frozenPanes = computed(() => frozen.value?.snapshot.panes.map(pane => ({
+  pane, labels: [...new Set(['K 线', '成交量', ...capturedIndicatorLabels(pane)])],
+  reference: pane.source.newow as NewowObservationSource | undefined,
+})) ?? [])
 const previewUrl = ref('')
 watch(frozen, (frame, _, cleanup) => {
   previewUrl.value = frame ? URL.createObjectURL(frame.png) : ''
@@ -199,12 +216,10 @@ const catalog = computed(() =>
 )
 function toggleDock(kind: 'watch' | 'layers') {
   dock.value = dock.value === kind ? '' : kind
-  persist('dock', dock.value)
 }
 function closeDock() {
   const toggle = dock.value === 'watch' ? watchDockToggle : layerDockToggle
   dock.value = ''
-  persist('dock', dock.value)
   toggle.value?.focus()
 }
 function quoteChange(symbol: string) {
@@ -258,9 +273,14 @@ function activeChartDay() {
   return { day, frequency }
 }
 function review() {
-  reviewDay.value = activeChartDay().day ?? ''
+  reviewDay.value = frozen.value?.tradingDay ?? activeChartDay().day ?? ''
   reviewOpen.value = true
   reviewDialog.value?.showModal()
+}
+function reviewToCapture() {
+  reviewDialog.value?.close()
+  // A review opened over an existing capture returns to the same frozen PNG and note.
+  if (!dialog.value?.open) void capture()
 }
 function writePlan() {
   const { day, frequency } = activeChartDay()
@@ -271,7 +291,8 @@ function writePlan() {
   void router.push({
     name: 'trade-journal',
     query: { day, compose: 'plan', product: props.identity.symbol, frequency },
-    state: { sourceChart: router.currentRoute.value.fullPath },
+    state: { sourceChart: router.currentRoute.value.fullPath, sourceProductName: selectedProductName.value,
+      sourceContract: quad.value ? charts.value.find(c => c.$props.period === frequency)?.physicalContract() : props.bars.at(-1)?.physicalContract },
   })
 }
 async function capture() {
@@ -499,19 +520,32 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
       </aside>
     </div>
     <dialog ref="reviewDialog" class="observation-dialog" aria-label="观察回看" @close="reviewOpen = false">
-      <header><h3>观察回看</h3><button type="button" @click="reviewDialog?.close()">返回图表</button></header>
+      <header><h3>观察回看</h3><button type="button" aria-label="关闭观察回看" @click="reviewDialog?.close()">×</button></header>
       <label>交易日 <input v-model="reviewDay" type="date" /></label>
       <JournalObservations v-if="reviewOpen && reviewDay" :anchor="reviewDay" period="day" :chart-product="identity.symbol.toUpperCase()" />
       <p v-else>选择交易日查看已保存的观察。</p>
+      <footer class="observation-actions">
+        <button v-if="!frozen" type="button" @click="reviewDialog?.close()">返回图表</button>
+        <button class="save" type="button" @click="reviewToCapture">{{ frozen ? '返回待保存观察' : '保存新观察' }}</button>
+      </footer>
     </dialog>
     <dialog ref="dialog" class="observation-dialog" @close="frozen = null" aria-labelledby="observation-dialog-title" @cancel="busy && $event.preventDefault()">
       <form @submit.prevent="save">
         <h3 id="observation-dialog-title">保存行情观察</h3>
         <p v-if="frozen">
-          {{ frozen.snapshot.physical_contract }} ·
+          {{ selectedProductName }} · {{ frozen.snapshot.physical_contract }} ·
           {{ frozen.snapshot.panes.map((p) => p.frequency).join(' / ') }} · {{ frozen.tradingDay }}
         </p>
         <img v-if="previewUrl" class="capture-preview" :src="previewUrl" alt="待保存的原始行情快照" />
+        <div v-if="frozen" class="capture-facts" aria-label="冻结视窗的图层与截止">
+          <p v-for="{ pane, labels, reference } in frozenPanes" :key="pane.id">
+            <strong>{{ marketFrequencyLabel(pane.frequency) }} · {{ pane.physical_contract }}</strong>
+            <span>可见行情截至 {{ formatBeijingInstant(pane.window.to) }}</span>
+            <span>图层：{{ labels.join('、') }}</span>
+            <span>画线 {{ pane.drawings.length }} 条</span>
+            <span v-if="reference">{{ reference.kind === 'canonical_recompute' ? 'Canonical 历史复算' : '盘后归档' }} · 参考截至 {{ formatBeijingInstant(reference.cutoff) }} · 版本 {{ reference.revision.slice(0, 12) }}</span>
+          </p>
+        </div>
         <label
           >观察依据<textarea
             v-model="note"
@@ -522,7 +556,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
           ></textarea>
         </label>
         <p v-if="message" role="status">{{ message }}</p>
-        <div>
+        <div class="observation-actions">
+          <button type="button" class="review-saved" :disabled="busy" @click="review">查看已保存观察</button>
           <button type="button" :disabled="busy" @click="dialog?.close()">取消</button
           ><button type="submit" :disabled="busy || !note.trim()">
             {{ attempted ? '核对并保存' : '保存原图与观察' }}
@@ -715,7 +750,10 @@ aside {
     grid-template-columns: minmax(0, 1fr) min(var(--desk-dock-width), 34%);
   }
 }
-.chart-desk dialog.observation-dialog { max-width: 800px; max-height: 84vh; overflow: auto; padding: 18px; }
+.chart-desk dialog.observation-dialog { position:fixed; inset:0; margin:auto; width:min(820px,calc(100vw - 32px)); max-width:100%; max-height:84dvh; overflow:auto; padding:18px; }
+.observation-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; flex-wrap:wrap; }
+.review-saved { margin-right:auto; }
+.capture-facts p { display:flex; flex-wrap:wrap; column-gap:12px; margin:5px 0; font-size:12px; color:var(--gy-text-secondary); }
 .observation-dialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
 .observation-dialog h3 { margin:0 0 8px; }
 .capture-preview { display:block; width:100%; max-height:40vh; object-fit:contain; background:#101720; margin:8px 0 12px; }
