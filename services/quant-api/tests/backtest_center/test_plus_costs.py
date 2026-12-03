@@ -232,6 +232,83 @@ def test_opening_bound_preserves_the_native_minute_ceiling_for_other_signal_path
         plus_costs._verify_order_budgets("CJ2409", rows, market, {}, frequency)
 
 
+def test_czce_no_published_limit_requires_both_exchange_sources_for_every_day():
+    first, second = date(2026, 11, 20), date(2026, 11, 23)
+    rows = {day: {"max_order_quantity": None} for day in (first, second)}
+    witness = {
+        "exchange_contract": "AP701", "clearing_limit": "", "reference_limit": "",
+        "clearing_sha256": "a" * 64, "reference_sha256": "b" * 64,
+    }
+    evidence = {
+        "source": plus_costs.CZCE_NO_PUBLISHED_DAILY_LIMIT, "physical_contract": "AP2701",
+        "trading_days": {first.isoformat(): witness, second.isoformat(): witness},
+    }
+    market = {"separate_daily_opening_limit": None}
+    reporting = {
+        "effective_from_trading_date": first.isoformat(), "valid_through_sample_trading_date": second.isoformat(),
+        "modeled_max_native_minutes": 225, "max_modeled_messages_per_contract_per_day": 675,
+        "zero_fee_max_daily_messages": 4000, "zero_fee_cny_per_message": "0",
+    }
+    plus_costs._verify_order_budgets("AP2701", rows, market, reporting, "5m", czce_daily_limit_evidence=evidence)
+    with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
+        plus_costs._verify_order_budgets(
+            "AP2701", rows, market, {**reporting, "zero_fee_max_daily_messages": 674}, "5m",
+            czce_daily_limit_evidence=evidence,
+        )
+    invalid_evidence = [None, {**evidence, "physical_contract": "AP2601"}, {
+        **evidence, "trading_days": {first.isoformat(): witness},
+    }]
+    for change in ({"reference_sha256": None}, {"reference_limit": "100"}, {"exchange_contract": "AP702"}):
+        invalid_evidence.append({
+            **evidence, "trading_days": {first.isoformat(): witness, second.isoformat(): {**witness, **change}},
+        })
+    for invalid in invalid_evidence:
+        with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_UNVERIFIED"):
+            plus_costs._verify_order_budgets("AP2701", rows, market, reporting, "5m", czce_daily_limit_evidence=invalid)
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_UNVERIFIED"):
+        plus_costs._verify_order_budgets(
+            "AP2701", {**rows, second: {"max_order_quantity": "100"}}, market, reporting, "5m",
+            czce_daily_limit_evidence=evidence,
+        )
+
+
+@pytest.mark.parametrize(("contract", "last", "open_fee", "today_fee", "margin"), [
+    ("AP2701", date(2026, 11, 23), "5.0", "10.0", "0.09"),
+    ("PF2701", date(2026, 11, 25), "2.0", "0.0", "0.07"),
+    ("PK2703", date(2026, 11, 25), "2.0", "2.0", "0.07"),
+    ("PL2701", date(2026, 11, 25), "3.0", "0.0", "0.07"),
+    ("PR2701", date(2026, 11, 25), "0.00005", "0.0", "0.07"),
+    ("PX2701", date(2026, 11, 25), "0.0001", "0.0", "0.09"),
+    ("SF2701", date(2026, 11, 25), "2.0", "0.0", "0.07"),
+])
+def test_reviewed_czce_contracts_preserve_uncapped_exchange_rows_and_dated_terms(
+    contract, last, open_fee, today_fee, margin,
+):
+    costs = plus_costs.DatedCosts.load(None, contract, (last,), signal_frequency="5m")
+    row = costs.rows[last]
+    assert row["max_order_quantity"] is None
+    assert row["exchange_market_order_max_quantity"] == "200"
+    assert row["open_commission"] == row["close_commission"] == open_fee
+    assert row["close_commission_today"] == today_fee
+    assert costs.settlement_long_margin(last) == Decimal(margin)
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, contract, (last + timedelta(days=1),), signal_frequency="5m")
+
+
+@pytest.mark.parametrize(("contract", "closing", "successor", "margin"), [
+    ("PL2701", date(2026, 11, 5), date(2026, 11, 6), "0.11"),
+    ("PL2701", date(2026, 11, 6), date(2026, 11, 9), "0.07"),
+    ("PR2701", date(2026, 11, 5), date(2026, 11, 6), "0.11"),
+    ("PR2701", date(2026, 11, 6), date(2026, 11, 9), "0.07"),
+    ("PX2701", date(2026, 10, 26), date(2026, 10, 27), "0.09"),
+])
+def test_czce_margin_changes_apply_after_the_clearing_snapshot(contract, closing, successor, margin):
+    costs = plus_costs.DatedCosts.load(None, contract, (closing,), signal_frequency="60m")
+    assert costs.rows[closing]["long_margin_ratio"] != margin
+    assert costs.settlement_long_margin(closing) == Decimal(margin)
+    assert costs.effective_at_settlement == {closing: successor}
+
+
 @pytest.mark.parametrize("frequency", ["5m", "15m", "30m", "60m"])
 def test_historical_red_date_costs_keep_the_special_market_and_daily_opening_limits(frequency):
     first, last = date(2024, 6, 19), date(2024, 7, 25)

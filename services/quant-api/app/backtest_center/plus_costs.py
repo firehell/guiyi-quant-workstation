@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 
 from .codec import digest
 from .errors import BacktestError
@@ -15,6 +16,8 @@ COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
 CONTRACT = "FU2603"
 SOURCE = "rqdatac.futures.get_trading_parameters"
+CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
+_SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
@@ -91,6 +94,20 @@ REVIEWED_COSTS = {
                "czce_sr2701_20261102_20261201_dated_terms_v1"),
     "SH2601": ("sh2601-20251013-20251111", "baa7bdbcfce6e98a7a57f9d35a1c411630fe179a7be081b60b4b73cee64c940b",
                "czce_sh2601_20251013_20251111_dated_terms_v1"),
+    "AP2701": ("ap2701-20261016-20261123", "4dd163806943f84d386aacfbf708327a3d9d214e45990fd486334066a773b67b",
+               "czce_ap2701_20261016_20261123_dated_terms_v1"),
+    "PF2701": ("pf2701-20261016-20261125", "eb1b44521a226537c1173e7102bedaf724cf350cc3e392790398124dd194c2a7",
+               "czce_pf2701_20261016_20261125_dated_terms_v1"),
+    "PK2703": ("pk2703-20261016-20261125", "705a0cbba338fac2482564f622705d4b9670788afc4a73293dbe587e52e54fe9",
+               "czce_pk2703_20261016_20261125_dated_terms_v1"),
+    "PL2701": ("pl2701-20261016-20261125", "ef924a18b62a0e13dcba366f0c2636e9e7be6efa2d13d6a671a3b175cbde1ce0",
+               "czce_pl2701_20261016_20261125_dated_terms_v1"),
+    "PR2701": ("pr2701-20261016-20261125", "812f6f66fd6fcaad652d2a3ab81ec793481ee0ccd121917d369704095107f6a0",
+               "czce_pr2701_20261016_20261125_dated_terms_v1"),
+    "PX2701": ("px2701-20261016-20261125", "347314b751f1cd7083fc1e0384702b755b2b7c6bdce2a5de15f36479ceaf385b",
+               "czce_px2701_20261016_20261125_dated_terms_v1"),
+    "SF2701": ("sf2701-20261016-20261125", "d593993e8c3c3e5ea881fcce892eaad51f172c44d5b20e288d6a08d577ec2e74",
+               "czce_sf2701_20261016_20261125_dated_terms_v1"),
     "CJ2409": ("cj2409-20240619-20240725", "2fe80792e05241db782b5dc63fff1dfed5999a01f8ca94de2be9e5dde16df4fd",
                "czce_cj2409_20240619_20240725_dated_terms_v1"),
     "UR2409": ("ur2409-20240701-20240814", "8ae58eee062910e8e4bf96b6eee43814037f7b08850e7acc1fce69fa05a15968",
@@ -172,7 +189,7 @@ def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: 
 
 def _verify_order_budgets(
     contract: str, dated_rows: dict[date, dict], market_order: dict, reporting: dict,
-    signal_frequency: str | None,
+    signal_frequency: str | None, *, czce_daily_limit_evidence: dict | None = None,
 ) -> None:
     from .plus_inputs import session_windows
 
@@ -188,10 +205,14 @@ def _verify_order_budgets(
         # tail. Intraday orders stay in their signal Session and are not retried.
         # A forced rollover submission can only close the old contract.
         max_open_lots = sum((minutes + period - 1) // period for minutes in session_minutes)
-    daily_limit = Decimal(str(market_order["separate_daily_opening_limit"]))
-    dated_limits = tuple(Decimal(row["max_order_quantity"]) for row in dated_rows.values())
-    if any(not limit.is_finite() or limit < max_open_lots for limit in (daily_limit, *dated_limits)):
-        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
+    published_limit = market_order["separate_daily_opening_limit"]
+    if published_limit is None:
+        _verify_czce_no_published_limit(contract, dated_rows, czce_daily_limit_evidence)
+    else:
+        daily_limit = Decimal(str(published_limit))
+        dated_limits = tuple(Decimal(row["max_order_quantity"]) for row in dated_rows.values())
+        if any(not limit.is_finite() or limit < max_open_lots for limit in (daily_limit, *dated_limits)):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
 
     # The reporting bound also covers forced closes and cancellation attempts.
     max_messages = 3 * continuous_minutes
@@ -204,6 +225,26 @@ def _verify_order_budgets(
         or any(not first <= day <= last for day in dated_rows)
     ):
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+
+
+def _verify_czce_no_published_limit(contract: str, dated_rows: dict[date, dict], evidence: dict | None) -> None:
+    # This evidence is shipped only in a pinned reviewed cost package. Empty
+    # provider values alone do not establish the exchange's rule.
+    if (
+        not evidence or evidence.get("source") != CZCE_NO_PUBLISHED_DAILY_LIMIT
+        or evidence.get("physical_contract") != contract
+    ):
+        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+    witnesses = evidence.get("trading_days", {})
+    for day, row in dated_rows.items():
+        proof = witnesses.get(day.isoformat(), {})
+        if (
+            row["max_order_quantity"] is not None
+            or proof.get("exchange_contract") != contract[:-4] + contract[-3:]
+            or proof.get("clearing_limit") != "" or proof.get("reference_limit") != ""
+            or not all(_SHA256.fullmatch(str(proof.get(key))) for key in ("clearing_sha256", "reference_sha256"))
+        ):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,6 +283,7 @@ class DatedCosts:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
             market_order = None
             reporting = None
+            czce_daily_limit_evidence = None
             if reviewed:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
@@ -259,6 +301,8 @@ class DatedCosts:
                     evidence = tuple(sources[f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
                 if market_order := sources.get(f"{exchange}_market_order_quantity"):
                     evidence += (market_order["official_notice"],)
+                if exchange == "czce":
+                    czce_daily_limit_evidence = sources.get("czce_daily_opening_limit")
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:
@@ -280,7 +324,10 @@ class DatedCosts:
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             requested_rows = {day: by_day[day] for day in required}
             if reporting is not None:
-                _verify_order_budgets(contract, requested_rows, market_order, reporting, signal_frequency)
+                _verify_order_budgets(
+                    contract, requested_rows, market_order, reporting, signal_frequency,
+                    czce_daily_limit_evidence=czce_daily_limit_evidence,
+                )
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
