@@ -101,7 +101,7 @@ const frequencies = computed(() => Object.keys(detail.value?.capability ?? {}))
 const frequency = computed(() => {
   const requested = route.query.frequency
   if (typeof requested === 'string' && frequencies.value.includes(requested)) return requested
-  return frequencies.value.includes('60m') ? '60m' : frequencies.value[0] ?? ''
+  return frequencies.value.includes('1d') ? '1d' : frequencies.value[0] ?? ''
 })
 const products = computed(() => detail.value?.capability?.[frequency.value] ?? [])
 const product = computed(() => {
