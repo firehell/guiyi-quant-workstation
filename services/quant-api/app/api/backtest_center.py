@@ -35,6 +35,7 @@ from app.backtest_center.contracts import (
 from app.backtest_center.experiments import SELECTION_CUTOFF_LOCAL, SHANGHAI, evaluation_settlements
 from app.backtest_center.settlement import settlement_day
 from app.backtest_center.selection import SelectionBlocked, prepare_selection, selection_key
+from app.backtest_center.rollover_evidence import load_rollover_evidence
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings, Worker
 
@@ -127,6 +128,14 @@ def _ready_preflight(plan, identity) -> dict:
             "segments": plan.segments, "warmup_start": plan.config.warmup_start,
             "data_revision": identity["data_revision"], "license_check": "ON_ENGINE_ADMISSION",
             "rank1_proof": identity.get("rank1_proof", ())}
+
+
+@router.get("/rollover-evidence")
+def rollover_evidence():
+    try:
+        return load_rollover_evidence()
+    except BacktestError as exc:
+        return {"status": "BLOCKED", "diagnosis": exc.code}
 
 
 @router.get("/eligibility")

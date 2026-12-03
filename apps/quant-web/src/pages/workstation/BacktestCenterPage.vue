@@ -9,6 +9,7 @@ import NewowBacktestPanel from '@/components/market/detail/newow/NewowBacktestPa
 import { backtestFrequencies } from '@/utils/newowBacktestReader'
 import BacktestRunExperiment from '@/components/backtest/BacktestRunExperiment.vue'
 import BacktestExperiments from '@/components/backtest/BacktestExperiments.vue'
+import BacktestRolloverEvidence from '@/components/backtest/BacktestRolloverEvidence.vue'
 import './backtestCenter.css'
 
 const route = useRoute()
@@ -22,9 +23,9 @@ const archivedFrequency = ref(backtestFrequencies.find(frequency => frequency ==
 const views = [
   ['workbench', '工作台'], ['new', '新建回测'], ['experiments', '实验与验证'],
 ] as const
-const pages = ['workbench', 'new', 'config', 'experiments', 'validation', 'archive'] as const
+const pages = ['workbench', 'new', 'config', 'experiments', 'validation', 'rollover', 'archive'] as const
 const view = computed(() => pages.find(key => key === route.query.view) ?? 'workbench')
-const secondary = { workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', archive: 'workbench' } as const
+const secondary = { workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', rollover: 'experiments', archive: 'workbench' } as const
 const selected = computed(() => secondary[view.value])
 const advancedValidation = computed(() => route.query.mode === 'advanced' || !!route.query.experiment)
 const runExperiment = computed(() => view.value === 'validation' ? !advancedValidation.value : !!route.query.source_run)
@@ -67,8 +68,10 @@ const runExperiment = computed(() => view.value === 'validation' ? !advancedVali
           <RouterLink :to="{ name: 'backtests', query: { view: 'experiments' } }" :aria-current="view === 'experiments' ? 'page' : undefined">参数实验</RouterLink>
           <RouterLink :to="{ name: 'backtests', query: { view: 'validation' } }" :aria-current="view === 'validation' && !advancedValidation ? 'page' : undefined">固定样本外</RouterLink>
           <RouterLink :to="{ name: 'backtests', query: { view: 'validation', mode: 'advanced' } }" :aria-current="view === 'validation' && advancedValidation ? 'page' : undefined">滚动与多模板</RouterLink>
+          <RouterLink :to="{ name: 'backtests', query: { view: 'rollover' } }" :aria-current="view === 'rollover' ? 'page' : undefined">换月验收</RouterLink>
         </nav>
-        <BacktestRunExperiment v-if="runExperiment" :key="[view, route.query.source_run].join('/')" :validation="view === 'validation'" />
+        <BacktestRolloverEvidence v-if="view === 'rollover'" />
+        <BacktestRunExperiment v-else-if="runExperiment" :key="[view, route.query.source_run].join('/')" :validation="view === 'validation'" />
         <BacktestExperiments v-else :key="view" :validation="view === 'validation'" />
       </template>
     </main>

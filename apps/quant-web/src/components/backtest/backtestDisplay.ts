@@ -58,6 +58,8 @@ export const diagnosticLabels: Record<string, string> = {
   PLUS_DECIMAL_RECONCILIATION_FAILED: '原生成交或结算未通过 Decimal 对账。',
   STRATEGY_PARAMETERS_UNSUPPORTED: '当前研究 Profile 暂不接受自定义参数。',
   ROLLOVER_INTERRUPTED: '原合约仍有未平仓仓位，回测在换月边界中断。',
+  ROLLOVER_EVIDENCE_NOT_CONFIGURED: '当前开发环境尚未挂载换月验收结果。',
+  ROLLOVER_EVIDENCE_INVALID: '换月验收归档未通过完整性校验。',
   POINT_IN_TIME_RANK1_EVIDENCE_MISSING: '缺少当时可知的主力映射证据。',
   BACKTEST_RANK1_ARCHIVE_SESSION_MISMATCH: '盘前归档的交易时段与当前目录不一致。',
   BACKTEST_RANK1_ARCHIVE_UNVERIFIED: '盘前主力留档未通过核验。',
