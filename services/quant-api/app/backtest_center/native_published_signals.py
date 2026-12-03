@@ -50,7 +50,7 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "86aa00afb6e9acb70b3a4d963d68d2d36011f1b086772a191b7d8302400ae913",
     }),
 }
-_REVIEWED_LEGACY_D1_READBACKS = {
+_REVIEWED_LEGACY_MARKET_READBACKS = {
     date(2026, 10, 30): (
         "fecd0a90fe71ab10983d453e80037fea0b22e95ea1e12610c447a240971bd83f",
         "3007dc0078e78f98847127bdd489aab25c8a9813", datetime(2026, 11, 2, 1, tzinfo=UTC),
@@ -140,7 +140,7 @@ class WeeklyMaintenanceReadback:
 
 
 @dataclass(frozen=True, slots=True)
-class LegacyDailyReadback:
+class LegacyMarketReadback:
     identity: str
 
 
@@ -255,8 +255,10 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     return kind, publications, bound, digest(hashes)
 
 
-def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime, product: str, contract: str):
-    expected, code, cutoff = _REVIEWED_LEGACY_D1_READBACKS[day]
+def _reviewed_legacy_market_readback(
+    path: Path, day: date, now: datetime, product: str, contract: str, frequency: str,
+):
+    expected, code, cutoff = _REVIEWED_LEGACY_MARKET_READBACKS[day]
     if not path.is_absolute():
         raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
     raw, bound = _observed_archive(path)
@@ -282,9 +284,9 @@ def _reviewed_legacy_daily_readback(path: Path, day: date, now: datetime, produc
         raise ValueError("PLUS_SIGNAL_LEGACY_READBACK_INVALID")
     publications = [row for row in run["historical_publications"]
                     if row["dataset"][:3] == ["contract", product, contract]]
-    if not {"1d", "1m"} <= {row["dataset"][3] for row in publications if row["provenance"]["input_source"] == "rqdata"}:
+    if not {frequency, "1m"} <= {row["dataset"][3] for row in publications if row["provenance"]["input_source"] == "rqdata"}:
         return None
-    receipt = LegacyDailyReadback(digest({"trading_day": day.isoformat(), "code_revision": code, "archive": expected}))
+    receipt = LegacyMarketReadback(digest({"trading_day": day.isoformat(), "code_revision": code, "archive": expected}))
     return receipt, publications, bound, expected
 
 
@@ -363,7 +365,8 @@ def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
                         proofs[row.trading_day] = PublishedSignalBar(
                             bar, bound, receipt.identity, archive, partition, source, days, proof_scope=scope,
                             maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
-                            legacy_daily_readback=isinstance(receipt, LegacyDailyReadback),
+                            legacy_daily_readback=dataset.frequency is BarFrequency.D1 and isinstance(receipt, LegacyMarketReadback),
+                            legacy_weekly_readback=dataset.frequency is BarFrequency.W1 and isinstance(receipt, LegacyMarketReadback),
                         )
                         del unmatched[row.trading_day]
             if not unmatched:
@@ -405,15 +408,20 @@ def read_signal_publications(
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     raise SignalPublicationBlocked("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID", day) from exc
                 receipts.setdefault(day, []).append(reviewed)
-        if frequency == "1d" and (daily_paths := os.getenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS")):
-            paths = json.loads(daily_paths)
+        legacy_paths = os.getenv("GUIYI_BACKTEST_LEGACY_MARKET_READBACKS")
+        if legacy_paths is None and frequency == "1d":
+            legacy_paths = os.getenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS")
+        if legacy_paths:
+            paths = json.loads(legacy_paths)
             if not isinstance(paths, dict):
                 raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", since)
-            for day in _REVIEWED_LEGACY_D1_READBACKS:
+            for day in _REVIEWED_LEGACY_MARKET_READBACKS:
                 if day not in expected or day.isoformat() not in paths:
                     continue
                 try:
-                    reviewed = _reviewed_legacy_daily_readback(Path(paths[day.isoformat()]), day, now, product, contract)
+                    reviewed = _reviewed_legacy_market_readback(
+                        Path(paths[day.isoformat()]), day, now, product, contract, frequency,
+                    )
                 except (OSError, ValueError, TypeError, KeyError) as exc:
                     if day in evaluation and not receipts.get(day):
                         raise SignalPublicationBlocked("PLUS_SIGNAL_LEGACY_READBACK_INVALID", day) from exc
@@ -459,7 +467,8 @@ def read_signal_publications(
                     matched = PublishedSignalBar(
                         bar, bound, receipt.identity, archive, name.split(".")[1], source, days,
                         maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
-                        legacy_daily_readback=isinstance(receipt, LegacyDailyReadback),
+                        legacy_daily_readback=selected is BarFrequency.D1 and isinstance(receipt, LegacyMarketReadback),
+                        legacy_weekly_readback=selected is BarFrequency.W1 and isinstance(receipt, LegacyMarketReadback),
                     )
                     break
             if matched:

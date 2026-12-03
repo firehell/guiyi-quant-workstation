@@ -19,6 +19,7 @@ from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
     EXECUTION_MINUTE_PROOF,
     LEGACY_DAILY_READBACK,
+    LEGACY_WEEKLY_READBACK,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
@@ -273,6 +274,16 @@ def test_weekly_calendar_excludes_unfinished_and_leading_partial_weeks():
     ) == {date(2026, 11, 26): tuple(date(2026, 11, n) for n in range(23, 27))}
 
 
+def test_legacy_weekly_signal_is_not_admitted_as_daily():
+    friday = stamp(9, 0).date()
+    session = Session(friday, stamp(9, 0), stamp(9, 2))
+    proof = dated_proof(daily_bar(session), stamp(18, 4), (friday,), readback_kind=LEGACY_WEEKLY_READBACK)
+    accepted = PublishedSignalBar.from_proof(proof, "1w")
+    assert accepted.legacy_weekly_readback and accepted.proof() == proof
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID"):
+        PublishedSignalBar.from_proof(proof, "1d")
+
+
 def test_weekly_signal_does_not_drop_trading_days_from_its_proven_prefix():
     thursday, friday = date(2026, 11, 26), date(2026, 11, 27)
     prior = Session(thursday, stamp(9, 0)-timedelta(days=1), stamp(9, 2)-timedelta(days=1))
@@ -322,7 +333,7 @@ def test_canonical_signal_uses_matching_retained_file_and_clear_missing_day(tmp_
     assert accepted["available_at"] == stamp(18, 7).isoformat() and accepted["partition_sha256"] == "d" * 64
     assert accepted["archive_sha256"] == "e" * 64
 
-    monkeypatch.setitem(native_published_signals._REVIEWED_LEGACY_D1_READBACKS, day, ("f" * 64, "a" * 40, stamp(19, 0)))
+    monkeypatch.setitem(native_published_signals._REVIEWED_LEGACY_MARKET_READBACKS, day, ("f" * 64, "a" * 40, stamp(19, 0)))
     monkeypatch.setenv("GUIYI_BACKTEST_LEGACY_D1_READBACKS", json.dumps({day.isoformat(): str(tmp_path / "missing")}))
     valid, = native_published_signals.read_signal_publications(
         market, product="fu", contract="FU2701", frequency="1d", since=day, through=day, archive_root=tmp_path,
@@ -348,7 +359,7 @@ def test_reviewed_legacy_daily_status_is_bound_to_original_time_and_physical_con
     started = stamp(18, 0).isoformat()
     publications = [
         {"dataset": ["contract", product, contract, frequency], "provenance": {"input_source": "rqdata"}}
-        for product, contract, frequencies in (("ap", "AP2701", ("1m", "1d")), ("pk", "PK2703", ("1d",)))
+        for product, contract, frequencies in (("ap", "AP2701", ("1m", "1d", "1w")), ("pk", "PK2703", ("1d",)))
         for frequency in frequencies
     ]
     status = {
@@ -369,17 +380,18 @@ def test_reviewed_legacy_daily_status_is_bound_to_original_time_and_physical_con
     raw = json.dumps(status).encode()
     digest = sha256(raw).hexdigest()
     bound, cutoff, now = stamp(18, 4), stamp(18, 5), stamp(18, 6)
-    monkeypatch.setitem(native_published_signals._REVIEWED_LEGACY_D1_READBACKS, day, (digest, code, cutoff))
+    monkeypatch.setitem(native_published_signals._REVIEWED_LEGACY_MARKET_READBACKS, day, (digest, code, cutoff))
     monkeypatch.setattr(native_published_signals, "public_after_market_status", lambda value: value)
     monkeypatch.setattr(native_published_signals, "_observed_archive", lambda _: (raw, bound))
-    read = native_published_signals._reviewed_legacy_daily_readback
-    _, rows, available, archive = read(tmp_path / "original", day, now, "ap", "AP2701")
-    assert rows == publications[:2] and available == bound and archive == digest
-    assert read(tmp_path / "original", day, now, "ap", "AP2705") is None
-    assert read(tmp_path / "original", day, now, "pk", "PK2703") is None
+    read = native_published_signals._reviewed_legacy_market_readback
+    receipt, rows, available, archive = read(tmp_path / "original", day, now, "ap", "AP2701", "1d")
+    assert rows == publications[:3] and available == bound and archive == digest
+    assert read(tmp_path / "original", day, now, "ap", "AP2701", "1w") == (receipt, rows, bound, digest)
+    assert read(tmp_path / "original", day, now, "ap", "AP2705", "1d") is None
+    assert read(tmp_path / "original", day, now, "pk", "PK2703", "1w") is None
     monkeypatch.setattr(native_published_signals, "_observed_archive", lambda _: (raw, cutoff))
     with pytest.raises(ValueError, match="PLUS_SIGNAL_LEGACY_READBACK_INVALID"):
-        read(tmp_path / "original", day, now, "ap", "AP2701")
+        read(tmp_path / "original", day, now, "ap", "AP2701", "1d")
 
 
 def test_exchange_daily_volume_is_preserved_only_with_exact_same_receipt_minutes(monkeypatch):
