@@ -369,6 +369,8 @@ class NativeRollover(CheckedRun):
                 output["report"]["weekly_maintenance_signal_proofs"] = proofs
             if proofs := [proof for leg in self.legs for proof in leg.legacy_daily_signal_proofs]:
                 output["report"]["legacy_daily_signal_proofs"] = proofs
+            if proofs := [proof for leg in self.legs for proof in leg.legacy_weekly_signal_proofs]:
+                output["report"]["legacy_weekly_signal_proofs"] = proofs
         return output
 
 

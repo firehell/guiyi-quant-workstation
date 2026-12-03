@@ -284,6 +284,7 @@ class NativeRun(CheckedRun):
         self.daily_signal_execution_proofs: list[dict] = []
         self.weekly_maintenance_signal_proofs: list[dict] = []
         self.legacy_daily_signal_proofs: list[dict] = []
+        self.legacy_weekly_signal_proofs: list[dict] = []
         self.signal_through = signal_through or config.end
         initial_session = next(session for session in packet.sessions if session.day >= config.start)
         if self.publication_signals:
@@ -302,6 +303,9 @@ class NativeRun(CheckedRun):
             ]
             self.legacy_daily_signal_proofs = [
                 {"contract": self.contract, **item.proof()} for item in published.values() if item.legacy_daily_readback
+            ]
+            self.legacy_weekly_signal_proofs = [
+                {"contract": self.contract, **item.proof()} for item in published.values() if item.legacy_weekly_readback
             ]
             self.signal_warmup = tuple(item for item in published.values() if item.warmup_only)
             self.published = {stamp: item for stamp, item in published.items() if not item.warmup_only}
@@ -797,6 +801,8 @@ class NativeRun(CheckedRun):
             output["report"]["weekly_maintenance_signal_proofs"] = self.weekly_maintenance_signal_proofs
         if self.legacy_daily_signal_proofs:
             output["report"]["legacy_daily_signal_proofs"] = self.legacy_daily_signal_proofs
+        if self.legacy_weekly_signal_proofs:
+            output["report"]["legacy_weekly_signal_proofs"] = self.legacy_weekly_signal_proofs
         if self.continuation is not None:
             increment = self.continuation.public(self.packet)
             if self.executed_minutes != increment["executed_minutes"]:
