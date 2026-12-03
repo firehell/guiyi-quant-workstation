@@ -69,6 +69,14 @@ REVIEWED_COSTS = {
                "dce_pg2701_20261102_20261201_dated_terms_v1"),
     "LH2703": ("lh2703-20261028-20261201", "34b75703928ee7c2f00e33e6b56e31fba8c5a4c21645c2f7b2ba5b5fe0a33b7e",
                "dce_lh2703_20261028_20261201_dated_terms_v1"),
+    "CF2701": ("cf2701-20261102-20261201", "ee3839630965d15b576352c5c58f6b6d22ae4fb6a6100e7ed3d87d8364b6881a",
+               "czce_cf2701_20261102_20261201_dated_terms_v1"),
+    "FG2701": ("fg2701-20261102-20261201", "92226838210bf153915b59139e0c707dd781cc8719fc1c0ecf6f36e14110613f",
+               "czce_fg2701_20261102_20261201_dated_terms_v1"),
+    "MA2701": ("ma2701-20261102-20261201", "8df6ca9f98d16686844707a3dc44a76166a67364e56ea48787e19c2a666020a6",
+               "czce_ma2701_20261102_20261201_dated_terms_v1"),
+    "TA2701": ("ta2701-20261102-20261201", "3297665efeaab9b125fe26cca8f4e3964bee64fd6f799db2b1a8d1b7c9b24f6a",
+               "czce_ta2701_20261102_20261201_dated_terms_v1"),
     "LH2701": ("lh2701-20261112-20261124", "d7f799506be4ab17ce131e32025854b939b971e2d1f3f5ea652707dcbaa9b7ea",
                "dce_lh2701_20261112_20261124_dated_terms_v1"),
     "PG2612": ("pg2612-20261110-20261119", "be34370f580d6fbb00cd53b01a1063d50d2f99fa6c883e8d8724be0fa6ccc6c2",
@@ -136,7 +144,7 @@ def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: 
                 and all(value.is_finite() and value >= 1 for value in maxima))
 
 
-def _verify_dce_report_budget(contract: str, days: tuple[date, ...], market_order: dict, reporting: dict) -> None:
+def _verify_order_report_budget(contract: str, days: tuple[date, ...], market_order: dict, reporting: dict) -> None:
     from .plus_inputs import session_windows
 
     continuous_minutes = sum(
@@ -197,9 +205,9 @@ class DatedCosts:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
                 exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
                 sources = raw["evidence"]
-                if exchange == "dce":
-                    reporting = sources["dce_order_report_fee"]
-                    fee_basis = sources["dce_trade_fee_basis"]
+                if exchange in {"dce", "czce"}:
+                    reporting = sources[f"{exchange}_order_report_fee"]
+                    fee_basis = sources[f"{exchange}_trade_fee_basis"]
                     evidence = (
                         fee_basis.get("exchange_notice_republication") or fee_basis["exchange_rule_or_corroboration"],
                         reporting.get("exchange_document_copy") or reporting["exchange_notice_republication"],
@@ -228,7 +236,7 @@ class DatedCosts:
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             if reporting is not None:
-                _verify_dce_report_budget(contract, required, market_order, reporting)
+                _verify_order_report_budget(contract, required, market_order, reporting)
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):

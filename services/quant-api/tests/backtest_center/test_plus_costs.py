@@ -119,6 +119,10 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("PG2701", date(2026, 11, 5), "0.11", "0.14"),
     ("PG2701", date(2026, 11, 6), "0.14", "0.11"),
     ("LH2703", date(2026, 10, 30), "0.08", "0.1"),
+    ("CF2701", date(2026, 12, 1), "0.07", "0.07"),
+    ("FG2701", date(2026, 12, 1), "0.09", "0.09"),
+    ("MA2701", date(2026, 12, 1), "0.09", "0.09"),
+    ("TA2701", date(2026, 12, 1), "0.09", "0.09"),
     ("LH2701", date(2026, 11, 23), "0.1", "0.11"),
     ("LH2701", date(2026, 11, 24), "0.11", "0.1"),
     ("PG2612", date(2026, 11, 19), "0.11", "0.11"),
@@ -165,7 +169,7 @@ def test_corn_fees_preserve_distinct_order_limits_and_report_budget():
     orders, reporting = sources["dce_market_order_quantity"], sources["dce_order_report_fee"]
     assert reporting["exchange_document_copy"] in costs.evidence
     with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
-        plus_costs._verify_dce_report_budget("C2701", (day,), orders, {**reporting, "zero_fee_max_daily_messages": 1034})
+        plus_costs._verify_order_report_budget("C2701", (day,), orders, {**reporting, "zero_fee_max_daily_messages": 1034})
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, "C2701", (date(2026, 12, 2),))
 
@@ -186,6 +190,23 @@ def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today
     assert row["exchange_market_order_max_quantity"] == market_max
     orders = json.loads(costs.path.read_bytes())["evidence"]["dce_market_order_quantity"]
     assert orders["separate_daily_opening_limit"] == daily_open
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 2),))
+
+
+@pytest.mark.parametrize(("contract", "ordinary", "close_today"), [
+    ("CF2701", "4.3", "0.0"),
+    ("FG2701", "2.0", "2.0"),
+    ("MA2701", "0.0001", "0.0001"),
+    ("TA2701", "3.0", "0.0"),
+])
+def test_zhengzhou_dated_terms_keep_order_limits_and_close_today_fees(contract, ordinary, close_today):
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, contract, (day,))
+    row = costs.rows[day]
+    assert row["open_commission"] == row["close_commission"] == ordinary
+    assert row["close_commission_today"] == close_today
+    assert row["exchange_market_order_max_quantity"] == "200"
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 2),))
 

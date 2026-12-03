@@ -10,6 +10,7 @@ POLICY = "fu_native_flat_then_fresh_build_v1"
 SHFE_POLICY = "shfe_native_flat_then_fresh_build_v1"
 INE_POLICY = "ine_native_flat_then_fresh_build_v1"
 DCE_POLICY = "dce_native_flat_then_fresh_build_v1"
+CZCE_POLICY = "czce_native_flat_then_fresh_build_v1"
 _ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py")
 
 
@@ -17,7 +18,7 @@ def product_policy(product: str) -> str:
     if product == "fu":
         return POLICY
     spec = GUIDED_PRODUCTS.get(product)
-    return {"INE": INE_POLICY, "DCE": DCE_POLICY}.get(spec.exchange if spec else None, SHFE_POLICY)
+    return {"INE": INE_POLICY, "DCE": DCE_POLICY, "CZCE": CZCE_POLICY}.get(spec.exchange if spec else None, SHFE_POLICY)
 
 
 def rollover_code_digest() -> str:
