@@ -22,7 +22,7 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   page.on('pageerror', error => consoleErrors.push(error.message))
   await page.goto('/trade-journal?day=2026-11-30')
   await expect(page.getByRole('heading', { name: '交易复盘', exact: true })).toBeVisible()
-  await expect(page.getByText('v0.1.2', { exact: true })).toBeVisible()
+  await expect(page.getByText('v0.2.0', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '交易计划', exact: true }).click()
   await page.getByRole('button', { name: '新建计划', exact: true }).click()
   await page.getByLabel('计划标题').fill(title + '计划')
