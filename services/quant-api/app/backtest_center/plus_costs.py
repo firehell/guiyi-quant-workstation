@@ -129,8 +129,8 @@ REVIEWED_COSTS = {
                "gfex_ps2601_20251106_20251210_dated_terms_v1"),
     "LH2701": ("lh2701-20261112-20261124", "d7f799506be4ab17ce131e32025854b939b971e2d1f3f5ea652707dcbaa9b7ea",
                "dce_lh2701_20261112_20261124_dated_terms_v1"),
-    "PG2612": ("pg2612-20261110-20261119", "be34370f580d6fbb00cd53b01a1063d50d2f99fa6c883e8d8724be0fa6ccc6c2",
-               "dce_pg2612_20261110_20261119_dated_terms_v1"),
+    "PG2612": ("pg2612-20261023-20261119", "eec867653b1e4299e4855445f18be6cf73cf7e3cd20804d90baf19740d3e4872",
+               "dce_pg2612_20261023_20261119_dated_terms_v2"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
         "ao-pb-ss-20261030-20261202", "c14d79660ed4bf5c0630b5daea5e6ef9aa4c7853ee4f57aa623cb72a1c384842",
         "shfe_ao_pb_ss_20261030_20261202_dated_terms_v1",

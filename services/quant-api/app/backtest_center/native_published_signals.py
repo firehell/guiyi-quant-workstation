@@ -30,6 +30,7 @@ from .native_signal_bars import (
     PUBLISHED_FREQUENCIES,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
+    PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY,
     PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
     SignalPublicationBlocked,
@@ -56,6 +57,12 @@ _REVIEWED_WEEKLY_READBACKS = {
         "publications.json": "5526e8e9188e6c8975ef7c493e384cf3dae6ede2a633504304a4463cc0f55f5f",
         "verified.json": "a4debbdcba81d1149d5e0cdaa2b496a0a0872d22cc94a937e7199ac6dcafa1ca",
     }),
+    ("PG2612", date(2026, 10, 23)): ("weekly-pg-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
+        "intent.json": "23f921efa1ebd605e0e96ef8a34f3a9b7648d9283be40e39fa1346dfe63fb445",
+        "result.json": "03ae988e0164e87766dc5b945cc145177bfa0bbadbe67b70f5ccde532bedbbfe",
+        "publications.json": "d2e498f4ed855ec0b92241ef8c4134eeeafb6aef4c5fe9f37f758b12a2645ddf",
+        "verified.json": "fc5d73dc54a8529c3558aa212b82f8da75b55d0e9ca3001d0e7e741cb225e347",
+    }),
     ("SI2612", date(2026, 10, 23)): ("weekly-si-attempt001", datetime(2026, 10, 26, 1, tzinfo=UTC), {
         "intent.json": "28cb39cece6f278e0f42be6943a4fb1329061e9a331bb2be6c5cda8d1d3f8e1b",
         "result.json": "2a8ee6b9c3a70454a54233eaa87b33de01c909998ce1aae452135f50871d07b0",
@@ -69,6 +76,7 @@ _REVIEWED_WEEKLY_READBACKS = {
         "verified.json": "df6b1466398cee3f07505bde21979269bfd1ec4004f7dd345d2401cc4036782b",
     }),
 }
+_REVIEWED_WEEKLY_TRADE_RANGE_WEEKS = {("PG2612", date(2026, 10, 23)): frozenset((date(2026, 7, 17),))}
 @dataclass(frozen=True, slots=True)
 class DailyWarmupArchive:
     directory: str
@@ -191,6 +199,8 @@ _REVIEWED_LEGACY_MARKET_READBACKS = {
 @dataclass(frozen=True, slots=True)
 class WeeklyMaintenanceReadback:
     identity: str
+    unavailable_weeks: frozenset[date] = frozenset()
+    trade_range_weeks: frozenset[date] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,7 +302,8 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
     def check_key(row):
         return tuple(row["dataset"]), row["year"], row["month"]
 
-    checked = tuple(check_key(row) for row in postplan["scope_diagnostics"])
+    scope = postplan["scope_diagnostics"]
+    checked = tuple(check_key(row) for row in scope)
     applied = tuple(check_key(row) for row in publications)
     finished = datetime.fromisoformat(verified["at"])
     bound = max(bounds.values())
@@ -305,14 +316,36 @@ def _reviewed_weekly_readback(root: Path, contract: str, day: date, now: datetim
         or set(applied) != {check_key(row) for row in result["targets"]}
         or verified["status"] != "EXACT_NATIVE_POSTPLAN_EMPTY" or not postplan["readonly"]
         or postplan["contract"] != result["contract"] or postplan["effective_window"] != result["effective_window"]
-        or postplan["targets"] or any(row["planned"] or row["reason_codes"] for row in postplan["scope_diagnostics"])
+        or postplan["targets"] or any(row["planned"] for row in scope)
         or not datetime.fromisoformat(intent["at"]) < finished <= bound < next_open
         or bound > now
         or any(row["provenance"]["input_source"] != "rqdata" for row in publications)
     ):
         raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
-    kind = WeeklyMaintenanceReadback(result["plan_sha256"])
+    unavailable_weeks = _weekly_maintenance_interruptions(scope, contract)
+    trade_range_weeks = _REVIEWED_WEEKLY_TRADE_RANGE_WEEKS.get((contract, day), frozenset())
+    kind = WeeklyMaintenanceReadback(result["plan_sha256"], unavailable_weeks, trade_range_weeks)
     return kind, publications, bound, digest(hashes)
+
+
+def _weekly_maintenance_interruptions(scope, contract: str) -> frozenset[date]:
+    dataset = ("contract", contract[:-4].lower(), contract, "1w")
+    unavailable = set()
+    for row in scope:
+        interruptions = row.get("weekly_quality_interruptions", ())
+        if not row["reason_codes"] and not interruptions:
+            continue
+        if tuple(row["dataset"]) != dataset or row["reason_codes"] != ["WEEKLY_SOURCE_PRICE_UNAVAILABLE"] or not interruptions:
+            raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+        for item in interruptions:
+            end = datetime.fromisoformat(item["week_end"])
+            if (
+                end.utcoffset() is None or (end.year, end.month) != (row["year"], row["month"])
+                or not re.fullmatch(r"[a-f0-9]{64}", item["source_identity"])
+            ):
+                raise ValueError("PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID")
+            unavailable.add(end.date())
+    return frozenset(unavailable)
 
 
 def _reviewed_daily_warmup(root: Path, dataset: tuple[str, ...], archive: DailyWarmupArchive, now: datetime):
@@ -491,10 +524,16 @@ def _warmup_proofs(market, dataset, periods, bars, before, readbacks, joint):
                     item = unmatched.get(row.trading_day)
                     if item is None or not row.bar_end < bound:
                         continue
+                    proof_scope = scope
+                    if isinstance(receipt, WeeklyMaintenanceReadback):
+                        if row.trading_day in receipt.unavailable_weeks:
+                            continue
+                        if scope == PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY and row.trading_day in receipt.trade_range_weeks:
+                            proof_scope = PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY
                     bar, days, source = item
                     if canonical_bar_source_sha256(row) == source:
                         proofs[row.trading_day] = PublishedSignalBar(
-                            bar, bound, receipt.identity, archive, partition, source, days, proof_scope=scope,
+                            bar, bound, receipt.identity, archive, partition, source, days, proof_scope=proof_scope,
                             maintenance_readback=isinstance(receipt, WeeklyMaintenanceReadback),
                             legacy_daily_readback=dataset.frequency is BarFrequency.D1 and isinstance(receipt, LegacyMarketReadback),
                             legacy_weekly_readback=dataset.frequency is BarFrequency.W1 and isinstance(receipt, LegacyMarketReadback),
@@ -587,6 +626,8 @@ def read_signal_publications(
         for record in sorted(receipts[day], key=lambda entry: entry[2]):
             receipt, publications, bound, archive = record
             if bound <= bar.bar_end:
+                continue
+            if isinstance(receipt, WeeklyMaintenanceReadback) and day in receipt.unavailable_weeks:
                 continue
             for name in _partitions_for(publications, dataset, day):
                 try:

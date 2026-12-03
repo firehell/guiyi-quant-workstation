@@ -31,6 +31,8 @@ PUBLISHED_WARMUP_POLICY = "pre_activation_canonical_archive_readback_v1"
 PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY = "pre_activation_daily_trade_range_readback_v1"
 PUBLISHED_JOINT_WARMUP_POLICY = "first_evaluation_partition_warmup_readback_v1"
 PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY = "first_evaluation_maintained_weekly_prefix_v1"
+PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY = "first_evaluation_maintained_weekly_trade_range_prefix_v1"
+_JOINT_MAINTENANCE_SCOPES = (PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY, PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY)
 WEEKLY_MAINTENANCE_READBACK = "reviewed_physical_weekly_maintenance_readback_v1"
 LEGACY_DAILY_READBACK = "reviewed_legacy_daily_after_market_readback_v1"
 LEGACY_WEEKLY_READBACK = "reviewed_legacy_weekly_after_market_readback_v1"
@@ -153,10 +155,10 @@ class PublishedSignalBar:
             if (
                 stamp.utcoffset() is None or stamp <= bar.bar_end
                 or ("proof_scope" in proof and scope not in (PUBLISHED_WARMUP_POLICY, PUBLISHED_JOINT_WARMUP_POLICY,
-                                                             PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
-                                                             PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY))
+                                                             PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
+                                                             *_JOINT_MAINTENANCE_SCOPES))
                 or (scope == PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY and frequency != "1d")
-                or (scope == PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY and not maintenance)
+                or (scope in _JOINT_MAINTENANCE_SCOPES and not maintenance)
                 or any(not _SHA.fullmatch(value) for value in (receipt, archive, partition, checksum))
                 or canonical_bar_source_sha256(bar) != checksum
                 or not days or days != tuple(sorted(set(days))) or days[-1] != bar.trading_day
@@ -223,7 +225,7 @@ def published_schedule(
             preactivation_scope and (first_open is None or item.available_at >= first_open)
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID", bar.trading_day)
-        if item.proof_scope in (PUBLISHED_JOINT_WARMUP_POLICY, PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY):
+        if item.proof_scope in (PUBLISHED_JOINT_WARMUP_POLICY, *_JOINT_MAINTENANCE_SCOPES):
             joint_warmup.append(item)
         elif not item.warmup_only and first_evaluation is None:
             first_evaluation = item
@@ -240,7 +242,9 @@ def published_schedule(
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
         rows = [minute for day in days for minute in minutes[day]]
         if (bar.open, bar.close) != (_first_native_trade_open(rows, bar.open), rows[-1].close) or not _published_range_matches(
-            bar, rows, allow_flat_quotes=item.proof_scope == PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
+            bar, rows, allow_flat_quotes=item.proof_scope in (
+                PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY, PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY,
+            ),
         ):
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
         volume_matches = bar.volume == sum(row.volume for row in rows)
@@ -256,7 +260,7 @@ def published_schedule(
     for item in joint_warmup:
         same_readback = first_evaluation is not None and (
             first_evaluation.maintenance_readback and item.batch_readback_identity == first_evaluation.batch_readback_identity
-            if item.proof_scope == PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY
+            if item.proof_scope in _JOINT_MAINTENANCE_SCOPES
             else item.readback_identity == first_evaluation.readback_identity
         )
         if not same_readback:

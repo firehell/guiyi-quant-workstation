@@ -24,6 +24,7 @@ from app.backtest_center.native_signal_bars import (
     PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
     PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY,
     PUBLISHED_JOINT_WARMUP_POLICY,
+    PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY,
     PUBLISHED_WARMUP_POLICY,
     WEEKLY_MAINTENANCE_READBACK,
     PublishedSignalBar,
@@ -228,6 +229,82 @@ def test_reviewed_weekly_batch_can_bind_different_month_partitions_at_the_same_o
     evaluated.pop("readback_kind")
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
         published_schedule(packet, "1w", (warmup, evaluated), evaluation.day, **policy)
+
+
+def test_joint_weekly_trade_range_accepts_only_flat_quotes_in_a_proven_warmup():
+    start = datetime(2026, 7, 17, 9, tzinfo=UTC)
+    prior = Session(start.date(), start, start + timedelta(minutes=3))
+    next_start = start + timedelta(days=7)
+    evaluation = Session(next_start.date(), next_start, next_start + timedelta(minutes=2))
+    _, quote_at, _ = prior.minute_ends()
+    price = Decimal(2000)
+    rows = {
+        end: Minute(end, session, *([price] * 4), 1, price, 3)
+        for session in (prior, evaluation) for end in session.minute_ends()
+    }
+    quote = Minute(quote_at, prior, *([Decimal(1990)] * 4), 0, Decimal(0), 3)
+    rows[quote_at] = quote
+    packet = SimpleNamespace(sessions=(prior, evaluation), minutes=rows)
+    observed = evaluation.end + timedelta(hours=1)
+    warmup = dated_proof(daily_bar(prior), observed, (prior.day,), readback_kind=WEEKLY_MAINTENANCE_READBACK,
+                         proof_scope=PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY)
+    evaluated = dated_proof(daily_bar(evaluation), observed, (evaluation.day,), readback_kind=WEEKLY_MAINTENANCE_READBACK)
+
+    def schedule(prefix=warmup, observation=evaluated, activation=evaluation.day):
+        return published_schedule(packet, "1w", (prefix, observation), evaluation.day, activation_start=activation)
+
+    assert schedule()[prior.end].bar == daily_bar(prior)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+        schedule(observation={**evaluated, "receipt": "e" * 64})
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+        schedule(activation=prior.day)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+        schedule(prefix={**warmup, "proof_scope": PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY})
+    rows[quote_at] = replace(quote, volume=1, turnover=quote.open)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+        schedule()
+
+
+def test_weekly_maintenance_quality_flags_block_the_exact_week_even_with_retained_values(monkeypatch):
+    day = date(2026, 2, 13)
+    dataset = DatasetKey(DatasetKind.CONTRACT, "pg", "PG2612", BarFrequency.W1)
+    start = datetime(2026, 2, 13, 9, tzinfo=UTC)
+    session = Session(day, start, start + timedelta(minutes=2))
+    bar = daily_bar(session)
+    scope = {
+        "dataset": dataset.as_tuple(), "year": 2026, "month": 2,
+        "reason_codes": ["WEEKLY_SOURCE_PRICE_UNAVAILABLE"],
+        "weekly_quality_interruptions": [{"week_end": bar.bar_end.isoformat(), "source_identity": "a" * 64}],
+    }
+    unavailable = native_published_signals._weekly_maintenance_interruptions((scope,), "PG2612")
+    assert unavailable == {day}
+    with pytest.raises(ValueError, match="PLUS_SIGNAL_MAINTENANCE_EVIDENCE_INVALID"):
+        native_published_signals._weekly_maintenance_interruptions(
+            ({**scope, "reason_codes": ["WEEKLY_DAILY_VALUE_CONFLICT"]},), "PG2612",
+        )
+    receipt = native_published_signals.WeeklyMaintenanceReadback("a" * 64, unavailable)
+    bound = session.end + timedelta(hours=1)
+    name = f"part.{'b' * 64}.parquet"
+    readback = (receipt, (name,), bound, "c" * 64)
+    market = SimpleNamespace(
+        calendar_week_facts=lambda **kw: tuple(
+            (d, d == day) for d in (kw["week_monday"] + timedelta(days=n) for n in range(7))
+        ),
+        query_contract_trading_days=lambda _: SimpleNamespace(
+            bars=(bar,), requested_trading_day_window=(day, day),
+        ),
+        store=SimpleNamespace(read_receipted_month=lambda *_: (bar,)),
+    )
+    monkeypatch.setattr(native_published_signals, "_received_periods", lambda *_: {day: [readback]})
+    monkeypatch.setattr(native_published_signals, "_partitions_for", lambda names, *_: names)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_RETAINED_BAR_MISMATCH"):
+        native_published_signals.read_signal_publications(
+            market, product="pg", contract="PG2612", frequency="1w", since=day, through=day,
+        )
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING"):
+        native_published_signals._warmup_proofs(
+            market, dataset, {day: (day,)}, {day: bar}, bound + timedelta(hours=1), (readback,), None,
+        )
 
 
 def test_published_daily_signal_requires_both_receipt_time_and_matching_physical_bar():

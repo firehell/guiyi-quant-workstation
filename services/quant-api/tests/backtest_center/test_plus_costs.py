@@ -195,6 +195,9 @@ def test_combined_shfe_profiles_use_the_physical_contract_opening_limit():
     ("LH2701", date(2026, 11, 23), "0.1", "0.11"),
     ("LH2701", date(2026, 11, 24), "0.11", "0.1"),
     ("PG2612", date(2026, 11, 19), "0.11", "0.11"),
+    ("PG2612", date(2026, 10, 23), "0.11", "0.11"),
+    ("PG2612", date(2026, 11, 5), "0.11", "0.14"),
+    ("PG2612", date(2026, 11, 6), "0.14", "0.11"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
