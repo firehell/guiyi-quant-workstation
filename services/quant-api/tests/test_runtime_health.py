@@ -1605,3 +1605,36 @@ def test_preparation_authority_wait_is_bounded_and_does_not_invent_contract():
     assert "must-not-leak" not in json.dumps(invalid)
     raw["authority_waiting"] = [{}] * 17
     assert _public_contract_preparation(raw)["error"] == "CONTRACT_PREPARATION_STATUS_INVALID"
+
+
+def test_paused_reference_serializes_as_disabled_without_receipt_progress(monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from app.api.runtime import router
+    from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
+    from app.services.runtime_health import _reference_owner_health
+
+    monkeypatch.setattr("app.market_data.market_foundation_scope.formal_tick_requested", lambda: True)
+    at = datetime(2026, 12, 4, 0, tzinfo=UTC)
+    reference = _reference_owner_health(
+        SimpleNamespace(generation=117),
+        {"status": "matched", "loaded_pid": 123},
+        {"at": at.isoformat(), "pid": 123, "generation": 117, "phase": "active",
+         "proof": {"reference_receipts": REFERENCE_CALCULATION_PAUSED}},
+        at,
+    )
+    api = FastAPI()
+    api.include_router(router)
+    api.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr("app.api.runtime.build_runtime_health", lambda _session: {
+        "status": "ok", "generated_at": at.isoformat(), "components": {
+            "db": {"status": "ok"}, "redis": {"status": "ok"}, "live_market": {"status": "ok"},
+            "after_market": {"status": "ok"}, "reference_worker": reference,
+        },
+    })
+    response = TestClient(api).get("/api/runtime/health")
+    assert response.status_code == 200
+    summary = response.json()["components"]["reference_worker"]
+    assert summary["status"] == "disabled"
+    assert "receipt_stage" not in summary
