@@ -162,15 +162,19 @@ class TickMarketDataProvider(RQDataLiveProvider):
     def subscribe(self, channels: tuple[str, ...]) -> None:
         if any(channel[4:] not in self._owners for channel in channels):
             raise ValueError("TICK_OWNER_UNPROVED")
-        super().subscribe(self._tick_channels(channels))
         requested_at = datetime.now(UTC).isoformat()
+        super().subscribe(self._tick_channels(channels))
         for channel in channels:
             contract = channel[4:]
             symbol, _ = self._owners[contract]
             _LOGGER.info("TICK_SUBSCRIPTION_REQUESTED", extra={"diagnostic_fields": {
                 "trading_day": self._day.isoformat(), "symbol": symbol, "contract": contract,
-                "requested_at": requested_at,
+                "requested_at": requested_at, "client_id": getattr(self._client, 'tick_client_id', None),
             }})
+
+    def start_listening(self) -> None:
+        if self._listener is None:
+            self._listener = self._client.listen(handler=self._buffer_message)
 
     def unsubscribe(self, channels: tuple[str, ...]) -> None:
         super().unsubscribe(self._tick_channels(channels))
@@ -209,6 +213,22 @@ class TickMarketDataProvider(RQDataLiveProvider):
         with self._message_lock:
             return len(self._tick_messages)
 
+    def poll(self):
+        if self._closed:
+            raise ConnectionError('LIVE_PROVIDER_CLOSED')
+        try:
+            self.start_listening()
+            return self.poll_buffered()
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc, ConnectionError) and str(exc) in {
+                'TICK_BUFFER_OVERFLOW', 'TICK_LISTENER_STOPPED', 'TICK_CONNECTION_UNPROVED',
+            } else type(exc).__name__
+            _LOGGER.warning('TICK_PROVIDER_POLL_FAILED', extra={'diagnostic_fields': {
+                'provider_instance': self._instance, 'reason': reason,
+                'client_id': getattr(self._client, 'tick_client_id', None),
+            }})
+            raise
+
     def poll_buffered(self) -> tuple[tuple[str, CanonicalBar], ...]:
         with self._message_lock:
             if self._overflow:
@@ -237,6 +257,11 @@ class TickMarketDataProvider(RQDataLiveProvider):
             if connection is not self._last_connection:
                 if self._last_connection is not None:
                     self.diagnostics["TICK_RECONNECT"] += 1
+                    _LOGGER.info('TICK_RECONNECT_OBSERVED', extra={'diagnostic_fields': {
+                        'trading_day': self._day.isoformat(), 'provider_instance': self._instance,
+                        'connection_generation': self._generation + 1,
+                        'transport_generation': getattr(connection, 'tick_transport_generation', None),
+                    }})
                     for builder in self._builders.values():
                         builder.gap()
                     self._preview.clear_activity(self._day, stale=True)
@@ -272,6 +297,9 @@ class TickMarketDataProvider(RQDataLiveProvider):
                             "session_start": window.start.isoformat(), "observed_at": tick.observed_at.isoformat(),
                             "received_at": tick.received_at.isoformat(), "connection_generation": self._generation,
                             "baseline": "unproved" if update.issue else "proved",
+                            "reason": update.issue, "provider_instance": self._instance,
+                            "client_id": getattr(self._client, 'tick_client_id', None),
+                            "volume_zero": tick.volume == 0, "turnover_zero": tick.turnover == 0,
                         }})
                     break
             if not self._closed:

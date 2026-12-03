@@ -268,3 +268,54 @@ def test_log_reopen_failure_does_not_dump_original_record(tmp_path, capsys):
         assert target.read_text() == "keep"
     finally:
         handler.close()
+
+
+def test_tick_wire_acknowledgment_and_reconnect_are_bounded_and_distinct(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from app.market_data.tick_rqdata_client import create_tick_client
+    from app.runtime_logging import _SafeFormatter
+
+    class Socket:
+        def __init__(self):
+            self.frames = iter([
+                b'{"status":"ok"}',
+                b'{"action":"subscribe_reply","subscribed":["tick_RB2705","bar_AU2702","tick_SECRET"]}',
+                b'{"action":"feed","channel":"tick_RB2705"}',
+            ])
+
+        def send(self, _payload):
+            pass
+
+        def recv(self, **_kwargs):
+            try:
+                return next(self.frames)
+            except StopIteration:
+                raise ConnectionError('opaque-failure-must-not-leak') from None
+
+    class SDK:
+        def __init__(self):
+            self._ws_server_uri = 'wss://example.invalid'
+            self._proxy_url = None
+            self._connect_and_login({'token': 'opaque-token-must-not-leak'})
+
+    monkeypatch.setattr('app.market_data.tick_rqdata_client.connect', lambda *args, **kwargs: Socket())
+    with caplog.at_level(logging.INFO):
+        client = create_tick_client(SimpleNamespace(client_version='3.5.6.1',
+                             api=SimpleNamespace(LiveMarketDataClient=SDK)))
+        assert b'subscribe_reply' in client._client.recv()
+        assert b'feed' in client._client.recv()
+        with pytest.raises(ConnectionError):
+            client._client.recv()
+        client._connect_and_login({'token': 'opaque-token-must-not-leak'})
+    payloads = [json.loads(_SafeFormatter().format(record)) for record in caplog.records]
+    assert [row['code'] for row in payloads] == [
+        'TICK_TRANSPORT_CONNECTED', 'TICK_SUBSCRIPTION_CONFIRMED', 'TICK_TRANSPORT_RECEIVE_FAILED',
+        'TICK_RECONNECT_ATTEMPT', 'TICK_TRANSPORT_RECONNECTED',
+    ]
+    assert payloads[1]['contracts'] == ['RB2705']
+    assert payloads[1]['count'] == 1
+    assert payloads[2]['error_type'] == 'ConnectionError'
+    assert payloads[-1]['connection_generation'] == 2
+    assert len({row['client_id'] for row in payloads}) == 1
+    assert 'opaque-' not in str(payloads)
