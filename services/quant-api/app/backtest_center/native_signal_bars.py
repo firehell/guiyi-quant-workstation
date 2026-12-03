@@ -12,6 +12,7 @@ from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
 
 from .codec import digest
 from .errors import BacktestError
+from . import sc_weekly_warmup
 from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, Session
 
 
@@ -156,8 +157,10 @@ class PublishedSignalBar:
                 stamp.utcoffset() is None or stamp <= bar.bar_end
                 or ("proof_scope" in proof and scope not in (PUBLISHED_WARMUP_POLICY, PUBLISHED_JOINT_WARMUP_POLICY,
                                                              PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
+                                                             sc_weekly_warmup.SCOPE,
                                                              *_JOINT_MAINTENANCE_SCOPES))
                 or (scope == PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY and frequency != "1d")
+                or (scope == sc_weekly_warmup.SCOPE and frequency != "1w")
                 or (scope in _JOINT_MAINTENANCE_SCOPES and not maintenance)
                 or any(not _SHA.fullmatch(value) for value in (receipt, archive, partition, checksum))
                 or canonical_bar_source_sha256(bar) != checksum
@@ -220,7 +223,9 @@ def published_schedule(
         item = PublishedSignalBar.from_proof(proof, frequency)
         bar, days = item.bar, item.trading_days
         should_warmup = activation_start is not None and bar.trading_day < activation_start
-        preactivation_scope = item.proof_scope in (PUBLISHED_WARMUP_POLICY, PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY)
+        preactivation_scope = item.proof_scope in (
+            PUBLISHED_WARMUP_POLICY, PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY, sc_weekly_warmup.SCOPE,
+        )
         if item.warmup_only != should_warmup or (
             preactivation_scope and (first_open is None or item.available_at >= first_open)
         ):
@@ -241,11 +246,25 @@ def published_schedule(
         if days != expected:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
         rows = [minute for day in days for minute in minutes[day]]
-        if (bar.open, bar.close) != (_first_native_trade_open(rows, bar.open), rows[-1].close) or not _published_range_matches(
-            bar, rows, allow_flat_quotes=item.proof_scope in (
-                PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY, PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY,
-            ),
-        ):
+        if item.proof_scope == sc_weekly_warmup.SCOPE:
+            observed, receipt, archived, _ = sc_weekly_warmup.archive()
+            readback = archived.get(bar.trading_day.isoformat())
+            d1 = [packet.days[day].weekly_warmup_prices for day in days]
+            prices_match = (
+                readback is not None and readback["bar_source_sha256"] == item.source_sha256
+                and item.receipt == receipt and item.archive_sha256 == sc_weekly_warmup.ARCHIVE_SHA256
+                and item.available_at == datetime.fromisoformat(observed) and all(d1)
+                and (bar.open, bar.high, bar.low, bar.close)
+                == (d1[0][0], max(row[1] for row in d1), min(row[2] for row in d1), d1[-1][3])
+            )
+        else:
+            prices_match = (
+                (bar.open, bar.close) == (_first_native_trade_open(rows, bar.open), rows[-1].close)
+                and _published_range_matches(bar, rows, allow_flat_quotes=item.proof_scope in (
+                    PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY, PUBLISHED_JOINT_WEEKLY_TRADE_RANGE_POLICY,
+                ))
+            )
+        if not prices_match:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
         volume_matches = bar.volume == sum(row.volume for row in rows)
         interest_matches = bar.open_interest is None or bar.open_interest == rows[-1].open_interest

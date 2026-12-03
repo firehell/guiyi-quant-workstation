@@ -356,6 +356,10 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     signal_publications = []
     if config.signal_frequency in PUBLISHED_FREQUENCIES:
         for leg, segment in zip(legs or (config,), segments, strict=True):
+            listed_date = market.contract_lifecycle_start(symbol=leg.product, contract=leg.contract)
+            if leg.warmup_start < listed_date:
+                raise SelectionBlocked("BACKTEST_PHYSICAL_WARMUP_BEFORE_LISTING", leg.warmup_start,
+                                       contract=leg.contract, segments=segments)
             try:
                 signal_publications.append(read_signal_publications(
                     market, product=leg.product, contract=leg.contract, frequency=leg.signal_frequency,
