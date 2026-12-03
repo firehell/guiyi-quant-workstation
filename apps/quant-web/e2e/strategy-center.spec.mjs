@@ -76,6 +76,7 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await detail.getByRole('button', { name: '查看依据' }).first().click()
   await expect(page.getByText('saved-action')).toBeVisible()
   await page.keyboard.press('Escape')
+  await detail.getByLabel('周期').selectOption('60m')
   await detail.getByLabel('品种').selectOption('rb')
   await expect(detail.getByRole('row', { name: /辅助提示/ })).toBeVisible()
   await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('htdy_60m')
