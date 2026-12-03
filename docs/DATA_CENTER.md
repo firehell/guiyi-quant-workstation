@@ -890,7 +890,8 @@ MetadataSynchronizer.capture_current_day，冻结 snapshot 和经过共享 exact
 RQData 尚未发布下一交易日主力或 capture 异常属于真实 source 失败证据，不能依据单元测试判定已可用。
 
 Tick Feed 已持有当日正式订阅快照、且集合内暂无交易时段时，可在权威 Session 开始前 30 秒内预订阅同交易日的现有 rank1 通道。
-运行日志逐合约记录本地订阅尝试时刻与各 Session 首笔有效 Tick 的接收、来源时间和基线判定。
+跨交易日夜盘使用同一 30 秒窗口。仅在上一交易日清理凭证有效、原消费者均追平、下一交易日 rank1 和 Session 已验证时，提前建立 Tick 连接并启动监听。开盘前的缓存仅留在进程内。权威 Session 开始后重新验证合约及完整时段，沿用现有日切入口，再将预订阅连接交给正常 Feed 处理。首分钟继续按 Tick 基线规则确认。
+运行日志记录本地订阅请求、服务端确认的合约集合、连接失败或重连结果，以及各 Session 首笔有效 Tick 的来源、接收时间和基线判定。
 首个 Session 开头，首分钟内的零累计成交量且零或缺失累计额，可用作差分基线。首笔较晚且累计量已非零时保留缺口。
 
 日切 state 保存在 `~/Library/Application Support/GuiyiQuant/`。旧 Bar 源、原 58 品种 Tick 和当前 57 品种 Tick

@@ -49,9 +49,34 @@ class _SafeFormatter(logging.Formatter):
                 baseline = fields.get("baseline")
                 if baseline in ("proved", "unproved"):
                     payload["baseline"] = baseline
-                generation = fields.get("connection_generation")
-                if type(generation) is int and 1 <= generation <= 100000:
-                    payload["connection_generation"] = generation
+            if code.startswith("TICK_"):
+                for key in ("client_id", "provider_instance"):
+                    value = fields.get(key)
+                    if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value):
+                        payload[key] = value
+                for key in ("connection_generation", "transport_generation", "count", "channels", "close_code"):
+                    value = fields.get(key)
+                    maximum = 70 if key in ("count", "channels") else 100000
+                    if type(value) is int and 0 <= value <= maximum:
+                        payload[key] = value
+                for key in ("volume_zero", "turnover_zero", "reconnect"):
+                    value = fields.get(key)
+                    if type(value) is bool:
+                        payload[key] = value
+                for key in ("reason", "error_type"):
+                    value = fields.get(key)
+                    if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value):
+                        payload[key] = value
+                if code == "TICK_PREOPEN_LISTENING":
+                    start = fields.get("session_start")
+                    if isinstance(start, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", start):
+                        payload["session_start"] = start
+                if code == "TICK_SUBSCRIPTION_CONFIRMED":
+                    contracts = fields.get("contracts")
+                    if isinstance(contracts, list) and len(contracts) <= 70 and all(
+                        isinstance(item, str) and re.fullmatch(r"[A-Z]{1,3}[0-9]{3,4}", item) for item in contracts
+                    ):
+                        payload["contracts"] = contracts
             if code == "AFTER_MARKET_PROGRESS":
                 try:
                     progress = _progress_diagnostic(fields.get("progress"))
