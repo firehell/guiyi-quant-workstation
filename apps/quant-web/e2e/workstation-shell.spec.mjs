@@ -47,15 +47,16 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
     const system = page.getByRole('main')
-    await expect(system.getByText('fixture-api')).toBeVisible()
+    await expect(system.locator('#versions').getByText('fixture-api', { exact: true })).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
     await expect(system.getByText('读取失败', { exact: true })).toBeVisible()
     await system.getByLabel('Quant API 部署身份与诊断').click()
     await expect(system.getByText('fixture-sha')).toBeVisible()
     await expect(system.getByRole('row', { name: /Quant API.*业务待核验/ })).toBeVisible()
     await nav.getByRole('link', { name: '运行总览' }).click()
-    const issue = page.getByRole('link', { name: /盘中行情.*live_heartbeat_stale/ })
+    const issue = page.getByRole('button', { name: /盘中行情.*live_heartbeat_stale/ })
     await issue.click()
+    await page.getByRole('dialog').getByRole('link', { name: /查看原始诊断/ }).click()
     await expect(page).toHaveURL(/\/system#runtime$/)
     expect(failures).toEqual([])
   })
@@ -141,4 +142,61 @@ test('research links retain the selected run and case without starting a task', 
   await page.goto('/research/statistics?mode=backtest&run=run-identity')
   await expect(page.getByLabel('已发布 Run')).toHaveValue('run-identity')
   expect(writes).toEqual([])
+})
+
+test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
+  const bar = minute => `2026-11-27T14:${minute}:00+08:00`
+  let backtestReads = 0
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: bar(32),
+    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
+    components: { db: { status: 'ok' }, redis: { status: 'ok' },
+      after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
+      live_market: { status: 'degraded', operational_count: 3, coverage: {
+        jm: { state: 'lagging', trading_day: '2026-11-27', contract: 'JM2701', expected_bar_end: bar(31),
+          last_observed_bar_end: bar(28), first_missing_bar_end: bar(29), sessions: [{ start: bar('00'), end: bar(59) }] },
+        cu: { state: 'unverified', contract: 'CU2701' },
+        sf: { state: 'lagging', trading_day: '2026-11-27', contract: 'SF2701', expected_bar_end: bar(31),
+          last_observed_bar_end: bar(31), first_missing_bar_end: bar('05'), sessions: [{ start: bar('00'), end: bar(59) }] },
+      } },
+    },
+  } }))
+  await page.route('**/api/v1/backtests/runs?*', route => {
+    backtestReads++
+    return route.fulfill({ json: { items: [{ run_id: 'recent-run', status: 'RUNNING', config: { product: 'JM', contract: 'JM2701' }, updated_at: bar(30) }] } })
+  })
+  await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: {
+    run_id: 'older-run', status: 'STALE_OR_STOPPED', observed_at: bar(28), products: [], sequence: 42,
+    account: { equity: '1234.00' }, auto_order: false,
+  } }))
+  await page.setViewportSize({ width: 1164, height: 960 })
+  await page.goto('/workstation')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
+  await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 2 品种')
+  await expect(page.locator('.op-strip .missing')).toHaveCount(3)
+  await expect(page.getByText('应到 — · 实际 — · 首缺 —')).toBeVisible()
+  const gap = page.getByRole('button', { name: /行情完成分钟缺口/ })
+  await expect(gap).toHaveCount(1)
+  await expect(gap).toContainText('影响 2 个品种')
+  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('4 项')
+  await gap.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('1 / 2 个受影响品种')
+  await expect(dialog.getByRole('article').filter({ hasText: 'JM2701' })).toContainText('14:29')
+  await expect(dialog.getByRole('article').filter({ hasText: 'SF2701' })).toContainText('14:05')
+  await expect(dialog.getByRole('link', { name: '诊断 JM2701' })).toHaveAttribute('href', /\/system\?.*contract=JM2701.*#quality/)
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  expect(backtestReads).toBe(0)
+  await page.getByRole('link', { name: '任务与异常', exact: true }).click()
+  await expect(page.getByRole('row', { name: /回测运行 JM/ }).getByRole('link')).toHaveAttribute('href', '/backtests/recent-run')
+  await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: '行情与策略推进' })).toBeVisible()
+  await page.goto('/workstation?view=account&section=actions')
+  await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('row', { name: /苏冰共享 Paper/ })).toContainText('最近可读权益')
+  await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })
