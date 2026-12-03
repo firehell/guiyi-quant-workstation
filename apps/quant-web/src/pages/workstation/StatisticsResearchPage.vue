@@ -2,13 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { readResearchTasks, type ResearchTaskSummary } from '@/api/statisticsResearch'
 import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
   qualification: string; formula_version: string; start: string; end: string }
-type Task = { id: string; status: string; reason?: string; started_at?: string;
-  request: { source: { kind: Kind; run_id?: string }; followup?: Followup }; result?: Analysis }
+type Task = ResearchTaskSummary & { request: { source: { kind: Kind }; followup?: Followup }; result?: Analysis }
 type Analysis = {
   source: Record<string, string>
   question?: string
@@ -287,7 +287,7 @@ async function loadRuns(offset = 0) {
   }
 }
 async function loadTasks() {
-  try { recent.value = (await request.get<unknown, { items: Task[] }>(root + '/tasks')).items; listError.value = '' }
+  try { recent.value = (await readResearchTasks<Task>()).items; listError.value = '' }
   catch (error) { listError.value = message(error) }
 }
 let sampleSequence = 0

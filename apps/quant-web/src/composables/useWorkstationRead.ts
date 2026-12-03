@@ -1,7 +1,7 @@
-import { onMounted, onScopeDispose, shallowRef } from 'vue'
+import { onMounted, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 
 /** Each source retains its own loading and failure state. Refresh abandons older reads. */
-export function useWorkstationRead<T>(read: (signal: AbortSignal) => Promise<T>) {
+export function useWorkstationRead<T>(read: (signal: AbortSignal) => Promise<T>, enabled?: Readonly<Ref<boolean>>) {
   const value = shallowRef<T>()
   const state = shallowRef<'loading' | 'ready' | 'error'>('loading')
   let controller: AbortController | undefined
@@ -20,7 +20,13 @@ export function useWorkstationRead<T>(read: (signal: AbortSignal) => Promise<T>)
       if (!active.signal.aborted) state.value = 'error'
     }
   }
-  onMounted(refresh)
+  if (enabled) {
+    watch(enabled, active => {
+      if (active && state.value !== 'ready') void refresh()
+      if (!active) controller?.abort()
+    })
+  }
+  onMounted(() => { if (!enabled || enabled.value) void refresh() })
   onScopeDispose(() => controller?.abort())
   return { value, state, refresh }
 }
