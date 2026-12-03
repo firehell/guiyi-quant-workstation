@@ -102,3 +102,40 @@ def verify_installed_schema(root: Path, dsn: str):
     finally:
         engine.dispose()
     return HEAD
+
+
+# The live v2.0.12 and v2.0.16 database contracts both end at 0060.
+# A stopped Tick cohort may adopt 0062 only when these two migrations
+# are the entire source delta and their resulting layout is installed.
+PREDECESSOR_HEAD = "20261128_0060"
+JOURNAL_REVISIONS = {
+    "services/quant-api/alembic/versions/20261202_0061_observation_decisions.py":
+        "2ae76f84eefb612247ae81191133450a767606ea",
+    "services/quant-api/alembic/versions/20261203_0062_trade_journal_review.py":
+        "ca6190643e13cf7b72d295daaddff35c44a9e3f0",
+}
+
+
+def journal_schema_transition(old_db, new_db):
+    from app.runtime_schema_compatibility import digest
+
+    return {
+        "old_db": old_db,
+        "new_db": new_db,
+        "old_head": PREDECESSOR_HEAD,
+        "new_head": HEAD,
+        "added_migrations": dict(JOURNAL_REVISIONS),
+        "installed_layout_sha256": digest(TABLES),
+    }
+
+
+def prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_heads):
+    from app.runtime_schema_compatibility import digest
+
+    require(
+        tuple(old_heads) == (PREDECESSOR_HEAD,) and tuple(new_heads) == (HEAD,)
+        and not (old_files.keys() & JOURNAL_REVISIONS.keys())
+        and new_files == {**old_files, **JOURNAL_REVISIONS},
+        "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED",
+    )
+    return journal_schema_transition(digest(old_files), digest(new_files))

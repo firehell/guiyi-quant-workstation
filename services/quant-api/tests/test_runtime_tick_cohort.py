@@ -661,3 +661,57 @@ def test_defer_only_frozen_reference_receipt(tmp_path):
     tick._write(path, {"receipt": "invalid"})
     with pytest.raises(ValueError, match="MARKET_REFERENCE_DEFERRED_RECEIPT_INVALID"):
         deferred_reference_receipt(tmp_path)
+
+
+def test_preinstalled_journal_transition_accepts_only_exact_additive_migrations():
+    from app.runtime_schema_compatibility import digest
+    from app.runtime_workstation_schema import (
+        HEAD, JOURNAL_REVISIONS, PREDECESSOR_HEAD, journal_schema_transition,
+        prove_preinstalled_journal_sources,
+    )
+
+    old = {"old migration": "c" * 40}
+    new = {**old, **JOURNAL_REVISIONS}
+    proof = prove_preinstalled_journal_sources(old, new, [PREDECESSOR_HEAD], [HEAD])
+    assert proof == journal_schema_transition(digest(old), digest(new))
+    first_migration = next(iter(JOURNAL_REVISIONS))
+    for candidate in ({**new, first_migration: "0" * 40},
+                      {**new, "old migration": "0" * 40},
+                      {**new, "unexpected migration": "0" * 40}):
+        with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+            prove_preinstalled_journal_sources(old, candidate, [PREDECESSOR_HEAD], [HEAD])
+    with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+        prove_preinstalled_journal_sources(old, new, [PREDECESSOR_HEAD], ["unexpected revision"])
+
+
+def test_stopped_tick_plan_binds_installed_journal_proof(prepared):
+    from copy import deepcopy
+    from app.runtime_cohort import validate
+    from app.runtime_schema_compatibility import digest
+    from app.runtime_workstation_schema import HEAD, journal_schema_transition
+
+    _, original = prepared
+    plan = deepcopy(original)
+    old_db = plan["old"]["services"]["api"]["contracts"]["db"]
+    new_db = "a" * 64
+    assert old_db != new_db
+    for service in plan["new"]["services"].values():
+        service["contracts"]["db"] = new_db
+    plan["tick"]["schema"] = HEAD
+    plan["schema_compatibility"] = {old_db: journal_schema_transition(old_db, new_db)}
+
+    def seal(plan):
+        plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+        return plan
+
+    at = datetime.fromisoformat(plan["created_at"])
+    validate(seal(plan), at, same_redis_tick=True)
+    wrong_layout = deepcopy(plan)
+    wrong_layout["schema_compatibility"][old_db]["installed_layout_sha256"] = "0" * 64
+    wrong_revision = deepcopy(plan)
+    wrong_revision["tick"]["schema"] = "20261128_0060"
+    wrong_migration = deepcopy(plan)
+    wrong_migration["schema_compatibility"][old_db]["added_migrations"] = {}
+    for invalid in (wrong_layout, wrong_revision, wrong_migration):
+        with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+            validate(seal(invalid), at, same_redis_tick=True)

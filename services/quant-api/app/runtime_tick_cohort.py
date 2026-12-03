@@ -335,6 +335,26 @@ class TickCohortHost(RecoveryHost):
                 not_before=datetime.fromisoformat(state["at"]) if restarted and state.get("ready") is False else None,
             )
 
+    def schema_compatibility(self, old, new):
+        from app.runtime_schema_compatibility import tracked_db_contract
+        from app.runtime_workstation_schema import prove_preinstalled_journal_sources
+
+        target = new.services["api"]
+        root = Path(target.root)
+        new_files, new_heads = tracked_db_contract(root)
+        candidates = {binding.root: binding.contracts["db"] for binding in old.services.values()
+                      if binding.contracts["db"] != target.contracts["db"]}
+        proofs = {}
+        for old_root, digest in candidates.items():
+            old_files, old_heads = tracked_db_contract(Path(old_root))
+            proof = prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_heads)
+            require(proof["old_db"] == digest and proof["new_db"] == target.contracts["db"],
+                    "TICK_COHORT_OLD_CONTRACT_DRIFT")
+            proofs[digest] = proof
+        settings, _ = self.settings()
+        verify_installed_schema(root, settings["DATABASE_URL"])
+        return proofs
+
     def tick_intent(self, plan):
         old, new = registry(plan["old"]), registry(plan["new"])
         target = new.services["api"]
@@ -351,8 +371,8 @@ class TickCohortHost(RecoveryHost):
         if retire_alert:
             verify_retirement_schema_sources(Path(old.services["api"].root), root)
             require_no_predecessor_transport_override(root)
-        else:
-            require(all(item.contracts["db"] == contracts["db"] for item in old.services.values()),
+        elif any(item.contracts["db"] != contracts["db"] for item in old.services.values()):
+            require(plan.get("schema_compatibility") == self.schema_compatibility(old, new),
                     "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED")
         require(all(item.contracts == self.contracts(Path(item.root)) for item in old.services.values()),
                 "TICK_COHORT_OLD_CONTRACT_DRIFT")
@@ -1039,6 +1059,8 @@ def resume(host, plan):
             require(host.session_proof() == plan["window"], "TICK_COHORT_SESSION_CHANGED")
         else:
             host._boundary(plan)
+        if "schema_compatibility" in plan:
+            host.check_schema_compatibility(plan)
         target = new.services["api"]
         host.verify_release(Path(target.root), target.tag, target.commit)
         state = _read(attempt / "state.json")
