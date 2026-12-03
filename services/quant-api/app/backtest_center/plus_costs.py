@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -43,6 +43,10 @@ REVIEWED_COSTS = {
     )),
     "SC2701": ("sc-20261030-20261201", "d67e54386545f16ac401c7063bb4e89bc1b47580ab12a1c8302290570332d836",
                "ine_sc_20261030_20261201_dated_terms_v1"),
+    **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
+        "ao-pb-ss-20261030-20261201", "fb652a9843ee0cd36905d27536231850244e2f8840f785bd0a02bd363ee96f42",
+        "shfe_ao_pb_ss_20261030_20261201_dated_terms_v1",
+    )),
 }
 POINT_IN_TIME_EVIDENCE = (
     "https://www.shfe.com.cn/publicnotice/notice/202405/t20240529_801782.html",
@@ -85,6 +89,23 @@ def reviewed_cost_path(contract: str) -> Path | None:
     return None
 
 
+def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: date) -> bool:
+    exchange_min = row.get("exchange_market_order_min_quantity")
+    exchange_max = row.get("exchange_market_order_max_quantity")
+    if exchange_min is not None or exchange_max is not None:
+        if (
+            not market_order or market_order["order_type"] != "MarketOrder" or contract not in market_order["contracts"]
+            or not date.fromisoformat(market_order["effective_trading_date"]) <= day
+            <= date.fromisoformat(market_order["valid_through_sample_trading_date"])
+            or (exchange_min, exchange_max) != (market_order["minimum_per_order"], market_order["maximum_per_order"])
+        ):
+            return False
+    minima = tuple(Decimal(str(value)) for value in (row["min_order_quantity"], exchange_min) if value is not None)
+    maxima = tuple(Decimal(str(value)) for value in (row["max_order_quantity"], exchange_max) if value is not None)
+    return bool(minima and maxima and all(value.is_finite() and 0 < value <= 1 for value in minima)
+                and all(value.is_finite() and value >= 1 for value in maxima))
+
+
 @dataclass(frozen=True, slots=True)
 class DatedCosts:
     path: Path
@@ -117,12 +138,15 @@ class DatedCosts:
             rows_sha256 = digest(rows)
             if raw["source"] != SOURCE:
                 raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+            market_order = None
             if reviewed:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
                 exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
                 evidence = tuple(raw["evidence"][f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
+                if market_order := raw["evidence"].get(f"{exchange}_market_order_quantity"):
+                    evidence += (market_order["official_notice"],)
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:
@@ -140,14 +164,11 @@ class DatedCosts:
                 day not in by_day or effective.get(day, day) not in by_day for day in required
             ):
                 raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
-            if reviewed and any(
-                not Decimal(0) < Decimal(by_day[day]["min_order_quantity"]) <= 1 <= Decimal(by_day[day]["max_order_quantity"])
-                for day in required
-            ):
+            if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
         except BacktestError:
             raise
-        except (OSError, TypeError, ValueError, KeyError):
+        except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
         return cls(

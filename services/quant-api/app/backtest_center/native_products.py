@@ -29,6 +29,9 @@ GUIDED_PRODUCTS = {
     "au": NativeProduct("黄金 · AU", "SHFE", Decimal("0.02"), 1000, time(2, 30)),
     "ag": NativeProduct("白银 · AG", "SHFE", Decimal(1), 15, time(2, 30)),
     "sc": NativeProduct("原油 · SC", "INE", Decimal("0.1"), 1000, time(2, 30)),
+    "ao": NativeProduct("氧化铝 · AO", "SHFE", Decimal(1), 20, time(1)),
+    "pb": NativeProduct("铅 · PB", "SHFE", Decimal(5), 5, time(1)),
+    "ss": NativeProduct("不锈钢 · SS", "SHFE", Decimal(5), 5, time(1)),
 }
 PRODUCT_LABELS = {product: spec.label for product, spec in GUIDED_PRODUCTS.items()}
 GUIDED_INTRADAY_PERIODS = ("5m", "15m", "30m", "60m")

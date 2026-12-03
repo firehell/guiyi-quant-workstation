@@ -1,4 +1,5 @@
 from datetime import date
+import json
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,9 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("AU2702", date(2026, 12, 1), "0.16", "0.16"),
     ("AG2702", date(2026, 12, 1), "0.22", "0.22"),
     ("SC2701", date(2026, 11, 3), "0.18", "0.2"),
+    ("AO2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("PB2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("SS2701", date(2026, 11, 30), "0.07", "0.1"),
 ])
 def test_packaged_futures_terms_verify_exact_lot_and_settlement_boundaries(contract, day, during, at_settlement):
     from decimal import Decimal
@@ -118,3 +122,17 @@ def test_energy_exchange_costs_keep_ordinary_fee_and_close_today_tiers():
     row = costs.rows[day]
     assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == ("20.0", "20.0", "0.0")
     assert row["max_order_quantity"] == "500.0"
+
+
+def test_separately_proven_market_order_bound_does_not_hide_provider_conflict():
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, "AO2701", (day,))
+    row = costs.rows[day]
+    market_order = json.loads(costs.path.read_bytes())["evidence"]["shfe_market_order_quantity"]
+    assert row["max_order_quantity"] is None
+    assert market_order["official_notice"] in costs.evidence
+    assert plus_costs._one_lot_admitted(row, market_order, "AO2701", day)
+    assert not plus_costs._one_lot_admitted(row, None, "AO2701", day)
+    assert not plus_costs._one_lot_admitted(row, market_order, "AU2702", day)
+    assert not plus_costs._one_lot_admitted(row, market_order, "AO2701", date(2026, 12, 2))
+    assert not plus_costs._one_lot_admitted({**row, "min_order_quantity": "2"}, market_order, "AO2701", day)

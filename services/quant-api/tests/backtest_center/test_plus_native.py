@@ -92,7 +92,10 @@ def test_urea_admission_has_only_day_sessions_and_no_overnight_predecessor():
         session_windows("OTHER2605")
 
 
-@pytest.mark.parametrize("contract", ["AL2701", "CU2701", "ZN2701", "NI2701", "SN2701", "AU2702", "AG2702", "SC2701"])
+@pytest.mark.parametrize("contract", [
+    "AL2701", "CU2701", "ZN2701", "NI2701", "SN2701", "AU2702", "AG2702", "SC2701",
+    "AO2701", "PB2701", "SS2701",
+])
 def test_overnight_session_crosses_civil_midnight_under_one_indexed_trading_day(contract):
     friday, saturday, monday = date(2026, 11, 27), date(2026, 11, 28), date(2026, 11, 30)
     windows = session_windows(contract)
