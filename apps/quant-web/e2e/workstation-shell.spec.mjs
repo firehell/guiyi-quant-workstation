@@ -47,7 +47,7 @@ for (const [width, height] of [[1366, 768], [1920, 1080]]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     }
     const system = page.getByRole('main')
-    await expect(system.getByText('fixture-api')).toBeVisible()
+    await expect(system.locator('#versions').getByText('fixture-api', { exact: true })).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
     await expect(system.getByText('读取失败', { exact: true })).toBeVisible()
     await system.getByLabel('Quant API 部署身份与诊断').click()
