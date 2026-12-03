@@ -73,19 +73,41 @@ test('historical source keeps the selected day and exposes a missing Canonical w
   await page.route('**/api/v1/market/newow/historical-chart?*', route => {
     const query = new URL(route.request().url()).searchParams
     requested.push(query.get('trading_day'))
+    if (requested.length === 1) return route.fulfill({ status: 429, json: { detail: { code: 'NEWOW_RESOURCE_BUSY' } } })
     return route.fulfill({ status: 409, json: { detail: { code: 'NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE' } } })
   })
   await page.goto('/market/chart?view=newow&newow_source=canonical-recompute&symbol=jm&series_kind=actual_dominant&frequency=15m')
-  await expect(page.getByTestId('newow-recompute-source')).toContainText('NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE')
+  await expect(page.getByText(/NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE/).first()).toBeVisible()
+  expect(requested).toEqual([null, null])
   await expect(page.getByRole('checkbox', { name: '委托/成交', exact: true })).toHaveCount(0)
   const day = page.getByLabel('复算交易日')
   if (await day.count()) {
     await day.fill('2026-11-26')
     await expect(page).toHaveURL(/trading_day=2026-11-26/)
     await expect.poll(() => requested.at(-1)).toBe('2026-11-26')
-    await expect(page.getByTestId('newow-recompute-source')).toContainText('NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE')
+    await expect(page.getByText(/NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE/).first()).toBeVisible()
     await page.getByRole('button', { name: '返回最新图表', exact: true }).click()
     await expect(page).toHaveURL(/newow_source=after-market/)
     await expect(day).toHaveCount(0)
   }
+})
+
+test('four periods use the same dark canvas under a light system preference', async ({ page }, testInfo) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await mockMarketDetail(page)
+  await page.goto('/market/chart?view=free&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await page.getByRole('button', { name: '四周期' }).click()
+  const panes = page.locator('.four .period')
+  await expect(panes).toHaveCount(4)
+  await expect(page.locator('.chart-desk aside')).toHaveCount(0)
+  for (const pane of await panes.all()) {
+    await expect(pane.locator('.pane-source')).toContainText('Canonical · ')
+    await expect(pane).toHaveCSS('background-color', 'rgb(16, 24, 34)')
+    await expect(pane.locator('canvas').first()).toBeVisible()
+  }
+  await page.screenshot({ path: testInfo.outputPath('four-period-chart.png') })
+  await panes.filter({ has: page.getByRole('button', { name: '展开5分钟', exact: true }) }).locator('.canvas').dblclick()
+  await expect(page).toHaveURL(/frequency=5m/)
+  await expect(page.getByRole('button', { name: '单图', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('kline-shell')).toBeVisible()
 })

@@ -108,15 +108,10 @@ function close() {
         <ChartObservationReplay v-if="sourceUrl" :snapshot="detail.snapshot" :image-url="sourceUrl" />
         <p v-else-if="imageError" role="alert">{{ imageError }} <button type="button" @click="detailRetry++">重试</button></p>
         <p v-else role="status">正在读取原图…</p>
-<<<<<<< HEAD
-        <JournalObservationDecisions :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
-        <JournalObservationLinks :observation-id="detail.id" />
-        <RouterLink :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
-=======
         <RouterLink v-if="chartProduct" :to="{ name: 'trade-journal', query: { observation: detail.id, day: detail.trading_day } }">在交易复盘中查看</RouterLink>
         <JournalObservationDecisions v-else :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
         <JournalObservationLinks v-if="!chartProduct" :observation-id="detail.id" />
->>>>>>> 1ed283d04 (Build the market watch workspace and verified scanner)
+        <RouterLink v-if="!chartProduct" :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
             <RouterLink v-if="Number.isFinite(Date.parse(pane.window.to))" :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency, focus_bar_end: pane.window.to } }">

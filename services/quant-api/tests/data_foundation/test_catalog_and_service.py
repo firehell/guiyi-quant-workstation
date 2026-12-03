@@ -3353,3 +3353,18 @@ def test_actual_day_asof_reads_complete_night_without_requiring_future_day(sessi
 def test_actual_day_asof_rejects_nonintraday_or_naive_cutoff(frequency,cutoff):
     with pytest.raises(ValueError):
         ActualDominantTradingDayQuery('jm',frequency,date(2025,1,6),date(2025,1,6),as_of=cutoff)
+
+
+def test_physical_contract_directory_requires_matching_registered_months_and_price_coverage(session, tmp_path):
+    catalog = MarketCatalog(session, tmp_path)
+    store = CanonicalMonthlyStore(tmp_path)
+    service = MarketDataService(catalog, store)
+    for month, provider, publish in [("JM2505", "rqdata", True), ("JM2509", "rqdata", True),
+                                      ("JM2601", "other", True), ("JM2605", "rqdata", False)]:
+        session.add(Contract(contract_code=month, instrument_symbol="jm", exchange_code="DCE",
+                             listed_date=date(2025, 1, 1), expired_date=date(2026, 10, 1), provider=provider))
+        if publish:
+            key = DatasetKey("contract", "jm", month, "1d")
+            _publish(catalog, store, key, (_bar(2, 100), _bar(3, 103)))
+    session.flush()
+    assert service.list_physical_contracts("jm") == {"JM2509": ["1d"], "JM2505": ["1d"]}

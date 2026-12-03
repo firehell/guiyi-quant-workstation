@@ -199,7 +199,7 @@ let listRequest: AbortController | undefined
 let caseRequest: AbortController | undefined
 let sourceRequest: AbortController | undefined
 
-const planEditor = ref<{ id: string; version: number; day: string; product: string; content: PlanFields }>()
+const planEditor = ref<{ id: string; version: number; day: string; product: string; content: PlanFields; chartContext?: string }>()
 const sourceChart = ref('')
 const archiveEventId = ref('')
 const caseEditor = ref<{ id: string; day: string; title: string; contract: string; direction: Direction; plan: string; strategy: string }>()
@@ -455,7 +455,12 @@ watch(() => route.fullPath, () => {
   planEditor.value!.content.frequencies = [frequency]
   planEditor.value!.content.title = product.toUpperCase() + ' · ' + frequency + ' 观察计划'
   const origin = window.history.state?.sourceChart
-  if (typeof origin === 'string' && origin.startsWith('/market/chart?')) sourceChart.value = origin
+  if (typeof origin === 'string' && origin.startsWith('/market/chart?')) {
+    sourceChart.value = origin
+    const { sourceProductName, sourceContract } = window.history.state
+    const name = typeof sourceProductName === 'string' && sourceProductName.trim() ? sourceProductName : product.toUpperCase()
+    planEditor.value!.chartContext = [name, sourceContract, frequency, day].filter(Boolean).join(' · ')
+  }
   void router.replace({ name: 'trade-journal', query: { day, tab: 'plans' } })
 }, { immediate: true })
 
@@ -789,7 +794,8 @@ onScopeDispose(() => {
       <p v-if="loading && !workspace" class="quiet" role="status">正在读取交易复盘…</p>
 
       <form v-if="planEditor && tab === 'plans'" class="panel editor" @submit.prevent="savePlan">
-        <h2>{{ planEditor.version ? '修订交易计划' : '新建交易计划' }}</h2>
+        <h2>{{ planEditor.version ? '修订交易计划' : planEditor.chartContext ? '新建品种观察计划' : '新建交易计划' }}</h2>
+        <p v-if="planEditor.chartContext" class="quiet">看盘来源 · {{ planEditor.chartContext }}</p>
         <div class="grid compact">
           <label>计划标题<input v-model="planEditor.content.title" required maxlength="160"></label>
           <label>交易日<input v-model="planEditor.day" type="date" required :disabled="!!planEditor.version"></label>

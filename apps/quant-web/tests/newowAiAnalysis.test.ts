@@ -41,6 +41,21 @@ test('dialog request/loading/rerun/adopt/error and stale/close/unmount cancellat
   open.value=true;await nextTick();const final=mock.calls.at(-1);app.unmount();assert.equal(final.options.signal.aborted,true)
 })
 
+test('disabled comparison shows the six contract combinations and four-step rule without requesting evidence', async () => {
+  const Panel = await component(), root = element('root'), callCount = mock.calls.length
+  const app = createRenderer(host).createApp(defineComponent({setup: () => () => h(Panel, {
+    open: true, product: 'rb', asOf, identityKey: 'rb', available: false,
+  })}))
+  app.mount(root)
+  assert.equal(mock.calls.length, callCount)
+  const table = find(root, n => n.type === 'tbody')!
+  assert.equal(table.children.filter(n => n.type === 'tr').length, 6)
+  assert.match(text(table), /待核验/)
+  assert.match(text(root), /趋势的参考清仓先出现/)
+  assert.equal(find(root, n => n.type === 'button' && text(n) === '采纳推荐')?.props.disabled, true)
+  app.unmount()
+})
+
 test('explicit legacy history analysis preserves exact microsecond cutoff', async () => {
   assert.equal(historicalAnalysisAsOf('2026-10-08T07:00:00Z'),asOf)
   assert.equal(historicalAnalysisAsOf('2026-09-24T07:00:00Z'),'2026-09-24T07:00:00Z')

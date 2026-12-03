@@ -161,3 +161,20 @@ class FakeSocket {
   closeFromServer() { this.onclose?.() }
   close() { this.closed = true }
 }
+
+test('repeated reset frames still update quotes without rereading unchanged owners; a reconnect detects a new owner', () => {
+  const sockets: FakeSocket[] = []
+  let changes = 0
+  const live = useMarketHomeLive({ createWebSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket },
+    onAuthorityChanged: () => changes++, scheduleReconnect: () => 1, clearReconnect() {} })
+  const frame = { schema_version: 1, observed_at: '2026-09-13T02:31:01Z', items: [quote()] }
+  live.start()
+  sockets[0]!.message({ ...frame, type: 'snapshot', scope: 'operational' })
+  for (let n = 0; n < 8; n++) sockets[0]!.message({ ...frame, type:'reset', reason:'AUTHORITY_CHANGED', items:[quote({price:String(8100+n)})] })
+  assert.equal(changes, 0)
+  assert.equal(live.items.value.get('ag')?.price, 8107)
+  live.restart()
+  sockets[1]!.message({ ...frame, type: 'snapshot', scope:'operational', items:[quote({physical_contract:'AG2701'})] })
+  assert.equal(changes,1)
+  live.dispose()
+})

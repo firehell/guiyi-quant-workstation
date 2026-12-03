@@ -17,6 +17,7 @@ const props = defineProps<{
   layers: NewowChartLayers
   dual: boolean
   oscillation: boolean
+  contextLabel?: string
   workstation?: boolean
   trackControls?: boolean
 }>()
@@ -49,12 +50,36 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
 
 <template>
   <NewowDetailDialog :open="open" :identity-key="identityKey" title="图表设置" variant="chart-settings" @close="emit('close')">
+    <p v-if="contextLabel" class="settings-context">{{ contextLabel }}</p>
     <div class="chart-settings" :class="{ 'workstation-settings': workstation }">
       <label class="setting-row" :class="{ 'pure-setting': workstation }"><span>纯净模式<small v-if="workstation">只保留 K 线和成交量</small></span><input type="checkbox" aria-label="纯净模式" :checked="annotations.pure" @change="emit('update:annotations', { ...annotations, pure: !annotations.pure })" /></label>
+      <fieldset :disabled="annotations.pure">
+        <legend>主图与标注</legend>
+        <label class="setting-row"><span>策略线 / 趋势带</span><input type="checkbox" :checked="layers.structure" @change="toggle('structure')" /></label>
+        <label class="setting-row"><span>{{ workstation ? '建仓 / 清仓标注' : '建仓 / 清仓' }}</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
+        <label v-if="!dual && !workstation" class="setting-row"><span>详细标记</span><input type="checkbox" :checked="layers.detail" @change="toggle('detail')" /></label>
+        <label class="setting-row"><span>{{ workstation ? '小心 / 破位标记' : dual ? '小心标记' : '过程提示 / 小心标记' }}</span><input type="checkbox" :checked="layers.hints" @change="toggle('hints')" /></label>
       <label class="setting-row"><span>高低点标注（±10）</span><input type="checkbox" :disabled="workstation && annotations.pure" :checked="annotations.extrema" @change="emit('update:annotations', { ...annotations, extrema: !annotations.extrema })" /></label>
       <label class="setting-row"><span>九转序列</span><input type="checkbox" :disabled="annotations.pure" :checked="annotations.nineTurn" @change="emit('update:annotations', { ...annotations, nineTurn: !annotations.nineTurn })" /></label>
       <label class="setting-row"><span>MACD 钝化／结构</span><input type="checkbox" :disabled="annotations.pure" :checked="annotations.macdStructure" @change="emit('update:annotations', { ...annotations, macdStructure: !annotations.macdStructure })" /></label>
       <label class="setting-row"><span>抄底逃顶 ★B／★S</span><input type="checkbox" :disabled="annotations.pure" :checked="annotations.starMarks" @change="emit('update:annotations', { ...annotations, starMarks: !annotations.starMarks })" /></label>
+        <template v-if="oscillation || workstation">
+          <label class="setting-row"><span>{{ workstation ? '真假突破 / 跌破' : '突破形态' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.breakouts" @change="toggle('breakouts')" /></label>
+          <label class="setting-row"><span>{{ workstation ? '上影诱多 / 下影诱空' : '影线提示' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.wicks" @change="toggle('wicks')" /></label>
+        </template>
+        <div v-if="dual || workstation" class="setting-row">
+          <span>{{ dual ? '双策略标注密度' : '标注密度' }}</span>
+          <div role="group" :aria-label="dual ? '双策略标注密度' : '标注密度'" class="density">
+            <button type="button" :aria-pressed="layers.detail" @click="emit('update:layers', { ...layers, detail: true })">详</button>
+            <button type="button" :aria-pressed="!layers.detail" @click="emit('update:layers', { ...layers, detail: false })">简</button>
+          </div>
+        </div>
+        <template v-if="dual && (!workstation || trackControls)">
+          <label class="setting-row"><span>趋势标记</span><input type="checkbox" :checked="layers.trendTrack" @change="toggle('trendTrack')" /></label>
+          <label class="setting-row"><span>震荡标记</span><input type="checkbox" :checked="layers.oscillationTrack" @change="toggle('oscillationTrack')" /></label>
+          <label class="setting-row"><span>双策略背景着色</span><input type="checkbox" :checked="layers.comparisonBackground" @change="toggle('comparisonBackground')" /></label>
+        </template>
+      </fieldset>
       <fieldset :disabled="annotations.pure">
         <legend>参考叠加</legend>
         <template v-if="workstation">
@@ -68,29 +93,6 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
         </form>
         <p v-if="invalid" role="alert">请输入 5–120 的整数。</p>
         <button v-if="!workstation" class="analysis" type="button" @click="emit('analyze')">分析最佳目标价与吸筹价周期</button>
-      </fieldset>
-      <fieldset :disabled="annotations.pure">
-        <legend>图层</legend>
-        <label class="setting-row"><span>策略线 / 趋势带</span><input type="checkbox" :checked="layers.structure" @change="toggle('structure')" /></label>
-        <label class="setting-row"><span>{{ workstation ? '建仓 / 清仓标注' : '建仓 / 清仓' }}</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
-        <label v-if="!dual && !workstation" class="setting-row"><span>详细标记</span><input type="checkbox" :checked="layers.detail" @change="toggle('detail')" /></label>
-        <label class="setting-row"><span>{{ workstation ? '小心 / 破位标记' : dual ? '小心标记' : '过程提示 / 小心标记' }}</span><input type="checkbox" :checked="layers.hints" @change="toggle('hints')" /></label>
-        <template v-if="oscillation || workstation">
-          <label class="setting-row"><span>{{ workstation ? '真假突破 / 跌破' : '突破形态' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.breakouts" @change="toggle('breakouts')" /></label>
-          <label class="setting-row"><span>{{ workstation ? '上影诱多 / 下影诱空' : '影线提示' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.wicks" @change="toggle('wicks')" /></label>
-        </template>
-        <div class="setting-row">
-          <span>双策略标注密度</span>
-          <div role="group" aria-label="双策略标注密度" class="density">
-            <button type="button" :disabled="!dual" :aria-pressed="layers.detail" @click="emit('update:layers', { ...layers, detail: true })">详</button>
-            <button type="button" :disabled="!dual" :aria-pressed="!layers.detail" @click="emit('update:layers', { ...layers, detail: false })">简</button>
-          </div>
-        </div>
-        <template v-if="dual && (!workstation || trackControls)">
-          <label class="setting-row"><span>趋势标记</span><input type="checkbox" :checked="layers.trendTrack" @change="toggle('trendTrack')" /></label>
-          <label class="setting-row"><span>震荡标记</span><input type="checkbox" :checked="layers.oscillationTrack" @change="toggle('oscillationTrack')" /></label>
-          <label class="setting-row"><span>双策略背景着色</span><input type="checkbox" :checked="layers.comparisonBackground" @change="toggle('comparisonBackground')" /></label>
-        </template>
       </fieldset>
     </div>
     <template #footer>
@@ -108,6 +110,7 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
   .workstation-settings .pure-setting { grid-column:1/-1; margin-bottom:10px; }
 }
 
+.settings-context { color:var(--gy-text-secondary); margin:0 0 12px; }
 .chart-settings { padding-bottom: 8px; font-size: 14px; line-height: 1.5; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; }
 label.setting-row:has(input:not(:disabled)) { cursor: pointer; }

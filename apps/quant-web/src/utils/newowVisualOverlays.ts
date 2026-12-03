@@ -8,7 +8,7 @@ export interface ChartAnnotationPreferences { pure: boolean; extrema: boolean; n
 export const defaultChartAnnotations: ChartAnnotationPreferences = { pure: false, extrema: true, nineTurn: false, macdStructure: true, starMarks: true }
 export const defaultNewowLayers = {
   structure: true, actions: true, hints: true, breakouts: true, wicks: true,
-  trendTrack: true, oscillationTrack: true, comparisonBackground: true, detail: true,
+  trendTrack: true, oscillationTrack: true, comparisonBackground: true, detail: false,
   priceLevels: true, channel: true,
 }
 export type NewowChartLayers = Record<keyof typeof defaultNewowLayers, boolean>

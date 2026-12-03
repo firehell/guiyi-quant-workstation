@@ -62,6 +62,8 @@ from app.schemas.market import (
     MarketPageMetaOut,
     MarketProductDirectoryItem,
     MarketProductDirectoryResponse,
+    PhysicalContractDirectoryItem,
+    PhysicalContractDirectoryResponse,
     ProductResearchResponse,
 )
 
@@ -472,6 +474,24 @@ def market_dominants(request: Request, session: Session = Depends(get_db)) -> Re
     )
 
     return conditional_json(request, value.model_dump(mode="json"))
+
+
+@router.get("/contract-directory", response_model=PhysicalContractDirectoryResponse)
+def physical_contract_directory(
+    request: Request,
+    symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
+    session: Session = Depends(get_db),
+) -> Response:
+    try:
+        contracts = build_market_data_service(session).list_physical_contracts(symbol)
+    except (MarketDataError, ProductTaxonomyError) as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from None
+    result = PhysicalContractDirectoryResponse(
+        symbol=symbol,
+        items=[PhysicalContractDirectoryItem(contract=contract, frequencies=frequencies)
+               for contract, frequencies in contracts.items()],
+    )
+    return conditional_json(request, result.model_dump(mode="json"))
 
 
 @router.get("/product-directory", response_model=MarketProductDirectoryResponse)

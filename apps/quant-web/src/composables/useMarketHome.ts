@@ -25,7 +25,8 @@ interface Resource<T> {
   error: ReturnType<typeof shallowRef<ResourceError | null>>
   updatedAt: ReturnType<typeof shallowRef<number | null>>
   refresh: () => Promise<void>
-  invalidate: () => void
+  retryAfter: () => number
+  invalidate: (queueRefresh?: boolean) => void
 }
 
 interface ResourceState<T> {
@@ -37,6 +38,7 @@ interface ResourceState<T> {
   updatedAt: ReturnType<typeof shallowRef<number | null>>
   generation: number
   inFlight: Promise<void> | null
+  retryAt: number
   queuedRefresh: boolean
   controller: AbortController | null
 }
@@ -70,9 +72,26 @@ export function useMarketHome<O, R, D>(options: MarketHomeOptions<O, R, D>) {
   const directoryMaxAgeMs = options.directoryMaxAgeMs ?? overviewMaxAgeMs
   let timer: ReturnType<typeof setInterval> | null = null
   let started = false
+  let authorityTimer: ReturnType<typeof setTimeout> | null = null
+  let lastAuthorityRead = -Infinity
+
+  function authorityChanged() {
+    // Quotes switch owners immediately. Coalesce subsequent projection reads during bursty resets.
+    const delay = Math.max(lastAuthorityRead + 60_000, overview.retryAfter()) - now()
+    overview.invalidate(delay <= 0)
+    if (!options.fetchOverview || authorityTimer !== null) return
+    const refresh = () => {
+      authorityTimer = null
+      lastAuthorityRead = now()
+      void refreshOverviewIfExpired()
+    }
+    if (delay > 0) authorityTimer = setTimeout(refresh, delay)
+    else refresh()
+  }
 
   async function refreshOverview() { if (options.persistence) await restore(); await overview.refresh() }
   async function refreshOverviewIfExpired() {
+    if (now() < overview.retryAfter()) return
     if (overview.data.value && options.overviewNeedsRefresh?.(overview.data.value)) { await overview.refresh(); return }
     await refreshIfExpired(overview, overviewMaxAgeMs)
   }
@@ -123,11 +142,13 @@ export function useMarketHome<O, R, D>(options: MarketHomeOptions<O, R, D>) {
 
   function dispose() {
     stopTimer()
+    if (authorityTimer !== null) clearTimeout(authorityTimer)
+    authorityTimer = null
     if (started && typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
     started = false
   }
 
-  return { restored, restore, overview, runtime, directory, refreshDirectoryIfExpired, refreshOverview, refreshOverviewIfExpired, invalidateOverview, refreshRuntime, refreshAll, start, dispose }
+  return { restored, restore, authorityChanged, overview, runtime, directory, refreshDirectoryIfExpired, refreshOverview, refreshOverviewIfExpired, invalidateOverview, refreshRuntime, refreshAll, start, dispose }
 }
 
 function createResource<T>(
@@ -153,6 +174,7 @@ function createResource<T>(
         state.error.value = 'typed-unavailable'
         return
       }
+      state.retryAt = 0
       state.data.value = value
       void save?.(value)
       state.updatedAt.value = now()
@@ -164,6 +186,7 @@ function createResource<T>(
       state.stale.value = state.data.value !== null
       state.unavailable.value = true
       state.error.value = 'request-failed'
+      state.retryAt = now() + 60_000
     }).finally(() => {
       if (state.inFlight !== request) return
       state.inFlight = null
@@ -177,15 +200,15 @@ function createResource<T>(
     state.inFlight = request
     return request
   }
-  function invalidate() {
+  function invalidate(queueRefresh = true) {
     state.generation += 1
     state.controller?.abort()
-    state.queuedRefresh = state.inFlight !== null
+    state.queuedRefresh = queueRefresh && state.inFlight !== null
     state.loading.value = state.inFlight !== null
     state.stale.value = state.data.value !== null
     state.updatedAt.value = null
   }
-  return { data: state.data, loading: state.loading, stale: state.stale, unavailable: state.unavailable, error: state.error, updatedAt: state.updatedAt, refresh, invalidate }
+  return { data: state.data, loading: state.loading, stale: state.stale, unavailable: state.unavailable, error: state.error, updatedAt: state.updatedAt, retryAfter: () => state.retryAt, refresh, invalidate }
 }
 
 function createResourceState<T>(): ResourceState<T> {
@@ -199,6 +222,7 @@ function createResourceState<T>(): ResourceState<T> {
     generation: 0,
     inFlight: null,
     queuedRefresh: false,
+    retryAt: 0,
     controller: null,
   }
 }

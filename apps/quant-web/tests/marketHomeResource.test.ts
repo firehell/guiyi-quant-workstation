@@ -323,3 +323,16 @@ test('a pending projection refreshes before cache age and ready projection resum
  assert.equal(calls,2)
  home.dispose()
 })
+
+test('reset bursts and repeated auto-refresh calls after a failed projection respect a single retry window', async () => {
+  let now = 100, calls = 0
+  const home = useMarketHome({fetchDirectory: async () => [], fetchRuntime: async () => null, now: () => now,
+    fetchOverview: async () => { calls++; throw Error('409') }})
+  await home.refreshOverview()
+  for (let i=0; i<5; i++) { home.authorityChanged(); await home.refreshOverviewIfExpired() }
+  assert.equal(calls,1)
+  now += 60_001
+  await home.refreshOverviewIfExpired()
+  assert.equal(calls,2)
+  home.dispose()
+})

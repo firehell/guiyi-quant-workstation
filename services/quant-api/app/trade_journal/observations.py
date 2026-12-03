@@ -176,31 +176,5 @@ def write_observation(store: JournalStore, observation_id: UUID, key: UUID, capt
     return store.mutate(key, f"observation:{observation_id}", fingerprint_data, write)
 
 
-<<<<<<< HEAD
-def list_observations(store: JournalStore, period: str, anchor: date, offset: int):
-    end = period_end(period, anchor)
-=======
 def list_observations(store: JournalStore, period: str, anchor: date, offset: int, product: str | None = None):
-    end = anchor + timedelta(days=6) if period == "week" else anchor
->>>>>>> 1ed283d04 (Build the market watch workspace and verified scanner)
-    rows = store.many("""
-        SELECT id, trading_day, left(note,180) AS note, recorded_at, snapshot->>'product' AS product,
-            snapshot->>'physical_contract' AS physical_contract, snapshot->>'captured_at' AS captured_at,
-            (SELECT p->>'frequency' FROM jsonb_array_elements(snapshot->'panes') p
-             WHERE p->>'id'=snapshot->>'active_pane') AS frequency
-        FROM trade_journal_observations o WHERE (CAST(:product AS text) IS NULL OR upper(snapshot->>'product')=:product)
-          AND (trading_day BETWEEN :start AND :end OR EXISTS (
-            SELECT 1 FROM trade_journal_observation_decisions d
-            WHERE d.observation_id=o.id AND d.trading_day BETWEEN :start AND :end))
-        ORDER BY trading_day DESC, recorded_at DESC, id LIMIT 31 OFFSET :offset
-    """, start=anchor, end=end, offset=offset, product=product)
-    return {"items": rows[:30], "next_offset": offset + 30 if len(rows) > 30 else None}
-
-
-def get_observation(store: JournalStore, observation_id: UUID, image=False):
-    sql = ("SELECT png FROM trade_journal_observations WHERE id=:id" if image else
-           "SELECT id, trading_day, note, recorded_at, snapshot FROM trade_journal_observations WHERE id=:id")
-    row = store.one(sql, id=observation_id)
-    if row is None:
-        raise JournalError("JOURNAL_OBSERVATION_NOT_FOUND", 404)
-    return row
+    end = period_end(period, anchor)

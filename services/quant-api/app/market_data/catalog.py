@@ -222,6 +222,35 @@ class MarketCatalog:
         return row
 
     @timed("catalog")
+    def physical_contract_directory(self, symbol: str) -> dict[str, list[str]]:
+        """Catalog Datasets with published price coverage, grouped by verified physical identity."""
+        rows = self.session.execute(
+            select(Contract.contract_code, MarketDataset.frequency)
+            .join(MarketDataset, (MarketDataset.symbol == Contract.instrument_symbol)
+                  & (MarketDataset.series_or_contract == Contract.contract_code))
+            .join(MarketPartition, MarketPartition.dataset_id == MarketDataset.id)
+            .join(Instrument, Instrument.symbol == Contract.instrument_symbol)
+            .where(
+                Contract.instrument_symbol == symbol,
+                Contract.provider == "rqdata",
+                Contract.exchange_code == Instrument.exchange_code,
+                Instrument.is_active.is_(True),
+                Contract.listed_date < Contract.expired_date,
+                MarketDataset.kind == DatasetKind.CONTRACT.value,
+                MarketDataset.frequency.in_(tuple(frequency.value for frequency in BarFrequency)),
+                MarketPartition.row_count > 0,
+                MarketPartition.coverage_start.is_not(None),
+                MarketPartition.coverage_end.is_not(None),
+            )
+            .distinct()
+            .order_by(Contract.contract_code.desc(), MarketDataset.frequency)
+        )
+        result: dict[str, list[str]] = {}
+        for contract, frequency in rows:
+            result.setdefault(contract, []).append(frequency)
+        return result
+
+    @timed("catalog")
     def contract_fact(self, symbol: str, contract: str) -> ContractFact:
         """解析唯一具体合约身份与 ``[listed_date, expired_date)`` 生命周期。"""
         normalized_symbol = symbol.strip().lower()
