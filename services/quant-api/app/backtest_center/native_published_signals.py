@@ -1,6 +1,7 @@
 """Freeze physical Canonical warmup and dated Market publication evidence."""
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from itertools import islice
@@ -28,6 +29,7 @@ from .native_signal_bars import (
     PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
     SignalPublicationBlocked,
+    execution_minute_digest,
 )
 
 
@@ -105,6 +107,32 @@ def _partitions_for(publications, dataset: DatasetKey, day: date):
             if publication["provenance"]["input_source"] in {"rqdata", "historical_provider"}:
                 yield publication["file_name"]
             return
+
+
+def _with_dated_execution_minutes(market, dataset, proofs, receipts):
+    minute_dataset = replace(dataset, frequency=BarFrequency.M1)
+    publications_by_receipt = {(receipt.identity, archive): publications
+                               for records in receipts.values() for receipt, publications, _, archive in records}
+    months = {}
+    for day, proof in proofs.items():
+        publications = publications_by_receipt[proof.receipt, proof.archive_sha256]
+        for name in _partitions_for(publications, minute_dataset, day):
+            month = day.year, day.month, name
+            if month not in months:
+                grouped = defaultdict(list)
+                try:
+                    for row in market.store.read_receipted_month(minute_dataset, *month):
+                        grouped[row.trading_day].append(row)
+                except StorageError:
+                    pass
+                months[month] = grouped
+            rows = months[month].get(day)
+            if not rows or rows[-1].bar_end != proof.bar.bar_end or rows[-1].bar_end >= proof.available_at:
+                continue
+            volume_matches = sum(row.volume for row in rows) == proof.bar.volume
+            interest_matches = proof.bar.open_interest is None or rows[-1].open_interest == proof.bar.open_interest
+            if not volume_matches or not interest_matches:
+                proofs[day] = replace(proof, execution_minutes=(name.split(".")[1], execution_minute_digest(rows)))
 
 
 def _warmup_proofs(market, dataset, periods, bars, before, receipts, joint):
@@ -222,4 +250,6 @@ def read_signal_publications(
     if first_open is not None:
         warmup = {day: days for day, days in expected.items() if day not in evaluation}
         proofs.update(_warmup_proofs(market, dataset, warmup, by_day, first_open, receipts, joint))
+    if selected is BarFrequency.D1:
+        _with_dated_execution_minutes(market, dataset, proofs, receipts)
     return tuple(proofs[day].proof() for day in expected)

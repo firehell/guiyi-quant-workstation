@@ -1,16 +1,18 @@
 """Completed signal bars and allowed order callbacks over verified native minutes."""
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 import re
 
 from app.market_data.aggregation import AggregationError, SessionWindow, expected_intraday_ends
 from app.market_data.domain import CanonicalBar, canonical_bar_source_sha256
 
+from .codec import digest
 from .errors import BacktestError
-from .plus_inputs import MINUTE, InputSlice, NativeConfig, Session
+from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, Session
 
 
 def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozenset[datetime]:
@@ -29,6 +31,7 @@ PUBLISHED_WARMUP_POLICY = "pre_activation_canonical_archive_readback_v1"
 PUBLISHED_JOINT_WARMUP_POLICY = "first_evaluation_partition_warmup_readback_v1"
 PUBLISHED_EXECUTION_POLICY = "next_verified_native_session_callback_v1"
 PUBLISHED_ACCOUNT_SCOPE = "evaluation_trading_days_v1"
+EXECUTION_MINUTE_PROOF = "same_receipt_physical_execution_minutes_v1"
 _SHA = re.compile(r"[a-f0-9]{64}")
 _DECIMAL_FIELDS = ("open", "high", "low", "close", "volume", "turnover", "open_interest")
 
@@ -52,6 +55,15 @@ def _week(day: date) -> tuple[int, int]:
     return iso.year, iso.week
 
 
+def execution_minute_digest(rows: Iterable[CanonicalBar | Minute]) -> str:
+    # Exact rational values compare equally across Parquet decimal scale and native HDF5.
+    return digest(tuple((
+        (row.bar_end if isinstance(row, CanonicalBar) else row.end).astimezone(UTC).isoformat(),
+        tuple(None if (value := getattr(row, name)) is None else Decimal(value).as_integer_ratio()
+              for name in _DECIMAL_FIELDS),
+    ) for row in rows))
+
+
 @dataclass(frozen=True, slots=True)
 class PublishedSignalBar:
     bar: CanonicalBar
@@ -62,6 +74,7 @@ class PublishedSignalBar:
     source_sha256: str
     trading_days: tuple[date, ...]
     proof_scope: str | None = None
+    execution_minutes: tuple[str, str] | None = None
 
     @property
     def warmup_only(self) -> bool:
@@ -84,6 +97,14 @@ class PublishedSignalBar:
                 "receipt", "archive_sha256", "partition_sha256", "source_sha256",
             ))
             scope = proof.get("proof_scope")
+            execution_minutes = None
+            if "execution_minutes" in proof:
+                execution = proof["execution_minutes"]
+                if frequency != "1d" or execution["policy"] != EXECUTION_MINUTE_PROOF:
+                    raise ValueError
+                execution_minutes = execution["partition_sha256"], execution["rows_sha256"]
+                if not all(_SHA.fullmatch(value) for value in execution_minutes):
+                    raise ValueError
             days = tuple(date.fromisoformat(day) for day in proof["trading_days"])
             if (
                 stamp.utcoffset() is None or stamp <= bar.bar_end
@@ -97,7 +118,7 @@ class PublishedSignalBar:
                 or bar.open_interest is not None and int(bar.open_interest) != bar.open_interest
             ):
                 raise ValueError
-            return cls(bar, stamp, receipt, archive, partition, checksum, days, scope)
+            return cls(bar, stamp, receipt, archive, partition, checksum, days, scope, execution_minutes)
         except (KeyError, TypeError, ValueError, OverflowError, InvalidOperation) as exc:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_EVIDENCE_INVALID") from exc
 
@@ -113,6 +134,10 @@ class PublishedSignalBar:
         }
         if self.warmup_only:
             proof["proof_scope"] = self.proof_scope
+        if self.execution_minutes is not None:
+            partition, rows = self.execution_minutes
+            proof["execution_minutes"] = {"policy": EXECUTION_MINUTE_PROOF, "partition_sha256": partition,
+                                          "rows_sha256": rows}
         return proof
 
 
@@ -157,12 +182,16 @@ def published_schedule(
         if days != expected:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_WINDOW_MISMATCH", bar.trading_day)
         rows = [minute for day in days for minute in minutes[day]]
-        if (
-            (bar.open, bar.high, bar.low, bar.close, bar.volume)
-            != (rows[0].open, max(row.high for row in rows), min(row.low for row in rows),
-                rows[-1].close, sum(row.volume for row in rows))
-            or bar.open_interest is not None and bar.open_interest != rows[-1].open_interest
+        if (bar.open, bar.high, bar.low, bar.close) != (
+            rows[0].open, max(row.high for row in rows), min(row.low for row in rows), rows[-1].close,
         ):
+            raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
+        volume_matches = bar.volume == sum(row.volume for row in rows)
+        interest_matches = bar.open_interest is None or bar.open_interest == rows[-1].open_interest
+        if item.execution_minutes is not None:
+            if execution_minute_digest(rows) != item.execution_minutes[1]:
+                raise SignalPublicationBlocked("PLUS_SIGNAL_EXECUTION_MINUTE_EVIDENCE_MISMATCH", bar.trading_day)
+        elif not volume_matches or not interest_matches:
             raise SignalPublicationBlocked("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH", bar.trading_day)
         result[bar.bar_end] = item
         previous = item

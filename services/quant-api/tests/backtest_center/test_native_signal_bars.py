@@ -15,6 +15,7 @@ from app.backtest_center.native_plus import _bar_input, _candidate, _published_p
 from app.backtest_center import native_published_signals
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
+    EXECUTION_MINUTE_PROOF,
     PUBLISHED_JOINT_WARMUP_POLICY,
     PUBLISHED_WARMUP_POLICY,
     PublishedSignalBar,
@@ -250,6 +251,55 @@ def test_canonical_signal_uses_matching_retained_file_and_clear_missing_day(tmp_
             market, product="fu", contract="FU2701", frequency="1d", since=day, through=day, archive_root=tmp_path,
         )
     assert rejected.value.trading_day == day
+
+
+def test_exchange_daily_volume_is_preserved_only_with_exact_same_receipt_minutes(monkeypatch):
+    session = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 2))
+    day = session.day
+    daily = replace(daily_bar(session), volume=Decimal(17), open_interest=Decimal(8))
+    minutes = tuple(replace(daily_bar(session), bar_end=at, volume=Decimal(2), turnover=Decimal("4000.00"))
+                    for at in session.minute_ends())
+    daily_name, minute_name = (f"part.{char * 64}.parquet" for char in "db")
+    files = {daily_name: (daily,), minute_name: minutes}
+    market = SimpleNamespace(
+        calendar_day_facts=lambda **_: ((day, True),),
+        query_contract_trading_days=lambda _: SimpleNamespace(bars=(daily,), requested_trading_day_window=(day, day)),
+        store=SimpleNamespace(read_receipted_month=lambda _dataset, _year, _month, name: files[name]),
+    )
+    daily_partition, minute_partition = [
+        {"dataset": ("contract", "fu", "FU2701", frequency), "year": day.year, "month": day.month,
+         "provenance": {"input_source": "rqdata"}, "file_name": name}
+        for frequency, name in (("1d", daily_name), ("1m", minute_name))
+    ]
+    original = (SimpleNamespace(identity="a" * 64), [daily_partition, minute_partition], stamp(18, 6), "c" * 64)
+    receipts = [original]
+    monkeypatch.setattr(native_published_signals, "_received_periods", lambda *_: {day: receipts})
+    params = dict(product="fu", contract="FU2701", frequency="1d", since=day, through=day)
+    proof, = native_published_signals.read_signal_publications(market, **params)
+    assert proof["execution_minutes"]["policy"] == EXECUTION_MINUTE_PROOF
+    assert proof["execution_minutes"]["partition_sha256"] == "b" * 64
+    native = {at: Minute(at, session, *([Decimal(2000)] * 4), 2, Decimal(4000), 3)
+              for at in session.minute_ends()}
+    packet = SimpleNamespace(sessions=(session,), minutes=native)
+    assert published_schedule(packet, "1d", (proof,), day)[session.end].bar == daily
+
+    # An unchanged day total and close cannot hide a change to the source minutes.
+    first, last = native.values()
+    changed = {first.end: replace(first, volume=1), last.end: replace(last, volume=3)}
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_EXECUTION_MINUTE_EVIDENCE_MISMATCH"):
+        published_schedule(SimpleNamespace(sessions=(session,), minutes=changed), "1d", (proof,), day)
+    bad_price = replace(daily, high=Decimal(2001))
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+        published_schedule(packet, "1d", (dated_proof(bad_price, stamp(18, 6), (day,),
+                                                    execution_minutes=proof["execution_minutes"]),), day)
+
+    # Later publication of the minute partition cannot prove what the earlier receipt contained.
+    original[1].remove(minute_partition)
+    receipts.append((SimpleNamespace(identity="f" * 64), [minute_partition], stamp(18, 7), "e" * 64))
+    unwitnessed, = native_published_signals.read_signal_publications(market, **params)
+    assert "execution_minutes" not in unwitnessed
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+        published_schedule(packet, "1d", (unwitnessed,), day)
 
 
 def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluation_receipt(monkeypatch):

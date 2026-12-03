@@ -280,6 +280,7 @@ class NativeRun(CheckedRun):
         self.state = self.strategy.seed()
         frequency = config.signal_frequency
         self.publication_signals = frequency in PUBLISHED_FREQUENCIES
+        self.daily_signal_execution_proofs: list[dict] = []
         self.signal_through = signal_through or config.end
         initial_session = next(session for session in packet.sessions if session.day >= config.start)
         if self.publication_signals:
@@ -288,6 +289,11 @@ class NativeRun(CheckedRun):
             published = published_schedule(
                 packet, frequency, config.signal_publications, self.signal_through, activation_start=initial_session.day,
             )
+            self.daily_signal_execution_proofs = [
+                {"contract": self.contract, "signal_source": "rqdata_exchange_daily", "execution_source": "rqalpha_plus_1m",
+                 **item.proof()}
+                for item in published.values() if item.execution_minutes is not None
+            ]
             self.signal_warmup = tuple(item for item in published.values() if item.warmup_only)
             self.published = {stamp: item for stamp, item in published.items() if not item.warmup_only}
             self.signal_ends = self.published.keys()
@@ -775,6 +781,8 @@ class NativeRun(CheckedRun):
         if self.publication_signals:
             output["report"].update(native_analysis_scope="evaluation_only",
                                     native_execution_minute_count=self.executed_minutes)
+        if self.daily_signal_execution_proofs:
+            output["report"]["daily_signal_execution_proofs"] = self.daily_signal_execution_proofs
         if self.continuation is not None:
             increment = self.continuation.public(self.packet)
             if self.executed_minutes != increment["executed_minutes"]:

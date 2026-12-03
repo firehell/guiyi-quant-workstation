@@ -362,6 +362,8 @@ class NativeRollover(CheckedRun):
                 native_analysis_scope="evaluation_only",
                 native_execution_minute_count_by_leg=[leg.executed_minutes for leg in self.legs],
             )
+            if proofs := [proof for leg in self.legs for proof in leg.daily_signal_execution_proofs]:
+                output["report"]["daily_signal_execution_proofs"] = proofs
         return output
 
 
