@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listObservations, readObservation, readObservationImage, type ObservationInput, type ObservationRow } from '@/api/journalObservations'
 import type { Period } from '@/api/tradeJournal'
@@ -8,9 +8,11 @@ import JournalObservationDecisions from './JournalObservationDecisions.vue'
 import JournalObservationLinks from './JournalObservationLinks.vue'
 import ChartObservationReplay from '@/components/workstation/ChartObservationReplay.vue'
 
-const props = defineProps<{ anchor: string; period: Period }>()
+const props = defineProps<{ anchor: string; period: Period; chartProduct?: string }>()
 const route = useRoute()
 const router = useRouter()
+const inlineId = ref('')
+const selectedId = computed(() => props.chartProduct ? inlineId.value : route.query.observation)
 const rows = shallowRef<ObservationRow[]>([])
 const detail = shallowRef<ObservationInput & { id: string; recorded_at: string }>()
 const sourceUrl = ref('')
@@ -23,8 +25,8 @@ const next = ref<number | null>(null)
 const retry = ref(0)
 const detailRetry = ref(0)
 
-watch(() => [props.anchor, props.period], () => { offset.value = 0 }, { flush: 'sync' })
-watch(() => [props.anchor, props.period, offset.value, retry.value], async (_, __, cleanup) => {
+watch(() => [props.anchor, props.period, props.chartProduct], () => { offset.value = 0; inlineId.value = '' }, { flush: 'sync' })
+watch(() => [props.anchor, props.period, props.chartProduct, offset.value, retry.value], async (_, __, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   listError.value = ''
@@ -34,8 +36,12 @@ watch(() => [props.anchor, props.period, offset.value, retry.value], async (_, _
   if (!props.anchor) return
   loading.value = true
   try {
-    const result = await listObservations(props.anchor, props.period, offset.value, controller.signal)
+    const result = await listObservations(props.anchor, props.period, offset.value, controller.signal, props.chartProduct)
     if (controller.signal.aborted) return
+    if (props.chartProduct && result.items.some(item => item.product.toUpperCase() !== props.chartProduct)) {
+      listError.value = '返回的观察记录与所选品种不一致。'
+      return
+    }
     rows.value = result.items
     next.value = result.next_offset
   } catch {
@@ -45,7 +51,7 @@ watch(() => [props.anchor, props.period, offset.value, retry.value], async (_, _
   }
 }, { immediate: true })
 
-watch(() => [route.query.observation, detailRetry.value], async (_, __, cleanup) => {
+watch(() => [selectedId.value, detailRetry.value], async (_, __, cleanup) => {
   const controller = new AbortController()
   let objectUrl = ''
   cleanup(() => {
@@ -54,7 +60,7 @@ watch(() => [route.query.observation, detailRetry.value], async (_, __, cleanup)
   })
   detail.value = undefined
   sourceUrl.value = detailError.value = imageError.value = ''
-  const id = route.query.observation
+  const id = selectedId.value
   if (!id) return
   if (typeof id !== 'string' || !/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)) {
     detailError.value = '观察笔记标识无效。'
@@ -63,6 +69,9 @@ watch(() => [route.query.observation, detailRetry.value], async (_, __, cleanup)
   try {
     const { observation } = await readObservation(id, controller.signal)
     if (controller.signal.aborted) return
+    if (observation.id !== id || (props.chartProduct && observation.snapshot.product.toUpperCase() !== props.chartProduct)) {
+      throw new Error('观察身份不一致')
+    }
     detail.value = observation
   } catch {
     if (!controller.signal.aborted) detailError.value = '无法打开这条观察笔记。'
@@ -80,6 +89,7 @@ watch(() => [route.query.observation, detailRetry.value], async (_, __, cleanup)
 }, { immediate: true })
 
 function close() {
+  if (props.chartProduct) { inlineId.value = ''; return }
   const { observation: _observation, ...query } = route.query
   void router.push({ query })
 }
@@ -87,8 +97,8 @@ function close() {
 
 <template>
   <section class="observations" aria-labelledby="observation-heading">
-    <h2 id="observation-heading">行情观察笔记</h2>
-    <template v-if="route.query.observation">
+    <h2 id="observation-heading">{{ chartProduct ? chartProduct + ' 行情观察笔记' : '行情观察笔记' }}</h2>
+    <template v-if="selectedId">
       <button type="button" @click="close">返回笔记列表</button>
       <p v-if="detailError" role="alert">{{ detailError }} <button type="button" @click="detailRetry++">重试</button></p>
       <article v-else-if="detail">
@@ -98,9 +108,10 @@ function close() {
         <ChartObservationReplay v-if="sourceUrl" :snapshot="detail.snapshot" :image-url="sourceUrl" />
         <p v-else-if="imageError" role="alert">{{ imageError }} <button type="button" @click="detailRetry++">重试</button></p>
         <p v-else role="status">正在读取原图…</p>
-        <JournalObservationDecisions :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
-        <JournalObservationLinks :observation-id="detail.id" />
-        <RouterLink :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
+        <RouterLink v-if="chartProduct" :to="{ name: 'trade-journal', query: { observation: detail.id, day: detail.trading_day } }">在交易复盘中查看</RouterLink>
+        <JournalObservationDecisions v-else :key="detail.id" :observation-id="detail.id" :trading-day="detail.trading_day" />
+        <JournalObservationLinks v-if="!chartProduct" :observation-id="detail.id" />
+        <RouterLink v-if="!chartProduct" :to="{ name: 'trade-journal', query: { tab: 'library', fromObservation: detail.id, day: detail.trading_day } }">摘录到经验库</RouterLink>
         <template v-for="pane in detail.snapshot.panes" :key="pane.id">
           <div v-if="pane.id === detail.snapshot.active_pane" class="current">
             <RouterLink v-if="Number.isFinite(Date.parse(pane.window.to))" :to="{ name: 'market-chart', query: { view: 'free', symbol: detail.snapshot.product.toLowerCase(), series_kind: 'contract', contract: pane.physical_contract, frequency: pane.frequency, focus_bar_end: pane.window.to } }">
@@ -120,8 +131,10 @@ function close() {
       <p v-else-if="!rows.length" class="meta">本{{ period === 'day' ? '日' : period === 'week' ? '周' : '月' }}没有行情观察笔记。</p>
       <ul v-else>
         <li v-for="item in rows" :key="item.id">
-          <RouterLink :to="{ query: { ...route.query, observation: item.id } }">{{ item.physical_contract }} · {{ item.frequency }} · {{ item.note }}</RouterLink>
+          <button v-if="chartProduct" type="button" @click="inlineId = item.id">{{ item.physical_contract }} · {{ item.frequency }} · {{ item.note }}</button>
+          <RouterLink v-else :to="{ query: { ...route.query, observation: item.id } }">{{ item.physical_contract }} · {{ item.frequency }} · {{ item.note }}</RouterLink>
           <time>{{ formatBeijingInstant(item.captured_at) }}</time>
+          <small v-if="period === 'day' && item.trading_day !== anchor">原观察交易日 {{ item.trading_day }} · 当日有关联决定</small>
         </li>
       </ul>
       <nav v-if="next !== null || offset > 0" aria-label="观察笔记翻页">

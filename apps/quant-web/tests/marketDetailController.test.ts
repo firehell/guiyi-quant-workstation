@@ -594,3 +594,24 @@ test('generic series failure does not suppress an otherwise valid Newow workspac
   assert.equal(controller.state.value.header?.productName, '焦煤')
   controller.dispose()
 })
+
+test('retrying an empty successful response reads the same chart identity again', async () => {
+  const { useMarketDetailController } = await import('../src/composables/useMarketDetailController.ts')
+  const series = fakeSeries()
+  const replace = series.replaceSeries
+  let requests = 0
+  series.replaceSeries = async identity => {
+    if (++requests > 1) await replace(identity)
+  }
+  const controller = useMarketDetailController({
+    createSeries: () => series,
+    fetchDominants: async () => ({ items: [dominant('jm')] }),
+    fetchResearch: async () => research('jm'),
+  })
+  await controller.switchIdentity(jmIdentity)
+  assert.equal(controller.bars.value.length, 0)
+  await controller.switchIdentity(jmIdentity, true)
+  assert.equal(requests, 2)
+  assert.equal(controller.bars.value[0]?.physicalContract, 'JM2601')
+  controller.dispose()
+})

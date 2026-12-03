@@ -20,6 +20,15 @@ test('missing, corrupt, and wrong-version storage fail closed', () => {
   assert.deepEqual(loadMarketDetailPreferences(storage({ 'guiyi.market.detail.preferences.v1': '{"version":2}' })), defaultMarketDetailPreferences())
 })
 
+test('new free charts start with EMA10 and EMA21; an explicitly empty saved selection remains empty', () => {
+  const preferences = loadMarketDetailPreferences(storage())
+  assert.deepEqual(preferences.free.optionalEmaIndicators, ['ema_10', 'ema_21'])
+  assert.deepEqual(preferences.htdy.optionalEmaIndicators, [])
+  const target = storage()
+  saveMarketDetailPreferences({ ...preferences, free: { ...preferences.free, optionalEmaIndicators: [] } }, target)
+  assert.deepEqual(loadMarketDetailPreferences(target).free.optionalEmaIndicators, [])
+})
+
 test('v9 migrates generic settings to free only and never selects HTDY', () => {
   const result = loadMarketDetailPreferences(storage({
     'guiyi.market.chart.preferences.v9': JSON.stringify({ version: 9, selectedOverlay: 'htdy', period: '60m', optionalEmaIndicators: ['ema_21', 'bad'], showRangeDetector: true }),
@@ -110,4 +119,15 @@ test('TA-Lib MACD preferences round trip without changing another workspace defa
   assert.equal(defaults.talibMacd, undefined)
   saveMarketDetailPreferences({ ...defaults, talibMacd: ['subing', 'free', 'free'] }, target)
   assert.deepEqual(loadMarketDetailPreferences(target).talibMacd, ['free', 'subing'])
+})
+
+test('generic chart styles and research overlays round trip only for their selected profile', () => {
+  const target = storage()
+  const preferences = defaultMarketDetailPreferences()
+  const free = { ...preferences.free, logPrice: true as const, showDynamicRange: true as const,
+    strokes: { ema_21: { color: '#3157bd', lineWidth: 3 as const } } }
+  saveMarketDetailPreferences(replaceFreeDetailPreferences(preferences, free), target)
+  const restored = loadMarketDetailPreferences(target)
+  assert.deepEqual(restored.free, free)
+  assert.deepEqual(restored.htdy, preferences.htdy)
 })

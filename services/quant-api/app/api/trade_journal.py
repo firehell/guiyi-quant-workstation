@@ -209,11 +209,12 @@ def save_observation(observation_id: UUID, db: Database, key: Key, body=Depends(
 
 
 @router.get("/observations")
-def observations(db: Database, anchor: date, period: Period = "day", offset: Annotated[int, Query(ge=0)] = 0):
+def observations(db: Database, anchor: date, period: Period = "day", offset: Annotated[int, Query(ge=0)] = 0,
+                 product: Product | None = None):
     def read():
         validate_anchor(period, anchor)
         with readonly_transaction(db, timeout_seconds=5):
-            return list_observations(JournalStore(db), period, anchor, offset)
+            return list_observations(JournalStore(db), period, anchor, offset, product)
     return run(read)
 
 

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { marketDevelop } from './marketDevelop.ts'
 import { readReleaseVersion } from './scripts/readReleaseVersion.mjs'
 import { fileURLToPath, URL } from 'node:url'
 import { execFileSync } from 'node:child_process'
@@ -23,20 +24,25 @@ export default defineConfig(({ mode, command }) => {
   if (candidate && !/^http:\/\/127\.0\.0\.1:801[012]$/.test(candidateOrigin)) {
     throw new Error('PREVIEW_CANDIDATE_ORIGIN_INVALID')
   }
+  const useLocalMarket = mode === 'develop' && command === 'serve'
   const codeSha = candidate ? execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8',
   }).trim() : ''
   if (candidate && !/^[0-9a-f]{40}$/.test(codeSha)) throw new Error('PREVIEW_CODE_IDENTITY_UNAVAILABLE')
   return {
     envDir: fileURLToPath(new URL('../../', import.meta.url)),
-    plugins: [vue(), ...(candidate ? [candidatePreviewPlugin(candidateOrigin)] : [])],
+    plugins: [
+      vue(),
+      ...(useLocalMarket ? [marketDevelop(fileURLToPath(new URL('../../', import.meta.url)))] : []),
+      ...(candidate ? [candidatePreviewPlugin(candidateOrigin)] : []),
+    ],
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(readReleaseVersion()),
       'import.meta.env.VITE_CANDIDATE_PREVIEW': JSON.stringify(candidate ? '1' : '0'),
       'import.meta.env.VITE_PREVIEW_AS_OF': JSON.stringify(candidate ? cutoff : ''),
       'import.meta.env.VITE_PREVIEW_DEFAULT_WEEKLY': JSON.stringify(defaultWeekly ? '1' : '0'),
       'import.meta.env.VITE_PREVIEW_CODE_SHA': JSON.stringify(codeSha),
-      ...(command === 'build' && mode === 'production' ? {
+      ...(useLocalMarket || (command === 'build' && mode === 'production') ? {
         'import.meta.env.VITE_GUIYI_MARKET_FOUNDATION': JSON.stringify('1'),
       } : {}),
       ...(mode === 'develop' ? {

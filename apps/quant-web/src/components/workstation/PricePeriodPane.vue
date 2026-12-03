@@ -2,12 +2,14 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { CandlestickSeries, ColorType, createChart, HistogramSeries, type IChartApi } from 'lightweight-charts'
 import { getMarketBarsPage } from '@/api/market'
+import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { historicalDisplayBar } from '@/utils/marketBarDisplay'
 import { createDetailChartSession, detailChartTime } from '@/utils/detailChartSession'
 import { captureObservationPane } from '@/utils/observationCapture'
 import type { BarData, MarketFrequency } from '@/types/market'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 
+const periodLabels = { '1w': '周线', '1d': '日线', '15m': '15分钟', '5m': '5分钟' } as Record<string, string>
 const props = defineProps<{ identity: MarketDetailIdentity; period: MarketFrequency; active: boolean }>()
 defineEmits<{ expand: []; activate: [] }>()
 const el = ref<HTMLDivElement>(),
@@ -89,6 +91,7 @@ onBeforeUnmount(() => {
 })
 defineExpose({
   tradingDay: () => bars.value.at(-1)?.trading_day,
+  physicalContract: () => bars.value.at(-1)?.physicalContract,
   capture: () =>
     captureObservationPane(
       owner,
@@ -100,11 +103,13 @@ defineExpose({
 })
 </script>
 <template>
-  <section class="period" @pointerdown="$emit('activate')">
+  <section class="period" :class="{ selected: active }" @pointerdown="$emit('activate')">
     <header>
       <button type="button" :aria-pressed="active" @click="$emit('activate')">
-        {{ period }} · {{ identity.symbol.toUpperCase() }}{{ active ? ' · 当前' : '' }}</button
-      ><button type="button" @click="$emit('expand')">展开</button>
+        {{ identity.symbol.toUpperCase() }} · {{ periodLabels[period] ?? period }} <small>{{ bars.at(-1)?.physicalContract ?? identity.contract }}</small>
+      </button>
+      <span v-if="bars.length" class="pane-source">Canonical · {{ formatBeijingInstant(bars.at(-1)!.time) }}</span>
+      <button type="button" @click="$emit('expand')" :aria-label="'展开' + (periodLabels[period] ?? period)">⤢</button>
     </header>
     <p v-if="status" role="status">{{ status }}</p>
     <div ref="el" class="canvas" @dblclick="$emit('expand')"></div>
@@ -132,8 +137,11 @@ defineExpose({
   color: #b7c2ce;
 }
 .canvas {
-  height: clamp(175px, 22vh, 310px);
+  height: clamp(190px, 31vh, 440px);
 }
+.period.selected { border-color: var(--gy-accent); }
+.pane-source { margin-left: auto; padding: 0 5px; color: var(--gy-text-secondary); font-size: 11px; }
+.period header small { color: var(--gy-text-muted); font: 11px var(--gy-font-mono); }
 button {
   color: inherit;
   background: transparent;

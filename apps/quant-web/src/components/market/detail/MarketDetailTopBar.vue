@@ -7,6 +7,8 @@ defineProps<{
   displayContract: string | null
   historyLabel?: string
   hideBack?: boolean
+  selectable?: boolean
+  seriesLabel?: string
   staticIdentity?: boolean
   displayDate?: string | null
   actions: {
@@ -28,7 +30,11 @@ const emit = defineEmits<{
       <span>返回市场</span>
     </button>
 
-    <div v-if="staticIdentity" class="detail-topbar__identity detail-topbar__identity--static">
+    <button v-if="selectable" class="detail-topbar__identity" type="button" aria-label="选择物理合约" @click="emit('select-symbol')">
+      <span class="detail-topbar__name">{{ productName }}</span><span class="detail-topbar__contract">{{ displayContract || symbol.toUpperCase() }}</span>
+      <MarketDetailIcon name="chevron-down" :size="16" />
+    </button>
+    <div v-else-if="staticIdentity" class="detail-topbar__identity detail-topbar__identity--static">
       <span class="detail-topbar__name">{{ productName }}</span>
       <span class="detail-topbar__contract">{{ displayContract || symbol.toUpperCase() }}</span>
     </div>
@@ -39,7 +45,7 @@ const emit = defineEmits<{
     </button>
 
     <div class="detail-topbar__actions" role="group" aria-label="详情页操作">
-      <span v-if="staticIdentity" class="detail-topbar__date">日期：{{ displayDate || '—' }}</span>
+      <span v-if="seriesLabel" class="detail-topbar__date">{{ seriesLabel }}</span><span v-else-if="staticIdentity" class="detail-topbar__date">日期：{{ displayDate || '—' }}</span>
       <button
         v-if="actions.canOpenHistory"
         class="detail-topbar__action detail-topbar__history"

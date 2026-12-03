@@ -124,7 +124,7 @@ export function useMarketDetailQuote(options: Options) {
   })
   function dispose() { disposed = true; ++generation; controller?.abort(); stop(); stopEnabled(); live.dispose(); daily.value = null }
   if (getCurrentScope()) onScopeDispose(dispose)
-  return {quote,state:readonly(state),connection:live.connection,refresh,dispose}
+  return {quote,state:readonly(state),connection:live.connection,items:live.items,stale:live.stale,refresh,dispose}
 }
 export type MarketDetailQuoteSession = ReturnType<typeof useMarketDetailQuote>
 

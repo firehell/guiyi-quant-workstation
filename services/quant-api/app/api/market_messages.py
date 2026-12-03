@@ -25,6 +25,7 @@ def market_messages(
     symbol: str | None = Query(None, pattern=r"^[a-zA-Z]{1,8}$"),
     strategy: Literal["trend", "oscillation", "main_rise", "dual_fusion"] | None = None,
     frequency: Literal["1m", "5m", "15m", "30m", "60m", "1d", "1w"] | None = None,
+    action: Literal["BUILD", "CLEAR", "REDUCE"] | None = None,
     search: str = Query("", max_length=80),
     cursor: str | None = Query(None, max_length=4096),
     resume_count: int = Query(0, ge=0, le=300),
@@ -35,6 +36,7 @@ def market_messages(
         "symbol",
         "strategy",
         "frequency",
+        "action",
         "search",
         "cursor",
         "resume_count",
@@ -64,6 +66,8 @@ def market_messages(
         "frequency": frequency,
         "search": search.strip().lower(),
     }
+    if action is not None:
+        identity["action"] = action
     if market_products is not None:
         identity["market_products"] = list(market_products)
     if cursor is not None:
@@ -105,6 +109,7 @@ def market_messages(
                 strategy=strategy,
                 frequency=frequency,
                 observed_before=cutoff,
+                action=action,
                 market_products=market_products,
             )
             if frequency in (None, *FREQUENCIES)
@@ -138,6 +143,8 @@ def market_messages(
             "truncated": False,
             "limit": 500,
         }
+    if action is not None:
+        sources["newow"]["action_filter"] = action
     if identity["search"]:
         try:
             names = load_product_taxonomy()

@@ -62,6 +62,8 @@ from app.schemas.market import (
     MarketPageMetaOut,
     MarketProductDirectoryItem,
     MarketProductDirectoryResponse,
+    PhysicalContractDirectoryItem,
+    PhysicalContractDirectoryResponse,
     ProductResearchResponse,
 )
 
@@ -474,6 +476,24 @@ def market_dominants(request: Request, session: Session = Depends(get_db)) -> Re
     return conditional_json(request, value.model_dump(mode="json"))
 
 
+@router.get("/contract-directory", response_model=PhysicalContractDirectoryResponse)
+def physical_contract_directory(
+    request: Request,
+    symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
+    session: Session = Depends(get_db),
+) -> Response:
+    try:
+        contracts = build_market_data_service(session).list_physical_contracts(symbol)
+    except (MarketDataError, ProductTaxonomyError) as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code}) from None
+    result = PhysicalContractDirectoryResponse(
+        symbol=symbol,
+        items=[PhysicalContractDirectoryItem(contract=contract, frequencies=frequencies)
+               for contract, frequencies in contracts.items()],
+    )
+    return conditional_json(request, result.model_dump(mode="json"))
+
+
 @router.get("/product-directory", response_model=MarketProductDirectoryResponse)
 def market_product_directory(request: Request, session: Session = Depends(get_db)) -> Response:
     try:
@@ -495,16 +515,18 @@ def product_research(
     symbol: str = Query(...),
     series_kind: str = Query(...),
     contract: str | None = Query(default=None),
+    include_hourly: bool = Query(default=False),
     session: Session = Depends(get_db),
 ) -> ProductResearchResponse:
     try:
-        snapshot = build_market_research_service(session).product_snapshot(
-            ResearchSeriesIdentity(
-                symbol=symbol,
-                series_kind=cast(SeriesKind, series_kind),
-                contract=contract,
-            )
+        identity = ResearchSeriesIdentity(
+            symbol=symbol, series_kind=cast(SeriesKind, series_kind), contract=contract,
         )
+        service = build_market_research_service(session)
+        if include_hourly and identity.series_kind is not SeriesKind.CONTRACT:
+            raise HTTPException(status_code=422, detail={"code": "PHYSICAL_CONTRACT_REQUIRED"})
+        snapshot = service.product_snapshot(identity)
+        hourly = service.hourly_snapshot(identity, snapshot.recent_daily[-1]) if include_hourly else (None, None, None)
     except ContractError as exc:
         raise HTTPException(
             status_code=422,
@@ -527,6 +549,9 @@ def product_research(
         daily_trend=metrics.daily_trend,
         weekly_trend=metrics.weekly_trend,
         position20=metrics.position20,
+        ema21_slope_bps=metrics.ema21_slope_bps,
+        daily_range_break=metrics.daily_range_break,
+        hourly_trend=hourly[0], hourly_trading_day=hourly[1], hourly_bar_end=hourly[2],
         distance_to_20d_high=metrics.distance_to_20d_high,
         distance_to_20d_low=metrics.distance_to_20d_low,
         volume_ratio20=metrics.volume_ratio20,

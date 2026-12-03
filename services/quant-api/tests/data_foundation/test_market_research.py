@@ -18,6 +18,32 @@ def test_volume_ratio_excludes_current_bar() -> None:
     assert result.volume_ratio20 == Decimal("2")
 
 
+def test_scanner_uses_prior_range_and_requires_ten_ready_ema_points() -> None:
+    flat = _daily_bars(30, closes=[Decimal("100")] * 30)
+    assert calculate_research_metrics(flat[:20], ()).daily_range_break is None
+    assert calculate_research_metrics(flat[:29], ()).ema21_slope_bps is None
+    ready = calculate_research_metrics(flat, ())
+    assert ready.ema21_slope_bps == 0
+    assert ready.daily_range_break == "inside"
+    up = replace(flat[-1], close=Decimal("105"), high=Decimal("109"))
+    down = replace(flat[-1], close=Decimal("95"), low=Decimal("91"))
+    assert calculate_research_metrics((*flat[:-1], up), ()).daily_range_break == "above"
+    assert calculate_research_metrics((*flat[:-1], down), ()).daily_range_break == "below"
+
+
+def test_scanner_hourly_read_is_physical_and_pinned_to_daily_close() -> None:
+    reference = _daily_bars(30)
+    class Reader:
+        def query_page_inclusive(self, request):
+            assert request.contract == "JM2509" and request.frequency.value == "60m"
+            assert request.before == reference[-2].bar_end
+            return type("Page", (), {"bars": tuple(b for b in reference if b.bar_end <= request.before)})
+    result = MarketResearchService(Reader()).hourly_snapshot(
+        ResearchSeriesIdentity("jm", "contract", "JM2509"), reference[-2],
+    )
+    assert result == ("up", reference[-2].trading_day, reference[-2].bar_end)
+
+
 def test_missing_latest_oi_is_unavailable_not_zero() -> None:
     daily = _daily_bars(30, open_interests=[Decimal("100")] * 29 + [None])
 
@@ -113,6 +139,20 @@ def test_product_snapshot_preserves_identity_and_uses_market_data_service_only()
     assert snapshot.sector == "black"
     assert snapshot.as_of == date(2025, 1, 30)
     assert len(snapshot.recent_daily) == 30
+
+
+def test_physical_scan_cannot_observe_a_newer_week_than_its_daily_close() -> None:
+    reader = _FakeMarketDataService()
+    identity = ResearchSeriesIdentity("jm", "contract", "JM2509")
+    original = MarketResearchService(reader).product_snapshot(identity)
+    reader.physical_calls = []
+    reader.physical_weekly = reader.weekly
+    future = _daily_bars(31, descending=True)[-1]
+    reader.weekly += (future,)
+    pinned = MarketResearchService(reader).product_snapshot(identity)
+    assert pinned.metrics == original.metrics
+    assert reader.physical_calls[0]["trading_day"] == original.as_of
+    assert reader.physical_calls[0]["contract"] == identity.contract
 
 
 def test_actual_dominant_research_metrics_use_target_owner_physical_history() -> None:

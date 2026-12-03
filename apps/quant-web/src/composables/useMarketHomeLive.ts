@@ -61,9 +61,15 @@ export function useMarketHomeLive(dependencies: Dependencies = {}) {
         if (frameTime < lastObservedAt) return
         if (frame.type === 'unavailable') { lastObservedAt = frameTime; observedAt.value = frame.observedAt; stale.value = items.value.size > 0; connection.value = 'unavailable'; return }
         if (frame.type === 'snapshot' || frame.type === 'reset') {
+          const previous = items.value
+          const changed = previous.size !== frame.items.length || frame.items.some(item => {
+            const owner = previous.get(item.symbol)
+            return !owner || owner.physicalContract !== item.physicalContract || owner.tradingDay !== item.tradingDay
+          })
+          const notifyOwner = (hasSnapshot || previous.size > 0 || frame.type === 'reset') && changed
           items.value = new Map(frame.items.map((item) => [item.symbol, item]))
           hasSnapshot = true
-          if (frame.type === 'reset') dependencies.onAuthorityChanged?.()
+          if (notifyOwner) dependencies.onAuthorityChanged?.()
         } else {
           if (!hasSnapshot) return
           const previous = items.value.get(frame.item.symbol)

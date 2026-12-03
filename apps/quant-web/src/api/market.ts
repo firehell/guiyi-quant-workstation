@@ -1,4 +1,6 @@
 import request from './request'
+import { MARKET_FREQUENCIES } from '../types/market.ts'
+import { physicalContract } from '../utils/workstationAccounts.ts'
 import { createConditionalHomeRead } from './homeConditionalRead'
 import { READ_PRIORITY } from '../utils/readAdmission.ts'
 import { retryMarketStudyWhenBusy, type MarketChartStudyQuery, type MarketChartStudyTailQuery } from '../utils/marketChartStudies.ts'
@@ -24,6 +26,17 @@ export function normalizeHomeDirectory(value: unknown): DominantContractListResp
 }
 export const getMarketDominants = createConditionalHomeRead('/market/dominants', normalizeHomeDirectory)
 
+export interface PhysicalContractMonth { contract: string; frequencies: MarketFrequency[] }
+
+export async function getMarketContractDirectory(symbol: string, signal: AbortSignal): Promise<PhysicalContractMonth[]> {
+  const result = await request.get<never, { symbol: string; items: PhysicalContractMonth[] }>('/market/contract-directory', { params: { symbol }, signal })
+  if (result.symbol !== symbol || !Array.isArray(result.items)
+    || result.items.some(item => typeof item?.contract !== 'string' || physicalContract(symbol, item.contract) !== item.contract
+      || !Array.isArray(item.frequencies) || !item.frequencies.length || item.frequencies.some(frequency => !MARKET_FREQUENCIES.includes(frequency)))
+    || new Set(result.items.map(item => item.contract)).size !== result.items.length) throw new Error('INVALID_CONTRACT_DIRECTORY')
+  return result.items
+}
+
 export function normalizeMarketProductDirectory(value: unknown): MarketProductDirectoryResponse {
   const body = value as MarketProductDirectoryResponse
   if (!body || !Array.isArray(body.items) || !body.items.length || body.items.some(item =>
@@ -39,10 +52,11 @@ export const getMarketProductDirectory = createConditionalHomeRead('/market/prod
 
 export const getMarketHomeOverview = createConditionalHomeRead('/market/research/home-overview', normalizeMarketHomeOverviewResponse)
 
-export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string }, signal?: AbortSignal) {
+export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean }, signal?: AbortSignal) {
   return request.get<never, ProductResearchResponse>('/market/research/product', {
     signal,
     params: {
+      include_hourly: params.includeHourly || undefined,
       symbol: params.symbol,
       series_kind: params.seriesKind,
       contract: params.seriesKind === 'contract' ? params.contract : undefined,
@@ -50,6 +64,7 @@ export function getProductResearch(params: { symbol: string; seriesKind: SeriesK
   }).then((payload) => ({
     ...payload,
     position20: toNumber(payload.position20),
+    ema21_slope_bps: toNumber(payload.ema21_slope_bps ?? null),
     distance_to_20d_high: toNumber(payload.distance_to_20d_high),
     distance_to_20d_low: toNumber(payload.distance_to_20d_low),
     volume_ratio20: toNumber(payload.volume_ratio20),

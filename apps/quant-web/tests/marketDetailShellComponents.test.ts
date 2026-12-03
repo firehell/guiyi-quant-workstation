@@ -83,7 +83,13 @@ test('view navigation exposes the three analysis views and three Newow strategy 
   const toolbar = parsedComponent('DetailChartToolbar')
   assert.match(toolbar.template, /role="group" aria-label="周期"/)
   assert.doesNotMatch(template, /Newow策略|detail-view-nav__mobile/)
-  assert.doesNotMatch(template, /disabled/)
+  assert.match(template, /:disabled="minuteView"/)
+  assert.match(template, /:disabled="minuteView \|\| !singleChart"/)
+  const compare = template.match(/<button class="detail-view-nav__ai"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? ''
+  assert.match(compare, /:disabled="minuteView"/)
+  assert.match(compare, /@click="openAiAnalysis"/)
+  assert.match(compare, /查看页面参考比较的范围与开放状态/)
+  assert.match(compare, />页面比较<\/button>/)
 })
 
 test('facts and disclosures preserve the strict presentation contract', () => {

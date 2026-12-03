@@ -13,14 +13,18 @@ const props = defineProps<{ options: ProductOption[]; directoryStatus: 'ready' |
 const emit = defineEmits<{ openNewow: [event: NewowMessage] }>()
 const today = localDay(new Date())
 const rangeStart = new Date(); rangeStart.setDate(rangeStart.getDate() - 6)
-const defaults: UnifiedMessageQuery = { startDay: localDay(rangeStart), endDay: today, symbol: '', strategy: '', frequency: '', search: '' }
+const defaults: UnifiedMessageQuery = { startDay: localDay(rangeStart), endDay: today, symbol: '', strategy: '', frequency: '', action: '', search: '' }
 const storageKey = 'guiyi.market-home.messages.v3'
 const messages = useUnifiedMessages(undefined, 'market-home-newow')
 const page = messages.page
 const periods = [{ value: '', label: '全部周期' }, { value: '60m', label: '60分钟' }, { value: '1d', label: '日线' }, { value: '1w', label: '周线' }]
+const validActions = [['BUILD','建仓'],['CLEAR','清仓'],['REDUCE','减仓']] as const
 const query = ref<UnifiedMessageQuery>(loadQuery())
 const validRange = computed(() => query.value.startDay <= query.value.endDay && (Date.parse(query.value.endDay) - Date.parse(query.value.startDay)) / 86400000 <= 93)
-const todayCount = computed(() => page.value?.items.filter(row => row.event.trading_day === today).length ?? 0)
+const selectedId = ref('')
+const items = computed(() => page.value?.items ?? [])
+const selected = computed(() => validRange.value ? items.value.find(row => row.id === selectedId.value) ?? items.value[0] : null)
+function reset() { selectedId.value = ''; query.value = { ...defaults } }
 const sourceIssue = computed(() => {
   const source = page.value?.sources.newow
   if (!source) return null
@@ -81,7 +85,11 @@ function loadQuery(): UnifiedMessageQuery {
     if (!value || typeof value !== 'object') return { ...defaults }
     const strategy = newowMessageStrategies.some(row => row.value === value.strategy) ? value.strategy : ''
     const frequency = periods.some(row => row.value === value.frequency) ? value.frequency : ''
-    return { ...defaults, strategy, frequency, search: typeof value.search === 'string' ? value.search.slice(0, 80) : '' }
+    const range = typeof value.startDay === 'string' && typeof value.endDay === 'string'
+      && /^\d{4}-\d{2}-\d{2}$/.test(value.startDay) && /^\d{4}-\d{2}-\d{2}$/.test(value.endDay)
+      && value.startDay <= value.endDay && Date.parse(value.endDay) - Date.parse(value.startDay) <= 93 * 86400000
+      ? { startDay: value.startDay, endDay: value.endDay } : {}
+    return { ...defaults, ...range, strategy, frequency, action: validActions.some(([key]) => key === value.action) ? value.action : '', search: typeof value.search === 'string' ? value.search.slice(0, 80) : '' }
   } catch { return { ...defaults } }
 }
 function readPreviousNewowQuery() {
@@ -91,36 +99,36 @@ function readPreviousNewowQuery() {
 </script>
 
 <template>
-  <section class="market-home-messages" aria-label="历史消息">
-    <header class="market-message-header"><h1>消息</h1></header>
-    <div class="market-message-kinds" aria-label="参考策略">
-      <button type="button" :aria-pressed="query.strategy === ''" @click="query.strategy = ''">全部策略</button>
-      <button v-for="strategy in newowMessageStrategies" :key="strategy.value" type="button" :aria-pressed="query.strategy === strategy.value" @click="query.strategy = strategy.value">{{ strategy.label }}</button>
+  <div class="board-heading"><div><h1>消息与信号</h1><p>牛哇已保存参考动作 · 按交易日查询</p></div><button @click="load(true)" :disabled="messages.loading.value || !validRange">刷新</button></div>
+  <div class="board-message-grid"><section class="board-panel" aria-label="历史消息">
+    <div class="board-msg-filter"><label>交易日 <input type="date" v-model="query.startDay" aria-label="开始交易日"></label><span>至</span><input type="date" v-model="query.endDay" aria-label="结束交易日">
+      <select v-model="query.strategy" aria-label="筛选策略"><option value="">全部策略</option><option v-for="strategy in newowMessageStrategies" :key="strategy.value" :value="strategy.value">{{ strategy.label }}</option></select>
+      <select v-model="query.frequency" aria-label="筛选周期"><option v-for="period in periods" :key="period.value" :value="period.value">{{ period.label }}</option></select>
+      <select v-model="query.action" aria-label="筛选动作"><option value="">全部动作</option><option v-for="[kind,label] in validActions" :key="kind" :value="kind">{{ label }}</option></select>
+      <input v-model="query.search" @keydown.enter.prevent="load()" maxlength="80" type="search" aria-label="搜索消息" placeholder="品种 / 合约"><button class="board-link" @click="reset">重置</button>
     </div>
-    <div class="market-message-kinds" aria-label="信号周期"><button v-for="period in periods" :key="period.value" type="button" :aria-pressed="query.frequency === period.value" @click="query.frequency = period.value">{{ period.label }}</button></div>
-    <div class="market-message-search"><input v-model="query.search" @keydown.enter.prevent="load()" maxlength="80" type="search" aria-label="搜索消息" placeholder="搜索查询范围内的品种名称/代码/合约…" /></div>
-    <div class="market-message-stats"><span>今日已加载 {{ todayCount }} 条</span><span>当前已加载 {{ page?.items.length ?? 0 }} 条<span v-if="page"> · 本次可读取 {{ page.available_count }} 条{{ page.coverage === 'partial' ? '（覆盖不完整）' : '' }}</span></span></div>
-
-    <p v-if="!validRange" class="market-dashboard-page__error" role="alert">日期范围无效，日期最多相隔 93 天。</p>
-    <p v-if="directoryStatus === 'loading'" class="market-message-status">正在读取品种目录…</p>
-    <p v-else-if="directoryStatus === 'error'" class="market-dashboard-page__error" role="alert">品种目录刷新失败；保留可用品种名称。</p>
-    <p v-if="messages.loading.value" class="market-message-status">{{ page ? '正在刷新；下方保留上次快照。' : '正在读取消息…' }}</p>
-    <p v-if="messages.pendingUpdate.value" class="market-message-note" role="status"><button type="button" @click="applyUpdate">消息已更新，点击查看</button></p>
-    <p v-if="messages.error.value" class="market-dashboard-page__error" role="alert">{{ messages.error.value === 'stale' ? '消息来源或查询快照已变化，请重新打开消息页后继续。' : '消息读取失败；如有旧快照则已保留，请重新打开消息页重试。' }}</p>
+    <header class="board-panel-head"><h2>参考动作记录 <small>{{ validRange ? items.length : 0 }} 条</small></h2><small v-if="validRange && page">已加载 {{ page.items.length }} / 可读取 {{ page.available_count }} 条</small></header>
+    <p v-if="!validRange" class="board-warning" role="alert">日期范围无效，日期最多相隔 93 天。</p>
+    <p v-if="directoryStatus === 'error'" class="board-warning" role="status">品种目录读取失败，保留可用名称。</p>
+    <p v-if="messages.loading.value" class="board-notice" role="status">{{ page ? '正在重新核验当前快照…' : '正在读取消息…' }}</p>
+    <p v-if="messages.pendingUpdate.value" class="board-notice"><button @click="applyUpdate">消息已更新，点击查看</button></p>
+    <p v-if="messages.error.value" class="board-warning" role="alert">{{ messages.error.value === 'stale' ? '查询快照已变化，请刷新后继续。' : query.action ? '服务端动作筛选未能核验，请刷新重试。' : '消息读取失败，请刷新重试。' }}</p>
     <template v-if="validRange && page">
-      <p class="market-message-note">快照截止 {{ time(page.snapshot.cutoff) }} · 按信号时间排序 · 搜索在服务端查询范围内执行</p>
-      <p v-if="sourceIssue" class="market-message-note" role="status">牛哇参考：{{ sourceIssue }}。</p>
-      <div v-if="page.items.length" class="market-message-list" aria-label="牛哇参考消息列表">
-        <button v-for="row in page.items" :key="row.id" type="button" @click="open(row)">
-          <span class="market-message-row1"><strong>{{ productName(row.event) }}</strong><span class="market-message-code">({{ row.symbol.toUpperCase() }})</span><span class="market-message-rule">{{ strategyName(row.event.strategy) }}</span><span class="market-message-period" :data-frequency="row.event.frequency">{{ periodLabel(row.event.frequency) }}</span><time :datetime="row.bar_end">{{ time(row.bar_end) }}</time></span>
-          <span class="market-message-row2"><span class="market-message-action" :class="{ 'is-sell': ['CLEAR', 'CLOSE_LONG', 'CLOSE', 'REDUCE'].includes(String(row.event.point.value.kind)) }">{{ recordingPointLabel(row.event.point) }}{{ row.event.point.kind === 'action' ? '参考' : '' }}</span><span>{{ row.event.contract ?? '合约未记录' }}</span><span v-if="row.event.point.value.reference_price">参考价 {{ formatMarketDecimal(String(row.event.point.value.reference_price)) }}</span></span>
-          <small>策略参考信号<span v-if="row.event.point.value.retrospective"> · 回看提示</span> · 记录于 {{ time(row.event.observed_at) }}</small>
-        </button>
-      </div>
-      <div v-else-if="!messages.loading.value && !messages.error.value && !messages.retentionCapped.value" class="market-message-empty"><p>{{ page.coverage === 'complete' ? '当前查询范围暂无匹配消息' : '当前可读取范围内暂无匹配消息，覆盖不完整' }}</p></div>
-      <p v-if="messages.retentionCapped.value" class="market-message-note" role="status">已达到本页记录显示上限，当前范围无法继续加载；这不代表完整历史已读取。</p>
-      <button v-if="page.next_cursor && !messages.retentionCapped.value" class="market-message-more" type="button" :disabled="messages.loading.value || messages.loadingMore.value || messages.error.value === 'stale'" @click="messages.loadMore()">{{ messages.loadingMore.value ? '读取中…' : '加载更多' }}</button>
+      <p v-if="sourceIssue || page.coverage === 'partial'" class="board-warning" role="status">{{ sourceIssue || '来源覆盖不完整' }}</p>
+      <article v-for="row in items" :key="row.id" class="board-event" :class="{selected: row.id === selected?.id}">
+        <span class="event-icon" :class="recordingPointLabel(row.event.point) === '建仓' ? 'positive' : recordingPointLabel(row.event.point) === '清仓' ? 'negative' : ''">{{ recordingPointLabel(row.event.point) === '建仓' ? 'B' : recordingPointLabel(row.event.point) === '清仓' ? 'C' : '·' }}</span>
+        <button class="event-select" :aria-pressed="row.id === selected?.id" @click="selectedId = row.id"><strong>{{ productName(row.event) }} <small>{{ row.event.contract ?? row.symbol.toUpperCase() }}</small>　{{ recordingPointLabel(row.event.point) }}</strong><small>牛哇 · {{ strategyName(row.event.strategy) }} · {{ periodLabel(row.event.frequency) }} · 参考动作</small></button>
+        <time :datetime="row.event.bar_end">{{ row.event.trading_day }}<br>{{ time(row.event.bar_end).split(' ').at(-1) }}</time><button class="board-link" @click="open(row)">定位图表 ›</button>
+      </article>
+      <p v-if="!items.length && !messages.loading.value && !messages.error.value" class="board-empty">{{ page.coverage === 'complete' ? '当前查询范围暂无匹配消息' : '当前可读取范围内暂无匹配消息，覆盖不完整' }}</p>
+      <p v-if="messages.retentionCapped.value" class="board-notice" role="status">达到本页显示上限，查询范围可能仍有其他记录。</p>
+      <button v-if="page.next_cursor && !messages.retentionCapped.value" :disabled="messages.loading.value || messages.loadingMore.value || messages.error.value === 'stale'" @click="messages.loadMore()">{{ messages.loadingMore.value ? '读取中…' : '加载更多' }}</button>
     </template>
-    <p class="market-message-note">显示已就绪牛哇策略流的留存参考记录。</p>
-  </section>
+    <footer>站内只读记录 · 已就绪牛哇策略流的留存参考动作</footer></section>
+    <aside class="board-side"><section class="board-panel"><header class="board-panel-head"><h2>动作详情</h2></header><template v-if="selected"><div class="board-body"><strong>{{ productName(selected.event) }} · {{ selected.event.contract ?? '合约未记录' }}</strong><p>{{ strategyName(selected.event.strategy) }} · {{ periodLabel(selected.event.frequency) }} · {{ recordingPointLabel(selected.event.point) }}</p></div>
+      <dl class="board-kv"><dt>交易日</dt><dd>{{ selected.event.trading_day }}</dd><dt>Bar 截止</dt><dd>{{ time(selected.event.bar_end) }}</dd><dt>记录时间</dt><dd>{{ time(selected.event.observed_at) }}</dd><dt>参考价格</dt><dd>{{ formatMarketDecimal(selected.event.point.value.reference_price == null ? null : String(selected.event.point.value.reference_price)) }}</dd><dt>动作性质</dt><dd>{{ selected.event.point.value.retrospective ? '回看提示' : '策略参考' }}</dd></dl>
+      <div class="board-body"><button class="board-primary board-full" @click="open(selected)">查看对应 K 线</button></div></template><p v-else class="board-empty">选择记录查看详情</p></section>
+      <section class="board-panel"><header class="board-panel-head"><h2>来源状态</h2></header><dl class="board-kv"><dt>来源</dt><dd>牛哇已存参考动作</dd><dt>查询起止</dt><dd>{{ query.startDay }} 至 {{ query.endDay }}</dd><dt>快照截止</dt><dd>{{ validRange && page ? time(page.snapshot.cutoff) : '—' }}</dd></dl></section>
+    </aside>
+  </div>
 </template>

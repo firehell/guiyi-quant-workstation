@@ -40,7 +40,7 @@ function add() {
 }
 </script>
 <template>
-  <details class="workstation-chart-settings">
+  <details class="workstation-chart-settings" open>
     <summary>指标与副图</summary>
     <fieldset><legend>Quant Core 价格叠加</legend>
       <label v-for="item in workstationOverlays" :key="item.id"><input type="checkbox" :checked="layers.overlays.includes(item.id)" @change="toggle(item.id)" />{{ item.label }}</label>

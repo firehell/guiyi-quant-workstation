@@ -15,6 +15,11 @@ from app.reference_trading.query import QueryConflict
 
 STRATEGIES = ("trend", "oscillation", "main_rise", "dual_fusion")
 FREQUENCIES = ("1w", "1d", "60m")
+ACTION_KINDS = {
+    "BUILD": ("BUILD", "OPEN_LONG"),
+    "CLEAR": ("CLEAR", "CLOSE", "CLOSE_LONG"),
+    "REDUCE": ("REDUCE",),
+}
 
 
 def read_messages(
@@ -25,6 +30,7 @@ def read_messages(
     product: str | None = None,
     strategy: str | None = None,
     frequency: str | None = None,
+    action: str | None = None,
     limit: int = 500,
     observed_before: datetime | None = None,
     market_products: tuple[str, ...] | None = None,
@@ -34,6 +40,7 @@ def read_messages(
         or (through - since).days > 93
         or strategy not in (None, *STRATEGIES)
         or frequency not in (None, *FREQUENCIES)
+        or (action is not None and action not in ACTION_KINDS)
         or not 1 <= limit <= 500
         or product is not None
         and (not product.isascii() or not product.isalpha() or len(product) > 8)
@@ -148,6 +155,11 @@ def read_messages(
                     value.get("bar_end"), str
                 ):
                     raise QueryConflict("PRESENTATION_CORRUPT")
+                if action is not None and (
+                    point["kind"] != "action"
+                    or (value.get("kind") or value.get("action")) not in ACTION_KINDS[action]
+                ):
+                    continue
                 items.append(
                     {
                         "id": f"{batch.batch_id}:{index}",

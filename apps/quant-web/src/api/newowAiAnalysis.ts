@@ -141,6 +141,7 @@ export async function getNewowAiAnalysis(product: string, asOf: string, options:
   } catch (error) {
     const response = record(error) && record(error.response) ? error.response : null
     const detail = response && record(response.data) && record(response.data.detail) ? response.data.detail : null
+    if (response?.status === 409 && detail?.code === 'NEWOW_AFTER_MARKET_ONLY') throw new Error('NEWOW_AFTER_MARKET_ONLY')
     throw new Error(response?.status === 429 && detail?.code === 'NEWOW_RESOURCE_BUSY'
       ? 'NEWOW_RESOURCE_BUSY' : 'NEWOW_AI_REQUEST_UNAVAILABLE')
   }

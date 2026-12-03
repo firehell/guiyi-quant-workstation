@@ -97,8 +97,13 @@ app.add_middleware(
 async def isolate_legacy_newow_calculation(request, call_next):
     path = request.url.path.rstrip("/")
     prefix = "/api/v1/market/newow/"
-    if (market_reference_receipts_only() and path.startswith(prefix)
-            and path not in {prefix + "product-capabilities", prefix + "home-projection", prefix + "historical-chart"}):
+    verified_read_paths = {
+        prefix + "product-capabilities",
+        prefix + "home-projection",
+        prefix + "historical-chart",
+        prefix + "ai-analysis",
+    }
+    if market_reference_receipts_only() and path.startswith(prefix) and path not in verified_read_paths:
         return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)
 

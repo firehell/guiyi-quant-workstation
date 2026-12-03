@@ -105,7 +105,7 @@ export function useMarketDetailController(
   hasMoreBefore: Readonly<Ref<boolean>>
   research: Ref<ProductResearchResponse | null>
   researchError: Readonly<Ref<boolean>>
-  switchIdentity(identity: MarketDetailIdentity): Promise<void>
+  switchIdentity(identity: MarketDetailIdentity, reload?: boolean): Promise<void>
   loadMoreBefore(): Promise<void>
   dispose(): void
 } {
@@ -196,14 +196,14 @@ export function useMarketDetailController(
     },
   )
 
-  async function switchIdentity(identity: MarketDetailIdentity): Promise<void> {
+  async function switchIdentity(identity: MarketDetailIdentity, reload = false): Promise<void> {
     researchController.abort(); researchController = new AbortController()
     const researchSignal = researchController.signal
     const generation = state.value.generation + 1
     const previousIdentity = state.value.identity
     const retainedHeader = canKeepHeader(previousIdentity, identity) ? state.value.header : null
     const nextSeriesKey = seriesKey(identity)
-    const reuseSeries = activeSeriesKey === nextSeriesKey
+    const reuseSeries = !reload && activeSeriesKey === nextSeriesKey
     const nextResearchKey = researchKey(identity)
     const reuseResearch = activeResearchKey === nextResearchKey && currentResearch.value !== null
     state.value = {

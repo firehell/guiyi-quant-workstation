@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { loadMarketHomeTab as loadActiveTab, saveMarketHomeTab as saveActiveTab, type MarketHomeTab } from '@/utils/marketHomeTab'
+import { boardRows } from '@/utils/marketHomeBoard'
+import { useMarketHomeResearch } from '@/composables/useMarketHomeResearch'
+import MarketHomeQuoteBoard from '@/components/market/MarketHomeQuoteBoard.vue'
+import MarketHomeScanner from '@/components/market/MarketHomeScanner.vue'
+import MarketHomeContracts from '@/components/market/MarketHomeContracts.vue'
 import '@/styles/marketHome.css'
 import MarketHomeHeader from '@/components/market/MarketHomeHeader.vue'
 import { normalizeProductOptions } from '@/utils/productSearch'
-import { formatBeijingInstant, formatDisplayNumber } from '@/utils/marketDisplay'
-import { productSectorLabel } from '@/utils/productDirectory'
+import { newowAfterMarketOnly } from '@/utils/newowBacktestReader'
 import { homeCardsReloadIdentity } from '@/utils/newowHomeCards'
 import MarketHomeStrategyCards from '@/components/market/MarketHomeStrategyCards.vue'
 import { newowMessageChartQuery, type NewowMessage } from '@/api/newowMessages'
 import MarketHomeMessages from '@/components/market/MarketHomeMessages.vue'
-import MarketHomeSectorTicker from '@/components/market/MarketHomeSectorTicker.vue'
-import MarketHomeSkeleton from '@/components/market/MarketHomeSkeleton.vue'
 import { getMarketProductDirectory, getMarketHomeOverview, normalizeMarketProductDirectory } from '@/api/market'
 import { getRuntimeHealth } from '@/api/runtime'
 import { useMarketHome } from '@/composables/useMarketHome'
@@ -33,16 +34,22 @@ const sector = ref(initialPreferences.sector)
 const sort = ref<MarketHomeSort>(['change', 'target', 'daily', 'weekly', 'trend'].includes(initialPreferences.sort) ? initialPreferences.sort : 'default')
 const sortDirection = ref<MarketHomeSortDirection>(initialPreferences.sortDirection)
 const compactDensity = ref(initialPreferences.compactDensity)
-const activeTab = ref<MarketHomeTab>(loadActiveTab())
-watch(() => route.query.tab, tab => {
-  if (tab === 'market' || tab === 'messages') selectTab(tab)
-}, { immediate: true })
+const panel = computed(() => {
+  const value = route.query.panel ?? route.query.tab
+  return value === 'scan' || value === 'contracts' || value === 'messages' ? value : 'overview'
+})
+const activeTab = computed(() => panel.value === 'messages' ? 'messages' : 'market')
+const strategyOpen = ref(false)
+const research = useMarketHomeResearch()
+watch(panel, () => { research.clearStatus(); navigationError.value = null })
 const messageReloadSequence = ref(0)
 const cardReloadSequence = ref(0)
 const navigationError = ref<string | null>(null)
 const newowCapabilities = useNewowCapabilities()
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
-const receiptOnlyHome = marketFoundation
+const receiptOnlyHome = marketFoundation || newowAfterMarketOnly
+const developHome = import.meta.env?.MODE === 'develop'
+const homeNewowSource = receiptOnlyHome ? 'after-market' : developHome ? 'canonical-recompute' : undefined
 const home = useMarketHome({
   fetchOverview: receiptOnlyHome ? undefined : getMarketHomeOverview,
   overviewNeedsRefresh: value => Boolean(value.projection_status && value.projection_status !== 'ready'),
@@ -58,13 +65,30 @@ const productOptions = computed(() => normalizeProductOptions(home.directory.dat
 const directoryStatus = computed(() => home.directory.unavailable.value ? 'error' : home.directory.data.value == null ? 'loading' : 'ready')
 const overviewOutdated = computed(() => home.overview.stale.value || Boolean(home.overview.data.value?.projection_status && home.overview.data.value.projection_status !== 'ready'))
 const model = computed(() => buildMarketHomeViewModel({ overview: home.overview.data.value ?? null, overviewStale: overviewOutdated.value, runtime: home.runtime.data.value ?? null, runtimeStale: home.runtime.stale.value ?? false }))
-const live = useMarketHomeLive({ onAuthorityChanged: () => { home.invalidateOverview(); void home.refreshOverviewIfExpired() } })
+const live = useMarketHomeLive({ onAuthorityChanged: () => { research.invalidate(); home.authorityChanged() } })
 const loading = computed(() => Boolean(home.overview.loading.value))
 const displayRows = computed(() => projectMarketHomeLiveRows(model.value.rows, live.items.value))
 const rows = computed(() => filterAndSortMarketHomeRows(displayRows.value, { query: '', sector: sector.value, filter: 'all', sort: sort.value, sortDirection: sortDirection.value }))
 const strategyProducts = computed(() => displayRows.value.map(row => row.symbol))
 const sectors = computed(() => home.overview.data.value?.sectors ?? [])
-const selectedSector = computed(() => sectors.value.find((item) => item.sector === sector.value))
+const needsResearch = computed(() => receiptOnlyHome || !home.overview.data.value || overviewOutdated.value || home.overview.data.value.freshness !== 'fresh')
+const board = computed(() => {
+  const directory = home.directory.data.value?.items ?? []
+  const snapshots = new Map((receiptOnlyHome ? [] : model.value.rows).map(row => [row.symbol, row]))
+  if (needsResearch.value) for (const [symbol, row] of research.reads.value) snapshots.set(symbol, row)
+  return boardRows(directory, [...snapshots.values()], live.items.value)
+})
+const scanRows = computed(() => {
+  const snapshots = new Map((needsResearch.value ? [] : model.value.rows).map(row => [row.symbol, row]))
+  for (const [symbol, row] of research.reads.value) snapshots.set(symbol, row)
+  return boardRows(home.directory.data.value?.items ?? [], [...snapshots.values()], live.items.value)
+})
+const boardDay = computed(() => board.value.reduce((max, row) => row.dailyAsOf && row.dailyAsOf > max ? row.dailyAsOf : max, '') || null)
+function openFree(symbol: string, contract?: string, frequency: '1d' | '1w' | '60m' = '1d') {
+  rememberPageState()
+  void router.push({ name: 'market-chart', query: { ...marketHomeViewChartQuery('free', symbol, null), frequency,
+    ...(contract ? { series_kind: 'contract', contract } : {}) } })
+}
 const liveStatus = computed(() => {
   const observed = live.observedAt.value ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(live.observedAt.value)) : null
   if (live.connection.value === 'connected') return `分钟行情已连接${observed ? ` · ${observed}` : ''}`
@@ -80,12 +104,14 @@ async function refreshAll() {
     messageReloadSequence.value += 1
     return
   }
+  research.invalidate()
   await home.refreshAll()
   cardReloadSequence.value += 1
   live.restart()
 }
 
 function openProduct(item: MarketHomeRow) {
+  if (homeNewowSource) { openView('newow', item.symbol); return }
   const frequencies = newowCapabilities.openFrequenciesFor(item.symbol)
   const frequency = frequencies.includes('1d') ? '1d' : frequencies[0]
   if (newowCapabilities.state.value !== 'ready' || !frequency) {
@@ -100,8 +126,24 @@ function openProduct(item: MarketHomeRow) {
   })
 }
 
-function openNewowEvent(event: NewowMessage) { rememberPageState(); void router.push({ name: 'market-chart', query: newowMessageChartQuery(event) }) }
+function openNewowEvent(event: NewowMessage) {
+  rememberPageState()
+  const canRecompute = marketFoundation || developHome
+  const source = canRecompute && event.strategy !== 'dual_fusion' ? 'canonical-recompute'
+    : homeNewowSource ? 'after-market' : undefined
+  void router.push({ name: 'market-chart', query: {
+    ...newowMessageChartQuery(event), focus_bar_end: event.bar_end,
+    ...(source ? { newow_source: source } : {}),
+    ...(source === 'canonical-recompute' ? { trading_day: event.trading_day } : {}),
+  } })
+}
 function openCardChart(symbol: string, strategy: 'trend' | 'oscillation', frequency: '1d' | '1w', focusBarEnd?: string, context?: import('@/utils/newowHomeContext').NewowHomeContext) {
+  if (homeNewowSource) {
+    rememberPageState()
+    void router.push({ name: 'market-chart', query: { ...marketHomeUnifiedProductChartQuery(symbol, frequency, strategy),
+      newow_source: homeNewowSource, ...(focusBarEnd ? { focus_bar_end: focusBarEnd } : {}) } })
+    return
+  }
   if (newowCapabilities.state.value !== 'ready' || !newowCapabilities.openFrequenciesFor(symbol).includes(frequency)) {
     navigationError.value = newowCapabilities.error.value ?? '当前品种尚未开放此周期。'
     return
@@ -111,27 +153,21 @@ function openCardChart(symbol: string, strategy: 'trend' | 'oscillation', freque
   void router.push({ name: 'market-chart', query: {...marketHomeUnifiedProductChartQuery(symbol, frequency, strategy),...(focusBarEnd ? {focus_bar_end:focusBarEnd} : {}),...(context?{home_context:JSON.stringify(context)}:{})} })
 }
 function openView(view: 'newow' | 'htdy' | 'free', symbol: string) {
-  const frequencies = receiptOnlyHome ? (['1d'] as const) : newowCapabilities.openFrequenciesFor(symbol)
+  const frequencies = homeNewowSource ? (['1d'] as const) : newowCapabilities.openFrequenciesFor(symbol)
   const frequency = frequencies.includes('1d') ? '1d' : frequencies[0] ?? null
-  if (view === 'newow' && !receiptOnlyHome
+  if (view === 'newow' && !homeNewowSource
     && (newowCapabilities.state.value !== 'ready' || frequency === null)) {
     navigationError.value = newowCapabilities.error.value ?? '牛哇开放能力仍在读取，暂不能安全进入。'
     return
   }
   rememberPageState()
   navigationError.value = null
-  void router.push({ name: 'market-chart', query: marketHomeViewChartQuery(view, symbol, frequency) })
-}
-
-function selectTab(tab: MarketHomeTab) {
-  activeTab.value = tab
-  saveActiveTab(tab)
+  void router.push({ name: 'market-chart', query: { ...marketHomeViewChartQuery(view, symbol, frequency), ...(view === 'newow' && homeNewowSource ? { newow_source: homeNewowSource } : {}) } })
 }
 
 function rememberPageState() {
   if (typeof window === 'undefined') return
   try {
-    saveActiveTab(activeTab.value)
     sessionStorage.setItem('guiyi.market-home.scroll.v1', String(homeScrollElement()?.scrollTop ?? 0))
   } catch {}
 }
@@ -166,7 +202,7 @@ watch([sector, sort, sortDirection, compactDensity], () => saveMarketHomePrefere
 onMounted(() => {
   home.start()
   live.start()
-  if (!receiptOnlyHome) void newowCapabilities.load()
+  if (!homeNewowSource) void newowCapabilities.load()
   void nextTick(restorePageScroll)
 })
 
@@ -179,36 +215,28 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="market-dashboard-page">
-    <MarketHomeHeader :options="productOptions" :directory-status="directoryStatus" :loading="activeTab === 'market' && loading" :active-tab="activeTab" @open-view="openView" @refresh="refreshAll" />
-    <p v-if="navigationError" class="market-dashboard-page__navigation-error" role="alert">{{ navigationError }}</p>
-    <section v-if="receiptOnlyHome && activeTab === 'market'" class="market-home-main" aria-label="行情与盘后研究">
-      <p role="status">{{ liveStatus }} · 在品种页查看牛哇最近成功的盘后结果。</p>
-      <table>
-        <thead><tr><th>品种</th><th>物理合约</th><th>行情价格</th><th>行情时间</th></tr></thead>
-        <tbody><tr v-for="product in productOptions" :key="product.symbol">
-          <td><button type="button" @click="openView('newow', product.symbol)">{{ product.name }} {{ product.symbol.toUpperCase() }}</button></td>
-          <td>{{ live.items.value.get(product.symbol)?.physicalContract ?? '—' }}</td>
-          <td>{{ formatDisplayNumber(live.items.value.get(product.symbol)?.price) }}</td>
-          <td>{{ formatBeijingInstant(live.items.value.get(product.symbol)?.barEnd) }}</td>
-        </tr></tbody>
-      </table>
-    </section>
-    <div v-else-if="!receiptOnlyHome" v-show="activeTab === 'market'" style="display: contents">
-      <MarketHomeSectorTicker :sectors="sectors" :active="home.overview.data.value?.active_count ?? null" :selected="sector" @select="sector = $event" />
-      <section class="market-home-main">
-      <p v-if="home.overview.unavailable.value && !home.overview.data.value" class="market-dashboard-page__error" role="alert">行情快照暂不可用；没有可展示的上一份成功快照。</p>
-      <p v-else-if="overviewOutdated && !loading" class="market-dashboard-page__error" role="alert">{{ home.overview.stale.value ? '日线概览刷新失败；正在展示上一份成功快照。' : '日线概览正在更新，暂用已验证快照；品种摘要进度见下方。' }}</p>
-      <p v-if="home.overview.stale.value && loading" class="market-home-cache-status" role="status">本地快照 · {{ new Date(home.overview.updatedAt.value ?? 0).toLocaleString() }} · 正在重新验证</p>
-      <MarketHomeSkeleton v-if="loading && !home.overview.data.value" />
-      <template v-else>
-        <MarketHomeStrategyCards :active="activeTab === 'market'" :rows="rows" :products="strategyProducts" :authority="homeCardsReloadIdentity(home.overview.data.value)" :refresh-sequence="cardReloadSequence" :sort="sort" :sort-direction="sortDirection" :live-stale="live.stale.value" @sort="changeSort" @open="openProduct" @chart="openCardChart">
-          <template #status><div class="market-home-snapshot" aria-live="polite"><span class="market-home-snapshot__dot" :class="`market-home-live-status--${live.connection.value}`" /><span>{{ liveStatus }}<template v-if="!rows.some(row => row.liveQuote)"> · 数据为上一完整交易日收盘价</template></span><button v-if="live.connection.value === 'stale' || live.connection.value === 'unavailable'" type="button" @click="live.restart">重连</button></div></template>
-        </MarketHomeStrategyCards>
-        <p v-if="!rows.length && home.overview.data.value" class="market-home-empty">当前{{ sector ? productSectorLabel(sector) : '快照' }}暂无可用品种。<span v-if="selectedSector">可用 {{ selectedSector.participant_count }} / 总数 {{ selectedSector.active_count }}；缺失品种不生成行情行。</span></p>
+  <div class="market-board-page">
+    <MarketHomeHeader :options="productOptions" :directory-status="directoryStatus" :loading="loading" :active-tab="activeTab" @open-view="openView" @refresh="refreshAll" />
+    <main class="market-board">
+      <p v-if="navigationError" class="board-warning" role="alert">{{ navigationError }}</p>
+      <template v-if="panel === 'overview'">
+        <p v-if="home.directory.unavailable.value" class="board-warning" role="alert">品种目录读取失败{{ productOptions.length ? '，保留上次选项。' : '。' }}</p>
+        <p v-if="!receiptOnlyHome && overviewOutdated" class="board-warning" role="status">盘后概览正在重新核验，已读取的快照保留原日期。</p>
+        <MarketHomeQuoteBoard :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
+          :stale="overviewOutdated && !research.reads.value.size" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
+          :needs-read="needsResearch" :running="research.running.value" :research-status="research.status.value" :refresh-sequence="cardReloadSequence" @inspect="symbol => { if (needsResearch) void research.inspect(symbol) }" @read-daily="research.run" @cancel="research.cancel"
+          @sector="sector = $event" @open-view="openView" @refresh="refreshAll"/>
+        <details v-if="!receiptOnlyHome && model.rows.length" class="market-dashboard-page board-legacy" @toggle="strategyOpen = ($event.currentTarget as HTMLDetailsElement).open">
+          <summary>牛哇盘后策略摘要</summary>
+          <MarketHomeStrategyCards v-if="strategyOpen" :active="strategyOpen" :rows="rows" :products="strategyProducts" :authority="homeCardsReloadIdentity(home.overview.data.value)" :refresh-sequence="cardReloadSequence" :sort="sort" :sort-direction="sortDirection" :live-stale="live.stale.value" @sort="changeSort" @open="openProduct" @chart="openCardChart" />
+        </details>
       </template>
-      </section>
-    </div>
-    <MarketHomeMessages v-if="activeTab === 'messages'" :options="productOptions" :directory-status="directoryStatus" :reload-sequence="messageReloadSequence" @open-newow="openNewowEvent" />
+      <MarketHomeScanner v-else-if="panel === 'scan'" :rows="scanRows" :needs-read="needsResearch" :loading="loading"
+        :running="research.running.value" :status="research.status.value" @run="research.run" @cancel="research.cancel"
+        @chart="openFree" />
+      <MarketHomeContracts v-else-if="panel === 'contracts'" :reload-sequence="cardReloadSequence" @chart="openFree" />
+      <MarketHomeMessages v-else :options="productOptions" :directory-status="directoryStatus" :reload-sequence="messageReloadSequence" @open-newow="openNewowEvent" />
+    </main>
   </div>
 </template>
+<style src="@/components/market/marketBoard.css"></style>

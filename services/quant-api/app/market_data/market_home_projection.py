@@ -303,6 +303,10 @@ def market_home_response(
                 dominant_mapping_date=item.dominant_mapping_date,
                 data_as_of=item.data_as_of,
                 close=item.close,
+                volume=item.volume,
+                open_interest=item.open_interest,
+                ema21_slope_bps=item.ema21_slope_bps,
+                daily_range_break=item.daily_range_break,
                 price_change_1d=item.price_change_1d,
                 price_change_5d=item.price_change_5d,
                 volume_ratio20=item.volume_ratio20,
@@ -413,6 +417,9 @@ def _has_decimal_wire_contract(raw: object) -> bool:
     if not isinstance(items, list) or not isinstance(sectors, list):
         return False
     item_decimal_fields = (
+        "volume",
+        "open_interest",
+        "ema21_slope_bps",
         "close",
         "price_change_1d",
         "price_change_5d",

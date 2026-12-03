@@ -148,7 +148,7 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
     </p>
     <p v-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'"
       class="market-kline-stage__history" role="status">
-      实时行情有缺口，所选指标仅显示到最近可核验的 K 线。
+      实时行情缺少已完成的 K 线，EMA 等指标保留到缺口之前。
     </p>
     <KlineChart
       :key="identityKey"

@@ -26,7 +26,6 @@ test('detail groups the Newow options behind the reference view', () => {
   const page = read('../src/pages/market/MarketDetailPage.vue')
   assert.match(source, /aria-label="分析选项"/)
   assert.match(source, />牛哇参考<\/button>/)
-  assert.match(source, /v-if="identity.view === 'newow'"[^>]*>\s*<div[^>]+aria-label="牛哇策略"/)
   for (const label of ['趋势', '震荡', '双策略', '主升浪']) assert.match(source, new RegExp(`label: '${label}'`))
   assert.match(page, /<ContractStrip/)
   assert.equal((source.match(/<DetailChartToolbar/g) ?? []).length, 1)
