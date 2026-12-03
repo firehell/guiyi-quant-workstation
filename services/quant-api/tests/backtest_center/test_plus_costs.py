@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -86,6 +87,24 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
         plus_costs.DatedCosts.load(None, "FU2701", (date(2026, 12, 2),))
 
 
+def test_dated_shfe_costs_enforce_the_verified_order_reporting_budget(tmp_path, monkeypatch):
+    contract = "AL2612"
+    day = date(2026, 10, 23)
+    path = plus_costs.reviewed_cost_path(contract)
+    terms = json.loads(path.read_bytes())
+    reporting = terms["evidence"]["shfe_order_report_fee"]
+    assert reporting["notice"] in plus_costs.DatedCosts.load(None, contract, (day,)).evidence
+    reporting["zero_fee_max_daily_messages"] = 100
+    changed = tmp_path / path.name
+    raw = encode(terms).encode()
+    changed.write_bytes(raw)
+    file_name, _, profile = plus_costs.REVIEWED_COSTS[contract]
+    monkeypatch.setitem(plus_costs.REVIEWED_COSTS, contract, (file_name, sha256(raw).hexdigest(), profile))
+    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _: changed)
+    with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
+        plus_costs.DatedCosts.load(None, contract, (day,), signal_frequency="1d")
+
+
 @pytest.mark.parametrize(("contract", "day", "during", "at_settlement"), [
     ("FU2701", date(2026, 10, 23), "0.18", "0.18"),
     ("FU2701", date(2026, 10, 26), "0.18", "0.18"),
@@ -95,6 +114,8 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     ("BU2701", date(2026, 11, 3), "0.14", "0.16"),
     ("RU2701", date(2026, 11, 30), "0.09", "0.1"),
     ("AL2701", date(2026, 12, 1), "0.11", "0.11"),
+    ("AL2612", date(2026, 10, 23), "0.11", "0.11"),
+    ("AL2612", date(2026, 11, 13), "0.11", "0.11"),
     ("CU2701", date(2026, 12, 1), "0.11", "0.11"),
     ("ZN2701", date(2026, 12, 1), "0.11", "0.11"),
     ("NI2701", date(2026, 12, 1), "0.12", "0.12"),

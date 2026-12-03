@@ -37,6 +37,8 @@ REVIEWED_COSTS = {
         "al-zn-cu-20261030-20261202", "40e22309d01c749df5d1ae7a6e0ba55043a138de2ba7848088abcd0d9b54f5e9",
         "shfe_al_zn_cu_20261030_20261202_dated_terms_v1",
     )),
+    "AL2612": ("al2612-20261023-20261113", "7855bcd846baeaf0ed0c5a8947030882f1b65e2e6d40012de29b2465e7c4596f",
+               "shfe_al2612_20261023_20261113_dated_terms_v1"),
     **dict.fromkeys(("NI2701", "SN2701"), (
         "ni-sn-20261030-20261202", "d593cf9ae4194b974ca8c173b1c0ff7dcc893831b69d67b12ee0ce7760403877",
         "shfe_ni_sn_20261030_20261202_dated_terms_v1",
@@ -349,6 +351,11 @@ class DatedCosts:
                     )
                 else:
                     evidence = tuple(sources[f"{exchange}_monthly_{name}"] for name in ("article", "sheet"))
+                    shfe_reporting = sources.get("shfe_order_report_fee")
+                    # Older reviewed profiles store only a reporting citation and an upper bound.
+                    if exchange == "shfe" and shfe_reporting and "effective_from_trading_date" in shfe_reporting:
+                        reporting = shfe_reporting
+                        evidence += (reporting["notice"],)
                 if market_order := sources.get(f"{exchange}_market_order_quantity"):
                     evidence += (market_order["official_notice"],)
                 if exchange == "czce":
@@ -373,7 +380,7 @@ class DatedCosts:
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             requested_rows = {day: by_day[day] for day in required}
-            if historical and (market_order is None or reporting is None):
+            if (historical or reporting is not None) and (market_order is None or reporting is None):
                 raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             if reporting is not None:
                 _verify_order_budgets(

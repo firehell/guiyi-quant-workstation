@@ -38,6 +38,12 @@ from .native_signal_bars import (
 
 
 _REVIEWED_WEEKLY_READBACKS = {
+    ("AL2612", date(2026, 10, 23)): ("weekly-al-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
+        "intent.json": "46591a0da8679b265a85b97f3e329327a7ac991537f71bd0f3c32749cea6341c",
+        "result.json": "983f17b9b2d5074acc61c6869abc367ab08aaa804b2940e543ce02cd3d565de5",
+        "publications.json": "9330bd978a1074103524750beb300ac13eeb978e05659f66edcbe1874e3da1ce",
+        "verified.json": "c3508cd26264f8330d314b8b621af7fee9010957b972345bfa532bfd2849913e",
+    }),
     ("FU2701", date(2026, 10, 23)): ("weekly-fu-attempt001", datetime(2026, 10, 23, 13, tzinfo=UTC), {
         "intent.json": "6b6a569202a9ecd4a9616cf1eb10870fc40684455b162a2388f97c55b66600e3",
         "result.json": "fcc763ad445abdc406d0637ab87d0082dbd84224064812652f81a47a9ceb89cd",
@@ -61,6 +67,14 @@ class DailyWarmupArchive:
 
 
 _REVIEWED_DAILY_WARMUP_ARCHIVES = {
+    ("contract", "al", "AL2612", "1d"): DailyWarmupArchive(
+        "data-repair-three-20261022", date(2025, 12, 16), date(2026, 10, 22), {
+            "daily-al-attempt001/intent.json": "87a763564bb64b95c22e291a50d48c281e0c6ef264e790addc0d3061df9a6153",
+            "daily-al-attempt001/result.json": "f6b89d6f9d09acb6a81697c5157f40acf60e48154577877828248e42f1d28e1d",
+            "daily-al-attempt001/publication-evidence.json": "931ec34608a85bbe7ad48496d0d75e6591524dcf4fae53bd2744e0a25379385e",
+            "daily-al-verification.json": "135ee9cd8e4d1b833f1701e1c8a82ab1112fb1cbabe5f0185edf27c6fd56ec3b",
+        },
+    ),
     ("contract", "fu", "FU2701", "1d"): DailyWarmupArchive(
         "fu-daily-warmup-20261021", date(2026, 1, 5), date(2026, 10, 21), {
             "attempt001/intent.json": "505bb272370925fdbb612ade7dce83544bac6d3bdcc6a77682bf9de1dca014c2",
