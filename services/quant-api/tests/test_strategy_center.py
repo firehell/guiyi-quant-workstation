@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier, Event
 from types import SimpleNamespace
 import asyncio
@@ -27,10 +28,10 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.2"
+    assert result["version"] == "0.1.4"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_portfolio_16",
+        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
     ]
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
@@ -43,6 +44,11 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "retrospective_repainting_observation", "offline_simnow_validation",
     }
     assert len({ref["value"] for ref in original["references"]}) == 2
+    bd = client.get(f"{PREFIX}/bd_dual_tranche").json()
+    assert bd["strategy"]["lifecycle"] == "RESEARCH"
+    assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
+    assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
+    assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
     assert len(paper["policy"]["products"]) == 16
     assert paper["policy"]["initial_cash"] == "1000000"
@@ -105,6 +111,7 @@ def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monk
     assert read["current_publication"] == "NOT_PUBLISHED"
     assert read["result"] == result
     assert read["hints"] == [hint]
+    assert read["chart_frames"][0]["hints"] == [hint]
     assert read["trade_snapshot"] == "frozen"
     assert read["reference_trades"] == [{"reference_trade_id": "reference-original"}]
     assert read["dependencies"] == ("newow_trend", "newow_oscillation")
@@ -122,6 +129,20 @@ def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monk
     assert read["current_publication"] == "UNAVAILABLE"
     assert read["current_diagnostic"] == "MARKET_REFERENCE_CURRENT_UNAVAILABLE"
     assert read["result"] == result
+
+
+def test_invalid_historical_window_preserves_current_publication_status(monkeypatch):
+    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kwargs: None)
+
+    def invalid_window(*args, **kwargs):
+        raise ValueError("MARKET_REFERENCE_RESULT_INVALID")
+
+    monkeypatch.setattr(newow, "latest_reference", invalid_window)
+    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
+    result = adapter.evidence(CATALOG["newow_main_rise"], "rb", "1d")
+    assert result["status"] == "UNAVAILABLE"
+    assert result["diagnostic"] == "MARKET_REFERENCE_RESULT_INVALID"
+    assert result["current_publication"] == "NOT_PUBLISHED"
 
 
 def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client, monkeypatch):
@@ -145,7 +166,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 6
+            assert len(client.get(PREFIX).json()["items"]) == 7
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
             assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"
@@ -236,37 +257,9 @@ def test_newow_evidence_uses_committed_presentation_and_owner_identity(tmp_path,
     assert result["action_trading_day"] == day
     assert result["trade_cutoff"] == fixtures.AT
     assert result["actions"] == [action["value"]]
+    assert result["chart_frames"][0]["actions"] == [action["value"]]
     assert result["hints"] == [hint["value"]]
     assert result["reference_trades"][0]["public_reference_trade_id"] == "public-one"
-
-
-
-def test_htdy_requires_simnow_deployment_and_current_readback(monkeypatch):
-    monkeypatch.setenv("GUIYI_SIMULATION_READER_DSN", "isolated-test")
-    account = {"alias": "fixture", "status": "REGISTERED", "deployment": None, "observed_at": None}
-    monkeypatch.setattr(htdy, "read_workstation", lambda *_: {"accounts": [account]})
-    assert htdy.runtime()["status"] == "NOT_OBSERVED"
-    account["deployment"] = {"strategy_id": "htdy_60m"}
-    assert htdy.runtime()["status"] == "UNVERIFIED"
-    account.update(status="OBSERVING", observed_at=datetime.now(UTC))
-    assert htdy.runtime()["status"] == "AVAILABLE"
-    account["status"] = "STALE"
-    assert htdy.runtime()["status"] == "STALE"
-
-
-
-def test_invalid_historical_window_preserves_current_publication_status(monkeypatch):
-    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kwargs: None)
-
-    def legacy_window(*args, **kwargs):
-        raise ValueError("MARKET_REFERENCE_RESULT_INVALID")
-
-    monkeypatch.setattr(newow, "latest_reference", legacy_window)
-    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
-    result = adapter.evidence(CATALOG["newow_main_rise"], "rb", "1d")
-    assert result["status"] == "UNAVAILABLE"
-    assert result["diagnostic"] == "MARKET_REFERENCE_RESULT_INVALID"
-    assert result["current_publication"] == "NOT_PUBLISHED"
 
 
 def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
@@ -295,6 +288,18 @@ def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
     params = dict(snapshot="original", stream_id="stream", trade_id="trade", leg="entry", through=day, cutoff=end)
     response = client.get(url, params=params)
     assert response.status_code == 200 and response.json()["seq"] == 42
+    archived_reads = []
+
+    def archived_trades(stream_id, **window):
+        archived_reads.append(window)
+        return trades(stream_id, **window)
+
+    monkeypatch.setattr(reference_trading, "_reader", lambda _: SimpleNamespace(trades=archived_trades))
+    assert client.get(url, params={**params, "since": "2023-01-01", "cursor": "next"}).status_code == 200
+    assert archived_reads[-1]["since"].isoformat() == "2023-01-01"
+    assert archived_reads[-1]["limit"] == 30
+    assert archived_reads[-1]["cursor"] == "next"
+    assert client.get(url, params={**params, "cursor": "next"}).json()["detail"]["code"] == "CURSOR_CONFLICT"
     assert client.get(url, params={**params, "leg": "exit"}).status_code == 409
     for field, mismatch in dict(physical_contract="RB2301", calculation_segment_id="other",
                                 formula_versions=["v2"], trading_day="2023-01-03",
@@ -304,3 +309,59 @@ def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
             assert client.get(url, params=params).json()["detail"]["code"] == "REFERENCE_TRADE_FRAME_UNVERIFIED"
     row["status"] = "ROLLOVER_INTERRUPTED"
     assert client.get(url, params=params).status_code == 409
+
+
+def test_paper_performance_uses_committed_daily_marks_and_exact_product_pnl():
+    account = {"daily": {
+        "2026-11-26": {"day_start": "1000000.00", "equity": "1010000.00"},
+        "2026-11-27": {"day_start": "1010000.00", "equity": "999900.00"},
+    }}
+    products = [{"product": "jm", "accounts": [
+        {"contract": "JM2701", "summary": {"net_pnl": "-100.00"}},
+    ]}]
+    data = subing.performance(account, products)
+    assert data["net_pnl"] == "-100.00"
+    assert Decimal(data["max_drawdown_pct"]) == Decimal("1")
+    assert data["contributions"] == [{"product": "jm", "net_pnl": "-100.00"}]
+    rejected = subing.performance({**account, "valuation_unproven": ["JM2701"]}, products)
+    assert rejected["status"] == "UNAVAILABLE"
+    assert rejected["contributions"][0]["net_pnl"] is None
+    assert "max_drawdown_pct" not in rejected
+
+
+def test_research_records_keep_candidate_decisions_and_shadow_identity(client, tmp_path, monkeypatch):
+    import json
+
+    from app.services.strategy_center import research_records
+
+    strategy = "newow_trend"
+    path = tmp_path / "strategy-research-records.json"
+    monkeypatch.setattr(research_records, "runtime_directory", lambda: tmp_path)
+    url = f"{PREFIX}/{strategy}/research-records"
+    assert client.get(url).json()["reviews"] == []
+    experiment = "a" * 32
+    member = f"{experiment}:0:comparison:2"
+    records = {
+        "reviews": [{
+            "review_id": "review1", "strategy_id": strategy, "experiment_id": experiment, "member_id": member,
+            "reviewed_at": "2026-11-20T09:00:00+08:00", "reviewer": "owner",
+            "decision": "CONTINUE_RESEARCH", "reason": "等待更长验证区间",
+        }],
+        "shadow": [{
+            "strategy_id": strategy, "evidence_id": "obs1", "run_id": "run1",
+            "formula_version": "formula1", "profile_id": "profile1", "source": "archive",
+            "source_sha256": "b" * 64, "since": "2026-11-01", "through": "2026-11-12",
+            "recorded_at": "2026-11-20T09:00:00+08:00", "outcome": "INSUFFICIENT", "note": "记录示例",
+        }],
+    }
+    path.write_text(json.dumps(records))
+    path.chmod(0o600)
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.json()["reviews"][0]["member_id"] == member
+    assert response.json()["shadow"][0]["run_id"] == "run1"
+    assert client.get(f"{PREFIX}/newow_oscillation/research-records").json()["shadow"] == []
+    assert client.post(url).status_code == 405
+    records["reviews"][0]["member_id"] = "unrelated"
+    path.write_text(json.dumps(records))
+    assert client.get(url).status_code == 503

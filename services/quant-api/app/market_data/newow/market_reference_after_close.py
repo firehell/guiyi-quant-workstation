@@ -214,6 +214,7 @@ def latest_formal_reference(product: str, strategy: str, frequency: str, *, sess
 def present_saved_chart(
     reader, stream_id: str, *, since: date, through: date, cutoff: datetime,
     snapshot: str, bar_from: datetime, bar_through: datetime,
+    include_closed_trades: bool = True,
 ) -> dict:
     """Relate stored actions and hints to a matching persisted, hashed chart frame."""
     stored = reader.presentation_facts(
@@ -252,7 +253,7 @@ def present_saved_chart(
                                           for field in ("physical_contract", "segment_id", "calculation_segment_id")):
                 target[destination].append(value)
     exit_ids = {action.get("signal_id") for frame in frames for action in frame["actions"]
-                if action.get("kind") == "CLEAR" and isinstance(action.get("signal_id"), str)}
+                if include_closed_trades and action.get("kind") == "CLEAR" and isinstance(action.get("signal_id"), str)}
     closed_trades = reader.closed_trades_for_chart(
         stream_id, since=since, through=through, cutoff=cutoff, snapshot_token=snapshot, exit_ids=sorted(exit_ids),
     ) if exit_ids else []

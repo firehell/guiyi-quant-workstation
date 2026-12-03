@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-VERSION = "0.1.2"
+from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
+
+VERSION = "0.1.4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +32,8 @@ CATALOG = MappingProxyType({
                  "60m 原始观察与 SimNow 验证"),
         Strategy("subing_portfolio_16", "subing", "苏冰共享 Paper 组合", "PORTFOLIO", "portfolio",
                  "16 品种共享一个组合资金与账本"),
+        Strategy(BD_STRATEGY, "bd", "BD 双仓趋势", "DOMAIN_STRATEGY", "bd",
+                 "30 分钟 BDMA 突破与 BD 翻色加仓", lifecycle="RESEARCH"),
     )
 })
 DOMAINS = tuple(dict.fromkeys(strategy.domain for strategy in CATALOG.values()))

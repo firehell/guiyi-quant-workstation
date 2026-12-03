@@ -4,13 +4,15 @@ from datetime import date, datetime
 from app.market_data.newow.market_reference_after_close import present_saved_chart
 
 
-def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_id, leg):
+def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_id, leg, since=None, cursor=None):
     """Resolve an endpoint from the same bounded trade page as Strategy Center."""
     from decimal import Decimal
     from app.reference_trading.query import QueryConflict
 
-    page = reader.trades(stream_id, since=through, through=through, cutoff=cutoff,
-                         snapshot_token=snapshot, limit=8)
+    if since is None and cursor is not None:
+        raise QueryConflict("CURSOR_CONFLICT")
+    page = reader.trades(stream_id, since=since or through, through=through, cutoff=cutoff,
+                         snapshot_token=snapshot, limit=8 if since is None else 30, cursor=cursor)
     stream = page["stream"]
     if stream["recording_mode"] != "historical_replay" or not stream["strategy_code"].replace("-", "_").startswith("newow_"):
         raise QueryConflict("REFERENCE_TRADE_ENDPOINT_UNAVAILABLE")
@@ -25,7 +27,7 @@ def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_
     action_id = row[f"{leg}_action_id"]
     price = row[f"{leg}_reference_price"]
     chart = present_saved_chart(reader, stream_id, since=day, through=day, cutoff=cutoff,
-                                snapshot=snapshot, bar_from=end, bar_through=end)
+                                snapshot=snapshot, bar_from=end, bar_through=end, include_closed_trades=False)
     matches = [frame for frame in chart["frames"]
                if datetime.fromisoformat(frame["bar_end"]) == end
                and str(frame["trading_day"]) == day.isoformat()

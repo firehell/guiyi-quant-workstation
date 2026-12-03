@@ -469,8 +469,8 @@ export const readReplay = (id: string, trade: string, signal: AbortSignal) =>
 export const readReport = (id: string, signal: AbortSignal) =>
   request.get<unknown, BacktestReport>(`${runPath(id)}/report`, { signal })
 
-export const readExperiments = (signal: AbortSignal) =>
-  request.get<unknown, Rows<Experiment>>(`${root}/experiments`, { signal })
+export const readExperiments = (signal: AbortSignal, page?: { limit: number; offset: number }) =>
+  request.get<unknown, Rows<Experiment> & { total?: number }>(`${root}/experiments`, { signal, params: page })
 
 export async function submitExperiment(definition: ExperimentConfig) {
   const response = await request.post<unknown, AxiosResponse<Experiment>>(
