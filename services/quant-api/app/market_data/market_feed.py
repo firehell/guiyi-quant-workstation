@@ -8,11 +8,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
+import logging
 from typing import Any
 from redis.exceptions import ConnectionError as RedisConnectionError, TimeoutError as RedisTimeoutError
 
 from app.market_data.feed_buffer import buffered_message_count
-from app.market_data.aggregation import aggregate_from_1m, bucket_window_for_bar
+from app.market_data.aggregation import SessionWindow, aggregate_from_1m, bucket_window_for_bar
 from app.market_data.domain import BarFrequency, CanonicalBar, normalize_contract_for_symbol
 from app.runtime_identity import runtime_heartbeat_identity
 from app.market_data.live_market import (
@@ -28,6 +29,7 @@ from app.market_data.observation_stream import (
 )
 
 _TICK_PREOPEN_LEAD = timedelta(seconds=30)
+_LOGGER = logging.getLogger(__name__)
 
 
 _DECIMAL_BAR_FIELDS = frozenset(('open', 'high', 'low', 'close', 'volume', 'turnover', 'open_interest'))
@@ -40,6 +42,14 @@ class _CleanupIsolation:
     provider: Any
     contracts: tuple[tuple[str, str], ...]
     retired: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _NextTickOpening:
+    day: date
+    owners: dict[str, tuple[str, tuple[SessionWindow, ...]]]
+    channels: set[str]
+    provider: Any
 
 
 @dataclass(slots=True)
@@ -257,6 +267,7 @@ class MarketFeedService(LiveMarketService):
         self._formal_preopen_day: date | None = None
         self._preopen_tick_channels: set[str] = set()
         self._preopen_retry_at: datetime | None = None
+        self._next_tick_opening: _NextTickOpening | None = None
         self._input_failure: str | None = None
         self._last_input_received_at: datetime | None = None
         self._input_progress: dict[str, tuple[date, str, datetime, datetime]] = {}
@@ -410,6 +421,7 @@ class MarketFeedService(LiveMarketService):
             # Preserve the retained object and its original buffer even during
             # run_forever's finally/drain. No old-day ingest is legal after cleanup.
             raise ValueError('LIVE_PROVIDER_CLOSE_UNKNOWN')
+        self._close_next_tick_opening()
         provider = self._provider
         if provider is None:
             return
@@ -452,7 +464,8 @@ class MarketFeedService(LiveMarketService):
     def _buffered_count(self, registered_day: date | None, *,
                         empty_grace_provider: LiveProvider | None = None) -> int | None:
         isolation = self._cleanup_isolation
-        if (self._input_failure is not None or self._metadata_preparation_error is not None
+        if (self._next_tick_opening is not None or self._input_failure is not None
+                or self._metadata_preparation_error is not None
                 or (isolation is not None and not isolation.retired)):
             return None
         provider = self._provider
@@ -494,7 +507,7 @@ class MarketFeedService(LiveMarketService):
             'registered_day': registered_day.isoformat() if registered_day else None,
             'target_days': sorted({p.trading_day.isoformat() for p in phases.values() if p.trading_day}),
             'input_pending_count': len(self._pending) + buffered if buffered is not None else None,
-            'closed_cleaned': self.closed_cleaned_proof,
+            'closed_cleaned': self.closed_cleaned_proof if self._next_tick_opening is None else None,
         })
 
     def _prepare_metadata(self, now):
@@ -587,7 +600,10 @@ class MarketFeedService(LiveMarketService):
             if hasattr(self, 'assert_owned'):
                 self.assert_owned()
             _accept_closed_cleaned(self, proof, now, phases)
-            return None
+            result = self._arm_next_tick_opening(now, phases, date.fromisoformat(proof['trading_day']))
+            if self._next_tick_opening is not None:
+                self.closed_cleaned_proof = None
+            return result
         if isolation is not None:
             if not any(p.trading_day is not None and p.trading_day > isolation.day
                        for p in phases.values()):
@@ -596,9 +612,12 @@ class MarketFeedService(LiveMarketService):
             # or a claim that the unavailable cleanup callback succeeded.
             self._cleanup_isolation = None
         if _closed_cleanup_requires_proof(self, self.source_stream, phases):
+            self._close_next_tick_opening()
             return _reject_closed_cleanup(self, now, phases)
         self.closed_cleaned_proof = None
         self._closed_restore_day = None
+        if failure := self._adopt_next_tick_opening(phases):
+            return self._reject(failure)
         self._preopen_tick_channels = self._current_day_opening_channels(now, phases)
         result = super().poll(now)
         if (result is None and self._preopen_tick_channels and self._provider is None
@@ -612,6 +631,99 @@ class MarketFeedService(LiveMarketService):
                 return self._reject('LIVE_PROVIDER_UNAVAILABLE')
             self._preopen_retry_at = None
         return result
+
+    def _close_next_tick_opening(self) -> None:
+        opening = self._next_tick_opening
+        if opening is not None:
+            if self._closed_retirement_failed:
+                raise ValueError('LIVE_PROVIDER_CLOSE_UNKNOWN')
+            try:
+                opening.provider.close_verified()
+            except Exception:
+                self._fail_closed_retirement()
+                raise ValueError('LIVE_PROVIDER_CLOSE_UNKNOWN') from None
+            self._next_tick_opening = None
+
+    def _arm_next_tick_opening(self, now, phases, prior_day):
+        if not self._tick_source or self._formal_tick_binding is None or self._next_tick_opening is not None:
+            return None
+        if self._preopen_retry_at is not None and now < self._preopen_retry_at:
+            return None
+        starts = {symbol: phase.next_session_start for symbol, phase in phases.items()}
+        first = min(starts.values())
+        if not timedelta(0) < first - now <= _TICK_PREOPEN_LEAD:
+            return None
+        upcoming = {symbol: self._phase_resolver.resolve(symbol, start) for symbol, start in starts.items()}
+        if any(phase.phase is not MarketPhase.TRADING or phase.trading_day is None
+               or phase.current_session is None or phase.current_session.start != starts[symbol]
+               for symbol, phase in upcoming.items()):
+            return self._reject('OBSERVATION_DAY_BASELINE_UNPROVEN')
+        days = {phase.trading_day for phase in upcoming.values()}
+        if len(days) != 1 or (day := next(iter(days))) <= prior_day:
+            return self._reject('OBSERVATION_DAY_BASELINE_UNPROVEN')
+        try:
+            contracts = {symbol: self._dominant_source.dominant_for_day(symbol, day) for symbol in self._products}
+        except Exception:
+            return self._reject('LIVE_RANK1_CATALOG_UNAVAILABLE')
+        try:
+            owners = self._tick_owners(day, contracts)
+        except Exception:
+            return self._reject('LIVE_SESSION_AUTHORITY_UNAVAILABLE')
+        if any(not any(window.start == starts[symbol] for window in windows)
+               for symbol, (_, windows) in owners.items()):
+            return self._reject('LIVE_SESSION_AUTHORITY_UNPROVEN')
+        channels = {f'bar_{contracts[symbol]}' for symbol, start in starts.items() if start == first}
+        try:
+            provider = self._provider_factory()
+            self._next_tick_opening = _NextTickOpening(day, owners, channels, provider)
+            if hasattr(self, 'assert_owned'):
+                self.assert_owned()
+            # Fence handover before the listener can receive any opening Tick.
+            self.closed_cleaned_proof = None
+            self._publish_heartbeat(now, phases)
+            provider.configure(day, owners)
+            provider.subscribe(tuple(sorted(channels)))
+            provider.start_listening()
+        except Exception as exc:
+            _LOGGER.warning('TICK_PREOPEN_FAILED', extra={'diagnostic_fields': {
+                'trading_day': day.isoformat(), 'error_type': type(exc).__name__,
+            }})
+            self._close_next_tick_opening()
+            self._preopen_retry_at = now + _TICK_PREOPEN_LEAD
+            return self._reject('LIVE_PROVIDER_UNAVAILABLE')
+        _LOGGER.info('TICK_PREOPEN_LISTENING', extra={'diagnostic_fields': {
+            'trading_day': day.isoformat(), 'session_start': first.isoformat(), 'channels': len(channels),
+        }})
+        return None
+
+    def _adopt_next_tick_opening(self, phases):
+        opening = self._next_tick_opening
+        if opening is None:
+            return None
+        days = {phase.trading_day for phase in phases.values() if phase.phase is MarketPhase.TRADING}
+        if days != {opening.day}:
+            self._close_next_tick_opening()
+            return None
+        contracts = {symbol: contract for symbol, (contract, _) in opening.owners.items()}
+        failure = _formal_rank1_conflict(self, opening.day, contracts)
+        if failure is None:
+            try:
+                if self._tick_owners(opening.day, contracts) != opening.owners:
+                    failure = 'LIVE_SESSION_AUTHORITY_CHANGED'
+            except Exception:
+                failure = 'LIVE_SESSION_AUTHORITY_UNAVAILABLE'
+        if failure is None:
+            failure = self._restore_frozen_day(opening.day)
+        if failure is None and self._contracts != contracts:
+            failure = 'OBSERVATION_SUBSCRIPTION_CONFLICT'
+        if failure is not None:
+            self._close_next_tick_opening()
+            return failure
+        if hasattr(self, 'assert_owned'):
+            self.assert_owned()
+        self._provider, self._channels = opening.provider, opening.channels
+        self._next_tick_opening = None
+        return None
 
     def _current_day_opening_channels(self, now, phases):
         if not self._tick_source or self._formal_tick_binding is None or self._trading_day is None:
@@ -657,12 +769,16 @@ class MarketFeedService(LiveMarketService):
         if not isinstance(provider, TickMarketDataProvider):
             raise ValueError('TICK_PROVIDER_REQUIRED')
         if provider.trading_day != self._trading_day:
-            owners = {
-                symbol: (contract, self._coverage_session_source(symbol, self._trading_day))
-                for symbol, contract in self._contracts.items()
-            }
-            provider.configure(self._trading_day, owners)
+            provider.configure(self._trading_day, self._tick_owners(self._trading_day, self._contracts))
         return provider
+
+    def _tick_owners(self, day, contracts):
+        owners = {symbol: (contract, tuple(self._coverage_session_source(symbol, day)))
+                  for symbol, contract in contracts.items()}
+        if any(normalize_contract_for_symbol(symbol, contract) != contract or not windows
+               for symbol, (contract, windows) in owners.items()):
+            raise ValueError('TICK_SESSION_AUTHORITY_UNPROVEN')
+        return owners
 
 
     def _restore_break_identity(self, phases):
@@ -768,7 +884,7 @@ class MarketFeedService(LiveMarketService):
     def quiescent(self, now: datetime) -> bool:
         """Read-only proof used by the migration coordinator."""
         phases = self._phases(now)
-        if self._coverage_session_source is None:
+        if self._next_tick_opening is not None or self._coverage_session_source is None:
             return False
         for symbol, phase in phases.items():
             if phase.phase not in (MarketPhase.BREAK, MarketPhase.CLOSED):

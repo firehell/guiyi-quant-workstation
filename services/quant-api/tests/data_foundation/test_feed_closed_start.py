@@ -236,3 +236,120 @@ def test_unproven_closed_feed_does_not_rebuild_registered_day(isolated_redis):
     assert service.poll(_bar(1).bar_end + timedelta(hours=3)) == 'OBSERVATION_CLEANUP_UNPROVEN'
     assert RedisLiveStore(isolated_redis).subscriptions(day) is None
     assert service._provider is None
+
+
+@pytest.mark.parametrize("case", ["valid", "old_backlog", "rank1_changed", "session_changed"])
+def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, monkeypatch, caplog, case):
+    from datetime import UTC, date, datetime
+    from app.market_data.live_market import LIVE_FINALIZATION_DELAY
+    from app.market_data.market_feed import DurableLiveMarketService, StreamLiveProvider
+    from app.market_data.tick_feed import TickMarketDataProvider, TickPreviewStore
+
+    old, new = date(2026, 12, 2), date(2026, 12, 3)
+    start = datetime(2026, 12, 2, 13, tzinfo=UTC)  # 21:00 Beijing
+    window = SessionWindow(start, start + timedelta(hours=2))
+    source = ObservationStream(isolated_redis, kind='source')
+    completed = ObservationStream(isolated_redis, kind='completed')
+    source.initialize('live', old, cursor='0-0')
+    completed.initialize('audit', old, cursor='0-0')
+    if case == "old_backlog":
+        completed.append(stream_tests.ObservationEnvelope(
+            'unread', old, start - timedelta(hours=8), 'live:bar:rb:1m', {}, True,
+        ))
+    def cleanup(day, _now):
+        return {'trading_day': old.isoformat(), 'cleanup_verified': True} if day == old else None
+
+    class Phases:
+        def resolve(self, symbol, at):
+            if at < start:
+                return ProductMarketPhase(symbol, MarketPhase.CLOSED, old, None, start)
+            return ProductMarketPhase(symbol, MarketPhase.TRADING, new, window, None)
+
+        def completed_observation_trading_day(self, symbol, at):
+            return self.resolve(symbol, at).trading_day
+
+    class SocketFixture:
+        active = False
+
+        def subscribe(self, channels):
+            assert now < start and channels == ['tick_RB2705']
+
+        def listen(self, *, handler):
+            assert now < start
+            self.handler = handler
+            self.active = True
+            return self
+
+        def is_alive(self):
+            return self.active
+
+        def close(self):
+            self.active = False
+
+    socket = SocketFixture()
+    authority = dict(dominant_source=FakeDominants({('rb', new): 'RB2705'}),
+                     phase_resolver=Phases(), coverage_sessions=lambda *_: (window,),
+                     operational_products=('rb',), authoritative_dominants=True)
+    monkeypatch.setattr('app.market_data.market_feed.formal_tick_initial_day', lambda _: old)
+    feed = MarketFeedService(
+        source_stream=source, tick_source=True, formal_tick_binding='test-binding',
+        provider_factory=lambda: TickMarketDataProvider(socket, connection_identity=lambda: socket,
+            preview=TickPreviewStore(), clock=lambda: now),
+        store=FeedLiveStore(isolated_redis), closed_cleanup_evidence=cleanup,
+        clock=lambda: now, **authority,
+    )
+    now = start - timedelta(seconds=31)
+    feed.poll(now)
+    assert not socket.active
+    now += timedelta(seconds=1)
+    with caplog.at_level('INFO'):
+        feed.poll(now)
+    assert source.registered_day('live') == old
+    assert completed.registered_day('audit') == old
+    assert source.tail(new) == completed.tail(new) == '0-0'
+    assert RedisLiveStore(isolated_redis).subscriptions(new) is None
+    assert socket.active is (case != "old_backlog")
+    if case == "old_backlog":
+        return
+    assert any(record.msg == 'TICK_PREOPEN_LISTENING' for record in caplog.records)
+    assert not feed.quiescent(now)
+    heartbeat = feed._store.feed_heartbeat()
+    assert heartbeat['input_pending_count'] is None and heartbeat['closed_cleaned'] is None
+
+    if case in ("rank1_changed", "session_changed"):
+        now = start
+        if case == "rank1_changed":
+            authority['dominant_source'].mapping[('rb', new)] = 'RB2709'
+        else:
+            window = SessionWindow(start - timedelta(minutes=1), window.end)
+        assert feed.poll(now) in ('LIVE_RANK1_CATALOG_CONFLICT', 'LIVE_SESSION_AUTHORITY_CHANGED')
+        assert not socket.active
+        assert source.registered_day('live') == old
+        assert source.tail(new) == '0-0'
+        assert RedisLiveStore(isolated_redis).subscriptions(new) is None
+        return
+
+    # The zero cumulative Tick reaches the already running listener before the
+    # first in-session poll. Subsequent Ticks prove the first minute's volume.
+    for second, volume in ((0, 0), (2, 4), (60, 5)):
+        now = start + timedelta(seconds=second, milliseconds=100)
+        socket.handler({'action': 'feed', 'channel': 'tick_RB2705', 'order_book_id': 'RB2705',
+                        'datetime': start + timedelta(seconds=second), 'last': 100, 'volume': volume,
+                        'trading_date': 20261203})
+        with caplog.at_level('INFO'):
+            assert feed.poll(now) is None
+    assert source.registered_day('live') == new
+    event, = source.read('live', new)
+    assert event.source_generation
+    assert datetime.fromisoformat(event.data['bar_end']) == start + timedelta(minutes=1)
+    assert any(record.msg == 'TICK_SESSION_FIRST_OBSERVATION' and record.diagnostic_fields['baseline'] == 'proved'
+               for record in caplog.records)
+    live = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_tick=True),
+        formal_tick_binding='test-binding', store=RedisLiveStore(isolated_redis),
+        closed_cleanup_evidence=cleanup, **authority)
+    first_minute = start + timedelta(minutes=1)
+    assert live.poll(first_minute + LIVE_FINALIZATION_DELAY + timedelta(seconds=1)) is None
+    bars = live._store.bars_between(new, 'rb', '1m', first_minute, first_minute)
+    assert len(bars) == 1
+    assert bars[0].volume == 4
+    assert completed.tail(new) != '0-0'
