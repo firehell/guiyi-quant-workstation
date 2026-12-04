@@ -171,6 +171,71 @@ test('system status shows process, business health, deployment, and partial read
   expect(reads).toBe(2)
 })
 
+test('messages identify the published reference source', async ({ page }) => {
+  await mockSources(page)
+  await page.route('**/api/market/messages?**', route => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      dataset_hash: 'fixture', items: [], next_cursor: null, available_count: 0, coverage: 'complete',
+      sources: {}, snapshot: { cutoff: '2026-11-28T00:00:00Z' },
+    } })
+  })
+  await page.goto('/market?panel=messages')
+  await expect(page.getByRole('heading', { name: '消息与信号' })).toBeVisible()
+  await expect(page.getByText('牛哇已保存参考动作 · 按交易日查询')).toBeVisible()
+})
+
+test('system follows a contract from the directory through a historical gap and back', async ({ page }) => {
+  await mockSources(page)
+  const missing = '2026-11-26T13:02:00Z'
+  const first = '2026-11-26T13:01:00Z'
+  const other = { state: 'not_applicable', expected: [], verified: [] }
+  const frequencies = ['1m', '5m', '15m', '30m', '60m', '1d', '1w']
+  await page.route('**/api/v1/market/**', route => {
+    expect(route.request().method()).toBe('GET')
+    const url = new URL(route.request().url())
+    const { pathname, searchParams } = url
+    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: {
+      items: [{ product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: '黑色' }],
+    } })
+    if (pathname.endsWith('/contracts')) return route.fulfill({ json: {
+      items: [{ contract: 'JM2701', month: '2027-01', listed_date: '2026-01-02',
+        expired_date: '2027-01-15', multiplier: 60, frequencies: ['1m'] }],
+      next_before: null,
+    } })
+    if (pathname.endsWith('/coverage')) {
+      expect(searchParams.get('contract')).toBe('JM2701')
+      const partitions = { '1m': { rows: 1, start: first, end: first } }
+      const cells = Object.fromEntries(frequencies.map(frequency => [frequency,
+        frequency === '1m' ? { state: 'missing', expected: [first, missing], verified: [first], first_missing: missing } : other]))
+      return route.fulfill({ json: {
+        contract: 'JM2701', as_of: '2026-11-28T00:00:00Z', partitions,
+        days: searchParams.get('catalog_only') === 'true' ? [] : [{ day: '2026-11-27', cells }],
+      } })
+    }
+    if (pathname.endsWith('/maintenance')) {
+      expect(searchParams.get('month')).toBe('2026-11')
+      return route.fulfill({ json: { state: 'no_evidence', items: [] } })
+    }
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('/system')
+  await page.getByRole('button', { name: 'JM', exact: true }).click()
+  await page.getByRole('link', { name: 'JM2701', exact: true }).click()
+  await page.getByLabel('交易月份', { exact: true }).fill('2026-11')
+  await page.getByRole('button', { name: '查询Catalog 分区' }).click()
+  await expect(page.getByRole('table', { name: 'Catalog 分区' })).toContainText('已登记')
+  await page.getByRole('link', { name: '查看该合约历史覆盖' }).click()
+  await page.getByRole('button', { name: '2026-11-27 1m 缺失' }).click()
+  await expect(page.getByText('首缺端点 2026-11-26 21:02')).toBeVisible()
+  await page.getByRole('link', { name: '查看人工维护记录' }).click()
+  await expect(page.getByText('该合约与月份暂无可关联凭证')).toBeVisible()
+  await page.getByRole('link', { name: '返回历史覆盖' }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: '2026-11-27 1m 缺失' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('交易月份', { exact: true })).toHaveValue('2026-11')
+})
+
 test('system follows a live gap through historical evidence and the archive readback', async ({ page }) => {
   const endpoint = '2026-11-27T13:01:00Z'
   const latest = '2026-11-27T13:08:00Z'

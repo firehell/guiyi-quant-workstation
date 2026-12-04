@@ -82,6 +82,13 @@ const tabs = [
   { id: 'logs', title: '日志审计' },
 ] as const
 const activeTab = computed(() => tabs.find(tab => route.hash === '#' + tab.id)?.id ?? 'assets')
+const contractTabs = ['assets', 'quality', 'maintenance']
+function tabQuery(tab: typeof tabs[number]['id']) {
+  if (tab === activeTab.value) return route.query
+  const { symbol, contract, month, coverage_day, coverage_frequency } = route.query
+  if (contractTabs.includes(tab) && typeof month === 'string') return { symbol, contract, month, coverage_day, coverage_frequency }
+  return {}
+}
 const pageStart = useTemplateRef<HTMLElement>('pageStart')
 const assets = useTemplateRef<InstanceType<typeof DataSystemAssets>>('assets')
 const refreshRevision = ref(0)
@@ -112,12 +119,12 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       </div>
     </header>
     <nav class="system-tabs" aria-label="数据与系统导航">
-      <RouterLink v-for="tab in tabs" :key="tab.id" :to="{ name: 'system', hash: '#' + tab.id, query: tab.id === activeTab ? route.query : {} }"
+      <RouterLink v-for="tab in tabs" :key="tab.id" :to="{ name: 'system', hash: '#' + tab.id, query: tabQuery(tab.id) }"
         :aria-current="tab.id === activeTab ? 'page' : 'false'">{{ tab.title }}</RouterLink>
     </nav>
-    <div v-if="activeTab === 'assets'" id="assets"><DataSystemAssets ref="assets" /></div>
+    <div v-if="activeTab === 'assets'" id="assets"><DataSystemAssets ref="assets" :refresh-revision="refreshRevision" /></div>
     <div v-else-if="activeTab === 'quality'" id="quality"><DataSystemCoverage :live="live" :audit="audit" :refresh-revision="refreshRevision" :loading="healthState === 'loading'" /></div>
-    <div v-else-if="activeTab === 'maintenance'" id="maintenance"><DataSystemMaintenance :archive="archive" :loading="healthState === 'loading'" /></div>
+    <div v-else-if="activeTab === 'maintenance'" id="maintenance"><DataSystemMaintenance :archive="archive" :loading="healthState === 'loading'" :refresh-revision="refreshRevision" /></div>
     <div v-else-if="activeTab === 'runtime'" id="runtime">
       <div class="ws-metrics" aria-label="系统摘要">
         <div><small>Runtime 健康</small><strong :class="{ 'ws-attention': healthState === 'error' || (health && needsAttention(health.status)) }">{{ health ? healthLabel(health.status) : healthState === 'error' ? '快照不可用' : '正在读取' }}</strong></div>
@@ -191,6 +198,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <tr><th scope="row">系统运行中心</th><td><code>{{ systemOperationsVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站界面</th><td><code>{{ workstationUiVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站应用</th><td><code>{{ appVersion || '未注入版本' }}</code></td><td>当前浏览器加载的 Web 构建</td></tr>
+          <tr v-if="health?.runtime_identity?.services.web?.runtime_tag"><th scope="row">Web 绑定的应用 Release</th><td><code>{{ health.runtime_identity.services.web.runtime_tag }}</code></td><td>{{ healthLabel(health.runtime_identity.services.web.status) }}</td></tr>
           <tr><th scope="row">Quant API</th><td><code>{{ api?.version || sourceState(apiState) }}</code></td><td>{{ api?.preview ? '隔离预览 API 存活探针' : 'API 存活探针' }}</td></tr>
           <tr><th scope="row">策略中心</th><td><code>{{ strategies?.version || sourceState(strategyState) }}</code></td><td><RouterLink to="/strategies">策略目录</RouterLink></td></tr>
         </tbody></table>

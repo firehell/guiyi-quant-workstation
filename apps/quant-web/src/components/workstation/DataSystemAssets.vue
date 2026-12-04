@@ -1,23 +1,34 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef } from 'vue'
-import { getMarketDominants, getMarketProductDirectory, getMinuteSession } from '@/api/market'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { getMarketDominants, getMarketProductDirectory } from '@/api/market'
+import { readContractDirectory, readTradingDay, type TradingDayFacts } from '@/api/dataSystem'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import type { MinuteSession } from '@/utils/newowMinuteMarket'
+import DataSystemContractMonth from './DataSystemContractMonth.vue'
 
+defineProps<{ refreshRevision: number }>()
+const route = useRoute()
 const { value: directory, state: directoryState, refresh: readDirectory } = useWorkstationRead(getMarketProductDirectory)
 const { value: mappings, state: mappingState, refresh: readMappings } = useWorkstationRead(getMarketDominants)
 const filter = ref('')
 const symbol = ref('')
 const tradingDay = ref('')
-const session = shallowRef<MinuteSession>()
+const session = shallowRef<TradingDayFacts>()
 const sessionState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 let pending: AbortController | undefined
 onScopeDispose(() => pending?.abort())
+const selectedProduct = ref('')
+const cursors = ref<(string | undefined)[]>([undefined])
+const { value: contracts, state: contractState, refresh: refreshContracts } = useWorkstationRead(
+  signal => readContractDirectory(selectedProduct.value, cursors.value.at(-1), signal), ref(false),
+)
 defineExpose({ refresh() {
   void readDirectory()
   void readMappings()
+  if (selectedProduct.value) void refreshContracts()
+  if (session.value) void readSession()
 } })
 
 const products = computed(() => {
@@ -39,7 +50,7 @@ async function readSession() {
   session.value = undefined
   sessionState.value = 'loading'
   try {
-    const result = await getMinuteSession(symbol.value.trim().toLowerCase(), tradingDay.value, controller.signal)
+    const result = await readTradingDay(symbol.value.trim().toLowerCase(), tradingDay.value, controller.signal)
     if (controller.signal.aborted) return
     session.value = result
     sessionState.value = 'ready'
@@ -47,6 +58,34 @@ async function readSession() {
     if (!controller.signal.aborted) sessionState.value = 'error'
   }
 }
+
+function selectProduct(product: string) {
+  selectedProduct.value = product
+  cursors.value = [undefined]
+  symbol.value = product.toUpperCase()
+  void refreshContracts()
+}
+
+function nextPage() {
+  if (!contracts.value?.next_before) return
+  cursors.value.push(contracts.value.next_before)
+  void refreshContracts()
+}
+
+function previousPage() {
+  cursors.value.pop()
+  void refreshContracts()
+}
+
+function contractQuery(contract: string, expiredDate: string | null) {
+  const now = formatBeijingInstant(new Date().toISOString()).slice(0, 7)
+  const lastActiveDay = expiredDate ? new Date(Date.parse(expiredDate) - 86_400_000).toISOString().slice(0, 7) : now
+  return { symbol: selectedProduct.value, contract, month: lastActiveDay < now ? lastActiveDay : now }
+}
+
+watch(() => route.query.symbol, value => {
+  if (typeof value === 'string' && /^[a-z]{1,8}$/.test(value) && value !== selectedProduct.value) selectProduct(value)
+}, { immediate: true })
 </script>
 
 <template>
@@ -71,11 +110,31 @@ async function readSession() {
       <p v-else-if="!products.length" role="status">目录中没有匹配的品种。</p>
       <div v-else class="system-scroll">
         <table aria-label="品种目录"><thead><tr><th>代码</th><th>品种</th><th>交易所</th><th>板块</th></tr></thead><tbody>
-          <tr v-for="row in products" :key="row.product"><th scope="row"><code>{{ row.product.toUpperCase() }}</code></th><td>{{ row.product_name }}</td><td>{{ row.exchange }}</td><td>{{ row.sector }}</td></tr>
+          <tr v-for="row in products" :key="row.product"><th scope="row"><button class="ws-button" type="button" :aria-pressed="selectedProduct === row.product" @click="selectProduct(row.product)">{{ row.product.toUpperCase() }}</button></th><td>{{ row.product_name }}</td><td>{{ row.exchange }}</td><td>{{ row.sector }}</td></tr>
         </tbody></table>
       </div>
-      <p class="ws-subtle">物理合约全目录与历史规格暂未接入页面读回。</p>
+      <template v-if="selectedProduct">
+        <h3>{{ selectedProduct.toUpperCase() }} 物理合约</h3>
+        <p v-if="contractState === 'loading'" role="status">正在读取合约目录</p>
+        <p v-else-if="contractState === 'error'" role="alert">合约目录读取失败。</p>
+        <p v-else-if="!contracts?.items.length" role="status">目录暂无该品种的合约记录。</p>
+        <div v-else class="system-scroll">
+          <table aria-label="物理合约目录">
+            <thead><tr><th>合约</th><th>月份</th><th>上市日</th><th>到期日</th><th>乘数</th><th>已登记价格周期</th></tr></thead>
+            <tbody><tr v-for="item in contracts.items" :key="item.contract">
+              <th scope="row"><RouterLink :to="{ name: 'system', hash: '#assets', query: contractQuery(item.contract, item.expired_date) }">{{ item.contract }}</RouterLink></th>
+              <td>{{ item.month ?? '—' }}</td><td>{{ item.listed_date ?? '待核验' }}</td><td>{{ item.expired_date ?? '待核验' }}</td>
+              <td>{{ item.multiplier ?? '待核验' }}</td><td>{{ item.frequencies.join('、') || '—' }}</td>
+            </tr></tbody>
+          </table>
+        </div>
+        <div class="system-filters">
+          <button v-if="cursors.length > 1" class="ws-button" type="button" @click="previousPage">上一页</button>
+          <button v-if="contracts?.next_before" class="ws-button" type="button" @click="nextPage">下一页</button>
+        </div>
+      </template>
     </section>
+    <DataSystemContractMonth view="assets" :refresh-revision="refreshRevision" />
     <section class="ws-panel system-wide">
       <h2>主力映射</h2>
       <p v-if="!mappings" :role="mappingState === 'error' ? 'alert' : 'status'">{{ mappingState === 'error' ? '主力映射读取失败' : '正在读取主力映射' }}</p>
@@ -94,9 +153,11 @@ async function readSession() {
         <button class="ws-button" type="submit">查询时段</button>
       </form>
       <p v-if="sessionState === 'loading'" role="status">正在读取交易时段</p>
-      <p v-else-if="sessionState === 'error'" role="alert">交易时段不可用。请核对品种、交易日和日历数据。</p>
+      <p v-else-if="sessionState === 'error'" role="alert">日历读取失败。请核对品种和日期。</p>
       <template v-else-if="session">
-        <p>{{ session.symbol.toUpperCase() }} · 交易日 {{ session.trading_day }} · 上一交易日 {{ session.previous_trading_day }}</p>
+        <p>{{ session.symbol.toUpperCase() }} · {{ session.trading_day }} · {{ session.is_trading === null ? '日历待核验' : session.is_trading ? '交易日' : '休市日' }}</p>
+        <p v-if="session.is_trading">当日 Rank 1 · {{ session.rank1 ?? '待核验' }}</p>
+        <p v-if="session.session_issue">交易时段待核验 · <code>{{ session.session_issue }}</code></p>
         <ul><li v-for="window in session.windows" :key="window.start">{{ formatBeijingInstant(window.start) }} → {{ formatBeijingInstant(window.end) }}</li></ul>
       </template>
     </section>

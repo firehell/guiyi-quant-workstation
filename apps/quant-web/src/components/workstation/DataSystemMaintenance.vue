@@ -4,8 +4,9 @@ import { useRoute } from 'vue-router'
 import type { RuntimeAfterMarketHealth } from '@/api/runtime'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { healthLabel } from '@/utils/workstationHealth'
+import DataSystemContractMonth from './DataSystemContractMonth.vue'
 
-const props = defineProps<{ archive?: RuntimeAfterMarketHealth; loading: boolean }>()
+const props = defineProps<{ archive?: RuntimeAfterMarketHealth; loading: boolean; refreshRevision: number }>()
 const route = useRoute()
 const current = computed(() => props.archive?.current_run)
 const last = computed(() => props.archive?.last_run)
@@ -83,7 +84,7 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
           <template v-if="run.error_code"><dt>诊断代码</dt><dd><code>{{ run.error_code }}</code></dd></template>
         </dl>
       </details>
-      <p class="ws-subtle">人工补齐和修复记录暂未接入页面读回。</p>
     </section>
+    <DataSystemContractMonth view="maintenance" :refresh-revision="refreshRevision" />
   </div>
 </template>

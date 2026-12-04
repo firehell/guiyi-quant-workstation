@@ -33,6 +33,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
     ]
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"]
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404

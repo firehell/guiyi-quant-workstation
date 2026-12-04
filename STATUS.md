@@ -1,3 +1,9 @@
+## 2026-12-04 16:08–16:12｜正式工作站发布与本机读回
+
+- [工作站 v2.0.27](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.27) 已正式发布，附 `release-manifest.json`，对应 [PR #731](https://github.com/firehell/guiyi-quant-workstation/pull/731) 和提交 `d4c8ef403a79e307aaaed7f6fa63ef0f0d541854`。此前 [v2.0.25](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.25) 经 [PR #729](https://github.com/firehell/guiyi-quant-workstation/pull/729) 发布，该次 PR 的范围止于 GitHub。
+- 本机健康快照确认 `v2.0.27` 代次 120 的现役服务部署身份匹配。Web、API、Market Feed、Live 和 Reference Worker 运行。正式 PostgreSQL 只读查得 `alembic_version` 为 `20261203_0062`，DB 与 Redis 健康。
+- 整体业务为 `degraded`。Market Feed 心跳正常，Live 报告 `lagging`。16:11 快照中 57 个品种的覆盖记录带有首缺端点，缺口成因待核验。Reference Worker 进程运行，owner 证明为 `calculation_paused`，API 业务状态为 `disabled`。盘后最近成功交易日为 12 月 3 日，周审计显示 `not_run`。
+
 ## 2026-11-28｜统计与研究中心 V0.3 独立发布
 
 - [Statistics and Research Center v0.3.0](https://github.com/firehell/guiyi-quant-workstation/releases/tag/statistics-research-center/v0.3.0) 经 [PR #694](https://github.com/firehell/guiyi-quant-workstation/pull/694) 合入 `develop`，绑定 `513b4485ffdcac454a21d2704a097122fb219521`。

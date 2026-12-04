@@ -14,6 +14,7 @@ The Strategy Center SHALL register the four retained Newow identities, the HTDY 
 
 - **WHEN** the Strategy Center loads its static catalog
 - **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_portfolio_16, and bd_dual_tranche
+- **AND** it reports lifecycle `ACTIVE` for the first six identities and `RESEARCH` for bd_dual_tranche
 - **AND** it identifies each strategy's domain and type
 - **AND** it does not reactivate or expose retired strategy identities as active definitions
 

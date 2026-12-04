@@ -3,6 +3,7 @@ import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import type { RuntimeLiveMarketHealth, RuntimeWeeklyAuditHealth } from '@/api/runtime'
 import ContractHourCoverage from './ContractHourCoverage.vue'
+import DataSystemContractMonth from './DataSystemContractMonth.vue'
 import { useDetailOverlay } from '@/components/market/detail/overlay/useDetailOverlay'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -63,6 +64,7 @@ watch([() => route.fullPath, historyWindow], () => {
 
 <template>
   <div class="system-grid">
+    <DataSystemContractMonth view="quality" :refresh-revision="refreshRevision" />
     <section class="ws-panel system-wide">
       <div class="system-panel-heading">
         <div><h2>实时覆盖</h2><p class="ws-subtle">盘中完成的 1m Bar · 北京时间</p></div>
