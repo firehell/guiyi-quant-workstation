@@ -126,6 +126,12 @@ market_partitions
 identity 唯一；`market_partitions` 以 `(dataset_id, year, month)` 唯一，保存 coverage、URI、row count
 和创建时间。未来回测所需参数应由新的回测合同设计，不阻塞 K 线底座。
 
+### 工作台读回
+
+`/system#assets` 按品种分页读取 RQData 物理合约目录，并按日期读取 Calendar、Session 与 rank 1。Catalog 月分区显示价格覆盖、来源覆盖与质量指纹。进入 `/system#quality` 后，MarketDataService 读取同一物理合约交易月的 Canonical 文件，并逐日比较七周期端点。周线使用完整 ISO 周的交易日历。价格质量异常、证明缺失和窗口尚未完成显示为待核验。交易月份按 trading day 归属，夜盘端点可在上一自然日。
+
+`/system#maintenance` 可读取本机已留档的 `data contract-warmup --apply` 和 `data contract-session-repair --apply` 原生 JSON 回执。回执保存在 `~/Library/Application Support/GuiyiQuant/market-foundation/manual-maintenance/<symbol>/<CONTRACT>/<sha256>.json`。文件名使用原始 JSON 字节的 SHA-256，文件由当前本机用户拥有，禁止组及其他用户写入。页面根据回执目标月关联查询，显示原计划与执行记录。合约补齐的提交计数属于整次尝试，分区发布身份以回执实际提供的指纹为准。没有已留档回执的历史查询显示待核验。
+
 RQData 的 `1m` Session start 是该段首根 `bar_end` 标签，例如 `09:01/10:31/13:31/21:01`。
 adapter 在唯一 metadata 边界将其减一分钟后写入 DB，因此 active `TradingSession.start_time` 是统一
 `SessionWindow(start, end]` 的排他边界 `09:00/10:30/13:30/21:00`。Historical expected bars、四种日内

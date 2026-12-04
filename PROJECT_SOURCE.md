@@ -1,6 +1,6 @@
 # 归一量化稳定产品面
 
-更新时间：2026-10-31
+更新时间：2026-12-04
 
 归一量化是本地、单用户的国内期货研究工作站。稳定产品边界允许可信行情、Market Web、Newow 只读策略与参考交易、通用指标、HTDY/苏冰研究观察与人工判断，以及独立 CLI 的 JM 本地 Paper 试点；当前不提供自动交易、实盘下单、Broker 账户管理、SaaS、多用户权限或 AI 自动晋升。所有图表和参考交易都是研究观察，`auto_order=false`。Paper 模型订单、成交和账本不接入现有页面事实；合同见 [Paper 试点](docs/PAPER_PILOT.md)。具体代码、Release 与 Runtime 是否已经具备这些能力，仍以代码、测试和 `STATUS.md` 为准。
 
@@ -13,8 +13,8 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - Market 页面为 `/market` 与 `/market/chart`；苏冰共享 Paper 工作台为 `/research/subing-decision`。
 - Web 隐藏主连入口，仅保留真实主力及已有指定合约。旧 `series_kind=continuous` 链接在请求前迁移为真实主力，保留品种、视图与合法周期，清除旧合约及记录定位，替换地址并提示；旧显示偏好只迁移序列。不匹配当前序列的统计不展示。底层 continuous API、行情与内部研究能力保留。
 - Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 牛哇 Reference 动作记录；浏览器不按品种请求、不重算指标或策略。人工点击品种或参考动作 后进入 `/market/chart` 复核。
-- 首页采用白色全宽卡片列表、期货板块本地筛选与涨跌幅表头三态排序；返回恢复成功快照、偏好与位置，必要更新在后台进行。分钟报价通过单个批量 WebSocket 更新，明确时间、来源与状态；较昨收涨跌幅只用同物理合约昨收。日周状态、量比、增仓率仍标明 completed-period 口径。趋势/震荡摘要、日周图标、目标/吸筹与展开后的普通参考收益来自版本化持久投影，首页交互不回放策略；源更新后预计算，缺失/失败保留明确状态。增仓率不能解释为做多。
-- 消息 Tab 按规则、品种和交易日进行有界历史查询与稳定分页。消息存在、尝试发送与实际收件不是同一事实，不提供删除、重发或 Scope 写入口。更多直接命名自由看盘，下拉使用统一 SVG 图标；日周未同向用独立分向图标，不表达空仓。
+- 首页采用深色工作站内的全宽行情列表，支持期货板块本地筛选与涨跌幅表头三态排序；返回恢复成功快照、偏好与位置，必要更新在后台进行。分钟报价通过单个批量 WebSocket 更新，明确时间、来源与状态；较昨收涨跌幅只用同物理合约昨收。日周状态、量比、增仓率仍标明 completed-period 口径。趋势/震荡摘要、日周图标、目标/吸筹与展开后的普通参考收益来自版本化持久投影，首页交互不回放策略；源更新后预计算，缺失/失败保留明确状态。增仓率不能解释为做多。
+- 「消息与信号」分页查询已发布的牛哇 Reference 动作，支持品种、周期、动作和交易日筛选。更多直接命名自由看盘，下拉使用统一 SVG 图标；日周未同向用独立分向图标，不表达空仓。
 - 首页的红/橙/绿/蓝/灰图标仅表达冻结的 completed-period/数据状态，不表达策略、持仓、买卖建议、订单或交易结果。
 - 通用 Research Overlay 仅 `none | htdy`；Newow 使用自身 typed API 和 Workspace 图层，不注册为通用 Overlay。SuBing 的正式 `S↑/S↓` marker 只来自 Event；HTDY 与 SuBing 主图不展示参考交易或收益，也不加载历史参考回放。图表设置保留通用 EMA、MACD、Range Detector 与合约控制。
 - Market 详情的已接受产品合同使用同一稳定工作台中的扁平导航入口：`震荡策略 / 趋势策略 / 双策略 / HTDY / SuBing / Free`；双策略是趋势与震荡的并列展示与独立单仓参考融合模式，不是第四套策略公式，主升浪仍保留独立策略身份和 URL/API。Newow 允许显示策略 `BUILD/HOLD/CLEAR/FLAT` 状态、主动作、Hint、ReferenceTrade 和明确标注的乐观参考摘要；主动作标签只连接服务端原始参考价坐标，不推导收益。其他视角不得消费或复制这些 Newow 事实。
@@ -26,11 +26,11 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 个人工作台
 
-打开工作台默认进入看盘。八页导航、图表布局、自选、指标显示偏好和看盘观察按 `workstation-ui/vX.Y.Z` 独立迭代。指标计算使用 Quant Core，图层使用 Quant Chart，人工观察保存在交易复盘中心。详见[工作台交互合同](openspec/specs/workstation-ui/spec.md)。
+打开工作台默认进入看盘。主工作站使用深色主题与共用导航，Newow 详情采用局部浅色工作台。八页导航、图表布局、自选、指标显示偏好和看盘观察按 `workstation-ui/vX.Y.Z` 独立迭代。指标计算使用 Quant Core，图层使用 Quant Chart，人工观察保存在交易复盘中心。详见[工作台交互合同](openspec/specs/workstation-ui/spec.md)。
 
 ## 策略中心
 
-`/strategies` 按牛哇、火天大有和苏冰展示六个策略身份。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 展示七个策略身份。牛哇、火天大有及苏冰共六个目录身份为 `ACTIVE`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -117,6 +117,8 @@ HTDY 指标和原始公式保持 observation-only。60m 固定一手双向离线
 
 ## 数据与稳定入口
 
+`/system` 提供数据资产、数据质量、数据维护、系统服务、版本管理和日志审计。数据资产查询 Catalog 的物理合约、交易日、当日主力映射、Session 和月分区。数据质量以物理合约逐日核验七周期端点。数据维护读取盘后进度和已留档的人工维护回执。行情更新和修复沿用现有 CLI。详见 [数据中心](docs/DATA_CENTER.md)。
+
 ```text
 RQData -> staging + hard validation -> Canonical Parquet
        -> 八表 Catalog + MainContractMap -> MarketDataService
@@ -130,7 +132,7 @@ RQData -> staging + hard validation -> Canonical Parquet
 - `MarketDataService` 是 Historical consumer 的唯一入口；Redis Live 只承载当日 observation，不能提升为 Canonical。
 - 同物理 contract 的上市有效期内真实 warm-up Bar 可与 rank1 required Bar 共存；它不改变 actual-dominant owner，且任何越界/非 session Bar 都 fail-closed。唯一维护入口是 hash-locked `data contract-warmup`：dry-run 只读，真实 RQData/Canonical apply 必须在 `AGENTS.md` 定义的交办范围内；数据补全或历史候选闭环无需逐批人工批准，由执行者冻结并校验 exact plan hash。
 
-稳定 HTTP 面包括行情、提醒、运行健康、参考交易、工作台中心及共享 Paper。牛哇 P3/P4 历史实验由回测中心的只读读面展示。
+稳定 HTTP 面包括 `/api/v1/market/*`、只读 `/api/market/messages`、只读 `/api/runtime/*`、`/api/v1/reference-trading/*`、`/api/v1/simulations/*` 及只读 `/api/v1/subing-portfolio/*`。 牛哇历史实验由回测中心的只读接口展示。
 统一 CLI 为 `uv run --project services/quant-api guiyi`，active domain 为 `data`、`runtime`、`reference` 与 `home`。`reference` 提供精确计划及 build/advance/rebuild/resume，`home build` 显式构建首页派生投影；写入边界仍遵守各自合同。新苏冰离线研究使用上文专用脚本，不恢复退役研究产品。
 
 ## 模拟交易

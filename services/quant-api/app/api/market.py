@@ -27,6 +27,7 @@ from app.market_data.chart_study_live import (
     project_chart_study_tail, read_chart_study_seed, retain_chart_study_seed, verify_tail_reconciliation,
 )
 from app.market_data.composition import (
+    build_database_coverage_source,
     build_market_data_service,
     build_market_research_service,
     open_market_read_service,
@@ -41,13 +42,16 @@ from app.market_data.domain import (
     parse_rfc3339_instant,
 )
 from app.market_data.market_data_service import MarketDataError
+from app.market_data.errors import InfrastructureError
 from app.market_data.aggregation import AggregationError, expected_intraday_ends
 from app.market_data.catalog import CatalogError
 from app.market_data.market_home_overview import MarketHomeOverviewError
 from app.market_data.newow.status_observation import status_observation
 from app.market_data.session_clock import SessionClockError
+from app.market_data.workstation_maintenance import read_contract_maintenance
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.schemas.market import (
     ContractSegmentOut,
     CoverageOut,
@@ -500,6 +504,101 @@ def physical_contract_directory(
                for contract, frequencies in contracts.items()],
     )
     return conditional_json(request, result.model_dump(mode="json"))
+
+
+@router.get("/data-system/contracts")
+def data_system_contracts(
+    symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
+    before: Annotated[str | None, Query(pattern=r"^[A-Z0-9_]{1,64}$")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    session: Session = Depends(get_db),
+) -> dict:
+    try:
+        with readonly_transaction(session, timeout_seconds=10):
+            service = build_market_data_service(session)
+            result = service.catalog.contract_metadata_page(symbol, before=before, limit=limit)
+            frequencies = service.list_physical_contracts(symbol)
+            for row in result["items"]:
+                row["frequencies"] = frequencies.get(row["contract"], [])
+            return result
+    except (CatalogError, MarketDataError, ProductTaxonomyError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+
+
+@router.get("/data-system/calendar")
+def data_system_calendar(
+    symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
+    trading_day: date,
+    session: Session = Depends(get_db),
+) -> dict:
+    try:
+        assert_not_retired(symbol)
+        with readonly_transaction(session, timeout_seconds=10):
+            service = build_market_data_service(session)
+            days = service.catalog.calendar_days(symbol, trading_day, trading_day, provider="rqdata")
+            is_trading = days[0][1] if days else None
+            mapping = service.catalog.main_map(symbol, trading_day, trading_day) if is_trading else ()
+            rank1 = None
+            if len(mapping) == 1:
+                try:
+                    owner = service.catalog.contract_fact(symbol, mapping[0].contract)
+                    if owner.listed_date <= trading_day < owner.expired_date:
+                        rank1 = owner.contract
+                except CatalogError:
+                    pass
+            windows, issue = (), None
+            if is_trading:
+                try:
+                    windows = service.session_windows(symbol=symbol, trading_day=trading_day)
+                except (MarketDataError, CatalogError, SessionClockError, AggregationError) as exc:
+                    issue = exc.code
+            return {"symbol": symbol, "trading_day": trading_day, "is_trading": is_trading,
+                    "rank1": rank1,
+                    "windows": [{"start": window.start, "end": window.end} for window in windows],
+                    "session_issue": issue}
+    except (CatalogError, MarketDataError, ProductRetiredError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+
+
+_ContractSymbol = Annotated[str, Query(pattern=r"^[a-z]{1,8}$")]
+_PhysicalCode = Annotated[str, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")]
+_TradingMonth = Annotated[str, Query(pattern=r"^(19[0-9]{2}|2[01][0-9]{2})-(0[1-9]|1[0-2])$")]
+
+
+@router.get("/data-system/coverage")
+def data_system_coverage(
+    request: Request, symbol: _ContractSymbol, contract: _PhysicalCode, month: _TradingMonth,
+    catalog_only: bool = False,
+    session: Session = Depends(get_db),
+) -> dict:
+    cutoff = getattr(request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
+    try:
+        with readonly_transaction(session, timeout_seconds=15):
+            service = build_market_data_service(session)
+            return service.contract_month_coverage(
+                symbol=symbol, contract=contract, month=date.fromisoformat(month + "-01"), as_of=cutoff,
+                coverage=None if catalog_only else build_database_coverage_source(session, reuse_session_windows=True),
+            )
+    except (CatalogError, MarketDataError, ContractError, InfrastructureError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+
+
+@router.get("/data-system/maintenance")
+def data_system_maintenance(
+    request: Request, symbol: _ContractSymbol, contract: _PhysicalCode, month: _TradingMonth,
+    session: Session = Depends(get_db),
+) -> dict:
+    if getattr(request.state, "candidate_preview_as_of", None) is not None:
+        raise HTTPException(503, detail={"code": "MAINTENANCE_EVIDENCE_PREVIEW_UNAVAILABLE"})
+    try:
+        assert_not_retired(symbol)
+        with readonly_transaction(session, timeout_seconds=10):
+            build_market_data_service(session).catalog.contract_fact(symbol, contract)
+        return read_contract_maintenance(symbol, contract, date.fromisoformat(month + "-01"))
+    except (CatalogError, ProductRetiredError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+    except (OSError, ValueError):
+        raise HTTPException(503, detail={"code": "MAINTENANCE_EVIDENCE_UNAVAILABLE"}) from None
 
 
 @router.get("/product-directory", response_model=MarketProductDirectoryResponse)
