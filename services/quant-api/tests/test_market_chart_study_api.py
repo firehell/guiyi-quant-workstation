@@ -305,3 +305,73 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     revised = changed["preview"]["segment"]["features"]
     assert revised[-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(activity.bar.high) * 1.002)
     assert revised[-1] == active["features"][-1]
+
+
+def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview(client, monkeypatch, tmp_path):
+    step = timedelta(minutes=1)
+    start = END - 120 * step
+    day = start.date()
+    contract = "RB2605"
+    prices = [108.] * 20
+    for a, b in ((108, 90), (90, 101), (101, 90.2), (90.2, 99)):
+        prices.extend(a + (b-a)*i/8 for i in range(8))
+    prices.extend((100, 103, 103.2, 101.2, 103, 106))
+    bars = tuple(
+        CanonicalBar(start + i * step, day, close, close + 2, close - 2, close, Decimal(200-i), None, None)
+        for i, close in enumerate(map(lambda value: Decimal(str(value)), prices))
+    )
+    history, completed, preview_bar = bars[:54], bars[54:57], bars[57]
+    end = history[-1].bar_end
+    now = completed[-1].bar_end + timedelta(seconds=10)
+    client.app.state.display_as_of = now
+    page = MarketSeriesPageResult({}, history, (start, end), False, None, ())
+    rank = DominantContractSegmentSummary("rb", contract, day, day)
+    state = MarketReadState("rb", "contract", "1m", True, "TRADING", day, True, True, contract, end, {})
+
+    class Historical:
+        def __init__(self, session):
+            self.catalog = SimpleNamespace(canonical_root=tmp_path, session=session, partitions=lambda *_: ("test",))
+
+        def query_page_inclusive(self, _request):
+            return page
+
+        def query_page(self, _request, *, mapping_cache):
+            return page
+
+        def historical_metadata_evidence(self, **_scope):
+            return "metadata"
+
+        def dominant_segment_for_day(self, _symbol, _day):
+            return rank
+
+        def expected_contract_replay_endpoints(self, *, cutoff, after, **_scope):
+            return tuple((bar.bar_end, day) for bar in bars if after < bar.bar_end <= cutoff)
+
+    class DisplayReader:
+        def display_snapshot(self, _query, _end, _as_of):
+            activity = MarketActivity(contract, "test", preview_bar, now, now)
+            return MarketDisplaySnapshot(state, "realtime", day, contract, completed, MarketPreview(activity=activity))
+
+    monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
+    monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
+    scope = dict(symbol="rb", series_kind="contract", frequency="1m", profile="free", contract=contract,
+                 studies="classic_patterns")
+    response = client.get(PATH, params={**scope, "first": start.isoformat(), "last": end.isoformat(), "count": len(history)})
+    assert response.status_code == 200, response.json()
+    historical = response.json()
+    confirmed = next(event for event in historical["patterns"]["events"]
+                     if event["state"] == "CONFIRMED" and event["kind"] == "double_bottom")
+    assert confirmed["source"] == "canonical"
+    assert confirmed["available_at"] == confirmed["bar_end"]
+    params = {**scope, "canonical_end": end.isoformat(), "source_revision": historical["source_revision"],
+              "completed_through": completed[-1].bar_end.isoformat(), "include_preview": True}
+    response = client.get(TAIL_PATH, params=params)
+    assert response.status_code == 200, response.json()
+    live = response.json()
+    assert live["preview"] is None
+    events = [event for event in live["patterns"]["events"] if event["pattern_id"] == confirmed["pattern_id"]]
+    assert [event["state"] for event in events] == ["BREAKOUT", "RETEST"]
+    assert {event["source"] for event in events} == {"completed_live"}
+    assert all(datetime.fromisoformat(event["available_at"]) == now for event in events)
+    client.app.state.display_as_of = now + timedelta(seconds=5)
+    assert client.get(TAIL_PATH, params=params).json() == live

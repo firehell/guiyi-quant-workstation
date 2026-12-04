@@ -78,7 +78,7 @@ The initial Trend Feature Kernel SHALL organize the existing trend direction, EM
 
 ### Requirement: QC05 Public Price Action Kernel is bounded and causal
 
-The public pattern registry SHALL initially include Swing Pivot, Support/Resistance, Breakout/Breakdown and Retest/Pullback only. Every pattern that requires right-side confirmation MUST distinguish occurrence/pivot time, confirmation time and actual availability time. Retrospective visual backfill MUST NOT be exposed as a prospective signal or formal backtest fact.
+The public pattern registry SHALL include Swing Pivot, Support/Resistance, Breakout/Breakdown, Retest/Pullback and the versioned Classic Patterns factor. Every pattern that requires right-side confirmation MUST distinguish occurrence/pivot time, confirmation time and actual availability time. Retrospective visual backfill MUST NOT be exposed as a prospective signal or formal backtest fact.
 
 #### Scenario: A Swing Pivot requires right-side Bars
 
@@ -93,6 +93,15 @@ The public pattern registry SHALL initially include Swing Pivot, Support/Resista
 - **WHEN** it is returned to a chart
 - **THEN** its retrospective/repainting status and confirmation time are explicit
 - **AND** it remains ineligible for actions, alerts, backtests or live decisions unless a separate causal contract is approved.
+
+#### Scenario: A consumer evaluates classic price structures
+
+- **GIVEN** an ordered completed prefix of one physical contract and owner segment
+- **WHEN** a classic shape develops, confirms, breaks a known boundary, retests, or is invalidated
+- **THEN** Pattern Engine SHALL emit immutable, versioned structure events with stable pattern IDs, evidence, and separate occurrence, confirmation, and availability times
+- **AND** `classic_patterns` SHALL expose the per-Bar confirmed active, confirmed, breakout and retest counts by shape in the compute registry
+- **AND** FORMING and CANDIDATE SHALL remain observation states outside the confirmed factor counts
+- **AND** restoring a verified prefix or appending later input SHALL preserve the events already emitted for that prefix.
 
 ### Requirement: QC06 Strategy-specific kernels retain their formula authority
 

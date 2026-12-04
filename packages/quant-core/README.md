@@ -40,3 +40,11 @@ python -m guiyi_quant.compute.manifest
 python packages/quant-core/release.py install --record /absolute/build/release.json \
   --consumer-lock services/quant-api/quant-core-release.toml --python /absolute/environment/bin/python
 ```
+
+### Classic Patterns
+
+`guiyi_quant.compute.PatternEngine.replay(series, as_of=...)` returns point-aligned frames and immutable structure events for one physical owner segment. Use `PatternEngine(series.identity).advance(completed_bar)` for incremental consumption and replay the same verified prefix after a restart. Research and causal backtest callers can request `FeatureRequest("classic_patterns")` from `REGISTRY` for per-type active, confirmation, breakout and retest counts. Consumers making a decision at a timestamp must use events whose `available_at` is strictly earlier.
+
+The default swing requires six Bars on each side. Price comparisons use the last 15 available candle ranges and a 15-Bar simple true-range average. Geometry is searched over up to 120 Bars. Structures age out after 60 Bars without a geometry update, and a breakout can be retested on the next ten Bars. The chart uses the existing month anchor and prior prefix. Historical chart replay uses the completed endpoint as the availability convention. The completed live chart uses the time at which the API first verified the tail in its current process.
+
+The inherited scalar predicates come from [pt-lib at 0e6b590](https://github.com/tan-yang/pt-lib/tree/0e6b590240ab1dee2ce8627b27cfaca67942c3ad). The bundled license and change notice accompany the extracted code. The adapter supplies confirmed pivots and handles breakout state itself. Double tops and bottoms retain the upstream falling-volume test. The upstream triangle classifier evaluates the high/low sequences, and the channel predicate uses the upstream 30% slope-difference limit. The rectangle combines two confirmed touches on each side within the local range tolerance.

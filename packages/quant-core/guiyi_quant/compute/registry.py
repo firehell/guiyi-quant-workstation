@@ -22,6 +22,7 @@ from .contracts import (
     FeatureResult,
     InputField,
     ParameterValue,
+    SeriesIdentity,
     Status,
     hash_parameters,
 )
@@ -59,6 +60,7 @@ class CalculationInput:
     columns: Mapping[str, NDArray[np.float64]]
     quality_valid: NDArray[np.bool_]
     dependencies: tuple[FeatureResult, ...]
+    source: SeriesIdentity
 
 
 Calculation = Callable[
@@ -252,7 +254,9 @@ class ComputeRegistry:
                     (bar.quality_status == "VALID" for bar in bars), dtype=np.bool_, count=count,
                 )
                 quality_valid.setflags(write=False)
-            input_data = CalculationInput(bars, available_at, MappingProxyType(columns), quality_valid, dependencies)
+            input_data = CalculationInput(
+                bars, available_at, MappingProxyType(columns), quality_valid, dependencies, series.identity,
+            )
             points, markers = definition.calculate(input_data, parameters)
             if len(points) != count:
                 raise ValueError("FEATURE_RESULT_LENGTH_MISMATCH")

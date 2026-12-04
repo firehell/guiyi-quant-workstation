@@ -2,8 +2,9 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useDynamicRange } from '@/composables/useDynamicRange'
 
+import ClassicPatternsPanel from './ClassicPatternsPanel.vue'
 import NewowPublicPatternsPanel from '@/components/market/detail/newow/NewowPublicPatternsPanel.vue'
-import { buildNewowPatternGeometry, type PatternChoice } from '@/utils/newowPatternDisplay'
+import { buildNewowPatternGeometry, type PatternChoice, type PatternGeometry } from '@/utils/newowPatternDisplay'
 import type { NewowProductChartBar } from '@/components/market/detail/newow/newowProductChartPrimitives'
 import ChartBarFacts from '../ChartBarFacts.vue'
 import FreeChartStage from '@/components/market/detail/free/FreeChartStage.vue'
@@ -40,6 +41,9 @@ const emit = defineEmits<{
 const optionalEmaIndicators = ref<OptionalEmaIndicatorId[]>([...props.preferences.optionalEmaIndicators])
 const sourceIdentity = computed(() => [props.identity.seriesKind, props.identity.symbol, props.identity.contract ?? '', props.identity.frequency].join(':'))
 const showPatterns = ref(false)
+const patternMode = ref<"classic" | "newow">("classic")
+const classicPatternGeometry = shallowRef<PatternGeometry | null>(null)
+watch([showPatterns, patternMode, sourceIdentity], () => { classicPatternGeometry.value = null }, { flush: 'sync' })
 const patternSelection = shallowRef<PatternChoice | null>(null)
 const patternBars = computed<NewowProductChartBar[]>(() => props.bars.some(bar => !bar.physicalContract || !bar.trading_day) ? [] : props.bars.map(bar => ({
   ...bar, barEnd: bar.time, tradingDay: bar.trading_day ?? '',
@@ -50,6 +54,9 @@ const patternRevision = ref(0)
 watch(() => props.mutation, () => { patternRevision.value++ }, { deep: true, flush: 'sync' })
 const patternWindowKey = computed(() => JSON.stringify([sourceIdentity.value, patternRevision.value]))
 const patternGeometry = computed(() => {
+  if (showPatterns.value && patternMode.value === "classic") {
+    return !props.loading && !props.error ? classicPatternGeometry.value : null
+  }
   const choice = patternSelection.value
   if (!showPatterns.value || props.loading || props.error || !choice || choice.windowKey !== patternWindowKey.value) return null
   try { return buildNewowPatternGeometry(choice, props.identity.frequency) } catch { return null }
@@ -188,7 +195,13 @@ function loadEarlier() { void props.loadEarlier() }
         <span v-if="dynamicRange.error.value">{{ dynamicRange.error.value }} <button type="button" @click="dynamicRange.refresh">重试指标</button></span>
       </template>
     </p>
-    <NewowPublicPatternsPanel v-if="showPatterns" :bars="patternBars" :period="identity.frequency" :window-key="patternWindowKey" @select="patternSelection = $event" @preview="patternSelection = $event" @clear="patternSelection = null" />
+    <div v-if="showPatterns" class="free-workspace__indicators" role="group" aria-label="形态识别方式">
+      <button class="indicator-chip indicator-chip--patterns" :class="{ 'indicator-chip--active': patternMode === 'classic' }" type="button" :aria-pressed="patternMode === 'classic'" @click="patternMode = 'classic'">经典形态因子</button>
+      <button class="indicator-chip indicator-chip--patterns" :class="{ 'indicator-chip--active': patternMode === 'newow' }" type="button" :aria-pressed="patternMode === 'newow'" @click="patternMode = 'newow'">牛哇公开形态·回看</button>
+    </div>
+    <ClassicPatternsPanel v-if="showPatterns && patternMode === 'classic'" :key="sourceIdentity"
+      :identity="identity" :bars="bars" @geometry="classicPatternGeometry = $event" />
+    <NewowPublicPatternsPanel v-if="showPatterns && patternMode === 'newow'" :bars="patternBars" :period="identity.frequency" :window-key="patternWindowKey" @select="patternSelection = $event" @preview="patternSelection = $event" @clear="patternSelection = null" />
     <p v-if="identityWarning" class="free-workspace__hint" role="status">{{ identityWarning }}</p>
     <p v-if="showRangeDetector" class="free-workspace__hint" role="status">{{ rangeDetectorStatusText(rangeWarmup.status.value, rangeCount) }} 历史图形参考；加载更早数据可能修订箱体。</p>
     <p v-if="activeBar" class="free-workspace__hint" role="status">

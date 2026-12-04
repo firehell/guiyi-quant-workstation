@@ -46,7 +46,7 @@ class MarketBarsPageResponse(BaseModel):
     resolved_contract_segments: list[ContractSegmentOut]
 
 
-MarketChartStudyId = Literal["ema10", "ema21", "ema60", "boll", "macd", "bdma", "bd"]
+MarketChartStudyId = Literal["ema10", "ema21", "ema60", "boll", "macd", "bdma", "bd", "classic_patterns"]
 MarketChartStudyPointStatus = Literal["READY", "WARMING", "UNKNOWN", "INVALID", "ERROR"]
 
 
@@ -94,6 +94,53 @@ class MarketChartStudyPreviewOut(BaseModel):
 MarketChartStudyProfile = Literal["free", "htdy", "subing"]
 
 
+class MarketPatternPointOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    bar_end: datetime
+    trading_day: date
+    price: FiniteFloat
+    side: Literal["high", "low"]
+    volume: FiniteFloat
+    confirmation_bar_end: datetime | None
+    confirmed_at: datetime | None
+    available_at: datetime
+
+
+class MarketPatternBoundaryOut(BaseModel):
+    role: str
+    side: Literal["up", "down"]
+    start: MarketPatternPointOut
+    end_price: FiniteFloat
+    end_bar: datetime
+    end_trading_day: date
+
+
+class MarketPatternEventOut(BaseModel):
+    pattern_id: str
+    kind: str
+    state: Literal["FORMING", "CANDIDATE", "CONFIRMED", "BREAKOUT", "RETEST", "INVALID"]
+    reason: str
+    bar_end: datetime
+    confirmed_at: datetime
+    available_at: datetime
+    first_available_at: datetime
+    physical_contract: str
+    segment_id: str
+    source_revision: str
+    source: Literal["canonical", "completed_live"]
+    points: list[MarketPatternPointOut]
+    boundaries: list[MarketPatternBoundaryOut]
+    boundary_role: str | None
+
+
+class MarketPatternDisplayOut(BaseModel):
+    formula_version: str
+    backend_version: str
+    parameters_hash: str
+    status: MarketChartStudyPointStatus
+    events: list[MarketPatternEventOut]
+
+
 class MarketChartStudyDisplayOut(BaseModel):
     schema_version: Literal["guiyi_market_chart_studies_v1"] = "guiyi_market_chart_studies_v1"
     result_schema_version: Literal["guiyi_feature_result_v1"] = "guiyi_feature_result_v1"
@@ -107,6 +154,7 @@ class MarketChartStudyDisplayOut(BaseModel):
     segments: list[MarketChartStudySegmentOut]
     preview: MarketChartStudyPreviewOut | None = None
     tail_unavailable_reason: str | None = None
+    patterns: MarketPatternDisplayOut | None = Field(None, exclude_if=lambda value: value is None)
 
 
 class MarketProgressResponse(BaseModel):
