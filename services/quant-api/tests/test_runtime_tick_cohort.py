@@ -1,6 +1,7 @@
 """Exercise the V2-specific shape, failure direction and immutable Redis frontier."""
+from contextlib import nullcontext
 from dataclasses import asdict, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 import json
 import os
@@ -17,6 +18,65 @@ from app.runtime_bindings import BindingRegistry
 from app.runtime_cohort import CohortError, apply_cohort, freeze_cohort
 from app.runtime_market_scope_cutover import _retained_subscription_key
 from tests.test_runtime_cohort import Host
+
+
+@pytest.mark.parametrize(("phase", "offset", "same_day", "phase_day", "next_day", "expected_error"), [
+    ("break", 900, True, "registered", "registered", None),
+    ("closed", 900, True, None, "registered", None),
+    ("break", 900, False, "registered", "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("break", 900, True, None, "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("trading", 900, True, "registered", "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("break", 60, True, "registered", "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("break", 6540, True, "registered", "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("break", 900, True, "other", "registered", "TICK_COHORT_QUIET_WINDOW_REQUIRED"),
+    ("break", 900, True, "registered", "other", "TICK_COHORT_TRADING_DAY_WOULD_CHANGE"),
+])
+def test_tick_session_proof_preserves_authority_during_midday_rest(
+    monkeypatch, phase, offset, same_day, phase_day, next_day, expected_error,
+):
+    day = date(2026, 12, 4)
+    dates = {"registered": day, "other": date(2026, 12, 7), None: None}
+    close = datetime(2026, 12, 4, 3, 30, tzinfo=UTC)
+    upcoming = close + timedelta(hours=2)
+    now = close + timedelta(seconds=offset)
+    finished = SimpleNamespace(start=close - timedelta(hours=1), end=close)
+    next_window = SimpleNamespace(start=upcoming, end=upcoming + timedelta(hours=1))
+    windows = (finished, next_window)
+    products = tuple(f"product-{index}" for index in range(57))
+    present_phase = SimpleNamespace(
+        phase=tick.MarketPhase[phase.upper()],
+        current_session=finished if phase == "trading" else None,
+        next_session_start=upcoming,
+        trading_day=dates[phase_day],
+    )
+    next_phase = SimpleNamespace(phase=tick.MarketPhase.TRADING, trading_day=dates[next_day])
+    catalog = SimpleNamespace(exchange_for_symbol=lambda _: "exchange")
+    market = SimpleNamespace(dominant_segment_for_day=lambda *args: SimpleNamespace(contract="X2601"))
+    host = SimpleNamespace(
+        settings=lambda: ({"REDIS_URL": "fixture"}, None),
+        now=lambda: now,
+        _catalog_session=lambda _: nullcontext((object(), object())),
+    )
+    monkeypatch.setattr(tick, "_redis", lambda _: nullcontext(object()))
+    monkeypatch.setattr(tick, "ObservationStream", lambda *a, **k: SimpleNamespace(registered_day=lambda _: day))
+    monkeypatch.setattr(tick, "load_operational_products", lambda: products)
+    monkeypatch.setattr(tick, "MarketPhaseResolver", lambda _: SimpleNamespace(
+        resolve=lambda symbol, at: next_phase if at == upcoming else present_phase,
+    ))
+    monkeypatch.setattr(tick, "MarketCatalog", lambda *a: catalog)
+    monkeypatch.setattr(tick, "MarketDataService", lambda *a: market)
+    monkeypatch.setattr(tick, "CanonicalMonthlyStore", lambda _: object())
+    monkeypatch.setattr(tick, "catalog_day_ready", lambda *a: True)
+    monkeypatch.setattr(tick, "catalog_day_fingerprint", lambda *a: "catalog")
+    monkeypatch.setattr(tick, "session_windows_for_trading_day", lambda *a, **k: windows)
+    if expected_error:
+        with pytest.raises(CohortError, match=expected_error):
+            tick.TickCohortHost._session_proof(host, same_day=same_day)
+    else:
+        proof = tick.TickCohortHost._session_proof(host, same_day=same_day)
+        assert proof["day"] == day.isoformat()
+        assert set(proof["subscriptions"]) == set(products)
+        assert proof["next_session"] == upcoming.isoformat()
 
 
 class TickHost(Host):
