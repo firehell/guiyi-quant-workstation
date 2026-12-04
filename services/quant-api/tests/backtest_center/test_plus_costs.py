@@ -369,12 +369,12 @@ def test_historical_red_date_costs_keep_the_special_market_and_daily_opening_lim
         plus_costs.DatedCosts.load(None, "CJ2409", (date(2024, 7, 26),), signal_frequency=frequency)
 
 
-@pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today"), [
-    ("J2701", "500", 500, "0.00014"),
-    ("JM2701", "1000", 2000, "0.0001"),
+@pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today", "through"), [
+    ("J2701", "500", 500, "0.00014", date(2026, 12, 2)),
+    ("JM2701", "1000", 2000, "0.0001", date(2026, 12, 1)),
 ])
 def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today_fee(
-    contract, market_max, daily_open, close_today,
+    contract, market_max, daily_open, close_today, through,
 ):
     day = date(2026, 12, 1)
     costs = plus_costs.DatedCosts.load(None, contract, (day,))
@@ -384,8 +384,27 @@ def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today
     assert row["exchange_market_order_max_quantity"] == market_max
     orders = json.loads(costs.path.read_bytes())["evidence"]["dce_market_order_quantity"]
     assert orders["separate_daily_opening_limit"] == daily_open
+    assert through in plus_costs.DatedCosts.load(None, contract, (through,)).rows
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
-        plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 2),))
+        plus_costs.DatedCosts.load(None, contract, (date(2026, 12, through.day + 1),))
+
+
+def test_coke_admission_respects_historical_daily_open_limit():
+    before = date(2026, 6, 11)
+    after = date(2026, 6, 12)
+    costs = plus_costs.DatedCosts.load(None, "J2609", (before, after), signal_frequency="15m")
+    assert [Decimal(costs.rows[day]["max_order_quantity"]) for day in (before, after)] == [50, 500]
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(None, "J2609", (before,), signal_frequency="5m")
+
+
+def test_palm_warmup_does_not_apply_changed_margin_before_settlement():
+    boundary = date(2023, 4, 12)
+    successor = date(2023, 4, 13)
+    costs = plus_costs.DatedCosts.load(None, "P2309", (boundary, successor), signal_frequency="60m")
+    assert Decimal(costs.rows[boundary]["long_margin_ratio"]) == Decimal("0.12")
+    assert costs.settlement_long_margin(boundary) == Decimal("0.08")
+    assert Decimal(costs.rows[successor]["long_margin_ratio"]) == Decimal("0.08")
 
 
 def test_iron_timeline_preserves_both_dated_opening_limits_and_december_coverage():
