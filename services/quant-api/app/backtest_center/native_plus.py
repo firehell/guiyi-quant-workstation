@@ -249,6 +249,16 @@ def _input_identity(packet: InputSlice, costs: DatedCosts, signal_publications=(
     return digest(identity)
 
 
+def instrument_identity(ins, product: str) -> str:
+    spec = GUIDED_PRODUCTS[product]
+    return digest({
+        "contract": ins.order_book_id, "exchange": ins.exchange, "listed": ins.listed_date.isoformat(),
+        "expiry": ins.de_listed_date.isoformat(), "tick": text(spec.tick), "multiplier": spec.multiplier,
+        "trading_hours": [[w.start.isoformat(), w.end.isoformat()] for w in ins.trading_hours],
+        **({"tick_policy_version": TICK_POLICY} if product in CHANGES else {}),
+    })
+
+
 class CheckedRun:
     def checked(self, callback):
         def invoke(*args):
@@ -291,6 +301,7 @@ class NativeRun(CheckedRun):
         self.legacy_weekly_signal_proofs: list[dict] = []
         self.signal_through = signal_through or config.end
         initial_session = next(session for session in packet.sessions if session.day >= config.start)
+        self.signal_warmup = ()
         if self.publication_signals:
             if continuation is not None:
                 raise BacktestError("BACKTEST_INCREMENTAL_SIGNAL_PERIOD_UNSUPPORTED")
@@ -383,12 +394,7 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
         bind_native_tick(env, ins, self.config.product, "PLUS_NATIVE_CONTRACT_SPEC_UNVERIFIED")
         self.multiplier = int(multiplier)
-        self.instrument_identity = digest({
-            "contract": self.contract, "exchange": ins.exchange, "listed": ins.listed_date.isoformat(),
-            "expiry": ins.de_listed_date.isoformat(), "tick": text(spec.tick), "multiplier": self.multiplier,
-            "trading_hours": [[w.start.isoformat(), w.end.isoformat()] for w in ins.trading_hours],
-            **({"tick_policy_version": TICK_POLICY} if self.config.product in CHANGES else {}),
-        })
+        self.instrument_identity = instrument_identity(ins, self.config.product)
         if self.continuation is not None and self.continuation.checkpoint.get("instrument") != self.instrument_identity:
             raise BacktestError("BACKTEST_INCREMENTAL_PREFIX_CHANGED")
         self.instrument = ins

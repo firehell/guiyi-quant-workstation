@@ -4,7 +4,13 @@ from bisect import bisect_left
 from datetime import date, datetime, timedelta
 
 from .native_products import physical_contract
+from .incremental import TIMELINE_VERSION
 from .rollover_identity import product_policy
+
+
+def crosses_main_contracts(snapshot: dict) -> bool:
+    segments = snapshot.get("contract_segments")
+    return len(segments) > 1 if isinstance(segments, list) else bool(snapshot.get("rollover_policy"))
 
 
 def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
@@ -19,9 +25,10 @@ def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
 
     contracts, segments = snapshot.get("physical_contracts"), snapshot.get("contract_segments")
     product = config["product"]
+    minimum = 1 if snapshot.get("continuation_policy") == TIMELINE_VERSION else 2
     if (snapshot.get("rollover_policy") != product_policy(product) or config["contract_selection"] != "physical"
-            or not isinstance(contracts, list) or len(contracts) < 2
-            or not isinstance(segments, list) or len(segments) < 2
+            or not isinstance(contracts, list) or len(contracts) < minimum
+            or not isinstance(segments, list) or len(segments) < minimum
             or snapshot.get("physical_contract") != config["contract"] or contracts[0] != config["contract"]):
         raise ValueError("RUN_CHART_EVIDENCE_MISMATCH")
     previous_end, previous_contract = "", None

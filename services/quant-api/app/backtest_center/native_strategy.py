@@ -49,6 +49,35 @@ class MainRisePrefix:
     eligible_started: bool = False
 
 
+def encode_strategy_state(state):
+    from guiyi_quant.newow.decision_checkpoint import encode_decision_checkpoint
+    from guiyi_quant.reference_trading.strategy_checkpoint import _wire
+
+    if isinstance(state, MainRisePrefix):
+        return {"replay": _wire(state.replay), "binding": list(state.binding),
+                "through": _wire(state.through), "available": _wire(state.available_through),
+                "eligible": state.eligible_started}
+    return encode_decision_checkpoint(state)
+
+
+def decode_strategy_state(raw):
+    from guiyi_quant.newow.decision_checkpoint import decode_decision_checkpoint
+    from guiyi_quant.newow.product_contracts import ProductFrequency
+    from guiyi_quant.newow.product_identity import InputQualityPolicy
+    from guiyi_quant.reference_trading.strategy_checkpoint import _restore
+
+    if isinstance(raw, str):
+        return decode_decision_checkpoint(raw)
+    replay = _restore(raw["replay"])
+    if not isinstance(replay, ProductReplayState) or type(raw["eligible"]) is not bool:
+        raise ValueError("Invalid main rise prefix")
+    binding = ()
+    if raw["binding"]:
+        scope, revision, product, frequency, data_revision, quality = raw["binding"]
+        binding = (scope, revision, product, ProductFrequency(frequency), data_revision, InputQualityPolicy(quality))
+    return MainRisePrefix(replay, binding, _restore(raw["through"]), _restore(raw["available"]), raw["eligible"])
+
+
 @dataclass(frozen=True, slots=True)
 class MainRiseDecision:
     decision_id: str

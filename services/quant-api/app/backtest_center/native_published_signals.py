@@ -25,6 +25,7 @@ from app.market_data.market_data_service import MarketDataError
 from app.market_data.storage import StorageError
 
 from .codec import digest
+from . import sc_weekly_warmup
 from .native_signal_bars import (
     PUBLISHED_DAILY_TRADE_RANGE_WARMUP_POLICY,
     PUBLISHED_FREQUENCIES,
@@ -504,11 +505,31 @@ def _warmup_proofs(market, dataset, periods, bars, before, readbacks, joint):
             candidates.append((record, PUBLISHED_JOINT_MAINTENANCE_WARMUP_POLICY, None))
         else:
             candidates.append((record, PUBLISHED_JOINT_WARMUP_POLICY, partition))
+    proofs = {}
+    if dataset.as_tuple() == ("contract", "sc", sc_weekly_warmup.CONTRACT, "1w"):
+        observed, receipt, archived, _ = sc_weekly_warmup.archive()
+        bound = datetime.fromisoformat(observed)
+        if bound < before:
+            partitions = {
+                (item.year, item.month): match[1]
+                for item in market.catalog.all_partitions(dataset)
+                if (match := re.fullmatch(r"part\.([0-9a-f]{64})\.parquet", item.file_path.name))
+            }
+            for day, days in periods.items():
+                item = archived.get(day.isoformat())
+                source = canonical_bar_source_sha256(bars[day])
+                partition = partitions.get((day.year, day.month), "")
+                if (item and source == item["bar_source_sha256"] and bars[day].bar_end < bound and partition):
+                    proofs[day] = PublishedSignalBar(
+                        bars[day], bound, receipt, sc_weekly_warmup.ARCHIVE_SHA256, partition, source, days,
+                        proof_scope=sc_weekly_warmup.SCOPE,
+                    )
     months = defaultdict(dict)
     for day, days in periods.items():
+        if day in proofs:
+            continue
         bar = bars[day]
         months[day.year, day.month][day] = (bar, days, canonical_bar_source_sha256(bar))
-    proofs = {}
     for (year, month), unmatched in months.items():
         month_key = date(year, month, 1)
         for (receipt, publications, bound, archive), scope, required_partition in candidates:

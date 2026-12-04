@@ -10,13 +10,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .errors import BacktestError
-from . import ec_transition
+from . import ec_transition, sc_weekly_warmup
 from .execution_ticks import CHANGES, execution_tick
 from .plus_costs import RESEARCH_PROFILE
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
 from .verified_physical_close import (
-    CARRY_SHA256, DELIVERY_SHA256, confirmed_delivery_settlement, confirmed_physical_close, confirmed_zero_carry,
+    CARRY_SHA256, DELIVERY_SHA256, POST_SESSION_SHA256, confirmed_delivery_settlement, confirmed_physical_close,
+    confirmed_post_session_report, confirmed_zero_carry,
 )
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -70,7 +71,7 @@ class NativeConfig:
         return self.contract[:-4].lower()
 
     @classmethod
-    def from_effective(cls, raw: dict) -> NativeConfig:
+    def from_effective(cls, raw: dict, *, logical: bool = False) -> NativeConfig:
         contract = raw["contract"]
         dates = tuple(date.fromisoformat(raw[name]) for name in ("warmup_start", "start", "end"))
         parameters = raw["parameters"]
@@ -78,7 +79,7 @@ class NativeConfig:
         if (
             not physical_contract(raw.get("product", contract[:-4].lower()), contract)
             or not dates[0] < dates[1] <= dates[2]
-            or not supported_history_window(*dates, raw["signal_frequency"])
+            or (not logical and not supported_history_window(*dates, raw["signal_frequency"]))
             or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(raw["strategy_id"]).selects(raw["signal_frequency"]) or raw["execution_frequency"] != "1m"
             or raw["rollover_policy"] != "interrupt" or raw["benchmark"] != "cash"
@@ -131,6 +132,7 @@ class Day:
     intraday_margin_reference: Decimal | None = None
     verified_carry_price: Decimal | None = None
     delivery_settlement: bool = False
+    weekly_warmup_prices: tuple[Decimal, Decimal, Decimal, Decimal] | None = None
 
     @property
     def pre_settlement_close(self) -> Decimal:
@@ -297,7 +299,12 @@ def _minute(expected: datetime, session: Session, row, daily: Day, carry: Decima
 
 
 def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minute_rows, *,
-                        contract=None, carry: Decimal | None = None, delivery=None) -> str | None:
+                        contract=None, carry: Decimal | None = None, delivery=None, post_session=None) -> str | None:
+    if post_session is not None:
+        if (delivery is not None or last_minute_close != Decimal(post_session["physical_mark"])
+                or daily.last_close != daily.settlement or daily.settlement != Decimal(post_session["daily_settlement"])):
+            raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+        return POST_SESSION_SHA256
     if delivery is not None:
         if last_minute_close != Decimal(delivery["physical_mark"]) or daily.settlement != Decimal(delivery["delivery_settlement"]):
             raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
@@ -322,6 +329,56 @@ def _verify_dated_close(last_minute_close: Decimal, daily: Day, daily_row, minut
     return None
 
 
+def _sc_weekly_warmup_prices(daily: Day, row, minutes):
+    volume = _volume(row["volume"])
+    turnover = finite(row["total_turnover"])
+    if (volume != sum(_volume(item["volume"]) for item in minutes)
+            or turnover != sum(finite(item["total_turnover"]) for item in minutes)
+            or _volume(row["open_interest"]) != _volume(minutes[-1]["open_interest"])):
+        raise BacktestError("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH")
+    if not volume:
+        # The physical minute close and any carry have already been verified.
+        quote = finite(minutes[-1]["close"], positive=True)
+        if (turnover or daily.last_close != daily.settlement
+                or any(finite(item[key], positive=True) != quote
+                       for item in minutes for key in ("open", "high", "low", "close"))):
+            raise BacktestError("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH")
+        return (daily.settlement,) * 4
+    prices = tuple(finite(row[key], positive=True) for key in ("open", "high", "low", "close"))
+    trades = [item for item in minutes if _volume(item["volume"]) > 0]
+    if prices != (finite(trades[0]["open"], positive=True), max(finite(item["high"]) for item in trades),
+                  min(finite(item["low"]) for item in trades), finite(trades[-1]["close"], positive=True)):
+        raise BacktestError("PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH")
+    return prices
+
+
+def _sc_weekly_warmup_days(config: NativeConfig, sessions: dict) -> frozenset[date]:
+    if config.contract != sc_weekly_warmup.CONTRACT or config.signal_frequency != "1w":
+        return frozenset()
+    scoped = [item for item in config.signal_publications if item.get("proof_scope") == sc_weekly_warmup.SCOPE]
+    if not scoped:
+        return frozenset()
+    observed, receipt, weeks, _ = sc_weekly_warmup.archive()
+    try:
+        first_open = next(windows[0].start for day, windows in sessions.items() if day >= config.start)
+        if datetime.fromisoformat(observed) >= first_open:
+            raise ValueError
+        days = set()
+        for item in scoped:
+            week = item["bar"]["trading_day"]
+            children = tuple(date.fromisoformat(value) for value in item["trading_days"])
+            if (item["available_at"] != observed or item["receipt"] != receipt
+                    or item["archive_sha256"] != sc_weekly_warmup.ARCHIVE_SHA256
+                    or item["source_sha256"] != weeks[week]["bar_source_sha256"]
+                    or not children or children[-1].isoformat() != week
+                    or any(day >= config.start or day not in sessions for day in children)):
+                raise ValueError
+            days.update(children)
+    except (IndexError, KeyError, StopIteration, TypeError, ValueError):
+        raise BacktestError("PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID") from None
+    return frozenset(days)
+
+
 def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
     compatibility = engine_versions()
     try:
@@ -344,6 +401,7 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
         windows = session_windows(config.contract)
         sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
+        weekly_warmup_days = _sc_weekly_warmup_days(config, sessions_by_day)
         days = {}
         minutes = {}
         selection_hash = sha256()
@@ -385,7 +443,14 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 if len(coverage) != len(rows):
                     raise BacktestError("PLUS_EXECUTION_MINUTE_COVERAGE_MISSING")
                 carry = confirmed_zero_carry(config.contract, daily_fact, daily_record, rows)
+                carry_sha256 = CARRY_SHA256
+                if carry is None and day in weekly_warmup_days:
+                    carry = sc_weekly_warmup.confirmed_carry(config.contract, day, daily_record, rows)
+                    carry_sha256 = sc_weekly_warmup.ARCHIVE_SHA256
+                post_session = confirmed_post_session_report(config.contract, day, daily_record, rows)
                 settlement_rows = frozenset() if delivery is None else frozenset(delivery["excluded_settlement_rows"])
+                if post_session is not None:
+                    settlement_rows |= {post_session["last_minute"]}
                 tick = execution_tick(config.product, day)
                 for (session, stamp), row in zip(coverage, rows, strict=True):
                     minute = _minute(stamp, session, row, daily_fact, carry,
@@ -396,9 +461,13 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                 final_minute_close = minutes[sessions[-1].end].close
                 physical_close = _verify_dated_close(
                     final_minute_close, daily_fact, daily_record, rows, contract=config.contract, carry=carry,
-                    delivery=delivery,
+                    delivery=delivery, post_session=post_session,
                 )
-                days[day] = replace(daily_fact, minute_close=final_minute_close, verified_carry_price=carry)
+                weekly_prices = None
+                if day in weekly_warmup_days:
+                    weekly_prices = _sc_weekly_warmup_prices(daily_fact, daily_record, rows)
+                days[day] = replace(daily_fact, minute_close=final_minute_close,
+                                    verified_carry_price=carry, weekly_warmup_prices=weekly_prices)
                 selection_hash.update(daily_record.tobytes())
                 selection_hash.update(rows.tobytes())
                 prefix.update(day.isoformat().encode())
@@ -406,8 +475,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                     selection_hash.update(physical_close.encode())
                     prefix.update(physical_close.encode())
                 if carry is not None:
-                    selection_hash.update(CARRY_SHA256.encode())
-                    prefix.update(CARRY_SHA256.encode())
+                    selection_hash.update(carry_sha256.encode())
+                    prefix.update(carry_sha256.encode())
                 if bridge := ec_transition.identity(config.contract, day):
                     auxiliary = (bridge["policy"] + bridge["official_daily_sha256"]
                                  + bridge["observed_and_economic_values_sha256"]).encode()

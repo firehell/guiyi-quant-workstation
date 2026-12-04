@@ -1,18 +1,23 @@
 from dataclasses import replace
 from datetime import date, datetime, time
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from app.backtest_center.errors import BacktestError
-from app.backtest_center import native_plus
+from app.backtest_center import native_plus, verified_physical_close
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate
 from app.backtest_center.plus_inputs import (
-    Day, Minute, NativeConfig, Session, SHANGHAI, _cash_day, _minute, _sessions, native_trading_hours, session_windows,
+    Day, Minute, NativeConfig, Session, SHANGHAI, _cash_day, _minute, _sessions, _verify_dated_close,
+    native_trading_hours, session_windows,
 )
 from app.backtest_center.plus_reconcile import AccountWitness, candidate_quote, raw_money, trade_amounts
+from app.backtest_center.verified_physical_close import (
+    POST_SESSION_ARTIFACT, POST_SESSION_SHA256, _proofs, confirmed_post_session_report,
+)
 from guiyi_quant.newow.decision_adapter import ExecutionContext, MarketSource, V2Strategy, seed_decision_state, step_completed
 from guiyi_quant.newow.product_adapters import build_product_identity, replay_strategy
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar
@@ -62,6 +67,68 @@ def test_verified_delivery_notional_is_separate_from_matching_volume():
     assert market.native_volume == 3 and market.close == DEC("2500") and daily.settlement == DEC("2810")
     for buying in (False, True):
         assert candidate_quote(market, daily, DEC(1), 0, buying=buying)[1] == "FIRST_CANDIDATE_ZERO_VOLUME"
+
+
+def test_post_session_report_preserves_the_regular_close_without_weakening_daily_limits():
+    day = date(2023, 7, 14)
+    with pytest.raises(BacktestError, match="PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID"):
+        changed = SimpleNamespace(tobytes=lambda: b"changed")
+        confirmed_post_session_report("A2307", day, changed, changed)
+
+    row = {key: "5273" for key in ("settlement", "prev_settlement", "close")}
+    row.update(limit_down="5000", limit_up="5500")
+    daily = _cash_day(day, row)
+    proof = {"physical_mark": "5174", "daily_settlement": "5273"}
+    assert _verify_dated_close(DEC("5174"), daily, row, [], post_session=proof) == POST_SESSION_SHA256
+    with pytest.raises(BacktestError, match="PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID"):
+        _verify_dated_close(DEC("5173"), daily, row, [], post_session=proof)
+    with pytest.raises(BacktestError, match="PLUS_DAILY_TRADING_FACTS_INVALID"):
+        _cash_day(day, {**row, "limit_up": "5200"})
+
+
+def test_c2401_post_session_report_retains_fifty_in_session_lots(monkeypatch):
+    day = date(2024, 1, 15)
+    sessions = _sessions(day, date(2024, 1, 12), session_windows("C2401"))
+    key = ("C2401", day.isoformat())
+    proof = dict(_proofs(POST_SESSION_ARTIFACT, POST_SESSION_SHA256, "reviewed_post_session_reported_volume_v1")[key])
+
+    class NativeRow(dict):
+        def tobytes(self):
+            return repr(self).encode()
+
+    class NativeMinutes(tuple):
+        def tobytes(self):
+            return repr(self).encode()
+
+    common = dict(trading_date=20240115, open=2335, high=2335, low=2335, close=2335, open_interest=0)
+    rows = NativeMinutes((
+        dict(common, datetime=20240115090200, volume=40, total_turnover=934000),
+        dict(common, datetime=20240115091600, volume=10, total_turnover=233500),
+        dict(common, datetime=20240115150000, volume=950, total_turnover=22828500),
+    ))
+    daily_row = NativeRow(limit_up=2475, limit_down=2195, settlement=2403, prev_settlement=2335, close=2403,
+                          volume=1000, total_turnover=23996000)
+    proof.update(native_daily_row_sha256=sha256(daily_row.tobytes()).hexdigest(),
+                 physical_minutes_sha256=sha256(rows.tobytes()).hexdigest())
+    monkeypatch.setattr(verified_physical_close, "_proofs", lambda *_: {key: proof})
+    verified = confirmed_post_session_report("C2401", day, daily_row, rows)
+    assert verified is not None
+
+    daily = _cash_day(day, daily_row)
+    projected = [
+        _minute(at, session, row, daily, settlement_only=row["datetime"] == verified["last_minute"])
+        for at, session, row in zip((clock(day, 9, 2), clock(day, 9, 16), clock(day, 15)),
+                                    (sessions[-3], sessions[-3], sessions[-1]), rows, strict=True)
+    ]
+    assert [minute.volume for minute in projected] == [40, 10, 0]
+    assert sum(minute.turnover for minute in projected) == DEC("1167500")
+    final = projected[-1]
+    assert final.native_volume == 950 and final.close == DEC("2335")
+    assert final.open_interest is None
+    assert candidate_quote(final, daily, DEC(1), 0, buying=True)[1] == "FIRST_CANDIDATE_ZERO_VOLUME"
+    proof["session_volume"] = 51
+    with pytest.raises(BacktestError, match="PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID"):
+        confirmed_post_session_report("C2401", day, daily_row, rows)
 
 
 def test_first_clock_and_holiday_coverage_fail_closed():

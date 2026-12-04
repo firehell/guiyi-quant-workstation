@@ -70,3 +70,71 @@ def test_comparison_rejects_hidden_cost_and_execution_parameter_changes():
     right = {**left, "comparison_identity": {"commission_multiplier": "2", "slippage_ticks": 1}}
     result = comparison_differences(left, right)
     assert {"commission_multiplier", "slippage_ticks", "execution_frequency"} <= set(result)
+
+
+def test_build_alignment_uses_one_exact_contract_per_period_and_keeps_exclusions():
+    from copy import deepcopy
+    from datetime import date, datetime, timedelta
+    from app.research_center.trend_alignment import classify
+
+    day = date(2026, 1, 9)
+    end = datetime.fromisoformat("2026-01-09T15:00:00+08:00")
+    build = {"action":"BUILD", "signal_id":"build", "signal_available_at":"2026-01-12T10:00:00+08:00",
+             "contract":"FU2603", "trading_day":"2026-01-12"}
+    fill = {"position_effect":"OPEN", "native_trade_id":"fill", "signal_id":"build",
+            "modeled_fill_at":"2026-01-12T10:01:00+08:00", "contract":"FU2603"}
+    trade = {"status":"CLOSED", "trade_id":"t", "native_entry_id":"fill", "entry_signal_id":"build",
+             "contract":"FU2603", "fees":"3", "net_pnl":"-5"}
+    pub = {"config":{"contract":"FU2603"}, "trades":[trade], "report":{"attempts":[build], "native_fills":[fill]}}
+    frame = dict(contract="FU2603", availability="ready", state="HOLD", source_hash="a"*64,
+                 bar_end=end.isoformat(), archive_observed_at=(end + timedelta(minutes=1)).isoformat())
+    period = [dict(frame, contract="FU2605"), frame]
+    def analyze(weekly, cost=True):
+        indexed = {freq:{day.isoformat(): rows} for freq, rows in (("1d", period), ("1w", weekly))}
+        analysis = {"source":{"cost_revision":"cost" if cost else None}, "samples":[], "trades":{"closed":1}}
+        classify(deepcopy(pub), analysis, lambda freq, day, at: indexed[freq].get(day.isoformat(), []), lambda *_:{f:(day, end + timedelta(microseconds=1)) for f in indexed})
+        return analysis
+    actual = analyze(period)
+    assert actual["alignment"]["aligned_losses"] == ["t"]
+    assert analyze([dict(frame, archive_observed_at=build["signal_available_at"])])["samples"][0]["reasons"] == [
+        "1w_AS_OF_REVISION_UNVERIFIED"]
+    assert actual["samples"][0]["features"]["1w"]["contract"] == "FU2603"
+    for weekly, cost, reason in ((None, True, "1w_AS_OF_REVISION_UNVERIFIED"),
+                                 ([], True, "1w_FEATURE_UNVERIFIED"), (period[:1], True, "1w_CONTRACT_MISMATCH"),
+                                 (period+[frame], True, "1w_FEATURE_UNVERIFIED"), (period, False, "COST_UNVERIFIED")):
+        excluded = analyze(weekly, cost)
+        assert excluded["alignment"]["excluded"] == 1
+        assert excluded["samples"][0]["reasons"] == [reason]
+
+
+def test_alignment_experiment_preserves_the_strategy_and_requires_a_separate_holdout(tmp_path):
+    from app.backtest_center.contracts import RunConfig
+    from app.backtest_center.experiments import create_experiment
+    from app.backtest_center.store import RunStore
+    from app.research_center.advanced import alignment_request, alignment_member_origin, run_binding
+    from app.research_center.inputs import publication_identity, ResearchError
+
+    base = RunConfig.model_validate(dict(product="fu", contract="FU2603", warmup_start="2025-12-22",
+                                         start="2026-01-06", end="2026-01-23", initial_capital="100000"))
+    snapshot = {"input_sha256": "input", "data_revision": "revision", "code_sha256": "code", "cost_rows_sha256": "cost"}
+    native = {"run_id": "base", "config": base.model_dump(mode="json"), "snapshot": snapshot, "result_digest": "source"}
+    path = tmp_path / "research.sqlite"
+    source = {"run_id": "base", "cost_revision": "cost", "digest": "source", "run_binding": run_binding(path, native),
+              "publication_identity": publication_identity(native)}
+    groups = {"alignment_long": {"closed": 2}, "alignment_other": {"closed": 1}}
+    alignment = {"method": "newow_build_completed_dw_long_v3", "groups": groups}
+    task = {"id": "research", "result_digest": "analysis", "result": {"source": source, "alignment": alignment}}
+    holdout = (date(2026,1,26), date(2026,1,30))
+    plan = alignment_request(task, native, *holdout, "confirmed")
+    store = RunStore(path)
+    experiment = create_experiment(store, plan)
+    assert create_experiment(store, plan)["experiment_id"] == experiment["experiment_id"]
+    assert experiment["definition"]["configs"] == [native["config"]]
+    assert experiment["definition"]["research_origin"]["run_budget"] == 2
+    with pytest.raises(ResearchError, match="HOLDOUT_OVERLAPS"):
+        alignment_request(task, native, date(2026,1,23), holdout[1], "invalid")
+    with pytest.raises(ResearchError, match="MEMBER_UNVERIFIED"):
+        alignment_member_origin(task, native, experiment)
+    groups.pop("alignment_long")
+    with pytest.raises(ResearchError, match="COHORTS_INSUFFICIENT"):
+        alignment_request(task, native, *holdout, "invalid")

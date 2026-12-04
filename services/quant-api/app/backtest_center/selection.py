@@ -44,6 +44,7 @@ from .native_strategy import strategy_for
 from .provenance import signal_authority_digest
 from .rank1_replay import REPLAY_POLICY, read_approved_reconstructions
 from .rollover_identity import product_policy
+from .incremental import TIMELINE_VERSION
 
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 GUIDED_CAPITAL_POLICY = "guided_one_lot_research_capital_v1"
@@ -82,6 +83,15 @@ class SelectionPlan:
     rank1_proof: tuple[dict, ...] = ()
     rollover_legs: tuple[RunConfig, ...] = ()
     signal_publications: tuple[tuple[dict, ...], ...] = ()
+    checkpointed: bool = False
+
+    @property
+    def native_legs(self) -> tuple[RunConfig, ...]:
+        if self.rollover_legs:
+            return self.rollover_legs
+        if self.checkpointed:
+            return (self.config.model_copy(update={"start": date.fromisoformat(self.segments[0]["start"])}),)
+        return (self.config,)
 
     def with_capital_policy(self, policy: str | None) -> "SelectionPlan":
         capital = _guided_capital(self.config.product, policy)
@@ -192,14 +202,14 @@ def _validate_replay_chain(market, product, replay, day, first_open, rows, verif
     return True
 
 
-def _check_selection(selection: BacktestSelection) -> None:
+def _check_selection(selection: BacktestSelection, *, checkpointed: bool = False) -> None:
     if (not selection.strategy_id.startswith("newow_") or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)):
         raise SelectionBlocked("STRATEGY_COMBINATION_UNVERIFIED")
     if not date(2000, 1, 1) < selection.start <= selection.end:
         raise SelectionBlocked("BACKTEST_WINDOW_INVALID")
-    if (selection.end - selection.start).days >= 730:
+    if not checkpointed and (selection.end - selection.start).days >= 730:
         raise SelectionBlocked("BACKTEST_WINDOW_TOO_LARGE")
 
 
@@ -248,8 +258,8 @@ def _warmup_start(market, selection, first_day, through, sessions):
 
 
 def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1_for_day,
-                      replay_for_day=None) -> SelectionPlan:
-    _check_selection(selection)
+                      replay_for_day=None, *, checkpointed: bool = False) -> SelectionPlan:
+    _check_selection(selection, checkpointed=checkpointed)
     product, since, through = selection.product, selection.start, selection.end
     calendar = market.calendar_day_facts(symbol=product, since=since, through=through)
     expected = tuple(since + timedelta(days=i) for i in range((through - since).days + 1))
@@ -341,9 +351,11 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         if not any(since <= day <= last for day in weeks):
             raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
 
-    warmup = _warmup_start(market, selection, trading_days[0], through, sessions)
-    config = RunConfig(**selection.model_dump(), contract=segments[0]["contract"], warmup_start=warmup,
-                       initial_capital=_guided_capital(product, GUIDED_CAPITAL_POLICY))
+    first_leg_end = date.fromisoformat(segments[1]["start"]) if checkpointed and len(segments) > 1 else through
+    warmup = _warmup_start(market, selection, trading_days[0], first_leg_end, sessions)
+    config = RunConfig.model_validate({**selection.model_dump(), "contract": segments[0]["contract"],
+                                      "warmup_start": warmup, "initial_capital": _guided_capital(product, GUIDED_CAPITAL_POLICY)},
+                                     context={"physical_timeline": checkpointed})
     legs = []
     if len(segments) > 1:
         segment_starts = [date.fromisoformat(segment["start"]) for segment in segments]
@@ -356,6 +368,10 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     signal_publications = []
     if config.signal_frequency in PUBLISHED_FREQUENCIES:
         for leg, segment in zip(legs or (config,), segments, strict=True):
+            listed_date = market.contract_lifecycle_start(symbol=leg.product, contract=leg.contract)
+            if leg.warmup_start < listed_date:
+                raise SelectionBlocked("BACKTEST_PHYSICAL_WARMUP_BEFORE_LISTING", leg.warmup_start,
+                                       contract=leg.contract, segments=segments)
             try:
                 signal_publications.append(read_signal_publications(
                     market, product=leg.product, contract=leg.contract, frequency=leg.signal_frequency,
@@ -372,11 +388,11 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
             raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
     policy = [_POLICY, REPLAY_POLICY] if any("replay_policy" in row for row in proof) else _POLICY
     return SelectionPlan(config, segments, digest({"policy": policy, "rows": proof}), sessions, tuple(proof),
-                         tuple(legs), tuple(signal_publications))
+                         tuple(legs), tuple(signal_publications), checkpointed)
 
 
-def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
-    _check_selection(selection)
+def load_selection_plan(selection: BacktestSelection, *, checkpointed: bool = False) -> SelectionPlan:
+    _check_selection(selection, checkpointed=checkpointed)
     from app.db.session import SessionLocal
 
     try:
@@ -396,7 +412,8 @@ def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
 
             return resolve_selection(selection, market, [(row.trade_date, row.contract) for row in rows],
                                      _rank1_reader(session, market.catalog.canonical_root, selection.product,
-                                                   market.catalog.exchange_for_symbol(selection.product)), replay_for_day)
+                                                   market.catalog.exchange_for_symbol(selection.product)), replay_for_day,
+                                     checkpointed=checkpointed)
     except SelectionBlocked:
         raise
     except (CatalogError, MarketDataError) as exc:
@@ -409,7 +426,7 @@ def load_selection_plan(selection: BacktestSelection) -> SelectionPlan:
 
 def _probe_native(settings, plan: SelectionPlan) -> dict:
     config = plan.config
-    legs = plan.rollover_legs or (config,)
+    legs = plan.native_legs
     python, bundle = settings.python, settings.bundle_path()
     if not python or not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
         raise SelectionBlocked("PLUS_PYTHON_UNAVAILABLE")
@@ -436,7 +453,7 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
         result = subprocess.run(
             [str(python), "-I", "-B", str(_PROBE)], input=encode({"bundle": str(bundle), "legs": requests}),
             encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env={"PATH": os.defpath}, timeout=35, check=True,
+            env={"PATH": os.defpath}, timeout=35 + min(240, len(plan.sessions) // 3), check=True,
         )
         data = json.loads(result.stdout)
         if not isinstance(data, dict):
@@ -462,7 +479,7 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
         data_revision = results[0]["data_revision"]
         if any(item["data_revision"] != data_revision for item in results):
             raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
-        if not plan.rollover_legs:
+        if not plan.rollover_legs and not plan.checkpointed:
             return {"bundle_signature": primary_signature, "input_sha256": results[0]["input_sha256"],
                     "data_revision": data_revision}
         rollover = {
@@ -471,6 +488,8 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
                       "input_sha256": item["input_sha256"], "data_revision": item["data_revision"]}
                      for leg, request, item in zip(legs, requests, results, strict=True)],
         }
+        if plan.checkpointed:
+            rollover["checkpoint_policy"] = TIMELINE_VERSION
         return {"rollover": rollover, "bundle_signature": primary_signature, "input_sha256": digest(rollover),
                 "data_revision": data_revision}
     except SelectionBlocked:
@@ -499,11 +518,11 @@ def holdout_plan(plan: SelectionPlan, source: RunConfig) -> SelectionPlan:
 
 def prepare_selection(
     selection: BacktestSelection, *, holdout_source: RunConfig | None = None,
-    capital_policy: str | None = GUIDED_CAPITAL_POLICY,
+    capital_policy: str | None = GUIDED_CAPITAL_POLICY, checkpointed: bool = True,
 ) -> tuple[SelectionPlan, dict]:
     from .worker import Settings
 
-    plan = load_selection_plan(selection)
+    plan = load_selection_plan(selection, checkpointed=checkpointed and holdout_source is None)
     if holdout_source is not None:
         plan = holdout_plan(plan, holdout_source)
     else:

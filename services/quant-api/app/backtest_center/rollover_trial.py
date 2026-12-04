@@ -11,7 +11,8 @@ from .errors import BacktestError
 from .ec_transition import bind_native_transition
 from .execution_ticks import bind_native_tick
 from .native_products import GUIDED_PRODUCTS
-from .native_plus import AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input, _input_identity, run_engine
+from .native_plus import (AVAILABILITY, CheckedRun, LicenseChannel, NativeRun, SubmissionPrice, _bar_input,
+                          _input_identity, instrument_identity, run_engine)
 from .native_signal_bars import PUBLISHED_FREQUENCIES
 from .plus_costs import DatedCostDataSource
 from .plus_inputs import MINUTE, finite, local, native_trading_hours
@@ -113,6 +114,7 @@ def init_account(run, legs, terms, *, allow_expiry=False):
         _require(actual_multiplier == spec.multiplier, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
         bind_native_tick(env, ins, leg.config.product, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
         leg.multiplier = int(actual_multiplier)
+        leg.instrument_identity = instrument_identity(ins, leg.config.product)
         leg.witness = AccountWitness(leg.config.initial_capital, code, leg.multiplier)
         leg.rates = {}
         for day in leg.execution_days:

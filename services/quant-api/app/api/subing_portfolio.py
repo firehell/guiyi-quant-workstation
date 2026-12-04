@@ -3,8 +3,9 @@
 import hashlib
 import json
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
@@ -35,8 +36,17 @@ def verified_scope(policy):
 
 
 def project(result, *, products, status, **metadata):
-    accounts = result["accounts"]
+    day = result.get("daily", {}).get(metadata.get("trading_day"))
+    day_net = str(Decimal(day["equity"]) - Decimal(day["day_start"])) if day else None
     charts = metadata.pop("charts", {})
+    if "simulation" in metadata:
+        keys = ("cash", "equity", "margin", "policy", "pending_exit_contracts", "valuation_unproven")
+        account = {key: result[key] for key in keys if key in result}
+        if account.get("valuation_unproven"):
+            account.update(equity=None, margin=None)
+            day_net = None
+        return dict(**metadata, status=status, day_net=day_net, products=[], account=account, auto_order=False)
+    accounts = result["accounts"]
     by_product = {}
     rows = []
     fields = ("contract", "valuation_at", "status", "summary", "open_layers", "pending",
@@ -52,8 +62,6 @@ def project(result, *, products, status, **metadata):
         if contracts:
             contract = contracts[0]["contract"]
             by_product[product] = charts.get(contract, [])
-    day = result.get("daily", {}).get(metadata.get("trading_day"))
-    day_net = str(Decimal(day["equity"]) - Decimal(day["day_start"])) if day else None
     return dict(
         **metadata,
         status=status,
@@ -65,12 +73,75 @@ def project(result, *, products, status, **metadata):
     )
 
 
+def simulation_projection(result, days, trading_day):
+    """Read-only view of the current committed Paper projection."""
+    positions, intents, fills, day_fills = [], [], [], []
+    accounts = result["accounts"]
+    unproven = set(result.get("valuation_unproven", ()))
+    for contract, account in accounts.items():
+        layers = account.get("open_layers", ())
+        if layers:
+            sides = {layer.get("side") for layer in layers}
+            direction = next(iter(sides)) if len(sides) == 1 else None
+            average = None
+            if direction is not None:
+                try:
+                    prices = [Decimal(layer["price"]) for layer in layers]
+                    if all(price.is_finite() for price in prices):
+                        average = format(sum(prices, Decimal(0)) / len(prices), "f")
+                except (KeyError, TypeError, InvalidOperation):
+                    pass
+            layer_days = [layer.get("trading_day") for layer in layers]
+            dated = trading_day is not None and all(day and day <= trading_day for day in layer_days)
+            positions.append({
+                "contract": contract, "direction": direction, "quantity": len(layers),
+                "average": average,
+                "today": layer_days.count(trading_day) if dated else None,
+                "yesterday": sum(day < trading_day for day in layer_days) if dated else None,
+                "mark": None if contract in unproven else account.get("valuation_price"),
+                "floating": None if contract in unproven else account.get("unrealized"),
+                "valuation_at": account.get("valuation_at"),
+            })
+        pending = account.get("pending")
+        if pending:
+            intents.append({"contract": contract, **{key: pending.get(key) for key in ("kind", "side", "at", "cancel_requested")}})
+        contract_fills = account.get("fills", ())
+        fills.extend(contract_fills[-100:])
+        if trading_day is not None:
+            day_fills.extend(fill for fill in contract_fills if fill.get("trading_day") == trading_day)
+    fills.sort(key=lambda row: datetime.fromisoformat(row["fill_at"]), reverse=True)
+    days_available = sorted(result.get("daily", {}).items())[-days:]
+    risk = result.get("risk_records", [])[-50:][::-1]
+    realized = None
+    if trading_day in result.get("daily", {}) and all(
+        row.get("gross_realized") is not None and row.get("fee") is not None for row in day_fills
+    ):
+        realized = format(sum((Decimal(row["gross_realized"]) - Decimal(row["fee"])
+                               for row in day_fills), Decimal(0)), "f")
+    return {
+        "positions": positions, "intents": intents,
+        "fills": [{key: row.get(key) for key in
+                   ("contract", "fill_id", "decision_id", "fill_at", "action", "side", "order_side", "price", "quantity", "fee")}
+                  for row in fills[:100]],
+        "daily_equity": [
+            {"trading_day": day, "equity": row.get("equity") if day == trading_day and not unproven else None}
+            for day, row in days_available
+        ],
+        "risk_records": [{key: row.get(key) for key in ("at", "contract", "reason")} for row in risk],
+        "realized": realized,
+        "floating": None if unproven or result.get("equity") is None or result.get("cash") is None
+                    else str(Decimal(result["equity"]) - Decimal(result["cash"])),
+    }
+
+
 @router.get("/status")
-def status():
-    return read_status()
+def status(simulation_days: Literal["5", "20"] | None = None):
+    if simulation_days is None:
+        return read_status()
+    return read_status(include_charts=False, simulation_days=int(simulation_days))
 
 
-def read_status(*, include_charts=True):
+def read_status(*, include_charts=True, simulation_days=None):
     """Project the existing committed state, optionally omitting the chart payload."""
     store = None
     try:
@@ -119,6 +190,8 @@ def read_status(*, include_charts=True):
             worker_code=heartbeat.get("code") if same_run else None,
             missing_observations=heartbeat.get("missing", []) if fresh else [],
             charts=state.get("charts", {}) if include_charts else {},
+            **({"simulation": simulation_projection(state["result"], simulation_days, last["day"] if last else None)}
+               if simulation_days is not None else {}),
         )
     except Exception:
         raise HTTPException(503, detail={"code": "PORTFOLIO_STATUS_UNAVAILABLE"}) from None

@@ -12,6 +12,7 @@ from .codec import digest
 from .errors import BacktestError
 
 VERSION = "plus_settled_continuation_v1"
+TIMELINE_VERSION = "plus_settled_physical_timeline_v1"
 
 
 def cost_prefix(costs, through: date) -> str:

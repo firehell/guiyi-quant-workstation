@@ -4,6 +4,7 @@ import type { ObservationPane, ObservationSnapshot } from '../api/journalObserva
 import type { MarketDetailIdentity } from '../types/marketDetail'
 import type { BarData } from '../types/market'
 import { detailChartTime, type DetailChartSession, type ManualChartLevel } from './detailChartSession.ts'
+import { freeChartStudyPeriod, isFreeChartStudy } from './marketChartStudies.ts'
 
 export interface NewowObservationSource {
   kind: 'canonical_recompute' | 'formal_archive'
@@ -72,6 +73,7 @@ export function fixedParameters(id: string) {
   if (match) return { period: Number(match[1]) }
   if (id === 'macd') return { fast: 12, slow: 26, signal: 9 }
   if (id === 'boll') return { period: 20, upper: 2, lower: 2 }
+  if (isFreeChartStudy(id)) return { period: freeChartStudyPeriod(id) }
   return {}
 }
 export function capturedIndicatorLabels(pane: ObservationPane): string[] {

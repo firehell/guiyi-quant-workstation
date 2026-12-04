@@ -206,7 +206,7 @@ def test_published_future_intent_survives_settlement_but_live_or_overdue_orders_
         run.settle_signal_clock(clock)
 
 
-def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool, stop_before_close=False):
+def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool, stop_before_close=False, listed_date=None):
     monday = date(2026, 1, 5)
     friday = monday + timedelta(days=4)
     previous_friday = monday - timedelta(days=3)
@@ -224,6 +224,7 @@ def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool, stop_before
         calendar_week_facts=lambda *, symbol, week_monday: tuple(
             (week_monday + timedelta(days=i), i < 5) for i in range(7)
         ),
+        contract_lifecycle_start=lambda **_: listed_date or previous_friday,
         session_windows=session_windows,
     )
     rows = {monday + timedelta(days=i): "FU2604" if rollover and i else "FU2603"
@@ -236,12 +237,20 @@ def weekly_plan(monkeypatch, *, second_closed: bool, rollover: bool, stop_before
 
     def received(_market, *, through, **_unused):
         assert not stop_before_close, "a clipped week should be rejected before checking historical receipts"
+        assert listed_date is None or listed_date <= previous_friday, "unlisted warmup must be rejected first"
         days = [previous_friday, friday] if second_closed and through == friday else [previous_friday]
         return tuple({"bar": {"trading_day": day.isoformat()}} for day in days)
 
     monkeypatch.setattr(selection, "_warmup_start", lambda *_a: previous_friday)
     monkeypatch.setattr(selection, "read_signal_publications", received)
     return selection.resolve_selection(body, market, rows.items(), rank)
+
+
+def test_weekly_preflight_reports_when_physical_warmup_predates_listing(monkeypatch):
+    with pytest.raises(selection.SelectionBlocked, match="BACKTEST_PHYSICAL_WARMUP_BEFORE_LISTING") as error:
+        weekly_plan(monkeypatch, second_closed=True, rollover=False, listed_date=date(2026, 1, 5))
+    assert error.value.trading_day == date(2026, 1, 2)
+    assert error.value.contract == "FU2603"
 
 
 @pytest.mark.parametrize("rollover", [False, True])

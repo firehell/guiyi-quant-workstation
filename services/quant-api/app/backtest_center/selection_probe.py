@@ -1,5 +1,6 @@
 """Verify pinned Plus inputs under its own interpreter without starting an engine."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 import json
 from pathlib import Path
@@ -61,7 +62,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
     from app.backtest_center.plus_costs import DatedCosts
     from app.backtest_center.plus_inputs import NativeConfig, preflight
 
-    config = NativeConfig.from_effective(payload["config"])
+    signals = tuple(payload.get("signal_publications", ()))
+    config = replace(NativeConfig.from_effective(payload["config"]), signal_publications=signals)
     cost_path = Path(payload["costs"]) if payload["costs"] else None
     cost_days = ()
     try:
@@ -75,7 +77,6 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             different_day = next(day for day in sorted(actual.keys() | payload["sessions"].keys())
                                  if actual.get(day) != payload["sessions"].get(day))
             return {"error": "BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH", "trading_day": different_day}
-        signals = tuple(payload.get("signal_publications", ()))
         if config.signal_frequency in PUBLISHED_FREQUENCIES:
             if "signal_through" not in payload:
                 raise BacktestError("PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")

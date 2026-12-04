@@ -107,3 +107,37 @@ def test_historical_commit_requires_contiguous_anchored_journal(tmp_path, monkey
         api.portfolio_commit("sample", 2)
     assert error.value.status_code == 503
     assert error.value.detail["code"] == "PORTFOLIO_COMMIT_UNVERIFIED"
+
+
+def test_simulation_projection_preserves_execution_and_withholds_unproven_valuations():
+    day = "2026-11-30"
+    previous = "2026-11-27"
+    fill = dict(contract="JM2701", fill_id="paper:fill:1", trading_day=day, gross_realized="22.11",
+                fee="0.15", fill_at="2026-11-27T21:01:00+08:00")
+    result = dict(equity="101.15", cash="100", valuation_unproven=["JM2701"],
+                  daily={previous: {"equity": "99"}, day: {"equity": "101.15"}},
+                  accounts={"JM2701": {
+                    "fills": [fill, dict(fill, fill_id="paper:fill:2", trading_day=previous,
+                                        fill_at="2026-11-27T14:00:00+08:00")],
+                    "open_layers": [{"side": "LONG", "price": "100.9", "trading_day": previous},
+                                    {"side": "LONG", "price": "101.2", "trading_day": day}],
+                    "valuation_price": "105", "unrealized": "1.15",
+                    "pending": {"kind": "ADD", "side": "LONG", "cancel_requested": True},
+                  }})
+    projection = api.simulation_projection(result, 5, day)
+    assert projection["positions"][0] == dict(contract="JM2701", direction="LONG", quantity=2,
+                                              average="101.05", today=1, yesterday=1, mark=None,
+                                              floating=None, valuation_at=None)
+    assert projection["intents"][0]["cancel_requested"] is True
+    assert projection["realized"] == "21.96"
+    assert [fill["fill_id"] for fill in projection["fills"]] == ["paper:fill:1", "paper:fill:2"]
+    assert projection["floating"] is None
+    assert [row["equity"] for row in projection["daily_equity"]] == [None, None]
+    result["daily"][day]["day_start"] = "100"
+    response = api.project(result, products=(), status="READY", trading_day=day, simulation=projection)
+    assert response["account"]["equity"] is None and response["day_net"] is None
+    assert response["products"] == [] and "daily" not in response["account"]
+    result["valuation_unproven"] = []
+    proven = api.simulation_projection(result, 20, day)
+    assert proven["floating"] == "1.15"
+    assert [row["equity"] for row in proven["daily_equity"]] == [None, "101.15"]

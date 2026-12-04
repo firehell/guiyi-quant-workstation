@@ -2,12 +2,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from guiyi_quant import bd_strategy
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
-from app.services.strategy_center.catalog import CATALOG, Strategy
+from app.services.strategy_center.catalog import CATALOG
 
 from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
@@ -18,8 +18,6 @@ TREND = NEWOW_TREND_D1_PAGE_V2
 EXECUTION_POLICY = "single_physical_long_next_same_session_1m_v1"
 BD_EXECUTION_POLICY = "bd_next_same_session_1m_v1"
 DELAY_PARAMETER = "execution_delay_minutes"
-BD_RESEARCH = Strategy(bd_strategy.STRATEGY_ID, "bd", "BD 双仓趋势", "DOMAIN_STRATEGY", "bd",
-                       "30 分钟 BDMA 突破与 BD 翻色加仓", lifecycle="RESEARCH")
 
 
 Key = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")]
@@ -51,15 +49,16 @@ class RunConfig(BaseModel):
     rollover_policy: Literal["interrupt"] = "interrupt"
 
     @model_validator(mode="after")
-    def resolve(self):
-        if self.strategy_id not in CATALOG and self.strategy_id != BD_RESEARCH.strategy_id:
+    def resolve(self, info: ValidationInfo):
+        if self.strategy_id not in CATALOG:
             raise ValueError("STRATEGY_NOT_FOUND")
         product, contract = self.product.lower(), self.contract.upper()
         if contract.rstrip("0123456789").lower() != product:
             raise ValueError("PHYSICAL_CONTRACT_PRODUCT_MISMATCH")
         if not date(2000, 1, 1) <= self.warmup_start < self.start <= self.end:
             raise ValueError("BACKTEST_WINDOW_INVALID")
-        if not supported_history_window(self.warmup_start, self.start, self.end, self.signal_frequency):
+        if (not (info.context or {}).get("physical_timeline")
+                and not supported_history_window(self.warmup_start, self.start, self.end, self.signal_frequency)):
             raise ValueError("BACKTEST_WINDOW_TOO_LARGE")
         object.__setattr__(self, "product", product)
         object.__setattr__(self, "contract", contract)
@@ -146,6 +145,7 @@ class ExtendRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_key: Key
     end: date
+    preflight_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("end", mode="before")
     @classmethod
@@ -179,7 +179,7 @@ def guided_choices() -> list[dict]:
 
 def eligibility() -> list[dict]:
     items = []
-    for strategy in (*CATALOG.values(), BD_RESEARCH):
+    for strategy in CATALOG.values():
         key = strategy.strategy_id
         if key == bd_strategy.STRATEGY_ID:
             for product in ("rb", "i", "ur"):

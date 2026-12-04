@@ -141,7 +141,7 @@ def _backtest(day, scope, native_id, contract):
             return _result(scope, status="CONTRACT_REQUIRED")
         labels = dict(read_published_runs(path, day, contract))
         return _result(scope, status="SCOPE_REQUIRED" if labels else "NO_EVIDENCE", scopes=labels, scope_labels=labels)
-    rows = read_published_trades(path, scope, day, native_id)
+    rows = read_published_trades(path, scope, day, native_id, contract=contract)
     return _result(scope, [
         _row(trade["trade_id"], trade["contract"], trade["entry_at"], trade["direction"], trade["status"],
              price=trade["entry_price"], fee=trade.get("fees"), quantity=trade["quantity"],
