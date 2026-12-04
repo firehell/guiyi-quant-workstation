@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import Base
 from app.market_data.catalog import CatalogError, ContractFact, MarketCatalog
+from app.market_data.composition import build_database_coverage_source
 from app.market_data.domain import (
     ActualDominantTradingDayQuery,
     BarFrequency,
@@ -133,6 +134,70 @@ def _add_page_contract(session: Session, *, listed: date = date(2025, 1, 2)) -> 
         contract_code="JM2509", instrument_symbol="jm", exchange_code="DCE",
         listed_date=listed, expired_date=date(2025, 12, 1), provider="rqdata",
     ))
+
+
+def test_contract_month_coverage_uses_trading_day_and_finds_interior_minute_gap(session, tmp_path):
+    monday = date(2025, 1, 6)
+    with_session = date(2025, 1, 7)
+    session.delete(session.scalar(select(TradingSession)))
+    _add_page_contract(session)
+    session.add(Contract(
+        contract_code="JM2510", instrument_symbol="jm", exchange_code="DCE",
+        listed_date=monday, expired_date=date(2025, 12, 1), provider="rqdata",
+    ))
+    session.add(Contract(contract_code="JM99", instrument_symbol="jm", exchange_code="DCE", provider="rqdata"))
+    session.add(Contract(contract_code="JM889", instrument_symbol="jm", exchange_code="DCE", provider="rqdata"))
+    session.add_all(TradingCalendar(
+        exchange_code="DCE", trade_date=monday + timedelta(days=offset),
+        is_trading_day=0 <= offset < 5,
+    ) for offset in range(-1, 7))
+    session.add(TradingSession(
+        exchange_code="DCE", instrument_symbol="jm", session_name="day",
+        start_time=time(9), end_time=time(9, 3), effective_from=with_session,
+        effective_to=with_session, is_active=True, provider="rqdata",
+    ))
+    session.commit()
+    catalog = MarketCatalog(session, tmp_path)
+    store = CanonicalMonthlyStore(tmp_path)
+    key = DatasetKey("contract", "jm", "JM2509", "1m")
+    first = _bar(7, 100, hour=1)
+    _publish(catalog, store, key, tuple(
+        replace(first, bar_end=first.bar_end + timedelta(minutes=minute)) for minute in (1, 3)
+    ))
+    service = MarketDataService(catalog, store)
+    args = dict(symbol="jm", contract="JM2509", month=date(2025, 1, 1),
+                as_of=datetime(2025, 1, 31, tzinfo=UTC))
+    overview = service.contract_month_coverage(
+        **args, coverage=build_database_coverage_source(session, reuse_session_windows=True),
+    )
+    cells = {row["day"]: row["cells"] for row in overview["days"]}
+    minute = cells[with_session]["1m"]
+    assert minute["state"] == "missing"
+    assert len(minute["expected"]) == 3 and len(minute["verified"]) == 2
+    assert minute["first_missing"] == first.bar_end + timedelta(minutes=2)
+    assert cells[with_session]["5m"]["reason"] == "PARTITION_NOT_REGISTERED"
+    assert cells[with_session]["1w"]["state"] == "not_applicable"
+    assert cells[monday]["1m"]["state"] == "unknown"
+    assert cells[date(2025, 1, 12)]["1m"]["state"] == "not_applicable"
+    assert cells[date(2025, 1, 13)]["1m"]["reason"] == "TRADING_CALENDAR_MISSING"
+    assert overview["partitions"]["1m"]["rows"] == 2
+    assert service.contract_month_coverage(**args, coverage=None)["days"] == []
+
+    partition = catalog.month_partition(key, 2025, 1)
+    assert partition is not None
+    partition.file_path.unlink()
+    overview = service.contract_month_coverage(
+        **args, coverage=build_database_coverage_source(session, reuse_session_windows=True),
+    )
+    unavailable = next(row["cells"]["1m"] for row in overview["days"] if row["day"] == with_session)
+    assert unavailable["state"] == "unknown"
+    assert unavailable["reason"] == "PARTITION_INTEGRITY_INVALID"
+
+    page = catalog.contract_metadata_page("jm", before=None, limit=1)
+    assert page["items"][0]["contract"] == page["next_before"] == "JM2510"
+    page = catalog.contract_metadata_page("jm", before=page["next_before"], limit=1)
+    assert page["items"][0]["contract"] == "JM2509"
+    assert page["next_before"] is None
 
 
 def test_actual_dominant_rejects_missing_intraday_endpoints_in_query_and_page(

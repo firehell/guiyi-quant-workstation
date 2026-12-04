@@ -1,3 +1,13 @@
+## 2026-12-04 18:10｜盘后归档与正式工作台读回
+
+- 12 月 4 日盘后归档于 18:08 首次尝试通过。57 个品种完成 Canonical 读回，共记录 1,008 项分区发布，清理验证通过。18:10 本机 API、Web 为 v2.0.29 代次 122，Runtime 状态为 ok。
+
+## 2026-12-04 16:08–16:12｜正式工作站发布与本机读回
+
+- [工作站 v2.0.27](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.27) 已正式发布，附 `release-manifest.json`，对应 [PR #731](https://github.com/firehell/guiyi-quant-workstation/pull/731) 和提交 `d4c8ef403a79e307aaaed7f6fa63ef0f0d541854`。此前 [v2.0.25](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.25) 经 [PR #729](https://github.com/firehell/guiyi-quant-workstation/pull/729) 发布，该次 PR 的范围止于 GitHub。
+- 本机健康快照确认 `v2.0.27` 代次 120 的现役服务部署身份匹配。Web、API、Market Feed、Live 和 Reference Worker 运行。正式 PostgreSQL 只读查得 `alembic_version` 为 `20261203_0062`，DB 与 Redis 健康。
+- 整体业务为 `degraded`。Market Feed 心跳正常，Live 报告 `lagging`。16:11 快照中 57 个品种的覆盖记录带有首缺端点，缺口成因待核验。Reference Worker 进程运行，owner 证明为 `calculation_paused`，API 业务状态为 `disabled`。盘后最近成功交易日为 12 月 3 日，周审计显示 `not_run`。
+
 ## 2026-11-29｜正式工作台逐页验收
 
 - 正式 Web 和 API 已切换到 [v1.16.166](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v1.16.166)，提交 `a42fce225543544a0b1c6b85f9c9eff679062e92`，代次 105。[工作台交互 v0.1.4](https://github.com/firehell/guiyi-quant-workstation/releases/tag/workstation-ui/v0.1.4) 使用 Quant Chart 0.1.8。切换前后读回六项行情、提醒和盘后服务的绑定与进程证据一致。

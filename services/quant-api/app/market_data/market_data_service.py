@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from calendar import monthrange
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
@@ -20,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from app.core.env import PROJECT_ROOT
-from app.market_data.coverage_source import DatabaseCoverageSource
+from app.market_data.coverage_source import DatabaseCoverageSource, RQDATA_INTRADAY_HISTORY_START
 from app.market_data.errors import InfrastructureError
 from app.market_data.diagnostics import DATA_REASONS, data_reason, safe_context
 
@@ -30,7 +31,7 @@ from app.market_data.catalog import (
     MainMapFact,
     MarketCatalog,
 )
-from app.market_data.aggregation import SessionWindow, bucket_window_for_bar, expected_intraday_ends
+from app.market_data.aggregation import AggregationError, SessionWindow, bucket_window_for_bar, expected_intraday_ends
 from app.market_data.domain import (
     ActualDominantRecentBarsQuery,
     ActualDominantTradingDayQuery,
@@ -232,6 +233,122 @@ class MarketDataService:
             "partition_available": bool(partitions),
             "status": ("partition_unavailable" if not partitions else "incomplete" if missing else "complete"),
         }
+
+    def contract_month_coverage(
+        self, *, symbol: str, contract: str, month: date, as_of: datetime,
+        coverage: DatabaseCoverageSource | None,
+    ) -> dict:
+        """Compare registered physical bars with authoritative endpoints for one trading month."""
+        try:
+            assert_not_retired(symbol)
+        except ProductRetiredError as exc:
+            raise MarketDataError(exc.code) from exc
+        fact = self.catalog.contract_fact(symbol, contract)
+        end = month.replace(day=monthrange(month.year, month.month)[1])
+        today = as_of.astimezone(SHANGHAI).date()
+        calendar = dict(self.catalog.calendar_days(symbol, month, end, provider=fact.provider)) if coverage else {}
+        trading_days = tuple(
+            day for day, is_trading in calendar.items()
+            if is_trading and fact.listed_date <= day < fact.expired_date and day <= today
+        )
+        day_issues = {}
+        for day in trading_days:
+            assert coverage is not None
+            try:
+                if coverage.contract_trading_days(fact, day, day) != (day,):
+                    day_issues[day] = "TRADING_CALENDAR_CONFLICT"
+            except InfrastructureError as exc:
+                day_issues[day] = exc.code
+        proven_days = tuple(day for day in trading_days if day not in day_issues)
+        rows = {month.replace(day=day): {} for day in range(1, end.day + 1)} if coverage else {}
+        partitions = {}
+        for frequency in BarFrequency:
+            key = DatasetKey(DatasetKind.CONTRACT, symbol, contract, frequency)
+            partition = self.catalog.month_partition(key, month.year, month.month)
+            partitions[frequency.value] = None if partition is None else {
+                "rows": partition.row_count,
+                "start": partition.coverage_start, "end": partition.coverage_end,
+                "source_start": partition.source_coverage_start, "source_end": partition.source_coverage_end,
+                "quality_sha256": partition.source_quality_sha256,
+            }
+            if coverage is None:
+                continue
+            weekly_issues = set()
+            if frequency is BarFrequency.W1:
+                for monday in {day - timedelta(days=day.weekday()) for day in proven_days}:
+                    try:
+                        self._exact_calendar(symbol, monday, monday + timedelta(days=6), provider=fact.provider)
+                    except MarketDataError:
+                        weekly_issues.add(monday)
+            expected_by_day: dict[date, list[datetime]] = {}
+            actual_by_day: dict[date, set[datetime]] = {}
+            endpoint_issues = {}
+            quality_days = set()
+            eligible = tuple(
+                day for day in proven_days if day - timedelta(days=day.weekday()) not in weekly_issues
+                and (frequency not in INTRADAY_FREQUENCIES or day >= RQDATA_INTRADAY_HISTORY_START)
+            )
+            try:
+                pairs = coverage.expected_bar_end_pairs_for_trading_days(key, eligible)
+            except (InfrastructureError, AggregationError):
+                recovered = []
+                for day in eligible:
+                    try:
+                        recovered.extend(coverage.expected_bar_end_pairs_for_trading_days(key, (day,)))
+                    except (InfrastructureError, AggregationError) as exc:
+                        endpoint_issues[day] = exc.code
+                pairs = tuple(recovered)
+            for endpoint, day in pairs:
+                expected_by_day.setdefault(day, []).append(endpoint)
+            issue = None
+            try:
+                if partition is not None and eligible:
+                    if frequency is BarFrequency.D1 and partition.source_quality:
+                        valid_bars, exceptions = self._partition_quality(partition)
+                        quality_days = {item.trading_day for item in exceptions if item.bar_end <= as_of}
+                    else:
+                        valid_bars = self._partition_bars(partition)
+                    for bar in valid_bars:
+                        if bar.bar_end <= as_of:
+                            actual_by_day.setdefault(bar.trading_day, set()).add(bar.bar_end)
+            except (InfrastructureError, MarketDataError) as exc:
+                issue = exc.code
+            for day, cells in rows.items():
+                day_issue = day_issues.get(day) or endpoint_issues.get(day)
+                applicable = (fact.listed_date <= day < fact.expired_date and calendar.get(day) is not False
+                              and (frequency not in INTRADAY_FREQUENCIES or day >= RQDATA_INTRADAY_HISTORY_START))
+                expected = expected_by_day.get(day, [])
+                actual = actual_by_day.get(day, set())
+                detail = None
+                if not applicable:
+                    state = "unknown" if actual else "not_applicable"
+                    detail = "BAR_IDENTITY_CONFLICT" if actual else None
+                elif day > today or any(endpoint > as_of for endpoint in expected):
+                    state, detail = "unknown", "WINDOW_NOT_COMPLETED"
+                elif day not in calendar or day - timedelta(days=day.weekday()) in weekly_issues:
+                    state, detail = "unknown", "TRADING_CALENDAR_MISSING"
+                elif day_issue or issue:
+                    state, detail = "unknown", day_issue or issue
+                elif day in quality_days:
+                    state, detail = "unknown", "PRICE_UNAVAILABLE"
+                elif actual.difference(expected):
+                    state, detail = "unknown", "BAR_IDENTITY_CONFLICT"
+                elif not expected:
+                    state = "not_applicable"
+                else:
+                    state = "missing" if len(actual) < len(expected) else "complete"
+                    if partition is None:
+                        detail = "PARTITION_NOT_REGISTERED"
+                cells[frequency.value] = {
+                    "state": state, "reason": detail,
+                    "expected": expected if state in {"complete", "missing"} else [],
+                    "verified": sorted(actual) if state in {"complete", "missing"} else [],
+                    "first_missing": next((point for point in expected if point not in actual), None)
+                    if state == "missing" else None,
+                }
+        return {"symbol": symbol, "contract": contract, "month": month, "as_of": as_of,
+                "days": [{"day": day, "cells": cells} for day, cells in rows.items()],
+                "partitions": partitions}
 
     def contract_lifecycle_start(self, *, symbol: str, contract: str) -> date:
         """Expose the Catalog physical listing boundary without reading Bar files."""
@@ -3032,9 +3149,12 @@ class MarketDataService:
         symbol: str,
         since: date,
         through: date,
+        *,
+        provider: str | None = None,
     ) -> tuple[tuple[date, bool], ...]:
         try:
-            calendar = self.catalog.calendar_days(symbol, since, through)
+            calendar = (self.catalog.calendar_days(symbol, since, through, provider=provider)
+                        if provider else self.catalog.calendar_days(symbol, since, through))
         except CatalogError as exc:
             raise MarketDataError(exc.code) from exc
         expected_days = tuple(

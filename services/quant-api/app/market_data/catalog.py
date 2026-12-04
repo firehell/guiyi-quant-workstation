@@ -352,6 +352,39 @@ class MarketCatalog:
         )
         return tuple(self._partition(key, row) for row in rows)
 
+    def month_partition(self, key: DatasetKey, year: int, month: int) -> CatalogPartition | None:
+        """Resolve the registered partition by trading month, including empty price coverage."""
+        dataset = self.dataset_row(key)
+        if dataset is None:
+            return None
+        row = self.session.scalar(select(MarketPartition).where(
+            MarketPartition.dataset_id == dataset.id,
+            MarketPartition.year == year,
+            MarketPartition.month == month,
+        ))
+        return self._partition(key, row) if row is not None else None
+
+    def contract_metadata_page(self, symbol: str, *, before: str | None, limit: int) -> dict:
+        exchange = self.exchange_for_symbol(symbol)
+        query = select(Contract).where(
+            Contract.instrument_symbol == symbol,
+            Contract.exchange_code == exchange,
+            Contract.provider == "rqdata",
+            Contract.contract_code.regexp_match(r"^[A-Z]{1,8}[0-9]{1,2}(0[1-9]|1[0-2])$"),
+        )
+        if before is not None:
+            query = query.where(Contract.contract_code < before)
+        rows = self.session.scalars(query.order_by(Contract.contract_code.desc()).limit(limit + 1)).all()
+        return {
+            "items": [
+                {"contract": row.contract_code, "month": row.contract_month,
+                 "listed_date": row.listed_date, "expired_date": row.expired_date,
+                 "multiplier": row.contract_multiplier}
+                for row in rows[:limit]
+            ],
+            "next_before": rows[limit - 1].contract_code if len(rows) > limit else None,
+        }
+
     @timed("catalog")
     def product_partitions(self, symbol: str) -> tuple[CatalogPartition, ...]:
         """One metadata-only inventory for bounded maintenance; never reads files."""
@@ -533,18 +566,19 @@ class MarketCatalog:
         symbol: str,
         start: date,
         end: date,
+        *,
+        provider: str | None = None,
     ) -> tuple[tuple[date, bool], ...]:
         """返回正式交易日历事实，含非交易日，供 coverage 缺口校验。"""
         exchange = self.exchange_for_symbol(symbol)
-        rows = self.session.execute(
-            select(TradingCalendar.trade_date, TradingCalendar.is_trading_day)
-            .where(
-                TradingCalendar.exchange_code == exchange,
-                TradingCalendar.trade_date >= start,
-                TradingCalendar.trade_date <= end,
-            )
-            .order_by(TradingCalendar.trade_date)
+        query = select(TradingCalendar.trade_date, TradingCalendar.is_trading_day).where(
+            TradingCalendar.exchange_code == exchange,
+            TradingCalendar.trade_date >= start,
+            TradingCalendar.trade_date <= end,
         )
+        if provider is not None:
+            query = query.where(TradingCalendar.provider == provider)
+        rows = self.session.execute(query.order_by(TradingCalendar.trade_date))
         return tuple(rows.tuples().all())
 
     @timed("session")

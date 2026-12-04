@@ -2,18 +2,19 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for the six retained strategies. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/SimNow and SuBing Portfolio.
+Provide a read-only strategy directory and workspace for the retained strategies and the BD historical research strategy. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/SimNow, SuBing Portfolio and BD.
 
 ## Requirements
 
-### Requirement: The strategy catalog contains only the six retained strategy identities
+### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, and the single SuBing 16-product shared Portfolio identity. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
+The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, the single SuBing 16-product shared Portfolio identity, and the BD dual-tranche research strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, and subing_portfolio_16
+- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_portfolio_16, and bd_dual_tranche
+- **AND** it reports lifecycle `ACTIVE` for the first six identities and `RESEARCH` for bd_dual_tranche
 - **AND** it identifies each strategy's domain and type
 - **AND** it does not reactivate or expose retired strategy identities as active definitions
 
@@ -244,13 +245,13 @@ The Strategy Center SHALL use bounded read fan-out, per-domain deadlines, and ex
 
 ### Requirement: The strategy workspace presents strategies by their owning domain
 
-The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy, and the single SuBing shared Portfolio. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
+The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy, the single SuBing shared Portfolio, and the BD research strategy. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
 
 #### Scenario: The strategy directory is opened
 
 - **WHEN** a user opens the Strategy Center
-- **THEN** the page groups Newow, HTDY, and SuBing separately
-- **AND** it shows the six retained strategy identities without retired strategies or unrelated indicators
+- **THEN** the page groups Newow, HTDY, SuBing, and BD separately
+- **AND** it shows the seven strategy identities without retired strategies or unrelated indicators
 
 #### Scenario: A Newow strategy detail is opened
 
