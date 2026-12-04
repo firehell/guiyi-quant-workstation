@@ -808,7 +808,15 @@ class RQDataClient:
         }
         # 按主力合约集合拉取按日 trading_periods，用于构建历史会话事实（非当前 trading_hours）。
         # current-day Calendar 写到 ISO 周日；当天 rank1 只证明夜盘，不构成后续交易日主力映射。
-        period_end = calendar_end if current_day_only else through
+        # A newly admitted CFFEX product has no shared Calendar history to
+        # reuse. Its own day-only windows cannot establish the exchange fact.
+        authority_exchanges = exchanges.keys() if current_day_only else exchanges.keys() & {"CFFEX"}
+        contracts_by_exchange = {exchange: [] for exchange in exchanges}
+        for row in exchange_contracts:
+            exchange = str(row.get("exchange", row.get("exchange_code", ""))).upper()
+            if exchange in contracts_by_exchange:
+                contracts_by_exchange[exchange].append(row)
+        period_end = calendar_end if authority_exchanges else through
         period_source_days = list(main_contracts)
         authority_source_days: list[tuple[str, date, str]] = []
         if current_day_only:
@@ -824,21 +832,18 @@ class RQDataClient:
                 for symbol, contract in current_rank1.items():
                     if (symbol, day) not in covered:
                         period_source_days.append((symbol, day, contract))
-            # A negative exchange-wide night fact needs Session evidence for the
-            # full active product universe, not just the requested operational
-            # products. These extra rows are Calendar context only; they are
-            # never eligible for Session or rank-1 publication.
-            for exchange in exchanges:
-                for day in trading_dates:
-                    if not calendar_start <= day <= calendar_end:
-                        continue
-                    representatives = _exchange_day_representatives(
-                        exchange_contracts, exchange, day
-                    )
-                    for symbol, contract in representatives.items():
-                        if symbol not in products:
-                            authority_source_days.append((symbol, day, contract))
-                            symbol_exchanges[symbol] = exchange
+        # Exchange-wide evidence may include products outside the requested
+        # scope. These rows only establish the Calendar fact.
+        covered = {(symbol, day) for symbol, day, _ in period_source_days}
+        for exchange in sorted(authority_exchanges):
+            for day in trading_dates:
+                if not calendar_start <= day <= calendar_end:
+                    continue
+                representatives = _exchange_day_representatives(contracts_by_exchange[exchange], exchange, day)
+                for symbol, contract in representatives.items():
+                    if (symbol, day) not in covered:
+                        authority_source_days.append((symbol, day, contract))
+                        symbol_exchanges[symbol] = exchange
         periods = _records(
             self.api.get_trading_periods(
                 tuple(sorted({
@@ -855,8 +860,9 @@ class RQDataClient:
             symbol_exchanges,
             allow_missing_after=(min(starts.values()) if current_day_only else None),
         )
+        authority_sessions = ()
         if authority_source_days:
-            sessions += _historical_session_rows(
+            authority_sessions = _historical_session_rows(
                 periods,
                 authority_source_days,
                 symbol_exchanges,
@@ -867,7 +873,7 @@ class RQDataClient:
         # Calendar is shared by exchange: a subset's absent night is not negative evidence.
         trading_day_set = set(trading_dates)
         calendar_rows = []
-        session_days = calendar_session_index(sessions)
+        session_days = calendar_session_index((*sessions, *authority_sessions))
         for exchange in exchanges:
             for day in _days(calendar_start, calendar_end):
                 values = {
@@ -880,7 +886,7 @@ class RQDataClient:
                 fact = calendar_night_fact(values, evidence)
                 if current_day_only or fact is None:
                     values["night_session_products"] = _exchange_day_products(
-                        exchange_contracts, exchange, day
+                        contracts_by_exchange[exchange], exchange, day
                     )
                     fact = calendar_night_fact(values, evidence)
                 values["has_night_session"] = fact
@@ -891,9 +897,10 @@ class RQDataClient:
             instruments=tuple(instruments.values()),
             contracts=tuple(contracts),
             calendars=calendars,
-            sessions=sessions,
+            sessions=(*sessions, *authority_sessions) if current_day_only else sessions,
             main_contracts=tuple(main_contracts),
             main_contract_starts=dict(starts),
+            calendar_sessions=() if current_day_only else authority_sessions,
         )
 
     def current_day_metadata_snapshot(

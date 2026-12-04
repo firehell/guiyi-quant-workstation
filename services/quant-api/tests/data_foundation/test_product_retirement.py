@@ -15,7 +15,7 @@ from app.market_data.product_retirement import (
 
 def test_retired_products_file_is_exact_and_disjoint_from_active() -> None:
     retired = load_retired_products()
-    assert retired == frozenset({"br", "cs", "ic", "if", "ih", "im", "lu", "nr", "pd", "pt", "rs", "sp"})
+    assert retired == frozenset({"br", "cs", "if", "ih", "lu", "nr", "pd", "pt", "rs", "sp"})
     active = {
         line.strip().lower()
         for line in (PROJECT_ROOT / "data/universe/active_products.txt").read_text(
@@ -23,7 +23,7 @@ def test_retired_products_file_is_exact_and_disjoint_from_active() -> None:
         ).splitlines()
         if line.strip()
     }
-    assert len(active) == 57
+    assert len(active) == 59
     assert retired.isdisjoint(active)
 
 
