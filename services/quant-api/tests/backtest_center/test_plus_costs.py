@@ -371,7 +371,7 @@ def test_historical_red_date_costs_keep_the_special_market_and_daily_opening_lim
 
 @pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today", "through"), [
     ("J2701", "500", 500, "0.00014", date(2026, 12, 2)),
-    ("JM2701", "1000", 2000, "0.0001", date(2026, 12, 1)),
+    ("JM2701", "1000", 2000, "0.0001", date(2026, 12, 2)),
 ])
 def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today_fee(
     contract, market_max, daily_open, close_today, through,
@@ -405,6 +405,20 @@ def test_palm_warmup_does_not_apply_changed_margin_before_settlement():
     assert Decimal(costs.rows[boundary]["long_margin_ratio"]) == Decimal("0.12")
     assert costs.settlement_long_margin(boundary) == Decimal("0.08")
     assert Decimal(costs.rows[successor]["long_margin_ratio"]) == Decimal("0.08")
+
+
+def test_coal_warmup_reconciles_limit_expansion_with_settlement_margin():
+    first = date(2025, 7, 21)
+    second = date(2025, 7, 22)
+    recovered = date(2025, 7, 23)
+    dates = (first, second, recovered)
+    costs = plus_costs.DatedCosts.load(None, "JM2601", dates, signal_frequency="60m")
+    assert [Decimal(costs.rows[day]["long_margin_ratio"]) for day in dates] == [
+        Decimal("0.12"), Decimal("0.13"), Decimal("0.15"),
+    ]
+    assert [costs.settlement_long_margin(day) for day in dates] == [
+        Decimal("0.13"), Decimal("0.15"), Decimal("0.12"),
+    ]
 
 
 def test_iron_timeline_preserves_both_dated_opening_limits_and_december_coverage():
