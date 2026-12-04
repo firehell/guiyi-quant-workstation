@@ -13,12 +13,14 @@ from guiyi_quant.compute import (
     REGISTRY, BarSeries, FeaturePoint, FeatureRequest, IncrementalState, SeriesIdentity, advance, open_incremental,
 )
 from guiyi_quant.compute.contracts import hash_parameters
+from guiyi_quant.compute.patterns import PatternFrame
 
 from app.market_data.aggregation import bucket_window_for_bar
 from app.market_data.chart_indicators import (
     ANCHOR_POLICY, ChartStudyBlock, OwnedChartBar, WARM_PREFIX, bar_output, block_segment_id, block_series,
     calculation_blocks, chart_scope, point_output, source_revision, study_bar,
 )
+from app.market_data.chart_patterns import ChartPatternStream, pattern_display
 from app.market_data.domain import (
     BarFrequency, DatasetKey, DatasetKind, INTRADAY_FREQUENCIES, SeriesKind, SeriesPageQuery,
 )
@@ -61,6 +63,9 @@ class ChartStudySeed:
     base: _StudyState | None = None
     live: _StudyState | None = None
     live_rows: tuple[_ComputedRow, ...] = ()
+    pattern_live_rows: tuple[OwnedChartBar, ...] = ()
+    pattern_stream: ChartPatternStream | None = None
+    pattern_live_frames: tuple[PatternFrame, ...] = ()
 
 
 def _cache_key(market: MarketDataService, identity: SeriesPageQuery, canonical_end: datetime,
@@ -207,11 +212,16 @@ def verify_tail_reconciliation(
     if not latest.bars or latest.bars[-1].bar_end != response.as_of:
         raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
     segments = [*response.segments, *([response.preview.segment] if response.preview else [])]
-    if not segments:
+    if not segments and not (response.patterns and response.patterns.events):
         return
     day = display.state.trading_day
     assert day is not None
     rank = market.dominant_segment_for_day(scope.symbol, day)
+    if response.patterns and any(
+        event.physical_contract != rank.contract or event.segment_id != _owner_segment(scope, rank)
+        for event in response.patterns.events
+    ):
+        raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
     prefix = f"{ANCHOR_POLICY}:{_owner_segment(scope, rank)}:"
     if any(segment.physical_contract != rank.contract or not segment.segment_id.startswith(prefix)
            for segment in segments):
@@ -314,11 +324,61 @@ def _verified_tail(
     )
 
 
+def _project_classic_pattern_tail(
+    market: MarketDataService, scope: SeriesPageQuery, display: MarketDisplaySnapshot,
+    seed: ChartStudySeed, *, canonical_end: datetime, revision: str, through: datetime | None,
+    now: datetime, check_cancelled,
+) -> MarketChartStudyDisplayOut:
+    response = dict(**chart_scope(scope, canonical_end), source_revision=revision, unavailable_reason=None)
+    try:
+        rows = _verified_tail(market, scope, display, seed, through, False, now)[0]
+    except MarketDataError as exc:
+        if exc.code == "MARKET_CHART_STUDY_WINDOW_MISMATCH":
+            raise
+        reason = exc.code if exc.code.startswith("MARKET_CHART_STUDY_") else "MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE"
+        return MarketChartStudyDisplayOut(**response, segments=[], tail_unavailable_reason=reason)
+    reason = (
+        "MARKET_CHART_STUDY_LIVE_GAP"
+        if through is not None and display.state.phase != "CLOSED" and (not rows or rows[-1].bar.bar_end != through)
+        else None
+    )
+    if not rows:
+        return MarketChartStudyDisplayOut(**response, segments=[], tail_unavailable_reason=reason)
+    with _LOCK:
+        common = min(len(rows), len(seed.pattern_live_rows))
+        if rows[:common] != seed.pattern_live_rows[:common]:
+            raise MarketDataError("MARKET_CHART_STUDY_LIVE_REVISION_CONFLICT")
+        if seed.pattern_stream is None:
+            stream = ChartPatternStream(scope, revision)
+            for row in seed.block.rows:
+                check_cancelled()
+                stream.advance(row)
+            seed.pattern_stream = stream
+        if len(rows) > common:
+            check_cancelled()
+            new_frames = []
+            for row in rows[common:]:
+                # Time at which this process first proved the completed tail.
+                new_frames.append(seed.pattern_stream.advance(row, available_at=now))
+            seed.pattern_live_rows = rows
+            seed.pattern_live_frames += tuple(new_frames)
+        frames = seed.pattern_live_frames[:len(rows)]
+    return MarketChartStudyDisplayOut(
+        **response, segments=[], patterns=pattern_display(frames, "completed_live"),
+        tail_unavailable_reason=reason,
+    )
+
+
 def project_chart_study_tail(
     market: MarketDataService, scope: SeriesPageQuery, display: MarketDisplaySnapshot, seed: ChartStudySeed,
     *, canonical_end: datetime, revision: str, studies: tuple[MarketChartStudyId, ...],
     through: datetime | None, include_preview: bool, now: datetime, check_cancelled,
 ) -> MarketChartStudyDisplayOut:
+    if studies == ("classic_patterns",):
+        return _project_classic_pattern_tail(
+            market, scope, display, seed, canonical_end=canonical_end, revision=revision, through=through,
+            now=now, check_cancelled=check_cancelled,
+        )
     response = dict(**chart_scope(scope, canonical_end), source_revision=revision, unavailable_reason=None)
     try:
         rows, activity = _verified_tail(market, scope, display, seed, through, include_preview, now)

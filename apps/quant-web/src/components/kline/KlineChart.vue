@@ -618,14 +618,14 @@ function renderPublicPattern(): void {
   host.renderLayer('pattern', 'newow_pattern', 'main', 'primitive', layer => {
     if (!layer.hasResource(publicPatternPrimitive)) layer.primitive(anchor, publicPatternPrimitive)
     publicPatternPrimitive.setData(pattern)
-    // The geometry carries drawing coordinates but no hash of its scanner input.
+    // The classic geometry carries its server revision. The page scan supplies coordinates.
     let cutoff: string | null = null
     for (const point of [...pattern.anchors, ...pattern.lines.flatMap(line => line.points)]) {
       if (cutoff === null || Date.parse(point.barEnd) > Date.parse(cutoff)) cutoff = point.barEnd
     }
     layer.updateDiagnostics({
-      status: cutoff ? 'ready' : 'missing_input', formulaVersion: NEWOW_PUBLIC_PATTERNS_METADATA.version,
-      frequency: pattern.frequency, dataCutoff: cutoff, sourceIdentity: null,
+      status: cutoff ? 'ready' : 'missing_input', formulaVersion: pattern.identity?.formula ?? NEWOW_PUBLIC_PATTERNS_METADATA.version,
+      frequency: pattern.frequency, dataCutoff: cutoff, sourceIdentity: pattern.identity?.source ?? null,
     })
   })
 }

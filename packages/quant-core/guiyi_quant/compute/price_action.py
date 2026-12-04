@@ -36,6 +36,12 @@ def _marker(data, kind, occurrence, confirmation, price, classification=None):
     )
 
 
+def strict_pivot(price, before, after, *, high: bool) -> bool:
+    extreme = max if high else min
+    other = extreme(extreme(before), extreme(after)) if len(after) else extreme(before)
+    return price > other if high else price < other
+
+
 def _pivot(data, params):
     left, right = int(params["left"]), int(params["right"])
     prefix = first_invalid(data, _EXTREMES)
@@ -46,13 +52,12 @@ def _pivot(data, params):
         start, center = index - left - right, index - right
         point_markers = 0
         if start >= 0 and index < prefix:
-            for kind, column, previous, compare, labels in (
-                ("swing_high", highs, latest_high, max, ("HH", "LH")),
-                ("swing_low", lows, latest_low, min, ("HL", "LL")),
+            for kind, column, previous, labels in (
+                ("swing_high", highs, latest_high, ("HH", "LH")),
+                ("swing_low", lows, latest_low, ("HL", "LL")),
             ):
                 price = column[center]
-                other = compare(compare(column[start:center]), compare(column[center + 1:index + 1]))
-                if (kind == "swing_high" and price <= other) or (kind == "swing_low" and price >= other):
+                if not strict_pivot(price, column[start:center], column[center + 1:index + 1], high=kind == "swing_high"):
                     continue
                 # An equal level has no directional classification.
                 label = None

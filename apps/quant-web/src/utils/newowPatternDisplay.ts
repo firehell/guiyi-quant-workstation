@@ -29,7 +29,7 @@ export class PatternScanSession {
  }
 }
 export interface PatternPoint {barEnd:string;tradingDay:string;price:number}
-export interface PatternGeometry {label:string;frequency:MarketFrequency;lines:{points:PatternPoint[];dashed:boolean;curve?:'cup'|'saucer'}[];anchors:(PatternPoint&{label:string})[]}
+export interface PatternGeometry {identity?: { formula: string; source: string };label:string;frequency:MarketFrequency;lines:{points:PatternPoint[];dashed:boolean;curve?:'cup'|'saucer'}[];anchors:(PatternPoint&{label:string})[]}
 export function buildNewowPatternGeometry(choice:Pick<PatternChoice,'bars'|'pattern'>,frequency:MarketFrequency):PatternGeometry {
  const {bars,pattern}=choice;const p=pattern.params
  const num=(key:string)=>{const n=p[key];if(typeof n!=='number'||!Number.isFinite(n))throw Error('pattern value');return n}

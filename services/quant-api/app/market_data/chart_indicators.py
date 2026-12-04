@@ -10,6 +10,7 @@ from typing import Literal
 from guiyi_quant.compute import REGISTRY, BarSeries, CompletedBar, FeaturePoint, FeatureRequest, SeriesIdentity
 
 from app.compute_runtime import ComputeRuntime, ComputeWindow
+from app.market_data.chart_patterns import pattern_display, pattern_frames
 from app.market_data.domain import (
     CanonicalBar,
     MarketSeriesPageResult,
@@ -228,8 +229,10 @@ def project_chart_study_display(
         )
 
     rows = rows if rows is not None else load_chart_study_rows(request, page, first=first, last=last)
-    features = tuple(FeatureRequest(study) for study in studies)
+    pattern_only = studies == ("classic_patterns",)
+    features = () if pattern_only else tuple(FeatureRequest(study) for study in studies)
     segments = []
+    pattern_results = []
     calculated_uncached = False
     calculated_inputs: list[BarSeries] = []
     for block in calculation_blocks(rows):
@@ -237,6 +240,12 @@ def project_chart_study_display(
             continue
         if check_cancelled is not None:
             check_cancelled()
+        if pattern_only:
+            pattern_results.extend(pattern_frames(
+                request, block.rows, revision=source_revision(block.rows),
+                check_cancelled=check_cancelled,
+            )[block.output_start:])
+            continue
         series = block_series(request, block)
         window = ComputeWindow.from_series(series, as_of=block.rows[-1].bar.bar_end)
         calculated = _CHART_COMPUTE.read_batch(window, features, use="web")
@@ -276,7 +285,7 @@ def project_chart_study_display(
                 for study, result in zip(studies, calculated, strict=True)
             ],
         ))
-    if calculated_uncached and (read_current_rows is not None or read_current is not None):
+    if (calculated_uncached or pattern_only) and (read_current_rows is not None or read_current is not None):
         current = (
             read_current_rows() if read_current_rows is not None
             else load_chart_study_rows(request, read_current(), first=first, last=last)
@@ -295,4 +304,5 @@ def project_chart_study_display(
         check_cancelled()
     return MarketChartStudyDisplayOut(
         **scope, source_revision=source_revision(rows), unavailable_reason=None, segments=segments,
+        patterns=pattern_display(pattern_results, "canonical", since=first) if pattern_only else None,
     )
