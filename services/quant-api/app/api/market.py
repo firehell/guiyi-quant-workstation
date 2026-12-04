@@ -75,7 +75,7 @@ _CHART_STUDY_BUDGET_SECONDS = 8
 _CHART_STUDY_IDS = get_args(MarketChartStudyId)
 _CHART_STUDY_TOKEN = f"(?:{'|'.join(_CHART_STUDY_IDS)})"
 _CHART_STUDIES_PATTERN = rf"^{_CHART_STUDY_TOKEN}(?:,{_CHART_STUDY_TOKEN}){{0,{len(_CHART_STUDY_IDS) - 1}}}$"
-_FREE_CHART_STUDIES = frozenset(("bdma", "bd"))
+_FREE_CHART_STUDIES = frozenset(("bdma", "bd", "classic_patterns"))
 
 
 @router.get("/spot-quotes")
@@ -273,6 +273,8 @@ def _chart_studies(
     requested = tuple(cast(MarketChartStudyId, study) for study in studies.split(","))
     if len(set(requested)) != len(requested):
         raise ContractError(field="studies", reason="duplicate")
+    if "classic_patterns" in requested and len(requested) != 1:
+        raise ContractError(field="studies", reason="pattern_request_must_be_separate")
     if profile != "free" and _FREE_CHART_STUDIES.intersection(requested):
         raise ContractError(field="studies", reason="free_profile_required")
     return requested

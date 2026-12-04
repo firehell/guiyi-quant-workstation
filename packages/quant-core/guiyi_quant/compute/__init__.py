@@ -16,6 +16,7 @@ from .contracts import (
     Status as Status,
 )
 from .generic import GENERIC_DEFINITIONS
+from .patterns import PATTERN_DEFINITION, PatternEngine as PatternEngine
 from .price_action import PRICE_ACTION_DEFINITIONS
 from .trend import TREND_DEFINITION
 from .registry import (
@@ -24,7 +25,7 @@ from .registry import (
     IndicatorDefinition as IndicatorDefinition,
 )
 
-REGISTRY = ComputeRegistry((*GENERIC_DEFINITIONS, TREND_DEFINITION, *PRICE_ACTION_DEFINITIONS))
+REGISTRY = ComputeRegistry((*GENERIC_DEFINITIONS, TREND_DEFINITION, *PRICE_ACTION_DEFINITIONS, PATTERN_DEFINITION))
 
 IncrementalState = _incremental.IncrementalState
 rebind_incremental = _incremental.rebind_incremental
