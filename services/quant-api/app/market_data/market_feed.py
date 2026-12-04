@@ -994,6 +994,20 @@ class DurableLiveMarketService(LiveMarketService):
     def _can_start_history_preparation(self) -> bool:
         return self._formal_tick_binding is None or self._journal_started
 
+    @contextmanager
+    def _recovery_commit_guard(self, symbol):
+        if not self.source_provider.require_tick:
+            with super()._recovery_commit_guard(symbol):
+                yield
+            return
+        from app.market_data.live_recovery_guard import after_market_recovery_guard
+
+        # Use the same lock order as archive/cleanup, then check the live owner.
+        with after_market_recovery_guard(), super()._recovery_commit_guard(symbol):
+            if hasattr(self, 'assert_owned'):
+                self.assert_owned()
+            yield
+
     def _retire_closed_provider(self) -> bool:
         source = self.source_provider
         if hasattr(self, 'assert_owned'):
@@ -1288,9 +1302,11 @@ class DurableLiveMarketService(LiveMarketService):
                 record = json.loads(existing)
                 prior = ObservationEnvelope.from_json(record['payload'])
                 original_confirmation = prior.confirmed_at
+            recovered = (source.require_tick and bool(existing_bars) and existing is None
+                         and self._store.recovery_state(bar.trading_day, symbol, contract) is not None)
             envelope = ObservationEnvelope(
                 identity, bar.trading_day, source_event.source_observed_at, channel, payload,
-                source_event.timely_for_forward(bar.bar_end, original_confirmation),
+                not recovered and source_event.timely_for_forward(bar.bar_end, original_confirmation),
                 raw_received_at=source_event.raw_received_at or source_event.source_observed_at,
                 confirmed_at=original_confirmation, source_generation=source_event.source_generation,
             )

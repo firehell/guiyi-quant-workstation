@@ -14,6 +14,8 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from threading import Event
+from redis.exceptions import RedisError
 
 from app.market_data.aggregation import (
     SessionWindow,
@@ -296,17 +298,20 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
                 for f in _FREQUENCIES
             ),
         ]
-        result = redis.eval(
-            COMMIT_RECOVERY,
-            len(keys),
-            *keys,
-            current.subscription,
-            current.state_raw or "",
-            plan,
-            _epoch_millis(ends[-1]),
-            payload,
-            _LIVE_TTL_SECONDS,
-        )
+        try:
+            result = redis.eval(
+                COMMIT_RECOVERY,
+                len(keys),
+                *keys,
+                current.subscription,
+                current.state_raw or "",
+                plan,
+                _epoch_millis(ends[-1]),
+                payload,
+                _LIVE_TTL_SECONDS,
+            )
+        except RedisError:
+            raise RuntimeError("LIVE_RECOVERY_COMMIT_UNKNOWN") from None
         if result != 1:
             raise ValueError("LIVE_RECOVERY_SNAPSHOT_DRIFT")
         return "RECOVERED"
@@ -327,6 +332,7 @@ class LiveRecoveryWorker:
         self._fetch_factory = fetch_factory
         self._clock = clock
         self._guard_factory = guard_factory
+        self._stopping = Event()
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="live-recovery"
         )
@@ -335,14 +341,14 @@ class LiveRecoveryWorker:
         self.outcomes: tuple[tuple[str, str], ...] = ()
 
     def due(self, now: datetime) -> bool:
-        return (self._future is None or self._future.done()) and (
+        return not self._stopping.is_set() and (self._future is None or self._future.done()) and (
             self._next_at is None or now >= self._next_at
         )
 
     def schedule(
         self, requests: tuple[LiveRecoveryRequest, ...], now: datetime
     ) -> None:
-        if self._future is not None and not self._future.done():
+        if self._stopping.is_set() or (self._future is not None and not self._future.done()):
             return
         if self._next_at is not None and now < self._next_at:
             return
@@ -350,6 +356,10 @@ class LiveRecoveryWorker:
             return
         self._next_at = now + timedelta(seconds=60)
         self._future = self._executor.submit(self._run, requests)
+
+    def close(self) -> None:
+        self._stopping.set()
+        self._executor.shutdown(wait=True, cancel_futures=True)
 
     def _run(self, requests: tuple[LiveRecoveryRequest, ...]) -> None:
         fetch = None
@@ -363,6 +373,8 @@ class LiveRecoveryWorker:
         outcomes = []
         guard_factory = self._guard_factory
         for request in requests:
+            if self._stopping.is_set():
+                break
             try:
                 result = recover_product(
                     self._store,
@@ -379,6 +391,7 @@ class LiveRecoveryWorker:
                 allowed = {
                     "LIVE_RECOVERY_SNAPSHOT_DRIFT",
                     "LIVE_RECOVERY_CLOCK_INVALID",
+                    "LIVE_RECOVERY_COMMIT_UNKNOWN",
                     "LIVE_RECOVERY_BUSY",
                     "PROVIDER_QUOTA_EXHAUSTED",
                     "PROVIDER_ACCESS_DENIED",
@@ -404,4 +417,7 @@ class LiveRecoveryWorker:
                     },
                 )
             outcomes.append((request.symbol, result))
+            if result == "LIVE_RECOVERY_COMMIT_UNKNOWN":
+                self._stopping.set()
+                break
         self.outcomes = tuple(outcomes)
