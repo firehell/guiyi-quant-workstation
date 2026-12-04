@@ -15,7 +15,7 @@ from app.backtest_center.errors import BacktestError
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import RunConfig, guided_choices
 from app.backtest_center.native_plus import NativeRun, _bar_input, _candidate, _published_payload
-from app.backtest_center import native_published_signals
+from app.backtest_center import native_published_signals, sc_weekly_warmup
 from app.backtest_center.native_products import supported_history_window
 from app.backtest_center.native_signal_bars import (
     EXECUTION_MINUTE_PROOF,
@@ -32,13 +32,45 @@ from app.backtest_center.native_signal_bars import (
     next_published_open,
     published_schedule,
 )
-from app.backtest_center.plus_inputs import Minute, NativeConfig, Session
+from app.backtest_center.plus_inputs import Day, Minute, NativeConfig, Session, _sc_weekly_warmup_days, _sc_weekly_warmup_prices
 from app.backtest_center import selection, worker
 from app.market_data.domain import BarFrequency, CanonicalBar, DatasetKey, DatasetKind, canonical_bar_source_sha256
 
 
 def stamp(h, m):
     return datetime(2026, 11, 27, h, m, tzinfo=UTC)
+
+
+def test_sc_weekly_settlement_scope_requires_archived_proof_before_activation():
+    observed, receipt, weeks, _ = sc_weekly_warmup.archive()
+    week = next(iter(weeks))
+    day = date.fromisoformat(week)
+    activation = date(2026, 11, 6)
+    windows = {day: (), activation: (Session(activation, datetime(2026, 11, 5, 13, tzinfo=UTC),
+                                            datetime(2026, 11, 5, 18, 30, tzinfo=UTC)),)}
+    config = NativeConfig("SC2612", day, activation, activation, Decimal(300000), Decimal(1), 0, "historical",
+                          signal_frequency="1w")
+    proof = {"proof_scope": sc_weekly_warmup.SCOPE, "bar": {"trading_day": week}, "trading_days": [week],
+             "available_at": observed, "receipt": receipt, "archive_sha256": sc_weekly_warmup.ARCHIVE_SHA256,
+             "source_sha256": weeks[week]["bar_source_sha256"]}
+
+    assert _sc_weekly_warmup_days(config, windows) == set()
+    assert _sc_weekly_warmup_days(replace(config, signal_publications=(proof,)), windows) == {day}
+    assert _sc_weekly_warmup_days(replace(config, start=date(2026, 11, 1), signal_publications=(proof,)), windows) == {day}
+    for forged in ({**proof, "receipt": "0" * 64}, {**proof, "trading_days": [activation.isoformat(), week]}):
+        with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+            _sc_weekly_warmup_days(replace(config, signal_publications=(forged,)), windows)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID"):
+        _sc_weekly_warmup_days(replace(config, start=day, signal_publications=(proof,)), windows)
+
+
+def test_sc_weekly_zero_trade_prices_keep_settlement_separate_from_the_minute_quote():
+    daily = Day(date(2024, 8, 9), Decimal(570), Decimal(470), Decimal("525.6"), Decimal("525.6"), Decimal("525.6"))
+    minute = {"open": 526, "high": 526, "low": 526, "close": 526,
+              "volume": 0, "total_turnover": 0, "open_interest": 10}
+    assert _sc_weekly_warmup_prices(daily, minute, [minute, minute]) == (Decimal("525.6"),) * 4
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_PUBLICATION_NATIVE_BAR_MISMATCH"):
+        _sc_weekly_warmup_prices(daily, minute, [minute, {**minute, "high": 527}])
 
 
 @pytest.mark.parametrize(
@@ -265,7 +297,8 @@ def test_joint_weekly_trade_range_accepts_only_flat_quotes_in_a_proven_warmup():
         schedule()
 
 
-def test_weekly_maintenance_quality_flags_block_the_exact_week_even_with_retained_values(monkeypatch):
+def test_weekly_maintenance_quality_flags_block_the_exact_week_even_with_retained_values(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_published_signals, "formal_archive_root", lambda: tmp_path)
     day = date(2026, 2, 13)
     dataset = DatasetKey(DatasetKind.CONTRACT, "pg", "PG2612", BarFrequency.W1)
     start = datetime(2026, 2, 13, 9, tzinfo=UTC)
@@ -553,7 +586,8 @@ def test_reviewed_legacy_daily_status_is_bound_to_original_time_and_physical_con
         read(tmp_path / "original", day, now, "ap", "AP2701", "1d")
 
 
-def test_exchange_daily_volume_is_preserved_only_with_exact_same_receipt_minutes(monkeypatch):
+def test_exchange_daily_volume_is_preserved_only_with_exact_same_receipt_minutes(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_published_signals, "formal_archive_root", lambda: tmp_path)
     session = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 2))
     day = session.day
     daily = replace(daily_bar(session), volume=Decimal(17), open_interest=Decimal(8))
@@ -602,7 +636,8 @@ def test_exchange_daily_volume_is_preserved_only_with_exact_same_receipt_minutes
         published_schedule(packet, "1d", (unwitnessed,), day)
 
 
-def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluation_receipt(monkeypatch):
+def test_canonical_warmup_matches_exact_bar_but_does_not_replace_dated_evaluation_receipt(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_published_signals, "formal_archive_root", lambda: tmp_path)
     prior = Session(stamp(9, 0).date(), stamp(9, 0), stamp(9, 2))
     evaluation = Session(prior.day + timedelta(days=1), stamp(9, 0) + timedelta(days=1), stamp(9, 2) + timedelta(days=1))
     old_bar, eval_bar = daily_bar(prior), daily_bar(evaluation)

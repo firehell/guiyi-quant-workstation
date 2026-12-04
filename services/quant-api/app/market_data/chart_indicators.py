@@ -76,7 +76,7 @@ def study_bar(row: OwnedChartBar, segment_id: str) -> CompletedBar:
     bar = row.bar
     return CompletedBar(
         row.contract, segment_id, bar.trading_day, f"chart:{bar.trading_day}",
-        bar.bar_end, bar.bar_end, bar.bar_end, None, None, None,
+        bar.bar_end, bar.bar_end, bar.bar_end, None, float(bar.high), float(bar.low),
         float(bar.close), None, "VALID" if row.quality_ok else "MISSING",
     )
 

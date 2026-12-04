@@ -1,5 +1,8 @@
 import request from './request'
 
+export type SimulationDays = 5 | 20
+export type DailyEquity = { trading_day: string; observed_at?: string; equity: string | null; deposits?: string | null; withdrawals?: string | null }
+
 interface Deployment {
   strategy_id: string
   formula_version: string
@@ -21,20 +24,26 @@ interface Balance {
   available: string
   margin: string
   currency: string
+  deposits?: string | null
+  withdrawals?: string | null
 }
 
-interface Position extends CabinetInstrument {
+export interface Position extends CabinetInstrument {
   today: number
   yesterday: number
   frozen: number
   pnl: string
+  average?: string | null
+  available_to_close?: number | null
 }
 
-interface Order extends CabinetInstrument {
+export interface Order extends CabinetInstrument {
   offset: string
   filled: number
   price: string
   status: string
+  occurred_at?: string | null
+  rejection_reason?: string | null
 }
 
 export interface Fill extends CabinetInstrument {
@@ -54,17 +63,20 @@ export interface SimulationWorkspace {
   readback: {
     observed_at: string
     trading_day: string
+    generation?: number
     account: Balance
     positions: Position[]
     orders: Order[]
   } | null
   equity: Array<{ observed_at: string; equity: string }>
+  daily_equity?: DailyEquity[]
+  floating?: string | null
   fills: Fill[]
   next_fill: string | null
 }
 
-export function readSimulationWorkspace(signal: AbortSignal, account?: string, before?: string) {
-  return request.get<unknown, SimulationWorkspace>('/simulations', { signal, params: { account, before } })
+export function readSimulationWorkspace(signal: AbortSignal, account?: string, before?: string, days?: SimulationDays) {
+  return request.get<unknown, SimulationWorkspace>('/simulations', { signal, params: { account, before, days } })
 }
 
 const accountStatuses: Record<string, string> = {
@@ -99,6 +111,9 @@ export interface PortfolioCommit {
 
 export const readNativeSample = (account: string, observed_at: string, signal: AbortSignal) =>
   request.get<unknown, NativeSample>(`/simulations/samples/${encodeURIComponent(account)}`, { signal, params: { observed_at } })
+
+export const readNativeFillSample = (account: string, fill: string, signal: AbortSignal) =>
+  request.get<unknown, NativeSample>(`/simulations/fills/${encodeURIComponent(account)}/sample`, { signal, params: { fill } })
 
 export const readPortfolioCommit = (run: string, sequence: number, signal: AbortSignal) =>
   request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })

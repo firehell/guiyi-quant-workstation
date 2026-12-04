@@ -18,6 +18,7 @@ from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
+from .incremental import TIMELINE_VERSION
 from .plus_bundle_access import bundle_access
 from .replay import chart_window, fill_roles, physical_scope, scoped_chart
 
@@ -516,11 +517,14 @@ class RunStore:
                 raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
             if end <= date.fromisoformat(config["end"]):
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
+            submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
+            timeline = (submitted.get("selection_proof", {}).get("rollover") or {}).get("checkpoint_policy")
             try:
-                effective = RunConfig.model_validate({**config, "end": end}).model_dump(mode="json")
+                effective = RunConfig.model_validate({**config, "end": end}, context={
+                    "physical_timeline": timeline == TIMELINE_VERSION,
+                }).model_dump(mode="json")
             except ValidationError:
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID") from None
-            submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
             if submitted.get("selection_proof") is not None:
                 if extension_plan is None or effective != extension_plan[0].model_dump(mode="json"):
                     raise BacktestError("BACKTEST_EXTENSION_SELECTION_CHANGED")
@@ -658,6 +662,13 @@ class RunStore:
                     or reported.get("appended_trading_days") != appended
                     or type(reported.get("executed_minutes")) is not int or reported["executed_minutes"] <= 0):
                 raise ValueError("invalid extension scope")
+            snapshot = json.loads(row["snapshot"])
+            if snapshot.get("continuation_policy") == TIMELINE_VERSION:
+                source = self._succeeded(db, scope["source_run_id"])
+                previous_report = json.loads(source["report"])
+                for key in ("native_fills", "native_settlements"):
+                    if [item for item in result["report"][key] if item["trading_day"] <= through] != previous_report[key]:
+                        raise ValueError("invalid published history prefix")
         except (KeyError, TypeError, ValueError):
             raise BacktestError("BACKTEST_EXTENSION_RESULT_INVALID") from None
         scope.update(appended_trading_days=appended, executed_minutes=reported["executed_minutes"])

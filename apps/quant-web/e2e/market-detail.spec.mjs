@@ -503,9 +503,11 @@ function chartStudyWire(bars, requestedStudies, point = () => ({ status: 'WARMIN
       physical_contract: 'JM2601', segment_id: 'JM2601:2026-09-03', calculation_anchor: bars[0].bar_end,
       bars: bars.map(bar => studyBar(bar, 'canonical')),
       features: requestedStudies.split(',').map(study => ({
-        study, formula_version: study === 'macd' ? 'talib_macd_12_26_9_v1' : `talib_${study}_v1`,
-        backend_version: 'ta-lib:fixture', parameters_hash: 'b'.repeat(16),
-        points: bars.map(point),
+        study, formula_version: study === 'macd' ? 'talib_macd_12_26_9_v1'
+          : ['bdma', 'bd'].includes(study) ? `tdx_${study}_v1` : `talib_${study}_v1`,
+        backend_version: ['bdma', 'bd'].includes(study) ? 'guiyi_tdx_math_v1' : 'ta-lib:fixture',
+        parameters_hash: { bdma: '50b7571dd68c97ae', bd: '2156c6e63488e477' }[study] ?? 'b'.repeat(16),
+        points: bars.map((bar, index) => point(bar, index, study)),
       })),
     }],
   }
@@ -609,6 +611,78 @@ test('Free BOLL restores on reload, requests only its bounded study and disposes
   await expect(boll).toHaveAttribute('aria-pressed', 'false')
   await expect(chart).toHaveAttribute('data-boll-point-count', '0')
   expect(requests).toHaveLength(2)
+})
+
+async function useEmptyFreeStudyPreferences(page) {
+  await page.addInitScript(() => {
+    const key = 'guiyi.market.detail.preferences.v2'
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify({ version: 2, free: { optionalEmaIndicators: [] } }))
+    }
+  })
+}
+
+test('Free indicator library independently persists BDMA and adds and disposes the BD pane', async ({ page }) => {
+  await useEmptyFreeStudyPreferences(page)
+  const bars = freeHistory(30)
+  const requests = []
+  await mockMarketDetail(page, { barsPage({ url }) {
+    return url.searchParams.get('frequency') === '15m' ? { bars } : undefined
+  } })
+  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    requests.push([params.get('profile'), params.get('studies')])
+    return route.fulfill({ json: chartStudyWire(bars, params.get('studies'), (bar, index, study) => ({
+      status: 'READY', diagnostic: null,
+      values: study === 'bd' ? { value: index % 2 ? 1.35 : -1.25 } : {
+        bdma_high: bar.high, bdma_low: bar.low, upper: bar.high + 10, lower: bar.low - 10,
+        rsi_marker: index % 2 ? 1 : -1, rsi_marker_price: index % 2 ? bar.high * 1.002 : bar.low * 0.9998,
+      },
+    })) })
+  })
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  await page.goto(freeJm)
+  const shell = page.getByTestId('kline-shell')
+  await page.getByRole('button', { name: '指标 I', exact: true }).click()
+  const search = page.getByRole('textbox', { name: '查找指标' })
+  const select = async name => {
+    await search.fill(name)
+    const row = page.locator('details').filter({ has: page.locator('summary').filter({ hasText: new RegExp(`^${name}\\s*(主图|副图)$`) }) })
+    await row.locator('summary').click()
+    return row.getByRole('checkbox', { name: `显示 ${name}`, exact: true })
+  }
+  const bdma = await select('BDMA')
+  await expect(bdma).not.toBeChecked()
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '0')
+  expect(requests).toHaveLength(0)
+  await shell.evaluate(node => { window.__tdxPriceCanvas = node.querySelector('canvas') })
+  await bdma.check()
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '30')
+  await expect(shell).toHaveAttribute('data-bdma-marker-count', '30')
+  await expect(page.getByTestId('bd-panel-label')).toHaveCount(0)
+  const bd = await select('BD')
+  await expect(bd).not.toBeChecked()
+  await bd.check()
+  await expect(shell).toHaveAttribute('data-bd-point-count', '30')
+  await expect(page.getByTestId('bd-panel-label')).toBeVisible()
+  await expect(page.getByTestId('secondary-panel-label')).toContainText('MACD')
+  expect(requests).toEqual([['free', 'bdma'], ['free', 'bd,bdma']])
+  await bd.uncheck()
+  await expect(page.getByTestId('bd-panel-label')).toHaveCount(0)
+  await expect(shell).toHaveAttribute('data-bd-point-count', '0')
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '30')
+  expect(await shell.evaluate(node => node.querySelector('canvas') === window.__tdxPriceCanvas)).toBe(true)
+  await page.reload()
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '30')
+  await expect(page.getByTestId('bd-panel-label')).toHaveCount(0)
+  await page.goto(freeJm.replace('view=free', 'view=htdy'))
+  const library = page.getByRole('button', { name: '指标 I', exact: true })
+  await expect(library).toBeVisible()
+  if (await library.getAttribute('aria-pressed') === 'false') await library.click()
+  await expect(search).toBeVisible()
+  await expect(page.locator('summary').filter({ hasText: /^BDMA\s*主图$/ })).toHaveCount(0)
+  expect(pageErrors).toEqual([])
 })
 
 test('Free BOLL rejects an incompatible result schema and recovers on a fresh selection', async ({ page }) => {
@@ -740,10 +814,13 @@ test('Free charts verified completed BOLL and only the current tick preview, the
 
 test('Free recovers each expired live-study seed while Canonical prices stay fixed', async ({ page }) => {
   await installDetailFakeWebSocket(page)
-  await mockMarketDetail(page, { live: true })
+  await useEmptyFreeStudyPreferences(page)
   const bars = freeHistory(4)
   const history = bars.slice(0, 2)
   const live = bars.slice(2)
+  await mockMarketDetail(page, { live: true, barsPage({ url }) {
+    return url.searchParams.get('frequency') === '15m' ? { bars: history } : undefined
+  } })
   const point = bar => ({ status: 'READY', values: { upper: bar.close + 10, middle: bar.close, lower: bar.close - 10 }, diagnostic: null })
   const base = chartStudyWire(history, 'boll', point)
   const revisions = ['a', 'b', 'c'].map(digit => digit.repeat(64))

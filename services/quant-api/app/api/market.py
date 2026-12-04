@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from math import ceil
 from time import monotonic
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal, cast, get_args
 from threading import BoundedSemaphore, Event
 from decimal import Decimal
 
@@ -72,7 +72,10 @@ _DYNAMIC_RANGE_GATE = BoundedSemaphore(1)
 _CHART_STUDY_GATE = BoundedSemaphore(1)
 _CHART_STUDY_THREADS = CapacityLimiter(1)
 _CHART_STUDY_BUDGET_SECONDS = 8
-_CHART_STUDIES_PATTERN = r"^(ema10|ema21|ema60|boll|macd)(,(ema10|ema21|ema60|boll|macd)){0,4}$"
+_CHART_STUDY_IDS = get_args(MarketChartStudyId)
+_CHART_STUDY_TOKEN = f"(?:{'|'.join(_CHART_STUDY_IDS)})"
+_CHART_STUDIES_PATTERN = rf"^{_CHART_STUDY_TOKEN}(?:,{_CHART_STUDY_TOKEN}){{0,{len(_CHART_STUDY_IDS) - 1}}}$"
+_FREE_CHART_STUDIES = frozenset(("bdma", "bd"))
 
 
 @router.get("/spot-quotes")
@@ -264,10 +267,14 @@ def canonical_market_bars_page(
     )
 
 
-def _chart_studies(studies: str) -> tuple[MarketChartStudyId, ...]:
+def _chart_studies(
+    studies: str, profile: MarketChartStudyProfile | Literal["newow"] | None,
+) -> tuple[MarketChartStudyId, ...]:
     requested = tuple(cast(MarketChartStudyId, study) for study in studies.split(","))
     if len(set(requested)) != len(requested):
         raise ContractError(field="studies", reason="duplicate")
+    if profile != "free" and _FREE_CHART_STUDIES.intersection(requested):
+        raise ContractError(field="studies", reason="free_profile_required")
     return requested
 
 
@@ -327,7 +334,7 @@ async def market_chart_window_studies(
 ) -> MarketChartStudyDisplayOut:
     """Slice aligned generic study results to the requested Canonical Bars."""
     try:
-        requested = _chart_studies(studies)
+        requested = _chart_studies(studies, profile)
         start = parse_rfc3339_instant(first, field="first")
         end = parse_rfc3339_instant(last, field="last")
         now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
@@ -417,10 +424,9 @@ async def market_chart_tail_studies(
     contract: str | None = None, session: Session = Depends(get_db),
 ) -> MarketChartStudyDisplayOut:
     """Read a verified completed Live prefix and an optional independent active point."""
-    del profile  # The whitelist is the display-consumer admission contract.
     now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
     try:
-        requested = _chart_studies(studies)
+        requested = _chart_studies(studies, profile)
         end = parse_rfc3339_instant(canonical_end, field="canonical_end")
         through = (parse_rfc3339_instant(completed_through, field="completed_through")
                    if completed_through is not None else None)

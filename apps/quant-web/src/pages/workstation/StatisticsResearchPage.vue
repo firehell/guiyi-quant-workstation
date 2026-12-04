@@ -2,12 +2,13 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { readResearchTasks, type ResearchTaskSummary } from '@/api/statisticsResearch'
+import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
   qualification: string; formula_version: string; start: string; end: string }
-type Task = { id: string; status: string; reason?: string; started_at?: string;
-  request: { source: { kind: Kind; run_id?: string; grouping?: string }; followup?: Followup }; result?: Analysis }
+type Task = ResearchTaskSummary & { request: { source: { kind: Kind; run_id?: string; grouping?: string }; followup?: Followup }; result?: Analysis }
 type Analysis = {
   source: Record<string, string>
   question?: string
@@ -20,6 +21,8 @@ type Analysis = {
   native_scope?: string
   trades?: Record<string, unknown>
   groups?: Array<{ group: string; closed: number; win_rate: string | null; net_closed_pnl: string }>
+  alignment?: { method: string; closed: number; used: number; excluded: number; reasons: Record<string, number>;
+    groups: Record<string, {closed: number; net_closed_pnl: string}>; aligned_losses: string[] }
   factor_groups?: Record<string, { n: number; mean_label: number }>
   trade_path?: Record<string, unknown>
   factor?: Record<string, number>
@@ -33,6 +36,7 @@ type Analysis = {
   assistant?: { summary: string; hypothesis: string; limitations: string; evidence_refs: string[];
     next_analysis: string; hypothesis_status: string }
   model?: { model_sha256: string; runner_sha256: string }
+  alignment_origin?: { task_id: string; experiment_id: string; fold: number }
   assistant_origin?: { task_id: string; evidence_task_id: string }
 }
 type AssistantReference = { task_id: string; refs: string[]; result_digest: string;
@@ -134,6 +138,22 @@ function startFollowup(origin: AssistantReference) {
 }
 const folds = ref<Fold[]>([newFold()])
 const experimentId = ref<string>()
+const experiment = ref<Experiment>()
+const alignBuild = ref(false)
+const holdoutStart = ref('')
+const holdoutEnd = ref('')
+const groupNames: Record<string, string> = { alignment_long: '日周均持多', alignment_other: '其余可分类', alignment_excluded: '排除样本' }
+const experimentRefresh = ref(0)
+watch([experimentId, experimentRefresh], async ([id], _, cleanup) => {
+  experiment.value = undefined
+  if (!id) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const value = await readExperiment(id, controller.signal)
+    if (!controller.signal.aborted && value.experiment_id === id) experiment.value = value
+  } catch (error) { if (!controller.signal.aborted) taskError.value = message(error) }
+})
 const submittingExperiment = ref(false)
 async function submitExperiment() {
   const id = active.value?.id
@@ -144,6 +164,29 @@ async function submitExperiment() {
     await router.push({ name: 'backtests', query: { view: 'validation', experiment: result.experiment_id } })
   } catch (error) { taskError.value = message(error) }
   finally { submittingExperiment.value = false }
+}
+async function confirmAlignment() {
+  const id = active.value?.id
+  if (!id || submittingExperiment.value) return
+  submittingExperiment.value = true
+  try {
+    const response = await request.post<unknown, { experiment_id: string }>(root + '/tasks/' + id + '/alignment-experiment',
+      { test_start: holdoutStart.value, test_end: holdoutEnd.value })
+    if (active.value?.id === id) experimentId.value = response.experiment_id
+  } catch (error) { if (active.value?.id === id) taskError.value = message(error) }
+  finally { submittingExperiment.value = false }
+}
+async function analyzeAlignmentMember(runId: string) {
+  const parent = active.value?.id
+  if (!parent || pending.value) return
+  const id = crypto.randomUUID()
+  pending.value = id
+  try {
+    await request.post(root + '/tasks', { id, source: { kind: 'backtest', grouping: 'build_day_week',
+      run_id: runId, alignment_origin: parent } })
+    if (active.value?.id === parent) await router.push({ name: 'statistics-research', params: { taskId: id } })
+  } catch (error) { if (active.value?.id === parent) taskError.value = message(error) }
+  finally { pending.value = '' }
 }
 const contract = ref('FU2603')
 const product = ref('fu')
@@ -200,8 +243,11 @@ const evidenceColumns: Record<Kind, Array<[string, string]>> = {
   event: [['at', '突破 Bar'], ['event', '方向'], ['anchor_at', '确认检查时点'], ['confirmed', '是否确认'],
     ['label', '方向调整后标签'], ['label_available_at', '标签结束']],
 }
-const columns = computed(() => tradeGroup.value ? [
-  ['trade_id', '原生成交 ID'], ['entry_at', '入场'], ['exit_at', '离场'], ['quantity', '手数'],
+const columns = computed(() => tradeGroup.value.startsWith('alignment_') ? [
+  ['trade_id', '原交易'], ['build_at', 'BUILD 可用时刻'], ['features', '归档日周特征与修订'],
+  ['reasons', '排除原因'], ['net_pnl', '净盈亏'], ['fees', '费用'],
+] : tradeGroup.value ? [
+  ['trade_id', '原交易'], ['entry_at', '入场'], ['exit_at', '离场'], ['quantity', '手数'],
   ['net_pnl', '净盈亏'], ['fees', '费用'],
 ] : evidenceColumns[(result.value?.source.kind ?? 'backtest') as Kind])
 function percent(value: number | null) { return value === null ? '缺项' : (value * 100).toFixed(4) + '%' }
@@ -241,7 +287,7 @@ async function loadRuns(offset = 0) {
   }
 }
 async function loadTasks() {
-  try { recent.value = (await request.get<unknown, { items: Task[] }>(root + '/tasks')).items; listError.value = '' }
+  try { recent.value = (await readResearchTasks<Task>()).items; listError.value = '' }
   catch (error) { listError.value = message(error) }
 }
 let sampleSequence = 0
@@ -286,6 +332,8 @@ watch(() => route.params.taskId, async (value) => {
   active.value = undefined
   followup.value = undefined
   experimentId.value = undefined
+  holdoutStart.value = ''
+  holdoutEnd.value = ''
   sampleSequence++
   sampleRows.value = []
   month.value = ''
@@ -298,7 +346,7 @@ watch(() => route.params.taskId, async (value) => {
     if (route.params.taskId !== id) return
     active.value = data
     if (data.status === 'SUCCEEDED') await loadSamples(data)
-    if (data.result?.experiment_plan) {
+    if (data.result?.experiment_plan || (data.result?.alignment && data.result.source.run_binding)) {
       const linked = await request.get<unknown, { experiment_id: string | null }>(root + '/tasks/' + id + '/experiment')
       if (route.params.taskId === id) experimentId.value = linked.experiment_id ?? undefined
     }
@@ -316,7 +364,7 @@ async function submit(rerun = false) {
   const previous = active.value
   taskError.value = ''
   const source = rerun && previous ? previous.request.source : mode.value === 'backtest'
-    ? { kind: 'backtest', run_id: runId.value }
+    ? { kind: 'backtest', run_id: runId.value, ...(alignBuild.value ? { grouping: 'build_day_week' } : {}) }
     : mode.value === 'case' ? { kind: 'case', case_id: caseId.value }
     : mode.value === 'assistant' ? { kind: 'assistant', question: question.value, evidence: assistantEvidence.value }
     : mode.value === 'panel' ? { kind: 'panel', members: panelMembers.value, hac_lag: hacLag.value }
@@ -381,7 +429,10 @@ async function cancel() {
         </div>
         <p v-if="followup">本次分析关联 AI 假设草稿 {{ followup.assistant_id }}</p>
         <form id="statistics-analysis-form" class="controls" @submit.prevent="submit()">
-          <label v-if="mode === 'backtest'">已发布 Run <input v-model="runId" required></label>
+          <template v-if="mode === 'backtest'">
+            <label>已发布 Run <input v-model="runId" required></label>
+            <label><input v-model="alignBuild" type="checkbox">按牛哇 BUILD 时已完成的日周趋势分组</label>
+          </template>
           <label v-else-if="mode === 'case'">案例 ID <input v-model="caseId" required></label>
           <template v-else-if="mode === 'assistant'">
             <label>研究问题 <textarea v-model="question" maxlength="480" rows="3" required /></label>
@@ -474,6 +525,21 @@ async function cancel() {
               </tr></tbody>
             </table>
           </div>
+          <section v-if="result.alignment">
+            <h3>BUILD 时的日周趋势</h3>
+            <p v-if="result.alignment_origin">样本外第 {{ result.alignment_origin.fold }} 折 ·
+              <RouterLink :to="{ name: 'statistics-research', params: {taskId: result.alignment_origin.task_id} }">回查原分组研究</RouterLink>
+              · <RouterLink :to="{name: 'backtests', query: { view: 'validation', experiment: result.alignment_origin.experiment_id }}">回查实验切分与成员</RouterLink></p>
+            <p>历史描述统计按交易时段收盘和固定的归档修订重建；每笔样本保留特征可用时刻与归档发布时间的读回凭据。</p>
+            <p>已平交易 {{ result.alignment.closed }} 笔，可分类 {{ result.alignment.used }} 笔，排除 {{ result.alignment.excluded }} 笔。</p>
+            <p v-for="(group, key) in result.alignment.groups" :key="key">
+              <button @click="chooseGroup(String(key))">{{ groupNames[key] }}</button> · {{ group.closed }} 笔 · 净盈亏 {{ group.net_closed_pnl }} 元
+            </p>
+            <button v-if="result.alignment.excluded" @click="chooseGroup('alignment_excluded')">查看排除样本</button>
+            <p v-for="(count, code) in result.alignment.reasons" :key="code">{{ code }} · {{ count }} 笔</p>
+            <p>同向组亏损 {{ result.alignment.aligned_losses.length }} 笔
+              <RouterLink v-if="result.alignment.aligned_losses.length" :to="{ name: 'backtests', params: { runId: result.source.run_id }, query: { trade: result.alignment.aligned_losses[0] } }">打开首笔亏损的原始交易</RouterLink></p>
+          </section>
           <template v-if="result.trade_path">
             <p>已核对归案成交 {{ result.coverage.reconciled_fills }} 笔 · 闭合交易 {{ show(result.trade_path.closed_trades) }} · 最终平仓日 {{ show(result.trade_path.close_trading_day) }}</p>
             <p>方向符合事前计划 {{ show(result.trade_path.plan_direction_matches) }}</p>
@@ -534,11 +600,30 @@ async function cancel() {
             <RouterLink :to="{ name: 'statistics-research', params: { taskId: result.assistant_origin.task_id } }">回查起始 AI 假设草稿</RouterLink>
             · <RouterLink :to="{ name: 'statistics-research', params: { taskId: result.assistant_origin.evidence_task_id } }">回查引用证据</RouterLink>
           </p>
-          <section v-if="result.experiment_plan">
+          <section v-if="result.experiment_plan || result.alignment">
             <h3>待运行的 OOS / Walk-forward 方案</h3>
-            <p>候选延迟 {{ result.experiment_plan.delays.join('、') }} 分钟 · 计划 Run 上限 {{ result.policy.total_native_run_limit }}</p>
+            <p v-if="result.experiment_plan">候选延迟 {{ result.experiment_plan.delays.join('、') }} 分钟 · 计划 Run 上限 {{ result.policy.total_native_run_limit }}</p>
+            <template v-if="result.alignment">
+              <p>训练窗口 {{ result.source.start }} 至 {{ result.source.end }}，沿用原策略、物理合约和费用。预算 2 个 Run（训练、测试各 1 个）。测试按 BUILD 当时日周均持多与其余可分类交易比较净盈亏。</p>
+              <p v-if="!result.source.run_binding || result.alignment.method !== 'newow_build_completed_dw_long_v3'">
+                旧报告缺少本轮实验所需的来源或时点依据。</p>
+              <p v-else-if="!result.alignment.groups.alignment_long?.closed || !result.alignment.groups.alignment_other?.closed">
+                可核验的对照组不足，保留方案说明。</p>
+              <form v-else-if="!experimentId" @submit.prevent="confirmAlignment">
+                <label>样本外起点 <input v-model="holdoutStart" type="date" required></label>
+                <label>样本外终点 <input v-model="holdoutEnd" type="date" :min="holdoutStart" required></label>
+                <button :disabled="submittingExperiment || holdoutStart <= result.source.end">确认对照条件、切分与预算，启动实验</button>
+              </form>
+            </template>
             <RouterLink v-if="experimentId" :to="{ name: 'backtests', query: { view: 'validation', experiment: experimentId } }">查看回测中心实验</RouterLink>
-            <button v-else :disabled="submittingExperiment" @click="submitExperiment">提交到回测中心实验</button>
+            <button v-else-if="result.experiment_plan" :disabled="submittingExperiment" @click="submitExperiment">确认切分与预算，提交到回测中心实验</button>
+            <button v-if="experimentId" @click="experimentRefresh++">刷新实验进度</button>
+            <ul v-if="experiment"><li v-for="fold in experiment.folds" :key="fold.fold">折 {{ fold.fold }} · {{ fold.status }} · 测试成员 {{ fold.test_member_id ?? '尚无' }} {{ fold.diagnostic }}</li>
+              <li v-for="m in experiment.members" :key="m.member_id">{{ m.phase }} · {{ m.status }} · {{ m.diagnostic }}
+                <RouterLink v-if="m.run_id" :to="{ name: 'backtests', params: {runId: m.run_id} }">{{ m.run_id }}</RouterLink>
+                <button v-if="result.alignment && m.phase === 'test' && m.run_id && experiment.folds?.some(f => f.test_member_id === m.member_id && f.status === 'SUCCEEDED')"
+                  :disabled="!!pending" @click="analyzeAlignmentMember(m.run_id)">按原方法核对样本外两组</button>
+              </li></ul>
           </section>
           <details><summary>样本覆盖与计算口径</summary><dl><template v-for="[key, value] in Object.entries({ ...result.policy, ...result.coverage, ...result.source })" :key="key"><dt>{{ key }}</dt><dd>{{ show(value) }}</dd></template></dl></details>
           <details v-if="result.native"><summary>Plus 原生摘要</summary><p>{{ result.native_scope }}</p><dl><template v-for="[key, value] in Object.entries(result.native)" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></template></dl></details>

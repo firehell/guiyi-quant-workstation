@@ -13,6 +13,7 @@ import { type DetailChartSession, type ManualChartLevel } from '@/utils/detailCh
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type MarketHomeLiveItem, type MarketFrequency } from '@/types/market'
 import type { ProductOption } from '@/utils/productSearch'
+import { isFreeChartStudy, type FreeChartStudy } from '@/utils/marketChartStudies'
 
 const props = defineProps<{
   identity: MarketDetailIdentity
@@ -26,12 +27,14 @@ const props = defineProps<{
   quotes?: ReadonlyMap<string, MarketHomeLiveItem>
   staleQuotes?: boolean
   preferences: Record<string, unknown>
+  freeStudies?: readonly FreeChartStudy[]
   status: string
 }>()
 const emit = defineEmits<{
   select: [option: ProductOption]
   period: [frequency: MarketFrequency]
   single: [visible: boolean]
+  toggleFreeStudy: [id: FreeChartStudy]
 }>()
 const router = useRouter()
 let viewGeneration = 0
@@ -207,7 +210,7 @@ const catalog = computed(() =>
   CHART_PROFILES[profile.value].allowed
     .map((id) => ({ id, d: DISPLAY_CATALOG[id] }))
     .filter(
-      ({ id, d }) => d && !d.retired
+      ({ id, d }) => d && !d.retired && (!isFreeChartStudy(id) || props.identity.view === 'free')
         && (id + d.label).toLowerCase().includes(layerSearch.value.toLowerCase()),
     ),
 )
@@ -231,6 +234,12 @@ function favorite(symbol: string) {
 const layerFacts = shallowRef<ReturnType<DetailChartSession['inspectDisplayedLayers']>>([])
 function refreshLayers() {
   layerFacts.value = props.session.inspectDisplayedLayers()
+}
+async function toggleFreeStudy(id: string) {
+  if (props.identity.view !== 'free' || !isFreeChartStudy(id)) return
+  emit('toggleFreeStudy', id)
+  await nextTick()
+  refreshLayers()
 }
 function pick() {
   if (quad.value) return
@@ -472,6 +481,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
                 {{ d!.label }}
                 <small>{{ { main: '主图', volume: '量能轨', auxiliary: '副图' }[d!.pane] }}</small>
               </summary>
+              <label v-if="identity.view === 'free' && isFreeChartStudy(id)">
+                <input type="checkbox" :aria-label="'显示 ' + d!.label" :checked="freeStudies?.includes(id)" @change="toggleFreeStudy(id)" />
+                显示 {{ d!.label }}
+              </label>
               <code>{{ id }}</code>
               <p>
                 {{

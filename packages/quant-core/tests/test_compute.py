@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from math import sin
+from math import sin, sqrt
 
 import numpy as np
 import pytest
@@ -80,7 +80,8 @@ def test_feature_whitelist_and_parameters_fail_explicitly():
     assert {
         feature_id for feature_id, definition in REGISTRY.definitions.items()
         if definition.category == "generic"
-    } == {"ema10", "ema21", "ema60", "macd", "atr", "stddev", "boll", "hhv", "llv", "obv", "volume_ratio"}
+    } == {"ema10", "ema21", "ema60", "macd", "atr", "stddev", "boll", "hhv", "llv", "obv", "volume_ratio",
+          "bdma", "bd"}
     for name, options in (("sma", {}), ("hhv", {}), ("macd", {"slow": 9}), ("atr", {"period": True})):
         with pytest.raises(ValueError):
             calc(bars(3), name, **options)
@@ -96,6 +97,80 @@ def test_zero_volume_reference_and_invalid_prefix():
     dirty = (*rows[:6], replace(rows[6], volume=None), rows[7])
     points = calc(dirty, "volume_ratio").points
     assert [point.diagnostic for point in points[6:]] == ["INPUT_MISSING", "INPUT_PREFIX_INTERRUPTED"]
+
+
+def _tdx_points(rows, feature):
+    return REGISTRY.calculate(
+        BarSeries(SOURCE, rows), [FeatureRequest(feature)], as_of=rows[-1].available_at, use="web",
+    )[0].points
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_tdx_bdma_and_bd_match_the_recovered_formulas_on_a_linear_ramp(direction):
+    rows = tuple(replace(bar, high=104.0 + direction * i, low=97.0 + direction * i,
+                         close=100.0 + direction * i) for i, bar in enumerate(bars(28)))
+    band = _tdx_points(rows, "bdma")
+    deviation = _tdx_points(rows, "bd")
+    assert all(point.status is Status.WARMING for point in band[:20] + deviation[:27])
+    beta = 19 / 21
+    prior_lag = beta * (1 - beta**19) / (1 - beta)
+    ema_high = rows[19].high - direction * prior_lag
+    ema_low = rows[19].low - direction * prior_lag
+    middle = 100 + direction * 10.5
+    assert dict(band[20].values) == pytest.approx({
+        "bdma_high": ema_high + (2 / 3)**2 * (rows[20].high - ema_high),
+        "bdma_low": ema_low + (2 / 3)**2 * (rows[20].low - ema_low),
+        "upper": middle + 2 * sqrt(35),
+        "lower": middle - 2 * sqrt(35),
+        "rsi_marker": direction,
+        "rsi_marker_price": rows[20].high * 1.002 if direction > 0 else rows[20].low * 0.9998,
+    })
+    assert deviation[27].values["value"] == pytest.approx((rows[27].close / (100 + direction * 13.5) - 1) * 100)
+
+
+@pytest.mark.parametrize("feature", ["bdma", "bd"])
+def test_tdx_studies_are_web_only_and_preserve_prefix_and_restart_results(feature):
+    rows = bars()
+    request = FeatureRequest(feature)
+    expected = _tdx_points(rows, feature)
+    assert _tdx_points(rows[:55], feature) == expected[:55]
+    with pytest.raises(ValueError, match="FEATURE_USE_NOT_ALLOWED"):
+        calc(rows, feature)
+    state = open_incremental(BarSeries(SOURCE, ()), request, as_of=START, mode="incremental", use="web")
+    for index, bar in enumerate(rows):
+        state, point = advance(state, SOURCE, bar)
+        assert point == expected[index]
+        if index in (6, 54):
+            state = open_incremental(
+                BarSeries(SOURCE, rows[:index + 1]), request, as_of=bar.available_at,
+                mode="incremental", use="web",
+            )
+            assert state.last_point == point
+
+
+def test_bdma_omits_only_undefined_adaptive_lines_and_recovers_on_the_next_price_change():
+    rows = tuple(replace(bar, close=100.0, high=101.0, low=99.0) for bar in bars(28))
+    flat = _tdx_points(rows, "bdma")
+    assert flat[-1].status is Status.READY
+    assert dict(flat[-1].values) == {"upper": 100.0, "lower": 100.0, "rsi_marker": 0.0, "rsi_marker_price": 0.0}
+    assert _tdx_points(rows, "bd")[-1].values["value"] == 0.0
+    resumed = _tdx_points((*rows[:-1], replace(rows[-1], close=101.0)), "bdma")[-1]
+    assert resumed.status is Status.READY
+    assert resumed.values["rsi_marker"] == 1
+    assert "bdma_high" in resumed.values and "bdma_low" in resumed.values
+
+    # An earlier rise still contributes to both recursive RSI averages after the flat window.
+    rising_then_flat = tuple(
+        replace(bar, close=93.0 + i, low=92.0 + i) if i < 7 else bar for i, bar in enumerate(rows)
+    )
+    carried = _tdx_points(rising_then_flat, "bdma")[-1]
+    assert dict(carried.values) == {"upper": 100.0, "lower": 100.0, "rsi_marker": 1.0,
+                                     "rsi_marker_price": 101.0 * 1.002}
+    restored = open_incremental(
+        BarSeries(SOURCE, rising_then_flat), FeatureRequest("bdma"), as_of=rows[-1].available_at,
+        mode="incremental", use="web",
+    )
+    assert restored.last_point == carried
 
 
 def test_owner_availability_and_cache_prefix_boundary():

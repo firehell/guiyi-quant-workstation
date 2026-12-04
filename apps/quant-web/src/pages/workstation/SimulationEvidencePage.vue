@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { isAxiosError } from 'axios'
 import { readNativeSample, readPortfolioCommit, type NativeSample, type PortfolioCommit } from '@/api/simulationCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import './simulationWorkspace.css'
 
 const route = useRoute()
 const native = shallowRef<NativeSample>()
@@ -36,10 +37,10 @@ watch(() => route.query, async (q, _, onCleanup) => {
 </script>
 
 <template>
-  <main>
-    <RouterLink :to="{ name: 'simulations' }">返回模拟交易中心</RouterLink>
+  <main class="simulation-workspace">
+    <RouterLink :to="{ name: 'simulations', query: { source: route.query.source === 'paper' ? 'paper' : undefined, account: native?.alias, view: 'evidence' } }">返回模拟交易中心</RouterLink>
     <h1>账户证据</h1>
-    <section v-if="native">
+    <section v-if="native" class="sim-panel">
       <h2>{{ native.alias }} · SimNow 完整采样</h2>
       <p>交易日 {{ native.sample.trading_day }} · 代次 {{ native.sample.generation }} · {{ formatBeijingInstant(native.sample.observed_at) }}</p>
       <p>权益 {{ native.sample.account.equity }} · 可用 {{ native.sample.account.available }} · 保证金 {{ native.sample.account.margin }}</p>
@@ -50,11 +51,12 @@ watch(() => route.query, async (q, _, onCleanup) => {
       <h3>成交（{{ native.sample.fills.length }}）</h3>
       <p v-for="f in native.sample.fills" :key="f.id">{{ f.id }} · 原生委托 {{ f.order_id }} · {{ f.contract }} · {{ f.quantity }} 手 × {{ f.price }}</p>
     </section>
-    <section v-else-if="paper">
+    <section v-else-if="paper" class="sim-panel">
       <h2>苏冰共享 Paper 组合</h2>
       <p>Run {{ paper.run_id }} · 账本序号 {{ paper.sequence }} · 交易日 {{ paper.trading_day }}</p>
       <p>{{ formatBeijingInstant(paper.observed_at) }} · {{ paper.event_id }}</p>
-      <p v-if="paper.account">组合权益 {{ paper.account.equity }} · 组合保证金 {{ paper.account.margin }}
+      <p v-if="paper.account">组合权益 {{ paper.account.valuation_unproven?.length ? '待核验' : paper.account.equity ?? '未提供' }}
+        · 组合保证金 {{ paper.account.valuation_unproven?.length ? '待核验' : paper.account.margin ?? '未提供' }}
         <span v-if="paper.account.valuation_unproven?.length"> · 估值待核验 {{ paper.account.valuation_unproven.join('、') }}</span></p>
       <p v-else>该序号的原始事件可核验，历史账户投影未单独保存。</p>
       <details><summary>账本事件哈希</summary><code>{{ paper.event_hash }}</code></details>

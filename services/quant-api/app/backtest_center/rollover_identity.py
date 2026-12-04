@@ -12,7 +12,7 @@ INE_POLICY = "ine_native_flat_then_fresh_build_v1"
 DCE_POLICY = "dce_native_flat_then_fresh_build_v1"
 CZCE_POLICY = "czce_native_flat_then_fresh_build_v1"
 GFEX_POLICY = "gfex_native_flat_then_fresh_build_v1"
-_ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py")
+_ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", "rollover_trial.py", "rollover_checkpoint.py")
 
 
 def product_policy(product: str) -> str:

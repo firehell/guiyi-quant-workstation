@@ -55,6 +55,7 @@ export const diagnosticLabels: Record<string, string> = {
   REPLAY_INPUT_REVISION_UNAVAILABLE: '当前输入与来源 Run 锁定的修订不符。请核对来源 Run 的引擎、数据文件和输入摘要。',
   PLUS_EXECUTION_MINUTE_COVERAGE_MISSING: '原生执行分钟缺失。请核对合约和评价窗口。',
   PLUS_SIGNAL_SELECTION_REQUIRED: '日线和周线请从普通新建回测核对盘后归档。',
+  BACKTEST_PHYSICAL_WARMUP_BEFORE_LISTING: '预热所需的 K 线早于该物理合约挂牌，当时没有足够的历史行情。',
   PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING: '缺少该交易日对应周期的盘后归档。',
   PLUS_SIGNAL_WARMUP_PREACTIVATION_EVIDENCE_MISSING: '缺少该交易日的预热 K 线凭证，无法确认它在首次策略评估时已可用。',
   PLUS_SIGNAL_WARMUP_PROOF_SCOPE_INVALID: '预热凭证的交易日或可用时间与回测起点不符。',

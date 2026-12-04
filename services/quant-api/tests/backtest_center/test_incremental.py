@@ -1,10 +1,14 @@
 from datetime import date, datetime
+from pathlib import Path
+from runpy import run_path
 from types import SimpleNamespace
 
 import pytest
 
 from app.backtest_center.errors import BacktestError
-from app.backtest_center.incremental import VERSION, Continuation, cost_prefix, execution_identity
+from app.backtest_center.incremental import TIMELINE_VERSION, VERSION, Continuation, cost_prefix, execution_identity
+from app.backtest_center.native_strategy import decode_strategy_state, encode_strategy_state, strategy_for
+from app.backtest_center.rollover_checkpoint import input_prefix, verify
 from app.backtest_center.worker import Settings, Worker, _checkpoint_mac, _local_key
 
 FIRST = date(2026, 1, 9)
@@ -62,3 +66,75 @@ def test_worker_binds_opaque_state_to_local_key_source_snapshot_and_result(tmp_p
     worker.checkpoint_key.unlink()
     with pytest.raises(BacktestError, match="BACKTEST_CHECKPOINT_UNAUTHENTICATED"):
         worker._continuation(source_id)
+
+
+def test_timeline_accepts_new_leg_but_rejects_a_revised_existing_prefix():
+    def leg(index, contract, start):
+        return SimpleNamespace(index=index, contract=contract,
+                               config=SimpleNamespace(start=start, warmup_start=FIRST, signal_publications=()),
+                               packet=SimpleNamespace(days={FIRST: None, NEXT: None},
+                                                      prefix_by_day={FIRST: "first", NEXT: "appended"},
+                                                      sessions=[SimpleNamespace(day=NEXT, start=NIGHT)]),
+                               costs=SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {}}))
+
+    old, new = leg(0, "FU2603", FIRST), leg(1, "FU2604", NEXT)
+    rank1 = [{"trading_day": FIRST.isoformat(), "contract": old.contract},
+             {"trading_day": NEXT.isoformat(), "contract": new.contract}]
+    run = SimpleNamespace(legs=[old, new], rank1=rank1, days={FIRST: old, NEXT: new}, execution_days=(FIRST, NEXT))
+    source = {"checkpoint": {"version": TIMELINE_VERSION, "through": FIRST.isoformat(), "settled_at": SETTLEMENT,
+                             "prefix": input_prefix([old], rank1[:1], FIRST), "active": 0},
+              "result": {"equity": [{"trading_day": FIRST.isoformat()}],
+                         "report": {"native_settlements": [{"at": SETTLEMENT, "trading_day": FIRST.isoformat()}]}}}
+    assert verify(run, source) == (FIRST, NEXT)
+    new.packet.prefix_by_day[FIRST] = "new contract warmup was not part of the source"
+    assert verify(run, source) == (FIRST, NEXT)
+    old.packet.prefix_by_day[FIRST] = "corrected old minute"
+    with pytest.raises(BacktestError, match="BACKTEST_INCREMENTAL_PREFIX_CHANGED"):
+        verify(run, source)
+
+
+@pytest.mark.parametrize("mode", ("newow_trend", "newow_main_rise", "newow_dual_fusion", "newow_oscillation"))
+def test_timeline_strategy_state_can_be_archived_for_every_mode(mode):
+    state = strategy_for(mode).seed()
+    assert decode_strategy_state(encode_strategy_state(state)) == state
+
+
+def test_history_dispatch_reuses_an_earlier_checkpoint_after_input_revision_and_retry():
+    dispatch = run_path(str(Path(__file__).resolve().parents[4] / "scripts/backtest_history.py"))["dispatch"]
+    selection = {"product": "rb", "strategy_id": "newow_trend", "signal_frequency": "5m",
+                 "start": "2026-12-01", "end": "2026-12-04"}
+    prefixes = [
+        {"run_id": run, "can_extend": True, "config": {"end": end}, "created_at": end,
+         "snapshot": {"continuation_policy": TIMELINE_VERSION},
+         "submission_identity": {"selection_proof": {"selection": {**selection, "end": end}}}}
+        for run, end in [("revised", "2026-12-03"), ("stable", "2026-12-02")]
+    ]
+    attempted = []
+
+    def request(path, body=None):
+        if path.startswith("/runs?"):
+            return {"items": prefixes, "total": 2}
+        if path == "/preflight":
+            return {"status": "READY", "preflight_id": "b" * 64}
+        if path.endswith("/extend"):
+            attempted.append((path, body))
+            run = "changed" if "revised" in path else "interrupted" if len(attempted) == 2 else "recovered"
+            return {"run_id": run}
+        if path == "/runs/changed":
+            return {"run_id": "changed", "status": "FAILED", "diagnostic": "BACKTEST_INCREMENTAL_PREFIX_CHANGED"}
+        if path == "/runs/interrupted":
+            return {"run_id": "interrupted", "status": "FAILED", "diagnostic": "BACKTEST_INTERRUPTED_BEFORE_PUBLICATION"}
+        if path == "/runs/recovered":
+            return {"run_id": "recovered", "status": "SUCCEEDED", "source_run_id": "stable",
+                    "result_digest": "d" * 64, "incremental": {"through": "2026-12-02"}}
+        if path == "/runs/recovered/report":
+            return {"evaluation_trading_days": ["2026-12-04"]}
+        if path == "/runs/recovered/settlements/2026-12-04":
+            return {"trading_day": "2026-12-04"}
+        pytest.fail(path)
+
+    result = dispatch(request, selection)
+    assert result["run_id"] == "recovered" and result["source_run_id"] == "stable"
+    assert result["rejected_prefixes"] == [{"run_id": "revised", "code": "BACKTEST_INCREMENTAL_PREFIX_CHANGED"}]
+    assert len({body["request_key"] for _, body in attempted}) == 3
+    assert all(body["preflight_id"] == "b" * 64 for _, body in attempted)

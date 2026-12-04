@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.backtest_center.codec import encode
 from app.backtest_center.contracts import BacktestError, Key, RunConfig
 from app.backtest_center.plus_reconcile import ACCOUNT_BINARY_TOLERANCE
+from app.backtest_center.replay import crosses_main_contracts
 
 Axis = Literal["parameters", "strategy", "product", "frequency", "commission", "slippage"]
 Metric = Literal["net_return", "max_drawdown"]
@@ -417,7 +418,7 @@ def _observe(store, member):
             return
         result = store.research_publication(member["run_id"])
         member["snapshot"] = result["snapshot"]
-        if member["snapshot"].get("rollover_policy"):
+        if crosses_main_contracts(member["snapshot"]):
             raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
         if any(result["config"].get(key) != value for key, value in member["research_config"].items()):
             raise ValueError("EVALUATION_CONFIGURATION_MISMATCH")

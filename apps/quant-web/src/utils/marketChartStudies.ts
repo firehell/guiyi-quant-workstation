@@ -4,16 +4,27 @@ import type { BarData, MainIndicatorId, MarketFrequency, MarketStudyActivity, Se
 import { previewInstant } from './candidatePreviewInstant.ts'
 
 const EMA_STUDIES = { ema_10: 'ema10', ema_21: 'ema21', ema_60: 'ema60' } as const
-const STUDIES = { ...EMA_STUDIES, boll: 'boll', macd: 'macd' } as const
+const STUDIES = { ...EMA_STUDIES, boll: 'boll', macd: 'macd', bdma: 'bdma', bd: 'bd' } as const
+const FREE_STUDY_CONTRACTS = {
+  bdma: { period: 20, formulaVersion: 'tdx_bdma_v1', parametersHash: '50b7571dd68c97ae' },
+  bd: { period: 28, formulaVersion: 'tdx_bd_v1', parametersHash: '2156c6e63488e477' },
+} as const
+export type FreeChartStudy = keyof typeof FREE_STUDY_CONTRACTS
+export function isFreeChartStudy(id: string): id is FreeChartStudy {
+  return Object.hasOwn(FREE_STUDY_CONTRACTS, id)
+}
+export function freeChartStudyPeriod(id: FreeChartStudy): number {
+  return FREE_STUDY_CONTRACTS[id].period
+}
 export const MARKET_CHART_STUDY_BAR_LIMIT = 2_000
 export type EmaIndicatorId = keyof typeof EMA_STUDIES
 export type ChartStudyId = keyof typeof STUDIES
 export type GenericChartProfile = 'free' | 'htdy' | 'subing'
-export type MarketStudySelection = MainIndicatorId | 'macd'
+export type MarketStudySelection = MainIndicatorId | 'macd' | FreeChartStudy
 export const isGenericChartProfile = (profile: unknown): profile is GenericChartProfile =>
   profile === 'free' || profile === 'htdy' || profile === 'subing'
 // Registry defaults, hashed with guiyi_quant.compute.contracts.hash_parameters.
-const WORKSTATION_PARAMETERS: Record<ChartStudyId, string> = {
+const WORKSTATION_PARAMETERS: Partial<Record<ChartStudyId, string>> = {
   ema_10: '98f49abca86eb526', ema_21: '92210fca093bfe8c', ema_60: '94d0f49990074e0a',
   boll: 'bcc734b77616a3e9', macd: 'f9b4b4b0b4d0678d',
 }
@@ -21,7 +32,7 @@ const SHA256 = /^[0-9a-f]{64}$/
 type StudyPointStatus = 'READY' | 'WARMING' | 'UNKNOWN' | 'INVALID' | 'ERROR'
 const STUDY_POINT_REASONS = new Set([
   'LOOKBACK_REQUIRED', 'INPUT_QUALITY_INVALID', 'INPUT_MISSING', 'INPUT_NONFINITE',
-  'INPUT_PREFIX_INTERRUPTED', 'OUTPUT_NONFINITE', 'COMPUTE_FAILED',
+  'INPUT_PREFIX_INTERRUPTED', 'PRICE_RANGE_INVALID', 'OUTPUT_NONFINITE', 'COMPUTE_FAILED',
 ])
 export type MarketChartStudyPoints = Partial<Record<ChartStudyId, Record<string, MarketChartStudyPoint>>>
 export interface MarketChartStudyDisplay {
@@ -117,6 +128,7 @@ export interface MarketChartStudyContext {
   revisionPending: Readonly<Ref<boolean>>
   allowTail: boolean
   talibMacd: boolean
+  freeStudies?: readonly FreeChartStudy[]
   toggleMacd(): void
 }
 export const MARKET_CHART_STUDY_CONTEXT: InjectionKey<Ref<MarketChartStudyContext | null>> = Symbol('market-chart-study-context')
@@ -159,7 +171,10 @@ export function marketChartStudyRequest(
   identity: MarketChartStudyIdentity, indicators: readonly MarketStudySelection[], bars: readonly BarData[],
   canonicalRevision: string | null = null,
 ): { query: MarketChartStudyQuery; ids: ChartStudyId[]; bars: BarData[]; key: string; windowKey: string; truncatedBefore: boolean } | null {
-  const ids = [...new Set(indicators.filter((id): id is ChartStudyId => Object.hasOwn(STUDIES, id)))].sort()
+  const profile = identity.profile ?? 'free'
+  const ids = [...new Set(indicators.filter((id): id is ChartStudyId =>
+    Object.hasOwn(STUDIES, id) && (!isFreeChartStudy(id) || profile === 'free'),
+  ))].sort()
   if (!ids.length) return null
   const completed = bars.filter(bar => bar.confirmed !== false && (!bar.marketSource || bar.marketSource === 'canonical'))
   const historical = completed.slice(-MARKET_CHART_STUDY_BAR_LIMIT)
@@ -171,7 +186,7 @@ export function marketChartStudyRequest(
   const query: MarketChartStudyQuery = {
     symbol: identity.symbol, series_kind: identity.seriesKind, frequency: identity.frequency,
     contract: identity.seriesKind === 'contract' ? identity.contract : undefined,
-    profile: identity.profile ?? 'free',
+    profile,
     first: historical[0]!.time, last: historical.at(-1)!.time,
     count: historical.length, studies: ids.map(id => STUDIES[id]).join(','),
   }
@@ -203,11 +218,17 @@ function pointValue(value: unknown, id: ChartStudyId): MarketChartStudyPoint {
     if (source?.type !== 'quant_feature' || source.featureId !== STUDIES[id]) {
       rejectStudy('MARKET_CHART_STUDY_FEATURE_INVALID', 'catalog_mismatch')
     }
-    const keys = source.outputs
+    const keys = id === 'bdma' && !Object.hasOwn(values, 'bdma_high') && !Object.hasOwn(values, 'bdma_low')
+      ? source.outputs.filter(key => key !== 'bdma_high' && key !== 'bdma_low')
+      : source.outputs
     if (Object.keys(values).length !== keys.length || !keys.every(key => Object.hasOwn(values, key))) {
       rejectStudy('MARKET_CHART_STUDY_OUTPUT_MISMATCH', 'catalog_mismatch')
     }
     if (keys.every(key => typeof values[key] === 'number' && Number.isFinite(values[key]))) {
+      if (id === 'bdma' && (![0, 1, -1].includes(values.rsi_marker as number)
+        || (values.rsi_marker === 0 && values.rsi_marker_price !== 0))) {
+        rejectStudy('MARKET_CHART_STUDY_POINT_INVALID', 'compute_error')
+      }
       return { status, values: values as Record<string, number>, diagnostic: null }
     }
     rejectStudy('MARKET_CHART_STUDY_POINT_INVALID', 'compute_error')
@@ -325,9 +346,13 @@ function projectSegments(
     segment.features.forEach((rawFeature, index) => {
       const id = ids[index]!
       const feature = record(rawFeature)
-      const formula = id === 'macd' ? 'talib_macd_12_26_9_v1' : `talib_${STUDIES[id]}_v1`
+      const free = isFreeChartStudy(id) ? FREE_STUDY_CONTRACTS[id] : null
+      const formula = free?.formulaVersion ?? (id === 'macd' ? 'talib_macd_12_26_9_v1' : `talib_${STUDIES[id]}_v1`)
+      const backendMatches = free ? feature.backend_version === 'guiyi_tdx_math_v1'
+        : typeof feature.backend_version === 'string' && feature.backend_version.startsWith('ta-lib:')
       if (feature.study !== STUDIES[id] || feature.formula_version !== formula
-        || typeof feature.backend_version !== 'string' || !feature.backend_version.startsWith('ta-lib:')) {
+        || typeof feature.backend_version !== 'string' || !backendMatches
+        || (free && feature.parameters_hash !== free.parametersHash)) {
         rejectStudy('MARKET_CHART_STUDY_FEATURE_INVALID', 'catalog_mismatch')
       }
       if (typeof feature.parameters_hash !== 'string' || !/^[0-9a-f]{16}$/.test(feature.parameters_hash)
@@ -337,7 +362,7 @@ function projectSegments(
         rejectStudy('MARKET_CHART_STUDY_FEATURE_IDENTITY_MISMATCH')
       }
       output.features[id] = {
-        formulaVersion: feature.formula_version, backendVersion: feature.backend_version, parametersHash: feature.parameters_hash,
+        formulaVersion: formula, backendVersion: feature.backend_version, parametersHash: feature.parameters_hash,
       }
       feature.points.forEach((point, pointIndex) => { output.points[id]![times[pointIndex]!] = pointValue(point, id) })
     })

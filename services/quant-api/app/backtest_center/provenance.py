@@ -10,6 +10,7 @@ _EXECUTION_FILES = (
     "plus_costs.py", "plus_entry.py",
     "plus_inputs.py", "plus_reconcile.py", "provenance.py", "native_products.py", "native_signal_bars.py", "native_strategy.py",
     "verified_physical_close.py",
+    "sc_weekly_warmup.py",
 )
 
 

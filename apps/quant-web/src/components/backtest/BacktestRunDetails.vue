@@ -110,10 +110,13 @@ watch(update, async (_, __, onCleanup) => {
 }, { immediate: true })
 
 async function loadOverviewEquity(signal: AbortSignal) {
+  const config = run.value?.config
+  const calendarDays = config ? (Date.parse(config.end) - Date.parse(config.start)) / 86_400_000 + 1 : 0
   const limit = 200
   const first = await readEquity(props.runId, 0, limit, signal)
   const total = first.total
-  if (first.run_id !== props.runId || !Number.isInteger(total) || total < 0 || total > 730) {
+  if (first.run_id !== props.runId || !Number.isInteger(total) || total < 0
+    || !Number.isInteger(calendarDays) || calendarDays < 1 || total > calendarDays) {
     throw new Error('权益曲线的 Run 或估值点数不一致。')
   }
   const pages = await Promise.all(Array.from({ length: Math.max(0, Math.ceil(total / limit) - 1) }, (_, index) =>
@@ -283,7 +286,7 @@ onScopeDispose(() => {
           <dt>实际追加交易日</dt><dd>{{ run.incremental.appended_trading_days.join('、') }}</dd>
         </template>
         <template v-if="run.incremental.executed_minutes != null">
-          <dt>追加执行分钟</dt><dd>{{ run.incremental.executed_minutes }} 分钟</dd>
+          <dt>追加执行分钟</dt><dd>{{ run.incremental.executed_minutes }} 合约分钟</dd>
         </template>
       </dl>
     </div>

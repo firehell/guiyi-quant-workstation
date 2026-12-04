@@ -35,6 +35,7 @@ import {
   type IPriceLine,
   type LogicalRange,
   type MouseEventParams,
+  type SeriesMarker,
   type TickMarkType,
   type Time,
   type UTCTimestamp,
@@ -54,7 +55,7 @@ import type {
   MainIndicatorId,
   SeriesKind,
 } from '@/types/market'
-import { marketStudyLayerStatus, type ChartStudyId, type EmaIndicatorId, type MarketChartStudyDisplay, type MarketChartStudyIssue, type MarketChartStudyPoint, type MarketChartStudyPreview } from '@/utils/marketChartStudies'
+import { isFreeChartStudy, marketStudyLayerStatus, type ChartStudyId, type EmaIndicatorId, type FreeChartStudy, type MarketChartStudyDisplay, type MarketChartStudyIssue, type MarketChartStudyPoint, type MarketChartStudyPreview } from '@/utils/marketChartStudies'
 import { HTDY_WEB_OBSERVATION_METADATA } from '@/utils/mainIndicators'
 import { resolveChartTheme } from '@/styles/chartTheme'
 import {
@@ -120,6 +121,7 @@ const props = withDefaults(defineProps<{
   studyPreview?: MarketChartStudyPreview | null
   studyTailIssue?: MarketChartStudyIssue | null
   talibMacd?: boolean
+  freeStudies?: readonly FreeChartStudy[]
   allowGenericMacd?: boolean
   rangeDetectorSourceIdentity?: string
   rangeDetectorAnchorTime?: string | null
@@ -141,6 +143,7 @@ const props = withDefaults(defineProps<{
   error: null,
   period: '15m',
   visibleMainIndicators: () => [],
+  freeStudies: () => [],
   rangeDetectorSourceIdentity: '',
   rangeDetectorAnchorTime: null,
   showDerivedMarkers: true,
@@ -336,6 +339,18 @@ const previewStudyPointCount = ref(0)
 const talibMacdPointCount = ref(0)
 let referenceStudy: ReturnType<typeof referenceIndicatorOverlay> = null
 let talibMacdLayers: { dif: ISeriesApi<'Line'>; dea: ISeriesApi<'Line'>; histogram: ISeriesApi<'Histogram'> } | null = null
+const BDMA_COLORS = { bdma_high: '#007cc1', bdma_low: '#13a087', upper: '#d4a500', lower: '#d640ae' } as const
+const BDMA_LINE_KEYS = Object.keys(BDMA_COLORS) as (keyof typeof BDMA_COLORS)[]
+const BD_PANE = { auxiliary: 'bd' } as const
+const BD_COLORS = { positive: '#d94b53', negative: '#198b61' } as const
+let bdmaLines: Partial<Record<keyof typeof BDMA_COLORS, ISeriesApi<'Line'>>> = {}
+let bdmaMarkers: ISeriesMarkersPluginApi<Time> | null = null
+let bdHistogram: ISeriesApi<'Histogram'> | null = null
+let bdPreviewHistogram: ISeriesApi<'Histogram'> | null = null
+let bdmaPreviewMarkers: ISeriesMarkersPluginApi<Time> | null = null
+const bdPointCount = ref(0)
+const bdmaPointCount = ref(0)
+const bdmaMarkerCount = ref(0)
 const studyPreviewSeries = new Map<ChartStudyId, Map<string, ISeriesApi<'Line'>>>()
 type NativeStudyPoint = (SingleValueData<Time> & { color?: string }) | WhitespaceData<Time>
 const plottedStudyData = new WeakMap<object, NativeStudyPoint[]>()
@@ -359,6 +374,7 @@ let paginationArmed = false
 let followLatest = true
 const hoverContext = ref<HoverKlineContext | null>(null)
 const macdLabelTop = ref<number | null>(null)
+const bdLabelTop = ref<number | null>(null)
 const auxiliaryHoverTime = shallowRef<{ text: string; x: number; width: number } | null>(null)
 const chartViewportReady = ref(false)
 let derivedData = buildKlineDerivedData([], [])
@@ -543,6 +559,12 @@ watch([() => props.studyDisplay, () => props.studyCompleted, () => props.studyIs
   detailSession?.restoreInspectionCursor()
 })
 watch(() => props.studyPreview, () => renderStudyPreview(resolveChartTheme(container.value ?? document.documentElement)))
+watch(() => props.freeStudies, () => {
+  const theme = resolveChartTheme(container.value ?? document.documentElement)
+  renderStudyData(theme)
+  renderStudyPreview(theme)
+  detailSession?.restoreInspectionCursor()
+})
 watch(() => props.talibMacd, () => {
   const theme = resolveChartTheme(container.value ?? document.documentElement)
   if (!props.talibMacd && !props.workstationPanes) renderThsMacd(theme)
@@ -1307,12 +1329,112 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
   }
   if (renderBoll(theme, nativeBars)) liveCount += readyCompletedCount('boll')
   if (renderTalibMacd(theme, nativeBars)) liveCount += readyCompletedCount('macd')
+  if (renderBdma(nativeBars)) liveCount += readyCompletedCount('bdma')
+  if (renderBd(nativeBars)) liveCount += readyCompletedCount('bd')
   if (props.workstationPanes) syncMacdLabelTop()
   liveStudyPointCount.value = liveCount
 }
 
 function readyCompletedCount(id: ChartStudyId) {
   return Object.values(props.studyCompleted?.points[id] ?? {}).filter(point => point.status === 'READY').length
+}
+
+function freeStudySelected(id: FreeChartStudy) {
+  return props.chartProfile === 'free' && props.freeStudies.includes(id)
+}
+
+function rsiMarks(bar: BarData, values?: Record<string, number> | null): SeriesMarker<Time>[] {
+  const marker = values?.rsi_marker
+  const price = values?.rsi_marker_price
+  if ((marker !== 1 && marker !== -1) || price === undefined) return []
+  return [{
+    time: chartTime(bar), price, position: 'atPriceMiddle',
+    shape: marker === 1 ? 'arrowDown' : 'arrowUp',
+    color: marker === 1 ? BD_COLORS.negative : BD_COLORS.positive,
+  }]
+}
+
+function renderBdma(nativeBars: ReadonlyMap<string, BarData>): boolean {
+  if (!host) return false
+  if (!freeStudySelected('bdma')) {
+    host.removeLayer('bdma')
+    bdmaLines = {}
+    bdmaMarkers = null
+    bdmaPointCount.value = 0
+    bdmaMarkerCount.value = 0
+    return false
+  }
+  const written = host.renderLayer('bdma', 'bdma', 'main', 'line', layer => {
+    const upper = studyPoints('bdma', 'upper')
+    for (const key of BDMA_LINE_KEYS) {
+      const options = { color: BDMA_COLORS[key], lineWidth: 1, lastValueVisible: false, priceLineVisible: false } as const
+      const series = bdmaLines[key] ??= layer.line(options)
+      writeStudyPoints(series, chartValues(key === 'upper' ? upper : studyPoints('bdma', key), nativeBars))
+    }
+    const marks = renderedBars.flatMap(bar => {
+      const display = bar.marketSource === 'completed_live' ? props.studyCompleted : props.studyDisplay
+      return bar.confirmed === false ? [] : rsiMarks(bar, display?.points.bdma?.[bar.time]?.values)
+    })
+    if (bdmaMarkers === null && marks.length) {
+      bdmaMarkers = layer.markers(bdmaLines.upper!, undefined, () => { bdmaMarkers = null })
+    }
+    bdmaMarkers?.setMarkers(marks)
+    bdmaPointCount.value = upper.filter(point => point.value !== null).length
+    bdmaMarkerCount.value = marks.length
+    layer.updateDiagnostics(studyDiagnostics('bdma', upper.at(-1)))
+  })
+  if (!written) {
+    bdmaLines = {}
+    bdmaMarkers = null
+    bdmaPointCount.value = 0
+    bdmaMarkerCount.value = 0
+  }
+  return written
+}
+
+function bdBarColor(value: number, preview = false) {
+  const color = value >= 0 ? BD_COLORS.positive : BD_COLORS.negative
+  return preview ? `${color}80` : color
+}
+
+const BD_HISTOGRAM_OPTIONS = {
+  base: 0, lastValueVisible: false, priceLineVisible: false,
+  priceFormat: { type: 'custom', minMove: 0.01, formatter: (value: number) => `${value.toFixed(2)}%` },
+} as const
+
+function renderBd(nativeBars: ReadonlyMap<string, BarData>): boolean {
+  if (!host) return false
+  if (!freeStudySelected('bd')) {
+    const wasMounted = bdHistogram !== null
+    host.removeAuxiliary(BD_PANE.auxiliary)
+    bdHistogram = null
+    bdPreviewHistogram = null
+    bdPointCount.value = 0
+    bdLabelTop.value = null
+    if (wasMounted) requestAnimationFrame(syncMacdLabelTop)
+    return false
+  }
+  host.addAuxiliary(BD_PANE.auxiliary)
+  const written = host.renderLayer('bd', 'bd', BD_PANE, 'histogram', layer => {
+    if (!bdHistogram) {
+      bdHistogram = layer.histogram(BD_HISTOGRAM_OPTIONS)
+      layer.priceLevel(bdHistogram, { price: 0, color: '#888888', lineWidth: 1, lineStyle: 0, axisLabelVisible: false, title: '' })
+      chart?.priceScale('right', host!.paneIndex(BD_PANE)).applyOptions({ scaleMargins: { top: 0.15, bottom: 0.1 } })
+      syncPaneLayout()
+      requestAnimationFrame(syncMacdLabelTop)
+    }
+    const points = studyPoints('bd', 'value')
+    writeStudyPoints(bdHistogram, chartValues(points, nativeBars).map(point => 'value' in point
+      ? { ...point, color: bdBarColor(point.value) } : point))
+    bdPointCount.value = points.filter(point => point.value !== null).length
+    layer.updateDiagnostics(studyDiagnostics('bd', points.at(-1)))
+  })
+  if (!written) {
+    bdHistogram = null
+    bdPointCount.value = 0
+    bdLabelTop.value = null
+  }
+  return written
 }
 
 function renderBoll(theme: ReturnType<typeof resolveChartTheme>, nativeBars: ReadonlyMap<string, BarData>): boolean {
@@ -1394,19 +1516,24 @@ function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
     ema_10: { value: theme.ema10 }, ema_21: { value: theme.ema21 }, ema_60: { value: theme.ema60 },
     boll: { upper: theme.ema60, middle: theme.ema10, lower: theme.ema60 },
     macd: { dif: '#00bfcf', dea: '#d4b000', histogram: theme.volumeUp },
+    bdma: BDMA_COLORS,
+    bd: {},
   }
   for (const id of Object.keys(colors) as ChartStudyId[]) {
     const layerId = `${id}-active-preview`
-    const selected = id === 'macd' ? props.talibMacd : props.visibleMainIndicators.includes(id)
+    const selected = isFreeChartStudy(id) ? freeStudySelected(id) : id === 'macd' ? props.talibMacd : props.visibleMainIndicators.includes(id)
     const point = preview?.data.points[id]?.[preview.bar.time]
     if (!selected || !preview || !point
       || (id === 'ema_21' && referenceStudy)
       || (latestBar && compareChartTimes(chartTime(preview.bar), chartTime(latestBar)) <= 0)) {
       host.removeLayer(layerId)
       studyPreviewSeries.delete(id)
+      if (id === 'bdma') bdmaPreviewMarkers = null
+      if (id === 'bd') bdPreviewHistogram = null
       continue
     }
-    const written = host.renderLayer(layerId, id, id === 'macd' ? AUXILIARY_PANE : 'main', 'line', layer => {
+    const pane = id === 'bd' ? BD_PANE : id === 'macd' ? AUXILIARY_PANE : 'main'
+    const written = host.renderLayer(layerId, id, pane, id === 'bd' ? 'histogram' : 'line', layer => {
       const proof = preview.data.segmentsByTime[preview.bar.time]
       const preceding = latestBar && studyFact(id, latestBar.time)
       const precedingProof = latestBar && (props.studyCompleted?.segmentsByTime[latestBar.time] ?? props.studyDisplay?.segmentsByTime[latestBar.time])
@@ -1414,6 +1541,11 @@ function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
         && proof.segmentId === precedingProof.segmentId && proof.physicalContract === precedingProof.physicalContract
       const outputs = studyPreviewSeries.get(id) ?? new Map<string, ISeriesApi<'Line'>>()
       studyPreviewSeries.set(id, outputs)
+      if (id === 'bd') {
+        bdPreviewHistogram ??= layer.histogram(BD_HISTOGRAM_OPTIONS)
+        const value = point.values?.value
+        writeStudyPoints(bdPreviewHistogram, value === undefined ? [] : [{ time: chartTime(preview.bar), value, color: bdBarColor(value, true) }])
+      }
       for (const [output, color] of Object.entries(colors[id])) {
         const options: DeepPartial<LineSeriesOptions> = {
           color, lineWidth: 1, lineStyle: 2, lastValueVisible: false, priceLineVisible: false,
@@ -1433,6 +1565,14 @@ function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
           { time: chartTime(preview.bar), value },
         ])
       }
+      if (id === 'bdma') {
+        const anchor = outputs.get('upper')
+        const marks = rsiMarks(preview.bar, point.values)
+        if (anchor && marks.length && !bdmaPreviewMarkers) {
+          bdmaPreviewMarkers = layer.markers(anchor, undefined, () => { bdmaPreviewMarkers = null })
+        }
+        bdmaPreviewMarkers?.setMarkers(marks)
+      }
       layer.updateDiagnostics({
         sourceStage: 'active_preview', calculationAnchor: proof?.calculationAnchor ?? null,
         frequency: props.period,
@@ -1441,8 +1581,11 @@ function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
         status: marketStudyLayerStatus(point), lastError: point.diagnostic,
       })
     })
-    if (!written) studyPreviewSeries.delete(id)
-    else if (point.status === 'READY') count++
+    if (!written) {
+      studyPreviewSeries.delete(id)
+      if (id === 'bdma') bdmaPreviewMarkers = null
+      if (id === 'bd') bdPreviewHistogram = null
+    } else if (point.status === 'READY') count++
   }
   previewStudyPointCount.value = count
 }
@@ -1728,6 +1871,7 @@ function syncMacdLabelTop() {
   const panes = chart?.panes()
   if (!panes || panes.length < 2) return
   macdLabelTop.value = panes[0].getHeight()
+  bdLabelTop.value = bdHistogram && panes[2] ? panes[0].getHeight() + panes[1].getHeight() : null
 }
 
 function syncPaneLayout() {
@@ -1752,6 +1896,7 @@ function syncPaneLayout() {
   const panes = chart.panes()
   panes[0]?.setStretchFactor(layout?.mainHeight ?? 6)
   panes[1]?.setStretchFactor(layout?.auxiliaryHeight ?? 2)
+  if (bdHistogram) panes[2]?.setStretchFactor(layout?.auxiliaryHeight ?? 2)
 }
 
 function resize() {
@@ -1788,6 +1933,9 @@ defineExpose({
     :data-live-study-point-count="liveStudyPointCount"
     :data-preview-study-point-count="previewStudyPointCount"
     :data-talib-macd-point-count="talibMacdPointCount"
+    :data-bdma-point-count="bdmaPointCount"
+    :data-bdma-marker-count="bdmaMarkerCount"
+    :data-bd-point-count="bdPointCount"
     :data-reference-target-segments="referenceTargetSegments"
     :data-reference-stop-segments="referenceStopSegments"
     :data-research-marker-count="researchMarkers.length"
@@ -1845,6 +1993,12 @@ defineExpose({
     >
       {{ talibMacd ? 'TA-Lib MACD' : 'MACD · MA21 金死叉' }}
     </component>
+    <div v-if="bdLabelTop !== null" class="secondary-panel-label"
+      data-testid="bd-panel-label" :style="{ top: `${bdLabelTop + 5}px` }">
+      BD (28)<span v-if="hoverContext && studyFact('bd', hoverContext.time)?.values?.value != null">
+        · {{ studyFact('bd', hoverContext.time)!.values!.value!.toFixed(2) }}%
+      </span>
+    </div>
     <div
       v-if="visibleMainIndicators.includes('htdy')"
       class="htdy-legend"

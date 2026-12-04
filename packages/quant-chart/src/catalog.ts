@@ -2,7 +2,7 @@ import type { VolumePolicy } from './volume.js'
 
 export const CHART_MANIFEST = Object.freeze({
   name: '@guiyi/quant-chart',
-  version: '0.1.8',
+  version: '0.1.10',
   catalogSchemaVersion: 1,
   rendererVersion: 1,
   preferenceSchemaVersion: 1,
@@ -47,6 +47,8 @@ export const DISPLAY_CATALOG: Readonly<Record<string, DisplayDefinition>> = Obje
   ema_60: feature('EMA60', 'ema60', 'aligned_points_v1', ['value'], 'main', 'line'),
   boll: feature('BOLL', 'boll', 'aligned_points_v1', ['upper', 'middle', 'lower'], 'main', 'band', 'line'),
   macd: feature('MACD', 'macd', 'aligned_points_v1', ['dif', 'dea', 'histogram'], 'auxiliary', 'histogram', 'line', 'price_level_zone'),
+  bdma: feature('BDMA', 'bdma', 'aligned_points_v1', ['bdma_high', 'bdma_low', 'upper', 'lower', 'rsi_marker', 'rsi_marker_price'], 'main', 'line', 'marker'),
+  bd: feature('BD', 'bd', 'aligned_points_v1', ['value'], 'auxiliary', 'histogram', 'price_level_zone'),
   atr: feature('ATR', 'atr', 'aligned_points_v1', ['value'], 'auxiliary', 'line'),
   stddev: feature('STDDEV', 'stddev', 'aligned_points_v1', ['value'], 'auxiliary', 'line'),
   obv: feature('OBV', 'obv', 'aligned_points_v1', ['value'], 'auxiliary', 'line'),
@@ -138,7 +140,7 @@ function newowProfile(...layers: string[]): ChartProfile {
 }
 
 export const CHART_PROFILES = Object.freeze({
-  free: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume'] },
+  free: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume', 'bdma', 'bd'] },
   htdy: { volume: 'subing', mainDefaults: ['htdy'], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'htdy', 'subing_volume', 'reconciliation_execution_markers'] },
   subing: { volume: 'subing', mainDefaults: [], auxiliaryDefault: 'ths_macd', allowed: [...generic, 'subing_volume'] },
   backtest: { volume: 'generic', mainDefaults: [], auxiliaryDefault: null, allowed: generic },

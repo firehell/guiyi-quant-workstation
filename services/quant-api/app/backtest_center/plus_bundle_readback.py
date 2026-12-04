@@ -16,7 +16,9 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         BASE_FILES, _bundle_file, _cash_day, _day, _validate_minute_identity, _verified_minute_prices,
         _verify_dated_close, _volume, finite,
     )
-    from app.backtest_center.verified_physical_close import confirmed_delivery_settlement, confirmed_zero_carry
+    from app.backtest_center.verified_physical_close import (
+        confirmed_delivery_settlement, confirmed_post_session_report, confirmed_zero_carry,
+    )
 
     if (re.fullmatch(r"[A-Z]{1,8}[0-9]{3,4}", contract) is None
             or not ends or tuple(sorted(set(ends))) != ends):
@@ -46,13 +48,15 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
         delivery = confirmed_delivery_settlement(contract, day, day_rows[0], minute_rows)
         facts = _cash_day(day, day_rows[0], delivery=delivery is not None)
         carry = confirmed_zero_carry(contract, facts, day_rows[0], minute_rows)
+        post_session = confirmed_post_session_report(contract, day, day_rows[0], minute_rows)
         for end, row in zip(ends, minute_rows, strict=True):
             _validate_minute_identity(end, day, row)
             _, _, _, close = _verified_minute_prices(row, facts, carry)
             _volume(row["volume"])
             _volume(row["open_interest"])
             finite(row["total_turnover"])
-        _verify_dated_close(close, facts, day_rows[0], minute_rows, contract=contract, carry=carry, delivery=delivery)
+        _verify_dated_close(close, facts, day_rows[0], minute_rows, contract=contract, carry=carry, delivery=delivery,
+                            post_session=post_session)
     return len(ends)
 
 
