@@ -14,6 +14,7 @@ _RETIRED_PATH = PROJECT_ROOT / "data/universe/retired_products.txt"
 _EXPECTED_RETIRED_COUNT = 10
 MARKET_FOUNDATION_RETIRED_PRODUCTS = frozenset({"pd", "pt", "rs"})
 RS_RETIREMENT_SCOPE_DELTA = frozenset({"rs"})
+INDEX_FUTURES_SCOPE_ADDITIONS = frozenset({"ic", "im"})
 
 
 class ProductRetiredError(ValueError):

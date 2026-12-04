@@ -905,7 +905,8 @@ Tick Feed 已持有当日正式订阅快照、且集合内暂无交易时段时�
 
 日切 state 保存在 `~/Library/Application Support/GuiyiQuant/`。旧 Bar 源、原 58 品种 Tick 和当前 57 品种 Tick
 分别使用 `market-day-metadata-preparation.json`、`market-day-metadata-preparation-tick.json` 和
-`market-day-metadata-preparation-tick-57.json`。这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、
+`market-day-metadata-preparation-tick-59.json`，旧 57 品种状态保存在原 `tick-57.json` 文件中。
+这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、
 Canonical root 和对应运行范围。新版日切先核对前两份的同日状态。
 索引保留 status、source/plan hash、receipt 和归档引用；passed/blocked 的完整 snapshot、exact plan 与
 receipt 按日写入相邻 `.json.archives` 目录，以 day+content SHA 文件名不可变保留，文件和目录

@@ -34,7 +34,7 @@ from app.runtime_bindings import (
 )
 from app.runtime_bootstrap import BootstrapBackend
 from app.runtime_cohort import (
-    ALERT_RETIREMENT_KIND, ALERT_RETIREMENT_KINDS, COLD_CUTOVER_KIND, CALENDARS,
+    ALERT_RETIREMENT_KINDS, COLD_CUTOVER_KIND, CALENDARS,
     _resolution_source, apply_cohort, continuous_services,
     freeze_cohort, registry, require, validate,
 )
@@ -48,7 +48,9 @@ from app.runtime_handover import (
 from app.runtime_identity import file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service
 from app.runtime_market_cohort_host import _TICK_MARKER, _private_configuration, _redis
 from app.runtime_market_recovery import RecoveryHost
-from app.runtime_market_scope_cutover import _retained_subscription_key, _same_day_tick_proof, _tick_journals, retirement_prefix
+from app.runtime_market_scope_cutover import (
+    _retained_subscription_key, _same_day_tick_proof, _tick_journals, admitted_history, retirement_prefix,
+)
 from app.runtime_market_source_handover import redis_instance
 from app.runtime_repository import repository_common_dir, verify_shared_release_identity
 from app.runtime_alert_retirement import (
@@ -75,9 +77,11 @@ def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_sour
     """Verify complete journals, indices and ACKs with the original envelope bytes."""
     require(RedisLiveStore(redis).subscriptions(day) == subscriptions, "TICK_COHORT_SUBSCRIPTIONS_DRIFT")
     retirement = retirement_prefix(redis, runtime_dir)
+    admission = admitted_history(redis, runtime_dir, day, subscriptions)
     if retirement is not None:
         streams, mapping = _tick_journals(
             redis, day, tuple(subscriptions), retirement=retirement, retain_source_backlog=retain_source_backlog,
+            admission=admission,
         )
         require(mapping == subscriptions and RedisLiveStore(redis).subscriptions(day) == subscriptions,
                 "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
@@ -102,7 +106,7 @@ def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_sour
         streams = proof["streams"]
     else:
         streams, mapping = _tick_journals(
-            redis, day, tuple(subscriptions), retain_source_backlog=retain_source_backlog,
+            redis, day, tuple(subscriptions), retain_source_backlog=retain_source_backlog, admission=admission,
         )
         require(mapping == subscriptions, "TICK_COHORT_JOURNAL_SCOPE_DRIFT")
         prior = None
@@ -146,7 +150,7 @@ class TickCohortHost(RecoveryHost):
     def _session_proof(self, *, same_day):
         settings, _ = self.settings()
         products = load_operational_products()
-        require(len(products) == 57, "TICK_COHORT_SCOPE_DRIFT")
+        require(bool(products), "TICK_COHORT_SCOPE_DRIFT")
         with _redis(settings["REDIS_URL"]) as redis:
             day = ObservationStream(redis, kind="source").registered_day("live")
             require(day is not None, "TICK_COHORT_TRADING_DAY_UNPROVEN")
@@ -348,12 +352,12 @@ class TickCohortHost(RecoveryHost):
         candidates = {binding.root: binding.contracts["db"] for binding in old.services.values()
                       if binding.contracts["db"] != target.contracts["db"]}
         proofs = {}
-        for old_root, digest in candidates.items():
+        for old_root, old_digest in candidates.items():
             old_files, old_heads = tracked_db_contract(Path(old_root))
             proof = prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_heads)
-            require(proof["old_db"] == digest and proof["new_db"] == target.contracts["db"],
+            require(proof["old_db"] == old_digest and proof["new_db"] == target.contracts["db"],
                     "TICK_COHORT_OLD_CONTRACT_DRIFT")
-            proofs[digest] = proof
+            proofs[old_digest] = proof
         settings, _ = self.settings()
         verify_installed_schema(root, settings["DATABASE_URL"])
         return proofs

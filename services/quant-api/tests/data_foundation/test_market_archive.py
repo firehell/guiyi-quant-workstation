@@ -314,3 +314,52 @@ def test_formal_reference_waits_for_current_scope_after_rs_retirement():
     assert "rs" in former.revisions
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
+
+
+def test_formal_reference_waits_for_current_scope_after_ic_im_join():
+    from types import SimpleNamespace
+
+    import pytest
+
+    from app.market_data.newow.market_reference_after_close import _current_scope_receipt
+    from app.market_data.operational_universe import load_operational_products
+
+    products = set(load_operational_products())
+    current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
+    previous = SimpleNamespace(revisions=dict.fromkeys(products - {"ic", "im"}, "verified"))
+    partial = SimpleNamespace(revisions=dict.fromkeys(products - {"im"}, "verified"))
+    assert _current_scope_receipt(current, products) is current
+    assert _current_scope_receipt(previous, products) is None
+    with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
+        _current_scope_receipt(partial, products)
+
+
+def test_formal_feed_recognizes_cleaned_predecessor_day_after_ic_im_join(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.market_data.composition import build_closed_cleanup_evidence
+    from app.market_data.market_archive import retain_archive_status
+    from app.market_data.operational_universe import load_operational_products
+
+    root = tmp_path / "archive"
+    products = load_operational_products()
+    prior = sorted(set(products) - {"ic", "im"})
+    binding = SimpleNamespace(enabled=True, generation=3)
+    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", lambda _: binding)
+    monkeypatch.setattr("app.market_data.market_archive.formal_archive_root", lambda: root)
+
+    status = _status()
+    status["last_run"]["products"] = prior
+    status["last_run"]["live_evidence"].update(
+        scope_sha256=_evidence_hash(prior), canonical_readback=dict.fromkeys(prior, "a" * 64),
+        code_commit="b" * 40,
+    )
+    assert retain_archive_status(status, now=FINISHED, archive_root=root, formal=True)
+
+    readback = dict(remaining_bar_keys=0, subscription_present=False)
+    store = SimpleNamespace(cleanup_readback=lambda _: readback)
+    cleanup = build_closed_cleanup_evidence(store, products, formal_tick=True)
+    assert cleanup(DAY, FINISHED)["source_commit"] == "b" * 40
+    assert cleanup(DAY + timedelta(days=1), FINISHED) is None
+    readback["subscription_present"] = True
+    assert cleanup(DAY, FINISHED) is None

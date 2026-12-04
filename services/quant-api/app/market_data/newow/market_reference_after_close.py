@@ -265,11 +265,14 @@ def present_saved_chart(
 
 
 def _current_scope_receipt(receipt, products):
-    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
+    from app.market_data.product_retirement import INDEX_FUTURES_SCOPE_ADDITIONS, RS_RETIREMENT_SCOPE_DELTA
 
     if receipt is None or set(receipt.revisions) == products:
         return receipt
     if set(receipt.revisions) == products | RS_RETIREMENT_SCOPE_DELTA:
+        return None
+    if (len(products) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= products
+            and set(receipt.revisions) == products - INDEX_FUTURES_SCOPE_ADDITIONS):
         return None
     raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
 

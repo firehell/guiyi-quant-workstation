@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -37,12 +37,12 @@ from app.runtime_bindings import (
     BindingRegistry, ServiceBinding, authorized_program_arguments, market_start_preimage,
     write_market_start_bindings,
 )
-from app.runtime_cohort import CALENDARS, _resolution_source, registry, require
+from app.runtime_cohort import CALENDARS, _resolution_source, continuous_services, registry, require
 from app.runtime_cohort_errors import CohortError
 from app.runtime_contracts import REQUIRED_SERVICES
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
-from app.runtime_identity import launchd_arguments, launchd_environments, read_command, read_launchd_service, safe_directory
+from app.runtime_identity import file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service, safe_directory
 from app.runtime_market_cohort_host import MarketCohortHost, _TICK_MARKER, _candidate_market_component, _private_configuration, _redis
 from app.runtime_market_source_handover import (
     read_first_completed_minutes, read_staged_observations, redis_instance, stage_new_observations,
@@ -58,6 +58,7 @@ _MARKERS = {
 _RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection"}
 _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
+INDEX_ADMISSION = "ic-im-admission"
 _PHASES = ("parking", "staging", "installing", "committing", "starting", "switched")
 
 
@@ -110,6 +111,8 @@ def freeze_market_direct_start(host, *, root, tag, commit, day, active_session=F
         "created_at": host.now().isoformat(),
         "installed": host.installation_preimage(new),
     }
+    if authority.get("scope_change") == INDEX_ADMISSION:
+        plan["predecessor_installation"] = host.admission_predecessor_installation(previous, new)
     plan["plan_sha256"] = digest(plan)
     return plan
 
@@ -149,6 +152,7 @@ def apply_market_direct_start(host, plan, *, resume=False):
         settings, config_hash = host.settings()
         now = host.now()
         authority = plan["authority"]
+        admission = authority.get("scope_change") == INDEX_ADMISSION
         active_session = authority.get("mode") == _ACTIVE_SESSION
         limit = authority["window_end"] if active_session else authority["first_session"]
         past_start_window = now + timedelta(seconds=660) >= datetime.fromisoformat(limit)
@@ -158,8 +162,11 @@ def apply_market_direct_start(host, plan, *, resume=False):
             require(_read_authority(host, settings, root, day, active_session=active_session) == authority,
                     "MARKET_DIRECT_START_AUTHORITY_DRIFT")
         host.deadline = monotonic() + 600
-        if not resume:
+        def record_attempt():
             require(host.installation_preimage(new) == plan["installed"], "MARKET_DIRECT_START_INSTALL_DRIFT")
+            if admission:
+                require(host.admission_predecessor_installation(old, new) == plan["predecessor_installation"],
+                        "MARKET_DIRECT_START_PREDECESSOR_DRIFT")
             attempt.parent.mkdir(mode=0o700, exist_ok=True)
             with safe_directory(attempt.parent):
                 attempt.mkdir(mode=0o700)
@@ -168,35 +175,60 @@ def apply_market_direct_start(host, plan, *, resume=False):
                 host._private_original(attempt / "previous-registry.json", raw)
             host._sync_directory(attempt)
 
+        if not resume and not admission:
+            record_attempt()
+
         def persist(value):
             _write(pointer, {"schema_version": 1, "kind": _KIND, "plan_sha256": plan["plan_sha256"], "phase": value})
 
         if not bound:
-            if "retained_tick" in authority:
-                if phase in (None, "parking"):
-                    persist("parking")
-                host.prepare_retained_scope(old, plan, settings, attempt)
-            with host.guards_for_direct_start(new, settings):
-                if active_session:
-                    require(host.active_authority(settings, root, day) == authority,
+            maintenance = host.maintenance_for_direct_start(settings) if admission else nullcontext()
+            with maintenance:
+                if admission:
+                    require(host.authority(settings, root, day) == authority,
                             "MARKET_DIRECT_START_AUTHORITY_DRIFT")
-                if phase in (None, "parking"):
-                    persist("parking")
-                host.park(old, new)
-                if active_session:
-                    require(host.active_authority(settings, root, day) == authority,
-                            "MARKET_DIRECT_START_AUTHORITY_DRIFT")
-                stage_may_exist = phase in {"staging", "installing", "committing"}
-                persist("staging")
-                host.stage(plan, settings, may_exist=stage_may_exist)
-                persist("installing")
-                host.install_new(new, attempt, plan["installed"])
-                host.assert_ready_to_bind(plan, new, settings)
-                persist("committing")
-                write_market_start_bindings(new, home=host.home, expected_sha256=preimage)
+                    if not resume:
+                        host.check_predecessor_quiescent(old, plan, settings, attempt)
+                if "retained_tick" in authority:
+                    if admission and not resume:
+                        def before_drain():
+                            record_attempt()
+                            persist("parking")
+
+                        host.prepare_retained_scope(old, plan, settings, attempt, before_drain=before_drain)
+                    else:
+                        if phase in (None, "parking"):
+                            persist("parking")
+                        host.prepare_retained_scope(old, plan, settings, attempt)
+                guards = (host.owner_guards(new, create_missing=True) if admission
+                          else host.guards_for_direct_start(new, settings))
+                with guards:
+                    if active_session:
+                        require(host.active_authority(settings, root, day) == authority,
+                                "MARKET_DIRECT_START_AUTHORITY_DRIFT")
+                    if not admission and phase in (None, "parking"):
+                        persist("parking")
+                    if admission:
+                        host.park_admission(old, plan, attempt)
+                    else:
+                        host.park(old, new)
+                    if active_session:
+                        require(host.active_authority(settings, root, day) == authority,
+                                "MARKET_DIRECT_START_AUTHORITY_DRIFT")
+                    stage_may_exist = phase in {"staging", "installing", "committing"}
+                    persist("staging")
+                    host.stage(plan, settings, may_exist=stage_may_exist)
+                    persist("installing")
+                    host.install_new(new, attempt, plan["installed"])
+                    host.assert_ready_to_bind(plan, new, settings)
+                    persist("committing")
+                    write_market_start_bindings(new, home=host.home, expected_sha256=preimage)
         require(host.bindings() == new, "MARKET_DIRECT_START_BINDING_DRIFT")
         persist("starting")
         proof = host.start_new(plan, verify_running_only=past_start_window)
+        if admission:
+            _write(attempt / "scope-verified.json", {"plan_sha256": plan["plan_sha256"],
+                                                     "generation": candidate.generation})
         persist("switched")
         return {"status": "switched", "generation": candidate.generation, **(proof or {})}
 
@@ -221,11 +253,30 @@ def read_market_direct_start(host, plan):
 def cancel_uncommitted_market_direct_start(host, plan):
     with deployment_lock(runtime_dir=host.directory):
         proof = read_market_direct_start(host, plan)
+        pointer = host.directory / "cohort-release.json"
+        if plan["authority"].get("scope_change") == INDEX_ADMISSION:
+            require(proof["registry"] == "previous" and proof["redis"] == "retained"
+                    and proof["phase"] in {"parking", "staging", "installing", "committing", "restoring"},
+                    "MARKET_DIRECT_START_CANCEL_UNPROVEN")
+            assert_no_unknown_deployment(cohort_plan_sha256=plan["plan_sha256"])
+            settings, config_hash = host.settings()
+            require(config_hash == plan["config_sha256"], "MARKET_DIRECT_START_CONFIG_DRIFT")
+            attempt = _attempt_path(host, plan)
+            require(_resolution_source(attempt / "plan.json")[1] == plan,
+                    "MARKET_DIRECT_START_ATTEMPT_INVALID")
+            old, preimage, _ = market_start_preimage(home=host.home)
+            require(old is not None and preimage == plan["registry_sha256"],
+                    "MARKET_DIRECT_START_BINDING_DRIFT")
+            with host.maintenance_for_direct_start(settings):
+                host.check_admission_restore(old, plan, settings)
+                _write(pointer, {**_read(pointer), "phase": "restoring"})
+                host.restore_admission_predecessor(old, plan, attempt)
+            _write(pointer, {**_read(pointer), "phase": "cancelled"})
+            return {"status": "cancelled", "target_retained": True, "predecessor_restored": True}
         empty = proof["redis"] == "empty" and proof["phase"] in {"parking", "staging"}
         staged = proof["redis"] == "staged" and proof["phase"] in {"staging", "installing", "committing"}
         require(proof["registry"] == "previous" and (empty or staged), "MARKET_DIRECT_START_CANCEL_UNPROVEN")
-        path = host.directory / "cohort-release.json"
-        _write(path, {**_read(path), "phase": "cancelled"})
+        _write(pointer, {**_read(pointer), "phase": "cancelled"})
         return {"status": "cancelled", "target_retained": staged}
 
 
@@ -383,16 +434,20 @@ class MarketDirectStartHost(MarketCohortHost):
             return "staged"
 
     @contextmanager
-    def guards_for_direct_start(self, new, settings):
+    def maintenance_for_direct_start(self, settings):
         with (after_market_recovery_guard(root=self.directory / "live-recovery-guards", legacy_root=True),
-              self._catalog_session(settings) as (session, canonical),
-              self.owner_guards(new, create_missing=True)):
+              self._catalog_session(settings) as (session, canonical)):
             lease = MarketCatalog(session, canonical).acquire_maintenance_lock(caller="market-direct-start")
             require(lease is not None, "MARKET_DIRECT_START_MAINTENANCE_BUSY")
             try:
                 yield
             finally:
                 lease.release()
+
+    @contextmanager
+    def guards_for_direct_start(self, new, settings):
+        with self.maintenance_for_direct_start(settings), self.owner_guards(new, create_missing=True):
+            yield
 
     def _loaded_inventory(self, root):
         output = read_command(["/bin/launchctl", "print", f"gui/{os.getuid()}"], root=root)
@@ -419,6 +474,54 @@ class MarketDirectStartHost(MarketCohortHost):
             if output is not None:
                 self._assert_old_job_idle(binding, output)
                 self.launch("bootout", target)
+        self._assert_clear(root)
+
+    @staticmethod
+    def _admission_calendar_exits(old, attempt):
+        path = attempt / "scope-calendar-exits.json"
+        exits = _read(path) or {}
+        require(exits.keys() <= set(CALENDARS) & old.services.keys()
+                and all(status in ("requested", "absent") for status in exits.values()),
+                "MARKET_DIRECT_START_CALENDAR_EXIT_INVALID")
+        return path, exits
+
+    def _prove_admission_calendar_absence(self, binding, path, exits, *, deadline):
+        self._await_old_absent(binding, None, deadline=deadline)
+        exits[binding.service] = "absent"
+        _write(path, exits)
+
+    def park_admission(self, old, plan, attempt):
+        root = Path(_candidate(plan).root)
+        require(self._loaded_inventory(root) <= {old.services[name].label for name in CALENDARS},
+                "MARKET_DIRECT_START_UNOWNED_JOB")
+        path, exits = self._admission_calendar_exits(old, attempt)
+        for name in CALENDARS:
+            binding = old.services[name]
+            status = exits.get(name)
+            loaded = plan["predecessor_installation"][name]["loaded"]
+            require(status is None or loaded, "MARKET_DIRECT_START_CALENDAR_EXIT_INVALID")
+            if status == "requested":
+                self._prove_admission_calendar_absence(binding, path, exits,
+                                                       deadline=min(self.deadline, monotonic() + 30))
+                continue
+            output = read_launchd_service(binding.label, root=Path(binding.root))
+            require((output is not None) == (loaded and status is None),
+                    "MARKET_DIRECT_START_CALENDAR_EXIT_INVALID")
+            if output is None:
+                continue
+            self._assert_old_job_idle(binding, output)
+            self.loaded(binding, idle=True)
+            target = f"gui/{os.getuid()}/{binding.label}"
+            self.launch("disable", target)
+            output = read_launchd_service(binding.label, root=Path(binding.root))
+            require(output is not None, "MARKET_DIRECT_START_CALENDAR_EXIT_INVALID")
+            self._assert_old_job_idle(binding, output)
+            self.loaded(binding, idle=True)
+            exits[name] = "requested"
+            _write(path, exits)
+            self._bootout_old_once(binding, None, deadline=min(self.deadline, monotonic() + 30))
+            exits[name] = "absent"
+            _write(path, exits)
         self._assert_clear(root)
 
     def _assert_old_job_idle(self, binding, output):
@@ -457,6 +560,143 @@ class MarketDirectStartHost(MarketCohortHost):
     def installation_preimage(self, new):
         paths = [self.directory / "run-local-service.sh", *(self.path(item) for item in new.services.values())]
         return {path.name: sha256(self.bytes(path)).hexdigest() if os.path.lexists(path) else None for path in paths}
+
+    def admission_predecessor_installation(self, old, new):
+        require(old is not None and old.services.keys() == new.services.keys()
+                and all(binding.label == new.services[name].label
+                        or name in {"api", "web"} and self.definition_absent(new.services[name])
+                        for name, binding in old.services.items()),
+                "MARKET_DIRECT_START_PREDECESSOR_LABEL_UNPROVEN")
+        installed = self.installed(old)
+        require(all(not old.services[name].enabled or installed[name]["loaded"]
+                    and "parked_drain" not in installed[name] for name in continuous_services(old)),
+                "MARKET_DIRECT_START_PREDECESSOR_OWNER_UNPROVEN")
+        return installed
+
+    def check_admission_restore(self, old, plan, settings):
+        from app.runtime_bootstrap import BootstrapBackend
+
+        authority = plan["authority"]
+        require(self.now() + timedelta(seconds=90) < datetime.fromisoformat(authority["first_session"]),
+                "MARKET_DIRECT_START_RESTORE_WINDOW_UNPROVEN")
+        self._check_retained(plan, settings)
+        args = self._target_arguments(plan, settings)
+        with _redis(settings["REDIS_URL"]) as client:
+            source = ObservationStream(client, kind="source")
+            completed = ObservationStream(client, kind="completed")
+            day = args["day"]
+            require(redis_instance(client) == args["expected_instance"]
+                    and not client.exists(RedisLiveStore._subscription_key(day), source.key(day),
+                        source.identity_key(day), source.cursor_key("live", day),
+                        completed.key(day), completed.identity_key(day)),
+                    "MARKET_DIRECT_START_RESTORE_TARGET_UNPROVEN")
+        for name in CALENDARS:
+            binding = old.services[name]
+            if binding.enabled and plan["predecessor_installation"][name]["loaded"]:
+                raw = bytes.fromhex(plan["predecessor_installation"][name]["plist_hex"])
+                BootstrapBackend()._assert_recovery_calendar_safe(plistlib.loads(raw))
+
+    def restore_admission_predecessor(self, old, plan, attempt):
+        new = registry(plan["new"])
+        installed = plan["predecessor_installation"]
+        previous_bytes = file_snapshot(attempt / "previous-registry.json", private=True)[0]
+        require(sha256(previous_bytes).hexdigest() == plan["registry_sha256"]
+                and self.bindings() == old and old.services.keys() == new.services.keys(),
+                "MARKET_DIRECT_START_PREDECESSOR_DRIFT")
+        drains = _read(attempt / "scope-drains.json") or {}
+        exits = _read(attempt / "scope-exits.json") or {}
+        require(exits.keys() <= drains.keys() <= set(continuous_services(old)),
+                "MARKET_DIRECT_START_RESTORE_INTENT_INVALID")
+        calendar_path, calendar_exits = self._admission_calendar_exits(old, attempt)
+        calendar_deadline = monotonic() + 30
+        for name, status in calendar_exits.items():
+            require(installed[name]["loaded"], "MARKET_DIRECT_START_CALENDAR_EXIT_INVALID")
+            if status == "requested":
+                self._prove_admission_calendar_absence(old.services[name], calendar_path, calendar_exits,
+                                                       deadline=calendar_deadline)
+        self.bootout_requests = {}
+        self.drains = {}
+        replaced_paths = {}
+        for name, binding in old.services.items():
+            target = new.services[name]
+            path = self.path(binding)
+            raw = bytes.fromhex(installed[name]["plist_hex"])
+            require(sha256(raw).hexdigest() == installed[name]["sha256"]
+                    and (self.bytes(path) == raw
+                         or binding.label == target.label and self.bytes(path) == self._plist(target)),
+                    "MARKET_DIRECT_START_PREDECESSOR_DRIFT")
+            self.verify_plist(binding, plistlib.loads(raw))
+            if binding.label != target.label:
+                require(name in {"api", "web"} and self.definition_absent(target),
+                        "MARKET_DIRECT_START_PREDECESSOR_LABEL_UNPROVEN")
+                replaced = self.path(target)
+                present = self.bytes(replaced) if os.path.lexists(replaced) else None
+                before = plan["installed"][replaced.name]
+                if (sha256(present).hexdigest() if present is not None else None) != before:
+                    require(present == self._plist(target), "MARKET_DIRECT_START_INSTALL_DRIFT")
+                    original = file_snapshot(attempt / (replaced.name + ".original"), private=True)[0] if before else None
+                    require(original is None or sha256(original).hexdigest() == before,
+                            "MARKET_DIRECT_START_INSTALL_DRIFT")
+                    replaced_paths[replaced] = original
+            loaded = (None if self.definition_absent(binding)
+                      else self.loaded(binding, idle=name in CALENDARS, allow_idle=True))
+            if name in exits:
+                pid = exits[name]
+                require(type(pid) is int and pid > 1 and str(pid) == str(installed[name]["loaded_pid"]),
+                        "MARKET_DIRECT_START_RESTORE_INTENT_INVALID")
+                if loaded is None or str(loaded) == str(pid):
+                    self.bootout_requests[name] = {"label": binding.label, "pid": pid}
+                else:
+                    state = read_service_state(name, runtime_dir=self.directory)
+                    require(state is not None and state.get("phase") == "active"
+                            and state.get("generation") == binding.generation
+                            and str(state.get("pid")) == str(loaded)
+                            and owner_process_matches(state, binding), "MARKET_DIRECT_START_RESTORE_OWNER_UNPROVEN")
+            if name in drains:
+                request = drains[name]
+                require(isinstance(request, str) and re.fullmatch(r"[0-9a-f]{32}", request),
+                        "MARKET_DIRECT_START_RESTORE_INTENT_INVALID")
+                control = _read(self.directory / f"{name}.handover.json") or {}
+                if control.get("request_id") == request:
+                    if control.get("phase") == "drain":
+                        self._check_parked_control(name, binding, control)
+                        self.drains[name] = request
+                    else:
+                        require(control.get("phase") == "cancelled", "MARKET_DIRECT_START_RESTORE_INTENT_INVALID")
+                else:
+                    require(name not in exits and (control.get("generation") != binding.generation
+                            or control.get("phase") != "drain"), "MARKET_DIRECT_START_RESTORE_INTENT_INVALID")
+        launcher = self.directory / "run-local-service.sh"
+        if sha256(self.bytes(launcher)).hexdigest() != installed["launcher_sha256"]:
+            raw = file_snapshot(attempt / (launcher.name + ".original"), private=True)[0]
+            require(sha256(raw).hexdigest() == installed["launcher_sha256"]
+                    and self.bytes(launcher) == self.bytes(Path(new.services["api"].root)
+                                                         / "scripts/ops/macos/runtime-service-dispatch.sh"),
+                    "MARKET_DIRECT_START_LAUNCHER_DRIFT")
+            self._replace_plist(launcher, raw)
+            launcher.chmod(0o700)
+        for path, original in replaced_paths.items():
+            if original is None:
+                path.unlink()
+                self._sync_directory(path.parent)
+            else:
+                self._replace_plist(path, original)
+        # Distinct candidate labels were restored from the original exact file
+        # preimages above. Do not let the ordinary cohort reaper delete them.
+        previous = asdict(old)
+        restoration = {"old": previous, "new": previous, "installed": installed}
+        self.restore_old(restoration)
+        self.verify_continuous_identity(restoration)
+        for name in set(CALENDARS) & old.services.keys():
+            if installed[name]["loaded"]:
+                self.verify_calendar(old.services[name])
+
+    def restored_service_order(self, old):
+        return tuple(name for name in ("api", "web", "live", "reference-worker", "home-projection",
+                                       "market-feed", *CALENDARS) if name in old.services)
+
+    def start_restored_service(self, binding, plan):
+        return (self.start_calendar if binding.service in CALENDARS else self.start)(binding)
 
     def _install_file(self, path, desired, attempt, expected, *, executable=False):
         before = self.bytes(path) if os.path.lexists(path) else None
@@ -688,6 +928,7 @@ def main(argv=None):
     mode.add_argument("--active-session", action="store_true")
     mode.add_argument("--preserve-tick-journal", action="store_true")
     mode.add_argument("--retire-rs-in-quiet-window", action="store_true")
+    mode.add_argument("--admit-ic-im", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -708,6 +949,10 @@ def main(argv=None):
                 from app.runtime_market_scope_cutover import QuietWindowMarketStartHost
 
                 host = QuietWindowMarketStartHost()
+            if args.admit_ic_im:
+                from app.runtime_market_scope_cutover import IndexAdmissionMarketStartHost
+
+                host = IndexAdmissionMarketStartHost()
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
@@ -715,9 +960,15 @@ def main(argv=None):
             _validate_plan(plan)
             retained = plan["authority"].get("retained_tick")
             if retained is not None:
-                from app.runtime_market_scope_cutover import JournalPreservingMarketStartHost, QuietWindowMarketStartHost
+                from app.runtime_market_scope_cutover import (
+                    IndexAdmissionMarketStartHost,
+                    JournalPreservingMarketStartHost, QuietWindowMarketStartHost,
+                )
 
-                host = QuietWindowMarketStartHost(retained) if retained.get("quiet_window") else JournalPreservingMarketStartHost(retained)
+                if plan["authority"].get("scope_change") == INDEX_ADMISSION:
+                    host = IndexAdmissionMarketStartHost(retained)
+                else:
+                    host = QuietWindowMarketStartHost(retained) if retained.get("quiet_window") else JournalPreservingMarketStartHost(retained)
             if args.mode == "read":
                 result = read_market_direct_start(host, plan)
                 if retained is not None and result["phase"] == "switched":

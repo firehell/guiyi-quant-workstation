@@ -32,10 +32,12 @@ def metadata_preparation_binding(session, canonical_root, products):
 
 def day_metadata_archive_scopes():
     from app.market_data.operational_universe import load_operational_products
-    from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA
+    from app.market_data.product_retirement import (
+        INDEX_FUTURES_SCOPE_ADDITIONS, MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA,
+    )
 
     products = load_operational_products()
-    before_index_futures = set(products) - {"ic", "im"}
+    before_index_futures = set(products) - INDEX_FUTURES_SCOPE_ADDITIONS
     legacy = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
     return (
         (legacy, before_index_futures | MARKET_FOUNDATION_RETIRED_PRODUCTS),
