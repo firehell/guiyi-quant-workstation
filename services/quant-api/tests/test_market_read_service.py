@@ -77,6 +77,22 @@ def _bar_with_close(bar_end: datetime, trading_day: date, close: str) -> Canonic
     )
 
 
+def test_backtest_market_reader_returns_only_the_selected_rank1_window(tmp_path):
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    MainContractMap.__table__.create(engine)
+    with Session(engine) as session:
+        session.add_all([
+            MainContractMap(symbol="rb", trade_date=DAY_2, contract_code="RB2701"),
+            MainContractMap(symbol="rb", trade_date=DAY_1, contract_code="RB2610"),
+            MainContractMap(symbol="i", trade_date=DAY_2, contract_code="I2701"),
+        ])
+        session.flush()
+        market = MarketDataService(MarketCatalog(session, tmp_path), CanonicalMonthlyStore(tmp_path))
+        rows = market.main_contracts(symbol="rb", since=DAY_1, through=DAY_2)
+        assert [(row.trade_date, row.contract) for row in rows] == [(DAY_1, "RB2610"), (DAY_2, "RB2701")]
+        assert market.main_contracts(symbol="i", since=DAY_1, through=DAY_1) == ()
+
+
 def test_replay_endpoint_authority_can_bound_today_without_losing_lifecycle(tmp_path):
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
