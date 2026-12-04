@@ -53,7 +53,7 @@ def test_dated_tick_rejects_an_unverified_native_instrument():
         bind_native_tick(None, instrument, "y", "UNVERIFIED")
 
 
-def test_guided_entry_lists_every_frozen_history_product():
+def test_guided_entry_lists_active_products_with_execution_support():
     from pathlib import Path
 
     from app.backtest_center.contracts import guided_choices
@@ -64,7 +64,8 @@ def test_guided_entry_lists_every_frozen_history_product():
     products = {line.strip().lower() for line in scope_file.read_text().splitlines()
                 if line.strip() and not line.startswith("#")}
     choices = guided_choices()
-    assert len(products) == 57
-    assert {choice["product"] for choice in choices} == products
+    guided_products = products - {"ic", "im"}
+    assert len(guided_products) == 57
+    assert {choice["product"] for choice in choices} == guided_products
     assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 57 * 4
     assert all(tuple(choice["frequencies"]) == GUIDED_SIGNAL_PERIODS for choice in choices)

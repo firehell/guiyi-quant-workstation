@@ -1,6 +1,7 @@
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import UTC, date, datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -156,6 +157,226 @@ def test_journal_preserving_cutover_drains_before_guard_and_does_not_reseed(star
     assert direct.apply_market_direct_start(host, plan) == {"status": "switched", "generation": 95}
     assert host.calls == ["drain-confirmed", "park", "retain-existing", "install", "precommit", "start"]
     assert host.redis_writes == 0
+
+
+def _admission_plan(host):
+    previous_authority = host.authority({}, host.release_root, _DAY)
+    host.authority = lambda *_: {**previous_authority, "scope_change": direct.INDEX_ADMISSION,
+                                 "retained_tick": {"archive": "confirmed"}}
+    host.admission_predecessor_installation = lambda *_: {"exact_previous": True}
+    host.check_predecessor_quiescent = lambda *_: host.calls.append("predecessor-quiescent")
+
+    def drain(*_, before_drain=None):
+        host.calls.append("warmup")
+        if before_drain is not None:
+            before_drain()
+        host.calls.append("drain-confirmed")
+
+    host.prepare_retained_scope = drain
+    host.park_admission = lambda *_: host.calls.append("park")
+    host.stage = lambda *_, **kw: host.calls.append("retain-existing")
+    host.read_target = lambda _, bound: "bound" if bound else "retained"
+    return direct.freeze_market_direct_start(
+        host, root=host.release_root, tag="v1.16.151", commit="c" * 40, day=_DAY,
+    )
+
+
+def test_admission_holds_maintenance_guard_before_draining(start):
+    host, _, _ = start
+    plan = _admission_plan(host)
+
+    @contextmanager
+    def guard(*_):
+        host.calls.append("maintenance")
+        yield
+        host.calls.append("release-maintenance")
+
+    @contextmanager
+    def owners(*_, create_missing):
+        assert create_missing
+        host.calls.append("owners")
+        yield
+
+    host.maintenance_for_direct_start = guard
+    host.owner_guards = owners
+    assert direct.apply_market_direct_start(host, plan)["status"] == "switched"
+    assert host.calls == ["maintenance", "predecessor-quiescent", "warmup", "drain-confirmed", "owners", "park", "retain-existing",
+                          "install", "precommit", "release-maintenance", "start"]
+    assert host.redis_writes == 0
+
+
+def test_admission_busy_guard_leaves_existing_owners_and_binding_untouched(start):
+    host, _, original = start
+    plan = _admission_plan(host)
+
+    @contextmanager
+    def busy(*_):
+        raise CohortError("MARKET_DIRECT_START_MAINTENANCE_BUSY")
+        yield
+
+    host.maintenance_for_direct_start = busy
+    with pytest.raises(CohortError, match="MAINTENANCE_BUSY"):
+        direct.apply_market_direct_start(host, plan)
+    assert host.calls == []
+    assert not (host.directory / "cohort-release.json").exists()
+    assert not direct._attempt_path(host, plan).exists()
+    assert (host.directory / "service-bindings.json").read_bytes() == original
+
+
+@pytest.mark.parametrize("check", ["check_predecessor_quiescent", "prepare_retained_scope"])
+def test_admission_unready_predecessor_can_retry_same_plan(start, check):
+    host, _, original = start
+    plan = _admission_plan(host)
+    host.maintenance_for_direct_start = lambda _: nullcontext()
+    host.owner_guards = lambda *_, **__: nullcontext()
+    ready = getattr(host, check)
+
+    def busy(*_a, **_kw):
+        raise CohortError("MARKET_DIRECT_START_OLD_JOB_BUSY")
+
+    setattr(host, check, busy)
+    with pytest.raises(CohortError, match="OLD_JOB_BUSY"):
+        direct.apply_market_direct_start(host, plan)
+    assert host.calls == ([] if check == "check_predecessor_quiescent" else ["predecessor-quiescent"])
+    assert not direct._attempt_path(host, plan).exists()
+    assert not (host.directory / "cohort-release.json").exists()
+    assert (host.directory / "service-bindings.json").read_bytes() == original
+
+    setattr(host, check, ready)
+    assert direct.apply_market_direct_start(host, plan)["status"] == "switched"
+    assert "drain-confirmed" in host.calls
+
+
+def test_interrupted_admission_restores_exact_predecessor_before_cancel(start):
+    host, _, original = start
+    plan = _admission_plan(host)
+    host.maintenance_for_direct_start = lambda _: nullcontext()
+    host.owner_guards = lambda *_, **__: nullcontext()
+    host.fail_install = True
+    with pytest.raises(OSError):
+        direct.apply_market_direct_start(host, plan)
+    assert direct.read_market_direct_start(host, plan)["phase"] == "installing"
+    host.check_admission_restore = lambda *_: host.calls.append("verify-retained")
+
+    def restore(old, frozen, attempt):
+        assert old == direct.market_start_preimage(home=host.home)[0] and frozen == plan
+        assert (attempt / "previous-registry.json").read_bytes() == original
+        assert direct._read(host.directory / "cohort-release.json")["phase"] == "restoring"
+        host.calls.append("restore-predecessor")
+
+    host.restore_admission_predecessor = restore
+    assert direct.cancel_uncommitted_market_direct_start(host, plan) == {
+        "status": "cancelled", "target_retained": True, "predecessor_restored": True,
+    }
+    assert host.calls[-2:] == ["verify-retained", "restore-predecessor"]
+    assert (host.directory / "service-bindings.json").read_bytes() == original
+    assert host.redis_writes == 0
+
+
+def test_admission_restore_keeps_old_port_candidate_label_and_restores_canonical_preimage(tmp_path, monkeypatch):
+    host = direct.MarketDirectStartHost()
+    host.home = host.directory = tmp_path
+    root = tmp_path.resolve()
+    old_api = ServiceBinding("api", str(root), "v2.0.35", "a" * 40, 128, True, _CONTRACTS,
+                             launchd_label="com.guiyi.quant-api-candidate-" + "f" * 32)
+    target_api = ServiceBinding("api", str(root), "v2.0.37", "c" * 40, 129, True, _CONTRACTS)
+    old = BindingRegistry(1, {"api": old_api})
+    new = BindingRegistry(1, {"api": target_api})
+    monkeypatch.setattr(host, "path", lambda binding: tmp_path / f"{binding.label}.plist")
+    monkeypatch.setattr(host, "bindings", lambda: old)
+    monkeypatch.setattr(host, "verify_plist", lambda *_: None)
+    monkeypatch.setattr(host, "definition_absent", lambda binding: binding == target_api)
+    monkeypatch.setattr(host, "loaded", lambda *_a, **_kw: 10)
+    old_raw = plistlib.dumps({"Label": old_api.label})
+    new_raw = plistlib.dumps({"Label": target_api.label})
+    before = b"retired canonical port config"
+    monkeypatch.setattr(host, "_plist", lambda _: new_raw)
+    host.path(old_api).write_bytes(old_raw)
+    host.path(target_api).write_bytes(new_raw)
+    boot = b"stable dispatcher"
+    (host.directory / "run-local-service.sh").write_bytes(boot)
+    attempt = tmp_path / "attempt"
+    attempt.mkdir(mode=0o700)
+    host._private_original(attempt / "previous-registry.json", b"original registry")
+    host._private_original(attempt / (host.path(target_api).name + ".original"), before)
+    installed = {"api": {"plist_hex": old_raw.hex(), "sha256": sha256(old_raw).hexdigest(),
+                         "loaded_pid": 10, "loaded": True}, "launcher_sha256": sha256(boot).hexdigest()}
+    plan = {"new": asdict(new), "predecessor_installation": installed,
+            "installed": {host.path(target_api).name: sha256(before).hexdigest()},
+            "registry_sha256": sha256(b"original registry").hexdigest()}
+    restored = []
+    monkeypatch.setattr(host, "restore_old", lambda proof: restored.append(proof))
+    monkeypatch.setattr(host, "verify_continuous_identity", lambda proof: restored.append(proof["new"]))
+
+    host.restore_admission_predecessor(old, plan, attempt)
+    assert restored == [{"old": asdict(old), "new": asdict(old), "installed": installed}, asdict(old)]
+    assert host.path(old_api).read_bytes() == old_raw
+    assert host.path(target_api).read_bytes() == before
+
+    host.path(target_api).write_bytes(b"unrelated user change")
+    with pytest.raises(CohortError, match="INSTALL_DRIFT"):
+        host.restore_admission_predecessor(old, plan, attempt)
+    assert len(restored) == 2 and host.path(target_api).read_bytes() == b"unrelated user change"
+
+
+def test_admission_calendar_bootout_is_recorded_and_restore_waits_for_disappearance(tmp_path, monkeypatch):
+    host = direct.MarketDirectStartHost()
+    host.home = host.directory = tmp_path
+    host.deadline = monotonic() + 60
+    bindings = {name: ServiceBinding(name, str(tmp_path), "v2.0.35", "a" * 40, 128, True, _CONTRACTS)
+                for name in ("api", *direct.CALENDARS)}
+    old = BindingRegistry(1, bindings)
+    calendar = bindings["after-market"]
+    monkeypatch.setattr(host, "path", lambda binding: tmp_path / f"{binding.label}.plist")
+    monkeypatch.setattr(host, "bindings", lambda: old)
+    monkeypatch.setattr(host, "verify_plist", lambda *_: None)
+    monkeypatch.setattr(host, "_assert_old_job_idle", lambda *_: None)
+    monkeypatch.setattr(host, "loaded", lambda *_a, **_kw: None)
+    present = {calendar.label}
+    monkeypatch.setattr(host, "_loaded_inventory", lambda _: present.copy())
+    monkeypatch.setattr(host, "definition_absent", lambda binding: binding.label not in present)
+    monkeypatch.setattr(direct, "read_launchd_service", lambda label, **_: "idle" if label in present else None)
+    installed = {}
+    for name, binding in bindings.items():
+        raw = plistlib.dumps({"Label": binding.label})
+        host.path(binding).write_bytes(raw)
+        installed[name] = {"plist_hex": raw.hex(), "sha256": sha256(raw).hexdigest(),
+                           "loaded": name == calendar.service, "loaded_pid": None}
+    boot = b"stable dispatcher"
+    (host.directory / "run-local-service.sh").write_bytes(boot)
+    installed["launcher_sha256"] = sha256(boot).hexdigest()
+    attempt = tmp_path / "attempt"
+    attempt.mkdir(mode=0o700)
+    host._private_original(attempt / "previous-registry.json", b"original registry")
+    plan = {"new": asdict(old), "predecessor_installation": installed,
+            "registry_sha256": sha256(b"original registry").hexdigest()}
+    exit_path = attempt / "scope-calendar-exits.json"
+    calls = []
+    host.launch = lambda action, *_a, **_kw: calls.append(action)
+
+    def absent(binding, pid, *, deadline):
+        assert binding == calendar and pid is None and deadline > monotonic()
+        assert direct._read(exit_path) == {calendar.service: "requested"}
+        if present:
+            raise CohortError("COHORT_OLD_BOOTOUT_TIMEOUT")
+
+    host._await_old_absent = absent
+    with pytest.raises(CohortError, match="OLD_BOOTOUT_TIMEOUT"):
+        host.park_admission(old, plan, attempt)
+    assert calls == ["disable", "bootout"]
+    assert direct._read(exit_path) == {calendar.service: "requested"}
+
+    host.restore_old = lambda _: calls.append("restored")
+    host.verify_continuous_identity = lambda _: calls.append("ports-confirmed")
+    host.verify_calendar = lambda binding: calls.append(binding.service)
+    with pytest.raises(CohortError, match="OLD_BOOTOUT_TIMEOUT"):
+        host.restore_admission_predecessor(old, plan, attempt)
+    assert calls == ["disable", "bootout"]
+
+    present.clear()
+    host.restore_admission_predecessor(old, plan, attempt)
+    assert direct._read(exit_path) == {calendar.service: "absent"}
+    assert calls == ["disable", "bootout", "restored", "ports-confirmed", "after-market"]
 
 
 @pytest.mark.parametrize("failure, registry, expected_phase", [

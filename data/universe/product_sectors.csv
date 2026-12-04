@@ -19,6 +19,8 @@ fg,玻璃,building
 fu,燃料油,energy
 hc,热轧卷板,steel
 i,铁矿石,black
+ic,中证500,other
+im,中证1000,other
 j,焦炭,black
 jd,鸡蛋,agriculture
 jm,焦煤,black

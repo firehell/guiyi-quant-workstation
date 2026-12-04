@@ -759,7 +759,8 @@ current-day metadata capture 虽带 `--apply` 也只授权外部 source read，D
 Session、Calendar 与产品窗口元数据缺口分别归为 `metadata_session`、`metadata_calendar`、
 `metadata_window`，但不会中断其余品种；主力映射、预期分区缺失与物理一致性问题分别归为
 `main_contract_map`、`partition`、`physical`。未知基础设施异常仍 fail-closed。已退役品种
-`br/cs/ic/if/ih/im/lu/nr/sp` 已完成一次性生产清退；系统只保留精确拒绝防护，不再公开重复删除入口。
+`br/cs/ic/if/ih/im/lu/nr/sp` 曾完成一次性生产清退。IC、IM 已重新纳入品种配置。
+其余退役代码继续受到精确拒绝防护，系统不提供重复删除入口。
 `--progress` 是 audit 专用 opt-in：最终 stdout JSON 与未传该参数时完全兼容；stderr 每品种输出
 started/completed 两条 compact NDJSON 进度记录，固定字段为 `schema_version=1`、
 `event=data.audit.progress`、`state`、`completed`、`total`、`symbol`、`finding_count`，started 的
@@ -837,8 +838,10 @@ absent，其他退出码或输出均为 unknown。部分安装失败先逆序停
 不得回滚已启用 Runtime，也不得返回可被误读为“安装未发生”的普通失败；安装器成功退出并报告
 `cleanup=unknown retry_safe=false` 与 `do not retry`，后续只能只读核实清理状态。
 
-V2 研究和运行名单各有 57 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
+V2 研究和运行名单各有 59 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
 PD（钯金）、PT（铂金）与 RS（油菜籽）登记在 `retired_products.txt`，与 active 互斥。
+IC、IM 使用中金所按交易日发布的 Session，日内采集分别按 09:30 和 13:00 起算，
+首个完成分钟端点分别为 09:31 和 13:01。切换采集范围须保留生效前的订阅快照和原始流身份。
 历史 Canonical、Catalog、原始观察和归档凭证按当时范围保留。参考计算等待新范围首份有效凭证，
 对其他不明范围继续失败关闭。
 
@@ -902,7 +905,8 @@ Tick Feed 已持有当日正式订阅快照、且集合内暂无交易时段时�
 
 日切 state 保存在 `~/Library/Application Support/GuiyiQuant/`。旧 Bar 源、原 58 品种 Tick 和当前 57 品种 Tick
 分别使用 `market-day-metadata-preparation.json`、`market-day-metadata-preparation-tick.json` 和
-`market-day-metadata-preparation-tick-57.json`。这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、
+`market-day-metadata-preparation-tick-59.json`，旧 57 品种状态保存在原 `tick-57.json` 文件中。
+这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、
 Canonical root 和对应运行范围。新版日切先核对前两份的同日状态。
 索引保留 status、source/plan hash、receipt 和归档引用；passed/blocked 的完整 snapshot、exact plan 与
 receipt 按日写入相邻 `.json.archives` 目录，以 day+content SHA 文件名不可变保留，文件和目录

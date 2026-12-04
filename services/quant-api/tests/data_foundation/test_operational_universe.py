@@ -20,8 +20,9 @@ def _write_universe(tmp_path, values: tuple[str, ...]):
 def test_loads_exact_active_products_from_the_canonical_file() -> None:
     products = load_active_products()
 
-    assert len(products) == 57
-    assert len(set(products)) == 57
+    assert len(products) == 59
+    assert len(set(products)) == 59
+    assert {"ic", "im"}.issubset(products)
     assert products[0] == "a"
     assert products[-1] == "zn"
 
@@ -47,7 +48,7 @@ def test_rejects_retired_products_in_the_active_universe(tmp_path) -> None:
 def test_operational_products_are_the_complete_active_universe() -> None:
     active = load_active_products()
 
-    assert len(active) == 57
+    assert len(active) == 59
     assert load_operational_products() == active
 
 

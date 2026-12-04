@@ -16,6 +16,100 @@ PRODUCTS = ("rb", "rs")
 SUBSCRIPTIONS = {"rb": "RB2701", "rs": "RS2701"}
 
 
+def test_index_admission_accepts_separate_verified_workstation_ports(monkeypatch):
+    host = cutover.IndexAdmissionMarketStartHost()
+    products = tuple(f"old{index}" for index in range(57))
+    monkeypatch.setattr(cutover, "load_operational_products", lambda: (*products, "ic", "im"))
+    monkeypatch.setattr(cutover, "_bound_operational_products", lambda _: products)
+    market = SimpleNamespace(root="/market", commit=COMMIT, generation=120, tag="v2.0.27", enabled=True)
+    ports = SimpleNamespace(root="/ports", commit="b" * 40, generation=128, tag="v2.0.35", enabled=True)
+    services = dict.fromkeys(("market-feed", "live", "reference-worker", "after-market",
+                              "late-provider-recovery", "weekly-audit"), market)
+    services.update(api=ports, web=ports, **{"home-projection": SimpleNamespace(enabled=False)})
+    checked = []
+    monkeypatch.setattr(host, "verify_release", lambda *args: checked.append(args))
+    assert host._check_old(SimpleNamespace(services=services)) == COMMIT
+    assert {entry[2] for entry in checked} == {COMMIT, ports.commit}
+    services["late-provider-recovery"] = ports
+    with pytest.raises(CohortError, match="MARKET_SCOPE_CUTOVER_OWNER_UNPROVEN"):
+        host._check_old(SimpleNamespace(services=services))
+
+
+@pytest.mark.parametrize("registered,occupied", [(DAY, False), (date(2026, 11, 27), True), (None, False)])
+def test_index_admission_refuses_current_or_already_staged_day(monkeypatch, registered, occupied):
+    from contextlib import nullcontext
+
+    host = cutover.IndexAdmissionMarketStartHost()
+    redis = SimpleNamespace(exists=lambda *_: occupied)
+    monkeypatch.setattr(cutover, "_redis", lambda _: nullcontext(redis))
+    monkeypatch.setattr(cutover, "ObservationStream", lambda *_, **__: SimpleNamespace(
+        registered_day=lambda _: registered, key=lambda day: str(day),
+        identity_key=lambda day: str(day), cursor_key=lambda *args: str(args),
+    ))
+    monkeypatch.setattr(host, "_retained", lambda *a, **kw: pytest.fail("read past occupied target"))
+    with pytest.raises(CohortError, match="MARKET_SCOPE_CUTOVER_JOURNAL_UNPROVEN"):
+        host._archived_authority({"REDIS_URL": "fixture"}, None, DAY, COMMIT)
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_index_admission_rechecks_archived_bytes_and_cursor_in_later_cohort(monkeypatch, drift):
+    successor_day = date(2026, 12, 1)
+    old = {"rb": "RB2701"}
+    new = {**old, "ic": "IC2612", "im": "IM2612"}
+    sealed = {"tail": "1-0", "count": 1, "sha256": "a" * 64, "cursors": {"live": "1-0"}}
+    completed_sealed = {**sealed, "cursors": {}}
+    frozen = {"source": {DAY: sealed}, "completed": {DAY: completed_sealed}}
+    monkeypatch.setattr(cutover, "ObservationStream", lambda _, *, kind: SimpleNamespace(kind=kind))
+
+    def journal(stream, day, consumers, *, validate_event, sealed_prefixes, **_):
+        assert day == successor_day
+        assert sealed_prefixes == frozen[stream.kind]
+        for trade_date, contracts in ((DAY, old), (successor_day, new)):
+            for product, contract in contracts.items():
+                data = {"contract": contract, "subscription_snapshot": contracts}
+                validate_event(stream.kind, SimpleNamespace(
+                    channel=f"live:bar:{product}:1m", trading_day=trade_date,
+                    data=data, source_generation="proof", confirmed_at=NOW,
+                ))
+        predecessor = frozen[stream.kind][DAY]
+        if drift and stream.kind == "source":
+            predecessor = {**predecessor, "cursors": {"live": "2-0"}}
+        return {DAY.isoformat(): predecessor, successor_day.isoformat(): {}}
+
+    monkeypatch.setattr(cutover, "_journal_snapshot", journal)
+    if drift:
+        with pytest.raises(CohortError, match="MARKET_SCOPE_CUTOVER_JOURNAL_UNPROVEN"):
+            cutover._tick_journals(None, successor_day, tuple(new), admission=frozen)
+    else:
+        streams, mapping = cutover._tick_journals(None, successor_day, tuple(new), admission=frozen)
+        assert mapping == new and streams["source"][DAY.isoformat()] == sealed
+
+
+def test_admitted_history_can_read_sealed_predecessor_after_release_tree_retirement(monkeypatch, tmp_path):
+    products = tuple(f"old{index}" for index in range(57)) + ("ic", "im")
+    next_day = date(2026, 12, 1)
+    generation = 129
+    frozen = {"tail": "1-0", "count": 1, "sha256": "a" * 64, "cursors": {}}
+    streams = {kind: {DAY.isoformat(): frozen} for kind in ("source", "completed")}
+    plan = {"kind": cutover._KIND, "day": next_day.isoformat(), "new": {"services": {"market-feed": {
+        "generation": generation, "root": str(tmp_path / "already-retired"),
+    }}}, "authority": {"scope_change": cutover.INDEX_ADMISSION, "subscriptions": dict.fromkeys(products, "bound"),
+                        "retained_tick": {"streams": streams, "redis_instance": "redis-proof"}}}
+    plan["plan_sha256"] = cutover.digest(plan)
+    attempt = tmp_path / "market-direct-start-attempts" / plan["plan_sha256"]
+    attempt.mkdir(parents=True, mode=0o700)
+    for name, value in (("plan.json", plan), ("scope-verified.json", {
+            "plan_sha256": plan["plan_sha256"], "generation": generation})):
+        f = attempt / name
+        f.touch(mode=0o600)
+        f.write_text(json.dumps(value))
+    monkeypatch.setattr(cutover, "redis_instance", lambda _: "redis-proof")
+    monkeypatch.setattr(cutover, "ObservationStream", lambda *_, **__: SimpleNamespace(days=lambda: (DAY, next_day)))
+    assert cutover.admitted_history(None, tmp_path, next_day, products) == {
+        "source": {DAY: frozen}, "completed": {DAY: frozen},
+    }
+
+
 @pytest.fixture
 def scope_archive(monkeypatch):
     revisions = dict.fromkeys(PRODUCTS, "proof")

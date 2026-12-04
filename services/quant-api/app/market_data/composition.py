@@ -365,22 +365,14 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
         recovery_sessions_source = coverage_sessions
         recovery_guard_factory = recovery_guard
     rqdata = None if tick else RQDataClient()
-    from app.market_data.day_preparation import build_day_metadata_preparation
+    from app.market_data.day_preparation import build_day_metadata_preparation, day_metadata_archive_scopes
     products = load_operational_products()
-    from app.market_data.product_retirement import (
-        MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA,
-    )
-
-    legacy_state = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
-    previous_tick_state = legacy_state.with_name("market-day-metadata-preparation-tick.json")
-    previous_scopes = (
-        (legacy_state, set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS),
-        (previous_tick_state, set(products) | RS_RETIREMENT_SCOPE_DELTA),
-    ) if tick else ()
+    archive_scopes = day_metadata_archive_scopes()
+    state_path = archive_scopes[-1 if tick else 0][0]
     preparation = build_day_metadata_preparation(
         SessionLocal,
-        state_path=legacy_state.with_name("market-day-metadata-preparation-tick-57.json") if tick else legacy_state,
-        previous_scopes=previous_scopes,
+        state_path=state_path,
+        previous_scopes=archive_scopes[:-1] if tick else (),
         products=products, canonical_root=canonical_root(),
     )
     market_data = build_market_data_service(session)
@@ -472,7 +464,10 @@ def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
             if binding is None or not binding.enabled:
                 return None
             if formal_tick:
-                from app.market_data.market_archive import formal_archive_root, verified_retained_cleanup
+                from app.market_data.market_archive import (
+                    current_retained_receipt, formal_archive_root, verified_retained_cleanup,
+                )
+                from app.market_data.product_retirement import INDEX_FUTURES_SCOPE_ADDITIONS, RS_RETIREMENT_SCOPE_DELTA
 
                 archive_root = formal_archive_root()
                 evidence = verified_retained_cleanup(store, archive_root, day=day, products=products, now=now)
@@ -480,11 +475,18 @@ def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
                 receipt_only = reference is not None and reference.enabled
                 if receipt_only and resolve_service_binding("reference-worker") != reference:
                     return None
+                scope = set(products)
+                if evidence is None and receipt_only and len(scope) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= scope:
+                    previous = tuple(sorted(scope - INDEX_FUTURES_SCOPE_ADDITIONS))
+                    receipt = current_retained_receipt(archive_root, now=now)
+                    if receipt is not None and receipt.trading_day == day and set(receipt.revisions) == set(previous):
+                        candidate = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
+                        if (candidate is not None and candidate["canonical_readback"] == receipt.revisions
+                                and current_retained_receipt(archive_root, now=now) == receipt):
+                            evidence = candidate
                 if evidence is None and receipt_only:
-                    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
-
-                    previous = tuple(sorted(set(products) | RS_RETIREMENT_SCOPE_DELTA))
-                    if set(previous) - set(products) == RS_RETIREMENT_SCOPE_DELTA:
+                    previous = tuple(sorted(scope | RS_RETIREMENT_SCOPE_DELTA))
+                    if set(previous) - scope == RS_RETIREMENT_SCOPE_DELTA:
                         evidence = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
                 if evidence is None or evidence["code_commit"] is None or resolve_service_binding('after-market') != binding:
                     return None

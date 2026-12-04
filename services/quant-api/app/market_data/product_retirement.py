@@ -1,4 +1,4 @@
-"""退役品种的永久精确拦截。
+"""退役品种的精确拦截。
 
 名单用于 active/retired 互斥与请求硬拒绝。退役登记不删除既有数据。
 """
@@ -11,9 +11,10 @@ from app.core.env import PROJECT_ROOT
 
 
 _RETIRED_PATH = PROJECT_ROOT / "data/universe/retired_products.txt"
-_EXPECTED_RETIRED_COUNT = 12
+_EXPECTED_RETIRED_COUNT = 10
 MARKET_FOUNDATION_RETIRED_PRODUCTS = frozenset({"pd", "pt", "rs"})
 RS_RETIREMENT_SCOPE_DELTA = frozenset({"rs"})
+INDEX_FUTURES_SCOPE_ADDITIONS = frozenset({"ic", "im"})
 
 
 class ProductRetiredError(ValueError):
