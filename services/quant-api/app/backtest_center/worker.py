@@ -45,7 +45,8 @@ _ENV = (
 )
 _MAX_RUNTIME_SECONDS = 900
 _MAX_RESULT_BYTES = 96 * 1024 * 1024
-_MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024
+# Plus retains order and trade history in the native analyser checkpoint.
+_MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
