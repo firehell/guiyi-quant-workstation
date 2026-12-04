@@ -469,8 +469,20 @@ def test_industrial_silicon_fee_and_market_order_bounds_are_not_the_daily_open_l
     assert row["exchange_market_order_max_quantity"] == "1000"
     assert row["open_commission"] == row["close_commission"] == "0.0001"
     assert row["close_commission_today"] == "0.0"
+    covered = date(2026, 11, 4)
+    assert covered in plus_costs.DatedCosts.load(None, "SI2612", (covered,)).rows
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
-        plus_costs.DatedCosts.load(None, "SI2612", (date(2026, 11, 4),))
+        plus_costs.DatedCosts.load(None, "SI2612", (date(2026, 11, 20),))
+
+
+def test_silicon_warmup_keeps_holiday_margins_on_their_settlement_date():
+    holiday = date(2025, 1, 24)
+    recovery = date(2025, 2, 5)
+    costs = plus_costs.DatedCosts.load(None, "SI2505", (holiday, recovery), signal_frequency="5m")
+    assert Decimal(costs.rows[holiday]["long_margin_ratio"]) == Decimal("0.09")
+    assert costs.settlement_long_margin(holiday) == Decimal("0.11")
+    assert Decimal(costs.rows[recovery]["long_margin_ratio"]) == Decimal("0.11")
+    assert costs.settlement_long_margin(recovery) == Decimal("0.09")
 
 
 def test_caustic_soda_keeps_the_historical_close_today_exemption_and_market_order_bounds():
