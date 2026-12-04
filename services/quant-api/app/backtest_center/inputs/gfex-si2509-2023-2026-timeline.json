@@ -1,0 +1,115 @@
+{
+  "effective_at_settlement": {
+    "SI2509": {
+      "2025-07-22": "2025-07-23",
+      "2025-07-23": "2025-07-24",
+      "2025-07-25": "2025-07-28"
+    }
+  },
+  "evidence": {
+    "gfex_market_order_quantity": {
+      "contracts": [
+        "SI2509"
+      ],
+      "daily_opening_limit_evidence": [
+        {
+          "effective": "2025-03-28",
+          "end": "2025-07-18",
+          "limit": 10000,
+          "notice": "https://www.ciccwmf.cn/gsgg/89890.jhtml",
+          "start": "2025-06-11"
+        },
+        {
+          "effective": "2025-07-21",
+          "end": "2025-07-24",
+          "limit": 5000,
+          "notice": "https://www.gjqh.com.cn/ws-2003417-c0002_54-cn/news_81672.shtml",
+          "start": "2025-07-21"
+        },
+        {
+          "effective": "2025-07-25",
+          "end": "2025-07-31",
+          "limit": 3000,
+          "notice": "https://www.jyqh.com.cn/uploads/ueditor/file/20250724/1753348279424016.pdf#page=1",
+          "start": "2025-07-25"
+        },
+        {
+          "effective": "2025-08-01",
+          "end": "2025-08-06",
+          "limit": 500,
+          "notice": "https://news.smm.cn/news/GXCZLEVT6BO6CFEQA3RFGBT4LEHD4YQWCYC7D4A",
+          "start": "2025-08-01"
+        }
+      ],
+      "effective_trading_date": "2025-06-11",
+      "listing_notice": "https://www.hicend.com/h5/CommonArticleDetail/8978",
+      "maximum_per_order": "1000",
+      "minimum_per_order": "1",
+      "official_notice": "https://www.cnstock.com/image/202404/12/20240412215021061.pdf#page=2",
+      "order_type": "MarketOrder",
+      "separate_daily_opening_limit": 500,
+      "valid_through_sample_trading_date": "2025-08-06"
+    },
+    "gfex_order_report_fee": {
+      "effective_from_trading_date": "2025-06-11",
+      "exchange_notice_republication": "https://www.hicend.com/h5/CommonArticleDetail/11933?code=openAccount&fg=",
+      "exchange_reporting_started": "2024-10-25",
+      "max_modeled_messages_per_contract_per_day": 675,
+      "modeled_max_native_minutes": 225,
+      "valid_through_sample_trading_date": "2025-08-06",
+      "zero_fee_cny_per_message": "0",
+      "zero_fee_max_daily_messages": 4000
+    },
+    "gfex_trade_fee_basis": {
+      "exchange_notice_republication": "https://www.jyqh.com.cn/uploads/ueditor/file/20250724/1753348279424016.pdf#page=1"
+    },
+    "historical_cost_index_sha256": "178372a223c925ddcbdb4f1ba58e093f1a8b1286c69a330c47b9c2bf6338eb06",
+    "historical_cost_member_sha256": "6ff5d8a386c3f5a3722eb896581271a5dc2af1e41e9b75e58fa73cc4f7c4cafa",
+    "warmup_rqdata_capture_sha256": "31610c32a1ea0ed38a8e37ddbeb8b61ab7fd9ea57a9e2a938e6ade84812821bf",
+    "warmup_settlement_notice": "https://news.smm.cn/news/103149732"
+  },
+  "source": "rqdatac.futures.get_trading_parameters",
+  "rows": [
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-11"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-12"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-13"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-16"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-17"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-18"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-19"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-20"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-23"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-24"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-25"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-26"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-27"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-06-30"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-01"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-02"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-03"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-04"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-07"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-08"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-09"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-10"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-11"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-14"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-15"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-16"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-17"},
+    {"close_commission":"0.0001","close_commission_today":"0.0","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"10000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-18"},
+    {"close_commission":"0.0001","close_commission_today":"0.0001","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"5000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-21"},
+    {"close_commission":"0.0001","close_commission_today":"0.0001","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"5000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-22"},
+    {"close_commission":"0.0001","close_commission_today":"0.0001","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.11","max_order_quantity":"5000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.11","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-23"},
+    {"close_commission":"0.0001","close_commission_today":"0.0001","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"5000.0","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-24"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"3000.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.08","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-25"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"3000.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-28"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"3000.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-29"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"3000.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-30"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"3000.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-07-31"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-08-01"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-08-04"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-08-05"},
+    {"close_commission":"0.00025","close_commission_today":"0.00025","commission_type":"by_money","contract":"SI2509","exchange_market_order_max_quantity":"1000","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500.0","min_order_quantity":"1.0","open_commission":"0.00025","price_unit":"\u5143(\u4eba\u6c11\u5e01)/\u5428","short_margin_ratio":"0.1","trade_unit":"5\u5428/\u624b","trading_date":"2025-08-06"}
+  ]
+}
