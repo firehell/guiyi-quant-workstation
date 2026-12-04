@@ -8,7 +8,7 @@ import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenanc
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { systemOperationsVersion, componentRows, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { systemOperationsVersion, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -18,6 +18,7 @@ const { value: api, state: apiState, refresh: refreshApi } = useWorkstationRead(
   request.get<unknown, { version: string; status: string; preview?: boolean }>('/api/health', { signal }))
 const { value: strategies, state: strategyState, refresh: refreshStrategies } = useWorkstationRead(readStrategies)
 const dependencies = computed(() => componentRows(health.value).filter(row => row.key === 'db' || row.key === 'redis'))
+const gaps = computed(() => marketGapGroups(health.value))
 const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
@@ -123,7 +124,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         :aria-current="tab.id === activeTab ? 'page' : 'false'">{{ tab.title }}</RouterLink>
     </nav>
     <div v-if="activeTab === 'assets'" id="assets"><DataSystemAssets ref="assets" :refresh-revision="refreshRevision" /></div>
-    <div v-else-if="activeTab === 'quality'" id="quality"><DataSystemCoverage :live="live" :audit="audit" :refresh-revision="refreshRevision" :loading="healthState === 'loading'" /></div>
+    <div v-else-if="activeTab === 'quality'" id="quality"><DataSystemCoverage :live="live" :gaps="gaps" :audit="audit" :refresh-revision="refreshRevision" :loading="healthState === 'loading'" /></div>
     <div v-else-if="activeTab === 'maintenance'" id="maintenance"><DataSystemMaintenance :archive="archive" :loading="healthState === 'loading'" :refresh-revision="refreshRevision" /></div>
     <div v-else-if="activeTab === 'runtime'" id="runtime">
       <div class="ws-metrics" aria-label="系统摘要">

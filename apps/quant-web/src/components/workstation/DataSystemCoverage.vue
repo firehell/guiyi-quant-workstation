@@ -12,6 +12,7 @@ import { coverageWindowLink, healthLabel, needsAttention } from '@/utils/worksta
 const props = defineProps<{
   live?: RuntimeLiveMarketHealth
   audit?: RuntimeWeeklyAuditHealth | null
+  gaps: [string, number][]
   loading: boolean
   refreshRevision: number
 }>()
@@ -79,6 +80,10 @@ watch([() => route.fullPath, historyWindow], () => {
         <div><small>盘中覆盖状态</small><strong :class="{ 'ws-attention': needsAttention(coverageStatus), 'ws-good': coverageStatus === 'ok' }">{{ healthLabel(coverageStatus) }}</strong></div>
         <div><small>需核对品种</small><strong>{{ !sourceIssue && coverage.length ? issues.length : '—' }}</strong></div>
         <div><small>{{ sourceIssue ? '上次报告完成 1m' : '最近完成 1m' }}</small><strong>{{ formatBeijingInstant(live?.last_bar_at) }}</strong></div>
+      </div>
+      <div v-if="!sourceIssue && gaps.length">
+        <h3>本交易日首个缺口</h3>
+        <ul><li v-for="[at, count] in gaps" :key="at">{{ formatBeijingInstant(at) }} · {{ count }} 个品种</li></ul>
       </div>
       <div class="system-filters">
         <label>筛选品种或合约 <input v-model="filter" type="search" placeholder="JM 或 JM2701"></label>
