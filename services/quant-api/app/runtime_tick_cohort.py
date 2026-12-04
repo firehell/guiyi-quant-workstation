@@ -1,4 +1,4 @@
-"""Closed-window release of the installed Tick V2 cohort on its existing Redis."""
+"""Quiet-window release of the installed Tick V2 cohort on its existing Redis."""
 
 from __future__ import annotations
 
@@ -162,8 +162,11 @@ class TickCohortHost(RecoveryHost):
                 sessions = session_windows_for_trading_day(
                     session, exchange=catalog.exchange_for_symbol(product), symbol=product, trading_day=day,
                 )
+                quiet_phase = phase.phase is MarketPhase.CLOSED or (
+                    same_day and phase.phase is MarketPhase.BREAK and phase.trading_day == day
+                )
                 require(
-                    sessions and phase.phase is MarketPhase.CLOSED and phase.current_session is None
+                    sessions and quiet_phase and phase.current_session is None
                     and phase.trading_day in (None, day) and phase.next_session_start
                     and phase.next_session_start > now + timedelta(seconds=660)
                     and all(now < item.start or item.end + timedelta(seconds=60) < now for item in sessions),

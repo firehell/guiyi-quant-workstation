@@ -266,6 +266,18 @@ The plan SHALL expire after fifteen minutes and be revalidated after read-only p
 CAS. Downtime SHALL be bounded to 600 seconds. All old owners SHALL drain and exit before the sole registry CAS,
 with maintenance and owner guards held; new consumers SHALL start before Feed and calendars register last.
 
+For Tick V2 promotion on the existing Redis, authoritative rest for each operational product SHALL include
+`CLOSED` or `BREAK` when no Session is active. A `BREAK` and each next Session SHALL belong to the
+trading day already registered in Redis. Every elapsed Session SHALL be past its 60-second confirmation
+grace, and each next Session SHALL start strictly more than 660 seconds later. The historical cold-cutover
+entry point continues to require `CLOSED`.
+
+#### Scenario: A same-Redis Tick cohort is promoted during the midday break
+
+- **WHEN** the authoritative Calendar and Session data prove that all operational products are resting, the confirmation grace has ended, and the afternoon Session belongs to the same registered trading day
+- **THEN** native preflight SHALL accept the rest interval and continue to prove the existing frozen subscriptions, Feed quiescence and consumer cursors
+- **AND** an unknown phase, a changed trading day, an active Session or insufficient time before opening SHALL block promotion
+
 #### Scenario: Prewarm or installation outlives the safe execution window
 - **WHEN** the plan expires or the downtime budget is exhausted before CAS
 - **THEN** the registry remains old and suspended definitions restore only their frozen prior loaded state

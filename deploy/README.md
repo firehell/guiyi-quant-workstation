@@ -421,6 +421,9 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 `install-local-services.sh --plan-tick-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
 先按 lock 安装 API、Quant Core 与 Market Foundation 依赖。计划有效 15 分钟，包含五项常驻服务及盘后、晚到恢复、周审计和日志轮转。首页投影保持关闭，Paper 与柜台宿主沿用自身绑定。
 
+同一 Redis 的整组升级可在权威 Calendar/Session 认定的 `CLOSED` 或盘中休息 `BREAK` 执行。任一品种有活动 Session、仍处于末 Bar 60 秒确认宽限、距下一次开盘不超过 660 秒，或交易日身份不明，均停止切换。盘中休息和下一段 Session 必须属于 Redis 已登记的交易日；逐次重验既有订阅、Feed 排空和消费水位。历史冷停切换入口继续要求 `CLOSED`。
+盘中重启 Feed 后，下一段 Session 的首根 1m 若缺少 Tick 端点证据，将保留为缺口，依赖该分钟的聚合桶同样不发布。通过既有晚到恢复与盘后归档核对缺口。
+
 旧牛哇历史 Reference 自动计算暂停。正式盘后归档与 Plus 增量仍按原生合同执行，已有 Reference 结果、确认和游标继续保留。
 如果旧 Reference 已经停驻，预检冻结其同代 drain、进程及锁。绑定提交前保留旧进程停驻以支持安全取消，绑定已读回后才卸载旧定义。
 后继角色只处理正式归档下的通用 Canonical Compute。切换读回分别报告旧 Reference 暂停和通用计算的实际状态。
