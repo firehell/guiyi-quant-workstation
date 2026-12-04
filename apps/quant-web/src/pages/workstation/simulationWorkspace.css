@@ -47,7 +47,12 @@
 .sim-metrics dt, .sim-kv dt { color: var(--gy-text-secondary); font-size: 13px; }
 .sim-metrics dd { margin: 2px 0; font: 650 clamp(16px, 1.6vw, 25px)/1.45 var(--gy-font-mono); overflow-wrap: anywhere; }
 .sim-columns { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr); gap: 14px; align-items: start; }
-.sim-chart { --return-curve-line: var(--gy-accent); }
+.sim-chart {
+  --return-curve-line: var(--gy-accent);
+  --return-curve-grid: var(--gy-chart-grid, var(--gy-border));
+  --return-curve-axis: var(--gy-text-secondary);
+}
+.sim-chart .return-curve__area { left: 66px; }
 .sim-chart > .return-curve { margin-top: 12px; }
 .sim-chart > small { display: block; margin-top: 8px; }
 .sim-kv { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: 8px 15px; margin: 12px 0; }
@@ -60,7 +65,7 @@
 .simulation-workspace .sim-warning { color: var(--gy-status-warning); background: var(--gy-status-warning-soft); padding: 9px 12px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
 .sim-gain { color: var(--gy-up); }
 .sim-loss { color: var(--gy-down); }
-.sim-dialog { width: min(610px, calc(100vw - 24px)); max-height: calc(100vh - 28px); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-overlay); color: var(--gy-text-primary); padding: 16px; }
+.sim-dialog { position: fixed; inset: 0; margin: auto; width: min(610px, calc(100vw - 24px)); max-height: calc(100vh - 28px); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-overlay); color: var(--gy-text-primary); padding: 16px; }
 .sim-dialog::backdrop { background: #030810ab; }
 .sim-list { display: grid; gap: 6px; padding-left: 19px; overflow-wrap: anywhere; }
 @media (max-width: 1050px) {
