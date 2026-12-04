@@ -370,7 +370,6 @@ def test_historical_red_date_costs_keep_the_special_market_and_daily_opening_lim
 
 
 @pytest.mark.parametrize(("contract", "market_max", "daily_open", "close_today"), [
-    ("I2701", "1000", 5000, "0.0001"),
     ("J2701", "500", 500, "0.00014"),
     ("JM2701", "1000", 2000, "0.0001"),
 ])
@@ -387,6 +386,24 @@ def test_dalian_steelmaking_contracts_use_their_own_market_limit_and_close_today
     assert orders["separate_daily_opening_limit"] == daily_open
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(None, contract, (date(2026, 12, 2),))
+
+
+def test_iron_timeline_preserves_both_dated_opening_limits_and_december_coverage():
+    old = date(2026, 9, 8)
+    new = date(2026, 9, 9)
+    tail = date(2026, 12, 2)
+    costs = plus_costs.DatedCosts.load(None, "I2701", (old, new, tail), signal_frequency="5m")
+    assert {day: Decimal(costs.rows[day]["max_order_quantity"]) for day in costs.rows} == {
+        old: Decimal(2000), new: Decimal(5000), tail: Decimal(5000),
+    }
+    assert all(row["exchange_market_order_max_quantity"] == "1000" for row in costs.rows.values())
+    assert costs.rows[tail]["open_commission"] == costs.rows[tail]["close_commission"] == "0.0001"
+    assert costs.rows[tail]["close_commission_today"] == "0.0001"
+    proof = json.loads(costs.path.read_bytes())["evidence"]["dce_market_order_quantity"]
+    assert proof["separate_daily_opening_limit"] == 2000
+    assert [item["separate_limit"] for item in proof["daily_opening_limit_evidence"]] == [2000, 5000]
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(None, "I2701", (date(2026, 12, 3),))
 
 
 @pytest.mark.parametrize(("contract", "ordinary", "close_today"), [
