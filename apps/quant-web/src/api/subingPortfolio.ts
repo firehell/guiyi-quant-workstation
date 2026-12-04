@@ -1,3 +1,18 @@
+import type { DailyEquity, SimulationDays } from './simulationCenter'
+
+export interface PaperSimulation {
+  positions: { contract: string; direction: string | null; quantity: number; average: string | null;
+    today: number | null; yesterday: number | null; mark: string | null;
+    floating: string | null; valuation_at: string | null }[]
+  intents: { contract: string; kind: string | null; side: string | null; at: string | null; cancel_requested: boolean | null }[]
+  fills: { contract: string; fill_id: string; decision_id: string | null; fill_at: string; action: string;
+    side: string; order_side: string; price: string; quantity: number; fee: string | null }[]
+  daily_equity: DailyEquity[]
+  risk_records: { at: string | null; contract: string | null; reason: string }[]
+  floating: string | null
+  realized: string | null
+}
+
 export interface SubingPortfolioContract {
   contract: string
   valuation_at: string | null
@@ -22,16 +37,20 @@ export interface SubingPortfolioStatus {
   predecessor?: { run_id: string; sequence: number; initial_cash: string; equity: string; net: string; observed_at: string } | null
   products: { product: string; enabled: boolean; accounts: SubingPortfolioContract[] }[]
   account: {
-    equity?: string
-    policy?: { products?: string[]; initial_cash?: string }
+    equity?: string | null
+    cash?: string
+    margin?: string | null
+    policy?: { version?: string; products?: string[]; initial_cash?: string }
     pending_exit_contracts?: string[]
     valuation_unproven?: string[]
   }
+  simulation?: PaperSimulation
   auto_order: false
 }
 
-export async function readSubingPortfolioStatus(signal: AbortSignal): Promise<SubingPortfolioStatus> {
-  const response = await fetch('/api/v1/subing-portfolio/status', { signal })
+export async function readSubingPortfolioStatus(signal: AbortSignal, days?: SimulationDays): Promise<SubingPortfolioStatus> {
+  const endpoint = '/api/v1/subing-portfolio/status' + (days ? '?simulation_days=' + days : '')
+  const response = await fetch(endpoint, { signal })
   if (!response.ok) throw Error('PORTFOLIO_STATUS_UNAVAILABLE')
   const value: SubingPortfolioStatus = await response.json()
   if (!value || value.auto_order !== false || typeof value.status !== 'string'

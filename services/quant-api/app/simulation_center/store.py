@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
+from decimal import Decimal, InvalidOperation
 from datetime import UTC, datetime, timedelta
 import re
 
@@ -223,7 +224,8 @@ def _accounts(conn, now):
     ]
 
 
-def read_workstation(dsn: str, alias: str | None, before: str | None, *, now: datetime | None = None):
+def read_workstation(dsn: str, alias: str | None, before: str | None, *,
+                     now: datetime | None = None, days: int | None = None):
     with connect(dsn) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         accounts = _accounts(conn, now or datetime.now(UTC))
@@ -232,6 +234,8 @@ def read_workstation(dsn: str, alias: str | None, before: str | None, *, now: da
         selected = alias if alias is not None else (accounts[0]["alias"] if accounts else None)
         result = {"source": SOURCE, "status": "AVAILABLE", "accounts": accounts, "selected": selected,
                   "readback": None, "equity": [], "fills": [], "next_fill": None}
+        if days is not None:
+            result["daily_equity"] = []
         if selected is None:
             return result
         latest = conn.execute(
@@ -242,6 +246,25 @@ def read_workstation(dsn: str, alias: str | None, before: str | None, *, now: da
             """SELECT observed_at, facts->'account'->>'equity' AS equity
                FROM guiyi_simulation.readbacks WHERE alias = %s ORDER BY observed_at DESC LIMIT 120""",
             (selected,)).fetchall()[::-1]
+        if days is not None and before is None:
+            if latest:
+                try:
+                    floating = sum((Decimal(row["pnl"]) for row in latest["facts"]["positions"]), Decimal(0))
+                    result["floating"] = format(floating, "f") if floating.is_finite() else None
+                except (KeyError, TypeError, InvalidOperation):
+                    result["floating"] = None
+            result["daily_equity"] = conn.execute("""
+                SELECT DISTINCT ON (facts->>'trading_day')
+                    facts->>'trading_day' AS trading_day, observed_at,
+                    facts->'account'->>'equity' AS equity,
+                    facts->'account'->>'deposits' AS deposits,
+                    facts->'account'->>'withdrawals' AS withdrawals
+                FROM guiyi_simulation.readbacks
+                WHERE alias = %s AND facts->>'trading_day' IS NOT NULL
+                    AND facts->'account'->>'equity' IS NOT NULL
+                ORDER BY facts->>'trading_day' DESC, observed_at DESC
+                LIMIT %s
+            """, (selected, days)).fetchall()[::-1]
         if before is None:
             fills = conn.execute(
                 """SELECT native_id, facts FROM guiyi_simulation.fills WHERE alias = %s
@@ -288,7 +311,29 @@ def read_sample(dsn: str, alias: str, observed_at: datetime):
         """, (alias, observed_at)).fetchone()
     if row is None:
         raise LookupError("SIMULATION_SAMPLE_NOT_FOUND")
-    sample = row["facts"]
+    return _verified_sample(alias, observed_at, row["facts"])
+
+
+def read_fill_sample(dsn: str, alias: str, native_id: str):
+    """Resolve an archived fill to the first retained complete round containing it."""
+    with connect(dsn) as conn:
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        row = conn.execute("""
+            SELECT sample.observed_at, sample.facts
+            FROM guiyi_simulation.fills AS fill
+            JOIN guiyi_simulation.readbacks AS sample ON sample.alias = fill.alias
+            WHERE fill.alias = %s AND fill.native_id = %s
+              AND sample.facts->>'trading_day' = %s
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(sample.facts->'fills') AS captured(value)
+                          WHERE captured.value = fill.facts)
+            ORDER BY sample.observed_at LIMIT 1
+        """, (alias, native_id, native_id.split(":", 1)[0])).fetchone()
+    if row is None:
+        raise LookupError("SIMULATION_SAMPLE_NOT_FOUND")
+    return _verified_sample(alias, row["observed_at"], row["facts"])
+
+
+def _verified_sample(alias: str, observed_at: datetime, sample: dict):
     if (datetime.fromisoformat(sample["observed_at"]) != observed_at
             or not isinstance(sample.get("account"), dict) or "equity" not in sample["account"]
             or not all(isinstance(sample.get(k), list) for k in ("orders", "fills", "positions"))

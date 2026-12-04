@@ -1,0 +1,73 @@
+.simulation-workspace {
+  max-width: 1536px;
+  min-width: 0;
+  margin: auto;
+  padding: clamp(12px, 2.1vw, 26px);
+  color: var(--gy-text-primary);
+}
+.simulation-workspace h1, .simulation-workspace h2 { margin: 0; }
+.simulation-workspace h1 { font: 650 var(--gy-font-size-xl)/1.4 var(--gy-font-sans); }
+.simulation-workspace h2 { font-size: var(--gy-font-size-lg); }
+.simulation-workspace a { color: var(--gy-link); }
+.simulation-workspace p { margin: 9px 0; overflow-wrap: anywhere; color: var(--gy-text-secondary); }
+.simulation-workspace small { color: var(--gy-text-muted); font-size: var(--gy-font-size-xs); }
+.sim-header, .sim-line, .sim-panel-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.sim-header { justify-content: space-between; margin-bottom: 14px; }
+.sim-panel-head { justify-content: space-between; }
+.sim-spacer { flex: 1; }
+.sim-tabs { display: flex; gap: 20px; overflow: auto; margin: 7px 0 14px; border-bottom: 1px solid var(--gy-border); }
+.sim-tabs a { color: var(--gy-text-secondary); padding: 8px 2px 10px; white-space: nowrap; border-bottom: 2px solid transparent; }
+.sim-tabs [aria-current] { color: var(--gy-link); border-bottom-color: var(--gy-accent); font-weight: 650; }
+.sim-segments { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); background: var(--gy-bg-canvas); flex-wrap: wrap; }
+.sim-segments a { color: var(--gy-text-secondary); white-space: nowrap; padding: 4px 9px; border-radius: var(--gy-radius-sm); font-size: 13px; }
+.sim-segments [aria-current] { color: var(--gy-link); background: var(--gy-bg-selected); font-weight: 650; }
+.simulation-workspace :is(button,select) { padding: 5px 9px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-panel-strong); color: var(--gy-text-primary); font: inherit; }
+.simulation-workspace button:enabled { cursor: pointer; }
+.simulation-workspace button:enabled:hover, .sim-segments a:hover { background: var(--gy-bg-hover); }
+.simulation-workspace :is(a,button,select,input,.sim-table):focus-visible { outline: 2px solid var(--gy-border-focus); outline-offset: 2px; }
+.simulation-workspace button.sim-link { color: var(--gy-link); background: transparent; padding: 0; border: 0; text-align: left; white-space: nowrap; }
+.sim-context, .sim-panel, .sim-metrics {
+  margin-bottom: 14px;
+  min-width: 0;
+  padding: 13px 15px;
+  border: 1px solid var(--gy-border);
+  border-radius: var(--gy-radius-md);
+  background: var(--gy-bg-panel);
+}
+.sim-context { background: var(--gy-bg-canvas); padding: 9px 12px; }
+.sim-badge { display: inline-block; border: 1px solid var(--gy-border); border-radius: 4px; padding: 1px 6px; color: var(--gy-text-secondary); font-size: 12px; background: var(--gy-bg-panel-strong); }
+.sim-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding-inline: 0; }
+.sim-metrics > div { padding: 0 14px; min-width: 0; border-right: 1px solid var(--gy-border); }
+.sim-metrics > div:last-child { border-right: 0; }
+.sim-metrics dt, .sim-kv dt { color: var(--gy-text-secondary); font-size: 13px; }
+.sim-metrics dd { margin: 2px 0; font: 650 clamp(16px, 1.6vw, 25px)/1.45 var(--gy-font-mono); overflow-wrap: anywhere; }
+.sim-columns { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr); gap: 14px; align-items: start; }
+.sim-chart { --return-curve-line: var(--gy-accent); }
+.sim-chart > .return-curve { margin-top: 12px; }
+.sim-chart > small { display: block; margin-top: 8px; }
+.sim-kv { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: 8px 15px; margin: 12px 0; }
+.sim-kv dd { margin: 0; overflow-wrap: anywhere; }
+.sim-table { overflow: auto; max-height: 530px; margin-top: 10px; }
+.sim-table table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sim-table :is(td,th) { padding: 8px 10px; border-bottom: 1px solid var(--gy-border); white-space: nowrap; }
+.sim-table th { background: var(--gy-bg-canvas); color: var(--gy-text-secondary); }
+.sim-table tr:last-child td { border-bottom: 0; }
+.simulation-workspace .sim-warning { color: var(--gy-status-warning); background: var(--gy-status-warning-soft); padding: 9px 12px; border: 1px solid var(--gy-border); border-radius: var(--gy-radius-md); }
+.sim-gain { color: var(--gy-up); }
+.sim-loss { color: var(--gy-down); }
+.sim-dialog { width: min(610px, calc(100vw - 24px)); max-height: calc(100vh - 28px); border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-bg-overlay); color: var(--gy-text-primary); padding: 16px; }
+.sim-dialog::backdrop { background: #030810ab; }
+.sim-list { display: grid; gap: 6px; padding-left: 19px; overflow-wrap: anywhere; }
+@media (max-width: 1050px) {
+  .sim-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sim-tabs { gap: 15px; }
+}
+@media (max-width: 680px) {
+  .sim-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 10px; }
+  .sim-metrics > div:nth-child(even) { border-right: 0; }
+}

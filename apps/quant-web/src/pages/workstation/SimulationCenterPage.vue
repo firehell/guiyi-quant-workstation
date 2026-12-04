@@ -1,269 +1,566 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { readSimulationWorkspace, type Fill, type SimulationWorkspace } from '@/api/simulationCenter'
-import { readSubingPortfolioStatus } from '@/api/subingPortfolio'
-import { useWorkstationRead } from '@/composables/useWorkstationRead'
+import {
+  readNativeFillSample, readNativeSample, readSimulationWorkspace,
+  type Fill, type Order, type SimulationDays, type SimulationWorkspace,
+} from '@/api/simulationCenter'
+import { readSubingPortfolioStatus, type SubingPortfolioStatus } from '@/api/subingPortfolio'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
 import { physicalContract } from '@/utils/workstationAccounts'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
-
-const { value: paper, state: paperRead, refresh: refreshPaper } = useWorkstationRead(readSubingPortfolioStatus)
-const modelStatus = computed(() => {
-  if (!paper.value) return paperRead.value === 'error' ? '读取失败' : '读取中'
-  if (paper.value.status === 'STALE_OR_STOPPED') return '心跳过期或已停止'
-  return paper.value.run_id ? paper.value.status : '尚无模型 Run'
-})
-function refreshSources() {
-  void load()
-  void refreshPaper()
-}
+import SimulationLivePreview from './SimulationLivePreview.vue'
+import './simulationWorkspace.css'
 
 const tabs = [
-  ['overview', '模拟概览'], ['accounts', '账户管理'], ['deployments', '策略运行'],
-  ['records', '交易记录'], ['performance', '绩效分析'],
+  ['overview', '账户概览'], ['accounts', '账户管理'], ['deployments', '策略运行'],
+  ['positions', '持仓'], ['orders', '委托'], ['fills', '成交'], ['performance', '绩效'],
+  ['risk', '风控'], ['evidence', '账户证据'],
 ] as const
+const modes = [['simnow', 'SimNow 柜台'], ['paper', 'Paper 模型'], ['live', '实盘 · 规划']] as const
 const statuses: Record<string, string> = {
-  REGISTERED: '已登记',
-  CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察', DISCONNECTED: '连接中断',
-  READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止', STALE: '状态过期',
+  REGISTERED: '已登记', CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察',
+  DISCONNECTED: '连接中断', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止',
+  STALE: '状态过期', STALE_OR_STOPPED: '心跳过期或已停止', NOT_STARTED: '尚无模型 Run',
 }
 const sections: Record<string, string> = { account: '资金', positions: '持仓', orders: '委托', fills: '成交' }
 const orderStatuses: Record<string, string> = {
-  '0': '全部成交', '1': '部分成交 · 排队', '2': '部分成交 · 已结束', '3': '未成交 · 排队',
-  '4': '未成交 · 已结束', '5': '已撤销', a: '未知', b: '尚未触发', c: '已触发',
+  '0': '全部成交', '1': '部分成交 · 排队', '2': '部分成交 · 已结束',
+  '3': '未成交 · 排队', '4': '未成交 · 已结束', '5': '已撤销', a: '未知', b: '尚未触发', c: '已触发',
+}
+const actions: Record<string, string> = {
+  OPEN: '开仓', CLOSE: '平仓', CLOSETODAY: '平今', CLOSEYESTERDAY: '平昨',
+  ADD: '加仓', REDUCE: '减仓', CLEAR: '清仓', STOP: '止损', TAKE_PROFIT: '止盈',
 }
 const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰 16 品种组合' }
-const offsets: Record<string, string> = { OPEN: '开仓', CLOSE: '平仓', CLOSETODAY: '平今', CLOSEYESTERDAY: '平昨' }
 
 const route = useRoute()
 const router = useRouter()
-const view = computed(() => tabs.find(([key]) => key === route.query.view)?.[0] ?? 'overview')
+const mode = computed(() => modes.find(([key]) => key === route.query.source)?.[0] ?? 'simnow')
+const isPaper = computed(() => mode.value === 'paper')
+const view = computed(() => route.query.view === 'records' ? 'positions'
+  : tabs.find(([key]) => key === route.query.view)?.[0] ?? 'overview')
 const account = computed(() => typeof route.query.account === 'string' ? route.query.account : undefined)
+const days = computed<SimulationDays>(() => route.query.days === '5' ? 5 : 20)
+const refresh = ref(0)
 const workspace = shallowRef<SimulationWorkspace>()
+const knownAccounts = shallowRef<SimulationWorkspace['accounts']>([])
+const paper = shallowRef<SubingPortfolioStatus>()
 const fills = shallowRef<Fill[]>([])
-const cursor = ref<string | null>(null)
+const cursor = ref<string | null>()
 const loading = ref(false)
+const loadingPage = ref(false)
 const error = ref(false)
 const pageError = ref(false)
-let pending: AbortController | undefined
+const workingOrdersOnly = ref(false)
+const dialog = ref<HTMLDialogElement>()
+let pageRequest: AbortController | undefined
 const selected = computed(() => workspace.value?.accounts.find(row => row.alias === workspace.value?.selected))
 const snapshot = computed(() => workspace.value?.readback)
-const plot = computed(() => returnCurveLayout((workspace.value?.equity ?? []).map(item => ({
-  value: Number(item.equity), date: new Date(Date.parse(item.observed_at) + 8 * 3600000).toISOString().slice(0, 10),
-  position: Date.parse(item.observed_at), segment: workspace.value?.selected ?? 'simnow',
-})), { areaBaseline: 'bottom', headroom: 1.02, valueUnit: 'currency' }))
+const tradingDay = computed(() => isPaper.value ? paper.value?.trading_day : snapshot.value?.trading_day)
+const observedAt = computed(() => isPaper.value ? paper.value?.observed_at : snapshot.value?.observed_at)
+const title = computed(() => isPaper.value ? '苏冰共享 Paper' : selected.value?.alias ?? account.value ?? 'SimNow')
+const projection = computed(() => paper.value?.simulation)
 
-async function load(more = false) {
-  if (more && (loading.value || !cursor.value || !workspace.value?.selected)) return
-  pending?.abort()
-  const request = new AbortController()
-  pending = request
-  loading.value = true
-  pageError.value = false
-  if (!more) error.value = false
+watch([mode, account, days, refresh], async ([source, alias, window], previous, cleanup) => {
+  const abort = new AbortController()
+  cleanup(() => { abort.abort(); pageRequest?.abort() })
+  pageRequest?.abort()
+  loadingPage.value = pageError.value = error.value = false
+  if (!previous || source !== previous[0] || (source === 'simnow' && alias !== previous[1])) {
+    workspace.value = paper.value = undefined
+    fills.value = []
+    cursor.value = null
+    workingOrdersOnly.value = false
+    dialog.value?.close()
+  }
+  loading.value = source !== 'live'
+  if (source === 'live') return
   try {
-    const response = await readSimulationWorkspace(request.signal,
-      more ? workspace.value?.selected ?? undefined : account.value, more ? cursor.value ?? undefined : undefined)
-    if (request.signal.aborted) return
-    if (!more) workspace.value = response
-    const seen = new Set(more ? fills.value.map(fill => fill.id) : [])
-    fills.value = [...(more ? fills.value : []), ...response.fills.filter(fill => !seen.has(fill.id))]
-    cursor.value = response.next_fill
-  } catch {
-    if (!request.signal.aborted) {
-      if (more) pageError.value = true
-      else error.value = true
+    if (source === 'paper') {
+      const result = await readSubingPortfolioStatus(abort.signal, window)
+      if (!abort.signal.aborted) paper.value = result
+    } else {
+      const result = await readSimulationWorkspace(abort.signal, alias, undefined, window)
+      if (abort.signal.aborted) return
+      if (result.source !== 'SIMNOW_CTP' || (alias && result.status === 'AVAILABLE' && result.selected !== alias)) throw Error()
+      if (workspace.value?.selected !== result.selected || workspace.value?.readback?.observed_at !== result.readback?.observed_at) {
+        dialog.value?.close()
+      }
+      workspace.value = result
+      knownAccounts.value = result.accounts
+      fills.value = result.fills
+      cursor.value = result.next_fill
     }
+  } catch {
+    if (!abort.signal.aborted) error.value = true
   } finally {
-    if (!request.signal.aborted) loading.value = false
+    if (!abort.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+
+async function loadMore() {
+  const owner = workspace.value?.selected
+  const before = cursor.value
+  if (!owner || !before || loading.value || loadingPage.value || mode.value !== 'simnow') return
+  const request = new AbortController()
+  pageRequest = request
+  loadingPage.value = true
+  pageError.value = false
+  try {
+    const result = await readSimulationWorkspace(request.signal, owner, before)
+    if (request.signal.aborted) return
+    if (result.source !== 'SIMNOW_CTP' || result.selected !== owner || result.next_fill === before) throw Error()
+    const seen = new Set(fills.value.map(fill => fill.id))
+    for (const fill of result.fills) {
+      if (!seen.has(fill.id)) {
+        fills.value = [...fills.value, fill]
+        seen.add(fill.id)
+      }
+    }
+    cursor.value = result.next_fill
+  } catch {
+    if (!request.signal.aborted) pageError.value = true
+  } finally {
+    if (!request.signal.aborted) loadingPage.value = false
   }
 }
 
-watch(account, () => {
-  workspace.value = undefined
-  fills.value = []
-  cursor.value = null
-  void load()
-}, { immediate: true })
-onScopeDispose(() => pending?.abort())
-
-function selectAccount(event: Event) {
-  const alias = (event.target as HTMLSelectElement).value
-  void router.replace({ name: 'simulations', query: { ...route.query, account: alias } })
+function setAccount(event: Event) {
+  void router.push({ query: { ...route.query, account: (event.target as HTMLSelectElement).value } })
 }
-function contractChart(id: string) {
+function chartLink(id: string) {
   const product = id.replace(/\d+$/, '').toLowerCase()
   const contract = physicalContract(product, id)
-  if (!contract) return null
-  return workstationChartLink({ view: 'free', symbol: product, contract, seriesKind: 'contract', frequency: '1m' })
+  return contract ? workstationChartLink({ view: 'free', symbol: product, contract, seriesKind: 'contract', frequency: '1m' }) : undefined
 }
-function amount(value?: string) {
-  return value === undefined ? '—' : `¥ ${value}`
+function amount(value?: string | null) { return value == null ? '—' : `¥ ${value}` }
+function color(value?: string | null) {
+  return Number(value) > 0 ? 'sim-gain' : Number(value) < 0 ? 'sim-loss' : ''
 }
-function side(value: string) { return value === 'LONG' ? '买 / 多' : '卖 / 空' }
+function direction(value: string | null) {
+  return ({ LONG: '多', SHORT: '空', BUY: '买入', SELL: '卖出' } as Record<string, string>)[value ?? ''] ?? value ?? '—'
+}
+const balance = computed(() => isPaper.value ? paper.value?.account : snapshot.value?.account)
+const nativeAccount = computed(() => snapshot.value?.account)
+const valuationUnproven = computed(() => isPaper.value && !!paper.value?.account.valuation_unproven?.length)
+const portfolioEquity = computed(() => valuationUnproven.value ? null : balance.value?.equity)
+const margin = computed(() => valuationUnproven.value ? null : balance.value?.margin)
+const floating = computed(() => isPaper.value ? projection.value?.floating : workspace.value?.floating)
+const metrics = computed(() => [
+  ['账户权益', portfolioEquity.value, valuationUnproven.value ? '存在待核验估值' : (isPaper.value ? '模型权益' : '柜台权益')],
+  ['可用资金', isPaper.value ? undefined : nativeAccount.value?.available, isPaper.value ? '模型可用资金未提供' : '柜台可用'],
+  ['保证金占用', margin.value, isPaper.value ? '模型保留保证金' : '柜台占用'],
+  ['浮动盈亏', floating.value, '已读回持仓'],
+  ['已实现净盈亏', isPaper.value ? projection.value?.realized : undefined, isPaper.value ? '当日毛实现盈亏减当日成交费用' : '逐笔成本证据待核对'],
+] as const)
+const positions = computed(() => isPaper.value
+  ? (projection.value?.positions ?? []).map(row => ({
+    id: row.contract, contract: row.contract, exchange: undefined, direction: row.direction, quantity: row.quantity,
+    average: row.average, today: row.today, yesterday: row.yesterday, frozen: undefined, available_to_close: undefined,
+    pnl: row.floating, mark: row.mark,
+  }))
+  : (snapshot.value?.positions ?? []).filter(row => row.quantity > 0).map(row => ({ ...row, mark: undefined })))
+const positionsKnown = computed(() => isPaper.value ? !!projection.value : !!snapshot.value)
+const workingOrders = computed(() => (snapshot.value?.orders ?? []).filter(row => ['1', '3'].includes(row.status)))
+const orders = computed(() => workingOrdersOnly.value ? workingOrders.value : snapshot.value?.orders ?? [])
+const points = computed(() => isPaper.value ? projection.value?.daily_equity ?? [] : workspace.value?.daily_equity ??
+  (workspace.value?.equity ?? []).map(row => ({
+    trading_day: formatBeijingInstant(row.observed_at).slice(0, 10), equity: row.equity, observed_at: row.observed_at,
+  })))
+const sampledDaily = computed(() => isPaper.value || workspace.value?.daily_equity !== undefined)
+const coveredPoints = computed(() => points.value.filter(row => row.equity !== null).length)
+const curve = computed(() => returnCurveLayout(points.value.map((row, index) => ({
+  value: row.equity === null ? null : Number(row.equity), date: row.trading_day, position: row.observed_at ? Date.parse(row.observed_at) : index,
+  segment: isPaper.value ? paper.value?.run_id ?? 'paper' : workspace.value?.selected ?? 'simnow',
+})), { areaBaseline: 'bottom', headroom: 1.02, valueUnit: 'currency' }))
+const drawdown = computed(() => {
+  if (!sampledDaily.value || points.value.length < 2) return null
+  let peak = 0
+  let largest = 0
+  for (const row of points.value) {
+    const equity = Number(row.equity)
+    if (row.equity === null || !Number.isFinite(equity) || equity <= 0) return null
+    peak = Math.max(peak, equity)
+    largest = Math.max(largest, (peak - equity) / peak)
+  }
+  return largest * 100
+})
+const marginRatio = computed(() => {
+  if (portfolioEquity.value == null || margin.value == null) return null
+  const equity = Number(portfolioEquity.value)
+  const reserved = Number(margin.value)
+  return equity > 0 && reserved >= 0 && Number.isFinite(equity) && Number.isFinite(reserved) ? reserved / equity * 100 : null
+})
+const evidence = computed(() => {
+  if (isPaper.value && paper.value?.run_id && paper.value.sequence) {
+    return { name: 'simulation-evidence', query: { source: 'paper', run: paper.value.run_id, seq: String(paper.value.sequence) } }
+  }
+  if (!isPaper.value && snapshot.value && selected.value) {
+    return { name: 'simulation-evidence', query: { source: 'simnow', account: selected.value.alias, at: snapshot.value.observed_at } }
+  }
+})
+const review = computed(() => {
+  const scope = isPaper.value ? paper.value?.run_id : workspace.value?.selected
+  if (!scope || !tradingDay.value) return undefined
+  return { name: 'trade-journal', query: { day: tradingDay.value, source: isPaper.value ? 'SUBING_PAPER' : 'SIMNOW', scope } }
+})
+
+const order = shallowRef<Order>()
+const archiveFill = shallowRef<Fill>()
+const orderIdentity = shallowRef<{ alias: string; id: string; at?: string; generation?: number }>()
+const detailLoading = ref(false)
+const orderFills = shallowRef<Fill[]>()
+const detailError = ref(false)
+let evidenceRequest: AbortController | undefined
+
+async function showOrder(id: string, relatedFill?: Fill) {
+  const owner = selected.value?.alias
+  const at = snapshot.value?.observed_at
+  if (mode.value !== 'simnow' || !owner || (!at && !relatedFill)) return
+  evidenceRequest?.abort()
+  detailError.value = false
+  orderIdentity.value = { alias: owner, id }
+  order.value = relatedFill ? undefined : snapshot.value?.orders.find(row => row.id === id)
+  archiveFill.value = relatedFill
+  orderFills.value = undefined
+  detailLoading.value = true
+  if (!dialog.value?.open) dialog.value?.showModal()
+  const request = new AbortController()
+  evidenceRequest = request
+  try {
+    const result = relatedFill
+      ? await readNativeFillSample(owner, relatedFill.id, request.signal)
+      : await readNativeSample(owner, at!, request.signal)
+    if (request.signal.aborted) return
+    const sampleOrder = result.sample.orders.find(row => row.id === id)
+    const linked = result.sample.fills.filter(row => row.order_id === id)
+    const matchingSample = relatedFill ? linked.some(row => row.id === relatedFill.id)
+      : Date.parse(result.sample.observed_at) === Date.parse(at!)
+    if (result.source !== 'SIMNOW_CTP' || result.alias !== owner || !sampleOrder || !matchingSample) throw Error()
+    orderIdentity.value = { alias: owner, id, at: result.sample.observed_at, generation: result.sample.generation }
+    order.value = sampleOrder
+    orderFills.value = linked
+  } catch {
+    if (!request.signal.aborted) detailError.value = true
+  } finally {
+    if (!request.signal.aborted) detailLoading.value = false
+  }
+}
+function closeDetail() { if (!dialog.value?.open) evidenceRequest?.abort() }
+watch(view, () => dialog.value?.close())
+onScopeDispose(() => evidenceRequest?.abort())
 </script>
 
 <template>
-  <div class="simulation-shell">
-    <main class="simulation">
-      <header class="simulation-heading">
-        <div><h1>模拟交易中心</h1><p>账户读回与模拟运行</p></div>
-        <div class="simulation-actions">
-          <label v-if="workspace?.accounts.length">账户
-            <select :value="workspace.selected" @change="selectAccount">
-              <option v-for="row in workspace.accounts" :key="row.alias" :value="row.alias">{{ row.alias }}</option>
-            </select>
-          </label>
-          <button type="button" :disabled="loading" @click="refreshSources">刷新</button>
-        </div>
-      </header>
-
-      <nav class="account-sources" aria-label="模拟来源">
-        <div><strong>SimNow 柜台读回</strong><small>{{ snapshot?.trading_day ?? (workspace?.status === 'NOT_CONFIGURED' ? '读回未配置' : selected?.alias ?? '暂无读回') }}</small></div>
-        <RouterLink to="/research/subing-decision"><strong>苏冰共享 Paper</strong><small>{{ modelStatus }} · {{ paper?.trading_day ?? '无已核验交易日' }}</small></RouterLink>
-        <RouterLink v-if="snapshot && selected" :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: selected.alias, at: snapshot.observed_at } }">核对完整采样</RouterLink>
-        <RouterLink v-if="paper?.run_id && paper.sequence" :to="{ name: 'simulation-evidence', query: { source: 'paper', run: paper.run_id, seq: String(paper.sequence) } }">核对 Paper 账本序号 {{ paper.sequence }}</RouterLink>
-        <RouterLink v-if="snapshot?.trading_day" :to="{ name: 'trade-journal', query: { day: snapshot.trading_day, source: 'SIMNOW', scope: workspace?.selected } }">复盘此交易日</RouterLink>
+  <main class="simulation-workspace">
+    <header class="sim-header">
+      <h1>模拟交易中心</h1>
+      <nav class="sim-segments" aria-label="模拟来源">
+        <RouterLink v-for="[key, label] in modes" :key="key"
+          :to="{ query: { ...route.query, source: key === 'simnow' ? undefined : key } }"
+          :aria-current="mode === key ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
-      <nav class="simulation-tabs" aria-label="模拟交易中心导航">
-        <RouterLink v-for="[key, title] in tabs" :key="key"
-          :to="{ name: 'simulations', query: { account, view: key === 'overview' ? undefined : key } }"
-          :aria-current="view === key ? 'page' : undefined">{{ title }}</RouterLink>
+    </header>
+
+    <SimulationLivePreview v-if="mode === 'live'" />
+    <template v-else>
+      <nav class="sim-tabs" aria-label="模拟交易中心导航">
+        <RouterLink v-for="[key, label] in tabs" :key="key"
+          :to="{ query: { ...route.query, view: key === 'overview' ? undefined : key } }"
+          :aria-current="view === key ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
-
-      <p v-if="error" role="alert">账户证据读取失败。{{ workspace ? ' 下方为上次读取。' : '' }}</p>
-      <p v-if="loading && !workspace" role="status">正在读取账户证据…</p>
-      <p v-else-if="workspace?.status === 'NOT_CONFIGURED'" class="panel" role="status">尚未配置 SimNow 账户读回。</p>
-      <p v-else-if="workspace && !selected" class="panel" role="status">暂无已登记的 SimNow 账户。</p>
-
-      <template v-if="selected">
-        <p class="simulation-as-of" role="status">
-          <strong>{{ statuses[selected.status] ?? selected.status }}</strong>
-          <span v-if="snapshot">交易日 {{ snapshot.trading_day }} · 最近完整读回 {{ formatBeijingInstant(snapshot.observed_at) }}</span>
-          <span v-else>尚无完整柜台读回</span>
-        </p>
-
-        <p v-if="selected.last_readback_failure" role="status">
-          最近失败读回 {{ formatBeijingInstant(selected.last_readback_failure.failed_at) }} · 代次 {{ selected.last_readback_failure.generation }}
-          <span v-if="selected.last_readback_failure.missing_sections.length">
-            · 缺少成功终包：{{ selected.last_readback_failure.missing_sections.map(s => sections[s] ?? s).join('、') }}
-          </span>
-          · {{ selected.last_readback_failure.reason === 'SIMULATION_FILL_LINK_UNVERIFIED'
-            ? '委托与成交关联未通过核对' : selected.last_readback_failure.reason }}
-        </p>
+      <div class="sim-context sim-line">
+        <label v-if="!isPaper && knownAccounts.length" class="sim-line">账户
+          <select :value="account ?? workspace?.selected ?? ''" @change="setAccount">
+            <option v-for="row in knownAccounts" :key="row.alias" :value="row.alias">{{ row.alias }}</option>
+          </select>
+        </label>
+        <strong v-else>{{ title }}</strong>
+        <span class="sim-badge">{{ isPaper ? '本地模型 · 独立账本' : 'SimNow · VeighNa CTP' }}</span>
+        <span v-if="isPaper && paper" class="sim-badge">{{ statuses[paper.status] ?? paper.status }}</span>
+        <span v-else-if="selected" class="sim-badge">{{ statuses[selected.status] ?? selected.status }}</span>
+        <span class="sim-spacer"></span>
+        <small v-if="observedAt">交易日 {{ tradingDay }} · {{ formatBeijingInstant(observedAt, true) }}</small>
+        <small v-else-if="selected">尚无完整柜台读回</small>
+        <button type="button" :disabled="loading" @click="refresh++">刷新</button>
+      </div>
+      <p v-if="error" class="sim-warning" role="alert">
+        {{ isPaper ? '模型账本读取失败。' : '账户证据读取失败。' }}{{ workspace || paper ? ' 当前显示上次读取。' : '' }}
+      </p>
+      <p v-else-if="loading && !workspace && !paper" role="status">正在读取账户证据…</p>
+      <p v-else-if="workspace?.status === 'NOT_CONFIGURED'" class="sim-warning" role="status">尚未配置 SimNow 账户读回。</p>
+      <p v-else-if="workspace && !selected" class="sim-panel" role="status">暂无已登记的 SimNow 账户。</p>
+      <p v-if="selected?.last_readback_failure" class="sim-warning" role="status">
+        最近失败读回 {{ formatBeijingInstant(selected.last_readback_failure.failed_at) }}
+        · 代次 {{ selected.last_readback_failure.generation }}
+        <span v-if="selected.last_readback_failure.missing_sections.length">
+          · 缺少成功终包 {{ selected.last_readback_failure.missing_sections.map(section => sections[section] ?? section).join('、') }}
+        </span>
+        · {{ selected.last_readback_failure.reason === 'SIMULATION_FILL_LINK_UNVERIFIED'
+          ? '委托与成交关联未通过核对' : selected.last_readback_failure.reason }}
+      </p>
+      <p v-if="valuationUnproven" class="sim-warning" role="status">
+        未完成估值核对的合约 {{ paper?.account.valuation_unproven?.join('、') }}
+      </p>
+      <template v-if="selected || paper">
         <section v-if="view === 'overview'" aria-label="账户摘要">
-          <dl class="metrics">
-            <div><dt>账户权益</dt><dd>{{ amount(snapshot?.account.equity) }}</dd></div>
-            <div><dt>可用资金</dt><dd>{{ amount(snapshot?.account.available) }}</dd></div>
-            <div><dt>占用保证金</dt><dd>{{ amount(snapshot?.account.margin) }}</dd></div>
-            <div><dt>物理合约持仓</dt><dd>{{ snapshot ? new Set(snapshot.positions.filter(row => row.quantity).map(row => row.id.split(':').slice(0, 2).join(':'))).size : '—' }}</dd></div>
+          <dl class="sim-metrics">
+            <div v-for="[label, value, note] in metrics" :key="label">
+              <dt>{{ label }}</dt>
+              <dd :class="label.includes('盈亏') ? color(value) : ''">{{ amount(value) }}</dd>
+              <small>{{ note }}</small>
+            </div>
           </dl>
-          <div class="panel equity">
-            <h2>柜台账户权益</h2>
-            <ReturnCurveSvg v-if="workspace?.equity.length" :plot="plot" label="SimNow 账户权益采样" area />
-            <p v-else>暂无权益采样。</p>
-          </div>
         </section>
 
-        <section v-else-if="view === 'accounts'" class="panel">
+        <div v-if="view === 'overview' || view === 'performance'" class="sim-columns">
+          <section class="sim-panel sim-chart">
+            <div class="sim-panel-head">
+              <h2>{{ isPaper ? '模型权益曲线' : '柜台权益曲线' }}</h2>
+              <nav class="sim-segments" aria-label="权益区间">
+                <RouterLink v-for="window in [5, 20]" :key="window" :to="{ query: { ...route.query, days: String(window) } }"
+                  :aria-current="window === days ? 'page' : undefined">近 {{ window }} 个交易日</RouterLink>
+              </nav>
+            </div>
+            <ReturnCurveSvg v-if="coveredPoints" :plot="curve" :label="isPaper ? 'Paper 模型权益' : 'SimNow 账户权益采样'" area />
+            <p v-else>暂无权益采样。</p>
+            <p v-if="isPaper && coveredPoints < points.length">缺少独立估值凭证的交易日留空。</p>
+            <small v-if="coveredPoints">{{ sampledDaily ? '已覆盖 ' + coveredPoints + ' 个交易日 · 每日最近已保存权益' : '柜台原始权益采样 · 交易日区间未提供' }}</small>
+          </section>
+
+          <section v-if="view === 'overview'" class="sim-panel">
+            <div class="sim-panel-head"><h2>{{ isPaper ? '模型账本核验' : '账户读回核验' }}</h2>
+              <RouterLink v-if="evidence" :to="evidence">查看证据</RouterLink>
+            </div>
+            <p v-if="isPaper && paper?.run_id">账本序号 {{ paper.sequence ?? '未提供' }} · {{ paper.run_id }}</p>
+            <p v-else-if="snapshot">最近完整读回 · 代次 {{ snapshot.generation ?? '未提供' }}</p>
+            <p v-else>暂无可核验记录。</p>
+            <dl v-if="snapshot" class="sim-kv">
+              <dt>资金</dt><dd>已保存</dd><dt>持仓</dt><dd>{{ snapshot.positions.length }} 条</dd>
+              <dt>委托</dt><dd>{{ snapshot.orders.length }} 条</dd><dt>成交</dt><dd>查看同批证据</dd>
+            </dl>
+          </section>
+
+          <section v-else class="sim-panel">
+            <h2>样本期表现</h2>
+            <dl class="sim-kv">
+              <template v-if="isPaper"><dt>当日权益变化</dt><dd :class="color(paper?.day_net)">{{ amount(valuationUnproven ? null : paper?.day_net) }}</dd></template>
+              <dt>最近采样权益</dt><dd>{{ amount(portfolioEquity) }}</dd>
+              <dt>{{ isPaper ? '已核验权益降幅' : '采样权益最大降幅（含出入金）' }}</dt><dd>{{ drawdown === null ? '未提供' : drawdown.toFixed(2) + '%' }}</dd>
+              <template v-if="!isPaper">
+                <dt>最近采样入金</dt><dd>{{ amount(nativeAccount?.deposits) }}</dd>
+                <dt>最近采样出金</dt><dd>{{ amount(nativeAccount?.withdrawals) }}</dd>
+              </template>
+            </dl>
+            <small>降幅按可核验的权益样本计算。</small>
+          </section>
+        </div>
+
+        <div v-if="view === 'overview'" class="sim-columns">
+          <section class="sim-panel">
+            <div class="sim-panel-head"><h2>当前持仓</h2>
+              <RouterLink :to="{ query: { ...route.query, view: 'positions' } }">持仓明细</RouterLink>
+            </div>
+            <div v-if="positions.length" class="sim-table">
+              <table><thead><tr><th>合约</th><th>多空</th><th>手数</th><th>持仓均价</th><th>浮动盈亏</th></tr></thead>
+                <tbody><tr v-for="row in positions" :key="row.id"><td>{{ row.contract }}</td><td>{{ direction(row.direction) }}</td>
+                  <td>{{ row.quantity }}</td><td>{{ row.average ?? '未提供' }}</td><td :class="color(row.pnl)">{{ amount(row.pnl) }}</td>
+                </tr></tbody>
+              </table>
+            </div>
+            <p v-else>{{ positionsKnown ? '最近完整读回为空仓。' : '持仓待提供。' }}</p>
+          </section>
+          <section class="sim-panel">
+            <h2>待处理</h2>
+            <template v-if="!isPaper && snapshot">
+              <p>{{ workingOrders.length ? workingOrders.length + ' 笔委托仍在排队' : '未发现明确仍在排队的原生委托。' }}</p>
+              <button v-if="workingOrders.length" type="button" @click="showOrder(workingOrders[0]!.id)">委托详情</button>
+              <p v-if="fills.some(row => row.fee == null)">部分已读回成交的逐笔费用待核对。</p>
+              <RouterLink v-if="fills.length" :to="{ query: { ...route.query, view: 'fills' } }">查看成交</RouterLink>
+            </template>
+            <p v-else-if="isPaper && projection">{{ projection.intents.length }} 条待执行模型意图</p>
+            <p v-else>暂无已核验的待处理事项。</p>
+          </section>
+        </div>
+
+        <section v-if="view === 'accounts'" class="sim-panel">
           <h2>账户登记</h2>
-          <div class="table-scroll"><table>
+          <dl v-if="isPaper" class="sim-kv">
+            <dt>账户</dt><dd>苏冰共享 Paper</dd><dt>模型 Run</dt><dd>{{ paper?.run_id ?? '未提供' }}</dd>
+            <dt>账本序号</dt><dd>{{ paper?.sequence ?? '未提供' }}</dd>
+            <dt>模型现金</dt><dd>{{ amount(paper?.account.cash) }}</dd>
+            <dt>进程水位</dt><dd>{{ paper?.worker_at ? formatBeijingInstant(paper.worker_at) : '未提供' }}</dd>
+          </dl>
+          <div v-else class="sim-table"><table>
             <thead><tr><th>账户别名</th><th>来源</th><th>运行状态</th><th>最近状态变更</th></tr></thead>
-            <tbody><tr v-for="row in workspace?.accounts" :key="row.alias">
-              <td>{{ row.alias }}</td><td>SimNow CTP</td><td>{{ statuses[row.status] ?? row.status }}</td><td>{{ formatBeijingInstant(row.status_at) }}</td>
+            <tbody><tr v-for="row in knownAccounts" :key="row.alias">
+              <td><RouterLink :to="{ query: { ...route.query, account: row.alias } }">{{ row.alias }}</RouterLink></td>
+              <td>SimNow CTP</td><td>{{ statuses[row.status] ?? row.status }}</td><td>{{ formatBeijingInstant(row.status_at) }}</td>
             </tr></tbody>
           </table></div>
         </section>
 
-        <section v-else-if="view === 'deployments'" class="panel">
-          <h2>策略部署</h2>
-          <p v-if="!selected.deployment">此账户暂无已登记的策略部署。</p>
-          <dl v-else class="deployment">
-            <dt>策略</dt><dd><RouterLink :to="{ name: 'strategies', params: { strategyId: selected.deployment.strategy_id } }">{{ strategies[selected.deployment.strategy_id] ?? selected.deployment.strategy_id }}</RouterLink></dd>
-            <dt>执行状态</dt><dd>等待仿真执行验收</dd>
+        <section v-if="view === 'deployments'" class="sim-panel">
+          <h2>策略与账户绑定</h2>
+          <template v-if="isPaper">
+            <dl class="sim-kv">
+              <dt>策略</dt><dd>苏冰共享组合</dd><dt>运行身份</dt><dd>{{ paper?.run_id ?? '未提供' }}</dd>
+              <dt>组合政策</dt><dd>{{ paper?.account.policy?.version ?? '未提供' }}</dd>
+              <dt>品种</dt><dd>{{ paper?.account.policy?.products?.join('、') || '未提供' }}</dd>
+              <dt>运行状态</dt><dd>{{ paper ? statuses[paper.status] ?? paper.status : '未提供' }}</dd>
+              <dt>最近进度</dt><dd>{{ observedAt ? formatBeijingInstant(observedAt, true) : '未提供' }}</dd>
+            </dl>
+            <RouterLink to="/research/subing-decision">打开共享组合工作台</RouterLink>
+          </template>
+          <dl v-else-if="selected?.deployment" class="sim-kv">
+            <dt>策略</dt><dd><RouterLink :to="{ name: 'strategies', params: { strategyId: selected.deployment.strategy_id } }">
+              {{ strategies[selected.deployment.strategy_id] ?? selected.deployment.strategy_id }}
+            </RouterLink></dd>
+            <dt>绑定账户</dt><dd>{{ selected.alias }}</dd>
             <dt>公式版本</dt><dd>{{ selected.deployment.formula_version }}</dd>
             <dt>参数 Profile</dt><dd>{{ selected.deployment.profile_id }}</dd>
             <dt>风险政策</dt><dd>{{ selected.deployment.risk_policy_version }}</dd>
             <dt>物理合约</dt><dd>{{ selected.deployment.instruments.join('、') }}</dd>
+            <dt>执行证据</dt><dd><RouterLink v-if="evidence" :to="evidence">核对该账户原生读回</RouterLink><span v-else>待读回</span></dd>
           </dl>
+          <p v-else>此账户暂无已登记的策略部署。</p>
         </section>
 
-        <section v-else-if="view === 'records' && snapshot" class="records" aria-label="交易记录">
-          <div class="panel">
-            <h2>持仓</h2><p v-if="!snapshot.positions.length">最近完整读回为空仓。</p>
-            <div v-else class="table-scroll"><table>
-              <thead><tr><th>合约</th><th>方向</th><th>手数</th><th>今仓</th><th>昨仓</th><th>冻结</th><th>持仓盈亏</th></tr></thead>
-              <tbody><tr v-for="row in snapshot.positions" :key="row.id"><td><RouterLink v-if="contractChart(row.contract)" :to="contractChart(row.contract)!">{{ row.contract }}</RouterLink><template v-else>{{ row.contract }}</template> · {{ row.exchange }}</td>
-                <td>{{ side(row.direction) }}</td><td>{{ row.quantity }}</td><td>{{ row.today }}</td>
-                <td>{{ row.yesterday }}</td><td>{{ row.frozen }}</td><td>{{ row.pnl }}</td>
-              </tr></tbody>
-            </table></div>
-          </div>
-          <div class="panel">
-            <h2>当日委托</h2><p v-if="!snapshot.orders.length">本交易日暂无柜台委托。</p>
-            <div v-else class="table-scroll"><table>
-              <thead><tr><th>原生委托身份</th><th>合约</th><th>方向 · 开平</th><th>委托价</th><th>成交 / 委托手数</th><th>状态</th></tr></thead>
-              <tbody><tr v-for="row in snapshot.orders" :key="row.id"><td>{{ row.id }}</td><td>{{ row.contract }}</td>
-                <td>{{ side(row.direction) }} · {{ offsets[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td>
-                <td>{{ row.filled }} / {{ row.quantity }}</td><td>{{ orderStatuses[row.status] ?? row.status }}</td>
-              </tr></tbody>
-            </table></div>
-          </div>
-          <div class="panel">
-            <h2>柜台成交</h2><p v-if="!fills.length">暂无已归档柜台成交。</p>
-            <div v-else class="table-scroll"><table>
-              <thead><tr><th>原生委托身份</th><th>合约</th><th>方向 · 开平</th><th>成交价</th><th>手数</th><th>柜台时间</th><th>手续费</th></tr></thead>
-              <tbody><tr v-for="row in fills" :key="row.id"><td>{{ row.order_id }}</td><td>{{ row.contract }}</td>
-                <td>{{ side(row.direction) }} · {{ offsets[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td>
-                <td>{{ row.quantity }}</td><td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '待确认' }}</td>
-              </tr></tbody>
-            </table></div>
-            <p v-if="pageError" role="alert">更早成交读取失败。</p>
-            <button v-if="cursor" type="button" :disabled="loading" @click="load(true)">加载更早成交</button>
-          </div>
+        <section v-if="view === 'positions'" class="sim-panel">
+          <h2>持仓明细</h2>
+          <p v-if="!positions.length">{{ positionsKnown ? '最近完整读回为空仓。' : '持仓待提供。' }}</p>
+          <div v-else class="sim-table" tabindex="0" role="region" aria-label="持仓数据表"><table>
+            <thead><tr><th>物理合约</th><th>多空</th><th>手数</th><th>均价</th><th>今仓</th><th>昨仓</th><th>冻结</th><th>可平</th><th>估值价</th><th>浮动盈亏</th></tr></thead>
+            <tbody><tr v-for="row in positions" :key="row.id">
+              <td><RouterLink v-if="chartLink(row.contract)" :to="chartLink(row.contract)!">{{ row.contract }}</RouterLink><span v-else>{{ row.contract }}</span><small v-if="row.exchange"> · {{ row.exchange }}</small></td>
+              <td>{{ direction(row.direction) }}</td><td>{{ row.quantity }}</td><td>{{ row.average ?? '未提供' }}</td>
+              <td>{{ row.today ?? '—' }}</td><td>{{ row.yesterday ?? '—' }}</td><td>{{ row.frozen ?? '—' }}</td>
+              <td>{{ row.available_to_close ?? '未提供' }}</td><td>{{ row.mark ?? '未提供' }}</td><td :class="color(row.pnl)">{{ amount(row.pnl) }}</td>
+            </tr></tbody>
+          </table></div>
         </section>
 
-        <section v-else-if="view === 'performance'" class="panel equity">
-          <h2>柜台账户权益</h2>
-          <ReturnCurveSvg v-if="workspace?.equity.length" :plot="plot" label="SimNow 账户权益采样" area />
-          <p v-else>暂无权益采样。</p>
-          <p>净收益、回撤与策略归因等待完整资金流和逐笔成本事实。</p>
+        <section v-if="view === 'orders'" class="sim-panel">
+          <div class="sim-panel-head"><h2>{{ isPaper ? '待执行模型意图' : '当日委托' }}</h2>
+            <label v-if="!isPaper && snapshot" class="sim-line"><input type="checkbox" v-model="workingOrdersOnly">仅明确在排队</label>
+          </div>
+          <template v-if="isPaper">
+            <p v-if="!projection?.intents.length">{{ projection ? '暂无待执行模型意图。' : '模型意图待提供。' }}</p>
+            <div v-else class="sim-table" tabindex="0" role="region" aria-label="委托数据表"><table><thead><tr><th>物理合约</th><th>意图</th><th>方向</th><th>时间</th><th>状态</th></tr></thead>
+              <tbody><tr v-for="row in projection.intents" :key="row.contract"><td>{{ row.contract }}</td><td>{{ actions[row.kind ?? ''] ?? row.kind ?? '—' }}</td><td>{{ direction(row.side) }}</td>
+                <td>{{ row.at ? formatBeijingInstant(row.at) : '未提供' }}</td><td>{{ row.cancel_requested === true ? '取消待处理' : '待模型处理' }}</td></tr></tbody>
+            </table></div>
+          </template>
+          <template v-else>
+            <p v-if="!orders.length">{{ snapshot ? (workingOrdersOnly ? '暂无明确仍在排队的委托。' : '本交易日暂无柜台委托。') : '委托待提供。' }}</p>
+            <div v-else class="sim-table" tabindex="0" role="region" aria-label="委托数据表"><table>
+              <thead><tr><th>原生委托</th><th>合约</th><th>方向 · 开平</th><th>委托价</th><th>成交 / 委托</th><th>未成交</th><th>状态</th><th>报单时间</th></tr></thead>
+              <tbody><tr v-for="row in orders" :key="row.id"><td><button class="sim-link" type="button" @click="showOrder(row.id)">{{ row.id }}</button></td>
+                <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td>
+                <td>{{ row.filled }} / {{ row.quantity }} 手</td><td>{{ row.quantity - row.filled }} 手</td>
+                <td><span class="sim-badge">{{ orderStatuses[row.status] ?? row.status }}</span></td><td>{{ row.occurred_at ? formatBeijingInstant(row.occurred_at) : '未提供' }}</td>
+              </tr></tbody>
+            </table></div>
+          </template>
+        </section>
+
+        <section v-if="view === 'fills'" class="sim-panel">
+          <div class="sim-panel-head"><h2>{{ isPaper ? '模拟成交' : '柜台成交' }}</h2>
+            <RouterLink v-if="review" :to="review">复盘此交易日</RouterLink>
+          </div>
+          <template v-if="isPaper">
+            <p v-if="!projection?.fills.length">{{ projection ? '暂无已提交的模型成交。' : '模型成交待提供。' }}</p>
+            <div v-else class="sim-table" tabindex="0" role="region" aria-label="成交数据表"><table><thead><tr><th>模型成交身份</th><th>合约</th><th>方向 · 操作</th><th>价</th><th>手数</th><th>模型时点</th><th>费用</th></tr></thead>
+              <tbody><tr v-for="row in projection.fills" :key="row.contract + row.fill_id"><td>{{ row.fill_id }}</td><td>{{ row.contract }}</td>
+                <td>{{ direction(row.order_side) }} · {{ actions[row.action] ?? row.action }}</td><td>{{ row.price }}</td><td>{{ row.quantity }}</td>
+                <td>{{ formatBeijingInstant(row.fill_at) }}</td><td>{{ row.fee ?? '未提供' }}</td>
+              </tr></tbody></table><small>当前 Run 最近最多 100 笔已提交模型成交。</small>
+            </div>
+          </template>
+          <template v-else>
+            <p v-if="!fills.length">{{ snapshot ? '暂无已归档柜台成交。' : '成交待提供。' }}</p>
+            <div v-else class="sim-table" tabindex="0" role="region" aria-label="成交数据表"><table>
+              <thead><tr><th>原生成交</th><th>委托</th><th>合约</th><th>方向 · 开平</th><th>价</th><th>手数</th><th>柜台时间</th><th>手续费</th></tr></thead>
+              <tbody><tr v-for="row in fills" :key="row.id"><td>{{ row.id }}</td>
+                <td><button class="sim-link" type="button" @click="showOrder(row.order_id, row)">{{ row.order_id }}</button></td>
+                <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td><td>{{ row.quantity }}</td>
+                <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td>
+              </tr></tbody>
+            </table></div>
+            <p v-if="pageError" class="sim-warning" role="alert">更早成交读取失败。</p>
+            <button v-if="cursor" type="button" :disabled="loading || loadingPage" @click="loadMore">加载更早成交</button>
+          </template>
+        </section>
+
+        <div v-if="view === 'risk'" class="sim-columns">
+          <section class="sim-panel">
+            <h2>账户风险</h2>
+            <dl class="sim-kv">
+              <dt>保证金占用</dt><dd>{{ amount(margin) }}</dd>
+              <dt>保证金占权益</dt><dd>{{ marginRatio === null ? '未提供' : marginRatio.toFixed(2) + '%' }}</dd>
+              <dt>可用资金</dt><dd>{{ amount(nativeAccount?.available) }}</dd>
+              <dt>单品种保证金集中度</dt><dd>未提供</dd>
+              <dt>风险政策</dt><dd>{{ isPaper ? paper?.account.policy?.version ?? '未提供' : selected?.deployment?.risk_policy_version ?? '未提供' }}</dd>
+            </dl>
+          </section>
+          <section class="sim-panel">
+            <h2>风控记录</h2>
+            <p v-if="!isPaper">当前未提供独立风险记录。柜台委托状态可在「委托」页核查。</p>
+            <p v-else-if="!projection?.risk_records.length">{{ projection ? '该 Run 暂无已提交的风险记录。' : '风险记录待提供。' }}</p>
+            <ul v-else class="sim-list"><li v-for="(row,index) in projection.risk_records" :key="index">
+              <strong>{{ row.contract ?? '组合' }}</strong> · {{ row.reason }} <small>{{ row.at ? formatBeijingInstant(row.at) : '时间未提供' }}</small>
+            </li></ul>
+          </section>
+        </div>
+
+        <section v-if="view === 'evidence'" class="sim-panel">
+          <h2>{{ isPaper ? '模型提交证据' : '柜台四段原生读回' }}</h2>
+          <dl v-if="isPaper && paper?.run_id" class="sim-kv">
+            <dt>Run</dt><dd>{{ paper.run_id }}</dd><dt>账本序号</dt><dd>{{ paper.sequence ?? '未提供' }}</dd>
+            <dt>交易日</dt><dd>{{ tradingDay ?? '未提供' }}</dd>
+          </dl>
+          <dl v-else-if="snapshot" class="sim-kv">
+            <dt>账户</dt><dd>{{ selected?.alias }}</dd><dt>交易日</dt><dd>{{ snapshot.trading_day }}</dd>
+            <dt>采样时间</dt><dd>{{ formatBeijingInstant(snapshot.observed_at) }}</dd>
+            <dt>采样代次</dt><dd>{{ snapshot.generation ?? '未提供' }}</dd>
+          </dl>
+          <RouterLink v-if="evidence" :to="evidence">{{ isPaper ? '核对账本原件' : '查看完整采样与原生关联' }}</RouterLink>
+          <p v-else>暂无可核验记录。</p>
         </section>
       </template>
-    </main>
-  </div>
-</template>
+    </template>
 
-<style scoped>
-.simulation-shell { min-height: 100%; }
-.account-sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 8px; margin: 14px 0 0; }
-.account-sources > * { display: grid; align-content: center; gap: 5px; min-height: 48px; padding: 9px 12px; border: 1px solid var(--gy-border); border-radius: 5px; background: var(--gy-bg-panel); }
-.account-sources small { color: var(--gy-text-secondary); }
-.account-sources a:hover { border-color: var(--gy-detail-accent); }
-.simulation { max-width: 1320px; padding: clamp(14px, 3vw, 38px); margin: auto; color: var(--gy-text-primary); }
-.simulation-heading, .simulation-actions, .simulation-as-of { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.simulation-heading { justify-content: space-between; }
-.simulation h1, .simulation h2, .simulation-heading p { margin: 0; }
-.simulation h1 { font-size: clamp(24px, 3vw, 34px); }
-.simulation h2 { font-size: 17px; }
-.simulation p, .simulation-as-of, dt { color: var(--gy-text-secondary); }
-.simulation-heading p { margin-top: 7px; }
-.simulation-tabs { display: flex; gap: 18px; margin: 22px 0 14px; border-bottom: 1px solid var(--gy-border-subtle); overflow: auto; }
-.simulation-tabs a { color: var(--gy-text-secondary); padding: 10px 2px; white-space: nowrap; }
-.simulation-tabs [aria-current] { border-bottom: 2px solid var(--gy-detail-accent); color: var(--gy-text-primary); font-weight: 700; }
-button, select { padding: 6px 12px; margin-inline-start: 4px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-md); background: var(--gy-surface); color: inherit; font: inherit; }
-button:enabled { cursor: pointer; }
-.panel, .metrics div { padding: 16px; border: 1px solid var(--gy-border-subtle); border-radius: 8px; background: var(--gy-surface); }
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; }
-.metrics dd { margin: 8px 0 0; font-size: 24px; font-variant-numeric: tabular-nums; }
-.equity { margin-top: 14px; --return-curve-line: var(--gy-detail-accent); }
-.records { display: grid; gap: 12px; }
-.table-scroll { overflow: auto; max-height: 480px; }
-table { width: 100%; text-align: left; border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums; }
-th, td { padding: 8px; border-bottom: 1px solid var(--gy-border-subtle); white-space: nowrap; }
-.deployment { display: grid; grid-template-columns: minmax(70px, 110px) 1fr; gap: 10px; }
-.deployment dd { margin: 0; overflow-wrap: anywhere; }
-</style>
+    <dialog ref="dialog" class="sim-dialog" aria-labelledby="simulation-order-title" @close="closeDetail">
+      <div class="sim-panel-head"><h2 id="simulation-order-title">委托详情</h2><button type="button" autofocus @click="dialog?.close()">关闭</button></div>
+      <p>{{ orderIdentity?.alias }} · {{ orderIdentity?.id }}</p>
+      <p v-if="orderIdentity?.at">
+        {{ archiveFill ? '首次留存此成交的完整采样' : '完整采样' }}
+        · 代次 {{ orderIdentity.generation }} · {{ formatBeijingInstant(orderIdentity.at, true) }}
+      </p>
+      <dl v-if="order" class="sim-kv">
+        <dt>合约</dt><dd>{{ order.contract }}</dd>
+        <dt>方向与开平</dt><dd>{{ direction(order.direction) }} · {{ actions[order.offset] ?? order.offset }}</dd>
+        <dt>委托价</dt><dd>{{ order.price }}</dd><dt>成交 / 委托</dt><dd>{{ order.filled }} / {{ order.quantity }} 手</dd>
+        <dt>状态</dt><dd>{{ orderStatuses[order.status] ?? order.status }}</dd>
+        <dt>拒单原因</dt><dd>{{ order.rejection_reason ?? '未提供' }}</dd>
+      </dl>
+
+      <p v-if="archiveFill">所选成交 {{ archiveFill.id }} · {{ archiveFill.quantity }} 手 · {{ archiveFill.price }} · {{ formatBeijingInstant(archiveFill.occurred_at) }}</p>
+      <p v-if="detailError" class="sim-warning" role="alert">同批成交明细未能核验。</p>
+      <template v-else-if="orderFills">
+        <h3>同批原生关联成交</h3>
+        <p v-if="!orderFills.length">该委托在本次采样中无成交。</p>
+        <ul v-else class="sim-list"><li v-for="row in orderFills" :key="row.id">
+          {{ formatBeijingInstant(row.occurred_at) }} · {{ row.quantity }} 手 × {{ row.price }} · {{ row.id }}
+        </li></ul>
+      </template>
+      <p v-else-if="detailLoading" role="status">正在核对同批原生采样…</p>
+      <RouterLink v-if="orderIdentity?.at" :to="{ name: 'simulation-evidence', query: {
+        source: 'simnow', account: orderIdentity.alias, at: orderIdentity.at,
+      } }">查看该次完整采样</RouterLink>
+    </dialog>
+  </main>
+</template>

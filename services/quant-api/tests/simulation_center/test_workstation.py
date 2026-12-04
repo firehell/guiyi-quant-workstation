@@ -26,6 +26,10 @@ def test_api_is_read_only_and_distinguishes_unconfigured(monkeypatch):
         assert (response.status_code, response.json()["status"]) == (200, "NOT_CONFIGURED")
         assert response.json()["version"] == "0.1.3"
         assert response.json()["readback"] is None
+        assert "daily_equity" not in response.json()
+        assert client.get("/api/v1/simulations?days=5").json()["daily_equity"] == []
+        assert client.get("/api/v1/simulations?days=10").status_code == 422
+        assert client.get("/api/v1/simulations/fills/fixture/sample").status_code == 422
         assert client.post("/api/v1/simulations", json={}).status_code == 405
         assert client.get("/api/v1/simulations?account=../unsafe").status_code == 422
         assert client.get("/api/v1/simulations?before=2026-11-30:SHFE:1").status_code == 422
@@ -211,6 +215,15 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
         exact = client.get(url + "case-a", params=params)
         assert exact.status_code == 200 and exact.json()["sample"] == original
         assert client.get(url + "case-b", params=params).status_code == 404
+        fill_url = "/api/v1/simulations/fills/{}/sample"
+        fill_params = {"fill": original["fills"][0]["id"]}
+        archived = client.get(fill_url.format("case-a"), params=fill_params)
+        assert archived.status_code == 200 and archived.json()["sample"] == original
+        assert client.get(fill_url.format("case-b"), params=fill_params).status_code == 404
+        day_rows = client.get("/api/v1/simulations?account=case-a&days=5").json()["daily_equity"]
+        assert len(day_rows) == 1 and day_rows[0]["trading_day"] == original["trading_day"]
+        assert datetime.fromisoformat(day_rows[0]["observed_at"]) == datetime.fromisoformat(duplicate["observed_at"])
+        assert client.get("/api/v1/simulations?account=case-b&days=20").json()["daily_equity"] == []
         assert client.get(url + "case-a", params={"observed_at": "2026-01-01T00:00:00"}).status_code == 422
         assert result["readback"]["account"]["equity"] == "100.01"
         assert "INV" not in str(result) and "fixture-pass" not in str(result)
