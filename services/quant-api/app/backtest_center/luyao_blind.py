@@ -200,6 +200,10 @@ def _check_unseen(db, windows, preview):
     if _exists(db):
         for row in db.execute("SELECT windows FROM bt_luyao_blind"):
             history.extend((w["product"], w.get("_visible_since", w["since"]), w["through"]) for w in json.loads(row["windows"]))
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bt_luyao_pairs'").fetchone():
+        for row in db.execute("SELECT windows FROM bt_luyao_pairs"):
+            history.extend((w["product"], w.get("_visible_since", w["since"]), w["through"])
+                           for w in json.loads(row["windows"]))
     for w in windows:
         first_visible = w.get("_visible_since", w["since"])
         if any(p == w["product"] and first <= w["through"] and first_visible <= last for p, first, last in history):

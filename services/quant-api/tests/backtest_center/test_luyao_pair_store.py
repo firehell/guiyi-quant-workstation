@@ -1,0 +1,212 @@
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+import pytest
+
+from app.api.backtest_luyao_pair import router
+from app.backtest_center import luyao_pair as pair
+from app.backtest_center.luyao_blind import _check_unseen
+from app.backtest_center.errors import BacktestError
+from app.backtest_center.store import RunStore
+
+BASE = "/api/v1/backtests/luyao-pair"
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    w = dict(
+        case_id="W01",
+        product="c",
+        contract="C2505",
+        route="ANCHOR",
+        since="2025-02-01",
+        _visible_since="2025-01-20",
+        through="2025-02-20",
+        trigger_at="2025-02-20T10:00:00+08:00",
+        cutoff="2025-02-20T15:00:00+08:00",
+        direction="LONG",
+    )
+    p = dict(
+        case_id="W01",
+        route="ANCHOR",
+        direction="LONG",
+        current="100",
+        tick="1",
+        bars=[{"i": 0}],
+        daily=[],
+        minute_bars=[{"oi": "100000"}],
+        risk_distance={"LONG": "4"},
+        reward_distance={"LONG": "8"},
+    )
+    store = RunStore(tmp_path / "store.sqlite3")
+    calls = []
+
+    def select(store):
+        calls.append("trigger")
+        return [w], [p], {"source": "audit"}
+
+    def close(windows, packets):
+        with store.connection() as db:
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM bt_luyao_pair_reviews WHERE stage='trigger'"
+                ).fetchone()[0]
+                == 2
+            )
+        calls.append("close")
+        return [{**p, "current": "106"}]
+
+    source = SimpleNamespace(
+        DESIGN="v1", __file__=__file__, select_pairs=select, close_packets=close
+    )
+    monkeypatch.setattr(pair, "_source", lambda: source)
+    app = FastAPI()
+    app.include_router(router)
+    app.state.backtest_store = store
+    return TestClient(app), store, calls, source, w
+
+
+def sheet(study, take):
+    return {
+        "prefix_digest": study["prefix_digest"],
+        "labels": [
+            dict(
+                case_id="W01",
+                direction="LONG",
+                take=take,
+                anchor="99",
+                pressure="110",
+                invalidation="98",
+                structure_ok=True,
+                trigger_valid=True,
+                reason="锚线已确认",
+            )
+        ],
+    }
+
+
+def test_two_committed_locks_before_close_and_no_early_answers(env):
+    client, store, calls, source, w = env
+    assert client.get(BASE).json() == {"items": [], "total": 0}
+    assert (
+        client.post(BASE, headers={"origin": "https://external.example"}).status_code
+        == 403
+    )
+    original = client.post(BASE).json()
+    assert calls == ["trigger"] and client.post(BASE).json() == original
+    url = BASE + "/" + original["study_id"]
+    assert (
+        original["status"] == "TRIGGER"
+        and original["cases"] is None
+        and original["sampling_audit"] is None
+    )
+    with (
+        store.connection() as db,
+        pytest.raises(BacktestError, match="BLIND_PREVIOUSLY_USED_WINDOW"),
+    ):
+        _check_unseen(
+            db,
+            [
+                {
+                    **w,
+                    "since": "2025-01-21",
+                    "_visible_since": "2025-01-21",
+                    "through": "2025-01-21",
+                }
+            ],
+            None,
+        )
+    assert client.post(url + "/close").status_code == 409
+    a = sheet(original, True)
+    assert client.post(url + "/labels/close/A", json=a).status_code == 409
+    first = client.post(url + "/labels/trigger/A", json=a).json()
+    assert (
+        first["status"] == "TRIGGER"
+        and first["labels"] is None
+        and first["packets"] == original["packets"]
+    )
+    with ThreadPoolExecutor(2) as pool:
+        results = list(
+            pool.map(lambda _: client.post(url + "/labels/trigger/B", json=a), range(2))
+        )
+    assert all(r.status_code == 200 for r in results)
+    second = results[0].json()
+    assert (
+        second["status"] == "CLOSE"
+        and second["packets"][0]["current"] == "106"
+        and second["labels"] is None
+    )
+    assert (
+        client.post(url + "/labels/trigger/A", json=sheet(original, False)).status_code
+        == 409
+    )
+    assert client.post(url + "/labels/close/A", json=a).status_code == 409
+    assert (
+        client.post(url + "/labels/close/A", json=sheet(second, True)).status_code
+        == 409
+    )
+    changed = sheet(second, False)
+    assert client.post(url + "/labels/close/A", json=changed).json()["labels"] is None
+    done = client.post(url + "/labels/close/B", json=changed).json()
+    assert done["status"] == "REVEALED" and done["sampling_audit"] == {
+        "source": "audit"
+    }
+    assert (
+        done["cases"][0]["close"]["current"] == "106"
+        and done["labels"]["close"]["A"] == changed["labels"]
+    )
+    assert client.post(url + "/labels/close/B", json=changed).json() == done
+    assert pair.read(RunStore.open_reader(store.path), original["study_id"]) == done
+
+
+def test_source_failure_keeps_both_trigger_locks_and_allows_restart(env):
+    client, store, calls, source, w = env
+    j = client.post(BASE).json()
+    url = BASE + "/" + j["study_id"]
+    close = source.close_packets
+
+    def unavailable(*args):
+        raise BacktestError("PAIR_CLOSE_COVERAGE_MISSING")
+
+    source.close_packets = unavailable
+    body = sheet(j, False)
+    assert client.post(url + "/labels/trigger/A", json=body).status_code == 200
+    assert client.post(url + "/labels/trigger/B", json=body).status_code == 409
+    pending = client.get(url).json()
+    assert (
+        pending["status"] == "CLOSE_PENDING"
+        and len(pending["locks"]["trigger"]) == 2
+        and pending["packets"] == []
+    )
+    source.close_packets = close
+    assert client.post(url + "/close").json()["status"] == "CLOSE"
+
+
+def test_changed_closing_prefix_stays_sealed_and_bad_trigger_risk_rejected(env):
+    client, _, calls, source, _ = env
+    study = client.post(BASE).json()
+    url = BASE + "/" + study["study_id"]
+    bad = sheet(study, True)
+    bad["labels"][0]["pressure"] = "101"
+    assert (
+        client.post(url + "/labels/trigger/A", json=bad).json()["detail"]["code"]
+        == "PAIR_ENTRY_RISK_OR_LIQUIDITY"
+    )
+    first = sheet(study, True)
+    assert client.post(url + "/labels/trigger/A", json=first).status_code == 200
+    close = source.close_packets
+
+    def changed(windows, packets):
+        value = close(windows, packets)
+        value[0]["bars"] = [{"i": 8}]
+        return value
+
+    source.close_packets = changed
+    assert (
+        client.post(url + "/labels/trigger/B", json=first).json()["detail"]["code"]
+        == "PAIR_TRIGGER_PREFIX_CHANGED"
+    )
+    sealed = client.get(url).json()
+    assert sealed["status"] == "CLOSE_PENDING" and not sealed["packets"]
