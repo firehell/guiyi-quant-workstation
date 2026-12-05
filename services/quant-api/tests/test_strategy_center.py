@@ -28,12 +28,12 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.5"
+    assert result["version"] == "0.1.6"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action",
+        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"] * 2
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"] * 3
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404
@@ -45,6 +45,16 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "retrospective_repainting_observation", "offline_simnow_validation",
     }
     assert len({ref["value"] for ref in original["references"]}) == 2
+    mechanical = client.get(f"{PREFIX}/luyao_mechanical").json()
+    assert mechanical["strategy"]["lifecycle"] == "RESEARCH"
+    assert mechanical["capability"] == {"30m": ["jm"]}
+    assert mechanical["allowed_uses"] == ["historical_research"]
+    refs = {item["kind"]: item["value"] for item in mechanical["references"]}
+    assert refs["formula"] == "luyao_confirmed_anchor_fixed_rr_v1"
+    assert refs["profile"] == "luyao_anchor_pivot_fixed_1r_2r_v1"
+    evidence = client.get(f"{PREFIX}/luyao_mechanical/evidence").json()
+    assert evidence["status"] == "NOT_PUBLISHED" and "blind_archive" not in evidence
+    assert client.get(f"{PREFIX}/luyao_mechanical/runtime").json()["status"] == "RESEARCH_ONLY"
     bd = client.get(f"{PREFIX}/bd_dual_tranche").json()
     assert bd["strategy"]["lifecycle"] == "RESEARCH"
     assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
@@ -190,7 +200,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 8
+            assert len(client.get(PREFIX).json()["items"]) == 9
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
             assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"
@@ -338,11 +348,29 @@ def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
     from app.develop_preview import create_strategy_preview_app
 
     with TestClient(create_strategy_preview_app()) as client:
-        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "luyao_price_action"
+        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "luyao_mechanical"
         assert client.post(PREFIX).status_code == 405
         assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 422
         assert client.get("/api/v1/market/dominants").status_code == 404
         assert client.get("/api/v1/backtests/runs").status_code == 404
+
+def test_develop_luyao_evidence_uses_each_native_archive(monkeypatch, tmp_path):
+    from app.backtest_center import worker
+    from app.develop_preview import create_strategy_preview_app
+    from app.strategy_center import luyao
+
+    preview_path = tmp_path / "backtest-preview.sqlite3"
+    blind_path = tmp_path / "blind.sqlite3"
+    monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(preview_path))
+    monkeypatch.setattr(worker, "default_store_path", lambda: blind_path)
+    monkeypatch.setattr(luyao, "mechanical_evidence", lambda path: {"archive": path.name})
+    monkeypatch.setattr(luyao, "evidence", lambda path: {"archive": path.name})
+    preview = create_strategy_preview_app()
+    preview.state.develop_readonly = True
+    with TestClient(preview) as client:
+        assert client.get(f"{PREFIX}/luyao_mechanical/evidence").json()["archive"] == preview_path.name
+        assert client.get(f"{PREFIX}/luyao_price_action/evidence").json()["archive"] == blind_path.name
+
 
 def test_paper_performance_uses_committed_daily_marks_and_exact_product_pnl():
     account = {"daily": {

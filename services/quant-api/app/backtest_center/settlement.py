@@ -6,7 +6,7 @@ from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE
 from .replay import fill_roles, physical_scope, scoped_chart
 
 
-def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change, multiplier):
+def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change, multiplier, *, signed=False):
     from .rollover_trial import settlement_attribution
 
     contract = settlement["contract"]
@@ -25,7 +25,7 @@ def _verify_rollover_settlement(report, settlement, fills, contracts, previous_d
             or not (required | previous_positions.keys()) <= by_contract.keys()
             or not by_contract.keys() <= set(contracts)
             or positions != {mark["contract"]: mark["quantity"] for mark in marks if mark["quantity"]}
-            or any(type(mark["quantity"]) is not int or mark["quantity"] not in (0, 1) for mark in marks)
+            or any(type(mark["quantity"]) is not int or (not signed and mark["quantity"] not in (0, 1)) for mark in marks)
             or by_contract[contract]["settlement"] != settlement["settlement_price"]):
         raise ValueError
     checked_marks = [dict(mark) for mark in marks]
@@ -81,7 +81,7 @@ def settlement_day(publication: dict, day: str) -> dict:
         leg_bars = {}
         day_contracts = _verify_rollover_settlement(
             report, settlement, fills, contracts, curve[index - 1]["trading_day"] if index else None, equity - previous,
-            snapshot.get("contract_multiplier", 10),
+            snapshot.get("contract_multiplier", 10), signed=config.get("strategy_id") == "luyao_mechanical",
         ) if rollover else [contract]
         for code in day_contracts:
             bars, _ = scoped_chart(publication["bars"], [], code, config, snapshot)

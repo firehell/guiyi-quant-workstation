@@ -193,6 +193,8 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
         if isinstance(body, SubmitRequest):
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
+            if body.config.strategy_id == "luyao_mechanical":
+                raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             return get_store(request).submit(body.request_key, body.config.model_dump(mode="json"))

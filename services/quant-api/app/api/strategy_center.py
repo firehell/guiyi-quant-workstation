@@ -73,7 +73,7 @@ def detail(request: Request, strategy_id: str):
         case "bd":
             value = bd.overview()
         case "luyao":
-            value = luyao.overview()
+            value = luyao.mechanical_overview() if strategy.strategy_id == luyao.mechanical.STRATEGY_ID else luyao.overview()
         case "subing":
             value = subing.overview()
     return {"version": VERSION, "strategy": strategy, **value}
@@ -110,10 +110,11 @@ async def _resource(request, strategy, product, frequency, resource):
         if resource == "evidence":
             from app.backtest_center.worker import Settings, default_store_path
             attached = getattr(request.app.state, "backtest_store", None)
+            path = attached.path if attached is not None else Settings.local().path
+            if strategy.strategy_id == luyao.mechanical.STRATEGY_ID:
+                return await _reads.run("luyao", luyao.MECHANICAL_SOURCE, luyao.mechanical_evidence, path)
             if getattr(request.app.state, "develop_readonly", False):
                 path = default_store_path()
-            else:
-                path = attached.path if attached is not None else Settings.local().path
             return await _reads.run("luyao", luyao.SAMPLE_SOURCE, luyao.evidence, path)
         return luyao.research_only()
     adapter = htdy if strategy.domain == "htdy" else subing

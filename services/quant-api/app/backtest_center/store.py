@@ -179,6 +179,18 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                            for row in selection_proof.get("rank1_proof", ())}
         if len(switches) != len(segments) - 1:
             raise ValueError
+        mechanical = config.get("strategy_id") == "luyao_mechanical"
+        def signed_lots(fill, *, closing):
+            if not mechanical:
+                return 1
+            qty = fill["quantity"]
+            if type(qty) is not int or qty <= 0 or fill["direction"] not in {"LONG", "SHORT"}:
+                raise ValueError
+            long = fill["direction"] == "LONG"
+            if fill["side"] != ("BUY" if long != closing else "SELL"):
+                raise ValueError
+            return qty if long else -qty
+
         linked_switch_fills = set()
         for i, (switch, old, new) in enumerate(zip(switches, segments[:-1], segments[1:], strict=True)):
             if (switch["old_contract"], switch["new_contract"], switch["trading_day"]) != (
@@ -194,9 +206,9 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                 if flat_at != boundary:
                     raise ValueError
             elif (old_close["contract"] != old["contract"] or old_close["trading_day"] != new["start"]
-                  or old_close["role"] != "ROLL_CLOSE_OLD" or old_close["side"] != "SELL"
+                  or old_close["role"] != "ROLL_CLOSE_OLD" or (not mechanical and old_close["side"] != "SELL")
                   or old_close["position_effect"] not in {"CLOSE", "CLOSE_TODAY"}
-                  or old_close["positions_before"] != {old["contract"]: 1} or old_close["positions_after"] != {}
+                  or old_close["positions_before"] != {old["contract"]: signed_lots(old_close, closing=True)} or old_close["positions_after"] != {}
                   or not boundary < flat_at == _rollover_clock(old_close["native_fill_at"])):
                 raise ValueError
             if switch["outcome"] != ("REOPENED" if new_entry is not None else "FLAT"):
@@ -205,8 +217,8 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                 entry_at = _rollover_clock(new_entry["native_fill_at"])
                 next_boundary = _rollover_clock(switches[i + 1]["switch_at"]) if i + 1 < len(switches) else None
                 if (new_entry["contract"] != new["contract"] or new_entry["role"] != "ROLL_OPEN_NEW"
-                        or new_entry["side"] != "BUY" or new_entry["position_effect"] != "OPEN"
-                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: 1}
+                        or (not mechanical and new_entry["side"] != "BUY") or new_entry["position_effect"] != "OPEN"
+                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: signed_lots(new_entry, closing=False)}
                         or not new["start"] <= new_entry["trading_day"] <= new["end"]
                         or not flat_at < _rollover_clock(new_entry["signal_available_at"]) < entry_at
                         or next_boundary is not None and entry_at >= next_boundary):

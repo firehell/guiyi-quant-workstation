@@ -46,6 +46,8 @@ from .rank1_replay import REPLAY_POLICY, read_approved_reconstructions
 from .rollover_identity import product_policy
 from .incremental import TIMELINE_VERSION
 
+MECHANICAL_CAPITAL_POLICY = "luyao_fixed_200k_margin_budget_1m_equity_v1"
+_MECHANICAL_CAPITAL = Decimal(1_000_000)
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 GUIDED_CAPITAL_POLICY = "guided_one_lot_research_capital_v1"
 _LEGACY_GUIDED_CAPITAL = Decimal(100_000)
@@ -94,7 +96,12 @@ class SelectionPlan:
         return (self.config,)
 
     def with_capital_policy(self, policy: str | None) -> "SelectionPlan":
-        capital = _guided_capital(self.config.product, policy)
+        if self.config.strategy_id == "luyao_mechanical":
+            if policy != MECHANICAL_CAPITAL_POLICY:
+                raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+            capital = _MECHANICAL_CAPITAL
+        else:
+            capital = _guided_capital(self.config.product, policy)
         settings = {"initial_capital": capital}
         return replace(self, config=self.config.model_copy(update=settings),
                        rollover_legs=tuple(leg.model_copy(update=settings) for leg in self.rollover_legs))
@@ -203,7 +210,8 @@ def _validate_replay_chain(market, product, replay, day, first_open, rows, verif
 
 
 def _check_selection(selection: BacktestSelection, *, checkpointed: bool = False) -> None:
-    if (not selection.strategy_id.startswith("newow_") or selection.product not in GUIDED_PRODUCTS
+    mechanical = selection.strategy_id == "luyao_mechanical" and selection.product == "jm"
+    if ((not mechanical and not selection.strategy_id.startswith("newow_")) or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)):
         raise SelectionBlocked("STRATEGY_COMBINATION_UNVERIFIED")
@@ -354,7 +362,9 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     first_leg_end = date.fromisoformat(segments[1]["start"]) if checkpointed and len(segments) > 1 else through
     warmup = _warmup_start(market, selection, trading_days[0], first_leg_end, sessions)
     config = RunConfig.model_validate({**selection.model_dump(), "contract": segments[0]["contract"],
-                                      "warmup_start": warmup, "initial_capital": _guided_capital(product, GUIDED_CAPITAL_POLICY)},
+                                      "warmup_start": warmup, "slippage_ticks": int(selection.strategy_id == "luyao_mechanical"),
+                                      "initial_capital": _MECHANICAL_CAPITAL if selection.strategy_id == "luyao_mechanical"
+                                      else _guided_capital(product, GUIDED_CAPITAL_POLICY)},
                                      context={"physical_timeline": checkpointed})
     legs = []
     if len(segments) > 1:
@@ -365,6 +375,8 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
             legs.append(config.model_copy(update={
                 "contract": segment["contract"], "start": start, "end": end, "warmup_start": leg_warmup,
             }))
+    if selection.strategy_id == "luyao_mechanical" and not legs:
+        legs.append(config.model_copy(update={"start": trading_days[0]}))
     signal_publications = []
     if config.signal_frequency in PUBLISHED_FREQUENCIES:
         for leg, segment in zip(legs or (config,), segments, strict=True):
@@ -524,6 +536,11 @@ def prepare_selection(
 
     if selection.strategy_id == "luyao_price_action":
         raise SelectionBlocked(REASONS[selection.strategy_id])
+    if selection.strategy_id == "luyao_mechanical":
+        if holdout_source is not None:
+            raise SelectionBlocked("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE")
+        capital_policy = MECHANICAL_CAPITAL_POLICY
+        checkpointed = False
     plan = load_selection_plan(selection, checkpointed=checkpointed and holdout_source is None)
     if holdout_source is not None:
         plan = holdout_plan(plan, holdout_source)

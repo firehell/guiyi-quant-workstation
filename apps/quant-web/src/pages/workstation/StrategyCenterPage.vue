@@ -450,7 +450,7 @@ function latestAction(value?: StrategyProjection) {
             <div class="strategy-links">
               <span>{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart" :to="selectedChart">在看盘中查看 {{ product.toUpperCase() }} · {{ frequency }}</RouterLink>
-              <RouterLink v-if="selected.domain !== 'luyao'" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
+              <RouterLink v-if="selected.strategy_id !== 'luyao_price_action'" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
               <template v-else>
                 <RouterLink :to="{ name: 'backtests', query: { view: 'luyao-blind' } }">进入回测中心盲标回放</RouterLink>
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
@@ -473,8 +473,8 @@ function latestAction(value?: StrategyProjection) {
             <p v-else>{{ frequencies.join(' / ') }}</p>
             <p v-if="view === 'logic' && selected.dependencies.length"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
-            <p v-if="selected.domain === 'bd'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
-            <p v-if="view === 'scope' && selected.domain === 'luyao'">品种资格尚待逐项验证。</p>
+            <p v-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
+            <p v-if="view === 'scope' && selected.strategy_id === 'luyao_price_action'">品种资格尚待逐项验证。</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
             <p v-if="detail.policy">初始资金 {{ detail.policy.initial_cash }} · 每品种 {{ detail.policy.max_lots }} 手 · 单笔预算 {{ detail.policy.trade_loss_budget }} · 日亏预算 {{ detail.policy.daily_loss_budget }} · 保证金比例 {{ detail.policy.margin_fraction }}</p>
             <p v-if="selected.domain === 'newow' && products.length">当前周期支持 {{ products.length }} 个品种 · {{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
@@ -617,7 +617,7 @@ function latestAction(value?: StrategyProjection) {
               <p>策略与柜台成交的归因须有原生关联记录。</p>
               <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
             </template>
-            <template v-else-if="selected.domain === 'bd'">
+            <template v-else-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">
               <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
               <StrategyResearchRecords v-if="view === 'performance'" :strategy="selected.strategy_id" view="performance" />
             </template>

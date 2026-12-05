@@ -217,7 +217,12 @@ def test_publication_is_all_or_nothing_and_no_redispatch_after_unknown(store, mo
 
 def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store):
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
-    assert len({item["strategy_id"] for item in items}) == 8
+    assert len({item["strategy_id"] for item in items}) == 9
+    mechanical, = (item for item in items if item["strategy_id"] == "luyao_mechanical")
+    assert (mechanical["product"], mechanical["signal_frequency"], mechanical["status"]) == ("jm", "30m", "TRIAL")
+    choices = client.get("/api/v1/backtests/eligibility").json()["guided"]
+    assert [(row["product"], row["frequencies"]) for row in choices
+            if row["strategy_id"] == "luyao_mechanical"] == [("jm", ["30m"])]
     luyao, = (item for item in items if item["strategy_id"] == "luyao_price_action")
     assert luyao["status"] == "UNAVAILABLE" and luyao["reason"] == "LUYAO_BLIND_REPLAY_ONLY"
     assert "/backtests?view=luyao-blind" in luyao["links"].values()

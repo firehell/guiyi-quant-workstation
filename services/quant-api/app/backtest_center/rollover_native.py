@@ -82,6 +82,8 @@ class _Leg(NativeRun):
 
 
 class NativeRollover(CheckedRun):
+    leg_type = _Leg
+
     def __init__(self, config, run_id, specs, terms, segments, rank1_proof, snapshot, admit, *,
                  checkpointed=False, source=None):
         self.config, self.run_id, self.terms = config, run_id, terms
@@ -92,7 +94,7 @@ class NativeRollover(CheckedRun):
         self.previous = {key: [] for key in ("trades", "bars", "markers", "attempts", "strategy_hints")}
         self.license_channel = LicenseChannel()
         self.legs = [
-            _Leg(self, index, native, packet, profile, date.fromisoformat(segment["end"]))
+            self.leg_type(self, index, native, packet, profile, date.fromisoformat(segment["end"]))
             for index, ((native, packet, profile), segment) in enumerate(zip(specs, segments, strict=True))
         ]
         days, sessions = {}, {}
@@ -439,11 +441,12 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     strategy = strategy_for(config["strategy_id"])
     _require(config["formula_version"] == strategy.formula_version and config["profile_id"] == strategy.profile_id,
              "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
+    mechanical = config["strategy_id"] == "luyao_mechanical"
     checkpointed = rollover.get("checkpoint_policy") == TIMELINE_VERSION
     run_config = NativeConfig.from_effective(config, logical=checkpointed)
     policy = product_policy(run_config.product)
     segments, inputs = rollover["segments"], rollover["legs"]
-    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= (1 if checkpointed else 2)
+    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= (1 if checkpointed or mechanical else 2)
              and (source is None or checkpointed),
              "ROLLOVER_INPUT_CONTRACT_MISMATCH")
     published = run_config.signal_frequency in PUBLISHED_FREQUENCIES
@@ -507,7 +510,14 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         snapshot.update(specs[0][2].snapshot())
     if checkpointed:
         snapshot["continuation_policy"] = TIMELINE_VERSION
-    run = NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit,
+    if mechanical:
+        from .luyao_native import LuyaoRun
+        _require(run_config.product == "jm" and run_config.signal_frequency == "30m" and not checkpointed
+                 and source is None, "LUYAO_NATIVE_SCOPE_MISMATCH")
+        run_type = LuyaoRun
+    else:
+        run_type = NativeRollover
+    run = run_type(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit,
                          checkpointed=checkpointed, source=source)
     output = run_engine(run)
     if checkpoint_out is not None and run.native_checkpoint is not None:

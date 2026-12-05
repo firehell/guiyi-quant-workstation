@@ -7,6 +7,7 @@ import sqlite3
 
 from app.backtest_center.errors import BacktestError
 
+from guiyi_quant import luyao_mechanical as mechanical
 from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
 from guiyi_quant.luyao_strategy import (
     CASH_RISK, FORMULA_VERSION, LECTURE_PROFILE_ID, MARGIN_BUDGET, PATTERN_VERSION, PIVOT_SPACE_CANDIDATE, PROFILE_ID, RISK_VERSION,
@@ -17,6 +18,45 @@ from .reads import projection, version
 
 SOURCE = "路遥形态策略 · 研究规则"
 SAMPLE_SOURCE = "MarketDataService · 历史 Canonical 主力分段回放"
+
+
+MECHANICAL_SOURCE = "回测中心 · 路遥机械策略"
+
+
+def mechanical_overview():
+    return {
+        "source": MECHANICAL_SOURCE,
+        "capability": {"30m": ["jm"]},
+        "input_requirements": [f"同一物理合约的已完成 30m 行情，预热 {mechanical.WARMUP_BARS} 根",
+                               "主力映射、持仓量、合约乘数、保证金、费用与执行行情"],
+        "allowed_uses": ["historical_research"],
+        "result_owner": "回测中心",
+        "references": [
+            version("formula", mechanical.FORMULA_VERSION, MECHANICAL_SOURCE),
+            version("profile", mechanical.PROFILE_ID, MECHANICAL_SOURCE),
+            version("pattern_engine", PATTERN_VERSION, "Quant Core · 经典形态"),
+            version("risk_policy", RISK_VERSION, SOURCE),
+        ],
+        "research_notes": [
+            "研究方向来自已确认的锚点触及、突破或回踩。最近已确认对侧拐点须提供至少 2R 空间。",
+            f"每品种保证金预算 {MARGIN_BUDGET:,.0f} 元，初始风险 {CASH_RISK:,.0f} 元，"
+            "以合约最小变动价位取整，持仓期间固定 1R 止损和 2R 止盈。",
+        ],
+    }
+
+
+def mechanical_evidence(path):
+    from app.backtest_center.store import RunStore
+
+    try:
+        store = RunStore.open_reader(path)
+    except FileNotFoundError:
+        return projection(MECHANICAL_SOURCE, "NOT_PUBLISHED")
+    run = store.list(strategy_id=mechanical.STRATEGY_ID, limit=1, offset=0)["latest_success"]
+    if run is None:
+        return projection(MECHANICAL_SOURCE, "NOT_PUBLISHED")
+    return projection(MECHANICAL_SOURCE, "HISTORICAL_RESULT", run_id=run["run_id"],
+                      source_as_of=run["updated_at"])
 
 
 def overview():

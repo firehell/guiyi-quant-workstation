@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
-from guiyi_quant import bd_strategy
+from guiyi_quant import bd_strategy, luyao_mechanical
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
 from app.strategy_center.catalog import CATALOG
@@ -75,7 +75,7 @@ class RunConfig(BaseModel):
             if delay:
                 parameters[DELAY_PARAMETER] = Decimal(int(delay))
             object.__setattr__(self, "parameters", parameters)
-        if self.strategy_id.startswith("newow_"):
+        if self.strategy_id.startswith("newow_") or self.strategy_id == luyao_mechanical.STRATEGY_ID:
             strategy = strategy_for(self.strategy_id)
             object.__setattr__(self, "formula_version", self.formula_version or strategy.formula_version)
             object.__setattr__(self, "profile_id", self.profile_id or strategy.profile_id)
@@ -171,11 +171,11 @@ REASONS = {
 
 
 def guided_choices() -> list[dict]:
-    strategies = (strategy_for(key) for key in CATALOG if key.startswith("newow_"))
+    strategies = (strategy_for(key) for key in CATALOG if key.startswith("newow_") or key == luyao_mechanical.STRATEGY_ID)
     return [{"product": product, "product_label": PRODUCT_LABELS[product], "strategy_id": strategy.strategy_id,
              "strategy_label": CATALOG[strategy.strategy_id].name,
              "frequencies": [period for period in GUIDED_SIGNAL_PERIODS if strategy.selects(period)]}
-            for strategy in strategies for product in GUIDED_PRODUCTS]
+            for strategy in strategies for product in (("jm",) if strategy.strategy_id == luyao_mechanical.STRATEGY_ID else GUIDED_PRODUCTS)]
 
 
 def eligibility() -> list[dict]:
@@ -202,7 +202,9 @@ def eligibility() -> list[dict]:
         elif key == "luyao_price_action":
             links = {"进入路遥盲标回放": "/backtests?view=luyao-blind"}
         trend = key == "newow_trend"
-        native = strategy_for(key) if key.startswith("newow_") else None
+        mechanical = key == luyao_mechanical.STRATEGY_ID
+        native = strategy_for(key) if key.startswith("newow_") or mechanical else None
+        product = "jm" if mechanical else "fu"
         period = next((p for p in GUIDED_SIGNAL_PERIODS if native and native.selects(p)), None)
         items.append({
             "strategy_id": key, "label": strategy.name,
@@ -211,8 +213,8 @@ def eligibility() -> list[dict]:
             "daily_bundle_update": trend,
             "formula_version": native.formula_version if native else None,
             "profile_id": native.profile_id if native else None,
-            "research_profile_id": native.research_profile("fu", period) if native else None,
-            "product": "fu" if native else None, "signal_frequency": period,
+            "research_profile_id": native.research_profile(product, period) if native else None,
+            "product": product if native else None, "signal_frequency": period,
             "execution_frequency": "1m" if native else None, "dependencies": strategy.dependencies,
             "research_parameters": {DELAY_PARAMETER: {"default": 0, "min": 0, "max": 3}} if trend else {},
             "links": links,
@@ -235,6 +237,9 @@ def admission_code(config: RunConfig) -> str | None:
         if config.contract not in BD_COST_WINDOWS:
             return "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
         return None
+    if config.strategy_id == luyao_mechanical.STRATEGY_ID:
+        if config.product != "jm" or config.slippage_ticks != 1 or config.commission_multiplier != 1 or config.parameters:
+            return "STRATEGY_COMBINATION_UNVERIFIED"
     strategy = strategy_for(config.strategy_id)
     if config.formula_version != strategy.formula_version or config.profile_id != strategy.profile_id:
         return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"

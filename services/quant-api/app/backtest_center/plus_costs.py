@@ -27,6 +27,14 @@ ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_COSTS = {
+    "JM2505": ("jm2505-2023-2026-timeline", "ecf0d05c4537b547d9681f1d42796a4e8ab92e00adc893efdaa75dd9d0ccc655",
+               "dce_jm2505_2023_2026_dated_terms_v1"),
+    "JM2509": ("jm2509-2023-2026-timeline", "3fbfc285b6ab72563e7388f3b6e7e50a77ba011a85ed342af90352bc303ef21b",
+               "dce_jm2509_2023_2026_dated_terms_v1"),
+    "JM2601": ("jm2601-2023-2026-timeline", "9d1c5f3d8062abfcc1b0686dc640372c6ef3720a7a8fb55f7d79b81ccac214da",
+               "dce_jm2601_2023_2026_dated_terms_v1"),
+    "JM2605": ("jm2605-2023-2026-timeline", "425436a199adecec0d8eaa12bf7adebd8b1c3d9db1de1ebeab5a94d4046e0421",
+               "dce_jm2605_2023_2026_dated_terms_v1"),
     "FU2701": ("fu2701-20261023-20261202", "23bee0ca85465f707e12484c0190556ef823a780c7bb9ef7a14e6fab8bfef2ac",
                "shfe_fu2701_20261023_20261202_dated_terms_v2"),
     **dict.fromkeys(("RB2701", "RB2705", "HC2701", "HC2705"), (
@@ -279,6 +287,17 @@ class DatedCosts:
     order_terms_sha256: str | None = None
     order_policy: str | None = None
     order_policy_evidence_sha256: str | None = None
+    quantity_limits: dict[date, tuple[int, int, int]] | None = None
+
+    def order_quantity_admitted(self, day: date, quantity: int, *, opening: bool, opened_today: int) -> bool:
+        """Check one physical order and the gross, two-sided daily opening total."""
+        if type(quantity) is not int or type(opened_today) is not int or opened_today < 0:
+            return False
+        bounds = (self.quantity_limits or {}).get(day)
+        if bounds is None:
+            return False
+        minimum, maximum, daily_open_limit = bounds
+        return minimum <= quantity <= maximum and (not opening or opened_today + quantity <= daily_open_limit)
 
     @classmethod
     def read_historical_costs(cls, index: Path, contract: str, days) -> "DatedCosts":
@@ -404,6 +423,21 @@ class DatedCosts:
             if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             requested_rows = {day: by_day[day] for day in required}
+            quantity_limits = None
+            if contract.startswith("JM") and market_order and "daily_opening_limit_evidence" in market_order:
+                quantity_limits = {}
+                for day, row in requested_rows.items():
+                    day_key = day.isoformat()
+                    phases = [phase for phase in market_order["daily_opening_limit_evidence"]
+                              if phase["effective"] <= phase["start"] <= day_key <= phase["end"]]
+                    if len(phases) != 1 or not phases[0]["notice"]:
+                        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+                    lower = max(Decimal(row["min_order_quantity"]), Decimal(row["exchange_market_order_min_quantity"]))
+                    upper = min(Decimal(row["max_order_quantity"]), Decimal(row["exchange_market_order_max_quantity"]))
+                    cap = min(Decimal(phases[0]["separate_limit"]), Decimal(row["max_order_quantity"]))
+                    if not (0 < lower <= upper and cap > 0 and all(v == int(v) for v in (lower, upper, cap))):
+                        raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+                    quantity_limits[day] = (int(lower), int(upper), int(cap))
             if (historical or reporting is not None) and (market_order is None or reporting is None):
                 raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             if reporting is not None:
@@ -429,12 +463,14 @@ class DatedCosts:
                     raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
             return replace(
                 historical, path=path, order_terms_sha256=artifact_sha256,
+                quantity_limits=quantity_limits,
                 rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}),
                 evidence=historical.evidence + evidence,
             )
         return cls(
             path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
+            quantity_limits=quantity_limits,
         )
 
     def settlement_long_margin(self, day: date) -> Decimal:

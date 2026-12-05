@@ -8,13 +8,14 @@ Provide a read-only strategy directory and workspace for the retained strategies
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, the single SuBing 16-product shared Portfolio identity, and the BD dual-tranche and Luyao price-action research strategies. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
+The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, the single SuBing 16-product shared Portfolio identity, and the BD dual-tranche, Luyao price-action and Luyao mechanical research strategies. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_portfolio_16, bd_dual_tranche, and luyao_price_action
-- **AND** it reports lifecycle `ACTIVE` for the first six identities and `RESEARCH` for bd_dual_tranche and luyao_price_action
+- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_portfolio_16, bd_dual_tranche, luyao_price_action, and luyao_mechanical
+- **AND** it reports lifecycle `ACTIVE` for the first six identities and `RESEARCH` for bd_dual_tranche, luyao_price_action, and luyao_mechanical
+- **AND** luyao_mechanical identifies its JM 30m fixed-risk research formula and profile and links its own historical Runs
 - **AND** it identifies each strategy's domain and type
 - **AND** it does not reactivate or expose retired strategy identities as active definitions
 

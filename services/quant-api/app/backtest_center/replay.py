@@ -25,7 +25,7 @@ def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
 
     contracts, segments = snapshot.get("physical_contracts"), snapshot.get("contract_segments")
     product = config["product"]
-    minimum = 1 if snapshot.get("continuation_policy") == TIMELINE_VERSION else 2
+    minimum = 1 if snapshot.get("continuation_policy") == TIMELINE_VERSION or config.get("strategy_id") == "luyao_mechanical" else 2
     if (snapshot.get("rollover_policy") != product_policy(product) or config["contract_selection"] != "physical"
             or not isinstance(contracts, list) or len(contracts) < minimum
             or not isinstance(segments, list) or len(segments) < minimum
