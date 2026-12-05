@@ -73,3 +73,34 @@ def test_signed_daily_margin_attribution_replays_native_short_fills():
     assert _verify_rollover_settlement(*args, signed=True) == [contract]
     with pytest.raises(ValueError):
         _verify_rollover_settlement(*args)
+
+
+def test_store_admits_buy_to_close_three_short_lots_before_a_fresh_short_entry():
+    from app.backtest_center.errors import BacktestError
+    from app.backtest_center.rollover_identity import product_policy
+    from app.backtest_center.store import _validate_rollover_publication
+
+    old, new = "JM2509", "JM2601"
+    first, second = "2025-06-03", "2025-06-04"
+    config = {"product": "jm", "contract": old, "contract_selection": "physical", "strategy_id": "luyao_mechanical",
+              "start": first, "end": second}
+    snapshot = {"rollover_policy": product_policy("jm"), "physical_contract": old, "physical_contracts": [old, new],
+                "contract_segments": [{"contract": old, "start": first, "end": first},
+                                      {"contract": new, "start": second, "end": second}]}
+    def fill(contract, identity, quantity, effect, side, role, clock):
+        at = f"{second}T09:{clock}:00+08:00"
+        return {"contract": contract, "quantity": quantity, "native_trade_id": identity, "trading_day": second,
+                "side": side, "direction": "SHORT", "role": role, "modeled_fill_at": at, "native_fill_at": at,
+                "position_effect": effect}
+
+    close = fill(old, "11", 3, "CLOSE", "BUY", "ROLL_CLOSE_OLD", "03")
+    close.update(positions_before={old: -3}, positions_after={})
+    opening = fill(new, "12", 4, "OPEN", "SELL", "ROLL_OPEN_NEW", "34")
+    opening.update(positions_before={}, positions_after={new: -4}, signal_available_at=f"{second}T09:30:02+08:00")
+    switch = {"old_contract": old, "new_contract": new, "trading_day": second, "old_close": close, "new_entry": opening,
+              "switch_at": f"{second}T09:00:00+08:00", "old_flat_at": close["native_fill_at"], "outcome": "REOPENED"}
+    result = {"report": {"rollovers": [switch], "native_fills": [close, opening]}, "trades": [], "bars": [], "markers": []}
+    _validate_rollover_publication(config, snapshot, result, {})
+    close["side"] = "SELL"
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        _validate_rollover_publication(config, snapshot, result, {})
