@@ -121,7 +121,7 @@ def _switched_retirement_anchor(runtime_dir, day, selection, subscriptions, stre
 
 
 def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | None:
-    """Use the exact previous selection and byte frontier from the RS cutover plan."""
+    """Use the exact previous selection and byte frontier from a scope cutover."""
     if runtime_dir is None:
         return None
     days = sorted(set(ObservationStream(client, kind="source").days())
@@ -138,25 +138,36 @@ def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | No
     candidates = []
     for path in sorted((runtime_dir / "market-direct-start-attempts").glob("*/plan.json")):
         try:
-            plan = json.loads(file_snapshot(path, private=True, limit=65536)[0])
+            plan = json.loads(file_snapshot(path, private=True, limit=8 * 1024 * 1024)[0])
             authority = plan.get("authority", {})
             frozen = authority.get("retained_tick", {})
             if plan.get("day") != day.isoformat() or frozen.get("quiet_window") is not True:
                 continue
             _validate_plan(plan)
+            index_admission = authority.get("scope_change") == INDEX_ADMISSION
+            verified_path = path.with_name("scope-verified.json")
+            if index_admission and not os.path.lexists(verified_path):
+                continue
             selection = sha256(retained.encode()).hexdigest()
+            initial = formal_tick_initial_day(client)
             require(plan["plan_sha256"] == path.parent.name
-                    and frozen["initial_day"] == day.isoformat()
-                    and formal_tick_initial_day(client) == day
+                    and initial is not None and frozen["initial_day"] == initial.isoformat()
+                    and (initial <= day if index_admission else initial == day)
                     and re.fullmatch(r"[a-f0-9]{64}", plan["target_instance"])
                     and frozen["redis_instance"] == plan["target_instance"]
                     and frozen["selection_sha256"] == selection
                     and frozen["prior_subscription_json"] == retained, _JOURNAL_REQUIRED)
             before, after = json.loads(retained), authority["subscriptions"]
-            require(isinstance(before, dict) and isinstance(after, dict) and after
-                    and before.keys() - after.keys() == RS_RETIREMENT_SCOPE_DELTA
-                    and all(before.get(product) == contract for product, contract in after.items()),
-                    _JOURNAL_REQUIRED)
+            require(isinstance(before, dict) and isinstance(after, dict) and after, _JOURNAL_REQUIRED)
+            if index_admission:
+                require(redis_instance(client) == plan["target_instance"]
+                        and after.keys() - before.keys() == INDEX_FUTURES_SCOPE_ADDITIONS
+                        and all(after.get(product) == contract for product, contract in before.items()),
+                        _JOURNAL_REQUIRED)
+            else:
+                require(before.keys() - after.keys() == RS_RETIREMENT_SCOPE_DELTA
+                        and all(before.get(product) == contract for product, contract in after.items()),
+                        _JOURNAL_REQUIRED)
             streams = {kind: frozen["streams"][kind][day.isoformat()] for kind in ("source", "completed")}
             for proof in streams.values():
                 require(type(proof["count"]) is int and 0 < proof["count"] <= DAILY_LIMIT
@@ -164,7 +175,14 @@ def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | No
                         and re.fullmatch(r"[a-f0-9]{64}", proof["sha256"]), _JOURNAL_REQUIRED)
             active = RedisLiveStore(client).subscriptions(day)
             require(active is None or active == after, _JOURNAL_REQUIRED)
-            anchor = _switched_retirement_anchor(runtime_dir, day, selection, after, streams)
+            if index_admission:
+                verified = json.loads(file_snapshot(verified_path, private=True, limit=65536)[0])
+                generation = plan["new"]["services"]["market-feed"]["generation"]
+                require(type(generation) is int and generation > 0
+                        and verified == {"plan_sha256": plan["plan_sha256"], "generation": generation}, _JOURNAL_REQUIRED)
+                anchor = plan["plan_sha256"]
+            else:
+                anchor = _switched_retirement_anchor(runtime_dir, day, selection, after, streams)
             candidates.append(RetirementPrefix(day, plan["plan_sha256"], anchor, selection, before, after, streams))
         except (AttributeError, KeyError, OSError, TypeError, ValueError):
             raise CohortError(_JOURNAL_REQUIRED) from None
@@ -241,18 +259,26 @@ def _tick_journals(client, day, products, *, completed_consumers=(), retirement=
             previous = subscriptions.setdefault(event.trading_day, snapshot)
             require(snapshot == previous, _JOURNAL_REQUIRED)
         else:
-            snapshot = subscriptions.get(event.trading_day, {})
-            require(snapshot.get(product) == contract and event.confirmed_at is not None, _JOURNAL_REQUIRED)
+            snapshot = subscriptions.get(event.trading_day)
+            # A closed predecessor's verified source can expire before its
+            # completed journal. Its exact frozen completed bytes still bind
+            # the contract, and _journal_snapshot verifies them below.
+            require(event.confirmed_at is not None and (
+                snapshot is not None and snapshot.get(product) == contract
+                or snapshot is None and event.trading_day in admission[kind]
+            ), _JOURNAL_REQUIRED)
 
-    streams = {
-        kind: _journal_snapshot(
-            ObservationStream(client, kind=kind), day, consumers,
+    streams = {}
+    for kind, consumers in (("source", ("live",)), ("completed", completed_consumers)):
+        stream = ObservationStream(client, kind=kind)
+        sealed = dict(admission[kind])
+        if retirement is not None and (retirement.day == day or retirement.day in stream.days()):
+            sealed[retirement.day] = retirement.streams[kind]
+        streams[kind] = _journal_snapshot(
+            stream, day, consumers,
             retain=lambda _: None, check_budget=check_budget, validate_event=validate,
-            sealed_prefixes={**admission[kind], **({retirement.day: retirement.streams[kind]} if retirement else {})},
-            retain_source_backlog=retain_source_backlog,
+            sealed_prefixes=sealed, retain_source_backlog=retain_source_backlog,
         )
-        for kind, consumers in (("source", ("live",)), ("completed", completed_consumers))
-    }
     require(all(streams[kind].get(day.isoformat()) == original
                 for kind, partitions in admission.items() for day, original in partitions.items()), _JOURNAL_REQUIRED)
     mapping = retirement.successor if retirement is not None and day == retirement.day else subscriptions[day]
@@ -579,6 +605,9 @@ class IndexAdmissionMarketStartHost(JournalPreservingMarketStartHost):
                                               for product in self.predecessor_products()}}
             with _redis(settings["REDIS_URL"]) as client:
                 require(self._feed_closed_healthy(feed, state, window, redis=client), _OWNER_REQUIRED)
+        self._check_admission_calendars(previous)
+
+    def _check_admission_calendars(self, previous):
         for name, binding in previous.services.items():
             if name in continuous_services(previous) or not binding.enabled:
                 continue
@@ -591,7 +620,7 @@ def _retained_subscription_key(day):
     return f"live:scope-cutover:{day.isoformat()}:prior-subscriptions"
 
 
-def _same_day_tick_proof(client, day, subscriptions, *, completed_consumers=()):
+def _same_day_tick_proof(client, day, subscriptions, *, completed_consumers=(), admit_index=False):
     source = ObservationStream(client, kind="source")
     require(source.registered_day("live") == day, _JOURNAL_REQUIRED)
     key = RedisLiveStore._subscription_key(day)
@@ -599,9 +628,15 @@ def _same_day_tick_proof(client, day, subscriptions, *, completed_consumers=()):
     original = retained if retained is not None else active
     require(isinstance(original, (bytes, str)), _JOURNAL_REQUIRED)
     mapping = json.loads(original)
-    prior_products = prior_tick_scope(subscriptions)
+    if admit_index:
+        require(INDEX_FUTURES_SCOPE_ADDITIONS <= subscriptions.keys(), _JOURNAL_REQUIRED)
+        prior_products = tuple(sorted(subscriptions.keys() - INDEX_FUTURES_SCOPE_ADDITIONS))
+        matches = isinstance(mapping, dict) and all(subscriptions.get(p) == mapping.get(p) for p in prior_products)
+    else:
+        prior_products = prior_tick_scope(subscriptions)
+        matches = isinstance(mapping, dict) and all(mapping.get(p) == contract for p, contract in subscriptions.items())
     require(isinstance(mapping, dict) and tuple(sorted(mapping)) == prior_products
-            and {p: mapping[p] for p in subscriptions} == subscriptions
+            and matches
             and (retained is None or active is not None and json.loads(active) == subscriptions),
             _JOURNAL_REQUIRED)
     streams, journal_mapping = _tick_journals(client, day, prior_products, completed_consumers=completed_consumers)
@@ -612,8 +647,8 @@ def _same_day_tick_proof(client, day, subscriptions, *, completed_consumers=()):
     return proof, original, retained is not None
 
 
-def _commit_same_day_selection(client, day, subscriptions, old_proof, *, may_exist):
-    proof, original, staged = _same_day_tick_proof(client, day, subscriptions)
+def _commit_same_day_selection(client, day, subscriptions, old_proof, *, may_exist, admit_index=False):
+    proof, original, staged = _same_day_tick_proof(client, day, subscriptions, admit_index=admit_index)
     require(proof == old_proof, _JOURNAL_REQUIRED)
     if staged:
         require(may_exist, _JOURNAL_REQUIRED)
@@ -635,8 +670,36 @@ def _commit_same_day_selection(client, day, subscriptions, old_proof, *, may_exi
     ) == 1, _JOURNAL_REQUIRED)
 
 
+def _verify_bound_index_prefix(client, day, plan):
+    """Verify the frozen frontier even when restart recovery has a live suffix."""
+    authority = plan["authority"]
+    frozen = authority["retained_tick"]
+    before = json.loads(frozen["prior_subscription_json"])
+    after = authority["subscriptions"]
+    require(after.keys() - before.keys() == INDEX_FUTURES_SCOPE_ADDITIONS
+            and all(after.get(product) == contract for product, contract in before.items()), _JOURNAL_REQUIRED)
+    partitions = frozen["streams"]
+    current = {kind: rows[day.isoformat()] for kind, rows in partitions.items()}
+    identity = plan["plan_sha256"]
+    prefix = RetirementPrefix(day, identity, identity, frozen["selection_sha256"], before, after, current)
+    previous = {
+        kind: {old_day: rows[old_day.isoformat()] for old_day in ObservationStream(client, kind=kind).days()
+               if old_day < day and old_day.isoformat() in rows}
+        for kind, rows in partitions.items()
+    }
+    streams, mapping = _tick_journals(client, day, after, retirement=prefix, admission=previous,
+                                      retain_source_backlog=True)
+    source = streams["source"][day.isoformat()]
+    cursor = source["cursors"]["live"]
+    old_tail, tail = current["source"]["tail"], source["tail"]
+    low, position, high = (tuple(map(int, identifier.split("-"))) for identifier in (old_tail, cursor, tail))
+    require(mapping == after and low <= position <= high, _JOURNAL_REQUIRED)
+
+
 class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
     """Switch the remaining sessions of the registered day without rewriting received observations."""
+
+    admit_index = False
 
     def authority(self, settings, root, day):
         previous_sha, archive_commit, old_plan = self._previous_start()
@@ -651,7 +714,7 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
 
     def closed_day_authority(self, settings, day):
         products = load_operational_products()
-        old_products = prior_tick_scope(products)
+        old_products = set(self.predecessor_products())
         now = self.now()
         with self._catalog_session(settings) as (session, canonical):
             resolver = MarketPhaseResolver(session)
@@ -660,7 +723,7 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
             phases, windows, subscriptions, upcoming = {}, {}, {}, []
             observed_prefix = False
             close = timedelta(seconds=60)
-            for product in old_products:
+            for product in sorted(old_products | set(products)):
                 phase = resolver.resolve(product, now)
                 # The retiring product is still relevant to the predecessor's
                 # quiescence, even though its public market endpoints are gone.
@@ -676,6 +739,8 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
                 next_phase = resolver.resolve(product, future[0].start)
                 require(next_phase.phase is MarketPhase.TRADING and next_phase.trading_day == day
                         and next_phase.current_session == future[0], _QUIET_REQUIRED)
+                if product not in old_products:
+                    require(len(future) == len(starts), _QUIET_REQUIRED)
                 observed_prefix |= any(window.end < now for window in starts)
                 if product in products:
                     phases[product] = {"phase": phase.phase.value}
@@ -694,7 +759,7 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
             require_formal_tick_binding(client, database, canonical)
             initial = formal_tick_initial_day(client)
             require(initial is not None and initial <= day, _JOURNAL_REQUIRED)
-            proof, _, staged = _same_day_tick_proof(client, day, subscriptions)
+            proof, _, staged = _same_day_tick_proof(client, day, subscriptions, admit_index=self.admit_index)
             return {**proof, "initial_day": initial.isoformat(),
                     "redis_instance": redis_instance(client)}, staged
 
@@ -715,6 +780,7 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
             _commit_same_day_selection(
                 client, date.fromisoformat(plan["day"]), authority["subscriptions"],
                 {key: previous[key] for key in ("selection_sha256", "prior_subscription_json", "streams")}, may_exist=may_exist,
+                admit_index=self.admit_index,
             )
 
     def verify_staged(self, plan, settings):
@@ -739,6 +805,8 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
                     and ObservationStream(client, kind="source").registered_day("live") == day
                     and retained is not None and _text(retained) == prior["prior_subscription_json"],
                     _JOURNAL_REQUIRED)
+            if self.admit_index:
+                _verify_bound_index_prefix(client, day, plan)
         return "bound"
 
     def _ready_on_target(self, plan, settings, args, *, feed):
@@ -753,3 +821,43 @@ class QuietWindowMarketStartHost(JournalPreservingMarketStartHost):
         # that intake is already live. The published subscription is read back.
         proof = super().start_new(plan, verify_running_only=verify_running_only)
         return {**proof, "activation_mode": "same_day_quiet_window", "subscriptions": proof["products"]}
+
+
+class QuietWindowIndexAdmissionHost(QuietWindowMarketStartHost, IndexAdmissionMarketStartHost):
+    """Admit IC and IM before their first session on an already registered day."""
+
+    admit_index = True
+
+    def authority(self, settings, root, day):
+        from app.runtime_workstation_schema import verify_installed_schema
+
+        commit = self.prior["archive_commit"] if self.prior is not None else self._check_old(self.bindings())
+        verify_installed_schema(root, settings["DATABASE_URL"])
+        facts = self.closed_day_authority(settings, day)
+        proof, staged = self._quiet_proof(settings, day, facts["subscriptions"])
+        require(self.prior is not None or not staged, _JOURNAL_REQUIRED)
+        return {**facts, "scope_change": INDEX_ADMISSION,
+                "retained_tick": {**proof, "archive_commit": commit, "quiet_window": True}}
+
+    def check_predecessor_quiescent(self, previous, plan, settings, attempt):
+        self._check_retained(plan, settings, staged=False)
+        feed = previous.services["market-feed"]
+        state = read_service_state("market-feed", runtime_dir=self.directory) or {}
+        authority = plan["authority"]
+        phases = {product: authority["phases"][product] for product in self.predecessor_products()}
+        with _redis(settings["REDIS_URL"]) as client:
+            require(state.get("phase") == "active" and state.get("ready") is True
+                    and owner_process_matches(state, feed)
+                    and self._feed_closed_healthy(feed, state, {**authority, "phases": phases}, redis=client),
+                    _OWNER_REQUIRED)
+        self._check_admission_calendars(previous)
+
+    def stage(self, plan, settings, *, may_exist):
+        fresh = self.closed_day_authority(settings, date.fromisoformat(plan["day"]))
+        require(monotonic() < self.deadline and all(plan["authority"][key] == value for key, value in fresh.items()),
+                _QUIET_REQUIRED)
+        super().stage(plan, settings, may_exist=may_exist)
+
+    def check_admission_restore(self, old, plan, settings):
+        self._check_retained(plan, settings, staged=False)
+        self._check_admission_restore_window(old, plan)

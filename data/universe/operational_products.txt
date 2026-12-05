@@ -18,6 +18,8 @@ fg
 fu
 hc
 i
+ic
+im
 j
 jd
 jm
