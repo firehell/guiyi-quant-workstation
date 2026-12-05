@@ -255,6 +255,8 @@ test('operations separates SimNow and Paper and restores the watchlist from the 
   await expect(strip.getByRole('row', { name: /螺纹钢 RB2601/ })).toBeVisible()
   await strip.getByRole('button', { name: '取消关注 RB2601' }).click()
   await expect(strip.getByText('尚未添加关注合约')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(strip).not.toBeVisible()
   fixture.setStale()
   await page.getByRole('link', { name: '运行总览', exact: true }).click()
   await page.getByRole('link', { name: '账户概览', exact: true }).click()
