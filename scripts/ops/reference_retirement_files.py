@@ -94,6 +94,7 @@ def inventory(roots):
     def walk(group, parent, name, parts):
         info = os.stat(name, dir_fd=parent, follow_symlinks=False)
         safety(info)
+        require(info.st_dev == os.fstat(parent).st_dev, "REFERENCE_ARTIFACT_MOUNT_BOUNDARY")
         row = {"group": group, "parts": list(parts), "inode": info.st_ino,
                "device": info.st_dev, "size": info.st_size, "mtime_ns": info.st_mtime_ns,
                "ctime_ns": info.st_ctime_ns, "sha256": None}
@@ -238,6 +239,7 @@ def main():
         else:
             require(actual == frozen, "LOCAL_PREIMAGE_DRIFT")
             artifacts.write_json("local-files-intent.json", claim)
+        binding()
         remove(roots, observed)
         require(not inventory(roots), "LOCAL_REFERENCE_FILES_REMAIN")
         result = {"status": "LOCAL_REFERENCE_FILES_DISPOSED", **claim,
