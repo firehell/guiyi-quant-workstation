@@ -31,3 +31,13 @@ The system SHALL reject any maintenance, metadata sync, or market series request
 #### Scenario: Near-miss codes are not rejected by retirement
 - **WHEN** a caller requests an active product whose code is not an exact retired member
 - **THEN** retirement rejection does not apply
+
+### Requirement: IC and IM may join an already registered trading day before their first sessions
+
+The formal Tick controller SHALL confirm the Catalog mappings and session windows, a quiet predecessor Feed, and a fully acknowledged source frontier before admitting IC and IM to an existing trading day. The scope change SHALL preserve the original journals, identity indexes and consumer cursor. The controller SHALL validate the old and new segments against their respective subscription snapshots and reject a changed sealed prefix or an out-of-range acknowledgement.
+
+#### Scenario: The day is already registered with the 57-product scope
+
+- **WHEN** the predecessor is quiet and the first sessions for IC and IM have yet to begin
+- **THEN** the controller retains the old subscription snapshot and atomically publishes the 59-product snapshot
+- **AND** the observed prefix and its acknowledgement remain valid through restart and subsequent cohort readback

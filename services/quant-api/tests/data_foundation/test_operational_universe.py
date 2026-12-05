@@ -45,11 +45,11 @@ def test_rejects_retired_products_in_the_active_universe(tmp_path) -> None:
         load_active_products(path)
 
 
-def test_operational_products_hold_the_existing_scope_until_index_admission() -> None:
+def test_operational_products_include_the_admitted_index_futures() -> None:
     active = load_active_products()
 
     assert len(active) == 59
-    assert load_operational_products() == tuple(product for product in active if product not in {"ic", "im"})
+    assert load_operational_products() == active
 
 
 def test_rejects_duplicate_operational_code(tmp_path) -> None:

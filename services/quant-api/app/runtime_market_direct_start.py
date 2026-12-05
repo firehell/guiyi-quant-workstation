@@ -227,6 +227,8 @@ def apply_market_direct_start(host, plan, *, resume=False):
         persist("starting")
         proof = host.start_new(plan, verify_running_only=past_start_window)
         if admission:
+            if authority["retained_tick"].get("quiet_window"):
+                require(host.read_target(plan, bound=True) == "bound", "MARKET_DIRECT_START_TARGET_DRIFT")
             _write(attempt / "scope-verified.json", {"plan_sha256": plan["plan_sha256"],
                                                      "generation": candidate.generation})
         persist("switched")
@@ -574,11 +576,6 @@ class MarketDirectStartHost(MarketCohortHost):
         return installed
 
     def check_admission_restore(self, old, plan, settings):
-        from app.runtime_bootstrap import BootstrapBackend
-
-        authority = plan["authority"]
-        require(self.now() + timedelta(seconds=90) < datetime.fromisoformat(authority["first_session"]),
-                "MARKET_DIRECT_START_RESTORE_WINDOW_UNPROVEN")
         self._check_retained(plan, settings)
         args = self._target_arguments(plan, settings)
         with _redis(settings["REDIS_URL"]) as client:
@@ -590,6 +587,13 @@ class MarketDirectStartHost(MarketCohortHost):
                         source.identity_key(day), source.cursor_key("live", day),
                         completed.key(day), completed.identity_key(day)),
                     "MARKET_DIRECT_START_RESTORE_TARGET_UNPROVEN")
+        self._check_admission_restore_window(old, plan)
+
+    def _check_admission_restore_window(self, old, plan):
+        from app.runtime_bootstrap import BootstrapBackend
+
+        require(self.now() + timedelta(seconds=90) < datetime.fromisoformat(plan["authority"]["first_session"]),
+                "MARKET_DIRECT_START_RESTORE_WINDOW_UNPROVEN")
         for name in CALENDARS:
             binding = old.services[name]
             if binding.enabled and plan["predecessor_installation"][name]["loaded"]:
@@ -929,6 +933,7 @@ def main(argv=None):
     mode.add_argument("--preserve-tick-journal", action="store_true")
     mode.add_argument("--retire-rs-in-quiet-window", action="store_true")
     mode.add_argument("--admit-ic-im", action="store_true")
+    mode.add_argument("--admit-ic-im-in-quiet-window", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -953,6 +958,10 @@ def main(argv=None):
                 from app.runtime_market_scope_cutover import IndexAdmissionMarketStartHost
 
                 host = IndexAdmissionMarketStartHost()
+            if args.admit_ic_im_in_quiet_window:
+                from app.runtime_market_scope_cutover import QuietWindowIndexAdmissionHost
+
+                host = QuietWindowIndexAdmissionHost()
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
@@ -961,12 +970,13 @@ def main(argv=None):
             retained = plan["authority"].get("retained_tick")
             if retained is not None:
                 from app.runtime_market_scope_cutover import (
-                    IndexAdmissionMarketStartHost,
+                    IndexAdmissionMarketStartHost, QuietWindowIndexAdmissionHost,
                     JournalPreservingMarketStartHost, QuietWindowMarketStartHost,
                 )
 
                 if plan["authority"].get("scope_change") == INDEX_ADMISSION:
-                    host = IndexAdmissionMarketStartHost(retained)
+                    host = (QuietWindowIndexAdmissionHost if retained.get("quiet_window")
+                            else IndexAdmissionMarketStartHost)(retained)
                 else:
                     host = QuietWindowMarketStartHost(retained) if retained.get("quiet_window") else JournalPreservingMarketStartHost(retained)
             if args.mode == "read":
