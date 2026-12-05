@@ -1,7 +1,7 @@
 """归一量化统一 CLI 入口（``uv run guiyi``）。
 
 子域：``data``（历史数据 audit/update/refresh）与 ``runtime``（健康、前台
-Live）、``reference``（计划、构建和续接）及
+Live）及
 ``home``（首页派生投影构建）。
 默认 JSON 输出至 stdout；参数错误与异常经 output 模块脱敏后写 stderr。
 """
@@ -54,8 +54,6 @@ SessionAnchorRepairFactory = Callable[[Any], SessionAnchorRepairService]
 def _execution_is_readonly(args: argparse.Namespace) -> bool:
     if args.domain == "home":
         return False
-    if args.domain == "reference":
-        return args.reference_command == "plan" or not bool(getattr(args, "apply", False))
     if args.domain == "runtime":
         if args.runtime_command == "status":
             return True
@@ -68,8 +66,6 @@ def _execution_is_readonly(args: argparse.Namespace) -> bool:
 
 
 def _parse_error_is_readonly(raw: Sequence[str]) -> bool:
-    if len(raw) >= 2 and raw[0] == "reference":
-        return raw[1] == "plan" or "--apply" not in raw[2:]
     if len(raw) >= 2 and raw[0] == "runtime":
         if raw[1] == "recover-live-captured":
             return "--apply" not in raw[2:]
@@ -98,21 +94,6 @@ def build_parser() -> argparse.ArgumentParser:
     captured.add_argument("--plan")
     captured.add_argument("--plan-sha256")
     runtime_commands.add_parser("live")
-    reference = domains.add_parser("reference")
-    reference_commands = reference.add_subparsers(dest="reference_command", required=True)
-    reference_plan = reference_commands.add_parser("plan", allow_abbrev=False)
-    reference_plan.add_argument("--request", required=True)
-    reference_plan.add_argument("--output", required=True)
-    for command in ("build", "advance", "rebuild"):
-        current = reference_commands.add_parser(command, allow_abbrev=False)
-        current.add_argument("--plan", required=True)
-        current.add_argument("--expected-plan-hash", required=True)
-        current.add_argument("--apply", action="store_true")
-    reference_resume = reference_commands.add_parser("resume", allow_abbrev=False)
-    reference_resume.add_argument("--plan", required=True)
-    reference_resume.add_argument("--resume-token", required=True)
-    reference_resume.add_argument("--expected-plan-hash", required=True)
-    reference_resume.add_argument("--apply", action="store_true")
     home = domains.add_parser('home', allow_abbrev=False)
     home_commands = home.add_subparsers(dest='home_command', required=True)
     projection = home_commands.add_parser('build', allow_abbrev=False)
@@ -135,7 +116,6 @@ def main(
     daily_recovery_runner=None,
     current_day_metadata_recovery_runner=None,
     compatible_recovery_proof_runner=None,
-    reference_command_runner=None,
     stdout: TextIO = sys.stdout,
     stderr: TextIO = sys.stderr,
 ) -> int:
@@ -163,12 +143,6 @@ def main(
             selected = set(args.products.split(',')) if args.products else {item['product'] for item in result['items']}
             selected_ready = sum(item['projection_status'] == 'ready' for item in result['items'] if item['product'] in selected)
             payload = {'command': 'home.build', 'status': 'passed' if selected_ready == len(selected) and result['overview_status'] == 'ready' else 'partial', 'overview_status': result['overview_status'], 'counts': counts, 'selected_count': len(selected), 'readonly': result.get('build_request', {}).get('readonly', False)}
-        elif args.domain == "reference":
-            if reference_command_runner is None:
-                from app.guiyi_cli.reference_commands import run_reference_command
-
-                reference_command_runner = run_reference_command
-            payload = reference_command_runner(args)
         elif args.domain == "data":
             if args.data_command == "update-plus-bundle":
                 from app.backtest_center.plus_bundle_daily import run_daily_bundle

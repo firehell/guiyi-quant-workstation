@@ -2,21 +2,20 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for the retained strategies and the BD historical research strategy. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/SimNow, SuBing Portfolio and BD.
+Provide a read-only strategy directory and workspace for the retained strategies and the BD historical research strategy. Strategy Center references domain-owned identity, configuration, runtime and evidence in HTDY/SimNow, SuBing Portfolio and BD. Retired Newow keys retain identity for independent saved research.
 
 ## Requirements
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, the single SuBing 16-product shared Portfolio identity, and the BD dual-tranche research strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
+The active directory SHALL expose the HTDY 60m domain strategy, the SuBing 16-product Paper Portfolio, and the BD dual-tranche research strategy. The four retired Newow Reference keys SHALL retain their original identities for independent research history and backtest records. The Strategy Center SHALL report their Reference runtime and evidence as retired without looking up legacy Reference streams.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_portfolio_16, and bd_dual_tranche
-- **AND** it reports lifecycle `ACTIVE` for the first six identities and `RESEARCH` for bd_dual_tranche
+- **THEN** it exposes htdy_60m, subing_portfolio_16, and bd_dual_tranche
+- **AND** it reports lifecycle `ACTIVE` for the two domain-owned bindings and `RESEARCH` for bd_dual_tranche
 - **AND** it identifies each strategy's domain and type
-- **AND** it does not reactivate or expose retired strategy identities as active definitions
 
 #### Scenario: A retired identity has historical records
 
@@ -29,11 +28,11 @@ The Strategy Center SHALL register the four retained Newow identities, the HTDY 
 
 Strategy Center strategy_id values SHALL be stable catalog keys only. They MUST NOT replace, rewrite, alias over, or migrate existing ProductIdentity, formula/rule IDs, stream IDs, account IDs, policy versions, Run IDs, Event IDs, or journal identities owned by existing domains.
 
-#### Scenario: A catalog key maps to an existing Newow identity
+#### Scenario: A saved research record uses a retired Newow key
 
-- **WHEN** the catalog displays newow_trend
-- **THEN** it references the existing Newow strategy/product/formula identities
-- **AND** it does not rewrite any saved ReferenceTrading stream, revision, action, or trade identity
+- **WHEN** a saved research record is read by its original strategy key
+- **THEN** the original identity remains resolvable through the independent research read
+- **AND** it does not create a Reference stream or activate strategy computation
 
 ### Requirement: Strategy definitions are static, typed metadata rather than executable plugins
 

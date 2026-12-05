@@ -120,7 +120,7 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
                "direction": "LONG", "entry": "等待回抽到区间上沿"}
     key = uuid4()
     saved = put(client, f"/plans/{plan}", initial, key)
-    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.1"
+    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.2"
     id = create(client, plan_id=plan, plan_version=1)
     revision = initial | {"expected_version": 1, "entry": "次日版本"}
     assert put(client, f"/plans/{plan}", revision).json()["version"] == 2

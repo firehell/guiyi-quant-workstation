@@ -17,20 +17,16 @@ from app.api.simulation_center import router as simulation_center_router
 from app.api.statistics_research import router as statistics_research_router
 from app.api.trade_journal import router as trade_journal_router
 from app.api.market import router as market_router
-from app.api.market_newow import router as market_newow_router
+from app.api.market_newow import indicator_router as market_newow_router
 from app.api.newow_backtests import router as newow_backtests_router
 from app.api.backtest_center import router as backtest_center_router
 from app.api.workstation_settings import api_lifespan
 from app.api.backtest_experiments import router as backtest_experiments_router
-from app.api.market_messages import router as market_messages_router
-from app.api.market_subing_reference import router as market_subing_reference_router
 from app.api.market_live import router as market_live_router
 from app.api.runtime import router as runtime_router
-from app.api.reference_trading import router as reference_trading_router
 from app.api.subing_model import router as subing_model_router
 from app.api.subing_portfolio import router as subing_portfolio_router
 from app.middleware.request_timing import RequestTimingMiddleware
-from app.services.newow_reference_mode import market_reference_receipts_only
 from app.market_data.market_foundation_scope import formal_tick_requested, require_formal_tick_socket
 from app.version import APP_VERSION
 
@@ -67,7 +63,7 @@ async def unavailable_service_root(_request, _error):
 
 if formal_tick_requested():
     from app.api.market_live import MarketDisplayRuntime
-    from app.db.session import SessionLocal, engine
+    from app.db.session import engine
     from app.market_data.composition import canonical_root, open_market_home_live_service, open_market_read_service
     from app.redis_connections import get_async_redis_connection
 
@@ -78,7 +74,7 @@ if formal_tick_requested():
         open_market_read_service, get_async_redis_connection, open_market_home_live_service,
         verify_socket_binding,
     )
-    app.state.market_foundation_reference_sessions = SessionLocal
+    app.state.formal_market_data = True
 
 
 app.add_middleware(RequestTimingMiddleware)
@@ -93,22 +89,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.middleware("http")
-async def isolate_legacy_newow_calculation(request, call_next):
-    path = request.url.path.rstrip("/")
-    prefix = "/api/v1/market/newow/"
-    verified_read_paths = {
-        prefix + "product-capabilities",
-        prefix + "home-projection",
-        prefix + "historical-chart",
-        prefix + "archived-indicators",
-        prefix + "ai-analysis",
-    }
-    if market_reference_receipts_only() and path.startswith(prefix) and path not in verified_read_paths:
-        return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
-    return await call_next(request)
-
-
 # Market 和 Runtime 运维面
 app.include_router(simulation_center_router)
 app.include_router(trade_journal_router)
@@ -118,11 +98,8 @@ app.include_router(market_newow_router)
 app.include_router(backtest_center_router)
 app.include_router(newow_backtests_router)
 app.include_router(backtest_experiments_router)
-app.include_router(market_messages_router)
-app.include_router(market_subing_reference_router)
 app.include_router(market_live_router)
 app.include_router(runtime_router)
-app.include_router(reference_trading_router)
 app.include_router(subing_model_router)
 app.include_router(subing_portfolio_router)
 

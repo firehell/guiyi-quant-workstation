@@ -60,7 +60,6 @@ export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDe
   const recompute = query.newow_source === 'canonical-recompute'
   if ((query.newow_source !== undefined && (!isNewow || (!recompute && query.newow_source !== 'after-market')
       || query.newow_test !== undefined || query.home_context !== undefined))
-    || (recompute && query.series_kind !== undefined && query.series_kind !== 'actual_dominant')
     || (query.trading_day !== undefined && (!recompute || !isRecordingTradingDay(query.trading_day)
       || query.trading_day > newowRecordingWindow().through))
     || (query.source_revision !== undefined && (!recompute || !query.trading_day
@@ -107,6 +106,30 @@ export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDe
     result.identity.homeContext=context
   }
   return applyNewowOptions(result, query)
+}
+
+/** Public chart routes retain the market window from older bookmarks. */
+export function retiredMarketChartQuery<T extends Record<string, unknown>>(query: T): T {
+  const next = { ...query } as Record<string, unknown>
+  if (next.view === 'trend') next.view = 'newow'
+  if (next.view === 'htdy' || next.view === 'subing') next.view = 'free'
+  if (next.overlay === 'htdy') delete next.overlay
+  for (const name of Object.keys(next)) {
+    if (name.startsWith('ref_') || ['strategy', 'newow_mode', 'newow_test', 'home_context', 'subing_alerts'].includes(name)) delete next[name]
+  }
+  if (query.ref_trade !== undefined) delete next.focus_bar_end
+  if (next.view !== 'newow' || next.newow_source === 'after-market') delete next.newow_source
+  return next as T
+}
+
+export function activeMarketDetailRoute(query: Record<string, unknown>): MarketDetailRouteResult {
+  const result = parseMarketDetailRoute(retiredMarketChartQuery(query))
+  if (result.kind === 'valid') delete result.identity.strategy
+  return result
+}
+
+export function serializeActiveMarketDetailIdentity(identity: MarketDetailIdentity) {
+  return retiredMarketChartQuery(serializeMarketDetailIdentity(identity))
 }
 
 function applyNewowOptions(result: MarketDetailRouteResult, query: Record<string, unknown>): MarketDetailRouteResult {

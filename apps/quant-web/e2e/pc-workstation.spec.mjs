@@ -150,7 +150,7 @@ test('free chart toggles overlays without rewriting candles or MACD and can reop
   await page.getByRole('button', { name: /BOLL/ }).click()
   expect(await writes()).toEqual(before)
 
-  const toggle = page.getByRole('button', { name: '品种列表 W', exact: true })
+  const toggle = page.getByRole('button', { name: '品种 W', exact: true })
   const close = page.getByRole('button', { name: '收起侧栏', exact: true })
   await close.click()
   await expect(close).toHaveCount(0)
@@ -170,7 +170,7 @@ test('Free chart shrinks when either sidebar is reopened', async ({ page }) => {
   const chart = page.locator('.desk-plot .tv-lightweight-charts')
   const sidebar = page.locator('.desk-columns aside')
   const close = page.getByRole('button', { name: '收起侧栏', exact: true })
-  for (const label of ['品种列表 W', '指标库 I']) {
+  for (const label of ['品种 W', '指标 I']) {
     await close.click()
     await expect(sidebar).toHaveCount(0)
     const fullWidth = (await page.locator('.desk-plot').boundingBox()).width
@@ -247,14 +247,16 @@ test('operations separates SimNow and Paper and restores the watchlist from the 
   await expect(strip.getByRole('button', { name: /JM2601/ }).first()).toBeVisible()
   await strip.getByRole('button', { name: '全部', exact: true }).click()
   await search.fill('螺纹')
-  await expect(strip.getByRole('button', { name: /RB2601\s*螺纹钢/ })).toBeVisible()
+  await expect(strip.getByRole('row', { name: /螺纹钢 RB2601/ })).toBeVisible()
   await strip.getByRole('button', { name: '关注 RB2601' }).click()
   await page.reload()
   await page.getByRole('button', { name: '合约列表', exact: true }).click()
   await strip.getByRole('button', { name: '重点关注', exact: true }).click()
-  await expect(strip.getByRole('button', { name: /RB2601\s*螺纹钢/ })).toBeVisible()
+  await expect(strip.getByRole('row', { name: /螺纹钢 RB2601/ })).toBeVisible()
   await strip.getByRole('button', { name: '取消关注 RB2601' }).click()
   await expect(strip.getByText('尚未添加关注合约')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(strip).not.toBeVisible()
   fixture.setStale()
   await page.getByRole('link', { name: '运行总览', exact: true }).click()
   await page.getByRole('link', { name: '账户概览', exact: true }).click()

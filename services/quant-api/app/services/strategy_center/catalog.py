@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,11 +23,11 @@ class Strategy:
 CATALOG = MappingProxyType({
     item.strategy_id: item
     for item in (
-        Strategy("newow_trend", "newow", "趋势", "BASE", "trend", "趋势参考动作与参考交易"),
-        Strategy("newow_oscillation", "newow", "震荡", "BASE", "oscillation", "震荡参考动作与参考交易"),
-        Strategy("newow_main_rise", "newow", "主升浪", "BASE", "main_rise", "主升浪参考动作与参考交易"),
+        Strategy("newow_trend", "newow", "趋势", "BASE", "trend", "趋势参考动作与参考交易", lifecycle="RETIRED"),
+        Strategy("newow_oscillation", "newow", "震荡", "BASE", "oscillation", "震荡参考动作与参考交易", lifecycle="RETIRED"),
+        Strategy("newow_main_rise", "newow", "主升浪", "BASE", "main_rise", "主升浪参考动作与参考交易", lifecycle="RETIRED"),
         Strategy("newow_dual_fusion", "newow", "双策略融合", "COMPOSITE", "dual_fusion",
-                 "组合趋势与震荡的领域结果", ("newow_trend", "newow_oscillation")),
+                 "组合趋势与震荡的领域结果", ("newow_trend", "newow_oscillation"), lifecycle="RETIRED"),
         Strategy("htdy_60m", "htdy", "火天大有 60m", "DOMAIN_STRATEGY", "htdy",
                  "60m 原始观察与 SimNow 验证"),
         Strategy("subing_portfolio_16", "subing", "苏冰共享 Paper 组合", "PORTFOLIO", "portfolio",

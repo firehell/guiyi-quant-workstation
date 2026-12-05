@@ -7,14 +7,12 @@ const route = useRoute()
 const selected = computed(() => {
   if (route.name === 'market-chart') return 'chart'
   if (route.query.panel === 'scan') return 'scan'
-  if (route.query.panel === 'messages' || (!route.query.panel && route.query.tab === 'messages')) return 'messages'
   return 'overview'
 })
 const destinations = [
   { id: 'overview', label: '行情总览', to: '/market' },
   { id: 'chart', label: '图表工作台', to: '/market/chart' },
   { id: 'scan', label: '市场扫描', to: '/market?panel=scan' },
-  { id: 'messages', label: '消息与信号', to: '/market?panel=messages' },
 ]
 </script>
 

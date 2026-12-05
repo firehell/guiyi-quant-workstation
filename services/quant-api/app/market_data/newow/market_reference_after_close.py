@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from argparse import ArgumentParser
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 import json
@@ -16,13 +15,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.readonly import readonly_transaction
 from app.market_data.after_market_history import _bytes, publish_history
-from app.market_data.market_archive import (
-    MarketArchiveReceipt, RECEIPT_DIRECTORY, archive_receipt, read_archive_receipt,
-    reference_catalog_revision, require_isolated_archive,
-)
+from app.market_data.market_archive import MarketArchiveReceipt, reference_catalog_revision
 from app.reference_trading.historical_refresh import build_historical_refresh, canonical_newow_history_identity
 from app.reference_trading.recording_scope import FREQUENCIES, STRATEGIES
-from app.services.newow_reference_mode import market_foundation_isolated
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -317,12 +312,11 @@ def deferred_reference_receipt(release_root: Path) -> str | None:
 
 
 def serve_formal_receipts(ownership, *, stop_requested):
-    """Serve formal Canonical publications and four independent indicator panes."""
+    """Maintain only the four independent indicator panes from Market receipts."""
     from collections import deque
     from itertools import product as combinations
     from time import sleep
 
-    from app.compute_runtime.formal_publications import FormalCanonicalPublications
     from app.db.session import SessionLocal, engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
@@ -332,15 +326,12 @@ def serve_formal_receipts(ownership, *, stop_requested):
     from app.redis_connections import get_redis_connection
     from redis.exceptions import RedisError
 
-    from app.core.env import PROJECT_ROOT
-
     canonical = canonical_root()
     products = set(load_operational_products())
-    deferred_receipt = deferred_reference_receipt(PROJECT_ROOT)
     current_receipt = None
     pending = deque()
     unavailable = 0
-    owner_state = {"reference_receipts": REFERENCE_CALCULATION_PAUSED}
+    owner_state = {"reference_retired": True, "reference_receipts": REFERENCE_CALCULATION_PAUSED}
 
     def stopping():
         return stop_requested() or ownership.should_drain()
@@ -357,14 +348,13 @@ def serve_formal_receipts(ownership, *, stop_requested):
             heartbeat_at = monotonic()
         return False
 
-    with (get_redis_connection() as redis,
-          FormalCanonicalPublications(engine, canonical, now=lambda: datetime.now(UTC)) as compute):
+    with get_redis_connection() as redis:
         while not check_owner():
             try:
                 require_formal_tick_binding(redis, engine.url, canonical)
                 root = formal_archive_root()
                 active_receipt = current_retained_receipt(root, now=datetime.now(UTC))
-                compute_receipt = _current_scope_receipt(active_receipt, products)
+                market_receipt = _current_scope_receipt(active_receipt, products)
                 receipt = admit_indicator_receipt(active_receipt, products)
                 identity = None if receipt is None else receipt.identity
                 if identity != current_receipt:
@@ -372,17 +362,16 @@ def serve_formal_receipts(ownership, *, stop_requested):
                     pending = deque((symbol, frequency, 0) for symbol, frequency in combinations(
                         sorted(receipt.revisions), FREQUENCIES)) if receipt else deque()
                     unavailable = 0
-                owner_state = {"reference_receipts": REFERENCE_CALCULATION_PAUSED,
-                               "market_archive_receipt": None if compute_receipt is None else compute_receipt.identity,
-                               "indicator_archive_receipt": identity, "canonical_compute": "calculating",
-                               "indicator_archive": "calculating" if pending else "waiting_archive"}
-                compute_status = "deferred_previous_archive"
-                if compute_receipt is None or compute_receipt.identity != deferred_receipt:
-                    try:
-                        compute_status = compute.poll(root, compute_receipt, stop_requested=check_owner)
-                    except (OSError, ValueError, RuntimeError, SQLAlchemyError):
-                        compute_status = "pending"
-                owner_state["canonical_compute"] = compute_status
+                indicator_status = ("waiting_archive" if receipt is None else "calculating" if pending else
+                                    "partial" if unavailable else "current")
+                owner_state = {
+                    "reference_retired": True,
+                    "reference_receipts": REFERENCE_CALCULATION_PAUSED,
+                    "market_archive_receipt": None if market_receipt is None else market_receipt.identity,
+                    "indicator_archive_receipt": identity,
+                    "indicator_archive": indicator_status,
+                    "indicator_archive_unavailable": unavailable,
+                }
                 if stopping():
                     break
                 ownership.mark_ready(owner_state)
@@ -413,55 +402,10 @@ def serve_formal_receipts(ownership, *, stop_requested):
                 ownership.mark_ready(owner_state)
                 heartbeat_at = monotonic()
             except (OSError, ValueError, RedisError, SQLAlchemyError):
-                ownership.mark_not_ready({"reference_receipts": "unavailable",
-                                          "failure_code": "MARKET_REFERENCE_RECEIPT_UNAVAILABLE"})
+                ownership.mark_not_ready({"reference_retired": True, "reference_receipts": REFERENCE_CALCULATION_PAUSED,
+                                          "indicator_archive": "unavailable",
+                                          "failure_code": "MARKET_INDICATOR_ARCHIVE_UNAVAILABLE"})
             for _ in range(1 if pending else 5):
                 if stopping():
                     return
                 sleep(1)
-
-
-def main() -> None:
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--receipt", help="Exact Market archive receipt SHA-256; defaults to current status")
-    arguments = parser.parse_args()
-    if arguments.receipt is not None and not re.fullmatch(r"[0-9a-f]{64}", arguments.receipt):
-        raise SystemExit("MARKET_ARCHIVE_RECEIPT_INVALID")
-    from app.market_data.market_foundation_scope import formal_tick_requested
-
-    if formal_tick_requested():
-        raise SystemExit("MARKET_REFERENCE_CALCULATION_RETIRED")
-    if not market_foundation_isolated():
-        raise SystemExit("MARKET_FOUNDATION_ISOLATION_REQUIRED")
-    from app.db.session import SessionLocal, engine
-    from app.market_data.composition import canonical_root
-    from app.redis_connections import REDIS_URL
-    from app.market_data.after_market import _load_status
-    from app.market_data.market_archive import retain_archive_receipt
-
-    try:
-        root = canonical_root()
-        sandbox = require_isolated_archive(engine.url, REDIS_URL, root)
-        now = datetime.now(UTC)
-        identity = arguments.receipt
-        if identity is None:
-            status_path = sandbox / "after-market-status.json"
-            current = archive_receipt(_load_status(status_path), now=now)
-            if current is None:
-                raise ValueError("MARKET_ARCHIVE_RECEIPT_INVALID")
-            retain_archive_receipt(status_path, now=now)
-            identity = current.identity
-        receipt = read_archive_receipt(sandbox / RECEIPT_DIRECTORY / f"{identity}.json", now=now)
-        result = run_receipt(sandbox, receipt, session_factory=SessionLocal, canonical_root=root)
-    except (OSError, RuntimeError, ValueError, SQLAlchemyError) as error:
-        code = str(error)
-        if not re.fullmatch(r"MARKET_[A-Z_]{1,64}", code):
-            code = "MARKET_REFERENCE_UNAVAILABLE"
-        raise SystemExit(code) from None
-    print(json.dumps(result, sort_keys=True))
-    if result["status"] in {"pending", "no_routes"} or result.get("sections", {}).get("status") == "pending":
-        raise SystemExit(1)
-
-
-if __name__ == "__main__":
-    main()

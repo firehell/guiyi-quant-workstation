@@ -1,84 +1,47 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-
 import { parse } from '@vue/compiler-sfc'
 
 const componentUrl = new URL('../src/pages/market/MarketDetailPage.vue', import.meta.url)
-const newowWorkspaceUrl = new URL('../src/components/market/detail/newow/NewowProductWorkspace.vue', import.meta.url)
 const mainLayoutUrl = new URL('../src/layouts/MainLayout.vue', import.meta.url)
-
 function page() {
   const source = readFileSync(componentUrl, 'utf8')
   const parsed = parse(source, { filename: componentUrl.pathname })
-  assert.deepEqual(parsed.errors, [], 'MarketDetailPage must remain a valid Vue SFC')
+  assert.deepEqual(parsed.errors, [])
   assert.ok(parsed.descriptor.scriptSetup)
   assert.ok(parsed.descriptor.template)
   return { source, template: parsed.descriptor.template.content }
 }
 
-test('activates generic facts and mounts Newow in the unified workspace', () => {
+test('mounts ordinary and Newow indicator charts in the shared workspace', () => {
   const { source, template } = page()
-
-  assert.doesNotMatch(source, /import TrendDetailWorkspace/)
-  assert.match(source, /\['newow',\s*'free',\s*'htdy'\]\.includes\(explicitIdentity\.value\?\.view/)
-  assert.match(source, /\['newow',\s*'free',\s*'htdy'\]\.includes\(result\.identity\.view/)
-  assert.match(source, /identity\.strategy \?\? ''/)
-  assert.match(template, /:identity="routeResult\.identity"/)
-  assert.match(template, /:header="header"/)
-  assert.match(template, /:bars="controller\.bars\.value"/)
-  assert.match(template, /<HtdyDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'htdy' && header"/)
-  assert.doesNotMatch(template, /<SubingDetailWorkspace/)
-  assert.match(source, /import NewowProductWorkspace/)
-  assert.match(template, /<NewowProductWorkspace\s+v-else-if="routeResult\.identity\.view === 'newow' && newowCapabilities\.capabilities\.value && newowFrequencyOpen"/)
-  assert.match(template, /:capabilities="newowCapabilities\.capabilities\.value"/)
-  assert.match(template, /切换到已开放日线/)
-  assert.match(template, /<FreeChartWorkspace\s+v-else-if="routeResult\.identity\.view === 'free' && header"/)
-  assert.doesNotMatch(template, /<HtdyDetailWorkspace\s+v-else(?:\s|>)/)
-  assert.doesNotMatch(template, /TrendDetailWorkspace/)
-})
-
-test('opens history only for available Newow reference data', () => {
-  const { source, template } = page()
-
-  assert.match(source, /newowWorkspace\.value\?\.openHistory\(\)/)
-  assert.doesNotMatch(source, /hasTrendHistory|trendWorkspace/)
-  assert.match(template, /canOpenHistory:/)
-  assert.match(template, /newowCapabilities\.isSectionOpen\('reference'\)/)
-  assert.match(template, /history-label="参考记录"/)
-  assert.doesNotMatch(template, /预警记录/)
-})
-
-test('keeps Free and HTDY as explicit adapters inside the stable workspace slot', () => {
-  const { template } = page()
-
-  assert.match(template, /<NewowProductWorkspace\s+v-else-if="routeResult\.identity\.view === 'newow' && newowCapabilities\.capabilities\.value && newowFrequencyOpen"/)
-  assert.match(template, /<FreeChartWorkspace\s+v-else-if="routeResult\.identity\.view === 'free' && header"/)
-  assert.match(template, /<HtdyDetailWorkspace\s+v-else-if="routeResult\.identity\.view === 'htdy' && header"/)
-  assert.doesNotMatch(template, /<SubingDetailWorkspace/)
+  assert.match(template, /<MarketKlineStage/)
+  assert.match(template, /<FreeChartWorkspace/)
+  assert.match(template, /:workstation-panes="supportedPanes \? workstationPanes : \[\]"/)
+  assert.doesNotMatch(source, /NewowProductWorkspace|HtdyDetailWorkspace|ArchivedTradeLocation|NewowMarketReferencePanel/)
+  assert.doesNotMatch(source, /useNewowHistoricalChart|useHistoricalStatus|referenceTrading/)
   assert.equal((template.match(/data-detail-section="workspace-slot"/g) ?? []).length, 1)
 })
 
-test('canonicalizes omitted routes without presenting the retired workspace', () => {
+test('history selection uses the Canonical snapshot and can fall back to ordinary dated candles', () => {
+  const { source, template } = page()
+  assert.match(source, /indicators\.snapshot\.value\?\.bars \?\? fallbackBars\.value/)
+  assert.match(source, /getMarketBarsPage\(JSON.parse\(query\)/)
+  assert.match(source, /!candidatePreview\.enabled && !pinnedChart\.value/)
+  assert.match(template, /type="date" aria-label="历史交易日"/)
+  assert.match(template, /返回最新图表/)
+  assert.match(template, /盘后归档副图/)
+})
+
+test('canonicalizes omitted routes and keeps the shared detail canvas mounted', () => {
   const { source, template } = page()
   assert.match(source, /route\.query\.view === undefined/)
   assert.match(template, /data-testid="market-detail-migration-notice"/)
-  assert.doesNotMatch(template, /routeResult\.identity\.view === 'trend'/)
-})
-
-test('keeps navigation and one workspace slot mounted while source data changes locally', () => {
-  const { source, template } = page()
   assert.match(template, /<main class="market-detail-page workstation-market"/)
-  assert.doesNotMatch(template, /'newow-detail-light': isNewowView/)
-  assert.match(template, /<MarketDetailQuoteHeader[^>]+:unified="isWorkspacePreview"/)
-  assert.match(template, /<MarketDetailQuoteHeader[^>]+:newow="true"/)
-  assert.doesNotMatch(source, /\.newow-detail-light/)
-  assert.match(template, /<MarketDetailViewNav[\s\S]+<section\s+class="market-detail-page__workspace"/)
-  assert.match(template, /data-detail-section="workspace-slot"/)
-  assert.match(template, /:data-active-view="routeResult\.identity\.view"/)
-  assert.match(template, /:aria-busy="controller\.state\.value\.loading"/)
-  assert.match(template, /<p\s+v-if="controller\.state\.value\.loading && routeResult\.identity\.view !== 'newow'"[\s\S]+正在加载当前图表/)
-  assert.doesNotMatch(template, /<p v-if="controller\.state\.value\.loading" class="market-detail-page__loading"[\s\S]+<MarketDetailViewNav/)
+  assert.match(template, /<MarketDetailQuoteHeader[^>]+unified newow/)
+  assert.match(template, /<MarketDetailViewNav[\s\S]+<section class="market-detail-page__workspace"/)
+  assert.doesNotMatch(template, /routeResult\.identity\.view === 'trend'/)
 })
 
 test('gives every market detail route the same full-width layout canvas', () => {
@@ -86,32 +49,4 @@ test('gives every market detail route the same full-width layout canvas', () => 
   assert.match(source, /class="ws-content"/)
   assert.match(source, /<RouterView v-else v-slot="\{ Component \}">/)
   assert.doesNotMatch(source, /content--newow-detail|route\.query\.view === 'newow'/)
-})
-
-test('accepted Newow chart defers reference research until visible', () => {
-  const workspace = readFileSync(newowWorkspaceUrl, 'utf8')
-
-  assert.match(workspace, /loadFirstScreenResearch/)
-  assert.match(workspace, /useNewowReferenceParts\(chartResponse, referenceVisible, dualMode\)/)
-  assert.match(workspace, /sectionOpen\('explanation'\)/)
-  assert.match(workspace, /IntersectionObserver/)
-  assert.match(workspace, /if \(referenceVisible\.value\) loadReferenceOnce\(\)/)
-  assert.match(workspace, /<NewowReferencePartsPanel/)
-  assert.equal((workspace.match(/<NewowExplanationPanel/g) ?? []).length, 1)
-  assert.doesNotMatch(workspace, /detailsOpen|newow-details/)
-  assert.match(workspace, /<MarketDetailUnavailable v-if="chartResponse === null/)
-})
-
-test('historical Newow mode binds the independent quote to its trusted cutoff', () => {
-  const { source, template } = page()
-  const workspace = readFileSync(newowWorkspaceUrl, 'utf8')
-  assert.match(source, /const newowHistoricalAsOf = ref<string \| null>\(null\)/)
-  assert.match(template, /MarketDetailQuoteHeader v-if="header"/)
-  assert.match(source, /snapshotBefore: computed\(\(\) => newowHistoricalAsOf\.value\)/)
-  assert.match(template, /@snapshot-mode="newowHistoricalAsOf = \$event"/)
-  assert.doesNotMatch(workspace, /查看最近可用历史快照|newow-product-workspace__read-state/)
-  assert.match(workspace, /重试加载/)
-  assert.match(workspace, /v-else-if="loader.dailyLoading.value"/)
-  assert.match(workspace, /当前显示截至/)
-  assert.match(workspace, /返回当前/)
 })

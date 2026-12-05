@@ -114,6 +114,7 @@ from app.api.newow_presentation import (
 )
 
 router = APIRouter(prefix="/api/v1/market/newow", tags=["market"])
+indicator_router = APIRouter(prefix=router.prefix, tags=["market"])
 
 _PRODUCT_CACHE = SnapshotCache()
 _INTRADAY_HISTORY_CACHE = SnapshotCache(max_bytes=512 * 1024 * 1024, max_entry_bytes=256 * 1024 * 1024)
@@ -517,7 +518,7 @@ def _build_weekly_resolver(
     )
 
 
-@router.get("/archived-indicators")
+@indicator_router.get("/archived-indicators")
 def archived_indicators(request: Request, product: str, frequency: ProductFrequency):
     """Read only the four indicator panes archived from a verified Market receipt."""
     from app.market_data.market_archive import formal_archive_root
@@ -545,25 +546,22 @@ def archived_indicators(request: Request, product: str, frequency: ProductFreque
         raise HTTPException(503, detail={"code": "NEWOW_INDICATOR_ARCHIVE_UNAVAILABLE"}) from None
 
 
-@router.get("/historical-chart")
-def workstation_historical_chart(
-    request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-    trading_day: date | None = None, section: Literal["chart", "status"] = "chart", session: Session = Depends(get_db),
+@indicator_router.get("/indicators")
+def workstation_indicators(
+    request: Request, product: str, frequency: ProductFrequency,
+    trading_day: date | None = None, session: Session = Depends(get_db),
 ):
-    """User-selected historical study with a single completed Canonical input for every pane."""
+    """Read one completed Canonical window and its four display indicators."""
     from app.db.readonly import readonly_transaction
-    from app.market_data.market_foundation_scope import formal_tick_requested
-    from app.market_data.newow.workstation_history import historical_chart
+    from app.market_data.newow.workstation_history import indicator_window
     from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
     from app.services.newow_reference_mode import after_market_only
 
     if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
         raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
-    if not formal_tick_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
-        raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]
-    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
+    if len(keys) != len(set(keys)) or set(keys) - {"product", "frequency", "trading_day"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
     product = _normalize_public_product(product)
     deadline = monotonic() + 90
@@ -574,10 +572,9 @@ def workstation_historical_chart(
     try:
         assert_not_retired(product)
         _enforce_product_frequency(request, product, frequency.value)
-        _require_strategy_frequency(request, strategy.value, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
-            return historical_chart(session, product, strategy, frequency, trading_day,
-                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
+            return indicator_window(session, product, frequency, trading_day,
+                                    now=datetime.now(UTC), cancelled=cancelled, include_bars=True)
     except HTTPException:
         raise
     except ProductRetiredError:

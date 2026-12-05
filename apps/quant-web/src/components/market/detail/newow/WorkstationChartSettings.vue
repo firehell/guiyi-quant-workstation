@@ -3,15 +3,11 @@ import { computed, ref } from 'vue'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
 import { strokeOptions, type Stroke, type StrokeId, PANE_HEIGHTS, paneOptions, workstationOverlays, type PaneId, type PaneSpec, type WorkstationLayers, type WorkstationOverlay } from '@/utils/workstationChartPanes'
 const layers = defineModel<WorkstationLayers>({ required: true })
-const props = defineProps<{ strategy?: string }>()
 const styleChoice = ref<StrokeId>('ema_10')
 const styles = computed(() => strokeOptions.filter(([id]) => {
   if (id.startsWith('ema_')) return layers.value.overlays.includes(id as WorkstationOverlay)
   if (id.startsWith('boll_')) return layers.value.overlays.includes('boll')
-  if (id.startsWith('macd_')) return layers.value.panes.some(p => p.id === 'macd')
-  if (props.strategy === 'trend') return id === 'a' || id === 'b'
-  if (props.strategy === 'oscillation') return id === 'upper' || id === 'lower'
-  return props.strategy === 'main_rise' && id.startsWith('ma')
+  return false
 }))
 const stroke = computed(() => styles.value.find(([id]) => id === styleChoice.value) ?? styles.value[0])
 function styleLine(change: Stroke) {

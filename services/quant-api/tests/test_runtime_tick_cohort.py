@@ -248,7 +248,8 @@ def test_new_cohort_requires_pause_proof_from_same_archive_receipt(prepared, mon
             return {"service": binding.service}
 
     plan["tick"]["frontier"] = {"reference_receipt": "b" * 64}
-    reference = {"reference_receipts": tick.REFERENCE_CALCULATION_PAUSED, "market_archive_receipt": "b" * 64}
+    reference = {"reference_retired": True, "reference_receipts": tick.REFERENCE_CALCULATION_PAUSED,
+                 "market_archive_receipt": "b" * 64}
     monkeypatch.setattr(tick, "read_service_state", lambda *_a, **_k: {"proof": reference})
     readback = tick.TickCohortHost.consumers_ready(BoundHost(), plan, None)
     assert readback["reference-worker"]["legacy_reference"] == tick.REFERENCE_CALCULATION_PAUSED
@@ -257,7 +258,7 @@ def test_new_cohort_requires_pause_proof_from_same_archive_receipt(prepared, mon
         tick.TickCohortHost.consumers_ready(BoundHost(), plan, None)
 
 
-def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monkeypatch):
+def test_formal_worker_publishes_only_independent_panes(tmp_path, monkeypatch):
     from contextlib import nullcontext
     from app import redis_connections
     from app.compute_runtime import formal_publications
@@ -266,14 +267,9 @@ def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monk
     from app.market_data.newow import indicator_archive
 
     receipt = SimpleNamespace(identity="a" * 64, revisions=dict.fromkeys(load_operational_products()))
-    actual = []
     published = []
-    def poll(root, witnessed, *, stop_requested):
-        assert root == tmp_path and witnessed is receipt and not stop_requested()
-        actual.append(witnessed)
-        return "current"
     monkeypatch.setattr(formal_publications, "FormalCanonicalPublications",
-                        lambda *_a, **_k: nullcontext(SimpleNamespace(poll=poll)))
+                        lambda *_a, **_k: pytest.fail("Research indicators ran in the archive Worker"))
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: nullcontext(None))
     monkeypatch.setattr(market_foundation_scope, "require_formal_tick_binding", lambda *_: None)
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: tmp_path)
@@ -289,11 +285,10 @@ def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monk
     owner = SimpleNamespace(assert_owned=lambda: None, should_drain=lambda: False,
                             mark_ready=lambda proof: published.append(dict(proof)), mark_not_ready=pytest.fail)
     reference.serve_formal_receipts(owner, stop_requested=lambda: len(published) == 2)
-    assert actual == [receipt]
     assert len(archived) == 1
     assert all(proof["reference_receipts"] == tick.REFERENCE_CALCULATION_PAUSED
                and proof["market_archive_receipt"] == receipt.identity
-               and proof["canonical_compute"] == "current"
+               and proof["reference_retired"] is True and "canonical_compute" not in proof
                and proof["indicator_archive_receipt"] == receipt.identity
                and proof["indicator_archive"] == "calculating" for proof in published)
     assert published[-1]["indicator_archive_unavailable"] == 0

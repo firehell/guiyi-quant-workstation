@@ -25,71 +25,22 @@ function nodeOperations() {
   }
 }
 
-test('every detail view uses the same frequency labels and exact supported choices in navigation', async () => {
+test('switching to the indicator chart preserves the physical contract and ordinary one-minute candles', async () => {
   const Nav = (await import(await compileCurveComponent(new URL('../src/components/market/detail/MarketDetailViewNav.vue', import.meta.url)))).default
-  for (const view of ['newow', 'free', 'htdy'] as const) {
-    const root = element('root'), selected: any[] = []
-    const identity = { view, symbol:'jm', strategy:'trend', seriesKind:'actual_dominant', frequency:'1d' }
-    const restore = { newow:{ strategy:'trend', frequency:'1d' }, free:{ seriesKind:'actual_dominant',frequency:'15m'},htdy:{ seriesKind:'actual_dominant',frequency:'15m'} }
-    const app = createRenderer(nodeOperations()).createApp({ render: () => h(Nav, {identity,restore,seriesKinds:['actual_dominant','continuous'],newowFrequencies:['60m','1d','1w'],onSelect:(value:any)=>selected.push(value)}) })
-    app.mount(root)
-    const strategyGroup = findNode(root, n => n.props['aria-label'] === '牛哇策略')
-    assert.equal(Boolean(strategyGroup), view === 'newow', 'strategy selection is exclusive to the Newow view')
-    if (strategyGroup) assert.ok(findNodes(strategyGroup, n => n.type === 'button').some(n => nodeText(n) === '趋势策略'))
-    assert.equal(findNodes(root,n=>n.type==='button'&&nodeText(n)==='主连').length,0)
-    const controls = findNode(root, n=>n.props['aria-label']==='周期')!
-    assert.ok(controls, view)
-    const labels = findNodes(controls,n=>n.type==='button').map(nodeText)
-    assert.ok(labels.includes('日线')); assert.ok(labels.includes('周线'))
-    assert.equal(labels.includes('日K'),false)
-    if (view==='htdy') assert.equal(labels.includes('1分钟'), false)
-    if (view==='free') assert.equal(labels.includes('1分钟'), true)
-    assert.ok(nodeText(root).includes('目标价:'))
-    assert.ok(nodeText(root).includes('吸筹价:'))
-    if (view==='newow') assert.deepEqual(labels,['60分钟','日线','周线'])
-    const week = findNode(controls,n=>n.type==='button'&&nodeText(n)==='周线')!
-    ;(week.props.onClick as Function)()
-    assert.equal(selected.at(-1).frequency,'1w')
-    assert.equal(selected.at(-1).symbol,'jm')
-    app.unmount()
-  }
-})
-
-test('Newow navigation restores frequency choices whenever the workspace does not own them', async () => {
-  const Nav = (await import(await compileCurveComponent(new URL('../src/components/market/detail/MarketDetailViewNav.vue', import.meta.url)))).default
-  const inWorkspace = ref(true), view = ref('newow'), selected: any[] = [], root = element('root')
+  const identity = ref({ view: 'free', symbol: 'jm', seriesKind: 'contract', contract: 'JM2601', frequency: '1m' })
+  const root = element('root')
   const app = createRenderer(nodeOperations()).createApp({ render: () => h(Nav, {
-    identity: { view:view.value, symbol:'jm', strategy:'trend', seriesKind:'actual_dominant', frequency:'1d' },
-    restore: { newow:{ strategy:'trend', frequency:'1d' } },
-    newowFrequencies:['60m','1d','1w'], seriesKinds:['actual_dominant'], frequencyInWorkspace:inWorkspace.value,
-    onSelect:(value:any)=>selected.push(value),
+    identity: identity.value, singleChart: true, onSelect: (value: typeof identity.value) => { identity.value = value },
   }) })
   app.mount(root)
-  const controls = () => findNode(root,n=>n.props['aria-label']==='周期')
-  assert.equal(controls(), undefined)
-  inWorkspace.value = false; await nextTick()
-  const hour = findNode(controls()!,n=>n.type==='button'&&nodeText(n)==='60分钟')!
-  ;(hour.props.onClick as Function)()
-  assert.equal(selected.at(-1).frequency,'60m')
-  assert.equal(selected.at(-1).symbol,'jm')
-  inWorkspace.value = true; view.value = 'free'; await nextTick()
-  assert.equal(controls(), undefined, 'workspace owns the only frequency controls')
-  inWorkspace.value = false; await nextTick()
-  assert.ok(controls(), 'fallback navigation retains controls without a workspace')
-  app.unmount()
-})
-
-
-test('changing analysis never replaces chart contract or unsupported one-minute frequency', async () => {
-  const Nav = (await import(await compileCurveComponent(new URL('../src/components/market/detail/MarketDetailViewNav.vue', import.meta.url)))).default
-  const identity = ref<any>({ view:'free', symbol:'jm', seriesKind:'contract', contract:'JM2601', frequency:'1m' })
-  const root = element('root'), selected: any[] = []
-  const app = createRenderer(nodeOperations()).createApp({ render: () => h(Nav, { identity:identity.value, restore:{newow:{strategy:'trend',frequency:'1d'},htdy:{seriesKind:'actual_dominant',frequency:'60m'},free:{seriesKind:'actual_dominant',frequency:'15m'}},newowFrequencies:['1d','1w'], onSelect:(value:any) => { selected.push(value); identity.value=value } }) })
-  app.mount(root)
-  for (const label of ['牛哇参考','震荡策略','双策略','火天大有','自由看盘']) {
-    const button = findNode(root,n=>n.type==='button'&&nodeText(n)===label)!
-    ;(button.props.onClick as Function)(); await nextTick()
-    assert.equal(selected.at(-1).frequency,'1m',label); assert.equal(selected.at(-1).contract,'JM2601',label); assert.equal(selected.at(-1).seriesKind,'contract',label)
+  assert.deepEqual(findNodes(root, n => n.props.role === 'tab').map(nodeText), ['自由看盘', '牛哇指标'])
+  for (const [view, label] of [['newow', '牛哇指标'], ['free', '自由看盘']]) {
+    const button = findNode(root, n => n.type === 'button' && nodeText(n) === label)!
+    ;(button.props.onClick as () => void)()
+    await nextTick()
+    assert.deepEqual(identity.value, { view, symbol: 'jm', seriesKind: 'contract', contract: 'JM2601', frequency: '1m' })
+    assert.equal(button.props['aria-selected'], true)
   }
+  assert.equal(findNode(root, n => n.props['aria-label'] === '周期'), undefined)
   app.unmount()
 })

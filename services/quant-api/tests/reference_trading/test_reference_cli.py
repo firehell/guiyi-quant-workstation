@@ -7,51 +7,22 @@ import json
 
 import pytest
 
-from app.guiyi_cli.main import _execution_is_readonly, _parse_error_is_readonly, build_parser, main
+from app.guiyi_cli.main import main
 from app.guiyi_cli.reference_commands import _read_json, run_reference_command, strict_json_loads
 from app.reference_trading.planning import plan_to_dict
 from tests.reference_trading.test_bootstrap import Reader, _plan
 
 
-def test_reference_domain_readonly_classification_covers_apply_and_parse_errors() -> None:
-    parser = build_parser()
-    plan = parser.parse_args(["reference", "plan", "--request", "request.json", "--output", "plan.json"])
-    dry_build = parser.parse_args([
-        "reference", "build", "--plan", "plan.json",
-        "--expected-plan-hash", "a" * 64,
-    ])
-    apply_build = parser.parse_args([
-        "reference", "build", "--plan", "plan.json",
-        "--expected-plan-hash", "a" * 64, "--apply",
-    ])
-
-    assert _execution_is_readonly(plan) is True
-    assert _execution_is_readonly(dry_build) is True
-    assert _execution_is_readonly(apply_build) is False
-    assert _parse_error_is_readonly(["reference", "advance", "--apply"]) is False
-    assert _parse_error_is_readonly(["reference", "resume"]) is True
-
-
-def test_reference_cli_dispatches_without_touching_data_domain_attributes() -> None:
-    calls = []
-
-    def runner(args):
-        calls.append((args.reference_command, args.apply))
-        return {"status": "dry_run", "readonly": True}
-
+@pytest.mark.parametrize("arguments", [
+    ["reference", "plan", "--request", "request.json", "--output", "plan.json"],
+    ["reference", "advance", "--plan", "plan.json", "--expected-plan-hash", "a" * 64, "--apply"],
+])
+def test_retired_reference_cli_is_rejected_before_dispatch(arguments):
     stdout = StringIO()
     stderr = StringIO()
-    code = main(
-        ["reference", "advance", "--plan", "plan.json", "--expected-plan-hash", "a" * 64],
-        reference_command_runner=runner,
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    assert code == 0
-    assert calls == [("advance", False)]
-    assert json.loads(stdout.getvalue())["status"] == "dry_run"
-    assert stderr.getvalue() == ""
+    assert main(arguments, stdout=stdout, stderr=stderr) == 2
+    assert json.loads(stderr.getvalue())["readonly"] is True
+    assert stdout.getvalue() == ""
 
 
 @pytest.mark.parametrize(
@@ -218,23 +189,3 @@ def test_build_apply_dispatches_to_execute_not_a_nonexistent_build_method(tmp_pa
 
     assert payload["status"] == "completed"
     assert calls == [(plan.plan_hash, plan.plan_hash)]
-
-
-def test_reference_execution_error_is_redacted_by_cli_boundary() -> None:
-    def runner(_args):
-        raise OSError("SENSITIVE_TEST_SENTINEL")
-
-    stdout = StringIO()
-    stderr = StringIO()
-    code = main(
-        ["reference", "advance", "--plan", "plan.json", "--expected-plan-hash", "a" * 64],
-        reference_command_runner=runner,
-        stdout=stdout,
-        stderr=stderr,
-    )
-
-    assert code == 1
-    payload = json.loads(stderr.getvalue())
-    assert payload["error"]["code"] == "CLI_INTERNAL_ERROR"
-    assert "SENSITIVE_TEST_SENTINEL" not in stderr.getvalue()
-    assert stdout.getvalue() == ""

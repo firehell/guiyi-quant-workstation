@@ -69,27 +69,16 @@ test('quote header names the comparison basis and limits status to quote availab
   assert.doesNotMatch(template, />\s*数据正常\s*</)
 })
 
-test('view navigation exposes the three analysis views and three Newow strategy choices and emits exact identities', () => {
+test('view navigation exposes ordinary candles and Newow indicators with a shared period toolbar', () => {
   const { source, template } = parsedComponent('MarketDetailViewNav')
-  for (const label of ['震荡', '趋势', '双策略', '火天大有', '自由看盘', '牛哇参考']) {
-    assert.match(source, new RegExp(label))
-  }
-  assert.match(source, /newowFrequencies/)
+  assert.match(source, /自由看盘/)
+  assert.match(source, /牛哇指标/)
   assert.match(source, /select:\s*\[identity:\s*MarketDetailIdentity\]/)
-  assert.match(template, /role="tablist" aria-label="分析选项"/)
-  assert.match(template, /v-if="showFrequencyControls"/)
-  assert.doesNotMatch(template, /aria-label="序列"|placeholder="例如 JM2601"/)
-  assert.match(template, /<DetailChartToolbar v-if="showFrequencyControls" :identity="identity"/)
+  assert.match(template, /role="tablist" aria-label="看盘视图"/)
+  assert.match(template, /:disabled="!singleChart"/)
+  assert.doesNotMatch(source, /牛哇策略|双策略|火天大有|页面比较/)
   const toolbar = parsedComponent('DetailChartToolbar')
   assert.match(toolbar.template, /role="group" aria-label="周期"/)
-  assert.doesNotMatch(template, /Newow策略|detail-view-nav__mobile/)
-  assert.match(template, /:disabled="minuteView"/)
-  assert.match(template, /:disabled="minuteView \|\| !singleChart"/)
-  const compare = template.match(/<button class="detail-view-nav__ai"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? ''
-  assert.match(compare, /:disabled="minuteView"/)
-  assert.match(compare, /@click="openAiAnalysis"/)
-  assert.match(compare, /查看页面参考比较的范围与开放状态/)
-  assert.match(compare, />页面比较<\/button>/)
 })
 
 test('facts and disclosures preserve the strict presentation contract', () => {

@@ -9,6 +9,8 @@ import re
 
 from guiyi_quant.newow.product_contracts import ProductFrequency
 
+from guiyi_quant.compute.owned import owned_indicator
+
 from app.db.readonly import readonly_transaction
 from app.market_data.after_market_history import _bytes, _digest, publish_history
 from app.market_data.after_market_limits import MAX_HISTORY_BYTES
@@ -82,9 +84,10 @@ def _read(root: Path, receipt: MarketArchiveReceipt, product: str, frequency: Pr
         if not isinstance(panes, dict) or set(panes) != _PANES:
             raise ValueError
         for component, pane in panes.items():
+            expected = owned_indicator(f"newow.{component}", frequency=frequency.value, use="web")
             if (not isinstance(pane, dict) or set(pane) != {"availability", "formula_version", "value"}
                     or not isinstance(pane["availability"], dict)
-                    or not isinstance(pane["formula_version"], str) or not pane["formula_version"]
+                    or pane["formula_version"] != expected.formula_version
                     or not isinstance(pane["value"], dict) or pane["value"].get("component") != component
                     or pane["value"].get("formula_version") != pane["formula_version"]):
                 raise ValueError

@@ -8,7 +8,7 @@ import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenanc
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { systemOperationsVersion, componentRows, healthLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
+import { systemOperationsVersion, componentRows, healthLabel, indicatorArchiveLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -22,11 +22,11 @@ const gaps = computed(() => marketGapGroups(health.value))
 const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
-const referenceStage = computed(() => health.value?.components.reference_worker?.receipt_stage)
+const indicatorArchive = computed(() => health.value?.components.reference_worker)
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
   api: 'Quant API', web: '工作台 Web', 'market-feed': 'Market Feed', live_market: '盘中行情 Runtime',
-  after_market: '盘后归档', reference_worker: '策略参考计算',
+  after_market: '盘后归档', reference_worker: '牛哇副图归档',
   late_provider_recovery: '延迟行情恢复', weekly_audit: '历史质量审计',
   'home-projection': '首页行情投影', 'log-rotate': '日志轮转',
 }
@@ -41,7 +41,7 @@ const diagnosticLabels: Record<string, string> = {
   market_feed_heartbeat_unavailable: '行情接收心跳不可读',
   market_feed_heartbeat_identity_mismatch: '行情接收心跳与部署身份不一致',
   market_feed_input_unavailable: '行情接收报告数据源不可用',
-  reference_owner_proof_stale: '策略参考计算心跳已过期',
+  reference_owner_proof_stale: '牛哇副图归档心跳已过期',
   after_market_run_missed: '应执行的盘后归档缺少完成记录',
 }
 const services = computed(() => {
@@ -145,7 +145,9 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
                   <th scope="row">{{ row.title }}</th>
                   <td>{{ row.process }}</td>
                   <td>{{ row.identity?.loaded_pid ?? '—' }}</td>
-                  <td :class="{ 'ws-attention': !!row.business && needsAttention(row.business), 'ws-good': row.business === 'ok' }">{{ row.id === 'reference_worker' && referenceStage === 'waiting_archive' ? '等待归档凭证' : row.business ? healthLabel(row.business) : '业务待核验' }}</td>
+                  <td :class="{ 'ws-attention': !!row.business && needsAttention(row.business), 'ws-good': row.business === 'ok' }">
+                    {{ row.id === 'reference_worker' ? indicatorArchiveLabel(indicatorArchive) : row.business ? healthLabel(row.business) : '业务待核验' }}
+                  </td>
                   <td>{{ formatBeijingInstant(row.heartbeatAt) }}</td>
                   <td>
                     <details class="service-detail">
@@ -186,7 +188,9 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <p class="ws-subtle">盘中观察与盘后归档各自读回。</p>
           <dl><dt>盘中行情 Runtime</dt><dd>{{ healthLabel(live?.status) }} · <RouterLink :to="{ name: 'system', hash: '#quality' }">查看实时覆盖</RouterLink></dd>
             <dt>盘后归档</dt><dd>{{ healthLabel(archive?.run_state) }} · <RouterLink :to="{ name: 'system', hash: '#maintenance' }">查看维护任务</RouterLink></dd>
-            <dt>策略参考计算</dt><dd>{{ healthLabel(health?.components.reference_worker?.status) }}</dd>
+            <dt>牛哇副图归档</dt><dd>{{ indicatorArchiveLabel(indicatorArchive) }}
+              <template v-if="indicatorArchive?.indicator_archive_unavailable"> · {{ indicatorArchive.indicator_archive_unavailable }} 个组合不可用</template>
+            </dd>
           </dl>
         </section>
       </div>
