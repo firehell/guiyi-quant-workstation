@@ -9,8 +9,9 @@ test('opens the strategy directory and preserves domain evidence during partial 
     ['bd_dual_tranche', 'bd', 'BD 双仓趋势', 'DOMAIN_STRATEGY', []],
     ['htdy_60m', 'htdy', '火天大有 60m', 'DOMAIN_STRATEGY', []],
     ['subing_portfolio_16', 'subing', '苏冰共享 Paper 组合', 'PORTFOLIO', []],
+    ['luyao_price_action', 'luyao', '路遥形态策略', 'DOMAIN_STRATEGY', []],
   ].map(([strategy_id, domain, name, kind, dependencies]) => ({
-    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: domain === 'bd' ? 'RESEARCH' : 'ACTIVE',
+    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: ['bd', 'luyao'].includes(domain) ? 'RESEARCH' : 'ACTIVE',
   }))
   const seen = []
   let firstBusy = true
@@ -25,11 +26,22 @@ test('opens the strategy directory and preserves domain evidence during partial 
       return route.fulfill({ json: { domains: {
         newow: status('WAITING', 'ReferenceTrading', { domain_status: 'waiting_archive' }),
         bd: status('RESEARCH_ONLY', '历史研究'),
+        luyao: status('RESEARCH_ONLY', '路遥形态研究'),
         htdy: status('STALE', 'TQKQ simulation monitor', { readback_status: 'stale' }),
         subing: status('UNAVAILABLE', 'PortfolioJournal', { diagnostic: 'SOURCE_TIMEOUT' }),
       } } })
     }
     const strategy = definitions.find(item => item.strategy_id === id)
+    if (strategy.domain === 'luyao') {
+      if (!resource) return route.fulfill({ json: { strategy, source: '路遥形态研究', capability: { '30m': null }, research_notes: ['已确认形态的突破与回踩'] } })
+      if (resource === 'evidence') return route.fulfill({ json: status('RESEARCH_SAMPLE', '历史形态观察', { samples: [{
+        physical_contract: 'AP2701', segment_id: 'sample', since: '2026-11-02', through: '2026-11-30',
+        bars: 168, warmup_bars: 288, source_revision: 'sample-revision', setups: [{
+          pattern_id: 'test', kind: 'double_bottom', trigger: 'BREAKOUT', side: 'LONG', available_at: stamp, reference_price: '6000.0',
+        }],
+      }], intraday_research: { status: 'UNAVAILABLE' } }) })
+      return route.fulfill({ json: status('RESEARCH_ONLY', '路遥形态研究') })
+    }
     if (strategy.domain === 'bd') {
       if (!resource) return route.fulfill({ json: { strategy, source: '历史研究', capability: { '30m': ['rb', 'i'] } } })
       return route.fulfill({ json: status(resource === 'evidence' ? 'NOT_PUBLISHED' : 'RESEARCH_ONLY', '历史研究') })
@@ -62,7 +74,7 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await page.goto('/workstation')
   await page.getByRole('link', { name: '策略中心', exact: true }).click()
   const directory = page.getByLabel('策略目录')
-  await expect(directory.getByRole('link')).toHaveCount(7)
+  await expect(directory.getByRole('link')).toHaveCount(8)
   await expect(directory.getByText('读取失败')).toBeVisible()
   await directory.getByRole('link', { name: /双策略融合/ }).click()
   await page.getByRole('link', { name: /查看策略详情/ }).click()
@@ -91,6 +103,14 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await detail.getByRole('link', { name: '品种与周期' }).click()
   await expect(detail.getByText(/支持品种 · RB \/ I/)).toBeVisible()
   await expect(detail.getByRole('link', { name: '持续模型' })).toHaveCount(0)
+  await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('luyao_price_action')
+  await detail.getByRole('link', { name: '策略概览' }).click()
+  await expect(detail.getByRole('link', { name: '查看回测资格与配置' })).toHaveCount(0)
+  await expect(detail.getByRole('link', { name: '持续模型' })).toHaveCount(0)
+  await expect(detail.getByRole('row', { name: /双底.*已突破.*6000/ })).toBeVisible()
+  await expect(detail.getByText('分时样本暂不可读。')).toBeVisible()
+  await detail.getByRole('link', { name: '查看路遥研究规则' }).click()
+  await expect(detail.getByText('已确认形态的突破与回踩')).toBeVisible()
   expect(seen.every(method => method === 'GET')).toBe(true)
 })
 

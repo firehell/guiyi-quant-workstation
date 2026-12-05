@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StrategyArchiveHistory from '@/components/workstation/strategy/StrategyArchiveHistory.vue'
 import StrategyLogicEvidence from '@/components/workstation/strategy/StrategyLogicEvidence.vue'
+import LuyaoResearchSamples from '@/components/workstation/strategy/LuyaoResearchSamples.vue'
 import StrategyResearchRecords from '@/components/workstation/strategy/StrategyResearchRecords.vue'
 import StrategyVersionHistory from '@/components/workstation/strategy/StrategyVersionHistory.vue'
 import { NModal } from 'naive-ui'
@@ -18,13 +19,15 @@ import { isRecordingTradingDay } from '@/utils/newowRecording'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
 
 const domains = [
-  { id: 'newow', label: '牛哇', result: '参考交易' },
-  { id: 'htdy', label: '火天大有', result: 'SimNow 验证' },
-  { id: 'bd', label: 'BD', result: '历史回测' },
-  { id: 'subing', label: '苏冰', result: '共享 Paper' },
+  { id: 'newow', label: '牛哇', result: '参考交易', scope: '按品种与周期' },
+  { id: 'htdy', label: '火天大有', result: 'SimNow 验证', scope: '60m' },
+  { id: 'bd', label: 'BD', result: '历史回测', scope: '30m' },
+  { id: 'subing', label: '苏冰', result: '共享 Paper', scope: '16 品种共享' },
+  { id: 'luyao', label: '路遥', result: '形态研究', scope: '30m' },
 ] as const
 
 const statuses: Record<string, string> = {
+  RESEARCH_SAMPLE: '历史形态样本',
   RESEARCH_ONLY: '仅历史研究', AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
   UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
   REGISTERED: '已有登记', NOT_REGISTERED: '暂无登记', NOT_OBSERVED: '暂无观察',
@@ -35,6 +38,7 @@ const kinds: Record<string, string> = { BASE: '基础策略', COMPOSITE: '组合
 const versionKinds: Record<string, string> = {
   formula: '公式', profile: '参数 Profile', reference_model: '参考模型', fixed_one_lot_policy: '固定一手政策',
   account_policy: '账户政策', risk_policy: '风险政策', quote_policy: '报价政策', portfolio_policy: '组合政策',
+  pattern_engine: '形态引擎', lecture_profile: '课程标注规则', flow_profile: '归一分时探针',
 }
 const recordKinds: Record<string, string> = { signal: '观察信号', risk: '风险记录', order: '模拟委托', fill: '模拟成交' }
 
@@ -389,7 +393,7 @@ function latestAction(value?: StrategyProjection) {
               <tbody>
                 <tr v-for="item in filtered" :key="item.strategy_id" :class="{ chosen: selected === item }">
                   <th scope="row"><RouterLink :to="locationFor('overview', item)" :aria-current="selected === item ? 'true' : undefined">{{ nameOf(item) }}</RouterLink><small>{{ kindOf(item) }}</small></th>
-                  <td>{{ item.domain === 'htdy' ? '60m' : item.domain === 'subing' ? '16 品种共享' : item.domain === 'bd' ? '30m' : '按品种与周期' }}</td>
+                  <td>{{ domainOf(item).scope }}</td>
                   <td>{{ domainOf(item).result }}</td>
                   <td><span class="status">{{ statusOf(runtime[item.domain]) }}</span><small v-if="runtime[item.domain]?.source_as_of">{{ at(runtime[item.domain]?.source_as_of) }}</small></td>
                 </tr>
@@ -446,7 +450,8 @@ function latestAction(value?: StrategyProjection) {
             <div class="strategy-links">
               <span>{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart" :to="selectedChart">在看盘中查看 {{ product.toUpperCase() }} · {{ frequency }}</RouterLink>
-              <RouterLink :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
+              <RouterLink v-if="selected.domain !== 'luyao'" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
+              <RouterLink v-else :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
             </div>
           </header>
           <p v-if="detailError" role="alert">策略详情读取失败</p>
@@ -455,6 +460,9 @@ function latestAction(value?: StrategyProjection) {
             <h3>{{ view === 'scope' ? '支持范围' : '策略逻辑' }}</h3>
             <p>{{ selected.description }}</p>
             <p v-if="detail.input_requirements?.length">输入要求 · {{ detail.input_requirements.join(' / ') }}</p>
+            <ul v-if="view === 'logic' && detail.research_notes?.length">
+              <li v-for="note in detail.research_notes" :key="note">{{ note }}</li>
+            </ul>
             <StrategyLogicEvidence v-if="view === 'logic' && selected.domain === 'newow'" :frames="archiveFrames(evidence)"
               :inputs="dependencyFrames" @action="record => activeDialog = { kind: 'action', record }" />
             <p class="source">{{ detail.source }} <code v-if="detail.capability_version">{{ detail.capability_version }}</code></p>
@@ -463,6 +471,7 @@ function latestAction(value?: StrategyProjection) {
             <p v-if="view === 'logic' && selected.dependencies.length"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
             <p v-if="selected.domain === 'bd'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
+            <p v-if="view === 'scope' && selected.domain === 'luyao'">品种资格尚待逐项验证。</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
             <p v-if="detail.policy">初始资金 {{ detail.policy.initial_cash }} · 每品种 {{ detail.policy.max_lots }} 手 · 单笔预算 {{ detail.policy.trade_loss_budget }} · 日亏预算 {{ detail.policy.daily_loss_budget }} · 保证金比例 {{ detail.policy.margin_fraction }}</p>
             <p v-if="selected.domain === 'newow' && products.length">当前周期支持 {{ products.length }} 个品种 · {{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
@@ -512,7 +521,7 @@ function latestAction(value?: StrategyProjection) {
             </ul>
           </section>
 
-          <section v-if="detail?.capability && selected.domain !== 'bd' && view === 'runtime'">
+          <section v-if="detail?.capability && selected.lifecycle !== 'RESEARCH' && view === 'runtime'">
             <h3>已登记绑定</h3>
             <p>{{ statusOf(bindings) }} <code v-if="bindings?.diagnostic">{{ bindings.diagnostic }}</code></p>
             <p v-if="bindings" class="source">{{ bindings.source }} · {{ at(bindings.source_as_of ?? bindings.read_at) }}</p>
@@ -608,6 +617,10 @@ function latestAction(value?: StrategyProjection) {
             <template v-else-if="selected.domain === 'bd'">
               <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
               <StrategyResearchRecords v-if="view === 'performance'" :strategy="selected.strategy_id" view="performance" />
+            </template>
+            <template v-else-if="selected.domain === 'luyao'">
+              <LuyaoResearchSamples v-if="evidence?.samples || evidence?.intraday_research" :samples="evidence.samples ?? []"
+                :intraday="evidence.intraday_research" />
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">

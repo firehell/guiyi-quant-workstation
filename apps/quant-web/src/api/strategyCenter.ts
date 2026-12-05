@@ -1,6 +1,7 @@
 import request from './request'
+import type { ClassicPatternEvent } from '@/utils/classicPatterns'
 
-export type StrategyDomain = 'newow' | 'htdy' | 'subing' | 'bd'
+export type StrategyDomain = 'newow' | 'htdy' | 'subing' | 'bd' | 'luyao'
 
 export interface StrategyDefinition {
   strategy_id: string
@@ -19,12 +20,53 @@ export interface VersionReference {
   source: string
 }
 
+export interface LuyaoSample {
+  physical_contract: string
+  segment_id: string
+  source_revision: string
+  since: string
+  through: string
+  bars: number
+  warmup_bars: number
+  setups: {
+    kind: ClassicPatternEvent['kind']
+    trigger: 'BREAKOUT' | 'RETEST' | 'TOUCH'
+    side: 'LONG' | 'SHORT'
+    pattern_id: string
+    available_at: string
+    reference_price: string
+  }[]
+}
+
+export interface LuyaoFlowSample {
+  profile_id: string
+  source: string
+  source_revision: string
+  physical_contract: string
+  frequency: '1m'
+  since: string
+  through: string
+  bars: number
+  observed_sessions: number
+  count: number
+  counts_by_side: Partial<Record<'LONG' | 'SHORT', number>>
+  examples: {
+    bar_end: string
+    side: 'LONG' | 'SHORT'
+    close: string
+    volume: string
+    open_interest_change: string
+  }[]
+}
+
 export interface StrategyProjection {
   source: string
   status: string
   source_as_of?: string | null
   diagnostic?: string | null
   domain_status?: string | null
+  samples?: LuyaoSample[]
+  intraday_research?: { status: string; sample?: LuyaoFlowSample }
   [key: string]: unknown
 }
 
@@ -35,6 +77,7 @@ export interface StrategyDetail extends Partial<StrategyProjection> {
   capability_version?: string
   source: string
   input_requirements?: string[]
+  research_notes?: string[]
   allowed_uses?: string[]
   references?: VersionReference[]
   policy?: Record<string, unknown>

@@ -28,12 +28,12 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.4"
+    assert result["version"] == "0.1.5"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
+        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"]
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"] * 2
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404
@@ -50,6 +50,36 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
     assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
     assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
+    from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
+    from guiyi_quant.luyao_strategy import (
+        FORMULA_VERSION, LECTURE_PROFILE_ID, PATTERN_VERSION, PROFILE_ID, RISK_VERSION, STRATEGY_ID,
+    )
+
+    url = f"{PREFIX}/{STRATEGY_ID}"
+    luyao = client.get(url).json()
+    assert luyao["strategy"]["lifecycle"] == "RESEARCH"
+    assert luyao["capability"] == {"30m": None}
+    assert luyao["allowed_uses"] == ["historical_research"]
+    assert {ref["kind"]: ref["value"] for ref in luyao["references"]} == {
+        "formula": FORMULA_VERSION, "profile": PROFILE_ID, "pattern_engine": PATTERN_VERSION,
+        "risk_policy": RISK_VERSION, "lecture_profile": LECTURE_PROFILE_ID, "flow_profile": FLOW_PROFILE_ID,
+    }
+    for path in ("runtime", "bindings"):
+        assert client.get(f"{url}/{path}").json()["status"] == "RESEARCH_ONLY"
+    sample = client.get(f"{url}/evidence").json()
+    assert sample["status"] == "RESEARCH_SAMPLE" and "run_id" not in sample
+    assert sample["formula_version"] == FORMULA_VERSION
+    assert sample["profile_id"] == PROFILE_ID and sample["pattern_version"] == PATTERN_VERSION
+    assert {s["physical_contract"]: (s["bars"], len(s["setups"])) for s in sample["samples"]} == {
+        "AP2701": (168, 2), "SA2701": (252, 5), "FU2601": (24, 0), "AP2605": (16, 0),
+    }
+    flow = sample["intraday_research"]
+    assert flow["status"] == "RESEARCH_SAMPLE"
+    assert flow["sample"]["profile_id"] == FLOW_PROFILE_ID
+    assert flow["sample"]["frequency"] == "1m"
+    assert flow["sample"]["count"] == sum(flow["sample"]["counts_by_side"].values())
+    assert (flow["sample"]["physical_contract"], flow["sample"]["bars"], flow["sample"]["count"]) == ("AP2605", 450, 2)
+    assert client.get(f"{url}/evidence?product=rb&frequency=30m").status_code == 422
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
     assert len(paper["policy"]["products"]) == 16
     assert paper["policy"]["initial_cash"] == "1000000"
@@ -159,7 +189,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 7
+            assert len(client.get(PREFIX).json()["items"]) == 8
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
             assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"
@@ -307,7 +337,7 @@ def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
     from app.develop_preview import create_strategy_preview_app
 
     with TestClient(create_strategy_preview_app()) as client:
-        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "bd_dual_tranche"
+        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "luyao_price_action"
         assert client.post(PREFIX).status_code == 405
         assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 422
         assert client.get("/api/v1/market/dominants").status_code == 404

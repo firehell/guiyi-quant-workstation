@@ -1,0 +1,93 @@
+"""Read-only directory projection of the Luyao research profile."""
+
+from collections import Counter
+from importlib.resources import files
+import json
+
+from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
+from guiyi_quant.luyao_strategy import (
+    CASH_RISK, FORMULA_VERSION, LECTURE_PROFILE_ID, MARGIN_BUDGET, PATTERN_VERSION, PROFILE_ID, RISK_VERSION,
+    STRATEGY_ID,
+)
+
+from .reads import projection, version
+
+SOURCE = "路遥形态策略 · 研究规则"
+SAMPLE_SOURCE = "MarketDataService · 历史 Canonical 主力分段回放"
+
+
+def overview():
+    return {
+        "source": SOURCE,
+        "capability": {"30m": None},
+        "input_requirements": ["同一物理合约及分段内已完成的 30 分钟 K 线", "带确认时间的形态事件"],
+        "allowed_uses": ["historical_research"],
+        "result_owner": "路遥形态研究",
+        "references": [
+            version("formula", FORMULA_VERSION, SOURCE), version("profile", PROFILE_ID, SOURCE),
+            version("lecture_profile", LECTURE_PROFILE_ID, SOURCE),
+            version("flow_profile", FLOW_PROFILE_ID, "归一分时反转研究探针"),
+            version("pattern_engine", PATTERN_VERSION, "Quant Core · 经典形态"),
+            version("risk_policy", RISK_VERSION, SOURCE),
+        ],
+        "research_notes": [
+            "课程分为依据已知支撑压力线入场和无锚线的分时反转两条路线。形态回放只覆盖前者的 30 分钟已确认形态。",
+            "观察 W 底、M 顶、头肩顶底、矩形盘整与收敛三角的边界突破或回踩，另记趋势线事件。矩形是研究中对盘整的近似。",
+            f"商品期货研究配置每品种使用 {MARGIN_BUDGET:,.0f} 元保证金预算，初始风险 {CASH_RISK:,.0f} 元。"
+            "浮盈达一倍初始风险时进入保本保护，达两倍时复核止盈。",
+            "讲师在录像中说，单笔止损由 2.2 万元调整至 2.4 万元后，仍沿用 4.4 万元作为主动止盈参考。"
+            "本研究固定采用 2.4 万元初始风险，按 2R 计算，止盈复核起点为 4.8 万元。",
+            "研究入场须另有当时可知的方向、形态失效位、最近阻挡与合约资料。",
+            "无锚线的分时反转需综合绝对价格区位、分时反转、放量、持仓量变化与情绪，课程未给出统一量化阈值。",
+            "左侧预判、盘口强弱和人工择优止盈含主观判断，须结合原始案例复核。",
+        ],
+    }
+
+
+def research_only():
+    return projection(SOURCE, "RESEARCH_ONLY")
+
+
+def _pattern_samples():
+    samples = []
+    try:
+        reports = json.loads(files(__package__).joinpath("luyao_samples.json").read_text(encoding="utf-8"))
+        for report in reports:
+            identity = tuple(report[key] for key in ("strategy", "formula_version", "profile_id", "pattern_version"))
+            if identity != (STRATEGY_ID, FORMULA_VERSION, PROFILE_ID, PATTERN_VERSION):
+                raise ValueError("SAMPLE_VERSION_MISMATCH")
+            for segment in report["segments"]:
+                setups = segment["setups"]
+                if (Counter(row["trigger"] for row in setups) != segment["counts_by_trigger"]
+                        or Counter(row["kind"] for row in setups) != segment["counts_by_pattern"]
+                        or segment["source"]["frequency"] != "30m"):
+                    raise ValueError("SAMPLE_SEGMENT_MISMATCH")
+                samples.append({
+                    **segment["source"], "since": report["since"], "through": report["through"],
+                    "bars": segment["sample_bars"], "warmup_bars": segment["bars"] - segment["sample_bars"],
+                    "setups": setups,
+                })
+        if not samples:
+            raise ValueError("SAMPLES_EMPTY")
+    except (KeyError, OSError, TypeError, ValueError):
+        return projection(SAMPLE_SOURCE, "UNAVAILABLE", diagnostic="LUYAO_SAMPLES_UNAVAILABLE")
+    return projection(SAMPLE_SOURCE, "RESEARCH_SAMPLE", samples=samples, formula_version=FORMULA_VERSION,
+                      profile_id=PROFILE_ID, pattern_version=PATTERN_VERSION)
+
+
+def _flow_sample():
+    source = "归一分时反转研究探针"
+    try:
+        sample = json.loads(files(__package__).joinpath("luyao_flow_sample.json").read_text(encoding="utf-8"))
+        if (sample["profile_id"] != FLOW_PROFILE_ID or sample["frequency"] != "1m"
+                or sum(sample["counts_by_side"].values()) != sample["count"]
+                or len(sample["examples"]) > sample["count"]):
+            raise ValueError("FLOW_SAMPLE_MISMATCH")
+        return projection(source, "RESEARCH_SAMPLE", sample=sample)
+    except (KeyError, OSError, TypeError, ValueError):
+        return projection(source, "UNAVAILABLE", diagnostic="LUYAO_FLOW_SAMPLE_UNAVAILABLE")
+
+
+def evidence():
+    """Project independently archived 30m structure events and 1m research observations."""
+    return {**_pattern_samples(), "intraday_research": _flow_sample()}
