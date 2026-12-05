@@ -35,6 +35,10 @@ from .luyao_blind_market import (
 )
 
 DESIGN = "luyao_trigger_close_202508_v2"
+ANCHOR_DESIGN = "luyao_anchor_all_202511_v1"
+ANCHOR_START = date(2025, 11, 3)
+ANCHOR_DAYS = 60
+ANCHOR_QUOTA = 16
 START = date(2025, 8, 4)
 DAYS = 50
 QUOTA = 6
@@ -228,7 +232,18 @@ def _build(
     )
 
 
-def _at(market, prior, product, route, cutoff, case_id, *, side=None, screen=True):
+def _at(
+    market,
+    prior,
+    product,
+    route,
+    cutoff,
+    case_id,
+    *,
+    side=None,
+    screen=True,
+    all_anchors=False,
+):
     contract, _, history, daily, sessions = prior
     if route == "ANCHOR":
         current_bars = _intraday(
@@ -271,7 +286,12 @@ def _at(market, prior, product, route, cutoff, case_id, *, side=None, screen=Tru
     packet = _build(
         prior, product, route, side, case_id, bars, minutes, shapes, flows, sessions_i
     )
-    if screen and route == "ANCHOR" and _levels(packet, side)[2] is not False:
+    if (
+        screen
+        and not all_anchors
+        and route == "ANCHOR"
+        and _levels(packet, side)[2] is not False
+    ):
         return None
     return packet
 
@@ -370,6 +390,107 @@ def select_pairs(store):
     )
 
 
+def select_anchors(store):
+    """First eligible completed 30m trigger per product, independent of engine space."""
+    windows, packets = [], []
+    used = set()
+    counts = Counter()
+    with (
+        SessionLocal() as db,
+        readonly_transaction(db),
+        store.connection() as archive,
+        _preview_reader(store) as preview,
+    ):
+        market = build_market_data_service(db)
+        for offset in range(ANCHOR_DAYS):
+            if len(windows) >= ANCHOR_QUOTA:
+                break
+            day = ANCHOR_START + timedelta(days=offset)
+            close = datetime.combine(day, time(15), ZONE)
+            active = {}
+            schedule = {}
+            for product in PRODUCTS:
+                if product in used:
+                    continue
+                counts["product_days"] += 1
+                w = dict(
+                    product=product,
+                    since=str(day - timedelta(days=14)),
+                    through=str(day),
+                    cutoff=close.isoformat(),
+                    route="ANCHOR",
+                    design=ANCHOR_DESIGN,
+                )
+                try:
+                    _check_unseen(archive, [w], preview)
+                    prior = _prior(market, product, day)
+                    contract, previous, history, daily, sessions = prior
+                    w.update(
+                        _visible_since=str(
+                            min(history[0].trading_day, daily[0].trading_day)
+                        ),
+                        contract=contract,
+                        prior_rank_day=str(previous),
+                    )
+                    _check_unseen(archive, [w], preview)
+                    active[product] = (prior, w)
+                    for cutoff in expected_intraday_ends(sessions, BarFrequency.M30):
+                        if cutoff < close:
+                            schedule.setdefault(cutoff, []).append(product)
+                except (BacktestError, MarketDataError, CatalogError) as exc:
+                    counts[exc.code] += 1
+            for cutoff, products in sorted(schedule.items()):
+                for product in products:
+                    if product not in active or len(windows) >= ANCHOR_QUOTA:
+                        continue
+                    prior, w = active[product]
+                    case_id = f"W{len(windows) + 1:02d}"
+                    try:
+                        counts["clocks"] += 1
+                        found = _at(
+                            market,
+                            prior,
+                            product,
+                            "ANCHOR",
+                            cutoff,
+                            case_id,
+                            all_anchors=True,
+                        )
+                    except (BacktestError, MarketDataError, CatalogError) as exc:
+                        counts[exc.code] += 1
+                        del active[product]
+                        continue
+                    if found is None:
+                        continue
+                    w.update(
+                        case_id=case_id,
+                        trigger_at=cutoff.isoformat(),
+                        direction=found["direction"],
+                    )
+                    windows.append(w)
+                    packets.append(found)
+                    used.add(product)
+                    del active[product]
+                    counts["selected"] += 1
+            counts["no_trigger"] += len(active) if len(windows) < ANCHOR_QUOTA else 0
+    return (
+        windows,
+        packets,
+        dict(
+            design=ANCHOR_DESIGN,
+            start=str(ANCHOR_START),
+            calendar_day_budget=ANCHOR_DAYS,
+            distinct_product_quota=ANCHOR_QUOTA,
+            products=list(PRODUCTS),
+            counts=counts,
+            clock_policy="all completed session 30m ends before 15:00; chronological then product order",
+            trigger_policy="first single-direction anchor event independent of engine pivot or space",
+            contract_policy="previous_completed_trading_day_rank1",
+            risk_policy="previous_trading_day_margin_at_observation_price",
+        ),
+    )
+
+
 def close_packets(windows, trigger_packets):
     packets = []
     with SessionLocal() as db, readonly_transaction(db):
@@ -388,6 +509,7 @@ def close_packets(windows, trigger_packets):
                 route,
                 datetime.fromisoformat(w["trigger_at"]),
                 w["case_id"],
+                all_anchors=w.get("design") == ANCHOR_DESIGN,
             )
             if digest(trigger) != digest(old):
                 raise BacktestError("PAIR_TRIGGER_PREFIX_CHANGED")

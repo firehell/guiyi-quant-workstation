@@ -19,6 +19,14 @@ interface CaseReview {
   transition: Transition; trigger: Metrics; close: Metrics; frozen_levels_at_close: Metrics
   changes: {condition: Condition; from: boolean | null; to: boolean | null}[]; trigger_reason: string; close_reason: string
 }
+interface PressureLine {
+  pressure: string | null; distance: string | null; passes_2r: boolean | null
+}
+interface PressureComparison {
+  reference: string; tick: string; required_space: string | null
+  engine: PressureLine; candidate: PressureLine
+  reviewers: Record<Reviewer, PressureLine & {price_delta_ticks: string | null; take: boolean}>
+}
 interface RouteStats {
   cases: number; reviewers: Record<Reviewer, Record<Transition,number>>; joint_take_to_skip: number; any_take_to_skip: number
 }
@@ -29,7 +37,7 @@ export interface PairSummary {
 export interface PairStudy extends PairSummary {
   prefix_digest: string | null; packets: PairPacket[] | null
   result: {routes: Record<PairRoute,RouteStats>; cases: {case_id: string; route: PairRoute; product: string; contract: string
-    trigger_at: string; cutoff: string; reviews: Record<Reviewer,CaseReview>}[]} | null
+    trigger_at: string; cutoff: string; pressure_comparison?: Record<Stage,PressureComparison>; reviews: Record<Reviewer,CaseReview>}[]} | null
   cases: {case_id: string; trigger: PairPacket; close: PairPacket}[] | null
   labels: Record<Stage,Record<Reviewer,PairLabel[]>> | null
 }
@@ -37,7 +45,8 @@ const base = '/backtests/luyao-pair'
 const link = (id: string) => base + '/' + encodeURIComponent(id)
 export const listPairs = (signal?: AbortSignal) => request.get<unknown,{items: PairSummary[]; total: number}>(base, {signal})
 export const readPair = (id: string, signal?: AbortSignal) => request.get<unknown,PairStudy>(link(id), {signal})
-export const createPair = () => request.post<unknown,PairStudy>(base, undefined, {timeout: 600_000})
+export const createPair = (design?: 'anchor_pressure') =>
+  request.post<unknown,PairStudy>(base, undefined, {params: design ? {design} : undefined, timeout: 600_000})
 export const openClose = (id: string) => request.post<unknown,PairStudy>(link(id) + '/close', undefined, {timeout: 180_000})
 export const lockPair = (id: string, stage: Stage, r: Reviewer, prefix_digest: string, labels: PairLabel[]) =>
   request.post<unknown,PairStudy>(link(id) + '/labels/' + stage + '/' + r, {prefix_digest,labels}, {timeout: 180_000})

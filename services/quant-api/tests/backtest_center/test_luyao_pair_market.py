@@ -107,3 +107,81 @@ def test_close_rechecks_trigger_digest_before_asking_for_any_later_price(monkeyp
     assert times == [clock]
     assert pm.close_packets([w], [{"current": "101"}]) == [{"current": "101"}]
     assert times[-2:] == [clock, w["cutoff"]]
+
+
+@pytest.mark.parametrize("veto", [True, False, None])
+def test_expanded_anchor_screen_ignores_space_or_missing_obstacle(monkeypatch, veto):
+    clock = datetime.combine(date(2025, 11, 3), time(9, 30), pm.ZONE)
+    current = NS(bar_end=clock)
+    monkeypatch.setattr(pm, "_intraday", lambda *args: (current,))
+    monkeypatch.setattr(pm, "_shapes", lambda *args: [{"i": 0, "side": "LONG"}])
+    monkeypatch.setattr(pm, "_flow", lambda *args: ([], [0]))
+    monkeypatch.setattr(pm, "_build", lambda *args: {"direction": "LONG"})
+    monkeypatch.setattr(pm, "_levels", lambda *args: (None, None, veto))
+    args = (None, ("C2601", None, (), (), ()), "c", "ANCHOR", clock, "W01")
+    assert pm._at(*args, all_anchors=True) == {"direction": "LONG"}
+    assert (pm._at(*args) is not None) == (veto is False)
+
+
+def test_anchor_expansion_orders_all_clocks_with_frozen_product_ties(monkeypatch):
+    day = pm.ANCHOR_START
+    begin = datetime.combine(day, time(13, 30), pm.ZONE)
+    sessions = (SessionWindow(begin, begin + timedelta(minutes=90)),)
+    prior = (
+        "C2601",
+        day - timedelta(days=3),
+        [NS(trading_day=day)],
+        [NS(trading_day=day)],
+        sessions,
+    )
+    monkeypatch.setattr(pm, "SessionLocal", lambda: nullcontext(None))
+    monkeypatch.setattr(pm, "readonly_transaction", lambda db: nullcontext())
+    monkeypatch.setattr(pm, "build_market_data_service", lambda db: None)
+    monkeypatch.setattr(pm, "_preview_reader", lambda store: nullcontext(None))
+    monkeypatch.setattr(pm, "_check_unseen", lambda *args: None)
+    monkeypatch.setattr(pm, "_prior", lambda *args: prior)
+    monkeypatch.setattr(pm, "PRODUCTS", ["b", "a", "c"])
+    monkeypatch.setattr(pm, "ANCHOR_DAYS", 1)
+    visits = []
+
+    def visit(market, prior, product, route, cutoff, case_id, *, all_anchors):
+        cutoff = cutoff.astimezone(pm.ZONE)
+        assert all_anchors and cutoff.time() < time(15)
+        visits.append((cutoff.time(), product))
+        if product == "a" or (product == "b" and cutoff.time() == time(14, 30)):
+            return {"direction": "LONG", "case_id": case_id}
+
+    monkeypatch.setattr(pm, "_at", visit)
+    windows, _, audit = pm.select_anchors(NS(connection=lambda: nullcontext(None)))
+    assert visits == [(time(14), p) for p in ["b", "a", "c"]] + [
+        (time(14, 30), p) for p in ["b", "c"]
+    ]
+    assert [w["product"] for w in windows] == ["a", "b"]
+    assert audit["counts"]["no_trigger"] == 1
+
+
+def test_ambiguous_anchor_does_not_request_minutes(monkeypatch):
+    clock = datetime.combine(pm.ANCHOR_START, time(9, 30), pm.ZONE)
+
+    def intraday(market, product, contract, sessions, freq, cutoff):
+        assert freq == pm.BarFrequency.M30
+        return (NS(bar_end=clock),)
+
+    monkeypatch.setattr(pm, "_intraday", intraday)
+    monkeypatch.setattr(
+        pm,
+        "_shapes",
+        lambda *args: [{"i": 0, "side": "LONG"}, {"i": 0, "side": "SHORT"}],
+    )
+    assert (
+        pm._at(
+            None,
+            ("C2601", None, (), (), ()),
+            "c",
+            "ANCHOR",
+            clock,
+            "W01",
+            all_anchors=True,
+        )
+        is None
+    )

@@ -36,6 +36,25 @@ type Flag = ''|'yes'|'no'|'unknown'
 interface Draft {direction:Direction|''; take:''|'yes'|'no'; anchor:string; pressure:string; invalidation:string; structure_ok:Flag; trigger_valid:Flag; reason:string}
 const drafts = ref<Record<string,Draft>>({})
 const draft = computed(() => drafts.value[caseId.value])
+const pressureLines = computed(() => {
+  const grouped = new Map<number,string[]>()
+  function add(source:string, value?:string|null) {
+    if (!value || !validPx(value)) return
+    const price = Number(value)
+    if (!Number.isFinite(price)) return
+    grouped.set(price, [...grouped.get(price) ?? [], source])
+  }
+  if (revealed.value) {
+    const s = chartStage.value
+    const comparison = selected.value?.pressure_comparison?.[s]
+    for (const r of reviewers) add(r, comparison?.reviewers[r].pressure ?? label(s,r)?.pressure)
+    add('引擎', comparison?.engine.pressure)
+    add('近端候选', comparison?.candidate.pressure)
+  } else if (who.value && (study.value?.status==='TRIGGER' || study.value?.status==='CLOSE')) {
+    add(who.value, draft.value?.pressure)
+  }
+  return [...grouped].map(([price,sources]) => ({price, label:sources.join('／')}))
+})
 function resetSheet() {
   drafts.value=Object.fromEntries(packets.value.map(p=>[p.case_id,{direction:'',take:'',anchor:'',pressure:'',invalidation:'',structure_ok:'',trigger_valid:'',reason:''}]))
 }
@@ -64,12 +83,12 @@ function complete(p:PairPacket) {
 }
 const filled=computed(()=>packets.value.filter(complete).length)
 const flag=(v:Flag)=>v==='unknown'?null:v==='yes'
-async function act(action:'create'|'close'|'lock'){
+async function act(action:'create'|'close'|'lock', design?: 'anchor_pressure'){
   if(busy.value)return
   const target=id.value
   busy.value=true; error.value=''
   try {
-    if(action==='create'){const s=await createPair();if(id.value===target)await router.push(link(s.study_id));return}
+    if(action==='create'){const s=await createPair(design);if(id.value===target)await router.push(link(s.study_id));return}
     let s:PairStudy
     if(action==='close')s=await openClose(target)
     else{
@@ -94,6 +113,7 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
     <template v-if="!id">
       <p>每个机会先在触发 K 线完成时判断。两份判断锁定后，再看同一交易日的收盘行情。</p>
       <button type="button" class="bt-button" :disabled="busy" @click="act('create')">{{ busy ? '正在准备机会窗口…' : '创建或打开预定机会批次' }}</button>
+      <button type="button" class="bt-button" :disabled="busy" @click="act('create','anchor_pressure')">创建或打开有锚线压力位批次</button>
       <p v-if="!list.length && !loading && !error">暂无归档批次。</p>
       <table v-if="list.length" class="bt-table"><thead><tr><th>批次</th><th>创建时间（北京）</th><th>窗口</th><th>阶段</th></tr></thead>
         <tbody><tr v-for="s in list" :key="s.study_id"><td><RouterLink :to="link(s.study_id)">{{ s.study_id }}</RouterLink></td>
@@ -115,7 +135,7 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
         </div>
         <p>{{ routes[packet.route] }} · 机会方向 {{ directions[packet.direction] }} · 当前价 {{ packet.current }} · 持仓量 {{ packet.minute_bars?.at(-1)?.oi ?? '—' }}</p>
         <p v-if="packet.direction !== 'NEUTRAL'">1R 距离 {{ text(packet.risk_distance[packet.direction]) }} · 2R 所需 {{ text(packet.reward_distance[packet.direction]) }} · 最小跳动 {{ packet.tick }}</p>
-        <BacktestChart v-if="candles.bars.length" label="当前时点匿名行情" :series="candles" />
+        <BacktestChart v-if="candles.bars.length" label="当前时点匿名行情" :series="candles" :blind-levels="pressureLines" />
         <details class="bt-evidence"><summary>当前时点可见的价量与形态</summary>
           <p v-for="o in packet.observations" :key="o.i+o.kind+o.trigger">30m 第 {{ o.i }} 根 · {{ o.kind }} · {{ o.trigger }} · {{ o.level }}</p>
           <p v-for="f in packet.flow_observations" :key="f.i">1m 第 {{ f.i }} 根 · {{ f.side }} · 收 {{ f.close }} · 量 {{ f.volume }} · 增减仓 {{ f.oi_change }}</p>
@@ -133,13 +153,29 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
             <label>顺向阻挡<input v-model.trim="draft.pressure" inputmode="decimal" /></label>
             <label v-for="k in (['structure_ok','trigger_valid'] as const)" :key="k">{{ k==='structure_ok'?'结构有效':'触发有效' }}
               <select v-model="draft[k]" :aria-label="k==='structure_ok' ? '结构有效' : '触发有效'"><option value="">待判断</option><option value="yes">是</option><option value="no">否</option><option value="unknown">未知</option></select></label>
-            <label>判断依据<textarea v-model.trim="draft.reason" maxlength="500" /></label>
+            <label>判断依据<textarea placeholder="记录标线对应的周期、K 线序号和价格依据" v-model.trim="draft.reason" maxlength="500" /></label>
             <button type="button" class="bt-button bt-primary" :disabled="filled!==packets.length" @click="act('lock')">锁定 {{ who }} 全部判断（{{ filled }}/{{ packets.length }}）</button>
           </fieldset>
         </template>
         <section v-if="revealed && selected" aria-label="逐例条件变化">
           <h3>{{ selected.contract }} · {{ routes[selected.route] }}</h3>
           <p>触发 {{ formatBeijingInstant(selected.trigger_at) }} · 收盘 {{ formatBeijingInstant(selected.cutoff) }}</p>
+          <section v-if="selected.pressure_comparison" aria-label="压力位对照" class="bt-table-scroll">
+            <h4>压力位对照</h4>
+            <p>价差按（评者标价 − 引擎标价）÷ 最小跳动计算。空间按原机会方向计算，达到 2R 即通过。</p>
+            <table v-for="s in (['trigger','close'] as const)" :key="s" class="bt-table">
+              <caption>{{ s==='trigger'?'触发当根':'收盘重评' }} · 参考价 {{ selected.pressure_comparison[s].reference }} · 2R 所需 {{ text(selected.pressure_comparison[s].required_space) }} · 最小跳动 {{ selected.pressure_comparison[s].tick }}</caption>
+              <thead><tr><th>来源</th><th>阻挡价</th><th>顺向空间</th><th>2R</th><th>与引擎价差（跳）</th><th>是否做</th></tr></thead>
+              <tbody>
+                <tr v-for="k in (['engine','candidate'] as const)" :key="k"><th>{{ k==='engine'?'引擎确认枢轴':'近端阻挡候选' }}</th>
+                  <td>{{ text(selected.pressure_comparison[s][k].pressure) }}</td><td>{{ text(selected.pressure_comparison[s][k].distance) }}</td>
+                  <td>{{ yesNo(selected.pressure_comparison[s][k].passes_2r) }}</td><td>—</td><td>—</td></tr>
+                <tr v-for="r in reviewers" :key="r"><th>评者 {{ r }}</th><td>{{ text(selected.pressure_comparison[s].reviewers[r].pressure) }}</td>
+                  <td>{{ text(selected.pressure_comparison[s].reviewers[r].distance) }}</td><td>{{ yesNo(selected.pressure_comparison[s].reviewers[r].passes_2r) }}</td>
+                  <td>{{ text(selected.pressure_comparison[s].reviewers[r].price_delta_ticks) }}</td><td>{{ selected.pressure_comparison[s].reviewers[r].take?'做':'放弃' }}</td></tr>
+              </tbody>
+            </table>
+          </section>
           <section v-for="r in reviewers" :key="r" class="bt-evidence">
             <h4>评者 {{ r }} · {{ transitions[selected.reviews[r].transition] }}</h4>
             <p>触发判断 · {{ label('trigger',r)?.direction }} · {{ selected.reviews[r].trigger_reason }}</p>

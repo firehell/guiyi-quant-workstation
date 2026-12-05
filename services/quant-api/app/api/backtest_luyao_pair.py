@@ -1,5 +1,7 @@
 """Paired trigger-bar and daily-close judgments in the Backtest Center."""
 
+from typing import Literal
+
 from fastapi import APIRouter
 
 from app.api.backtest_center import Writes
@@ -24,8 +26,8 @@ def studies(store: Store):
 
 
 @router.post("", status_code=201, dependencies=Writes)
-def sample(store: Store):
-    return _call(create, store)
+def sample(store: Store, design: Literal["paired", "anchor_pressure"] = "paired"):
+    return _call(create, store, design)
 
 
 @router.get("/{study_id}")

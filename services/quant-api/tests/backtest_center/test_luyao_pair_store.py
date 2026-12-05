@@ -34,7 +34,9 @@ def env(monkeypatch, tmp_path):
         direction="LONG",
         current="100",
         tick="1",
-        bars=[{"i": 0}],
+        bars=[{"i": 0, "h": "102", "l": "98", "c": "100"}],
+        pivots=[],
+        observations=[],
         daily=[],
         minute_bars=[{"oi": "100000"}],
         risk_distance={"LONG": "4"},
@@ -210,3 +212,20 @@ def test_changed_closing_prefix_stays_sealed_and_bad_trigger_risk_rejected(env):
     )
     sealed = client.get(url).json()
     assert sealed["status"] == "CLOSE_PENDING" and not sealed["packets"]
+
+
+def test_anchor_design_is_opt_in_and_idempotent(env):
+    client, store, calls, source, window = env
+    source.ANCHOR_DESIGN = "anchor_v1"
+    original = client.post(BASE).json()
+
+    def expanded(store):
+        _, packets, audit = source.select_pairs(store)
+        return [{**window, "product": "rm"}], packets, audit
+
+    source.select_anchors = expanded
+    new = client.post(BASE, params={"design": "anchor_pressure"}).json()
+    assert new["status"] == "TRIGGER" and original["study_id"] != new["study_id"]
+    assert client.post(BASE, params={"design": "anchor_pressure"}).json() == new
+    assert client.post(BASE).json() == original
+    assert client.post(BASE, params={"design": "unknown"}).status_code == 422

@@ -4,6 +4,9 @@ from decimal import Decimal as D
 
 from guiyi_quant.luyao_strategy import MIN_OPEN_INTEREST
 
+from .luyao_blind_market import _levels
+from .luyao_near_obstacle import local_obstacle
+
 
 def _price(value):
     return D(str(value)) if value is not None else None
@@ -41,6 +44,43 @@ def _measurement(packet, label, side):
         pressure=_text(pressure),
         invalidation=_text(invalid),
         checks=checks,
+    )
+
+
+def _pressure_comparison(packet, labels, side):
+    _, obstacle, veto = _levels(packet, side)
+    reference = D(packet["current"])
+    tick = D(packet["tick"])
+    required = _price(packet["reward_distance"][side])
+    sign = 1 if side == "LONG" else -1
+
+    def measure(price):
+        room = None if price is None else sign * (price - reference)
+        return dict(
+            pressure=_text(price),
+            distance=_text(room),
+            passes_2r=None if room is None or required is None else room >= required,
+        )
+
+    engine = measure(obstacle)
+    engine["passes_2r"] = None if veto is None else not veto
+    reviewers = {}
+    for reviewer, label in labels.items():
+        price = _price(label["pressure"])
+        reviewers[reviewer] = dict(
+            **measure(price),
+            price_delta_ticks=_text(
+                None if price is None or obstacle is None else (price - obstacle) / tick
+            ),
+            take=label["take"],
+        )
+    return dict(
+        reference=_text(reference),
+        tick=_text(tick),
+        required_space=_text(required),
+        engine=engine,
+        candidate=measure(local_obstacle(packet, side)),
+        reviewers=reviewers,
     )
 
 
@@ -123,6 +163,14 @@ def summarize_pairs(cases, trigger_labels, close_labels):
             )
         group["joint_take_to_skip"] += switches == 2
         group["any_take_to_skip"] += switches > 0
+        comparison = {}
+        if route == "ANCHOR":
+            comparison["pressure_comparison"] = {
+                stage: _pressure_comparison(
+                    case[stage], {r: sheets[r][case_id] for r in ("A", "B")}, side
+                )
+                for stage, sheets in (("trigger", first), ("close", last))
+            }
         rows.append(
             {
                 **{
@@ -137,6 +185,7 @@ def summarize_pairs(cases, trigger_labels, close_labels):
                     )
                 },
                 "reviews": reviews,
+                **comparison,
             }
         )
     return dict(routes=routes, cases=rows)

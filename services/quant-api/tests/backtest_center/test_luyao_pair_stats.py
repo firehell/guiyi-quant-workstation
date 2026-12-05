@@ -8,6 +8,9 @@ def packet(current, oi="120000", side="LONG"):
         risk_distance={"LONG": "6", "SHORT": "6"},
         reward_distance={"LONG": "12", "SHORT": "12"},
         minute_bars=[{"oi": oi}],
+        tick="0.5",
+        pivots=[{"side": "high", "price": "113"}, {"side": "low", "price": "88"}],
+        bars=[{"h": "105", "l": "95", "c": current}],
     )
 
 
@@ -90,3 +93,22 @@ def test_short_boundary_missing_levels_and_opposed_review():
     assert row["close"]["checks"]["space"] is None
     assert row["close"]["checks"]["direction"] is False
     assert row["frozen_levels_at_close"]["remaining_space"] == "11"
+
+def test_revealed_pressure_comparison_preserves_declared_price_decision_and_side():
+    trigger = packet("100", side="SHORT")
+    close = {**packet("99", side="SHORT"), "pivots": []}
+    case_id = "W02"
+    first = label(case_id, False, direction="SHORT", pressure="87.5")
+    other = label(case_id, False, pressure=None)
+    sheets = {"A": [first], "B": [other]}
+    out = summarize_pairs([case(case_id, "ANCHOR", trigger, close)], sheets, sheets)
+    pressure = out["cases"][0]["pressure_comparison"]
+    assert pressure["trigger"]["engine"] == dict(pressure="88", distance="12", passes_2r=True)
+    assert pressure["trigger"]["reviewers"]["A"] == dict(
+        pressure="87.5", distance="12.5", passes_2r=True, price_delta_ticks="-1", take=False
+    )
+    assert pressure["trigger"]["reviewers"]["B"]["passes_2r"] is None
+    assert pressure["close"]["engine"]["passes_2r"] is None
+    assert pressure["close"]["candidate"]["pressure"] is None
+    assert pressure["close"]["reviewers"]["A"]["passes_2r"] is False
+    assert pressure["close"]["reviewers"]["A"]["price_delta_ticks"] is None

@@ -53,10 +53,15 @@ def _source():
     return luyao_pair_market
 
 
-def _fingerprint(source):
+def _fingerprint(source, design):
     from guiyi_quant import luyao_strategy, luyao_intraday
     from . import luyao_pair_stats, luyao_blind_market
 
+    extra = ()
+    if design == getattr(source, "ANCHOR_DESIGN", None):
+        from . import luyao_near_obstacle
+
+        extra = (luyao_near_obstacle,)
     return digest(
         [
             sha256(Path(module.__file__).read_bytes()).hexdigest()
@@ -66,6 +71,7 @@ def _fingerprint(source):
                 luyao_blind_market,
                 luyao_strategy,
                 luyao_intraday,
+                *extra,
             )
         ]
     )
@@ -212,21 +218,25 @@ def _align(windows, packets):
         raise BacktestError("PAIR_ROUTE_MISMATCH")
 
 
-def create(store):
+def create(store, design="paired"):
     source = _source()
+    anchored = design == "anchor_pressure"
+    design_key = source.ANCHOR_DESIGN if anchored else source.DESIGN
     with store.connection() as db:
-        if existing := _prior(db, source.DESIGN):
+        if existing := _prior(db, design_key):
             return existing
-    version = _fingerprint(source)
-    windows, packets, audit = source.select_pairs(store)
-    if _fingerprint(source) != version:
+    version = _fingerprint(source, design_key)
+    windows, packets, audit = (
+        source.select_anchors if anchored else source.select_pairs
+    )(store)
+    if _fingerprint(source, design_key) != version:
         raise BacktestError("BLIND_PROTOCOL_CHANGED")
     _align(windows, packets)
     study_id = uuid4().hex
     with store.connection(write=True) as db:
         db.execute(TABLE)
         db.execute(REVIEWS)
-        if existing := _prior(db, source.DESIGN):
+        if existing := _prior(db, design_key):
             return existing
         with _preview_reader(store) as preview:
             _check_unseen(db, windows, preview)
@@ -235,7 +245,7 @@ def create(store):
             market_digest,trigger_packets,trigger_digest) VALUES(?,?,?,?,?,?,?,?,?)""",
             (
                 study_id,
-                source.DESIGN,
+                design_key,
                 _now(),
                 encode(windows),
                 encode(audit),
@@ -258,7 +268,7 @@ def open_close(store, study_id):
         windows, _ = _selection(row)
         trigger = _packets(row, "trigger")
     source = _source()
-    if _fingerprint(source) != row["market_digest"]:
+    if _fingerprint(source, row["design"]) != row["market_digest"]:
         raise BacktestError("BLIND_PROTOCOL_CHANGED")
     packets = source.close_packets(windows, trigger)
     _align(windows, packets)
@@ -334,7 +344,7 @@ def lock(store, study_id, stage, reviewer, sheet):
             from .luyao_pair_stats import summarize_pairs
 
             sealed = _labels(reviews)
-            if _fingerprint(_source()) != row["market_digest"]:
+            if _fingerprint(_source(), row["design"]) != row["market_digest"]:
                 raise BacktestError("BLIND_PROTOCOL_CHANGED")
             result = summarize_pairs(_cases(row), sealed["trigger"], sealed["close"])
             db.execute(
