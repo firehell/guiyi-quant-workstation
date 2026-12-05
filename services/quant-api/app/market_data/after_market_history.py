@@ -95,8 +95,8 @@ def read_history(path: Path, *, products: tuple[str, ...], now: datetime) -> dic
     return value
 
 
-def publish_history(path: Path, value: dict) -> str:
-    """Create once using exclusive publication; never overwrite an existing proof."""
+def publish_history(path: Path, value: dict, *, replace_existing: bool = False) -> str:
+    """Publish durable evidence, replacing only a caller-owned latest slot when requested."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.resolve(strict=True) != path.parent.absolute():
         raise ValueError("AFTER_MARKET_HISTORY_INVALID")
@@ -111,12 +111,17 @@ def publish_history(path: Path, value: dict) -> str:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        try:
-            os.link(temporary, path)
-        except FileExistsError:
-            if _bytes(path, max_bytes=MAX_HISTORY_BYTES) != content:
-                raise ValueError("AFTER_MARKET_HISTORY_CONFLICT") from None
-            return "already_retained"
+        if replace_existing:
+            if os.path.lexists(path):
+                _bytes(path, max_bytes=MAX_HISTORY_BYTES)
+            os.replace(temporary, path)
+        else:
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                if _bytes(path, max_bytes=MAX_HISTORY_BYTES) != content:
+                    raise ValueError("AFTER_MARKET_HISTORY_CONFLICT") from None
+                return "already_retained"
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             os.fsync(directory)
@@ -124,7 +129,7 @@ def publish_history(path: Path, value: dict) -> str:
             os.close(directory)
         return "retained"
     finally:
-        os.unlink(temporary)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def select_terminal_history(source: Path, *, commit: str, products: tuple[str, ...], now: datetime,

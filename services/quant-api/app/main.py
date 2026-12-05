@@ -101,6 +101,7 @@ async def isolate_legacy_newow_calculation(request, call_next):
         prefix + "product-capabilities",
         prefix + "home-projection",
         prefix + "historical-chart",
+        prefix + "archived-indicators",
         prefix + "ai-analysis",
     }
     if market_reference_receipts_only() and path.startswith(prefix) and path not in verified_read_paths:
