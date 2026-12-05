@@ -112,3 +112,41 @@ test('retries creation of the same registered windows using the same request key
   await submit.click()
   await expect(page).toHaveURL(new RegExp('study=' + id))
 })
+
+test('management locks the current observation before displaying a newly visible bar', async ({ page }) => {
+  const id = '77777777777777777777777777777777'
+  const bars = [{ i: 0, o: '101', h: '104', l: '100', c: '103', v: '123', oi: '150000' }]
+  let step = 0
+  const study = () => ({
+    study_id: id, case_count: 1, locked_reviewers: ['A', 'B'], created_at: '2025-01-03T15:00:00+08:00',
+    status: 'MANAGING', labels: null, result: null, prefix_digest: 'd'.repeat(64),
+    protocol: { version: 'test', review_mode: 'ENTRY_MANAGEMENT' },
+    prefixes: [{ case_id: 'W01', bars, daily: bars, current: '103', atr: '3', tick: '1', observations: [], pivots: [],
+      risk_distance: { LONG: '5', SHORT: '5' }, reward_distance: { LONG: '10', SHORT: '10' } }],
+    management: { W01: { direction: 'LONG', reference_price: '103', step, active: ['A', 'B'], complete: false, locked: step ? [] : ['A'],
+      visible_bars: step ? [{ ...bars[0], c: '108' }] : [], decisions: null } },
+  })
+  await page.route('**/api/v1/backtests/luyao-blind**', async route => {
+    const req = route.request()
+    if (req.method() === 'GET' && req.url().endsWith('/management/W01/B')) {
+      return route.fulfill({ json: { reviewer: 'B', decisions: [], protected: false } })
+    }
+    if (req.method() === 'POST') {
+      expect(req.url()).toMatch(/management\/W01\/B$/)
+      expect(req.postDataJSON()).toEqual({ step: 0, action: 'HOLD', reason: '当前区间仍完整' })
+      step = 1
+    }
+    return route.fulfill({ json: new URL(req.url()).pathname.endsWith('/luyao-blind') ? { items: [study()], total: 1 } : study() })
+  })
+  await page.goto('/backtests?view=luyao-blind&study=' + id)
+  const section = page.getByRole('region', { name: '逐根持仓复核' })
+  await expect(section).toContainText('已观察 0 根')
+  await expect(section).not.toContainText('108')
+  await section.getByLabel('持仓评审').selectOption('B')
+  await section.getByLabel('当前动作').selectOption('HOLD')
+  await section.getByLabel('动作依据').fill('当前区间仍完整')
+  await section.getByRole('button', { name: '锁定本步观察' }).click()
+  await expect(section).toContainText('已观察 1 根')
+  await expect(section).toContainText('收 108')
+  await expect(page.getByRole('heading', { name: '揭盲后走势' })).toHaveCount(0)
+})

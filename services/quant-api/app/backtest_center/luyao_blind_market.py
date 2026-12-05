@@ -268,6 +268,9 @@ def _prefix(market, w):
         terms_digest=terms_hash,
         owner_digest=digest([product, contract, str(owner.start_trading_day)]),
     )
+    if w.get("sampling_arm"):
+        from .luyao_sampling import sampling_prefix
+        prefix.update(sampling_prefix(market, w, contract, cutoff, prefix))
     return prefix, contract, min(bars[0].trading_day, daily[0].trading_day).isoformat()
 
 
@@ -484,6 +487,10 @@ def reveal(windows, prefixes, labels):
                 path, status, detail = _outcome_path(
                     market, w["product"], contract, cutoff, end
                 )
+                if any(by_id[r][case].get("route") for r in by_id):
+                    from .luyao_sampling import trigger_times
+                    detail["first_trigger_at"] = trigger_times(
+                        market, w, contract, {r: by_id[r][case] for r in by_id})
                 cases.append(
                     dict(
                         case_id=case,
@@ -505,9 +512,20 @@ def reveal(windows, prefixes, labels):
                         ),
                     )
                 )
+                joint = [by_id[r][case] for r in ("A", "B")]
+                if (status == "SCORED" and all(label["take"] for label in joint)
+                    and joint[0]["direction"] == joint[1]["direction"]):
+                    from .luyao_risk_path import reference_path
+                    cases[-1]["risk_reference_path"] = reference_path(
+                        market, w["product"], contract, cutoff, path, prefix, joint[0]["direction"])
     except (SQLAlchemyError, MarketDataError, CatalogError) as exc:
         raise BacktestError(
             getattr(exc, "code", "LUYAO_BLIND_MARKET_UNAVAILABLE")
         ) from None
     groups, conclusions = _summarize(cases, by_id)
-    return dict(cases=cases, groups=groups, conclusions=conclusions)
+    result = dict(cases=cases, groups=groups, conclusions=conclusions)
+    if any(label.get("route") for label in labels["A"]):
+        from .luyao_sampling import entry_conclusions, entry_groups
+        result["entry_groups"] = entry_groups(cases, by_id)
+        result["conclusions"] = entry_conclusions(result["entry_groups"])
+    return result

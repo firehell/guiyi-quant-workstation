@@ -59,7 +59,17 @@ export interface LuyaoFlowSample {
   }[]
 }
 
+export interface LuyaoBlindArchive {
+  status: string
+  studies: Array<{ study_id: string; revealed_at: string; protocol: string; groups: Array<{
+    sampling_arm: string; cohort: string; cases: number; scored: number; joint_take: number; one_take: number
+    opposite_take: number; both_skip: number; same_trigger: number; anchor: number; reversal: number
+    vetoed: number; space_clear: number; space_unknown: number
+  }> }>
+}
+
 export interface StrategyProjection {
+  blind_archive?: LuyaoBlindArchive
   source: string
   status: string
   source_as_of?: string | null

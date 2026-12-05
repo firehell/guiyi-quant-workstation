@@ -190,3 +190,95 @@ def test_develop_view_reads_actual_annotation_store_without_mutation(env, monkey
     assert client.get(URL).json()["items"][0]["study_id"] == sealed["study_id"]
     assert client.post(URL, json=request()).status_code == 405
     assert blind.list_studies(preview)["total"] == 0
+
+
+def test_locked_entry_and_stepwise_management_survive_restart(env):
+    client, store, market, calls = env
+    req = {**request(), "review_mode": "ENTRY_MANAGEMENT"}
+    original = market.prepare
+    def prepare(windows):
+        return [{**row, "current": "100", "bars": [{"i": 0}], "minute_bars": [{"i": 7}]} for row in original(windows)]
+    market.prepare = prepare
+    def reveal(windows, prefixes, labels):
+        return {"cases": [{"case_id": p["case_id"], "status": "SCORED", "risk_reference_path": "private",
+                           "future_bars": [{"i": i, "c": str(200+i), "at":"secret_date"} for i in range(3)]}
+                          for p in prefixes]}
+    market.reveal = reveal
+    study = client.post(URL, json=req).json()
+    url = f'{URL}/{study["study_id"]}'
+    a = decisions(study)
+    for i, label in enumerate(a["labels"]):
+        label.update(route="ABSOLUTE_REVERSAL", anchor=None, invalidation="95", trigger_i=7, take=i == 0)
+    invalid = deepcopy(a)
+    invalid["labels"][0]["trigger_i"] = 8
+    assert client.post(url+"/labels/A", json=invalid).status_code == 409
+    for r in ("A","B"):
+        assert client.post(url+"/labels/"+r, json=a).status_code == 200
+    managing = client.post(url+"/reveal").json()
+    assert managing["status"] == "MANAGING" and managing["result"] is None
+    assert "private" not in str(managing) and "secret_date" not in str(managing)
+    assert client.post(url+"/reveal").json() == managing
+    step_url = url+"/management/W01/"
+    hold = dict(step=0, action="PROTECT", reason="研究员标记保护")
+    first = client.post(step_url+"A", json=hold).json()
+    assert first["management"]["W01"]["direction"] == "LONG"
+    assert first["management"]["W01"]["reference_price"] == "100"
+    assert client.get(step_url+"A").json()["decisions"] == []
+    assert client.get(step_url+"B").json()["decisions"] == []
+    assert first["management"]["W01"]["visible_bars"] == []
+    assert first["management"]["W01"]["decisions"] is None
+    assert client.post(step_url+"A", json={**hold, "action":"EXIT"}).status_code == 409
+    assert client.post(step_url+"B", json={**hold, "step":1}).status_code == 409
+    client.app.state.backtest_store = RunStore(store.path)
+    assert client.post(step_url+"A", json=hold).json() == first
+    second = client.post(step_url+"B", json={**hold, "action":"EXIT"}).json()
+    assert second["management"]["W01"]["visible_bars"] == [{"i":0,"c":"200"}]
+    assert second["management"]["W01"]["active"] == ["A"]
+    own = client.get(step_url+"A").json()
+    assert own["protected"] and [r["action"] for r in own["decisions"]] == ["PROTECT"]
+    assert all(r["reviewer"] == "A" for r in own["decisions"])
+    assert client.get(step_url+"B").json()["protected"] is False
+    assert client.post(step_url+"B", json={**hold, "step":1}).status_code == 409
+    close = dict(step=1, action="EXIT", reason="失效位已破")
+    finished = client.post(step_url+"A", json=close).json()
+    assert finished["status"] == "REVEALED"
+    assert [d["action"] for d in finished["management"]["W01"]["decisions"]] == ["PROTECT","EXIT","EXIT"]
+    assert finished["management"]["W01"]["step"] == 1
+    assert client.post(step_url+"A", json=close).json() == finished
+    assert client.get(url).json() == finished
+
+
+def test_standard_selection_audit_is_atomic_and_secret_until_revealed(env, monkeypatch):
+    from app.backtest_center import luyao_sampling as sample
+    from app.backtest_center.codec import digest
+    client, store, _market, _calls = env
+    req = request()
+    counts = []
+    for j, (cohort, (_, products, _)) in enumerate(sample.COHORTS.items()):
+        for row, product in zip(req["windows"][3*j:3*j+3], products.split()[:3], strict=True):
+            row.update(sampling_arm="natural", product=product)
+        for arm, route in (("natural", None), ("opportunity", "ANCHOR"), ("opportunity", "ABSOLUTE_REVERSAL")):
+            counts.append(dict(cohort=cohort,arm=arm,route=route,selected=3 if route is None else 0,
+                               requested=3,skipped={} if route is None else {"screen_miss":2}))
+    windows = req["windows"]
+    req["request_key"] = sample.DESIGN
+    assert client.post(URL, json=req).status_code == 409
+    audit = sample.selection_audit(windows, counts, provenance="AT_ENROLLMENT")
+    broken = {**audit, "windows_digest":"x"}
+    with pytest.raises(blind.BacktestError, match="AUDIT_WINDOW_MISMATCH"):
+        blind.create_study(store, blind.CreateStudy(**req), sampling_audit=broken)
+    assert blind.list_studies(store)["total"] == 0
+    sealed = blind.create_study(store, blind.CreateStudy(**req), sampling_audit=audit)
+    url = f'{URL}/{sealed["study_id"]}'
+    assert "sampling_audit" not in client.get(url).json()
+    for r in ("A", "B"):
+        assert "sampling_audit" not in client.post(f"{url}/labels/{r}", json=decisions(sealed)).json()
+    revealed = client.post(url+"/reveal").json()
+    assert revealed["sampling_audit"]["attempts"] == 14
+    assert revealed["sampling_audit"]["screens"][0]["selected_case_ids"] == ["W01", "W02", "W03"]
+    assert digest(revealed["result"]) == revealed["result_digest"]
+    with store.connection(write=True) as db:
+        row = blind._study(db, sealed["study_id"])
+        sample.store_sampling_audit(db,row,audit,expected_prefix=sealed["prefix_digest"])
+        with pytest.raises(blind.BacktestError, match="AUDIT_CONFLICT"):
+            sample.store_sampling_audit(db,row,{**audit,"provenance":"altered"},expected_prefix=sealed["prefix_digest"])

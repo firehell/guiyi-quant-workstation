@@ -108,7 +108,13 @@ async def _resource(request, strategy, product, frequency, resource):
         return await _reads.run("bd", bd.SOURCE, read)
     if strategy.domain == "luyao":
         if resource == "evidence":
-            return await _reads.run("luyao", luyao.SAMPLE_SOURCE, luyao.evidence)
+            from app.backtest_center.worker import Settings, default_store_path
+            attached = getattr(request.app.state, "backtest_store", None)
+            if getattr(request.app.state, "develop_readonly", False):
+                path = default_store_path()
+            else:
+                path = attached.path if attached is not None else Settings.local().path
+            return await _reads.run("luyao", luyao.SAMPLE_SOURCE, luyao.evidence, path)
         return luyao.research_only()
     adapter = htdy if strategy.domain == "htdy" else subing
     return await _reads.run(strategy.domain, adapter.SOURCE, getattr(adapter, resource))

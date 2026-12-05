@@ -29,7 +29,7 @@ from app.market_data.session_clock import SHANGHAI, SessionClockError, resolve_s
 from app.models import TradingSession
 
 from .codec import digest, encode
-from .contracts import BacktestSelection, RunConfig
+from .contracts import REASONS, BacktestSelection, RunConfig
 from .errors import BacktestError
 from .native_products import (
     GUIDED_PRODUCTS,
@@ -522,6 +522,8 @@ def prepare_selection(
 ) -> tuple[SelectionPlan, dict]:
     from .worker import Settings
 
+    if selection.strategy_id == "luyao_price_action":
+        raise SelectionBlocked(REASONS[selection.strategy_id])
     plan = load_selection_plan(selection, checkpointed=checkpointed and holdout_source is None)
     if holdout_source is not None:
         plan = holdout_plan(plan, holdout_source)

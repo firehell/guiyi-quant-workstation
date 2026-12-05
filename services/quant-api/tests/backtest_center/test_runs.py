@@ -217,7 +217,14 @@ def test_publication_is_all_or_nothing_and_no_redispatch_after_unknown(store, mo
 
 def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store):
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
-    assert len({item["strategy_id"] for item in items}) == 7
+    assert len({item["strategy_id"] for item in items}) == 8
+    luyao, = (item for item in items if item["strategy_id"] == "luyao_price_action")
+    assert luyao["status"] == "UNAVAILABLE" and luyao["reason"] == "LUYAO_BLIND_REPLAY_ONLY"
+    assert "/backtests?view=luyao-blind" in luyao["links"].values()
+    request = {"strategy_id": luyao["strategy_id"], "product": "ni", "signal_frequency": "30m",
+               "start": "2025-03-03", "end": "2025-04-11"}
+    preflight = client.post("/api/v1/backtests/preflight", json=request).json()
+    assert preflight["status"] == "BLOCKED" and preflight["diagnostic"]["code"] == luyao["reason"]
     assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
             if x["strategy_id"] == "bd_dual_tranche"] == [
                 ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),

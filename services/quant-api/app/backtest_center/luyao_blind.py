@@ -44,6 +44,7 @@ class BlindInput(BaseModel):
 
 class BlindWindow(BlindInput):
     product: str = Field(pattern=r"^[a-zA-Z]{1,8}$")
+    sampling_arm: Literal["natural", "opportunity"] | None = None
     since: date
     cutoff: AwareDatetime
     through: date
@@ -61,6 +62,7 @@ class BlindWindow(BlindInput):
 
 class CreateStudy(BlindInput):
     request_key: str = Field(pattern=r"^[a-zA-Z0-9._:-]{1,100}$")
+    review_mode: Literal["CLASSIC", "ENTRY_MANAGEMENT"] = "CLASSIC"
     windows: list[BlindWindow] = Field(min_length=6, max_length=32)
 
     @model_validator(mode="after")
@@ -82,12 +84,15 @@ class CaseLabel(BlindInput):
     direction: Literal["LONG", "SHORT", "NEUTRAL"]
     anchor: Price | None
     pressure: Price | None
+    route: Literal["ANCHOR", "ABSOLUTE_REVERSAL", "UNRESOLVED"] | None = None
+    trigger_i: int | None = Field(default=None, ge=0, strict=True)
+    invalidation: Price | None = None
     take: bool = Field(strict=True)
     reason: str = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
     def decision(self):
-        if self.take and (self.direction == "NEUTRAL" or self.anchor is None or self.pressure is None):
+        if self.take and (self.direction == "NEUTRAL" or (self.anchor is None and self.route != "ABSOLUTE_REVERSAL") or self.pressure is None):
             raise ValueError("BLIND_ENTRY_REQUIRES_LEVELS_AND_SIDE")
         return self
 
@@ -138,8 +143,22 @@ def _view(db, row, *, detail=True):
                     labels={r["reviewer"]: _checked_json(r["labels"], r["label_digest"]) for r in reviews} if revealed else None,
                     result=_checked_json(row["result"], row["result_digest"]) if revealed else None,
                     result_digest=row["result_digest"])
+    if detail and revealed:
+        from .luyao_sampling import read_sampling_audit
+        if audit := read_sampling_audit(db, row["study_id"]):
+            if audit["prefix_digest"] != row["prefix_digest"] or audit["windows_digest"] != digest(_requested(windows)):
+                raise BacktestError("BLIND_SAMPLING_AUDIT_WINDOW_MISMATCH")
+            view["sampling_audit"] = audit
     if detail and not revealed:
         view["protocol"].pop("criteria", None)
+    if json.loads(row["protocol"]).get("review_mode") == "ENTRY_MANAGEMENT":
+        from .luyao_management import management_view
+        state = management_view(db, row["study_id"], history=revealed, detail=detail)
+        if state is not None:
+            if not revealed:
+                view["status"] = "MANAGING"
+            if detail:
+                view["management"] = state
     return view
 
 
@@ -163,6 +182,7 @@ def _prior_course_windows():
     # The separate physical/lecture comparison also used AP and FU from Nov 4;
     # the last Friday night session in the lecture belongs to Monday Dec 8.
     result.extend([("ap", "2025-11-04", "2025-12-05"), ("fu", "2025-11-04", "2025-12-08")])
+    result.extend((product, "2025-11-04", "2025-12-08") for product in ("p", "ta", "sf", "v"))
     return result
 
 
@@ -192,9 +212,9 @@ def _check_unseen(db, windows, preview):
         history.append((w["product"], first_visible, w["through"]))
 
 
-def _retry(db, key, windows):
+def _retry(db, key, windows, mode):
     row = db.execute("SELECT * FROM bt_luyao_blind WHERE request_key=?", (key,)).fetchone() if _exists(db) else None
-    if row and _requested(json.loads(row["windows"])) != _requested(windows):
+    if row and (_requested(json.loads(row["windows"])) != _requested(windows) or json.loads(row["protocol"]).get("review_mode", "CLASSIC") != mode):
         raise BacktestError("BLIND_REQUEST_KEY_CONFLICT")
     return _view(db, row) if row else None
 
@@ -204,21 +224,35 @@ def _market():
     return luyao_blind_market
 
 
-def _code_id(market):
+def _code_id(market, mode=None):
     from guiyi_quant import luyao_strategy
-    return digest([sha256(Path(module.__file__).read_bytes()).hexdigest() for module in (market, luyao_strategy)])
+    modules = [market, luyao_strategy]
+    if mode == "ENTRY_MANAGEMENT":
+        from . import luyao_management, luyao_sampling, luyao_risk_path
+        from guiyi_quant import luyao_intraday
+        modules.extend([luyao_management, luyao_sampling, luyao_intraday, luyao_risk_path])
+    return digest([sha256(Path(module.__file__).read_bytes()).hexdigest() for module in modules])
 
 
-def create_study(store, request):
-    windows = [w.model_dump(mode="json") for w in request.windows]
+def _protocol(market, mode):
+    if mode == "ENTRY_MANAGEMENT":
+        return {**market.PROTOCOL, "review_mode": mode, "management_version": "locked_close_decision_v1"}
+    return market.PROTOCOL
+
+
+def create_study(store, request, *, sampling_audit=None):
+    windows = [w.model_dump(mode="json", exclude_none=True) for w in request.windows]
     with store.connection() as db:
-        if existing := _retry(db, request.request_key, windows):
+        if existing := _retry(db, request.request_key, windows, request.review_mode):
             return existing
+        from .luyao_sampling import DESIGN
+        if request.request_key == DESIGN and sampling_audit is None:
+            raise BacktestError("BLIND_SAMPLING_AUDIT_REQUIRED")
         with _preview_reader(store) as preview:
             _check_unseen(db, windows, preview)
     market = _market()
-    protocol = encode(market.PROTOCOL)
-    code = _code_id(market)
+    protocol = encode(_protocol(market, request.review_mode))
+    code = _code_id(market, request.review_mode)
     raw = market.prepare(windows)
     if len(raw) != len(windows):
         raise BacktestError("BLIND_PREFIX_COUNT_MISMATCH")
@@ -235,7 +269,7 @@ def create_study(store, request):
     with store.connection(write=True) as db:
         db.execute(SCHEMA)
         db.execute(LABEL_SCHEMA)
-        if existing := _retry(db, request.request_key, windows):
+        if existing := _retry(db, request.request_key, windows, request.review_mode):
             return existing
         with _preview_reader(store) as preview:
             _check_unseen(db, stored_windows, preview)
@@ -243,11 +277,15 @@ def create_study(store, request):
             (study_id,request_key,created_at,windows,protocol,code_digest,prefixes,prefix_digest)
             VALUES (?,?,?,?,?,?,?,?)""", (study_id, request.request_key, datetime.now(UTC).isoformat(),
                                          encode(stored_windows), protocol, code, encode(prefixes), digest(prefixes)))
-        return _view(db, _study(db, study_id))
+        sealed = _study(db, study_id)
+        if sampling_audit is not None:
+            from .luyao_sampling import store_sampling_audit
+            store_sampling_audit(db, sealed, sampling_audit, expected_prefix=digest(prefixes))
+        return _view(db, sealed)
 
 
 def lock_review(store, study_id, reviewer, sheet):
-    labels = sorted((label.model_dump(mode="json") for label in sheet.labels), key=lambda x: x["case_id"])
+    labels = sorted((label.model_dump(mode="json", exclude_unset=True) for label in sheet.labels), key=lambda x: x["case_id"])
     with store.connection(write=True) as db:
         row = _study(db, study_id)
         prefixes = _checked_json(row["prefixes"], row["prefix_digest"])
@@ -255,6 +293,26 @@ def lock_review(store, study_id, reviewer, sheet):
             raise BacktestError("BLIND_PREFIX_MISMATCH")
         if [r["case_id"] for r in labels] != [p["case_id"] for p in prefixes]:
             raise BacktestError("BLIND_ALL_CASES_REQUIRED")
+        extended = json.loads(row["protocol"]).get("review_mode") == "ENTRY_MANAGEMENT"
+        for label, prefix in zip(labels, prefixes, strict=True):
+            if not extended:
+                if any(k in label for k in ("route", "trigger_i", "invalidation")):
+                    raise BacktestError("BLIND_CLASSIC_LABEL_REQUIRED")
+                continue
+            if not label.get("route"):
+                raise BacktestError("BLIND_ROUTE_REQUIRED")
+            series = prefix.get("minute_bars" if label["route"] == "ABSOLUTE_REVERSAL" else "bars", [])
+            trigger = label.get("trigger_i")
+            if trigger is not None and (label["route"] == "UNRESOLVED" or trigger not in {bar["i"] for bar in series}):
+                raise BacktestError("BLIND_TRIGGER_OUTSIDE_PREFIX")
+            if label["take"]:
+                if trigger is None or not label.get("invalidation") or label["route"] == "UNRESOLVED":
+                    raise BacktestError("BLIND_ENTRY_TRIGGER_REQUIRED")
+                sign = 1 if label["direction"] == "LONG" else -1
+                reference = Decimal(prefix["current"])
+                if (sign * (reference - Decimal(label["invalidation"])) <= 0
+                        or sign * (Decimal(label["pressure"]) - reference) <= 0):
+                    raise BacktestError("BLIND_ENTRY_LEVEL_DIRECTION")
         prior = db.execute("SELECT label_digest FROM bt_luyao_blind_reviews WHERE study_id=? AND reviewer=?",
                            (study_id, reviewer)).fetchone()
         if prior and prior["label_digest"] != digest(labels):
@@ -271,16 +329,22 @@ def reveal_study(store, study_id):
         prior = _view(db, row)
         if prior["status"] == "REVEALED":
             return prior
+        if prior["status"] == "MANAGING":
+            return prior
         if prior["status"] != "READY_TO_REVEAL":
             raise BacktestError("BLIND_REVIEWS_INCOMPLETE")
         labels = {r["reviewer"]: _checked_json(r["labels"], r["label_digest"]) for r in _reviews(db, study_id)}
         windows = json.loads(row["windows"])
     market = _market()
-    if _code_id(market) != row["code_digest"] or market.PROTOCOL != json.loads(row["protocol"]):
+    if _code_id(market, prior["protocol"].get("review_mode")) != row["code_digest"] or _protocol(market, prior["protocol"].get("review_mode")) != json.loads(row["protocol"]):
         raise BacktestError("BLIND_PROTOCOL_CHANGED")
     result = market.reveal(_requested(windows), prior["prefixes"], labels)
     with store.connection(write=True) as db:
         row = _study(db, study_id)
+        if prior["protocol"].get("review_mode") == "ENTRY_MANAGEMENT" and row["result"] is None:
+            from .luyao_management import start_management
+            if start_management(db, study_id, result, labels):
+                return _view(db, row)
         if row["result"] is None:
             db.execute("UPDATE bt_luyao_blind SET result=?,result_digest=?,revealed_at=? WHERE study_id=?",
                        (encode(result), digest(result), datetime.now(UTC).isoformat(), study_id))

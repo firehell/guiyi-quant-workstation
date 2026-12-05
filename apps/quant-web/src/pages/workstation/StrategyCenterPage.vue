@@ -623,7 +623,7 @@ function latestAction(value?: StrategyProjection) {
             </template>
             <template v-else-if="selected.domain === 'luyao'">
               <LuyaoResearchSamples v-if="evidence?.samples || evidence?.intraday_research" :samples="evidence.samples ?? []"
-                :intraday="evidence.intraday_research" />
+                :intraday="evidence.intraday_research" :archive="evidence.blind_archive" />
             </template>
             <template v-else>
               <template v-if="evidence?.run_id">

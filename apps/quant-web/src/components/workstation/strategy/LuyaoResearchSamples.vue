@@ -1,14 +1,35 @@
 <script setup lang="ts">
-import type { LuyaoFlowSample, LuyaoSample } from '@/api/strategyCenter'
+import type { LuyaoBlindArchive, LuyaoFlowSample, LuyaoSample } from '@/api/strategyCenter'
 import { classicPatternNames, classicPatternStates } from '@/utils/classicPatterns'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
 
-defineProps<{ samples: LuyaoSample[]; intraday?: { status: string; sample?: LuyaoFlowSample } }>()
+defineProps<{ archive?: LuyaoBlindArchive; samples: LuyaoSample[]; intraday?: { status: string; sample?: LuyaoFlowSample } }>()
 const triggers = { BREAKOUT: classicPatternStates.BREAKOUT, RETEST: classicPatternStates.RETEST, TOUCH: '趋势线触及' }
 </script>
 
 <template>
   <div>
+    <section v-if="archive">
+      <h3>盲标入场验证</h3>
+      <p v-if="archive.status !== 'AVAILABLE'">回测中心盲标档案暂不可读。</p>
+      <p v-else-if="!archive.studies.length">暂无已揭盲批次。</p>
+      <section v-for="study in archive.studies" :key="study.study_id">
+        <h4><RouterLink :to="{ name: 'backtests', query: { view: 'luyao-blind', study: study.study_id } }">
+          {{ formatBeijingInstant(study.revealed_at) }} · 查看双评与逐窗走势
+        </RouterLink></h4>
+        <p v-if="study.protocol === 'luyao_blind_close_30m_v1'">早期对照批，窗口与历史回测重叠。</p>
+        <div class="observations"><table>
+          <thead><tr><th>样本</th><th>后续可评分 / 窗口</th><th>同向做</th><th>仅一方做</th><th>反向做</th><th>均放弃</th>
+            <th>同锚线 / 同分时路线</th><th>同路线同触发时点</th><th>同向做中空间不足 / 达标 / 未知</th></tr></thead>
+          <tbody><tr v-for="g in study.groups" :key="g.sampling_arm + g.cohort">
+            <td>{{ g.cohort === 'discovery' ? '发现' : '复验' }} · {{ g.sampling_arm === 'natural' ? '自然' : g.sampling_arm === 'opportunity' ? '机会' : '原始批次' }}</td>
+            <td>{{ g.scored }} / {{ g.cases }}</td><td>{{ g.joint_take }}</td><td>{{ g.one_take }}</td><td>{{ g.opposite_take }}</td><td>{{ g.both_skip }}</td>
+            <td>{{ g.anchor }} / {{ g.reversal }}</td><td>{{ g.same_trigger }}</td><td>{{ g.vetoed }} / {{ g.space_clear }} / {{ g.space_unknown }}</td>
+          </tr></tbody>
+        </table></div>
+      </section>
+      <p>空间按截点收盘价与当时已确认的最近对侧拐点复核。开仓数为评者意向。净收益与回撤待独立成交回测。</p>
+    </section>
     <h3>30 分钟确认形态</h3>
     <p v-if="samples.length">按物理合约及主力分段回放。一次形态可产生多次观察，参考价取观察 K 线收盘价。</p>
     <p v-else>历史形态样本暂不可读。</p>

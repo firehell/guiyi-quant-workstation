@@ -3,6 +3,9 @@
 from collections import Counter
 from importlib.resources import files
 import json
+import sqlite3
+
+from app.backtest_center.errors import BacktestError
 
 from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
 from guiyi_quant.luyao_strategy import (
@@ -40,6 +43,7 @@ def overview():
             "本研究固定采用 2.4 万元初始风险，按 2R 计算，止盈复核起点为 4.8 万元。",
             "盲标研究候选：以已确认的最近对侧拐点复核剩余空间。小于 2R 时提示放弃，达到 2R 后仍须独立判断入场。"
             "2024 年两组分别有 4/4 和 6/6 个适用窗口与双评放弃一致。12 例全为放弃，开仓识别及该提示的增量价值待验。",
+            "新增入场复验覆盖 6 个自然窗口及 9 个机会窗口，双评共同开仓为零。持仓管理、净收益、回撤与滚动收益验证均缺少真实研究样本。",
             "研究入场须另有当时可知的方向、形态失效位、最近阻挡与合约资料。",
             "无锚线的分时反转需综合绝对价格区位、分时反转、放量、持仓量变化与情绪，课程未给出统一量化阈值。",
             "左侧预判、盘口强弱和人工择优止盈含主观判断，须结合原始案例复核。",
@@ -91,6 +95,15 @@ def _flow_sample():
         return projection(source, "UNAVAILABLE", diagnostic="LUYAO_FLOW_SAMPLE_UNAVAILABLE")
 
 
-def evidence():
+def evidence(archive_path=None):
     """Project independently archived 30m structure events and 1m research observations."""
-    return {**_pattern_samples(), "intraday_research": _flow_sample()}
+    from app.backtest_center.luyao_research_evidence import recent_evidence
+    from app.backtest_center.store import RunStore
+    from app.backtest_center.worker import default_store_path
+
+    try:
+        studies = recent_evidence(RunStore.open_reader(archive_path or default_store_path()))
+        archive = {"status": "AVAILABLE", "studies": studies}
+    except (OSError, sqlite3.Error, BacktestError, KeyError, ValueError):
+        archive = {"status": "UNAVAILABLE", "studies": []}
+    return {**_pattern_samples(), "intraday_research": _flow_sample(), "blind_archive": archive}
