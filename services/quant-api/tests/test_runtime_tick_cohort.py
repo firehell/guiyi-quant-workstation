@@ -263,6 +263,7 @@ def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monk
     from app.compute_runtime import formal_publications
     from app.market_data import market_archive, market_foundation_scope
     from app.market_data.newow import market_reference_after_close as reference
+    from app.market_data.newow import indicator_archive
 
     receipt = SimpleNamespace(identity="a" * 64, revisions=dict.fromkeys(load_operational_products()))
     actual = []
@@ -279,12 +280,23 @@ def test_formal_worker_publishes_compute_without_legacy_reference(tmp_path, monk
     monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
     monkeypatch.setattr(reference, "deferred_reference_receipt", lambda *_: None)
     monkeypatch.setattr(reference, "run_receipt", lambda *_a, **_k: pytest.fail("legacy Reference ran"))
+    archived = []
+    def publish_window(root, witnessed, product, frequency, **_kwargs):
+        assert root == tmp_path and witnessed is receipt
+        archived.append((product, frequency))
+        return True
+    monkeypatch.setattr(indicator_archive, "publish_indicator_window", publish_window)
     owner = SimpleNamespace(assert_owned=lambda: None, should_drain=lambda: False,
-                            mark_ready=published.append, mark_not_ready=pytest.fail)
-    reference.serve_formal_receipts(owner, stop_requested=lambda: bool(published))
+                            mark_ready=lambda proof: published.append(dict(proof)), mark_not_ready=pytest.fail)
+    reference.serve_formal_receipts(owner, stop_requested=lambda: len(published) == 2)
     assert actual == [receipt]
-    assert published == [{"reference_receipts": tick.REFERENCE_CALCULATION_PAUSED,
-                          "market_archive_receipt": receipt.identity, "canonical_compute": "current"}]
+    assert len(archived) == 1
+    assert all(proof["reference_receipts"] == tick.REFERENCE_CALCULATION_PAUSED
+               and proof["market_archive_receipt"] == receipt.identity
+               and proof["canonical_compute"] == "current"
+               and proof["indicator_archive_receipt"] == receipt.identity
+               and proof["indicator_archive"] == "calculating" for proof in published)
+    assert published[-1]["indicator_archive_unavailable"] == 0
 
 
 @pytest.mark.parametrize("old_exit", ["parked", "idle", "while_reading"])
@@ -612,6 +624,7 @@ def test_old_global_override_blocks_exact_restore(tmp_path, monkeypatch):
 @pytest.fixture
 def cold_cutover(retirement):
     from app.runtime_cohort import registry
+    from app.runtime_workstation_schema import HEAD
 
     host, _ = retirement
     old = asdict(host.old)
@@ -625,7 +638,7 @@ def cold_cutover(retirement):
     host.old = host.registry = registry(old)
     window = {"day": "2026-12-02", "next_session": "2026-12-02T21:00:00+08:00"}
     host.session_proof = lambda: window
-    host.tick_intent = lambda _: {"schema": "20261128_0060", "frontier": {
+    host.tick_intent = lambda _: {"schema": HEAD, "frontier": {
         "retired_alert": {}, "reference_receipt": "a" * 64, "reference_material_sha256": None,
     }}
     host._boundary = lambda _: None
