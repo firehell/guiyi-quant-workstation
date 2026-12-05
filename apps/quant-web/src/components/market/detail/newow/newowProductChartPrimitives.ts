@@ -575,18 +575,24 @@ export function alignNewowAuxiliaryChartModel(
   const proof = newowChartSnapshotKey(chart)
   const sameSnapshot = proof !== null && proof === newowChartSnapshotKey(auxiliary)
   if ((!sameSnapshot && !canShareNewowAuxiliary(chart, auxiliary)) || !chart?.value || !auxiliary?.value) return null
-  const input = auxiliary.value
-  const bars = chart.value.bars
-  const visibleBars = new Map(bars.map(bar => [bar.bar_end, bar]))
+  return alignNewowAuxiliaryBars(chart.value.bars, chart.meta.identity.frequency, auxiliary.value)
+}
+
+export function alignNewowAuxiliaryBars(
+  bars: readonly { bar_end: string; trading_day: string; physical_contract: string; calculation_segment_id: string }[],
+  frequency: NewowProductFrequency,
+  input: NewowAuxiliaryValue,
+): NewowAlignedAuxiliaryChartModel | null {
+  const visibleBars = new Map(bars.map(bar => [Date.parse(bar.bar_end), bar]))
   const hasSharedBar = input.segments.some(segment => segment.bar_ends.some(end => {
-    const bar = visibleBars.get(end)
+    const bar = visibleBars.get(Date.parse(end))
     return bar?.physical_contract === segment.physical_contract && bar.calculation_segment_id === segment.segment_id
   }))
   if (!hasSharedBar) return null
   const raw = buildNewowAuxiliaryChartModel(input)
   const series: NewowAlignedAuxiliaryChartModel['series'][number][] = []
   for (const source of raw.series) {
-    const pointsByOwnerTime = new Map(source.points.map(point => [`${point.physicalContract}:${point.segmentId}:${point.barEnd}`, point]))
+    const pointsByOwnerTime = new Map(source.points.map(point => [`${point.physicalContract}:${point.segmentId}:${Date.parse(point.barEnd)}`, point]))
     let points: Array<NewowAuxiliaryChartPoint & { time: Time }> = []
     let run = 0
     const flush = () => {
@@ -595,9 +601,9 @@ export function alignNewowAuxiliaryChartModel(
     }
     for (const bar of bars) {
       // Auxiliary segment_id identifies the calculation segment, including quality resets.
-      const point = pointsByOwnerTime.get(`${bar.physical_contract}:${bar.calculation_segment_id}:${bar.bar_end}`)
+      const point = pointsByOwnerTime.get(`${bar.physical_contract}:${bar.calculation_segment_id}:${Date.parse(bar.bar_end)}`)
       if (!point) { flush(); continue }
-      points.push({ ...point, time: chartMarkerTime(bar.bar_end, chart.meta.identity.frequency, bar.trading_day) })
+      points.push({ ...point, time: chartMarkerTime(bar.bar_end, frequency, bar.trading_day) })
     }
     flush()
   }

@@ -2,8 +2,8 @@ import { DISPLAY_CATALOG, type ChartHost } from '@guiyi/quant-chart'
 import type { ISeriesApi, Time } from 'lightweight-charts'
 import type { ArchivePane, PaneId } from '../../../../utils/workstationChartPanes.ts'
 import { newowPaneId } from '../../../../utils/newowAdditionalPanes.ts'
-import { alignNewowAuxiliaryChartModel, buildNewowProductChartModel } from './newowProductChartPrimitives.ts'
-import { newowAuxiliaryDiagnostics, paintNewowAuxiliaryPrimitive } from './newowAuxiliaryLayer.ts'
+import { alignNewowAuxiliaryBars } from './newowProductChartPrimitives.ts'
+import { paintNewowAuxiliaryPrimitive } from './newowAuxiliaryLayer.ts'
 import { NewowZhaoyaoMirrorPrimitive } from './newowZhaoyaoMirrorPrimitive.ts'
 import { NewowUpDownEnergyPrimitive } from './newowUpDownEnergyPrimitive.ts'
 import { NewowMainForceControlPrimitive } from './newowMainForceControlPrimitive.ts'
@@ -47,11 +47,15 @@ export function createWorkstationPaneRenderer() {
       const component = pane.id
       cursorValues.delete(component)
       const ready = host.renderLayer(id, id, target, 'primitive', layer => {
-        const model = pane.chart ? buildNewowProductChartModel(pane.chart) : null
-        const aligned = alignNewowAuxiliaryChartModel(pane.chart, pane.auxiliary)
+        const source = pane.source
+        const value = pane.auxiliary?.value
+        const aligned = source && value ? alignNewowAuxiliaryBars(source.bars.map(bar => ({
+          bar_end: bar.time, trading_day: bar.trading_day, physical_contract: bar.physicalContract,
+          calculation_segment_id: bar.calculationSegmentId,
+        })), source.frequency, value) : null
         const primitive = new constructors[component]()
         let cutoff: string | null = null
-        if (aligned?.component === component && model) {
+        if (aligned?.component === component && source) {
           const values = new Map<string, string[]>()
           for (const series of aligned.series) for (const point of series.points) {
             const key = point.physicalContract + '/' + Date.parse(point.barEnd)
@@ -61,11 +65,18 @@ export function createWorkstationPaneRenderer() {
           }
           cursorValues.set(component, values)
           layer.primitive(anchors.get(component)!, primitive)
-          cutoff = paintNewowAuxiliaryPrimitive(primitive, aligned, pane.auxiliary, model, 23)
+          cutoff = paintNewowAuxiliaryPrimitive(primitive, aligned, pane.auxiliary, {
+            identity: { frequency: source.frequency },
+            bars: source.bars.map(bar => ({
+              barEnd: bar.time, tradingDay: bar.trading_day, open: bar.open, high: bar.high, low: bar.low,
+              close: bar.close, volume: bar.volume, physicalContract: bar.physicalContract, segmentId: bar.segmentId,
+              calculationSegmentId: bar.calculationSegmentId, sourceIdentity: bar.sourceBarSha256,
+            })),
+          }, 23)
         }
-        layer.updateDiagnostics(newowAuxiliaryDiagnostics({ chart: pane.chart, response: pane.auxiliary,
-          aligned: aligned?.component === component, lifecycle: pane.auxiliary?.status.status ?? 'not_requested',
-          error: null, dataCutoff: cutoff }))
+        layer.updateDiagnostics({ status: cutoff ? 'ready' : pane.auxiliary?.status.status === 'warming' ? 'warming' : 'missing_input',
+          sourceIdentity: source?.revision ?? null, formulaVersion: value?.formula_version ?? null,
+          frequency: source?.frequency ?? null, dataCutoff: cutoff })
       })
       if (ready) painted.set(pane.id, pane)
     }

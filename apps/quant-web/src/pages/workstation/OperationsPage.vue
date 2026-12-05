@@ -67,7 +67,7 @@ const labels: Record<string, string> = {
   NOT_STARTED: '尚未启动', NOT_REGISTERED: '尚未登记', WAITING_OBSERVATIONS: '等待完整行情',
   WAITING_EXECUTION_FACTS: '等待执行事实', WAITING_MARKET_METADATA: '等待交易日历或主力合约',
   WARMING_UP: '模型准备中', waiting_archive: '等待盘后归档', calculating: '计算中',
-  current: '参考计算已更新', not_due: '未到时点', ok: '已到齐', pending: '等待到齐',
+  current: '归档已更新', not_due: '未到时点', ok: '已到齐', pending: '等待到齐',
   lagging: '行情落后', unverified: '待核验', QUEUED: '排队中', SUCCEEDED: '已完成',
   FAILED: '失败', CANCELED: '已取消', CANCELING: '取消中',
 }

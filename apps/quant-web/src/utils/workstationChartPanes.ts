@@ -1,9 +1,9 @@
 import { projectNewowAuxiliaryReadiness } from './newowDetailPresentation.ts'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
-import { NEWOW_EXTRA_AUXILIARY_OPTIONS, type NewowAuxiliaryPaneComponent } from './newowAdditionalPanes.ts'
+import { NEWOW_AUXILIARY_OPTIONS, type NewowAuxiliaryPaneComponent } from './newowAdditionalPanes.ts'
+import type { IndicatorBar, IndicatorPane, IndicatorSnapshot } from '../api/newowIndicators.ts'
 import type { MarketAfterCloseFrame, MarketAfterCloseSection } from '../types/referenceTrading.ts'
 import type { BarData } from '../types/market.ts'
-import type { NewowProductSectionResponse } from '../types/newowProduct.ts'
 
 export const workstationOverlays = [
   { id: 'ema_10', label: 'EMA10' }, { id: 'ema_21', label: 'EMA21' },
@@ -11,7 +11,7 @@ export const workstationOverlays = [
 ] as const
 export type WorkstationOverlay = typeof workstationOverlays[number]['id']
 export type PaneId = NewowAuxiliaryPaneComponent
-export const paneOptions = NEWOW_EXTRA_AUXILIARY_OPTIONS
+export const paneOptions = NEWOW_AUXILIARY_OPTIONS
 export interface PaneSpec { id: PaneId; height: number }
 export const strokeOptions = [
   ['ema_10', 'EMA10', '#2563eb'], ['ema_21', 'EMA21', '#f59e0b'], ['ema_60', 'EMA60', '#7c3aed'],
@@ -62,8 +62,8 @@ export function archiveReadError(error: unknown) {
   return '盘后归档读取失败' + (response?.status ? '（' + response.status + '）' : '') + reason
 }
 
-export function paneAvailability(chart: NewowProductSectionResponse<'chart'>, auxiliary: NewowProductSectionResponse<'auxiliary'>) {
-  const latest = chart.value?.bars.at(-1)
+export function paneAvailability(latest: Parameters<typeof projectNewowAuxiliaryReadiness>[1],
+  auxiliary: Omit<IndicatorPane, 'value'> & { value: IndicatorPane['value'] | null }) {
   const readiness = projectNewowAuxiliaryReadiness(auxiliary.value, latest)
   const status = readiness?.currentStatus ?? (auxiliary.value ? 'unavailable' : auxiliary.status.status)
   const reason = readiness?.reason ?? auxiliary.status.reason_code
@@ -76,8 +76,8 @@ export function paneAvailability(chart: NewowProductSectionResponse<'chart'>, au
 }
 
 export interface ArchivePane extends PaneSpec {
-  chart: NewowProductSectionResponse<'chart'> | null
-  auxiliary: NewowProductSectionResponse<'auxiliary'> | null
+  source: Pick<IndicatorSnapshot, 'revision' | 'frequency'> & { bars: readonly IndicatorBar[] } | null
+  auxiliary: IndicatorPane | null
   message: string | null
 }
 

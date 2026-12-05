@@ -150,7 +150,7 @@ test('free chart toggles overlays without rewriting candles or MACD and can reop
   await page.getByRole('button', { name: /BOLL/ }).click()
   expect(await writes()).toEqual(before)
 
-  const toggle = page.getByRole('button', { name: '品种列表 W', exact: true })
+  const toggle = page.getByRole('button', { name: '品种 W', exact: true })
   const close = page.getByRole('button', { name: '收起侧栏', exact: true })
   await close.click()
   await expect(close).toHaveCount(0)
@@ -170,7 +170,7 @@ test('Free chart shrinks when either sidebar is reopened', async ({ page }) => {
   const chart = page.locator('.desk-plot .tv-lightweight-charts')
   const sidebar = page.locator('.desk-columns aside')
   const close = page.getByRole('button', { name: '收起侧栏', exact: true })
-  for (const label of ['品种列表 W', '指标库 I']) {
+  for (const label of ['品种 W', '指标 I']) {
     await close.click()
     await expect(sidebar).toHaveCount(0)
     const fullWidth = (await page.locator('.desk-plot').boundingBox()).width

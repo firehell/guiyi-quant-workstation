@@ -181,7 +181,7 @@ function toggleAuxiliarySize(component: ArchivePane['id']) {
 function renderWorkstationPanes() {
   if (!host || !props.workstationPanes) return
   const panes = sharedPriceWritten ? props.workstationPanes
-    : props.workstationPanes.map(pane => ({ ...pane, chart: null, auxiliary: null, message: '主图行情不可用' }))
+    : props.workstationPanes.map(pane => ({ ...pane, source: null, auxiliary: null, message: '主图行情不可用' }))
   paneRenderer.render(host, panes, sharedPriceWritten ? renderedBars.map(chartTime) : [])
   syncPaneLayout()
   syncMacdLabelTop()

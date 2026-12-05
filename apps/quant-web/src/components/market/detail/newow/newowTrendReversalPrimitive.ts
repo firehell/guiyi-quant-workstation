@@ -36,7 +36,8 @@ export interface TrendReversalMark {
 }
 
 export function buildNewowTrendReversalMarks(
-  model: NewowProductChartModel, segments: readonly NewowAuxiliarySegment[],
+  model: Pick<NewowProductChartModel, 'bars'> & { identity: Pick<NewowProductChartModel['identity'], 'frequency'> },
+  segments: readonly NewowAuxiliarySegment[],
 ): TrendReversalMark[] {
   const frequency = model.identity.frequency
   if (frequency !== '1d' && frequency !== '1w') return []

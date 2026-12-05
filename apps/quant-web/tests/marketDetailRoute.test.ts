@@ -31,10 +31,23 @@ test('pins a historical Newow window and restricts date and revision to that sou
   const route = parseMarketDetailRoute(query)
   assert.equal(route.kind, 'valid')
   if (route.kind === 'valid') assert.deepEqual(parseMarketDetailRoute(serializeMarketDetailIdentity(route.identity)), route)
-  for (const invalid of [{ newow_source: 'after-market' }, { view: 'free' }, { series_kind: 'contract', contract: 'RB2701' },
+  for (const invalid of [{ newow_source: 'after-market' }, { view: 'free' },
     { trading_day: '2026-02-31' }, { trading_day: '3000-01-01' }, { trading_day: undefined }, { source_revision: 'latest' }])
     assert.equal(parseMarketDetailRoute({ ...query, ...invalid }).kind, 'invalid')
   assert.equal(parseMarketDetailRoute({ ...query, source_revision: undefined, trading_day: undefined }).kind, 'valid')
+})
+
+test('retired chart options migrate to the ordinary market identity without a strategy or reference endpoint', async () => {
+  const { activeMarketDetailRoute, retiredMarketChartQuery, serializeActiveMarketDetailIdentity } = await import('../src/utils/marketDetailRoute.ts')
+  const query = { view: 'newow', symbol: 'rb', strategy: 'trend', newow_mode: 'dual', newow_source: 'after-market',
+    ref_trade: 'retired', ref_stream: 'retired', frequency: '1d', focus_bar_end: '2026-09-02T07:00:00Z' }
+  assert.deepEqual(retiredMarketChartQuery(query), { view: 'newow', symbol: 'rb', frequency: '1d' })
+  const result = activeMarketDetailRoute(query)
+  assert.deepEqual(result, { kind: 'valid', identity: { view: 'newow', symbol: 'rb', seriesKind: 'actual_dominant', frequency: '1d' } })
+  const dated = activeMarketDetailRoute({ view: 'newow', symbol: 'rb', frequency: '1m', newow_source: 'canonical-recompute',
+    trading_day: '2026-11-06', contract: 'RB2701', series_kind: 'contract' })
+  assert.equal(dated.kind, 'valid')
+  if (dated.kind === 'valid') assert.deepEqual(activeMarketDetailRoute(serializeActiveMarketDetailIdentity(dated.identity)), dated)
 })
 
 test('roundtrips a completed Newow focus through the unified route', () => {

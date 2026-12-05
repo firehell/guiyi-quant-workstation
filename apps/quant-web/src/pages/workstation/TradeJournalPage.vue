@@ -18,7 +18,7 @@ const sources: Record<FilterSource, string> = {
   MANUAL: '人工记录', SIMNOW: 'SimNow 原生仿真', SUBING_PAPER: '苏冰共享 Paper',
   TQKQ_HISTORY: '快期 TQKQ 历史', NEWOW_REFERENCE: '牛哇参考交易', RQALPHA_BACKTEST: 'RQAlpha Plus 回测',
 }
-const evidenceSources = (Object.keys(sources) as FilterSource[]).filter((key): key is Source => key !== 'MANUAL')
+const evidenceSources = (Object.keys(sources) as FilterSource[]).filter((key): key is Source => key !== 'MANUAL' && key !== 'NEWOW_REFERENCE')
 const sourceStatuses: Record<string, string> = {
   AVAILABLE: '证据可读', NOT_CONFIGURED: '来源未配置', VERIFIED_EMPTY: '已核验无记录',
   NO_EVIDENCE: '该交易日缺少可核验证据', UNAVAILABLE: '来源读取失败',
@@ -263,7 +263,7 @@ const displayedTimeline = computed(() => detailTab.value === 'replay' ? replayTi
 const comparisons = computed(() => detail.value?.timeline.filter(row => row.kind === 'COMPARISON' && (history.value || !row.removed_at)) ?? [])
 const manualCandidates = computed(() => timeline.value.filter(row => row.manual && row.kind !== 'NOTE' &&
   !row.removed_at && row.trading_day === evidenceSearch.day && !timeline.value.some(link => !link.removed_at && link.replaces_manual === row.id)))
-const isExecutionSource = computed(() => !['NEWOW_REFERENCE', 'RQALPHA_BACKTEST'].includes(evidenceSearch.source))
+const isExecutionSource = computed(() => evidenceSearch.source !== 'RQALPHA_BACKTEST')
 const casePlans = computed(() => workspace.value?.plans.filter(plan => plan.trading_day === caseEditor.value?.day) ?? [])
 const caseNames = reactive<Record<string, string>>({})
 
@@ -1022,12 +1022,12 @@ onScopeDispose(() => {
                 </select></label>
                 <label>证据交易日<input v-model="evidenceSearch.day" type="date" required></label>
                 <label v-if="evidenceSearch.source !== 'TQKQ_HISTORY'">
-                  {{ evidenceSearch.source === 'SIMNOW' ? '账户' : evidenceSearch.source === 'NEWOW_REFERENCE' ? '参考流 ID' : 'Run ID' }}
+                  {{ evidenceSearch.source === 'SIMNOW' ? '账户' : 'Run ID' }}
                   <input v-model="evidenceSearch.scope" maxlength="256" list="journal-source-scopes"
                     :placeholder="evidenceSearch.source === 'SUBING_PAPER' ? '留空查当前持续 Paper' : '留空查询可选来源'">
                   <datalist id="journal-source-scopes"><option v-for="scope in evidence?.scopes ?? []" :key="scope" :value="scope" :label="evidence?.scope_labels[scope]" /></datalist>
                 </label>
-                <label>成交或参考交易 ID<input v-model="evidenceSearch.nativeId" maxlength="256" placeholder="可选"></label>
+                <label>成交或回测交易 ID<input v-model="evidenceSearch.nativeId" maxlength="256" placeholder="可选"></label>
               </div>
               <button type="submit" :disabled="evidenceLoading || saving">查询证据</button>
             </form>

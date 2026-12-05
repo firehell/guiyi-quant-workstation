@@ -16,19 +16,19 @@ test('home and detail share one global market navigation and one product selecto
   assert.match(detailPage, /<ProductSelector|MarketDetailViewNav/)
   for (const label of ['我的看盘', '运行总览', '研究中心', '数据与系统']) assert.ok(pages.includes(label))
   assert.match(navigation, /aria-label="工作站主导航"/)
-  assert.match(navigation, /消息<\/RouterLink>/)
+  assert.doesNotMatch(navigation, /panel=messages/)
   assert.doesNotMatch(homeHeader, /v-for="item in views"/)
   assert.doesNotMatch(homeHeader, /market-home-view-products/)
 })
 
-test('detail groups the Newow options behind the reference view', () => {
+test('detail keeps a shared toolbar and removes strategy and Reference controls', () => {
   const source = read('../src/components/market/detail/MarketDetailViewNav.vue')
   const page = read('../src/pages/market/MarketDetailPage.vue')
-  assert.match(source, /aria-label="分析选项"/)
-  assert.match(source, />牛哇参考<\/button>/)
-  for (const label of ['趋势', '震荡', '双策略', '主升浪']) assert.match(source, new RegExp(`label: '${label}'`))
+  assert.match(source, /aria-label="看盘视图"/)
+  assert.match(source, /牛哇指标/)
+  assert.doesNotMatch(source, /牛哇参考|牛哇策略|页面比较/)
   assert.match(page, /<ContractStrip/)
-  assert.equal((source.match(/<DetailChartToolbar/g) ?? []).length, 1)
+  assert.equal((page.match(/<DetailChartToolbar/g) ?? []).length, 1)
   const toolbar = read('../src/components/market/detail/DetailChartToolbar.vue')
   assert.equal((toolbar.match(/aria-label="周期"/g) ?? []).length, 1)
 })
@@ -53,8 +53,11 @@ test('detail top bar names return and record destinations explicitly', () => {
   assert.doesNotMatch(source, /aria-label="返回"/)
 })
 
-test('home uses strategy cards instead of an inactive quote table', () => {
+test('home uses the ordinary quote board, scanner and contract list', () => {
   const page = read('../src/pages/market/index.vue')
-  assert.match(page, /<MarketHomeStrategyCards/)
+  assert.match(page, /<MarketHomeQuoteBoard/)
+  assert.match(page, /<MarketHomeScanner/)
+  assert.match(page, /<MarketHomeContracts/)
+  assert.doesNotMatch(page, /MarketHomeStrategyCards|MarketHomeMessages/)
   assert.doesNotMatch(page, /MarketHomeTable|MarketHomeMobileList|MarketHomeLegend/)
 })

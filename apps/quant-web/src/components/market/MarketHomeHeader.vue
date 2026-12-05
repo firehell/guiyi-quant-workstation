@@ -4,8 +4,8 @@ import MarketNavigation from './MarketNavigation.vue'
 import ProductSelector from './ProductSelector.vue'
 import type { ProductOption } from '@/utils/productSearch'
 
-type HomeView = 'newow' | 'htdy' | 'free'
-defineProps<{ options: ProductOption[]; directoryStatus: 'ready' | 'loading' | 'error'; loading: boolean; activeTab: 'market' | 'messages' | 'simulation' }>()
+type HomeView = 'newow' | 'free'
+defineProps<{ options: ProductOption[]; directoryStatus: 'ready' | 'loading' | 'error'; loading: boolean }>()
 const emit = defineEmits<{ openView: [view: HomeView, symbol: string]; refresh: [] }>()
 
 
@@ -15,7 +15,7 @@ function openProduct(option: ProductOption) {
 </script>
 
 <template>
-  <MarketNavigation :active-tab="activeTab">
+  <MarketNavigation active-tab="market">
     <template #search>
       <ProductSelector
         :options="options"

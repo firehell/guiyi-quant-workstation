@@ -1,3 +1,6 @@
+import { previewInstant } from '../utils/candidatePreviewInstant.ts'
+import { isRecordingTradingDay } from '../utils/newowRecording.ts'
+
 export type ArchivedNewowIndicators = {
   status: 'ready'; receipt: string; trading_day: string; cutoff: string; revision: string; pane_data: Record<string, unknown>
 }
@@ -26,7 +29,9 @@ export async function readNewowIndicatorArchive(product: string, frequency: stri
     const result = await fetchArchive()
     signal.throwIfAborted()
     if (result?.status === 'ready' && /^[a-f0-9]{64}$/.test(result.receipt)
-      && /^[a-f0-9]{64}$/.test(result.revision) && result.pane_data && typeof result.pane_data === 'object') return result
+      && /^[a-f0-9]{64}$/.test(result.revision) && isRecordingTradingDay(result.trading_day)
+      && typeof result.cutoff === 'string' && previewInstant(result.cutoff) !== null
+      && result.pane_data && typeof result.pane_data === 'object' && !Array.isArray(result.pane_data)) return result
     if (result?.status !== 'pending' || result.receipt !== null) throw new Error('NEWOW_INDICATOR_ARCHIVE_INVALID')
     const delay = delays[attempt]
     if (delay === undefined) return null

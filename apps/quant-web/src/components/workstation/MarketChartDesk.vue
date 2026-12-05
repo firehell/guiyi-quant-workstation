@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { CHART_PROFILES, DISPLAY_CATALOG, type ChartProfileId } from '@guiyi/quant-chart'
+import { CHART_PROFILES, DISPLAY_CATALOG } from '@guiyi/quant-chart'
 import JournalObservations from '@/pages/workstation/JournalObservations.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import PricePeriodPane from './PricePeriodPane.vue'
@@ -13,13 +13,13 @@ import { type DetailChartSession, type ManualChartLevel } from '@/utils/detailCh
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type MarketHomeLiveItem, type MarketFrequency } from '@/types/market'
 import type { ProductOption } from '@/utils/productSearch'
+import { NEWOW_AUXILIARY_COMPONENTS, newowPaneId } from '@/utils/newowAdditionalPanes'
 import { isFreeChartStudy, type FreeChartStudy } from '@/utils/marketChartStudies'
 
 const props = defineProps<{
   identity: MarketDetailIdentity
   inactive?: boolean
   frequencies?: readonly MarketFrequency[]
-  fixedEndpoint?: boolean
   newowEvidence?: NewowObservationSource
   session: DetailChartSession
   bars: BarData[]
@@ -113,7 +113,7 @@ const products = computed(() =>
   ),
 )
 const quadPreference = ref(read('quad') === true)
-const fixedHistory = computed(() => props.fixedEndpoint || props.identity.newowSource === 'canonical-recompute')
+const fixedHistory = computed(() => props.identity.newowSource === 'canonical-recompute')
 const quad = computed(() => !fixedHistory.value && quadPreference.value),
   periods = ['1w', '1d', '15m', '5m'] as const
 const initialQuadDock = read('quadDock')
@@ -193,27 +193,13 @@ onBeforeUnmount(() => {
   props.session.startPricePick()
   props.session.setAnnotations([])
 })
-const profile = computed<ChartProfileId>(() =>
-  props.identity.view === 'newow'
-    ? props.identity.newowMode === 'dual'
-      ? 'newow_dual'
-      : props.identity.strategy === 'main_rise'
-        ? 'newow_main_rise'
-        : props.identity.strategy === 'oscillation'
-          ? 'newow_oscillation'
-          : 'newow_trend'
-    : props.identity.view === 'htdy'
-      ? 'htdy'
-      : 'free',
-)
-const catalog = computed(() =>
-  CHART_PROFILES[profile.value].allowed
-    .map((id) => ({ id, d: DISPLAY_CATALOG[id] }))
-    .filter(
-      ({ id, d }) => d && !d.retired && (!isFreeChartStudy(id) || props.identity.view === 'free')
-        && (id + d.label).toLowerCase().includes(layerSearch.value.toLowerCase()),
-    ),
-)
+const catalog = computed(() => {
+  const ids: readonly string[] = props.identity.view === 'newow'
+    ? ['price', 'generic_volume', ...NEWOW_AUXILIARY_COMPONENTS.map(newowPaneId)]
+    : CHART_PROFILES.free.allowed
+  return ids.map(id => ({ id, d: DISPLAY_CATALOG[id] }))
+    .filter(({ id, d }) => d && !d.retired && (id + d.label).toLowerCase().includes(layerSearch.value.toLowerCase()))
+})
 function toggleDock(kind: 'watch' | 'layers') {
   dock.value = dock.value === kind ? '' : kind
 }
@@ -543,7 +529,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
             <span>可见行情截至 {{ formatBeijingInstant(pane.window.to) }}</span>
             <span>图层：{{ labels.join('、') }}</span>
             <span>画线 {{ pane.drawings.length }} 条</span>
-            <span v-if="reference">{{ reference.kind === 'canonical_recompute' ? 'Canonical 历史复算' : '盘后归档' }} · 参考截至 {{ formatBeijingInstant(reference.cutoff) }} · 版本 {{ reference.revision.slice(0, 12) }}</span>
+            <span v-if="reference">{{ reference.kind === 'formal_archive' ? '盘后归档副图' : 'Canonical 指标' }} · 截至 {{ formatBeijingInstant(reference.cutoff) }} · 版本 {{ reference.revision.slice(0, 12) }}</span>
           </p>
         </div>
         <label

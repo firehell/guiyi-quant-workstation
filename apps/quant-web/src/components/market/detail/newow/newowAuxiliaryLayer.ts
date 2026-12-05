@@ -15,7 +15,11 @@ type AuxiliaryResponse = NewowProductSectionResponse<'auxiliary'>
 export type NewowAuxiliaryPrimitive = NewowZhaoyaoMirrorPrimitive | NewowUpDownEnergyPrimitive | NewowMainForceControlPrimitive | NewowTrendReversalPrimitive
 
 /** Read back the formal Bar end behind the latest point submitted to a renderer. */
-export function auxiliaryPaintCutoff(model: NewowProductChartModel | null, tails: readonly (Time | undefined)[]): string | null {
+type AuxiliaryMarketModel = Pick<NewowProductChartModel, 'bars' | 'chartCautions'> & {
+  identity: Pick<NewowProductChartModel['identity'], 'frequency'>
+}
+
+export function auxiliaryPaintCutoff(model: AuxiliaryMarketModel | null, tails: readonly (Time | undefined)[]): string | null {
   if (!model) return null
   const keys = new Set(tails.flatMap(time => time === undefined ? [] : [lookupKeyFromChartTime(time)]))
   if (!keys.size) return null
@@ -29,8 +33,8 @@ export function auxiliaryPaintCutoff(model: NewowProductChartModel | null, tails
 export function paintNewowAuxiliaryPrimitive(
   primitive: NewowAuxiliaryPrimitive,
   value: NewowAlignedAuxiliaryChartModel | null,
-  response: AuxiliaryResponse | null | undefined,
-  model: NewowProductChartModel | null,
+  response: Pick<AuxiliaryResponse, 'value'> | null | undefined,
+  model: AuxiliaryMarketModel | null,
   topInset: number,
   decorateReversals = false,
 ): string | null {
