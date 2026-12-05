@@ -30,17 +30,7 @@ PREVIEW_PATHS = frozenset(
         "/api/v1/market/dominants",
         "/api/v1/market/product-directory",
         "/api/v1/market/research/home-overview",
-        "/api/v1/market/newow/product-capabilities",
-        "/api/v1/market/newow/ai-analysis",
-        "/api/v1/market/newow/strategy-detail",
-        "/api/v1/market/newow/experiments",
-        "/api/v1/market/newow/historical-snapshot",
-        "/api/v1/market/newow/daily-snapshot",
-        "/api/v1/market/newow/weekly-snapshot",
     }
-)
-_SUBING_REFERENCE_PATH = re.compile(
-    r"^/api/v1/market/[a-z]{1,8}/subing/reference$"
 )
 _LOCAL_CANDIDATE_ORIGIN = re.compile(r"^http://127\.0\.0\.1:801[012]$")
 DEFAULT_CANDIDATE_ORIGIN = "http://127.0.0.1:8010"
@@ -48,7 +38,7 @@ DEFAULT_STATUS_ORIGIN = "http://127.0.0.1:8000"
 
 
 def _preview_path_allowed(path: str) -> bool:
-    return path in PREVIEW_PATHS or _SUBING_REFERENCE_PATH.fullmatch(path) is not None
+    return path in PREVIEW_PATHS
 
 
 def _instant(value: str | None) -> datetime:
@@ -137,16 +127,9 @@ def create_preview_app(
     code_sha = _code_sha()
     candidate_origin = _candidate_origin()
 
-    from app.api import market, market_newow, market_subing_reference
+    from app.api import market
     from app.db.session import SessionLocal, get_db
 
-    if _intraday_preview_products() is not None:
-        from app.market_data.newow.snapshot_cache import SnapshotCache
-        # The RB 1m complete reference wire graph is about 77 MiB. Keep the
-        # candidate's complete base/fusion snapshot bounded without truncation.
-        market_newow._PRODUCT_CACHE = SnapshotCache(
-            max_bytes=512 * 1024 * 1024, max_entry_bytes=256 * 1024 * 1024,
-        )
     factory = session_factory or SessionLocal
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -179,70 +162,15 @@ def create_preview_app(
                 products = intraday_products or hourly_products or ({"au"} if au_period_preview else None)
                 if products and values.get("symbol", "") not in products:
                     return JSONResponse(status_code=403, content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}})
-            if (raw_path == "/api/v1/market/newow/ai-analysis"
-                and (au_period_preview or hourly_products is not None or intraday_products is not None)):
-                return JSONResponse(
-                    status_code=403, content={"detail": {"code": "PREVIEW_ROUTE_FORBIDDEN"}},
-                )
-            if (au_period_preview and raw_path in {
-                "/api/v1/market/newow/strategy-detail",
-                "/api/v1/market/newow/experiments",
-                "/api/v1/market/newow/historical-snapshot",
-            } and values.get("product", "").lower() != "au"):
-                return JSONResponse(
-                    status_code=403, content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}}
-                )
-            if hourly_products and raw_path in {
-                "/api/v1/market/newow/strategy-detail",
-                "/api/v1/market/newow/experiments",
-                "/api/v1/market/newow/historical-snapshot",
-            }:
-                product = values.get("product", "").lower()
-                frequency = values.get("frequency")
-                if frequency == "60m" and product not in hourly_products:
-                    return JSONResponse(
-                        status_code=403,
-                        content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}},
-                    )
-                if frequency == "1w":
-                    return JSONResponse(
-                        status_code=409,
-                        content={"detail": {"code": "NEWOW_FREQUENCY_NOT_OPEN"}},
-                    )
-            if intraday_products and raw_path in {
-                "/api/v1/market/newow/strategy-detail",
-                "/api/v1/market/newow/experiments", "/api/v1/market/newow/historical-snapshot",
-                "/api/v1/market/newow/daily-snapshot", "/api/v1/market/newow/weekly-snapshot",
-            } and values.get("product", "").lower() not in intraday_products:
-                return JSONResponse(status_code=403, content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}})
             if intraday_products and raw_path == "/api/v1/market/bars/page":
                 if (values.get("symbol", "").lower() not in intraday_products
                     or values.get("series_kind") != "actual_dominant"
                     or values.get("contract") is not None):
                     return JSONResponse(status_code=403, content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}})
-            if intraday_products and _SUBING_REFERENCE_PATH.fullmatch(raw_path):
-                return JSONResponse(status_code=403, content={"detail": {"code": "PREVIEW_ROUTE_FORBIDDEN"}})
-            request.state.intraday_preview_products = intraday_products
-            request.state.intraday_preview_batch = os.getenv("GUIYI_INTRADAY_PREVIEW_PRODUCTS") is not None
-            field = {
-                "/api/v1/market/bars/page": "before",
-                "/api/v1/market/newow/strategy-detail": "as_of",
-                "/api/v1/market/newow/experiments": "as_of",
-            }.get(raw_path)
-            if _SUBING_REFERENCE_PATH.fullmatch(raw_path):
-                field = "as_of"
-            # The current D1/W1 resolver consumes candidate_preview_as_of as
-            # its clock. Its public query explicitly forbids an as_of parameter.
-            resolving_current = (
-                raw_path == "/api/v1/market/newow/strategy-detail"
-                and values.get("resolve_current", "").lower() in {"true", "1", "on", "yes"}
-                and values.get("frequency") in {"1d", "1w"}
-                and values.get("section", "chart") == "chart"
-            )
-            if field and not resolving_current:
+            if raw_path == "/api/v1/market/bars/page":
                 request_cutoff = cutoff or datetime.now(UTC)
-                requested = _instant(values[field]) if field in values else request_cutoff
-                values[field] = min(requested, request_cutoff).isoformat()
+                requested = _instant(values["before"]) if "before" in values else request_cutoff
+                values["before"] = min(requested, request_cutoff).isoformat()
                 request.scope["query_string"] = urlencode(values).encode("ascii")
             request.state.candidate_preview_as_of = cutoff or datetime.now(UTC)
             request.state.au_period_preview = au_period_preview
@@ -277,12 +205,10 @@ def create_preview_app(
             "realtime": False,
             "candidate_origin": candidate_origin,
             "status_origin": DEFAULT_STATUS_ORIGIN,
-            "cutoff_scope": "bars_newow_and_subing_reference; home_projection_and_dominants_have_own_timestamps",
+            "cutoff_scope": "bars; home_projection_and_dominants_have_own_timestamps",
         }
 
     app.include_router(market.router)
-    app.include_router(market_newow.router)
-    app.include_router(market_subing_reference.router)
     return app
 
 

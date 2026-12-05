@@ -211,11 +211,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    try:
-        raise SystemExit(main())
-    except Exception as error:
-        reason = str(error)
-        if not reason or len(reason) > 100 or any(char not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' for char in reason):
-            reason = 'HISTORY_EXECUTION_FAILED_READBACK_REQUIRED'
-        print(json.dumps({'status': 'blocked', 'reason': reason}), flush=True)
-        raise SystemExit(1) from None
+    raise SystemExit("REFERENCE_STRATEGY_RETIRED")

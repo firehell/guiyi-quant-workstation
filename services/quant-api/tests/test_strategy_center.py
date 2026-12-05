@@ -2,7 +2,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier, Event
-from types import SimpleNamespace
 import asyncio
 
 from fastapi.testclient import TestClient
@@ -10,8 +9,7 @@ import pytest
 
 from app.api import strategy_center as api
 from app.main import app
-from app.services.strategy_center import htdy, newow, subing
-from app.services.strategy_center.catalog import CATALOG
+from app.services.strategy_center import htdy, subing
 from app.services.strategy_center.reads import DomainReads, projection
 
 
@@ -28,14 +26,11 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.4"
+    assert result["version"] == "0.1.5"
     assert [row["strategy_id"] for row in result["items"]] == [
-        "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"]
-    assert result["items"][3]["kind"] == "COMPOSITE"
-    assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE", "ACTIVE", "RESEARCH"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404
     assert client.post(f"{PREFIX}/newow_trend").status_code == 405
 
@@ -56,94 +51,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert paper["policy"]["max_lots"] == 1
     assert client.get(f"{PREFIX}/htdy_60m/evidence?product=jm&frequency=60m").status_code == 422
     assert client.get(f"{PREFIX}/newow_trend/bindings?product=jm").status_code == 422
-    assert client.get(f"{PREFIX}/newow_trend/bindings?product=rs&frequency=60m").json()["status"] == "UNSUPPORTED"
-
-
-def test_formal_runtime_keeps_receipt_and_heartbeat_identities(monkeypatch):
-    from app import runtime_bindings, runtime_deployment, runtime_handover
-
-    now = datetime.now(UTC)
-    monkeypatch.setattr(runtime_bindings, "resolve_service_binding",
-                        lambda _: SimpleNamespace(enabled=True, generation=96, tag="v1.16.152", commit="a" * 40))
-    state = dict(generation=96, phase="active", at=now.isoformat(), ready=True,
-                 proof={"reference_receipts": "waiting_archive", "canonical_compute": "pending"})
-    monkeypatch.setattr(runtime_handover, "read_service_state", lambda _: state)
-    monkeypatch.setattr(runtime_deployment, "owner_process_matches", lambda *_: True)
-    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
-    read = adapter.runtime()
-    assert read["status"] == "WAITING"
-    assert read["domain_status"] == "waiting_archive"
-    assert read["worker_status"] == "ready"
-    assert read["heartbeat_at"] == now.isoformat()
-    assert read["generation"] == 96
-    assert read["diagnostics"]["canonical_compute"] == "pending"
-    state["proof"] = {"reference_receipts": "current"}
-    state["ready"] = False
-    assert adapter.runtime()["status"] == "BLOCKED"
-    state["ready"] = True
-    monkeypatch.setattr(newow, "formal_archive_root", lambda: None)
-    monkeypatch.setattr(newow, "current_retained_receipt", lambda *_, **__: None)
-    assert adapter.runtime()["status"] == "UNVERIFIED"
-    state["at"] = (now - timedelta(seconds=61)).isoformat()
-    state["proof"] = {"reference_receipts": "current"}
-    read = adapter.runtime()
-    assert read["status"] == "STALE"
-    assert read["domain_status"] == "current"
-    assert read["source_as_of"] == state["at"]
-
-
-def test_formal_evidence_fallback_keeps_history_and_current_result_distinct(monkeypatch):
-    cutoff = datetime(2026, 11, 27, 7, tzinfo=UTC)
-    result = dict(stream_id="original", revision_id="revision", seq=25, through="2026-11-27",
-                  cutoff=cutoff, computed_at=cutoff)
-    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kw: None)
-    monkeypatch.setattr(newow, "latest_reference", lambda *args, **kw: result)
-    hint = {"hint_id": "hint-original", "quantity_effect": "none"}
-    monkeypatch.setattr(newow, "present_saved_chart", lambda *args, **kw: {
-        "main_status": "saved", "frames": [{"actions": [{"signal_id": "signal-original"}], "hints": [hint]}],
-    })
-    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
-    adapter.reader = SimpleNamespace(
-        trades=lambda *args, **kw: dict(items=[{"reference_trade_id": "reference-original"}],
-                                        revision_id="revision", seq=25, snapshot="frozen", next_cursor=None),
-    )
-    read = adapter.evidence(CATALOG["newow_dual_fusion"], "jm", "60m")
-    assert read["status"] == "HISTORICAL_RESULT"
-    assert read["current_publication"] == "NOT_PUBLISHED"
-    assert read["result"] == result
-    assert read["hints"] == [hint]
-    assert read["chart_frames"][0]["hints"] == [hint]
-    assert read["trade_snapshot"] == "frozen"
-    assert read["reference_trades"] == [{"reference_trade_id": "reference-original"}]
-    assert read["dependencies"] == ("newow_trend", "newow_oscillation")
-    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kw: {**result, "receipt": "hash"})
-    read = adapter.evidence(CATALOG["newow_dual_fusion"], "jm", "60m")
-    assert read["status"] == "PUBLISHED"
-    assert read["result"]["receipt"] == "hash"
-
-    def old_scope(*args, **kwargs):
-        raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
-
-    monkeypatch.setattr(newow, "latest_formal_reference", old_scope)
-    read = adapter.evidence(CATALOG["newow_dual_fusion"], "jm", "60m")
-    assert read["status"] == "HISTORICAL_RESULT"
-    assert read["current_publication"] == "UNAVAILABLE"
-    assert read["current_diagnostic"] == "MARKET_REFERENCE_CURRENT_UNAVAILABLE"
-    assert read["result"] == result
-
-
-def test_invalid_historical_window_preserves_current_publication_status(monkeypatch):
-    monkeypatch.setattr(newow, "latest_formal_reference", lambda *args, **kwargs: None)
-
-    def invalid_window(*args, **kwargs):
-        raise ValueError("MARKET_REFERENCE_RESULT_INVALID")
-
-    monkeypatch.setattr(newow, "latest_reference", invalid_window)
-    adapter = newow.Newow(lambda: None, receipt_only=True, formal=True)
-    result = adapter.evidence(CATALOG["newow_main_rise"], "rb", "1d")
-    assert result["status"] == "UNAVAILABLE"
-    assert result["diagnostic"] == "MARKET_REFERENCE_RESULT_INVALID"
-    assert result["current_publication"] == "NOT_PUBLISHED"
+    assert client.get(f"{PREFIX}/newow_trend/bindings?product=rs&frequency=60m").json()["status"] == "DISABLED"
 
 
 def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client, monkeypatch):
@@ -151,28 +59,28 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
     entered = Event()
     other_reads = Barrier(2)
 
-    def stall(self):
+    def stall():
         entered.set()
         assert stalled.wait(timeout=4)
-        return projection(newow.RUNTIME, "AVAILABLE")
+        return projection(htdy.SOURCE, "AVAILABLE")
 
     def read_other():
         other_reads.wait(timeout=1)
         return projection("verified source", "AVAILABLE")
 
-    monkeypatch.setattr(newow.Newow, "runtime", stall)
-    monkeypatch.setattr(htdy, "runtime", read_other)
+    monkeypatch.setattr(htdy, "runtime", stall)
+    monkeypatch.setattr(api, "_retired_reference", read_other)
     monkeypatch.setattr(subing, "runtime", read_other)
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 7
-            assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
+            assert len(client.get(PREFIX).json()["items"]) == 3
+            assert "60m" in client.get(f"{PREFIX}/htdy_60m").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
-            assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"
-            assert [value[domain]["status"] for domain in ("htdy", "subing")] == ["AVAILABLE", "AVAILABLE"]
-            assert client.get(f"{PREFIX}/newow_trend/runtime").json()["diagnostic"] == "SOURCE_BUSY"
+            assert value["htdy"]["diagnostic"] == "SOURCE_TIMEOUT"
+            assert [value[domain]["status"] for domain in ("newow", "subing")] == ["AVAILABLE", "AVAILABLE"]
+            assert client.get(f"{PREFIX}/htdy_60m/runtime").json()["diagnostic"] == "SOURCE_BUSY"
         finally:
             stalled.set()
 
@@ -217,99 +125,8 @@ def test_paper_stale_heartbeat_preserves_one_run_and_journal(monkeypatch):
     assert value["authorization"]["auto_order"] is False
 
 
-def test_newow_evidence_uses_committed_presentation_and_owner_identity(tmp_path, monkeypatch):
-    from app.reference_trading.presentation import envelope, presentation_point
-    from tests.reference_trading import test_repository as fixtures
-
-    identity = newow.canonical_newow_history_identity("rb", "trend", "1d")
-    monkeypatch.setattr(fixtures, "_stream", lambda: identity)
-    day = fixtures.AT.date()
-    repository, factory, stream, revision, manifest, seed = fixtures._seed_repository(
-        sqlite_path=tmp_path / "center.sqlite",
-        dependency_manifest={"query_since": day.isoformat(), "query_through": day.isoformat()},
-    )
-
-    def point(point_kind, **value):
-        return presentation_point(
-            kind=point_kind, trading_day=day, formula_versions=stream.formula_versions,
-            value={"bar_end": fixtures.AT, **value},
-        )
-
-    frame = point("indicator", version="newow_bar_state_v1", physical_contract="RB2610",
-                  source_bar_sha256="b" * 64, main_values={}, action_ids=["build-1"], hint_ids=["hint-1"])
-    action = point("action", signal_id="build-1", kind="BUILD", physical_contract="RB2610")
-    hint = point("hint", hint_id="hint-1", physical_contract="RB2610",
-                 known_at=fixtures.AT, quantity_effect="none")
-    wrong_owner = {**hint, "value": {**hint["value"], "physical_contract": "RB2611"}}
-    trade_identity = presentation_point(
-        kind="trade_identity", trading_day=day, formula_versions=stream.formula_versions,
-        value={"source_action_id": "build-1", "public_trade_id": "public-one"},
-    )
-    saved = repository.commit_batch(seed, fixtures._open_batch(stream, revision, manifest, seed, evidence={
-        "presentation_v1": envelope([frame, action, wrong_owner, hint, trade_identity]),
-    }))
-    checkpoint, _ = repository.load_checkpoint(stream.stream_id, revision)
-    repository.publish_revision(stream.stream_id, revision, checkpoint.row_version, fixtures._digest(manifest))
-
-    adapter = newow.Newow(factory)
-    result = adapter.evidence(CATALOG["newow_trend"], "rb", "1d")
-    assert result["status"] == "HISTORICAL_RESULT"
-    assert result["result"]["seq"] == saved.seq
-    assert result["action_trading_day"] == day
-    assert result["trade_cutoff"] == fixtures.AT
-    assert result["actions"] == [action["value"]]
-    assert result["chart_frames"][0]["actions"] == [action["value"]]
-    assert result["hints"] == [hint["value"]]
-    assert result["reference_trades"][0]["public_reference_trade_id"] == "public-one"
-
-
-def test_archived_trade_link_requires_exact_saved_frame(client, monkeypatch):
-    from app.api import reference_trading
-    from app.services import reference_trade_endpoint as archive
-
-    end = "2023-01-03T14:00:00+00:00"
-    day = "2023-01-04"
-    row = dict(reference_trade_id="trade", status="OPEN", physical_contract="RB2305",
-               entry_bar_end=end, entry_trading_day=day, entry_action_id="action",
-               entry_reference_price="4076.10", calculation_segment_id="calc", owner_segment_id="owner")
-    stream = dict(recording_mode="historical_replay", strategy_code="newow-trend", product="rb",
-                  frequency="60m", formula_versions=["v1"])
-    action = dict(signal_id="action", kind="BUILD", reference_price="4076.1")
-    frame = dict(product="rb", frequency="60m", formula_versions=["v1"], physical_contract="RB2305",
-                 bar_end=end, trading_day=day, calculation_segment_id="calc", segment_id="owner",
-                 actions=[action], source_bar_sha256="a" * 64)
-
-    def trades(stream_id, **window):
-        assert stream_id == "stream" and window["snapshot_token"] == "original"
-        return dict(items=[row], stream=stream, revision_id="revision", seq=42)
-
-    monkeypatch.setattr(reference_trading, "_reader", lambda _: SimpleNamespace(trades=trades))
-    monkeypatch.setattr(archive, "present_saved_chart", lambda *args, **kwargs: {"frames": [frame]})
-    url = "/api/v1/reference-trading/newow/trade-endpoint"
-    params = dict(snapshot="original", stream_id="stream", trade_id="trade", leg="entry", through=day, cutoff=end)
-    response = client.get(url, params=params)
-    assert response.status_code == 200 and response.json()["seq"] == 42
-    archived_reads = []
-
-    def archived_trades(stream_id, **window):
-        archived_reads.append(window)
-        return trades(stream_id, **window)
-
-    monkeypatch.setattr(reference_trading, "_reader", lambda _: SimpleNamespace(trades=archived_trades))
-    assert client.get(url, params={**params, "since": "2023-01-01", "cursor": "next"}).status_code == 200
-    assert archived_reads[-1]["since"].isoformat() == "2023-01-01"
-    assert archived_reads[-1]["limit"] == 30
-    assert archived_reads[-1]["cursor"] == "next"
-    assert client.get(url, params={**params, "cursor": "next"}).json()["detail"]["code"] == "CURSOR_CONFLICT"
-    assert client.get(url, params={**params, "leg": "exit"}).status_code == 409
-    for field, mismatch in dict(physical_contract="RB2301", calculation_segment_id="other",
-                                formula_versions=["v2"], trading_day="2023-01-03",
-                                bar_end="2023-01-03T15:00:00+00:00", actions=[action, action]).items():
-        with monkeypatch.context() as change:
-            change.setitem(frame, field, mismatch)
-            assert client.get(url, params=params).json()["detail"]["code"] == "REFERENCE_TRADE_FRAME_UNVERIFIED"
-    row["status"] = "ROLLOVER_INTERRUPTED"
-    assert client.get(url, params=params).status_code == 409
+def test_retired_reference_trade_link_is_no_longer_dispatched(client):
+    assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 404
 
 
 def test_paper_performance_uses_committed_daily_marks_and_exact_product_pnl():

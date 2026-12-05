@@ -14,8 +14,7 @@ from app.api.backtest_center import get_store as get_backtest_store
 from app.api.local_write import require_workstation_origin
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import BacktestError, Key, RunConfig
-from app.backtest_center.experiments import FoldConfig, create_experiment, experiment_id_for_request, read_experiment
-from app.backtest_center.replay import crosses_main_contracts
+from app.backtest_center.experiments import FoldConfig, create_experiment, experiment_id_for_request
 from app.backtest_center.store import RunStore
 from app.backtest_center.worker import Settings
 from app.db.session import get_db
@@ -23,8 +22,8 @@ from app.market_data.domain import ContractError
 from app.market_data.market_data_service import MarketDataError
 from app.research_center import VERSION
 from app.research_center.advanced import (
-    alignment_member_origin, alignment_request, create_request, event_input, owner_path, panel_input,
-    run_binding, search_input, verified_search_owner, verified_task,
+    alignment_request, create_request, event_input, panel_input,
+    search_input, verified_search_owner, verified_task,
 )
 from app.research_center.assistant import assistant_input, check_report, followup_origin, local_model_config
 from app.research_center.inputs import ResearchError, backtest_input, comparison_differences, published_runs
@@ -173,7 +172,6 @@ def sources():
         {"kind": "event", "status": "EXACT_MARKET_WINDOW_REQUIRED"},
         {"kind": "advanced", "status": "EXACT_PUBLISHED_RESEARCH_REQUIRED"},
         {"kind": "assistant", "status": "AVAILABLE" if local_model_config() else "LOCAL_MODEL_NOT_CONFIGURED"},
-        {"kind": "reference", "status": "EXACT_ACCOUNT_SCOPE_REQUIRED"},
         {"kind": "paper", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
         {"kind": "simnow", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
     ]}
@@ -240,33 +238,15 @@ def samples(task_id: UUID, db: Database, offset: Offset = 0, limit: Limit = 50,
 
 def prepare(request, db, source):
     if isinstance(source, Backtest):
-        if source.grouping is None:
-            if source.alignment_origin is not None:
-                raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
-            reader = RunStore.open_reader(Settings.local().path)
-            return backtest_input(reader.research_publication(source.run_id))
-        reader = RunStore.open_reader(owner_path(request))
-        publication = reader.research_publication(source.run_id)
-        if crosses_main_contracts(publication["snapshot"]):
-            raise ResearchError("RESEARCH_ALIGNMENT_PHYSICAL_RUN_REQUIRED")
-        analysis = backtest_input(publication)
-        if source.alignment_origin is not None:
-            parent = verified_task(Store(db), source.alignment_origin, "backtest")
-            db.rollback()
-            if not parent["result"].get("alignment") or not parent["result"]["source"].get("run_binding"):
-                raise ResearchError("RESEARCH_ALIGNMENT_SOURCE_INELIGIBLE")
-            _, original_reader = verified_search_owner(request, parent["result"])
-            experiment_id = experiment_id_for_request(original_reader, experiment_request_key(parent))
-            experiment = read_experiment(original_reader, experiment_id) if experiment_id else None
-            analysis["alignment_origin"] = alignment_member_origin(parent, publication, experiment)
-        from app.research_center.trend_alignment import add_alignment
-
-        add_alignment(db, publication, analysis)
-        analysis["source"]["run_binding"] = run_binding(reader.path, publication)
-        return analysis
+        if source.grouping is not None or source.alignment_origin is not None:
+            raise ResearchError("REFERENCE_STRATEGY_RETIRED")
+        reader = RunStore.open_reader(Settings.local().path)
+        return backtest_input(reader.research_publication(source.run_id))
     if isinstance(source, Case):
         return journal_input(db, request, source.case_id)
     if isinstance(source, Fills):
+        if source.book == "NEWOW_REFERENCE":
+            raise ResearchError("REFERENCE_STRATEGY_RETIRED")
         return fills_input(request, source)
     if isinstance(source, Panel):
         return panel_input(Store(db), source)

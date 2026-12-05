@@ -116,8 +116,8 @@ class ColdCutoverHost(TickCohortHost):
             state = self.restored_owner_state("reference-worker") or {}
             receipt_proof = state.get("proof", {})
             require(receipt_proof.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
-                    and receipt_proof.get("canonical_compute") == "deferred_previous_archive",
-                    "COLD_CUTOVER_REFERENCE_DEFER_UNPROVEN")
+                    and receipt_proof.get("reference_retired") is True,
+                    "COLD_CUTOVER_REFERENCE_RETIREMENT_UNPROVEN")
         return ready
 
     def start_feed(self, plan):

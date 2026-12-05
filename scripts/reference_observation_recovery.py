@@ -280,12 +280,4 @@ def main():
 
 
 if __name__ == '__main__':
-    try:
-        raise SystemExit(main())
-    except Exception as error:
-        # Never print stack traces, config values, SQL or provider messages.
-        code = str(error)
-        if not code or not all(char.isupper() or char.isdigit() or char == '_' for char in code):
-            code = 'REFERENCE_RECOVERY_FAILED'
-        print(json.dumps({'status':'STOPPED_NO_RETRY','reason':code}))
-        raise SystemExit(2)
+    raise SystemExit("REFERENCE_STRATEGY_RETIRED")

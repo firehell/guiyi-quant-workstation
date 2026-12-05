@@ -3,8 +3,10 @@ from types import SimpleNamespace
 from datetime import UTC, date, datetime
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 from guiyi_quant.newow.product_contracts import (
     EvidenceStatus,
     FeatureRuntimeStatus,
@@ -13,10 +15,10 @@ from guiyi_quant.newow.product_contracts import (
 )
 from guiyi_quant.newow.product_identity import InputQualityPolicy
 from app.market_data.domain import BarFrequency
+from app.middleware.request_timing import RequestTimingMiddleware
 
 from app.api import market_newow
 from app.db.session import get_db
-from app.main import app
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.newow.product_release import (
     candidate_input_quality_policy,
@@ -36,6 +38,12 @@ from app.schemas.market_newow_product import (
     ProductActionOut,
     ReferenceTradeOut,
 )
+
+
+app = FastAPI()
+app.add_middleware(RequestTimingMiddleware)
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
+app.include_router(market_newow.router)
 
 
 def _service_result(product_cases):

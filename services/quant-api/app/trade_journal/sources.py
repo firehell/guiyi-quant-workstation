@@ -13,10 +13,9 @@ import psycopg
 from fastapi import HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api import reference_trading, subing_portfolio
+from app.api import subing_portfolio
 from app.backtest_center.store import read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings
-from app.reference_trading.query import QueryConflict
 from app.simulation_center.store import read_committed_fills
 from guiyi_quant.htdy_account_execution.store import LocalStore
 from guiyi_quant.htdy_account_execution.tq_types import TqKqFill
@@ -92,44 +91,6 @@ def _paper(day, scope, native_id, contract):
              gross_realized=_amount(fill.get("gross_realized")))
         for fill in rows
     ])
-
-
-def _newow(request, day, scope, native_id, contract):
-    reader = reference_trading._reader(request)
-    if scope is None:
-        if contract is None:
-            return _result(scope, status="CONTRACT_REQUIRED")
-        streams = reader.journal_streams(contract.rstrip("0123456789").lower())
-        labels = {
-            row["stream_id"]: f'{row["strategy_code"]} · {row["frequency"]}'
-            for row in streams
-        }
-        return _result(scope, status="SCOPE_REQUIRED" if labels else "NO_EVIDENCE", scopes=labels, scope_labels=labels)
-    page = reader.trades(scope, since=day, through=day, limit=200)
-    if not page["stream"]["strategy_code"].startswith(("newow_", "newow-")):
-        return _result(scope, status="NO_EVIDENCE")
-    rows = page["items"]
-    cursor = page["next_cursor"]
-    if native_id:
-        snapshot = page["snapshot"]
-        for _ in range(4):
-            exact = [row for row in rows if row["reference_trade_id"] == native_id
-                     and row["entry_trading_day"] == day.isoformat()]
-            if exact or not cursor:
-                rows = exact
-                break
-            page = reader.trades(scope, since=day, through=day, limit=200, snapshot_token=snapshot, cursor=cursor)
-            rows, cursor = page["items"], page["next_cursor"]
-        else:
-            return _result(scope, status="UNAVAILABLE")
-    result = _result(scope, [
-        _row(trade["reference_trade_id"], trade["physical_contract"], trade["entry_bar_end"],
-             trade["side"], trade["status"], price=trade["entry_reference_price"],
-             exit_price=_amount(trade.get("exit_reference_price")), reference_return=_amount(trade.get("reference_return")))
-        for trade in rows if trade["entry_trading_day"] == day.isoformat()
-    ])
-    result["has_more"] = bool(cursor) if not native_id else False
-    return result
 
 
 def _backtest(day, scope, native_id, contract):
@@ -216,12 +177,10 @@ def read_evidence(request: Request, source: str, day: date, scope: str | None, *
         if source == "TQKQ_HISTORY":
             return _tq_archive(day, scope, native_id)
         if source == "NEWOW_REFERENCE":
-            return _newow(request, day, scope, native_id, contract)
+            return _result(scope, status="REFERENCE_STRATEGY_RETIRED")
         return _backtest(day, scope, native_id, contract)
     except LookupError as exc:
         return _result(scope, status="NO_EVIDENCE" if type(exc) is LookupError else "UNAVAILABLE")
-    except QueryConflict as exc:
-        return _result(scope, status="NO_EVIDENCE" if str(exc) == "STREAM_NOT_FOUND" else "UNAVAILABLE")
     except (OSError, RuntimeError, ValueError, TypeError, InvalidOperation, SQLAlchemyError,
             psycopg.Error, sqlite3.Error, HTTPException):
         return _result(scope, status="UNAVAILABLE")

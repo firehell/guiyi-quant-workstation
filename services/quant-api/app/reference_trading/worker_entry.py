@@ -371,40 +371,21 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    def run(ownership=None):
-        from app.market_data.market_foundation_scope import formal_tick_requested
-
-        if formal_tick_requested():
-            if ownership is None:
-                raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
-            require_worker_enabled()
-            from app.market_data.newow.market_reference_after_close import serve_formal_receipts
-
-            serve_formal_receipts(ownership, stop_requested=lambda: stopped)
-            return
-        with open_forward_worker(ownership=ownership) as (worker, wake, reconciliation):
-            def should_stop():
-                return stopped or bool(ownership and ownership.should_drain())
-            wake.stop_requested = should_stop
-            healthy_round = worker.after_healthy_round
-            def after_healthy_round():
-                if not should_stop():
-                    healthy_round()
-            worker.after_healthy_round = after_healthy_round
-            def wait(seconds):
-                if ownership:
-                    ownership.assert_owned()
-                if should_stop():
-                    return
-                reconciliation.tick(now=datetime.now(UTC))
-                wake.wait(seconds)
-            worker.serve(should_stop=should_stop, wait=wait)
-    from app.runtime_handover import run_supervised
+    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.newow.market_reference_after_close import serve_formal_receipts
     from app.runtime_bindings import resolve_service_binding
-    if resolve_service_binding("reference-worker") is not None and os.getenv("GUIYI_RUNTIME_LEGACY_MODE") != "1":
-        run_supervised("reference-worker", run, stop_requested=lambda: stopped)
-    else:
-        run()
+    from app.runtime_handover import run_supervised
+
+    if not formal_tick_requested():
+        raise SystemExit("REFERENCE_STRATEGY_RETIRED")
+    if resolve_service_binding("reference-worker") is None or os.getenv("GUIYI_RUNTIME_LEGACY_MODE") == "1":
+        raise SystemExit("MARKET_TICK_SUPERVISOR_REQUIRED")
+    require_worker_enabled()
+
+    def run(ownership):
+        serve_formal_receipts(ownership, stop_requested=lambda: stopped)
+
+    run_supervised("reference-worker", run, stop_requested=lambda: stopped)
     return 0
 
 

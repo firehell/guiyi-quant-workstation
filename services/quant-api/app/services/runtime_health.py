@@ -264,6 +264,15 @@ def _reference_owner_health(binding, identity, state, now):
     if formal_tick_requested():
         from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 
+        if outer_proof.get("reference_retired") is True:
+            stage = outer_proof.get("indicator_archive")
+            status = {"current": "ok", "waiting_archive": "pending", "calculating": "pending",
+                      "partial": "degraded", "unavailable": "degraded"}.get(stage)
+            if status is None:
+                return unavailable
+            return {"status": status, "stage": stage, "reference_retired": True,
+                    "indicator_archive_unavailable": outer_proof.get("indicator_archive_unavailable"),
+                    "error_type": outer_proof.get("failure_code"), "last_heartbeat_at": _iso(stamp)}
         receipt_stage = outer_proof.get("reference_receipts")
         if receipt_stage == REFERENCE_CALCULATION_PAUSED:
             return {"status": RUNTIME_STATUS_DISABLED, "error_type": None, "last_heartbeat_at": _iso(stamp),

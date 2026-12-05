@@ -2,15 +2,19 @@
 
 本文件只描述当前 active 模块和消费者依赖；产品边界见 `PROJECT_SOURCE.md`，当前部署与 Gate 见 `STATUS.md`。
 
+## 正式牛哇副图
+
+看盘从同一 Canonical 读事务返回已完成 K 线、行情指纹和四副图。盘后延用 `reference-worker` 服务身份，按行情归档凭证只发布主力控盘、主力照妖镜、涨跌动能和趋势转折。旧 Reference 策略与共享接收箱退出运行，独立回测、Paper 账本及已冻结的手工复盘按各自来源读取。
+
 ## 模块职责与唯一入口
 
 | 模块 | 入口与职责 | 不承担 |
 |---|---|---|
 | 行情事实 | HistoricalDataManager 维护；MarketDataService 读取 Canonical/Catalog/rank1 | 策略、参考交易、账户 |
 | 策略计算 | quant-core 纯内核；Newow/SuBing/HTDY adapter 绑定输入身份 | Web 状态、DB/Redis、通知 |
-| 参考交易 | 纯投影；统一 ReferenceTrading 的历史重算/前向观察仓储与查询 | Order、Fill、Position、PnL |
+| 牛哇副图 | Canonical 已完成行情与四个显示指标，盘后用独立归档凭证和文件 | 旧 Reference 策略续算、事件、交易与账本 |
 | API/Web | app.main 的注册路由；Market 两条页面路由和统一详情控制器 | 重新算公式、配对交易或自选行情事实 |
-| 策略中心 | `app.services.strategy_center` 读取 ReferenceTrading、VeighNa SimNow 读回和 SuBing PortfolioJournal | 策略计算、账户、调度、配置写入 |
+| 策略中心 | `app.services.strategy_center` 读取 VeighNa SimNow、SuBing PortfolioJournal 与独立研究记录 | 策略计算、账户、调度、配置写入 |
 | 交易日志与复盘中心 | `app.trade_journal` 保存计划、案例与复盘，读取各领域已有证据 | 交易账户、行情、策略与回测执行 |
 | 统计与研究中心 | `app.research_center` 读取上游正式证据，隔离 worker 计算并发布带指纹的研究结果 | 行情、成交或原生回测事实，策略晋升 |
 | Runtime | runtime_entry 与受监督的行情、Reference 和维护任务 | 扩大 Scope 或晋升策略 |
@@ -92,7 +96,7 @@ flowchart LR
 
 - Canonical publication 先完成校验、不可变 hash 文件和 durability，再在既有 Catalog 事务 register/flush、真实 `MarketDataService` strict-read 后 commit 单月 active pointer；不引入全局 snapshot 或新表。reader 对精确 Catalog URI 的同一份 bytes 校验 hash 并解析，保留旧文件供已有 reader 使用。
 - `MarketDataService` 是唯一 Historical Bar reader；普通区间和分页用 Calendar/Session/lifecycle/rank1 证明所承诺窗口的每个端点，`actual_dominant` 只通过 `MainContractMap rank=1` 解析，identity、coverage 或物理可读性异常 fail-closed。维护 strict-read 用冻结目标端点精确读回，避免同一事务内第二次解析 Calendar。
-- 默认关闭的 `app.preview` 只组合 Market/Newow routers、SuBing 历史 reference GET 与共享 read-only transaction，固定 code SHA / cutoff；不导入正常 app 或创建 Live/EOD/provider。候选 Web 精确白名单代理到 8010，只有现有 Runtime health GET 到受监督的 8000，并显示独立来源与时间口径；启动入口与 fixture 验证见 `TESTING.md`。
+- 默认关闭的 `app.preview` 只组合行情只读入口，使用固定 code SHA 与截止时间，不启动 Runtime、盘后任务或行情供应商。
 - Web 只消费 typed Market 和 Reference API，不计算策略、建仓或清仓。
 - Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 不冒充 tick 实时。Pub/Sub 与发送继续在事件循环执行。
 - `chart.vue` 只挂载 `MarketDetailPage`。无 `view` 旧链接按 overlay 明确迁移到 HTDY 或 Free，保留合法品种、序列、合约、周期与定位；参数缺省使用 actual_dominant/15m，非法组合拒绝并提供恢复入口。首页普通进入仍为 Newow 趋势日线，Newow 动作经统一身份构造器精确定位。工程与用户视觉验收状态见 `STATUS.md`。

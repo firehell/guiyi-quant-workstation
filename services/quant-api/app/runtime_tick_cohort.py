@@ -113,24 +113,6 @@ def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_sour
     return {"streams": streams, "prior_selection_sha256": prior}
 
 
-def canonical_compute_inputs(archive):
-    """Freeze the independent research subscription, without waiting for legacy Reference outputs."""
-    from app.market_data.after_market_history import _bytes
-    from app.compute_runtime.formal_publications import configured_windows
-
-    path = archive / "canonical-compute-windows.json"
-    try:
-        raw = _bytes(path, max_bytes=65536)
-    except FileNotFoundError:
-        raw = None
-    windows = configured_windows(archive)
-    require(raw is not None or not windows, "TICK_COHORT_COMPUTE_INPUTS_CHANGED")
-    if raw is not None:
-        require(_bytes(path, max_bytes=65536) == raw, "TICK_COHORT_COMPUTE_INPUTS_CHANGED")
-    return digest({"reference_calculation": REFERENCE_CALCULATION_PAUSED,
-                   "canonical_compute_config": sha256(raw).hexdigest() if raw is not None else None})
-
-
 class TickCohortHost(RecoveryHost):
     """The existing Tick owners retain their source, roles, scopes and offsets."""
 
@@ -265,7 +247,7 @@ class TickCohortHost(RecoveryHost):
 
     def reference_material(self, archive, reference, *, check_budget):
         check_budget()
-        return canonical_compute_inputs(archive)
+        return digest({"reference_retired": True})
 
     def definitions(self, plan):
         old, new = registry(plan["old"]), registry(plan["new"])
@@ -856,11 +838,12 @@ class TickCohortHost(RecoveryHost):
         state = read_service_state("reference-worker", runtime_dir=self.directory) or {}
         receipt = plan["tick"]["frontier"]["reference_receipt"]
         reference = state.get("proof", {})
-        require(reference.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
+        require(reference.get("reference_retired") is True
+                and reference.get("reference_receipts") == REFERENCE_CALCULATION_PAUSED
                 and "market_archive_receipt" in reference and reference["market_archive_receipt"] == receipt,
                 "TICK_COHORT_REFERENCE_PAUSE_UNPROVEN")
         ready["reference-worker"] = {**ready["reference-worker"], "legacy_reference": REFERENCE_CALCULATION_PAUSED,
-                                     "canonical_compute": reference.get("canonical_compute")}
+                                     "indicator_archive": reference.get("indicator_archive")}
         self._boundary(plan)
         return ready
 

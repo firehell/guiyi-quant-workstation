@@ -306,21 +306,8 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
             formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
             client = TestClient(workstation)
-            response = client.get("/api/v1/market/newow/historical-chart", params={
-                "product": "jm", "strategy": "trend", "frequency": "1d", "trading_day": day.isoformat(),
-            })
             legacy = client.get("/api/v1/market/newow/historical-snapshot")
-            assert legacy.status_code == 409
-            assert legacy.json()["detail"]["code"] == "NEWOW_AFTER_MARKET_ONLY"
-            assert response.status_code == 200, response.json()
-            result = response.json()
-            assert result["source"] == "canonical_recompute"
-            assert result["trading_day"] == day.isoformat()
-            assert {item["meta"]["shared_input_proof"]["market_input_sha256"]
-                    for item in result["auxiliaries"].values()} == {result["revision"]}
-            assert len(result["auxiliaries"]) == 4
-            assert result["chart"]["chart"]["value"]["bars"][-1]["trading_day"] == day.isoformat()
-            assert result["frames"][-1]["physical_contract"] == "JM2701"
+            assert legacy.status_code == 404
 
             from sqlalchemy import event
             from app.market_data import market_archive
@@ -341,6 +328,15 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
 
             event.listen(isolated_postgresql, "before_cursor_execute", reject_reference_queries)
             try:
+                response = client.get("/api/v1/market/newow/indicators", params={
+                    "product": "jm", "frequency": "1d", "trading_day": day.isoformat(),
+                })
+                assert response.status_code == 200, response.json()
+                result = response.json()
+                assert result["trading_day"] == day.isoformat()
+                assert len(result["pane_data"]) == 4
+                assert result["bars"][-1]["trading_day"] == day.isoformat()
+                assert result["bars"][-1]["physical_contract"] == "JM2701"
                 assert indicator_archive.publish_indicator_window(sandbox, receipt, "jm", "1d",
                     session_factory=factory, now=now, cancelled=lambda: False)
                 archived = client.get("/api/v1/market/newow/archived-indicators",
@@ -353,11 +349,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             assert payload["receipt"] == receipt.identity
             assert payload["revision"] == result["revision"]
             assert datetime.fromisoformat(payload["cutoff"]) == datetime.fromisoformat(result["cutoff"])
-            assert payload["pane_data"] == {key: {
-                "availability": pane["auxiliary"]["status"],
-                "formula_version": pane["auxiliary"]["value"]["formula_version"],
-                "value": pane["auxiliary"]["value"],
-            } for key, pane in result["auxiliaries"].items()}
+            assert payload["pane_data"] == result["pane_data"]
 
         def unexpected_calculation(*_args, **_kwargs):
             pytest.fail("archive section GET must only read saved results")
@@ -403,3 +395,30 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             })
             assert response.status_code == 503
             assert response.json() == {"detail": {"code": "MARKET_REFERENCE_SECTION_UNAVAILABLE"}}
+
+        # The fixture's isolated schema can now model the physically retired
+        # Reference rows while retaining its Catalog, Parquet and pane archive.
+        from sqlalchemy import inspect
+
+        schema = isolated_postgresql.get_execution_options()["schema_translate_map"][None]
+        quote = isolated_postgresql.dialect.identifier_preparer.quote
+        names = tuple(name for name in inspect(isolated_postgresql).get_table_names(schema=schema)
+                      if name.startswith("reference_"))
+        assert names
+        tables = ", ".join(f"{quote(schema)}.{quote(name)}" for name in names)
+        with isolated_postgresql.begin() as connection:
+            connection.exec_driver_sql(f"TRUNCATE {tables} RESTRICT")
+
+        with monkeypatch.context() as formal:
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
+            formal.setattr(indicator_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
+            formal.setattr(indicator_archive, "load_operational_products", lambda: ("jm",))
+            formal.setattr(market_archive, "formal_archive_root", lambda: sandbox)
+            client = TestClient(workstation)
+            source = {"product": "jm", "frequency": "1d"}
+            response = client.get("/api/v1/market/newow/indicators", params={**source, "trading_day": day})
+            retained = client.get("/api/v1/market/newow/archived-indicators", params=source)
+            assert response.status_code == retained.status_code == 200
+            assert response.json()["pane_data"] == retained.json()["pane_data"] == payload["pane_data"]
+            assert response.json()["revision"] == retained.json()["revision"] == payload["revision"]

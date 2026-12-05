@@ -1,3 +1,3 @@
 """Personal trade journal and review center."""
 
-TRADE_JOURNAL_CENTER_VERSION = "0.2.1"
+TRADE_JOURNAL_CENTER_VERSION = "0.2.2"
