@@ -171,8 +171,8 @@ const activeOrderRows = computed(() => {
   const contract = explicitIdentity.value?.contract ?? controller.bars.value.at(-1)?.physicalContract?.toUpperCase()
   return accountActivity.value.filter(row => row.contract === contract && row.actions.length)
 })
-watch([executions, explicitIdentity], ([records, identity]) => {
-  const frequency = identity?.frequency ?? null
+watch([executions, explicitIdentity, showExecutions], ([records, identity, enabled]) => {
+  const frequency = enabled && identity?.view === 'free' ? identity.frequency : null
   const points = frequency ? locateChartExecutions(records, controller.bars.value, frequency) : []
   chartSession.setExecutions(frequency ? points.map(point => ({
     id: point.id, at: point.time, physicalContract: point.contract.toUpperCase(),
