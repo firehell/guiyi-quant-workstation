@@ -357,7 +357,7 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
     recovery_fetch_factory: Callable | None = None
     recovery_sessions_source: Callable[[str, date], tuple[SessionWindow, ...]] | None = None
     recovery_guard_factory: Callable[[str], ContextManager] | None = None
-    if not tick and os.getenv("GUIYI_LIVE_RECOVERY_ENABLED", "0") == "1":
+    if not _feed and os.getenv("GUIYI_LIVE_RECOVERY_ENABLED", "0") == "1":
         from app.market_data.rqdata_adapter import RQDataLiveRecoveryAdapter
         from app.market_data.live_recovery_guard import recovery_guard
 

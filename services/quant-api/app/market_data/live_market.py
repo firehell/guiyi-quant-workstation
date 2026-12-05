@@ -662,7 +662,14 @@ class LiveMarketService:
             if recovery_sessions is None:
                 raise ValueError("LIVE_RECOVERY_AUTHORITY_REQUIRED")
             from app.market_data.live_recovery import LiveRecoveryWorker
-            self._recovery_worker = LiveRecoveryWorker(store, recovery_fetch_factory, clock=self._clock, guard_factory=recovery_guard_factory)
+            self._recovery_worker = LiveRecoveryWorker(
+                store, recovery_fetch_factory, clock=self._clock,
+                guard_factory=self._recovery_commit_guard if recovery_guard_factory is not None else None,
+            )
+
+    def _recovery_commit_guard(self, symbol: str) -> ContextManager:
+        assert self._recovery_guard_factory is not None
+        return self._recovery_guard_factory(symbol)
 
     def _prepare_metadata(self, now: datetime) -> str | None:
         if self._prepare_trading_day is None:
@@ -1038,10 +1045,14 @@ class LiveMarketService:
                 self._sleep(1)
         finally:
             try:
-                if self._history_preparation is not None:
-                    self._history_preparation.stop()
+                if self._recovery_worker is not None:
+                    self._recovery_worker.close()
             finally:
-                self._discard_provider()
+                try:
+                    if self._history_preparation is not None:
+                        self._history_preparation.stop()
+                finally:
+                    self._discard_provider()
 
     def _derive(
         self,
