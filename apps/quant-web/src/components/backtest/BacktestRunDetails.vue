@@ -9,6 +9,7 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestSettlementDay from './BacktestSettlementDay.vue'
 import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
+import LuyaoSpaceReview from './LuyaoSpaceReview.vue'
 import { pendingRunRequest } from './backtestSubmission'
 import { diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
@@ -34,6 +35,7 @@ const loading = ref(false)
 const tab = ref('overview')
 const resultTabs = [['overview', '概览'], ['equity', '资金曲线与结算'], ['risk', '风险分析']] as const
 const showingResult = computed(() => resultTabs.some(([key]) => tab.value === key))
+const hasSpaceReview = computed(() => run.value?.status === 'SUCCEEDED' && run.value.config.strategy_id === 'luyao_mechanical')
 const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
 const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
 const contractPath = computed(() => (run.value?.snapshot?.contract_segments ?? selectionProof.value?.segments)
@@ -307,11 +309,13 @@ onScopeDispose(() => {
     <nav class="bt-tabs bt-result-tabs" aria-label="Run 页面">
       <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="showingResult" @click="change('overview')">结果</button>
       <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="tab === 'trades'" @click="change('trades')">交易与回放</button>
+      <button v-if="hasSpaceReview" type="button" :aria-pressed="tab === 'space'" @click="change('space')">空间复盘</button>
       <button type="button" :aria-pressed="showingEvidence" @click="change('report')">运行与证据</button>
     </nav>
     <nav v-if="run.status === 'SUCCEEDED' && showingResult" class="bt-tabs bt-result-tabs" aria-label="结果明细">
       <button v-for="[key, label] in resultTabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
     </nav>
+    <LuyaoSpaceReview v-if="hasSpaceReview && tab === 'space'" :run="run" />
     <template v-if="showingEvidence">
       <details v-if="selectionProof" class="bt-evidence">
         <summary>历史主力与数据修订</summary>

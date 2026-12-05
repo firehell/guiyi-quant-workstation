@@ -396,6 +396,24 @@ def fills(run_id: Key, store: Store, contract: Key, after: AwareDatetime, throug
         raise _error(exc) from None
 
 
+@router.get("/runs/{run_id}/luyao-space-review")
+def luyao_space_review(run_id: Key, store: Store):
+    from app.backtest_center.luyao_space_review import read_review
+    try:
+        return read_review(store, run_id)
+    except BacktestError as exc:
+        raise _error(exc) from None
+
+
+@router.post("/runs/{run_id}/luyao-space-review", dependencies=Writes)
+def create_luyao_space_review(run_id: Key, store: Store):
+    from app.backtest_center.luyao_space_review import run_review
+    try:
+        return run_review(store, run_id)
+    except BacktestError as exc:
+        raise _error(exc) from None
+
+
 @router.get("/runs/{run_id}/{kind}")
 def rows(run_id: Key, kind: str, store: Store, offset: Offset = 0, limit: Limit = 50):
     if kind not in ("trades", "equity"):
