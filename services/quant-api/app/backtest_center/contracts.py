@@ -166,6 +166,7 @@ class TemplateRequest(BaseModel):
 REASONS = {
     "htdy_60m": "HTDY_LOOKBACK_REPAINTS",
     "subing_portfolio_16": "SUBING_DOMAIN_REPLAY_AND_PAPER",
+    "luyao_price_action": "LUYAO_BLIND_REPLAY_ONLY",
 }
 
 
@@ -195,6 +196,11 @@ def eligibility() -> list[dict]:
                     "dependencies": strategy.dependencies, "research_parameters": {}, "links": {},
                 })
             continue
+        links = {}
+        if key == "subing_portfolio_16":
+            links = {"history": "/research/subing-decision?mode=history", "paper": "/research/subing-decision"}
+        elif key == "luyao_price_action":
+            links = {"进入路遥盲标回放": "/backtests?view=luyao-blind"}
         trend = key == "newow_trend"
         native = strategy_for(key) if key.startswith("newow_") else None
         period = next((p for p in GUIDED_SIGNAL_PERIODS if native and native.selects(p)), None)
@@ -209,8 +215,7 @@ def eligibility() -> list[dict]:
             "product": "fu" if native else None, "signal_frequency": period,
             "execution_frequency": "1m" if native else None, "dependencies": strategy.dependencies,
             "research_parameters": {DELAY_PARAMETER: {"default": 0, "min": 0, "max": 3}} if trend else {},
-            "links": {"history": "/research/subing-decision?mode=history", "paper": "/research/subing-decision"}
-            if key == "subing_portfolio_16" else {},
+            "links": links,
         })
     return items
 
