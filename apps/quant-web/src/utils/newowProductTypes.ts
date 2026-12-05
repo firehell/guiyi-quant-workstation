@@ -686,6 +686,18 @@ function normalizeTrade(payload: unknown, index: number, meta: NewowProductMeta,
   }
 }
 
+export function readArchivedNewowIndicator(payload: unknown, component: NewowAuxiliaryValue['component'],
+  current: NewowProductSectionResponse<'auxiliary'>): NewowProductSectionResponse<'auxiliary'> {
+  const archived = exactRecord(payload, 'archived indicator', ['availability', 'formula_version', 'value'])
+  const status = normalizeStatus(archived.availability, 'archived indicator availability')
+  if (!current.value || archived.formula_version !== current.value.formula_version || archived.value === null) {
+    throw new Error('REFERENCE_SNAPSHOT_CHANGED')
+  }
+  const value = normalizeAuxiliary(archived.value, current.meta, component)
+  requireExact(value.formula_version, current.value.formula_version, 'archived indicator formula')
+  return { ...current, value, status }
+}
+
 function normalizeAuxiliary(payload: unknown, meta: NewowProductMeta, expectedComponent?: NewowAuxiliaryValue['component']): NewowAuxiliaryValue {
   if (record(payload, 'auxiliary.value').component === 'macd') {
     if (expectedComponent !== undefined) requireExact(expectedComponent, 'macd', 'auxiliary.component')

@@ -290,8 +290,74 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
 
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
+        from app.api import market_newow
         from app.api.reference_trading import router
+        from app.market_data.newow import workstation_history
         from app.market_data.newow.product_service import NewowProductService
+
+        monkeypatch.setattr(workstation_history, "build_database_coverage_source", coverage_for)
+        from app.main import app as workstation
+
+        def test_session():
+            with factory() as session:
+                yield session
+
+        with monkeypatch.context() as formal:
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
+            client = TestClient(workstation)
+            response = client.get("/api/v1/market/newow/historical-chart", params={
+                "product": "jm", "strategy": "trend", "frequency": "1d", "trading_day": day.isoformat(),
+            })
+            legacy = client.get("/api/v1/market/newow/historical-snapshot")
+            assert legacy.status_code == 409
+            assert legacy.json()["detail"]["code"] == "NEWOW_AFTER_MARKET_ONLY"
+            assert response.status_code == 200, response.json()
+            result = response.json()
+            assert result["source"] == "canonical_recompute"
+            assert result["trading_day"] == day.isoformat()
+            assert {item["meta"]["shared_input_proof"]["market_input_sha256"]
+                    for item in result["auxiliaries"].values()} == {result["revision"]}
+            assert len(result["auxiliaries"]) == 4
+            assert result["chart"]["chart"]["value"]["bars"][-1]["trading_day"] == day.isoformat()
+            assert result["frames"][-1]["physical_contract"] == "JM2701"
+
+            from sqlalchemy import event
+            from app.market_data import market_archive
+            from app.market_data.newow import indicator_archive
+
+            with factory() as session:
+                revision = market_archive.reference_catalog_revision(session, "jm", day, archive_scope=True)
+            receipt = market_archive.MarketArchiveReceipt("d" * 64, day, now, {"jm": revision})
+            formal.setattr(indicator_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
+            formal.setattr(indicator_archive, "load_operational_products", lambda: ("jm",))
+            formal.setattr(market_archive, "formal_archive_root", lambda: sandbox)
+
+            def reject_reference_queries(_conn, _cursor, sql, _params, _context, _many):
+                assert not any(name in sql for name in (
+                    "reference_batches", "reference_streams", "reference_revisions",
+                    "reference_marks", "reference_actions", "reference_trades",
+                )), sql
+
+            event.listen(isolated_postgresql, "before_cursor_execute", reject_reference_queries)
+            try:
+                assert indicator_archive.publish_indicator_window(sandbox, receipt, "jm", "1d",
+                    session_factory=factory, now=now, cancelled=lambda: False)
+                archived = client.get("/api/v1/market/newow/archived-indicators",
+                    params={"product": "jm", "frequency": "1d"})
+                assert archived.status_code == 200, archived.json()
+            finally:
+                event.remove(isolated_postgresql, "before_cursor_execute", reject_reference_queries)
+            payload = archived.json()
+            assert payload["status"] == "ready"
+            assert payload["receipt"] == receipt.identity
+            assert payload["revision"] == result["revision"]
+            assert datetime.fromisoformat(payload["cutoff"]) == datetime.fromisoformat(result["cutoff"])
+            assert payload["pane_data"] == {key: {
+                "availability": pane["auxiliary"]["status"],
+                "formula_version": pane["auxiliary"]["value"]["formula_version"],
+                "value": pane["auxiliary"]["value"],
+            } for key, pane in result["auxiliaries"].items()}
 
         def unexpected_calculation(*_args, **_kwargs):
             pytest.fail("archive section GET must only read saved results")

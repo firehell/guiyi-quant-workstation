@@ -205,3 +205,14 @@ The Free indicator library SHALL offer two independent, default-off Web display 
 - **WHEN** the user enables BDMA or BD in the Free indicator library
 - **THEN** the selected study reads the verified physical series using the fixed Core parameters
 - **AND** removing either study preserves the other study and existing chart resources.
+
+### Requirement: Newow's four formal panes have independent after-close archives
+
+The supervised formal receipt consumer SHALL archive `main_force_control`, `zhaoyao_mirror`, `up_down_energy`, and `trend_reversal` from verified completed Canonical input. An archive SHALL bind the admitted Market archive receipt, product, frequency, completed cutoff, formula identities and shared input proof. It SHALL NOT store strategy actions, trades, Reference streams, revisions or batches. The formal read SHALL only expose the archive bound to the current admitted Market receipt. Each product and frequency SHALL retain one latest archive slot, replaced atomically after verification. A changed source, a missing frequency or an incomplete archive SHALL NOT be represented as a ready archive. The formal receipt consumer SHALL NOT resume the strategy Reference writer.
+
+#### Scenario: Strategy Reference data was retired
+
+- **GIVEN** a valid completed Market receipt and verified Canonical input
+- **WHEN** the formal receipt consumer publishes the four indicators and the chart reads the result
+- **THEN** both operations succeed without strategy Reference rows
+- **AND** the Web displays the archived values only on a chart with matching input proof, trading day and cutoff.

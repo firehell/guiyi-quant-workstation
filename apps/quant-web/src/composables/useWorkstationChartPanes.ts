@@ -1,10 +1,9 @@
 import type { useNewowHistoricalChart } from './useNewowHistoricalChart'
-import { computed, ref, shallowRef, watch, type Ref } from 'vue'
-import { getMarketAfterCloseSection } from '../api/referenceTrading'
-import type { MarketAfterCloseFrame, MarketAfterCloseReference, MarketAfterCloseSection } from '../types/referenceTrading.ts'
-import type { BarData } from '../types/market.ts'
-import { NEWOW_PRODUCT_FREQUENCIES, NEWOW_PRODUCT_STRATEGIES } from '../types/newowProduct.ts'
-import { archiveReadError, paneAvailability, matchedArchiveChart, readWorkstationLayers, type ArchivePane, type PaneId } from '../utils/workstationChartPanes.ts'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { readNewowIndicatorArchive, type ArchivedNewowIndicators } from '../api/newowIndicatorArchive.ts'
+import { NEWOW_PRODUCT_FREQUENCIES } from '../types/newowProduct.ts'
+import { readArchivedNewowIndicator } from '../utils/newowProductTypes.ts'
+import { paneAvailability, readWorkstationLayers, type ArchivePane } from '../utils/workstationChartPanes.ts'
 
 const storageKey = 'guiyi.workstation.chart.layers.v1'
 type HistoricalWindow = NonNullable<ReturnType<typeof useNewowHistoricalChart>['window']['value']>
@@ -17,9 +16,8 @@ function preferences(strategy?: string) {
   } catch { return readWorkstationLayers(null) }
 }
 export function useWorkstationChartPanes(scope: () => { product: string; strategy: string; frequency: string } | null,
-  source: () => MarketAfterCloseReference | null, bars: Ref<BarData[]>, frames: () => readonly MarketAfterCloseFrame[],
-  historical?: ReturnType<typeof useNewowHistoricalChart>, archiveNotice: () => string | null = () => null,
-  automatic?: { window: () => HistoricalWindow | null; archiveMatches: () => boolean }) {
+  historical: ReturnType<typeof useNewowHistoricalChart>, automatic: () => HistoricalWindow | null,
+  formalArchive: boolean, refresh: () => unknown) {
   const activeStrategy = computed(() => scope()?.strategy)
   const layers = ref(preferences(activeStrategy.value))
   watch(activeStrategy, strategy => {
@@ -33,64 +31,42 @@ export function useWorkstationChartPanes(scope: () => { product: string; strateg
       localStorage.setItem(storageKey, JSON.stringify(common))
     } catch { /* optional storage */ }
   }, { flush: 'sync' })
-  type Read = { section?: MarketAfterCloseSection; message: string | null }
-  const reads = shallowRef<Partial<Record<PaneId, Read>>>({})
-  const ids = computed(() => layers.value.panes.map(pane => pane.id).filter(id => id !== 'macd').sort().join(','))
-  watch([scope, source, ids], async ([identity, published], _, onCleanup) => {
-    reads.value = {}
-    if (!identity || !published || !ids.value) return
-    const strategy = NEWOW_PRODUCT_STRATEGIES.find(s => s === (identity.strategy === 'dual_fusion' ? 'trend' : identity.strategy))
-    const frequency = NEWOW_PRODUCT_FREQUENCIES.find(f => f === identity.frequency)
-    if (!strategy || !frequency) return
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    await Promise.all(layers.value.panes.filter(p => p.id !== 'macd').map(async ({ id }) => {
-      let result: Read
+  const archived = shallowRef<ArchivedNewowIndicators | null>(null)
+  watch([() => scope()?.product, () => scope()?.frequency, refresh], async ([product, frequency], _, cleanup) => {
+    archived.value = null
+    if (!formalArchive || !product || !frequency || !NEWOW_PRODUCT_FREQUENCIES.some(value => value === frequency)) return
+    const abort = new AbortController()
+    cleanup(() => abort.abort())
+    try {
+      const result = await readNewowIndicatorArchive(product, frequency, abort.signal)
+      if (!abort.signal.aborted) archived.value = result
+    } catch { /* Canonical chart remains available while the independent archive is unavailable. */ }
+  }, { immediate: true })
+
+  const useCanonical = computed(() => automatic() !== null)
+  const window = computed(() => historical.enabled.value ? historical.window.value : automatic())
+  const matchingArchive = computed(() => {
+    const result = archived.value
+    const evidence = window.value?.evidence
+    return result && evidence && !historical.enabled.value && result.revision === evidence.market_input_sha256
+      && result.trading_day === evidence.trading_day && Date.parse(result.cutoff) === Date.parse(evidence.cutoff) ? result : null
+  })
+  const panes = computed(() => layers.value.panes.map((spec): ArchivePane & { archived?: boolean } => {
+    if (spec.id === 'macd') return { ...spec, chart: null, auxiliary: null, message: null }
+    const current = window.value
+    const matching = matchingArchive.value
+    let auxiliary = current?.auxiliaries[spec.id] ?? null
+    let archived = false
+    if (auxiliary && matching) {
       try {
-        const section = await getMarketAfterCloseSection({ section: 'auxiliary', component: id, asOf: published.cutoff,
-          identity: { product: identity.product, strategy, frequency, seriesKind: 'actual_dominant' } }, { signal: controller.signal })
-        const sameReceipt = !!published.receipt && published.receipt === section.receipt
-        const sameStream = section.status === 'ready' && section.reference?.stream_id === published.stream_id
-          && section.reference.revision_id === published.revision_id && section.reference.seq === published.seq
-        const compatible = identity.strategy === 'dual_fusion' ? sameReceipt
-          : sameStream && (!published.receipt || sameReceipt)
-        result = section.status === 'ready' && compatible ? { section, message: null }
-          : { message: section.status === 'pending' ? '已有盘后主图，此副图尚待归档'
-            : section.status === 'unavailable' ? '当前组合没有可用的已归档副图' : '副图回执与主图归档版本不一致' }
-      } catch (failure) { result = { message: archiveReadError(failure) } }
-      if (!controller.signal.aborted) reads.value = { ...reads.value, [id]: result }
-    }))
-  }, { immediate: true, flush: 'sync' })
-  const archivePanes = computed(() => layers.value.panes.map((spec): ArchivePane => {
-    const saved = reads.value[spec.id]
-    const section = saved?.section
-    const chart = section ? matchedArchiveChart(section, frames(), bars.value) : null
-    const auxiliary = chart && section?.result?.section === 'auxiliary' ? section.result : null
-    return { ...spec, chart, auxiliary, message: spec.id === 'macd' ? null : saved?.message ??
-      (chart && auxiliary ? paneAvailability(chart, auxiliary) : archiveNotice() ?? (section ? '归档与行情的 Bar 哈希、价格或合约段未能匹配'
-       : source() ? '正在读取盘后指标' : '当前没有已核验的盘后归档')) }
+        auxiliary = readArchivedNewowIndicator(matching.pane_data[spec.id], spec.id, auxiliary)
+        archived = true
+      }
+      catch { /* A malformed archive value cannot replace the verified Canonical value. */ }
+    }
+    return { ...spec, chart: current?.chart ?? null, auxiliary, archived,
+      message: current && auxiliary ? paneAvailability(current.chart, auxiliary) : historical.error.value ?? '正在读取历史复算' }
   }))
-  const useCanonical = computed(() => {
-    const window = automatic?.window()
-    if (!window || !automatic) return false
-    if (!automatic.archiveMatches()) return true
-    const expected = window.chart.value.bars
-    return archivePanes.value.some(pane => {
-      if (pane.id === 'macd') return false
-      if (!pane.chart?.value || pane.auxiliary?.status.status !== 'ready' || !pane.auxiliary.value) return true
-      const saved = new Set(pane.chart.value.bars.map(bar => Date.parse(bar.bar_end)))
-      return expected.some(bar => !saved.has(Date.parse(bar.bar_end)))
-    })
-  })
-  const panes = computed(() => {
-    if (!historical?.enabled.value && !useCanonical.value) return archivePanes.value
-    const window = historical?.enabled.value ? historical.window.value : automatic?.window()
-    return layers.value.panes.map((spec): ArchivePane => {
-      if (spec.id === 'macd') return { ...spec, chart: null, auxiliary: null, message: null }
-      const auxiliary = window?.auxiliaries[spec.id] ?? null
-      return { ...spec, chart: window?.chart ?? null, auxiliary,
-        message: window && auxiliary ? paneAvailability(window.chart, auxiliary) : historical?.error.value ?? '正在读取历史复算' }
-    })
-  })
-  return { layers, panes, archivePanes, useCanonical }
+  const paneArchiveCount = computed(() => panes.value.filter(pane => pane.archived).length)
+  return { layers, panes, useCanonical, paneArchiveCount }
 }

@@ -69,3 +69,35 @@ test('workstation uses a historical-only Quant Core request, verifies fixed sett
   feature.parameters_hash = 'b'.repeat(16)
   assert.throws(() => projectMarketChartStudyDisplay(body,request), /FEATURE_IDENTITY_MISMATCH/)
 })
+
+
+test('an independent indicator archive replaces only an exact formula and component', async () => {
+  const { normalizeNewowProductResponse, readArchivedNewowIndicator } = await import('../src/utils/newowProductTypes.ts')
+  const { buildNewowFixtureEnvelopeForTest, NEWOW_AS_OF } = await import('../e2e/newow-product.helpers.mjs')
+  const identity = { product: 'rb', strategy: 'trend', frequency: '1d', seriesKind: 'actual_dominant' } as const
+  const component = 'main_force_control'
+  const wire = buildNewowFixtureEnvelopeForTest('auxiliary', 'trend', '1d', false, null, { component })
+  const live = normalizeNewowProductResponse(wire, { identity, section: 'auxiliary', component, asOf: NEWOW_AS_OF })
+  assert.equal(live.section, 'auxiliary')
+  assert.ok(live.value)
+  const archived = { availability: wire.auxiliary.status, formula_version: live.value.formula_version, value: wire.auxiliary.value }
+  assert.deepEqual(readArchivedNewowIndicator(archived, component, live), live)
+  assert.throws(() => readArchivedNewowIndicator({ ...archived, formula_version: 'wrong' }, component, live), /REFERENCE_SNAPSHOT_CHANGED/)
+  assert.throws(() => readArchivedNewowIndicator(archived, 'zhaoyao_mirror', live), /component/)
+})
+
+
+test('open chart receives a completed independent archive after an initial pending reply', async () => {
+  const { readNewowIndicatorArchive } = await import('../src/api/newowIndicatorArchive.ts')
+  const archive = { status: 'ready', receipt: hash, revision: hash, cutoff: time,
+    trading_day: '2025-05-20', pane_data: {} } as const
+  let requests = 0
+  const delays: number[] = []
+  const result = await readNewowIndicatorArchive('rb', '1d', new AbortController().signal, {
+    request: async () => ++requests === 1 ? { status: 'pending', receipt: null } : archive,
+    wait: async delay => { delays.push(delay) },
+  })
+  assert.deepEqual(result, archive)
+  assert.equal(requests, 2)
+  assert.deepEqual(delays, [5000])
+})

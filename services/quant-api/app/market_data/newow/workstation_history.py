@@ -14,7 +14,7 @@ from .product_release import FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY, candidate
 from .product_service import AuxiliaryComponent, ProductSection, ProductServiceQuery
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_COMPONENTS = (
+INDICATOR_COMPONENTS = (
     AuxiliaryComponent.ZHAOYAO_MIRROR, AuxiliaryComponent.UP_DOWN_ENERGY,
     AuxiliaryComponent.MAIN_FORCE_CONTROL, AuxiliaryComponent.TREND_REVERSAL,
 )
@@ -34,15 +34,45 @@ def selected_close(reader, product, frequency, requested_day, now, cancelled):
     return candidates[0]
 
 
-def historical_chart(session, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-                     trading_day: date | None, *, now, cancelled, status_only: bool = False):
-    composition = NewowComposition(
+def _composition(session, product, frequency, now, cancelled):
+    return NewowComposition(
         build_market_data_service(session, check_cancelled=cancelled),
         build_database_coverage_source(session), load_active_products(),
         candidate_input_quality_policy(product, frequency, candidate_weekly=False), now=lambda: now,
         context_quality_policy=lambda symbol, period: candidate_input_quality_policy(symbol, period, candidate_weekly=False),
         reference_price_policy=FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY,
     )
+
+
+def indicator_window(session, product: str, frequency: ProductFrequency, trading_day: date | None, *,
+                     now, cancelled) -> dict:
+    """Project only independent indicator layers and their common Canonical input proof."""
+    composition = _composition(session, product, frequency, now, cancelled)
+    day, cutoff = selected_close(composition.reader(cancelled=cancelled), product, frequency,
+                                 trading_day, now, cancelled)
+    service = composition.service(cancelled=cancelled, reuse_read_inputs=True)
+    panes = {}
+    revision = None
+    for component in INDICATOR_COMPONENTS:
+        result = service.query(ProductServiceQuery(
+            product=product, strategy=ProductStrategy.TREND, frequency=frequency, as_of=cutoff,
+            section=ProductSection.AUXILIARY, component=component,
+        ))
+        proof = result.meta.shared_input_proof
+        if (not proof or result.meta.as_of != cutoff or not result.auxiliary.value
+                or (revision is not None and revision != proof.market_input_sha256)):
+            raise ValueError("NEWOW_SNAPSHOT_GENERATION_CONFLICT")
+        revision = proof.market_input_sha256
+        pane = _product_response(result).model_dump(mode="json")["auxiliary"]
+        panes[component.value] = {"availability": pane["status"],
+                                  "formula_version": result.auxiliary.value.formula_version,
+                                  "value": pane["value"]}
+    return {"trading_day": day.isoformat(), "cutoff": cutoff.isoformat(), "revision": revision, "pane_data": panes}
+
+
+def historical_chart(session, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
+                     trading_day: date | None, *, now, cancelled, status_only: bool = False):
+    composition = _composition(session, product, frequency, now, cancelled)
     day, cutoff = selected_close(composition.reader(cancelled=cancelled), product, frequency,
                                  trading_day, now, cancelled)
     service = composition.service(cancelled=cancelled, reuse_read_inputs=True)
@@ -83,7 +113,7 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
             "hints": [hints[h.hint_id] for h in frame.hints],
         })
     auxiliaries = {}
-    for component in _COMPONENTS:
+    for component in INDICATOR_COMPONENTS:
         result = service.query(ProductServiceQuery(
             **base, section=ProductSection.AUXILIARY, component=component,
             snapshot_token=chart.meta.snapshot_token,

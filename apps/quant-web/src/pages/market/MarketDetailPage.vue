@@ -325,14 +325,9 @@ const workstationChartScope = computed(() => {
   return singleChartVisible.value && newowAfterMarketOnly.value && identity?.view === 'newow'
     ? { product: identity.symbol, strategy: savedStrategy.value, frequency: identity.frequency } : null
 })
-const { layers: workstationLayers, panes: workstationPanes, archivePanes, useCanonical: usingCanonicalChart } = useWorkstationChartPanes(
-  () => workstationChartScope.value, () => savedReference.value?.source ?? null,
-  chartBars, () => savedChart.value.matched, historical, () => archiveChartNotice.value,
-  { window: () => automaticWindow.value, archiveMatches: () => {
-    if (!savedReference.value?.source.receipt) return false
-    const covers = savedStrategy.value === 'dual_fusion' ? archiveCoversRecomputeBars : archiveMatchesRecompute
-    return covers(savedChart.value.matched, automaticWindow.value?.projection.matched ?? [])
-  } },
+const { layers: workstationLayers, panes: workstationPanes, useCanonical: usingCanonicalChart, paneArchiveCount } = useWorkstationChartPanes(
+  () => workstationChartScope.value, historical, () => automaticWindow.value, marketFoundation,
+  () => JSON.stringify([canonicalEnd(), automaticRetry.value]),
 )
 const newowProjection = computed(() => historyMode.value ? historical.window.value?.projection
   : usingCanonicalChart.value ? automaticWindow.value?.projection : savedChart.value)
@@ -342,9 +337,7 @@ const mainRiseState = computed(() => {
   return { label: recordingStateLabel({ main_state: frame.main_state, availability: frame.availability.status }),
     cutoff: formatBeijingInstant(frame.bar_end) }
 })
-const displayChart = computed(() => historyMode.value ? historical.window.value?.chart
-  : usingCanonicalChart.value ? automaticWindow.value?.chart
-    : archivePanes.value.find(pane => pane.chart)?.chart)
+const displayChart = computed(() => historyMode.value ? historical.window.value?.chart : automaticWindow.value?.chart)
 const displayChartModel = computed(() => displayChart.value ? buildNewowProductChartModel(displayChart.value) : null)
 const chartPriceSummary = computed(() => projectNewowDetail(displayChart.value ?? null, displayChart.value ? 'ready' : 'not_requested',
   null, 'not_requested', false, null, 'not_requested', false, !historyMode.value, historyMode.value))
@@ -961,7 +954,8 @@ onUnmounted(() => chartSession.dispose())
                 <template v-if="archiveChartNotice">{{ archiveChartNotice }}。</template>
                 <template v-else-if="savedChart.matched.length">已绑定 {{ savedChart.matched.length }} 根权威行情与 {{ savedChart.markers.length }} 个盘后参考动作。</template>
                 <template v-else>当前图表范围没有与权威行情版本匹配的盘后主图事实。</template>
-                <template v-if="usingCanonicalChart"> · 主图和副图继续显示复算结果</template>
+                <template v-if="usingCanonicalChart && paneArchiveCount"><span data-testid="newow-independent-indicator-archive"> · {{ paneArchiveCount }} 个副图来自独立盘后归档</span></template>
+                <template v-else-if="usingCanonicalChart"> · 主图和副图继续显示复算结果</template>
                 <template v-else-if="automaticHistory.error.value"> · {{ automaticHistory.error.value }}</template>
               </p>
               <details v-if="savedLatest">
