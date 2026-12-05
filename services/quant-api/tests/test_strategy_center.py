@@ -52,7 +52,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
     from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
     from guiyi_quant.luyao_strategy import (
-        FORMULA_VERSION, LECTURE_PROFILE_ID, PATTERN_VERSION, PROFILE_ID, RISK_VERSION, STRATEGY_ID,
+        FORMULA_VERSION, LECTURE_PROFILE_ID, PATTERN_VERSION, PIVOT_SPACE_CANDIDATE, PROFILE_ID, RISK_VERSION, STRATEGY_ID,
     )
 
     url = f"{PREFIX}/{STRATEGY_ID}"
@@ -63,6 +63,7 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert {ref["kind"]: ref["value"] for ref in luyao["references"]} == {
         "formula": FORMULA_VERSION, "profile": PROFILE_ID, "pattern_engine": PATTERN_VERSION,
         "risk_policy": RISK_VERSION, "lecture_profile": LECTURE_PROFILE_ID, "flow_profile": FLOW_PROFILE_ID,
+        "research_candidate": PIVOT_SPACE_CANDIDATE,
     }
     for path in ("runtime", "bindings"):
         assert client.get(f"{url}/{path}").json()["status"] == "RESEARCH_ONLY"

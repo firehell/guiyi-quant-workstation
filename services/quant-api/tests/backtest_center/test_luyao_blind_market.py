@@ -13,20 +13,29 @@ def bar(low, high, close):
 
 
 def prefix():
-    return dict(current="100", tick="1", atr="4", pivots=[
-        dict(side="low", price="95"), dict(side="high", price="102")],
-        reward_distance={"LONG": "6", "SHORT": "6"})
+    return dict(
+        current="100",
+        tick="1",
+        atr="4",
+        pivots=[dict(side="low", price="95"), dict(side="high", price="102")],
+        reward_distance={"LONG": "6", "SHORT": "6"},
+    )
 
 
 def judgments(side="LONG"):
-    return {r: dict(direction=side, anchor="95", pressure="102", take=False) for r in ("A", "B")}
+    return {
+        r: dict(direction=side, anchor="95", pressure="102", take=False)
+        for r in ("A", "B")
+    }
 
 
 def test_direction_band_gap_and_counterfactual_veto():
     answers = judgments()
     score = market._score(prefix(), answers, [bar(94, 96, 95), bar(99, 101, 101)])
     assert score["outcome_direction"] == "NEUTRAL"
-    assert score["by_reviewer"]["A"] == dict(direction_correct=False, anchor_touched=True, pressure_touched=False)
+    assert score["by_reviewer"]["A"] == dict(
+        direction_correct=False, anchor_touched=True, pressure_touched=False
+    )
     assert all(score["candidates"].values())
     answers["B"].update(pressure="107")
     assert market._score(prefix(), answers, [])["candidates"]["veto_2r"] is False
@@ -51,26 +60,48 @@ def test_pivot_confirmation_waits_for_right_prefix():
 
 def test_missing_historical_spec_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setenv("GUIYI_BACKTEST_PLUS_COST_PROFILE", str(tmp_path / "index.json"))
-    monkeypatch.setattr(market.DatedCosts, "read_historical_costs", lambda *args: object())
+    monkeypatch.setattr(
+        market.DatedCosts, "read_historical_costs", lambda *args: object()
+    )
     monkeypatch.setenv("GUIYI_BACKTEST_CONTRACT_SPECS", str(tmp_path / "missing.json"))
     with pytest.raises(BacktestError, match="CONTRACT_SPECS_UNAVAILABLE"):
         market._historical_terms("Y2409", date(2024, 4, 9))
 
 
-def test_missing_old_contract_uses_next_trading_day_map(monkeypatch):
-    from app.backtest_center.luyao_blind_coverage import _missing_case
+def test_future_stops_at_next_session_roll_before_loading_other_contract_prices():
+    from datetime import datetime
 
-    p = prefix()
-    monkeypatch.setattr(market, "_prefix", lambda *args: (p, "OI2405", "2024-03-01"))
+    cutoff = datetime.fromisoformat("2024-04-10T15:00:00+08:00")
     next_day = date(2024, 4, 11)
-    catalog = SimpleNamespace(trading_days=lambda *args: (next_day,))
-    source = SimpleNamespace(catalog=catalog, dominant_segment_for_day=lambda *args: SimpleNamespace(contract="OI2409"))
-    w = dict(product="oi", cutoff="2024-04-10T15:00:00+08:00", through=next_day.isoformat())
-    sealed = {**p, "case_id": "W01"}
-    result = _missing_case(source, w, sealed, judgments())
-    assert (result["status"], result["next_contract"], result["future_bars"], result["by_reviewer"]) == (
-        "ROLLOVER_INTERRUPTED", "OI2409", [], {})
+    source = SimpleNamespace(
+        calendar_day_facts=lambda **kwargs: [(next_day, True)],
+        dominant_segment_for_day=lambda *args: SimpleNamespace(contract="OI2409"),
+    )
+    assert market._outcome_path(source, "oi", "OI2405", cutoff, next_day) == (
+        [],
+        "ROLLOVER_INTERRUPTED",
+        {"next_contract": "OI2409"},
+    )
     source.dominant_segment_for_day = lambda *args: SimpleNamespace(contract="OI2405")
-    assert _missing_case(source, w, sealed, judgments())["status"] == "INSUFFICIENT"
-    with pytest.raises(BacktestError, match="SEALED_PREFIX_CHANGED"):
-        _missing_case(source, w, {**sealed, "current": "110"}, judgments())
+
+    def missing(*args):
+        raise market.MarketDataError("DATASET_OR_PARTITION_MISSING")
+
+    source.query_contract_trading_days = missing
+    assert market._outcome_path(source, "oi", "OI2405", cutoff, next_day) == (
+        [],
+        "INSUFFICIENT",
+        {"source_reason": "DATASET_OR_PARTITION_MISSING"},
+    )
+
+
+def test_unrecorded_calendar_day_cannot_be_skipped_as_a_closure():
+    from datetime import datetime
+
+    cutoff = datetime.fromisoformat("2024-03-08T15:00:00+08:00")
+    source = SimpleNamespace(calendar_day_facts=lambda **kwargs: [])
+    assert market._outcome_path(source, "ma", "MA2405", cutoff, date(2024, 3, 11)) == (
+        [],
+        "INSUFFICIENT",
+        {"source_reason": "TRADING_CALENDAR_MISSING"},
+    )

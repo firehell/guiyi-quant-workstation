@@ -11,7 +11,7 @@ from app.backtest_center.luyao_blind import (
     CreateStudy, ReviewSheet, Reviewer, create_study, list_studies, lock_review, read_study, reveal_study,
 )
 from app.backtest_center.store import RunStore
-from app.backtest_center.worker import Settings
+from app.backtest_center.worker import Settings, default_store_path
 
 router = APIRouter(prefix="/api/v1/backtests/luyao-blind", tags=["backtest-center"])
 StudyId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
@@ -19,7 +19,12 @@ StudyId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
 
 def get_blind_store(request: Request):
     if request.method in ("GET", "HEAD"):
+        if getattr(request.app.state, "develop_readonly", False):
+            # Sealed annotations live in the local Backtest Center, including for the develop viewer.
+            return _call(RunStore.open_reader, default_store_path())
         return get_read_store(request)
+    if getattr(request.app.state, "develop_readonly", False):
+        raise HTTPException(405, detail={"code": "DEVELOP_READ_ONLY"})
     attached = getattr(request.app.state, "backtest_store", None)
     if attached is not None:
         return attached

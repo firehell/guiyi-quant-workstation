@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref, watch } from 'vue'
 import { mountChartHost, type ChartHost } from '@guiyi/quant-chart'
-import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineSeries, type SeriesMarker, type UTCTimestamp } from 'lightweight-charts'
+import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineSeries, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts'
 import type { Equity, ReplayBar, ReplayMarker } from '@/api/backtestCenter'
+import type { BlindBar } from '@/api/luyaoBlind'
 import { formatChartAxisTimeInShanghai, formatChartTimeInShanghai } from '@/utils/barTime'
 import { resolveChartTheme } from '@/styles/chartTheme'
 
@@ -10,7 +11,7 @@ import { replayMarkerLabel } from './backtestDisplay'
 
 const props = defineProps<{
   label?: string
-  series: { kind: 'equity'; rows: Equity[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }>; levels?: { price: number; label: string }[] }
+  series: { kind: 'equity'; rows: Equity[] } | { kind: 'blind'; bars: BlindBar[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }>; levels?: { price: number; label: string }[] }
 }>()
 const canvas = ref<HTMLElement | null>(null)
 const failed = ref(false)
@@ -33,8 +34,8 @@ function render() {
       layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily },
       grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
       rightPriceScale: { borderColor: theme.axis },
-      timeScale: { borderColor: theme.axis, timeVisible: series.kind === 'trades', tickMarkFormatter: formatChartAxisTimeInShanghai },
-      localization: { timeFormatter: formatChartTimeInShanghai },
+      timeScale: { borderColor: theme.axis, timeVisible: series.kind !== 'equity', tickMarkFormatter: series.kind === 'blind' ? (index: Time) => String(index) : formatChartAxisTimeInShanghai },
+      localization: { timeFormatter: series.kind === 'blind' ? (index: Time) => `第 ${index} 根` : formatChartTimeInShanghai },
     }, createChart)
     host = chartHost
     if (series.kind === 'equity') {
@@ -48,11 +49,17 @@ function render() {
         priceLineColor: theme.lastPrice,
       })
       chartHost.own(() => chartHost.chart.removeSeries(prices))
-      const rows = series.bars.map(bar => ({
+      const rows = series.kind === 'blind' ? series.bars.map(bar => ({
+        time: bar.i as UTCTimestamp, open: Number(bar.o), high: Number(bar.h), low: Number(bar.l), close: Number(bar.c),
+      })) : series.bars.map(bar => ({
         time: stamp(bar.at), open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
       }))
       if (!rows.length || rows.some(row => !Object.values(row).every(Number.isFinite))) throw new Error('REPLAY_BARS_INVALID')
       prices.setData(rows)
+      if (series.kind === 'blind') {
+        chartHost.chart.timeScale().fitContent()
+        return
+      }
       for (const level of series.levels ?? []) {
         prices.createPriceLine({ price: level.price, title: level.label, color: theme.ema10, lineStyle: 2, lineWidth: 1 })
       }

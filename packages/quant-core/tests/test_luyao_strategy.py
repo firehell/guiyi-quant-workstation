@@ -6,7 +6,7 @@ import pytest
 
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
 from guiyi_quant.luyao_strategy import (
-    EntryReview, LectureReading, check_lecture_reading, legacy_pdf_location, observe_price, qualify, replay,
+    EntryReview, LectureReading, check_lecture_reading, legacy_pdf_location, observe_price, opposing_pivot_space, qualify, replay,
 )
 
 START = datetime(2025, 12, 1, tzinfo=UTC)
@@ -149,3 +149,11 @@ def test_falling_resistance_rejects_then_changes_role_only_on_retest():
     assert [(s.trigger, s.side) for s in replay(data, as_of=end) if s.kind == "falling_trendline"] == [
         ("TOUCH", "SHORT"), ("TOUCH", "SHORT"), ("RETEST", "LONG"),
     ]
+
+def test_research_veto_uses_nearest_confirmed_opposing_price_and_strict_2r_boundary():
+    highs = list(map(D, ("98", "100", "102", "109")))
+    assert opposing_pivot_space("LONG", D(100), D(3), highs) == (D(102), True)
+    assert opposing_pivot_space("LONG", D(100), D(2), highs) == (D(102), False)
+    assert opposing_pivot_space("SHORT", D(100), D(3), [D(105), D(93), D(98)]) == (D(98), True)
+    assert opposing_pivot_space("SHORT", D(100), None, [D(98)]) == (D(98), None)
+    assert opposing_pivot_space("SHORT", D(100), D(2), [D(101)]) == (None, None)

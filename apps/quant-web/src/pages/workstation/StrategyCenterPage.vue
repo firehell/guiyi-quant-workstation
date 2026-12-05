@@ -451,7 +451,10 @@ function latestAction(value?: StrategyProjection) {
               <span>{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart" :to="selectedChart">在看盘中查看 {{ product.toUpperCase() }} · {{ frequency }}</RouterLink>
               <RouterLink v-if="selected.domain !== 'luyao'" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
-              <RouterLink v-else :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
+              <template v-else>
+                <RouterLink :to="{ name: 'backtests', query: { view: 'luyao-blind' } }">进入回测中心盲标回放</RouterLink>
+                <RouterLink :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
+              </template>
             </div>
           </header>
           <p v-if="detailError" role="alert">策略详情读取失败</p>

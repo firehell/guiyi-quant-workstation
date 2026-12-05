@@ -36,7 +36,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 回测中心
 
-`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
+`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。路遥盲标回放在回测中心登记历史窗口，分别锁定两份事前判断，再揭示新走势并比较发现组与复验组。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
 
 ## 模拟交易中心
 

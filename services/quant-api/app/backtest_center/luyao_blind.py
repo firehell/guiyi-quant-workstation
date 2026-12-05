@@ -167,7 +167,8 @@ def _prior_course_windows():
 
 
 def _preview_reader(store):
-    formal = Path.home() / ".local/state/guiyi/backtest-center/research.sqlite3"
+    from .worker import default_store_path
+    formal = default_store_path()
     preview = Path(__file__).resolve().parents[4] / ".run/backtest-preview/runs.sqlite3"
     if store.path == formal.resolve() and preview.exists():
         return RunStore.open_reader(preview).connection()
@@ -204,7 +205,8 @@ def _market():
 
 
 def _code_id(market):
-    return sha256(Path(market.__file__).read_bytes()).hexdigest()
+    from guiyi_quant import luyao_strategy
+    return digest([sha256(Path(module.__file__).read_bytes()).hexdigest() for module in (market, luyao_strategy)])
 
 
 def create_study(store, request):
@@ -276,13 +278,7 @@ def reveal_study(store, study_id):
     market = _market()
     if _code_id(market) != row["code_digest"] or market.PROTOCOL != json.loads(row["protocol"]):
         raise BacktestError("BLIND_PROTOCOL_CHANGED")
-    try:
-        result = market.reveal(_requested(windows), prior["prefixes"], labels)
-    except BacktestError as exc:
-        if exc.code != "DATASET_OR_PARTITION_MISSING":
-            raise
-        from .luyao_blind_coverage import reveal_with_coverage_gaps
-        result = reveal_with_coverage_gaps(_requested(windows), prior["prefixes"], labels)
+    result = market.reveal(_requested(windows), prior["prefixes"], labels)
     with store.connection(write=True) as db:
         row = _study(db, study_id)
         if row["result"] is None:

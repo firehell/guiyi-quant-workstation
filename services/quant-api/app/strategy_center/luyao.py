@@ -6,7 +6,7 @@ import json
 
 from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
 from guiyi_quant.luyao_strategy import (
-    CASH_RISK, FORMULA_VERSION, LECTURE_PROFILE_ID, MARGIN_BUDGET, PATTERN_VERSION, PROFILE_ID, RISK_VERSION,
+    CASH_RISK, FORMULA_VERSION, LECTURE_PROFILE_ID, MARGIN_BUDGET, PATTERN_VERSION, PIVOT_SPACE_CANDIDATE, PROFILE_ID, RISK_VERSION,
     STRATEGY_ID,
 )
 
@@ -29,6 +29,7 @@ def overview():
             version("flow_profile", FLOW_PROFILE_ID, "归一分时反转研究探针"),
             version("pattern_engine", PATTERN_VERSION, "Quant Core · 经典形态"),
             version("risk_policy", RISK_VERSION, SOURCE),
+            version("research_candidate", PIVOT_SPACE_CANDIDATE, "回测中心 · 双评盲标"),
         ],
         "research_notes": [
             "课程分为依据已知支撑压力线入场和无锚线的分时反转两条路线。形态回放只覆盖前者的 30 分钟已确认形态。",
@@ -37,6 +38,8 @@ def overview():
             "浮盈达一倍初始风险时进入保本保护，达两倍时复核止盈。",
             "讲师在录像中说，单笔止损由 2.2 万元调整至 2.4 万元后，仍沿用 4.4 万元作为主动止盈参考。"
             "本研究固定采用 2.4 万元初始风险，按 2R 计算，止盈复核起点为 4.8 万元。",
+            "盲标研究候选：以已确认的最近对侧拐点复核剩余空间。小于 2R 时提示放弃，达到 2R 后仍须独立判断入场。"
+            "2024 年两组分别有 4/4 和 6/6 个适用窗口与双评放弃一致。12 例全为放弃，开仓识别及该提示的增量价值待验。",
             "研究入场须另有当时可知的方向、形态失效位、最近阻挡与合约资料。",
             "无锚线的分时反转需综合绝对价格区位、分时反转、放量、持仓量变化与情绪，课程未给出统一量化阈值。",
             "左侧预判、盘口强弱和人工择优止盈含主观判断，须结合原始案例复核。",

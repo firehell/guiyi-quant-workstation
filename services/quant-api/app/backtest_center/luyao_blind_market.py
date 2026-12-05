@@ -1,6 +1,6 @@
 """Prefix-only evidence and post-lock scoring for Luyao blind studies in the Backtest Center."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal as D, ROUND_CEILING
 from hashlib import sha256
 import json
@@ -25,17 +25,23 @@ from app.market_data.market_data_service import MarketDataError
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
 from guiyi_quant.compute.patterns import DEFAULT_PIVOT_WINDOW
 from guiyi_quant.compute.price_action import strict_pivot
-from guiyi_quant.luyao_strategy import CASH_RISK, MARGIN_BUDGET, replay
+from guiyi_quant.luyao_strategy import (
+    CASH_RISK,
+    MARGIN_BUDGET,
+    opposing_pivot_space,
+    replay,
+)
 
 from .codec import digest
 from .execution_ticks import execution_tick
 from .errors import BacktestError
+from .native_products import GUIDED_PRODUCTS
 from .plus_costs import DatedCosts, reviewed_cost_path
 
 ZONE = ZoneInfo("Asia/Shanghai")
 HORIZON = 8
 PROTOCOL = {
-    "version": "luyao_blind_close_30m_v2",
+    "version": "luyao_blind_close_30m_v3",
     "archive_scope": "排除已知教学样本及已登记盲标窗口；按实际前缀起点核对正式 Run 库与本工作区开发预览库的已成功回测覆盖。",
     "mask": "隐去合约、日期、后续行情和另一评者答案；价格保留原刻度。历史完成时间以收盘建模。",
     "judgment": "固定标多、空或中性；写下入场所依托的锚线和顺向首个阻挡，标做或放弃。"
@@ -99,9 +105,10 @@ def _historical_terms(contract, day):
     product = contract[:-4].lower()
     if (
         not spec
+        or product not in GUIDED_PRODUCTS
         or not spec["catalog_identity_match"]
         or spec["product"] != product
-        or not spec["listed"] <= day.isoformat() <= spec["expired"]
+        or not spec["listed"] <= day.isoformat() < spec["expired"]
     ):
         _fail("CONTRACT_SPEC_MISSING")
     tick = execution_tick(product, day)
@@ -281,18 +288,22 @@ def prepare(windows):
 
 def _levels(prefix, side):
     here = D(prefix["current"])
-    support = [
-        D(p["price"])
-        for p in prefix["pivots"]
-        if p["side"] == "low" and D(p["price"]) < here
-    ]
-    resistance = [
-        D(p["price"])
-        for p in prefix["pivots"]
-        if p["side"] == "high" and D(p["price"]) > here
-    ]
-    levels = (max(support, default=None), min(resistance, default=None))
-    return levels if side == "LONG" else levels[::-1]
+    reward = prefix["reward_distance"][side]
+    highs = [D(p["price"]) for p in prefix["pivots"] if p["side"] == "high"]
+    lows = [D(p["price"]) for p in prefix["pivots"] if p["side"] == "low"]
+    obstacle, veto = opposing_pivot_space(
+        side,
+        here,
+        D(reward) if reward is not None else None,
+        highs if side == "LONG" else lows,
+    )
+    anchor, _ = opposing_pivot_space(
+        "SHORT" if side == "LONG" else "LONG",
+        here,
+        None,
+        lows if side == "LONG" else highs,
+    )
+    return anchor, obstacle, veto
 
 
 def _near(first, second, tolerance):
@@ -319,7 +330,7 @@ def _score(prefix, labels, path):
         )
     candidates = {"nearest_anchor": None, "nearest_obstacle": None, "veto_2r": None}
     if agreement["direction"] and a["direction"] != "NEUTRAL":
-        anchor, obstacle = _levels(prefix, a["direction"])
+        anchor, obstacle, veto = _levels(prefix, a["direction"])
         for name, key, line in (
             ("nearest_anchor", "anchor", anchor),
             ("nearest_obstacle", "pressure", obstacle),
@@ -329,11 +340,7 @@ def _score(prefix, labels, path):
                     _near(label[key], line, tol) for label in labels.values()
                 )
         room = prefix["reward_distance"][a["direction"]]
-        if (
-            obstacle is not None
-            and room is not None
-            and abs(obstacle - current) < D(room)
-        ):
+        if veto:
             sign = 1 if a["direction"] == "LONG" else -1
             candidates["veto_2r"] = all(
                 not label["take"]
@@ -428,6 +435,37 @@ def _summarize(cases, labels):
     )
 
 
+def _outcome_path(market, product, contract, cutoff, end):
+    # Traverse authoritative trading days rather than requiring coverage beyond the eighth bar.
+    start = cutoff.date() + timedelta(days=1)
+    path = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        facts = market.calendar_day_facts(symbol=product, since=day, through=day)
+        if len(facts) != 1 or facts[0][0] != day or type(facts[0][1]) is not bool:
+            return path, "INSUFFICIENT", {"source_reason": "TRADING_CALENDAR_MISSING"}
+        if not facts[0][1]:
+            continue
+        owner = market.dominant_segment_for_day(product, day).contract
+        if owner != contract:
+            return path, "ROLLOVER_INTERRUPTED", {"next_contract": owner}
+        try:
+            bars = market.query_contract_trading_days(
+                ContractTradingDayQuery(product, contract, BarFrequency.M30, day, day)
+            ).bars
+        except MarketDataError as exc:
+            if exc.code != "DATASET_OR_PARTITION_MISSING":
+                raise
+            return path, "INSUFFICIENT", {"source_reason": exc.code}
+        path.extend(b for b in bars if b.bar_end > cutoff)
+        if len(path) >= HORIZON:
+            horizon = path[:HORIZON]
+            if any(b.is_strict_no_trade or b.low <= 0 for b in horizon):
+                return horizon, "INSUFFICIENT", {}
+            return horizon, "SCORED", {}
+    return path, "INSUFFICIENT", {}
+
+
 def reveal(windows, prefixes, labels):
     by_id = {r: {label["case_id"]: label for label in labels[r]} for r in ("A", "B")}
     cases = []
@@ -443,29 +481,16 @@ def reveal(windows, prefixes, labels):
                     _fail("SEALED_PREFIX_CHANGED")
                 cutoff = datetime.fromisoformat(w["cutoff"]).astimezone(ZONE)
                 end = date.fromisoformat(w["through"])
-                future = market.query_contract_trading_days(
-                    ContractTradingDayQuery(
-                        w["product"], contract, BarFrequency.M30, cutoff.date(), end
-                    )
-                ).bars
-                path = [b for b in future if b.bar_end > cutoff][:HORIZON]
-                status = "SCORED"
-                owners = {
-                    d: market.dominant_segment_for_day(w["product"], d).contract
-                    for d in {b.trading_day for b in path}
-                }
-                if any(c != contract for c in owners.values()):
-                    status = "ROLLOVER_INTERRUPTED"
-                elif len(path) != HORIZON or any(
-                    b.is_strict_no_trade or b.low <= 0 for b in path
-                ):
-                    status = "INSUFFICIENT"
+                path, status, detail = _outcome_path(
+                    market, w["product"], contract, cutoff, end
+                )
                 cases.append(
                     dict(
                         case_id=case,
                         contract=contract,
                         **w,
                         status=status,
+                        **detail,
                         path_digest=digest(
                             [canonical_bar_source_sha256(b) for b in path]
                         ),

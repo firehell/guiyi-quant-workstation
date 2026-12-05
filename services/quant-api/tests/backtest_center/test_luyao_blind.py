@@ -175,3 +175,18 @@ def test_formal_store_checks_checkout_preview_and_preserves_sealed_studies(env, 
     assert client.post(url+"/reveal").json()["status"] == "REVEALED"
     client.app.state.backtest_store = isolated
     assert client.post(URL, json=req2).status_code == 201
+
+
+def test_develop_view_reads_actual_annotation_store_without_mutation(env, monkeypatch, tmp_path):
+    client, preview, _market, _calls = env
+    from app.api import backtest_luyao_blind as api
+
+    official = RunStore(tmp_path / "official.sqlite")
+    monkeypatch.setattr(api, "default_store_path", lambda: official.path)
+    client.app.state.backtest_store = official
+    sealed = client.post(URL, json=request()).json()
+    client.app.state.backtest_store = preview
+    client.app.state.develop_readonly = True
+    assert client.get(URL).json()["items"][0]["study_id"] == sealed["study_id"]
+    assert client.post(URL, json=request()).status_code == 405
+    assert blind.list_studies(preview)["total"] == 0

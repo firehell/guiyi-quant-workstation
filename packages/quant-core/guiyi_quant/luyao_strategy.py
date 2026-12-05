@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from collections.abc import Iterable
 from typing import Literal
 
 from .compute import BarSeries, PatternEngine, SeriesIdentity
@@ -23,6 +24,29 @@ SUPPORTED_KINDS = frozenset({
     "rectangle", "symmetric_triangle", "rising_trendline", "falling_trendline",
 })
 Side = Literal["LONG", "SHORT"]
+
+
+PIVOT_SPACE_CANDIDATE = "luyao_confirmed_opposing_pivot_2r_v1"
+
+
+def opposing_pivot_space(side: Side, reference: Decimal, required: Decimal | None,
+                         confirmed_prices: Iterable[Decimal]) -> tuple[Decimal | None, bool | None]:
+    """Research veto only. Supply confirmed highs for a long idea and confirmed lows for a short."""
+    if side not in ("LONG", "SHORT") or not reference.is_finite() or reference <= 0:
+        raise ValueError("INVALID_PIVOT_SPACE_CONTEXT")
+    if required is not None and (not required.is_finite() or required <= 0):
+        raise ValueError("INVALID_REQUIRED_SPACE")
+    direction = 1 if side == "LONG" else -1
+    distances = []
+    for price in confirmed_prices:
+        if not price.is_finite() or price <= 0:
+            raise ValueError("INVALID_PIVOT_PRICE")
+        if (distance := direction * (price - reference)) > 0:
+            distances.append(distance)
+    if not distances:
+        return None, None
+    nearest = min(distances)
+    return reference + direction * nearest, None if required is None else nearest < required
 
 
 @dataclass(frozen=True, slots=True)

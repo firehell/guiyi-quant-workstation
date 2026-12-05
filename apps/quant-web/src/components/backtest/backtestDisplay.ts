@@ -36,6 +36,12 @@ export function safeLocalLink(value: string) {
 
 export const diagnosticLabels: Record<string, string> = {
   BACKTEST_DEFAULT_STORE_MISSING: '本机尚未找到回测结果库。首次保存配置模板或提交回测时会创建。',
+  LUYAO_BLIND_REPLAY_ONLY: '研究方向、锚定线及阻挡位请使用路遥盲标回放。',
+  BLIND_PREVIOUSLY_USED_WINDOW: '该区间与既有路遥研究窗口重叠，请换一组未观察的窗口。',
+  BLIND_PRIOR_BACKTEST_OVERLAP: '回测档案中已有重叠窗口，请重新选择。',
+  BLIND_REVIEW_LOCKED: '该评审的判断已锁定，请重新打开批次查看状态。',
+  BLIND_REVIEWS_INCOMPLETE: '两份评审均锁定后才可揭盲。',
+  BLIND_STUDY_NOT_FOUND: '未找到该盲标批次。',
   BACKTEST_STORE_UNAVAILABLE: '配置的回测结果库无法读取。',
   BD_NATIVE_COVERAGE_REQUIRED: '提交时核验所选物理合约的分钟、交易时段、历史成本与 Plus 授权。',
   BD_INCREMENTAL_UNSUPPORTED: 'BD 策略目前支持独立历史回测。',
