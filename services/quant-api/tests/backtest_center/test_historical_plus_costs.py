@@ -129,7 +129,7 @@ def test_workstation_routes_newow_to_archive_and_keeps_bd_cost_source(cost_index
 
 def test_ec2404_applies_launch_order_evidence_only_within_qualified_window(tmp_path, monkeypatch):
     contract = "EC2404"
-    before, after, outside = date(2023, 9, 8), date(2023, 9, 11), date(2023, 9, 27)
+    before, after, outside = date(2023, 9, 8), date(2023, 9, 11), date(2023, 12, 18)
     rates = {"long_margin_ratio": "0.12", "short_margin_ratio": "0.12"}
     base = {"contract": contract, "commission_type": "by_money", **rates,
             "min_order_quantity": "1.0", "max_order_quantity": None, "settlement_margin": rates}
@@ -153,3 +153,54 @@ def test_ec2404_applies_launch_order_evidence_only_within_qualified_window(tmp_p
     write_cost_index(tmp_path, monkeypatch, {**adjusted, "close_commission_today": "0"}, exchange="INE")
     with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
         DatedCosts.load(index, contract, (after,), signal_frequency="30m", minimum_order_size=True)
+
+def test_ec2404_extension_binds_phase_changes_and_the_dated_cap(tmp_path, monkeypatch):
+    contract = "EC2404"
+    september_27, october_9, october_19, october_26 = (
+        date(2023, 9, 27), date(2023, 10, 9), date(2023, 10, 19), date(2023, 10, 26),
+    )
+    days = (september_27, october_9, october_19, october_26)
+    proof = ec_transition.load_launch_extension(contract, days)
+    rows = []
+    for day in days:
+        expected = proof["days"][day.isoformat()]
+        fields = ("long_margin_ratio", "short_margin_ratio")
+        successor = {september_27: "2023-09-28", october_9: "2023-10-10"}.get(day)
+        rows.append({
+            "contract": contract, "trading_date": day.isoformat(), "commission_type": "by_money",
+            "open_commission": expected["fee"], "close_commission": expected["fee"],
+            "close_commission_today": expected["close_today_fee"], "min_order_quantity": "1.0",
+            "max_order_quantity": "500.0" if day == october_26 else None,
+            **dict.fromkeys(fields, expected["intraday_margin"]),
+            "settlement_margin": dict.fromkeys(fields, expected["settlement_margin"]),
+            "settlement_changes": dict.fromkeys(fields, {"phase": "preceding_close_settlement", "successor": successor})
+            if successor else {},
+        })
+
+    def load(*records):
+        index, _ = write_cost_index(tmp_path, monkeypatch, *records, exchange="INE")
+        return DatedCosts.load(index, contract, days, signal_frequency="30m", minimum_order_size=True)
+
+    costs = load(*rows)
+    assert costs.order_policy == ec_transition.LAUNCH_EXTENSION_POLICY
+    assert costs.order_terms_sha256 == ec_transition.LAUNCH_EXTENSION_SHA256
+    assert costs.rows[september_27]["long_margin_ratio"] == "0.12"
+    assert costs.settlement_long_margin(september_27) == Decimal(".15")
+    assert costs.rows[october_9]["long_margin_ratio"] == "0.15"
+    assert costs.settlement_long_margin(october_9) == Decimal(".12")
+    assert costs.rows[october_19]["open_commission"] == "0.0001"
+    assert costs.rows[october_26]["open_commission"] == "0.0002"
+    costs.verify_unchanged()
+
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        load(*rows[:-1], {**rows[-1], "max_order_quantity": "1000"})
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
+        load(*rows[:-1], {**rows[-1], "close_commission_today": "0.0001"})
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
+        load({**rows[0], "settlement_margin": dict.fromkeys(fields, "0.12")}, *rows[1:])
+
+    path = tmp_path / "unverified-proof.json"
+    path.write_bytes(ec_transition.LAUNCH_EXTENSION_PATH.read_bytes() + b"\n")
+    monkeypatch.setattr(ec_transition, "LAUNCH_EXTENSION_PATH", path)
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        ec_transition.load_launch_extension(contract, days)

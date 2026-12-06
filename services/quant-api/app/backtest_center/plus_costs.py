@@ -702,8 +702,23 @@ class DatedCosts:
                 order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
             )
         if historical and contract == ec_transition.LAUNCH_CONTRACT and minimum_order_size:
-            ec_transition.check_launch_order_terms(required, historical.historical_costs.rows,
-                                                   historical.margin_at_settlement, signal_frequency)
+            archived = historical.historical_costs.rows
+            proof = ec_transition.load_launch_extension(contract, required)
+            if proof is not None:
+                ec_transition.check_launch_extension_terms(
+                    required, archived, historical.margin_at_settlement, historical.effective_at_settlement,
+                    signal_frequency, proof,
+                )
+                return replace(
+                    historical, path=ec_transition.LAUNCH_EXTENSION_PATH,
+                    order_terms_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                    rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_EXTENSION_POLICY,
+                                        "order_sources": ec_transition.LAUNCH_EXTENSION_SHA256}),
+                    evidence=historical.evidence + ec_transition.launch_extension_evidence(proof, required),
+                    order_policy=ec_transition.LAUNCH_EXTENSION_POLICY,
+                    order_policy_evidence_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                )
+            ec_transition.check_launch_order_terms(required, archived, historical.margin_at_settlement, signal_frequency)
             return replace(
                 historical,
                 rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_POLICY,
