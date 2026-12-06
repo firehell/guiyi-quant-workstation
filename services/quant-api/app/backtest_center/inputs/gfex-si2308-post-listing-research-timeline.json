@@ -50,6 +50,7 @@
     "post_listing_warmup_rqdata_evidence_sha256": "0898b44ae233076cd1581811a33ed55fab81311413431d1845642ffd0a1df46d",
     "post_listing_warmup_settlement_evidence": {
       "2022-12-23": "https://www.guosenqh.com.cn/upload/20221228/20221228103520421.pdf",
+      "2022-12-23_same_day_corroboration": "https://www.jingduqh.com/news/1655.html",
       "2022-12-26": "https://www.guosenqh.com.cn/upload/20221228/20221228103520421.pdf"
     },
     "warmup_rqdata_capture_sha256": "31610c32a1ea0ed38a8e37ddbeb8b61ab7fd9ea57a9e2a938e6ade84812821bf",

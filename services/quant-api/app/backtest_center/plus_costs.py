@@ -38,7 +38,7 @@ ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_MINIMUM_COSTS = {
-    "SI2308": ("si2308-post-listing-research-timeline", "93724c93a04462ba4f499f821918011b11ad828014fe4b42ec7b179ee30eb6cd",
+    "SI2308": ("si2308-post-listing-research-timeline", "2f3db45deeca4a56cf24d3e27001f9d535ae18d44fe8e2f7c1f4681255f95bf7",
                "gfex_si2308_2023_2026_dated_terms_research_warmup_v2"),
     "SI2309": ("si2309-post-listing-research-timeline", "1417c37834246eb5ecc195aed094c603b631733e67d78d8b71542d6b0c35dac0",
                "gfex_si2309_2023_2026_dated_terms_research_warmup_v2"),
@@ -46,9 +46,9 @@ REVIEWED_MINIMUM_COSTS = {
                "gfex_si2310_2023_2026_dated_terms_research_warmup_v2"),
     "SI2311": ("si2311-post-listing-research-timeline", "8553224bd267bac065acee08db78da2803e5f01fa274c6588f25ac9b2ced5a80",
                "gfex_si2311_2023_2026_dated_terms_research_warmup_v2"),
-    "SI2312": ("si2312-post-listing-research-timeline", "56fbf0ff6e05e1ea391da6e6724b41ade12a5e893c7eb872dd2d0071e85f6924",
+    "SI2312": ("si2312-post-listing-research-timeline", "2c5e4d32c108a4aa841ebcae345bef8fb5c29f8caece85d4cf52f50223624ec1",
                "gfex_si2312_2023_2026_dated_terms_research_warmup_v2"),
-    "SI2401": ("si2401-post-listing-research-timeline", "2cc932d791be8879894859e92f04588fc8c48065d16d00e15495b9e3e396c4bc",
+    "SI2401": ("si2401-post-listing-research-timeline", "bccf3dcc505048e28c361206a3d8e7435dbd92ebcf63c99af53d81df1c7435aa",
                "gfex_si2401_2023_2026_dated_terms_research_warmup_v2"),
     "SI2402": ("si2402-post-listing-research-timeline", "a627253a42f226807b985a43cf6fabc1a88fcf2524a01553aba7882f442195cb",
                "gfex_si2402_2023_2026_dated_terms_research_warmup_v2"),
@@ -82,7 +82,7 @@ REVIEWED_MINIMUM_COSTS = {
                "gfex_si2507_2023_2026_dated_terms_research_warmup_v2"),
     "SI2509": ("si2509-post-listing-research-timeline", "2b294028ea8236ed24eaa9ac353bc9995713943793450f37e074a6b3bd00b977",
                "gfex_si2509_2023_2026_dated_terms_research_warmup_v2"),
-    "SI2511": ("si2511-post-listing-research-timeline", "19739a7dc81aa7ed764db0e48cfc91fe770fe7fb9dd7f0a41e287b69bb262b20",
+    "SI2511": ("si2511-post-listing-research-timeline", "78b351c6999458cbd3d90e0984b2835bfa817e26cab0671cb2270b5132bdc9a7",
                "gfex_si2511_2023_2026_dated_terms_research_warmup_v2"),
     "SI2601": ("si2601-post-listing-research-timeline", "8ee6bef68a3ec61249ede401897d3af3672de621e73dd9a659e839508802e4c1",
                "gfex_si2601_2023_2026_dated_terms_research_warmup_v2"),
