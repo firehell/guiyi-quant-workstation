@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from threading import Event
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -88,6 +89,25 @@ def test_open_workbench_reads_only_and_never_creates_a_run_store(tmp_path, monke
         assert result.json()["run_id"] == saved["run_id"]
         assert not hasattr(app.state, "backtest_worker")
         assert not hasattr(app.state, "backtest_store")
+
+
+def test_concurrent_archive_reader_waits_for_another_store_transaction(store):
+    reader = RunStore.open_reader(store.path)
+    attempting = Event()
+    connected = Event()
+
+    def read():
+        attempting.set()
+        with reader.connection() as db:
+            connected.set()
+            return db.execute("SELECT COUNT(*) FROM bt_runs").fetchone()[0]
+
+    with ThreadPoolExecutor(1) as pool:
+        with store.connection(write=True):
+            read_job = pool.submit(read)
+            assert attempting.wait(2)
+            assert not connected.wait(0.1)
+        assert read_job.result(timeout=2) == 0
 
 
 def test_concurrent_duplicate_and_rerun(store):
