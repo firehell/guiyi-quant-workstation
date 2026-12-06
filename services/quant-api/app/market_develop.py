@@ -1,6 +1,7 @@
 """Local market reader owned by the develop Web process, using this checkout's API."""
 import os
 from pathlib import Path
+import re
 import socket
 import sys
 
@@ -37,7 +38,8 @@ def main():
 
     async def read_market(scope, receive, send):
         path = scope.get("path", "")
-        if ((path.startswith(roots) or path == "/api/v1/trade-journal/observations")
+        chart_fills = scope["type"] == "http" and re.fullmatch(r"/api/v1/backtests/runs/[0-9a-f]{32}/fills", path)
+        if ((path.startswith(roots) or path == "/api/v1/trade-journal/observations" or chart_fills)
                 and (scope["type"] == "websocket" or scope.get("method") in {"GET", "HEAD"})):
             await app(scope, receive, send)
         elif scope["type"] == "websocket":

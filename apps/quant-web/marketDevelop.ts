@@ -53,6 +53,10 @@ export function marketDevelop(root: string): Plugin {
         '^/api/(?:market/|v1/(?:market/|reference-trading/|newow/backtests/|trade-journal/observations(?:\\?|$)))': {
           target, changeOrigin: true, ws: true,
         },
+        // The overlay uses published fills. The develop Backtest Center has its own store.
+        '^/api/v1/backtests/runs/[0-9a-f]{32}/fills\\?(?:[^&]*&)*chart_anchors=true(?:&|$)': {
+          target, changeOrigin: true,
+        },
         ...(defaultApi ? { '/api': defaultApi } : {}),
       }
     },
