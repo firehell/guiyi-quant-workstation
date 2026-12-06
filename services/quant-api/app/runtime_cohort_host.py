@@ -271,6 +271,7 @@ class CohortHost(FaultRecoveryHost):
         from app.reference_trading.receiving_handover import target_supports_receiving_handover
         from app.reference_trading.inbox_protocol import build_receiving_protocol
         from app.runtime_schema_compatibility import verify_installed_reference_inbox
+        from app.db.reference_retirement import reference_storage_present
         from app.market_data.observation_stream import ObservationStream
         from app.redis_connections import get_redis_connection
         from app.db.session import SessionLocal
@@ -282,6 +283,11 @@ class CohortHost(FaultRecoveryHost):
         require(target_supports_receiving_handover(Path(target.root)), "COHORT_REFERENCE_TARGET_UNSUPPORTED")
         protocol = build_receiving_protocol()
         if protocol.read() is None:
+            yield None
+            return
+        with SessionLocal() as session:
+            storage_present = reference_storage_present(session)
+        if not storage_present:
             yield None
             return
         with SessionLocal() as session:
@@ -662,27 +668,29 @@ class CohortHost(FaultRecoveryHost):
         from app.db.session import SessionLocal
         from sqlalchemy import select, func
         from app.reference_trading.models import ReferenceBatch, ReferenceStream
+        from app.db.reference_retirement import reference_storage_present
 
         with SessionLocal() as session:
-            require(
-                session.scalar(
-                    select(func.count())
-                    .select_from(ReferenceBatch)
-                    .join(
-                        ReferenceStream,
-                        ReferenceStream.stream_id == ReferenceBatch.stream_id,
+            if reference_storage_present(session):
+                require(
+                    session.scalar(
+                        select(func.count())
+                        .select_from(ReferenceBatch)
+                        .join(
+                            ReferenceStream,
+                            ReferenceStream.stream_id == ReferenceBatch.stream_id,
+                        )
+                        .where(
+                            ReferenceStream.enabled.is_(True),
+                            ReferenceBatch.revision_id
+                            == ReferenceStream.active_revision_id,
+                            ReferenceBatch.kind == "capture",
+                            ReferenceBatch.consumed_by_batch_id.is_(None),
+                        )
                     )
-                    .where(
-                        ReferenceStream.enabled.is_(True),
-                        ReferenceBatch.revision_id
-                        == ReferenceStream.active_revision_id,
-                        ReferenceBatch.kind == "capture",
-                        ReferenceBatch.consumed_by_batch_id.is_(None),
-                    )
+                    == 0,
+                    "COHORT_PENDING_CAPTURE",
                 )
-                == 0,
-                "COHORT_PENDING_CAPTURE",
-            )
         return {
             "owners": {name: read_service_state(name) for name in continuous_services(old)},
             "progress": progress,

@@ -8,6 +8,7 @@ from alembic import context
 from app.db.url import normalize_database_url
 from app import models  # noqa: F401
 from app.db.base import Base
+from app.db.reference_retirement import REFERENCE_TABLES
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -30,11 +31,11 @@ target_metadata = Base.metadata
 _RETAINED_AUDIT_TABLES = frozenset({
     "alert_rules", "alert_events", "subing_signal_alignments",
     "newow_notification_policies", "newow_notification_deliveries",
-})
+}) | frozenset(REFERENCE_TABLES)
 
 
 def include_schema_object(obj, name, type_, reflected, compare_to):
-    """Leave retired audit tables outside application autogeneration."""
+    """Exclude retired Alert and Reference tables from application autogeneration."""
     return type_ != "table" or name not in _RETAINED_AUDIT_TABLES
 
 # other values from the config, defined by the needs of env.py,

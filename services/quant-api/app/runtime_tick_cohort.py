@@ -326,7 +326,7 @@ class TickCohortHost(RecoveryHost):
 
     def schema_compatibility(self, old, new):
         from app.runtime_schema_compatibility import tracked_db_contract
-        from app.runtime_workstation_schema import prove_preinstalled_journal_sources
+        from app.runtime_workstation_schema import prove_tick_schema_sources
 
         target = new.services["api"]
         root = Path(target.root)
@@ -336,7 +336,7 @@ class TickCohortHost(RecoveryHost):
         proofs = {}
         for old_root, old_digest in candidates.items():
             old_files, old_heads = tracked_db_contract(Path(old_root))
-            proof = prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_heads)
+            proof = prove_tick_schema_sources(old_files, new_files, old_heads, new_heads)
             require(proof["old_db"] == old_digest and proof["new_db"] == target.contracts["db"],
                     "TICK_COHORT_OLD_CONTRACT_DRIFT")
             proofs[old_digest] = proof

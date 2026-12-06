@@ -419,10 +419,14 @@ def validate(
             )
             for fingerprint in changed:
                 if same_redis_tick:
-                    from app.runtime_workstation_schema import HEAD, journal_schema_transition
+                    from app.runtime_workstation_schema import (
+                        HEAD, journal_schema_transition, reference_autogenerate_transition,
+                    )
 
-                    require(plan["tick"].get("schema") == HEAD and
-                            proof[fingerprint] == journal_schema_transition(fingerprint, target.contracts["db"]),
+                    require(plan["tick"].get("schema") == HEAD and proof[fingerprint] in (
+                                journal_schema_transition(fingerprint, target.contracts["db"]),
+                                reference_autogenerate_transition(fingerprint, target.contracts["db"]),
+                            ),
                             "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED")
                     continue
                 try:

@@ -139,3 +139,37 @@ def prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_head
         "TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED",
     )
     return journal_schema_transition(digest(old_files), digest(new_files))
+
+
+_AUTOGENERATE_PATH = "services/quant-api/alembic/env.py"
+_AUTOGENERATE_BEFORE = "1b0415a8cf96b6d9336198801e077c5c869a1369"
+_REFERENCE_SCHEMA_SOURCES = {
+    _AUTOGENERATE_PATH: "57672ba1bac898469767b7be99120305b0e11ab9",
+    "services/quant-api/app/db/reference_retirement.py": "ec898206e11d7bf7d47e891bcd62606ccb8d4744",
+}
+
+
+def reference_autogenerate_transition(old_db, new_db):
+    """Freeze the source-only retirement exclusion at unchanged revision 0062."""
+    from app.runtime_schema_compatibility import digest
+
+    return {
+        "old_db": old_db,
+        "new_db": new_db,
+        "old_head": HEAD,
+        "new_head": HEAD,
+        "alembic_env_before": _AUTOGENERATE_BEFORE,
+        "reference_schema_sources": dict(_REFERENCE_SCHEMA_SOURCES),
+        "installed_layout_sha256": digest(TABLES),
+    }
+
+
+def prove_tick_schema_sources(old_files, new_files, old_heads, new_heads):
+    from app.runtime_schema_compatibility import digest
+
+    if (tuple(old_heads) == tuple(new_heads) == (HEAD,)
+            and old_files.get(_AUTOGENERATE_PATH) == _AUTOGENERATE_BEFORE
+            and (old_files.keys() & _REFERENCE_SCHEMA_SOURCES.keys()) == {_AUTOGENERATE_PATH}
+            and new_files == {**old_files, **_REFERENCE_SCHEMA_SOURCES}):
+        return reference_autogenerate_transition(digest(old_files), digest(new_files))
+    return prove_preinstalled_journal_sources(old_files, new_files, old_heads, new_heads)

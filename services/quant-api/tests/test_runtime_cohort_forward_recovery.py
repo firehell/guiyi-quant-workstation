@@ -603,7 +603,9 @@ def test_native_startup_uses_only_native_source_and_completed_registrations(
     now = Host(tmp_path).now()
     current.now = lambda: now
     day = now.date()
-    products = (*load_operational_products(), "pd", "pt", "rs")
+    # This controller recovers the original 60-product topology.
+    legacy_products = tuple(name for name in load_operational_products() if name not in {"ic", "im"})
+    products = (*legacy_products, "pd", "pt", "rs")
 
     class Redis:
         def __init__(self):

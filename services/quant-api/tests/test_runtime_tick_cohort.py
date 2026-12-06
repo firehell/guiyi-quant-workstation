@@ -752,6 +752,49 @@ def test_preinstalled_journal_transition_accepts_only_exact_additive_migrations(
         prove_preinstalled_journal_sources(old, new, [PREDECESSOR_HEAD], ["unexpected revision"])
 
 
+def test_reference_autogenerate_transition_keeps_the_exact_installed_schema():
+    from hashlib import sha1
+    from pathlib import Path
+
+    from app.runtime_schema_compatibility import digest
+    from app.runtime_workstation_schema import (
+        HEAD, _AUTOGENERATE_PATH, _AUTOGENERATE_BEFORE, _REFERENCE_SCHEMA_SOURCES, prove_tick_schema_sources,
+        reference_autogenerate_transition,
+    )
+
+    root = Path(__file__).resolve().parents[3]
+    sources = {}
+    for path in _REFERENCE_SCHEMA_SOURCES:
+        content = (root / path).read_bytes()
+        sources[path] = sha1(f"blob {len(content)}\0".encode() + content).hexdigest()
+    old = {_AUTOGENERATE_PATH: _AUTOGENERATE_BEFORE, "unchanged migration": "c" * 40}
+    new = {**old, **sources}
+    assert prove_tick_schema_sources(old, new, [HEAD], [HEAD]) == reference_autogenerate_transition(
+        digest(old), digest(new),
+    )
+    with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
+        prove_tick_schema_sources(old, {**new, "unchanged migration": "0" * 40}, [HEAD], [HEAD])
+
+
+def test_reference_storage_accepts_complete_or_absent_but_blocks_partial():
+    from app.db.reference_retirement import REFERENCE_TABLES, reference_storage_present
+
+    class Session:
+        def __init__(self, relations):
+            self.relations = relations
+
+        def execute(self, _statement, params):
+            assert params == {"names": REFERENCE_TABLES}
+            return self.relations
+
+    installed = [(name, "r") for name in REFERENCE_TABLES]
+    assert reference_storage_present(Session(installed)) is True
+    assert reference_storage_present(Session([])) is False
+    for broken in (installed[:-1], [*installed[:-1], (REFERENCE_TABLES[-1], "v")]):
+        with pytest.raises(ValueError, match="REFERENCE_STORAGE_PARTIAL"):
+            reference_storage_present(Session(broken))
+
+
 def test_stopped_tick_plan_binds_installed_journal_proof(prepared):
     from copy import deepcopy
     from app.runtime_cohort import validate
