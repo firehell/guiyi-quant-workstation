@@ -112,6 +112,7 @@ owner 控制任务、架构与节奏，Codex 负责定位、实现、必要验�
 ### 独立 develop 首页联调
 
 看盘中心统一使用 `http://localhost:5175/market`。在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，Vite 会启动同目录的只读行情 API，代理行情 HTTP、WebSocket、参考记录及消息查询。修改行情后端源码时会重载。默认使用 `services/quant-api/.venv/bin/python`，复用其他虚拟环境可设置 `GUIYI_DEVELOP_PYTHON`。行情子进程只读取本机已有的 DB、Canonical、Redis，不启动采集或后台任务。
+牛哇图表的已登记成交由只读行情 API 查询已发布回测库。
 
 只联调策略中心时，从 develop 根目录启动只读策略 API，再使用同一个 5175 工作站入口：
 

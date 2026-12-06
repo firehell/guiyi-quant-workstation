@@ -207,7 +207,7 @@ The Free indicator library SHALL offer two independent, default-off Web display 
 
 ### Requirement: Newow single charts display registered backtest executions
 
-The Newow single chart SHALL admit execution markers through an explicit product, strategy and frequency registry pinned to immutable successful Backtest Center Runs. With no matching registration or in-window completed Bars, the Web SHALL issue no backtest or retired Reference trading requests. The price and indicator readers remain independent of registration.
+The Newow single chart SHALL admit execution markers through an explicit product, strategy and frequency registry pinned to immutable successful Backtest Center Runs. With no matching registration or in-window completed Bars, the execution overlay SHALL issue no Backtest Center requests. Price, indicator, and after-close archive readers remain independent of registration. The published executions and archive reference actions SHALL retain their distinct marker identities.
 
 #### Scenario: A registered Run supplies intraday markers
 
