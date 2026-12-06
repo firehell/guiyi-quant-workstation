@@ -9,11 +9,41 @@ const bar = (time: string, trading_day = '2026-11-30', physicalContract = 'JM270
   open: 1511, high: 1516, low: 1509, close: 1515, volume: 100,
 })
 
-test('only the six registered by-strategy and by-period JM runs are eligible', () => {
-  assert.deepEqual(matchingNewowFillRuns('jm', '30m').map(item => item.strategy), ['trend', 'oscillation'])
-  assert.equal(['15m', '30m', '60m'].flatMap(period => matchingNewowFillRuns('jm', period)).length, 6)
-  for (const period of ['1m', '5m', '1d', '1w']) assert.deepEqual(matchingNewowFillRuns('jm', period), [])
-  assert.deepEqual(matchingNewowFillRuns('rb', '30m'), [])
+test('only registered product, strategy and period combinations are eligible', () => {
+  const both = { '15m': ['trend', 'oscillation'], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] }
+  const oscillationOnly = { '15m': ['oscillation'], '30m': ['oscillation'], '60m': ['oscillation'] }
+  const expected: Record<string, Record<string, string[]>> = {
+    i: both,
+    j: both,
+    jm: both,
+    p: both,
+    si: oscillationOnly,
+  }
+  const periods = ['15m', '30m', '60m']
+  const runs = Object.entries(expected).flatMap(([product, admitted]) => periods.flatMap(period => {
+    const matches = matchingNewowFillRuns(product, period)
+    assert.deepEqual(matches.map(run => run.strategy), admitted[period], product + '/' + period)
+    for (const run of matches) {
+      assert.equal(run.product, product)
+      assert.equal(run.frequency, period)
+      assert.equal(run.since, '2023-01-01')
+      assert.equal(run.through, '2026-12-02')
+      assert.match(run.runId, /^[0-9a-f]{32}$/)
+      assert.match(run.resultDigest, /^[0-9a-f]{64}$/)
+      assert.ok(run.contracts.length > 0)
+      assert.ok(run.contracts.every(contract => new RegExp('^' + product.toUpperCase() + '[0-9]{3,4}$').test(contract)))
+    }
+    return matches
+  }))
+  assert.equal(new Set(runs.map(run => run.runId)).size, runs.length)
+  for (const product of Object.keys(expected)) {
+    for (const period of ['1m', '5m', '1d', '1w']) {
+      assert.deepEqual(matchingNewowFillRuns(product, period), [])
+    }
+  }
+  for (const product of ['sf', 'sm', 'rb', 'hc', 'ss', 'unknown']) {
+    for (const period of periods) assert.deepEqual(matchingNewowFillRuns(product, period), [])
+  }
 })
 
 test('request windows are bounded, stable while panning and absent outside recorded coverage', () => {

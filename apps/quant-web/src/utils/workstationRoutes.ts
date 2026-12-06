@@ -2,7 +2,7 @@ import type { MarketDetailIdentity } from '../types/marketDetail.ts'
 import { activeMarketDetailRoute, serializeActiveMarketDetailIdentity } from './marketDetailRoute.ts'
 import type { WorkstationContractActivity } from './workstationAccounts.ts'
 
-export const marketCenterVersion = 'market-center/v0.1.7'
+export const marketCenterVersion = 'market-center/v0.1.8'
 
 const chartKey = 'guiyi.workstation.chart.v1'
 
