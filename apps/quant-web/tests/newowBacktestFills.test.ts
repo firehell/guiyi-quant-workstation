@@ -11,7 +11,6 @@ const bar = (time: string, trading_day = '2026-11-30', physicalContract = 'JM270
 
 test('only registered product, strategy and period combinations are eligible', () => {
   const both = { '15m': ['trend', 'oscillation'], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] }
-  const oscillationOnly = { '15m': ['oscillation'], '30m': ['oscillation'], '60m': ['oscillation'] }
   const completeProducts = [
     'ag', 'al', 'ao', 'ap', 'au', 'bu', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'hc', 'i',
     'j', 'jm', 'l', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pg', 'pk', 'pl', 'pp',
@@ -20,7 +19,7 @@ test('only registered product, strategy and period combinations are eligible', (
   ]
   const expected: Record<string, Record<string, string[]>> = {
     ...Object.fromEntries(completeProducts.map(product => [product, both])),
-    si: oscillationOnly,
+    si: both,
   }
   const periods = ['15m', '30m', '60m']
   const listingDates: Record<string, string> = {
@@ -33,7 +32,10 @@ test('only registered product, strategy and period combinations are eligible', (
     for (const run of matches) {
       assert.equal(run.product, product)
       assert.equal(run.frequency, period)
-      if (listingDates[product]) assert.ok(run.since > listingDates[product]!, product + '/' + period)
+      if (product === 'si' && run.strategy === 'trend') {
+        const starts: Record<string, string> = { '15m': '2023-01-04', '30m': '2023-01-13', '60m': '2023-02-02' }
+        assert.equal(run.since, starts[period])
+      } else if (listingDates[product]) assert.ok(run.since > listingDates[product]!, product + '/' + period)
       else assert.equal(run.since, '2023-01-01')
       assert.equal(run.through, '2026-12-02')
       assert.match(run.runId, /^[0-9a-f]{32}$/)
@@ -43,7 +45,7 @@ test('only registered product, strategy and period combinations are eligible', (
     }
     return matches
   }))
-  assert.equal(runs.length, 303)
+  assert.equal(runs.length, 306)
   assert.equal(new Set(runs.map(run => run.runId)).size, runs.length)
   for (const product of Object.keys(expected)) {
     for (const period of ['1m', '5m', '1d', '1w']) {
