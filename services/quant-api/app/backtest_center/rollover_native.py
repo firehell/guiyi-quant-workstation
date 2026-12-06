@@ -66,6 +66,9 @@ class _Leg(NativeRun):
     def submit(self, action, payload, opening, attempt):
         self.manager.submit_leg(self, action, payload, opening, attempt)
 
+    def opening_fill_prefix(self) -> list[dict]:
+        return self.manager.fills
+
     def warm_before(self, engine_start):
         if self.publication_signals:
             return

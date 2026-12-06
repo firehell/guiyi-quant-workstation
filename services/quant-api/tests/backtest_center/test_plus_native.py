@@ -378,7 +378,8 @@ def test_authoritative_input_sessions_skip_night_on_listing_day_only():
         _input_sessions(config(), dates, {JAN5.isoformat(): windows[JAN5.isoformat()]})
 
 
-def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypatch):
+@pytest.mark.parametrize(("guarded", "fill_drift"), ((False, False), (True, False), (True, True)))
+def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypatch, guarded, fill_drift):
     from contextlib import nullcontext
     import sys
 
@@ -404,6 +405,7 @@ def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypat
     run.contract = "FU2603"
     run.ec_limit_orders = False
     run.costs = SimpleNamespace(minimum_market_bounds={JAN5: (qty, 1, 100)})
+    run.gross_opening_budget = {JAN5: (5, 50)} if guarded else None
     run.witness = AccountWitness(DEC(1_000_000), run.contract, 10)
     run.board = SimpleNamespace(freeze=lambda *_: nullcontext())
     position = SimpleNamespace(quantity=qty, today_quantity=qty)
@@ -416,8 +418,11 @@ def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypat
     for i, action in enumerate((ActionKind.BUILD, ActionKind.CLEAR)):
         submit_at = start + 2 * i * MINUTE
         attempt = {"action": action.value, "signal_id": str(i), "trading_day": JAN5.isoformat()}
+        run.outstanding = None
         run.submit(action, payload, submit_at, attempt)
         assert attempt["order_quantity"] == qty
+        if guarded and action is ActionKind.BUILD:
+            assert attempt["gross_opened_lots_at_submit"] == 0
         stamp = submit_at + MINUTE
         fee = 15.0 if i else 10.0
         trade = SimpleNamespace(datetime=stamp, trading_datetime=stamp, exec_id=i, order_id=str(i + 1),
@@ -426,7 +431,79 @@ def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypat
                                 position_effect=SimpleNamespace(name="CLOSE_TODAY" if i else "OPEN"),
                                 side=SimpleNamespace(name="SELL" if i else "BUY"),
                                 close_today_amount=qty if i else 0, transaction_cost=fee, commission=fee, tax=0.0)
+        if fill_drift:
+            run.fills.append({"trading_day": JAN5.isoformat(), "contract": run.contract,
+                              "position_effect": "OPEN", "quantity": 50})
+            with pytest.raises(BacktestError, match="PLUS_NATIVE_DAILY_OPENING_BUDGET_MISMATCH"):
+                run.fill(SimpleNamespace(trade=trade))
+            assert run.witness.open_fill is None
+            return
         run.fill(SimpleNamespace(trade=trade))
     assert orders == [(qty, {}), (qty, {"close_today": True})]
     assert [row["quantity"] for row in run.fills] == [qty, qty]
     assert run.witness.trades[0]["net_pnl"] == "225.00000000"
+
+
+def test_ps_gross_opening_guard_counts_shared_fills_and_blocks_over_cap(monkeypatch):
+    from contextlib import nullcontext
+    import sys
+
+    from app.backtest_center.rollover_native import _Leg
+
+    orders = []
+    run = _Leg.__new__(_Leg)
+    run.contract = "PS2605"
+    run.packet = SimpleNamespace(days={JAN5: None, JAN6: None})
+    run.config = replace(config(), minimum_order_size=True)
+    run.costs = SimpleNamespace(minimum_market_bounds={day: (10, 1, 1000) for day in (JAN5, JAN6)})
+    run.witness = SimpleNamespace(open_fill=None)
+    run.ec_limit_orders = False
+    run.gross_opening_budget = {day: (12, 50) for day in (JAN5, JAN6)}
+    run.board = SimpleNamespace(freeze=lambda *_: nullcontext())
+    run.fills = []
+    run.manager = SimpleNamespace(fills=[
+        {"trading_day": JAN5.isoformat(), "contract": contract, "quantity": quantity, "position_effect": effect}
+        for contract, quantity, effect in (
+            ("PS2605", 40, "OPEN"), ("PS2605", 40, "CLOSE"), ("PS2601", 50, "OPEN"),
+        )
+    ])
+    run.outstanding = None
+
+    def buy_open(contract, size):
+        orders.append((contract, size))
+        opening = run.env.trading_dt
+        return SimpleNamespace(datetime=opening, trading_datetime=opening, order_book_id=contract, quantity=size,
+                               order_id=str(len(orders)), frozen_price=2485.0)
+
+    monkeypatch.setitem(sys.modules, "rqalpha", SimpleNamespace(api=SimpleNamespace(buy_open=buy_open)))
+
+    def submit(day):
+        opening = clock(day, 9, 31)
+        run.env = SimpleNamespace(trading_dt=opening)
+        payload = SimpleNamespace(bar=SimpleNamespace(bar=SimpleNamespace(close=DEC(2485), trading_day=day)))
+        attempt = {}
+        NativeRun.submit(run, ActionKind.BUILD, payload, opening, attempt)
+        return attempt
+
+    at_cap = submit(JAN5)
+    assert at_cap["gross_opened_lots_at_submit"] == 40
+    assert at_cap["native_order_id"] == "1"
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_BUDGET_STATE_INVALID"):
+        submit(JAN5)
+    run.outstanding = None   # First candidate expired without any additional fill.
+    assert submit(JAN5)["native_order_id"] == "2"
+
+    run.outstanding = None
+    run.manager.fills.extend([
+        {"trading_day": JAN5.isoformat(), "contract": "PS2605", "quantity": 10, "position_effect": effect}
+        for effect in ("OPEN", "CLOSE_TODAY")
+    ])
+    rejected = submit(JAN5)
+    assert rejected["gross_opened_lots_at_submit"] == 50
+    assert rejected["reason"] == "DATED_GROSS_DAILY_OPENING_LIMIT"
+    assert "native_order_id" not in rejected
+    assert len(orders) == 2
+
+    resumed = submit(JAN6)
+    assert resumed["gross_opened_lots_at_submit"] == 0
+    assert resumed["native_order_id"] == "3"

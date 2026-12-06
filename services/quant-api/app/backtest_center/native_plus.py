@@ -42,7 +42,7 @@ from .native_signal_bars import (
     published_schedule,
 )
 from .native_strategy import strategy_for
-from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
+from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY, PS_GROSS_OPENING_BUDGET
 from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, finite, local, native_trading_hours, preflight
 from .plus_reconcile import (
     ACCOUNT_BINARY_TOLERANCE,
@@ -288,6 +288,9 @@ class NativeRun(CheckedRun):
         self.continuation = continuation
         self.ec_transition = None
         self.ec_limit_orders = costs is not None and costs.order_policy in LIMIT_ORDER_POLICIES
+        opening_budget = costs.opening_budget if costs is not None else None
+        self.gross_opening_budget = (opening_budget.days
+                                     if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -569,6 +572,24 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_ORDER_CALLBACK_MISSING")
         self.awaiting_submission = (decision.main_action, payload, opening, attempt)
 
+    def opening_fill_prefix(self) -> list[dict]:
+        return self.fills
+
+    def gross_opening_status(self, day: date) -> tuple[int | None, int]:
+        if self.gross_opening_budget is None or day not in self.gross_opening_budget:
+            raise BacktestError("PLUS_DAILY_OPENING_BUDGET_STATE_INVALID")
+        _, limit = self.gross_opening_budget[day]
+        opened = 0
+        trading_day = day.isoformat()
+        # Native callbacks append in trading-day order and settled restores
+        # carry the reconciled prefix. Only today's suffix counts.
+        for row in reversed(self.opening_fill_prefix()):
+            if row["trading_day"] != trading_day:
+                break
+            if row["contract"] == self.contract and row["position_effect"] == "OPEN":
+                opened += row["quantity"]
+        return limit, opened
+
     def submit(self, action: ActionKind, payload: CompletedMarketPayload, opening: datetime, attempt: dict) -> None:
         reference = payload.bar.bar.close
         attempt.update(candidate_open_at=opening.isoformat(), candidate_bar_end=(opening + MINUTE).isoformat(),
@@ -593,6 +614,14 @@ class NativeRun(CheckedRun):
                 attempt["reason"] = "DATED_CLOSE_ORDER_QUANTITY_LIMIT"
                 return
         attempt["order_quantity"] = quantity
+        if buying and self.gross_opening_budget is not None:
+            if self.outstanding is not None:
+                raise BacktestError("PLUS_DAILY_OPENING_BUDGET_STATE_INVALID")
+            limit, opened = self.gross_opening_status(day)
+            attempt.update(gross_daily_open_cap=limit, gross_opened_lots_at_submit=opened)
+            if limit is not None and opened + quantity > limit:
+                attempt["reason"] = "DATED_GROSS_DAILY_OPENING_LIMIT"
+                return
         if self.ec_limit_orders:
             from rqalpha.model.order import LimitOrder
 
@@ -685,6 +714,12 @@ class NativeRun(CheckedRun):
             or (effect != "OPEN" and trade.close_today_amount != quantity * int(effect == "CLOSE_TODAY"))
         ):
             raise BacktestError("PLUS_NATIVE_TRADE_IDENTITY_OR_TIME_MISMATCH")
+        if effect == "OPEN" and self.gross_opening_budget is not None:
+            limit, opened = self.gross_opening_status(native_trading.date())
+            if ("gross_daily_open_cap" not in attempt or attempt["gross_daily_open_cap"] != limit
+                    or attempt.get("gross_opened_lots_at_submit") != opened
+                    or (limit is not None and opened + quantity > limit)):
+                raise BacktestError("PLUS_NATIVE_DAILY_OPENING_BUDGET_MISMATCH")
         price, fee = trade_amounts(
             self.rates[candidate.session.day], effect, candidate, self.packet.days[candidate.session.day],
             execution_tick(self.config.product, candidate.session.day), self.multiplier,

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.backtest_center.errors import BacktestError
+from app.backtest_center.plus_costs import OpeningBudget, PS_SAME_SESSION_OPENING_BUDGET
 from app.backtest_center.incremental import TIMELINE_VERSION, VERSION, Continuation, cost_prefix, execution_identity
 from app.backtest_center.native_strategy import decode_strategy_state, encode_strategy_state, strategy_for
 from app.backtest_center.rollover_checkpoint import input_prefix, verify
@@ -53,11 +54,11 @@ def test_resume_binds_scoped_opening_budget_through_settlement():
     costs = SimpleNamespace(rows={FIRST: {"fee": "1"}, NEXT: {"fee": "1"}},
                             margin_at_settlement={FIRST: {"margin": "0.15"}, NEXT: {"margin": "0.15"}},
                             minimum_market_bounds={FIRST: (10, 1, 1000), NEXT: (10, 1, 1000)},
-                            opening_budget={FIRST: (5, 50), NEXT: (5, 50)})
+                            opening_budget=OpeningBudget(PS_SAME_SESSION_OPENING_BUDGET, {FIRST: (5, 50), NEXT: (5, 50)}))
     prefix = cost_prefix(costs, FIRST)
-    costs.opening_budget[NEXT] = (5, 40)
+    costs.opening_budget.days[NEXT] = (5, 40)
     assert cost_prefix(costs, FIRST) == prefix
-    costs.opening_budget[FIRST] = (5, 40)
+    costs.opening_budget.days[FIRST] = (5, 40)
     assert cost_prefix(costs, FIRST) != prefix
 
 

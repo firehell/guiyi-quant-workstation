@@ -10,7 +10,6 @@ from guiyi_quant.newow.decision_checkpoint import decode_decision_checkpoint, en
 
 from .codec import digest
 from .errors import BacktestError
-from .plus_costs import PS_SAME_SESSION_OPENING_BUDGET
 
 VERSION = "plus_settled_continuation_v1"
 TIMELINE_VERSION = "plus_settled_physical_timeline_v1"
@@ -25,7 +24,7 @@ def cost_prefix(costs, through: date) -> str:
         if costs.minimum_market_bounds is not None:
             values.append(costs.minimum_market_bounds[day])
         if costs.opening_budget is not None:
-            values.append((PS_SAME_SESSION_OPENING_BUDGET, costs.opening_budget[day]))
+            values.append((costs.opening_budget.policy, costs.opening_budget.days[day]))
         rows.append(values)
     return digest(rows)
 

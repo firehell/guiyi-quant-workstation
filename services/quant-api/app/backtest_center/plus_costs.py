@@ -32,6 +32,7 @@ CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
 CZCE_DATED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v2"
 GFEX_DATED_DAILY_LIMIT = "gfex_dated_daily_opening_limits_v1"
 PS_SAME_SESSION_OPENING_BUDGET = "gfex_ps_verified_30m_opening_slots_v1"
+PS_GROSS_OPENING_BUDGET = "gfex_ps_verified_gross_daily_opening_cap_v1"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
@@ -449,7 +450,7 @@ def _verify_order_budgets(
     gfex_daily_limit_evidence: dict | None = None,
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None,
     verified_sessions: tuple["Session", ...] | None = None,
-) -> dict[date, tuple[int, int | None]] | None:
+) -> "OpeningBudget | None":
     from .plus_inputs import session_windows
 
     session_minutes = tuple(
@@ -472,14 +473,18 @@ def _verify_order_budgets(
         if published_limit is not None:
             raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
         same_session_slots = None
-        if contract[:-4] == "PS" and signal_frequency == "30m" and minimum_market_bounds and verified_sessions is not None:
-            same_session_slots = _verified_daily_opening_slots(dated_rows, verified_sessions, continuous_minutes)
+        scoped_ps = contract[:-4] == "PS" and minimum_market_bounds and verified_sessions is not None
+        enforce_filled_cap = bool(scoped_ps and signal_frequency == "15m")
+        if scoped_ps and signal_frequency in {"15m", "30m"}:
+            same_session_slots = _verified_daily_opening_slots(dated_rows, verified_sessions, continuous_minutes,
+                                                             signal_frequency)
         gfex_opening_budget = _verify_gfex_daily_limits(
             contract, dated_rows, gfex_daily_limit_evidence, max_open_lots, minimum_market_bounds,
-            same_session_slots=same_session_slots,
+            same_session_slots=same_session_slots, enforce_filled_cap=enforce_filled_cap,
         )
         if same_session_slots is not None:
-            opening_budget = gfex_opening_budget
+            policy = PS_GROSS_OPENING_BUDGET if enforce_filled_cap else PS_SAME_SESSION_OPENING_BUDGET
+            opening_budget = OpeningBudget(policy, gfex_opening_budget)
     elif published_limit is None:
         _verify_czce_daily_limits(
             contract, dated_rows, czce_daily_limit_evidence, max_open_lots, minimum_market_bounds,
@@ -506,7 +511,7 @@ def _verify_order_budgets(
     return opening_budget
 
 
-def _verified_daily_opening_slots(dated_rows, sessions, max_minutes):
+def _verified_daily_opening_slots(dated_rows, sessions, max_minutes, signal_frequency):
     from .native_signal_bars import intraday_opening_slots
     from .plus_inputs import MINUTE
 
@@ -518,14 +523,14 @@ def _verified_daily_opening_slots(dated_rows, sessions, max_minutes):
         windows = tuple(day_sessions[day])
         if sum((window.end - window.start) // MINUTE for window in windows) > max_minutes:
             raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
-        slots[day] = intraday_opening_slots(windows, "30m")
+        slots[day] = intraday_opening_slots(windows, signal_frequency)
     return slots
 
 
 def _verify_gfex_daily_limits(
     contract: str, dated_rows: dict[date, dict], evidence: dict, max_open_lots: int,
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None,
-    *, same_session_slots: dict[date, int] | None = None,
+    *, same_session_slots: dict[date, int] | None = None, enforce_filled_cap: bool = False,
 ) -> dict[date, tuple[int, int | None]]:
     if (evidence.get("source") != GFEX_DATED_DAILY_LIMIT or evidence.get("physical_contract") != contract
             or not _SHA256.fullmatch(str(evidence.get("dated_rule_review_sha256")))):
@@ -548,7 +553,10 @@ def _verify_gfex_daily_limits(
         if (type(limit) is not int or limit <= 0 or row["max_order_quantity"] is None
                 or Decimal(row["max_order_quantity"]) != limit):
             raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
-        if limit < slots * minimum_open:
+        # In the guarded policy each submission reserves room for one full order
+        # against the actual gross filled count. Require at least one legal order.
+        required = minimum_open if enforce_filled_cap else slots * minimum_open
+        if limit < required:
             raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
     return budget
 
@@ -591,10 +599,15 @@ def _verify_czce_daily_limits(
             raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
 
 
-def _opening_budget_identity(budget):
-    return {"opening_budget_policy": PS_SAME_SESSION_OPENING_BUDGET,
-            "opening_budget_by_day": {day.isoformat(): {"slots": slots, "gross_daily_open_cap": cap}
-                                      for day, (slots, cap) in budget.items()}}
+@dataclass(frozen=True, slots=True)
+class OpeningBudget:
+    policy: str
+    days: dict[date, tuple[int, int | None]]
+
+    def identity(self) -> dict:
+        return {"opening_budget_policy": self.policy,
+                "opening_budget_by_day": {day.isoformat(): {"slots": slots, "gross_daily_open_cap": cap}
+                                          for day, (slots, cap) in self.days.items()}}
 
 
 @dataclass(frozen=True, slots=True)
@@ -616,7 +629,7 @@ class DatedCosts:
     order_policy_evidence_sha256: str | None = None
     quantity_limits: dict[date, tuple[int, int, int]] | None = None
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None
-    opening_budget: dict[date, tuple[int, int | None]] | None = None
+    opening_budget: OpeningBudget | None = None
 
     def order_quantity_admitted(self, day: date, quantity: int, *, opening: bool, opened_today: int) -> bool:
         """Check one physical order and the gross, two-sided daily opening total."""
@@ -810,7 +823,7 @@ class DatedCosts:
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
         if opening_budget is not None:
-            rows_sha256 = digest({"dated_terms": rows_sha256, **_opening_budget_identity(opening_budget)})
+            rows_sha256 = digest({"dated_terms": rows_sha256, **opening_budget.identity()})
         if historical:
             for day in required:
                 recorded = historical.rows[day]
@@ -824,7 +837,7 @@ class DatedCosts:
                     raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
             identity = {"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}
             if opening_budget is not None:
-                identity.update(_opening_budget_identity(opening_budget))
+                identity.update(opening_budget.identity())
             return replace(
                 historical, path=path, order_terms_sha256=artifact_sha256,
                 quantity_limits=quantity_limits, minimum_market_bounds=minimum_market_bounds,
@@ -856,7 +869,7 @@ class DatedCosts:
         if self.minimum_market_bounds is not None:
             snapshot["order_size_policy"] = MINIMUM_SIZE_EXECUTION_POLICY
         if self.opening_budget is not None:
-            snapshot.update(_opening_budget_identity(self.opening_budget))
+            snapshot.update(self.opening_budget.identity())
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
                             order_policy_evidence_sha256=self.order_policy_evidence_sha256,

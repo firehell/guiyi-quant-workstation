@@ -578,9 +578,13 @@ def test_ps_full_window_admits_only_the_safe_opening_budget():
             terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=(),
         )
     with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
-        plus_costs.DatedCosts.load(
-            terms, contract, (day,), minimum_order_size=True, signal_frequency="15m", verified_sessions=sessions,
-        )
+        plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="15m")
+    guarded = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="15m", verified_sessions=sessions,
+    )
+    assert guarded.snapshot()["opening_budget_policy"] == plus_costs.PS_GROSS_OPENING_BUDGET
+    assert guarded.snapshot()["opening_budget_by_day"][day.isoformat()] == {"slots": 12, "gross_daily_open_cap": 50}
+    assert guarded.minimum_market_bounds[day] == (10, 1, 1000)
 
     six_slot_sessions = verified_sessions(((time(9), time(10, 15)), (time(10, 30), time(11, 45)), (time(13, 30), time(14, 45))))
     with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
