@@ -1,0 +1,149 @@
+{
+  "effective_at_settlement": {
+    "LH2701": {
+      "2026-09-29": "2026-09-30",
+      "2026-10-08": "2026-10-09",
+      "2026-10-27": "2026-10-28",
+      "2026-11-23": "2026-11-24",
+      "2026-11-24": "2026-11-25"
+    }
+  },
+  "evidence": {
+    "dce_market_order_quantity": {
+      "contracts": [
+        "LH2701"
+      ],
+      "daily_opening_limit_evidence": [
+        {
+          "effective": "2023-09-21",
+          "end": "2026-10-28",
+          "notice": "https://www.bhfcc.com/customer-center-ques-details.html?id=9176",
+          "notice_number": "大商所发〔2023〕369号",
+          "scope": "each_contract",
+          "separate_limit": 1000,
+          "start": "2026-09-02"
+        },
+        {
+          "effective": "2026-10-29",
+          "end": "2026-11-25",
+          "notice": "https://www.cdfco.com.cn/index.php/a/31570.html",
+          "notice_number": "大商所发〔2026〕391号",
+          "scope": "each_contract_except_lh2701_500",
+          "separate_limit": 500,
+          "start": "2026-10-29"
+        }
+      ],
+      "effective_trading_date": "2026-09-02",
+      "maximum_per_order": "50",
+      "minimum_per_order": "1",
+      "official_notice": "https://www.xinhu.cn/attachments/2407/30/93176366d143b4d.pdf#page=12",
+      "order_type": "MarketOrder",
+      "product_order_limit_document": "https://www.szfachina.org/media/upload/aaa/%E7%94%9F%E7%8C%AA%E6%9C%9F%E8%B4%A7.pdf",
+      "provider_daily_cap_missing_days_replaced_with_exchange_evidence": [],
+      "separate_daily_opening_limit": 500,
+      "valid_through_sample_trading_date": "2026-11-24"
+    },
+    "dce_order_report_fee": {
+      "effective_from_trading_date": "2022-08-05",
+      "exchange_document_copy": "https://np-newsimg.dfcfw.com/download/A2_cms_f_20230428102643987692?abc5686.pdf=&direct=1#page=2",
+      "max_modeled_messages_per_contract_per_day": 675,
+      "modeled_max_native_minutes": 225,
+      "subsequent_exchange_notice": "https://www.citicsf.com/e-futures/attached/20240529/14/03/3/5bc41ddb5a70f9683b1a431447e0aa2e.pdf",
+      "valid_through_sample_trading_date": "2026-11-25",
+      "zero_fee_cny_per_message": "0",
+      "zero_fee_max_daily_messages": 4000
+    },
+    "dce_trade_fee_basis": {
+      "exchange_rule_or_corroboration": "https://www.hrqh.com/dongtaiyugonggao/20230522/9a187514276a4b3c9d119be614493227.html",
+      "fee_revision_effective_trading_date": "2023-05-24"
+    },
+    "historical_cost_index_sha256": "178372a223c925ddcbdb4f1ba58e093f1a8b1286c69a330c47b9c2bf6338eb06",
+    "historical_cost_member_sha256": "4b105f2e8a8f95e75a8002b4c5e6fefb4256ef720bf6c742b1539ea2a08611b5",
+    "previous_reviewed_margin_notices": [
+      {
+        "additional_source": "https://www.bhfcc.com/m/p-customer-ques-deta_id_16980.html",
+        "settlement_ratio": "0.11",
+        "source": "https://www.hsqh.net/col155/24080",
+        "trading_date": "2026-11-23"
+      },
+      {
+        "settlement_ratio": "0.10",
+        "source": "https://www.hsqh.net/col155/24107",
+        "trading_date": "2026-11-24"
+      }
+    ],
+    "warmup_rqdata_capture_sha256": "b80d15499b83082541571861d512212ce3d175e3e9027a9e604b4554a7c5d80a",
+    "warmup_settlement_notices": [
+      {
+        "exchange_notice": "https://finance.sina.com.cn/money/future/2026-09-18/doc-inisftxc0308802.shtml",
+        "preceding_settlement": "2026-09-29",
+        "successor_exchange_margin": "0.1",
+        "successor_trading_day": "2026-09-30"
+      },
+      {
+        "exchange_notice": "https://finance.sina.com.cn/money/future/2026-09-18/doc-inisftxc0308802.shtml",
+        "preceding_settlement": "2026-10-08",
+        "successor_exchange_margin": "0.08",
+        "successor_trading_day": "2026-10-09"
+      }
+    ]
+  },
+  "source": "rqdatac.futures.get_trading_parameters",
+  "rows": [
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-02"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-03"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-04"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-07"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-08"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-09"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-10"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-11"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-14"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-15"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-16"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-17"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-18"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-21"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-22"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-23"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-24"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-28"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-09-29"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-09-30"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-10-08"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-09"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-12"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-13"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-14"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-15"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-16"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-19"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-20"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-21"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-22"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-23"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-26"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.08","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.08","trade_unit":"16吨/手","trading_date":"2026-10-27"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"1000","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-10-28"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-10-29"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-10-30"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-02"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-03"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-04"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-05"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-06"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-09"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-10"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-11"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-12"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-13"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-16"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-17"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-18"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-19"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-20"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-23"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.11","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.11","trade_unit":"16吨/手","trading_date":"2026-11-24"},
+    {"close_commission":"0.0001","close_commission_today":"0.0002","commission_type":"by_money","contract":"LH2701","exchange_market_order_max_quantity":"50","exchange_market_order_min_quantity":"1","long_margin_ratio":"0.1","max_order_quantity":"500","min_order_quantity":"1.0","open_commission":"0.0001","price_unit":"元（人民币）/吨","short_margin_ratio":"0.1","trade_unit":"16吨/手","trading_date":"2026-11-25"}
+  ]
+}
