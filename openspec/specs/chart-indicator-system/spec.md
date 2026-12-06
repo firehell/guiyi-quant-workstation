@@ -199,3 +199,19 @@ The Web adapter SHALL coalesce active updates, bound pending reads, discard obso
 ### Requirement: Free chart BDMA and BD retain the recovered TDX formulas
 
 The Free indicator library SHALL offer two independent, default-off Web display studies. `tdx_bdma_v1` SHALL overlay the prior EMA-based adaptive high/low lines, 20-Bar mean plus/minus two sample standard deviations, and RSI(8) markers at high × 1.002 above 87 or low × 0.9998 below 15. The EMA seed is the first input and the RSI smoothers seed from the first close difference. The first eligible point needs 21 Bars. When the last 20 close changes sum to zero absolute movement, the two adaptive values SHALL be absent as a pair while the BOLL values and any defined RSI marker remain available. `tdx_bd_v1` SHALL render the signed percentage deviation of close from its 28-Bar simple moving average on its own zero-centered scale, red at positive values and green at negative values. It SHALL warm on fewer than 28 Bars. Both studies use the existing Market chart anchor and Core input validation.
+
+#### Scenario: Free view enables a recovered TDX study
+
+- **WHEN** the user enables BDMA or BD in Free view
+- **THEN** the chosen study uses verified physical Bars and its registered Core parameters.
+
+### Requirement: Newow single charts display registered backtest executions
+
+The Newow single chart SHALL admit execution markers through an explicit product, strategy and frequency registry pinned to immutable successful Backtest Center Runs. With no matching registration or in-window completed Bars, the Web SHALL issue no backtest or retired Reference trading requests. The price and indicator readers remain independent of registration.
+
+#### Scenario: A registered Run supplies intraday markers
+
+- **WHEN** the user opens a registered Newow combination or changes the visible window
+- **THEN** the Web reads bounded pages of that Run's indexed native executions by physical contract and validates the published result identity.
+- **AND** each marker uses the exchange Session bucket of its native execution minute and matches a completed Canonical Bar's trading day, physical contract and endpoint.
+- **AND** switching strategies updates the execution layer in place, preserving the price viewport and discarding responses for the previous selection.

@@ -251,6 +251,8 @@ export type MarketWsMessage =
   | { type: 'bar'; bar: CanonicalBarDto }
   | { type: 'reset'; trading_day: string | null; contract: string | null }
 
+export interface KlineBarWindow { from: string; through: string }
+
 export interface KlineMarker {
   id: string
   time: string
@@ -260,7 +262,7 @@ export interface KlineMarker {
   position: 'aboveBar' | 'belowBar' | 'inBar'
   shape: 'circle' | 'square' | 'arrowUp' | 'arrowDown'
   fact?: {
-    layer: 'research_actions' | 'reconciliation_execution_markers'
+    layer: 'research_actions' | 'reconciliation_execution_markers' | 'backtest_fills'
     sourceIdentity: string
     formulaVersion: string | null
     physicalContract: string

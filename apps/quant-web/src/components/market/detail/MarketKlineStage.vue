@@ -9,7 +9,7 @@ import type { KlineQualityBreak, KlineReferenceCallout, KlineReferenceIndicator,
 import KlineChart from '@/components/kline/KlineChart.vue'
 import ChartLayerDiagnostics from '@/components/kline/ChartLayerDiagnostics.vue'
 import MarketDetailIcon from '@/components/market/detail/MarketDetailIcon.vue'
-import type { BarData, KlineMarker, MainIndicatorId, SeriesKind } from '@/types/market'
+import type { BarData, KlineBarWindow, KlineMarker, MainIndicatorId, SeriesKind } from '@/types/market'
 import { DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
 import type { ChartReferenceLevel, SavedReferenceLine } from '@/utils/newowMarketReference'
 import type { WorkstationNewowMain } from '@/utils/newowWorkstationOverlays'
@@ -60,6 +60,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   loadEarlier: []
   'visible-from-change': [time: string | null]
+  'visible-window-change': [window: KlineBarWindow]
   'range-detector-result': [result: { count: number; calculationMs: number }]
   'focus-resolved': [focusBarEnd: string]
   'marker-select': [marker: KlineMarker]
@@ -191,6 +192,7 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       @need-more-before="!loadingBefore && !historyError && hasMoreBefore !== false && emit('loadEarlier')"
       @follow-latest-change="followLatest = $event"
       @visible-from-change="emit('visible-from-change', $event)"
+      @visible-window-change="emit('visible-window-change', $event)"
       @range-detector-result="emit('range-detector-result', $event)"
       @marker-select="emit('marker-select', $event)"
     >

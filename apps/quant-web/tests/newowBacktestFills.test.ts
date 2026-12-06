@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { matchingNewowFillRuns, newowFillMarkers, newowFillWindows } from '../src/utils/newowBacktestFills.ts'
+import type { BarData } from '../src/types/market.ts'
+
+const run = matchingNewowFillRuns('jm', '30m')[0]!
+const bar = (time: string, trading_day = '2026-11-30', physicalContract = 'JM2701'): BarData => ({
+  marketSource: 'canonical', confirmed: true, time, trading_day, physicalContract,
+  open: 1511, high: 1516, low: 1509, close: 1515, volume: 100,
+})
+
+test('only the six registered by-strategy and by-period JM runs are eligible', () => {
+  assert.deepEqual(matchingNewowFillRuns('jm', '30m').map(item => item.strategy), ['trend', 'oscillation'])
+  assert.equal(['15m', '30m', '60m'].flatMap(period => matchingNewowFillRuns('jm', period)).length, 6)
+  for (const period of ['1m', '5m', '1d', '1w']) assert.deepEqual(matchingNewowFillRuns('jm', period), [])
+  assert.deepEqual(matchingNewowFillRuns('rb', '30m'), [])
+})
+
+test('request windows are bounded, stable while panning and absent outside recorded coverage', () => {
+  const bars = [
+    bar('2026-07-06T03:00:00Z', '2026-07-06', 'JM2609'),
+    bar('2026-08-18T03:00:00Z', '2026-08-18', 'JM2609'),
+    bar('2026-08-19T03:00:00Z', '2026-08-19'),
+    bar('2026-11-27T15:00:00Z'),
+    bar('2026-11-30T01:30:00Z'),
+    bar('2026-12-03T03:00:00Z', '2026-12-03'),
+  ]
+  const full = newowFillWindows(run, bars, { from: bars[0]!.time, through: bars[4]!.time })
+  assert.deepEqual([...new Set(full.map(item => item.contract))], ['JM2609', 'JM2701'])
+  assert.ok(full.every(item => Date.parse(item.through) - Date.parse(item.after) <= 31 * 86_400_000))
+  const local = newowFillWindows(run, bars, { from: bars[3]!.time, through: bars[4]!.time })
+  assert.ok(local.length && local.every(item => item.contract === 'JM2701'))
+  assert.deepEqual(local, newowFillWindows(run, bars, { from: '2026-11-27T14:58:00Z', through: bars[4]!.time }))
+  assert.deepEqual(newowFillWindows(run, bars, { from: bars[5]!.time, through: bars[5]!.time }), [])
+})
+
+test('a 45-day visible span splits into reusable non-overlapping API windows', () => {
+  const bars = Array.from({ length: 46 }, (_, index) => {
+    const time = new Date(Date.UTC(2026, 8, 1 + index, 3)).toISOString()
+    return bar(time, time.slice(0, 10))
+  })
+  const windows = newowFillWindows(run, bars, { from: bars[0]!.time, through: bars.at(-1)!.time })
+  assert.equal(windows.length, 4)
+  for (let index = 1; index < windows.length; index++) {
+    assert.equal(windows[index - 1]!.through, windows[index]!.after)
+  }
+})
+
+test('executes no nearest-bar or cross-contract placement and deduplicates native fill IDs', () => {
+  const anchor = bar('2026-11-27T15:00:00Z')
+  const fill = {
+    native_trade_id: 'real-id', contract: 'JM2701', trading_day: '2026-11-30',
+    chart_bar_end: '2026-11-27T23:00:00+08:00', native_fill_at: '2026-11-27T22:32:00+08:00',
+    modeled_fill_at: '2026-11-27T22:31:00+08:00',
+    side: 'SELL', position_effect: 'CLOSE', price: '1515', quantity: 1,
+  }
+  const markers = newowFillMarkers(run, [anchor], [fill, fill])
+  assert.equal(markers.length, 1)
+  assert.equal(markers[0]!.time, anchor.time)
+  assert.equal(markers[0]!.label, '回测平仓')
+  assert.match(markers[0]!.tooltip!, /22:32.*1515.*1 手/)
+  for (const rejected of [
+    bar(anchor.time, '2026-11-27'), bar(anchor.time, '2026-11-30', 'JM2609'),
+    bar('2026-11-27T15:01:00Z'), { ...anchor, confirmed: false },
+  ]) assert.deepEqual(newowFillMarkers(run, [rejected], [fill]), [])
+})

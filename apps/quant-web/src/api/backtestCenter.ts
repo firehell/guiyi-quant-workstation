@@ -1,5 +1,6 @@
 import request, { type ConditionalRequestConfig } from './request'
 import type { AxiosResponse } from 'axios'
+import type { NewowChartFill, NewowFillWindow } from '../utils/newowBacktestFills'
 
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'CANCELING' | 'SUCCEEDED' | 'FAILED' | 'CANCELED'
 export type Amount = string | number
@@ -133,6 +134,7 @@ export interface RunInterruption {
 
 export interface Run {
   run_id: string
+  result_digest?: string | null
   status: RunStatus
   config: RunConfig & EvidenceFields
   created_at: string
@@ -407,6 +409,20 @@ export const submitSelection = (request_key: string, selection: BacktestSelectio
 
 export const readRun = (id: string, signal: AbortSignal) =>
   request.get<unknown, Run>(runPath(id), { signal })
+
+interface ChartFillPage extends NewowFillWindow {
+  run_id: string
+  product: string
+  signal_frequency: string
+  result_digest: string
+  items: NewowChartFill[]
+  total: number
+}
+
+export const readBacktestChartFills = (id: string, window: NewowFillWindow, offset: number, limit: number, signal: AbortSignal) =>
+  request.get<unknown, ChartFillPage>(runPath(id) + '/fills', {
+    signal, params: { ...window, offset, limit, chart_anchors: true },
+  })
 
 export const cancelRun = (id: string) => request.post<unknown, Run>(`${runPath(id)}/cancel`)
 

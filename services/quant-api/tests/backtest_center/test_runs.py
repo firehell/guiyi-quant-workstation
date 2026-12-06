@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 import sqlite3
@@ -13,6 +13,7 @@ from app.api.backtest_center import router
 from app.backtest_center.contracts import BacktestError, RunConfig
 from app.backtest_center.store import RunStore, read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings, Worker
+from app.market_data.aggregation import SessionWindow
 
 
 CONFIG = {
@@ -169,6 +170,40 @@ def test_fill_window_binds_run_contract_and_timestamp(store, client, legacy):
         reply = client.get(endpoint, params=window)
         assert reply.status_code == 409
         assert reply.json()["detail"]["code"] == "BACKTEST_NATIVE_FILL_INDEX_INVALID"
+
+
+def test_chart_fill_window_projects_native_session_bucket_without_changing_original(store, client, monkeypatch):
+    from app.backtest_center import chart_fills
+
+    def sessions(product, days):
+        assert product == "fu" and days == {date(2026, 1, 6)}
+        return {date(2026, 1, 6): [
+            SessionWindow(datetime.fromisoformat("2026-01-05T21:00:00+08:00"),
+                          datetime.fromisoformat("2026-01-05T23:00:00+08:00")),
+        ]}
+
+    monkeypatch.setattr(chart_fills, "read_chart_sessions", sessions)
+    run_id = store.submit("chart-fill-window", {**CONFIG, "signal_frequency": "30m"})["run_id"]
+    assert store.claim()["run_id"] == run_id
+    assert store.admit(run_id, SNAPSHOT)
+    fill = {
+        "contract": "FU2603", "native_trade_id": "fill_night",
+        "modeled_fill_at": "2026-01-05T21:30:00+08:00",
+        "native_fill_at": "2026-01-05T21:31:00+08:00", "trading_day": "2026-01-06",
+    }
+    assert store.publish(run_id, {**RESULT, "report": {"native_fills": [fill]}})
+    endpoint = f"/api/v1/backtests/runs/{run_id}/fills"
+    params = {"contract": "FU2603", "after": "2026-01-05T21:00:00+08:00", "through": "2026-01-05T23:00:00+08:00"}
+    plain = client.get(endpoint, params=params).json()
+    anchored = client.get(endpoint, params={**params, "chart_anchors": True}).json()
+    assert plain["items"] == [fill]
+    assert anchored["items"] == [{**fill, "chart_bar_end": "2026-01-05T14:00:00+00:00"}]
+    assert anchored["result_digest"] == plain["result_digest"]
+    monkeypatch.setattr(chart_fills, "read_chart_sessions", lambda product, days: {})
+    missing = client.get(endpoint, params={**params, "chart_anchors": True})
+    assert missing.status_code == 409
+    assert missing.json()["detail"]["code"] == "BACKTEST_FILL_CHART_ANCHOR_UNAVAILABLE"
+    assert client.get(endpoint, params=params).json() == plain
 
 
 def test_cancel_publish_and_restart_readback(store):
