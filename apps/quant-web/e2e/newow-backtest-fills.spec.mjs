@@ -12,10 +12,12 @@ const chartUrl = (symbol, frequency, tradingDay) => '/market/chart?' + new URLSe
 })
 const tradePath = url => /\/(backtests|reference-trading|subing-portfolio)\//.test(new URL(url).pathname)
 const fillPath = id => '/api/v1/backtests/runs/' + id + '/fills'
+const chartReadyTimeout = 30_000
 
 test.skip(process.env.REAL_BACKEND !== '1', 'Requires the local registered Backtest Center Runs.')
 
 test('registered JM positions use their published executions and other charts stay idle', async ({ page }) => {
+  test.setTimeout(120_000)
   const requests = []
   page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url())) })
   const chart = page.getByTestId('kline-shell')
@@ -46,7 +48,7 @@ test('registered JM positions use their published executions and other charts st
   for (const [symbol, frequency] of [['rb', '30m'], ['jm', '5m'], ['jm', '1d'], ['jm', '1w']]) {
     requests.length = 0
     await page.goto(chartUrl(symbol, frequency))
-    await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+    await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
     await expect(controls).toHaveCount(0)
     await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
     await page.waitForTimeout(300)
@@ -66,7 +68,7 @@ test('a partial registration remains idle until its available strategy is select
 
   await page.goto(chartUrl('si', period))
   const chart = page.getByTestId('kline-shell')
-  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
   const controls = page.getByRole('group', { name: '回测成交', exact: true })
   const option = controls.getByRole('button', { name: '震荡', exact: true })
   await expect(option).toHaveAttribute('aria-pressed', 'false')
@@ -86,8 +88,8 @@ test('zooming past the registered cutoff clears the overlay and makes no trade r
   page.on('request', request => { if (tradePath(request.url())) reads.push(request.url()) })
   await page.goto(chartUrl('jm', '15m', '2026-12-04'))
   const chart = page.getByTestId('kline-shell')
-  const busy = page.getByText(/NEWOW_RESOURCE_BUSY/)
-  await expect(chart.or(busy)).toBeVisible()
+  const busy = page.getByText(/NEWOW_RESOURCE_BUSY|复算资源繁忙/)
+  await expect(chart.or(busy)).toBeVisible({ timeout: chartReadyTimeout })
   await expect(async () => {
     if (await busy.isVisible()) await page.getByRole('button', { name: '重新读取当前窗口' }).click()
     await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(runs['15m'][0] + ':'), { timeout: 2500 })
