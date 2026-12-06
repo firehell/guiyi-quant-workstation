@@ -164,7 +164,7 @@ const chartFillRuns = computed(() => {
   return id?.view === 'newow' && singleChartVisible.value && !candidatePreview.enabled
     ? matchingNewowFillRuns(id.symbol, id.frequency) : []
 })
-const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? chartFillRuns.value[0] ?? null)
+const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? null)
 const chartFills = useNewowBacktestFills(
   () => chartFillRun.value, () => chartBars.value, () => fillViewport.value,
   () => pinnedChart.value ? indicators.snapshot.value?.revision ?? null : controller.studyRevision.value,
@@ -443,7 +443,7 @@ onUnmounted(() => chartSession.dispose())
               :focus-bar-end="pinnedChart ? undefined : routeResult.identity.focusBarEnd" :has-more-before="pinnedChart ? undefined : controller.hasMoreBefore.value"
               :loading-before="!pinnedChart && controller.loadingBefore.value" :history-error="pinnedChart ? null : controller.historyError.value"
               @load-earlier="!pinnedChart && controller.loadMoreBefore()" @focus-resolved="resolveFocus">
-              <template v-if="supportedPanes || chartFillRun" #pane-toolbar>
+              <template v-if="supportedPanes || chartFillRuns.length" #pane-toolbar>
                 <div class="workstation-chart-controls">
                   <div v-if="supportedPanes" class="workstation-quick-pane" role="group" aria-label="切换首个副图">
                     <button v-for="option in paneOptions" :key="option.id" type="button" :aria-pressed="workstationLayers.panes[0]?.id === option.id"
@@ -464,12 +464,12 @@ onUnmounted(() => chartSession.dispose())
                   <p v-else-if="sourceEvidence" class="workstation-chart-source" role="status" :data-testid="sourceEvidence.receipt ? 'newow-independent-indicator-archive' : 'newow-indicator-source'">
                     {{ sourceEvidence.receipt ? '盘后归档' : 'Canonical 指标' }} · 截至 {{ formatBeijingInstant(sourceEvidence.cutoff) }}
                   </p>
-                  <div v-if="chartFillRun" class="workstation-quick-pane" role="group" aria-label="回测成交">
+                  <div v-if="chartFillRuns.length" class="workstation-quick-pane" role="group" aria-label="回测成交">
                     <button v-for="run in chartFillRuns" :key="run.runId" type="button"
-                      :aria-pressed="chartFillRun.strategy === run.strategy" @click="fillStrategy = run.strategy">
+                      :aria-pressed="chartFillRun?.runId === run.runId" @click="fillStrategy = run.strategy">
                       {{ newowFillStrategyLabel[run.strategy] }}
                     </button>
-                    <RouterLink :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
+                    <RouterLink v-if="chartFillRun" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
                     <span v-if="chartFills.failed.value" role="status">部分回测成交暂不可用</span>
                     <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
                   </div>

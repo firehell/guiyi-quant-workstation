@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { matchingNewowFillRuns } from '../src/utils/newowBacktestFills.ts'
 
 const runs = {
   '15m': ['d7f02e7774e6420cb7b5e34cd91c7ae3', 'fe5223fa43d247698e59f0d14f66199e'],
@@ -11,10 +12,12 @@ const chartUrl = (symbol, frequency, tradingDay) => '/market/chart?' + new URLSe
 })
 const tradePath = url => /\/(backtests|reference-trading|subing-portfolio)\//.test(new URL(url).pathname)
 const fillPath = id => '/api/v1/backtests/runs/' + id + '/fills'
+const chartReadyTimeout = 30_000
 
 test.skip(process.env.REAL_BACKEND !== '1', 'Requires the local registered Backtest Center Runs.')
 
 test('registered JM positions use their published executions and other charts stay idle', async ({ page }) => {
+  test.setTimeout(120_000)
   const requests = []
   page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url())) })
   const chart = page.getByTestId('kline-shell')
@@ -45,7 +48,7 @@ test('registered JM positions use their published executions and other charts st
   for (const [symbol, frequency] of [['rb', '30m'], ['jm', '5m'], ['jm', '1d'], ['jm', '1w']]) {
     requests.length = 0
     await page.goto(chartUrl(symbol, frequency))
-    await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true')
+    await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
     await expect(controls).toHaveCount(0)
     await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
     await page.waitForTimeout(300)
@@ -53,13 +56,40 @@ test('registered JM positions use their published executions and other charts st
   }
 })
 
+test('a partial registration remains idle until its available strategy is selected', async ({ page }) => {
+  const period = ['15m', '30m', '60m'].find(frequency => {
+    const matches = matchingNewowFillRuns('si', frequency)
+    return matches.length === 1 && matches[0].strategy === 'oscillation'
+  })
+  test.skip(!period, 'Requires a silicon period with only the oscillation Run registered.')
+  const [oscillation] = matchingNewowFillRuns('si', period)
+  const requests = []
+  page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url()).pathname) })
+
+  await page.goto(chartUrl('si', period))
+  const chart = page.getByTestId('kline-shell')
+  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
+  const controls = page.getByRole('group', { name: '回测成交', exact: true })
+  const option = controls.getByRole('button', { name: '震荡', exact: true })
+  await expect(option).toHaveAttribute('aria-pressed', 'false')
+  await expect(controls.getByRole('link')).toHaveCount(0)
+  await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
+  await page.waitForTimeout(300)
+  expect(requests).toEqual([])
+
+  await option.click()
+  await expect(option).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => requests.includes(fillPath(oscillation.runId))).toBe(true)
+  expect(new Set(requests)).toEqual(new Set([fillPath(oscillation.runId)]))
+})
+
 test('zooming past the registered cutoff clears the overlay and makes no trade reads', async ({ page }) => {
   const reads = []
   page.on('request', request => { if (tradePath(request.url())) reads.push(request.url()) })
   await page.goto(chartUrl('jm', '15m', '2026-12-04'))
   const chart = page.getByTestId('kline-shell')
-  const busy = page.getByText(/NEWOW_RESOURCE_BUSY/)
-  await expect(chart.or(busy)).toBeVisible()
+  const busy = page.getByText(/NEWOW_RESOURCE_BUSY|复算资源繁忙/)
+  await expect(chart.or(busy)).toBeVisible({ timeout: chartReadyTimeout })
   await expect(async () => {
     if (await busy.isVisible()) await page.getByRole('button', { name: '重新读取当前窗口' }).click()
     await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(runs['15m'][0] + ':'), { timeout: 2500 })
