@@ -1,144 +1,162 @@
 import { expect, test } from '@playwright/test'
-import { matchingNewowFillRuns } from '../src/utils/newowBacktestFills.ts'
+import { detailBar, mockMarketDetail } from './market-detail.helpers.mjs'
 
-const runs = {
-  '15m': ['d7f02e7774e6420cb7b5e34cd91c7ae3', 'fe5223fa43d247698e59f0d14f66199e'],
-  '30m': ['b81d97fa07a2414494487803aa3aeffe', '9044f40544f4463195b1cfebe4832717'],
-  '60m': ['f27f1de13f3b4ad29567ca9faecf7ff1', '8a91c65030d145fcb3c53dcbfcb02691'],
+const trend = 'a'.repeat(32)
+const oscillation = 'b'.repeat(32)
+const digest = 'c'.repeat(64)
+const tradeDay = '2026-09-03'
+const chartUrl = (symbol, frequency = '30m') => '/market/chart?' + new URLSearchParams({
+  view: 'newow', symbol, strategy: 'trend', frequency, series_kind: 'actual_dominant', newow_source: 'after-market',
+})
+const latestPath = '**/api/v1/backtests/chart-runs/latest?*'
+const fillPath = '**/api/v1/backtests/runs/*/fills?*'
+const group = page => page.getByRole('group', { name: '回测成交', exact: true })
+const shell = page => page.getByTestId('kline-shell')
+const marker = id => new RegExp(id + ':I2601:')
+const ready = page => expect(shell(page)).toHaveAttribute('data-chart-viewport-ready', 'true')
+
+function latest(strategyId, override = {}) {
+  return { result: {
+    run_id: strategyId === 'newow_trend' ? trend : oscillation,
+    result_digest: digest, product: 'i', strategy_id: strategyId, signal_frequency: '30m',
+    source: 'local', completed_at: '2026-09-03T08:00:00Z',
+    since: tradeDay, through: tradeDay, contracts: ['I2601'], ...override,
+  } }
 }
-const chartUrl = (symbol, frequency, tradingDay) => '/market/chart?' + new URLSearchParams({
-  view: 'newow', symbol, frequency, series_kind: 'actual_dominant',
-  ...(tradingDay ? { newow_source: 'canonical-recompute', trading_day: tradingDay } : {}),
-})
-const executionPath = url => /\/(backtests|subing-portfolio)\//.test(new URL(url).pathname)
-const backtestMarker = /(?:^|,)[0-9a-f]{32}:[A-Z]+[0-9]+:/
-const fillPath = id => '/api/v1/backtests/runs/' + id + '/fills'
-const chartReadyTimeout = 30_000
 
-test.skip(process.env.REAL_BACKEND !== '1', 'Requires the local registered Backtest Center Runs.')
-
-test('registered JM positions use their published executions and other charts stay idle', async ({ page }) => {
-  test.setTimeout(120_000)
-  const requests = []
-  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url())) })
-  const chart = page.getByTestId('kline-shell')
-  const controls = page.getByRole('group', { name: '回测成交', exact: true })
-  for (const [frequency, [trend, oscillation]] of Object.entries(runs)) {
-    requests.length = 0
-    await page.goto(chartUrl('jm', frequency, '2026-12-02'))
-    await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
-    const from = await chart.getAttribute('data-visible-from')
-    await controls.getByRole('button', { name: '震荡', exact: true }).click()
-    await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(oscillation + ':'))
-    await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
-    await expect(chart).toHaveAttribute('data-visible-from', from)
-    await expect(controls.getByText(/回测成交截至/)).toBeVisible()
-    if (await controls.getByRole('link').count()) {
-      await expect(controls.getByRole('link')).toHaveAttribute('href', '/backtests/' + oscillation)
-    }
-    expect(new Set(requests.map(request => request.pathname))).toEqual(new Set([fillPath(trend), fillPath(oscillation)]))
-    expect(requests.every(request => request.searchParams.get('contract') === 'JM2701')).toBe(true)
-    const count = requests.length
-    await controls.getByRole('button', { name: '趋势', exact: true }).click()
-    await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
-    expect(requests).toHaveLength(count)
+function fillPage(route, strategyId) {
+  const url = new URL(route.request().url())
+  const query = url.searchParams
+  const contract = query.get('contract')
+  expect(query.get('chart_anchors')).toBe('true')
+  expect(query.get('chart_source')).toBe('local')
+  expect(query.get('expected_result_digest')).toBe(digest)
+  return {
+    run_id: url.pathname.split('/').at(-2), result_digest: digest,
+    product: 'i', strategy_id: strategyId, signal_frequency: '30m',
+    contract, after: query.get('after'), through: query.get('through'), total: 2,
+    items: [
+      { native_trade_id: 'opening', contract, trading_day: tradeDay, chart_bar_end: '2026-09-03T03:00:00Z',
+        native_fill_at: '2026-09-03T02:40:00Z', modeled_fill_at: '2026-09-03T02:40:00Z',
+        position_effect: 'OPEN', side: 'BUY', price: '200', quantity: 1 },
+      { native_trade_id: 'closing', contract, trading_day: tradeDay, chart_bar_end: '2026-09-03T03:00:00Z',
+        native_fill_at: '2026-09-03T02:55:00Z', modeled_fill_at: '2026-09-03T02:55:00Z',
+        position_effect: 'CLOSE', side: 'SELL', price: '201', quantity: 1, closed_trade_net_pnl: '44.15' },
+    ],
   }
-  requests.length = 0
-  await page.goto(chartUrl('jm', '60m', '2026-08-19'))
-  await expect(chart).toHaveAttribute('data-rendered-marker-ids', /:JM2609:/)
-  await expect.poll(() => [...new Set(requests.map(request => request.searchParams.get('contract')))].sort())
-    .toEqual(['JM2609', 'JM2701'])
+}
 
-  for (const [symbol, frequency] of [['rb', '30m'], ['jm', '5m'], ['jm', '1d'], ['jm', '1w']]) {
-    requests.length = 0
-    await page.goto(chartUrl(symbol, frequency))
-    await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
-    await expect(controls).toHaveCount(0)
-    await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
-    await page.waitForTimeout(300)
-    expect(requests).toEqual([])
-  }
-})
-
-test('a partial registration remains idle until its available strategy is selected', async ({ page }) => {
-  const period = ['15m', '30m', '60m'].find(frequency => {
-    const matches = matchingNewowFillRuns('si', frequency)
-    return matches.length === 1 && matches[0].strategy === 'oscillation'
+async function mockChart(page) {
+  await mockMarketDetail(page, {
+    products: [
+      { product: 'i', product_name: '铁矿石', sector: '黑色', exchange: 'DCE' },
+      { product: 'ma', product_name: '甲醇', sector: '化工', exchange: 'CZCE' },
+    ],
+    barsPage: ({ url, symbol }) => {
+      if (url.searchParams.get('frequency') !== '30m') return undefined
+      return { bars: [detailBar(symbol, 0, 200), detailBar(symbol, 2, 201)] }
+    },
   })
-  test.skip(!period, 'Requires a silicon period with only the oscillation Run registered.')
-  const [oscillation] = matchingNewowFillRuns('si', period)
-  const requests = []
-  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url()).pathname) })
+}
 
-  await page.goto(chartUrl('si', period))
-  const chart = page.getByTestId('kline-shell')
-  await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
-  const controls = page.getByRole('group', { name: '回测成交', exact: true })
-  const option = controls.getByRole('button', { name: '震荡', exact: true })
-  await expect(option).toHaveAttribute('aria-pressed', 'false')
-  await expect(controls.getByRole('link')).toHaveCount(0)
-  await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
-  await page.waitForTimeout(300)
-  expect(requests).toEqual([])
-
-  await option.click()
-  await expect(option).toHaveAttribute('aria-pressed', 'true')
-  await expect.poll(() => requests.includes(fillPath(oscillation.runId))).toBe(true)
-  expect(new Set(requests)).toEqual(new Set([fillPath(oscillation.runId)]))
-})
-
-test('zooming past the registered cutoff clears the overlay and makes no trade reads', async ({ page }) => {
-  const reads = []
-  page.on('request', request => { if (executionPath(request.url())) reads.push(request.url()) })
-  await page.goto(chartUrl('jm', '15m', '2026-12-04'))
-  const chart = page.getByTestId('kline-shell')
-  const busy = page.getByText(/NEWOW_RESOURCE_BUSY|复算资源繁忙/)
-  await expect(chart.or(busy)).toBeVisible({ timeout: chartReadyTimeout })
-  await expect(async () => {
-    if (await busy.isVisible()) await page.getByRole('button', { name: '重新读取当前窗口' }).click()
-    await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(runs['15m'][0] + ':'), { timeout: 2500 })
-  }).toPass({ timeout: 22_000, intervals: [600, 1200, 2400] })
-  const priceCanvas = chart.locator('canvas').first()
-  await priceCanvas.scrollIntoViewIfNeeded()
-  const canvas = await priceCanvas.boundingBox()
-  expect(canvas).not.toBeNull()
-  await page.mouse.move(canvas.x + canvas.width - 4, canvas.y + 140)
-  for (let index = 0; index < 30; index++) await page.mouse.wheel(0, -210)
-  await expect.poll(async () => Date.parse(await chart.getAttribute('data-visible-from')))
-    .toBeGreaterThan(Date.parse('2026-12-03T09:00:00+08:00'))
-  await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
-  reads.length = 0
-  await page.mouse.wheel(0, -210)
-  await page.waitForTimeout(300)
-  expect(reads).toEqual([])
-})
-
-test('switching away cancels stale rendering and the four-period view makes no trade requests', async ({ page }) => {
-  const [trend, oscillation] = runs['30m']
-  const chart = page.getByTestId('kline-shell')
-  await page.goto(chartUrl('jm', '30m'))
-  await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
-  const requests = []
-  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url()).pathname) })
-
-  let release
-  const held = new Promise(resolve => { release = resolve })
-  await page.route('**' + fillPath(oscillation) + '?*', async route => {
-    const response = await route.fetch()
-    await held
-    await route.fulfill({ response }).catch(() => undefined)
+test('K 线先绘制，策略切换撤下旧成交，返回时复用同一回测结果', async ({ page }) => {
+  await mockChart(page)
+  const lookups = [], reads = []
+  let releaseTrend, releaseOscillation
+  const holdTrend = new Promise(resolve => { releaseTrend = resolve })
+  const holdOscillation = new Promise(resolve => { releaseOscillation = resolve })
+  await page.route(latestPath, async route => {
+    const { searchParams } = new URL(route.request().url())
+    const strategy = searchParams.get('strategy_id')
+    lookups.push(strategy)
+    expect(searchParams.get('product')).toBe('i')
+    expect(searchParams.get('signal_frequency')).toBe('30m')
+    if (strategy === 'newow_trend') await holdTrend
+    await route.fulfill({ json: latest(strategy) })
   })
-  await page.getByRole('group', { name: '回测成交', exact: true }).getByRole('button', { name: '震荡' }).click()
-  await expect.poll(() => requests.includes(fillPath(oscillation))).toBe(true)
+  await page.route(fillPath, async route => {
+    const strategy = route.request().url().includes(oscillation) ? 'newow_oscillation' : 'newow_trend'
+    reads.push(strategy)
+    if (strategy === 'newow_oscillation') await holdOscillation
+    await route.fulfill({ json: fillPage(route, strategy) }).catch(() => undefined)
+  })
+
   try {
+    await page.goto(chartUrl('i'))
+    await ready(page)
+    await expect.poll(() => lookups).toEqual(['newow_trend'])
+    await expect(group(page)).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '切换首个副图' })).toBeVisible()
+    const from = await shell(page).getAttribute('data-visible-from')
+    releaseTrend()
+    await expect(shell(page)).toHaveAttribute('data-rendered-marker-ids', marker(trend))
+    await expect(group(page).getByRole('link')).toHaveAttribute('href', '/backtests/' + trend)
+    await page.getByRole('button', { name: '震荡', exact: true }).click()
+    await expect.poll(() => reads).toEqual(['newow_trend', 'newow_oscillation'])
+    await expect(shell(page)).not.toHaveAttribute('data-rendered-marker-ids', marker(trend))
+    await expect(shell(page)).toHaveAttribute('data-visible-from', from)
+
+    await page.getByRole('button', { name: '趋势', exact: true }).click()
+    releaseOscillation()
+    await expect(shell(page)).toHaveAttribute('data-rendered-marker-ids', marker(trend))
+    await expect(shell(page)).not.toHaveAttribute('data-rendered-marker-ids', marker(oscillation))
+    expect(lookups).toEqual(['newow_trend', 'newow_oscillation'])
+    expect(reads).toEqual(['newow_trend', 'newow_oscillation'])
+
+    await page.getByRole('button', { name: '震荡', exact: true }).click()
+    await expect(shell(page)).toHaveAttribute('data-rendered-marker-ids', marker(oscillation))
+    await expect(shell(page)).not.toHaveAttribute('data-rendered-marker-ids', marker(trend))
     await page.getByRole('button', { name: '四周期', exact: true }).click()
-    await expect(page.getByRole('button', { name: '四周期', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.getByRole('group', { name: '回测成交', exact: true })).toHaveCount(0)
-    requests.length = 0
-    release()
-    await page.waitForTimeout(350)
-    expect(requests).toEqual([])
+    await expect(group(page)).toHaveCount(0)
+    await expect(page.locator('.four .period')).toHaveCount(4)
+    expect(lookups).toEqual(['newow_trend', 'newow_oscillation'])
   } finally {
-    release()
+    releaseTrend()
+    releaseOscillation()
   }
+})
+
+test('甲醇无匹配回测时仅显示指标，且不请求成交', async ({ page }) => {
+  await mockChart(page)
+  const fills = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/fills')) fills.push(request.url())
+  })
+  await page.route(latestPath, route => route.fulfill({ json: { result: null } }))
+  const response = page.waitForResponse(url => url.url().includes('/chart-runs/latest?'))
+  await page.goto(chartUrl('ma'))
+  await ready(page)
+  expect(new URL((await response).url()).searchParams.get('product')).toBe('ma')
+  await expect(page.getByRole('group', { name: '切换首个副图' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '历史回看', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: '委托/成交' })).toHaveCount(0)
+  await expect(page.locator('.reference-callouts')).toHaveCount(0)
+  await expect(group(page)).toHaveCount(0)
+  await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
+  expect(fills).toEqual([])
+})
+
+test('查询失败时 K 线仍可用，并可独立重读回测', async ({ page }) => {
+  await mockChart(page)
+  let lookups = 0
+  await page.route(latestPath, route => {
+    lookups++
+    return lookups === 1 ? route.fulfill({ status: 503, json: { detail: { code: 'BACKTEST_STORE_UNAVAILABLE' } } })
+      : route.fulfill({ json: latest('newow_trend') })
+  })
+  await page.route(fillPath, route => route.fulfill({ json: fillPage(route, 'newow_trend') }))
+  await page.goto(chartUrl('i'))
+  await ready(page)
+  await expect(group(page).getByRole('status')).toHaveText('回测成交暂不可用')
+  await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
+  await group(page).getByRole('button', { name: '重读成交' }).click()
+  await expect(shell(page)).toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':I2601:closing'))
+  const canvas = await shell(page).locator('canvas').first().boundingBox()
+  const hover = page.getByTestId('kline-hover-marker')
+  for (let x = canvas.x + canvas.width - 4; x >= canvas.x + 4 && !(await hover.isVisible()); x -= 5) {
+    await page.mouse.move(x, canvas.y + 100)
+  }
+  await expect(hover).toContainText('回测开仓')
+  await expect(hover).toContainText('回测平仓')
+  await expect(hover).toContainText('净收益 44.15')
 })

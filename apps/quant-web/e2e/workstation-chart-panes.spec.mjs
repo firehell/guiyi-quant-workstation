@@ -11,9 +11,9 @@ test('saved chart keeps one price canvas through pane selection, order, resizing
   await expect(panes).toHaveCount(1)
   await expect(panes.first()).toContainText('历史回看，会重绘')
   await shell.locator('canvas').first().evaluate(canvas => { window.workstationPriceCanvas = canvas })
-  await page.getByRole('button', { name: '指标库 I' }).click()
+  await page.getByRole('button', { name: '指标 I', exact: true }).click()
   const settings = page.locator('.workstation-chart-settings')
-  await settings.locator('summary').click()
+  await expect(settings).toHaveAttribute('open', '')
   await settings.getByLabel('EMA21').check()
   await settings.getByLabel('调整线条').selectOption('ema_21')
   await settings.getByLabel('线宽').selectOption('4')
@@ -67,29 +67,22 @@ test('the bare chart address reopens the last chart and malformed addresses rema
   await expect(page.getByText('详情页地址无效', { exact: true })).toBeVisible()
 })
 
-test('historical source keeps the selected day and exposes a missing Canonical window', async ({ page }) => {
+test('a saved historical link keeps its selected day and recovers the same Canonical window', async ({ page }) => {
   await mockMarketDetail(page)
   const requested = []
   await page.route('**/api/v1/market/newow/historical-chart?*', route => {
     const query = new URL(route.request().url()).searchParams
     requested.push(query.get('trading_day'))
-    if (requested.length === 1) return route.fulfill({ status: 429, json: { detail: { code: 'NEWOW_RESOURCE_BUSY' } } })
     return route.fulfill({ status: 409, json: { detail: { code: 'NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE' } } })
   })
-  await page.goto('/market/chart?view=newow&newow_source=canonical-recompute&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await page.goto('/market/chart?view=newow&newow_source=canonical-recompute&trading_day=2026-11-26&symbol=jm&series_kind=actual_dominant&frequency=15m')
   await expect(page.getByText(/NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE/).first()).toBeVisible()
-  expect(requested).toEqual([null, null])
+  await expect(page.getByRole('button', { name: '历史回看', exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('复算交易日')).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: '委托/成交', exact: true })).toHaveCount(0)
-  const day = page.getByLabel('复算交易日')
-  if (await day.count()) {
-    await day.fill('2026-11-26')
-    await expect(page).toHaveURL(/trading_day=2026-11-26/)
-    await expect.poll(() => requested.at(-1)).toBe('2026-11-26')
-    await expect(page.getByText(/NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE/).first()).toBeVisible()
-    await page.getByRole('button', { name: '返回最新图表', exact: true }).click()
-    await expect(page).toHaveURL(/newow_source=after-market/)
-    await expect(day).toHaveCount(0)
-  }
+  await page.getByRole('button', { name: '重新读取当前交易日' }).click()
+  await expect.poll(() => requested).toEqual(['2026-11-26', '2026-11-26'])
+  await expect(page).toHaveURL(/trading_day=2026-11-26/)
 })
 
 test('four periods use the same dark canvas under a light system preference', async ({ page }, testInfo) => {

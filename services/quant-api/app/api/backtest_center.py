@@ -47,6 +47,8 @@ router = APIRouter(prefix="/api/v1/backtests", tags=["backtest-center"])
 _setup_lock = Lock()
 Offset = Annotated[int, Query(ge=0, le=1_000_000)]
 Limit = Annotated[int, Query(ge=1, le=200)]
+ChartSource = Literal["local", "published"]
+ChartResultDigest = Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")]
 
 
 def _setup(app, settings):
@@ -385,21 +387,74 @@ def replay(run_id: Key, trade_id: Key, store: Store):
         raise _error(exc) from None
 
 
-def get_fill_store(request: Request, chart_anchors: bool = False) -> RunStore:
+def _chart_store(request: Request, source: ChartSource) -> RunStore | None:
+    if source == "published":
+        if not getattr(request.app.state, "develop_readonly", False):
+            return None
+        path = default_store_path()
+    else:
+        store = getattr(request.app.state, "backtest_store", None)
+        if store is not None:
+            return store
+        path = Settings.local().path
+    try:
+        return RunStore.open_reader(path)
+    except FileNotFoundError:
+        return None
+
+
+@router.get("/chart-runs/latest")
+def latest_chart_run(request: Request, product: Annotated[str, Query(pattern=r"^[A-Za-z]{1,8}$")],
+                     strategy_id: Key, signal_frequency: Frequency):
+    latest, seen_paths = None, set()
+    try:
+        for source in ("local", "published"):
+            store = _chart_store(request, source)
+            if store is None or store.path in seen_paths:
+                continue
+            seen_paths.add(store.path)
+            result = store.latest_chart_run(product.lower(), strategy_id, signal_frequency)
+            if result is not None and (latest is None or (
+                datetime.fromisoformat(result["completed_at"]), result["run_id"],
+            ) > (datetime.fromisoformat(latest["completed_at"]), latest["run_id"])):
+                latest = {**result, "source": source}
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, detail={"code": "BACKTEST_STORE_UNAVAILABLE"}) from None
+    return {"result": latest}
+
+
+def get_fill_store(request: Request, chart_anchors: bool = False,
+                   chart_source: ChartSource | None = None,
+                   expected_result_digest: ChartResultDigest | None = None) -> RunStore:
+    if chart_source is not None or expected_result_digest is not None:
+        if not (chart_anchors and chart_source and expected_result_digest):
+            raise HTTPException(422, detail={"code": "BACKTEST_FILL_CHART_SCOPE_REQUIRED"})
+        try:
+            store = _chart_store(request, chart_source)
+            if store is not None:
+                return store
+        except OSError:
+            raise HTTPException(503, detail={"code": "BACKTEST_STORE_UNAVAILABLE"}) from None
+        raise HTTPException(404, detail={"code": "BACKTEST_CHART_SOURCE_NOT_FOUND"})
     if chart_anchors and getattr(request.app.state, "develop_readonly", False):
         try:
-            return RunStore.open_reader(default_store_path())
+            store = _chart_store(request, "published")
+            if store is not None:
+                return store
         except OSError:
-            raise HTTPException(503, detail={"code": "BACKTEST_PUBLISHED_STORE_UNAVAILABLE"}) from None
+            pass
+        raise HTTPException(503, detail={"code": "BACKTEST_PUBLISHED_STORE_UNAVAILABLE"})
     return get_store(request)
 
 
 @router.get("/runs/{run_id}/fills")
 def fills(run_id: Key, store: Annotated[RunStore, Depends(get_fill_store)],
           contract: Key, after: AwareDatetime, through: AwareDatetime,
-          offset: Offset = 0, limit: Limit = 200, chart_anchors: bool = False):
+          offset: Offset = 0, limit: Limit = 200, chart_anchors: bool = False,
+          expected_result_digest: ChartResultDigest | None = None):
     try:
-        page = store.native_fills(run_id, contract.upper(), after, through, offset, limit, include_product=chart_anchors)
+        page = store.native_fills(run_id, contract.upper(), after, through, offset, limit,
+                                  include_product=chart_anchors, expected_result_digest=expected_result_digest)
         if chart_anchors:
             from app.backtest_center.chart_fills import anchor_chart_fills
 
@@ -409,6 +464,8 @@ def fills(run_id: Key, store: Annotated[RunStore, Depends(get_fill_store)],
         if exc.code == "BACKTEST_FILL_WINDOW_INVALID":
             raise HTTPException(422, detail={"code": exc.code}) from None
         raise _error(exc) from None
+    except sqlite3.Error:
+        raise HTTPException(503, detail={"code": "BACKTEST_STORE_UNAVAILABLE"}) from None
 
 
 @router.get("/runs/{run_id}/luyao-space-review")

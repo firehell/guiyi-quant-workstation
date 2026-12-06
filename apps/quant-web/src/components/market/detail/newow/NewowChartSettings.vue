@@ -56,7 +56,7 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
       <fieldset :disabled="annotations.pure">
         <legend>主图与标注</legend>
         <label class="setting-row"><span>策略线 / 趋势带</span><input type="checkbox" :checked="layers.structure" @change="toggle('structure')" /></label>
-        <label class="setting-row"><span>{{ workstation ? '建仓 / 清仓标注' : '建仓 / 清仓' }}</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
+        <label class="setting-row"><span>{{ workstation ? (dual ? '量能评分 / 主导切换' : '量能评分') : '建仓 / 清仓' }}</span><input type="checkbox" :checked="layers.actions" @change="toggle('actions')" /></label>
         <label v-if="!dual && !workstation" class="setting-row"><span>详细标记</span><input type="checkbox" :checked="layers.detail" @change="toggle('detail')" /></label>
         <label class="setting-row"><span>{{ workstation ? '小心 / 破位标记' : dual ? '小心标记' : '过程提示 / 小心标记' }}</span><input type="checkbox" :checked="layers.hints" @change="toggle('hints')" /></label>
       <label class="setting-row"><span>高低点标注（±10）</span><input type="checkbox" :disabled="workstation && annotations.pure" :checked="annotations.extrema" @change="emit('update:annotations', { ...annotations, extrema: !annotations.extrema })" /></label>
@@ -67,7 +67,7 @@ function toggle<K extends keyof NewowChartLayers>(key: K) {
           <label class="setting-row"><span>{{ workstation ? '真假突破 / 跌破' : '突破形态' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.breakouts" @change="toggle('breakouts')" /></label>
           <label class="setting-row"><span>{{ workstation ? '上影诱多 / 下影诱空' : '影线提示' }}</span><input type="checkbox" :disabled="workstation && !oscillation" :checked="layers.wicks" @change="toggle('wicks')" /></label>
         </template>
-        <div v-if="dual || workstation" class="setting-row">
+        <div v-if="dual && !workstation" class="setting-row">
           <span>{{ dual ? '双策略标注密度' : '标注密度' }}</span>
           <div role="group" :aria-label="dual ? '双策略标注密度' : '标注密度'" class="density">
             <button type="button" :aria-pressed="layers.detail" @click="emit('update:layers', { ...layers, detail: true })">详</button>

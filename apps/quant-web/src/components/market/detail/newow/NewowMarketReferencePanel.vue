@@ -9,7 +9,7 @@ import { projectNewowAuxiliaryReadiness } from '@/utils/newowDetailPresentation'
 import NewowCupFactsPanel from './NewowCupFactsPanel.vue'
 import NewowExplanationPanel from './NewowExplanationPanel.vue'
 
-const props = defineProps<{ product: string; strategy: string; frequency: string; requireReceipt?: boolean; refreshKey?: string | null }>()
+const props = defineProps<{ product: string; strategy: string; frequency: string; requireReceipt?: boolean; refreshKey?: string | null; indicatorsOnly?: boolean }>()
 const emit = defineEmits<{ selected: [selection: { source: MarketAfterCloseReference; snapshot: string } | null]; notice: [message: string | null] }>()
 const busy = ref(false)
 const error = ref<string | null>(null)
@@ -94,12 +94,16 @@ watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, r
       return
     }
     const window = { since: result.since, through: result.through, cutoff: result.cutoff }
-    const page = await getReferenceTrades(result.stream_id, window, options)
+    const page = await getReferenceTrades(result.stream_id, window, { ...options, limit: props.indicatorsOnly ? 1 : undefined })
     if (page.seq !== result.seq || page.revision_id !== result.revision_id) throw new Error('REFERENCE_SNAPSHOT_CHANGED')
     if (controller.signal.aborted) return
     selected = true
     emit('selected', { source: result, snapshot: page.snapshot })
     emit('notice', null)
+    if (props.indicatorsOnly) {
+      source.value = result
+      return
+    }
     const totals = await getReferenceSummary(result.stream_id, window, page.snapshot, options)
     if (controller.signal.aborted) return
     source.value = result
@@ -120,13 +124,14 @@ watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, r
 </script>
 
 <template>
-  <section aria-label="牛哇盘后参考交易" :aria-busy="busy" class="market-reference">
-    <h3>牛哇盘后参考交易</h3>
+  <section :aria-label="indicatorsOnly ? '牛哇盘后指标' : '牛哇盘后参考交易'" :aria-busy="busy" class="market-reference">
+    <h3>{{ indicatorsOnly ? '牛哇盘后指标' : '牛哇盘后参考交易' }}</h3>
     <p v-if="busy" role="status">正在读取盘后结果…</p>
     <p v-else-if="error" role="alert">{{ error }}。<button type="button" @click="revision++">重新读取</button></p>
     <p v-else-if="!source" role="status">该策略暂无已发布盘后结果。</p>
     <template v-else>
       <p><template v-if="source.source_kind === 'develop_saved_reference'">Develop 已保存历史参考 · </template>数据截至 {{ source.through }} · 计算完成 {{ formatBeijingInstant(source.computed_at) }}</p>
+      <template v-if="!indicatorsOnly">
       <p v-if="summary">已完成 {{ summary.closed_count }} 笔 · 累计参考收益
         {{ formatDecimalText(summary.sum_return_percentage_points, { maximumFractionDigits: 2, signed: true }) }} 百分点</p>
       <table v-if="rows.length">
@@ -138,6 +143,7 @@ watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, r
         </tr></tbody>
       </table>
       <p v-else role="status">该窗口暂无参考交易记录。</p>
+      </template>
       <section v-if="sectionIdentity && (cupAvailable || comparatorAvailable)" class="market-reference__sections" aria-label="已保存的盘后指标与比较">
         <div class="market-reference__options" role="group" aria-label="盘后指标与比较">
           <button v-if="cupAvailable" type="button" :aria-pressed="selectedSection === 'cup_handle'"

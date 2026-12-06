@@ -1,6 +1,7 @@
 import request, { type ConditionalRequestConfig } from './request'
 import type { AxiosResponse } from 'axios'
-import type { NewowChartFill, NewowFillWindow } from '../utils/newowBacktestFills'
+import { newowBacktestStrategyId, type NewowChartFill, type NewowChartRun, type NewowFillSelection, type NewowFillWindow } from '../utils/newowBacktestFills'
+import { READ_PRIORITY } from '../utils/readAdmission'
 
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'CANCELING' | 'SUCCEEDED' | 'FAILED' | 'CANCELED'
 export type Amount = string | number
@@ -413,15 +414,25 @@ export const readRun = (id: string, signal: AbortSignal) =>
 interface ChartFillPage extends NewowFillWindow {
   run_id: string
   product: string
+  strategy_id: string
   signal_frequency: string
   result_digest: string
   items: NewowChartFill[]
   total: number
 }
 
-export const readBacktestChartFills = (id: string, window: NewowFillWindow, offset: number, limit: number, signal: AbortSignal) =>
+export const readLatestNewowBacktest = (selection: NewowFillSelection, signal: AbortSignal) =>
+  request.get<unknown, unknown>(`${root}/chart-runs/latest`, {
+    signal, readChannel: 'backtestChart', readPriority: READ_PRIORITY.foreground,
+    params: { product: selection.product, strategy_id: newowBacktestStrategyId(selection.strategy), signal_frequency: selection.frequency },
+  })
+
+export const readBacktestChartFills = (id: string, window: NewowFillWindow, offset: number, limit: number,
+  signal: AbortSignal, identity: Pick<NewowChartRun, 'source' | 'resultDigest'>) =>
   request.get<unknown, ChartFillPage>(runPath(id) + '/fills', {
-    signal, params: { ...window, offset, limit, chart_anchors: true },
+    signal, readChannel: 'backtestChart',
+    params: { ...window, offset, limit, chart_anchors: true,
+      chart_source: identity.source, expected_result_digest: identity.resultDigest },
   })
 
 export const cancelRun = (id: string) => request.post<unknown, Run>(`${runPath(id)}/cancel`)

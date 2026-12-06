@@ -47,7 +47,7 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
                                  trading_day, now, cancelled)
     service = composition.service(cancelled=cancelled, reuse_read_inputs=True)
     base = dict(product=product, strategy=strategy, frequency=frequency, as_of=cutoff)
-    chart = service.query(ProductServiceQuery(**base, chart_reference_trades=True))
+    chart = service.query(ProductServiceQuery(**base))
     value = chart.chart.value
     proof = chart.meta.shared_input_proof
     if (not value or not value.bars or value.bars[-1].bar.trading_day != day
@@ -93,13 +93,6 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
                 or result.meta.as_of != cutoff or result.meta.input_content_sha256 != chart.meta.input_content_sha256):
             raise ValueError("NEWOW_SNAPSHOT_GENERATION_CONFLICT")
         auxiliaries[component.value] = _product_response(result).model_dump(mode="json")
-    closed_trades = [{
-        "exit_signal_id": trade.exit_signal_id, "exit_bar_end": trade.exit_bar_end.isoformat(),
-        "physical_contract": trade.physical_contract, "calculation_segment_id": trade.calculation_segment_id,
-        "exit_reference_price": format(trade.exit_reference_price, "f"),
-        "reference_return_pct": format(trade.reference_return_pct, "f"),
-        "strategy_code": trade.strategy_code.value, "status": trade.status.value,
-    } for trade in value.closed_trades]
     return {"source": "canonical_recompute", "trading_day": day.isoformat(), "cutoff": chart_dto["meta"]["as_of"],
             "revision": proof.market_input_sha256, "chart": chart_dto, "auxiliaries": auxiliaries,
-            "frames": frames, "closed_trades": closed_trades}
+            "frames": frames}

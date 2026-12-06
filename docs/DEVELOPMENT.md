@@ -116,7 +116,7 @@ Vite 为该 checkout 启动一个只读 API。各中心的 HTTP 和 WebSocket �
 API 响应带有 `X-Guiyi-API-Source: develop-local`，运行总览和数据与系统保留 `#runtime`、`#quality`、`#versions` 锚点。
 
 开发 API 读取本机 Catalog、Canonical、Redis 和账户只读连接。回测中心和统计研究的回测读取使用
-`.run/backtest-preview/runs.sqlite3`。牛哇图表的已登记成交通过同一个 API 只读查询已发布回测库。
+`.run/backtest-preview/runs.sqlite3`。牛哇图表通过同一个 API 独立查询预览库和本机已发布回测库，按品种、策略、周期选择最近完成的结果，成交读取绑定该结果的来源与摘要。
 本地依赖未配置或接口缺少证据时按实际状态显示。
 Python 后端源码变化时 Vite 重载同一工作区的 API，默认解释器为 `services/quant-api/.venv/bin/python`，
 可用 `GUIYI_DEVELOP_PYTHON` 指向其他本机环境。

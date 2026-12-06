@@ -1,15 +1,13 @@
 import { chartCautionMarks, productChartCautions, type ChartCautionMark } from './newowChartCaution.ts'
 import { newowSharedMarks, type SharedPriceMark } from './newowSharedMarks.ts'
-import type { BarData, KlineMarker } from '../types/market.ts'
+import type { BarData } from '../types/market.ts'
 import type { NewowChartValue } from '../types/newowProduct.ts'
 import type { MarketAfterCloseFrame } from '../types/referenceTrading.ts'
-import type { KlineReferenceCallout } from '../types/referenceCallout.ts'
 import type { ChartReferenceLevel, SavedReferenceLine } from './newowMarketReference.ts'
 import type { NewowBreakoutEvent } from './newowBreakoutEvents.ts'
 import type { NewowDisplayEvent } from './newowDisplayEvents.ts'
 import { newowExtrema, newowNineTurn } from './newowChartAnnotations.ts'
 import { formatDisplayNumber } from './marketDisplay.ts'
-import { matchNewowClosedReturn, type NewowChartClosedTrade } from './newowActionReturnDisplay.ts'
 import { volumeScores, type VolumeScore } from './volumeDisplay.ts'
 import { visibleBuildStop, visualDonchian, type NewowChartLayers, type ChartAnnotationPreferences, type VisualOverlayPreferences } from './newowVisualOverlays.ts'
 
@@ -53,42 +51,6 @@ export function mergeWorkstationNewowVolume(primary: WorkstationNewowMain['volum
     }
   }
   return merged
-}
-
-export function workstationTradeCallouts(
-  frames: readonly MarketAfterCloseFrame[], markers: readonly KlineMarker[], sourceLabel: string, detailed: boolean, trackLabel = '',
-  closedTrades: readonly NewowChartClosedTrade[] = [],
-) {
-  const byId = new Map(markers.map(marker => [marker.id, marker]))
-  const callouts: KlineReferenceCallout[] = []
-  const displayMarkers: KlineMarker[] = []
-  for (const frame of frames) for (const action of frame.actions) {
-    const id = action.signal_id ?? action.source_signal_id ?? ''
-    const marker = byId.get(id)
-    const referencePrice = positive(action.reference_price)
-    if (!marker || Date.parse(marker.time) !== Date.parse(frame.bar_end)
-      || marker.fact?.physicalContract !== frame.physical_contract
-      || (action.calculation_segment_id && action.calculation_segment_id !== frame.calculation_segment_id)) continue
-    const build = isBuild(action.kind)
-    const track = trackLabel === '趋势' ? 'trend' : trackLabel === '震荡' ? 'oscillation' : undefined
-    const above = track ? track === 'trend' : !build
-    const actionLabel = build ? '建仓' : action.trade_eligibility === 'INITIAL_CLEAR_NO_ENTRY' ? '清仓（无入场）' : '清仓'
-    const title = `参考${actionLabel}`
-    if (!detailed || referencePrice === null) {
-      displayMarkers.push({ ...marker, position: above ? 'aboveBar' : 'belowBar',
-        label: trackLabel ? `${trackLabel}${actionLabel}` : title, tooltip: `${sourceLabel} · ${title}` })
-      continue
-    }
-    const anchor = { id, time: marker.time, physicalContract: frame.physical_contract, price: action.reference_price! }
-    const result = !build && action.trade_eligibility !== 'INITIAL_CLEAR_NO_ENTRY'
-      ? matchNewowClosedReturn(anchor, frame.strategy, closedTrades, frame.calculation_segment_id) : null
-    callouts.push({ ...anchor,
-      title: trackLabel ? `${trackLabel} · ${title}` : title,
-      detail: (build ? '建仓价 ' : '') + formatDisplayNumber(referencePrice) + (result ? `(${result.text})` : ''),
-      tone: result?.direction === 'up' ? 'gain' : result?.direction === 'down' ? 'loss' : 'neutral',
-      referenceReturn: result?.text, above, sourceLabel, track })
-  }
-  return { callouts, markers: displayMarkers }
 }
 
 export function workstationReferenceDecorations(
