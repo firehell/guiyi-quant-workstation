@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import ao_listing, ec_transition
+from . import ao_execution, ao_listing, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
@@ -399,6 +399,8 @@ def _reviewed_terms(contract: str, minimum_order_size: bool) -> tuple[str, str, 
 
 
 def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Path | None:
+    if minimum_order_size and (path := ao_execution.profile_path(contract)) is not None:
+        return path
     if terms := _reviewed_terms(contract, minimum_order_size):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
         return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
@@ -691,6 +693,19 @@ class DatedCosts:
         minimum_order_size: bool = False, verified_sessions: tuple["Session", ...] | None = None,
     ) -> "DatedCosts":
         required = tuple(days)
+        ao_launch = (contract == ao_listing.CONTRACT and required and path and path.name == "index.json"
+                     and all(ao_listing.FIRST_DAY <= day.isoformat() <= ao_listing.LAST_DAY for day in required))
+        if minimum_order_size and not ao_launch and contract in ao_execution.PROFILE_PINS:
+            terms_path, pin, dated, bounds = ao_execution.read_profile(contract, required, signal_frequency, verified_sessions)
+            phases = {day: date.fromisoformat(row["effective_successor"]) for day, row in dated.items()
+                      if row["effective_successor"] is not None}
+            return cls(
+                terms_path, pin, digest({"profile": pin, "trading_days": [day.isoformat() for day in dated]}),
+                {day: {key: row[key] for key in ao_execution.MONEY_FIELDS} for day, row in dated.items()},
+                {day: row["settlement_margin"] for day, row in dated.items()},
+                contract, f"shfe_{contract.lower()}_dated_timeline_v1", ao_execution.PRICE_RULES, phases,
+                order_policy=ao_execution.POLICY, order_policy_evidence_sha256=pin, minimum_market_bounds=bounds,
+            )
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
         if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
             ec_transition.check_limit_order_terms(required, historical.historical_costs.rows,
@@ -897,8 +912,14 @@ class DatedCosts:
             snapshot.update(self.opening_budget.identity())
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
-                            order_policy_evidence_sha256=self.order_policy_evidence_sha256,
-                            limit_order_trading_days=[day.isoformat() for day in self.rows])
+                            order_policy_evidence_sha256=self.order_policy_evidence_sha256)
+            if self.order_policy == ao_execution.POLICY:
+                for style in ("LIMIT", "MARKET"):
+                    snapshot[f"{style.lower()}_order_trading_days"] = [
+                        day.isoformat() for day in self.rows if ao_execution.order_kind(day) == style
+                    ]
+            else:
+                snapshot["limit_order_trading_days"] = [day.isoformat() for day in self.rows]
         return snapshot
 
     def verify_unchanged(self) -> None:
