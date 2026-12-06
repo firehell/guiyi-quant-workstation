@@ -20,7 +20,7 @@ test('only registered product, strategy and period combinations are eligible', (
     p: both,
     pl: both,
     pr: both,
-    ps: { '15m': [], '30m': [], '60m': ['trend', 'oscillation'] },
+    ps: { '15m': [], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] },
     px: both,
     sh: both,
     si: oscillationOnly,
