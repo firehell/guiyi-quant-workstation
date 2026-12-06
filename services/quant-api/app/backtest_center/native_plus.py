@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
 from math import isfinite
 import os
@@ -29,6 +29,7 @@ from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
 from .native_signal_bars import (
+    INTRADAY_AVAILABILITY as AVAILABILITY,
     PUBLISHED_ACCOUNT_SCOPE,
     PUBLISHED_AVAILABILITY_POLICY,
     PUBLISHED_EXECUTION_POLICY,
@@ -36,6 +37,7 @@ from .native_signal_bars import (
     PublishedSignalBar,
     execution_days,
     intraday_endpoints,
+    next_intraday_open,
     next_published_open,
     published_schedule,
 )
@@ -57,7 +59,6 @@ from .plus_reconcile import (
     trade_amounts,
 )
 
-AVAILABILITY = timedelta(seconds=2)
 AVAILABILITY_POLICY = "historical_completed_5m_plus_2_seconds_v1"
 EXECUTION_POLICY_VERSION = "single_physical_long_next_same_session_1m_v1"
 ROLL_POLICY_VERSION = "interrupt_single_physical_v1"
@@ -199,8 +200,7 @@ def _published_payload(
 def _candidate(payload: CompletedMarketPayload, delay: int = 0) -> datetime | None:
     # The order callback is tagged with the predecessor's close/open boundary.
     # That minute's close is unavailable at the modeled order time.
-    opening = payload.available_at.replace(second=0, microsecond=0) + (delay + 1) * MINUTE
-    return opening if opening + MINUTE <= payload.session[1] else None
+    return next_intraday_open(payload.available_at, payload.session[1], delay)
 
 
 def _config(native: NativeConfig, packet: InputSlice, engine_start):
@@ -914,7 +914,7 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
     packet = preflight(native, bundle, sessions=sessions)
     costs = DatedCosts.load(
         cost_profile, native.contract, execution_days(native, packet), signal_frequency=native.signal_frequency,
-        minimum_order_size=native.minimum_order_size,
+        minimum_order_size=native.minimum_order_size, verified_sessions=packet.sessions,
     )
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision

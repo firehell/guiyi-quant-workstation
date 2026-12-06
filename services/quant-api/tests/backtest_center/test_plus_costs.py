@@ -540,17 +540,53 @@ def test_lc_full_window_terms_are_selected_only_for_minimum_size():
 
 
 def test_ps_full_window_admits_only_the_safe_opening_budget():
+    from datetime import datetime, time
+    from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES
+    from app.backtest_center.plus_inputs import Session, SHANGHAI, session_windows
+
+    def verified_sessions(windows):
+        return tuple(Session(day, datetime.combine(day, opening, SHANGHAI), datetime.combine(day, closing, SHANGHAI))
+                     for opening, closing in windows)
+
     contract = "PS2605"
     day = date(2025, 12, 29)
     terms = plus_costs.reviewed_cost_path(contract, minimum_order_size=True)
     assert plus_costs.reviewed_cost_path(contract) is None
     assert plus_costs.reviewed_cost_path("PS2601").name == "gfex-ps2601-20251106-20251210.json"
-    costs = plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="60m")
+
+    sessions = verified_sessions(session_windows(contract))
+    original = plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="60m")
+    with_sessions = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="60m", verified_sessions=sessions,
+    )
+    assert original.snapshot() == with_sessions.snapshot()
+    assert original.minimum_market_bounds[day] == (10, 1, 1000)
+    assert Decimal(original.rows[day]["max_order_quantity"]) == 50
+    assert "30m" not in PUBLISHED_FREQUENCIES
+
+    costs = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=sessions,
+    )
     assert costs.minimum_market_bounds[day] == (10, 1, 1000)
-    assert Decimal(costs.rows[day]["max_order_quantity"]) == 50
-    for frequency in ("15m", "30m"):
-        with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
-            plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency=frequency)
+    assert costs.snapshot()["opening_budget_by_day"][day.isoformat()] == {"slots": 5, "gross_daily_open_cap": 50}
+    assert costs.snapshot()["opening_budget_policy"] == plus_costs.PS_SAME_SESSION_OPENING_BUDGET
+
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="30m")
+    with pytest.raises(BacktestError, match="BACKTEST_SESSION_UNVERIFIED"):
+        plus_costs.DatedCosts.load(
+            terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=(),
+        )
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(
+            terms, contract, (day,), minimum_order_size=True, signal_frequency="15m", verified_sessions=sessions,
+        )
+
+    six_slot_sessions = verified_sessions(((time(9), time(10, 15)), (time(10, 30), time(11, 45)), (time(13, 30), time(14, 45))))
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(
+            terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=six_slot_sessions,
+        )
 
 
 def test_czce_paired_contract_day_caps_apply_to_dated_opening_size():

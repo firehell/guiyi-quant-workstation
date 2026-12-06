@@ -3,7 +3,7 @@
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -24,6 +24,27 @@ def intraday_endpoints(sessions: tuple[Session, ...], frequency: str) -> frozens
         ))
     except (AggregationError, ValueError) as exc:
         raise BacktestError("PLUS_SIGNAL_SESSION_UNVERIFIED") from exc
+
+
+INTRADAY_AVAILABILITY = timedelta(seconds=2)
+
+
+def next_intraday_open(available_at: datetime, session_end: datetime, delay: int = 0) -> datetime | None:
+    # Submission and matching callbacks must both fit before the signal session closes.
+    opening = available_at.replace(second=0, microsecond=0) + (delay + 1) * MINUTE
+    return opening if opening + MINUTE <= session_end else None
+
+
+def intraday_opening_slots(sessions: tuple[Session, ...], frequency: str) -> int:
+    # Zero is the earliest supported additional delay and gives the upper bound.
+    ordered = tuple(sorted(sessions, key=lambda session: session.start))
+    if not ordered:
+        raise BacktestError("BACKTEST_SESSION_UNVERIFIED")
+    endpoints = intraday_endpoints(ordered, frequency)
+    return sum(
+        next_intraday_open(end + INTRADAY_AVAILABILITY, session.end) is not None
+        for session in ordered for end in endpoints if session.start < end <= session.end
+    )
 
 
 PUBLISHED_FREQUENCIES = frozenset(("1d", "1w"))

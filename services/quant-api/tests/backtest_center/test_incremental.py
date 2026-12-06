@@ -19,7 +19,7 @@ NIGHT = datetime.fromisoformat("2026-01-09T21:00:00+08:00")
 
 def test_resume_requires_unchanged_market_costs_and_next_session():
     costs = SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {"margin": "0.15"}},
-                            minimum_market_bounds={FIRST: (5, 1, 60)})
+                            minimum_market_bounds={FIRST: (5, 1, 60)}, opening_budget=None)
     packet = SimpleNamespace(
         days={FIRST: None, NEXT: None}, prefix_by_day={FIRST: "stable", NEXT: "extended"},
         sessions=[SimpleNamespace(day=NEXT, start=NIGHT)],
@@ -47,6 +47,18 @@ def test_resume_requires_unchanged_market_costs_and_next_session():
         changed = {**source, "checkpoint": {**source["checkpoint"], field: "changed"}}
         with pytest.raises(BacktestError, match="BACKTEST_INCREMENTAL_PREFIX_CHANGED"):
             Continuation.verify(changed, packet, costs, identity)
+
+
+def test_resume_binds_scoped_opening_budget_through_settlement():
+    costs = SimpleNamespace(rows={FIRST: {"fee": "1"}, NEXT: {"fee": "1"}},
+                            margin_at_settlement={FIRST: {"margin": "0.15"}, NEXT: {"margin": "0.15"}},
+                            minimum_market_bounds={FIRST: (10, 1, 1000), NEXT: (10, 1, 1000)},
+                            opening_budget={FIRST: (5, 50), NEXT: (5, 50)})
+    prefix = cost_prefix(costs, FIRST)
+    costs.opening_budget[NEXT] = (5, 40)
+    assert cost_prefix(costs, FIRST) == prefix
+    costs.opening_budget[FIRST] = (5, 40)
+    assert cost_prefix(costs, FIRST) != prefix
 
 
 def test_worker_binds_opaque_state_to_local_key_source_snapshot_and_result(tmp_path):
@@ -81,7 +93,7 @@ def test_timeline_accepts_new_leg_but_rejects_a_revised_existing_prefix():
                                                       prefix_by_day={FIRST: "first", NEXT: "appended"},
                                                       sessions=[SimpleNamespace(day=NEXT, start=NIGHT)]),
                                costs=SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {}},
-                                                     minimum_market_bounds=None))
+                                                     minimum_market_bounds=None, opening_budget=None))
 
     old, new = leg(0, "FU2603", FIRST), leg(1, "FU2604", NEXT)
     rank1 = [{"trading_day": FIRST.isoformat(), "contract": old.contract},

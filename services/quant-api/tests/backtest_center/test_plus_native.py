@@ -334,7 +334,7 @@ def test_account_binary_tolerance_preserves_exact_fee_and_rejects_real_discrepan
 def test_pinned_offline_future_info_requires_a_verified_dated_profile(monkeypatch):
     monkeypatch.setenv("RQSDK_LICENSE", "placeholder-not-a-license")
     monkeypatch.setattr(native_plus, "preflight", lambda *_, **_options: SimpleNamespace(
-        days={JAN5: None},
+        days={JAN5: None}, sessions=(),
     ))
     config = {
         "strategy_id": "newow_trend", "formula_version": NEWOW_TREND_D1_PAGE_V2.trend_band_formula,
