@@ -20,6 +20,7 @@ from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .incremental import TIMELINE_VERSION
 from .plus_bundle_access import bundle_access
+from .plus_costs import MINIMUM_SIZE_EXECUTION_POLICY
 from .replay import chart_window, fill_roles, physical_scope, scoped_chart
 
 
@@ -180,14 +181,17 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
         if len(switches) != len(segments) - 1:
             raise ValueError
         mechanical = config.get("strategy_id") == "luyao_mechanical"
+        dated_minimum = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
+        valid_directions = {"LONG", "SHORT"} if mechanical else {"LONG"}
+
         def signed_lots(fill, *, closing):
-            if not mechanical:
+            if not mechanical and not dated_minimum:
                 return 1
             qty = fill["quantity"]
-            if type(qty) is not int or qty <= 0 or fill["direction"] not in {"LONG", "SHORT"}:
-                raise ValueError
-            long = fill["direction"] == "LONG"
-            if fill["side"] != ("BUY" if long != closing else "SELL"):
+            direction = fill["direction"]
+            long = direction == "LONG"
+            if (type(qty) is not int or qty <= 0 or direction not in valid_directions
+                    or fill["side"] != ("BUY" if long != closing else "SELL")):
                 raise ValueError
             return qty if long else -qty
 
