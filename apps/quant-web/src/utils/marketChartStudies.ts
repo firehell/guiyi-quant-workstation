@@ -52,6 +52,21 @@ export interface MarketChartStudyPoint {
   diagnostic: string | null
 }
 
+/** Only completed points shared by every requested study establish the displayed cutoff. */
+export function marketChartStudyCutoff(
+  bars: readonly BarData[], ids: readonly ChartStudyId[],
+  canonical: MarketChartStudyDisplay | null, completed: MarketChartStudyDisplay | null,
+): string | null {
+  if (!ids.length || (!canonical && !completed)) return null
+  for (let index = bars.length - 1; index >= 0; index--) {
+    const bar = bars[index]!
+    if (bar.confirmed !== false && ids.every(id => (
+      completed?.points[id]?.[bar.time] ?? canonical?.points[id]?.[bar.time]
+    )?.status === 'READY')) return bar.time
+  }
+  return null
+}
+
 export interface MarketChartStudyIssue {
   status: Extract<LayerStatus, 'catalog_mismatch' | 'invalid_source' | 'compute_error' | 'missing_input'>
   reason: string
@@ -307,6 +322,7 @@ function projectSegments(
   segments: readonly unknown[], bars: readonly BarData[], ids: readonly ChartStudyId[],
   output: MarketChartStudyDisplay, source: NonNullable<BarData['marketSource']>,
   expectedFeatures = output.features,
+  allowPartialPrefix = false,
 ): void {
   let offset = 0
   const seen = new Set<string>()
@@ -367,7 +383,7 @@ function projectSegments(
     })
     offset += times.length
   }
-  if (offset !== bars.length) rejectStudy('MARKET_CHART_STUDY_WINDOW_MISMATCH')
+  if (!allowPartialPrefix && offset !== bars.length) rejectStudy('MARKET_CHART_STUDY_WINDOW_MISMATCH')
 }
 
 /** Bind every projected value to the requested Canonical chart Bar and owner. */
@@ -395,7 +411,9 @@ export function projectMarketChartStudyTail(payload: unknown, demand: MarketChar
   const completedDisplay = emptyDisplay(ids, query.source_revision)
   const reason = body.tail_unavailable_reason
   if (reason != null && typeof reason !== 'string') rejectStudy('MARKET_CHART_STUDY_SOURCE_INVALID')
-  if (segments.length || reason == null) projectSegments(segments, completed, ids, completedDisplay, 'completed_live', display.features)
+  if (segments.length || reason == null) {
+    projectSegments(segments, completed, ids, completedDisplay, 'completed_live', display.features, reason === 'MARKET_CHART_STUDY_LIVE_GAP')
+  }
 
   let previewDisplay: MarketChartStudyPreview | null = null
   let issue: MarketChartStudyIssue | null = null

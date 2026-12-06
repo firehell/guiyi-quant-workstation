@@ -5,7 +5,7 @@ import { CHART_PROFILES, DISPLAY_CATALOG, type ChartProfileId } from '@guiyi/qua
 import JournalObservations from '@/pages/workstation/JournalObservations.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import PricePeriodPane from './PricePeriodPane.vue'
-import { capturedIndicatorLabels, captureObservationPane, fixedParameters, freezeObservation, type NewowObservationSource } from '@/utils/observationCapture'
+import { capturedIndicatorLabels, captureObservationPane, fixedParameters, freezeObservation, newowObservationSourceLabels, type NewowObservationSource } from '@/utils/observationCapture'
 import { formatBeijingInstant, marketFrequencyLabel } from '@/utils/marketDisplay'
 import { chartLayerStatusLabels } from '@/utils/chartLayerStatus'
 import { saveObservation } from '@/api/journalObservations'
@@ -543,7 +543,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', keys))
             <span>可见行情截至 {{ formatBeijingInstant(pane.window.to) }}</span>
             <span>图层：{{ labels.join('、') }}</span>
             <span>画线 {{ pane.drawings.length }} 条</span>
-            <span v-if="reference">{{ reference.kind === 'canonical_recompute' ? 'Canonical 历史复算' : '盘后归档' }} · 参考截至 {{ formatBeijingInstant(reference.cutoff) }} · 版本 {{ reference.revision.slice(0, 12) }}</span>
+            <span v-if="reference">{{ newowObservationSourceLabels[reference.kind] }} · 参考截至 {{ formatBeijingInstant(reference.cutoff) }} · 版本 {{ reference.revision.slice(0, 12) }}</span>
           </p>
         </div>
         <label

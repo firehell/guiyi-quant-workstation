@@ -106,17 +106,15 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 ## 按服务连续交接
 
 工作站始终按[发布规则](../AGENTS.md#工作站发布)交付整套应用并锁定全部组件版本。
-按服务与休市整组入口决定本机交接范围和时机。可盘中交接的应用更新只交接受影响的服务。
-该批涉及须休市的变更时，应用随休市窗口整组切换。
+本机交接以受影响服务为范围。可盘中交接的应用更新按自身服务合同切换。共享合同变更时，停止所有仍使用旧合同的受影响服务并确认退出，在适用窗口按依赖顺序启动新版。
 
 新增稳定目录 `~/Library/Application Support/GuiyiQuant/service-bindings.json` 是启用新拓扑后的唯一身份入口。
 每项固定 exact annotated tag、commit、发布根、代次、启用状态、合同内容指纹及实际 launchd label。
 共享 `run-local-service.sh` 只做稳定分派，业务 launcher 保留在各自发布树。普通发布不覆盖共享分派器。
-API/Web 配套影响；未知依赖按全服务受影响。v1 对共享合同只接受内容指纹相等，不能证明兼容时阻止混合版本。
-所有已启用服务都参加兼容检查，即使它们全部在本次受影响集合中，也不默许顺序制造未知混合版本。
+API/Web 配套影响。受影响范围按共享合同的实际使用者确定。现有连续交接入口会逐个预热和交接服务，因此只接受共享合同内容指纹相等。
 
-纯离线研究在隔离环境验证，无需停启运行服务。共享合同兼容的独立消费者改动使用下方 `--plan-release`，以计划中的受影响服务、预检与交接证明为准。
-共享合同不能与现有消费者并行时，使用[休市窗口整组发布](#休市窗口整组发布)的 `--plan-cohort`。
+纯离线研究在隔离环境验证。独立消费者改动可用下方 `--plan-release`。共享合同变更采用能够确认旧服务退出后再启动新版的流程。
+前序部署的 plan、日志和恢复入口继续按原合同读取。
 
 安装器的四个新入口在 legacy render/mutation 之前分派（计划文件需当前用户独占 0600）：
 
@@ -361,12 +359,12 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 
 仅当旧拓扑已经局部停用、schema仍0050且没有新registry/观察基线/owner/安装preimage时，`python -m app.runtime_bootstrap recover-readback --output <absolute-plan>`冻结有限恢复计划；`recover-legacy --plan <absolute-plan>`重新校验后恢复原loaded Web启用状态和原空闲日历服务，不kickstart。原未知journal按原字节保留，失败恢复attempt禁止盲重试；恢复终态通过后另生成新的拓扑计划。该入口不处理已经迁移、安装或候选发送过的未知结果。
 
-### 休市窗口整组发布
+### 既有整组部署的交接与恢复
 
 正式 v2.0.0 Tick Runtime 的一次性 Alert 退役由发布线的 exact same-Redis 控制器完成。
 已登记的旧拓扑按正式发布树的 `--retire-alert` 预检和恢复合同操作，保留旧游标和历史记录。
 
-当待发布共享合同改变、不能与旧消费者并行时，使用 `install-local-services.sh --plan-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>` 冻结整组计划，再用 `--apply-cohort-plan --plan <absolute-plan>` 单次执行。
+以下条件属于既有 `--plan-cohort`、`--apply-cohort-plan` 安装器及其已记录的历史部署和恢复材料。
 
 Market 跨 Redis 交接前，可在候选代码所在 macOS 宿主运行
 `install-local-services.sh --read-market-account-handover --trading-day YYYY-MM-DD --consumer tqkq`

@@ -24,11 +24,12 @@ EVIDENCE = "ReferenceTrading saved result"
 
 
 class Newow:
-    def __init__(self, sessions, *, receipt_only=False, formal=False):
+    def __init__(self, sessions, *, receipt_only=False, formal=False, develop=False):
         self.sessions = sessions
         self.reader = HistoricalReferenceQuery(sessions, market_scope=True)
         self.receipt_only = receipt_only
         self.formal = formal
+        self.develop = develop
 
     def capability(self, strategy):
         if self.receipt_only:
@@ -119,8 +120,9 @@ class Newow:
         current_status = current_diagnostic = None
         if self.formal:
             try:
-                result = latest_formal_reference(product, strategy.owner_key, frequency, session_factory=self.sessions)
-                current_status = "PUBLISHED" if result is not None else "NOT_PUBLISHED"
+                result = latest_formal_reference(product, strategy.owner_key, frequency,
+                                                 session_factory=self.sessions, develop=self.develop)
+                current_status = "PUBLISHED" if result and result.get('receipt') else "NOT_PUBLISHED"
             except (OSError, ValueError, SQLAlchemyError):
                 current_status = "UNAVAILABLE"
                 current_diagnostic = "MARKET_REFERENCE_CURRENT_UNAVAILABLE"

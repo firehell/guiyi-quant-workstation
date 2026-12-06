@@ -76,6 +76,19 @@
 .ws-system input[type="checkbox"] { accent-color: var(--gy-accent); }
 .ws-system .system-panel-heading, .system-evidence .system-panel-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .ws-system .system-panel-heading :is(h2, p), .system-evidence .system-panel-heading :is(h2, p) { margin: 0; }
+.ws-system .system-coverage-heading { scroll-margin-top: 16px; }
+.ws-system .system-count {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gy-link);
+  text-decoration: underline;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ws-system .system-count[aria-pressed="true"] { color: var(--gy-accent); }
 .ws-system .system-state {
   display: inline-block;
   padding: 2px 6px;

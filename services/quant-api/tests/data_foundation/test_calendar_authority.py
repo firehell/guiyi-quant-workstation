@@ -222,6 +222,49 @@ def test_current_day_uses_full_exchange_context_but_publishes_only_operational(d
     assert db.scalar(select(TradingCalendar).where(TradingCalendar.trade_date == following)).has_night_session is False
 
 
+def test_cffex_historical_bootstrap_uses_other_products_only_as_calendar_evidence(db, tmp_path):
+    import pandas as pd
+    from app.market_data.rqdata_adapter import RQDataClient
+
+    class Api:
+        @property
+        def futures(self):
+            return self
+
+        def all_instruments(self, **_kwargs):
+            return pd.DataFrame([
+                dict(underlying_symbol=symbol, exchange="CFFEX", order_book_id=symbol + "2612",
+                     listed_date=date(2026, 1, 1), de_listed_date=date(2026, 12, 31))
+                for symbol in ("IC", "IF", "IM")
+            ])
+
+        def get_trading_dates(self, **_kwargs):
+            return (DAY,)
+
+        def get_dominant(self, symbol, **_kwargs):
+            assert symbol in {"IC", "IM"}
+            return pd.Series([symbol + "2612"], index=pd.to_datetime([DAY]))
+
+        def get_trading_periods(self, contracts, **_kwargs):
+            assert set(contracts) == {"IC2612", "IF2612", "IM2612"}
+            return pd.DataFrame([
+                dict(order_book_id=contract, date=DAY, trading_hours="09:31-11:30,13:01-15:00")
+                for contract in contracts
+            ])
+
+    class Adapter:
+        def fetch_metadata(self, products, through, starts):
+            return client.metadata_snapshot(products, through, starts)
+
+    client = object.__new__(RQDataClient)
+    client.api = Api()
+    products = ("ic", "im")
+    MetadataSynchronizer(Adapter(), MarketCatalog(db, tmp_path)).synchronize(products, DAY)
+    calendar_row = db.scalar(select(TradingCalendar).where(TradingCalendar.trade_date == DAY))
+    assert calendar_row.exchange_code == "CFFEX" and not calendar_row.has_night_session
+    assert set(db.scalars(select(TradingSession.instrument_symbol))) == {"ic", "im"}
+
+
 def test_missing_exchange_context_remains_unknown():
     import pandas as pd
     from app.market_data.rqdata_adapter import RQDataClient

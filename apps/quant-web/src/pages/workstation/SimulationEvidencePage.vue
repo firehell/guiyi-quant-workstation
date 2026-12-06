@@ -40,13 +40,25 @@ watch(() => route.query, async (q, _, onCleanup) => {
   <main class="simulation-workspace">
     <RouterLink :to="{ name: 'simulations', query: { source: route.query.source === 'paper' ? 'paper' : undefined, account: native?.alias, view: 'evidence' } }">返回模拟交易中心</RouterLink>
     <h1>账户证据</h1>
+    <section v-if="native || paper" class="sim-context" aria-label="账户来源与快照">
+      <dl class="sim-snapshot">
+        <div><dt>账户来源</dt><dd>{{ native ? 'SimNow 柜台 · VeighNa CTP' : '苏冰共享 Paper · 本地独立账本' }}</dd></div>
+        <div><dt>{{ native ? '账户' : '模型 Run' }}</dt><dd>{{ native?.alias ?? paper?.run_id }}</dd></div>
+        <div><dt>{{ native ? '柜台采样时间' : '账本提交时间' }}</dt>
+          <dd><time :datetime="native?.sample.observed_at ?? paper?.observed_at">{{ formatBeijingInstant(native?.sample.observed_at ?? paper?.observed_at, true) }}</time></dd>
+        </div>
+        <div><dt>快照状态</dt><dd>历史留存原件</dd></div>
+      </dl>
+    </section>
     <section v-if="native" class="sim-panel">
       <h2>{{ native.alias }} · SimNow 完整采样</h2>
       <p>交易日 {{ native.sample.trading_day }} · 代次 {{ native.sample.generation }} · {{ formatBeijingInstant(native.sample.observed_at) }}</p>
       <p>权益 {{ native.sample.account.equity }} · 可用 {{ native.sample.account.available }} · 保证金 {{ native.sample.account.margin }}</p>
       <h3>持仓（{{ native.sample.positions.length }}）</h3>
+      <p v-if="!native.sample.positions.length">该次采样为空仓。<small> 快照 {{ formatBeijingInstant(native.sample.observed_at, true) }}</small></p>
       <p v-for="p in native.sample.positions" :key="p.id">{{ p.contract }} · {{ p.direction }} · {{ p.quantity }} 手</p>
       <h3>委托（{{ native.sample.orders.length }}）</h3>
+      <p v-if="!native.sample.orders.length">该次采样无柜台委托。<small> 快照 {{ formatBeijingInstant(native.sample.observed_at, true) }}</small></p>
       <p v-for="o in native.sample.orders" :key="o.id">{{ o.id }} · {{ o.contract }} · 已成交 {{ o.filled }} / {{ o.quantity }}</p>
       <h3>成交（{{ native.sample.fills.length }}）</h3>
       <p v-for="f in native.sample.fills" :key="f.id">{{ f.id }} · 原生委托 {{ f.order_id }} · {{ f.contract }} · {{ f.quantity }} 手 × {{ f.price }}</p>

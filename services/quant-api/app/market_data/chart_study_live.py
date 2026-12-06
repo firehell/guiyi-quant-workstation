@@ -258,13 +258,13 @@ def _verified_tail(
     if state.canonical_end != last.bar.bar_end:
         raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
     if state.phase == "CLOSED":
-        return (), None
+        return (), None, None
 
     activity = display.preview.activity if include_preview and display.preview is not None else None
     if activity is not None and activity.bar.bar_end <= last.bar.bar_end:
         activity = None
     if through is None and activity is None:
-        return (), None
+        return (), None, None
     day = state.trading_day
     if day is None or state.phase == "UNKNOWN":
         raise MarketDataError("MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE")
@@ -287,8 +287,6 @@ def _verified_tail(
         raise MarketDataError("MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE")
 
     bars = tuple(bar for bar in display.bars if through is not None and bar.bar_end <= through)
-    if through is not None and (not bars or bars[-1].bar_end != through or display.contract != contract):
-        raise MarketDataError("MARKET_CHART_STUDY_LIVE_GAP")
     if len(bars) > _MAX_LIVE_BARS:
         raise MarketDataError("MARKET_CHART_STUDY_LIVE_GAP")
     if activity is not None and bars and activity.bar.bar_end <= bars[-1].bar_end:
@@ -301,7 +299,7 @@ def _verified_tail(
             activity = None
     cutoff = activity.bar.bar_end if activity is not None else through
     if cutoff is None:
-        return (), None
+        return (), None, None
     upper = cutoff
     if activity is not None and scope.frequency is BarFrequency.W1:
         # The Market's weekly display activity can be dated at the current
@@ -311,17 +309,28 @@ def _verified_tail(
         symbol=scope.symbol, contract=contract, frequency=scope.frequency, trading_day=day,
         cutoff=upper, after=last.bar.bar_end, since=since,
     )
-    actual = tuple((bar.bar_end, bar.trading_day) for bar in bars)
+    completed_endpoints = tuple((bar.bar_end, bar.trading_day) for bar in bars)
+    # Keep only the prefix before the first disagreement. A later observed Bar
+    # cannot supply the missing input for EMA or any other anchored study.
+    prefix_length = 0
+    for scheduled, observed in zip(expected, completed_endpoints):
+        if scheduled != observed:
+            break
+        prefix_length += 1
+    prefix = tuple(OwnedChartBar(bar, contract, owner) for bar in bars[:prefix_length])
+    if prefix_length != len(bars) or (
+        through is not None and (not bars or bars[-1].bar_end != through)
+    ):
+        return prefix, None, "MARKET_CHART_STUDY_LIVE_GAP"
+    actual = completed_endpoints
     if activity is not None and scope.frequency is not BarFrequency.W1:
         actual += ((activity.bar.bar_end, activity.bar.trading_day),)
     if expected != actual:
-        # A stale or incomplete preview must not suppress a verified completed prefix.
-        if activity is None or expected[:len(bars)] != actual[:len(bars)]:
-            raise MarketDataError("MARKET_CHART_STUDY_LIVE_GAP")
-        activity = None
-    return tuple(OwnedChartBar(bar, contract, owner) for bar in bars), (
+        # An active-only mismatch is not evidence of a missing completed Bar.
+        return prefix, None, "MARKET_CHART_STUDY_LIVE_GAP" if activity is None else None
+    return prefix, (
         (activity, OwnedChartBar(activity.bar, contract, owner)) if activity is not None else None
-    )
+    ), None
 
 
 def _project_classic_pattern_tail(
@@ -381,7 +390,7 @@ def project_chart_study_tail(
         )
     response = dict(**chart_scope(scope, canonical_end), source_revision=revision, unavailable_reason=None)
     try:
-        rows, activity = _verified_tail(market, scope, display, seed, through, include_preview, now)
+        rows, activity, reason = _verified_tail(market, scope, display, seed, through, include_preview, now)
     except MarketDataError as exc:
         if exc.code == "MARKET_CHART_STUDY_WINDOW_MISMATCH":
             raise
@@ -391,7 +400,7 @@ def project_chart_study_tail(
     if not rows and activity is None:
         return MarketChartStudyDisplayOut(
             **response, segments=[],
-            tail_unavailable_reason="MARKET_CHART_STUDY_PREVIEW_UNAVAILABLE" if include_preview else None,
+            tail_unavailable_reason=reason or ("MARKET_CHART_STUDY_PREVIEW_UNAVAILABLE" if include_preview else None),
         )
 
     requests = tuple(FeatureRequest(study) for study in studies)
@@ -434,5 +443,7 @@ def project_chart_study_tail(
             )
     return MarketChartStudyDisplayOut(
         **response, segments=_segments(finished, studies), preview=preview,
-        tail_unavailable_reason="MARKET_CHART_STUDY_PREVIEW_UNAVAILABLE" if include_preview and preview is None else None,
+        tail_unavailable_reason=reason or (
+            "MARKET_CHART_STUDY_PREVIEW_UNAVAILABLE" if include_preview and preview is None else None
+        ),
     )

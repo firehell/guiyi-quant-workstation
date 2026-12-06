@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readFillInbox, type CalendarSource, type FillInbox } from '@/api/tradeJournal'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -7,8 +7,8 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 const props = defineProps<{ day: string }>()
 const route = useRoute()
 const router = useRouter()
-const source = ref<CalendarSource>('SUBING_PAPER')
-const scope = ref('')
+const source = computed<CalendarSource>(() => route.query.fillSource === 'SIMNOW' ? 'SIMNOW' : 'SUBING_PAPER')
+const scope = computed(() => typeof route.query.fillScope === 'string' ? route.query.fillScope : '')
 const response = shallowRef<FillInbox>()
 const loading = ref(false)
 const message = ref('')
@@ -35,6 +35,9 @@ watch([() => props.day, source, scope, retry], async (_, __, cleanup) => {
     if (!abort.signal.aborted) loading.value = false
   }
 }, { immediate: true })
+function selectSource(value: CalendarSource, account?: string) {
+  void router.push({ query: { ...route.query, fillSource: value === 'SIMNOW' ? value : undefined, fillScope: account } })
+}
 function archive(fill: FillInbox['items'][number]) {
   void router.push({ query: { ...route.query, archiveSource: source.value, archiveScope: response.value?.scope,
     archiveId: fill.native_id, archiveContract: fill.contract, archiveDirection: fill.direction } })
@@ -44,8 +47,8 @@ function archive(fill: FillInbox['items'][number]) {
 <template>
   <div class="inbox">
     <div class="controls">
-      <label>来源 <select v-model="source" @change="scope = ''"><option value="SUBING_PAPER">苏冰共享 Paper</option><option value="SIMNOW">SimNow</option></select></label>
-      <label v-if="response?.scopes.length">账户 <select :value="response?.scope ?? ''" @change="scope = ($event.target as HTMLSelectElement).value">
+      <label>来源 <select :value="source" @change="selectSource(($event.target as HTMLSelectElement).value as CalendarSource)"><option value="SUBING_PAPER">苏冰共享 Paper</option><option value="SIMNOW">SimNow</option></select></label>
+      <label v-if="response?.scopes.length">账户 <select :value="response?.scope ?? ''" @change="selectSource(source, ($event.target as HTMLSelectElement).value)">
         <option v-if="!response.scope" value="">请选择</option><option v-for="id in response.scopes" :key="id" :value="id">{{ id }}</option>
       </select></label>
       <small>实盘待接入</small>

@@ -7,12 +7,18 @@ import { detailChartTime, type DetailChartSession, type ManualChartLevel } from 
 import { freeChartStudyPeriod, isFreeChartStudy } from './marketChartStudies.ts'
 
 export interface NewowObservationSource {
-  kind: 'canonical_recompute' | 'formal_archive'
+  kind: 'canonical_recompute' | 'formal_archive' | 'develop_saved_reference'
   trading_day: string
   cutoff: string
   revision: string
   receipt?: string | null
   market_input_sha256?: string
+}
+
+export const newowObservationSourceLabels: Record<NewowObservationSource['kind'], string> = {
+  canonical_recompute: 'Canonical 历史复算',
+  formal_archive: '盘后归档',
+  develop_saved_reference: 'Develop 已保存历史参考',
 }
 
 export function captureObservationPane(session: DetailChartSession, identity: MarketDetailIdentity,
@@ -104,7 +110,7 @@ export async function freezeObservation(product: string, captured: PaneCapture[]
     const x = (i % cols) * width, y = Math.floor(i / cols) * height
     ctx.fillStyle = '#dee8f5'; ctx.font = '16px sans-serif'
     const source = pane.source.newow as NewowObservationSource | undefined
-    const sourceLabel = source ? [source.kind === 'canonical_recompute' ? 'Canonical 历史复算' : '盘后归档',
+    const sourceLabel = source ? [newowObservationSourceLabels[source.kind],
       source.trading_day, source.revision.slice(0, 12)].join(' · ') : ''
     ctx.fillText([product.toUpperCase(), pane.physical_contract, pane.frequency, pane.source.view, pane.source.strategy, sourceLabel].filter(Boolean).join(' · '), x + 8, y + 18)
     ctx.font = '12px sans-serif'

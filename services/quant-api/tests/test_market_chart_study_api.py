@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -145,6 +146,7 @@ def test_chart_study_timeout_does_not_wait_for_the_compute_worker(client, monkey
 
     monkeypatch.setattr(market, "build_market_data_service", lambda *args, **kwargs: Historical())
     monkeypatch.setattr(market, "_CHART_STUDY_BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(market, "_CHART_STUDY_QUEUE_SECONDS", 0.1)
     monkeypatch.setattr(REGISTRY, "calculate", blocked_calculation)
     try:
         response = client.get(PATH, params=PARAMS)
@@ -156,6 +158,47 @@ def test_chart_study_timeout_does_not_wait_for_the_compute_worker(client, monkey
         assert retry.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
         release.set()
+
+
+def test_chart_study_waits_for_the_window_already_in_progress(client, monkeypatch):
+    entered, release = Event(), Event()
+    starts = []
+
+    class Historical:
+        def query_page_inclusive(self, request):
+            starts.append(request.frequency.value)
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(3)
+            bar = CanonicalBar(END, END.date(), *(Decimal(100),) * 4, Decimal(1), None, None)
+            return MarketSeriesPageResult({}, (bar,), (END, END), False, None, ())
+
+    admitted = Event()
+    gate = market._CHART_STUDY_GATE
+
+    class ObservedGate:
+        def acquire(self, *, blocking):
+            admitted.set()
+            return gate.acquire(blocking=blocking)
+
+        def release(self):
+            gate.release()
+
+    monkeypatch.setattr(market, "build_market_data_service", lambda *args, **kwargs: Historical())
+    monkeypatch.setattr(market, "_CHART_STUDY_GATE", ObservedGate())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(client.get, PATH, params=PARAMS)
+        try:
+            assert entered.wait(2)
+            admitted.clear()
+            second = pool.submit(client.get, PATH, params={**PARAMS, "frequency": "1w"})
+            assert admitted.wait(2)
+            assert starts == ["1d"]
+        finally:
+            release.set()
+        assert first.result(timeout=3).status_code == 200
+        assert second.result(timeout=3).status_code == 200
+    assert starts == ["1d", "1d", "1w", "1w"]
 
 
 def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_owner(client, monkeypatch):
@@ -172,13 +215,15 @@ def test_chart_study_rejects_invalid_requests_or_busy_and_never_reads_synthetic_
     assert response.status_code == 200
     assert response.json()["unavailable_reason"] == "PHYSICAL_OWNER_REQUIRED"
     assert response.json()["segments"] == []
-    assert market._CHART_STUDY_GATE.acquire(blocking=False)
+    for _ in range(market._CHART_STUDY_ADMISSION_LIMIT):
+        assert market._CHART_STUDY_GATE.acquire(blocking=False)
     try:
         response = client.get(PATH, params=PARAMS)
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "MARKET_CHART_STUDY_BUSY"
     finally:
-        market._CHART_STUDY_GATE.release()
+        for _ in range(market._CHART_STUDY_ADMISSION_LIMIT):
+            market._CHART_STUDY_GATE.release()
 
 
 @pytest.mark.parametrize("profile", [None, "newow", "htdy", "subing"])
@@ -202,7 +247,7 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     contract = "RB2605"
     bars = tuple(
         CanonicalBar(start + index * minute, day, close, close + 4, close - 3, close, Decimal(1), None, None)
-        for index in range(30)
+        for index in range(32)
         for close in (Decimal(100 + index),)
     )
     history, completed, preview_bar = bars[:28], bars[28], bars[29]
@@ -213,6 +258,7 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     rank = DominantContractSegmentSummary("rb", contract, day, day)
     state = MarketReadState("rb", "contract", "1m", True, "TRADING", day, True, True, contract, canonical_end, {})
     activity = MarketActivity(contract, "test-generation", preview_bar, now, now)
+    observed = (completed,)
 
     class Historical:
         def __init__(self, session):
@@ -238,7 +284,7 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
 
     class DisplayReader:
         def display_snapshot(self, _query, _end, _as_of):
-            return MarketDisplaySnapshot(state, "realtime", day, contract, (completed,), MarketPreview(activity=activity))
+            return MarketDisplaySnapshot(state, "realtime", day, contract, observed, MarketPreview(activity=activity))
 
     monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
     monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
@@ -277,6 +323,31 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     revised = changed["preview"]["segment"]["features"]
     assert revised[-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(activity.bar.high) * 1.002)
     assert revised[-1] == active["features"][-1]
+
+    later, next_preview = bars[30:]
+    now = later.bar_end + timedelta(seconds=20)
+    client.app.state.display_as_of = now
+    activity = replace(activity, bar=next_preview, observed_at=now, received_at=now)
+    params["completed_through"] = later.bar_end.isoformat()
+    observed = (completed, later)
+    gap = client.get(TAIL_PATH, params=params)
+    assert gap.status_code == 200, gap.json()
+    assert gap.json()["segments"] == tail["segments"]
+    assert gap.json()["preview"] is None
+    assert gap.json()["tail_unavailable_reason"] == "MARKET_CHART_STUDY_LIVE_GAP"
+
+    observed = (later,)
+    opening_gap = client.get(TAIL_PATH, params=params).json()
+    assert opening_gap["tail_unavailable_reason"] == "MARKET_CHART_STUDY_LIVE_GAP"
+    assert opening_gap["segments"] == []
+
+    observed = (completed, preview_bar, later)
+    recovered = client.get(TAIL_PATH, params=params).json()
+    assert recovered["tail_unavailable_reason"] is None
+    assert [bar["bar_end"] for bar in recovered["segments"][0]["bars"]] == [
+        bar.bar_end.isoformat().replace("+00:00", "Z") for bar in observed
+    ]
+    assert recovered["preview"]["segment"]["bars"][0]["source"] == "active_preview"
 
 
 def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview(client, monkeypatch, tmp_path):

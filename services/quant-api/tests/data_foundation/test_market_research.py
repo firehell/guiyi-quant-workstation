@@ -4,8 +4,10 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
+import pytest
+
 from app.market_data.domain import CanonicalBar, MarketSeriesPageResult
-from app.market_data.market_data_service import DominantContractSummary
+from app.market_data.market_data_service import DominantContractSummary, MarketDataError
 from app.market_data.market_research_service import MarketResearchService, ResearchSeriesIdentity
 from app.market_data.research_metrics import calculate_research_metrics
 
@@ -139,6 +141,47 @@ def test_product_snapshot_preserves_identity_and_uses_market_data_service_only()
     assert snapshot.sector == "black"
     assert snapshot.as_of == date(2025, 1, 30)
     assert len(snapshot.recent_daily) == 30
+
+
+@pytest.mark.parametrize("failure", ["PRICE_UNAVAILABLE", "SOURCE_QUALITY_CLASSIFICATION_UNSUPPORTED"])
+def test_home_quality_read_restarts_metrics_after_verified_interruption(monkeypatch, failure) -> None:
+    from app.market_data import market_research_service
+    from app.market_data.source_quality import NonpositiveCloseFact
+
+    class InterruptedReader(_FakeMarketDataService):
+        def query_page(self, request):
+            if request.limit != 1:
+                raise MarketDataError(failure)
+            return replace(super().query_page(request), bars=self.daily[-1:])
+
+        def query_physical_daily_quality_union_as_of(self, *, symbol, contract, trading_day, limit):
+            assert (symbol, contract, trading_day, limit) == ("jm", "JM2509", self.daily[-1].trading_day, 300)
+            bar = self.daily[9]
+            gap = NonpositiveCloseFact(
+                bar_end=bar.bar_end, trading_day=bar.trading_day,
+                open=Decimal("0"), high=Decimal("0"), low=Decimal("0"), close=Decimal("0"),
+                volume=Decimal("0"), turnover=Decimal("0"), open_interest=Decimal("0"),
+                request_sha256="a" * 64, response_sha256="b" * 64, observed_at=bar.bar_end,
+            )
+            return self.daily[:9] + self.daily[10:], (gap,)
+
+    reader = InterruptedReader()
+    monkeypatch.setattr(market_research_service, "query_weekly_through_target",
+                        lambda *args, **kwargs: ((), (), ("weekly_history_unavailable",)))
+    identity = ResearchSeriesIdentity("jm", "contract", "JM2509")
+    service = MarketResearchService(reader)
+
+    with pytest.raises(MarketDataError, match=failure):
+        service.product_snapshot(identity)
+
+    snapshot = service.product_snapshot(identity, home_display=True)
+    assert snapshot.as_of == reader.daily[-1].trading_day
+    assert snapshot.recent_daily == reader.daily[10:]
+    assert snapshot.metrics == calculate_research_metrics(reader.daily[10:], ())
+    assert snapshot.metrics.daily_trend == "unavailable"
+    assert snapshot.quality_reasons == (
+        "weekly_history_unavailable", "daily_price_interrupted", "daily_rewarming",
+    )
 
 
 def test_physical_scan_cannot_observe_a_newer_week_than_its_daily_close() -> None:

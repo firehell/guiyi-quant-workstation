@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { detailBar, installDetailFakeWebSocket, mockMarketDetail, navigateClient } from './market-detail.helpers.mjs'
+import { detailBar, installDetailFakeWebSocket, mockMarketDetail, mountLayerDiagnostics, navigateClient } from './market-detail.helpers.mjs'
 
 const chartUrl = (contract = '', frequency = '15m') => '/market/chart?symbol=jm&view=free&frequency=' + frequency
   + (contract ? '&series_kind=contract&contract=' + contract : '&series_kind=actual_dominant')
@@ -32,6 +32,7 @@ test('price, preview, volume and MACD diagnostics follow their own plotted input
   await waitForSocket(page, 1)
   await send(page, 0, [snapshot('JM2601', [live])])
   await expect(candles(page)).toHaveAttribute('data-kline-end', live.bar_end)
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   const rows = diagnostics.locator('.chart-layer-diagnostics__row')
@@ -160,6 +161,7 @@ test('native price, volume and THS write failures clear diagnostics and recover 
     }
   }, chartModule)
 
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   const rows = diagnostics.locator('.chart-layer-diagnostics__row')
@@ -298,6 +300,7 @@ test('indicator request failure leaves the base candles updating', async ({ page
   await expect(candles(page)).toHaveAttribute('data-kline-count', '3')
   await expect(candles(page)).toHaveAttribute('data-kline-close', '130')
   await expect(page.getByTestId('dynamic-range-status')).toContainText('指标计算不可用')
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   await expect(diagnostics.getByText('dynamic_range · 计算错误', { exact: true })).toHaveCount(1)
@@ -325,6 +328,7 @@ test('dynamic range readers display a verified prefix and never extend it with l
   const hint = page.getByTestId('dynamic-range-status')
   await button.click()
   await expect(hint).toContainText('历史前缀来源已变化')
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   const rows = diagnostics.locator('.chart-layer-diagnostics__row')

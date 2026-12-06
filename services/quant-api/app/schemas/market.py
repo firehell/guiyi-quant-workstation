@@ -245,6 +245,7 @@ class ProductResearchResponse(BaseModel):
     hourly_trend: Literal["up", "down", "neutral", "unavailable"] | None = None
     hourly_trading_day: date | None = None
     hourly_bar_end: datetime | None = None
+    quality_reasons: tuple[str, ...] = ()
     recent_daily: list[MarketBarOut]
 
 

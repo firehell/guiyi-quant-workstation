@@ -9,7 +9,7 @@ import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
-import { componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { componentRows, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, liveCoverageLocation, needsAttention } from '@/utils/workstationHealth'
 import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
@@ -40,6 +40,9 @@ const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const services = computed(() => serviceProgress(health.value))
 const coverage = computed(() => coverageProgress(health.value))
+const coverageIssues = computed(() => liveCoverageBreakdown(live.value?.coverage))
+const coverageReadCurrent = computed(() => !!live.value?.coverage && !live.value.error_type
+  && ['ok', 'degraded'].includes(live.value.status))
 const marketRows = computed(() => {
   const priority: Record<string, number> = { lagging: 0, pending: 1, unverified: 2, ok: 3, not_due: 4 }
   return Object.entries(live.value?.coverage ?? {}).sort(([a, left], [b, right]) =>
@@ -146,7 +149,7 @@ interface Issue {
   gaps?: MarketGap[]
 }
 
-const marketGaps = computed(() => marketRows.value.filter(row => row.fact.state === 'lagging')
+const marketGaps = computed(() => marketRows.value.filter(row => liveCoverageIssue(row.fact) === 'gap')
   .sort((left, right) => (instant(left.fact.first_missing_bar_end) || Infinity)
     - (instant(right.fact.first_missing_bar_end) || Infinity) || left.product.localeCompare(right.product))
   .map(({ product, fact, to }) => ({
@@ -171,7 +174,7 @@ const issues = computed<Issue[]>(() => {
       id: 'market-coverage-gap',
       title: '行情完成分钟缺口',
       detail: `影响 ${gaps.length} 个品种${first ? ' · 最早首缺 ' + minuteStamp(first) : ''}`,
-      to: '/system#quality',
+      to: liveCoverageLocation('gap'),
       fields: [
         ['行情心跳', time(live.value?.last_heartbeat_at)],
         ['最新端点已到', `${caughtUp} / ${gaps.length} 个受影响品种`],
@@ -288,7 +291,11 @@ function refresh() {
         </div>
         <div class="op-card op-metric"><span><UiIcon name="chart" :size="16" /> 完成分钟覆盖</span>
           <strong class="op-num">{{ coverage.due ? coverage.complete : '—' }}<small v-if="coverage.due"> / {{ coverage.due }} 品种</small></strong>
-          <small>{{ coverage.notDue ? '当前未到应收分钟' : coverage.due ? '按各品种应到端点核对' : '覆盖待核验' }}<template v-if="coverage.due && coverage.unknown"> · {{ coverage.unknown }} 项待核验</template></small>
+          <small>{{ coverage.notDue ? '当前未到应收分钟' : coverage.due ? '按各品种应到端点核对' : '覆盖待核验' }}</small>
+          <div v-if="coverageReadCurrent" class="op-toggle" aria-label="按问题筛选分钟覆盖">
+            <RouterLink :to="liveCoverageLocation('gap')">{{ coverageIssues.gap }} 个分钟缺口</RouterLink>
+            <RouterLink :to="liveCoverageLocation('unverified')">{{ coverageIssues.unverified }} 个覆盖待核验</RouterLink>
+          </div>
         </div>
         <div class="op-card op-metric"><span><UiIcon name="history" :size="16" /> 最近成功归档</span>
           <strong class="op-num">{{ archive?.last_successful_trading_day ?? '—' }}</strong>

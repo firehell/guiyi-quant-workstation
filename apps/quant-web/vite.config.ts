@@ -10,9 +10,8 @@ import { previewInstant } from './src/utils/candidatePreviewInstant.ts'
 
 // https://vite.dev/config/
 export default defineConfig(({ mode, command }) => {
-  const apiProxyTarget = mode === 'develop' ? 'http://127.0.0.1:8002' : process.env.VITE_PROXY_API_TARGET || 'http://127.0.0.1:8000'
-  const wsProxyTarget = mode === 'develop' ? 'ws://127.0.0.1:8002' : process.env.VITE_PROXY_WS_TARGET || apiProxyTarget.replace(/^http/, 'ws')
-  const strategyProxyTarget = mode === 'develop' ? process.env.VITE_STRATEGY_API_TARGET : undefined
+  const apiProxyTarget = process.env.VITE_PROXY_API_TARGET || 'http://127.0.0.1:8000'
+  const wsProxyTarget = process.env.VITE_PROXY_WS_TARGET || apiProxyTarget.replace(/^http/, 'ws')
   const candidate = mode === 'candidate-preview'
   const cutoff = process.env.GUIYI_PREVIEW_AS_OF || ''
   const defaultWeekly = candidate && process.env.GUIYI_PREVIEW_DEFAULT_WEEKLY === '1'
@@ -26,6 +25,7 @@ export default defineConfig(({ mode, command }) => {
     throw new Error('PREVIEW_CANDIDATE_ORIGIN_INVALID')
   }
   const useLocalMarket = mode === 'develop' && command === 'serve'
+  const root = fileURLToPath(new URL('../../', import.meta.url))
   const codeSha = candidate ? execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)), encoding: 'utf8',
   }).trim() : ''
@@ -34,7 +34,7 @@ export default defineConfig(({ mode, command }) => {
     envDir: fileURLToPath(new URL('../../', import.meta.url)),
     plugins: [
       vue(),
-      ...(useLocalMarket ? [marketDevelop(fileURLToPath(new URL('../../', import.meta.url)))] : []),
+      ...(useLocalMarket ? [marketDevelop(root)] : []),
       ...(candidate ? [candidatePreviewPlugin(candidateOrigin)] : []),
     ],
     define: {
@@ -79,15 +79,10 @@ export default defineConfig(({ mode, command }) => {
       },
     },
     server: {
-      host: candidate ? '127.0.0.1' : '0.0.0.0',
-      port: candidate ? candidatePreviewWebPort(candidateOrigin) : 5173,
-      strictPort: candidate,
-      proxy: candidate ? candidatePreviewProxy(candidateOrigin) : {
-        ...(strategyProxyTarget ? {
-          '^/api/v1/strategies(?:[/?]|$)': { target: strategyProxyTarget, changeOrigin: true },
-          '^/api/v1/reference-trading/newow/trade-endpoint(?:[?]|$)': { target: strategyProxyTarget, changeOrigin: true },
-          '^/api/v1/reference-trading/streams(?:/[^/?]+/(?:trades|signals|summary))?(?:[?]|$)': { target: strategyProxyTarget, changeOrigin: true },
-        } : {}),
+      host: '127.0.0.1',
+      port: candidate ? candidatePreviewWebPort(candidateOrigin) : 5175,
+      strictPort: true,
+      proxy: candidate ? candidatePreviewProxy(candidateOrigin) : useLocalMarket ? {} : {
         '/api': {
           target: apiProxyTarget,
           changeOrigin: true,

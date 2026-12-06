@@ -58,8 +58,14 @@ for (const [width, height] of [[1366, 768], [1440, 900], [1920, 1080]]) {
     await expect(sections.getByRole('link', { name: '数据资产' })).toHaveAttribute('aria-current', 'page')
     await expect(system.getByText('品种目录读取失败', { exact: true })).toBeVisible()
     await sections.getByRole('link', { name: '版本管理' }).click()
+    await expect(system.getByRole('heading', { name: '当前 Web 构建' })).toBeVisible()
+    await expect(system.getByRole('heading', { name: '当前连接的 API' })).toBeVisible()
+    await expect(system.getByRole('heading', { name: 'Runtime 部署' })).toBeVisible()
     await expect(system.locator('#versions').getByText('fixture-api', { exact: true })).toBeVisible()
     await expect(system.getByText('fixture-strategy')).toBeVisible()
+    await sections.getByRole('link', { name: '日志审计' }).click()
+    await expect(system.getByText('页面尚未接入')).toBeVisible()
+    await expect(system.getByText('服务原始日志、操作审计、备份与恢复记录')).toBeVisible()
     await sections.getByRole('link', { name: '系统服务' }).click()
     await system.getByLabel('Quant API 部署身份与诊断').click()
     await expect(system.getByText('fixture-sha')).toBeVisible()
@@ -228,9 +234,9 @@ test('system follows a contract from the directory through a historical gap and 
   await page.getByRole('link', { name: '查看该合约历史覆盖' }).click()
   await page.getByRole('button', { name: '2026-11-27 1m 缺失' }).click()
   await expect(page.getByText('首缺端点 2026-11-26 21:02')).toBeVisible()
-  await page.getByRole('link', { name: '查看人工维护记录' }).click()
-  await expect(page.getByText('该合约与月份暂无可关联凭证')).toBeVisible()
-  await page.getByRole('link', { name: '返回历史覆盖' }).click()
+  await expect(page.getByText('查看应有与实有端点')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '查看人工维护记录' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '历史质量', exact: true })).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('button', { name: '2026-11-27 1m 缺失' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByLabel('交易月份', { exact: true })).toHaveValue('2026-11')
@@ -241,7 +247,6 @@ test('system follows a live gap through historical evidence and the archive read
   const latest = '2026-11-27T13:08:00Z'
   const expected = '2026-11-27T13:10:00Z'
   const tradingDay = '2026-11-30'
-  let windowReads = 0
   await page.setViewportSize({ width: 390, height: 844 })
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: expected, components: {
@@ -250,23 +255,24 @@ test('system follows a live gap through historical evidence and the archive read
           last_observed_bar_end: latest, first_missing_bar_end: endpoint,
           sessions: [{ start: '2026-11-27T13:00:00Z', end: '2026-11-27T15:00:00Z' }] },
         rb: { state: 'ok', trading_day: tradingDay, contract: 'RB2701', last_observed_bar_end: latest },
+        cu: { state: 'unverified', trading_day: tradingDay, contract: 'CU2701' },
       } },
       after_market: { status: 'ok', run_state: 'completed', last_successful_trading_day: tradingDay,
         last_run: { trading_day: tradingDay, status: 'passed', products: ['jm'], attempts: 2 } },
     },
   } }))
-  await page.route(/\/api\/v1\/market\/contract-hour-coverage\?/, route => {
+  await page.route(/\/api\/v1\/market\/data-system\/coverage\?/, route => {
     const params = new URL(route.request().url()).searchParams
     expect(route.request().method()).toBe('GET')
     expect(params.get('symbol')).toBe('jm')
     expect(params.get('contract')).toBe('JM2701')
-    expect(params.get('trading_day')).toBe(tradingDay)
-    expect(params.get('endpoint')).toBe(endpoint)
-    expect(params.get('endpoint_kind')).toBe('minute')
-    windowReads += 1
+    expect(params.get('month')).toBe('2026-11')
+    const cells = Object.fromEntries(['1m', '5m', '15m', '30m', '60m', '1d', '1w'].map(frequency => [
+      frequency, frequency === '1m' ? { state: 'complete', expected: [endpoint], verified: [endpoint] }
+        : { state: 'not_applicable', expected: [], verified: [] },
+    ]))
     return route.fulfill({ json: {
-      contract: 'JM2701', end: '2026-11-27T14:00:00Z', partition_available: true,
-      expected: [endpoint], verified: [endpoint], missing: [], first_missing: null, window_input_sha256: 'a'.repeat(64),
+      contract: 'JM2701', as_of: expected, partitions: {}, days: [{ day: tradingDay, cells }],
     } })
   })
   await page.goto('/system#quality')
@@ -275,8 +281,13 @@ test('system follows a live gap through historical evidence and the archive read
   await expect(row.getByText('2026-11-27 21:10')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:08')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:01')).toBeVisible()
-  await page.getByRole('checkbox', { name: '只看需核对' }).check()
+  await page.getByRole('button', { name: '筛选 1 个覆盖待核验品种' }).click()
+  await expect(table.getByRole('row', { name: /CU2701/ })).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await page.getByRole('button', { name: '筛选 1 个缺口品种' }).click()
+  await expect(page.getByRole('combobox', { name: '覆盖筛选' })).toHaveValue('gap')
   await expect(table.getByRole('row', { name: /RB2701/ })).toHaveCount(0)
+  await page.getByRole('searchbox', { name: '筛选品种或合约' }).fill('JM2701')
   const opener = row.getByRole('button', { name: '查看 JM 覆盖证据' })
   await opener.click()
   const drawer = page.getByRole('dialog', { name: 'JM 覆盖证据' })
@@ -288,24 +299,19 @@ test('system follows a live gap through historical evidence and the archive read
 
   await opener.click()
   await drawer.getByRole('link', { name: '核对历史窗口' }).click()
-  await expect(page.getByText(/Canonical 1m.*已核验 1 \/ 1/)).toBeVisible()
-  await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2701')
-  await page.getByRole('button', { name: '查询分钟覆盖' }).click()
-  await expect.poll(() => windowReads).toBe(2)
-  await page.getByLabel('物理合约', { exact: true }).fill('JM2705')
-  await page.getByRole('button', { name: '刷新读回' }).click()
-  await expect.poll(() => windowReads).toBe(3)
-  await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2705')
-  await expect(page.getByText(/JM2701.*Canonical 1m/)).toBeVisible()
+  const cell = page.getByRole('button', { name: tradingDay + ' 1m 已核验' })
+  await expect(cell).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('heading', { name: '60 分钟窗口核对' })).toHaveCount(0)
   await opener.click()
   await drawer.getByRole('link', { name: '查看维护任务' }).click()
   await expect(page.getByRole('heading', { name: '待核对端点' })).toBeVisible()
   await expect(page.getByText(/任务范围包含该品种和交易日.*端点覆盖以历史窗口核对为准/)).toBeVisible()
   await expect(page.getByText(tradingDay + ' · 通过')).toBeVisible()
   await page.getByRole('link', { name: '返回历史窗口核对' }).click()
-  await expect(page.getByText(/Canonical 1m.*已核验 1 \/ 1/)).toBeVisible()
+  await expect(cell).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('combobox', { name: '覆盖筛选' })).toHaveValue('gap')
+  await expect(page.getByRole('searchbox', { name: '筛选品种或合约' })).toHaveValue('JM2701')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  expect(windowReads).toBe(4)
 })
 
 test('system labels stale live coverage and gaps without a verified contract or trading day', async ({ page }) => {
@@ -326,7 +332,8 @@ test('system labels stale live coverage and gaps without a verified contract or 
   const refresh = page.getByRole('button', { name: '刷新读回' })
   await expect(page.getByText(/盘中行情心跳已过期.*最近心跳.*2026-12-02 21:01/)).toBeVisible()
   await expect(metrics.filter({ hasText: '盘中覆盖状态' })).toContainText('待核验')
-  await expect(metrics.filter({ hasText: '需核对品种' }).locator('strong')).toHaveText('—')
+  await expect(metrics.filter({ hasText: '缺口品种' }).locator('strong')).toHaveText('—')
+  await expect(metrics.filter({ hasText: '覆盖待核验' }).locator('strong')).toHaveText('—')
   await expect(table.getByRole('columnheader', { name: '上次报告覆盖' })).toBeVisible()
   await expect(row.getByText('正常')).toHaveAttribute('data-tone', 'neutral')
 
@@ -447,6 +454,11 @@ test('operations keeps verified coverage and task links when other sources fail'
   await page.goto('/workstation')
   await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
   await expect(page.getByLabel('运行读回摘要')).toContainText('0 / 2 品种')
+  await expect(page.getByRole('link', { name: '2 个分钟缺口' })).toHaveAttribute('href', '/system?live_coverage=gap#quality')
+  await page.getByRole('link', { name: '1 个覆盖待核验' }).click()
+  await expect(page.getByRole('table', { name: '盘中覆盖' }).getByRole('row', { name: /CU2701/ })).toBeVisible()
+  await expect(page.getByRole('table', { name: '盘中覆盖' }).getByRole('row', { name: /JM2701/ })).toHaveCount(0)
+  await page.goBack()
   await expect(page.locator('.op-strip .missing')).toHaveCount(3)
   await expect(page.getByText('应到 — · 实际 — · 首缺 —')).toBeVisible()
   const gap = page.getByRole('button', { name: /行情完成分钟缺口/ })

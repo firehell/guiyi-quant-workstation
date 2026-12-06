@@ -446,6 +446,13 @@ export function createDetailChartSession(dependencies: {
       })
     }
   }
+  function capturePeriodPreview(frequency: string) {
+    const candle = sharedLayerFacts.get('candles')
+    if (!chart || !hasPrices || !surface?.isConnected || candle?.frequency !== frequency || !candle.dataCutoff) return null
+    try {
+      return { image: chart.takeScreenshot(true, false).toDataURL('image/png'), cutoff: candle.dataCutoff }
+    } catch { return null }
+  }
   function captureViewport() {
     if (!chart || !hasPrices || !surface?.isConnected) return null
     const scale = chart.timeScale()
@@ -526,6 +533,6 @@ export function createDetailChartSession(dependencies: {
     else sharedLayerFacts.delete(role)
   }
   function readBaseLayer(role: SharedLayerRole) { return sharedLayerFacts.get(role) }
-  const session = { zoom, scrollToLatest, captureViewport, setAnnotations, startPricePick, attachInspector, inspectDisplayedLayers, setExecutions, inspectExecutionLayers, restoreInspectionCursor, acquire, setIdentity, viewport, resetWindow, indexOf, length, timeAt, mergeVolumeBars, recordBaseLayer, readBaseLayer, dispose }
+  const session = { zoom, scrollToLatest, captureViewport, capturePeriodPreview, setAnnotations, startPricePick, attachInspector, inspectDisplayedLayers, setExecutions, inspectExecutionLayers, restoreInspectionCursor, acquire, setIdentity, viewport, resetWindow, indexOf, length, timeAt, mergeVolumeBars, recordBaseLayer, readBaseLayer, dispose }
   return session
 }

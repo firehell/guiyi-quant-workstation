@@ -54,17 +54,8 @@
 .ws-shell--rail-collapsed .ws-rail nav a { justify-content: center; padding-inline: 0; }
 .ws-shell--rail-collapsed .ws-rail nav { padding-top: 8px; }
 .ws-picker { display: none; }
-#ws-mast-tools { min-width: 0; flex: 1; max-width: 520px; }
-#ws-mast-tools:empty { display: none; }
-#ws-mast-tools .market-navigation { padding: 0; border: 0; background: transparent; gap: 8px; }
-#ws-mast-tools .market-navigation__actions { margin: 0; flex: none; }
-#ws-mast-tools .product-selector input { height: var(--gy-toolbar-height); min-height: var(--gy-toolbar-height); border-radius: var(--gy-radius-md); }
-@media(max-width: 720px) {
-  .ws-shell:has(#ws-mast-tools:not(:empty)) { --ws-mast-height: 76px; }
-  .ws-mast:has(#ws-mast-tools:not(:empty)) { flex-wrap: wrap; align-content: center; row-gap: 3px; }
-  #ws-mast-tools { order: 1; flex: 1 0 100%; max-width: none; }
-}
 .ws-content { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-color: #394a61 transparent; }
+.ws-content--market { scrollbar-gutter: stable; }
 .ws-content table { font-size: var(--gy-font-size-base); font-variant-numeric: tabular-nums; }
 .ws-content a:not([class]) { color: var(--gy-link); }
 .ws-content :is(.strategy-center, .simulation-shell, .research, .operations, .backtest-shell) > main, .ws-content .ws-system {

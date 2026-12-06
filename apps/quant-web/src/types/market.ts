@@ -196,6 +196,7 @@ export interface ProductResearchResponse {
   hourly_trend?: MarketHomeTrend | null
   hourly_trading_day?: string | null
   hourly_bar_end?: string | null
+  quality_reasons?: string[]
   recent_daily: CanonicalBarDto[]
 }
 

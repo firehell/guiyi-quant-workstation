@@ -219,3 +219,19 @@ export async function navigateClient(page, path) {
     return import('/src/app/router.ts').then(({ router }) => router.push(nextPath))
   }, path)
 }
+
+// Exercise the chart inspector in tests without mounting it in the Free workspace.
+export async function mountLayerDiagnostics(page) {
+  await page.locator('.free-workspace .market-kline-stage').evaluate(async stage => {
+    const vueUrl = performance.getEntriesByType('resource').map(entry => entry.name)
+      .find(url => new URL(url).pathname.endsWith('/vue.js'))
+    const [{ createApp, h }, { default: ChartLayerDiagnostics }] = await Promise.all([
+      import(vueUrl), import('/src/components/kline/ChartLayerDiagnostics.vue'),
+    ])
+    const root = document.createElement('div')
+    stage.append(root)
+    createApp({
+      render: () => h(ChartLayerDiagnostics, { inspect: stage.__vueParentComponent.exposed.inspectLayers }),
+    }).mount(root)
+  })
+}

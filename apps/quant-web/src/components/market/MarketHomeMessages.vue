@@ -16,36 +16,52 @@ const rangeStart = new Date(); rangeStart.setDate(rangeStart.getDate() - 6)
 const defaults: UnifiedMessageQuery = { startDay: localDay(rangeStart), endDay: today, symbol: '', strategy: '', frequency: '', action: '', search: '' }
 const storageKey = 'guiyi.market-home.messages.v3'
 const messages = useUnifiedMessages(undefined, 'market-home-newow')
-const page = messages.page
 const periods = [{ value: '', label: '全部周期' }, { value: '60m', label: '60分钟' }, { value: '1d', label: '日线' }, { value: '1w', label: '周线' }]
 const validActions = [['BUILD','建仓'],['CLEAR','清仓'],['REDUCE','减仓']] as const
 const query = ref<UnifiedMessageQuery>(loadQuery())
+const displayedQuery = ref({ ...query.value })
+const currentQuery = computed(() => messageQueryIdentity(displayedQuery.value) === messageQueryIdentity(query.value))
 const validRange = computed(() => query.value.startDay <= query.value.endDay && (Date.parse(query.value.endDay) - Date.parse(query.value.startDay)) / 86400000 <= 93)
+const page = computed(() => currentQuery.value && validRange.value ? messages.page.value : null)
 const selectedId = ref('')
 const items = computed(() => page.value?.items ?? [])
 const selected = computed(() => validRange.value ? items.value.find(row => row.id === selectedId.value) ?? items.value[0] : null)
 function reset() { selectedId.value = ''; query.value = { ...defaults } }
-const sourceIssue = computed(() => {
-  const source = page.value?.sources.newow
-  if (!source) return null
-  if (source.status === 'unavailable') return '读取失败，覆盖不完整'
-  if (source.truncated) return `仅扫描本范围最近${source.limit}条，当前范围仅显示部分记录`
-  if (source.excluded_streams) return `${source.excluded_streams}个匹配策略流尚未就绪，覆盖不完整`
-  return null
+const listStatus = computed(() => {
+  if (!currentQuery.value) return { text: '正在应用查询条件…', warning: false }
+  const result = page.value
+  const pendingSource = messages.pendingUpdate.value?.page.sources.newow
+  const count = result?.available_count
+  const cached = result && result.sources.newow.status === 'ready' ? ` 已保留上次快照（${count} 条）。` : ''
+  const error = messages.error.value
+  if (error === 'stale') return { text: `查询快照已变化，请刷新后继续。${cached}`, warning: true }
+  if (error === 'timeout') return { text: `消息来源读取超时，请刷新重试。${cached}`, warning: true }
+  if (error === 'filter-unverified') return { text: `服务端动作筛选未能核验，请刷新重试。${cached}`, warning: true }
+  if (messages.loading.value) return { text: result ? '正在重新核验当前快照…' : '正在读取消息…', warning: false }
+  if (error === 'failed' || pendingSource?.status === 'unavailable' || result?.sources.newow.status === 'unavailable') {
+    return { text: `消息来源读取失败，请刷新重试。${cached}`, warning: true }
+  }
+  if (!result) return null
+  if (result.coverage === 'partial') {
+    const source = result.sources.newow
+    const details = [source.truncated ? `仅扫描最近 ${source.limit} 条` : '',
+      source.excluded_streams ? `${source.excluded_streams} 个匹配策略流尚未就绪` : ''].filter(Boolean)
+    return { text: `来源覆盖不完整，当前读到 ${count} 条。${details.length ? `${details.join('，')}。` : ''}`, warning: true }
+  }
+  return count === 0 ? { text: '来源读取正常，当前查询范围暂无匹配消息。', warning: false } : null
 })
 const periodLabel = (frequency: string) => periods.find(row => row.value === frequency)?.label ?? frequency
 const strategyName = (value: string) => newowMessageStrategies.find(row => row.value === value)?.label ?? value
 const productName = (event: NewowMessage) => props.options.find(row => row.symbol === event.symbol)?.name ?? event.symbol.toUpperCase()
 let mounted = false
-let displayedQuery = { ...query.value }
 let scrollGeneration = 0
 const searchScheduler = createMessageQueryScheduler(() => { void load() })
 async function load(force = false) {
   searchScheduler.cancel()
   if (!validRange.value) { messages.dispose(); return }
-  const changed = messageQueryIdentity(displayedQuery) !== messageQueryIdentity(query.value)
-  if (changed) rememberScroll(displayedQuery)
-  displayedQuery = { ...query.value }
+  const changed = !currentQuery.value
+  if (changed) rememberScroll(displayedQuery.value)
+  displayedQuery.value = { ...query.value }
   const current = ++scrollGeneration
   const pending = messages.load({ ...query.value }, force)
   const restoredCache = changed && page.value !== null
@@ -55,8 +71,8 @@ async function load(force = false) {
 }
 function applyUpdate() { messages.applyUpdate(); homeScrollElement()?.scrollTo({ top: 0 }); rememberScroll() }
 function persist() { try { sessionStorage.setItem(storageKey, JSON.stringify(query.value)) } catch {} }
-function scrollKey(value = displayedQuery) { return `guiyi.market-home.messages.scroll:${messageQueryIdentity(value)}` }
-function rememberScroll(value = displayedQuery) { try { sessionStorage.setItem(scrollKey(value), String(homeScrollElement()?.scrollTop ?? 0)) } catch {} }
+function scrollKey(value = displayedQuery.value) { return `guiyi.market-home.messages.scroll:${messageQueryIdentity(value)}` }
+function rememberScroll(value = displayedQuery.value) { try { sessionStorage.setItem(scrollKey(value), String(homeScrollElement()?.scrollTop ?? 0)) } catch {} }
 async function restoreScroll(current = scrollGeneration, reset = false) {
   if (!mounted) return
   await nextTick()
@@ -107,20 +123,17 @@ function readPreviousNewowQuery() {
       <select v-model="query.action" aria-label="筛选动作"><option value="">全部动作</option><option v-for="[kind,label] in validActions" :key="kind" :value="kind">{{ label }}</option></select>
       <input v-model="query.search" @keydown.enter.prevent="load()" maxlength="80" type="search" aria-label="搜索消息" placeholder="品种 / 合约"><button class="board-link" @click="reset">重置</button>
     </div>
-    <header class="board-panel-head"><h2>参考动作记录 <small>{{ validRange ? items.length : 0 }} 条</small></h2><small v-if="validRange && page">已加载 {{ page.items.length }} / 可读取 {{ page.available_count }} 条</small></header>
+    <header class="board-panel-head"><h2>参考动作记录</h2><small v-if="page?.sources.newow.status === 'ready' && page.available_count > 0">已加载 {{ items.length }} / 可读取 {{ page.available_count }} 条</small></header>
     <p v-if="!validRange" class="board-warning" role="alert">日期范围无效，日期最多相隔 93 天。</p>
     <p v-if="directoryStatus === 'error'" class="board-warning" role="status">品种目录读取失败，保留可用名称。</p>
-    <p v-if="messages.loading.value" class="board-notice" role="status">{{ page ? '正在重新核验当前快照…' : '正在读取消息…' }}</p>
-    <p v-if="messages.pendingUpdate.value" class="board-notice"><button @click="applyUpdate">消息已更新，点击查看</button></p>
-    <p v-if="messages.error.value" class="board-warning" role="alert">{{ messages.error.value === 'stale' ? '查询快照已变化，请刷新后继续。' : query.action ? '服务端动作筛选未能核验，请刷新重试。' : '消息读取失败，请刷新重试。' }}</p>
-    <template v-if="validRange && page">
-      <p v-if="sourceIssue || page.coverage === 'partial'" class="board-warning" role="status">{{ sourceIssue || '来源覆盖不完整' }}</p>
+    <p v-if="validRange && listStatus" :class="listStatus.warning ? 'board-warning' : 'board-body'" role="status">{{ listStatus.text }}</p>
+    <p v-if="page && messages.pendingUpdate.value?.page.sources.newow.status === 'ready'" class="board-notice"><button @click="applyUpdate">消息已更新，点击查看</button></p>
+    <template v-if="page">
       <article v-for="row in items" :key="row.id" class="board-event" :class="{selected: row.id === selected?.id}">
         <span class="event-icon" :class="recordingPointLabel(row.event.point) === '建仓' ? 'positive' : recordingPointLabel(row.event.point) === '清仓' ? 'negative' : ''">{{ recordingPointLabel(row.event.point) === '建仓' ? 'B' : recordingPointLabel(row.event.point) === '清仓' ? 'C' : '·' }}</span>
         <button class="event-select" :aria-pressed="row.id === selected?.id" @click="selectedId = row.id"><strong>{{ productName(row.event) }} <small>{{ row.event.contract ?? row.symbol.toUpperCase() }}</small>　{{ recordingPointLabel(row.event.point) }}</strong><small>牛哇 · {{ strategyName(row.event.strategy) }} · {{ periodLabel(row.event.frequency) }} · 参考动作</small></button>
         <time :datetime="row.event.bar_end">{{ row.event.trading_day }}<br>{{ time(row.event.bar_end).split(' ').at(-1) }}</time><button class="board-link" @click="open(row)">定位图表 ›</button>
       </article>
-      <p v-if="!items.length && !messages.loading.value && !messages.error.value" class="board-empty">{{ page.coverage === 'complete' ? '当前查询范围暂无匹配消息' : '当前可读取范围内暂无匹配消息，覆盖不完整' }}</p>
       <p v-if="messages.retentionCapped.value" class="board-notice" role="status">达到本页显示上限，查询范围可能仍有其他记录。</p>
       <button v-if="page.next_cursor && !messages.retentionCapped.value" :disabled="messages.loading.value || messages.loadingMore.value || messages.error.value === 'stale'" @click="messages.loadMore()">{{ messages.loadingMore.value ? '读取中…' : '加载更多' }}</button>
     </template>

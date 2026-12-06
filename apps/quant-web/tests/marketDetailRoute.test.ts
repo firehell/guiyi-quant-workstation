@@ -2,11 +2,24 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  isMarketDetailPeriodSwitch,
   isNewowStrategySwitch,
   parseMarketDetailRoute,
   resolveViewSwitchIdentity,
   serializeMarketDetailIdentity,
 } from '../src/utils/marketDetailRoute.ts'
+
+test('only a period switch in the same chart scope can show the last chart frame', () => {
+  const previous = { view: 'free', symbol: 'rb', seriesKind: 'contract', contract: 'RB2701', frequency: '1d' } as const
+  const next = { ...previous, frequency: '60m' } as const
+  assert.equal(isMarketDetailPeriodSwitch(previous, next), true)
+  assert.equal(isMarketDetailPeriodSwitch(previous, previous), false)
+  assert.equal(isMarketDetailPeriodSwitch(previous, { ...next, view: 'htdy' }), false)
+  assert.equal(isMarketDetailPeriodSwitch(previous, { ...next, symbol: 'ag', contract: 'AG2702' }), false)
+  assert.equal(isMarketDetailPeriodSwitch(previous, { ...next, contract: 'RB2705' }), false)
+  assert.equal(isMarketDetailPeriodSwitch(previous, { ...next, seriesKind: 'actual_dominant', contract: undefined }), false)
+  assert.equal(isMarketDetailPeriodSwitch(previous, { ...next, focusBarEnd: '2026-11-12T07:00:00Z' }), false)
+})
 
 test('migrates an omitted view deterministically to Free', () => {
   assert.deepEqual(parseMarketDetailRoute({ symbol: 'jm' }), {

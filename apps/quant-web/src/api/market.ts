@@ -48,15 +48,18 @@ export function normalizeMarketProductDirectory(value: unknown): MarketProductDi
     || new Set(body.items.map(item => item.product)).size !== body.items.length) throw new Error('INVALID_PRODUCT_DIRECTORY')
   return body
 }
-export const getMarketProductDirectory = createConditionalHomeRead('/market/product-directory', normalizeMarketProductDirectory)
+export const getMarketProductDirectory = createConditionalHomeRead(
+  '/market/product-directory', normalizeMarketProductDirectory, import.meta.env?.MODE === 'develop',
+)
 
 export const getMarketHomeOverview = createConditionalHomeRead('/market/research/home-overview', normalizeMarketHomeOverviewResponse)
 
-export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean }, signal?: AbortSignal) {
+export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean; homeDisplay?: boolean }, signal?: AbortSignal) {
   return request.get<never, ProductResearchResponse>('/market/research/product', {
     signal,
     params: {
       include_hourly: params.includeHourly || undefined,
+      home_display: params.homeDisplay || undefined,
       symbol: params.symbol,
       series_kind: params.seriesKind,
       contract: params.seriesKind === 'contract' ? params.contract : undefined,
@@ -91,15 +94,18 @@ export function getMarketBarsPage(params: MarketBarsPageRequest, signal?: AbortS
     .then(normalizeMarketBarsPageResponse)
 }
 
+// Includes the server's bounded 12-second admission wait and 8-second calculation.
+const CHART_STUDY_TIMEOUT_MS = 22_000
+
 export function getMarketChartStudyDisplay(params: MarketChartStudyQuery, signal: AbortSignal): Promise<unknown> {
   return retryMarketStudyWhenBusy(() => request.get<never, unknown>('/market/indicators/chart-window', {
-    params, signal, timeout: 10_000, readPriority: READ_PRIORITY.visibleDetail,
+    params, signal, timeout: CHART_STUDY_TIMEOUT_MS, readPriority: READ_PRIORITY.visibleDetail,
   }), signal)
 }
 
 export function getMarketChartStudyTail(params: MarketChartStudyTailQuery, signal: AbortSignal): Promise<unknown> {
   return request.get<never, unknown>('/market/indicators/chart-tail', {
-    params, signal, timeout: 10_000, readPriority: READ_PRIORITY.visibleDetail,
+    params, signal, timeout: CHART_STUDY_TIMEOUT_MS, readPriority: READ_PRIORITY.visibleDetail,
   })
 }
 

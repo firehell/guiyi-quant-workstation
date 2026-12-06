@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
@@ -39,13 +39,15 @@ function selectWindow() {
     symbol: fields.symbol.trim().toLowerCase(), contract: fields.contract.trim().toUpperCase(),
     trading_day: fields.trading_day, endpoint: fields.endpoint.trim(), endpoint_kind: fields.endpoint_kind,
     observed_at: fields.observed_at.trim() || undefined,
+    live_coverage: route.query.live_coverage, live_search: route.query.live_search,
   } }
   if (router.resolve(window).fullPath === route.fullPath) retry.value += 1
   else void router.push(window)
 }
 const retry = ref(0)
-watch(() => route.fullPath, () => Object.assign(fields, windowFromRoute()), { immediate: true })
-watch([() => route.fullPath, () => props.refreshRevision, retry], async (_, __, onCleanup) => {
+const windowKey = computed(() => JSON.stringify(windowFromRoute()))
+watch(windowKey, () => Object.assign(fields, windowFromRoute()), { immediate: true })
+watch([windowKey, () => route.hash, () => route.query.frequency, () => props.refreshRevision, retry], async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   result.value = null

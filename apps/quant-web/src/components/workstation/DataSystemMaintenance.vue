@@ -11,10 +11,10 @@ const route = useRoute()
 const current = computed(() => props.archive?.current_run)
 const last = computed(() => props.archive?.last_run)
 const origin = computed(() => {
-  const { symbol, contract, trading_day, endpoint, endpoint_kind } = route.query
+  const { symbol, contract, trading_day, endpoint, endpoint_kind, live_coverage, live_search } = route.query
   if (typeof symbol !== 'string' || typeof contract !== 'string' || typeof trading_day !== 'string'
     || typeof endpoint !== 'string' || endpoint_kind !== 'minute') return
-  return { symbol, contract, trading_day, endpoint, endpoint_kind }
+  return { symbol, contract, trading_day, endpoint, endpoint_kind, live_coverage, live_search }
 })
 const lastRunTargetsOrigin = computed(() => {
   const context = origin.value
@@ -34,7 +34,7 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
         最近一次归档的任务范围包含该品种和交易日。任务结果为「{{ healthLabel(last?.status) }}」，端点覆盖以历史窗口核对为准。
       </p>
       <p v-else class="ws-subtle">当前快照暂无任务范围匹配该品种和交易日的最近归档记录。</p>
-      <RouterLink :to="{ name: 'system', hash: '#quality', query: origin }">返回历史窗口核对</RouterLink>
+      <RouterLink :to="{ name: 'system', hash: '#quality', query: { ...origin, month: origin.trading_day.slice(0, 7), coverage_day: origin.trading_day, coverage_frequency: '1m' } }">返回历史窗口核对</RouterLink>
     </section>
     <section class="ws-panel system-wide">
       <h2>更新任务 · 盘后归档</h2>

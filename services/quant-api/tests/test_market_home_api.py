@@ -273,3 +273,6 @@ def test_static_product_directory_etag_excludes_current_owner(monkeypatch):
     changed = client.get(path, headers={"If-None-Match": first.headers["etag"]})
     assert changed.status_code == 200 and changed.headers["etag"] != first.headers["etag"]
     assert len(calls) == 3
+    monkeypatch.setattr(app.state, "develop_readonly", True, raising=False)
+    develop = client.get(path, headers={"If-None-Match": first.headers["etag"]})
+    assert develop.status_code == 200 and develop.headers["cache-control"] == "private, no-cache"

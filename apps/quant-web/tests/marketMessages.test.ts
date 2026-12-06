@@ -86,6 +86,21 @@ test('failed refresh retains accepted snapshot and allows its cursor safely', as
   await messages.loadMore(); assert.deepEqual(messages.page.value?.items.map(item => item.id), ['1', '2'])
 })
 
+test('message request timeouts remain distinct from source failures and retain the accepted snapshot', async () => {
+  const replies = [page([1]), { code: 'ECONNABORTED' }, { response: { status: 504 } }, Error('offline')]
+  const messages = useUnifiedMessages(async () => {
+    const next = replies.shift()!
+    if ('coverage' in next) return next
+    throw next
+  })
+  await messages.load(query)
+  for (const expected of ['timeout', 'timeout', 'failed']) {
+    await messages.load(query, true)
+    assert.equal(messages.error.value, expected)
+    assert.deepEqual(messages.page.value?.items.map(item => item.id), ['1'])
+  }
+})
+
 test('dispose synchronously releases all loading state and ignores pending responses', async () => {
   let resolve!: (value: UnifiedMessagePage) => void
   const messages = useUnifiedMessages(() => new Promise(done => { resolve = done }))

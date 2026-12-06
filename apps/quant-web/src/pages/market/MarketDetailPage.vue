@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { newowObservationSourceLabels } from '@/utils/observationCapture'
 import { readProductFavorites, saveProductFavorites } from '@/utils/marketProductFavorites'
 import ChartBarFacts from '@/components/market/detail/ChartBarFacts.vue'
 import GenericChartSettings from '@/components/market/detail/GenericChartSettings.vue'
@@ -37,7 +38,7 @@ import { useMarketDetailQuote, projectMarketDetailQuoteHeader } from '@/composab
 import { formatBeijingInstant, marketFrequencyLabel } from '@/utils/marketDisplay'
 import { candidatePreview } from '@/utils/candidatePreview'
 import { isGenericChartProfile, MARKET_CHART_STUDY_CONTEXT, type FreeChartStudy } from '@/utils/marketChartStudies'
-import { computed, onBeforeUnmount, onUnmounted, provide, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onUnmounted, provide, ref, shallowRef, watch } from 'vue'
 import { createChart } from 'lightweight-charts'
 import { createDetailChartSession, detailChartTime, DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
 import { useRoute, useRouter } from 'vue-router'
@@ -81,7 +82,7 @@ import {
   type FlexibleDetailPreferences,
   type FreeDetailPreferences,
 } from '@/utils/marketDetailPreferences'
-import { isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
+import { isMarketDetailPeriodSwitch, isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
 
 const archiveEndpoint = ref<ArchivedTradeEndpoint | null>(null)
 const route = useRoute()
@@ -199,7 +200,23 @@ const marketAxisKey = computed(() => {
   return identity ? [identity.symbol, identity.seriesKind, identity.contract ?? '', identity.frequency,
     ...(historyMode.value ? ['canonical-recompute', identity.newowTradingDay ?? 'latest', identity.newowRevision ?? ''] : [])].join(':') : 'invalid'
 })
-watch(marketAxisKey, key => chartSession.setIdentity(key), { immediate: true, flush: 'sync' })
+const retainedPeriodChart = shallowRef<{ frequency: MarketDetailIdentity['frequency']; image: string; cutoff: string } | null>(null)
+watch([marketAxisKey, explicitIdentity], ([key, identity], [_previousKey, previous]) => {
+  if (identity && previous && isMarketDetailPeriodSwitch(previous, identity)) {
+    const captured = chartSession.capturePeriodPreview(previous.frequency)
+    if (captured) retainedPeriodChart.value = { ...captured, frequency: previous.frequency }
+    else if (retainedPeriodChart.value?.frequency === identity.frequency) retainedPeriodChart.value = null
+  } else retainedPeriodChart.value = null
+  chartSession.setIdentity(key)
+}, { immediate: true, flush: 'sync' })
+const loadingPeriodChart = computed(() => historyMode.value ? historical.loading.value : controller.state.value.loading)
+watch(() => {
+  const identity = explicitIdentity.value
+  if (!retainedPeriodChart.value || !identity || loadingPeriodChart.value || !chartBars.value.length) return false
+  if (historyMode.value) return historical.window.value?.chart.meta.identity.frequency === identity.frequency
+  const current = controller.state.value
+  return current.error === null && current.identity?.frequency === identity.frequency
+}, ready => { if (ready) retainedPeriodChart.value = null })
 watch([positionedExecutions, showExecutions, pureNewow], ([points, enabled, pure]) => {
   const frequency = enabled && !pure ? explicitIdentity.value?.frequency ?? null : null
   chartSession.setExecutions(frequency ? points.map(point => ({
@@ -436,7 +453,8 @@ const newowChartDisplay = computed(() => {
   const comparison = dualComparisonWindow.value
   const isDual = savedStrategy.value === 'dual_fusion'
   const dual = isDual && usingCanonicalChart.value
-  const source = historyMode.value || usingCanonicalChart.value ? 'Canonical 历史复算' : '盘后归档'
+  const source = newowObservationSourceLabels[sourceEvidence.value?.kind
+    ?? (historyMode.value || usingCanonicalChart.value ? 'canonical_recompute' : 'formal_archive')]
   const revision = sourceEvidence.value?.revision ?? null
   const display = workstationReferenceDecorations(primary.matched, chartBars.value,
     displayChart.value?.value ?? null, layers, chartAnnotations.value, chartOverlays.value, revision, mode)
@@ -507,7 +525,7 @@ const sourceEvidence = computed(() => {
   if (usingCanonicalChart.value) return automaticWindow.value?.evidence
   const source = savedReference.value?.source
   if (!isNewowView.value || !newowAfterMarketOnly.value || !source || !savedChart.value.matched.length) return undefined
-  return { kind: 'formal_archive' as const, trading_day: source.through, cutoff: source.cutoff,
+  return { kind: source.source_kind ?? 'formal_archive' as const, trading_day: source.through, cutoff: source.cutoff,
     revision: source.revision_id, receipt: source.receipt ?? null }
 })
 function chooseChartSource(recompute: boolean, day?: string) {
@@ -536,7 +554,7 @@ const productSelectorStatus = computed(() => productOptions.value.length > 0
 const quoteSourceNote = computed(() => {
   if (historyMode.value) return 'Canonical 历史复算 · 行情截止 ' + (historical.window.value?.evidence.trading_day ?? '待读取')
   const quote = detailQuote.quote.value
-  return quote ? `${quote.source === 'completed_1m' ? '分钟报价' : '日线报价'} ${formatBeijingInstant(quote.asOf)}${quote.daily ? ` · 日行情 ${quote.daily.tradingDay}` : ' · 日行情待确认'}` : '详情报价不可用'
+  return quote ? `${quote.source === 'completed_1m' ? '已完成 1 分钟行情' : '已完成日线'} · ${quote.physicalContract} · 截至 ${formatBeijingInstant(quote.asOf)}` : '详情报价不可用'
 })
 const header = computed(() => {
   const identity = explicitIdentity.value
@@ -758,7 +776,7 @@ onUnmounted(() => chartSession.dispose())
 
 <template>
   <main class="market-detail-page workstation-market" :data-detail-ready="shellReady ? 'true' : 'false'">
-    <MarketNavigation active-tab="market" mast>
+    <MarketNavigation active-tab="market">
       <template #search>
         <ProductSelector
           :options="productOptions"
@@ -803,7 +821,7 @@ onUnmounted(() => chartSession.dispose())
         @select-symbol="contractsOpen = true"
         @open-history="openHistory"
       />
-      <MarketDetailQuoteHeader v-if="header" :header="header" :source-note="quoteSourceNote" :identity-key="identityKey" :unified="isWorkspacePreview" :newow="true" :hide-extended-facts="['htdy', 'free'].includes(routeResult.identity.view)" />
+      <MarketDetailQuoteHeader v-if="header" :header="header" :source-note="quoteSourceNote" :quote="historyMode ? null : detailQuote.quote.value" :identity-key="identityKey" :unified="isWorkspacePreview" :newow="true" :hide-extended-facts="['htdy', 'free'].includes(routeResult.identity.view)" />
       <div v-else class="quote-pending"><b>—</b><span>{{ controller.state.value.loading ? '读取报价…' : '详情报价不可用' }}</span></div>
       <button type="button" class="quote-favorite" :aria-pressed="favorites.includes(routeResult.identity.symbol)" :aria-label="favorites.includes(routeResult.identity.symbol) ? '移出自选' : '加入自选'" @click="toggleFavorite(routeResult.identity.symbol)">{{ favorites.includes(routeResult.identity.symbol) ? '★' : '☆' }}</button>
       </div>
@@ -847,13 +865,13 @@ onUnmounted(() => chartSession.dispose())
         <GenericChartSettings :profile="flexibleView" :settings="preferences[flexibleView]" :macd="chartStudyContext.talibMacd" @update="updateGenericSettings" @toggle-macd="chartStudyContext.toggleMacd()" />
         <template #footer><div class="dialog-footer"><button type="button" @click="resetGenericSettings">恢复默认</button><button type="button" @click="settingsOpen = false">完成</button></div></template>
       </NewowDetailDialog>
-      <NewowDetailDialog v-if="sourceOpen" :open="sourceOpen" :identity-key="identityKey" title="行情来源" @close="sourceOpen = false">
+      <NewowDetailDialog v-if="sourceOpen && routeResult.identity.view !== 'free'" :open="sourceOpen" :identity-key="identityKey" title="行情来源" @close="sourceOpen = false">
         <dl class="source-facts">
           <dt>行情来源</dt><dd>{{ chartSourceLabel }}</dd>
           <dt>物理合约</dt><dd>{{ lastChartBar?.physicalContract ?? routeResult.identity.contract ?? '待核验' }}</dd>
           <dt>图表周期</dt><dd>{{ routeResult.identity.frequency }}</dd>
           <dt>图表截止</dt><dd>{{ lastChartBar ? formatBeijingInstant(lastChartBar.time) : '尚无已核验行情' }}</dd>
-          <dt v-if="sourceEvidence">策略来源</dt><dd v-if="sourceEvidence">{{ sourceEvidence.kind === 'formal_archive' ? '盘后归档' : 'Canonical 历史复算' }}</dd>
+          <dt v-if="sourceEvidence">策略来源</dt><dd v-if="sourceEvidence">{{ newowObservationSourceLabels[sourceEvidence.kind] }}</dd>
           <dt v-if="sourceEvidence">参考截止</dt><dd v-if="sourceEvidence">{{ formatBeijingInstant(sourceEvidence.cutoff) }}</dd>
           <dt v-if="sourceEvidence">参考版本</dt><dd v-if="sourceEvidence">{{ sourceEvidence.revision }}</dd>
         </dl>
@@ -875,10 +893,10 @@ onUnmounted(() => chartSession.dispose())
               @select="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })" />
           </template>
           <template #below-tools="{ quad }">
-            <div v-if="!quad" class="chart-source-bar"><span class="source-dot" aria-hidden="true" /><strong>{{ chartSourceLabel }}</strong>
+            <div v-if="!quad && routeResult.identity.view !== 'free'" class="chart-source-bar"><span class="source-dot" aria-hidden="true" /><strong>{{ chartSourceLabel }}</strong>
               <span v-if="lastChartBar">{{ lastChartBar.physicalContract }} · {{ formatBeijingInstant(lastChartBar.time) }}</span>
               <strong v-if="routeResult.identity.view === 'htdy'" class="repaint-label">历史重绘观察 · 仅供回看</strong>
-              <span v-if="sourceEvidence && isNewowView">· 策略{{ sourceEvidence.kind === 'formal_archive' ? '盘后归档' : '历史复算' }}</span>
+              <span v-if="sourceEvidence && isNewowView">· {{ newowObservationSourceLabels[sourceEvidence.kind] }}</span>
               <button type="button" @click="sourceOpen = true">来源详情</button>
             </div>
           </template>
@@ -895,7 +913,14 @@ onUnmounted(() => chartSession.dispose())
           :data-active-view="routeResult.identity.view"
           :aria-busy="controller.state.value.loading"
         >
-          <p v-if="controller.state.value.loading && routeResult.identity.view !== 'newow'" class="market-detail-page__loading" role="status">正在加载当前图表…</p>
+          <figure v-if="retainedPeriodChart" class="market-detail-page__retained" data-testid="market-retained-period-chart">
+            <figcaption role="status">
+              {{ loadingPeriodChart ? '正在加载' : '暂未读到' }}{{ marketFrequencyLabel(routeResult.identity.frequency) }}图表 ·
+              当前显示上一份{{ marketFrequencyLabel(retainedPeriodChart.frequency) }}图层 · 截至 {{ formatBeijingInstant(retainedPeriodChart.cutoff) }}
+            </figcaption>
+            <img :src="retainedPeriodChart.image" :alt="`上一份${marketFrequencyLabel(retainedPeriodChart.frequency)}图层`">
+          </figure>
+          <p v-if="controller.state.value.loading && routeResult.identity.view !== 'newow'" class="market-detail-page__loading" :class="{ 'market-detail-page__loading--retained': retainedPeriodChart }" :aria-hidden="!!retainedPeriodChart" role="status">正在加载当前图表…</p>
           <MarketDetailUnavailable
             v-else-if="routeResult.identity.view !== 'newow' && (controller.state.value.error || !header || !chartBars.length)"
             title="当前窗口缺少可核验的行情"
@@ -924,7 +949,7 @@ onUnmounted(() => chartSession.dispose())
               <section class="chart-price-card"><h3>参考价格</h3>
                 <div>目标参考 <b>{{ chartPriceSummary.target?.display_value ?? '—' }}</b></div>
                 <div>吸筹参考 <b>{{ chartPriceSummary.absorb?.display_value ?? '—' }}</b></div>
-                <small v-if="sourceEvidence && (chartPriceSummary.target || chartPriceSummary.absorb)">{{ sourceEvidence.kind === 'formal_archive' ? '盘后归档' : 'Canonical 历史复算' }} · {{ formatBeijingInstant(sourceEvidence.cutoff) }}</small>
+                <small v-if="sourceEvidence && (chartPriceSummary.target || chartPriceSummary.absorb)">{{ newowObservationSourceLabels[sourceEvidence.kind] }} · {{ formatBeijingInstant(sourceEvidence.cutoff) }}</small>
                 <small v-else>当前快照暂无已核验参考价格</small>
               </section>
             </div>
@@ -940,7 +965,7 @@ onUnmounted(() => chartSession.dispose())
             <MarketDetailUnavailable v-else-if="!historyMode && !controller.state.value.loading && !chartBars.length"
               title="当前窗口缺少可核验的行情" :message="controller.state.value.error || '当前合约和周期没有可用的已完成 K 线。'"
               :can-recover="true" recovery-label="重新读取当前窗口" @recover="controller.switchIdentity(routeResult.identity, true)" @return-market="goBack" />
-            <MarketKlineStage v-else-if="!historyMode || historical.window.value" hide-layer-diagnostics
+            <MarketKlineStage v-else-if="(!historyMode || historical.window.value) && !retainedPeriodChart" hide-layer-diagnostics
               :workstation-panes="pureNewow ? [] : workstationPanes" :workstation-styles="workstationLayers.strokes" :log-price="workstationLayers.logPrice"
               :key="marketAxisKey" :identity-key="marketAxisKey" :bars="chartBars" :mutation="historyMode ? historicalMutation : controller.mutation.value"
               :loading="historyMode ? historical.loading.value : controller.state.value.loading" :error="historyMode ? historical.error.value : controller.state.value.error"
@@ -972,7 +997,7 @@ onUnmounted(() => chartSession.dispose())
                   <p v-if="usingCanonicalChart && automaticWindow" class="workstation-chart-source" role="status"
                     data-testid="newow-auto-source">Canonical 历史复算 · 截至 {{ formatBeijingInstant(automaticWindow.evidence.cutoff) }}<template v-if="savedStrategy === 'dual_fusion' && !dualComparisonWindow"> · {{ comparisonNotice ? '震荡对照暂不可用' : '正在读取震荡对照' }}</template></p>
                   <p v-else-if="!historyMode && savedChart.matched.length" class="workstation-chart-source" role="status"
-                    data-testid="newow-auto-source">盘后归档 · 截至 {{ formatBeijingInstant(savedReference?.source.cutoff) }}</p>
+                    data-testid="newow-auto-source">{{ newowObservationSourceLabels[savedReference?.source.source_kind ?? 'formal_archive'] }} · 截至 {{ formatBeijingInstant(savedReference?.source.cutoff) }}</p>
                   <p v-else-if="automaticHistory.loading.value" class="workstation-chart-source" role="status">正在读取 Canonical 历史复算…</p>
                   <div v-if="chartFillRuns.length" class="workstation-quick-pane" role="group" aria-label="回测成交">
                     <button v-for="run in chartFillRuns" :key="run.runId" type="button"
@@ -1084,7 +1109,7 @@ onUnmounted(() => chartSession.dispose())
           >
 
           </HtdyDetailWorkspace>
-          <MarketChartProgress v-if="!candidatePreview.enabled && !historyMode" :key="identityKey"
+          <MarketChartProgress v-if="routeResult.identity.view !== 'free' && !candidatePreview.enabled && !historyMode && !retainedPeriodChart" :key="identityKey"
             :identity="routeResult.identity" :historical="!!newowHistoricalAsOf" />
         </section>
         </MarketChartDesk>
@@ -1164,6 +1189,10 @@ onUnmounted(() => chartSession.dispose())
   color: var(--gy-text-muted);
   background: var(--gy-bg-panel);
 }
+.market-detail-page__loading--retained { display: none; }
+.market-detail-page__retained { margin: 0 0 var(--gy-space-2); }
+.market-detail-page__retained figcaption { padding: 8px 12px; color: var(--gy-status-warning); background: var(--gy-status-warning-soft); font-size: var(--gy-font-size-sm); }
+.market-detail-page__retained img { display: block; width: 100%; height: auto; }
 
 .market-detail-page__workspace {
   min-height: 420px;
@@ -1184,13 +1213,8 @@ onUnmounted(() => chartSession.dispose())
 .chart-navigation button[aria-pressed="true"] { color: var(--gy-text-on-accent); background: var(--gy-accent); }
 .chart-navigation button:not(:disabled) { cursor: pointer; }
 
-.market-detail-page > :deep(.market-navigation) {
-  margin-inline: calc(-1 * clamp(16px, 4vw, 64px));
-}
-
 @media (max-width: 480px) {
   .market-detail-page { padding-inline: var(--gy-space-3); }
-  .market-detail-page > :deep(.market-navigation) { margin-inline: calc(-1 * var(--gy-space-3)); }
 }
 </style>
 

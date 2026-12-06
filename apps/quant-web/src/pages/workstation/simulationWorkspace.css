@@ -40,6 +40,10 @@
   background: var(--gy-bg-panel);
 }
 .sim-context { background: var(--gy-bg-canvas); padding: 9px 12px; }
+.sim-snapshot { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 8px 0 0; }
+.sim-snapshot div { min-width: 0; }
+.sim-snapshot dt { color: var(--gy-text-muted); font-size: var(--gy-font-size-xs); }
+.sim-snapshot dd { margin: 2px 0 0; color: var(--gy-text-primary); font-size: 13px; overflow-wrap: anywhere; }
 .sim-badge { display: inline-block; border: 1px solid var(--gy-border); border-radius: 4px; padding: 1px 6px; color: var(--gy-text-secondary); font-size: 12px; background: var(--gy-bg-panel-strong); }
 .sim-metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding-inline: 0; }
 .sim-metrics > div { padding: 0 14px; min-width: 0; border-right: 1px solid var(--gy-border); }

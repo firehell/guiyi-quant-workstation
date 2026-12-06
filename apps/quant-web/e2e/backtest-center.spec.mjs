@@ -461,7 +461,7 @@ test('extends an eligible Run and keeps the same request key after a lost acknow
   await expect(page.getByRole('link', { name: '来源 Run ' + sourceId })).toBeVisible()
   await expect(scope.getByText(config.end, { exact: true })).toBeVisible()
   await expect(scope.getByText(/2026-02-04.*2026-02-05.*2026-02-06/)).toBeVisible()
-  await expect(scope.getByText('721 分钟', { exact: true })).toBeVisible()
+  await expect(scope.getByText('721 合约分钟', { exact: true })).toBeVisible()
   expect(accepted).toHaveLength(2)
   expect(accepted[0].end).toBe(newEnd)
   expect(accepted[0]).toEqual(accepted[1])
@@ -503,6 +503,44 @@ test('shows the old-contract mark only for a failed rollover Run', async ({ page
   await page.goto('/backtests/checkpoint-version')
   await expect(page.getByRole('status')).toHaveText('当前执行代码与生成检查点时的版本不同。')
   await expect(mark).toHaveCount(0)
+})
+
+test('rechecks a stale rerun using the archived selection and leaves its Run open', async ({ page }) => {
+  const selection = { product: 'fu', strategy_id: 'newow_trend', signal_frequency: '5m', start: config.start, end: config.end }
+  const segment = { contract: config.contract, start: config.start, end: config.end }
+  const source = { ...run('old-run', 'FAILED'), submission_identity: {
+    selection_proof: { selection, preflight_id: 'a'.repeat(64), segments: [segment], data_revision: 'original-revision' },
+  } }
+  const posts = []
+  await page.route('**/api/v1/backtests/**', async route => {
+    const path = new URL(route.request().url()).pathname.replace('/api/v1/backtests', '')
+    if (route.request().method() === 'POST') posts.push([path, route.request().postDataJSON()])
+    if (path === '/runs/old-run') return route.fulfill({ json: source })
+    if (path === '/runs/old-run/events') return route.fulfill({ json: { run_id: 'old-run', items: [] } })
+    if (path === '/runs/old-run/rerun') return route.fulfill({ status: 409, json: { detail: { code: 'BACKTEST_PREFLIGHT_INPUT_CHANGED' } } })
+    if (path === '/preflight') return route.fulfill({ json: posts.length === 2 ? {
+      status: 'BLOCKED', diagnostic: { code: 'POINT_IN_TIME_RANK1_EVIDENCE_MISSING', trading_day: config.start, contract: config.contract }, segments: [segment],
+    } : {
+      status: 'READY', qualification: 'TRIAL', license_check: 'ON_ENGINE_ADMISSION', segments: [segment],
+      preflight_id: 'b'.repeat(64), data_revision: 'fresh-revision', warmup_start: config.warmup_start,
+    } })
+    return route.fulfill({ status: 404, json: { detail: { code: 'NOT_FOUND' } } })
+  })
+
+  await page.goto('/backtests/old-run')
+  await page.getByRole('button', { name: '按原配置重跑' }).click()
+  const recovery = page.getByRole('region', { name: '重跑资格' })
+  await expect(recovery.getByRole('alert')).toHaveText('资格检查后证据发生变化，请重新核对。')
+  await expect(recovery.getByText('FU · newow_trend · 5m')).toBeVisible()
+  await expect(recovery.getByText('2026-02-02 至 2026-02-03')).toBeVisible()
+  await recovery.getByRole('button', { name: '按原参数重新核对资格' }).click()
+  await expect(recovery.getByText('2026-02-02 · FU2603')).toBeVisible()
+  await recovery.getByRole('button', { name: '按原参数重新核对资格' }).click()
+  await expect(recovery.getByText('fresh-revision')).toBeVisible()
+  await expect(recovery.getByRole('alert')).toHaveText('资格检查后证据发生变化，请重新核对。')
+  await expect(page).toHaveURL(/\/backtests\/old-run$/)
+  expect(posts.map(([path]) => path)).toEqual(['/runs/old-run/rerun', '/preflight', '/preflight'])
+  expect(posts.slice(1).map(([, body]) => body)).toEqual([selection, selection])
 })
 
 test('new backtest shows missing rank1 days and submits verified rollover with the same five fields', async ({ page }, testInfo) => {

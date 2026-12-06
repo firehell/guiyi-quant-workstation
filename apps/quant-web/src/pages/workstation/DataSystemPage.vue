@@ -85,19 +85,22 @@ const activeTab = computed(() => tabs.find(tab => route.hash === '#' + tab.id)?.
 const contractTabs = ['assets', 'quality', 'maintenance']
 function tabQuery(tab: typeof tabs[number]['id']) {
   if (tab === activeTab.value) return route.query
-  const { symbol, contract, month, coverage_day, coverage_frequency } = route.query
-  if (contractTabs.includes(tab) && typeof month === 'string') return { symbol, contract, month, coverage_day, coverage_frequency }
-  return {}
+  const { symbol, contract, month, coverage_day, coverage_frequency, live_coverage, live_search } = route.query
+  if (contractTabs.includes(tab) && typeof month === 'string') {
+    return { symbol, contract, month, coverage_day, coverage_frequency, live_coverage, live_search }
+  }
+  return { live_coverage, live_search }
 }
 const pageStart = useTemplateRef<HTMLElement>('pageStart')
 const assets = useTemplateRef<InstanceType<typeof DataSystemAssets>>('assets')
 const refreshRevision = ref(0)
+const coverageScroll = ref(0)
 const runtimeIdentities = computed(() => services.value.filter(row => row.identity))
 const findings = computed(() => services.value.flatMap(row => row.diagnostics.map(code => ({
   service: row.title, key: row.id + ':' + code, code, description: diagnosticLabels[code],
 }))))
-watch(activeTab, tab => {
-  if (tab !== 'quality' || typeof route.query.endpoint !== 'string') pageStart.value?.scrollIntoView({ block: 'start' })
+watch(activeTab, () => {
+  pageStart.value?.scrollIntoView({ block: 'start' })
 }, { flush: 'post' })
 function refresh() {
   refreshRevision.value += 1
@@ -123,7 +126,8 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         :aria-current="tab.id === activeTab ? 'page' : 'false'">{{ tab.title }}</RouterLink>
     </nav>
     <div v-if="activeTab === 'assets'" id="assets"><DataSystemAssets ref="assets" :refresh-revision="refreshRevision" /></div>
-    <div v-else-if="activeTab === 'quality'" id="quality"><DataSystemCoverage :live="live" :audit="audit" :refresh-revision="refreshRevision" :loading="healthState === 'loading'" /></div>
+    <div v-else-if="activeTab === 'quality'" id="quality"><DataSystemCoverage v-model:scroll-top="coverageScroll"
+      :live="live" :refresh-revision="refreshRevision" :loading="healthState === 'loading'" /></div>
     <div v-else-if="activeTab === 'maintenance'" id="maintenance"><DataSystemMaintenance :archive="archive" :loading="healthState === 'loading'" :refresh-revision="refreshRevision" /></div>
     <div v-else-if="activeTab === 'runtime'" id="runtime">
       <div class="ws-metrics" aria-label="系统摘要">
@@ -191,14 +195,18 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       </div>
     </div>
     <div v-else-if="activeTab === 'versions'" id="versions" class="system-grid">
-      <section class="ws-panel system-wide">
-        <h2>组件版本</h2>
+      <section class="ws-panel">
+        <h2>当前 Web 构建</h2>
         <table><thead><tr><th>组件</th><th>版本</th><th>来源</th></tr></thead><tbody>
+          <tr><th scope="row">工作站应用</th><td><code>{{ appVersion || '未注入版本' }}</code></td><td>当前浏览器加载的 Web 构建</td></tr>
           <tr><th scope="row">行情中心</th><td><code>{{ marketCenterVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">系统运行中心</th><td><code>{{ systemOperationsVersion }}</code></td><td>当前前端构建</td></tr>
           <tr><th scope="row">工作站界面</th><td><code>{{ workstationUiVersion }}</code></td><td>当前前端构建</td></tr>
-          <tr><th scope="row">工作站应用</th><td><code>{{ appVersion || '未注入版本' }}</code></td><td>当前浏览器加载的 Web 构建</td></tr>
-          <tr v-if="health?.runtime_identity?.services.web?.runtime_tag"><th scope="row">Web 绑定的应用 Release</th><td><code>{{ health.runtime_identity.services.web.runtime_tag }}</code></td><td>{{ healthLabel(health.runtime_identity.services.web.status) }}</td></tr>
+        </tbody></table>
+      </section>
+      <section class="ws-panel">
+        <h2>当前连接的 API</h2>
+        <table><thead><tr><th>来源</th><th>版本</th><th>读回位置</th></tr></thead><tbody>
           <tr><th scope="row">Quant API</th><td><code>{{ api?.version || sourceState(apiState) }}</code></td><td>{{ api?.preview ? '隔离预览 API 存活探针' : 'API 存活探针' }}</td></tr>
           <tr><th scope="row">策略中心</th><td><code>{{ strategies?.version || sourceState(strategyState) }}</code></td><td><RouterLink to="/strategies">策略目录</RouterLink></td></tr>
         </tbody></table>
@@ -218,6 +226,13 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
     </div>
     <div v-else id="logs" class="system-grid">
       <section class="ws-panel system-wide">
+        <h2>可查记录</h2>
+        <dl class="system-log-sources">
+          <dt>本页可查</dt><dd>最近一次 Runtime 诊断快照、最近一次历史质量审计结果</dd>
+          <dt>页面尚未接入</dt><dd>服务原始日志、操作审计、备份与恢复记录</dd>
+        </dl>
+      </section>
+      <section class="ws-panel system-wide">
         <h2>运行诊断</h2>
         <p class="ws-subtle">Runtime 快照 · {{ formatBeijingInstant(health?.generated_at) }}</p>
         <p v-if="!health" role="status">{{ sourceState(healthState) }}</p>
@@ -235,10 +250,6 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <dt>问题数</dt><dd>{{ audit?.finding_count ?? '—' }}</dd><dt>完成时刻（北京）</dt><dd>{{ formatBeijingInstant(audit?.finished_at) }}</dd>
         </dl>
         <RouterLink :to="{ name: 'system', hash: '#quality' }">查看历史质量</RouterLink>
-      </section>
-      <section class="ws-panel">
-        <h2>系统日志与备份</h2>
-        <p class="ws-subtle">服务日志、操作审计和备份恢复记录暂未接入页面读回。</p>
       </section>
     </div>
   </main>

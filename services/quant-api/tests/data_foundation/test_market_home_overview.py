@@ -948,8 +948,8 @@ def test_verified_metric_cache_requires_current_complete_inputs(monkeypatch, cha
         last = source["jm"][-1]
         source["jm"] = source["jm"][:-1] + (replace(last, volume=last.volume + 1),)
     elif change == "quality":
-        query = module._query_weekly_through_target
-        monkeypatch.setattr(module, "_query_weekly_through_target", lambda *args, **kwargs: (*query(*args, **kwargs)[:2], ("weekly_price_unavailable",)))
+        query = module.query_weekly_through_target
+        monkeypatch.setattr(module, "query_weekly_through_target", lambda *args, **kwargs: (*query(*args, **kwargs)[:2], ("weekly_price_unavailable",)))
     elif change == "contract":
         market.target_owners = {"jm": "JM2509"}
     elif change == "version":
@@ -1079,7 +1079,7 @@ def test_weekly_quality_integrity_conflicts_fail_closed(code, reason):
 
 
 def test_weekly_quality_window_counts_interruptions_before_limiting():
-    from app.market_data.market_home_overview import _query_weekly_through_target
+    from app.market_data.market_home_overview import query_weekly_through_target
     from app.market_data.weekly_quality import WeeklySourceInterruption
     weekly = _bars(100, end=TARGET)
     def gap(index):
@@ -1094,7 +1094,7 @@ def test_weekly_quality_window_counts_interruptions_before_limiting():
     outside, inside = gap(19), gap(20)
     market = _FakeMarketDataService(daily={}, weekly={"jm": weekly[:19] + weekly[21:]})
     market.weekly_gaps = {"jm": (outside, inside)}
-    bars, gaps, reasons = _query_weekly_through_target(
+    bars, gaps, reasons = query_weekly_through_target(
         market, symbol="jm", contract="JM2505", limit=80, target_as_of=TARGET,
     )
     assert len(bars) == 79

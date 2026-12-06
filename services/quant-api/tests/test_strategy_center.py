@@ -194,6 +194,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         return projection("verified source", "AVAILABLE")
 
     monkeypatch.setattr(newow.Newow, "runtime", stall)
+    monkeypatch.setattr(newow.Newow, "evidence", lambda *args: projection(newow.EVIDENCE, "HISTORICAL_RESULT"))
     monkeypatch.setattr(htdy, "runtime", read_other)
     monkeypatch.setattr(subing, "runtime", read_other)
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -202,6 +203,8 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
             assert entered.wait(timeout=2)
             assert len(client.get(PREFIX).json()["items"]) == 9
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
+            evidence = client.get(f"{PREFIX}/newow_trend/evidence?product=jm&frequency=1d").json()
+            assert evidence["status"] == "HISTORICAL_RESULT"
             value = first.result(timeout=2).json()["domains"]
             assert value["newow"]["diagnostic"] == "SOURCE_TIMEOUT"
             assert [value[domain]["status"] for domain in ("htdy", "subing")] == ["AVAILABLE", "AVAILABLE"]

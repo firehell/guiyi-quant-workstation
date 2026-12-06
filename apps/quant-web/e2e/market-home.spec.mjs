@@ -129,6 +129,8 @@ async function mockMarketHomeApi(page, requests, currentOverview = overview(), c
     }
     if (url.pathname === '/api/v1/reference-trading/newow/messages') return route.fulfill({ json: { items: [], truncated: false } })
     if (new URL(page.url()).pathname === '/market/chart') return route.fallback()
+    if (url.pathname === '/api/v1/market/bars/page' && url.searchParams.get('frequency') === '1d'
+      && url.searchParams.get('series_kind') === 'contract' && url.searchParams.get('limit') === '32') return route.fallback()
     const allowed = new Set(['/api/v1/market/product-directory', '/api/v1/market/research/home-overview', '/api/runtime/health', '/api/market/messages'])
     if (route.request().method() !== 'GET' || !allowed.has(url.pathname)) {
       requests.unexpected.push(`${route.request().method()} ${url.pathname}`)
@@ -159,9 +161,9 @@ test('top navigation exposes market, messages, and one keyboard product search',
   await mockMarketHomeApi(page, requests)
   await page.goto('/market')
   await expect(page.getByRole('link', { name: '我的看盘', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('link', { name: '消息' })).not.toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('link', { name: '消息', exact: true })).not.toHaveAttribute('aria-current', 'page')
   await expect(page.locator('.market-home-header details')).toHaveCount(0)
-  const search = page.getByRole('combobox', { name: '搜索60品种' })
+  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
   await search.fill('jm')
   await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
   await search.press('Enter')
@@ -170,7 +172,7 @@ test('top navigation exposes market, messages, and one keyboard product search',
   const detail = page.locator('.market-detail-page')
   await expect(detail).toBeVisible()
   await expect(page.getByRole('link', { name: '我的看盘', exact: true })).toBeVisible()
-  const detailSearch = page.getByRole('combobox', { name: '搜索60品种' })
+  const detailSearch = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
   await expect(detailSearch).toHaveAttribute('placeholder', /焦煤 JM/)
   await expect(page.getByRole('listbox', { name: '搜索60品种' })).toHaveCount(0)
   await detailSearch.click()
@@ -179,6 +181,37 @@ test('top navigation exposes market, messages, and one keyboard product search',
   await expect(page.getByRole('listbox', { name: '搜索60品种' })).toHaveCount(0)
 })
 
+for (const width of [1164, 700, 390]) {
+  test(`market navigation stays in place between overview and chart at ${width}px`, async ({ page }) => {
+    await mockMarketHomeApi(page, [])
+    await page.setViewportSize({ width, height: 1315 })
+    await page.goto('/market')
+    const header = page.locator('.market-context')
+    const nav = page.getByRole('navigation', { name: '我的看盘功能导航' })
+    const overview = nav.getByRole('link', { name: '行情总览' })
+    const chart = nav.getByRole('link', { name: '图表工作台' })
+    const search = header.getByRole('combobox', { name: /搜索.*品种/ })
+    const geometry = async () => ({
+      mast: await page.locator('.ws-mast').boundingBox(),
+      content: await page.locator('.ws-content').boundingBox(),
+      header: await header.boundingBox(),
+      search: await search.boundingBox(),
+    })
+
+    await expect(search).toBeVisible()
+    const overviewLayout = await geometry()
+    await chart.click()
+    await expect(chart).toHaveAttribute('aria-current', 'page')
+    await expect(header.getByRole('button', { name: '合约列表' })).toBeVisible()
+    expect(await geometry()).toEqual(overviewLayout)
+
+    await overview.click()
+    await expect(overview).toHaveAttribute('aria-current', 'page')
+    await expect(header.getByRole('button', { name: '刷新当前面板' })).toBeVisible()
+    expect(await geometry()).toEqual(overviewLayout)
+  })
+}
+
 test('messages send Newow filters and navigate to the reference strategy', async ({ page }) => {
   const requests = [], queries = []
   await mockMarketHomeApi(page, requests, overview(), runtime(), url => {
@@ -186,7 +219,7 @@ test('messages send Newow filters and navigate to the reference strategy', async
     return historyPage()
   })
   await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
+  await page.getByRole('link', { name: '消息', exact: true }).click()
   await page.getByRole('button', { name: '震荡策略', exact: true }).click()
   const search = page.getByRole('searchbox', { name: '搜索消息' })
   await search.fill('JM')
@@ -198,7 +231,7 @@ test('messages send Newow filters and navigate to the reference strategy', async
   await page.getByRole('button', { name: /焦煤.*清仓参考/ }).click()
   await expect(page).toHaveURL(/view=newow.*symbol=jm.*strategy=oscillation.*frequency=60m/)
   await page.goBack()
-  await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('link', { name: '消息', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('button', { name: '震荡策略', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(search).toHaveValue('JM')
 })
@@ -213,7 +246,7 @@ test('messages restore two loaded pages, the next cursor, and the real home scro
   }
   await mockMarketHomeApi(page, requests, overview(), runtime(), currentHistory)
   await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
+  await page.getByRole('link', { name: '消息', exact: true }).click()
   const messageButtons = page.locator('.market-message-list > button')
   await expect(messageButtons).toHaveCount(24)
   await page.getByRole('button', { name: '加载更多' }).click()
@@ -323,7 +356,7 @@ test('dark full-width market uses only overview and Runtime reads without a rese
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
   await expect(page.locator('.market-dashboard-page')).toHaveCSS('background-color', 'rgb(21, 30, 41)')
   await expect(page.locator('.n-layout-sider, .n-layout-header, .toolbar')).toHaveCount(0)
-  await expect(page.getByRole('combobox', { name: '搜索60品种' })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })).toBeVisible()
   await expect(page.getByText(/非实时行情/)).toHaveCount(0)
   await expect(page.getByRole('button', { name: /研究观察/ })).toHaveCount(0)
   await expect(page.getByText('AG · 火天大有 · 买观察 · 15m')).toHaveCount(0)
@@ -347,12 +380,13 @@ test('distinguishes empty message history from an unavailable request', async ({
   const requests = []
   await mockMarketHomeApi(page, requests, overview(), runtime(), () => current)
   await page.goto('/market')
-  await page.getByRole('link', { name: '消息' }).click()
-  await expect(page.getByText('当前查询范围暂无匹配消息')).toBeVisible()
+  await page.getByRole('link', { name: '消息与信号', exact: true }).click()
+  const list = page.getByRole('region', { name: '历史消息' })
+  await expect(list.getByText('来源读取正常，当前查询范围暂无匹配消息。')).toBeVisible()
   current = null
-  await page.getByRole('button', { name: '趋势策略', exact: true }).click()
-  await expect(page.getByRole('alert').filter({ hasText: '消息读取失败' })).toBeVisible()
-  await expect(page.getByText('当前查询范围暂无匹配消息')).toHaveCount(0)
+  await list.getByRole('combobox', { name: '筛选策略' }).selectOption('trend')
+  await expect(list.getByText('消息来源读取失败，请刷新重试。')).toBeVisible()
+  await expect(list.getByText(/暂无匹配消息/)).toHaveCount(0)
 })
 
 test('quote badges and pending strategy icons never invent a target', async ({ page }) => {
@@ -407,7 +441,7 @@ test('keeps 60 target-day D1 participants visible when RS2609 price change is un
 
   await expect(page.locator('.strategy-list-item')).toHaveCount(60)
   await expect(page.locator('.strategy-list-item').filter({ hasText: rs.product_name }).locator('.list-change')).toHaveText('—')
-  const search = page.getByRole('combobox', { name: '搜索60品种' })
+  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
   await search.fill('rs')
   await expect(page.getByRole('option', { name: new RegExp(`${rs.product_name}.*RS`) })).toBeVisible()
   expectHomeReads(requests)
@@ -545,8 +579,7 @@ test('header product search opens the safe default Newow route', async ({ page }
   const requests = []
   await mockMarketHomeApi(page, requests, overview())
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  const search = page.getByRole('combobox', { name: '搜索60品种' })
+  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
   await search.fill('白银')
   await page.getByRole('option', { name: /白银.*AG/ }).click()
   await expect(page).toHaveURL(/\/market\/chart\?/)
@@ -582,7 +615,7 @@ test('initial unavailable snapshot invents no counts and no target or product ro
   await expect(page.getByText(/没有可展示的上一份成功快照/)).toBeVisible()
   await expect(page.locator('.strategy-list-item')).toHaveCount(0)
   await expect(page.getByText(/可用\s*—\s*\/\s*—/)).toHaveCount(0)
-  await page.getByRole('combobox', { name: '搜索60品种' }).focus()
+  await page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ }).focus()
   await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
   await expect(page.getByText('目录加载失败，无法安全切换品种。', { exact: true })).toHaveCount(0)
   expectHomeReads(requests)
@@ -620,7 +653,7 @@ test('390px compatibility retains readable market and messages without horizonta
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expect(list).toHaveScreenshot('market-home-390-list.png', { animations: 'disabled', maxDiffPixels: 400 })
   await expect(page).toHaveScreenshot('market-home-390.png', { fullPage: true, animations: 'disabled', maxDiffPixels: 400 })
-  await page.getByRole('link', { name: '消息' }).click()
+  await page.getByRole('link', { name: '消息', exact: true }).click()
   await expect(page.getByLabel('历史消息')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole('link', { name: '行情总览' }).click()
@@ -651,11 +684,11 @@ for (const state of ['loading', 'failed', 'empty']) {
         await expect(page.locator('.market-home-empty')).toContainText('暂无可用品种')
         await expect(page.getByText('行情快照暂不可用；没有可展示的上一份成功快照。')).toHaveCount(0)
       }
-      const search = page.getByRole('combobox', { name: '搜索60品种' })
+      const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
       await search.fill('黄金')
       await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
       await search.press('Escape')
-      await page.getByRole('link', { name: '消息' }).click()
+      await page.getByRole('link', { name: '消息', exact: true }).click()
       await page.getByRole('button', { name: '筛选' }).click()
       await page.locator('.market-message-filters select').selectOption('au')
       await expect.poll(() => requests.includes('history:all:au:first')).toBe(true)
@@ -677,7 +710,7 @@ test('directory automatic retry and expiry retain accepted options independently
   await page.route('**/market/product-directory', route => fail ? route.abort() : route.fallback())
   await page.goto('/market')
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  const search = page.getByRole('combobox', { name: '搜索60品种' })
+  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
   await search.fill('黄金')
   await expect(page.getByText('目录加载失败，无法安全切换品种。', { exact: true })).toBeVisible()
   fail = false
@@ -739,19 +772,27 @@ for (const width of [1440, 390]) {
 test('messages disclose partial source coverage and expose all supported frequency filters', async ({ page }) => {
   const requests = []
   await mockMarketHomeApi(page, requests)
-  await page.route('**/api/market/messages?**', route => route.fulfill({ json: {
+  let source = { ...newowSource.newow, excluded_streams: 1 }
+  let status = 200
+  await page.route('**/api/market/messages?**', route => route.fulfill({ status, json: {
     items: [], next_cursor: null, available_count: 0, coverage: 'partial',
-    sources: { newow: { ...newowSource.newow, status: 'unavailable' } },
+    sources: { newow: source },
     snapshot: { cutoff: '2026-10-15T08:00:00Z' },
   } }))
   await page.goto('/market')
-  await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.getByText('当前可读取范围内暂无匹配消息，覆盖不完整')).toBeVisible()
-  await expect(page.getByText(/牛哇参考：读取失败/)).toBeVisible()
-  for (const label of ['全部周期', '60分钟', '日线', '周线']) await expect(page.getByRole('button', { name: label, exact: true })).toBeEnabled()
-  await expect(page.getByRole('button', { name: '5分钟', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '60分钟', exact: true }).click()
-  await expect(page.getByRole('button', { name: '60分钟', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('link', { name: '消息与信号', exact: true }).click()
+  const list = page.getByRole('region', { name: '历史消息' })
+  await expect(list.getByText(/来源覆盖不完整，当前读到 0 条。/)).toBeVisible()
+  const period = list.getByRole('combobox', { name: '筛选周期' })
+  await expect(period.locator('option')).toHaveText(['全部周期', '60分钟', '日线', '周线'])
+  source = { ...source, status: 'unavailable' }
+  await period.selectOption('60m')
+  await expect(period).toHaveValue('60m')
+  await expect(list.getByText('消息来源读取失败，请刷新重试。')).toBeVisible()
+  await expect(list.getByText(/当前读到 0 条/)).toHaveCount(0)
+  status = 504
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(list.getByText('消息来源读取超时，请刷新重试。')).toBeVisible()
 })
 
 

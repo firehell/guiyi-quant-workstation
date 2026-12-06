@@ -1,27 +1,33 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import type { RuntimeLiveMarketHealth, RuntimeWeeklyAuditHealth } from '@/api/runtime'
-import ContractHourCoverage from './ContractHourCoverage.vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import type { RuntimeLiveMarketHealth } from '@/api/runtime'
 import DataSystemContractMonth from './DataSystemContractMonth.vue'
+import DevelopNightRepair from './DevelopNightRepair.vue'
 import { useDetailOverlay } from '@/components/market/detail/overlay/useDetailOverlay'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import { coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, needsAttention, type LiveCoverageFilter } from '@/utils/workstationHealth'
 
 const props = defineProps<{
   live?: RuntimeLiveMarketHealth
-  audit?: RuntimeWeeklyAuditHealth | null
   loading: boolean
   refreshRevision: number
 }>()
 const route = useRoute()
-const filter = ref('')
-const issuesOnly = ref(false)
+const router = useRouter()
+const develop = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
+const scrollTop = defineModel<number>('scrollTop', { default: 0 })
+const mode = computed(() => {
+  const value = route.query.live_coverage
+  return value === 'gap' || value === 'unverified' ? value : ''
+})
+const filter = ref(typeof route.query.live_search === 'string' ? route.query.live_search : '')
+watch(() => route.query.live_search, value => { filter.value = typeof value === 'string' ? value : '' })
 const selected = ref('')
 const dialog = useTemplateRef<HTMLDialogElement>('evidence')
-const historyWindow = useTemplateRef<HTMLElement>('historyWindow')
-const historyHeading = useTemplateRef<HTMLElement>('historyHeading')
+const coverageHeading = useTemplateRef<HTMLElement>('coverageHeading')
+const list = useTemplateRef<HTMLElement>('coverageList')
 const coverage = computed(() => Object.entries(props.live?.coverage ?? {}))
 const sourceIssue = computed(() => {
   const live = props.live
@@ -38,37 +44,60 @@ const sourceIssue = computed(() => {
   return null
 })
 const coverageStatus = computed(() => sourceIssue.value?.status ?? props.live?.coverage_state)
-const issues = computed(() => coverage.value.filter(([, item]) => needsAttention(item.state) || !!item.first_missing_bar_end))
+const counts = computed(() => liveCoverageBreakdown(props.live?.coverage))
 const rows = computed(() => {
   const query = filter.value.trim().toLowerCase()
-  return (issuesOnly.value ? issues.value : coverage.value)
+  return coverage.value
+    .filter(([, row]) => !mode.value || liveCoverageIssue(row) === mode.value)
     .filter(([product, row]) => product.toLowerCase().includes(query) || row.contract?.toLowerCase().includes(query))
     .sort(([a, left], [b, right]) => Number(!!right.first_missing_bar_end) - Number(!!left.first_missing_bar_end) || a.localeCompare(b))
 })
 const fact = computed(() => props.live?.coverage?.[selected.value])
-const historyLink = computed(() => fact.value && coverageWindowLink(selected.value, fact.value))
+const historyLink = computed(() => {
+  const target = fact.value && coverageWindowLink(selected.value, fact.value)
+  return target && { ...target, query: { ...target.query, live_coverage: mode.value || undefined, live_search: filter.value || undefined } }
+})
 const maintenanceLink = computed(() => historyLink.value
   ? { ...historyLink.value, hash: '#maintenance' }
   : { name: 'system', hash: '#maintenance' })
 const close = () => { selected.value = '' }
 const { onNativeClose, onBackdrop } = useDetailOverlay({ panel: dialog, open: () => !!fact.value, close, native: true })
-function showHistory() {
-  historyWindow.value?.scrollIntoView({ block: 'start' })
-  historyHeading.value?.focus({ preventScroll: true })
+function focusCoverage() {
+  coverageHeading.value?.scrollIntoView({ block: 'start' })
 }
-watch([() => route.fullPath, historyWindow], () => {
-  close()
-  if (route.hash === '#quality' && typeof route.query.endpoint === 'string') showHistory()
+async function changeMode(value: LiveCoverageFilter | '', focus = false) {
+  if (value !== mode.value) {
+    await router.replace({ name: 'system', hash: '#quality',
+      query: { ...route.query, live_coverage: value || undefined, live_search: filter.value || undefined } })
+    scrollTop.value = 0
+    if (list.value) list.value.scrollTop = 0
+  }
+  if (focus) {
+    focusCoverage()
+    coverageHeading.value?.focus({ preventScroll: true })
+  }
+}
+function rememberSearch() {
+  if (filter.value !== (route.query.live_search ?? '')) {
+    void router.replace({ name: 'system', hash: '#quality', query: { ...route.query, live_search: filter.value || undefined } })
+  }
+}
+watch(list, async viewport => {
+  await nextTick()
+  if (viewport) viewport.scrollTop = scrollTop.value
+})
+watch([mode, coverageHeading], ([value, heading]) => {
+  if (heading && value && !route.query.coverage_day) focusCoverage()
 }, { flush: 'post' })
 </script>
 
 <template>
   <div class="system-grid">
     <DataSystemContractMonth view="quality" :refresh-revision="refreshRevision" />
-    <section class="ws-panel system-wide">
+    <DevelopNightRepair v-if="develop" :refresh-revision="refreshRevision" />
+    <section v-else class="ws-panel system-wide">
       <div class="system-panel-heading">
-        <div><h2>实时覆盖</h2><p class="ws-subtle">盘中完成的 1m Bar · 北京时间</p></div>
-        <button v-if="route.query.endpoint" type="button" class="ws-button" @click="showHistory">跳到当前核对窗口</button>
+        <div><h2 ref="coverageHeading" tabindex="-1" class="system-coverage-heading">实时覆盖</h2><p class="ws-subtle">盘中完成的 1m Bar · 北京时间</p></div>
       </div>
       <p v-if="sourceIssue" class="system-source-warning" role="status">
         {{ sourceIssue.label }}。<template v-if="coverage.length">下方为上次报告，当前覆盖待核验。</template>
@@ -77,16 +106,23 @@ watch([() => route.fullPath, historyWindow], () => {
       <div class="ws-metrics">
         <div><small>{{ sourceIssue && coverage.length ? '上次报告 · ' : '' }}已订阅 / 运行范围</small><strong>{{ sourceIssue && !coverage.length ? '— / —' : (live?.subscribed_count ?? '—') + ' / ' + (live?.operational_count ?? '—') }}</strong></div>
         <div><small>盘中覆盖状态</small><strong :class="{ 'ws-attention': needsAttention(coverageStatus), 'ws-good': coverageStatus === 'ok' }">{{ healthLabel(coverageStatus) }}</strong></div>
-        <div><small>需核对品种</small><strong>{{ !sourceIssue && coverage.length ? issues.length : '—' }}</strong></div>
+        <div><small>缺口品种</small><button v-if="!sourceIssue && coverage.length" class="system-count" type="button"
+          :aria-label="`筛选 ${counts.gap} 个缺口品种`" :aria-pressed="mode === 'gap'" @click="changeMode('gap', true)">{{ counts.gap }}</button><strong v-else>—</strong></div>
+        <div><small>覆盖待核验</small><button v-if="!sourceIssue && coverage.length" class="system-count" type="button"
+          :aria-label="`筛选 ${counts.unverified} 个覆盖待核验品种`" :aria-pressed="mode === 'unverified'" @click="changeMode('unverified', true)">{{ counts.unverified }}</button><strong v-else>—</strong></div>
         <div><small>{{ sourceIssue ? '上次报告完成 1m' : '最近完成 1m' }}</small><strong>{{ formatBeijingInstant(live?.last_bar_at) }}</strong></div>
       </div>
       <div class="system-filters">
-        <label>筛选品种或合约 <input v-model="filter" type="search" placeholder="JM 或 JM2701"></label>
-        <label class="system-check"><input v-model="issuesOnly" type="checkbox">{{ sourceIssue ? '只看上次报告需核对' : '只看需核对' }}</label>
+        <label>筛选品种或合约 <input v-model="filter" type="search" placeholder="JM 或 JM2701" @change="rememberSearch"></label>
+        <label>{{ sourceIssue ? '上次报告覆盖筛选' : '覆盖筛选' }}
+          <select :value="mode" @change="changeMode(($event.target as HTMLSelectElement).value as LiveCoverageFilter | '')">
+            <option value="">全部品种</option><option value="gap">有分钟缺口</option><option value="unverified">覆盖待核验</option>
+          </select>
+        </label>
       </div>
       <p v-if="!coverage.length" role="status">{{ loading ? '正在读取盘中覆盖' : '暂无可核验的分品种覆盖读回。' }}</p>
       <p v-else-if="!rows.length" role="status">没有符合筛选条件的品种。</p>
-      <div v-else class="system-scroll">
+      <div v-else ref="coverageList" class="system-scroll" @scroll.passive="scrollTop = ($event.target as HTMLElement).scrollTop">
         <table class="system-coverage-table" aria-label="盘中覆盖">
           <thead><tr><th>品种 / 合约</th><th>交易日</th><th>应到端点</th><th>最新观察</th><th>首缺端点</th><th>{{ sourceIssue ? '上次报告覆盖' : '覆盖' }}</th><th>操作</th></tr></thead>
           <tbody><tr v-for="[product, item] in rows" :key="product">
@@ -98,19 +134,11 @@ watch([() => route.fullPath, historyWindow], () => {
               {{ formatBeijingInstant(item.first_missing_bar_end) }}
               <small v-if="item.first_missing_bar_end && !coverageWindowLink(product, item)" class="system-unbound-gap">合约或交易日归属待核验</small>
             </td>
-            <td><span class="system-state" :data-tone="sourceIssue ? 'neutral' : needsAttention(item.state) || item.first_missing_bar_end ? 'warning' : item.state === 'ok' ? 'ok' : 'neutral'">{{ healthLabel(item.state) }}</span></td>
+            <td><span class="system-state" :data-tone="sourceIssue ? 'neutral' : liveCoverageIssue(item) ? 'warning' : item.state === 'ok' ? 'ok' : 'neutral'">{{ healthLabel(item.state) }}</span></td>
             <td><button type="button" class="ws-button" :aria-label="'查看 ' + product.toUpperCase() + ' 覆盖证据'" @click="selected = product">查看证据</button></td>
           </tr></tbody>
         </table>
       </div>
-    </section>
-    <section ref="historyWindow" class="ws-panel system-wide">
-      <h2 ref="historyHeading" tabindex="-1">历史质量</h2>
-      <dl><dt>全历史审计</dt><dd>{{ healthLabel(audit?.status) }}</dd><dt>覆盖截至</dt><dd>{{ audit?.through ?? '—' }}</dd>
-        <dt>审计发现数</dt><dd>{{ audit?.finding_count ?? '—' }}</dd>
-        <dt>完成时刻（北京）</dt><dd>{{ formatBeijingInstant(audit?.finished_at) }}</dd>
-      </dl>
-      <ContractHourCoverage :refresh-revision="refreshRevision" />
     </section>
   </div>
   <Teleport to="body">

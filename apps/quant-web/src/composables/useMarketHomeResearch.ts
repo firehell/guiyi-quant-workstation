@@ -1,20 +1,16 @@
 import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { getMarketDominants, getProductResearch } from '@/api/market'
-import type { DominantContractItem } from '@/types/market'
 import { researchBoardItem, verifiedBoardOwners, type ResearchRow } from '@/utils/marketHomeBoard'
 
 export function useMarketHomeResearch() {
-  const owners = shallowRef<DominantContractItem[]>([])
   const reads = shallowRef(new Map<string, ResearchRow>())
   const running = ref(false), cancelled = ref(false), total = ref(0), done = ref(0)
   const failed = ref<string[]>([])
   const error = ref('')
   let request: AbortController | null = null
-  let single: AbortController | null = null
   function cancel() {
     if (running.value) cancelled.value = true
     request?.abort()
-    single?.abort()
     running.value = false
   }
   async function run(sector = '', includeHourly = false) {
@@ -25,7 +21,6 @@ export function useMarketHomeResearch() {
       const result = await getMarketDominants(controller.signal)
       if (controller.signal.aborted) return
       const all = verifiedBoardOwners(result.items)
-      owners.value = all
       const targetDay = all.reduce((max, item) => item.dominant_mapping_date > max ? item.dominant_mapping_date : max, '')
       const scope = all.filter(item => !sector || sector === item.sector)
       total.value = scope.length
@@ -43,7 +38,7 @@ export function useMarketHomeResearch() {
           const owner = scope[next++]!
           try {
             if (owner.dominant_mapping_date !== targetDay) throw new Error('STALE_MAPPING')
-            const result = await getProductResearch({ symbol: owner.product.toLowerCase(), seriesKind: 'contract', contract: owner.actual_contract, includeHourly }, controller.signal)
+            const result = await getProductResearch({ symbol: owner.product.toLowerCase(), seriesKind: 'contract', contract: owner.actual_contract, includeHourly, homeDisplay: !includeHourly }, controller.signal)
             if (controller.signal.aborted) return
             const item = researchBoardItem(owner, result)
             reads.value = new Map(reads.value).set(item.symbol, item)
@@ -56,20 +51,6 @@ export function useMarketHomeResearch() {
     } catch { if (!controller.signal.aborted) error.value = '主力映射读取失败，当前扫描无法核对合约。' }
     finally { if (!controller.signal.aborted) running.value = false }
   }
-  async function inspect(symbol: string) {
-    single?.abort()
-    if (running.value || !symbol || reads.value.has(symbol)) return
-    const controller = single = new AbortController()
-    try {
-      const directory = owners.value.length ? owners.value : verifiedBoardOwners((await getMarketDominants(controller.signal)).items)
-      if (controller.signal.aborted) return
-      owners.value = directory
-      const owner = directory.find(item => item.product.toLowerCase() === symbol)
-      if (!owner) return
-      const result = await getProductResearch({ symbol, seriesKind: 'contract', contract: owner.actual_contract }, controller.signal)
-      if (!controller.signal.aborted && !running.value) reads.value = new Map(reads.value).set(symbol, researchBoardItem(owner, result))
-    } catch { /* The quote card keeps the recorded coverage gap. */ }
-  }
   function clearStatus() {
     cancel()
     total.value = 0
@@ -78,9 +59,9 @@ export function useMarketHomeResearch() {
     error.value = ''
     cancelled.value = false
   }
-  function invalidate() { clearStatus(); reads.value = new Map(); owners.value = [] }
+  function invalidate() { clearStatus(); reads.value = new Map() }
   onScopeDispose(cancel)
   const status = computed(() => error.value || ((running.value || done.value || cancelled.value)
-    ? (cancelled.value ? '已取消' : running.value ? '正在读取' : '已读取') + ' ' + done.value + ' / ' + total.value + (failed.value.length ? ' · 缺失 ' + failed.value.join('、') : '') : ''))
-  return { run, cancel, clearStatus, inspect, invalidate, running, reads, owners, status }
+    ? (cancelled.value ? '已取消' : running.value ? '正在读取' : '已检查') + ' ' + done.value + ' / ' + total.value + (failed.value.length ? ' · 未读到 ' + failed.value.join('、') : '') : ''))
+  return { run, cancel, clearStatus, invalidate, running, reads, status }
 }

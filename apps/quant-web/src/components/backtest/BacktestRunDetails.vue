@@ -2,8 +2,9 @@
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  backtestDiagnostic, cancelRun, diagnosticCode, extendRun, readEquity, readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
-  type BacktestReport, type Equity, type Run, type RunEvent, type RunRows, type Trade,
+  backtestDiagnostic, cancelRun, diagnosticCode, extendRun, readBacktestPreflight, readEquity, readHoldoutPreflight,
+  readReport, readRun, readRunEvents, readTrades, rerun, runInProgress,
+  type BacktestPreflight, type BacktestReport, type Equity, type Run, type RunEvent, type RunRows, type Trade,
 } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestSettlementDay from './BacktestSettlementDay.vue'
@@ -21,6 +22,10 @@ const update = ref(0)
 const error = ref('')
 const actionError = ref('')
 const busy = ref(false)
+const rerunInputChanged = ref(false)
+const checkingRerun = ref(false)
+const rerunCheck = shallowRef<BacktestPreflight>()
+const rerunCheckError = ref('')
 const extensionOpen = ref(false)
 const extensionEnd = ref('')
 const canExtend = computed(() => run.value?.status === 'SUCCEEDED' && run.value.can_extend === true)
@@ -38,6 +43,8 @@ const showingResult = computed(() => resultTabs.some(([key]) => tab.value === ke
 const hasSpaceReview = computed(() => run.value?.status === 'SUCCEEDED' && run.value.config.strategy_id === 'luyao_mechanical')
 const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
 const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
+const inputChanged = 'BACKTEST_PREFLIGHT_INPUT_CHANGED'
+const showRerunCheck = computed(() => rerunInputChanged.value || run.value?.diagnostic === inputChanged)
 const contractPath = computed(() => (run.value?.snapshot?.contract_segments ?? selectionProof.value?.segments)
   ?.map(segment => segment.contract).join(' → ') || run.value?.config.contract)
 const rollovers = computed(() => run.value?.summary?.rollovers ?? [])
@@ -192,11 +199,35 @@ async function act(action: 'cancel' | 'rerun') {
     }
   } catch (reason) {
     if (!alive.signal.aborted) {
-      actionError.value = diagnosticCode(reason) ?? (action === 'rerun' ? '重跑提交未确认。再次点击将沿用原请求。' : '取消结果未确认，正在读取任务状态。')
+      const code = diagnosticCode(reason)
+      if (action === 'rerun' && code === inputChanged) rerunInputChanged.value = true
+      else actionError.value = code ?? (action === 'rerun' ? '重跑提交未确认。再次点击将沿用原请求。' : '取消结果未确认，正在读取任务状态。')
       update.value += 1
     }
   } finally {
     busy.value = false
+  }
+}
+
+async function recheckRerun() {
+  const proof = selectionProof.value
+  if (!proof?.selection || checkingRerun.value || busy.value) return
+  const { selection, holdout } = proof
+  checkingRerun.value = true
+  rerunCheck.value = undefined
+  rerunCheckError.value = ''
+  try {
+    const result = holdout
+      ? await readHoldoutPreflight(holdout.source_run_id, selection.start, selection.end, alive.signal)
+      : await readBacktestPreflight(selection, alive.signal)
+    if (!alive.signal.aborted) rerunCheck.value = result
+  } catch (reason) {
+    if (!alive.signal.aborted) {
+      const diagnostic = backtestDiagnostic(reason)
+      rerunCheckError.value = diagnostic ? formatBacktestDiagnostic(diagnostic) : '资格读取失败，请重试。'
+    }
+  } finally {
+    checkingRerun.value = false
   }
 }
 
@@ -253,7 +284,7 @@ onScopeDispose(() => {
         <button v-if="canExtend" class="bt-button" type="button" :disabled="busy" :aria-expanded="extensionOpen"
           @click="extensionOpen = !extensionOpen; actionError = ''">延长回测</button>
         <button v-if="run.status === 'QUEUED' || run.status === 'RUNNING'" class="bt-button" :disabled="busy" @click="act('cancel')">取消任务</button>
-        <button v-if="!run.incremental && !runInProgress(run.status)" class="bt-button" :disabled="busy" @click="act('rerun')">按原配置重跑</button>
+        <button v-if="!run.incremental && !runInProgress(run.status) && !showRerunCheck" class="bt-button" :disabled="busy" @click="act('rerun')">按原配置重跑</button>
       </div>
     </div>
     <div class="bt-run-meta">
@@ -292,7 +323,46 @@ onScopeDispose(() => {
         </template>
       </dl>
     </div>
-    <p v-if="run.diagnostic" class="bt-alert" role="status">{{ diagnosticLabel(run.diagnostic) }}</p>
+    <p v-if="run.diagnostic && run.diagnostic !== inputChanged" class="bt-alert" role="status">{{ diagnosticLabel(run.diagnostic) }}</p>
+    <section v-if="showRerunCheck" class="bt-evidence" aria-labelledby="bt-rerun-preflight-heading">
+      <h3 id="bt-rerun-preflight-heading">重跑资格</h3>
+      <p class="bt-alert" role="alert">{{ diagnosticLabel(inputChanged) }}</p>
+      <template v-if="selectionProof?.selection">
+        <dl class="bt-facts">
+          <dt>原始范围</dt><dd>{{ selectionProof.selection.product.toUpperCase() }} · {{ selectionProof.selection.strategy_id }} · {{ selectionProof.selection.signal_frequency }}</dd>
+          <dt>原始起止日</dt><dd>{{ selectionProof.selection.start }} 至 {{ selectionProof.selection.end }}</dd>
+          <template v-if="selectionProof.holdout">
+            <dt>样本外来源 Run</dt><dd>{{ selectionProof.holdout.source_run_id }}</dd>
+          </template>
+        </dl>
+        <button class="bt-button bt-primary" type="button" :disabled="busy || checkingRerun" @click="recheckRerun">
+          {{ checkingRerun ? '正在核对' : '按原参数重新核对资格' }}
+        </button>
+        <div aria-live="polite" :aria-busy="checkingRerun">
+          <p v-if="rerunCheckError" class="bt-alert">{{ rerunCheckError }}</p>
+          <template v-else-if="rerunCheck?.status === 'READY'">
+            <p class="bt-note">原范围的当前数据资格已通过。原 Run 仍绑定归档时的资格证据。</p>
+            <dl class="bt-facts">
+              <dt>当前合约</dt><dd>{{ rerunCheck.segments.map(segment => segment.contract).join(' → ') }}</dd>
+              <dt>当前预热起点</dt><dd>{{ rerunCheck.warmup_start }}</dd>
+              <dt>当前数据修订</dt><dd class="bt-id">{{ rerunCheck.data_revision }}</dd>
+            </dl>
+          </template>
+          <template v-else-if="rerunCheck?.status === 'BLOCKED'">
+            <p class="bt-alert">{{ formatBacktestDiagnostic(rerunCheck.diagnostic) }}</p>
+            <details v-if="(rerunCheck.diagnostic.missing_rank1?.length ?? 0) > 1" class="bt-evidence">
+              <summary>查看全部 {{ rerunCheck.diagnostic.missing_rank1?.length }} 个缺证交易日</summary>
+              <ul class="bt-note">
+                <li v-for="day in rerunCheck.diagnostic.missing_rank1" :key="day.trading_day">
+                  <time :datetime="day.trading_day">{{ day.trading_day }}</time> · {{ day.contract }}
+                </li>
+              </ul>
+            </details>
+          </template>
+        </div>
+      </template>
+      <p v-else class="bt-note">此 Run 缺少原始资格参数，无法按原参数核对。</p>
+    </section>
     <section v-if="rolloverInterruption" aria-labelledby="bt-rollover-heading">
       <h3 id="bt-rollover-heading">换月中断估值</h3>
       <dl class="bt-facts">

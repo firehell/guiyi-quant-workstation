@@ -38,10 +38,10 @@ def _call(source, read, args):
 
 
 class DomainReads:
-    def __init__(self, timeout=2.0):
+    def __init__(self, timeout=2.0, *, domains=DOMAINS):
         self.timeout = timeout
-        self._slots = {domain: BoundedSemaphore(1) for domain in DOMAINS}
-        self._executor = ThreadPoolExecutor(max_workers=len(DOMAINS), thread_name_prefix="strategy-read")
+        self._slots = {domain: BoundedSemaphore(1) for domain in domains}
+        self._executor = ThreadPoolExecutor(max_workers=len(self._slots), thread_name_prefix="strategy-read")
 
     async def run(self, domain, source, read, *args):
         slot = self._slots[domain]

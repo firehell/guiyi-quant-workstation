@@ -138,6 +138,25 @@ test('restored sector and the complete product universe reach the quote board', 
   } finally { app.unmount() }
 })
 
+test('Market Foundation automatically loads all daily indicators once across sector changes', async () => {
+  const reads: unknown[][] = []
+  Object.assign(globalThis, { __marketHomeDailyReads: reads })
+  const root = element('root')
+  const app = createRenderer(nodeOperations()).createApp(await loadPage('agriculture', true, 'develop'))
+  try {
+    app.mount(root)
+    await nextTick()
+    assert.deepEqual(reads, [[]])
+    const board = findNode(root, node => node.type === 'button' && node.text === '白银 AG')!
+    ;(board.props.onSector as (sector: string) => void)('stock_index')
+    await nextTick()
+    assert.deepEqual(reads, [[]])
+  } finally {
+    app.unmount()
+    Reflect.deleteProperty(globalThis, '__marketHomeDailyReads')
+  }
+})
+
 async function loadPage(initialSector = '', marketFoundation = false, mode = 'test', panel = '') {
   const legacyCapabilities = !marketFoundation && mode !== 'develop'
   const source = readFileSync(pageUrl, 'utf8')
@@ -246,7 +265,7 @@ async function loadPage(initialSector = '', marketFoundation = false, mode = 'te
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
-    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),running:ref(false),status:ref(''),owners:ref([]),run(){},inspect(){},cancel(){}}}")}'`)
+    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),running:ref(false),status:ref(''),owners:ref([]),run(...args){globalThis.__marketHomeDailyReads?.push(args)},inspect(){},cancel(){},clearStatus(){}}}")}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeLive['"]/g, `from '${liveModule}'`)
     .replace(/from ['"]@\/composables\/useNewowCapabilities['"]/g, `from '${capabilitiesModule}'`)

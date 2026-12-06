@@ -16,6 +16,9 @@ from app.strategy_center.reads import DomainReads, projection
 
 router = APIRouter(prefix="/api/v1/strategies", tags=["strategy-center"])
 _reads = DomainReads()
+# Exact committed trades and chart frames need multiple read-only queries.
+# Their latency must not take the source slot used by runtime and bindings.
+_newow_evidence_reads = DomainReads(timeout=8.0, domains=("newow",))
 
 Product = Annotated[str | None, Query(pattern=r"^[a-z]{1,8}$")]
 Frequency = Annotated[str | None, Query(pattern=r"^(5m|15m|30m|60m|1d|1w)$")]
@@ -34,6 +37,7 @@ def _newow(request):
         sessions if sessions is not None else SessionLocal,
         receipt_only=sessions is not None or market_reference_receipts_only(),
         formal=formal_tick_requested(),
+        develop=getattr(request.app.state, 'develop_readonly', False),
     )
 
 
@@ -101,8 +105,9 @@ async def _resource(request, strategy, product, frequency, resource):
     _selection(strategy, product, frequency)
     if strategy.domain == "newow":
         source = newow.BINDINGS if resource == "bindings" else newow.EVIDENCE
-        return await _reads.run(strategy.domain, source, _selected, _newow(request),
-                                strategy, product, frequency, resource)
+        reads = _newow_evidence_reads if resource == "evidence" else _reads
+        return await reads.run(strategy.domain, source, _selected, _newow(request),
+                               strategy, product, frequency, resource)
     if strategy.domain == "bd":
         read = bd.evidence if resource == "evidence" else bd.research_only
         return await _reads.run("bd", bd.SOURCE, read)

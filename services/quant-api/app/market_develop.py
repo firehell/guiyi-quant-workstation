@@ -1,22 +1,43 @@
-"""Local market reader owned by the develop Web process, using this checkout's API."""
+"""Local read-only API owned by the develop Web process."""
 import os
 from pathlib import Path
-import re
 import socket
 import sys
+from urllib.parse import urlsplit
+
+
+LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1'}
 
 
 def main():
     if sys.argv[1:] != ["serve"]:
+        from psycopg.conninfo import conninfo_to_dict
+        from sqlalchemy.engine import make_url
+        from app.api.workstation_settings import READERS, PROFILE, profile
         from app.private_settings import load_private_readonly_settings, read_only_dependency_environment
 
-        values, _ = load_private_readonly_settings(
-            Path.home() / "Library/Application Support/GuiyiQuant/market-tick.env"
-        )
+        directory = Path.home() / 'Library/Application Support/GuiyiQuant'
+        values, _ = load_private_readonly_settings(directory / 'market-tick.env')
         dependencies = read_only_dependency_environment(values)
+        database = make_url(dependencies['DATABASE_URL'])
+        redis = urlsplit(dependencies['REDIS_URL'])
+        if (database.host not in LOCAL_HOSTS or {'host', 'hostaddr', 'service'} & database.query.keys()
+                or redis.scheme not in {'redis', 'rediss'} or redis.hostname not in LOCAL_HOSTS
+                or redis.query):
+            raise SystemExit('DEVELOP_LOCAL_DATA_REQUIRED')
+        readers = profile(directory / PROFILE)[0] if (directory / PROFILE).is_file() else {}
+        for key in READERS & readers.keys():
+            connection = conninfo_to_dict(readers[key])
+            if (connection.get('host') not in LOCAL_HOSTS
+                    or connection.get('hostaddr', connection['host']) not in LOCAL_HOSTS
+                    or 'service' in connection):
+                raise SystemExit('DEVELOP_LOCAL_READER_REQUIRED')
         env = {**os.environ, **{k: dependencies[k] for k in (
             "DATABASE_URL", "REDIS_URL", "GUIYI_CANONICAL_DATA_ROOT", "PGOPTIONS",
         )}, "GUIYI_MARKET_SOURCE": "rqdata_tick"}
+        for key in READERS:
+            env[key] = readers.get(key, '')
+        env['GUIYI_BACKTEST_STORE'] = str(Path(__file__).resolve().parents[3] / '.run/backtest-preview/runs.sqlite3')
         # The settings parser imports provider types. Import all DB/Redis singletons
         # in a fresh interpreter after installing the read-only dependency settings.
         os.execve(sys.executable, [sys.executable, "-m", "app.market_develop", "serve"], env)
@@ -33,27 +54,53 @@ def main():
         if connection.scalar(text("SHOW default_transaction_read_only")) != "on":
             raise SystemExit("DEVELOP_MARKET_READ_ONLY_REQUIRED")
 
-    # Keep the native middleware, session factories, WebSocket binding and read
-    # contracts. Worker lifespans and write routes belong to their existing owners.
-    roots = ("/api/market/", "/api/v1/market/", "/api/v1/reference-trading/", "/api/v1/newow/backtests/")
-    from starlette.responses import Response
+    # Use the checkout's routers without starting workers or admitting writes.
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import JSONResponse, Response
+    from pyarrow import ArrowException
+    from app.market_data.develop_night_repair import read_night_repair
+
+    repair_path = Path(__file__).resolve().parents[3] / '.run/develop-night-repair/current.parquet'
 
     async def read_market(scope, receive, send):
         path = scope.get("path", "")
-        chart_fills = scope["type"] == "http" and re.fullmatch(r"/api/v1/backtests/runs/[0-9a-f]{32}/fills", path)
-        if ((path.startswith(roots) or path == "/api/v1/trade-journal/observations" or chart_fills)
-                and (scope["type"] == "websocket" or scope.get("method") in {"GET", "HEAD"})):
+        if scope['type'] == 'websocket':
             await app(scope, receive, send)
-        elif scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 1008})
+            return
+
+        async def send_local(message):
+            if message['type'] == 'http.response.start':
+                message['headers'] = [*message.get('headers', ()), (b'x-guiyi-api-source', b'develop-local')]
+            await send(message)
+
+        if scope.get('method') not in {'GET', 'HEAD'}:
+            response = JSONResponse({'code': 'DEVELOP_READ_ONLY'}, status_code=405, headers={'Allow': 'GET, HEAD'})
+        elif path == '/api/v1/market/develop/night-repair':
+            try:
+                snapshot = await run_in_threadpool(read_night_repair, repair_path)
+                response = JSONResponse(snapshot, headers={'Cache-Control': 'no-store'})
+            except FileNotFoundError:
+                response = JSONResponse({'code': 'DEVELOP_NIGHT_REPAIR_UNAVAILABLE'}, status_code=404)
+            except (ArrowException, OSError, TypeError, ValueError):
+                response = JSONResponse({'code': 'DEVELOP_NIGHT_REPAIR_INVALID'}, status_code=422)
+        elif path in {'/api/health', '/healthz'}:
+            response = JSONResponse({'version': app.version, 'status': 'ok', 'service': 'guiyi-quant-api',
+                                     'readonly': True, 'preview': True})
+        elif path.startswith('/api/'):
+            await app(scope, receive, send_local)
+            return
         else:
-            await Response(status_code=404)(scope, receive, send)
+            response = Response(status_code=404)
+        await response(scope, receive, send_local)
 
     with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", int(os.getenv("GUIYI_DEVELOP_MARKET_PORT", "0"))))
         listener.listen()
         print(f"MARKET_DEVELOP_PORT={listener.getsockname()[1]}", flush=True)
-        server = uvicorn.Server(uvicorn.Config(read_market, lifespan="off", access_log=False))
+        server = uvicorn.Server(uvicorn.Config(
+            read_market, lifespan="off", access_log=False, timeout_graceful_shutdown=3,
+        ))
         asyncio.run(server.serve(sockets=[listener]))
 
 

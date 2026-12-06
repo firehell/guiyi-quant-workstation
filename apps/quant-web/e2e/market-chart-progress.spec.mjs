@@ -20,7 +20,7 @@ for (const [status, label] of [
       source_received_at: '2026-09-03T02:45:02Z',
       completed_end: status === 'confirmed' ? '2026-09-03T02:45:00Z' : '2026-09-03T02:30:00Z',
     } }))
-    await page.goto('/market/chart?symbol=jm&view=free&series_kind=actual_dominant&frequency=15m')
+    await page.goto('/market/chart?symbol=jm&view=htdy&series_kind=actual_dominant&frequency=15m')
     if (status === 'confirmed') {
       await expect.poll(() => page.evaluate(() => window.__marketDetailSockets.some(socket =>
         new URL(socket.url).pathname.endsWith('/market/ws')))).toBe(true)
@@ -35,3 +35,15 @@ for (const [status, label] of [
     await expect(progress.getByText('浏览器最后绘制')).toBeVisible()
   })
 }
+
+test('Free keeps the chart and omits the source row and diagnostics', async ({ page }) => {
+  await mockMarketDetail(page, { barsPage: () => ({ bars: [detailBar('jm', 0)] }) })
+  const progressRequests = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/v1/market/chart-progress') progressRequests.push(request.url())
+  })
+  await page.goto('/market/chart?symbol=jm&view=free&series_kind=actual_dominant&frequency=1d')
+  await expect(page.getByTestId('kline-shell').locator('canvas').first()).toBeVisible()
+  await expect(page.locator('.chart-source-bar, .chart-progress, .chart-layer-diagnostics')).toHaveCount(0)
+  expect(progressRequests).toEqual([])
+})

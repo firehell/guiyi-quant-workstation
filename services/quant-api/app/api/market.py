@@ -9,7 +9,7 @@ from typing import Annotated, Literal, cast, get_args
 from threading import BoundedSemaphore, Event
 from decimal import Decimal
 
-from anyio import CapacityLimiter, create_task_group, sleep, to_thread
+from anyio import CapacityLimiter, Semaphore, create_task_group, move_on_after, sleep, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from app.api.conditional import conditional_json
@@ -73,9 +73,14 @@ from app.schemas.market import (
 
 router = APIRouter(prefix="/api/v1/market", tags=["market"])
 _DYNAMIC_RANGE_GATE = BoundedSemaphore(1)
-_CHART_STUDY_GATE = BoundedSemaphore(1)
+# A four-panel chart can request four windows while a superseded study
+# finishes. Bound admission separately from the single computation worker.
+_CHART_STUDY_ADMISSION_LIMIT = 5
+_CHART_STUDY_GATE = BoundedSemaphore(_CHART_STUDY_ADMISSION_LIMIT)
+_CHART_STUDY_WORKER = Semaphore(1)
 _CHART_STUDY_THREADS = CapacityLimiter(1)
 _CHART_STUDY_BUDGET_SECONDS = 8
+_CHART_STUDY_QUEUE_SECONDS = 12
 _CHART_STUDY_IDS = get_args(MarketChartStudyId)
 _CHART_STUDY_TOKEN = f"(?:{'|'.join(_CHART_STUDY_IDS)})"
 _CHART_STUDIES_PATTERN = rf"^{_CHART_STUDY_TOKEN}(?:,{_CHART_STUDY_TOKEN}){{0,{len(_CHART_STUDY_IDS) - 1}}}$"
@@ -290,8 +295,10 @@ def _chart_studies(
 async def _run_chart_study(http_request: Request, calculate) -> MarketChartStudyDisplayOut:
     if not _CHART_STUDY_GATE.acquire(blocking=False):
         raise HTTPException(status_code=503, detail={"code": "MARKET_CHART_STUDY_BUSY"})
-    deadline = monotonic() + _CHART_STUDY_BUDGET_SECONDS
     cancelled = Event()
+    waiting = move_on_after(_CHART_STUDY_QUEUE_SECONDS)
+    acquired = False
+    deadline = 0.0
 
     def check() -> float:
         remaining = deadline - monotonic()
@@ -303,6 +310,8 @@ async def _run_chart_study(http_request: Request, calculate) -> MarketChartStudy
         while not await http_request.is_disconnected():
             await sleep(0.1)
         cancelled.set()
+        if not acquired:
+            waiting.cancel()
 
     # Capture worker exceptions outside the task group so FastAPI retains the
     # public error code without an ExceptionGroup wrapper.
@@ -315,7 +324,14 @@ async def _run_chart_study(http_request: Request, calculate) -> MarketChartStudy
     try:
         async with create_task_group() as group:
             group.start_soon(watch_disconnect)
-            value, error = await to_thread.run_sync(work, limiter=_CHART_STUDY_THREADS)
+            with waiting:
+                await _CHART_STUDY_WORKER.acquire()
+                acquired = True
+            if acquired:
+                deadline = monotonic() + _CHART_STUDY_BUDGET_SECONDS
+                value, error = await to_thread.run_sync(work, limiter=_CHART_STUDY_THREADS)
+            else:
+                value, error = None, ComputeBusy()
             group.cancel_scope.cancel()
         if error is not None:
             raise error
@@ -330,6 +346,8 @@ async def _run_chart_study(http_request: Request, calculate) -> MarketChartStudy
     except Exception:
         raise HTTPException(status_code=503, detail={"code": "MARKET_CHART_STUDY_UNAVAILABLE"}) from None
     finally:
+        if acquired:
+            _CHART_STUDY_WORKER.release()
         _CHART_STUDY_GATE.release()
 
 
@@ -617,7 +635,8 @@ def market_product_directory(request: Request, session: Session = Depends(get_db
         ) for item in items
     ])
     response = conditional_json(request, value.model_dump(mode="json"))
-    response.headers["Cache-Control"] = "private, max-age=86400"
+    if not getattr(request.app.state, "develop_readonly", False):
+        response.headers["Cache-Control"] = "private, max-age=86400"
     return response
 
 @router.get("/research/product", response_model=ProductResearchResponse)
@@ -626,6 +645,7 @@ def product_research(
     series_kind: str = Query(...),
     contract: str | None = Query(default=None),
     include_hourly: bool = Query(default=False),
+    home_display: bool = Query(default=False),
     session: Session = Depends(get_db),
 ) -> ProductResearchResponse:
     try:
@@ -635,7 +655,7 @@ def product_research(
         service = build_market_research_service(session)
         if include_hourly and identity.series_kind is not SeriesKind.CONTRACT:
             raise HTTPException(status_code=422, detail={"code": "PHYSICAL_CONTRACT_REQUIRED"})
-        snapshot = service.product_snapshot(identity)
+        snapshot = service.product_snapshot(identity, home_display=home_display)
         hourly = service.hourly_snapshot(identity, snapshot.recent_daily[-1]) if include_hourly else (None, None, None)
     except ContractError as exc:
         raise HTTPException(
@@ -658,6 +678,7 @@ def product_research(
         dominant_mapping_date=snapshot.dominant_mapping_date,
         daily_trend=metrics.daily_trend,
         weekly_trend=metrics.weekly_trend,
+        quality_reasons=snapshot.quality_reasons,
         position20=metrics.position20,
         ema21_slope_bps=metrics.ema21_slope_bps,
         daily_range_break=metrics.daily_range_break,

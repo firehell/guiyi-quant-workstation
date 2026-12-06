@@ -80,3 +80,21 @@ export function readMonthCoverage(query: ContractMonthQuery, catalogOnly: boolea
 export function readMaintenanceHistory(query: ContractMonthQuery, signal: AbortSignal) {
   return request.get<never, MaintenanceHistory>('/market/data-system/maintenance', { params: query, signal })
 }
+
+interface DevelopNightRepair {
+  trading_day: string
+  cutoff: string
+  derived_count: number
+  items: {
+    symbol: string
+    contract: string
+    last_1m: string
+    minute_count: number
+    repaired_count: number
+    corrected_count: number
+  }[]
+}
+
+export function readDevelopNightRepair(signal: AbortSignal) {
+  return request.get<never, DevelopNightRepair>('/market/develop/night-repair', { signal })
+}

@@ -6,6 +6,7 @@ import { readContractDirectory, readTradingDay, type TradingDayFacts } from '@/a
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
+import { productSectorLabel } from '@/utils/productDirectory'
 import DataSystemContractMonth from './DataSystemContractMonth.vue'
 
 defineProps<{ refreshRevision: number }>()
@@ -13,6 +14,17 @@ const route = useRoute()
 const { value: directory, state: directoryState, refresh: readDirectory } = useWorkstationRead(getMarketProductDirectory)
 const { value: mappings, state: mappingState, refresh: readMappings } = useWorkstationRead(getMarketDominants)
 const filter = ref('')
+const exchangeLabels = new Map([
+  ['CFFEX', '中国金融期货交易所'],
+  ['CZCE', '郑州商品交易所'],
+  ['DCE', '大连商品交易所'],
+  ['GFEX', '广州期货交易所'],
+  ['INE', '上海国际能源交易中心'],
+  ['SHFE', '上海期货交易所'],
+])
+function exchangeLabel(code: string) {
+  return exchangeLabels.get(code.toUpperCase()) ?? code
+}
 const symbol = ref('')
 const tradingDay = ref('')
 const session = shallowRef<TradingDayFacts>()
@@ -34,13 +46,15 @@ defineExpose({ refresh() {
 const products = computed(() => {
   const query = filter.value.trim().toLowerCase()
   const contracts = new Map(mappings.value?.items.map(row => [row.product, row.actual_contract]))
-  return directory.value?.items.filter(row => [row.product, row.product_name, row.exchange, row.sector, contracts.get(row.product) ?? '']
+  return directory.value?.items.filter(row => [row.product, row.product_name, row.exchange, exchangeLabel(row.exchange),
+    row.sector, productSectorLabel(row.sector), contracts.get(row.product) ?? '']
     .some(field => field.toLowerCase().includes(query))) ?? []
 })
 const exchanges = computed(() => new Set(directory.value?.items.map(row => row.exchange)).size)
 const currentMappings = computed(() => {
   const query = filter.value.trim().toLowerCase()
-  return mappings.value?.items.filter(row => [row.product, row.product_name, row.actual_contract, row.exchange, row.sector]
+  return mappings.value?.items.filter(row => [row.product, row.product_name, row.actual_contract, row.exchange,
+    row.exchange && exchangeLabel(row.exchange), row.sector, productSectorLabel(row.sector)]
     .some(field => field?.toLowerCase().includes(query))) ?? []
 })
 async function readSession() {
@@ -105,12 +119,12 @@ watch(() => route.query.symbol, value => {
     </section>
     <section class="ws-panel system-wide">
       <h2>品种与合约</h2>
-      <label class="system-search">筛选品种和主力映射 <input v-model="filter" type="search" placeholder="品种、交易所或合约代码"></label>
+      <label class="system-search">筛选品种和主力映射 <input v-model="filter" type="search" placeholder="品种、交易所、板块或合约代码"></label>
       <p v-if="!directory" :role="directoryState === 'error' ? 'alert' : 'status'">{{ directoryState === 'error' ? '品种目录读取失败' : '正在读取品种目录' }}</p>
       <p v-else-if="!products.length" role="status">目录中没有匹配的品种。</p>
       <div v-else class="system-scroll">
         <table aria-label="品种目录"><thead><tr><th>代码</th><th>品种</th><th>交易所</th><th>板块</th></tr></thead><tbody>
-          <tr v-for="row in products" :key="row.product"><th scope="row"><button class="ws-button" type="button" :aria-pressed="selectedProduct === row.product" @click="selectProduct(row.product)">{{ row.product.toUpperCase() }}</button></th><td>{{ row.product_name }}</td><td>{{ row.exchange }}</td><td>{{ row.sector }}</td></tr>
+          <tr v-for="row in products" :key="row.product"><th scope="row"><button class="ws-button" type="button" :aria-pressed="selectedProduct === row.product" @click="selectProduct(row.product)">{{ row.product.toUpperCase() }}</button></th><td>{{ row.product_name }}</td><td>{{ exchangeLabel(row.exchange) }}</td><td>{{ productSectorLabel(row.sector) }}</td></tr>
         </tbody></table>
       </div>
       <template v-if="selectedProduct">

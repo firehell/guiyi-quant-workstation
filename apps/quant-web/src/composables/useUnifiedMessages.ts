@@ -15,7 +15,7 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
   const pendingUpdate = shallowRef<Pending | null>(null)
   const loading = ref(false)
   const loadingMore = ref(false)
-  const error = ref<'stale' | 'failed' | null>(null)
+  const error = ref<'stale' | 'timeout' | 'filter-unverified' | 'failed' | null>(null)
   const retentionCapped = ref(false)
   let generation = 0
   let controller: AbortController | null = null
@@ -56,7 +56,7 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
         accept(result); pendingUpdate.value = null
       }
       firstPageAt = at; remember()
-    } catch (reason) { if (current === generation && !request.signal.aborted) error.value = isStale(reason) ? 'stale' : 'failed' }
+    } catch (reason) { if (current === generation && !request.signal.aborted) error.value = readFailure(reason) }
     finally { if (current === generation) loading.value = false }
   }
   function applyUpdate() {
@@ -77,7 +77,7 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
       if (next.dataset_hash !== page.value!.dataset_hash || next.snapshot.cutoff !== page.value!.snapshot.cutoff) throw { response: { status: 409 } }
       const known = new Set(page.value!.items.map(row => row.id))
       accept({ ...next, items: [...page.value!.items, ...next.items.filter(row => !known.has(row.id))] }); remember()
-    } catch (reason) { if (current === generation && !request.signal.aborted) error.value = isStale(reason) ? 'stale' : 'failed' }
+    } catch (reason) { if (current === generation && !request.signal.aborted) error.value = readFailure(reason) }
     finally { if (current === generation) loadingMore.value = false }
   }
   function accept(next: UnifiedMessagePage) {
@@ -106,4 +106,11 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
   function dispose() { generation++; controller?.abort(); loading.value = false; loadingMore.value = false }
   return { page, pendingUpdate, loading, loadingMore, error, retentionCapped, load, loadMore, applyUpdate, dispose }
 }
-function isStale(value: unknown) { return (value as { response?: { status?: number } })?.response?.status === 409 }
+function readFailure(reason: unknown) {
+  const error = reason as { code?: string; message?: string; response?: { status?: number } } | null
+  const status = error?.response?.status
+  if (status === 409) return 'stale'
+  if (status === 408 || status === 504 || error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT') return 'timeout'
+  if (error?.message === 'MESSAGE_ACTION_FILTER_UNVERIFIED') return 'filter-unverified'
+  return 'failed'
+}

@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
-import { detailBar, installDetailFakeWebSocket, mockMarketDetail } from './market-detail.helpers.mjs'
+import { detailBar, installDetailFakeWebSocket, mockMarketDetail, mountLayerDiagnostics } from './market-detail.helpers.mjs'
 
 const at = '2026-09-03T02:30:00.000Z'
 const simnowAlias = 'fixture-simnow'
@@ -198,6 +198,7 @@ test('execution layer diagnostics report the Paper fill and clear it when hidden
   const toggle = page.getByRole('checkbox', { name: '委托/成交' })
   await toggle.check()
   await expect(page.getByRole('region', { name: '只读委托与成交' })).toContainText('苏冰模型成交')
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   await expect(diagnostics.getByText('reconciliation_executions · 缺少输入', { exact: true })).toBeVisible()

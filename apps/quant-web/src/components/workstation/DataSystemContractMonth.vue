@@ -37,11 +37,12 @@ const selection = computed(() => {
   const { coverage_day: day, coverage_frequency: frequency } = route.query
   if (typeof day !== 'string' || !MARKET_FREQUENCIES.includes(frequency as MarketFrequency)) return
   const cell = coverage.value?.days.find(row => row.day === day)?.cells[frequency as MarketFrequency]
-  if (cell) return { day, frequency, cell, verified: new Set(cell.verified) }
+  if (cell) return { day, frequency, cell }
 })
 const title = computed(() => ({ assets: 'Catalog 分区', quality: '历史覆盖', maintenance: '人工维护记录' })[props.view])
 const identity = computed(() => target.value && [target.value.symbol, target.value.contract, target.value.month].join('/'))
-const monthQuery = computed(() => ({ ...target.value, coverage_day: route.query.coverage_day, coverage_frequency: route.query.coverage_frequency }))
+const liveQuery = computed(() => ({ live_coverage: route.query.live_coverage, live_search: route.query.live_search }))
+const monthQuery = computed(() => ({ ...target.value, coverage_day: route.query.coverage_day, coverage_frequency: route.query.coverage_frequency, ...liveQuery.value }))
 
 function refresh() {
   if (!target.value) return
@@ -50,7 +51,7 @@ function refresh() {
 }
 watch(() => props.refreshRevision, refresh)
 watch(identity, refresh, { immediate: true })
-watch(() => [route.query.symbol, route.query.contract, route.query.month], ([nextSymbol, nextContract, nextMonth]) => {
+watch([() => route.query.symbol, () => route.query.contract, () => route.query.month], ([nextSymbol, nextContract, nextMonth]) => {
   symbol.value = typeof nextSymbol === 'string' ? nextSymbol.toUpperCase() : ''
   contract.value = typeof nextContract === 'string' ? nextContract : ''
   month.value = typeof nextMonth === 'string' ? nextMonth : ''
@@ -58,12 +59,12 @@ watch(() => [route.query.symbol, route.query.contract, route.query.month], ([nex
 
 function submit() {
   const query = { symbol: symbol.value.toLowerCase(), contract: contract.value.toUpperCase(), month: month.value }
-  if (Object.values(query).join('/') === identity.value) refresh()
-  void router.push({ name: 'system', hash: route.hash || '#assets', query })
+  if ([query.symbol, query.contract, query.month].join('/') === identity.value) refresh()
+  void router.push({ name: 'system', hash: route.hash || '#assets', query: { ...query, ...liveQuery.value } })
 }
 
 async function selectCell(day: string, frequency: MarketFrequency) {
-  await router.replace({ name: 'system', hash: '#quality', query: { ...target.value, coverage_day: day, coverage_frequency: frequency } })
+  await router.replace({ name: 'system', hash: '#quality', query: { ...target.value, coverage_day: day, coverage_frequency: frequency, ...liveQuery.value } })
   await nextTick()
   detail.value?.focus({ preventScroll: true })
   detail.value?.scrollIntoView({ block: 'nearest' })
@@ -118,7 +119,7 @@ async function selectCell(day: string, frequency: MarketFrequency) {
               </tbody>
             </table>
           </div>
-          <RouterLink :to="{ name: 'system', hash: '#quality', query: target }">查看该合约历史覆盖</RouterLink>
+          <RouterLink :to="{ name: 'system', hash: '#quality', query: { ...target, ...liveQuery } }">查看该合约历史覆盖</RouterLink>
         </template>
         <template v-else>
           <p class="ws-subtle">{{ coverage.contract }} · Catalog / Canonical · 核验时刻 {{ formatBeijingInstant(coverage.as_of) }}</p>
@@ -147,12 +148,7 @@ async function selectCell(day: string, frequency: MarketFrequency) {
             <h3>{{ selection.day }} · {{ selection.frequency }} · {{ labels[selection.cell.state] }}</h3>
             <p v-if="selection.cell.reason"><code>{{ selection.cell.reason }}</code></p>
             <p v-if="selection.cell.first_missing">首缺端点 {{ formatBeijingInstant(selection.cell.first_missing) }}</p>
-            <details v-if="selection.cell.expected.length">
-              <summary>查看应有与实有端点</summary>
-              <ul><li v-for="end in selection.cell.expected" :key="end">{{ formatBeijingInstant(end) }} · {{ selection.verified.has(end) ? '已核验' : '缺失' }}</li></ul>
-            </details>
           </section>
-          <RouterLink :to="{ name: 'system', hash: '#maintenance', query: monthQuery }">查看人工维护记录</RouterLink>
         </template>
       </template>
     </template>
@@ -163,6 +159,5 @@ async function selectCell(day: string, frequency: MarketFrequency) {
 .coverage-cell { white-space: nowrap; }
 .coverage-cell[aria-pressed="true"] { outline: 1px solid currentColor; }
 .system-coverage-detail { margin-block: 1rem; }
-.system-coverage-detail ul { max-height: 16rem; overflow: auto; }
 .system-maintenance-record { margin-block: .75rem; overflow-wrap: anywhere; }
 </style>

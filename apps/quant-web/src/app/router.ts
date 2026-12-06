@@ -1,7 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 import { lastWorkstationChart } from '@/utils/workstationRoutes'
-import { formalOperationsUrl } from '@/utils/formalOperations'
 
 /** 应用路由表：Market 工作台；meta.title 供导航使用 */
 const routes: RouteRecordRaw[] = [
@@ -48,12 +47,4 @@ const routes: RouteRecordRaw[] = [
 export const router = createRouter({
   history: createWebHistory(),
   routes,
-})
-
-router.beforeEach(to => {
-  const destination = formalOperationsUrl(import.meta.env.MODE, to.name, to.hash, to.query)
-  if (destination) {
-    window.location.replace(destination)
-    return false
-  }
 })

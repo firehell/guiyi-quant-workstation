@@ -42,6 +42,7 @@ const activeTab = computed(() => panel.value === 'messages' ? 'messages' : 'mark
 const strategyOpen = ref(false)
 const research = useMarketHomeResearch()
 watch(panel, () => { research.clearStatus(); navigationError.value = null })
+const dailyReadRevision = ref(0)
 const messageReloadSequence = ref(0)
 const cardReloadSequence = ref(0)
 const navigationError = ref<string | null>(null)
@@ -59,19 +60,28 @@ const home = useMarketHome({
   persistence: homeSnapshotCache,
   validateOverview: validateStoredMarketHomeOverview,
   validateDirectory: normalizeMarketProductDirectory,
-  directoryMaxAgeMs: 24 * 60 * 60_000,
+  directoryMaxAgeMs: developHome ? 0 : 24 * 60 * 60_000,
 })
 const productOptions = computed(() => normalizeProductOptions(home.directory.data.value?.items ?? []))
 const directoryStatus = computed(() => home.directory.unavailable.value ? 'error' : home.directory.data.value == null ? 'loading' : 'ready')
 const overviewOutdated = computed(() => home.overview.stale.value || Boolean(home.overview.data.value?.projection_status && home.overview.data.value.projection_status !== 'ready'))
 const model = computed(() => buildMarketHomeViewModel({ overview: home.overview.data.value ?? null, overviewStale: overviewOutdated.value, runtime: home.runtime.data.value ?? null, runtimeStale: home.runtime.stale.value ?? false }))
-const live = useMarketHomeLive({ onAuthorityChanged: () => { research.invalidate(); home.authorityChanged() } })
+const live = useMarketHomeLive({ onAuthorityChanged: () => {
+  research.invalidate()
+  home.authorityChanged()
+  dailyReadRevision.value += 1
+} })
 const loading = computed(() => Boolean(home.overview.loading.value))
 const displayRows = computed(() => projectMarketHomeLiveRows(model.value.rows, live.items.value))
 const rows = computed(() => filterAndSortMarketHomeRows(displayRows.value, { query: '', sector: sector.value, filter: 'all', sort: sort.value, sortDirection: sortDirection.value }))
 const strategyProducts = computed(() => displayRows.value.map(row => row.symbol))
 const sectors = computed(() => home.overview.data.value?.sectors ?? [])
 const needsResearch = computed(() => receiptOnlyHome || !home.overview.data.value || overviewOutdated.value || home.overview.data.value.freshness !== 'fresh')
+const autoReadDaily = computed(() => panel.value === 'overview' && directoryStatus.value === 'ready' && needsResearch.value
+  && (receiptOnlyHome || home.overview.data.value !== null || home.overview.unavailable.value))
+watch([autoReadDaily, dailyReadRevision], ([ready]) => {
+  if (ready) void research.run()
+}, { immediate: true })
 const board = computed(() => {
   const directory = home.directory.data.value?.items ?? []
   const snapshots = new Map((receiptOnlyHome ? [] : model.value.rows).map(row => [row.symbol, row]))
@@ -106,6 +116,7 @@ async function refreshAll() {
   }
   research.invalidate()
   await home.refreshAll()
+  dailyReadRevision.value += 1
   cardReloadSequence.value += 1
   live.restart()
 }
@@ -219,12 +230,13 @@ onBeforeUnmount(() => {
     <MarketHomeHeader :options="productOptions" :directory-status="directoryStatus" :loading="loading" :active-tab="activeTab" @open-view="openView" @refresh="refreshAll" />
     <main class="market-board">
       <p v-if="navigationError" class="board-warning" role="alert">{{ navigationError }}</p>
+      <p v-if="directoryStatus === 'error' && productOptions.length" class="board-warning" role="alert">目录刷新失败，已保留上次选项。</p>
       <template v-if="panel === 'overview'">
-        <p v-if="home.directory.unavailable.value" class="board-warning" role="alert">品种目录读取失败{{ productOptions.length ? '，保留上次选项。' : '。' }}</p>
+        <p v-if="directoryStatus === 'error' && !productOptions.length" class="board-warning" role="alert">品种目录读取失败。</p>
         <p v-if="!receiptOnlyHome && overviewOutdated" class="board-warning" role="status">盘后概览正在重新核验，已读取的快照保留原日期。</p>
         <MarketHomeQuoteBoard :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
           :stale="overviewOutdated && !research.reads.value.size" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
-          :needs-read="needsResearch" :running="research.running.value" :research-status="research.status.value" :refresh-sequence="cardReloadSequence" @inspect="symbol => { if (needsResearch) void research.inspect(symbol) }" @read-daily="research.run" @cancel="research.cancel"
+          :needs-read="needsResearch" :running="research.running.value" :research-status="research.status.value"
           @sector="sector = $event" @open-view="openView" @refresh="refreshAll"/>
         <details v-if="!receiptOnlyHome && model.rows.length" class="market-dashboard-page board-legacy" @toggle="strategyOpen = ($event.currentTarget as HTMLDetailsElement).open">
           <summary>牛哇盘后策略摘要</summary>

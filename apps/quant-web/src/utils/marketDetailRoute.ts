@@ -24,6 +24,12 @@ export function isNewowStrategySwitch(previous: MarketDetailIdentity | null, nex
     && previous.seriesKind === next.seriesKind && previous.contract === next.contract
 }
 
+export function isMarketDetailPeriodSwitch(previous: MarketDetailIdentity, next: MarketDetailIdentity): boolean {
+  if (previous.frequency === next.frequency) return false
+  return JSON.stringify({ ...serializeMarketDetailIdentity(previous), frequency: undefined })
+    === JSON.stringify({ ...serializeMarketDetailIdentity(next), frequency: undefined })
+}
+
 const SERIES_KINDS = new Set<DetailSeriesKind>(['actual_dominant', 'contract'])
 const FREQUENCIES = new Set<MarketFrequency>(MARKET_FREQUENCIES)
 const NEWOW_FREQUENCY_SET = new Set<MarketFrequency>(NEWOW_FREQUENCIES)

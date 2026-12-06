@@ -7,7 +7,7 @@ function fixture() {
   const calls = { creates: 0, removes: 0, candles: 0, updates: 0, overlays: 0, detached: 0 }
   let range: any = { from: 3, to: 7 }
   const surfaceListeners = new Map<string, (event: any) => void>()
-  const container = () => ({ style: {}, appendChild() {}, clientWidth: 1000, clientHeight: 700,
+  const container = () => ({ style: {}, appendChild() {}, clientWidth: 1000, clientHeight: 700, isConnected: true,
     addEventListener(name: string, listener: (event: any) => void) { surfaceListeners.set(name, listener) },
     removeEventListener(name: string, listener: (event: any) => void) {
       if (surfaceListeners.get(name) === listener) surfaceListeners.delete(name)
@@ -120,6 +120,22 @@ test('new market identity clears old prices and restores its own saved viewport'
   assert.equal(f.calls.candles, 2, 'old symbol prices are cleared immediately')
   f.session.setIdentity('jm:1d')
   assert.deepEqual(f.session.viewport(), { from: 8, to: 12 })
+  f.session.dispose()
+})
+
+test('period preview only captures a rendered chart with the prior period and its own cutoff', () => {
+  const f = fixture()
+  const cutoff = '2026-11-20T07:00:00Z'
+  f.raw.takeScreenshot = () => ({ toDataURL: () => 'data:image/png;base64,old' })
+  f.session.setIdentity('jm:1d')
+  const lease = f.session.acquire(f.container(), {})
+  lease.addSeries(f.candle).setData(f.bars)
+  assert.equal(f.session.capturePeriodPreview('1d'), null)
+  f.session.recordBaseLayer('candles', { frequency: '1d', dataCutoff: cutoff, sourceIdentity: 'jm:1d', formulaVersion: null, cacheState: null })
+  assert.equal(f.session.capturePeriodPreview('60m'), null)
+  assert.deepEqual(f.session.capturePeriodPreview('1d'), { image: 'data:image/png;base64,old', cutoff })
+  f.session.setIdentity('jm:60m')
+  assert.equal(f.session.capturePeriodPreview('1d'), null)
   f.session.dispose()
 })
 

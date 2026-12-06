@@ -351,3 +351,45 @@ def test_formal_reference_waits_for_current_scope_after_rs_retirement():
     assert "rs" in former.revisions
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
+
+
+def test_develop_reads_committed_reference_when_current_scope_differs(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import reference_trading
+    from app.market_data import market_archive, market_foundation_scope, operational_universe
+    from app.market_data.newow import market_reference_after_close as reference
+
+    receipt = SimpleNamespace(identity='a' * 64, revisions={'jm': 'verified'}, finished_at=FINISHED)
+    monkeypatch.setattr(market_archive, 'formal_archive_root', lambda: tmp_path)
+    monkeypatch.setattr(market_archive, 'current_retained_receipt', lambda *_args, **_kwargs: receipt)
+    monkeypatch.setattr(operational_universe, 'load_operational_products', lambda: ('jm', 'ic'))
+    monkeypatch.setattr(market_foundation_scope, 'formal_tick_requested', lambda: True)
+    saved = dict(stream_id='jm-stream', seq=7, cutoff=FINISHED, through=DAY.isoformat())
+    monkeypatch.setattr(reference, 'latest_reference', lambda product, *args, **kwargs: saved if product == 'jm' else None)
+
+    app = FastAPI()
+    app.state.market_foundation_reference_sessions = object()
+    app.include_router(reference_trading.router)
+    prefix = '/api/v1/reference-trading/newow/after-close'
+    query = dict(product='jm', strategy='trend', frequency='60m')
+    with TestClient(app) as client:
+        assert client.get(prefix, params=query).status_code == 409
+
+        app.state.develop_readonly = True
+        response = client.get(prefix, params=query)
+        assert response.status_code == 200
+        result = response.json()['result']
+        assert result['source_kind'] == 'develop_saved_reference'
+        assert (result['seq'], result.get('receipt')) == (7, None)
+        assert client.get(prefix, params={**query, 'product': 'ic'}).json() == {'result': None}
+        section = client.get(prefix + '/section', params={**query, 'section': 'auxiliary', 'component': 'cup_handle'})
+        assert section.json() == {'status': 'pending', 'receipt': None, 'result': None, 'chart': None}
+
+        receipt.revisions['ic'] = 'verified'
+        assert client.get(prefix, params=query).json()['result']['source_kind'] == 'develop_saved_reference'
+        receipt.revisions['pp'] = 'unexpected'
+        assert client.get(prefix, params=query).status_code == 409

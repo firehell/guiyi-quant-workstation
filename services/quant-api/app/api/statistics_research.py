@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 import sqlite3
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -30,6 +30,7 @@ from app.research_center.journal import fills_input, journal_input
 from app.research_center.market import market_input
 from app.research_center.store import Store, compute, input_digest, worker_python, worker_revision
 from app.trade_journal.store import JournalError
+from guiyi_quant.compute import REGISTRY, FeatureRequest
 
 router = APIRouter(prefix="/api/v1/statistics-research", tags=["statistics-research"])
 Database = Annotated[Session, Depends(get_db)]
@@ -175,6 +176,26 @@ def sources():
         {"kind": "paper", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
         {"kind": "simnow", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
     ]}
+
+
+@router.get("/definitions")
+def definitions():
+    frequencies = get_args(Market.model_fields['frequency'].annotation)
+    labels = {'trend_direction': '趋势方向', 'atr': 'ATR', 'volume_ratio': '量比', 'obv': 'OBV',
+              'ema10': 'EMA10', 'ema21': 'EMA21', 'ema60': 'EMA60', 'macd': 'MACD', 'stddev': '标准差'}
+    factors = []
+    for feature in get_args(Market.model_fields['feature'].annotation):
+        definition = REGISTRY.definition(feature)
+        factors.append({'id': feature, 'label': labels.get(feature, feature), 'category': definition.category,
+                        'version': definition.formula_version, 'lookback': definition.lookback(definition.resolve(FeatureRequest(feature))),
+                        'frequencies': [freq for freq in frequencies if freq in definition.supported_frequencies]})
+    return {
+        'factors': factors,
+        'events': [{'id': 'breakout', 'label': '区间突破', 'version': REGISTRY.definition('breakout').formula_version,
+                    'frequencies': frequencies}],
+        'label_policies': [{'id': 'same_session_price_observation_v1', 'label': '同一时段价格观察',
+                            'horizon': 2, 'executable': False}],
+    }
 
 
 @router.get("/backtests")

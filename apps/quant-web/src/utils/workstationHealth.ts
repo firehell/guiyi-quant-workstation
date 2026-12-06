@@ -1,4 +1,4 @@
-import type { RuntimeHealthResponse } from '../api/runtime.ts'
+import type { RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
 export const systemOperationsVersion = 'system-operations-center/v0.1.0'
 
@@ -31,6 +31,27 @@ export function needsAttention(status?: string) {
   return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
 }
 
+export function liveCoverageIssue(row: RuntimeMarketCoverage) {
+  if (row.first_missing_bar_end && Number.isFinite(Date.parse(row.first_missing_bar_end))) return 'gap'
+  if (needsAttention(row.state)) return 'unverified'
+  return null
+}
+
+export type LiveCoverageFilter = 'gap' | 'unverified'
+
+export function liveCoverageBreakdown(coverage?: Record<string, RuntimeMarketCoverage>) {
+  const counts = { gap: 0, unverified: 0 }
+  for (const row of Object.values(coverage ?? {})) {
+    const issue = liveCoverageIssue(row)
+    if (issue) counts[issue] += 1
+  }
+  return counts
+}
+
+export function liveCoverageLocation(filter: LiveCoverageFilter, search?: string) {
+  return { name: 'system', hash: '#quality', query: { live_coverage: filter, live_search: search || undefined } }
+}
+
 export function marketGapGroups(health?: RuntimeHealthResponse) {
   const groups = new Map<string, number>()
   for (const row of Object.values(health?.components.live_market?.coverage ?? {})) {
@@ -49,5 +70,6 @@ export function coverageWindowLink(product: string, fact: NonNullable<RuntimeHea
   return { name: 'system', hash: '#quality', query: {
     symbol: product.toLowerCase(), contract: fact.contract, trading_day: fact.trading_day,
     endpoint: point, endpoint_kind: 'minute',
+    month: fact.trading_day.slice(0, 7), coverage_day: fact.trading_day, coverage_frequency: '1m',
   } }
 }

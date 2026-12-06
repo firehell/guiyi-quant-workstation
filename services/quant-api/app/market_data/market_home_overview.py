@@ -182,17 +182,14 @@ class MarketHomeOverviewService:
                 target_as_of=target_as_of,
             )
             checked_daily = daily
-            daily = _through_target(daily, target_as_of)
-            if gaps:
-                boundary = max(gap.bar_end for gap in gaps)
-                daily = tuple(bar for bar in daily if bar.bar_end > boundary)
+            daily = completed_segment(_through_target(daily, target_as_of), gaps)
             if not daily:
                 unavailable_count += 1
                 continue
             if daily[-1].trading_day != target_as_of:
                 stale_count += 1
                 continue
-            weekly, weekly_gaps, weekly_reasons = _query_weekly_through_target(
+            weekly, weekly_gaps, weekly_reasons = query_weekly_through_target(
                 self._market_data,
                 symbol=symbol,
                 contract=owner.contract,
@@ -210,10 +207,7 @@ class MarketHomeOverviewService:
                 cached = _METRIC_CACHE.get(metric_key, ("metrics",))
                 if cached is not None:
                     return cast(ResearchMetrics, cached)
-                weekly_input = weekly
-                if weekly_gaps:
-                    boundary = max(gap.bar_end for gap in weekly_gaps)
-                    weekly_input = tuple(bar for bar in weekly if bar.bar_end > boundary)
+                weekly_input = completed_segment(weekly, weekly_gaps)
                 value = calculate_research_metrics(() if history_missing else daily, weekly_input)
                 _METRIC_CACHE.put(metric_key, ("metrics",), value)
                 return value
@@ -363,7 +357,18 @@ def _missing_history(exc: MarketDataError) -> bool:
     return exc.code == exc.reason == "DATASET_OR_PARTITION_MISSING"
 
 
-def _query_weekly_through_target(
+def completed_segment(
+    bars: tuple[CanonicalBar, ...],
+    gaps: tuple[SourceQualityFact, ...] | tuple[WeeklySourceInterruption, ...],
+) -> tuple[CanonicalBar, ...]:
+    """Start indicator warm-up after the last verified source interruption."""
+    if not gaps:
+        return bars
+    boundary = max(gap.bar_end for gap in gaps)
+    return tuple(bar for bar in bars if bar.bar_end > boundary)
+
+
+def query_weekly_through_target(
     market_data: MarketDataService,
     *,
     symbol: str,

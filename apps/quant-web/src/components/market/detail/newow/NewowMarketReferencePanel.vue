@@ -89,7 +89,7 @@ watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, r
       product: props.product, strategy: props.strategy, frequency: props.frequency,
     }, options)
     if (controller.signal.aborted) return
-    if (!result || (props.requireReceipt && !result.receipt)) {
+    if (!result || (props.requireReceipt && !result.receipt && result.source_kind !== 'develop_saved_reference')) {
       emit('notice', '当前策略尚无已核验回执对应的盘后归档')
       return
     }
@@ -126,7 +126,7 @@ watch(() => [props.product, props.strategy, props.frequency, props.refreshKey, r
     <p v-else-if="error" role="alert">{{ error }}。<button type="button" @click="revision++">重新读取</button></p>
     <p v-else-if="!source" role="status">该策略暂无已发布盘后结果。</p>
     <template v-else>
-      <p>数据截至 {{ source.through }} · 计算完成 {{ formatBeijingInstant(source.computed_at) }}</p>
+      <p><template v-if="source.source_kind === 'develop_saved_reference'">Develop 已保存历史参考 · </template>数据截至 {{ source.through }} · 计算完成 {{ formatBeijingInstant(source.computed_at) }}</p>
       <p v-if="summary">已完成 {{ summary.closed_count }} 笔 · 累计参考收益
         {{ formatDecimalText(summary.sum_return_percentage_points, { maximumFractionDigits: 2, signed: true }) }} 百分点</p>
       <table v-if="rows.length">

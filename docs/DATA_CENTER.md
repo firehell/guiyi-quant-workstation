@@ -319,13 +319,15 @@ Durable Live 前置清理检查中的 Redis 连接或超时读取失败返回
 不可通过网络恢复自动清除这类保护。运行 owner 保留固定清理、跨日及游标错误码，
 未知文本仍脱敏。
 
-`GUIYI_LIVE_RECOVERY_ENABLED` 默认关闭，只有精确值 `1` 才组合恢复 worker。启用前必须核实同一
-Runtime root/version 下 Live 具备恢复水位及共享锁协议；单纯订阅任务不包含
+`GUIYI_LIVE_RECOVERY_ENABLED` 默认关闭。配置为 `1` 时，Live 计算进程（包括 Tick 完成流消费者）组合恢复 worker，
+Feed 仍只采集。Tick 恢复按先盘后维护锁、再品种锁的顺序核对当前运行 owner；Live 退出时等待已开始的恢复结束。
+启用前必须核实同一 Runtime root/version 下 Live 具备恢复水位及共享锁协议；单纯订阅任务不包含
 补取数据或恢复 Redis 写入。关闭时不实例化恢复 adapter/worker；只读诊断不创建锁或调用 provider。
 
 恢复只处理 operational 品种、当日冻结 rank1 subscription snapshot 对应物理合约。Calendar/Session
 定义完整 completed 1m 前缀，保留正常 Live 的两秒确认延迟，夜盘请求使用交易日；通过既有 RQData
-公开 `get_price` 1m adapter 补取。身份、日期、重复、OHLCV、Session、coverage 或重叠事实冲突全部
+公开 `get_price` 1m adapter 补取。跨自然日夜盘按交易日读取冻结订阅、预算和恢复水位，保留各端点的实际时间。
+身份、日期、重复、OHLCV、Session、coverage 或重叠事实冲突全部
 fail-closed，不跨合约、不插值、不缩短前缀。数据仅进入当日 Live observation，不发布 Canonical。
 
 一个后台 worker 合并待检查品种，调度间隔至少 60 秒；每品种每 Session 最多三次 provider 尝试，计数
@@ -355,7 +357,8 @@ Redis 故障。恢复仅在本轮正常 ingest/flush 收尾后调度，已有 co
 所有周期实际缺口均已消失时返回 `NO_GAP`，不创建或推进水位；真实派生缺口仍允许无 provider 修复。
 重新核验和聚合后仍检查原 cutoff 的 60 秒提交边界，不刷新 cutoff、不撤销已发生的 provider 尝试。
 
-恢复不发布历史 Bar 消息。数据查询在锁外，最终 CAS 和提交时钟在同品种进程间锁内。原始窗口读取、
+恢复不发布历史 Bar 消息。Tick 源流和完成流游标保留原样；后续到达且与已恢复事实一致的 Tick 记录仍可留证，
+对应完成记录不触发前向通知。提交结果未知时停止恢复 worker。数据查询在锁外，最终 CAS 和提交时钟在同品种进程间锁内。原始窗口读取、
 Event commit 与 one-shot send 持有同一锁，因此水位不能穿过 Event/send。锁由 OS 持有，无超时租约；
 进程退出自动释放。锁文件限于 Runtime `.run/live-recovery-guards/{symbol}.lock`，按品种有界复用，不在
 运行中删除。锁或身份不可证明时不继续提交。
@@ -759,7 +762,8 @@ current-day metadata capture 虽带 `--apply` 也只授权外部 source read，D
 Session、Calendar 与产品窗口元数据缺口分别归为 `metadata_session`、`metadata_calendar`、
 `metadata_window`，但不会中断其余品种；主力映射、预期分区缺失与物理一致性问题分别归为
 `main_contract_map`、`partition`、`physical`。未知基础设施异常仍 fail-closed。已退役品种
-`br/cs/ic/if/ih/im/lu/nr/sp` 已完成一次性生产清退；系统只保留精确拒绝防护，不再公开重复删除入口。
+`br/cs/ic/if/ih/im/lu/nr/sp` 曾完成一次性生产清退。IC、IM 已重新纳入品种配置。
+其余退役代码继续受到精确拒绝防护，系统不提供重复删除入口。
 `--progress` 是 audit 专用 opt-in：最终 stdout JSON 与未传该参数时完全兼容；stderr 每品种输出
 started/completed 两条 compact NDJSON 进度记录，固定字段为 `schema_version=1`、
 `event=data.audit.progress`、`state`、`completed`、`total`、`symbol`、`finding_count`，started 的
@@ -837,8 +841,10 @@ absent，其他退出码或输出均为 unknown。部分安装失败先逆序停
 不得回滚已启用 Runtime，也不得返回可被误读为“安装未发生”的普通失败；安装器成功退出并报告
 `cleanup=unknown retry_safe=false` 与 `do not retry`，后续只能只读核实清理状态。
 
-V2 研究和运行名单各有 57 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
+V2 研究和运行名单各有 59 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
 PD（钯金）、PT（铂金）与 RS（油菜籽）登记在 `retired_products.txt`，与 active 互斥。
+IC、IM 使用中金所按交易日发布的 Session，日内采集分别按 09:30 和 13:00 起算，
+首个完成分钟端点分别为 09:31 和 13:01。切换采集范围须保留生效前的订阅快照和原始流身份。
 历史 Canonical、Catalog、原始观察和归档凭证按当时范围保留。参考计算等待新范围首份有效凭证，
 对其他不明范围继续失败关闭。
 

@@ -14,12 +14,13 @@ test('simulation center reports absent cabinet configuration', async ({ page }) 
 })
 
 test('account selection only renders that account and native read status', async ({ page }) => {
+  let accountStatus = 'OBSERVING'
   await page.route('**/api/v1/simulations**', route => {
     const alias = new URL(route.request().url()).searchParams.get('account') ?? 'trial-a'
     const accounts = [
       { alias: 'trial-a', deployment: { strategy_id: 'htdy_60m', formula_version: 'test-v1',
         profile_id: 'fixed-one-lot', risk_policy_version: 'risk-v1', instruments: ['SHFE:RB2701'] },
-        status: 'OBSERVING', status_at: now },
+        status: accountStatus, status_at: now },
       { alias: 'trial-b', deployment: null, status: 'DISCONNECTED', status_at: now },
     ]
     return route.fulfill({ json: {
@@ -33,13 +34,25 @@ test('account selection only renders that account and native read status', async
   })
   await page.goto('/simulations')
   await expect(page.getByText('¥ 100.01', { exact: true })).toBeVisible()
+  const source = page.getByRole('region', { name: '账户来源与快照' })
+  await expect(source).toContainText('SimNow 柜台 · VeighNa CTP')
+  await expect(source.locator('time')).toHaveAttribute('datetime', now)
+  await expect(source.getByRole('status')).toHaveText('已取得完整柜台读回')
   await page.getByRole('link', { name: '持仓', exact: true }).click()
-  await expect(page.getByText('最近完整读回为空仓。')).toBeVisible()
+  await expect(page.getByText(/最近完整读回为空仓。.*快照 2026-11-27 21:03:00/)).toBeVisible()
+  await expect(source.locator('time')).toHaveAttribute('datetime', now)
+  await page.getByRole('link', { name: '委托', exact: true }).click()
+  await expect(page.getByText(/该交易日截至读回无柜台委托。.*快照 2026-11-27 21:03:00/)).toBeVisible()
+  accountStatus = 'STALE'
+  await source.getByRole('button', { name: '刷新' }).click()
+  await expect(source.getByRole('status')).toHaveText('读回已过期，显示最后完整读回')
+  await expect(source.locator('time')).toHaveAttribute('datetime', now)
   await page.getByRole('link', { name: '策略运行' }).click()
   await expect(page.getByText('火天大有 60m', { exact: true })).toBeVisible()
   await page.getByRole('combobox', { name: '账户' }).selectOption('trial-b')
   await expect(page.getByText('连接中断', { exact: true })).toBeVisible()
   await expect(page.getByText('尚无完整柜台读回')).toBeVisible()
+  await expect(source.locator('time')).toHaveCount(0)
   await expect(page.getByText('火天大有 60m', { exact: true })).toHaveCount(0)
   await page.getByRole('link', { name: '绩效', exact: true }).click()
   await expect(page.getByText('暂无权益采样。')).toBeVisible()
@@ -116,11 +129,21 @@ test('Paper valuation gaps and future live confirmation stay read-only', async (
     } })
   })
   await page.goto('/simulations?source=paper')
+  const source = page.getByRole('region', { name: '账户来源与快照' })
+  await expect(source).toContainText('苏冰共享 Paper · 本地独立账本')
+  await expect(source).toContainText('paper-run')
+  await expect(source.locator('time')).toHaveAttribute('datetime', now)
+  await expect(source.getByRole('status')).toHaveText('心跳过期或已停止，显示最后提交的账本')
+  await expect(source).toContainText('未提供已核验估值')
   await expect(page.getByText('缺少独立估值凭证的交易日留空。')).toBeVisible()
   await expect(page.getByText('¥ 900.123')).toHaveCount(0)
   await expect(page.getByText('¥ 110.55')).toHaveCount(0)
   await page.getByRole('link', { name: '近 5 个交易日' }).click()
   await expect.poll(() => modelReads).toBe(2)
+  await page.getByRole('link', { name: '持仓', exact: true }).click()
+  await expect(page.getByText(/该账本快照为空仓。.*快照 2026-11-27 21:03:00/)).toBeVisible()
+  await page.getByRole('link', { name: '委托', exact: true }).click()
+  await expect(page.getByText(/该账本快照无待执行模型意图。.*快照 2026-11-27 21:03:00/)).toBeVisible()
   await page.getByRole('link', { name: '实盘 · 规划' }).click()
   await page.getByRole('button', { name: '查看确认单样式' }).click()
   const dialog = page.getByRole('dialog', { name: '人工确认单 · 样式预览' })
@@ -133,4 +156,22 @@ test('Paper valuation gaps and future live confirmation stay read-only', async (
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
   expect(writes).toEqual([])
+})
+
+test('Paper exposes a proven position valuation separately from the ledger commit', async ({ page }) => {
+  const valued = '2026-11-27T21:00:00+08:00'
+  await page.route('**/api/v1/subing-portfolio/status?*', route => route.fulfill({ json: {
+    run_id: 'paper-run', status: 'RUNNING', auto_order: false, products: [], sequence: 12,
+    trading_day: '2026-11-30', observed_at: now, account: { equity: '900.123', margin: '110.55', valuation_unproven: ['JM2701'] },
+    simulation: { positions: [
+      { contract: 'JM2701', direction: 'LONG', quantity: 1, mark: null, valuation_at: now },
+      { contract: 'RB2701', direction: 'LONG', quantity: 1, mark: '4140', valuation_at: valued },
+    ], intents: [], fills: [], risk_records: [], floating: null, realized: null, daily_equity: [] },
+  } }))
+  await page.goto('/simulations?source=paper&view=performance')
+  const source = page.getByRole('region', { name: '账户来源与快照' })
+  await expect(source.locator(`time[datetime="${now}"]`)).toBeVisible()
+  await expect(source.locator(`time[datetime="${valued}"]`)).toBeVisible()
+  await expect(source.getByText(/21:00:00.*RB2701/)).toBeVisible()
+  await expect(source.getByRole('status')).toHaveText('已提交模型账本快照')
 })

@@ -1196,7 +1196,7 @@ def test_audit_keeps_active_universe_selector() -> None:
     code, payload = _run(["data", "audit", "--universe", "active"], manager)
 
     assert code == 0 and payload["status"] == "passed"
-    assert len(manager.calls[0][1].products) == 57
+    assert len(manager.calls[0][1].products) == 59
 
 
 @pytest.mark.parametrize(
@@ -1216,7 +1216,7 @@ def test_audit_requires_exactly_one_selector(arguments: tuple[str, ...]) -> None
 def test_audit_rejects_retired_symbol_before_manager_call() -> None:
     manager = FakeManager()
 
-    code, payload = _run(["data", "audit", "--symbol", "ic"], manager)
+    code, payload = _run(["data", "audit", "--symbol", "if"], manager)
 
     assert code == 2
     assert payload["error"]["code"] == "CLI_ARGUMENT_INVALID"
@@ -1247,7 +1247,7 @@ def test_update_rejects_retired_candidate_flags(arguments: tuple[str, str]) -> N
 
 def test_update_rejects_retired_symbol() -> None:
     code, payload = _run(
-        ["data", "update", "--symbol", "ic", "--through", "2025-01-03"],
+        ["data", "update", "--symbol", "if", "--through", "2025-01-03"],
         FakeManager(),
     )
 

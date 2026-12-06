@@ -1,10 +1,12 @@
 /* The chart canvas reads this palette from its own mounted element. */
 .ws-content .market-detail-page.workstation-market {
   --gy-detail-page-bg: var(--gy-bg-app); --gy-detail-section-bg: var(--gy-bg-panel);
+  --market-detail-gutter: 7px;
   color-scheme: dark; min-width: 0; min-height: var(--ws-content-height);
-  padding: 0 7px 6px; color: var(--gy-text-primary); background: var(--gy-bg-app);
+  padding: 0 var(--market-detail-gutter) 6px; color: var(--gy-text-primary); background: var(--gy-bg-app);
   font-variant-numeric: tabular-nums;
 }
+.workstation-market > .market-context { margin-inline: calc(-1 * var(--market-detail-gutter)); }
 .workstation-market .ws-quote-band {
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px;
   padding: 6px 8px; border-bottom: 1px solid var(--gy-border);
@@ -74,7 +76,7 @@
   .workstation-market .detail-topbar--stock-title { flex-direction: row; align-items: center; gap: 10px; }
 }
 @media(max-width: 640px) {
-  .ws-content .market-detail-page.workstation-market { padding-inline: 4px; }
+  .ws-content .market-detail-page.workstation-market { --market-detail-gutter: 4px; }
   .workstation-market .detail-view-nav { margin-inline: 0; }
   .workstation-market .quote-header__meta { align-items: flex-start; }
   .workstation-market .quote-header__primary { flex-wrap: wrap; }

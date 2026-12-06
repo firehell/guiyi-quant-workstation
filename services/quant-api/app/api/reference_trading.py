@@ -204,7 +204,8 @@ def newow_after_close(request: Request, product: str, strategy: str, frequency: 
     from app.market_data.market_foundation_scope import formal_tick_requested
     from app.market_data.newow.market_reference_after_close import latest_formal_reference, latest_reference
 
-    resolve = latest_formal_reference if formal_tick_requested() else latest_reference
+    resolve = (partial(latest_formal_reference, develop=getattr(request.app.state, 'develop_readonly', False))
+               if formal_tick_requested() else latest_reference)
     return {"result": _run(lambda: resolve(product, strategy, frequency, session_factory=factory))}
 
 
@@ -263,9 +264,10 @@ def newow_after_close_section(request: Request, product: str, strategy: str, fre
 
     def read():
         formal = formal_tick_requested()
-        resolve = latest_formal_reference if formal else latest_reference
+        develop = getattr(request.app.state, 'develop_readonly', False)
+        resolve = partial(latest_formal_reference, develop=develop) if formal else latest_reference
         reference = resolve(product, strategy, frequency, session_factory=factory)
-        if reference is None:
+        if reference is None or (formal and not reference.get('receipt')):
             return {"status": "pending", "receipt": None, "result": None, "chart": None}
         try:
             result = saved_section(sandbox, reference, strategy=strategy, frequency=frequency,

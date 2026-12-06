@@ -187,7 +187,9 @@ def latest_reference(product: str, strategy: str, frequency: str, *, session_fac
     }
 
 
-def latest_formal_reference(product: str, strategy: str, frequency: str, *, session_factory) -> dict | None:
+def latest_formal_reference(
+    product: str, strategy: str, frequency: str, *, session_factory, develop: bool = False,
+) -> dict | None:
     """Expose the Market result only after the exact formal receipt was acknowledged."""
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
     from app.market_data.operational_universe import load_operational_products
@@ -196,19 +198,25 @@ def latest_formal_reference(product: str, strategy: str, frequency: str, *, sess
     assert_not_retired(product)
     root = formal_archive_root()
     receipt = current_retained_receipt(root, now=datetime.now(UTC))
-    if receipt is None:
+    if receipt is None and not develop:
         return None
-    if set(receipt.revisions) != set(load_operational_products()):
+    products = set(load_operational_products())
+    receipt_products = set(receipt.revisions) if receipt is not None else set()
+    if receipt is not None and receipt_products != products and not (develop and receipt_products < products):
         raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
-    if product not in receipt.revisions:
+    if product not in products:
         return None
-    routes = _acknowledged_routes(root, receipt.identity)
-    if not routes:
+    routes = _acknowledged_routes(root, receipt.identity) if receipt is not None and receipt_products == products else ()
+    if not routes and not develop:
         return None
     result = latest_reference(product, strategy, frequency, session_factory=session_factory)
-    if result is None or result["stream_id"] not in routes or result["cutoff"] > receipt.finished_at:
+    if result is None:
         return None
-    return {**result, "receipt": receipt.identity}
+    if receipt is not None and result["stream_id"] in routes and result["cutoff"] <= receipt.finished_at:
+        return {**result, "receipt": receipt.identity}
+    if develop:
+        return {**result, "source_kind": "develop_saved_reference"}
+    return None
 
 
 def present_saved_chart(

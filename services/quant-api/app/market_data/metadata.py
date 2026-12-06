@@ -48,6 +48,7 @@ class MetadataSnapshot:
     sessions: tuple[Mapping[str, Any], ...]
     main_contracts: tuple[tuple[str, date, str], ...]
     main_contract_starts: Mapping[str, date]
+    calendar_sessions: tuple[Mapping[str, Any], ...] = ()
 
 
 class CalendarNightAuthorityError(ValueError):
@@ -152,7 +153,7 @@ class MetadataSynchronizer:
                 floors,
                 exchanges,
             )
-            session_days = calendar_session_index(snapshot.sessions)
+            session_days = calendar_session_index((*snapshot.sessions, *snapshot.calendar_sessions))
             for values in snapshot.calendars:
                 _upsert_calendar(
                     session,

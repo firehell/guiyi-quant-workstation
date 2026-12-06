@@ -174,6 +174,12 @@ The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profi
 - **THEN** the display rejects the unsupported transient points
 - **AND** a new owner starts a separate warm-up using only its own verified segment.
 
+#### Scenario: A later Live Bar reveals a missing completed endpoint
+
+- **WHEN** the authoritative Calendar and Session prove a continuous completed prefix before the first missing endpoint
+- **THEN** the chart retains study values for that prefix and reports the Live gap
+- **AND** study values and active preview stop before the missing endpoint until Market supplies the required inputs.
+
 #### Scenario: A newer Canonical publication overlaps a completed Live tail
 
 - **WHEN** the visible Market revision contains new or revised Canonical endpoints

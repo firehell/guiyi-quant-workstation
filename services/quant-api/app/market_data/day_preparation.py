@@ -35,11 +35,13 @@ def day_metadata_archive_scopes():
     from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA
 
     products = load_operational_products()
+    before_index_futures = set(products) - {"ic", "im"}
     legacy = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
     return (
-        (legacy, set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS),
-        (legacy.with_name("market-day-metadata-preparation-tick.json"), set(products) | RS_RETIREMENT_SCOPE_DELTA),
-        (legacy.with_name("market-day-metadata-preparation-tick-57.json"), products),
+        (legacy, before_index_futures | MARKET_FOUNDATION_RETIRED_PRODUCTS),
+        (legacy.with_name("market-day-metadata-preparation-tick.json"), before_index_futures | RS_RETIREMENT_SCOPE_DELTA),
+        (legacy.with_name("market-day-metadata-preparation-tick-57.json"), before_index_futures),
+        (legacy.with_name("market-day-metadata-preparation-tick-59.json"), products),
     )
 
 

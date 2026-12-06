@@ -5,6 +5,7 @@ import {
   detailBar,
   installDetailFakeWebSocket,
   mockMarketDetail,
+  mountLayerDiagnostics,
   navigateClient,
   trendGenericBars,
 } from './market-detail.helpers.mjs'
@@ -161,7 +162,8 @@ test('Newow HTDY and Free share one visual shell while preserving quote semantic
   await expect(quote.locator('.quote-header__price strong')).not.toHaveText('—')
   await expect(quote.locator('[title="日涨跌（较前一日收盘）"]')).toBeVisible()
   await expect(quote).toContainText('报价过时')
-  const source = quote.getByText(/^日线报价/)
+  await expect(quote.getByText('最近日线收盘价', { exact: true })).toBeVisible()
+  const source = quote.getByText(/^已完成日线/)
   const retainedSource = await source.innerText()
   const retainedPrice = await quote.locator('.quote-header__price strong').innerText()
   const newowVisual = await unifiedShellVisual(page)
@@ -232,6 +234,7 @@ test('Free discloses insufficient same-segment history and revisable Range graph
   await expect(workspace).toHaveAttribute('data-range-detector-status', 'insufficient')
   await expect(workspace.locator('.free-workspace__hint')).toContainText('同合约／质量分段预热不足')
   await expect(workspace.locator('.free-workspace__hint')).toContainText('历史图形参考；加载更早数据可能修订箱体。')
+  await mountLayerDiagnostics(page)
   const diagnostics = workspace.locator('.chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   const range = diagnostics.locator('.chart-layer-diagnostics__row').filter({ hasText: 'range_detector · 预热中' })
@@ -240,13 +243,12 @@ test('Free discloses insufficient same-segment history and revisable Range graph
   await expect(range).toContainText('range_detector_lux_v1')
 })
 
-test('Free selected Range reports missing input when no Bars are available', async ({ page }) => {
+test('Free offers chart recovery when no Bars are available', async ({ page }) => {
   await mockMarketDetail(page, { barsPage: () => ({ bars: [] }) })
   await page.goto(freeJm)
-  await enableRangeDetector(page)
-  const diagnostics = page.locator('[data-detail-workspace="free"] .chart-layer-diagnostics')
-  await diagnostics.getByText('图层诊断', { exact: true }).click()
-  await expect(diagnostics.getByText('range_detector · 缺少输入', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('当前窗口缺少可核验的行情', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '重新读取当前窗口' })).toBeVisible()
+  await expect(page.locator('.chart-layer-diagnostics')).toHaveCount(0)
 })
 
 test('Free pagination keeps an away-from-latest viewport while prepending history', async ({ page }) => {
@@ -443,11 +445,27 @@ test('Free explicit contract identity survives visible frequency selection and r
       ? { bars: [0, 1].map(index => ({ ...detailBar(symbol, index), physical_contract: 'JM2605' })) }
       : undefined,
   })
+  let releasePeriod
+  const periodGate = new Promise(resolve => { releasePeriod = resolve })
+  await page.route('**/api/v1/market/bars/page?**', async route => {
+    if (new URL(route.request().url()).searchParams.get('frequency') === '60m') await periodGate
+    return route.fallback()
+  })
   await page.goto('/market/chart?symbol=jm&view=free&series_kind=contract&contract=JM2605&frequency=15m')
   await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
+  await expect(page.getByTestId('kline-shell').locator('canvas').first()).toBeVisible()
   const periods = page.getByRole('group', { name: '周期', exact: true })
   await periods.getByRole('button', { name: '60分钟', exact: true }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('frequency')).toBe('60m')
+  const retained = page.getByTestId('market-retained-period-chart')
+  try {
+    await expect(retained).toContainText('正在加载60分钟图表')
+    await expect(retained).toContainText('当前显示上一份15分钟图层')
+    await expect(retained.locator('img')).toBeVisible()
+    await expect(page.getByTestId('kline-shell')).toHaveCount(0)
+  } finally { releasePeriod() }
+  await expect(retained).toHaveCount(0)
+  await expect(page.getByTestId('kline-shell').locator('canvas').first()).toBeVisible()
   await page.reload()
   await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
   expect(new URL(page.url()).searchParams.get('series_kind')).toBe('contract')
@@ -597,6 +615,7 @@ test('Free BOLL restores on reload, requests only its bounded study and disposes
   expect(requests).toHaveLength(1)
   expect(requests[0].studies).toBe('boll')
   expect(requests[0].count).toBe('20')
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
   await diagnostics.getByText('boll · 就绪', { exact: true }).click()
@@ -672,35 +691,37 @@ test('Free indicator library independently persists BDMA and adds and disposes t
   expect(pageErrors).toEqual([])
 })
 
-test('Free BOLL rejects an incompatible result schema and recovers on a fresh selection', async ({ page }) => {
+test('Free BOLL rejects an incompatible result schema and retries the current indicator', async ({ page }) => {
   const bars = freeHistory(20)
   await mockMarketDetail(page, { barsPage({ url }) {
     return url.searchParams.get('frequency') === '15m' ? { bars } : undefined
   } })
   let calls = 0
   await page.route('**/api/v1/market/indicators/chart-window?**', route => {
-    const wire = chartStudyWire(bars, 'boll', (_bar, index) => index < 19
+    const studies = new URL(route.request().url()).searchParams.get('studies')
+    const wire = chartStudyWire(bars, studies, (bar, index, study) => index < 19
       ? { status: 'WARMING', values: null, diagnostic: 'LOOKBACK_REQUIRED' }
-      : { status: 'READY', values: { upper: 125, middle: 110, lower: 95 }, diagnostic: null })
-    if (++calls === 1) wire.result_schema_version = 'future-feature-result'
+      : { status: 'READY', values: study === 'boll' ? { upper: 125, middle: 110, lower: 95 } : { value: bar.close }, diagnostic: null })
+    if (studies.split(',').includes('boll') && ++calls === 1) wire.result_schema_version = 'future-feature-result'
     return route.fulfill({ json: wire })
   })
   await page.goto(freeJm)
   const boll = page.getByRole('button', { name: 'BOLL', exact: true })
   await boll.click()
-  await expect(page.getByText('当前行情窗口的所选指标暂不可用。')).toBeVisible()
+  await expect(page.getByText('当前窗口指标读取失败。')).toBeVisible()
   const chart = page.getByTestId('kline-shell')
   await expect(chart).toHaveAttribute('data-boll-point-count', '0')
   await expect(chart.locator('canvas').first()).toBeVisible()
+  await mountLayerDiagnostics(page)
   const diagnostics = page.locator('.market-kline-stage .chart-layer-diagnostics')
   await diagnostics.getByText('图层诊断', { exact: true }).click()
-  await diagnostics.getByText('boll · 指标目录不匹配', { exact: true }).click()
-  await expect(diagnostics.getByText('MARKET_CHART_STUDY_SCHEMA_MISMATCH', { exact: true })).toBeVisible()
-  await boll.click()
-  await diagnostics.getByRole('button', { name: '刷新诊断' }).click()
-  await expect(diagnostics.getByText('boll · 指标目录不匹配', { exact: true })).toHaveCount(0)
-  await boll.click()
+  const bollDiagnostics = diagnostics.locator('details').filter({ has: page.getByText('boll · 指标目录不匹配', { exact: true }) })
+  await bollDiagnostics.locator('summary').click()
+  await expect(bollDiagnostics.getByText('MARKET_CHART_STUDY_SCHEMA_MISMATCH', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '重试当前指标' }).click()
+  await expect(boll).toHaveAttribute('aria-pressed', 'true')
   await expect(chart).toHaveAttribute('data-boll-point-count', '1')
+  await expect(page.getByText(/所选指标截至/)).not.toContainText('—')
   await diagnostics.getByRole('button', { name: '刷新诊断' }).click()
   await expect(diagnostics.getByText('boll · 就绪', { exact: true })).toBeVisible()
   expect(calls).toBe(2)
@@ -907,14 +928,26 @@ test('Free clears a contract when the product changes and keeps HTDY preferences
   expect(preferences.htdy).toEqual({ seriesKind: 'actual_dominant', frequency: '30m', optionalEmaIndicators: ['ema_60'], showRangeDetector: true })
 })
 
-test('shared quote header exposes quote availability and display source', async ({ page }) => {
+test('shared quote header identifies independent observation and daily close prices', async ({ page }) => {
+  await installDetailFakeWebSocket(page)
   await mockMarketDetail(page)
   await page.goto(freeJm)
 
   const quote = page.locator('[data-detail-section="quote"]')
+  await expect(quote.getByText('最近日线收盘价', { exact: true })).toBeVisible()
+  await expect(quote).toContainText('已完成日线 · JM2601 · 截至 2026-09-03 15:00 北京时间')
+  await page.evaluate(() => {
+    const socket = window.__marketDetailSockets.find(item => new URL(item.url, location.href).pathname === '/api/v1/market/research/home-live/ws')
+    socket.onmessage({ data: JSON.stringify({ type: 'snapshot', schema_version: 1, scope: 'operational', observed_at: '2026-09-04T02:32:00Z',
+      items: [{ symbol: 'jm', physical_contract: 'JM2601', trading_day: '2026-09-04', bar_end: '2026-09-04T02:31:00Z',
+        price: '112.5', previous_close: '101', price_change: '0.11386', source: 'completed_1m', availability: 'live', phase: 'TRADING', reason: null }],
+    }) })
+  })
   await expect(quote.getByText('报价可用', { exact: true })).toBeVisible()
-  await expect(quote).toContainText('15分钟收盘')
-  await expect(quote).toContainText('截至 2026-09-03 10:45 北京时间')
+  await expect(quote.getByText('最新观察价', { exact: true })).toBeVisible()
+  await expect(quote.locator('.quote-header__price strong')).toHaveText('112.50')
+  await expect(quote).toContainText('已完成 1 分钟行情 · JM2601 · 截至 2026-09-04 10:31 北京时间')
+  await expect(quote).toContainText(/日线收盘价 101(?:\.00)? · JM2601 · 2026-09-03/)
 })
 
 test('invalid identity fails closed and only recovers after an explicit click', async ({ page }) => {

@@ -161,12 +161,13 @@ def test_live_foreground_loop_starts_and_drains_history_worker():
     service = LiveMarketService.__new__(LiveMarketService)
     service._sleep = lambda seconds: None
     service._history_preparation = Worker()
+    service._recovery_worker = SimpleNamespace(close=lambda: calls.append("close recovery"))
     service._discard_provider = lambda: calls.append("close quote")
     service._clock = lambda: NOW
     service.poll = lambda now: calls.append("poll")
     stopped = iter((False, True))
     service.run_forever(should_stop=lambda: next(stopped))
-    assert calls == ["start", "poll", "stop", "close quote"]
+    assert calls == ["start", "poll", "close recovery", "stop", "close quote"]
 
 
 def test_enabled_scope_union_excludes_disabled_and_nonoperational_consumers():
@@ -550,6 +551,7 @@ def test_persisted_drain_does_not_launch_preparation_on_cold_start():
     service = LiveMarketService.__new__(LiveMarketService)
     service._sleep = lambda _: None
     service._history_preparation = Preparation()
+    service._recovery_worker = None
     service._discard_provider = lambda: calls.append("close quote")
     service.run_forever(should_stop=lambda: True)
     assert calls == ["stop idle", "close quote"]
@@ -569,6 +571,7 @@ def test_active_preparation_drain_failure_is_not_suppressed():
     service._clock = lambda: NOW
     service.poll = lambda _: calls.append("poll")
     service._history_preparation = Preparation()
+    service._recovery_worker = None
     service._discard_provider = lambda: calls.append("close quote")
     stopped = iter((False, True))
     with pytest.raises(RuntimeError, match="CONTRACT_PREPARATION_DRAIN_PENDING"):

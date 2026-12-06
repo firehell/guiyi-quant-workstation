@@ -32,7 +32,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <MarketKlineStage chart-profile="free" :subing-volume-tiers="true" :has-more-before="hasMoreBefore" :loading-before="loadingBefore" :history-error="historyError"
+  <MarketKlineStage chart-profile="free" hide-layer-diagnostics :subing-volume-tiers="true" :has-more-before="hasMoreBefore" :loading-before="loadingBefore" :history-error="historyError"
     :bars="bars"
     :active-bar="activeBar"
     :dynamic-range="dynamicRange"

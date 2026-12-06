@@ -24,6 +24,8 @@ const statuses: Record<string, string> = {
   REGISTERED: '已登记', CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察',
   DISCONNECTED: '连接中断', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止',
   STALE: '状态过期', STALE_OR_STOPPED: '心跳过期或已停止', NOT_STARTED: '尚无模型 Run',
+  RUNNING: '模型运行中', SESSION_BREAK: '交易时段暂停', SESSION_COMPLETE: '交易时段处理完毕',
+  SESSION_CLOSED: '休市', BLOCKED: '模型处理受阻', WARMING_UP: '模型准备中', WAITING_EXECUTION_FACTS: '等待执行数据',
 }
 const sections: Record<string, string> = { account: '资金', positions: '持仓', orders: '委托', fills: '成交' }
 const orderStatuses: Record<string, string> = {
@@ -60,9 +62,37 @@ let pageRequest: AbortController | undefined
 const selected = computed(() => workspace.value?.accounts.find(row => row.alias === workspace.value?.selected))
 const snapshot = computed(() => workspace.value?.readback)
 const tradingDay = computed(() => isPaper.value ? paper.value?.trading_day : snapshot.value?.trading_day)
-const observedAt = computed(() => isPaper.value ? paper.value?.observed_at : snapshot.value?.observed_at)
+const observedAt = computed(() => {
+  const value = isPaper.value ? paper.value?.observed_at : snapshot.value?.observed_at
+  return value && Number.isFinite(Date.parse(value)) ? value : null
+})
 const title = computed(() => isPaper.value ? '苏冰共享 Paper' : selected.value?.alias ?? account.value ?? 'SimNow')
 const projection = computed(() => paper.value?.simulation)
+const snapshotStamp = computed(() => observedAt.value
+  ? formatBeijingInstant(observedAt.value, true) : '')
+const snapshotStatus = computed(() => {
+  const hasSnapshot = !!observedAt.value
+  if (error.value) return hasSnapshot ? '刷新失败，显示上次快照' : '账户快照读取失败'
+  if (loading.value) return hasSnapshot ? '正在刷新，显示上次快照' : '正在读取账户快照'
+  if (!hasSnapshot) return isPaper.value ? '尚无模型账本快照' : '尚无完整柜台读回'
+  if (isPaper.value) {
+    if (paper.value?.status === 'STALE_OR_STOPPED') return '心跳过期或已停止，显示最后提交的账本'
+    if (paper.value?.status === 'BLOCKED') return '模型处理受阻，显示最后提交的账本'
+    return '已提交模型账本快照'
+  }
+  if (selected.value?.status === 'STALE') return '读回已过期，显示最后完整读回'
+  if (selected.value?.status !== 'OBSERVING') return '最新柜台状态待确认，显示最后完整读回'
+  return '已取得完整柜台读回'
+})
+const latestPositionValuation = computed(() => {
+  let latest: { at: string; time: number; contract: string } | null = null
+  for (const row of projection.value?.positions ?? []) {
+    if (row.mark == null || !row.valuation_at) continue
+    const time = Date.parse(row.valuation_at)
+    if (Number.isFinite(time) && (!latest || time > latest.time)) latest = { at: row.valuation_at, time, contract: row.contract }
+  }
+  return latest
+})
 
 watch([mode, account, days, refresh], async ([source, alias, window], previous, cleanup) => {
   const abort = new AbortController()
@@ -153,7 +183,7 @@ const metrics = computed(() => [
   ['账户权益', portfolioEquity.value, valuationUnproven.value ? '存在待核验估值' : (isPaper.value ? '模型权益' : '柜台权益')],
   ['可用资金', isPaper.value ? undefined : nativeAccount.value?.available, isPaper.value ? '模型可用资金未提供' : '柜台可用'],
   ['保证金占用', margin.value, isPaper.value ? '模型保留保证金' : '柜台占用'],
-  ['浮动盈亏', floating.value, '已读回持仓'],
+  ['浮动盈亏', floating.value, isPaper.value ? '模型持仓估值' : '已读回持仓'],
   ['已实现净盈亏', isPaper.value ? projection.value?.realized : undefined, isPaper.value ? '当日毛实现盈亏减当日成交费用' : '逐笔成本证据待核对'],
 ] as const)
 const positions = computed(() => isPaper.value
@@ -163,7 +193,9 @@ const positions = computed(() => isPaper.value
     pnl: row.floating, mark: row.mark,
   }))
   : (snapshot.value?.positions ?? []).filter(row => row.quantity > 0).map(row => ({ ...row, mark: undefined })))
-const positionsKnown = computed(() => isPaper.value ? !!projection.value : !!snapshot.value)
+const positionsKnown = computed(() => !!observedAt.value && (isPaper.value ? !!projection.value : !!snapshot.value))
+const emptyPositionLabel = computed(() => positionsKnown.value
+  ? isPaper.value ? '该账本快照为空仓。' : '最近完整读回为空仓。' : '持仓待提供。')
 const workingOrders = computed(() => (snapshot.value?.orders ?? []).filter(row => ['1', '3'].includes(row.status)))
 const orders = computed(() => workingOrdersOnly.value ? workingOrders.value : snapshot.value?.orders ?? [])
 const points = computed(() => isPaper.value ? projection.value?.daily_equity ?? [] : workspace.value?.daily_equity ??
@@ -272,21 +304,33 @@ onScopeDispose(() => evidenceRequest?.abort())
           :to="{ query: { ...route.query, view: key === 'overview' ? undefined : key } }"
           :aria-current="view === key ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
-      <div class="sim-context sim-line">
-        <label v-if="!isPaper && knownAccounts.length" class="sim-line">账户
-          <select :value="account ?? workspace?.selected ?? ''" @change="setAccount">
-            <option v-for="row in knownAccounts" :key="row.alias" :value="row.alias">{{ row.alias }}</option>
-          </select>
-        </label>
-        <strong v-else>{{ title }}</strong>
-        <span class="sim-badge">{{ isPaper ? '本地模型 · 独立账本' : 'SimNow · VeighNa CTP' }}</span>
-        <span v-if="isPaper && paper" class="sim-badge">{{ statuses[paper.status] ?? paper.status }}</span>
-        <span v-else-if="selected" class="sim-badge">{{ statuses[selected.status] ?? selected.status }}</span>
-        <span class="sim-spacer"></span>
-        <small v-if="observedAt">交易日 {{ tradingDay }} · {{ formatBeijingInstant(observedAt, true) }}</small>
-        <small v-else-if="selected">尚无完整柜台读回</small>
-        <button type="button" :disabled="loading" @click="refresh++">刷新</button>
-      </div>
+      <section class="sim-context" aria-label="账户来源与快照">
+        <div class="sim-line">
+          <label v-if="!isPaper && knownAccounts.length" class="sim-line">账户
+            <select :value="account ?? workspace?.selected ?? ''" @change="setAccount">
+              <option v-for="row in knownAccounts" :key="row.alias" :value="row.alias">{{ row.alias }}</option>
+            </select>
+          </label>
+          <strong v-else>{{ title }}</strong>
+          <span v-if="isPaper && paper" class="sim-badge">{{ statuses[paper.status] ?? paper.status }}</span>
+          <span v-else-if="selected" class="sim-badge">{{ statuses[selected.status] ?? selected.status }}</span>
+          <span class="sim-spacer"></span>
+          <button type="button" :disabled="loading" @click="refresh++">刷新</button>
+        </div>
+        <dl class="sim-snapshot">
+          <div><dt>账户来源</dt><dd>{{ isPaper ? '苏冰共享 Paper · 本地独立账本' : 'SimNow 柜台 · VeighNa CTP' }}</dd></div>
+          <div v-if="isPaper && paper?.run_id"><dt>模型 Run</dt><dd>{{ paper.run_id }}</dd></div>
+          <div><dt>{{ isPaper ? '最近账本提交' : '最近完整柜台读回' }}</dt>
+            <dd v-if="observedAt"><time :datetime="observedAt">{{ snapshotStamp }}</time><small v-if="tradingDay"> · 交易日 {{ tradingDay }}</small></dd>
+            <dd v-else>未提供</dd>
+          </div>
+          <div v-if="isPaper"><dt>最近持仓估值</dt>
+            <dd v-if="latestPositionValuation"><time :datetime="latestPositionValuation.at">{{ formatBeijingInstant(latestPositionValuation.at, true) }}</time> · {{ latestPositionValuation.contract }}</dd>
+            <dd v-else>{{ positionsKnown && !positions.length && !valuationUnproven ? '空仓快照' : '未提供已核验估值' }}</dd>
+          </div>
+          <div><dt>快照状态</dt><dd role="status">{{ snapshotStatus }}</dd></div>
+        </dl>
+      </section>
       <p v-if="error" class="sim-warning" role="alert">
         {{ isPaper ? '模型账本读取失败。' : '账户证据读取失败。' }}{{ workspace || paper ? ' 当前显示上次读取。' : '' }}
       </p>
@@ -361,7 +405,7 @@ onScopeDispose(() => evidenceRequest?.abort())
 
         <div v-if="view === 'overview'" class="sim-columns">
           <section class="sim-panel">
-            <div class="sim-panel-head"><h2>当前持仓</h2>
+            <div class="sim-panel-head"><h2>持仓快照</h2>
               <RouterLink :to="{ query: { ...route.query, view: 'positions' } }">持仓明细</RouterLink>
             </div>
             <div v-if="positions.length" class="sim-table">
@@ -371,17 +415,19 @@ onScopeDispose(() => evidenceRequest?.abort())
                 </tr></tbody>
               </table>
             </div>
-            <p v-else>{{ positionsKnown ? '最近完整读回为空仓。' : '持仓待提供。' }}</p>
+            <p v-else>{{ emptyPositionLabel }} <small v-if="positionsKnown">快照 {{ snapshotStamp }}</small></p>
           </section>
           <section class="sim-panel">
             <h2>待处理</h2>
             <template v-if="!isPaper && snapshot">
-              <p>{{ workingOrders.length ? workingOrders.length + ' 笔委托仍在排队' : '未发现明确仍在排队的原生委托。' }}</p>
+              <p>{{ workingOrders.length ? workingOrders.length + ' 笔委托仍在排队' : '未发现明确仍在排队的原生委托。' }}
+                <small v-if="snapshotStamp">快照 {{ snapshotStamp }}</small></p>
               <button v-if="workingOrders.length" type="button" @click="showOrder(workingOrders[0]!.id)">委托详情</button>
               <p v-if="fills.some(row => row.fee == null)">部分已读回成交的逐笔费用待核对。</p>
               <RouterLink v-if="fills.length" :to="{ query: { ...route.query, view: 'fills' } }">查看成交</RouterLink>
             </template>
-            <p v-else-if="isPaper && projection">{{ projection.intents.length }} 条待执行模型意图</p>
+            <p v-else-if="isPaper && projection && observedAt">{{ projection.intents.length }} 条待执行模型意图
+              <small>快照 {{ snapshotStamp }}</small></p>
             <p v-else>暂无已核验的待处理事项。</p>
           </section>
         </div>
@@ -431,7 +477,7 @@ onScopeDispose(() => evidenceRequest?.abort())
 
         <section v-if="view === 'positions'" class="sim-panel">
           <h2>持仓明细</h2>
-          <p v-if="!positions.length">{{ positionsKnown ? '最近完整读回为空仓。' : '持仓待提供。' }}</p>
+          <p v-if="!positions.length">{{ emptyPositionLabel }} <small v-if="positionsKnown">快照 {{ snapshotStamp }}</small></p>
           <div v-else class="sim-table" tabindex="0" role="region" aria-label="持仓数据表"><table>
             <thead><tr><th>物理合约</th><th>多空</th><th>手数</th><th>均价</th><th>今仓</th><th>昨仓</th><th>冻结</th><th>可平</th><th>估值价</th><th>浮动盈亏</th></tr></thead>
             <tbody><tr v-for="row in positions" :key="row.id">
@@ -448,14 +494,16 @@ onScopeDispose(() => evidenceRequest?.abort())
             <label v-if="!isPaper && snapshot" class="sim-line"><input type="checkbox" v-model="workingOrdersOnly">仅明确在排队</label>
           </div>
           <template v-if="isPaper">
-            <p v-if="!projection?.intents.length">{{ projection ? '暂无待执行模型意图。' : '模型意图待提供。' }}</p>
+            <p v-if="!projection?.intents.length">{{ projection && observedAt ? '该账本快照无待执行模型意图。' : '模型意图待提供。' }}
+              <small v-if="projection && observedAt">快照 {{ snapshotStamp }}</small></p>
             <div v-else class="sim-table" tabindex="0" role="region" aria-label="委托数据表"><table><thead><tr><th>物理合约</th><th>意图</th><th>方向</th><th>时间</th><th>状态</th></tr></thead>
               <tbody><tr v-for="row in projection.intents" :key="row.contract"><td>{{ row.contract }}</td><td>{{ actions[row.kind ?? ''] ?? row.kind ?? '—' }}</td><td>{{ direction(row.side) }}</td>
                 <td>{{ row.at ? formatBeijingInstant(row.at) : '未提供' }}</td><td>{{ row.cancel_requested === true ? '取消待处理' : '待模型处理' }}</td></tr></tbody>
             </table></div>
           </template>
           <template v-else>
-            <p v-if="!orders.length">{{ snapshot ? (workingOrdersOnly ? '暂无明确仍在排队的委托。' : '本交易日暂无柜台委托。') : '委托待提供。' }}</p>
+            <p v-if="!orders.length">{{ observedAt ? (workingOrdersOnly ? '该读回无明确仍在排队的委托。' : '该交易日截至读回无柜台委托。') : '委托待提供。' }}
+              <small v-if="observedAt">快照 {{ snapshotStamp }}</small></p>
             <div v-else class="sim-table" tabindex="0" role="region" aria-label="委托数据表"><table>
               <thead><tr><th>原生委托</th><th>合约</th><th>方向 · 开平</th><th>委托价</th><th>成交 / 委托</th><th>未成交</th><th>状态</th><th>报单时间</th></tr></thead>
               <tbody><tr v-for="row in orders" :key="row.id"><td><button class="sim-link" type="button" @click="showOrder(row.id)">{{ row.id }}</button></td>

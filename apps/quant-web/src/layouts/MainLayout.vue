@@ -4,13 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import RouteErrorFallback from '@/components/common/RouteErrorFallback.vue'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { workstationPages, workstationSection, workstationUiVersion } from '@/utils/workstationNavigation'
-import { formalOperationsUrl } from '@/utils/formalOperations'
 import '@/styles/workstation.css'
 
 const route = useRoute()
 const router = useRouter()
 const mode = import.meta.env.MODE
-const formalVersions = formalOperationsUrl(mode, 'system', '#versions')
 const section = computed(() => workstationSection(route.name))
 const current = computed(() => workstationPages.find(page => page.name === section.value))
 const sidebarPreferenceKey = 'guiyi.workstation.sidebar.collapsed'
@@ -43,9 +41,7 @@ function toggleSidebar() {
 }
 function openPage(event: Event) {
   const name = (event.target as HTMLSelectElement).value
-  const formalPage = formalOperationsUrl(mode, name)
-  if (formalPage) window.location.assign(formalPage)
-  else void router.push({ name })
+  void router.push({ name })
 }
 </script>
 
@@ -61,7 +57,6 @@ function openPage(event: Event) {
         <option v-if="!current" value="" disabled>{{ route.meta.title }}</option>
         <option v-for="page in workstationPages" :key="page.name" :value="page.name">{{ page.title }}</option>
       </select>
-      <div id="ws-mast-tools" />
       <div class="ws-mast-right">
         <span v-if="mode === 'develop'" class="ws-attention">开发预览</span>
         <RouterLink to="/market?panel=messages" :aria-current="route.name === 'market' && (route.query.panel === 'messages' || (!route.query.panel && route.query.tab === 'messages')) ? 'page' : undefined"><UiIcon name="bell" :size="14" />消息</RouterLink>
@@ -76,20 +71,15 @@ function openPage(event: Event) {
       <nav id="ws-main-nav" aria-label="工作站主导航">
         <template v-for="(page, index) in workstationPages" :key="page.name">
           <span v-if="!index || page.group !== workstationPages[index - 1]?.group" class="ws-nav-group">{{ page.group }}</span>
-          <a v-if="formalOperationsUrl(mode, page.name)" :href="formalOperationsUrl(mode, page.name)"
-            :aria-label="page.title" :title="sidebarCollapsed ? page.title : undefined">
-            <UiIcon :name="page.icon" :size="18" /><span class="ws-nav-label">{{ page.title }}</span>
-          </a>
-          <RouterLink v-else :to="{ name: page.name }" :aria-current="section === page.name ? 'page' : undefined"
+          <RouterLink :to="{ name: page.name }" :aria-current="section === page.name ? 'page' : undefined"
             :aria-label="page.title" :title="sidebarCollapsed ? page.title : undefined">
             <UiIcon :name="page.icon" :size="18" /><span class="ws-nav-label">{{ page.title }}</span>
           </RouterLink>
         </template>
       </nav>
-      <a v-if="formalVersions" class="ws-version" :href="formalVersions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</a>
-      <RouterLink v-else class="ws-version" to="/system#versions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</RouterLink>
+      <RouterLink class="ws-version" to="/system#versions" :title="workstationUiVersion">UI {{ workstationUiVersion.split('/')[1] }}</RouterLink>
     </aside>
-    <div class="ws-content">
+    <div class="ws-content" :class="{ 'ws-content--market': section === 'market' }">
       <RouteErrorFallback v-if="routeError" :error="routeError" :reset="() => { routeError = null }" />
       <RouterView v-else v-slot="{ Component }"><component :is="Component" :key="String(route.name)" /></RouterView>
     </div>

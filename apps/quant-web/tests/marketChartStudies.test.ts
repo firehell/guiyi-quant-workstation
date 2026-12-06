@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { BarData } from '../src/types/market.ts'
-import { MARKET_CHART_STUDY_BAR_LIMIT, marketChartStudyIssue, marketChartStudyRequest, marketChartStudyTailRequest, marketStudyLayerStatus, projectMarketChartStudyDisplay, projectMarketChartStudyTail, retryMarketStudyWhenBusy } from '../src/utils/marketChartStudies.ts'
+import { MARKET_CHART_STUDY_BAR_LIMIT, marketChartStudyCutoff, marketChartStudyIssue, marketChartStudyRequest, marketChartStudyTailRequest, marketStudyLayerStatus, projectMarketChartStudyDisplay, projectMarketChartStudyTail, retryMarketStudyWhenBusy } from '../src/utils/marketChartStudies.ts'
 
 const identity = { symbol: 'rb', frequency: '15m', seriesKind: 'actual_dominant' } as const
 const bars: BarData[] = [1, 2, 3].map(index => ({
@@ -88,6 +88,18 @@ test('EMA projection retains server point states and rejects mismatched evidence
     const changed = structuredClone(wire); mutate(changed)
     assert.throws(() => projectMarketChartStudyDisplay(changed, request), /MARKET_CHART_STUDY_/)
   }
+})
+
+test('indicator cutoff uses completed points available for every selected study', () => {
+  const { request, wire } = fixtures()
+  const display = projectMarketChartStudyDisplay(wire, request)!
+  const ema = display.points.ema_21!
+  const last = bars[1]!.time
+  const preview = bars[2]!.time
+  const completed = { ...display, points: { ema_21: { [preview]: ema[last]! }, boll: { [preview]: ema[last]! } } }
+  assert.equal(marketChartStudyCutoff(bars, ['ema_21'], display, completed), last)
+  assert.equal(marketChartStudyCutoff(bars, ['ema_21', 'boll'], display, completed), null)
+  assert.equal(marketChartStudyCutoff(bars, ['ema_21', 'boll'], { ...display, points: { ...display.points, boll: ema } }, completed), last)
 })
 
 test('BOLL requires an aligned finite upper, middle and lower value from the shared read', () => {
@@ -256,6 +268,17 @@ test('tail proof distinguishes completed Live from exact preview observation', (
   wrongSource.segments[0]!.bars[0]!.source = 'retained'
   assert.throws(() => projectMarketChartStudyTail(wrongSource, demand), /MARKET_CHART_STUDY_BAR_MISMATCH/)
   assert.throws(() => projectMarketChartStudyTail({ ...payload, source_revision: 'f'.repeat(64) }, demand), /MARKET_CHART_STUDY_SOURCE_INVALID/)
+
+  const afterGap = { ...completed, time: '2026-11-20T08:15:00Z' }
+  const withGap = marketChartStudyTailRequest(request, history, [...request.bars, completed, afterGap], true, null)!
+  assert.throws(() => projectMarketChartStudyTail(payload, withGap), /MARKET_CHART_STUDY_WINDOW_MISMATCH/)
+  const partial = { ...payload, tail_unavailable_reason: 'MARKET_CHART_STUDY_LIVE_GAP' }
+  const beforeGap = projectMarketChartStudyTail(partial, withGap)
+  assert.equal(beforeGap.completed?.points.ema_21?.[completed.time]?.status, 'READY')
+  assert.equal(beforeGap.completed?.points.ema_21?.[afterGap.time], undefined)
+  assert.equal(beforeGap.preview, null)
+  assert.equal(beforeGap.issue?.reason, 'MARKET_CHART_STUDY_LIVE_GAP')
+  assert.throws(() => projectMarketChartStudyTail({ ...partial, segments: [segment(afterGap)] }, withGap), /MARKET_CHART_STUDY_BAR_MISMATCH/)
 })
 
 test('TA-Lib MACD requires its own formula and three aligned outputs', () => {

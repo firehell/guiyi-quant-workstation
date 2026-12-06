@@ -33,6 +33,7 @@ export interface BoardRow {
   oiChange: number | null
   daily: MarketHomeTrend
   weekly: MarketHomeTrend
+  qualityReasons?: string[]
 }
 
 export type BoardSort = 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
@@ -63,6 +64,7 @@ export function boardRows(directory: readonly MarketProductDirectoryItem[], dail
       hourly: sameOwner?.hourly ?? 'unavailable', hourlyBarEnd: sameOwner?.hourlyBarEnd ?? null, history: sameOwner?.history ?? null, breakout: sameOwner?.daily_range_break ?? null,
       dailyAsOf: sameOwner?.data_as_of ?? null, volume: sameOwner?.volume ?? null, interest: sameOwner?.open_interest ?? null,
       ratio: sameOwner?.volume_ratio20 ?? null, oiChange: sameOwner?.oi_change_1d ?? null, slope: sameOwner?.ema21_slope_bps ?? null,
+      qualityReasons: sameOwner?.reason_codes,
       daily: sameOwner?.dailyState ?? 'unavailable', weekly: sameOwner?.weeklyState ?? 'unavailable',
     }
   })
@@ -154,7 +156,7 @@ export function researchBoardItem(owner: DominantContractItem, result: ProductRe
     price_change_5d: null, volume: last.volume, open_interest: finite(last.open_interest),
     oi_change_1d: finite(result.oi_change_1d), volume_ratio20: finite(result.volume_ratio20), ema21_slope_bps: finite(result.ema21_slope_bps),
     atr14_percentile252: finite(result.atr14_percentile252), daily_trend: daily, weekly_trend: weekly,
-    reason_codes: [], dailyState: daily, weeklyState: weekly,
+    reason_codes: result.quality_reasons ?? [], dailyState: daily, weeklyState: weekly,
     alignment: alignmentFor(daily, weekly),
   }
 }

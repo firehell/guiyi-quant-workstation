@@ -4,7 +4,7 @@ import { getMarketBarsPage } from '@/api/market'
 import type { ObservationSnapshot } from '@/api/journalObservations'
 import { historicalDisplayBar } from '@/utils/marketBarDisplay'
 import { validObservationBars, verifiedObservationPoints } from '@/utils/observationReplay'
-import type { NewowObservationSource } from '@/utils/observationCapture'
+import { newowObservationSourceLabels, type NewowObservationSource } from '@/utils/observationCapture'
 import { isRecordingTradingDay } from '@/utils/newowRecording'
 import { NEWOW_PRODUCT_STRATEGIES } from '@/types/newowProduct'
 import type { BarData } from '@/types/market'
@@ -18,7 +18,7 @@ const points = shallowRef<{ x: number; bar: BarData }[]>([])
 const pane = computed(() => props.snapshot.panes.find((p) => p.id === selected.value))
 const newowSource = computed(() => {
   const value = pane.value?.source.newow as Partial<NewowObservationSource> | undefined
-  return value && (value.kind === 'canonical_recompute' || value.kind === 'formal_archive')
+  return value?.kind && Object.hasOwn(newowObservationSourceLabels, value.kind)
     && isRecordingTradingDay(value.trading_day) && typeof value.revision === 'string' ? value : null
 })
 const sameInput = computed(() => {
@@ -102,7 +102,7 @@ function inspect(event: PointerEvent) {
   <section aria-label="观察原图与复核">
     <div class="actions">
       <strong>观察原图</strong>
-      <span v-if="newowSource">{{ newowSource.kind === 'canonical_recompute' ? 'Canonical 历史复算' : '盘后归档' }} ·
+      <span v-if="newowSource">{{ newowSource.kind ? newowObservationSourceLabels[newowSource.kind] : '' }} ·
         {{ newowSource.trading_day }} · {{ newowSource.revision?.slice(0, 12) }}</span>
       <RouterLink v-if="sameInput" :to="sameInput">打开同日同版本图表</RouterLink>
       <select v-if="snapshot.panes.length > 1" v-model="selected" aria-label="回看周期">

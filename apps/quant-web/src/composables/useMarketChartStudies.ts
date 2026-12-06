@@ -59,6 +59,7 @@ export function useMarketChartStudies(
       if (!isCurrent()) return
       const display = projectMarketChartStudyDisplay(payload, current)
       history.value = display ? { demand: current, display } : null
+      if (!display) canonicalIssue.value = { status: 'missing_input', reason: 'MARKET_CHART_STUDY_WINDOW_UNAVAILABLE' }
     } catch (error) {
       if (isCurrent()) {
         canonicalIssue.value = marketChartStudyIssue(error)
@@ -116,13 +117,17 @@ export function useMarketChartStudies(
         if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return
         const result = projectMarketChartStudyTail(payload, current)
         if (result.completed || result.preview || result.issue === null) recoveredBase = null
-        if (result.completed && completedResult.value?.demand.completedKey !== current.completedKey) {
+        if (result.completed && (
+          completedResult.value?.demand.completedKey !== current.completedKey
+          || Object.keys(completedResult.value.display.segmentsByTime).length !== Object.keys(result.completed.segmentsByTime).length
+        )) {
           completedResult.value = { demand: current, display: result.completed }
         } else if (!result.completed && requested.key === current.key) {
           completedResult.value = null
         }
         previewResult.value = result.preview ? { key: current.key, value: result.preview } : null
-        tailIssue.value = requested.key === current.key ? result.issue : null
+        tailIssue.value = requested.key === current.key || result.issue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'
+          ? result.issue : null
       } catch (error) {
         const current = wanted.value
         if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return
@@ -160,6 +165,17 @@ export function useMarketChartStudies(
     clearTimeout(timer)
   })
 
+  function retry() {
+    if (canonicalIssue.value && demand.value && !baseLoading.value) {
+      recoveredBase = null
+      baseRefresh.value++
+    } else if (tailIssue.value && wanted.value) {
+      tailIssue.value = null
+      sentKey = null
+      readLatest()
+    }
+  }
+
   const historyUnavailable = computed(() => demand.value?.query.series_kind === 'continuous' || (canonical.value === null && canonicalIssue.value !== null))
-  return { demand, canonical, canonicalIssue, historyUnavailable, completed, preview, tailIssue }
+  return { demand, canonical, canonicalIssue, historyUnavailable, baseLoading, completed, preview, tailIssue, retry }
 }

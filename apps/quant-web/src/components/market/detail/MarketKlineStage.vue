@@ -14,7 +14,8 @@ import { DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
 import type { ChartReferenceLevel, SavedReferenceLine } from '@/utils/newowMarketReference'
 import type { WorkstationNewowMain } from '@/utils/newowWorkstationOverlays'
 import type { MarketSeriesMutation } from '@/composables/useMarketSeries'
-import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT } from '@/utils/marketChartStudies'
+import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT, marketChartStudyCutoff } from '@/utils/marketChartStudies'
+import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { candidatePreview } from '@/utils/candidatePreview'
 import { useMarketChartStudies } from '@/composables/useMarketChartStudies'
 
@@ -77,11 +78,12 @@ const studyContext = computed(() => {
 const showTalibMacd = computed(() => props.workstationPanes ? props.workstationPanes.some(p => p.id === 'macd') : studyContext.value?.talibMacd === true)
 const freeStudies = computed(() => props.chartProfile === 'free' ? studyContext.value?.freeStudies ?? [] : [])
 const { demand: studyRequest, canonical: studyDisplay, canonicalIssue: studyIssue, historyUnavailable: studyUnavailable,
-  completed: studyCompleted, preview: studyPreview, tailIssue: studyTailIssue } = useMarketChartStudies(
+  baseLoading: studyLoading, completed: studyCompleted, preview: studyPreview, tailIssue: studyTailIssue, retry: retryStudy } = useMarketChartStudies(
   () => studyContext.value,
   () => props.bars,
   () => [...props.visibleMainIndicators, ...freeStudies.value, ...(showTalibMacd.value ? ['macd' as const] : [])],
 )
+const indicatorCutoff = computed(() => marketChartStudyCutoff(props.bars, studyRequest.value?.ids ?? [], studyDisplay.value, studyCompleted.value))
 const activeDisplayBar = computed(() => props.activeBar ?? (studyContext.value?.allowTail ? studyContext.value.active.value?.bar : null) ?? null)
 const followLatest = ref(true)
 const fullscreen = ref(false)
@@ -144,13 +146,17 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       <span v-if="hasMoreBefore === false && !loading && bars.length">已到最早可用数据</span>
       <span v-if="historyError">{{ historyError }}</span>
     </div>
-    <p v-if="studyUnavailable" class="market-kline-stage__history" role="status">当前行情窗口的所选指标暂不可用。</p>
-    <p v-else-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">
+    <div v-if="studyRequest" class="market-kline-stage__history" role="status">
+      <span>所选指标截至 {{ indicatorCutoff ? formatBeijingInstant(indicatorCutoff) : '—' }}</span>
+      <span v-if="studyLoading">正在读取当前窗口指标…</span>
+      <span v-else-if="studyIssue">当前窗口指标读取失败。</span>
+      <span v-else-if="studyUnavailable">当前行情窗口的所选指标暂不可用。</span>
+      <span v-else-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'">实时行情缺少已完成的 K 线，EMA 等指标保留到缺口之前。</span>
+      <span v-else-if="studyTailIssue">当前窗口的实时指标更新失败。</span>
+      <button v-if="studyIssue || studyTailIssue" :disabled="studyLoading" type="button" @click="retryStudy">重试当前指标</button>
+    </div>
+    <p v-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">
       所选通用指标仅覆盖最近 {{ MARKET_CHART_STUDY_BAR_LIMIT.toLocaleString('zh-CN') }} 根已完成行情。
-    </p>
-    <p v-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'"
-      class="market-kline-stage__history" role="status">
-      实时行情有缺口，所选指标仅显示到最近可核验的 K 线。
     </p>
     <KlineChart
       :key="identityKey"

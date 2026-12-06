@@ -102,7 +102,7 @@ class FakeResearchService:
         self.failure = failure
         self.requests = []
 
-    def product_snapshot(self, identity):
+    def product_snapshot(self, identity, *, home_display=False):
         self.requests.append(identity)
         if self.failure is not None:
             raise self.failure
@@ -141,6 +141,7 @@ class FakeResearchService:
                 turnover_change_5d=Decimal("0.3"),
                 atr14_percentile252=Decimal("0.8"),
             ),
+            quality_reasons=("daily_price_interrupted",) if home_display else (),
             recent_daily=(bar,),
         )
 
@@ -166,6 +167,16 @@ def test_product_research_api_supports_actual_dominant_and_continuous(monkeypatc
     assert actual.json()["ema21_slope_bps"] == "1.25"
     assert actual.json()["daily_range_break"] == "above"
     assert [item.series_kind.value for item in fake.requests] == ["actual_dominant", "continuous"]
+
+
+def test_product_research_api_exposes_home_display_quality_reasons(monkeypatch) -> None:
+    monkeypatch.setattr("app.api.market.build_market_research_service", lambda _session: FakeResearchService())
+    response = TestClient(app).get(
+        "/api/v1/market/research/product",
+        params={"symbol": "jm", "series_kind": "contract", "contract": "JM2509", "home_display": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["quality_reasons"] == ["daily_price_interrupted"]
 
 
 def test_product_research_api_rejects_contract_without_contract(monkeypatch) -> None:

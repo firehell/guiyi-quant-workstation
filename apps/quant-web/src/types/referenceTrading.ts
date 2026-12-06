@@ -76,6 +76,7 @@ export interface ReferencePoint {
 
 export interface MarketAfterCloseReference extends ReferenceWindow {
   receipt?: string
+  source_kind?: 'develop_saved_reference'
   cutoff: string
   stream_id: string
   revision_id: string
