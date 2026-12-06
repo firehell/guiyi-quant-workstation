@@ -21,7 +21,7 @@ from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
-from . import ao_delivery, ao_execution, ao_listing
+from . import ao_delivery, ao_execution, ao_listing, ec_reviewed
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
@@ -289,7 +289,7 @@ class NativeRun(CheckedRun):
         self.continuation = continuation
         self.ec_transition = None
         self.limit_orders = costs is not None and costs.order_policy in (
-            *LIMIT_ORDER_POLICIES, ao_listing.POLICY, ao_execution.POLICY,
+            *LIMIT_ORDER_POLICIES, ao_listing.POLICY, ao_execution.POLICY, ec_reviewed.POLICY,
         )
         self.ao_dated_orders = costs is not None and costs.order_policy == ao_execution.POLICY
         opening_budget = costs.opening_budget if costs is not None else None
@@ -639,6 +639,8 @@ class NativeRun(CheckedRun):
             policy = self.costs.order_policy
             if self.ao_dated_orders:
                 freeze_price = ao_execution.limit_price(day, facts, buy=buying)
+            elif policy == ec_reviewed.POLICY:
+                freeze_price = facts.limit_up if buying else facts.limit_down
             else:
                 price_for_order = ao_listing.limit_price if policy == ao_listing.POLICY else ec_limit_price
                 freeze_price = price_for_order(day, facts, buy=buying, policy=policy)

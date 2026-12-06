@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import ao_execution, ao_listing, ec_transition
+from . import ao_execution, ao_listing, ec_reviewed, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
@@ -644,9 +644,12 @@ class DatedCosts:
         return minimum <= quantity <= maximum and (not opening or opened_today + quantity <= daily_open_limit)
 
     @classmethod
-    def read_historical_costs(cls, index: Path, contract: str, days) -> "DatedCosts":
+    def read_historical_costs(cls, index: Path, contract: str, days, *, supplement=None) -> "DatedCosts":
         """Read exact money inputs independently of the order admission check."""
-        historical = read_cost_slice(index, contract, tuple(days))
+        required = tuple(days)
+        historical = read_cost_slice(index, contract, required, supplement_days=frozenset(supplement or {}))
+        original_rows = (supplement or {}) | historical.rows
+        dated_archive = {day: original_rows[day] for day in required}
         settlement = {}
         effective = {}
         cost_keys = (
@@ -654,8 +657,8 @@ class DatedCosts:
             "close_commission_today", "commission_type",
         )
         try:
-            rows = {day: {key: row[key] for key in cost_keys} for day, row in historical.rows.items()}
-            for day, archived in historical.rows.items():
+            rows = {day: {key: row[key] for key in cost_keys} for day, row in dated_archive.items()}
+            for day, archived in dated_archive.items():
                 row = rows[day]
                 margins = archived["settlement_margin"]
                 for key in ("long_margin_ratio", "short_margin_ratio"):
@@ -679,7 +682,7 @@ class DatedCosts:
         rows_hash = digest({
             "index": historical.index_sha256,
             "member": historical.member_sha256,
-            "rows": [historical.rows[day] for day in sorted(historical.rows)],
+            "rows": [dated_archive[day] for day in sorted(dated_archive)],
         })
         profile = COMBINED_COST_PROFILE if historical.index_sha256 == COMBINED_COST_INDEX_SHA256 else HISTORICAL_COST_PROFILE
         return cls(
@@ -707,6 +710,23 @@ class DatedCosts:
                 {day: row["settlement_margin"] for day, row in dated.items()},
                 contract, f"shfe_{contract.lower()}_dated_timeline_v1", ao_execution.PRICE_RULES, phases,
                 order_policy=ao_execution.POLICY, order_policy_evidence_sha256=pin, minimum_market_bounds=bounds,
+            )
+        existing_launch = (contract == ec_transition.LAUNCH_CONTRACT
+                           and set(required) <= ec_transition.LAUNCH_ORDER_DAYS | ec_transition.LAUNCH_EXTENSION_DAYS)
+        existing_transition = contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS
+        if (path and path.name == "index.json" and minimum_order_size and contract in ec_reviewed.FILES
+                and not existing_launch and not existing_transition):
+            terms, terms_sha, member_sha, sources, daily = ec_reviewed.read(contract, required)
+            opening = ec_reviewed.opening_budget(daily, sources, signal_frequency, verified_sessions)
+            supplement = dict(ec_reviewed.supplemental_rows(contract, daily))
+            historical = cls.read_historical_costs(path, contract, required, supplement=supplement)
+            ec_reviewed.verify_costs(historical, member_sha, required, supplement)
+            return replace(
+                historical, path=terms, order_terms_sha256=terms_sha,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": terms_sha}),
+                evidence=historical.evidence + tuple(sources.values()) + (ec_reviewed.LIMIT_ORDER_CONFIRMATION,),
+                order_policy=ec_reviewed.POLICY, order_policy_evidence_sha256=terms_sha,
+                opening_budget=OpeningBudget(ec_reviewed.POLICY, opening),
             )
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
         if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
