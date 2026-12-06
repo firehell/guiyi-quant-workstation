@@ -21,7 +21,7 @@ from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
-from . import ao_delivery, ao_listing
+from . import ao_delivery, ao_execution, ao_listing
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
@@ -288,8 +288,10 @@ class NativeRun(CheckedRun):
         self.execution_identity = identity
         self.continuation = continuation
         self.ec_transition = None
-        self.limit_orders = costs is not None and costs.order_policy in (*LIMIT_ORDER_POLICIES, ao_listing.POLICY)
-        self.ao_dated_orders = costs is not None and costs.order_policy == ao_delivery.COST_POLICY
+        self.limit_orders = costs is not None and costs.order_policy in (
+            *LIMIT_ORDER_POLICIES, ao_listing.POLICY, ao_execution.POLICY,
+        )
+        self.ao_dated_orders = costs is not None and costs.order_policy == ao_execution.POLICY
         opening_budget = costs.opening_budget if costs is not None else None
         self.gross_opening_budget = (opening_budget.days
                                      if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
@@ -607,14 +609,9 @@ class NativeRun(CheckedRun):
         freeze_price = reference
         day = self.env.trading_dt.date()
         buying = action is ActionKind.BUILD
-        limit_order = self.limit_orders
-        if self.ao_dated_orders:
-            from . import ao_execution
-
-            if buying and ao_delivery.opening_prohibited(self.contract, day, opening):
-                attempt["reason"] = "AO_DELIVERY_OPEN_BLOCKED"
-                return
-            limit_order = ao_execution.order_kind(day) == "LIMIT"
+        if self.ao_dated_orders and buying and ao_delivery.opening_prohibited(self.contract, day, opening):
+            attempt["reason"] = "AO_DELIVERY_OPEN_BLOCKED"
+            return
         quantity = 1 if buying else self.witness.open_fill["quantity"]
         if self.ao_dated_orders or (self.config.minimum_order_size and not self.limit_orders):
             buy_minimum, sell_minimum, maximum = self.costs.minimum_market_bounds[day]
@@ -635,7 +632,7 @@ class NativeRun(CheckedRun):
             if limit is not None and opened + quantity > limit:
                 attempt["reason"] = "DATED_GROSS_DAILY_OPENING_LIMIT"
                 return
-        if limit_order:
+        if self.limit_orders:
             from rqalpha.model.order import LimitOrder
 
             facts = self.packet.days[day]
@@ -662,7 +659,7 @@ class NativeRun(CheckedRun):
         attempt.update(native_order_id=str(order.order_id), native_order_at=local(order.datetime).isoformat(),
                        native_order_trading_at=local(order.trading_datetime).isoformat(),
                        native_frozen_price=raw_money(freeze_price, order.frozen_price))
-        if limit_order:
+        if self.limit_orders:
             if order.type.name != "LIMIT" or Decimal(str(order.price)) != freeze_price:
                 raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
             reserve = ZERO
@@ -677,7 +674,7 @@ class NativeRun(CheckedRun):
 
     def cancel_candidate(self, order, attempt) -> None:
         self.env.broker.cancel_order(order)
-        if attempt.get("order_type") == "LIMIT":
+        if self.limit_orders:
             if order.status.name != "CANCELLED":
                 raise BacktestError("PLUS_NATIVE_ORDER_CANCELLATION_UNVERIFIED")
             attempt.update(native_order_status=order.status.name,
@@ -759,7 +756,7 @@ class NativeRun(CheckedRun):
         self.fills_hash = strategy_input_fingerprint({"prior": self.fills_hash, "fill": row})
         self.account_as_of = stamp
         self.witness.trade(row, candidate.session.day, price, fee)
-        if attempt.get("order_type") == "LIMIT":
+        if self.limit_orders:
             attempt.update(native_order_status=order.status.name,
                            native_frozen_cash_after_fill=raw_money(ZERO, self.account.frozen_cash, account=True))
         self.markers.append({"at": modeled.isoformat(), "kind": "ENTRY" if effect == "OPEN" else "EXIT",

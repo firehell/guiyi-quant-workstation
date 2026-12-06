@@ -299,7 +299,6 @@ def test_prematch_slippage_outside_daily_limit_cancels_only_on_candidate_callbac
     run = NativeRun.__new__(NativeRun)
     run.config, run.packet, run.tick = replace(config(), slippage_ticks=2), packet, DEC(1)
     run.limit_orders = False
-    run.ao_dated_orders = False
     order = SimpleNamespace(is_final=lambda: False)
     attempt = {"action": "BUILD", "candidate_bar_end": at.isoformat()}
     canceled = []

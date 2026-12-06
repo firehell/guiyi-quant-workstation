@@ -8,7 +8,6 @@ DELIVERY_MONTH_FIRST_DAY = date(2025, 2, 5)
 AFTERNOON_OPEN = time(13, 30)
 DELIVERY_MULTIPLE = 15
 CLOSE_ROLE = "AO_DELIVERY_CLOSE"
-COST_POLICY = "shfe_ao_dated_execution_v1"
 
 
 def opening_prohibited(contract: str, day: date, at: datetime) -> bool:
