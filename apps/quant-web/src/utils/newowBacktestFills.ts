@@ -39,6 +39,24 @@ const coke = {
 const cokeTrend = { ...coke, strategy: 'trend', formulaVersion: 'newow_trend_band_page_v3' } as const
 const cokeOscillation = { ...coke, strategy: 'oscillation', formulaVersion: 'newow_oscillation_trueup_kernel111_v1' } as const
 
+const pHistory = {
+  product: 'p', since: '2023-01-01', through: '2026-12-02',
+  contracts: ['P2305', 'P2309', 'P2401', 'P2405', 'P2409', 'P2501',
+    'P2505', 'P2509', 'P2601', 'P2605', 'P2609', 'P2701'],
+}
+const pTrend = { ...pHistory, strategy: 'trend', formulaVersion: 'newow_trend_band_page_v3' } as const
+const pOscillation = { ...pHistory, strategy: 'oscillation', formulaVersion: 'newow_oscillation_trueup_kernel111_v1' } as const
+
+const siHistory = {
+  product: 'si', since: '2023-01-01', through: '2026-12-02',
+  contracts: ['SI2308', 'SI2309', 'SI2310', 'SI2311', 'SI2401', 'SI2312',
+    'SI2402', 'SI2403', 'SI2404', 'SI2405', 'SI2406', 'SI2407',
+    'SI2409', 'SI2411', 'SI2412', 'SI2501', 'SI2502', 'SI2503',
+    'SI2505', 'SI2506', 'SI2507', 'SI2509', 'SI2511', 'SI2601',
+    'SI2605', 'SI2609', 'SI2611', 'SI2612', 'SI2701'],
+}
+const siOscillation = { ...siHistory, strategy: 'oscillation', formulaVersion: 'newow_oscillation_trueup_kernel111_v1' } as const
+
 // Admission to this list follows verification of a complete native Run.
 const registry: readonly NewowFillRun[] = [
   { ...trend, frequency: '15m', runId: 'd7f02e7774e6420cb7b5e34cd91c7ae3',
@@ -77,6 +95,24 @@ const registry: readonly NewowFillRun[] = [
     resultDigest: '19d3b03dbb890f3a845d4d02c54c8369e603022469aa51322469f5f7e3a58ebe' },
   { ...cokeOscillation, frequency: '60m', runId: '1dee9f316a774759b08a9f543b55216e',
     resultDigest: 'a4d1f5bbde2b1e168dba3bc81770b9f8dc8dbbb376cdba3a8c8983f020633831' },
+  { ...pTrend, frequency: '15m', runId: '5f71779e937d4b01a92f1a62015d550b',
+    resultDigest: 'e272c8ffce040eddf1e07bf4ad3b1857ebc9d4fae1a1535a220d6c3ff531ccd3' },
+  { ...pOscillation, frequency: '15m', runId: '2ab27c0bdbe8461bbf78d2eeafef9dc6',
+    resultDigest: '48852a3f80a4240f7183f7457f99240f3e01bad45e57d6ae5ddc173c2648a1a7' },
+  { ...pTrend, frequency: '30m', runId: '07a89a4309d64dbaba98e7357dbf5dc7',
+    resultDigest: '31fed94b222946b0e254ad7177161d1b2b9745f09b0f5882c741b65e8e21ec4d' },
+  { ...pOscillation, frequency: '30m', runId: 'f029e4ff3a4149d8bd3f415205c4bfa7',
+    resultDigest: '01341779b46ed941c0fb21fc5a9f54c9a36cc10572260244819536423d5d76c1' },
+  { ...pTrend, frequency: '60m', runId: 'a9b2d51f5dff46a4963ea8d6a1dfcedb',
+    resultDigest: '33061b06d97a6d7814f5ffba86d0e12a1363f3f28c271e96c7de7d91c8baf196' },
+  { ...pOscillation, frequency: '60m', runId: '0b34f161154b41bc9979015c03eccca5',
+    resultDigest: '2f3c13d16648cf1a8418a3f4353c18d90f426f02f0ba7fcead8ef9f3da9c95f9' },
+  { ...siOscillation, frequency: '15m', runId: '544845f4c15d4805a19f140f54bd0093',
+    resultDigest: '5368627a55480d4b3687d28d23e434a799ca11e83497b0e4d53bc66ed60ccb93' },
+  { ...siOscillation, frequency: '30m', runId: '0653aadb278b4dcba7df97a28a9f3e93',
+    resultDigest: '16049aed1d24a8dece8c1a4d3af21753607fc61cb94101e0ad80e994e3bfb991' },
+  { ...siOscillation, frequency: '60m', runId: '061c340fc4af4237a6884b4e6cc9af75',
+    resultDigest: 'c8741b26f310e06211dc8d6c14aa5490db33f51db8a0e8a16ae7598079ab9453' },
 ]
 
 export const newowFillStrategyLabel = { trend: '趋势', oscillation: '震荡' } as const

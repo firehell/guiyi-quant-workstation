@@ -277,13 +277,13 @@ const chartFillRuns = computed(() => {
     && !id.newowMode && id.strategy !== 'main_rise' && !route.query.ref_trade
     ? matchingNewowFillRuns(id.symbol, id.frequency) : []
 })
-const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? chartFillRuns.value[0] ?? null)
+const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? null)
 const chartFills = useNewowBacktestFills(
   () => chartFillRun.value, () => chartBars.value, () => fillViewport.value,
   () => historyMode.value ? historical.window.value?.evidence.revision ?? null : controller.studyRevision.value,
 )
 watch([marketAxisKey, singleChartVisible, minuteView], () => { fillViewport.value = null }, { flush: 'sync' })
-watch([() => explicitIdentity.value?.symbol, () => explicitIdentity.value?.frequency],
+watch([() => explicitIdentity.value?.symbol, () => explicitIdentity.value?.frequency, () => explicitIdentity.value?.strategy],
   () => { fillStrategy.value = explicitIdentity.value?.strategy === 'oscillation' ? 'oscillation' : 'trend' }, { immediate: true, flush: 'sync' })
 const newowProjection = computed(() => historyMode.value ? historical.window.value?.projection : automaticWindow.value?.projection)
 const mainRiseState = computed(() => {
@@ -870,12 +870,12 @@ onUnmounted(() => chartSession.dispose())
                   <p v-if="usingCanonicalChart && automaticWindow" class="workstation-chart-source" role="status"
                     data-testid="newow-auto-source">Canonical 历史复算 · 截至 {{ formatBeijingInstant(automaticWindow.evidence.cutoff) }}<template v-if="savedStrategy === 'dual_fusion' && !dualComparisonWindow"> · {{ comparisonNotice ? '震荡对照暂不可用' : '正在读取震荡对照' }}</template></p>
                   <p v-else-if="automaticHistory.loading.value" class="workstation-chart-source" role="status">正在读取 Canonical 历史复算…</p>
-                  <div v-if="chartFillRun" class="workstation-quick-pane" role="group" aria-label="回测成交">
+                  <div v-if="chartFillRuns.length" class="workstation-quick-pane" role="group" aria-label="回测成交">
                     <button v-for="run in chartFillRuns" :key="run.runId" type="button"
-                      :aria-pressed="chartFillRun.strategy === run.strategy" @click="fillStrategy = run.strategy">
+                      :aria-pressed="chartFillRun?.runId === run.runId" @click="fillStrategy = run.strategy">
                       {{ newowFillStrategyLabel[run.strategy] }}
                     </button>
-                    <RouterLink :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
+                    <RouterLink v-if="chartFillRun" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
                     <span v-if="chartFills.failed.value" role="status">部分回测成交暂不可用</span>
                     <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
                   </div>

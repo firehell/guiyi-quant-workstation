@@ -10,11 +10,19 @@ const bar = (time: string, trading_day = '2026-11-30', physicalContract = 'JM270
 })
 
 test('only registered product, strategy and period combinations are eligible', () => {
-  const registered = ['jm', 'i', 'j']
+  const both = { '15m': ['trend', 'oscillation'], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] }
+  const oscillationOnly = { '15m': ['oscillation'], '30m': ['oscillation'], '60m': ['oscillation'] }
+  const expected: Record<string, Record<string, string[]>> = {
+    i: both,
+    j: both,
+    jm: both,
+    p: both,
+    si: oscillationOnly,
+  }
   const periods = ['15m', '30m', '60m']
-  const runs = registered.flatMap(product => periods.flatMap(period => {
+  const runs = Object.entries(expected).flatMap(([product, admitted]) => periods.flatMap(period => {
     const matches = matchingNewowFillRuns(product, period)
-    assert.deepEqual(matches.map(run => run.strategy), ['trend', 'oscillation'])
+    assert.deepEqual(matches.map(run => run.strategy), admitted[period], product + '/' + period)
     for (const run of matches) {
       assert.equal(run.product, product)
       assert.equal(run.frequency, period)
@@ -23,17 +31,17 @@ test('only registered product, strategy and period combinations are eligible', (
       assert.match(run.runId, /^[0-9a-f]{32}$/)
       assert.match(run.resultDigest, /^[0-9a-f]{64}$/)
       assert.ok(run.contracts.length > 0)
-      assert.ok(run.contracts.every(contract => contract.startsWith(product.toUpperCase())))
+      assert.ok(run.contracts.every(contract => new RegExp('^' + product.toUpperCase() + '[0-9]{3,4}$').test(contract)))
     }
     return matches
   }))
-  assert.equal(new Set(runs.map(run => run.runId)).size, 18)
-  for (const product of registered) {
+  assert.equal(new Set(runs.map(run => run.runId)).size, runs.length)
+  for (const product of Object.keys(expected)) {
     for (const period of ['1m', '5m', '1d', '1w']) {
       assert.deepEqual(matchingNewowFillRuns(product, period), [])
     }
   }
-  for (const product of ['sf', 'sm', 'rb', 'hc', 'ss', 'cu']) {
+  for (const product of ['sf', 'sm', 'rb', 'hc', 'ss', 'unknown']) {
     for (const period of periods) assert.deepEqual(matchingNewowFillRuns(product, period), [])
   }
 })
