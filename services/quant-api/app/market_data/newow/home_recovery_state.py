@@ -169,8 +169,11 @@ def _validate_state(value):
         raise ProjectionError() from None
 
 
-def reconcile(state, product, versions, implementation, ready, now):
-    identity = sha256(json.dumps([POLICY_VERSION, product, versions, implementation], sort_keys=True).encode()).hexdigest()
+def reconcile(state, product, versions, implementation, ready, now, *, archive_identity=None):
+    inputs = [POLICY_VERSION, product, versions, implementation]
+    if archive_identity is not None:
+        inputs.append(archive_identity)
+    identity = sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
     old = state['items'].get(product)
     if old is None or old['id'] != identity:
         previous = old

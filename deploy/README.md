@@ -551,8 +551,13 @@ launchd 配置的单一 `home-projection`。目标发布须与所有启用服务
 
 从目标发布树运行 `services/quant-api/.venv/bin/python -I -B -m app.runtime_formal_home_activation plan --tag <annotated-tag> --commit <peeled-commit>`。
 将计划输出保存为权限 0600 的私有文件。用同一入口的 `apply --plan <absolute-plan>` 生效，计划有效 15 分钟。
-`rollback --plan <absolute-plan>` 只恢复处于 `prepared` 且尚未请求启动的计划。启动结果不明时保留记录，
-先只读核对绑定、launchd 和 owner，禁止重复启动。启用后的业务验收用正式首页接口核对 HTTP 200、
+已运行的正式 Tick 首页任务使用同一入口的 `plan --upgrade`，继续提供精确发布 tag 和 commit。计划固定旧 owner 的
+进程和代次。应用时先请求旧 owner 排空，确认已停驻并释放写入锁，再卸载它的 launchd 任务。旧标签和旧进程均退出后，
+切换首页任务的绑定并启动新 owner。其余服务与容器保持原有运行状态。
+
+`rollback --plan <absolute-plan>` 可在尚未请求启动新 owner 时恢复。首次启用仅允许恢复 `prepared`；
+运行中升级在排空阶段取消本次请求，卸载后须证明旧进程已退出，才能按原绑定和配置恢复旧 owner。
+启动结果不明时保留记录，先只读核对绑定、launchd 和 owner，禁止重复启动。业务验收用正式首页接口核对 HTTP 200、
 `projection_status=ready` 及现行完整品种范围。
 
 ### 牛哇旧观察区间退役（11/19 owner选择）
