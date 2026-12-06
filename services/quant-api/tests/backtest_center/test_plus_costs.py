@@ -539,6 +539,20 @@ def test_lc_full_window_terms_are_selected_only_for_minimum_size():
         plus_costs.DatedCosts.load(legacy, contract, (new_day,))
 
 
+def test_ps_full_window_admits_only_the_safe_opening_budget():
+    contract = "PS2605"
+    day = date(2025, 12, 29)
+    terms = plus_costs.reviewed_cost_path(contract, minimum_order_size=True)
+    assert plus_costs.reviewed_cost_path(contract) is None
+    assert plus_costs.reviewed_cost_path("PS2601").name == "gfex-ps2601-20251106-20251210.json"
+    costs = plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="60m")
+    assert costs.minimum_market_bounds[day] == (10, 1, 1000)
+    assert Decimal(costs.rows[day]["max_order_quantity"]) == 50
+    for frequency in ("15m", "30m"):
+        with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+            plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency=frequency)
+
+
 def test_czce_paired_contract_day_caps_apply_to_dated_opening_size():
     day = date(2026, 4, 3)
     row = {"max_order_quantity": "50"}
