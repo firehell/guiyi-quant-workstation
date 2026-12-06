@@ -92,6 +92,20 @@ const psHistory = {
     'PS2611', 'PS2612', 'PS2701'],
 }
 
+const aoHistory = {
+  product: 'ao', through: '2026-12-02',
+  contracts: ['AO2311', 'AO2312', 'AO2401', 'AO2402', 'AO2403', 'AO2404', 'AO2405', 'AO2406', 'AO2407',
+    'AO2408', 'AO2409', 'AO2410', 'AO2411', 'AO2501', 'AO2502', 'AO2505', 'AO2509', 'AO2601',
+    'AO2605', 'AO2609', 'AO2610', 'AO2701'],
+}
+
+const ecHistory = {
+  product: 'ec', through: '2026-12-02',
+  contracts: ['EC2404', 'EC2406', 'EC2408', 'EC2410', 'EC2412', 'EC2502', 'EC2504', 'EC2506', 'EC2508',
+    'EC2510', 'EC2512', 'EC2602', 'EC2604', 'EC2606', 'EC2607', 'EC2608', 'EC2610', 'EC2611',
+    'EC2612', 'EC2701'],
+}
+
 // Admission to this list follows verification of a complete native Run.
 const registry: readonly NewowFillRun[] = [
   { ...trend, frequency: '15m', runId: 'd7f02e7774e6420cb7b5e34cd91c7ae3',
@@ -256,6 +270,42 @@ const registry: readonly NewowFillRun[] = [
   { ...psHistory, strategy: 'oscillation', frequency: '60m', since: '2024-12-31',
     formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: 'a09e875fb8234f0d98e64e8e6ddf3c1d',
     resultDigest: '8ed1fa76c5a55d38ad3fee1e42c918cf8c5d11cc9bc6321b51e2344ca1aaf6a3' },
+  { ...aoHistory, strategy: 'trend', frequency: '15m', since: '2023-06-28',
+    formulaVersion: 'newow_trend_band_page_v3', runId: '3fbf94d77f5840afa675be38c50f7e1a',
+    resultDigest: 'aaf98cd7be27fc8dea14b31831cc9ca5082afd2676a8f9abaf7aa0ddacaa3f41' },
+  { ...aoHistory, strategy: 'oscillation', frequency: '15m', since: '2023-06-20',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: '55a9916041c447d0aebb390bdfb93426',
+    resultDigest: '0e66309c6127faab2351d15d9cb53771154d8d8bca7afa87250e7027cc590ee0' },
+  { ...aoHistory, strategy: 'trend', frequency: '30m', since: '2023-07-04',
+    formulaVersion: 'newow_trend_band_page_v3', runId: '7217d82547994d2fb5a01bda1495d3d4',
+    resultDigest: '0a82a51dc13f952daab2d3137005c4f5a6a69e3597bb024df19c07450e9e1268' },
+  { ...aoHistory, strategy: 'oscillation', frequency: '30m', since: '2023-06-21',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: 'c633be73a9d9495bb58155f19973e7fc',
+    resultDigest: '41d67d43b1a44781ff378e67c03a66ca65d40ffc2811e20fd995a4e7387a2a8f' },
+  { ...aoHistory, strategy: 'trend', frequency: '60m', since: '2023-07-12',
+    formulaVersion: 'newow_trend_band_page_v3', runId: '34ffdb9a260246c8b181f60d47045e18',
+    resultDigest: '1d6cda66b7b95bab64d45a14d629e42d52092c383c9556bc247b66626631d459' },
+  { ...aoHistory, strategy: 'oscillation', frequency: '60m', since: '2023-06-21',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: '89b3db37250447bba802adef0073a728',
+    resultDigest: 'eb528181401ce7b05406d33b69a11e4659eb4b275248c2dc2d46515fbada6d8f' },
+  { ...ecHistory, strategy: 'trend', frequency: '15m', since: '2023-08-30',
+    formulaVersion: 'newow_trend_band_page_v3', runId: '8dda403bc40c4c238d35d9e1c242d43e',
+    resultDigest: 'a5addd51b31dcca6e0f3c0ac65bf0a99b034918c3d6af75df65143b5e0c667f2' },
+  { ...ecHistory, strategy: 'oscillation', frequency: '15m', since: '2023-08-21',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: '6213f2f197d24345bb0348c8831e3d70',
+    resultDigest: '1ebebc3020c37dca05d5d9118120132e65e2635ab80016010e7e82f87002fc60' },
+  { ...ecHistory, strategy: 'trend', frequency: '30m', since: '2023-09-08',
+    formulaVersion: 'newow_trend_band_page_v3', runId: 'da63f99ed46f4a67a6c63cb0dae4d51a',
+    resultDigest: '709197f990424d3519858addde1d4a3086bc3c5e081cb110a3f16944032c9af6' },
+  { ...ecHistory, strategy: 'oscillation', frequency: '30m', since: '2023-08-22',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: 'f403f3b477774789a3e5a5056d81a99a',
+    resultDigest: '783ee1e3f7c65750b54a36b181814daa532814cfd9ea95f7483652d23af7b30d' },
+  { ...ecHistory, strategy: 'trend', frequency: '60m', since: '2023-09-21',
+    formulaVersion: 'newow_trend_band_page_v3', runId: '663bae7b38d4495b8ceef0361ca64202',
+    resultDigest: 'c370fe12d23787e726ae2145e7ee19cb40a6396c69ff6be0642983e6eed4e122' },
+  { ...ecHistory, strategy: 'oscillation', frequency: '60m', since: '2023-08-23',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: '5110d73258ca460ba5d09996d98e19a5',
+    resultDigest: '1bf37b1347ea0743cb078dfeab0a7bcedcb353ce1b369e422373c7efdeba0a6f' },
 ]
 
 export const newowFillStrategyLabel = { trend: '趋势', oscillation: '震荡' } as const

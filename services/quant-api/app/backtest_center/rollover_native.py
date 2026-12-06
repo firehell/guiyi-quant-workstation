@@ -21,7 +21,7 @@ from .plus_costs import DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
 from .rank1_replay import REPLAY_POLICY
-from . import rollover_checkpoint
+from . import ao_delivery, rollover_checkpoint
 from .rollover_identity import product_policy
 from .rollover_trial import _require, init_account, settlement_attribution
 
@@ -228,7 +228,7 @@ class NativeRollover(CheckedRun):
         _require(positions == target_position,
                  "ROLLOVER_ORDER_POSITION_MISMATCH")
         attempt["positions_before"] = positions
-        if not old_close:
+        if not old_close and attempt.get("role") != ao_delivery.CLOSE_ROLE:
             attempt["role"] = ("ROLL_OPEN_NEW" if first_open else "STRATEGY_OPEN" if action is ActionKind.BUILD
                                else "STRATEGY_CLOSE")
         NativeRun.submit(leg, action, payload, opening, attempt)

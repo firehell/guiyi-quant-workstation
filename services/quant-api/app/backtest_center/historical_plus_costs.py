@@ -53,7 +53,9 @@ class HistoricalCostSlice:
         raise BacktestError("PLUS_COST_PROFILE_CHANGED_DURING_RUN")
 
 
-def read_cost_slice(index: Path, contract: str, days: tuple[date, ...]) -> HistoricalCostSlice:
+def read_cost_slice(
+    index: Path, contract: str, days: tuple[date, ...], *, supplement_days: frozenset[date] = frozenset(),
+) -> HistoricalCostSlice:
     match = _PHYSICAL_CONTRACT.fullmatch(contract)
     product = match[1].lower() if match else ""
     spec = GUIDED_PRODUCTS.get(product)
@@ -92,10 +94,10 @@ def read_cost_slice(index: Path, contract: str, days: tuple[date, ...]) -> Histo
             or any(row["contract"] != contract for row in rows)
         ):
             raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-        if not days or not set(days) <= by_day.keys():
+        if not days or not set(days) <= by_day.keys() | supplement_days:
             raise BacktestError("PLUS_COST_PROFILE_COVERAGE_MISSING")
     except BacktestError:
         raise
     except (OSError, ValueError, KeyError, TypeError, EOFError, ZlibError):
         raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
-    return HistoricalCostSlice(index, index_sha, member, member_sha, {day: by_day[day] for day in days})
+    return HistoricalCostSlice(index, index_sha, member, member_sha, {day: by_day[day] for day in days if day in by_day})

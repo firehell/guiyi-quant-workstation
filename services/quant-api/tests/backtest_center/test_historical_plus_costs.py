@@ -1,14 +1,16 @@
-from datetime import date
+from datetime import date, datetime, time
 from decimal import Decimal
 import gzip
 from hashlib import sha256
 import json
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.backtest_center import ec_transition, historical_plus_costs
+from app.backtest_center import ec_reviewed, ec_transition, historical_plus_costs
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.plus_costs import DatedCosts
+from app.backtest_center.plus_inputs import Session
 from app.backtest_center.worker import Settings
 
 
@@ -204,3 +206,61 @@ def test_ec2404_extension_binds_phase_changes_and_the_dated_cap(tmp_path, monkey
     monkeypatch.setattr(ec_transition, "LAUNCH_EXTENSION_PATH", path)
     with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
         ec_transition.load_launch_extension(contract, days)
+
+
+def test_ec_full_order_terms_supplement_pins_missing_warmup_money(tmp_path, monkeypatch):
+    contract = "EC2406"
+    warmup, successor, execution = date(2024, 3, 20), date(2024, 3, 21), date(2024, 3, 25)
+    days = (warmup, execution)
+    read = ec_reviewed.read
+    _, terms_sha, _, _, rows = read(contract, days)
+    warmup_row = dict(ec_reviewed.supplemental_rows(contract, rows))[warmup]
+    execution_row = {**warmup_row, "trading_date": execution.isoformat(), "min_order_quantity": "1.0",
+                     "long_margin_ratio": "0.18", "short_margin_ratio": "0.18", "settlement_changes": {}}
+    index, member = write_cost_index(tmp_path, monkeypatch, execution_row, exchange="INE")
+    sessions = tuple(Session(day, datetime.combine(day, time(9, tzinfo=ZoneInfo("Asia/Shanghai"))),
+                             datetime.combine(day, time(11, tzinfo=ZoneInfo("Asia/Shanghai")))) for day in days)
+
+    def load():
+        return DatedCosts.load(index, contract, days, signal_frequency="15m", minimum_order_size=True,
+                               verified_sessions=sessions)
+
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
+        load()
+
+    def bind_fixture_member(physical, requested):
+        path, expected, _, sources, dated = read(physical, requested)
+        return path, expected, sha256(member.read_bytes()).hexdigest(), sources, dated
+
+    monkeypatch.setattr(ec_reviewed, "read", bind_fixture_member)
+    costs = load()
+    assert costs.order_policy == ec_reviewed.POLICY
+    assert costs.order_terms_sha256 == terms_sha
+    assert costs.historical_costs.rows == {execution: execution_row}
+    assert costs.rows[warmup]["long_margin_ratio"] == "0.22"
+    assert costs.settlement_long_margin(warmup) == Decimal(".18")
+    assert costs.effective_at_settlement == {warmup: successor}
+    assert costs.opening_budget.days == {warmup: (7, 100), execution: (7, 100)}
+    costs.verify_unchanged()
+
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        DatedCosts.read_historical_costs(index, contract, days)
+    write_cost_index(tmp_path, monkeypatch, {**warmup_row, "open_commission": "0", "min_order_quantity": "1"},
+                     execution_row, exchange="INE")
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
+        load()
+
+
+def test_ec_order_terms_hold_across_market_activation_and_refuse_unverified_days():
+    before, after = date(2026, 7, 3), date(2026, 7, 6)
+    days = (before, after)
+    _, _, _, sources, rows = ec_reviewed.read("EC2608", days)
+    sessions = tuple(Session(day, datetime.combine(day, time(9, tzinfo=ZoneInfo("Asia/Shanghai"))),
+                             datetime.combine(day, time(11, tzinfo=ZoneInfo("Asia/Shanghai")))) for day in days)
+    assert ec_reviewed.opening_budget(rows, sources, "30m", sessions) == {before: (3, 50), after: (3, 50)}
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        ec_reviewed.read("EC2608", (date(2025, 1, 2),))
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        ec_reviewed.opening_budget(rows, sources, "1d", sessions)
+    with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
+        ec_reviewed.opening_budget(rows, sources, "30m", sessions[:1])

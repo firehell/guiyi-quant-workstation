@@ -404,6 +404,7 @@ def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypat
     run.packet = SimpleNamespace(minutes=fills, days={JAN5: facts})
     run.contract = "FU2603"
     run.limit_orders = False
+    run.ao_dated_orders = False
     run.costs = SimpleNamespace(minimum_market_bounds={JAN5: (qty, 1, 100)})
     run.gross_opening_budget = {JAN5: (5, 50)} if guarded else None
     run.witness = AccountWitness(DEC(1_000_000), run.contract, 10)
@@ -458,6 +459,7 @@ def test_ps_gross_opening_guard_counts_shared_fills_and_blocks_over_cap(monkeypa
     run.costs = SimpleNamespace(minimum_market_bounds={day: (10, 1, 1000) for day in (JAN5, JAN6)})
     run.witness = SimpleNamespace(open_fill=None)
     run.limit_orders = False
+    run.ao_dated_orders = False
     run.gross_opening_budget = {day: (12, 50) for day in (JAN5, JAN6)}
     run.board = SimpleNamespace(freeze=lambda *_: nullcontext())
     run.fills = []
