@@ -281,13 +281,13 @@ class CohortHost(FaultRecoveryHost):
         from sqlalchemy import select, func, exists
 
         require(target_supports_receiving_handover(Path(target.root)), "COHORT_REFERENCE_TARGET_UNSUPPORTED")
-        protocol = build_receiving_protocol()
-        if protocol.read() is None:
-            yield None
-            return
         with SessionLocal() as session:
             storage_present = reference_storage_present(session)
         if not storage_present:
+            yield None
+            return
+        protocol = build_receiving_protocol()
+        if protocol.read() is None:
             yield None
             return
         with SessionLocal() as session:
