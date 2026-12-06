@@ -38,6 +38,64 @@ ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_MINIMUM_COSTS = {
+    "SI2308": ("si2308-post-listing-research-timeline", "93724c93a04462ba4f499f821918011b11ad828014fe4b42ec7b179ee30eb6cd",
+               "gfex_si2308_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2309": ("si2309-post-listing-research-timeline", "1417c37834246eb5ecc195aed094c603b631733e67d78d8b71542d6b0c35dac0",
+               "gfex_si2309_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2310": ("si2310-post-listing-research-timeline", "996659eb2337acef92db1e6b3b22d65a1a59a28ff0de3fcaa41765fcf3037110",
+               "gfex_si2310_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2311": ("si2311-post-listing-research-timeline", "8553224bd267bac065acee08db78da2803e5f01fa274c6588f25ac9b2ced5a80",
+               "gfex_si2311_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2312": ("si2312-post-listing-research-timeline", "56fbf0ff6e05e1ea391da6e6724b41ade12a5e893c7eb872dd2d0071e85f6924",
+               "gfex_si2312_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2401": ("si2401-post-listing-research-timeline", "2cc932d791be8879894859e92f04588fc8c48065d16d00e15495b9e3e396c4bc",
+               "gfex_si2401_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2402": ("si2402-post-listing-research-timeline", "a627253a42f226807b985a43cf6fabc1a88fcf2524a01553aba7882f442195cb",
+               "gfex_si2402_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2403": ("si2403-post-listing-research-timeline", "e3413e8a3771188f27970baee0d001c2f851b8f7b2975295c65987101e03766b",
+               "gfex_si2403_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2404": ("si2404-post-listing-research-timeline", "0b53096a6e7c176145f3dc79b97876e331d4c09c949828d6e6d2b6e0c17355a1",
+               "gfex_si2404_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2405": ("si2405-post-listing-research-timeline", "07b5a624efa64354badb8f0dc135e0abd6e158f308c0a5462bbcfc6f2b979854",
+               "gfex_si2405_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2406": ("si2406-post-listing-research-timeline", "c75907af0891b0ca9b26895e88c00d7e70a79249d58a2e13f4c5c6d2bc71bc2d",
+               "gfex_si2406_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2407": ("si2407-post-listing-research-timeline", "945faf621f96a685f4d7a2e11419b700564945925ff689180a1682040fd8eeb0",
+               "gfex_si2407_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2409": ("si2409-post-listing-research-timeline", "32d06c9a0c3c4049b53f8b33b0d0a0c7b8e75b5dd89626e74f48a53bcd574dbc",
+               "gfex_si2409_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2411": ("si2411-post-listing-research-timeline", "ce97d79b4572a3bfec274f73f7b4a02f7269c44436abe52851ad7e912a2e73af",
+               "gfex_si2411_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2412": ("si2412-post-listing-research-timeline", "be96b36ea3d1abe5d76fab4fbb22591edb331fa57ec7b66fc47c59ed679f58a4",
+               "gfex_si2412_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2501": ("si2501-post-listing-research-timeline", "e5dc2caa949278fec76606634b4fac257051b07f33324ab05fad8fd0356d8f9a",
+               "gfex_si2501_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2502": ("si2502-post-listing-research-timeline", "9685d2477057915634e078ccf74f1a8df5891ceffd3dd36755b1e189f0d1fa37",
+               "gfex_si2502_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2503": ("si2503-post-listing-research-timeline", "81fb70f00d70c1a1cde32dc7a520feead1b899b07b73602985a1924d9b71fd54",
+               "gfex_si2503_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2505": ("si2505-post-listing-research-timeline", "37f58a1854ec5a479c4c226948cce448f6eac53164fc344bf1e057a03f9696e4",
+               "gfex_si2505_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2506": ("si2506-post-listing-research-timeline", "bf084ed33a6633877e65100a0a86d14e4508777f69c42063610bd0ee77a0af44",
+               "gfex_si2506_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2507": ("si2507-post-listing-research-timeline", "61b10b7cfe2026901476ecb4a9528e8ca26cc2e8ed3519c4231776cdaec30b97",
+               "gfex_si2507_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2509": ("si2509-post-listing-research-timeline", "2b294028ea8236ed24eaa9ac353bc9995713943793450f37e074a6b3bd00b977",
+               "gfex_si2509_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2511": ("si2511-post-listing-research-timeline", "19739a7dc81aa7ed764db0e48cfc91fe770fe7fb9dd7f0a41e287b69bb262b20",
+               "gfex_si2511_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2601": ("si2601-post-listing-research-timeline", "8ee6bef68a3ec61249ede401897d3af3672de621e73dd9a659e839508802e4c1",
+               "gfex_si2601_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2605": ("si2605-post-listing-research-timeline", "75617017cbda06a85588b5d2ffffc35a052a875474fcddbe1307548e5845e568",
+               "gfex_si2605_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2609": ("si2609-post-listing-research-timeline", "0ba910e0aa0412ad5b3fe9f66e5bfa98df3de3f78197f1e2dc21e70f6b863c4b",
+               "gfex_si2609_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2611": ("si2611-post-listing-research-timeline", "4a127373dd33f691f8360e165e085ec53ea1b5199e6762a4bad969208194abad",
+               "gfex_si2611_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2612": ("si2612-post-listing-research-timeline", "6bfdda15a8542e3a474640552425166ce880174d5f83c0cd43d74c109732648a",
+               "gfex_si2612_2023_2026_dated_terms_research_warmup_v2"),
+    "SI2701": ("si2701-post-listing-research-timeline", "b0cc7981638280214086db03d8c7360f578258c8e613a20271fb2d63ceb04adc",
+               "gfex_si2701_2023_2026_dated_terms_research_warmup_v2"),
     "PS2506": ("ps2506-listing-through-20261202", "0aef3986e8b2764ff315f7ae01069c4f733208189808ef989dd57576e67dd134",
                "gfex_ps2506_historical_terms_v2"),
     "PS2507": ("ps2507-listing-through-20261202", "713c338319dc63a1e04b35ef10ceb0e5bb25d0ce531a8f5efcf82f2ee0bf6c6d",
@@ -388,7 +446,8 @@ def _read(path: Path) -> bytes:
 
 
 def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
-    return (product in MINIMUM_SIZE_PRODUCTS and strategy in {"newow_trend", "newow_oscillation"}
+    minimum_size = product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
+    return (minimum_size and strategy in {"newow_trend", "newow_oscillation"}
             and frequency in {"15m", "30m", "60m"})
 
 
@@ -728,6 +787,10 @@ class DatedCosts:
                 order_policy=ec_reviewed.POLICY, order_policy_evidence_sha256=terms_sha,
                 opening_budget=OpeningBudget(ec_reviewed.POLICY, opening),
             )
+        # Industrial silicon trend uses a reviewed profile that also pins the longer physical warm-up.
+        # The general archive starts the successor contracts at their active timeline.
+        if minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS:
+            path = reviewed_cost_path(contract, minimum_order_size=True)
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
         if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
             ec_transition.check_limit_order_terms(required, historical.historical_costs.rows,

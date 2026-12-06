@@ -11,6 +11,27 @@ from app.backtest_center.codec import digest, encode
 from app.backtest_center.errors import BacktestError
 
 
+def test_silicon_trend_minimum_size_covers_first_physical_warmup(tmp_path):
+    first, locked, reopened = date(2022, 12, 22), date(2022, 12, 23), date(2022, 12, 26)
+    costs = plus_costs.DatedCosts.load(
+        tmp_path / "index.json", "SI2308", (first, locked, reopened),
+        signal_frequency="60m", minimum_order_size=True,
+    )
+    assert plus_costs.uses_minimum_size("si", "newow_trend", "60m")
+    assert not plus_costs.uses_minimum_size("si", "newow_oscillation", "60m")
+    assert not plus_costs.uses_minimum_size("si", "newow_trend", "5m")
+    assert costs.minimum_market_bounds[locked] == (1, 1, 1000)
+    assert Decimal(costs.rows[locked]["long_margin_ratio"]) == Decimal("0.10")
+    assert Decimal(costs.margin_at_settlement[locked]["long_margin_ratio"]) == Decimal("0.13")
+    assert Decimal(costs.margin_at_settlement[reopened]["long_margin_ratio"]) == Decimal("0.10")
+    costs.verify_unchanged()
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(
+            tmp_path / "index.json", "SI2308", (date(2022, 12, 21),),
+            signal_frequency="60m", minimum_order_size=True,
+        )
+
+
 def test_cost_snapshot_rejects_changes_to_terms_and_requires_window_coverage(tmp_path, monkeypatch):
     first, second = date(2026, 1, 5), date(2026, 1, 6)
     terms = {
