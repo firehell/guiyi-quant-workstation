@@ -914,14 +914,8 @@ class DatedCosts:
             snapshot.update(self.opening_budget.identity())
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
-                            order_policy_evidence_sha256=self.order_policy_evidence_sha256)
-            if self.order_policy == ao_execution.POLICY:
-                for style in ("LIMIT", "MARKET"):
-                    snapshot[f"{style.lower()}_order_trading_days"] = [
-                        day.isoformat() for day in self.rows if ao_execution.order_kind(day) == style
-                    ]
-            else:
-                snapshot["limit_order_trading_days"] = [day.isoformat() for day in self.rows]
+                            order_policy_evidence_sha256=self.order_policy_evidence_sha256,
+                            limit_order_trading_days=[day.isoformat() for day in self.rows])
         return snapshot
 
     def verify_unchanged(self) -> None:

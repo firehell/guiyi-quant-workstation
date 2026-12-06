@@ -9,7 +9,6 @@ from pathlib import Path
 from .errors import BacktestError
 
 POLICY = "shfe_ao_dated_execution_v1"
-MARKET_ORDER_START = date(2026, 7, 6)
 DELIVERY_FIRST_DAY = date(2025, 2, 5)
 PRICE_RULES = (
     "https://www.shfe.com.cn/publicnotice/notice/202306/t20230606_800293.html",
@@ -17,6 +16,7 @@ PRICE_RULES = (
     "https://www.shfe.com.cn/upload/20211021/1634804081608.pdf#page=10",
     "https://www.shfe.com.cn/publicnotice/notice/202405/t20240522_801753.html",
     "https://www.shfe.com.cn/publicnotice/notice/202606/t20260618_832171.html",
+    "https://www.shfe.com.cn/publicnotice/notice/202606/W020260618632111048002.docx",
     "https://www.shfe.com.cn/regulation/exchangerules/historicalversion/202409/t20240903_802276.html",
     "https://www.cfc108.com/zxjtqh/2025-01/14/article_2025011418261691918.shtml",
 )
@@ -44,9 +44,9 @@ PROFILE_PINS = {
     "AO2509": "2acbac6123f43666b3b7fdb7f0082a7431e8f4563ba893877cdd506c3e1e2cf1",
     "AO2601": "a65c37c1f0cd74e1a13eee2653bc2370d1d583b038876d6db33498532d1313a3",
     "AO2605": "3d92411e6548aaa26a694dc94e80a003a269bec32b30cdabd70245e7f2a690f5",
-    "AO2609": "6ce3af069fddd34acd9b479b95ef5f3c7952fbc466e176630459bf2f34deb7cd",
-    "AO2610": "65675d3fae86886b3a7149273c82b2347c89dd881ee63c833088dfb5b6cfa67b",
-    "AO2701": "1b4adddcca1a6d69a23f6b64c01938a345672fe2c591a15f4eb86ccd39677945",
+    "AO2609": "adc4cfe9674f4b6e4cb1a9885db73680335004fa4af2b0220e09da21f7dcf19d",
+    "AO2610": "735bd5a0843870ee0b33ca5e87d53e9754ad3a6e4d5b26a0499a1dfe99ae6074",
+    "AO2701": "c4542e8370fa9ce0074856be1ff96e0e29c0074030b44df4ff14fe631469fbb8",
 }
 
 
@@ -56,12 +56,8 @@ def profile_path(contract: str) -> Path | None:
     return None
 
 
-def order_kind(day: date) -> str:
-    return "LIMIT" if day < MARKET_ORDER_START else "MARKET"
-
-
 def limit_price(day, fact, *, buy):
-    if fact.day != day or order_kind(day) != "LIMIT":
+    if fact.day != day:
         raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
     return fact.limit_up if buy else fact.limit_down
 
@@ -96,11 +92,9 @@ def read_profile(contract, required, signal_frequency, verified_sessions):
     days = {day: dated[day.isoformat()] for day in sorted(set(required))}
     bounds = {}
     for day, row in days.items():
-        style = order_kind(day)
         expected_minimum = 15 if (contract, day) == ("AO2502", DELIVERY_FIRST_DAY) else 1
-        expected_maximum = 500 if style == "LIMIT" else 60
         lots = row["minimum_open_lots"], row["minimum_close_lots"], row["maximum_order_lots"]
-        if row["order_style"] != style or lots != (expected_minimum, expected_minimum, expected_maximum):
+        if row["order_style"] != "LIMIT" or lots != (expected_minimum, expected_minimum, 500):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         bounds[day] = lots
     return path, pin, days, bounds

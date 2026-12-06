@@ -22,13 +22,12 @@ def test_ao2502_keeps_minimum_one_until_delivery_and_uses_fifteen_afterward():
     assert terms.settlement_long_margin(outgoing) == Decimal(".15")
 
 
-def test_ao_dated_order_kinds_follow_july_2026_exchange_cutover():
+def test_ao_ordinary_limit_remains_admitted_after_market_introduction():
     before, after = date(2026, 7, 3), date(2026, 7, 6)
     terms = DatedCosts.load(None, "AO2609", (before, after), signal_frequency="60m",
                            minimum_order_size=True, verified_sessions=sessions(before, after))
-    assert terms.minimum_market_bounds == {before: (1, 1, 500), after: (1, 1, 60)}
-    assert terms.snapshot()["limit_order_trading_days"] == [before.isoformat()]
-    assert terms.snapshot()["market_order_trading_days"] == [after.isoformat()]
+    assert terms.minimum_market_bounds == {before: (1, 1, 500), after: (1, 1, 500)}
+    assert terms.snapshot()["limit_order_trading_days"] == [before.isoformat(), after.isoformat()]
 
 
 def test_ao_full_order_window_checks_exact_dated_session_coverage():
