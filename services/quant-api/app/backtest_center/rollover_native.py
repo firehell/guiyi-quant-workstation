@@ -228,7 +228,7 @@ class NativeRollover(CheckedRun):
         _require(positions == target_position,
                  "ROLLOVER_ORDER_POSITION_MISMATCH")
         attempt["positions_before"] = positions
-        if not old_close:
+        if "role" not in attempt:
             attempt["role"] = ("ROLL_OPEN_NEW" if first_open else "STRATEGY_OPEN" if action is ActionKind.BUILD
                                else "STRATEGY_CLOSE")
         NativeRun.submit(leg, action, payload, opening, attempt)
