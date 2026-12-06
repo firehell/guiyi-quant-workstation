@@ -13,6 +13,8 @@ test('only registered product, strategy and period combinations are eligible', (
   const both = { '15m': ['trend', 'oscillation'], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] }
   const oscillationOnly = { '15m': ['oscillation'], '30m': ['oscillation'], '60m': ['oscillation'] }
   const expected: Record<string, Record<string, string[]>> = {
+    ao: both,
+    ec: both,
     i: both,
     j: both,
     jm: both,
@@ -26,7 +28,7 @@ test('only registered product, strategy and period combinations are eligible', (
     si: oscillationOnly,
   }
   const periods = ['15m', '30m', '60m']
-  const listingDates: Record<string, string> = { lc: '2023-07-21', pl: '2025-07-22', pr: '2024-08-30', ps: '2024-12-26', px: '2023-09-15', sh: '2023-09-15' }
+  const listingDates: Record<string, string> = { ao: '2023-06-19', ec: '2023-08-18', lc: '2023-07-21', pl: '2025-07-22', pr: '2024-08-30', ps: '2024-12-26', px: '2023-09-15', sh: '2023-09-15' }
   const runs = Object.entries(expected).flatMap(([product, admitted]) => periods.flatMap(period => {
     const matches = matchingNewowFillRuns(product, period)
     assert.deepEqual(matches.map(run => run.strategy), admitted[period], product + '/' + period)
@@ -49,7 +51,7 @@ test('only registered product, strategy and period combinations are eligible', (
       assert.deepEqual(matchingNewowFillRuns(product, period), [])
     }
   }
-  for (const product of ['ao', 'bz', 'ec', 'sf', 'sm', 'rb', 'hc', 'ss', 'unknown']) {
+  for (const product of ['bz', 'sf', 'sm', 'rb', 'hc', 'ss', 'unknown']) {
     for (const period of periods) assert.deepEqual(matchingNewowFillRuns(product, period), [])
   }
 })
