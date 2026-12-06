@@ -38,6 +38,21 @@ CANONICAL_SCHEMA = pa.schema([
     pa.field("bar_end", pa.timestamp("us", tz="UTC"), nullable=False), pa.field("trading_day", pa.date32(), nullable=False),
     *[pa.field(name, pa.decimal128(38, 18), nullable=name in {"turnover", "open_interest"}) for name in CANONICAL_COLUMNS[2:]],
 ])
+# Some already published contract partitions carry the exact optional price-limit
+# fields. This reader exposes the existing OHLCV contract without changing the
+# stored bytes or treating arbitrary additional fields as Canonical.
+_CANONICAL_LIMIT_SCHEMA = CANONICAL_SCHEMA.append(
+    pa.field("limit_up", pa.decimal128(38, 18))
+).append(pa.field("limit_down", pa.decimal128(38, 18)))
+
+
+def _validate_bar_schema(schema: pa.Schema, dataset: DatasetKey) -> None:
+    if schema.equals(CANONICAL_SCHEMA, check_metadata=False):
+        return
+    if (dataset.kind is not DatasetKind.CONTRACT or dataset.frequency is not BarFrequency.D1
+            or not schema.equals(_CANONICAL_LIMIT_SCHEMA, check_metadata=False)):
+        raise StorageError("PHYSICAL_CONSISTENCY_INVALID")
+
 
 # Immutable decoded facts only; active selection and Catalog quality are always
 # rechecked by the caller. Bounded across short-lived request/service instances.
@@ -340,7 +355,7 @@ class CanonicalMonthlyStore:
         except OSError as exc:
             raise StorageError("PARTITION_UNREADABLE") from exc
 
-    def _read_path(self, path: Path) -> tuple[CanonicalBar, ...]:
+    def _read_path(self, path: Path, dataset: DatasetKey) -> tuple[CanonicalBar, ...]:
         try:
             fd = self._directory_fd(path.parent)
             try:
@@ -371,8 +386,8 @@ class CanonicalMonthlyStore:
                     raise StorageError("PARTITION_CONTENT_HASH_MISMATCH")
             with phase("parquet"):
                 table = pq.ParquetFile(pa.BufferReader(payload)).read()
-            if not table.schema.equals(CANONICAL_SCHEMA, check_metadata=False):
-                raise StorageError("PHYSICAL_CONSISTENCY_INVALID")
+            _validate_bar_schema(table.schema, dataset)
+            table = table.select(CANONICAL_COLUMNS)
             # Arrow's timezone-aware scalar conversion repeatedly resolves the
             # same timezone module for every row.  The schema above already
             # proves UTC; decode the identical microsecond values as naive and
@@ -397,7 +412,7 @@ class CanonicalMonthlyStore:
 
     def read_month(self, dataset: DatasetKey, year: int, month: int) -> tuple[CanonicalBar, ...]:
         """读取指定月 ``part.parquet``；schema 不符或 IO 失败映射为 ``StorageError``。"""
-        return self._read_path(self.month_path(dataset, year, month))
+        return self._read_path(self.month_path(dataset, year, month), dataset)
 
     def read_catalog_partition(
         self,
@@ -417,7 +432,7 @@ class CanonicalMonthlyStore:
         path = partition.file_path
         if path.parent != directory or not re.fullmatch(r"part(?:\.[0-9a-f]{64})?\.parquet", path.name):
             raise StorageError("PARTITION_CATALOG_MISMATCH")
-        values = self._read_path(path)
+        values = self._read_path(path, partition.dataset)
         exceptions = self._catalog_source_quality(partition)
         # The file snapshot was verified above. Reuse its already completed
         # publication validation only for exactly the same Catalog contract.
@@ -525,9 +540,8 @@ class CanonicalMonthlyStore:
                 def batches() -> Iterator[tuple[CanonicalBar, ...]]:
                     stream.seek(0)
                     parquet = pq.ParquetFile(stream)
-                    if not parquet.schema_arrow.equals(CANONICAL_SCHEMA, check_metadata=False):
-                        raise StorageError("PHYSICAL_CONSISTENCY_INVALID")
-                    for batch in parquet.iter_batches(batch_size=max_rows):
+                    _validate_bar_schema(parquet.schema_arrow, partition.dataset)
+                    for batch in parquet.iter_batches(batch_size=max_rows, columns=CANONICAL_COLUMNS):
                         table = pa.Table.from_batches([batch])
                         ends = table.column("bar_end").cast(pa.timestamp("us")).to_pylist()
                         records = table.drop(["bar_end"]).to_pylist()
