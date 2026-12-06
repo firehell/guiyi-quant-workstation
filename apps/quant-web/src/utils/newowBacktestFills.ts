@@ -86,6 +86,12 @@ const lcHistory = {
     'LC2605', 'LC2609', 'LC2701'],
 }
 
+const psHistory = {
+  product: 'ps', through: '2026-12-02',
+  contracts: ['PS2506', 'PS2507', 'PS2508', 'PS2509', 'PS2511', 'PS2601', 'PS2605', 'PS2606', 'PS2609',
+    'PS2611', 'PS2612', 'PS2701'],
+}
+
 // Admission to this list follows verification of a complete native Run.
 const registry: readonly NewowFillRun[] = [
   { ...trend, frequency: '15m', runId: 'd7f02e7774e6420cb7b5e34cd91c7ae3',
@@ -232,6 +238,12 @@ const registry: readonly NewowFillRun[] = [
   { ...lcHistory, strategy: 'oscillation', frequency: '60m', since: '2023-07-26',
     formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: '6e974fa4abe7451aa3dd0c674cdbb57c',
     resultDigest: '84059cca5c0c4bab5f7955bd44f739b654a5de4ce7500ae1b3e34a13db1bf3d3' },
+  { ...psHistory, strategy: 'trend', frequency: '60m', since: '2025-02-07',
+    formulaVersion: 'newow_trend_band_page_v3', runId: 'b5290f14f5ef412f8bbefbe8a30060e9',
+    resultDigest: 'd0e22a9dc3bcb83e8bd0f345ff25f3592f0e524376f7dcb0f8d0612ec75baf87' },
+  { ...psHistory, strategy: 'oscillation', frequency: '60m', since: '2024-12-31',
+    formulaVersion: 'newow_oscillation_trueup_kernel111_v1', runId: 'a09e875fb8234f0d98e64e8e6ddf3c1d',
+    resultDigest: '8ed1fa76c5a55d38ad3fee1e42c918cf8c5d11cc9bc6321b51e2344ca1aaf6a3' },
 ]
 
 export const newowFillStrategyLabel = { trend: '趋势', oscillation: '震荡' } as const
