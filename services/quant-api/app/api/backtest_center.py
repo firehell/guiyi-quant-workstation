@@ -385,9 +385,14 @@ def replay(run_id: Key, trade_id: Key, store: Store):
 
 @router.get("/runs/{run_id}/fills")
 def fills(run_id: Key, store: Store, contract: Key, after: AwareDatetime, through: AwareDatetime,
-          offset: Offset = 0, limit: Limit = 200):
+          offset: Offset = 0, limit: Limit = 200, chart_anchors: bool = False):
     try:
-        return store.native_fills(run_id, contract.upper(), after, through, offset, limit)
+        page = store.native_fills(run_id, contract.upper(), after, through, offset, limit, include_product=chart_anchors)
+        if chart_anchors:
+            from app.backtest_center.chart_fills import anchor_chart_fills
+
+            return anchor_chart_fills(page)
+        return page
     except BacktestError as exc:
         if exc.code == "BACKTEST_FILL_WINDOW_INVALID":
             raise HTTPException(422, detail={"code": exc.code}) from None

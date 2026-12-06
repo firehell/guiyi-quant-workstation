@@ -216,3 +216,14 @@ The supervised formal receipt consumer SHALL archive `main_force_control`, `zhao
 - **WHEN** the formal receipt consumer publishes the four indicators and the chart reads the result
 - **THEN** both operations succeed without strategy Reference rows
 - **AND** the Web displays the archived values only on a chart with matching input proof, trading day and cutoff.
+
+### Requirement: Newow single charts display registered backtest executions
+
+The Newow single chart SHALL admit execution markers through an explicit product, strategy and frequency registry pinned to immutable successful Backtest Center Runs. With no matching registration or in-window completed Bars, the Web SHALL issue no backtest or retired Reference trading requests. The price and indicator readers remain independent of registration.
+
+#### Scenario: A registered Run supplies intraday markers
+
+- **WHEN** the user opens a registered Newow combination or changes the visible window
+- **THEN** the Web reads bounded pages of that Run's indexed native executions by physical contract and validates the published result identity.
+- **AND** each marker uses the exchange Session bucket of its native execution minute and matches a completed Canonical Bar's trading day, physical contract and endpoint.
+- **AND** switching strategies updates the execution layer in place, preserving the price viewport and discarding responses for the previous selection.
