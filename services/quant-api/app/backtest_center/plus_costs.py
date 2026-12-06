@@ -20,6 +20,8 @@ from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
 CONTRACT = "FU2603"
+MINIMUM_SIZE_PRODUCTS = frozenset({"ao", "bz", "ec", "lc", "pl", "pr", "ps", "px", "sh"})
+MINIMUM_SIZE_EXECUTION_POLICY = "dated_minimum_open_size_physical_next_same_session_1m_v1"
 SOURCE = "rqdatac.futures.get_trading_parameters"
 CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -226,6 +228,11 @@ def _read(path: Path) -> bytes:
     return data
 
 
+def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
+    return (product in MINIMUM_SIZE_PRODUCTS and strategy in {"newow_trend", "newow_oscillation"}
+            and frequency in {"15m", "30m", "60m"})
+
+
 def reviewed_cost_path(contract: str) -> Path | None:
     if terms := REVIEWED_COSTS.get(contract):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
@@ -250,9 +257,32 @@ def _one_lot_admitted(row: dict, market_order: dict | None, contract: str, day: 
                 and all(value.is_finite() and value >= 1 for value in maxima))
 
 
+def _minimum_order_bounds(row: dict, market_order: dict, contract: str, day: date) -> tuple[int, int, int]:
+    if (market_order.get("order_type") != "MarketOrder" or contract not in market_order["contracts"]
+            or not date.fromisoformat(market_order["effective_trading_date"]) <= day
+            <= date.fromisoformat(market_order["valid_through_sample_trading_date"])):
+        raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+
+    def lots(raw) -> int:
+        value = Decimal(str(raw))
+        if not value.is_finite() or value <= 0 or value != value.to_integral_value():
+            raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+        return int(value)
+
+    min_market = lots(market_order["minimum_per_order"])
+    lower = max(lots(row["min_order_quantity"]), min_market)
+    upper = lots(market_order["maximum_per_order"])
+    if (not min_market <= lower <= upper
+            or row.get("exchange_market_order_min_quantity") not in (None, market_order["minimum_per_order"])
+            or row.get("exchange_market_order_max_quantity") not in (None, market_order["maximum_per_order"])):
+        raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+    return lower, min_market, upper
+
+
 def _verify_order_budgets(
     contract: str, dated_rows: dict[date, dict], market_order: dict, reporting: dict,
     signal_frequency: str | None, *, czce_daily_limit_evidence: dict | None = None,
+    minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None,
 ) -> None:
     from .plus_inputs import session_windows
 
@@ -275,9 +305,11 @@ def _verify_order_budgets(
         _verify_czce_no_published_limit(contract, dated_rows, czce_daily_limit_evidence)
     else:
         daily_limit = Decimal(str(published_limit))
-        dated_limits = tuple(Decimal(row["max_order_quantity"]) for row in dated_rows.values())
-        if any(not limit.is_finite() or limit < max_open_lots for limit in (daily_limit, *dated_limits)):
-            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
+        for day, row in dated_rows.items():
+            dated_limit = Decimal(row["max_order_quantity"])
+            size = minimum_market_bounds[day][0] if minimum_market_bounds else 1
+            if any(not limit.is_finite() or limit < max_open_lots * size for limit in (daily_limit, dated_limit)):
+                raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
 
     # The reporting bound also covers forced closes and cancellation attempts.
     max_messages = 3 * continuous_minutes
@@ -330,6 +362,7 @@ class DatedCosts:
     order_policy: str | None = None
     order_policy_evidence_sha256: str | None = None
     quantity_limits: dict[date, tuple[int, int, int]] | None = None
+    minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None
 
     def order_quantity_admitted(self, day: date, quantity: int, *, opening: bool, opened_today: int) -> bool:
         """Check one physical order and the gross, two-sided daily opening total."""
@@ -388,6 +421,7 @@ class DatedCosts:
     @classmethod
     def load(
         cls, path: Path | None, contract: str, days, *, signal_frequency: str | None = None,
+        minimum_order_size: bool = False,
     ) -> "DatedCosts":
         required = tuple(days)
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
@@ -462,9 +496,21 @@ class DatedCosts:
             ):
                 raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED" if historical
                                     else "PLUS_COST_PROFILE_COVERAGE_MISSING")
-            if reviewed and any(not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required):
+            if reviewed and not minimum_order_size and any(
+                not _one_lot_admitted(by_day[day], market_order, contract, day) for day in required
+            ):
                 raise BacktestError("PLUS_ONE_LOT_NOT_ADMITTED")
             requested_rows = {day: by_day[day] for day in required}
+            minimum_market_bounds = None
+            if minimum_order_size:
+                if not reviewed or market_order is None:
+                    raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+                minimum_market_bounds = {
+                    day: _minimum_order_bounds(row, market_order, contract, day) for day, row in requested_rows.items()
+                }
+                # Older reviewed packages cover the existing one-lot execution only.
+                if reporting is None and any(bounds[0] != 1 for bounds in minimum_market_bounds.values()):
+                    raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             quantity_limits = None
             if contract.startswith("JM") and market_order and "daily_opening_limit_evidence" in market_order:
                 quantity_limits = {}
@@ -486,6 +532,7 @@ class DatedCosts:
                 _verify_order_budgets(
                     contract, requested_rows, market_order, reporting, signal_frequency,
                     czce_daily_limit_evidence=czce_daily_limit_evidence,
+                    minimum_market_bounds=minimum_market_bounds,
                 )
         except BacktestError:
             raise
@@ -505,14 +552,14 @@ class DatedCosts:
                     raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
             return replace(
                 historical, path=path, order_terms_sha256=artifact_sha256,
-                quantity_limits=quantity_limits,
+                quantity_limits=quantity_limits, minimum_market_bounds=minimum_market_bounds,
                 rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}),
                 evidence=historical.evidence + evidence,
             )
         return cls(
             path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
-            quantity_limits=quantity_limits,
+            quantity_limits=quantity_limits, minimum_market_bounds=minimum_market_bounds,
         )
 
     def settlement_long_margin(self, day: date) -> Decimal:
@@ -532,6 +579,8 @@ class DatedCosts:
             snapshot["historical_cost_index_sha256"] = self.historical_costs.index_sha256
             if self.order_terms_sha256 is not None:
                 snapshot["historical_order_terms_sha256"] = self.order_terms_sha256
+        if self.minimum_market_bounds is not None:
+            snapshot["order_size_policy"] = MINIMUM_SIZE_EXECUTION_POLICY
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
                             order_policy_evidence_sha256=self.order_policy_evidence_sha256,

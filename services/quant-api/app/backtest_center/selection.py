@@ -41,6 +41,7 @@ from .native_products import (
 from .native_published_signals import expected_signal_periods, read_signal_publications
 from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
 from .native_strategy import strategy_for
+from .plus_costs import uses_minimum_size
 from .provenance import signal_authority_digest
 from .rank1_replay import REPLAY_POLICY, read_approved_reconstructions
 from .rollover_identity import product_policy
@@ -50,6 +51,7 @@ MECHANICAL_CAPITAL_POLICY = "luyao_fixed_200k_margin_budget_1m_equity_v1"
 _MECHANICAL_CAPITAL = Decimal(1_000_000)
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 GUIDED_CAPITAL_POLICY = "guided_one_lot_research_capital_v1"
+MINIMUM_SIZE_CAPITAL_POLICY = "guided_minimum_order_1000000_cny_v1"
 _LEGACY_GUIDED_CAPITAL = Decimal(100_000)
 _GUIDED_PRODUCT_CAPITAL = {"au": Decimal(150_000), "sc": Decimal(200_000)}
 _PROBE = Path(__file__).with_name("selection_probe.py")
@@ -103,6 +105,10 @@ class SelectionPlan:
         else:
             capital = _guided_capital(self.config.product, policy)
         settings = {"initial_capital": capital}
+        if policy == MINIMUM_SIZE_CAPITAL_POLICY:
+            if not uses_minimum_size(self.config.product, self.config.strategy_id, self.config.signal_frequency):
+                raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
+            settings["parameters"] = {**self.config.parameters, "minimum_order_size": Decimal(1)}
         return replace(self, config=self.config.model_copy(update=settings),
                        rollover_legs=tuple(leg.model_copy(update=settings) for leg in self.rollover_legs))
 
@@ -110,6 +116,8 @@ class SelectionPlan:
 def _guided_capital(product: str, policy: str | None) -> Decimal:
     if policy is None:
         return _LEGACY_GUIDED_CAPITAL
+    if policy == MINIMUM_SIZE_CAPITAL_POLICY:
+        return Decimal(1_000_000)
     if policy != GUIDED_CAPITAL_POLICY:
         raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
     return _GUIDED_PRODUCT_CAPITAL.get(product, _LEGACY_GUIDED_CAPITAL)
@@ -530,7 +538,7 @@ def holdout_plan(plan: SelectionPlan, source: RunConfig) -> SelectionPlan:
 
 def prepare_selection(
     selection: BacktestSelection, *, holdout_source: RunConfig | None = None,
-    capital_policy: str | None = GUIDED_CAPITAL_POLICY, checkpointed: bool = True,
+    capital_policy: str | None = MINIMUM_SIZE_CAPITAL_POLICY, checkpointed: bool = True,
 ) -> tuple[SelectionPlan, dict]:
     from .worker import Settings
 
@@ -541,6 +549,9 @@ def prepare_selection(
             raise SelectionBlocked("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE")
         capital_policy = MECHANICAL_CAPITAL_POLICY
         checkpointed = False
+    if (capital_policy == MINIMUM_SIZE_CAPITAL_POLICY
+            and not uses_minimum_size(selection.product, selection.strategy_id, selection.signal_frequency)):
+        capital_policy = GUIDED_CAPITAL_POLICY
     plan = load_selection_plan(selection, checkpointed=checkpointed and holdout_source is None)
     if holdout_source is not None:
         plan = holdout_plan(plan, holdout_source)

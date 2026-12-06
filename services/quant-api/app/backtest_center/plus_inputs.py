@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from .errors import BacktestError
 from . import ec_transition, sc_weekly_warmup
 from .execution_ticks import CHANGES, execution_tick
-from .plus_costs import RESEARCH_PROFILE
+from .plus_costs import RESEARCH_PROFILE, uses_minimum_size
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
 from .native_strategy import strategy_for
 from .verified_physical_close import (
@@ -65,6 +65,7 @@ class NativeConfig:
     signal_frequency: str = "5m"
     strategy_id: str = "newow_trend"
     signal_publications: tuple[dict, ...] = ()
+    minimum_order_size: bool = False
 
     @property
     def product(self) -> str:
@@ -76,6 +77,7 @@ class NativeConfig:
         dates = tuple(date.fromisoformat(raw[name]) for name in ("warmup_start", "start", "end"))
         parameters = raw["parameters"]
         delay = finite(parameters.get("execution_delay_minutes", 0))
+        minimum_order_size = parameters.get("minimum_order_size")
         if (
             not physical_contract(raw.get("product", contract[:-4].lower()), contract)
             or not dates[0] < dates[1] <= dates[2]
@@ -83,7 +85,11 @@ class NativeConfig:
             or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(raw["strategy_id"]).selects(raw["signal_frequency"]) or raw["execution_frequency"] != "1m"
             or raw["rollover_policy"] != "interrupt" or raw["benchmark"] != "cash"
-            or parameters.keys() - {"execution_delay_minutes"} or delay > 3 or delay != int(delay)
+            or parameters.keys() - {"execution_delay_minutes", "minimum_order_size"} or delay > 3 or delay != int(delay)
+            or ("minimum_order_size" in parameters and (
+                finite(minimum_order_size) != 1
+                or not uses_minimum_size(contract[:-4].lower(), raw["strategy_id"], raw["signal_frequency"])
+            ))
         ):
             raise BacktestError("PLUS_NATIVE_CONFIG_NOT_ADMITTED")
         capital = finite(raw["initial_capital"], positive=True)
@@ -92,7 +98,7 @@ class NativeConfig:
         if not 1 <= capital <= 1_000_000_000 or commission > 10 or type(slippage) is not int or not 0 <= slippage <= 20:
             raise BacktestError("PLUS_NATIVE_CONFIG_NOT_ADMITTED")
         return cls(contract, *dates, capital, commission, slippage, raw["sample_type"], int(delay),
-                   raw["signal_frequency"], raw["strategy_id"])
+                   raw["signal_frequency"], raw["strategy_id"], minimum_order_size=minimum_order_size is not None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,7 +385,37 @@ def _sc_weekly_warmup_days(config: NativeConfig, sessions: dict) -> frozenset[da
     return frozenset(days)
 
 
-def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
+def _input_sessions(config: NativeConfig, dates, authoritative: dict | None) -> dict[date, tuple[Session, ...]]:
+    if authoritative is None:
+        if config.minimum_order_size:
+            raise BacktestError("BACKTEST_SESSION_UNVERIFIED")
+        windows = session_windows(config.contract)
+        return {day: _sessions(day, previous, windows) for day, previous in dates}
+    if authoritative.keys() != {day.isoformat() for day, _ in dates}:
+        raise BacktestError("BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH")
+    result = {}
+    previous_end = None
+    for day, previous in dates:
+        windows = []
+        for opening, closing in authoritative[day.isoformat()]:
+            start, end = datetime.fromisoformat(opening), datetime.fromisoformat(closing)
+            if start.utcoffset() is None or end.utcoffset() is None:
+                raise BacktestError("BACKTEST_SESSION_UNVERIFIED")
+            start, end = local(start), local(end)
+            if (start.second or start.microsecond or end.second or end.microsecond
+                    or not previous <= start.date() <= end.date() <= day or start >= end
+                    or (windows and windows[-1].end > start)):
+                raise BacktestError("BACKTEST_SESSION_UNVERIFIED")
+            windows.append(Session(day, start, end))
+        if (not windows or windows[-1].end.date() != day
+                or previous_end is not None and windows[0].start < previous_end):
+            raise BacktestError("BACKTEST_SESSION_UNVERIFIED")
+        result[day] = tuple(windows)
+        previous_end = windows[-1].end
+    return result
+
+
+def preflight(config: NativeConfig, bundle: Path, *, sessions: dict | None = None) -> InputSlice:
     compatibility = engine_versions()
     try:
         import h5py
@@ -399,8 +435,8 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
         dates = _calendar_days(paths[1], config.warmup_start, config.end, np)
         if not dates or not dates[0][0] < config.start <= dates[-1][0]:
             raise BacktestError("PLUS_WARMUP_OR_EVALUATION_COVERAGE_MISSING")
-        windows = session_windows(config.contract)
-        sessions_by_day = {day: _sessions(day, previous, windows) for day, previous in dates}
+        authoritative_sessions = sessions is not None
+        sessions_by_day = _input_sessions(config, dates, sessions)
         weekly_warmup_days = _sc_weekly_warmup_days(config, sessions_by_day)
         days = {}
         minutes = {}
@@ -487,8 +523,11 @@ def preflight(config: NativeConfig, bundle: Path) -> InputSlice:
                     selection_hash.update(dated_tick)
                     prefix.update(dated_tick)
                 for session in sessions:
-                    prefix.update(session.start.isoformat().encode())
-                    prefix.update(session.end.isoformat().encode())
+                    for stamp in (session.start, session.end):
+                        identity = stamp.isoformat().encode()
+                        prefix.update(identity)
+                        if authoritative_sessions:
+                            selection_hash.update(identity)
                 prefix.update(daily_record.tobytes())
                 prefix.update(rows.tobytes())
                 prefix_by_day[day] = prefix.hexdigest()

@@ -13,6 +13,7 @@ from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, supported_history_window
 from .native_strategy import strategy_for
+from .plus_costs import uses_minimum_size
 
 TREND = NEWOW_TREND_D1_PAGE_V2
 EXECUTION_POLICY = "single_physical_long_next_same_session_1m_v1"
@@ -246,6 +247,10 @@ def admission_code(config: RunConfig) -> str | None:
     if (config.product not in GUIDED_PRODUCTS or config.signal_frequency not in GUIDED_SIGNAL_PERIODS
             or not strategy.selects(config.signal_frequency)):
         return "STRATEGY_COMBINATION_UNVERIFIED"
-    if any(name != DELAY_PARAMETER for name in config.parameters):
+    supported = {DELAY_PARAMETER}
+    if (uses_minimum_size(config.product, config.strategy_id, config.signal_frequency)
+            and config.parameters.get("minimum_order_size") == Decimal(1)):
+        supported.add("minimum_order_size")
+    if config.parameters.keys() - supported:
         return "STRATEGY_PARAMETERS_UNSUPPORTED"
     return None

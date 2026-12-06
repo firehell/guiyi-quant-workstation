@@ -138,7 +138,9 @@ def verify_run(request, scope, selection, run_id):
             closed = aware(fill["native_fill_at"])
             fee = Decimal(fill["fee"])
             attempt = matched_attempts.pop((contract, fill["native_order_id"]))
-            if (key in native or type(fill["quantity"]) is not int or fill["quantity"] != 1
+            order_quantity = attempt.get("order_quantity", 1)
+            if (key in native or type(fill["quantity"]) is not int or fill["quantity"] <= 0
+                    or fill["quantity"] != order_quantity
                     or day not in physical_days[contract] or not any(aware(lo) < closed <= aware(hi) for lo, hi in sessions[day])
                     or not aware(fill["signal_available_at"]) < opened or closed - opened != timedelta(minutes=1)
                     or attempt["signal_id"] != fill["signal_id"]

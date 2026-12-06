@@ -70,6 +70,8 @@ def main(scratch: Path, bundle: Path) -> None:
         if "signal_publications" in request:
             publication_options.update(signal_publications=tuple(request["signal_publications"][0]),
                                        signal_through=date.fromisoformat(request["signal_through"][0]))
+        if strategy_id != BD_STRATEGY:
+            publication_options["sessions"] = request.get("sessions")
         result = execute(
             request["config"], request["run_id"], bundle, request["expected"], admit,
             cost_profile=profile_path, source=source, checkpoint_out=lambda data: send("checkpoint.json", data),

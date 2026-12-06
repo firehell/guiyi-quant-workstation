@@ -507,3 +507,15 @@ def test_energy_exchange_container_terms_keep_distinct_close_today_fee():
     assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == (
         "0.0006", "0.0006", "0.0012",
     )
+
+
+def test_dated_opening_minimum_is_distinct_from_exchange_order_bounds():
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, "LC2605", (date(2025, 12, 24),), minimum_order_size=True)
+    assert costs.minimum_market_bounds[date(2025, 12, 24)][0] == 1
+    costs = plus_costs.DatedCosts.load(None, "AO2701", (day,), minimum_order_size=True)
+    row = costs.rows[day]
+    market_order = json.loads(costs.path.read_bytes())["evidence"]["shfe_market_order_quantity"]
+    assert plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5"}, market_order, "AO2701", day) == (5, 1, 60)
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5.5"}, market_order, "AO2701", day)

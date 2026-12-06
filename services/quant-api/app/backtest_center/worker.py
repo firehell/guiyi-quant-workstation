@@ -27,7 +27,7 @@ from .incremental import TIMELINE_VERSION
 from .codec import digest, encode
 from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
 from .plus_bundle_access import bundle_access
-from .plus_costs import reviewed_cost_path
+from .plus_costs import MINIMUM_SIZE_EXECUTION_POLICY, reviewed_cost_path
 from .native_strategy import strategy_for
 from .provenance import code_digest, signal_authority_digest
 from .store import RunStore
@@ -227,6 +227,7 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
         if snapshot is None or data.get("run_id") != run_id or data.get("snapshot_sha256") != digest(snapshot):
             raise ValueError
         is_bd = snapshot.get("execution_policy") == BD_EXECUTION_POLICY
+        minimum_size = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
         fields = {
             "status", "contract", "trading_day", "marked_at", "mark_price",
             "quantity", "direction", "entry_at", "entry_price", "unrealized_pnl",
@@ -239,7 +240,7 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
             or evidence["trading_day"] not in snapshot["evaluation_trading_days"]
             or evidence["direction"] not in ("LONG", "SHORT")
             or type(evidence["quantity"]) is not int or evidence["quantity"] < 1
-            or not is_bd and (evidence["quantity"] != 1 or evidence["direction"] != "LONG")
+            or not is_bd and (evidence["direction"] != "LONG" or not minimum_size and evidence["quantity"] != 1)
         ):
             raise ValueError
         marked, entered = (datetime.fromisoformat(evidence[k]) for k in ("marked_at", "entry_at"))
@@ -251,7 +252,7 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
             raise ValueError
         if is_bd:
             _bd_expiry_lots(evidence, snapshot, mark, entry, pnl)
-        elif pnl != (mark - entry) * snapshot["contract_multiplier"]:
+        elif pnl != (mark - entry) * snapshot["contract_multiplier"] * evidence["quantity"]:
             raise ValueError
         return evidence
     except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
@@ -469,6 +470,8 @@ class Worker:
             execution_policy = BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY
             if not bd_run and config.signal_frequency in PUBLISHED_FREQUENCIES:
                 execution_policy = PUBLISHED_EXECUTION_POLICY
+            if config.parameters.get("minimum_order_size") == 1:
+                execution_policy = MINIMUM_SIZE_EXECUTION_POLICY
             request = {"run_id": run_id, "config": run["config"], "expected": expected, "identity": identity,
                        "execution_policy": execution_policy,
                        "research_profile_id": research_profile,
@@ -476,6 +479,8 @@ class Worker:
             if not bd_run and proof.get("signal_publications_sha256"):
                 request.update(signal_publications=plan.signal_publications,
                                signal_through=[segment["end"] for segment in plan.segments])
+            if not bd_run and proof.get("sessions_sha256"):
+                request["sessions"] = plan.sessions
             if rollover:
                 request.update(rollover=rollover, rank1_proof=plan.rank1_proof)
             (scratch / "request.json").write_text(encode(request))
