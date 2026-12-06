@@ -695,7 +695,9 @@ class DatedCosts:
         required = tuple(days)
         ao_launch = (contract == ao_listing.CONTRACT and required and path and path.name == "index.json"
                      and all(ao_listing.FIRST_DAY <= day.isoformat() <= ao_listing.LAST_DAY for day in required))
-        if minimum_order_size and not ao_launch and contract in ao_execution.PROFILE_PINS:
+        # Keep the existing one-lot market-price profile available to callers without a dated Session.
+        ao_legacy = contract == "AO2701" and verified_sessions is None
+        if minimum_order_size and not ao_launch and not ao_legacy and contract in ao_execution.PROFILE_PINS:
             terms_path, pin, dated, bounds = ao_execution.read_profile(contract, required, signal_frequency, verified_sessions)
             phases = {day: date.fromisoformat(row["effective_successor"]) for day, row in dated.items()
                       if row["effective_successor"] is not None}
@@ -756,7 +758,7 @@ class DatedCosts:
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
-            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size)
+            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size and not ao_legacy)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
         try:
