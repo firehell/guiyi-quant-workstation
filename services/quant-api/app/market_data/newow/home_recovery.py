@@ -198,19 +198,22 @@ class HomeRecovery:
 
     def _raw_ready(self, product, target, raw):
         if product == 'overview':
-            overview = raw.get('overview')
-            return (overview is not None and overview.get('participant_count') != 0
-                    and not raw.get('overview_failed') and raw.get('overview_versions') == target)
+            return self.home.overview_ready(raw, target)
         item = raw.get('items', {}).get(product, {})
         return (not item.get('building') and not item.get('failures') and all(
             target.get(period) and item.get('periods', {}).get(period, {}).get('version') == target[period]
             for period in PERIODS))
 
-    def tick(self, products=None):
+    def tick(self, products=None, *, overview_only=False):
         """Bounded sweep. A held journal lock is the only scheduling owner."""
-        selected = tuple(self.home.products if products is None else products)
-        if not selected or len(selected) != len(set(selected)) or not set(selected) <= set(self.home.products):
-            raise ProjectionError()
+        if overview_only:
+            if products is not None or self.home.overview is None:
+                raise ProjectionError()
+            selected = ()
+        else:
+            selected = tuple(self.home.products if products is None else products)
+            if not selected or len(selected) != len(set(selected)) or not set(selected) <= set(self.home.products):
+                raise ProjectionError()
         with self.work.lock():
             self.state = self.work.state()
             self._recover()
@@ -415,25 +418,25 @@ def run_home_recovery_forever(*, assert_owned=None, stop_requested=None, mark_re
     stop_requested = stop_requested or (lambda: False)
     from app.market_data.market_foundation_scope import formal_tick_requested
 
-    if formal_tick_requested():
-        # Keep the existing owner identity for supervised handoff. Its legacy
-        # computation must not run before or independently of an archive receipt.
-        if assert_owned is None or mark_ready is None:
-            raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
-        while not stop_requested():
-            assert_owned()
-            mark_ready({"home_projection": "receipt_only"})
-            time.sleep(5)
-        return
+    formal_tick = formal_tick_requested()
+    if formal_tick and (assert_owned is None or mark_ready is None):
+        raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
 
     guard, ready = owner_heartbeat(assert_owned, mark_ready, stop_requested)
-    worker = HomeRecovery(build_home_projection(), assert_owned=guard, stop_requested=stop_requested)
+    home = build_home_projection()
+    dependency_probe = None
+    if formal_tick:
+        from .home_projection_composition import formal_home_receipt
+
+        dependency_probe = lambda: formal_home_receipt(home.products) is not None
+    worker = HomeRecovery(home, assert_owned=guard, stop_requested=stop_requested,
+                          dependency_probe=dependency_probe)
     with worker.work.lock():
         worker.state = worker.work.state()
         worker._recover()
     ready()
     while not stop_requested():
-        worker.tick()
+        worker.tick(overview_only=formal_tick)
         for _ in range(60):
             if stop_requested():
                 return

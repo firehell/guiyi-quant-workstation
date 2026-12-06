@@ -22,7 +22,7 @@ from guiyi_quant.newow.product_adapters import build_product_identity
 from guiyi_quant.newow.home_independent_trend import HOME_TREND_VERSION
 from guiyi_quant.newow.caution_display import CAUTION_DISPLAY_VERSION
 from guiyi_quant.newow.product_contracts import ProductFrequency, ProductStrategy
-from app.market_data.market_home_overview import METRIC_POLICY_VERSION
+from app.market_data.market_home_overview import METRIC_POLICY_VERSION, MarketHomeOverviewError
 from .composition import NewowComposition
 from .daily_snapshot import NewowDailySnapshotResolver
 from .weekly_snapshot import NewowWeeklySnapshotResolver, publication_state_from_status
@@ -236,6 +236,38 @@ def compute_period(session, product, frequency, now):
     return _json_value(facts)
 
 
+def formal_home_receipt(products):
+    """Admit a completed archive, including the known pre-IC/IM scope transition."""
+    from app.market_data.market_archive import current_retained_receipt, formal_archive_root
+    from app.market_data.product_retirement import INDEX_FUTURES_SCOPE_ADDITIONS
+
+    receipt = current_retained_receipt(formal_archive_root(), now=datetime.now(UTC))
+    if receipt is None:
+        return None
+    scope = set(products)
+    archived = set(receipt.revisions)
+    if archived == scope:
+        return receipt
+    if len(scope) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= scope and archived == scope - INDEX_FUTURES_SCOPE_ADDITIONS:
+        return receipt
+    return None
+
+
+def verify_formal_overview(snapshot, *, receipt, products):
+    if receipt is None:
+        raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_UNAVAILABLE')
+    # The transition receipt is a publication-day anchor, not evidence for IC/IM.
+    # Each row must independently pass the same Catalog/Canonical read contract.
+    expected = set(products)
+    actual = {item.symbol for item in snapshot.items}
+    if snapshot.target_as_of != receipt.trading_day or snapshot.data_as_of != receipt.trading_day:
+        raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_DAY_MISMATCH')
+    if (snapshot.status != 'ready' or snapshot.active_count != len(expected)
+            or snapshot.participant_count != len(expected) or len(snapshot.items) != len(expected)
+            or actual != expected):
+        raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_COVERAGE_INCOMPLETE')
+
+
 def build_home_projection(*, output_path=None, now=None):
     from app.market_data.market_foundation_scope import formal_tick_requested
     from app.services.newow_reference_mode import market_foundation_isolated
@@ -247,15 +279,35 @@ def build_home_projection(*, output_path=None, now=None):
         # Request-local input reuse never crosses this transaction or period.
         with SessionLocal() as session, readonly_transaction(session, timeout_seconds=600):
             return compute_period(session, product, frequency, instant())
+    formal_tick = formal_tick_requested()
+
     def overview():
         from app.market_data.composition import build_market_home_overview_service
         from app.market_data.market_home_projection import market_home_response
+        receipt = formal_home_receipt(products) if formal_tick else None
+        if formal_tick and receipt is None:
+            raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_UNAVAILABLE')
         with SessionLocal() as session, readonly_transaction(session, timeout_seconds=120):
-            return market_home_response(build_market_home_overview_service(session).snapshot()).model_dump(mode='json')
+            snapshot = build_market_home_overview_service(session).snapshot()
+        if formal_tick:
+            verify_formal_overview(snapshot, receipt=receipt, products=products)
+            if formal_home_receipt(products) != receipt:
+                raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_SOURCE_CHANGED')
+        return market_home_response(snapshot).model_dump(mode='json')
+
     projection = HomeProjection(
         ProjectionStore(path), products, lambda: current_versions(products), compute, now=instant, overview=overview,
-        enforce_overview_scope=formal_tick_requested() or market_foundation_isolated(),
+        enforce_overview_scope=formal_tick or market_foundation_isolated(),
     )
+    if formal_tick:
+        from app.schemas.market import MarketHomeOverviewResponse
+
+        def verify_published_overview(value, receipt):
+            snapshot = MarketHomeOverviewResponse.model_validate(value)
+            verify_formal_overview(snapshot, receipt=receipt, products=products)
+
+        projection.overview_source = lambda: formal_home_receipt(products)
+        projection.verify_overview = verify_published_overview
     projection.source_scope = lambda: home_source_scope(instant())
     from .home_recovery import configure_delivery
     return configure_delivery(projection)

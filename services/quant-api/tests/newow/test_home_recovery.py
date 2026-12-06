@@ -246,3 +246,17 @@ def test_budget_counts_each_period_process_start(tmp_path):
     assert len(executor.calls) == 2
     budget = next(iter(worker.work.state()['budgets'].values()))
     assert budget['products']['rb']['starts'] == 2
+
+
+def test_overview_only_waits_for_source_and_never_schedules_legacy_strategies(tmp_path):
+    available = False
+    worker, home, executor, clock, _ = fixture(tmp_path, overview=True, dependency=lambda: available)
+    assert worker.tick(overview_only=True) == {'status': 'dependency_wait', 'computed': 0}
+    assert executor.calls == []
+    available = True
+    for _ in range(5):
+        clock.advance(61)
+        worker.tick(overview_only=True)
+    assert executor.calls == [('overview', 'overview')]
+    assert home.read()['overview_status'] == 'ready'
+    assert home.store.load()['items'] == {}

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from dataclasses import replace
 from decimal import Decimal
+from hashlib import sha256
 from typing import cast
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -39,6 +42,33 @@ def test_bounded_catalog_reader_matches_tuple_reader(tmp_path) -> None:
     chunks = tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1))
     assert chunks == ((_bar(1),), (_bar(2),))
     assert tuple(bar for chunk in chunks for bar in chunk) == store.read_catalog_partition(partition)
+
+
+@pytest.mark.parametrize("extension", ["limit_down", "unknown_field"])
+def test_both_readers_validate_price_limit_extension(tmp_path, extension):
+    store = CanonicalMonthlyStore(tmp_path)
+    expected = (_bar(1),)
+    published = store.publish(
+        PublishRequest(DatasetKey("contract", "jm", "JM2505", "1d"), 2025, 1,
+                       expected, tuple(bar.bar_end for bar in expected))
+    )
+    bars = pq.ParquetFile(published.parquet_path).read()
+    prices = pa.array([Decimal("110")], type=pa.decimal128(38, 18))
+    bars = bars.append_column("limit_up", prices).append_column(extension, prices)
+    temporary = tmp_path / "extended.parquet"
+    pq.write_table(bars, temporary)
+    digest = sha256(temporary.read_bytes()).hexdigest()
+    target = published.parquet_path.with_name(f"part.{digest}.parquet")
+    temporary.rename(target)
+    partition = _partition(replace(published, parquet_path=target))
+    if extension == "limit_down":
+        assert store.read_catalog_partition(partition) == expected
+        assert tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1)) == (expected,)
+    else:
+        with pytest.raises(StorageError, match="PHYSICAL_CONSISTENCY_INVALID"):
+            store.read_catalog_partition(partition)
+        with pytest.raises(StorageError, match="PHYSICAL_CONSISTENCY_INVALID"):
+            next(store.iter_catalog_partition_quality_chunks(partition, max_rows=1))
 
 
 def test_bounded_catalog_reader_rejects_tampered_content_before_yield(tmp_path) -> None:
