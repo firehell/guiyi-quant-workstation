@@ -25,11 +25,36 @@ MINIMUM_SIZE_EXECUTION_POLICY = "dated_minimum_open_size_physical_next_same_sess
 SOURCE = "rqdatac.futures.get_trading_parameters"
 CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
 CZCE_DATED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v2"
+GFEX_DATED_DAILY_LIMIT = "gfex_dated_daily_opening_limits_v1"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_COSTS = {
+    "LC2401": ("lc2401-listing-through-20261202", "7d31ac1542f326c2ea7bb2acc564754c63ab887a472dd31c1517e401cf8c3fb6",
+               "gfex_lc2401_historical_terms_v2"),
+    "LC2407": ("lc2407-listing-through-20261202", "38f1b3c3f2811d411f9189970571cfc97075b1dba62edcc7f4b2c4d9de9873f5",
+               "gfex_lc2407_historical_terms_v2"),
+    "LC2411": ("lc2411-listing-through-20261202", "f1a5afb36cf3465e2688a76ce046fdf94bb51daf4ebd7eb1c2a6ceef9cb957c0",
+               "gfex_lc2411_historical_terms_v2"),
+    "LC2501": ("lc2501-listing-through-20261202", "dde149e83d34e81464d49fe4f6a00b819ca30d4cf6f386b7593e75bc42673486",
+               "gfex_lc2501_historical_terms_v2"),
+    "LC2505": ("lc2505-listing-through-20261202", "b245eae2ef1abf870daeac60047cabdf7d2f9f7c51959b005f3e1b528f726615",
+               "gfex_lc2505_historical_terms_v2"),
+    "LC2507": ("lc2507-listing-through-20261202", "d0b09f2dfef902ed970d41080248c9a883e72a446f103bb9a896762c95c4efaa",
+               "gfex_lc2507_historical_terms_v2"),
+    "LC2509": ("lc2509-listing-through-20261202", "0d9872167b36d27788af77e74b7b752ace65ca74036c3c0fe44bbf8baac7caa8",
+               "gfex_lc2509_historical_terms_v2"),
+    "LC2511": ("lc2511-listing-through-20261202", "22faaa5ebbe58934f1fd5b91476f918f058e52da1a51cf3e75a86f8862afd659",
+               "gfex_lc2511_historical_terms_v2"),
+    "LC2601": ("lc2601-listing-through-20261202", "c6a3717cf670227e4c61ca188b905e6936f57d5d5e474c66fa0cdd96096e91c9",
+               "gfex_lc2601_historical_terms_v2"),
+    "LC2605": ("lc2605-listing-through-20261202", "545e575393568a248a8b0cffacf59ce4621413a9e0a0e752adb2255e5614beca",
+               "gfex_lc2605_historical_terms_v2"),
+    "LC2609": ("lc2609-listing-through-20261202", "2563cebc39355b38a22a68877e1c66789a587f46e44fb5ecc8a5b135fd49000f",
+               "gfex_lc2609_historical_terms_v2"),
+    "LC2701": ("lc2701-listing-through-20261202", "a63569e3c17510c2079b09f5669eb801e5a5ceb20703644507b6b1fa1cfbbb76",
+               "gfex_lc2701_historical_terms_v2"),
     "PL2601": ("pl2601-listing-through-20261202", "7736daf6c255aa0eb0318afd8fbe45601c3328dcc1232015eec0ff8b466dd8bb",
                "czce_pl2601_historical_terms_v2"),
     "PL2603": ("pl2603-listing-through-20261202", "6df70d0b2caa1d8cd8bca1d4a259bcc12cad978bedce0889a8ab374d7a35ad53",
@@ -284,8 +309,6 @@ REVIEWED_COSTS = {
                "gfex_si2612_20261023_20261103_dated_terms_v2"),
     "SI2701": ("si2701-20261028-20261201", "778b42e35171a527e56c3db59d8b607031585cfff0a687abe81481027b2a5346",
                "gfex_si2701_20261028_20261201_dated_terms_v1"),
-    "LC2605": ("lc2605-20251121-20251225", "9aa51ef0f9d7b2900d883834566e748a81ddc5e435ca5a2852d00fe4e245b21f",
-               "gfex_lc2605_20251121_20251225_dated_terms_v1"),
     "PS2601": ("ps2601-20251106-20251210", "00dc6d5297eafe89f71399606cc4aa0883d3015dc0c7faa428ce1dd5bf6ceb6f",
                "gfex_ps2601_20251106_20251210_dated_terms_v1"),
     "PG2612": ("pg2612-20261023-20261119", "eec867653b1e4299e4855445f18be6cf73cf7e3cd20804d90baf19740d3e4872",
@@ -383,6 +406,7 @@ def _minimum_order_bounds(row: dict, market_order: dict, contract: str, day: dat
 def _verify_order_budgets(
     contract: str, dated_rows: dict[date, dict], market_order: dict, reporting: dict,
     signal_frequency: str | None, *, czce_daily_limit_evidence: dict | None = None,
+    gfex_daily_limit_evidence: dict | None = None,
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None,
 ) -> None:
     from .plus_inputs import session_windows
@@ -402,7 +426,13 @@ def _verify_order_budgets(
     published_limit = market_order["separate_daily_opening_limit"]
     if isinstance(published_limit, dict):
         published_limit = published_limit[contract]
-    if published_limit is None:
+    if gfex_daily_limit_evidence is not None:
+        if published_limit is not None:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        _verify_gfex_daily_limits(
+            contract, dated_rows, gfex_daily_limit_evidence, max_open_lots, minimum_market_bounds,
+        )
+    elif published_limit is None:
         _verify_czce_daily_limits(
             contract, dated_rows, czce_daily_limit_evidence, max_open_lots, minimum_market_bounds,
         )
@@ -425,6 +455,32 @@ def _verify_order_budgets(
         or any(not first <= day <= last for day in dated_rows)
     ):
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+
+
+def _verify_gfex_daily_limits(
+    contract: str, dated_rows: dict[date, dict], evidence: dict, max_open_lots: int,
+    minimum_market_bounds: dict[date, tuple[int, int, int]] | None,
+) -> None:
+    if (evidence.get("source") != GFEX_DATED_DAILY_LIMIT or evidence.get("physical_contract") != contract
+            or not _SHA256.fullmatch(str(evidence.get("dated_rule_review_sha256")))):
+        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+    first_cap = date.fromisoformat(evidence["first_cap_trading_date"])
+    for day, row in dated_rows.items():
+        proof = evidence.get("trading_days", {}).get(day.isoformat(), {})
+        limit = proof.get("gross_daily_client_open_cap")
+        minimum_open, minimum_close, maximum = (minimum_market_bounds or {}).get(day, (1, 1, 1000))
+        if (not proof.get("cap_source") or not proof.get("minimum_source")
+                or proof.get("before_initial_cap_published") is not (day < first_cap)
+                or (proof.get("minimum_open_lots"), proof.get("minimum_close_lots"),
+                    proof.get("maximum_market_lots")) != (minimum_open, minimum_close, maximum)):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        if day < first_cap and limit is None and row["max_order_quantity"] is None:
+            continue
+        if (type(limit) is not int or limit <= 0 or row["max_order_quantity"] is None
+                or Decimal(row["max_order_quantity"]) != limit):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        if limit < max_open_lots * minimum_open:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
 
 
 def _verify_czce_daily_limits(
@@ -576,6 +632,7 @@ class DatedCosts:
             market_order = None
             reporting = None
             czce_daily_limit_evidence = None
+            gfex_daily_limit_evidence = None
             if reviewed:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
@@ -600,6 +657,8 @@ class DatedCosts:
                     evidence += (market_order["official_notice"],)
                 if exchange == "czce":
                     czce_daily_limit_evidence = sources.get("czce_daily_opening_limit")
+                if exchange == "gfex":
+                    gfex_daily_limit_evidence = sources.get("gfex_daily_opening_limit")
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:
@@ -653,6 +712,7 @@ class DatedCosts:
                 _verify_order_budgets(
                     contract, requested_rows, market_order, reporting, signal_frequency,
                     czce_daily_limit_evidence=czce_daily_limit_evidence,
+                    gfex_daily_limit_evidence=gfex_daily_limit_evidence,
                     minimum_market_bounds=minimum_market_bounds,
                 )
         except BacktestError:
