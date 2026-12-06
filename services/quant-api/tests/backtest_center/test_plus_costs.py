@@ -221,6 +221,16 @@ def test_livestock_outgoing_contract_successor_margin_is_settlement_only():
         plus_costs.DatedCosts.load(None, "LH2701", (successor,))
 
 
+@pytest.mark.parametrize(("contract", "first", "second", "limits"), [
+    ("LH2311", date(2023, 9, 20), date(2023, 9, 21), ("500", "1000")),
+    ("LH2701", date(2026, 10, 28), date(2026, 10, 29), ("1000", "500")),
+])
+def test_live_hog_order_caps_follow_dated_exchange_notices(contract, first, second, limits):
+    costs = plus_costs.DatedCosts.load(None, contract, (first, second), signal_frequency="5m")
+    assert tuple(row["max_order_quantity"] for row in costs.rows.values()) == limits
+    assert all(row["exchange_market_order_max_quantity"] == "50" for row in costs.rows.values())
+
+
 def test_energy_exchange_costs_keep_ordinary_fee_and_close_today_tiers():
     day = date(2026, 12, 1)
     costs = plus_costs.DatedCosts.load(None, "SC2701", (day,))
