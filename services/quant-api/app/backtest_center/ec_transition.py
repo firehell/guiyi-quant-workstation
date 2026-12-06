@@ -1,6 +1,6 @@
-"""Dated EC2606 settlement and margin references for the verified INE tick change."""
+"""Dated EC settlement and margin references for the verified INE tick change."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -36,12 +36,33 @@ _BUNDLE = {
     FRIDAY: tuple(map(Decimal, ("2355.0", "2290.8", "2376.0", "2748.9", "1832.6"))),
     MONDAY: tuple(map(Decimal, ("2444.5", "2355.0", "2424.5", "2826.0", "1884.0"))),
 }
-ECONOMIC_FRIDAY = Decimal("2355.1")
-MARGIN_REFERENCE = Decimal("2355.0")
 _LIMITS = {
     date(2026, 5, 6): (Decimal("2731.9"), Decimal("1821.2")),
     date(2026, 5, 7): (Decimal("2800.4"), Decimal("1866.9")),
     **{day: row[-2:] for day, row in _BUNDLE.items()},
+}
+
+
+@dataclass(frozen=True, slots=True)
+class SettlementBridge:
+    policy: str
+    observed: dict[date, tuple[Decimal, ...]]
+    friday_settlement: Decimal
+    monday_margin_reference: Decimal
+
+
+# The official daily files contain both contracts. Order admission remains separate.
+_BRIDGES = {
+    CONTRACT: SettlementBridge(POLICY, _BUNDLE, Decimal("2355.1"), Decimal("2355.0")),
+    "EC2607": SettlementBridge(
+        "ine_ec2607_tick_transition_marks_v1",
+        {
+            FRIDAY: tuple(map(Decimal, ("2593.5", "2549.3", "2618.5", "3059.1", "2039.4"))),
+            MONDAY: tuple(map(Decimal, ("2679.5", "2593.5", "2671.5", "3112.0", "2074.5"))),
+        },
+        Decimal("2593.3"),
+        Decimal("2593.5"),
+    ),
 }
 
 
@@ -59,19 +80,23 @@ def project_day(contract: str, fact):
     if fact.day not in DAYS:
         return fact
     observed = (fact.settlement, fact.previous_settlement, fact.last_close, fact.limit_up, fact.limit_down)
-    if contract != CONTRACT or observed != _BUNDLE[fact.day]:
+    bridge = _BRIDGES.get(contract)
+    if bridge is None or observed != bridge.observed[fact.day]:
         raise TransitionBlocked(fact.day)
     if fact.day == FRIDAY:
-        return replace(fact, settlement=ECONOMIC_FRIDAY)
-    return replace(fact, previous_settlement=ECONOMIC_FRIDAY, intraday_margin_reference=MARGIN_REFERENCE)
+        return replace(fact, settlement=bridge.friday_settlement)
+    return replace(fact, previous_settlement=bridge.friday_settlement,
+                   intraday_margin_reference=bridge.monday_margin_reference)
 
 
 def identity(contract, day):
-    if contract != CONTRACT or day not in DAYS:
+    bridge = _BRIDGES.get(contract)
+    if bridge is None or day not in DAYS:
         return None
-    return {"policy": POLICY, "notice": NOTICE, "day": day.isoformat(), "official_daily_sha256": ORIGINALS[day.isoformat()],
+    return {"policy": bridge.policy, "notice": NOTICE, "day": day.isoformat(),
+            "official_daily_sha256": ORIGINALS[day.isoformat()],
             "observed_and_economic_values_sha256": digest(
-                [tuple(map(str, _BUNDLE[day])), str(ECONOMIC_FRIDAY), str(MARGIN_REFERENCE)]
+                [tuple(map(str, bridge.observed[day])), str(bridge.friday_settlement), str(bridge.monday_margin_reference)]
             )}
 
 
@@ -114,29 +139,30 @@ def limit_price(day, fact, *, buy):
 class NativeTransition:
     """Separate the carry reference from Plus's valuation and order freeze prices."""
 
-    def __init__(self, env, facts):
+    def __init__(self, env, contract, facts):
         self._settling = None
-        account = env.get_account(CONTRACT)
+        self.contract = contract
+        account = env.get_account(contract)
         if any(p.quantity for p in account.get_positions()):
             raise BacktestError(ERROR)
-        self._install_prices(env.data_proxy, facts)
+        self._install_prices(env.data_proxy, contract, facts)
         if MONDAY in facts:
             self._install_margin(account, env, facts[MONDAY].intraday_margin_reference)
 
     @staticmethod
-    def _install_prices(proxy, facts):
+    def _install_prices(proxy, contract, facts):
         native_settlement = proxy.get_settle_price
         native_previous = proxy.get_prev_settlement
 
         def settlement(code, at):
             day = at.date() if isinstance(at, datetime) else at
-            if code == CONTRACT and day in facts:
+            if code == contract and day in facts:
                 return float(facts[day].settlement)
             return native_settlement(code, at)
 
         def previous(code, at):
             day = at.date() if isinstance(at, datetime) else at
-            if code == CONTRACT and day in facts:
+            if code == contract and day in facts:
                 return float(facts[day].previous_settlement)
             return native_previous(code, at)
 
@@ -164,7 +190,7 @@ class NativeTransition:
                 return value * self.margin_rate
 
         def make_position(code, direction, quantity, price=None):
-            if code == CONTRACT:
+            if code == self.contract:
                 return CarriedMarginPosition(code, direction, quantity, price)
             return old_factory(code, direction, quantity, price)
 
@@ -176,4 +202,4 @@ class NativeTransition:
 
 def bind_native_transition(env, contract, days):
     facts = {day: fact for day, fact in days.items() if identity(contract, day) is not None}
-    return NativeTransition(env, facts) if facts else None
+    return NativeTransition(env, contract, facts) if facts else None
