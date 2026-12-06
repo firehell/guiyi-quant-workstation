@@ -457,11 +457,16 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
     if not _PROBE_SLOT.acquire(blocking=False):
         raise SelectionBlocked("BACKTEST_PREFLIGHT_BUSY")
     try:
-        primary_signature = settings.bundle_signature(config.contract, config.strategy_id)
-        before = {leg.contract: settings.bundle_signature(leg.contract, config.strategy_id) for leg in legs}
+        minimum_order_size = config.parameters.get("minimum_order_size") == 1
+
+        def signature(contract):
+            return settings.bundle_signature(contract, config.strategy_id, minimum_order_size=minimum_order_size)
+
+        primary_signature = signature(config.contract)
+        before = {leg.contract: signature(leg.contract) for leg in legs}
         requests = []
         for index, leg in enumerate(legs):
-            costs = settings.costs_for(leg.contract, leg.strategy_id)
+            costs = settings.costs_for(leg.contract, leg.strategy_id, minimum_order_size=minimum_order_size)
             beginning, ending = leg.warmup_start.isoformat(), leg.end.isoformat()
             request = {"config": leg.model_dump(mode="json"), "costs": str(costs) if costs else None,
                        "sessions": {day: windows for day, windows in plan.sessions.items()
@@ -478,8 +483,8 @@ def _probe_native(settings, plan: SelectionPlan) -> dict:
         data = json.loads(result.stdout)
         if not isinstance(data, dict):
             raise ValueError
-        if primary_signature is None or primary_signature != settings.bundle_signature(config.contract, config.strategy_id) or any(
-            previous is None or settings.bundle_signature(contract, config.strategy_id) != previous
+        if primary_signature is None or primary_signature != signature(config.contract) or any(
+            previous is None or signature(contract) != previous
             for contract, previous in before.items()
         ):
             raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")

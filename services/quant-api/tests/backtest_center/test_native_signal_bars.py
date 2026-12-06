@@ -778,7 +778,7 @@ def test_worker_rechecks_dated_receipt_identity_before_launch(tmp_path, monkeypa
     }
     settings = SimpleNamespace(
         python=Path(sys.executable).resolve(), bundle_path=lambda: tmp_path,
-        code_identity=lambda _: {"code_sha256": "execution"}, bundle_signature=lambda _contract, _strategy: "bundle",
+        code_identity=lambda _: {"code_sha256": "execution"}, bundle_signature=lambda _contract, _strategy, **_: "bundle",
     )
     service = worker.Worker(settings, SimpleNamespace(path=tmp_path / "research.sqlite3"))
     monkeypatch.setattr(selection, "load_selection_plan", lambda _: plan)

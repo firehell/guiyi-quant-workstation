@@ -638,7 +638,7 @@ def test_worker_acknowledges_rollover_only_with_the_configured_primary_contract(
         {"contract": old, "start": "2026-01-06", "end": "2026-01-06"},
         {"contract": new, "start": "2026-01-07", "end": "2026-01-08"},
     ]
-    monkeypatch.setattr(Settings, "bundle_signature", lambda self, contract, strategy_id: contract)
+    monkeypatch.setattr(Settings, "bundle_signature", lambda self, contract, strategy_id, **_: contract)
     proof = {
         "data_revision": SNAPSHOT["data_revision"],
         "input_sha256": SNAPSHOT["input_sha256"],

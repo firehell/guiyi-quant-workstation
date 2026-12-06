@@ -30,7 +30,7 @@ _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
-REVIEWED_COSTS = {
+REVIEWED_MINIMUM_COSTS = {
     "LC2401": ("lc2401-listing-through-20261202", "7d31ac1542f326c2ea7bb2acc564754c63ab887a472dd31c1517e401cf8c3fb6",
                "gfex_lc2401_historical_terms_v2"),
     "LC2407": ("lc2407-listing-through-20261202", "38f1b3c3f2811d411f9189970571cfc97075b1dba62edcc7f4b2c4d9de9873f5",
@@ -55,6 +55,8 @@ REVIEWED_COSTS = {
                "gfex_lc2609_historical_terms_v2"),
     "LC2701": ("lc2701-listing-through-20261202", "a63569e3c17510c2079b09f5669eb801e5a5ceb20703644507b6b1fa1cfbbb76",
                "gfex_lc2701_historical_terms_v2"),
+}
+REVIEWED_COSTS = {
     "PL2601": ("pl2601-listing-through-20261202", "7736daf6c255aa0eb0318afd8fbe45601c3328dcc1232015eec0ff8b466dd8bb",
                "czce_pl2601_historical_terms_v2"),
     "PL2603": ("pl2603-listing-through-20261202", "6df70d0b2caa1d8cd8bca1d4a259bcc12cad978bedce0889a8ab374d7a35ad53",
@@ -309,6 +311,8 @@ REVIEWED_COSTS = {
                "gfex_si2612_20261023_20261103_dated_terms_v2"),
     "SI2701": ("si2701-20261028-20261201", "778b42e35171a527e56c3db59d8b607031585cfff0a687abe81481027b2a5346",
                "gfex_si2701_20261028_20261201_dated_terms_v1"),
+    "LC2605": ("lc2605-20251121-20251225", "9aa51ef0f9d7b2900d883834566e748a81ddc5e435ca5a2852d00fe4e245b21f",
+               "gfex_lc2605_20251121_20251225_dated_terms_v1"),
     "PS2601": ("ps2601-20251106-20251210", "00dc6d5297eafe89f71399606cc4aa0883d3015dc0c7faa428ce1dd5bf6ceb6f",
                "gfex_ps2601_20251106_20251210_dated_terms_v1"),
     "PG2612": ("pg2612-20261023-20261119", "eec867653b1e4299e4855445f18be6cf73cf7e3cd20804d90baf19740d3e4872",
@@ -357,8 +361,14 @@ def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
             and frequency in {"15m", "30m", "60m"})
 
 
-def reviewed_cost_path(contract: str) -> Path | None:
-    if terms := REVIEWED_COSTS.get(contract):
+def _reviewed_terms(contract: str, minimum_order_size: bool) -> tuple[str, str, str] | None:
+    if minimum_order_size and contract in REVIEWED_MINIMUM_COSTS:
+        return REVIEWED_MINIMUM_COSTS[contract]
+    return REVIEWED_COSTS.get(contract)
+
+
+def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Path | None:
+    if terms := _reviewed_terms(contract, minimum_order_size):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
         return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
     return None
@@ -622,11 +632,11 @@ class DatedCosts:
                 order_policy=ec_transition.LAUNCH_POLICY,
                 order_policy_evidence_sha256=ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256,
             )
-        reviewed = REVIEWED_COSTS.get(contract)
+        reviewed = _reviewed_terms(contract, minimum_order_size)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
-            path = reviewed_cost_path(contract)
+            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
         try:
