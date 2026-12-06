@@ -24,6 +24,8 @@ import { useMarketDetailController } from '@/composables/useMarketDetailControll
 import { projectMarketDetailQuoteHeader, useMarketDetailQuote } from '@/composables/useMarketDetailQuote'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { useWorkstationChartPanes } from '@/composables/useWorkstationChartPanes'
+import { useNewowBacktestFills } from '@/composables/useNewowBacktestFills'
+import { matchingNewowFillRuns, newowFillStrategyLabel, type NewowFillStrategy } from '@/utils/newowBacktestFills'
 import { rememberWorkstationChart } from '@/utils/workstationRoutes'
 import { paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
@@ -37,7 +39,7 @@ import { newowRecordingWindow } from '@/utils/newowRecording'
 import { subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
 import { buildMarketDetailHeaderModel } from '@/utils/marketDetailViewModel'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
-import { MARKET_FREQUENCIES, type BarData } from '@/types/market'
+import { MARKET_FREQUENCIES, type BarData, type KlineBarWindow } from '@/types/market'
 import { productSectorLabel } from '@/utils/productDirectory'
 import { normalizeProductOptions, type ProductOption } from '@/utils/productSearch'
 import { defaultMarketDetailPreferences, loadMarketDetailPreferences, replaceFreeDetailPreferences,
@@ -155,9 +157,24 @@ const marketAxisKey = computed(() => {
 })
 watch(marketAxisKey, key => chartSession.setIdentity(key), { immediate: true, flush: 'sync' })
 const identityKey = computed(() => [explicitIdentity.value?.view, marketAxisKey.value].join(':'))
+const fillViewport = ref<KlineBarWindow | null>(null)
+const fillStrategy = ref<NewowFillStrategy>('trend')
+const chartFillRuns = computed(() => {
+  const id = explicitIdentity.value
+  return id?.view === 'newow' && singleChartVisible.value && !candidatePreview.enabled
+    ? matchingNewowFillRuns(id.symbol, id.frequency) : []
+})
+const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? chartFillRuns.value[0] ?? null)
+const chartFills = useNewowBacktestFills(
+  () => chartFillRun.value, () => chartBars.value, () => fillViewport.value,
+  () => pinnedChart.value ? indicators.snapshot.value?.revision ?? null : controller.studyRevision.value,
+)
+watch([identityKey, singleChartVisible], () => { fillViewport.value = null }, { flush: 'sync' })
+watch([() => explicitIdentity.value?.symbol, () => explicitIdentity.value?.frequency],
+  () => { fillStrategy.value = 'trend' }, { flush: 'sync' })
 watch(identityKey, chartSession.restoreInspectionCursor, { flush: 'post' })
 watch(explicitIdentity, identity => { if (identity) rememberWorkstationChart(identity) }, { immediate: true })
-const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts()
+const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts(() => !isNewowView.value || contractsOpen.value)
 const verifiedAccountSources = computed(() => ({ htdy: false, subing: subing.status.value === 'ready' && subingAccount.value.verified }))
 const showExecutions = ref(typeof window !== 'undefined' && window.history.state?.showWorkstationExecutions === true)
 const executions = computed(() => {
@@ -422,12 +439,13 @@ onUnmounted(() => chartSession.dispose())
               :loading="false" :error="null" :period="routeResult.identity.frequency" :series-kind="routeResult.identity.seriesKind"
               :visible-main-indicators="workstationLayers.overlays" range-detector-source-identity="" :range-detector-anchor-time="null"
               :volume-scoring="false" :show-derived-markers="false" :marker-selection-enabled="false"
+              :research-markers="chartFills.markers.value" @visible-window-change="fillViewport = $event"
               :focus-bar-end="pinnedChart ? undefined : routeResult.identity.focusBarEnd" :has-more-before="pinnedChart ? undefined : controller.hasMoreBefore.value"
               :loading-before="!pinnedChart && controller.loadingBefore.value" :history-error="pinnedChart ? null : controller.historyError.value"
               @load-earlier="!pinnedChart && controller.loadMoreBefore()" @focus-resolved="resolveFocus">
-              <template v-if="supportedPanes" #pane-toolbar>
+              <template v-if="supportedPanes || chartFillRun" #pane-toolbar>
                 <div class="workstation-chart-controls">
-                  <div class="workstation-quick-pane" role="group" aria-label="切换首个副图">
+                  <div v-if="supportedPanes" class="workstation-quick-pane" role="group" aria-label="切换首个副图">
                     <button v-for="option in paneOptions" :key="option.id" type="button" :aria-pressed="workstationLayers.panes[0]?.id === option.id"
                       @click="workstationLayers = selectPrimaryPane(workstationLayers, option.id)">{{ option.label }}</button>
                     <select aria-label="添加副图对照" value="" :disabled="workstationLayers.panes.length >= MAX_AUXILIARY_PANES"
@@ -436,7 +454,7 @@ onUnmounted(() => chartSession.dispose())
                       <option v-for="option in paneOptions.filter(item => !workstationLayers.panes.some(p => p.id === item.id))" :key="option.id" :value="option.id">{{ option.label }}</option>
                     </select>
                   </div>
-                  <div v-if="!historyMode" class="workstation-quick-pane" role="group" aria-label="指标来源">
+                  <div v-if="supportedPanes && !historyMode" class="workstation-quick-pane" role="group" aria-label="指标来源">
                     <button type="button" :aria-pressed="!indicators.useArchive.value" @click="indicators.useArchive.value = false">Canonical 指标</button>
                     <button type="button" :aria-pressed="indicators.useArchive.value" @click="indicators.useArchive.value = true">盘后归档副图</button>
                   </div>
@@ -446,6 +464,15 @@ onUnmounted(() => chartSession.dispose())
                   <p v-else-if="sourceEvidence" class="workstation-chart-source" role="status" :data-testid="sourceEvidence.receipt ? 'newow-independent-indicator-archive' : 'newow-indicator-source'">
                     {{ sourceEvidence.receipt ? '盘后归档' : 'Canonical 指标' }} · 截至 {{ formatBeijingInstant(sourceEvidence.cutoff) }}
                   </p>
+                  <div v-if="chartFillRun" class="workstation-quick-pane" role="group" aria-label="回测成交">
+                    <button v-for="run in chartFillRuns" :key="run.runId" type="button"
+                      :aria-pressed="chartFillRun.strategy === run.strategy" @click="fillStrategy = run.strategy">
+                      {{ newowFillStrategyLabel[run.strategy] }}
+                    </button>
+                    <RouterLink :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
+                    <span v-if="chartFills.failed.value" role="status">部分回测成交暂不可用</span>
+                    <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
+                  </div>
                 </div>
               </template>
             </MarketKlineStage>

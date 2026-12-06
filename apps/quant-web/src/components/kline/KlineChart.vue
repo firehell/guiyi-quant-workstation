@@ -51,6 +51,7 @@ import KlineHoverLegend from '@/components/kline/KlineHoverLegend.vue'
 import type {
   BarData,
   HoverKlineContext,
+  KlineBarWindow,
   KlineMarker,
   MainIndicatorId,
   SeriesKind,
@@ -157,6 +158,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'need-more-before': []
   'visible-from-change': [time: string | null]
+  'visible-window-change': [window: KlineBarWindow]
   'range-detector-result': [result: { count: number; calculationMs: number }]
   'follow-latest-change': [followLatest: boolean]
   'crosshair-change': [context: HoverKlineContext | null]
@@ -368,6 +370,7 @@ const rangeCalculationMs = ref(0)
 const rangeCount = ref(0)
 const visibleRangeCount = ref(0)
 const lastVisibleFrom = ref<string | null>(null)
+let lastVisibleThrough: string | null = null
 const macdPointCount = ref(0)
 let isNearLeftBoundary = false
 let paginationArmed = false
@@ -716,6 +719,7 @@ function replaceBars(bars: BarData[], preserveViewport = false): void {
   if (!chart) return
   paginationArmed = false
   lastVisibleFrom.value = null
+  lastVisibleThrough = null
   renderAllSeries()
   chart.applyOptions({ timeScale: { timeVisible: !isDaily() } })
   const mappedSessionViewport = previousSessionViewport !== null ? detailChartViewport(chart) : null
@@ -871,7 +875,13 @@ function publishRangeResult(range = chart?.timeScale().getVisibleLogicalRange() 
 function publishVisibleFrom(range: LogicalRange | null) {
   if (!range || !renderedBars.length) return
   const time = timeAtLogical(range.from)
-  if (time !== lastVisibleFrom.value) { lastVisibleFrom.value = time; emit('visible-from-change', time) }
+  const fromChanged = time !== lastVisibleFrom.value
+  if (fromChanged) { lastVisibleFrom.value = time; emit('visible-from-change', time) }
+  const through = timeAtLogical(Math.ceil(range.to))
+  if (time && through && (fromChanged || through !== lastVisibleThrough)) {
+    lastVisibleThrough = through
+    emit('visible-window-change', { from: time, through })
+  }
   publishRangeResult(range)
 }
 

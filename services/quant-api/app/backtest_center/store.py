@@ -777,7 +777,7 @@ class RunStore:
             return json.loads(row["report"])
 
     def native_fills(self, run_id: str, contract: str, after: datetime, through: datetime,
-                     offset: int, limit: int) -> dict:
+                     offset: int, limit: int, *, include_product: bool = False) -> dict:
         """Read (after, through] by physical contract from an immutable Run."""
         if (not _PHYSICAL_CONTRACT.fullmatch(contract)
                 or after.utcoffset() is None or through.utcoffset() is None
@@ -849,6 +849,7 @@ class RunStore:
             "data_revision": snapshot["data_revision"], "input_sha256": snapshot["input_sha256"],
             "result_digest": row["result_digest"], "after": after.isoformat(), "through": through.isoformat(),
             "items": items, "total": total,
+            **({"product": config["product"]} if include_product else {}),
         }
 
     def research_publication(self, run_id: str) -> dict:
