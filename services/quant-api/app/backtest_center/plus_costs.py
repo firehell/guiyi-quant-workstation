@@ -52,7 +52,7 @@ REVIEWED_MINIMUM_COSTS = {
                "gfex_si2401_2023_2026_dated_terms_research_warmup_v2"),
     "SI2402": ("si2402-post-listing-research-timeline", "a627253a42f226807b985a43cf6fabc1a88fcf2524a01553aba7882f442195cb",
                "gfex_si2402_2023_2026_dated_terms_research_warmup_v2"),
-    "SI2403": ("si2403-post-listing-research-timeline", "e3413e8a3771188f27970baee0d001c2f851b8f7b2975295c65987101e03766b",
+    "SI2403": ("si2403-post-listing-research-timeline", "8f9d7a8d6ee56e85e5409be3975b2ff86697254d96f24a7129530aa99765b53e",
                "gfex_si2403_2023_2026_dated_terms_research_warmup_v2"),
     "SI2404": ("si2404-post-listing-research-timeline", "0b53096a6e7c176145f3dc79b97876e331d4c09c949828d6e6d2b6e0c17355a1",
                "gfex_si2404_2023_2026_dated_terms_research_warmup_v2"),
@@ -787,11 +787,9 @@ class DatedCosts:
                 order_policy=ec_reviewed.POLICY, order_policy_evidence_sha256=terms_sha,
                 opening_budget=OpeningBudget(ec_reviewed.POLICY, opening),
             )
-        # Industrial silicon trend uses a reviewed profile that also pins the longer physical warm-up.
-        # The general archive starts the successor contracts at their active timeline.
-        if minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS:
-            path = reviewed_cost_path(contract, minimum_order_size=True)
-        historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
+        index = path if path and path.name == "index.json" else None
+        supplement_silicon_warmup = minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS
+        historical = cls.read_historical_costs(index, contract, required) if index and not supplement_silicon_warmup else None
         if historical and contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS:
             ec_transition.check_limit_order_terms(required, historical.historical_costs.rows,
                                                   historical.margin_at_settlement, signal_frequency)
@@ -947,6 +945,22 @@ class DatedCosts:
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
+        if index and supplement_silicon_warmup:
+            margin_fields = ("long_margin_ratio", "short_margin_ratio")
+            supplement = {
+                day: {
+                    **row,
+                    "settlement_margin": {field: settlement[day][field] for field in margin_fields},
+                    "settlement_changes": {
+                        field: {"phase": "preceding_close_settlement", "successor": effective[day].isoformat()}
+                        for field in margin_fields if row[field] != settlement[day][field]
+                    },
+                }
+                for day, row in requested_rows.items()
+            }
+            # Preserve the frozen archive wherever it covers the day. The common
+            # comparison below also rejects conflicting fees or settlement terms.
+            historical = cls.read_historical_costs(index, contract, required, supplement=supplement)
         if opening_budget is not None:
             rows_sha256 = digest({"dated_terms": rows_sha256, **opening_budget.identity()})
         if historical:

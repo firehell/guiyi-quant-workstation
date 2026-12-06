@@ -11,10 +11,10 @@ from app.backtest_center.codec import digest, encode
 from app.backtest_center.errors import BacktestError
 
 
-def test_silicon_trend_minimum_size_covers_first_physical_warmup(tmp_path):
+def test_silicon_trend_minimum_size_covers_first_physical_warmup():
     first, locked, reopened = date(2022, 12, 22), date(2022, 12, 23), date(2022, 12, 26)
     costs = plus_costs.DatedCosts.load(
-        tmp_path / "index.json", "SI2308", (first, locked, reopened),
+        None, "SI2308", (first, locked, reopened),
         signal_frequency="60m", minimum_order_size=True,
     )
     assert plus_costs.uses_minimum_size("si", "newow_trend", "60m")
@@ -27,7 +27,7 @@ def test_silicon_trend_minimum_size_covers_first_physical_warmup(tmp_path):
     costs.verify_unchanged()
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
         plus_costs.DatedCosts.load(
-            tmp_path / "index.json", "SI2308", (date(2022, 12, 21),),
+            None, "SI2308", (date(2022, 12, 21),),
             signal_frequency="60m", minimum_order_size=True,
         )
 
