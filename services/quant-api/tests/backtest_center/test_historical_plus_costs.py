@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app.backtest_center import historical_plus_costs
+from app.backtest_center import ec_transition, historical_plus_costs
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.plus_costs import DatedCosts
 from app.backtest_center.worker import Settings
@@ -36,20 +36,22 @@ def cost_index(tmp_path, monkeypatch):
     return write_cost_index(tmp_path, monkeypatch, row)
 
 
-def write_cost_index(tmp_path, monkeypatch, row):
+def write_cost_index(tmp_path, monkeypatch, *rows, exchange="GFEX"):
+    contract = rows[0]["contract"]
     data = json.dumps({
-        "contract": "PS2601", "exchange": "GFEX", "product": "ps", "status": "cost_boundary_verified", "rows": [row],
+        "contract": contract, "exchange": exchange, "product": contract[:-4].lower(),
+        "status": "cost_boundary_verified", "rows": rows,
     }).encode()
     payload = gzip.compress(data)
-    member = tmp_path / "PS2601.json.gz"
+    member = tmp_path / f"{contract}.json.gz"
     member.write_bytes(payload)
     index = tmp_path / "index.json"
     index.write_text(json.dumps({
         "schema": historical_plus_costs.COST_INDEX_SCHEMA,
         "unresolved_settlement_fields": [],
         "profiles": {
-            "PS2601": {
-                "file": member.name, "rows": 1, "status": "cost_boundary_verified",
+            contract: {
+                "file": member.name, "rows": len(rows), "status": "cost_boundary_verified",
                 "compressed_sha256": sha256(payload).hexdigest(), "json_sha256": sha256(data).hexdigest(),
             },
         },
@@ -123,3 +125,31 @@ def test_workstation_routes_newow_to_archive_and_keeps_bd_cost_source(cost_index
     signature = settings.bundle_signature("PS2601", "newow_trend")
     member.write_bytes(b"changed")
     assert settings.bundle_signature("PS2601", "newow_trend") != signature
+
+
+def test_ec2404_applies_launch_order_evidence_only_within_qualified_window(tmp_path, monkeypatch):
+    contract = "EC2404"
+    before, after, outside = date(2023, 9, 8), date(2023, 9, 11), date(2023, 9, 27)
+    rates = {"long_margin_ratio": "0.12", "short_margin_ratio": "0.12"}
+    base = {"contract": contract, "commission_type": "by_money", **rates,
+            "min_order_quantity": "1.0", "max_order_quantity": None, "settlement_margin": rates}
+    original = {**base, "trading_date": before.isoformat(), "open_commission": "0.00001",
+                "close_commission": "0.00001", "close_commission_today": "0"}
+    adjusted = {**base, "trading_date": after.isoformat(), "open_commission": "0.00005",
+                "close_commission": "0.00005", "close_commission_today": "0.00005"}
+    extra = {**adjusted, "trading_date": outside.isoformat()}
+    index, _ = write_cost_index(tmp_path, monkeypatch, original, adjusted, extra, exchange="INE")
+    costs = DatedCosts.load(index, contract, (before, after), signal_frequency="15m", minimum_order_size=True)
+    assert costs.order_policy == ec_transition.LAUNCH_POLICY
+    assert costs.snapshot()["limit_order_trading_days"] == [before.isoformat(), after.isoformat()]
+    assert costs.rows[before]["close_commission_today"] == "0"
+    assert costs.rows[after]["close_commission_today"] == "0.00005"
+    assert costs.rows_sha256 != DatedCosts.read_historical_costs(index, contract, (before, after)).rows_sha256
+    costs.verify_unchanged()
+
+    for days, period, minimum in (((before, outside), "15m", True), ((before,), "1d", True), ((before,), "15m", False)):
+        with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+            DatedCosts.load(index, contract, days, signal_frequency=period, minimum_order_size=minimum)
+    write_cost_index(tmp_path, monkeypatch, {**adjusted, "close_commission_today": "0"}, exchange="INE")
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_COST_CONFLICT"):
+        DatedCosts.load(index, contract, (after,), signal_frequency="30m", minimum_order_size=True)

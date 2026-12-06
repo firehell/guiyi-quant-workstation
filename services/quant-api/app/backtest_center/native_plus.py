@@ -24,7 +24,7 @@ from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
-from .ec_transition import POLICY as EC_LIMIT_ORDER_POLICY, bind_native_transition, limit_price as ec_limit_price
+from .ec_transition import LIMIT_ORDER_POLICIES, bind_native_transition, limit_price as ec_limit_price
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
@@ -287,7 +287,7 @@ class NativeRun(CheckedRun):
         self.execution_identity = identity
         self.continuation = continuation
         self.ec_transition = None
-        self.ec_limit_orders = costs is not None and costs.order_policy == EC_LIMIT_ORDER_POLICY
+        self.ec_limit_orders = costs is not None and costs.order_policy in LIMIT_ORDER_POLICIES
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -597,7 +597,7 @@ class NativeRun(CheckedRun):
             from rqalpha.model.order import LimitOrder
 
             facts = self.packet.days[day]
-            freeze_price = ec_limit_price(day, facts, buy=action is ActionKind.BUILD)
+            freeze_price = ec_limit_price(day, facts, buy=buying, policy=self.costs.order_policy)
             arguments["style"] = LimitOrder(float(freeze_price))
             raw_money(ZERO, self.account.frozen_cash, account=True)
         with self.board.freeze(self.contract, reference):

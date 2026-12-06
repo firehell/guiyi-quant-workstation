@@ -611,6 +611,17 @@ class DatedCosts:
                 evidence=historical.evidence + ec_transition.EXECUTION_EVIDENCE,
                 order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
             )
+        if historical and contract == ec_transition.LAUNCH_CONTRACT and minimum_order_size:
+            ec_transition.check_launch_order_terms(required, historical.historical_costs.rows,
+                                                   historical.margin_at_settlement, signal_frequency)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_POLICY,
+                                    "order_sources": ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + ec_transition.LAUNCH_EXECUTION_EVIDENCE,
+                order_policy=ec_transition.LAUNCH_POLICY,
+                order_policy_evidence_sha256=ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256,
+            )
         reviewed = REVIEWED_COSTS.get(contract)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")

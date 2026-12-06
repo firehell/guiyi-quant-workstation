@@ -89,3 +89,15 @@ def test_native_bindings_can_share_a_proxy_without_crossing_contracts():
     assert native.get_prev_settlement("EC2607", FRIDAY) == 2549.3
     assert native.get_prev_settlement("EC2608", FRIDAY) == "previous:EC2608"
     assert native.get_settle_price("EC2607", date(2026, 5, 7)) == "settlement:EC2607"
+
+
+def test_launch_order_uses_verified_day_limits_only_for_the_new_order_policy():
+    launch = date(2023, 8, 18)
+    facts = Day(launch, D("936"), D("624"), D("895"), D("780"), D("916.3"))
+    assert len(ec_transition.LAUNCH_ORDER_DAYS) == 28
+    assert ec_transition.limit_price(launch, facts, buy=True, policy=ec_transition.LAUNCH_POLICY) == D("936")
+    assert ec_transition.limit_price(launch, facts, buy=False, policy=ec_transition.LAUNCH_POLICY) == D("624")
+    for day, policy in ((launch, ec_transition.POLICY), (MONDAY, ec_transition.LAUNCH_POLICY),
+                        (date(2023, 8, 21), ec_transition.LAUNCH_POLICY)):
+        with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+            ec_transition.limit_price(day, facts, buy=True, policy=policy)

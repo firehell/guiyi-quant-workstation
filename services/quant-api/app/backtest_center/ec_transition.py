@@ -1,7 +1,7 @@
-"""Dated EC settlement and margin references for the verified INE tick change."""
+"""Dated INE order admission and settlement references for EC."""
 
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from .codec import digest
@@ -25,6 +25,31 @@ EXECUTION_EVIDENCE = (
     *(f"https://www.ine.cn/data/busiparamdata/future/Settlement{day:%Y%m%d}.dat"
       for day in (date(2026, 4, 30), *sorted(ORDER_DAYS))),
 )
+LAUNCH_CONTRACT = "EC2404"
+LAUNCH_POLICY = "ine_ec2404_listing_limit_research_v1"
+LIMIT_ORDER_POLICIES = frozenset((POLICY, LAUNCH_POLICY))
+_LAUNCH_START, _LAUNCH_END = date(2023, 8, 18), date(2023, 9, 26)
+# Every weekday in this closed interval is present in the reviewed INE archive.
+_LAUNCH_DATES = (_LAUNCH_START + timedelta(days=offset) for offset in range((_LAUNCH_END - _LAUNCH_START).days + 1))
+LAUNCH_ORDER_DAYS = frozenset(day for day in _LAUNCH_DATES if day.weekday() < 5)
+_LAUNCH_FEE_CHANGE = date(2023, 9, 11)
+_LAUNCH_MINIMUM = 1
+_LAUNCH_MAXIMUM = 500
+_LAUNCH_DAILY_OPEN_LIMIT = 1000
+_SESSIONS = (75, 60, 90)
+_PERIODS = {"5m": 5, "15m": 15, "30m": 30, "60m": 60}
+_LAUNCH_PERIODS = frozenset(("15m", "30m", "60m"))
+_LAUNCH_SETTLEMENTS_SHA256 = "69eb041d8dab18c9372a8e702c75a62fa538e89bdd870bf141560912559ca85e"
+LAUNCH_EXECUTION_EVIDENCE = (
+    "https://www.ine.cn/news/notice/130243.html",
+    "https://www.ine.com.cn/index/othercontents/2023_EC/EC-FJ3.pdf#page=3",
+    "https://www.shfe.com.cn/content/2023_EC/QA_EC.pdf#page=39",
+    "https://xdsfutures.com.cn/company-news-details.aspx?category=18&id=899",
+    "https://www.xdsfutures.com.cn/company-news-details.aspx?category=18&id=916",
+    *(f"https://www.ine.com.cn/data/busiparamdata/future/Settlement{day:%Y%m%d}.dat" for day in sorted(LAUNCH_ORDER_DAYS)),
+)
+# Digest of sorted "YYYY-MM-DD sha256\n" records from the exchange settlement originals.
+LAUNCH_ORDER_EVIDENCE_SHA256 = digest({"settlements": _LAUNCH_SETTLEMENTS_SHA256, "notices": LAUNCH_EXECUTION_EVIDENCE})
 _COST_FIELDS = ("open_commission", "close_commission", "close_commission_today", "long_margin_ratio", "short_margin_ratio")
 _COST_VALUES = tuple(map(Decimal, (".0006", ".0006", ".0012", ".22", ".22")))
 ORIGINALS = {
@@ -108,18 +133,15 @@ def check_limit_order_terms(days, rows, settlement, signal_frequency):
     # One opening per completed bucket, including the final short bucket of
     # each continuous session. Allow one submission and up to three reportable
     # cancellation actions per minute; every possible path stays in the free tier.
-    sessions = (75, 60, 90)
-    periods = {"5m": 5, "15m": 15, "30m": 30, "60m": 60}
-    if not set(days) <= ORDER_DAYS or signal_frequency not in periods:
+    if not set(days) <= ORDER_DAYS or signal_frequency not in _PERIODS:
         raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
-    period = periods[signal_frequency]
-    maximum_opens = sum((minutes + period - 1) // period for minutes in sessions)
+    maximum_opens = _maximum_daily_opens(signal_frequency)
     if maximum_opens > 50 or any(
         Decimal(row["min_order_quantity"]) != 1 or Decimal(row["max_order_quantity"]) != 50
         for row in rows.values()
     ):
         raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
-    if 4 * sum(sessions) > 4000:
+    if 4 * sum(_SESSIONS) > 4000:
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
     if any(
         row["commission_type"] != "by_money"
@@ -130,8 +152,34 @@ def check_limit_order_terms(days, rows, settlement, signal_frequency):
         raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
 
 
-def limit_price(day, fact, *, buy):
-    if day not in ORDER_DAYS:
+def _maximum_daily_opens(signal_frequency):
+    period = _PERIODS[signal_frequency]
+    return sum((minutes + period - 1) // period for minutes in _SESSIONS)
+
+
+def check_launch_order_terms(days, rows, settlement, signal_frequency):
+    if (not days or not set(days) <= LAUNCH_ORDER_DAYS or signal_frequency not in _LAUNCH_PERIODS
+            or _LAUNCH_MINIMUM > _LAUNCH_MAXIMUM
+            or _LAUNCH_MINIMUM * _maximum_daily_opens(signal_frequency) > _LAUNCH_DAILY_OPEN_LIMIT):
+        raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+    if 4 * sum(_SESSIONS) > 4000:
+        raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+    margin = Decimal(".12")
+    for day in days:
+        row = rows[day]
+        fee = Decimal(".00001" if day < _LAUNCH_FEE_CHANGE else ".00005")
+        close_today = Decimal(0) if day < _LAUNCH_FEE_CHANGE else fee
+        if (Decimal(row["min_order_quantity"]) != _LAUNCH_MINIMUM or row["max_order_quantity"] is not None):
+            raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+        if (row["commission_type"] != "by_money"
+                or tuple(Decimal(row[key]) for key in _COST_FIELDS) != (fee, fee, close_today, margin, margin)
+                or tuple(Decimal(settlement[day][key]) for key in _COST_FIELDS[-2:]) != (margin, margin)):
+            raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
+
+
+def limit_price(day, fact, *, buy, policy=POLICY):
+    eligible = {POLICY: ORDER_DAYS, LAUNCH_POLICY: LAUNCH_ORDER_DAYS}.get(policy, ())
+    if day not in eligible or fact.day != day:
         raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
     return fact.limit_up if buy else fact.limit_down
 
