@@ -2833,11 +2833,14 @@ class ForwardRecoveryHost(CohortHost):
             ReferenceInboxDelivery,
         )
         from sqlalchemy import select, func
+        from app.db.reference_retirement import reference_storage_present
 
         with (
             SessionLocal() as session,
             readonly_transaction(session, timeout_seconds=20),
         ):
+            if not reference_storage_present(session):
+                return 0, 0
             pending = session.scalar(
                 select(func.count())
                 .select_from(ReferenceBatch)

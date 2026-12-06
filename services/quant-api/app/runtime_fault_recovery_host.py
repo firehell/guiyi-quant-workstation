@@ -162,31 +162,34 @@ class FaultRecoveryHost:
         from app.db.session import SessionLocal
         from app.reference_trading.models import ReferenceStream
         from sqlalchemy import select, text
+        from app.db.reference_retirement import reference_storage_present
 
         with SessionLocal() as session:
             session.execute(text("SET TRANSACTION READ ONLY"))
-            identities = [
-                dict(row._mapping)
-                for row in session.execute(
-                    select(
-                        ReferenceStream.stream_id,
-                        ReferenceStream.identity_hash,
-                        ReferenceStream.strategy_code,
-                        ReferenceStream.formula_versions,
-                        ReferenceStream.profile_id,
-                        ReferenceStream.reference_model_version,
-                        ReferenceStream.futures_adaptation_version,
-                        ReferenceStream.product,
-                        ReferenceStream.frequency,
-                        ReferenceStream.series_kind,
-                        ReferenceStream.recording_mode,
-                        ReferenceStream.observation_policy_version,
-                        ReferenceStream.enabled,
+            identities = []
+            if reference_storage_present(session):
+                identities = [
+                    dict(row._mapping)
+                    for row in session.execute(
+                        select(
+                            ReferenceStream.stream_id,
+                            ReferenceStream.identity_hash,
+                            ReferenceStream.strategy_code,
+                            ReferenceStream.formula_versions,
+                            ReferenceStream.profile_id,
+                            ReferenceStream.reference_model_version,
+                            ReferenceStream.futures_adaptation_version,
+                            ReferenceStream.product,
+                            ReferenceStream.frequency,
+                            ReferenceStream.series_kind,
+                            ReferenceStream.recording_mode,
+                            ReferenceStream.observation_policy_version,
+                            ReferenceStream.enabled,
+                        )
+                        .where(ReferenceStream.enabled.is_(True))
+                        .order_by(ReferenceStream.stream_id)
                     )
-                    .where(ReferenceStream.enabled.is_(True))
-                    .order_by(ReferenceStream.stream_id)
-                )
-            ]
+                ]
             schema = (
                 session.execute(text("SELECT version_num FROM alembic_version"))
                 .scalars()
