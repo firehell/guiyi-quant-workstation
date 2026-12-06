@@ -16,10 +16,15 @@ TIMELINE_VERSION = "plus_settled_physical_timeline_v1"
 
 
 def cost_prefix(costs, through: date) -> str:
-    return digest([
-        [day.isoformat(), row, costs.margin_at_settlement[day]]
-        for day, row in costs.rows.items() if day <= through
-    ])
+    rows = []
+    for day, row in costs.rows.items():
+        if day > through:
+            continue
+        values = [day.isoformat(), row, costs.margin_at_settlement[day]]
+        if costs.minimum_market_bounds is not None:
+            values.append(costs.minimum_market_bounds[day])
+        rows.append(values)
+    return digest(rows)
 
 
 def execution_identity(config: dict, packet, costs) -> str:
@@ -100,7 +105,7 @@ class Continuation:
                 run.witness.settlement_basis = Decimal(state["settlement_basis"])
             positions = [pos for pos in run.account.get_positions() if pos.quantity]
             if [(p.order_book_id, p.direction.name, p.quantity) for p in positions] != (
-                [(run.contract, "LONG", 1)] if run.witness.open_fill else []
+                [(run.contract, "LONG", run.witness.open_fill["quantity"])] if run.witness.open_fill else []
             ):
                 raise ValueError
             # Position.get_state omits its last quote. Use the already reconciled

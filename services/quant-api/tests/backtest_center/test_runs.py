@@ -876,3 +876,37 @@ def test_non_historical_and_legacy_runs_cannot_supply_extension_sources(store):
         assert not store.get(run_id)["can_extend"] and store.extension_source(run_id) is None
         with pytest.raises(BacktestError, match="BACKTEST_EXTENSION_SOURCE_UNAVAILABLE"):
             store.extend(run_id, date(2026, 1, 9), "requires-checkpoint")
+
+
+def test_rollover_publication_matches_dated_minimum_to_native_fill():
+    from app.backtest_center.plus_costs import MINIMUM_SIZE_EXECUTION_POLICY
+    from app.backtest_center.store import _validate_rollover_publication
+
+    first, second = '2026-03-19', '2026-03-20'
+    old, new = 'PL2605', 'PL2607'
+    config = {"product": "pl", "contract": old, "contract_selection": "physical", "start": first, "end": second}
+    snapshot = {
+        "physical_contract": old, "physical_contracts": [old, new], "rollover_policy": "czce_native_flat_then_fresh_build_v1",
+        "contract_segments": [
+            {"contract": old, "start": first, "end": first},
+            {"contract": new, "start": second, "end": second},
+        ],
+        "order_size_policy": MINIMUM_SIZE_EXECUTION_POLICY,
+    }
+    new_entry = {
+        "contract": new, "native_trade_id": "open", "trading_day": second,
+        "role": "ROLL_OPEN_NEW", "side": "BUY", "direction": "LONG", "position_effect": "OPEN", "quantity": 4,
+        "modeled_fill_at": f"{second}T09:11:00+08:00", "native_fill_at": f"{second}T09:12:00+08:00",
+        "signal_available_at": f"{second}T09:10:02+08:00", "positions_before": {}, "positions_after": {new: 4},
+    }
+    switch = {
+        "old_contract": old, "new_contract": new, "trading_day": second,
+        "switch_at": f"{second}T09:00:00+08:00", "old_flat_at": f"{second}T09:00:00+08:00",
+        "old_close": None, "new_entry": new_entry, "outcome": "REOPENED",
+    }
+    result = {"report": {"native_fills": [new_entry], "rollovers": [switch]},
+              "bars": [], "markers": [], "trades": []}
+    _validate_rollover_publication(config, snapshot, result, {})
+    new_entry["positions_after"] = {new: 1}
+    with pytest.raises(BacktestError, match="BACKTEST_ROLLOVER_PUBLICATION_INVALID"):
+        _validate_rollover_publication(config, snapshot, result, {})

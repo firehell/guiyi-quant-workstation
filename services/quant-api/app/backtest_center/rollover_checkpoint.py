@@ -118,7 +118,7 @@ def restore(run, source, through):
             leg.witness.open_fill = {**old, "economic_price": Decimal(state["open_price"]),
                                      "economic_fee": Decimal(state["open_fee"]), "day": date.fromisoformat(old["trading_day"])}
             leg.witness.settlement_basis = Decimal(state["settlement_basis"])
-            position[leg.contract] = 1
+            position[leg.contract] = old["quantity"]
         original = run.settlements[-1]
         prior = leg.packet.days[through]
         if run.positions() != position or original["positions"] != position:
