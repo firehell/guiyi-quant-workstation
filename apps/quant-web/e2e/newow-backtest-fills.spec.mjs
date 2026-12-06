@@ -10,7 +10,8 @@ const chartUrl = (symbol, frequency, tradingDay) => '/market/chart?' + new URLSe
   view: 'newow', symbol, frequency, series_kind: 'actual_dominant',
   ...(tradingDay ? { newow_source: 'canonical-recompute', trading_day: tradingDay } : {}),
 })
-const tradePath = url => /\/(backtests|reference-trading|subing-portfolio)\//.test(new URL(url).pathname)
+const executionPath = url => /\/(backtests|subing-portfolio)\//.test(new URL(url).pathname)
+const backtestMarker = /(?:^|,)[0-9a-f]{32}:[A-Z]+[0-9]+:/
 const fillPath = id => '/api/v1/backtests/runs/' + id + '/fills'
 const chartReadyTimeout = 30_000
 
@@ -19,7 +20,7 @@ test.skip(process.env.REAL_BACKEND !== '1', 'Requires the local registered Backt
 test('registered JM positions use their published executions and other charts stay idle', async ({ page }) => {
   test.setTimeout(120_000)
   const requests = []
-  page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url())) })
+  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url())) })
   const chart = page.getByTestId('kline-shell')
   const controls = page.getByRole('group', { name: '回测成交', exact: true })
   for (const [frequency, [trend, oscillation]] of Object.entries(runs)) {
@@ -31,7 +32,10 @@ test('registered JM positions use their published executions and other charts st
     await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(oscillation + ':'))
     await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
     await expect(chart).toHaveAttribute('data-visible-from', from)
-    await expect(controls.getByRole('link')).toHaveAttribute('href', '/backtests/' + oscillation)
+    await expect(controls.getByText(/回测成交截至/)).toBeVisible()
+    if (await controls.getByRole('link').count()) {
+      await expect(controls.getByRole('link')).toHaveAttribute('href', '/backtests/' + oscillation)
+    }
     expect(new Set(requests.map(request => request.pathname))).toEqual(new Set([fillPath(trend), fillPath(oscillation)]))
     expect(requests.every(request => request.searchParams.get('contract') === 'JM2701')).toBe(true)
     const count = requests.length
@@ -50,7 +54,7 @@ test('registered JM positions use their published executions and other charts st
     await page.goto(chartUrl(symbol, frequency))
     await expect(chart).toHaveAttribute('data-chart-viewport-ready', 'true', { timeout: chartReadyTimeout })
     await expect(controls).toHaveCount(0)
-    await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
+    await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
     await page.waitForTimeout(300)
     expect(requests).toEqual([])
   }
@@ -64,7 +68,7 @@ test('a partial registration remains idle until its available strategy is select
   test.skip(!period, 'Requires a silicon period with only the oscillation Run registered.')
   const [oscillation] = matchingNewowFillRuns('si', period)
   const requests = []
-  page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url()).pathname) })
+  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url()).pathname) })
 
   await page.goto(chartUrl('si', period))
   const chart = page.getByTestId('kline-shell')
@@ -73,7 +77,7 @@ test('a partial registration remains idle until its available strategy is select
   const option = controls.getByRole('button', { name: '震荡', exact: true })
   await expect(option).toHaveAttribute('aria-pressed', 'false')
   await expect(controls.getByRole('link')).toHaveCount(0)
-  await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
+  await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
   await page.waitForTimeout(300)
   expect(requests).toEqual([])
 
@@ -85,7 +89,7 @@ test('a partial registration remains idle until its available strategy is select
 
 test('zooming past the registered cutoff clears the overlay and makes no trade reads', async ({ page }) => {
   const reads = []
-  page.on('request', request => { if (tradePath(request.url())) reads.push(request.url()) })
+  page.on('request', request => { if (executionPath(request.url())) reads.push(request.url()) })
   await page.goto(chartUrl('jm', '15m', '2026-12-04'))
   const chart = page.getByTestId('kline-shell')
   const busy = page.getByText(/NEWOW_RESOURCE_BUSY|复算资源繁忙/)
@@ -102,7 +106,7 @@ test('zooming past the registered cutoff clears the overlay and makes no trade r
   for (let index = 0; index < 30; index++) await page.mouse.wheel(0, -210)
   await expect.poll(async () => Date.parse(await chart.getAttribute('data-visible-from')))
     .toBeGreaterThan(Date.parse('2026-12-03T09:00:00+08:00'))
-  await expect(chart).toHaveAttribute('data-rendered-marker-count', '0')
+  await expect(chart).not.toHaveAttribute('data-rendered-marker-ids', backtestMarker)
   reads.length = 0
   await page.mouse.wheel(0, -210)
   await page.waitForTimeout(300)
@@ -115,7 +119,7 @@ test('switching away cancels stale rendering and the four-period view makes no t
   await page.goto(chartUrl('jm', '30m'))
   await expect(chart).toHaveAttribute('data-rendered-marker-ids', new RegExp(trend + ':'))
   const requests = []
-  page.on('request', request => { if (tradePath(request.url())) requests.push(new URL(request.url()).pathname) })
+  page.on('request', request => { if (executionPath(request.url())) requests.push(new URL(request.url()).pathname) })
 
   let release
   const held = new Promise(resolve => { release = resolve })

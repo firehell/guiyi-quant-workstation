@@ -205,6 +205,15 @@ def test_chart_fill_window_projects_native_session_bucket_without_changing_origi
     assert missing.json()["detail"]["code"] == "BACKTEST_FILL_CHART_ANCHOR_UNAVAILABLE"
     assert client.get(endpoint, params=params).json() == plain
 
+    from app.api import backtest_center
+
+    monkeypatch.setattr(chart_fills, "read_chart_sessions", sessions)
+    monkeypatch.setattr(backtest_center, "default_store_path", lambda: store.path)
+    client.app.state.develop_readonly = True
+    client.app.state.backtest_store = RunStore(store.path.with_name("preview.db"))
+    assert client.get(endpoint, params=params).status_code == 404
+    assert client.get(endpoint, params={**params, "chart_anchors": True}).json() == anchored
+
 
 def test_cancel_publish_and_restart_readback(store):
     first = store.submit("first", CONFIG)["run_id"]

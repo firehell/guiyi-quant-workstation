@@ -41,7 +41,7 @@ from app.backtest_center.settlement import settlement_day
 from app.backtest_center.selection import SelectionBlocked, prepare_selection, selection_key
 from app.backtest_center.rollover_evidence import load_rollover_evidence
 from app.backtest_center.store import RunStore
-from app.backtest_center.worker import Settings, Worker
+from app.backtest_center.worker import Settings, Worker, default_store_path
 
 router = APIRouter(prefix="/api/v1/backtests", tags=["backtest-center"])
 _setup_lock = Lock()
@@ -385,8 +385,18 @@ def replay(run_id: Key, trade_id: Key, store: Store):
         raise _error(exc) from None
 
 
+def get_fill_store(request: Request, chart_anchors: bool = False) -> RunStore:
+    if chart_anchors and getattr(request.app.state, "develop_readonly", False):
+        try:
+            return RunStore.open_reader(default_store_path())
+        except OSError:
+            raise HTTPException(503, detail={"code": "BACKTEST_PUBLISHED_STORE_UNAVAILABLE"}) from None
+    return get_store(request)
+
+
 @router.get("/runs/{run_id}/fills")
-def fills(run_id: Key, store: Store, contract: Key, after: AwareDatetime, through: AwareDatetime,
+def fills(run_id: Key, store: Annotated[RunStore, Depends(get_fill_store)],
+          contract: Key, after: AwareDatetime, through: AwareDatetime,
           offset: Offset = 0, limit: Limit = 200, chart_anchors: bool = False):
     try:
         page = store.native_fills(run_id, contract.upper(), after, through, offset, limit, include_product=chart_anchors)

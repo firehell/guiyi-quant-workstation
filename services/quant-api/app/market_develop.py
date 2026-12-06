@@ -27,6 +27,8 @@ def main():
     from app.db.session import engine
     from app.main import app
 
+    app.state.develop_readonly = True
+
     with engine.connect() as connection:
         if connection.scalar(text("SHOW default_transaction_read_only")) != "on":
             raise SystemExit("DEVELOP_MARKET_READ_ONLY_REQUIRED")
