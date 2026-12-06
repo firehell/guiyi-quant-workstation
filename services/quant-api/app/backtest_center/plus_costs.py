@@ -24,11 +24,120 @@ MINIMUM_SIZE_PRODUCTS = frozenset({"ao", "bz", "ec", "lc", "pl", "pr", "ps", "px
 MINIMUM_SIZE_EXECUTION_POLICY = "dated_minimum_open_size_physical_next_same_session_1m_v1"
 SOURCE = "rqdatac.futures.get_trading_parameters"
 CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
+CZCE_DATED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v2"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
 REVIEWED_COSTS = {
+    "PL2601": ("pl2601-listing-through-20261202", "7736daf6c255aa0eb0318afd8fbe45601c3328dcc1232015eec0ff8b466dd8bb",
+               "czce_pl2601_historical_terms_v2"),
+    "PL2603": ("pl2603-listing-through-20261202", "6df70d0b2caa1d8cd8bca1d4a259bcc12cad978bedce0889a8ab374d7a35ad53",
+               "czce_pl2603_historical_terms_v2"),
+    "PL2604": ("pl2604-listing-through-20261202", "387daff205f1fe65367f35ff408ee5056dbc40c87abbbdd1059631380638b7e3",
+               "czce_pl2604_historical_terms_v2"),
+    "PL2605": ("pl2605-listing-through-20261202", "7f83f290c4a10ea7e297870980a98d29431f9aad94eb4b52f0bfbb0c8e8d51dc",
+               "czce_pl2605_historical_terms_v2"),
+    "PL2607": ("pl2607-listing-through-20261202", "ffa1d9c7eb3d5ef64b7d3a799b4740b60989ac4f41caf9b52144c54304d4d925",
+               "czce_pl2607_historical_terms_v2"),
+    "PL2609": ("pl2609-listing-through-20261202", "6f2bef23244c087db6c195e7d220a0c7ecc890c5b82fdc0250246c3a024fa862",
+               "czce_pl2609_historical_terms_v2"),
+    "PL2611": ("pl2611-listing-through-20261202", "36f5f214b4b4e59869cb316072f4b79c95d3795497d3def22d29b151811b3bd9",
+               "czce_pl2611_historical_terms_v2"),
+    "PL2612": ("pl2612-listing-through-20261202", "e38bda9fd0f227c6d94f26682913899fd61feb2f39f032d67958cc0af2437535",
+               "czce_pl2612_historical_terms_v2"),
+    "PL2701": ("pl2701-listing-through-20261202", "45ed59e0b8e6a901caa8ecc79255f7ccc749847973287deaaf85b1dec1cd09cf",
+               "czce_pl2701_historical_terms_v2"),
+    "PR2503": ("pr2503-listing-through-20261202", "f52425727ada3d7027ae4cc832b90a1f064d2131afb6c446b2ba9923a70d1b6e",
+               "czce_pr2503_historical_terms_v2"),
+    "PR2505": ("pr2505-listing-through-20261202", "b7de1664a8e98521b6265a9c263c34e8f721b0b70ceb64cb3988f427b42ce28e",
+               "czce_pr2505_historical_terms_v2"),
+    "PR2506": ("pr2506-listing-through-20261202", "1c48a0e12d43a4a4befbcbed0f5d849cd70fbdaa9e556e8f157ebfff196e417d",
+               "czce_pr2506_historical_terms_v2"),
+    "PR2507": ("pr2507-listing-through-20261202", "421d302e4b324fccb629c11cb26cab74dcbf8df201a51a6d136bf73e2104974e",
+               "czce_pr2507_historical_terms_v2"),
+    "PR2509": ("pr2509-listing-through-20261202", "acce6072b94643d8d1f59ba2cd460c81b0295079ba8b8e192e4cca60149a5fb1",
+               "czce_pr2509_historical_terms_v2"),
+    "PR2510": ("pr2510-listing-through-20261202", "531bc141757f6e41628db06b75a0c15c9a1f323addde46fc5fddcf6d65f7b1ec",
+               "czce_pr2510_historical_terms_v2"),
+    "PR2511": ("pr2511-listing-through-20261202", "b28224f470c1ad3a5f0913046736f9a845915d550855ef1fe4c0ff2f92d3bcac",
+               "czce_pr2511_historical_terms_v2"),
+    "PR2512": ("pr2512-listing-through-20261202", "f313cd236d2f893c3eede12a2a050c5c6e9c8ed5cdc867983f36d639bc265fd8",
+               "czce_pr2512_historical_terms_v2"),
+    "PR2601": ("pr2601-listing-through-20261202", "fdf123286c3fc3ae49112296833a43b85ae8e3feed4cfea3a78bac6dbf152a32",
+               "czce_pr2601_historical_terms_v2"),
+    "PR2603": ("pr2603-listing-through-20261202", "b37ff5b1e5ba0fc6657519596ccf5b1e4ccf9a2b694d240058039d5d2b28918f",
+               "czce_pr2603_historical_terms_v2"),
+    "PR2605": ("pr2605-listing-through-20261202", "e23349ac8e77a996711554f72272ad16bc73d09a0f593fa6b95dc1637d833c23",
+               "czce_pr2605_historical_terms_v2"),
+    "PR2606": ("pr2606-listing-through-20261202", "af7df7f8da2a6a59931bd28b759d17f46908b541a20652c37b90b9c8d34668a7",
+               "czce_pr2606_historical_terms_v2"),
+    "PR2607": ("pr2607-listing-through-20261202", "a326c406648bca44e5544f555af5262ba91c10a59729095004c81823262794d7",
+               "czce_pr2607_historical_terms_v2"),
+    "PR2609": ("pr2609-listing-through-20261202", "968d2c39de09955f8e0807c8f6bba16b07bf3acb6563a8c37b59e8e6a22bbf0a",
+               "czce_pr2609_historical_terms_v2"),
+    "PR2610": ("pr2610-listing-through-20261202", "bd371962b7d4df718df74afb44cab17eb0a67c500749158d3bc5b29faaf1d38a",
+               "czce_pr2610_historical_terms_v2"),
+    "PR2611": ("pr2611-listing-through-20261202", "687a393e076cfd527605aae98a29453347b8e0d5b157edf1b43d6a56b8596d8a",
+               "czce_pr2611_historical_terms_v2"),
+    "PR2612": ("pr2612-listing-through-20261202", "f97d5793ece62765d6bd95402f3307d2d29780c94e382e49652517bf5bbbbe99",
+               "czce_pr2612_historical_terms_v2"),
+    "PR2701": ("pr2701-listing-through-20261202", "bb7e0e3a60565348f3068665572cbafc50ea86dc6a9204120a39906d8dd2600f",
+               "czce_pr2701_historical_terms_v2"),
+    "PX2405": ("px2405-listing-through-20261202", "3d77f6113af21a53f91c8dc416b83fe3d7deb4160778417a50475f03862d5244",
+               "czce_px2405_historical_terms_v2"),
+    "PX2409": ("px2409-listing-through-20261202", "40ae673476b9466a3a41ded817b6c88d2d289c254a04b9f4cd09733bb23c362d",
+               "czce_px2409_historical_terms_v2"),
+    "PX2501": ("px2501-listing-through-20261202", "7d400e1cc164af99812bd83a8658018dca106087c27b0ad7847587b9bb3ac1c7",
+               "czce_px2501_historical_terms_v2"),
+    "PX2505": ("px2505-listing-through-20261202", "772df9b962097af5c68f40a3e6f1875741ff67367ad05d4fba4958e4c4e619e3",
+               "czce_px2505_historical_terms_v2"),
+    "PX2509": ("px2509-listing-through-20261202", "71df121b8036e73bfa5b354fb5a29a673b0c5387a98210ab92644e44d8f438cb",
+               "czce_px2509_historical_terms_v2"),
+    "PX2511": ("px2511-listing-through-20261202", "c3983e64e5ad406fca3d983642af26c913b8681067ff13d4614a2ff625bc9e43",
+               "czce_px2511_historical_terms_v2"),
+    "PX2601": ("px2601-listing-through-20261202", "322d64fbcf931fdd779229ccc4cfc223bd4153a627c687abdf3c0c4b1948f8be",
+               "czce_px2601_historical_terms_v2"),
+    "PX2603": ("px2603-listing-through-20261202", "2c10dca7ea13980814cbed1c8a40859055cab1b8ef9cad0615266f4117473a0c",
+               "czce_px2603_historical_terms_v2"),
+    "PX2605": ("px2605-listing-through-20261202", "1bae77abac8175a8de58ec302cc550e7bf4918da247c311a7a54e59fae042175",
+               "czce_px2605_historical_terms_v2"),
+    "PX2607": ("px2607-listing-through-20261202", "67d2b92ed8a246ac8593f16cc31f005155fb1b1ab3bd97442fb4acb044d5374e",
+               "czce_px2607_historical_terms_v2"),
+    "PX2609": ("px2609-listing-through-20261202", "33271573d0033ab622b3e8d2b005c150deea6a4508d918a08b18b58f2ccbda4b",
+               "czce_px2609_historical_terms_v2"),
+    "PX2610": ("px2610-listing-through-20261202", "3c383c074483d6b90ea8b747e3d81b46e2466dc52b829cecad89830782a15242",
+               "czce_px2610_historical_terms_v2"),
+    "PX2611": ("px2611-listing-through-20261202", "4ba6efdca37b35875232d2fa8a686369a4416f2dd38acf1e7231de2acb13f5d8",
+               "czce_px2611_historical_terms_v2"),
+    "PX2612": ("px2612-listing-through-20261202", "077b5985e3b201705412317930a3e6ddd910ad4090f0fd5f3cc2f8a290051eba",
+               "czce_px2612_historical_terms_v2"),
+    "PX2701": ("px2701-listing-through-20261202", "086198b27d1fc3f6f577e92299932a0e01dbf21d296b7706ea047fa00d2879ab",
+               "czce_px2701_historical_terms_v2"),
+    "SH2405": ("sh2405-listing-through-20261202", "e77993de5f93a501456bb5ddb7a2b8995a5b94b62e50333c291190432b74a783",
+               "czce_sh2405_historical_terms_v2"),
+    "SH2409": ("sh2409-listing-through-20261202", "fe74a3897acf21c8638729d388da23bda20845661055ee5a28d2737bfd98793a",
+               "czce_sh2409_historical_terms_v2"),
+    "SH2501": ("sh2501-listing-through-20261202", "57fdcd6ab0cfd2d625149d93253255f08e9b319e4c1bcb715a3f4a4c9f55aadb",
+               "czce_sh2501_historical_terms_v2"),
+    "SH2505": ("sh2505-listing-through-20261202", "5ab4c87d97b5bb948953e8a02dd4eb62f940be92eb0d4a3862ff8c694389bc7b",
+               "czce_sh2505_historical_terms_v2"),
+    "SH2509": ("sh2509-listing-through-20261202", "69d10d7c29bcfa7ef0d4aec3a97512c2e6315e2dfd1e1ef7ab332074e3164f0b",
+               "czce_sh2509_historical_terms_v2"),
+    "SH2601": ("sh2601-listing-through-20261202", "1d339cfa14d20e51c3731fb13b543c324a886e740a6200f6bb4f097a936fedb9",
+               "czce_sh2601_historical_terms_v2"),
+    "SH2603": ("sh2603-listing-through-20261202", "388aae934a92ec16600560740a0372004b6ee60c3dd6ee3e314386a7aff81bcb",
+               "czce_sh2603_historical_terms_v2"),
+    "SH2605": ("sh2605-listing-through-20261202", "8fda7f5d291ff650acf480d8ed02cea392340dbea04a7cb3ec16e57b955bf377",
+               "czce_sh2605_historical_terms_v2"),
+    "SH2607": ("sh2607-listing-through-20261202", "a61b262cb7e4af1e319b69d6f8ad1f71488dd342a2e77a880c56fb3f568c032b",
+               "czce_sh2607_historical_terms_v2"),
+    "SH2609": ("sh2609-listing-through-20261202", "b80007f4ae3a2ab8a4153e6c7a6c445ad6ffa7d49b53df768a8ed8246c218928",
+               "czce_sh2609_historical_terms_v2"),
+    "SH2611": ("sh2611-listing-through-20261202", "bdbae5288a73597c071877c68f797557ac59274bfc5b6983fdc58f7e7cc006b3",
+               "czce_sh2611_historical_terms_v2"),
+    "SH2701": ("sh2701-listing-through-20261202", "001ebbb457767481c860f9f8fcd26fc00e6298503fde83ee7e3ccc1392bf2e3f",
+               "czce_sh2701_historical_terms_v2"),
     "LH2303": ("lh2303-2023-2026-timeline", "ad9bd366ddecc57b84b85b080eb174ed4072eda6690dc6dfe3f9760fcd404608",
                "dce_lh2303_2023_2026_dated_terms_v1"),
     "LH2305": ("lh2305-2023-2026-timeline", "1aaa56a89223cae885b628c93504905eebb8c9376b644c3a0260bdb1dd46f9cb",
@@ -159,20 +268,12 @@ REVIEWED_COSTS = {
                "czce_sm2701_20261028_20261201_dated_terms_v1"),
     "SR2701": ("sr2701-20261102-20261201", "1aab55f40fd47206170814e56a6b5ccb34d86e941348d0bd98b732ffe25bec5a",
                "czce_sr2701_20261102_20261201_dated_terms_v1"),
-    "SH2601": ("sh2601-20251013-20251111", "baa7bdbcfce6e98a7a57f9d35a1c411630fe179a7be081b60b4b73cee64c940b",
-               "czce_sh2601_20251013_20251111_dated_terms_v1"),
     "AP2701": ("ap2701-20261016-20261123", "4dd163806943f84d386aacfbf708327a3d9d214e45990fd486334066a773b67b",
                "czce_ap2701_20261016_20261123_dated_terms_v1"),
     "PF2701": ("pf2701-20261016-20261201", "48f6bcf7b08190a813201b3261a8a8e61b7797fe9e5bfe61a9597a45473d6918",
                "czce_pf2701_20261016_20261201_dated_terms_v1"),
     "PK2703": ("pk2703-20261016-20261201", "6054115b12f1489052515d3e57eba30ec089b3650dc6d204e331d8f739657a18",
                "czce_pk2703_20261016_20261201_dated_terms_v1"),
-    "PL2701": ("pl2701-20261016-20261201", "328eb9ca6171a2e6c5e2dc0bf6e6c31ff704b679b640715ed44d49f568508997",
-               "czce_pl2701_20261016_20261201_dated_terms_v1"),
-    "PR2701": ("pr2701-20261016-20261201", "511b0af23d64d9e5c1debdb671870d48e772738860abbfc3df22f4f58e027840",
-               "czce_pr2701_20261016_20261201_dated_terms_v1"),
-    "PX2701": ("px2701-20261016-20261201", "ba58c1c4f9fb3f90f332ed89d2ab08d027e22d0ba3be63b130dacb8997b3ad82",
-               "czce_px2701_20261016_20261201_dated_terms_v1"),
     "SF2701": ("sf2701-20261016-20261201", "1ef4ea36cb0831ad1afce0a8b91232cfe2b170652e6c7a16cbc8b3efed2f715b",
                "czce_sf2701_20261016_20261201_dated_terms_v1"),
     "CJ2409": ("cj2409-20240619-20240725", "2fe80792e05241db782b5dc63fff1dfed5999a01f8ca94de2be9e5dde16df4fd",
@@ -206,7 +307,7 @@ ADJACENT_EFFECTIVE_EVIDENCE = (
     "https://www.shfe.com.cn/publicnotice/notice/202602/t20260203_830354.html",
     "https://www.shfe.com.cn/publicnotice/notice/202602/t20260209_830421.html",
 )
-MAX_PROFILE_BYTES = 64 * 1024
+MAX_PROFILE_BYTES = 128 * 1024
 # SHFE applies the 10th-trading-day requirement at the preceding settlement.
 # These boundaries apply to the audited FU2603 window, including clipped Runs.
 MARGIN_CHANGES_AT_SETTLEMENT = {date(2026, 1, 15): date(2026, 1, 16)}
@@ -302,7 +403,9 @@ def _verify_order_budgets(
     if isinstance(published_limit, dict):
         published_limit = published_limit[contract]
     if published_limit is None:
-        _verify_czce_no_published_limit(contract, dated_rows, czce_daily_limit_evidence)
+        _verify_czce_daily_limits(
+            contract, dated_rows, czce_daily_limit_evidence, max_open_lots, minimum_market_bounds,
+        )
     else:
         daily_limit = Decimal(str(published_limit))
         for day, row in dated_rows.items():
@@ -324,24 +427,42 @@ def _verify_order_budgets(
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
 
 
-def _verify_czce_no_published_limit(contract: str, dated_rows: dict[date, dict], evidence: dict | None) -> None:
-    # This evidence is shipped only in a pinned reviewed cost package. Empty
-    # provider values alone do not establish the exchange's rule.
+def _verify_czce_daily_limits(
+    contract: str, dated_rows: dict[date, dict], evidence: dict | None, max_open_lots: int,
+    minimum_market_bounds: dict[date, tuple[int, int, int]] | None,
+) -> None:
+    # Only pinned exchange tables can establish a dated cap or its absence.
     if (
-        not evidence or evidence.get("source") != CZCE_NO_PUBLISHED_DAILY_LIMIT
+        not evidence or evidence.get("source") not in {CZCE_NO_PUBLISHED_DAILY_LIMIT, CZCE_DATED_DAILY_LIMIT}
         or evidence.get("physical_contract") != contract
     ):
         raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
     witnesses = evidence.get("trading_days", {})
     for day, row in dated_rows.items():
         proof = witnesses.get(day.isoformat(), {})
+        cleared = proof.get("clearing_limit")
         if (
-            row["max_order_quantity"] is not None
-            or proof.get("exchange_contract") != contract[:-4] + contract[-3:]
-            or proof.get("clearing_limit") != "" or proof.get("reference_limit") != ""
+            proof.get("exchange_contract") != contract[:-4] + contract[-3:]
+            or not isinstance(cleared, str) or cleared != proof.get("reference_limit")
             or not all(_SHA256.fullmatch(str(proof.get(key))) for key in ("clearing_sha256", "reference_sha256"))
         ):
             raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        if cleared == "":
+            if row["max_order_quantity"] is not None:
+                raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+            continue
+        if (
+            evidence["source"] != CZCE_DATED_DAILY_LIMIT
+            or not re.fullmatch(r"[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+", cleared)
+            or row["max_order_quantity"] is None
+        ):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        limit = int(cleared.replace(",", ""))
+        if Decimal(row["max_order_quantity"]) != limit:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        size = minimum_market_bounds[day][0] if minimum_market_bounds else 1
+        if limit < max_open_lots * size:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
 
 
 @dataclass(frozen=True, slots=True)
