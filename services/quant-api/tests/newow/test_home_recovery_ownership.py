@@ -92,3 +92,32 @@ time.sleep(20)
             parent.stdout.close()
         if pid:
             subprocess.run(['/bin/ps', '-p', str(pid), '-o', 'stat='], capture_output=True, timeout=1)
+
+
+def test_formal_home_receipt_does_not_replace_quote_coverage(monkeypatch):
+    from datetime import UTC, date, datetime
+
+    from app.market_data import market_archive
+    from app.market_data.market_home_overview import MarketHomeOverviewError
+    from app.market_data.newow.home_projection_composition import formal_home_receipt, verify_formal_overview
+    from app.market_data.operational_universe import load_operational_products
+
+    products = load_operational_products()
+    day = date(2026, 12, 4)
+    receipt = market_archive.MarketArchiveReceipt(
+        'receipt', day, datetime(2026, 12, 4, 10, tzinfo=UTC),
+        {product: 'revision' for product in products},
+    )
+    monkeypatch.setattr(market_archive, 'formal_archive_root', lambda: None)
+    monkeypatch.setattr(market_archive, 'current_retained_receipt', lambda *_, **__: receipt)
+    assert formal_home_receipt(products) == receipt
+    assert formal_home_receipt(products[:-1]) is None
+    overview = dict(status='ready', target_as_of=day, data_as_of=day,
+                    active_count=len(products), participant_count=len(products))
+    items = [SimpleNamespace(symbol=product) for product in products]
+    verify_formal_overview(SimpleNamespace(**overview, items=items), receipt=receipt, products=products)
+    with pytest.raises(MarketHomeOverviewError, match='MARKET_HOME_ARCHIVE_COVERAGE_INCOMPLETE'):
+        verify_formal_overview(SimpleNamespace(**overview, items=items[:-2]), receipt=receipt, products=products)
+    with pytest.raises(MarketHomeOverviewError, match='MARKET_HOME_ARCHIVE_DAY_MISMATCH'):
+        verify_formal_overview(SimpleNamespace(**{**overview, 'target_as_of': date(2026, 12, 7)}, items=items),
+                               receipt=receipt, products=products)

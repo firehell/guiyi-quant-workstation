@@ -183,6 +183,8 @@ class HomeProjection:
         self.store, self.products = store, tuple(products)
         self.versions, self.compute = versions, compute
         self.overview = overview
+        self.overview_source = None
+        self.verify_overview = None
         self.enforce_overview_scope = enforce_overview_scope
         self.now = now or (lambda: datetime.now(UTC))
         self.source_scope = None
@@ -248,20 +250,39 @@ class HomeProjection:
                 'items': output, 'overview': overview,
                 'overview_status': 'failed' if data.get('overview_failed') else 'ready' if overview is not None and bool(versions) and data.get('overview_versions') == versions else 'missing' if overview is None else 'stale'}
 
+    def overview_ready(self, data, versions):
+        overview = data.get('overview')
+        if (overview is None or overview.get('participant_count') == 0
+                or data.get('overview_failed') or data.get('overview_versions') != versions):
+            return False
+        if self.verify_overview is not None:
+            try:
+                receipt = self.overview_source()
+                self.verify_overview(overview, receipt)
+                if data.get('overview_archive') != receipt.identity:
+                    return False
+            except (ValueError, OSError, RuntimeError):
+                return False
+        return True
+
     def _refresh_overview(self, data):
         if self.overview is None:
             return
         versions = self.versions()
         previous = data.get('overview')
-        if (not data.get('overview_failed') and previous is not None
-                and previous.get('participant_count') != 0 and data.get('overview_versions') == versions):
+        if self.overview_ready(data, versions):
             return
         try:
             if not versions:
                 raise ProjectionError()
+            source = self.overview_source() if self.overview_source is not None else None
             value = self.overview()
             if self.versions() != versions:
                 raise ProjectionError()
+            if self.verify_overview is not None:
+                self.verify_overview(value, source)
+                if self.overview_source() != source:
+                    raise ProjectionError()
             if value.get('participant_count') == 0:
                 # The session can close before today's Canonical D1 is published.
                 # Keep the last populated snapshot until the next source revision.
@@ -270,6 +291,8 @@ class HomeProjection:
                 data['overview_failed'] = True
             else:
                 data['overview'], data['overview_versions'] = value, versions
+                if source is not None:
+                    data['overview_archive'] = source.identity
                 data.pop('overview_failed', None)
         except Exception as exc:
             _log_period_failure('overview', 'overview', 'compute_overview', 'HOME_OVERVIEW_BUILD_FAILED', exc)

@@ -545,6 +545,16 @@ selective发布明确要求 `COHORT_REQUIRED`，避免候选Disabled/marker不�
 正式默认 `guiyi home build` 只读回已启用所有者状态，独立开发构建请显式选择Canonical外JSON输出。
 停用不删除 `.derived/newow-home.json` 或 `.work.json`，失败/中断与历史截止仍需如实展示。
 
+正式 Tick 的首页任务从包含正式概览生成能力的精确应用发布树启用。该入口适用于已禁用、未加载、无 owner 且已有可核验
+launchd 配置的单一 `home-projection`。目标发布须与所有启用服务的运行合同一致，保持其他服务的版本、绑定和进程。
+它沿用现役 `market-tick.env`，只更新首页任务的 launchd 配置和绑定，保留启用前快照及结果。
+
+从目标发布树运行 `services/quant-api/.venv/bin/python -I -B -m app.runtime_formal_home_activation plan --tag <annotated-tag> --commit <peeled-commit>`。
+将计划输出保存为权限 0600 的私有文件。用同一入口的 `apply --plan <absolute-plan>` 生效，计划有效 15 分钟。
+`rollback --plan <absolute-plan>` 只恢复处于 `prepared` 且尚未请求启动的计划。启动结果不明时保留记录，
+先只读核对绑定、launchd 和 owner，禁止重复启动。启用后的业务验收用正式首页接口核对 HTTP 200、
+`projection_status=ready` 及现行完整品种范围。
+
 ### 牛哇旧观察区间退役（11/19 owner选择）
 
 `scripts/reference_interval_retirement.py --phase execute --exact-root <现役exact发布树> --exact-commit <commit> --inventory <已批准triage.json> --plan <新私有plan.json> --attempt <新私有attempt目录>`
