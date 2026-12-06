@@ -1,4 +1,4 @@
-"""Native one-lot execution for an admitted physical contract."""
+"""Native execution for an admitted physical contract."""
 from __future__ import annotations
 
 from collections import deque
@@ -40,7 +40,7 @@ from .native_signal_bars import (
     published_schedule,
 )
 from .native_strategy import strategy_for
-from .plus_costs import DatedCostDataSource, DatedCosts
+from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
 from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, finite, local, native_trading_hours, preflight
 from .plus_reconcile import (
     ACCOUNT_BINARY_TOLERANCE,
@@ -435,7 +435,8 @@ class NativeRun(CheckedRun):
             "physical_contract": self.contract, "contract_expiry": self.expiry.isoformat(),
             "tick_size": text(execution_tick(self.config.product, self.execution_days[0])),
             "contract_multiplier": self.multiplier, **tick_identity(self.config.product, self.execution_days[-1]),
-            "source_instrument": spec.exchange, "execution_policy_version": EXECUTION_POLICY_VERSION,
+            "source_instrument": spec.exchange,
+            "execution_policy_version": MINIMUM_SIZE_EXECUTION_POLICY if self.config.minimum_order_size else EXECUTION_POLICY_VERSION,
             "roll_policy_version": ROLL_POLICY_VERSION, "money_policy": MONEY_POLICY,
             "availability_policy": availability_policy(self.config.signal_frequency),
             "execution_delay_minutes": self.config.execution_delay_minutes,
@@ -443,6 +444,8 @@ class NativeRun(CheckedRun):
                 name: text(value) if isinstance(value, Decimal) else value for name, value in rates.items()
             } for day, rates in self.rates.items()},
         })
+        if self.config.minimum_order_size:
+            snapshot["order_size_policy"] = MINIMUM_SIZE_EXECUTION_POLICY
         if self.publication_signals:
             snapshot.update(signal_publications_sha256=digest((self.config.signal_publications,)),
                             signal_execution_policy=PUBLISHED_EXECUTION_POLICY,
@@ -579,24 +582,35 @@ class NativeRun(CheckedRun):
 
         arguments = {}
         freeze_price = reference
+        day = self.env.trading_dt.date()
+        buying = action is ActionKind.BUILD
+        quantity = 1 if buying else self.witness.open_fill["quantity"]
+        if self.config.minimum_order_size and not self.ec_limit_orders:
+            buy_minimum, sell_minimum, maximum = self.costs.minimum_market_bounds[day]
+            if buying:
+                quantity = buy_minimum
+            elif not sell_minimum <= quantity <= maximum:
+                attempt["reason"] = "DATED_CLOSE_ORDER_QUANTITY_LIMIT"
+                return
+        attempt["order_quantity"] = quantity
         if self.ec_limit_orders:
             from rqalpha.model.order import LimitOrder
 
-            day = self.env.trading_dt.date()
             facts = self.packet.days[day]
             freeze_price = ec_limit_price(day, facts, buy=action is ActionKind.BUILD)
             arguments["style"] = LimitOrder(float(freeze_price))
             raw_money(ZERO, self.account.frozen_cash, account=True)
         with self.board.freeze(self.contract, reference):
-            if action is ActionKind.BUILD:
-                order = api.buy_open(self.contract, 1, **arguments)
+            if buying:
+                order = api.buy_open(self.contract, quantity, **arguments)
             else:
                 position, = (p for p in self.account.get_positions() if p.quantity)
-                order = api.sell_close(self.contract, 1, close_today=position.today_quantity == 1, **arguments)
+                order = api.sell_close(self.contract, quantity, close_today=position.today_quantity == quantity, **arguments)
         if not order:
             attempt["reason"] = "NATIVE_ORDER_REJECTED"
             return
-        if isinstance(order, list) or local(order.datetime) != opening or order.order_book_id != self.contract:
+        if (isinstance(order, list) or local(order.datetime) != opening or order.order_book_id != self.contract
+                or order.quantity != quantity):
             raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
         attempt.update(native_order_id=str(order.order_id), native_order_at=local(order.datetime).isoformat(),
                        native_order_trading_at=local(order.trading_datetime).isoformat(),
@@ -608,7 +622,7 @@ class NativeRun(CheckedRun):
             if not order.is_final():
                 reserve = finite(order.estimated_transaction_cost)
                 if action is ActionKind.BUILD:
-                    reserve += freeze_price * self.multiplier * self.rates[day]["margin"]
+                    reserve += freeze_price * self.multiplier * quantity * self.rates[day]["margin"]
             attempt.update(order_type=order.type.name, order_limit_price=text(freeze_price),
                            native_order_status=order.status.name,
                            native_frozen_cash_after_submit=raw_money(reserve, self.account.frozen_cash, account=True))
@@ -640,6 +654,8 @@ class NativeRun(CheckedRun):
             execution_tick(self.config.product, candidate.session.day), self.config.slippage_ticks,
             buying=attempt["action"] == ActionKind.BUILD.value,
         )
+        if self.config.minimum_order_size and candidate.volume < order.quantity and reason is None:
+            reason = "INSUFFICIENT_VOLUME_FOR_FULL_ORDER"
         if reason and not order.is_final():
             self.cancel_candidate(order, attempt)
             attempt["candidate_guard"] = reason
@@ -656,16 +672,17 @@ class NativeRun(CheckedRun):
         native_trading = local(trade.trading_datetime)
         candidate = self.packet.minutes.get(stamp)
         prior = self.witness.open_fill
+        quantity = order.quantity
         effect = "OPEN" if attempt["action"] == "BUILD" else (
             "CLOSE_TODAY" if prior is not None and prior["day"] == native_trading.date() else "CLOSE"
         )
         if (
             trade.order_id != order.order_id or trade.order_book_id != self.contract
-            or trade.last_quantity != 1 or trade.position_direction.name != "LONG"
+            or trade.last_quantity != quantity or trade.position_direction.name != "LONG"
             or trade.position_effect.name != effect or trade.side.name != ("BUY" if effect == "OPEN" else "SELL")
             or stamp != modeled + MINUTE or candidate is None or candidate.session.day != native_trading.date()
             or native_trading.date().isoformat() != attempt.get("execution_trading_day", attempt["trading_day"])
-            or (effect != "OPEN" and trade.close_today_amount != int(effect == "CLOSE_TODAY"))
+            or (effect != "OPEN" and trade.close_today_amount != quantity * int(effect == "CLOSE_TODAY"))
         ):
             raise BacktestError("PLUS_NATIVE_TRADE_IDENTITY_OR_TIME_MISMATCH")
         price, fee = trade_amounts(
@@ -674,9 +691,10 @@ class NativeRun(CheckedRun):
             slippage=self.config.slippage_ticks,
             commission_multiplier=self.config.commission_multiplier,
         )
+        fee *= quantity
         row = {
             "signal_id": attempt["signal_id"], "contract": self.contract, "position_effect": effect,
-            "side": trade.side.name, "quantity": 1, "direction": "LONG", "modeled_fill_at": modeled.isoformat(),
+            "side": trade.side.name, "quantity": quantity, "direction": "LONG", "modeled_fill_at": modeled.isoformat(),
             "native_fill_at": stamp.isoformat(), "native_fill_trading_at": native_trading.isoformat(),
             "native_order_at": attempt["native_order_at"], "native_order_id": str(order.order_id),
             "native_trade_id": str(trade.exec_id), "trading_day": candidate.session.day.isoformat(),
@@ -829,7 +847,7 @@ class NativeRun(CheckedRun):
                 raise BacktestError("PLUS_NATIVE_ANALYSER_TRACE_MISMATCH")
         for (_, row), fill in zip(analysis["trades"].iterrows(), self.fills, strict=True):
             if (str(row["exec_id"]), str(row["order_id"]), row["order_book_id"], int(row["last_quantity"])) != (
-                fill["native_trade_id"], fill["native_order_id"], self.contract, 1,
+                fill["native_trade_id"], fill["native_order_id"], self.contract, fill["quantity"],
             ):
                 raise BacktestError("PLUS_NATIVE_ANALYSER_TRACE_MISMATCH")
         native_summary = {
@@ -886,15 +904,17 @@ class NativeRun(CheckedRun):
 def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | None,
             admit: Callable[[dict], None], *, cost_profile: Path | None = None,
             source: dict | None = None, checkpoint_out: Callable[[dict], None] | None = None,
-            signal_publications: tuple[dict, ...] = (), signal_through: date | None = None) -> dict:
+            signal_publications: tuple[dict, ...] = (), signal_through: date | None = None,
+            sessions: dict | None = None) -> dict:
     """Authorize, freeze local inputs, and execute through the pinned Plus engine."""
     strategy = strategy_for(config["strategy_id"])
     if config["formula_version"] != strategy.formula_version or config["profile_id"] != strategy.profile_id:
         raise BacktestError("STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
     native = replace(NativeConfig.from_effective(config), signal_publications=tuple(signal_publications))
-    packet = preflight(native, bundle)
+    packet = preflight(native, bundle, sessions=sessions)
     costs = DatedCosts.load(
         cost_profile, native.contract, execution_days(native, packet), signal_frequency=native.signal_frequency,
+        minimum_order_size=native.minimum_order_size,
     )
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision

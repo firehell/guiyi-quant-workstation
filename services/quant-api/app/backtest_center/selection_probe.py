@@ -67,7 +67,7 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
     cost_path = Path(payload["costs"]) if payload["costs"] else None
     cost_days = ()
     try:
-        packet = preflight(config, bundle)
+        packet = preflight(config, bundle, sessions=payload["sessions"])
         actual = {}
         for window in packet.sessions:
             actual.setdefault(window.day.isoformat(), []).append(
@@ -85,7 +85,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
                 activation_start=next(day for day in packet.days if day >= config.start),
             )
         cost_days = execution_days(config, packet)
-        costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency)
+        costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency,
+                                minimum_order_size=config.minimum_order_size)
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
@@ -102,7 +103,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
         }:
             for day in cost_days:
                 try:
-                    DatedCosts.load(cost_path, config.contract, (day,), signal_frequency=config.signal_frequency)
+                    DatedCosts.load(cost_path, config.contract, (day,), signal_frequency=config.signal_frequency,
+                                    minimum_order_size=config.minimum_order_size)
                 except BacktestError as error:
                     if error.code == exc.code:
                         result["trading_day"] = day.isoformat()

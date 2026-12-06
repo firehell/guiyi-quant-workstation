@@ -322,9 +322,9 @@ def test_czce_no_published_limit_requires_both_exchange_sources_for_every_day():
     ("AP2701", date(2026, 11, 23), "5.0", "10.0", "0.09"),
     ("PF2701", date(2026, 12, 1), "2.0", "0.0", "0.07"),
     ("PK2703", date(2026, 12, 1), "2.0", "2.0", "0.07"),
-    ("PL2701", date(2026, 12, 1), "3.0", "0.0", "0.07"),
-    ("PR2701", date(2026, 12, 1), "0.00005", "0.0", "0.07"),
-    ("PX2701", date(2026, 12, 1), "0.0001", "0.0", "0.10"),
+    ("PL2701", date(2026, 12, 2), "3.0", "0.0", "0.07"),
+    ("PR2701", date(2026, 12, 2), "0.00005", "0.0", "0.07"),
+    ("PX2701", date(2026, 12, 2), "0.0001", "0.0", "0.10"),
     ("SF2701", date(2026, 12, 1), "2.0", "0.0", "0.07"),
 ])
 def test_reviewed_czce_contracts_preserve_uncapped_exchange_rows_and_dated_terms(
@@ -492,9 +492,11 @@ def test_caustic_soda_keeps_the_historical_close_today_exemption_and_market_orde
     assert row["open_commission"] == row["close_commission"] == "0.0001"
     assert row["close_commission_today"] == "0.0"
     assert row["exchange_market_order_max_quantity"] == "200"
-    assert row["max_order_quantity"] == "10000.0"
+    assert Decimal(row["max_order_quantity"]) == 10000
+    later = plus_costs.DatedCosts.load(None, "SH2601", (date(2025, 12, 11),))
+    assert Decimal(later.rows[date(2025, 12, 11)]["max_order_quantity"]) == 10000
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
-        plus_costs.DatedCosts.load(None, "SH2601", (date(2025, 11, 12),))
+        plus_costs.DatedCosts.load(None, "SH2601", (date(2025, 12, 12),))
 
 
 def test_historical_urea_costs_are_scoped_to_the_reviewed_main_contract_window():
@@ -559,3 +561,30 @@ def test_energy_exchange_container_terms_keep_distinct_close_today_fee():
     assert (row["open_commission"], row["close_commission"], row["close_commission_today"]) == (
         "0.0006", "0.0006", "0.0012",
     )
+
+
+def test_dated_opening_minimum_is_distinct_from_exchange_order_bounds():
+    day = date(2026, 12, 1)
+    costs = plus_costs.DatedCosts.load(None, "LC2605", (date(2025, 12, 24),), minimum_order_size=True)
+    assert costs.minimum_market_bounds[date(2025, 12, 24)][0] == 1
+    costs = plus_costs.DatedCosts.load(None, "AO2701", (day,), minimum_order_size=True)
+    row = costs.rows[day]
+    market_order = json.loads(costs.path.read_bytes())["evidence"]["shfe_market_order_quantity"]
+    assert plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5"}, market_order, "AO2701", day) == (5, 1, 60)
+    with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
+        plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5.5"}, market_order, "AO2701", day)
+
+
+def test_czce_paired_contract_day_caps_apply_to_dated_opening_size():
+    day = date(2026, 4, 3)
+    row = {"max_order_quantity": "50"}
+    proof = {"source": plus_costs.CZCE_DATED_DAILY_LIMIT, "physical_contract": "SH2605",
+             "trading_days": {day.isoformat(): {
+                 "exchange_contract": "SH605", "clearing_limit": "50", "reference_limit": "50",
+                 "clearing_sha256": "a" * 64, "reference_sha256": "b" * 64,
+             }}}
+    plus_costs._verify_czce_daily_limits("SH2605", {day: row}, proof, 12, {day: (4, 1, 200)})
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs._verify_czce_daily_limits("SH2605", {day: row}, proof, 13, {day: (4, 1, 200)})
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_UNVERIFIED"):
+        plus_costs._verify_czce_daily_limits("SH2605", {day: {"max_order_quantity": None}}, proof, 12, None)

@@ -102,9 +102,9 @@ class AccountWitness:
             self.settlement_basis = price
             return
         entry = self.open_fill
-        if entry is None:
+        if entry is None or entry["quantity"] != row["quantity"]:
             raise BacktestError("PLUS_NATIVE_UNMATCHED_EXIT")
-        gross = (price - entry["economic_price"]) * self.multiplier
+        gross = (price - entry["economic_price"]) * self.multiplier * entry["quantity"]
         costs = entry["economic_fee"] + fee
         self.cash_basis += gross
         self.trades.append({
@@ -125,17 +125,19 @@ class AccountWitness:
         position_witness = None
         if entry is not None:
             position, = positions
-            today = int(day == entry["day"])
+            quantity = entry["quantity"]
+            today = quantity if day == entry["day"] else 0
             if (
                 position.order_book_id != self.contract or position.direction.name != "LONG"
-                or position.quantity != 1 or position.today_quantity != today or position.old_quantity != 1 - today
+                or position.quantity != quantity or position.today_quantity != today
+                or position.old_quantity != quantity - today
             ):
                 raise BacktestError("PLUS_NATIVE_POSITION_RECONCILIATION_FAILED")
-            unrealized = (mark - entry["economic_price"]) * self.multiplier
+            unrealized = (mark - entry["economic_price"]) * self.multiplier * quantity
             margin_mark = carried_margin_mark if not settled and not today and carried_margin_mark is not None else mark
-            margin = margin_mark * self.multiplier * margin_rate
+            margin = margin_mark * self.multiplier * quantity * margin_rate
             basis = mark if settled else self.settlement_basis
-            position_pnl = (mark - basis) * self.multiplier
+            position_pnl = (mark - basis) * self.multiplier * quantity
             position_witness = {
                 "last_price": raw_money(mark, position.last_price),
                 "basis": raw_money(basis, position.avg_price),
@@ -157,7 +159,7 @@ class AccountWitness:
         if self.open_fill is None:
             return None
         entry = self.open_fill
-        model_pnl = money((mark - entry["economic_price"]) * self.multiplier)
+        model_pnl = money((mark - entry["economic_price"]) * self.multiplier * entry["quantity"])
         result = {
             **self._entry_fields(entry), "marked_at": at.isoformat(), "mark_price": text(mark),
             "status": "ROLLOVER_INTERRUPTED" if expired else "OPEN", "exit_at": None, "exit_price": None,
@@ -170,7 +172,7 @@ class AccountWitness:
         return {
             "trade_id": entry["native_trade_id"], "native_entry_id": entry["native_trade_id"],
             "entry_signal_id": entry["signal_id"], "contract": self.contract, "direction": "LONG",
-            "entry_at": entry["modeled_fill_at"], "entry_price": entry["price"], "quantity": 1,
+            "entry_at": entry["modeled_fill_at"], "entry_price": entry["price"], "quantity": entry["quantity"],
         }
 
 

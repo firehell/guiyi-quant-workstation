@@ -17,7 +17,7 @@ from .native_plus import AVAILABILITY, EXECUTION_POLICY_VERSION, ROLL_POLICY_VER
 from .native_plus import _bar_input, _input_identity, availability_policy, run_engine
 from .native_signal_bars import PUBLISHED_ACCOUNT_SCOPE, PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES, execution_days
 from .native_strategy import strategy_for
-from .plus_costs import DatedCosts
+from .plus_costs import DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
 from .rank1_replay import REPLAY_POLICY
@@ -187,9 +187,9 @@ class NativeRollover(CheckedRun):
         found = {}
         for ins in self.account.get_positions():
             if ins.quantity:
-                _require(ins.direction.name == "LONG" and ins.quantity == 1 and ins.order_book_id in self.terms,
+                _require(ins.direction.name == "LONG" and ins.quantity > 0 and ins.order_book_id in self.terms,
                          "ROLLOVER_UNEXPECTED_NATIVE_POSITION")
-                found[ins.order_book_id] = 1
+                found[ins.order_book_id] = ins.quantity
         _require(len(found) <= 1, "ROLLOVER_SIMULTANEOUS_PHYSICAL_POSITIONS")
         return found
 
@@ -216,7 +216,11 @@ class NativeRollover(CheckedRun):
             attempt["reason"] = "ROLLOVER_WAITING_FOR_FRESH_BUILD"
             return
         positions = self.positions()
-        _require(positions == ({} if action is ActionKind.BUILD else {leg.contract: 1}),
+        target_position = {}
+        if action is not ActionKind.BUILD:
+            _require(leg.witness.open_fill is not None, "ROLLOVER_ORDER_POSITION_UNVERIFIED")
+            target_position = {leg.contract: leg.witness.open_fill["quantity"]}
+        _require(positions == target_position,
                  "ROLLOVER_ORDER_POSITION_MISMATCH")
         attempt["positions_before"] = positions
         if not old_close:
@@ -237,7 +241,7 @@ class NativeRollover(CheckedRun):
                "signal_available_at": attempt["signal_available_at"], "positions_before": attempt["positions_before"],
                "order_reference_available_at": attempt.get("order_reference_available_at", attempt["signal_available_at"]),
                "order_reference_price": attempt["order_reference_price"]}
-        row["positions_after"] = {} if row["side"] == "SELL" else {leg.contract: 1}
+        row["positions_after"] = {} if row["side"] == "SELL" else {leg.contract: row["quantity"]}
         _require(self.positions() == row["positions_after"], "ROLLOVER_FILL_NATIVE_POSITION_MISMATCH")
         self.fills.append(row)
         if row["role"] == "ROLL_CLOSE_OLD":
@@ -258,8 +262,9 @@ class NativeRollover(CheckedRun):
                 leg.handle_bar(context, bars)
         if expected.index == self.active:
             return
-        _require(expected.index == self.active + 1 and self.positions() == {active.contract: 1}
-                 and active.witness.open_fill is not None, "ROLLOVER_HANDOFF_INVALID")
+        _require(expected.index == self.active + 1 and active.witness.open_fill is not None
+                 and self.positions() == {active.contract: active.witness.open_fill["quantity"]},
+                 "ROLLOVER_HANDOFF_INVALID")
         self._close_old(active, day, at)
 
     def _close_old(self, old, day, at):
@@ -435,7 +440,8 @@ class NativeRollover(CheckedRun):
 
 
 def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_profile: Path | None = None,
-            signal_publications: tuple[tuple[dict, ...], ...] = (), source=None, checkpoint_out=None):
+            signal_publications: tuple[tuple[dict, ...], ...] = (), source=None, checkpoint_out=None,
+            sessions: dict | None = None):
     strategy = strategy_for(config["strategy_id"])
     _require(config["formula_version"] == strategy.formula_version and config["profile_id"] == strategy.profile_id,
              "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
@@ -459,11 +465,17 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                  and leg.strategy_id == run_config.strategy_id and leg.signal_frequency == run_config.signal_frequency
                  and leg.start == date.fromisoformat(segment["start"])
                  and date.fromisoformat(segment["end"]) <= leg.end
-                 and leg.end == end,
+                 and leg.end == end and leg.minimum_order_size == run_config.minimum_order_size
+                 and leg.initial_capital == run_config.initial_capital,
                  "ROLLOVER_INPUT_CONTRACT_MISMATCH")
-        packet = preflight(leg, bundle)
+        leg_sessions = None if sessions is None else {
+            day: windows for day, windows in sessions.items()
+            if leg.warmup_start.isoformat() <= day <= leg.end.isoformat()
+        }
+        packet = preflight(leg, bundle, sessions=leg_sessions)
         cost_days = execution_days(leg, packet)
-        costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency)
+        costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency,
+                                minimum_order_size=leg.minimum_order_size)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -475,7 +487,8 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     _require(all(packet.dataset_revision == first.dataset_revision and packet.compatibility == first.compatibility
                  for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
     terms = {
-        code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency)
+        code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency,
+                              minimum_order_size=run_config.minimum_order_size)
         for code, days in days_by_contract.items()
     }
     snapshot = first.snapshot()
@@ -505,6 +518,9 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         snapshot["execution_policy_version"] = PUBLISHED_EXECUTION_POLICY if published else EXECUTION_POLICY_VERSION
         snapshot["roll_policy_version"] = ROLL_POLICY_VERSION
         snapshot.update(specs[0][2].snapshot())
+    if run_config.minimum_order_size:
+        snapshot.update(execution_policy_version=MINIMUM_SIZE_EXECUTION_POLICY,
+                        order_size_policy=MINIMUM_SIZE_EXECUTION_POLICY)
     if checkpointed:
         snapshot["continuation_policy"] = TIMELINE_VERSION
     run = NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit,

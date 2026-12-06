@@ -125,7 +125,7 @@ export interface RunInterruption {
   trading_day: string
   marked_at: string
   mark_price: string
-  quantity: 1
+  quantity: number
   direction: 'LONG'
   entry_at: string
   entry_price: string

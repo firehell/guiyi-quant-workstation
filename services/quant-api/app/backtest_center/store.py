@@ -20,6 +20,7 @@ from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .incremental import TIMELINE_VERSION
 from .plus_bundle_access import bundle_access
+from .plus_costs import MINIMUM_SIZE_EXECUTION_POLICY
 from .replay import chart_window, fill_roles, physical_scope, scoped_chart
 
 
@@ -179,6 +180,16 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                            for row in selection_proof.get("rank1_proof", ())}
         if len(switches) != len(segments) - 1:
             raise ValueError
+        dated_minimum = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
+
+        def rollover_quantity(fill):
+            if not dated_minimum:
+                return 1
+            quantity = fill["quantity"]
+            if type(quantity) is not int or quantity <= 0 or fill["direction"] != "LONG":
+                raise ValueError
+            return quantity
+
         linked_switch_fills = set()
         for i, (switch, old, new) in enumerate(zip(switches, segments[:-1], segments[1:], strict=True)):
             if (switch["old_contract"], switch["new_contract"], switch["trading_day"]) != (
@@ -196,7 +207,7 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
             elif (old_close["contract"] != old["contract"] or old_close["trading_day"] != new["start"]
                   or old_close["role"] != "ROLL_CLOSE_OLD" or old_close["side"] != "SELL"
                   or old_close["position_effect"] not in {"CLOSE", "CLOSE_TODAY"}
-                  or old_close["positions_before"] != {old["contract"]: 1} or old_close["positions_after"] != {}
+                  or old_close["positions_before"] != {old["contract"]: rollover_quantity(old_close)} or old_close["positions_after"] != {}
                   or not boundary < flat_at == _rollover_clock(old_close["native_fill_at"])):
                 raise ValueError
             if switch["outcome"] != ("REOPENED" if new_entry is not None else "FLAT"):
@@ -206,7 +217,7 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                 next_boundary = _rollover_clock(switches[i + 1]["switch_at"]) if i + 1 < len(switches) else None
                 if (new_entry["contract"] != new["contract"] or new_entry["role"] != "ROLL_OPEN_NEW"
                         or new_entry["side"] != "BUY" or new_entry["position_effect"] != "OPEN"
-                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: 1}
+                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: rollover_quantity(new_entry)}
                         or not new["start"] <= new_entry["trading_day"] <= new["end"]
                         or not flat_at < _rollover_clock(new_entry["signal_available_at"]) < entry_at
                         or next_boundary is not None and entry_at >= next_boundary):

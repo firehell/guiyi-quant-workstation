@@ -274,7 +274,7 @@ def test_p1_decimal_hand_pair_matches_research_cost_and_closed_equity():
     assert raw_money(open_fee, 1.2425000000000002)["hex"] == float(1.2425000000000002).hex()
     witness = AccountWitness(DEC("10000"), "FU2603", 10)
     base = {"signal_id": "one", "modeled_fill_at": clock(JAN5, 9, 6).isoformat(),
-            "native_trade_id": "1", "position_effect": "OPEN", "price": "2485"}
+            "native_trade_id": "1", "quantity": 1, "position_effect": "OPEN", "price": "2485"}
     witness.trade(base, JAN5, opening, open_fee)
     witness.trade({**base, "native_trade_id": "2", "signal_id": "two", "position_effect": "CLOSE_TODAY"},
                   JAN5, closing, close_fee)
@@ -304,7 +304,7 @@ def test_pre_settlement_marks_a_carried_position_at_the_last_native_minute():
     daily = Day(JAN6, DEC(2800), DEC(2300), DEC(2510), DEC(2485), DEC(2485), minute_close=DEC(2501))
     witness = AccountWitness(DEC(10000), "FU2603", 10)
     witness.trade({"signal_id": "open", "modeled_fill_at": clock(JAN5, 9, 6).isoformat(),
-                   "native_trade_id": "1", "position_effect": "OPEN", "price": "2500"}, JAN5, DEC(2500), DEC(0))
+                   "native_trade_id": "1", "quantity": 1, "position_effect": "OPEN", "price": "2500"}, JAN5, DEC(2500), DEC(0))
     witness.settlement_basis = DEC(2485)
     position = SimpleNamespace(quantity=1, order_book_id="FU2603", direction=SimpleNamespace(name="LONG"),
                                today_quantity=0, old_quantity=1, last_price=2501.0, avg_price=2485.0, equity=160.0)
@@ -328,7 +328,7 @@ def test_pre_settlement_marks_a_carried_position_at_the_last_native_minute():
 def test_cost_mismatch_and_at_expiry_mark_never_look_like_a_closed_trade():
     witness = AccountWitness(DEC("10000"), "FU2603", 10)
     entry = {"signal_id": "open", "modeled_fill_at": clock(JAN5, 9, 6).isoformat(),
-             "native_trade_id": "1", "position_effect": "OPEN", "price": "2485"}
+             "native_trade_id": "1", "quantity": 1, "position_effect": "OPEN", "price": "2485"}
     witness.trade(entry, JAN5, DEC(2485), DEC("1.2425"))
     terminal = witness.terminal(clock(JAN6, 15), DEC(2475), expired=True)
     assert (terminal["status"], terminal["exit_at"], terminal["unrealized_pnl"]) == (
@@ -367,7 +367,7 @@ def test_account_binary_tolerance_preserves_exact_fee_and_rejects_real_discrepan
     exact_cost = DEC("1.242500003")
     witness = AccountWitness(capital, "FU2603", 10)
     clock_at = clock(JAN5, 9, 31).isoformat()
-    base = {"signal_id": "one", "modeled_fill_at": clock_at, "native_trade_id": "1", "price": "2485"}
+    base = {"signal_id": "one", "modeled_fill_at": clock_at, "native_trade_id": "1", "quantity": 1, "price": "2485"}
     witness.trade({**base, "position_effect": "OPEN"}, JAN5, DEC(2485), exact_cost)
     witness.trade({**base, "position_effect": "CLOSE_TODAY"}, JAN5, DEC(2485), exact_cost)
     assert witness.cash_basis == capital - 2 * exact_cost
@@ -381,7 +381,7 @@ def test_account_binary_tolerance_preserves_exact_fee_and_rejects_real_discrepan
 
 def test_pinned_offline_future_info_requires_a_verified_dated_profile(monkeypatch):
     monkeypatch.setenv("RQSDK_LICENSE", "placeholder-not-a-license")
-    monkeypatch.setattr(native_plus, "preflight", lambda *_: SimpleNamespace(
+    monkeypatch.setattr(native_plus, "preflight", lambda *_, **_options: SimpleNamespace(
         days={JAN5: None},
     ))
     config = {
@@ -408,3 +408,73 @@ def test_native_ambient_decimal_precision_does_not_affect_settlement():
         assert money(amount) == amount
         assert run.checked(lambda: DEC(1000000000) + DEC("0.00012345"))() == DEC("1000000000.00012345")
         assert vendor_context.prec == 10
+
+
+def test_authoritative_input_sessions_skip_night_on_listing_day_only():
+    from app.backtest_center.plus_inputs import _input_sessions
+
+    previous = date(2025, 12, 31)
+    dates = ((JAN5, previous), (JAN6, JAN5))
+    day_only = _sessions(JAN5, previous, session_windows("LC2605"))
+    full_session = _sessions(JAN6, JAN5)
+    windows = {
+        day.isoformat(): [(window.start.isoformat(), window.end.isoformat()) for window in sessions]
+        for day, sessions in zip((JAN5, JAN6), (day_only, full_session), strict=True)
+    }
+    assert _input_sessions(config(), dates, windows) == {JAN5: day_only, JAN6: full_session}
+    with pytest.raises(BacktestError, match="BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH"):
+        _input_sessions(config(), dates, {JAN5.isoformat(): windows[JAN5.isoformat()]})
+
+
+def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypatch):
+    from contextlib import nullcontext
+    import sys
+
+    from app.backtest_center.plus_inputs import MINUTE
+
+    start = clock(JAN5, 9, 6)
+    session = Session(JAN5, clock(JAN5, 9), clock(JAN5, 10, 15))
+    facts = Day(JAN5, DEC(2800), DEC(2300), DEC(2490), DEC(2485), DEC(2485))
+    fills = {start + MINUTE: minute(session, start + MINUTE),
+             start + 3 * MINUTE: minute(session, start + 3 * MINUTE, price=DEC(2490))}
+    qty = 5
+    orders = []
+
+    def send(contract, size, **kwargs):
+        orders.append((size, kwargs))
+        return SimpleNamespace(datetime=start + (len(orders) - 1) * 2 * MINUTE, trading_datetime=start,
+                               order_book_id=contract, order_id=str(len(orders)), quantity=size, frozen_price=2485.0)
+
+    monkeypatch.setitem(sys.modules, "rqalpha", SimpleNamespace(api=SimpleNamespace(buy_open=send, sell_close=send)))
+    run = NativeRun.__new__(NativeRun)
+    run.config = replace(config(), minimum_order_size=True, initial_capital=DEC(1_000_000))
+    run.packet = SimpleNamespace(minutes=fills, days={JAN5: facts})
+    run.contract = "FU2603"
+    run.ec_limit_orders = False
+    run.costs = SimpleNamespace(minimum_market_bounds={JAN5: (qty, 1, 100)})
+    run.witness = AccountWitness(DEC(1_000_000), run.contract, 10)
+    run.board = SimpleNamespace(freeze=lambda *_: nullcontext())
+    position = SimpleNamespace(quantity=qty, today_quantity=qty)
+    run.env = SimpleNamespace(trading_dt=start, get_account=lambda _: SimpleNamespace(get_positions=lambda: [position]))
+    run.rates = {JAN5: {"scheme": "BY_VOLUME", "OPEN": DEC(2), "CLOSE_TODAY": DEC(3)}}
+    run.multiplier = 10
+    run.expiry = JAN6
+    run.fills, run.markers, run.fills_hash = [], [], "test"
+    payload = SimpleNamespace(bar=SimpleNamespace(bar=SimpleNamespace(close=DEC(2485), trading_day=JAN5)))
+    for i, action in enumerate((ActionKind.BUILD, ActionKind.CLEAR)):
+        submit_at = start + 2 * i * MINUTE
+        attempt = {"action": action.value, "signal_id": str(i), "trading_day": JAN5.isoformat()}
+        run.submit(action, payload, submit_at, attempt)
+        assert attempt["order_quantity"] == qty
+        stamp = submit_at + MINUTE
+        fee = 15.0 if i else 10.0
+        trade = SimpleNamespace(datetime=stamp, trading_datetime=stamp, exec_id=i, order_id=str(i + 1),
+                                order_book_id=run.contract, last_price=float(fills[stamp].open),
+                                last_quantity=qty, position_direction=SimpleNamespace(name="LONG"),
+                                position_effect=SimpleNamespace(name="CLOSE_TODAY" if i else "OPEN"),
+                                side=SimpleNamespace(name="SELL" if i else "BUY"),
+                                close_today_amount=qty if i else 0, transaction_cost=fee, commission=fee, tax=0.0)
+        run.fill(SimpleNamespace(trade=trade))
+    assert orders == [(qty, {}), (qty, {"close_today": True})]
+    assert [row["quantity"] for row in run.fills] == [qty, qty]
+    assert run.witness.trades[0]["net_pnl"] == "225.00000000"

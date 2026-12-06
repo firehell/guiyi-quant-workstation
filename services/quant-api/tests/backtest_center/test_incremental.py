@@ -18,7 +18,8 @@ NIGHT = datetime.fromisoformat("2026-01-09T21:00:00+08:00")
 
 
 def test_resume_requires_unchanged_market_costs_and_next_session():
-    costs = SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {"margin": "0.15"}})
+    costs = SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {"margin": "0.15"}},
+                            minimum_market_bounds={FIRST: (5, 1, 60)})
     packet = SimpleNamespace(
         days={FIRST: None, NEXT: None}, prefix_by_day={FIRST: "stable", NEXT: "extended"},
         sessions=[SimpleNamespace(day=NEXT, start=NIGHT)],
@@ -34,6 +35,10 @@ def test_resume_requires_unchanged_market_costs_and_next_session():
                    "report": {"native_settlements": [{"at": SETTLEMENT, "trading_day": FIRST.isoformat()}]}},
     }
     assert Continuation.verify(source, packet, costs, identity).through == FIRST
+    costs.minimum_market_bounds[FIRST] = (8, 1, 60)
+    with pytest.raises(BacktestError, match="BACKTEST_INCREMENTAL_PREFIX_CHANGED"):
+        Continuation.verify(source, packet, costs, identity)
+    costs.minimum_market_bounds[FIRST] = (5, 1, 60)
     packet.sessions.clear()
     with pytest.raises(BacktestError, match="BACKTEST_INCREMENTAL_NO_NEW_TRADING_DAY"):
         Continuation.verify(source, packet, costs, identity)
@@ -75,7 +80,8 @@ def test_timeline_accepts_new_leg_but_rejects_a_revised_existing_prefix():
                                packet=SimpleNamespace(days={FIRST: None, NEXT: None},
                                                       prefix_by_day={FIRST: "first", NEXT: "appended"},
                                                       sessions=[SimpleNamespace(day=NEXT, start=NIGHT)]),
-                               costs=SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {}}))
+                               costs=SimpleNamespace(rows={FIRST: {"fee": "1"}}, margin_at_settlement={FIRST: {}},
+                                                     minimum_market_bounds=None))
 
     old, new = leg(0, "FU2603", FIRST), leg(1, "FU2604", NEXT)
     rank1 = [{"trading_day": FIRST.isoformat(), "contract": old.contract},

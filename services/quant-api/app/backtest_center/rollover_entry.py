@@ -58,7 +58,7 @@ def main(scratch: Path, bundle: Path) -> None:
         continuation = scratch / "continuation.json"
         source = json.loads(continuation.read_text()) if continuation.is_file() else None
         result = execute(request["config"], request["run_id"], bundle, request["rollover"],
-                         request["rank1_proof"], admit, cost_profile=cost_profile,
+                         request["rank1_proof"], admit, cost_profile=cost_profile, sessions=request.get("sessions"),
                          signal_publications=tuple(request.get("signal_publications", ())), source=source,
                          checkpoint_out=lambda data: send("checkpoint.json", data))
         if snapshot is None:
