@@ -1,6 +1,7 @@
 """Real temporary stores with deterministic compute/clock seams; no database or sleeps."""
 from copy import deepcopy
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -260,3 +261,58 @@ def test_overview_only_waits_for_source_and_never_schedules_legacy_strategies(tm
     assert executor.calls == [('overview', 'overview')]
     assert home.read()['overview_status'] == 'ready'
     assert home.store.load()['items'] == {}
+
+
+def test_new_archive_receipt_reopens_blocked_overview_with_unchanged_catalog(tmp_path):
+    worker, home, executor, clock, versions = fixture(tmp_path, overview=True)
+    receipt = SimpleNamespace(identity='old-archive')
+    home.overview_source = lambda: receipt
+    home.verify_overview = lambda *_: None
+    view = ('overview', 'overview')
+    executor.failures[view] = HomeComputeError({
+        'category': 'data', 'code': 'MARKET_HOME_ARCHIVE_DAY_MISMATCH', 'stage': 'overview',
+    })
+
+    worker.tick(overview_only=True)
+    blocked = deepcopy(worker.work.state()['items']['overview'])
+    assert blocked['status'] == 'blocked'
+    clock.advance(61)
+    worker.tick(overview_only=True)
+    assert executor.calls == [view]
+
+    initial_versions = dict(versions)
+    receipt = SimpleNamespace(identity='new-archive')
+    executor.failures.clear()
+    worker.tick(overview_only=True)
+    reopened = worker.work.state()['items']['overview']
+    assert reopened['status'] == 'pending'
+    assert reopened['id'] != blocked['id']
+    assert reopened['target'] == blocked['target'] == initial_versions
+
+    clock.advance(61)
+    assert worker.tick(overview_only=True)['status'] == 'passed'
+    assert home.store.load()['overview_archive'] == receipt.identity
+    assert home.read()['overview_status'] == 'ready'
+    worker.tick(overview_only=True)
+    assert executor.calls == [view, view]
+
+
+def test_receipt_moving_during_compute_cannot_publish_under_previous_attempt(tmp_path):
+    worker, home, executor, clock, _ = fixture(tmp_path, overview=True)
+    receipt = SimpleNamespace(identity='first-archive')
+    home.overview_source = lambda: receipt
+    home.verify_overview = lambda *_: None
+
+    def advance_archive(*_):
+        nonlocal receipt
+        receipt = SimpleNamespace(identity='second-archive')
+
+    executor.hook = advance_archive
+    assert worker.tick(overview_only=True)['status'] == 'partial'
+    assert home.store.load().get('overview') is None
+    executor.hook = None
+    clock.advance(61)
+    worker.tick(overview_only=True)
+    clock.advance(61)
+    assert worker.tick(overview_only=True)['status'] == 'passed'
+    assert home.store.load()['overview_archive'] == receipt.identity

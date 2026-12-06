@@ -221,9 +221,11 @@ class HomeRecovery:
                 raise ProjectionError()
             if self.home.store.building():
                 return {'status': 'busy', 'computed': 0}
+            overview_source = self.home.overview_source
             try:
+                source = overview_source() if overview_source is not None else None
                 versions = self.home.versions()
-                healthy = self.dependency_probe()
+                healthy = self.dependency_probe() and (overview_source is None or source is not None)
             except Exception as exc:
                 probe(self.state, False, self.clock())
                 self.state['dependency_error'] = failure_detail(exc, stage='source_version')
@@ -242,9 +244,11 @@ class HomeRecovery:
                 job = reconcile(self.state, product, target, self.implementation,
                                 self._raw_ready(product, target, raw), self.clock())
                 jobs.append((product, job))
+            archive_identity = source.identity if source is not None else None
             if self.home.overview is not None:
                 job = reconcile(self.state, 'overview', versions, self.implementation,
-                                self._raw_ready('overview', versions, raw), self.clock())
+                                self._raw_ready('overview', versions, raw), self.clock(),
+                                archive_identity=archive_identity)
                 jobs.append(('overview', job))
             # First attempts on other products always precede retries.
             jobs.sort(key=lambda pair: (pair[1]['attempt'] > 0, pair[1].get('last_at', 0), pair[0] == 'overview'))
@@ -271,7 +275,8 @@ class HomeRecovery:
                 current_target = fresh if product == 'overview' else {p: fresh.get(f'{product}:{p}') for p in PERIODS}
                 if current_target != job['target']:
                     reconcile(self.state, product, current_target, self.implementation,
-                              self._raw_ready(product, current_target, raw), self.clock())
+                              self._raw_ready(product, current_target, raw), self.clock(),
+                              archive_identity=archive_identity if product == 'overview' else None)
                     self._save()
                     continue
                 previous = raw.get('items', {}).get(product, {})
@@ -308,7 +313,8 @@ class HomeRecovery:
                 def pinned_versions():
                     actual = old_versions()
                     target = actual if product == 'overview' else {p: actual.get(f'{product}:{p}') for p in PERIODS}
-                    if target != job['target']:
+                    receipt_changed = product == 'overview' and overview_source is not None and overview_source() != source
+                    if target != job['target'] or receipt_changed:
                         raise HomeComputeError({'category': 'source_changed', 'code': 'HOME_PROJECTION_SOURCE_CHANGED', 'stage': 'verify_source_version'})
                     return actual
                 try:
@@ -424,13 +430,7 @@ def run_home_recovery_forever(*, assert_owned=None, stop_requested=None, mark_re
 
     guard, ready = owner_heartbeat(assert_owned, mark_ready, stop_requested)
     home = build_home_projection()
-    dependency_probe = None
-    if formal_tick:
-        from .home_projection_composition import formal_home_receipt
-
-        dependency_probe = lambda: formal_home_receipt(home.products) is not None
-    worker = HomeRecovery(home, assert_owned=guard, stop_requested=stop_requested,
-                          dependency_probe=dependency_probe)
+    worker = HomeRecovery(home, assert_owned=guard, stop_requested=stop_requested)
     with worker.work.lock():
         worker.state = worker.work.state()
         worker._recover()
