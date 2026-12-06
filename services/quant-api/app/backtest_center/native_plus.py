@@ -21,6 +21,7 @@ from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
+from . import ao_listing
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
@@ -287,7 +288,7 @@ class NativeRun(CheckedRun):
         self.execution_identity = identity
         self.continuation = continuation
         self.ec_transition = None
-        self.ec_limit_orders = costs is not None and costs.order_policy in LIMIT_ORDER_POLICIES
+        self.limit_orders = costs is not None and costs.order_policy in (*LIMIT_ORDER_POLICIES, ao_listing.POLICY)
         opening_budget = costs.opening_budget if costs is not None else None
         self.gross_opening_budget = (opening_budget.days
                                      if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
@@ -606,7 +607,7 @@ class NativeRun(CheckedRun):
         day = self.env.trading_dt.date()
         buying = action is ActionKind.BUILD
         quantity = 1 if buying else self.witness.open_fill["quantity"]
-        if self.config.minimum_order_size and not self.ec_limit_orders:
+        if self.config.minimum_order_size and not self.limit_orders:
             buy_minimum, sell_minimum, maximum = self.costs.minimum_market_bounds[day]
             if buying:
                 quantity = buy_minimum
@@ -622,11 +623,13 @@ class NativeRun(CheckedRun):
             if limit is not None and opened + quantity > limit:
                 attempt["reason"] = "DATED_GROSS_DAILY_OPENING_LIMIT"
                 return
-        if self.ec_limit_orders:
+        if self.limit_orders:
             from rqalpha.model.order import LimitOrder
 
             facts = self.packet.days[day]
-            freeze_price = ec_limit_price(day, facts, buy=buying, policy=self.costs.order_policy)
+            policy = self.costs.order_policy
+            price_for_order = ao_listing.limit_price if policy == ao_listing.POLICY else ec_limit_price
+            freeze_price = price_for_order(day, facts, buy=buying, policy=policy)
             arguments["style"] = LimitOrder(float(freeze_price))
             raw_money(ZERO, self.account.frozen_cash, account=True)
         with self.board.freeze(self.contract, reference):
@@ -644,7 +647,7 @@ class NativeRun(CheckedRun):
         attempt.update(native_order_id=str(order.order_id), native_order_at=local(order.datetime).isoformat(),
                        native_order_trading_at=local(order.trading_datetime).isoformat(),
                        native_frozen_price=raw_money(freeze_price, order.frozen_price))
-        if self.ec_limit_orders:
+        if self.limit_orders:
             if order.type.name != "LIMIT" or Decimal(str(order.price)) != freeze_price:
                 raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
             reserve = ZERO
@@ -659,7 +662,7 @@ class NativeRun(CheckedRun):
 
     def cancel_candidate(self, order, attempt) -> None:
         self.env.broker.cancel_order(order)
-        if self.ec_limit_orders:
+        if self.limit_orders:
             if order.status.name != "CANCELLED":
                 raise BacktestError("PLUS_NATIVE_ORDER_CANCELLATION_UNVERIFIED")
             attempt.update(native_order_status=order.status.name,
@@ -741,7 +744,7 @@ class NativeRun(CheckedRun):
         self.fills_hash = strategy_input_fingerprint({"prior": self.fills_hash, "fill": row})
         self.account_as_of = stamp
         self.witness.trade(row, candidate.session.day, price, fee)
-        if self.ec_limit_orders:
+        if self.limit_orders:
             attempt.update(native_order_status=order.status.name,
                            native_frozen_cash_after_fill=raw_money(ZERO, self.account.frozen_cash, account=True))
         self.markers.append({"at": modeled.isoformat(), "kind": "ENTRY" if effect == "OPEN" else "EXIT",

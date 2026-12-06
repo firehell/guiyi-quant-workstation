@@ -101,3 +101,16 @@ def test_launch_order_uses_verified_day_limits_only_for_the_new_order_policy():
                         (date(2023, 8, 21), ec_transition.LAUNCH_POLICY)):
         with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
             ec_transition.limit_price(day, facts, buy=True, policy=policy)
+
+def test_ec2404_holiday_quote_facts_check_exchange_market_and_limit_reference():
+    day = date(2023, 9, 27)
+    facts = Day(day, D("873.6"), D("714.7"), D("750.7"), D("794.2"), D("753.4"))
+    evidence = ec_transition.load_launch_extension("EC2404", (day,))
+    assert len(evidence["days"]) == 52
+    assert ec_transition.project_day("EC2404", facts, launch_extension=evidence) == facts
+    with pytest.raises(ec_transition.TransitionBlocked, match="PLUS_EC2404_DATED_MARKET_FACTS_UNVERIFIED"):
+        ec_transition.project_day(
+            "EC2404", Day(day, D("873.7"), D("714.7"), D("750.7"), D("794.2"), D("753.4")),
+            launch_extension=evidence,
+        )
+    assert ec_transition.limit_price(day, facts, buy=True, policy=ec_transition.LAUNCH_EXTENSION_POLICY) == D("873.6")

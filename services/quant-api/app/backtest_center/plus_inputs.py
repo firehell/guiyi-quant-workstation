@@ -457,6 +457,10 @@ def preflight(config: NativeConfig, bundle: Path, *, sessions: dict | None = Non
             positions = {_day(row["date"]): i for i, row in enumerate(index)}
             if len(positions) != len(index) or list(positions) != sorted(positions):
                 raise BacktestError("PLUS_NATIVE_MINUTE_INDEX_INVALID")
+            launch_extension = (
+                ec_transition.load_launch_extension(config.contract, sessions_by_day)
+                if config.minimum_order_size else None
+            )
             for day, sessions in sessions_by_day.items():
                 if day not in daily_by_day:
                     raise BacktestError("PLUS_PHYSICAL_DAILY_FACTS_MISSING")
@@ -472,7 +476,7 @@ def preflight(config: NativeConfig, bundle: Path, *, sessions: dict | None = Non
                 delivery = confirmed_delivery_settlement(config.contract, day, daily_record, rows)
                 daily_fact = _cash_day(day, daily_record, delivery=delivery is not None)
                 if config.product == "ec":
-                    daily_fact = ec_transition.project_day(config.contract, daily_fact)
+                    daily_fact = ec_transition.project_day(config.contract, daily_fact, launch_extension=launch_extension)
                 if days and daily_fact.previous_settlement != days[next(reversed(days))].settlement:
                     raise BacktestError("PLUS_DAILY_SETTLEMENT_CHAIN_MISMATCH")
                 coverage = tuple((session, stamp) for session in sessions for stamp in session.minute_ends())
