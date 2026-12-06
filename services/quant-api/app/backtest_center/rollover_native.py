@@ -66,6 +66,9 @@ class _Leg(NativeRun):
     def submit(self, action, payload, opening, attempt):
         self.manager.submit_leg(self, action, payload, opening, attempt)
 
+    def opening_fill_prefix(self) -> list[dict]:
+        return self.manager.fills
+
     def warm_before(self, engine_start):
         if self.publication_signals:
             return
@@ -456,6 +459,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     if published:
         _require(len(signal_publications) == len(inputs), "PLUS_SIGNAL_PUBLICATION_EVIDENCE_MISSING")
     specs, days_by_contract, files = [], {}, {}
+    sessions_by_contract = {}
     for index, (segment, expected) in enumerate(zip(segments, inputs, strict=True)):
         leg = NativeConfig.from_effective(expected["config"])
         if published:
@@ -475,7 +479,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         packet = preflight(leg, bundle, sessions=leg_sessions)
         cost_days = execution_days(leg, packet)
         costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency,
-                                minimum_order_size=leg.minimum_order_size)
+                                minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -483,12 +487,14 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         files[f"{leg.contract}.dated_cost_profile.json"] = costs.artifact_sha256
         specs.append((leg, packet, costs))
         days_by_contract.setdefault(leg.contract, set()).update(cost_days)
+        sessions_by_contract.setdefault(leg.contract, set()).update(packet.sessions)
     first = specs[0][1]
     _require(all(packet.dataset_revision == first.dataset_revision and packet.compatibility == first.compatibility
                  for _, packet, _ in specs), "ROLLOVER_NATIVE_INPUT_IDENTITY_MISMATCH")
     terms = {
         code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency,
-                              minimum_order_size=run_config.minimum_order_size)
+                              minimum_order_size=run_config.minimum_order_size,
+                              verified_sessions=tuple(sessions_by_contract[code]))
         for code, days in days_by_contract.items()
     }
     snapshot = first.snapshot()
