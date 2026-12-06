@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import ec_transition
+from . import ao_listing, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
@@ -727,6 +727,16 @@ class DatedCosts:
                 order_policy=ec_transition.LAUNCH_POLICY,
                 order_policy_evidence_sha256=ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256,
             )
+        if historical and contract == ao_listing.CONTRACT and minimum_order_size:
+            evidence = ao_listing.check_order_terms(required, historical, signal_frequency, verified_sessions)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ao_listing.POLICY,
+                                    "order_sources": ao_listing.ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + evidence,
+                order_policy=ao_listing.POLICY,
+                order_policy_evidence_sha256=ao_listing.ORDER_EVIDENCE_SHA256,
+            )
         reviewed = _reviewed_terms(contract, minimum_order_size)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
@@ -892,6 +902,8 @@ class DatedCosts:
         return snapshot
 
     def verify_unchanged(self) -> None:
+        if self.order_policy == ao_listing.POLICY:
+            ao_listing.verify_unchanged()
         if self.historical_costs is not None:
             self.historical_costs.verify_unchanged()
             if self.order_terms_sha256 is None:
