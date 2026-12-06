@@ -129,8 +129,11 @@ async function mockMarketHomeApi(page, requests, currentOverview = overview(), c
     }
     if (url.pathname === '/api/v1/reference-trading/newow/messages') return route.fulfill({ json: { items: [], truncated: false } })
     if (new URL(page.url()).pathname === '/market/chart') return route.fallback()
-    if (url.pathname === '/api/v1/market/bars/page' && url.searchParams.get('frequency') === '1d'
-      && url.searchParams.get('series_kind') === 'contract' && url.searchParams.get('limit') === '32') return route.fallback()
+    // The overview's sparkline reads a bounded daily page for the displayed physical contract.
+    if (url.pathname === '/api/v1/market/bars/page'
+      && url.searchParams.get('series_kind') === 'contract' && url.searchParams.has('contract')
+      && url.searchParams.get('frequency') === '1d' && url.searchParams.get('limit') === '32'
+      && !url.searchParams.has('before')) return route.fallback()
     const allowed = new Set(['/api/v1/market/product-directory', '/api/v1/market/research/home-overview', '/api/runtime/health', '/api/market/messages'])
     if (route.request().method() !== 'GET' || !allowed.has(url.pathname)) {
       requests.unexpected.push(`${route.request().method()} ${url.pathname}`)
@@ -579,7 +582,11 @@ test('header product search opens the safe default Newow route', async ({ page }
   const requests = []
   await mockMarketHomeApi(page, requests, overview())
   await page.goto('/market')
-  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
+  await expect(page.getByRole('heading', { name: '行情总览' })).toBeVisible()
+  const quotes = page.getByRole('table')
+  await expect(quotes.getByRole('cell', { name: 'AG2601', exact: true })).toBeVisible()
+  await expect(quotes.getByRole('cell', { name: 'JM2601', exact: true })).toBeVisible()
+  const search = page.getByRole('group', { name: '页面工具' }).getByRole('combobox', { name: '搜索品种' })
   await search.fill('白银')
   await page.getByRole('option', { name: /白银.*AG/ }).click()
   await expect(page).toHaveURL(/\/market\/chart\?/)
@@ -587,6 +594,7 @@ test('header product search opens the safe default Newow route', async ({ page }
   expect(url.pathname).toBe('/market/chart')
   expect(url.searchParams.get('view')).toBe('newow')
   expect(url.searchParams.get('symbol')).toBe('ag')
+  expect(url.searchParams.get('strategy')).toBe('trend')
   expect(url.searchParams.get('frequency')).toBe('1d')
   expect(url.searchParams.get('series_kind')).toBe('actual_dominant')
   expect(requests.unexpected).toEqual([])
@@ -643,22 +651,34 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 14
 
 test('390px compatibility retains readable market and messages without horizontal overflow', { tag: '@contract-alignment' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const requests = []
-  await mockMarketHomeApi(page, requests)
+  await page.clock.setFixedTime(new Date('2026-09-02T08:00:00Z'))
+  const snapshot = overview()
+  await mockMarketHomeApi(page, [], snapshot)
+  await page.route('**/api/v1/market/product-directory', route => route.fulfill({ json: {
+    items: snapshot.items.map(({ symbol, product_name, exchange, sector }) => ({ product: symbol, product_name, exchange, sector })),
+  } }))
   await page.goto('/market')
-  const list = page.getByRole('region', { name: '品种日周策略列表' })
-  await expect(list).toContainText('涨跌幅')
-  await expect(list.locator('.strategy-list-item')).toHaveCount(2)
-  await expect(list.getByRole('img', { name: '趋势来源待确认', exact: true })).toHaveCount(2)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await expect(list).toHaveScreenshot('market-home-390-list.png', { animations: 'disabled', maxDiffPixels: 400 })
+  const quotes = page.getByRole('table')
+  const quoteViewport = page.locator('.board-table-wrap')
+  const pageFits = () => page.locator('.ws-content').evaluate(content =>
+    document.documentElement.scrollWidth <= innerWidth && content.scrollWidth <= content.clientWidth + 1)
+  await expect(quotes.getByRole('columnheader', { name: /涨跌幅/ })).toBeVisible()
+  await expect(quotes.getByRole('row')).toHaveCount(3)
+  await expect(quotes.getByRole('cell', { name: '↑ / ↑', exact: true })).toBeVisible()
+  await expect(quotes.getByRole('cell', { name: '↓ / ↓', exact: true })).toBeVisible()
+  await expect(page.getByText('日线样本不足', { exact: true })).toBeVisible()
+  expect(await pageFits()).toBe(true)
+  expect(await quoteViewport.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+  await expect(quoteViewport).toHaveScreenshot('market-home-390-list.png', { animations: 'disabled', maxDiffPixels: 400 })
   await expect(page).toHaveScreenshot('market-home-390.png', { fullPage: true, animations: 'disabled', maxDiffPixels: 400 })
   await page.getByRole('link', { name: '消息', exact: true }).click()
-  await expect(page.getByLabel('历史消息')).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await expect(page.getByRole('region', { name: '历史消息' }).getByRole('heading', { name: '参考动作记录' })).toBeVisible()
+  expect(await pageFits()).toBe(true)
   await page.getByRole('link', { name: '行情总览' }).click()
-  await list.getByRole('button', { name: '白银展开策略摘要' }).click()
-  await list.getByRole('link', { name: '白银趋势策略详情' }).click()
+  const silver = quotes.getByRole('button', { name: /^白银/ })
+  await silver.click()
+  await expect(silver).toHaveAttribute('aria-expanded', 'true')
+  await quotes.getByRole('button', { name: '牛哇参考', exact: true }).click()
   await expect(page).toHaveURL(/view=newow.*symbol=ag/)
 })
 
@@ -703,28 +723,38 @@ for (const state of ['loading', 'failed', 'empty']) {
 
 
 test('directory automatic retry and expiry retain accepted options independently from quotes', async ({ page }) => {
-  await page.clock.install()
+  await page.clock.install({ time: new Date('2026-09-02T08:00:00Z') })
   const requests = []
   await mockMarketHomeApi(page, requests)
   let fail = true
-  await page.route('**/market/product-directory', route => fail ? route.abort() : route.fallback())
+  let directoryReads = 0
+  await page.route('**/market/product-directory', route => {
+    directoryReads++
+    return fail ? route.abort() : route.fallback()
+  })
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
-  const search = page.getByRole('combobox', { name: /^搜索(?:60)?品种$/ })
+  const quotes = page.getByRole('table')
+  const silver = quotes.getByRole('row').filter({ has: page.getByRole('cell', { name: 'AG2601', exact: true }) })
+  const quote = silver.getByRole('cell', { name: '+1.00%', exact: true })
+  await expect(quote).toBeVisible()
+  const search = page.getByRole('group', { name: '页面工具' }).getByRole('combobox', { name: '搜索品种' })
+  const gold = page.getByRole('option', { name: /黄金.*AU/ })
   await search.fill('黄金')
   await expect(page.getByText('目录加载失败，无法安全切换品种。', { exact: true })).toBeVisible()
+  await expect(gold).toHaveCount(0)
+  expect(directoryReads).toBe(1)
   fail = false
   // A failed directory is retried on the next visible one-minute tick.
   await page.clock.fastForward(60_001)
-  await search.focus()
-  await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
+  await expect(gold).toBeVisible()
+  expect(directoryReads).toBe(2)
   fail = true
   // A successful directory has a 24-hour TTL; revalidation failure must retain its options.
   await page.clock.fastForward(24 * 60 * 60_000 + 60_001)
-  await search.focus()
-  await expect(page.getByText('目录刷新失败，已保留上次选项。')).toBeVisible()
-  await expect(page.getByRole('option', { name: /黄金.*AU/ })).toBeVisible()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(2)
+  await expect(page.getByRole('alert').filter({ hasText: '目录刷新失败，已保留上次选项。' })).toBeVisible()
+  await expect(gold).toBeVisible()
+  await expect(quote).toBeVisible()
+  expect(directoryReads).toBe(3)
 })
 
 for (const width of [1440, 390]) {
