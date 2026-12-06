@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import json
 from pathlib import Path
 import re
 import sqlite3
+from threading import RLock
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -286,6 +287,19 @@ def _compare_decimal(left: str, right: str) -> int:
     return (left_amount > right_amount) - (left_amount < right_amount)
 
 
+_RUN_STORE_SQLITE_LOCK = RLock()
+
+
+@contextmanager
+def _sqlite_connection(location, *, uri=False, timeout=10):
+    # Keep WAL open, transaction, and close together across RunStore instances.
+    # This avoids competing SQLite unix file locks in the API's worker threads.
+    with _RUN_STORE_SQLITE_LOCK, closing(
+        sqlite3.connect(location, uri=uri, timeout=timeout, isolation_level=None)
+    ) as db:
+        yield db
+
+
 class RunStore:
     @classmethod
     def open_reader(cls, path: Path) -> RunStore:
@@ -300,32 +314,27 @@ class RunStore:
         if read_only:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        try:
+        with _sqlite_connection(self.path) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(_SCHEMA)
-        finally:
-            db.close()
 
     @contextmanager
     def connection(self, *, write=False):
         if self.read_only and write:
             raise BacktestError("BACKTEST_READ_ONLY")
         location = self.path.as_uri() + "?mode=ro" if self.read_only else self.path
-        db = sqlite3.connect(location, uri=self.read_only, timeout=10, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.create_collation("DECIMAL", _compare_decimal)
-        try:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA synchronous=FULL")
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            yield db
-            db.commit()
-        except BaseException:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+        with _sqlite_connection(location, uri=self.read_only) as db:
+            db.row_factory = sqlite3.Row
+            db.create_collation("DECIMAL", _compare_decimal)
+            try:
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
 
     def get(self, run_id: str) -> dict | None:
         with self.connection() as db:
@@ -930,12 +939,9 @@ class RunStore:
 
 @contextmanager
 def _read_publication(path: Path):
-    db = sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=2)
-    try:
+    with _sqlite_connection(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=2) as db:
         db.execute("PRAGMA query_only=ON")
         yield db
-    finally:
-        db.close()
 
 
 def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str, str]]:
