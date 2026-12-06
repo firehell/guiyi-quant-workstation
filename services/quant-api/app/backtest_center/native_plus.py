@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal, localcontext
 from math import isfinite
 import os
@@ -29,6 +29,7 @@ from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
 from .native_signal_bars import (
+    INTRADAY_AVAILABILITY as AVAILABILITY,
     PUBLISHED_ACCOUNT_SCOPE,
     PUBLISHED_AVAILABILITY_POLICY,
     PUBLISHED_EXECUTION_POLICY,
@@ -36,11 +37,12 @@ from .native_signal_bars import (
     PublishedSignalBar,
     execution_days,
     intraday_endpoints,
+    next_intraday_open,
     next_published_open,
     published_schedule,
 )
 from .native_strategy import strategy_for
-from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
+from .plus_costs import DatedCostDataSource, DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY, PS_GROSS_OPENING_BUDGET
 from .plus_inputs import MINUTE, InputSlice, Minute, NativeConfig, finite, local, native_trading_hours, preflight
 from .plus_reconcile import (
     ACCOUNT_BINARY_TOLERANCE,
@@ -57,7 +59,6 @@ from .plus_reconcile import (
     trade_amounts,
 )
 
-AVAILABILITY = timedelta(seconds=2)
 AVAILABILITY_POLICY = "historical_completed_5m_plus_2_seconds_v1"
 EXECUTION_POLICY_VERSION = "single_physical_long_next_same_session_1m_v1"
 ROLL_POLICY_VERSION = "interrupt_single_physical_v1"
@@ -199,8 +200,7 @@ def _published_payload(
 def _candidate(payload: CompletedMarketPayload, delay: int = 0) -> datetime | None:
     # The order callback is tagged with the predecessor's close/open boundary.
     # That minute's close is unavailable at the modeled order time.
-    opening = payload.available_at.replace(second=0, microsecond=0) + (delay + 1) * MINUTE
-    return opening if opening + MINUTE <= payload.session[1] else None
+    return next_intraday_open(payload.available_at, payload.session[1], delay)
 
 
 def _config(native: NativeConfig, packet: InputSlice, engine_start):
@@ -288,6 +288,9 @@ class NativeRun(CheckedRun):
         self.continuation = continuation
         self.ec_transition = None
         self.ec_limit_orders = costs is not None and costs.order_policy == EC_LIMIT_ORDER_POLICY
+        opening_budget = costs.opening_budget if costs is not None else None
+        self.gross_opening_budget = (opening_budget.days
+                                     if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -569,6 +572,24 @@ class NativeRun(CheckedRun):
             raise BacktestError("PLUS_NATIVE_ORDER_CALLBACK_MISSING")
         self.awaiting_submission = (decision.main_action, payload, opening, attempt)
 
+    def opening_fill_prefix(self) -> list[dict]:
+        return self.fills
+
+    def gross_opening_status(self, day: date) -> tuple[int | None, int]:
+        if self.gross_opening_budget is None or day not in self.gross_opening_budget:
+            raise BacktestError("PLUS_DAILY_OPENING_BUDGET_STATE_INVALID")
+        _, limit = self.gross_opening_budget[day]
+        opened = 0
+        trading_day = day.isoformat()
+        # Native callbacks append in trading-day order and settled restores
+        # carry the reconciled prefix. Only today's suffix counts.
+        for row in reversed(self.opening_fill_prefix()):
+            if row["trading_day"] != trading_day:
+                break
+            if row["contract"] == self.contract and row["position_effect"] == "OPEN":
+                opened += row["quantity"]
+        return limit, opened
+
     def submit(self, action: ActionKind, payload: CompletedMarketPayload, opening: datetime, attempt: dict) -> None:
         reference = payload.bar.bar.close
         attempt.update(candidate_open_at=opening.isoformat(), candidate_bar_end=(opening + MINUTE).isoformat(),
@@ -593,6 +614,14 @@ class NativeRun(CheckedRun):
                 attempt["reason"] = "DATED_CLOSE_ORDER_QUANTITY_LIMIT"
                 return
         attempt["order_quantity"] = quantity
+        if buying and self.gross_opening_budget is not None:
+            if self.outstanding is not None:
+                raise BacktestError("PLUS_DAILY_OPENING_BUDGET_STATE_INVALID")
+            limit, opened = self.gross_opening_status(day)
+            attempt.update(gross_daily_open_cap=limit, gross_opened_lots_at_submit=opened)
+            if limit is not None and opened + quantity > limit:
+                attempt["reason"] = "DATED_GROSS_DAILY_OPENING_LIMIT"
+                return
         if self.ec_limit_orders:
             from rqalpha.model.order import LimitOrder
 
@@ -685,6 +714,12 @@ class NativeRun(CheckedRun):
             or (effect != "OPEN" and trade.close_today_amount != quantity * int(effect == "CLOSE_TODAY"))
         ):
             raise BacktestError("PLUS_NATIVE_TRADE_IDENTITY_OR_TIME_MISMATCH")
+        if effect == "OPEN" and self.gross_opening_budget is not None:
+            limit, opened = self.gross_opening_status(native_trading.date())
+            if ("gross_daily_open_cap" not in attempt or attempt["gross_daily_open_cap"] != limit
+                    or attempt.get("gross_opened_lots_at_submit") != opened
+                    or (limit is not None and opened + quantity > limit)):
+                raise BacktestError("PLUS_NATIVE_DAILY_OPENING_BUDGET_MISMATCH")
         price, fee = trade_amounts(
             self.rates[candidate.session.day], effect, candidate, self.packet.days[candidate.session.day],
             execution_tick(self.config.product, candidate.session.day), self.multiplier,
@@ -914,7 +949,7 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
     packet = preflight(native, bundle, sessions=sessions)
     costs = DatedCosts.load(
         cost_profile, native.contract, execution_days(native, packet), signal_frequency=native.signal_frequency,
-        minimum_order_size=native.minimum_order_size,
+        minimum_order_size=native.minimum_order_size, verified_sessions=packet.sessions,
     )
     if expected_snapshot is not None and (
         expected_snapshot.get("data_revision") != packet.dataset_revision

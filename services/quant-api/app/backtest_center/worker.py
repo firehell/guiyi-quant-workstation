@@ -95,10 +95,11 @@ class Settings:
             return path / "bundle"
         return path
 
-    def costs_for(self, contract: str, strategy_id: str = "newow_trend") -> Path | None:
+    def costs_for(self, contract: str, strategy_id: str = "newow_trend", *,
+                  minimum_order_size: bool = False) -> Path | None:
         if strategy_id.startswith("newow_") and self.cost_profile and self.cost_profile.name == "index.json":
             return self.cost_profile
-        if reviewed := reviewed_cost_path(contract):
+        if reviewed := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
             return reviewed
         product = contract.rstrip("0123456789")
         if product == "UR":
@@ -107,18 +108,19 @@ class Settings:
             return self.bd_cost_profile
         return self.cost_profile
 
-    def bundle_signature(self, contract: str, strategy_id: str = "newow_trend") -> str | None:
+    def bundle_signature(self, contract: str, strategy_id: str = "newow_trend", *,
+                         minimum_order_size: bool = False) -> str | None:
         bundle = self.bundle_path()
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             return None
         from .plus_inputs import BASE_FILES
 
         paths = [(name, bundle / name) for name in (*BASE_FILES, f"h5/future/{contract}.h5")]
-        if costs := self.costs_for(contract, strategy_id):
+        if costs := self.costs_for(contract, strategy_id, minimum_order_size=minimum_order_size):
             paths.append(("dated_cost_profile", costs))
             if costs.name == "index.json":
                 paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
-                if order_terms := reviewed_cost_path(contract):
+                if order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
                     paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:
@@ -135,7 +137,11 @@ class Settings:
             code = self.code_identity(config["strategy_id"])
         except BacktestError:
             code = {}
-        return {**code, "bundle_signature": self.bundle_signature(config["contract"], config["strategy_id"])}
+        signature = self.bundle_signature(
+            config["contract"], config["strategy_id"],
+            minimum_order_size=Decimal(config.get("parameters", {}).get("minimum_order_size", 0)) == 1,
+        )
+        return {**code, "bundle_signature": signature}
 
     def rollover_code_sha256(self) -> str:
         from .rollover_identity import rollover_code_digest
@@ -143,9 +149,14 @@ class Settings:
         return rollover_code_digest()
 
     def verify_rollover_bundles(self, rollover: dict) -> None:
-        if any(self.bundle_signature(leg["config"]["contract"], leg["config"]["strategy_id"]) != leg["bundle_signature"]
-               for leg in rollover["legs"]):
-            raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+        for leg in rollover["legs"]:
+            config = leg["config"]
+            signature = self.bundle_signature(
+                config["contract"], config["strategy_id"],
+                minimum_order_size=Decimal(config.get("parameters", {}).get("minimum_order_size", 0)) == 1,
+            )
+            if signature != leg["bundle_signature"]:
+                raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
 
 
 def _read(path: Path, limit: int) -> dict:
@@ -395,6 +406,7 @@ class Worker:
         if not bundle or not bundle.is_absolute() or not bundle.is_dir():
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
         identity = self.settings.code_identity(config.strategy_id)
+        minimum_order_size = config.parameters.get("minimum_order_size") == 1
         if config.signal_frequency in PUBLISHED_FREQUENCIES and not proof.get("signal_publications_sha256"):
             raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if proof.get("signal_publications_sha256"):
@@ -407,7 +419,9 @@ class Worker:
         if submitted is not None:
             if identity.get("code_sha256") != submitted.get("code_sha256"):
                 raise BacktestError("BACKTEST_SUBMITTED_CODE_CHANGED")
-            if self.settings.bundle_signature(config.contract, config.strategy_id) != submitted.get("bundle_signature"):
+            signature = self.settings.bundle_signature(config.contract, config.strategy_id,
+                                                       minimum_order_size=minimum_order_size)
+            if signature != submitted.get("bundle_signature"):
                 raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
             if proof:
                 from .contracts import BacktestSelection
@@ -460,14 +474,14 @@ class Worker:
         with TemporaryDirectory(prefix="plus-", dir=self.store.path.parent) as temp:
             scratch = Path(temp)
             bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
-            costs = self.settings.costs_for(config.contract, config.strategy_id)
+            costs = self.settings.costs_for(config.contract, config.strategy_id, minimum_order_size=minimum_order_size)
             research_profile = bd_strategy.PROFILE_ID if bd_run else strategy_for(config.strategy_id).research_profile(
                 config.product, config.signal_frequency,
             )
             execution_policy = BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY
             if not bd_run and config.signal_frequency in PUBLISHED_FREQUENCIES:
                 execution_policy = PUBLISHED_EXECUTION_POLICY
-            if config.parameters.get("minimum_order_size") == 1:
+            if minimum_order_size:
                 execution_policy = MINIMUM_SIZE_EXECUTION_POLICY
             request = {"run_id": run_id, "config": run["config"], "expected": expected, "identity": identity,
                        "execution_policy": execution_policy,
@@ -553,10 +567,13 @@ class Worker:
             if snapshot is None and admission.is_file():
                 snapshot = _read(admission, 128 * 1024)
                 _snapshot(snapshot)
-                if submitted is not None and (
-                    self.settings.bundle_signature(config.contract, config.strategy_id) != submitted["bundle_signature"]
-                ):
-                    raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
+                if submitted is not None:
+                    signature = self.settings.bundle_signature(
+                        config.contract, config.strategy_id,
+                        minimum_order_size=config.parameters.get("minimum_order_size") == 1,
+                    )
+                    if signature != submitted["bundle_signature"]:
+                        raise BacktestError("BACKTEST_SUBMITTED_DATA_CHANGED")
                 proof = (submitted or {}).get("selection_proof")
                 if proof and any(snapshot.get(key) != proof[key] for key in ("input_sha256", "data_revision")):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")

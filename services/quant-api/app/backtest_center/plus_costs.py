@@ -1,5 +1,6 @@
 """Audited, offline execution terms for supported native backtest windows."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -7,6 +8,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING
 
 from .codec import digest
 from . import ec_transition
@@ -17,6 +19,9 @@ from .historical_plus_costs import (
 )
 from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
+if TYPE_CHECKING:
+    from .plus_inputs import Session
+
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
 CONTRACT = "FU2603"
@@ -25,10 +30,63 @@ MINIMUM_SIZE_EXECUTION_POLICY = "dated_minimum_open_size_physical_next_same_sess
 SOURCE = "rqdatac.futures.get_trading_parameters"
 CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
 CZCE_DATED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v2"
+GFEX_DATED_DAILY_LIMIT = "gfex_dated_daily_opening_limits_v1"
+PS_SAME_SESSION_OPENING_BUDGET = "gfex_ps_verified_30m_opening_slots_v1"
+PS_GROSS_OPENING_BUDGET = "gfex_ps_verified_gross_daily_opening_cap_v1"
 _SHA256 = re.compile(r"[a-f0-9]{64}")
 ROWS_SHA256 = "b7c8a54d7c586198e39e8eaa736fbe82ba6ace3d2874891172a3490d04f5beb9"
 ADJACENT_ROWS_SHA256 = "8d32e0a4ef24ce2c17840e8718c000c434fb14fbb7e69f0c8354776c50056c56"
 ADJACENT_COST_PROFILE = "shfe_fu2603_fu2604_rqdata_dated_terms_v2"
+REVIEWED_MINIMUM_COSTS = {
+    "PS2506": ("ps2506-listing-through-20261202", "0aef3986e8b2764ff315f7ae01069c4f733208189808ef989dd57576e67dd134",
+               "gfex_ps2506_historical_terms_v2"),
+    "PS2507": ("ps2507-listing-through-20261202", "713c338319dc63a1e04b35ef10ceb0e5bb25d0ce531a8f5efcf82f2ee0bf6c6d",
+               "gfex_ps2507_historical_terms_v2"),
+    "PS2508": ("ps2508-listing-through-20261202", "db2881e5c1110607282b5cd685e4aa27817305bfaece463bbb1a557788a28530",
+               "gfex_ps2508_historical_terms_v2"),
+    "PS2509": ("ps2509-listing-through-20261202", "bf9998a7645a714d6084e0d1675b5ab983ccd47c2b6a83aed208725d46dc7f5a",
+               "gfex_ps2509_historical_terms_v2"),
+    "PS2511": ("ps2511-listing-through-20261202", "29389c438db0f1b6aec34c36f48df000ecaa81b62424cc36c88395223c1f1eaf",
+               "gfex_ps2511_historical_terms_v2"),
+    "PS2601": ("ps2601-listing-through-20261202", "975933c8fa1df57b631f10441cad8b0afb913ece301c8dd6c4b28a8283e817e8",
+               "gfex_ps2601_historical_terms_v2"),
+    "PS2605": ("ps2605-listing-through-20261202", "7aa3b685a1998a051f5426296f5c4d3f71b8f08264e1ed8aa40353d0b40b296b",
+               "gfex_ps2605_historical_terms_v2"),
+    "PS2606": ("ps2606-listing-through-20261202", "cc38644829268522064841e9b6d09bf12844c1f8a3b9b468e7f993577b95cc43",
+               "gfex_ps2606_historical_terms_v2"),
+    "PS2609": ("ps2609-listing-through-20261202", "49910bd5ffce7bae86536ed809d37bf3d5a5eff2121b5f4e0f433769d3c39242",
+               "gfex_ps2609_historical_terms_v2"),
+    "PS2611": ("ps2611-listing-through-20261202", "e344bfd5688f18d83d44d145aad988e5e8c1f6a152a5cbd0e85076b22e663ace",
+               "gfex_ps2611_historical_terms_v2"),
+    "PS2612": ("ps2612-listing-through-20261202", "5f394bb1ee7773c1be94489516616a356a5cca733089a2561314fda892ab348b",
+               "gfex_ps2612_historical_terms_v2"),
+    "PS2701": ("ps2701-listing-through-20261202", "fa2cdc5e817fe6a091a3e291120aa514e7fae0e709a1bc4bc3044bc60bbed5f0",
+               "gfex_ps2701_historical_terms_v2"),
+    "LC2401": ("lc2401-listing-through-20261202", "7d31ac1542f326c2ea7bb2acc564754c63ab887a472dd31c1517e401cf8c3fb6",
+               "gfex_lc2401_historical_terms_v2"),
+    "LC2407": ("lc2407-listing-through-20261202", "38f1b3c3f2811d411f9189970571cfc97075b1dba62edcc7f4b2c4d9de9873f5",
+               "gfex_lc2407_historical_terms_v2"),
+    "LC2411": ("lc2411-listing-through-20261202", "f1a5afb36cf3465e2688a76ce046fdf94bb51daf4ebd7eb1c2a6ceef9cb957c0",
+               "gfex_lc2411_historical_terms_v2"),
+    "LC2501": ("lc2501-listing-through-20261202", "dde149e83d34e81464d49fe4f6a00b819ca30d4cf6f386b7593e75bc42673486",
+               "gfex_lc2501_historical_terms_v2"),
+    "LC2505": ("lc2505-listing-through-20261202", "b245eae2ef1abf870daeac60047cabdf7d2f9f7c51959b005f3e1b528f726615",
+               "gfex_lc2505_historical_terms_v2"),
+    "LC2507": ("lc2507-listing-through-20261202", "d0b09f2dfef902ed970d41080248c9a883e72a446f103bb9a896762c95c4efaa",
+               "gfex_lc2507_historical_terms_v2"),
+    "LC2509": ("lc2509-listing-through-20261202", "0d9872167b36d27788af77e74b7b752ace65ca74036c3c0fe44bbf8baac7caa8",
+               "gfex_lc2509_historical_terms_v2"),
+    "LC2511": ("lc2511-listing-through-20261202", "22faaa5ebbe58934f1fd5b91476f918f058e52da1a51cf3e75a86f8862afd659",
+               "gfex_lc2511_historical_terms_v2"),
+    "LC2601": ("lc2601-listing-through-20261202", "c6a3717cf670227e4c61ca188b905e6936f57d5d5e474c66fa0cdd96096e91c9",
+               "gfex_lc2601_historical_terms_v2"),
+    "LC2605": ("lc2605-listing-through-20261202", "545e575393568a248a8b0cffacf59ce4621413a9e0a0e752adb2255e5614beca",
+               "gfex_lc2605_historical_terms_v2"),
+    "LC2609": ("lc2609-listing-through-20261202", "2563cebc39355b38a22a68877e1c66789a587f46e44fb5ecc8a5b135fd49000f",
+               "gfex_lc2609_historical_terms_v2"),
+    "LC2701": ("lc2701-listing-through-20261202", "a63569e3c17510c2079b09f5669eb801e5a5ceb20703644507b6b1fa1cfbbb76",
+               "gfex_lc2701_historical_terms_v2"),
+}
 REVIEWED_COSTS = {
     "PL2601": ("pl2601-listing-through-20261202", "7736daf6c255aa0eb0318afd8fbe45601c3328dcc1232015eec0ff8b466dd8bb",
                "czce_pl2601_historical_terms_v2"),
@@ -426,8 +484,14 @@ def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
             and frequency in {"15m", "30m", "60m"})
 
 
-def reviewed_cost_path(contract: str) -> Path | None:
-    if terms := REVIEWED_COSTS.get(contract):
+def _reviewed_terms(contract: str, minimum_order_size: bool) -> tuple[str, str, str] | None:
+    if minimum_order_size and contract in REVIEWED_MINIMUM_COSTS:
+        return REVIEWED_MINIMUM_COSTS[contract]
+    return REVIEWED_COSTS.get(contract)
+
+
+def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Path | None:
+    if terms := _reviewed_terms(contract, minimum_order_size):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
         return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
     return None
@@ -475,8 +539,10 @@ def _minimum_order_bounds(row: dict, market_order: dict, contract: str, day: dat
 def _verify_order_budgets(
     contract: str, dated_rows: dict[date, dict], market_order: dict, reporting: dict,
     signal_frequency: str | None, *, czce_daily_limit_evidence: dict | None = None,
+    gfex_daily_limit_evidence: dict | None = None,
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None,
-) -> None:
+    verified_sessions: tuple["Session", ...] | None = None,
+) -> "OpeningBudget | None":
     from .plus_inputs import session_windows
 
     session_minutes = tuple(
@@ -494,7 +560,24 @@ def _verify_order_budgets(
     published_limit = market_order["separate_daily_opening_limit"]
     if isinstance(published_limit, dict):
         published_limit = published_limit[contract]
-    if published_limit is None:
+    opening_budget = None
+    if gfex_daily_limit_evidence is not None:
+        if published_limit is not None:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        same_session_slots = None
+        scoped_ps = contract[:-4] == "PS" and minimum_market_bounds and verified_sessions is not None
+        enforce_filled_cap = bool(scoped_ps and signal_frequency == "15m")
+        if scoped_ps and signal_frequency in {"15m", "30m"}:
+            same_session_slots = _verified_daily_opening_slots(dated_rows, verified_sessions, continuous_minutes,
+                                                             signal_frequency)
+        gfex_opening_budget = _verify_gfex_daily_limits(
+            contract, dated_rows, gfex_daily_limit_evidence, max_open_lots, minimum_market_bounds,
+            same_session_slots=same_session_slots, enforce_filled_cap=enforce_filled_cap,
+        )
+        if same_session_slots is not None:
+            policy = PS_GROSS_OPENING_BUDGET if enforce_filled_cap else PS_SAME_SESSION_OPENING_BUDGET
+            opening_budget = OpeningBudget(policy, gfex_opening_budget)
+    elif published_limit is None:
         _verify_czce_daily_limits(
             contract, dated_rows, czce_daily_limit_evidence, max_open_lots, minimum_market_bounds,
         )
@@ -517,6 +600,57 @@ def _verify_order_budgets(
         or any(not first <= day <= last for day in dated_rows)
     ):
         raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+    return opening_budget
+
+
+def _verified_daily_opening_slots(dated_rows, sessions, max_minutes, signal_frequency):
+    from .native_signal_bars import intraday_opening_slots
+    from .plus_inputs import MINUTE
+
+    day_sessions = defaultdict(list)
+    for session in sessions:
+        day_sessions[session.day].append(session)
+    slots = {}
+    for day in dated_rows:
+        windows = tuple(day_sessions[day])
+        if sum((window.end - window.start) // MINUTE for window in windows) > max_minutes:
+            raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+        slots[day] = intraday_opening_slots(windows, signal_frequency)
+    return slots
+
+
+def _verify_gfex_daily_limits(
+    contract: str, dated_rows: dict[date, dict], evidence: dict, max_open_lots: int,
+    minimum_market_bounds: dict[date, tuple[int, int, int]] | None,
+    *, same_session_slots: dict[date, int] | None = None, enforce_filled_cap: bool = False,
+) -> dict[date, tuple[int, int | None]]:
+    if (evidence.get("source") != GFEX_DATED_DAILY_LIMIT or evidence.get("physical_contract") != contract
+            or not _SHA256.fullmatch(str(evidence.get("dated_rule_review_sha256")))):
+        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+    first_cap = date.fromisoformat(evidence["first_cap_trading_date"])
+    budget = {}
+    for day, row in dated_rows.items():
+        proof = evidence.get("trading_days", {}).get(day.isoformat(), {})
+        limit = proof.get("gross_daily_client_open_cap")
+        minimum_open, minimum_close, maximum = (minimum_market_bounds or {}).get(day, (1, 1, 1000))
+        if (not proof.get("cap_source") or not proof.get("minimum_source")
+                or proof.get("before_initial_cap_published") is not (day < first_cap)
+                or (proof.get("minimum_open_lots"), proof.get("minimum_close_lots"),
+                    proof.get("maximum_market_lots")) != (minimum_open, minimum_close, maximum)):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        slots = max_open_lots if same_session_slots is None else same_session_slots[day]
+        budget[day] = (slots, limit)
+        if day < first_cap and limit is None and row["max_order_quantity"] is None:
+            continue
+        if (type(limit) is not int or limit <= 0 or row["max_order_quantity"] is None
+                or Decimal(row["max_order_quantity"]) != limit):
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+        # In the guarded policy each submission reserves room for one full order
+        # against the actual gross filled count. Require at least one legal order.
+        required = minimum_open if enforce_filled_cap else slots * minimum_open
+        if limit < required:
+            raise BacktestError("PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT")
+    return budget
 
 
 def _verify_czce_daily_limits(
@@ -558,6 +692,17 @@ def _verify_czce_daily_limits(
 
 
 @dataclass(frozen=True, slots=True)
+class OpeningBudget:
+    policy: str
+    days: dict[date, tuple[int, int | None]]
+
+    def identity(self) -> dict:
+        return {"opening_budget_policy": self.policy,
+                "opening_budget_by_day": {day.isoformat(): {"slots": slots, "gross_daily_open_cap": cap}
+                                          for day, (slots, cap) in self.days.items()}}
+
+
+@dataclass(frozen=True, slots=True)
 class DatedCosts:
     path: Path
     artifact_sha256: str
@@ -575,6 +720,7 @@ class DatedCosts:
     order_policy: str | None = None
     order_policy_evidence_sha256: str | None = None
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None
+    opening_budget: OpeningBudget | None = None
 
     @classmethod
     def read_historical_costs(cls, index: Path, contract: str, days) -> "DatedCosts":
@@ -623,7 +769,7 @@ class DatedCosts:
     @classmethod
     def load(
         cls, path: Path | None, contract: str, days, *, signal_frequency: str | None = None,
-        minimum_order_size: bool = False,
+        minimum_order_size: bool = False, verified_sessions: tuple["Session", ...] | None = None,
     ) -> "DatedCosts":
         required = tuple(days)
         historical = cls.read_historical_costs(path, contract, required) if path and path.name == "index.json" else None
@@ -636,11 +782,11 @@ class DatedCosts:
                 evidence=historical.evidence + ec_transition.EXECUTION_EVIDENCE,
                 order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
             )
-        reviewed = REVIEWED_COSTS.get(contract)
+        reviewed = _reviewed_terms(contract, minimum_order_size)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
-            path = reviewed_cost_path(contract)
+            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
         try:
@@ -657,6 +803,7 @@ class DatedCosts:
             market_order = None
             reporting = None
             czce_daily_limit_evidence = None
+            gfex_daily_limit_evidence = None
             if reviewed:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
@@ -681,6 +828,8 @@ class DatedCosts:
                     evidence += (market_order["official_notice"],)
                 if exchange == "czce":
                     czce_daily_limit_evidence = sources.get("czce_daily_opening_limit")
+                if exchange == "gfex":
+                    gfex_daily_limit_evidence = sources.get("gfex_daily_opening_limit")
                 effective = {date.fromisoformat(day): date.fromisoformat(successor)
                              for day, successor in raw["effective_at_settlement"].get(contract, {}).items()}
             elif rows_sha256 == ADJACENT_ROWS_SHA256:
@@ -715,17 +864,21 @@ class DatedCosts:
                     raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             if (historical or reporting is not None) and (market_order is None or reporting is None):
                 raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+            opening_budget = None
             if reporting is not None:
-                _verify_order_budgets(
+                opening_budget = _verify_order_budgets(
                     contract, requested_rows, market_order, reporting, signal_frequency,
                     czce_daily_limit_evidence=czce_daily_limit_evidence,
-                    minimum_market_bounds=minimum_market_bounds,
+                    gfex_daily_limit_evidence=gfex_daily_limit_evidence,
+                    minimum_market_bounds=minimum_market_bounds, verified_sessions=verified_sessions,
                 )
         except BacktestError:
             raise
         except (OSError, TypeError, ValueError, KeyError, InvalidOperation):
             raise BacktestError("PLUS_COST_PROFILE_UNREADABLE") from None
         settlement = {day: by_day[effective.get(day, day)] for day in required}
+        if opening_budget is not None:
+            rows_sha256 = digest({"dated_terms": rows_sha256, **opening_budget.identity()})
         if historical:
             for day in required:
                 recorded = historical.rows[day]
@@ -737,16 +890,18 @@ class DatedCosts:
                            for key, value in historical.margin_at_settlement[day].items())
                 ):
                     raise BacktestError("PLUS_HISTORICAL_COST_CONFLICT")
+            identity = {"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}
+            if opening_budget is not None:
+                identity.update(opening_budget.identity())
             return replace(
                 historical, path=path, order_terms_sha256=artifact_sha256,
                 minimum_market_bounds=minimum_market_bounds,
-                rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": artifact_sha256}),
-                evidence=historical.evidence + evidence,
+                rows_sha256=digest(identity), evidence=historical.evidence + evidence, opening_budget=opening_budget,
             )
         return cls(
             path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
-            minimum_market_bounds=minimum_market_bounds,
+            minimum_market_bounds=minimum_market_bounds, opening_budget=opening_budget,
         )
 
     def settlement_long_margin(self, day: date) -> Decimal:
@@ -768,6 +923,8 @@ class DatedCosts:
                 snapshot["historical_order_terms_sha256"] = self.order_terms_sha256
         if self.minimum_market_bounds is not None:
             snapshot["order_size_policy"] = MINIMUM_SIZE_EXECUTION_POLICY
+        if self.opening_budget is not None:
+            snapshot.update(self.opening_budget.identity())
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
                             order_policy_evidence_sha256=self.order_policy_evidence_sha256,

@@ -23,6 +23,8 @@ def cost_prefix(costs, through: date) -> str:
         values = [day.isoformat(), row, costs.margin_at_settlement[day]]
         if costs.minimum_market_bounds is not None:
             values.append(costs.minimum_market_bounds[day])
+        if costs.opening_budget is not None:
+            values.append((costs.opening_budget.policy, costs.opening_budget.days[day]))
         rows.append(values)
     return digest(rows)
 

@@ -82,7 +82,7 @@ def test_packaged_costs_reject_a_byte_change_even_with_the_same_rows(tmp_path, m
     source = plus_costs.reviewed_cost_path("FU2701")
     changed = tmp_path / source.name
     changed.write_bytes(source.read_bytes() + b"\n")
-    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _: changed)
+    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _contract, **_: changed)
     with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_NOT_VERIFIED"):
         plus_costs.DatedCosts.load(None, "FU2701", (date(2026, 12, 2),))
 
@@ -100,7 +100,7 @@ def test_dated_shfe_costs_enforce_the_verified_order_reporting_budget(tmp_path, 
     changed.write_bytes(raw)
     file_name, _, profile = plus_costs.REVIEWED_COSTS[contract]
     monkeypatch.setitem(plus_costs.REVIEWED_COSTS, contract, (file_name, sha256(raw).hexdigest(), profile))
-    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _: changed)
+    monkeypatch.setattr(plus_costs, "reviewed_cost_path", lambda _contract, **_: changed)
     with pytest.raises(BacktestError, match="PLUS_ORDER_REPORT_FEE_UNVERIFIED"):
         plus_costs.DatedCosts.load(None, contract, (day,), signal_frequency="1d")
 
@@ -573,6 +573,76 @@ def test_dated_opening_minimum_is_distinct_from_exchange_order_bounds():
     assert plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5"}, market_order, "AO2701", day) == (5, 1, 60)
     with pytest.raises(BacktestError, match="PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED"):
         plus_costs._minimum_order_bounds({**row, "min_order_quantity": "5.5"}, market_order, "AO2701", day)
+
+
+def test_lc_full_window_terms_are_selected_only_for_minimum_size():
+    from app.backtest_center.worker import Settings
+
+    settings = Settings(None, None, None)
+    contract = "LC2605"
+    new_day = date(2025, 12, 26)
+    legacy = settings.costs_for(contract)
+    full_window = settings.costs_for(contract, minimum_order_size=True)
+    assert legacy.name == "gfex-lc2605-20251121-20251225.json"
+    assert full_window.name == "gfex-lc2605-listing-through-20261202.json"
+    costs = plus_costs.DatedCosts.load(full_window, contract, (new_day,), minimum_order_size=True, signal_frequency="15m")
+    assert costs.minimum_market_bounds[new_day] == (5, 1, 1000)
+    with pytest.raises(BacktestError, match="PLUS_COST_PROFILE_COVERAGE_MISSING"):
+        plus_costs.DatedCosts.load(legacy, contract, (new_day,))
+
+
+def test_ps_full_window_admits_only_the_safe_opening_budget():
+    from datetime import datetime, time
+    from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES
+    from app.backtest_center.plus_inputs import Session, SHANGHAI, session_windows
+
+    def verified_sessions(windows):
+        return tuple(Session(day, datetime.combine(day, opening, SHANGHAI), datetime.combine(day, closing, SHANGHAI))
+                     for opening, closing in windows)
+
+    contract = "PS2605"
+    day = date(2025, 12, 29)
+    terms = plus_costs.reviewed_cost_path(contract, minimum_order_size=True)
+    assert plus_costs.reviewed_cost_path(contract) is None
+    assert plus_costs.reviewed_cost_path("PS2601").name == "gfex-ps2601-20251106-20251210.json"
+
+    sessions = verified_sessions(session_windows(contract))
+    original = plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="60m")
+    with_sessions = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="60m", verified_sessions=sessions,
+    )
+    assert original.snapshot() == with_sessions.snapshot()
+    assert original.minimum_market_bounds[day] == (10, 1, 1000)
+    assert Decimal(original.rows[day]["max_order_quantity"]) == 50
+    assert "30m" not in PUBLISHED_FREQUENCIES
+
+    costs = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=sessions,
+    )
+    assert costs.minimum_market_bounds[day] == (10, 1, 1000)
+    assert costs.snapshot()["opening_budget_by_day"][day.isoformat()] == {"slots": 5, "gross_daily_open_cap": 50}
+    assert costs.snapshot()["opening_budget_policy"] == plus_costs.PS_SAME_SESSION_OPENING_BUDGET
+
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="30m")
+    with pytest.raises(BacktestError, match="BACKTEST_SESSION_UNVERIFIED"):
+        plus_costs.DatedCosts.load(
+            terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=(),
+        )
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(terms, contract, (day,), minimum_order_size=True, signal_frequency="15m")
+    guarded = plus_costs.DatedCosts.load(
+        terms, contract, (day,), minimum_order_size=True, signal_frequency="15m", verified_sessions=sessions,
+    )
+    assert guarded.snapshot()["opening_budget_policy"] == plus_costs.PS_GROSS_OPENING_BUDGET
+    assert guarded.snapshot()["opening_budget_by_day"][day.isoformat()] == {"slots": 12, "gross_daily_open_cap": 50}
+    assert guarded.minimum_market_bounds[day] == (10, 1, 1000)
+
+    six_slot_sessions = verified_sessions(((time(9), time(10, 15)), (time(10, 30), time(11, 45)), (time(13, 30), time(14, 45))))
+    with pytest.raises(BacktestError, match="PLUS_DAILY_OPENING_LIMIT_INSUFFICIENT"):
+        plus_costs.DatedCosts.load(
+            terms, contract, (day,), minimum_order_size=True, signal_frequency="30m", verified_sessions=six_slot_sessions,
+        )
 
 
 def test_czce_paired_contract_day_caps_apply_to_dated_opening_size():

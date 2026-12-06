@@ -86,7 +86,7 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             )
         cost_days = execution_days(config, packet)
         costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency,
-                                minimum_order_size=config.minimum_order_size)
+                                minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions)
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}
@@ -104,7 +104,7 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             for day in cost_days:
                 try:
                     DatedCosts.load(cost_path, config.contract, (day,), signal_frequency=config.signal_frequency,
-                                    minimum_order_size=config.minimum_order_size)
+                                    minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions)
                 except BacktestError as error:
                     if error.code == exc.code:
                         result["trading_day"] = day.isoformat()
