@@ -457,7 +457,10 @@ def preflight(config: NativeConfig, bundle: Path, *, sessions: dict | None = Non
             positions = {_day(row["date"]): i for i, row in enumerate(index)}
             if len(positions) != len(index) or list(positions) != sorted(positions):
                 raise BacktestError("PLUS_NATIVE_MINUTE_INDEX_INVALID")
-            launch_extension = ec_transition.load_launch_extension(config.contract, sessions_by_day)
+            launch_extension = (
+                ec_transition.load_launch_extension(config.contract, sessions_by_day)
+                if config.minimum_order_size else None
+            )
             for day, sessions in sessions_by_day.items():
                 if day not in daily_by_day:
                     raise BacktestError("PLUS_PHYSICAL_DAILY_FACTS_MISSING")
