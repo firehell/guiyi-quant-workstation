@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createMessageQueryScheduler } from '../src/utils/messageQueryScheduler.ts'
 import { useUnifiedMessages } from '../src/composables/useUnifiedMessages.ts'
-import type { UnifiedMessagePage, UnifiedMessageQuery } from '../src/api/marketMessages.ts'
+import { messageQueryIdentity, type UnifiedMessagePage, type UnifiedMessageQuery } from '../src/api/marketMessages.ts'
+import { createHomeSnapshotCache } from '../src/utils/marketHomePersistence.ts'
 const query: UnifiedMessageQuery = { startDay: '2026-10-01', endDay: '2026-10-15', symbol: '', strategy: '', frequency: '', search: '' }
 const event = (id: number): UnifiedMessagePage['items'][number]['event'] => ({
   id: String(id), stream_id: 'trend-ag-1d', revision_id: 'revision-1', symbol: 'ag',
@@ -14,6 +15,54 @@ const event = (id: number): UnifiedMessagePage['items'][number]['event'] => ({
 function page(ids: number[], cursor: string | null = null): UnifiedMessagePage {
   return { items: ids.map(id => ({ source: 'newow', id: String(id), symbol: 'ag', bar_end: '2026-10-15T07:00:00Z', event: event(id) })), next_cursor: cursor, available_count: 100, coverage: 'complete', sources: { newow: { status: 'ready', truncated: false, limit: 5000 } }, snapshot: { cutoff: '2026-10-15T05:00:00Z' } }
 }
+
+test('a disk message snapshot appears before the server rebinds its continuation', async () => {
+  const displayed = { ...page([1, 2], 'obsolete-cursor'), dataset_hash: 'same-digest' }
+  const storage = createHomeSnapshotCache({
+    read: async () => [{ key: 'messages-v1', savedAt: Date.now(), value: { queryKey: messageQueryIdentity(query), page: displayed } }],
+    write: async () => {},
+  }, { acceptsKey: key => key === 'messages-v1' })
+  let reply!: (result: UnifiedMessagePage) => void
+  let notify!: () => void
+  const started = new Promise<void>(resolve => { notify = resolve })
+  const calls: Array<{ cursor?: string; count?: number }> = []
+  const messages = useUnifiedMessages((_query, _signal, cursor, count) => {
+    calls.push({ cursor, count })
+    if (cursor) return Promise.resolve({ ...page([3]), dataset_hash: 'same-digest' })
+    notify()
+    return new Promise(resolve => { reply = resolve })
+  }, 'disk-restore', storage)
+  const pending = messages.load(query)
+  await started
+  assert.deepEqual(messages.page.value?.items.map(row => row.id), ['1', '2'])
+  assert.equal(messages.page.value?.next_cursor, null)
+  await messages.loadMore()
+  assert.deepEqual(calls, [{ cursor: undefined, count: 2 }])
+  reply({ ...displayed, resume_cursor: 'verified-cursor' })
+  await pending
+  await messages.loadMore()
+  assert.equal(calls[1]?.cursor, 'verified-cursor')
+  assert.deepEqual(messages.page.value?.items.map(row => row.id), ['1', '2', '3'])
+})
+
+test('a pending replacement is persisted only when the user applies it', async () => {
+  const baseline = { ...page([1]), dataset_hash: 'first' }
+  let saved: any[] = [{ key: 'messages-v1', savedAt: Date.now(), value: { queryKey: messageQueryIdentity(query), page: baseline } }]
+  const storage = createHomeSnapshotCache({
+    read: async () => saved,
+    write: async entries => { saved = entries },
+  }, { acceptsKey: key => key === 'messages-v1' })
+  const messages = useUnifiedMessages(async () => ({ ...page([2]), dataset_hash: 'second' }), 'disk-pending', storage)
+  await messages.load(query)
+  assert.deepEqual(messages.page.value?.items.map(row => row.id), ['1'])
+  assert.deepEqual(messages.pendingUpdate.value?.page.items.map(row => row.id), ['2'])
+  await storage.releaseMemory()
+  assert.equal(saved[0]?.value.page.items[0].id, '1')
+  messages.applyUpdate()
+  await storage.restore()
+  await storage.releaseMemory()
+  assert.equal(saved[0]?.value.page.items[0].id, '2')
+})
 
 test('message retention stops at 300 without pretending the source cursor ended', async () => {
   let calls = 0

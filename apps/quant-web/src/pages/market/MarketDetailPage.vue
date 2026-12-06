@@ -193,7 +193,11 @@ const activeOrderRows = computed(() => {
   return accountActivity.value.filter(row => row.contract === contract && row.actions.length)
 })
 watch(explicitIdentity, identity => { if (identity) rememberWorkstationChart(identity) }, { immediate: true })
-const chartSession = createDetailChartSession({ createChart })
+let persistCurrentViewport = false
+const chartSession = createDetailChartSession({
+  createChart,
+  rememberViewport: () => persistCurrentViewport,
+})
 provide(DETAIL_CHART_SESSION, chartSession)
 const marketAxisKey = computed(() => {
   const identity = explicitIdentity.value
@@ -202,12 +206,14 @@ const marketAxisKey = computed(() => {
 })
 const retainedPeriodChart = shallowRef<{ frequency: MarketDetailIdentity['frequency']; image: string; cutoff: string } | null>(null)
 watch([marketAxisKey, explicitIdentity], ([key, identity], [_previousKey, previous]) => {
+  if (route.name !== 'market-chart') return
   if (identity && previous && isMarketDetailPeriodSwitch(previous, identity)) {
     const captured = chartSession.capturePeriodPreview(previous.frequency)
     if (captured) retainedPeriodChart.value = { ...captured, frequency: previous.frequency }
     else if (retainedPeriodChart.value?.frequency === identity.frequency) retainedPeriodChart.value = null
   } else retainedPeriodChart.value = null
   chartSession.setIdentity(key)
+  persistCurrentViewport = Boolean(identity && !identity.focusBarEnd && !candidatePreview.enabled)
 }, { immediate: true, flush: 'sync' })
 const loadingPeriodChart = computed(() => historyMode.value ? historical.loading.value : controller.state.value.loading)
 watch(() => {
@@ -228,10 +234,18 @@ watch([positionedExecutions, showExecutions, pureNewow], ([points, enabled, pure
 
 const isWorkspacePreview = computed(() => ['newow', 'free', 'htdy'].includes(explicitIdentity.value?.view ?? 'invalid'))
 const isNewowView = computed(() => explicitIdentity.value?.view === 'newow')
+const showCachedPrice = computed(() => {
+  const target = explicitIdentity.value
+  const active = controller.state.value.identity
+  return Boolean(target && active && !target.focusBarEnd && !historyMode.value && !retainedPeriodChart.value
+    && target.symbol === active.symbol && target.contract === active.contract && target.seriesKind === active.seriesKind
+    && target.frequency === active.frequency && !controller.bars.value.length && controller.cachedPriceBars?.value?.length)
+})
 const detailPricePreview = {
-  bars: computed(() => controller.bars.value), cached: ref(false), loading: computed(() => controller.state.value.loading),
+  bars: computed(() => showCachedPrice.value ? controller.cachedPriceBars.value : controller.bars.value),
+  cached: showCachedPrice, loading: computed(() => controller.state.value.loading),
   error: computed(() => controller.state.value.error), refresh: () => { if (explicitIdentity.value) void controller.switchIdentity(explicitIdentity.value) },
-  cutoff: computed(() => controller.bars.value.at(-1)?.time ?? null),
+  cutoff: computed(() => (showCachedPrice.value ? controller.cachedPriceBars.value : controller.bars.value).at(-1)?.time ?? null),
 }
 const newowHistoricalAsOf = ref<string | null>(null)
 const detailQuote = useMarketDetailQuote({ identity: explicitIdentity,
@@ -920,7 +934,12 @@ onUnmounted(() => chartSession.dispose())
             </figcaption>
             <img :src="retainedPeriodChart.image" :alt="`上一份${marketFrequencyLabel(retainedPeriodChart.frequency)}图层`">
           </figure>
-          <p v-if="controller.state.value.loading && routeResult.identity.view !== 'newow'" class="market-detail-page__loading" :class="{ 'market-detail-page__loading--retained': retainedPeriodChart }" :aria-hidden="!!retainedPeriodChart" role="status">正在加载当前图表…</p>
+          <template v-if="showCachedPrice">
+            <DetailPricePreview :identity="routeResult.identity" :preview="detailPricePreview" :axis-key="marketAxisKey"
+              :mutation="{ kind: 'replace' }" :has-more-before="false" :loading-before="false" :history-error="null" />
+            <button v-if="controller.state.value.error" type="button" @click="controller.switchIdentity(routeResult.identity, true)">重新读取当前窗口</button>
+          </template>
+          <p v-else-if="controller.state.value.loading && routeResult.identity.view !== 'newow'" class="market-detail-page__loading" :class="{ 'market-detail-page__loading--retained': retainedPeriodChart }" :aria-hidden="!!retainedPeriodChart" role="status">正在加载当前图表…</p>
           <MarketDetailUnavailable
             v-else-if="routeResult.identity.view !== 'newow' && (controller.state.value.error || !header || !chartBars.length)"
             title="当前窗口缺少可核验的行情"

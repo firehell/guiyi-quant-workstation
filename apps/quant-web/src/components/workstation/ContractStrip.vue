@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
 import MarketContractMonths from '@/components/market/MarketContractMonths.vue'
-import { getMarketDominants } from '@/api/market'
+import { readMarketWatchOwners } from '@/api/marketWatchOwners'
 import type { DominantContractItem } from '@/types/market'
 import { physicalContract, type WorkstationAccountSource, type WorkstationContractActivity } from '@/utils/workstationAccounts'
 
@@ -30,8 +30,9 @@ const search = ref('')
 const controller = new AbortController()
 onMounted(async () => {
   try {
-    const result = await getMarketDominants(controller.signal)
-    dominants.value = result.items
+    const result = await readMarketWatchOwners(controller.signal)
+    if (controller.signal.aborted) return
+    dominants.value = result
     directoryStatus.value = 'ready'
   } catch { if (!controller.signal.aborted) directoryStatus.value = 'error' }
 })

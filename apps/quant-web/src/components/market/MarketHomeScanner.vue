@@ -1,19 +1,39 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted } from 'vue'
 import { defaultScan, missingScanInputs, scanBoardRows, trendLabel, type BoardRow, type BoardScan } from '@/utils/marketHomeBoard'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { productSectorLabel } from '@/utils/productDirectory'
 import { marketHomePercent, marketHomeRatio } from '@/utils/marketHomePresentation'
 
-const props = defineProps<{ rows: BoardRow[]; needsRead: boolean; loading: boolean; running: boolean; status: string }>()
+import { useMarketWatchPreference, watchText } from '@/utils/marketWatchPreferences'
+
+const props = defineProps<{ rows: BoardRow[]; hourlyRows: BoardRow[]; needsRead: boolean; loading: boolean; running: boolean; status: string; stale: boolean; hourlyStale: boolean }>()
 const emit = defineEmits<{ chart: [symbol: string, contract: string, period: '1d' | '1w' | '60m']; run: [sector: string, hourly: boolean]; cancel: [] }>()
-const draft = ref({ ...defaultScan })
-const applied = ref({ ...defaultScan })
-const ratioEnabled = ref(false), oiEnabled = ref(false)
-const slopeEnabled = ref(false), minSlope = ref<number | ''>(0)
-const minRatio = ref<number | ''>(1.5), minOi = ref<number | ''>(0)
+function scanPreference(value: unknown): BoardScan {
+  const input = value as Partial<BoardScan> | null
+  return {
+    sector: watchText(input?.sector),
+    period: input?.period === '60m' || input?.period === '1w' ? input.period : '1d',
+    direction: input?.direction === 'up' || input?.direction === 'down' || input?.direction === 'neutral' ? input.direction : '',
+    volumeMin: threshold(input?.volumeMin, null), slopeMin: threshold(input?.slopeMin, null),
+    oiMin: threshold(input?.oiMin, null), breakout: input?.breakout === true, resonance: input?.resonance === true,
+  }
+}
+function threshold<T extends number | '' | null>(value: unknown, fallback: T): number | T {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+const draft = useMarketWatchPreference('scan:draft', { ...defaultScan }, scanPreference)
+const applied = useMarketWatchPreference('scan:applied', { ...defaultScan }, scanPreference)
+const submitted = useMarketWatchPreference('scan:submitted', false, value => value === true)
+const ratioEnabled = useMarketWatchPreference('scan:ratio-enabled', false, value => value === true)
+const oiEnabled = useMarketWatchPreference('scan:oi-enabled', false, value => value === true)
+const slopeEnabled = useMarketWatchPreference('scan:slope-enabled', false, value => value === true)
+const minSlope = useMarketWatchPreference<number | ''>('scan:slope', 0, value => threshold(value, ''))
+const minRatio = useMarketWatchPreference<number | ''>('scan:ratio', 1.5, value => threshold(value, ''))
+const minOi = useMarketWatchPreference<number | ''>('scan:oi', 0, value => threshold(value, ''))
 const sectors = computed(() => [...new Set(props.rows.map(row => row.sector))])
-const scopeRows = computed(() => props.rows.filter(row => !applied.value.sector || row.sector === applied.value.sector))
+const scopeRows = computed(() => (applied.value.period === '60m' ? props.hourlyRows : props.rows)
+  .filter(row => !applied.value.sector || row.sector === applied.value.sector))
 const latestDay = computed(() => scopeRows.value.reduce((latest, row) => row.dailyAsOf && row.dailyAsOf > latest ? row.dailyAsOf : latest, ''))
 const usable = computed(() => scopeRows.value.filter(row => row.dailyAsOf && row.dailyAsOf === latestDay.value))
 const lagging = computed(() => scopeRows.value.filter(row => row.dailyAsOf && row.dailyAsOf !== latestDay.value).map(row => row.symbol.toUpperCase()))
@@ -43,9 +63,20 @@ const valid = computed(() => (!ratioEnabled.value || typeof minRatio.value === '
 function apply(read = true) {
   if (!valid.value) return
   applied.value = { ...draft.value, volumeMin: ratioEnabled.value ? Number(minRatio.value) : null, oiMin: oiEnabled.value ? Number(minOi.value) : null, slopeMin: slopeEnabled.value ? Number(minSlope.value) : null }
-  if (read && (props.needsRead || draft.value.period === '60m')) emit('run', draft.value.sector, draft.value.period === '60m')
+  if (read) {
+    submitted.value = true
+    revalidate()
+  }
 }
+function revalidate() {
+  if (submitted.value && (props.needsRead || applied.value.period === '60m')) {
+    emit('run', applied.value.sector, applied.value.period === '60m')
+  }
+}
+defineExpose({ revalidate })
+onMounted(revalidate)
 function reset() {
+  submitted.value = false
   draft.value = { ...defaultScan }; ratioEnabled.value = false; oiEnabled.value = false; minRatio.value = 1.5; minOi.value = 0; minSlope.value = 0; slopeEnabled.value = false; emit('cancel'); apply(false)
 }
 const resultSummary = computed(() => {
@@ -55,6 +86,7 @@ const resultSummary = computed(() => {
 </script>
 <template>
   <div class="board-heading"><div><h1>市场扫描</h1><p>条件筛选 · 已完成周期数据</p></div><RouterLink class="board-button" to="/market">返回行情总览</RouterLink></div>
+  <p v-if="latestDay && (stale || (applied.period === '60m' && hourlyStale))" class="board-warning" role="status">扫描沿用截至 {{ latestDay }} 的数据，当前结果待核验。</p>
   <div class="board-scan-grid">
     <section class="board-panel"><header class="board-panel-head"><h2>筛选条件</h2><button class="board-link" @click="reset">重置</button></header>
       <form class="board-form" @submit.prevent="apply()">

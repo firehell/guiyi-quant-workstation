@@ -1,5 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import { getMarketMessages, messageQueryIdentity, type UnifiedMessagePage, type UnifiedMessageQuery } from '../api/marketMessages.ts'
+import type { HomeSnapshotCache } from '../utils/marketHomePersistence.ts'
 
 type Fetcher = typeof getMarketMessages
 const MAX_ITEMS = 300, MAX_BYTES = 2 * 1024 * 1024
@@ -10,7 +11,22 @@ type Entry = { page: UnifiedMessagePage; at: number; bytes: number; capped: bool
 const cache = new Map<string, Entry>()
 export const unifiedMessageCacheStats = () => ({ entries: cache.size,
   bytes: [...cache.values()].reduce((sum, item) => sum + item.bytes, 0), maxBytes: MAX_BYTES })
-export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKey = '') {
+const diskKey = 'messages-v1'
+
+function readMessageSnapshot(value: unknown, queryKey: string): UnifiedMessagePage | null {
+  const entry = value as { queryKey?: string; page?: UnifiedMessagePage } | null
+  const page = entry?.page
+  if (entry?.queryKey !== queryKey || !page || page.sources?.newow?.status !== 'ready'
+    || !Number.isFinite(Date.parse(page.snapshot?.cutoff)) || !Number.isSafeInteger(page.available_count)
+    || !['partial', 'complete'].includes(page.coverage) || !Array.isArray(page.items) || page.items.length > MAX_ITEMS
+    || !page.items.every(row => row?.source === 'newow' && typeof row.id === 'string' && typeof row.symbol === 'string'
+      && Number.isFinite(Date.parse(row.event?.bar_end)) && row.event.symbol === row.symbol
+      && row.event.page_parity === true && row.event.executable === false
+      && row.event.point?.value && typeof row.event.point.value === 'object')) return null
+  return { ...page, next_cursor: null, resume_cursor: null }
+}
+
+export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKey = '', storage?: HomeSnapshotCache) {
   const page = shallowRef<UnifiedMessagePage | null>(null)
   const pendingUpdate = shallowRef<Pending | null>(null)
   const loading = ref(false)
@@ -42,20 +58,29 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
     if (cached && Date.now() - cached.at < FRESH_MS) return
     loading.value = true
     try {
-      const result = await fetcher(next, request.signal, undefined, cached?.page.items.length)
+      let retained = cached?.page ?? null
+      if (!retained && !force && storage) {
+        await storage.restore()
+        if (current !== generation) return
+        retained = readMessageSnapshot(storage.peek(diskKey)?.value, key)
+        if (retained) accept(retained)
+      }
+      const result = await fetcher(next, request.signal, undefined, retained?.items.length)
       if (current !== generation) return
       const at = Date.now()
       // Matching the full-source digest proves all retained rows. Rebind their
       // continuation to the new server snapshot instead of retaining an expired cursor.
-      if (cached?.page.dataset_hash && cached.page.dataset_hash === result.dataset_hash && 'resume_cursor' in result) {
-        page.value = { ...result, items: cached.page.items, next_cursor: result.resume_cursor ?? null }
-        retentionCapped.value = cached.capped; pendingUpdate.value = null
-      } else if (cached) {
+      if (retained?.dataset_hash && retained.dataset_hash === result.dataset_hash && 'resume_cursor' in result) {
+        page.value = { ...result, items: retained.items, next_cursor: result.resume_cursor ?? null }
+        retentionCapped.value = cached?.capped ?? retained.items.length >= MAX_ITEMS; pendingUpdate.value = null
+      } else if (retained) {
         pendingUpdate.value = { ...bounded(result), at }
       } else {
         accept(result); pendingUpdate.value = null
       }
-      firstPageAt = at; remember()
+      firstPageAt = at
+      remember()
+      if (!pendingUpdate.value) persistMessages(page.value)
     } catch (reason) { if (current === generation && !request.signal.aborted) error.value = readFailure(reason) }
     finally { if (current === generation) loading.value = false }
   }
@@ -65,6 +90,7 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
     generation++; controller?.abort(); controller = new AbortController()
     loading.value = false; loadingMore.value = false; error.value = null
     page.value = pending.page; retentionCapped.value = pending.capped; firstPageAt = pending.at; pendingUpdate.value = null; remember()
+    persistMessages(page.value)
   }
   async function loadMore() {
     if (!query || !page.value?.next_cursor || loading.value || loadingMore.value || error.value === 'stale' || retentionCapped.value) return
@@ -76,7 +102,9 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
       if (current !== generation) return
       if (next.dataset_hash !== page.value!.dataset_hash || next.snapshot.cutoff !== page.value!.snapshot.cutoff) throw { response: { status: 409 } }
       const known = new Set(page.value!.items.map(row => row.id))
-      accept({ ...next, items: [...page.value!.items, ...next.items.filter(row => !known.has(row.id))] }); remember()
+      accept({ ...next, items: [...page.value!.items, ...next.items.filter(row => !known.has(row.id))] })
+      remember()
+      persistMessages(page.value)
     } catch (reason) { if (current === generation && !request.signal.aborted) error.value = readFailure(reason) }
     finally { if (current === generation) loadingMore.value = false }
   }
@@ -93,6 +121,11 @@ export function useUnifiedMessages(fetcher: Fetcher = getMarketMessages, cacheKe
       items.push(row); bytes += size
     }
     return { page: { ...next, items }, capped: items.length < next.items.length || items.length >= MAX_ITEMS && next.next_cursor !== null }
+  }
+  function persistMessages(value: UnifiedMessagePage | null) {
+    if (storage && value?.sources.newow.status === 'ready') {
+      void storage.put(diskKey, { queryKey, page: { ...value, next_cursor: null, resume_cursor: null } }).catch(() => undefined)
+    }
   }
   function remember() {
     if (!cacheKey || !page.value) return

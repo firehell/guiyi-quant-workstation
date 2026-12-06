@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { marketHomePercent, marketHomePrice, marketHomeRatio } from '@/utils/marketHomePresentation'
 import { formatBeijingInstant, formatMarketNumber } from '@/utils/marketDisplay'
 import { productSectorLabel } from '@/utils/productDirectory'
 import { readProductFavorites, saveProductFavorites } from '@/utils/marketProductFavorites'
 import { sortBoardRows, trendLabel, type BoardRow, type BoardSort } from '@/utils/marketHomeBoard'
 import MarketHomeSpark from './MarketHomeSpark.vue'
+import { useMarketWatchPreference, watchText } from '@/utils/marketWatchPreferences'
 
 const props = defineProps<{ rows: BoardRow[]; sector: string; liveStatus: string; dailyAsOf: string | null; stale: boolean; loading: boolean; directoryReady: boolean; needsRead: boolean; running: boolean; researchStatus: string }>()
 const emit = defineEmits<{ sector: [value: string]; openView: [view: 'free' | 'newow', symbol: string]; refresh: [] }>()
 const favorites = ref(readProductFavorites())
-const onlyFavorites = ref(false)
-const query = ref('')
-const selectedSymbol = ref('')
-const expanded = ref('')
-const sort = ref<BoardSort>('change')
-const descending = ref(true)
-const rank = ref<'change' | 'volume' | 'interest'>('change')
+const onlyFavorites = useMarketWatchPreference('quote:favorites', false, value => value === true)
+const query = useMarketWatchPreference('quote:query', '', value => watchText(value))
+const selectedSymbol = useMarketWatchPreference('quote:selected', '', value => watchText(value, 12))
+const expanded = useMarketWatchPreference('quote:expanded', '', value => watchText(value, 12))
+const sort = useMarketWatchPreference<BoardSort>('quote:sort', 'change',
+  value => ['symbol', 'price', 'change', 'volume', 'interest', 'ratio', 'oiChange'].includes(String(value)) ? value as BoardSort : 'change')
+const descending = useMarketWatchPreference('quote:descending', true, value => value !== false)
+const rank = useMarketWatchPreference<'change' | 'volume' | 'interest'>('quote:rank', 'change',
+  value => value === 'volume' || value === 'interest' ? value : 'change')
 const sorts = [
   ['price', '最新价'], ['change', '涨跌幅'], ['volume', '成交量'], ['interest', '持仓量'], ['oiChange', '增仓率'], ['ratio', '量比'],
 ] as const
@@ -30,7 +33,6 @@ const filtered = computed(() => sortBoardRows(props.rows.filter(row => {
 const picked = computed(() => filtered.value.find(row => row.symbol === selectedSymbol.value) ?? filtered.value[0])
 const needsDailyMetrics = computed(() => props.needsRead && props.rows.some(row =>
   (!props.sector || row.sector === props.sector) && (!row.dailyAsOf || row.dailyAsOf !== props.dailyAsOf)))
-watch(() => picked.value?.symbol, symbol => { selectedSymbol.value = symbol ?? '' }, { immediate: true })
 const quoteDay = computed(() => props.rows.reduce((day, row) => row.quoteDay && row.quoteDay > day ? row.quoteDay : day, ''))
 const current = computed(() => props.rows.filter(row => row.quoteDay && row.quoteDay === quoteDay.value && row.change !== null))
 const up = computed(() => current.value.filter(row => row.change! > 0).length)
@@ -68,6 +70,7 @@ function sortMark(key: BoardSort) { return sort.value === key ? descending.value
   <div class="board-heading"><div><h1>行情总览</h1><p>{{ quoteDay ? '交易日 ' + quoteDay + ' · ' : '' }}{{ liveStatus }}</p></div>
     <button class="board-primary" :disabled="!picked" @click="picked && emit('openView','free',picked.symbol)">打开看盘 ›</button>
   </div>
+  <p v-if="stale && dailyAsOf && needsRead" class="board-warning" role="status">保留截至 {{ dailyAsOf }} 的日周数据，部分品种待核验。</p>
   <div class="board-metrics">
     <article><small>观察品种</small><strong>{{ directoryReady || rows.length ? rows.length : '—' }}</strong><small>报价可用 {{ rows.filter(row => row.price !== null).length }} 个</small></article>
     <article><small>市场广度</small><strong><span class="positive">{{ current.length ? up : '—' }}</span> <em>/</em> <span class="negative">{{ current.length ? down : '—' }}</span></strong><div class="breadth" v-if="current.length"><i :style="{width: up / current.length * 100 + '%'}"/><b :style="{width: down / current.length * 100 + '%'}"/></div><small>上涨 / 下跌 · 同交易日</small></article>

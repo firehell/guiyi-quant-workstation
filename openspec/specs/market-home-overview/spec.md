@@ -397,6 +397,10 @@ The browser SHALL persist successful directory, completed overview and per-produ
 
 Visible resources SHALL reconcile every five minutes and after visibility/authority changes or manual refresh. Reconciliation SHALL preserve accepted rows, expanded state and scrolling, replacing changed product facts. Same-identity completed minute updates SHALL affect only the independent price overlay. Late obsolete responses SHALL NOT replace current ownership. Hidden products SHALL revalidate changed authority on readmission.
 
+行情总览与市场扫描 SHALL 共享按主力映射日、物理合约及读取口径区分的研究结果。单个标签页中已核验的研究结果可在五分钟内复用，离开看盘页面时取消无使用者的读取。重新打开页面可以先展示 IndexedDB 中原日期的已完成日周数据，当前所有权与最新状态仍须后台核验。识别到换月时，旧物理合约数据不得进入新的行情行。60 分钟扫描数据按同一物理合约与日期重新核验。
+
+看盘页面的偏好与展示快照分别保存。重开后恢复消息快照时，翻页游标须由服务端重新核验。图表视窗的恢复使用相同合约与已加载的时间锚点，显式图表定位优先。前端缓存延续现有存储预算和生命周期边界。运行健康、账户与成交的当前状态依赖其服务读回。
+
 Persisted strategy tokens and reference performance SHALL NOT enable new reference queries. Cards SHALL reacquire ownership through the existing bounded authoritative read before lazy performance reads. Conditional directory/overview requests MAY reuse an in-session validated body; persisted bodies alone SHALL NOT satisfy HTTP 304.
 
 #### Scenario: Reload with delayed or failed backend

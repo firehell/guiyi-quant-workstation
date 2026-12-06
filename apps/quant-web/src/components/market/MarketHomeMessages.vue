@@ -8,6 +8,8 @@ import { formatMarketDecimal } from '@/utils/marketDisplay'
 import { recordingPointLabel } from '@/utils/newowRecording'
 import { createMessageQueryScheduler } from '@/utils/messageQueryScheduler'
 import { homeScrollElement } from '@/utils/marketHomeWorkspace'
+import { homeSnapshotCache } from '@/api/homeSnapshotCache'
+import { readMarketWatchPreference, saveMarketWatchPreference, useMarketWatchPreference, watchText } from '@/utils/marketWatchPreferences'
 
 const props = defineProps<{ options: ProductOption[]; directoryStatus: 'ready' | 'loading' | 'error'; reloadSequence: number }>()
 const emit = defineEmits<{ openNewow: [event: NewowMessage] }>()
@@ -15,7 +17,7 @@ const today = localDay(new Date())
 const rangeStart = new Date(); rangeStart.setDate(rangeStart.getDate() - 6)
 const defaults: UnifiedMessageQuery = { startDay: localDay(rangeStart), endDay: today, symbol: '', strategy: '', frequency: '', action: '', search: '' }
 const storageKey = 'guiyi.market-home.messages.v3'
-const messages = useUnifiedMessages(undefined, 'market-home-newow')
+const messages = useUnifiedMessages(undefined, 'market-home-newow', homeSnapshotCache)
 const periods = [{ value: '', label: '全部周期' }, { value: '60m', label: '60分钟' }, { value: '1d', label: '日线' }, { value: '1w', label: '周线' }]
 const validActions = [['BUILD','建仓'],['CLEAR','清仓'],['REDUCE','减仓']] as const
 const query = ref<UnifiedMessageQuery>(loadQuery())
@@ -23,7 +25,7 @@ const displayedQuery = ref({ ...query.value })
 const currentQuery = computed(() => messageQueryIdentity(displayedQuery.value) === messageQueryIdentity(query.value))
 const validRange = computed(() => query.value.startDay <= query.value.endDay && (Date.parse(query.value.endDay) - Date.parse(query.value.startDay)) / 86400000 <= 93)
 const page = computed(() => currentQuery.value && validRange.value ? messages.page.value : null)
-const selectedId = ref('')
+const selectedId = useMarketWatchPreference('messages:selected', '', value => watchText(value, 160))
 const items = computed(() => page.value?.items ?? [])
 const selected = computed(() => validRange.value ? items.value.find(row => row.id === selectedId.value) ?? items.value[0] : null)
 function reset() { selectedId.value = ''; query.value = { ...defaults } }
@@ -70,15 +72,24 @@ async function load(force = false) {
   if ((changed && !restoredCache || force) && current === scrollGeneration) await restoreScroll(current, force)
 }
 function applyUpdate() { messages.applyUpdate(); homeScrollElement()?.scrollTo({ top: 0 }); rememberScroll() }
-function persist() { try { sessionStorage.setItem(storageKey, JSON.stringify(query.value)) } catch {} }
-function scrollKey(value = displayedQuery.value) { return `guiyi.market-home.messages.scroll:${messageQueryIdentity(value)}` }
-function rememberScroll(value = displayedQuery.value) { try { sessionStorage.setItem(scrollKey(value), String(homeScrollElement()?.scrollTop ?? 0)) } catch {} }
+function persist() { saveMarketWatchPreference(storageKey, query.value) }
+function storedScroll() {
+  return readMarketWatchPreference<Record<string, number>>('messages:scroll', value =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, number> : {}, {})
+}
+function rememberScroll(value = displayedQuery.value) {
+  const saved = storedScroll()
+  const key = messageQueryIdentity(value)
+  delete saved[key]
+  saved[key] = homeScrollElement()?.scrollTop ?? 0
+  saveMarketWatchPreference('messages:scroll', Object.fromEntries(Object.entries(saved).slice(-8)))
+}
 async function restoreScroll(current = scrollGeneration, reset = false) {
   if (!mounted) return
   await nextTick()
   if (!mounted || current !== scrollGeneration) return
   try {
-    const top = reset ? 0 : Number(sessionStorage.getItem(scrollKey()) ?? 0)
+    const top = reset ? 0 : storedScroll()[messageQueryIdentity(displayedQuery.value)] ?? 0
     requestAnimationFrame(() => { if (mounted && current === scrollGeneration) homeScrollElement()?.scrollTo({ top: Number.isFinite(top) ? top : 0 }) })
   } catch {}
 }
@@ -91,13 +102,15 @@ watch(() => ({ ...query.value }), (next, previous) => {
 }, { flush: 'sync' })
 watch(() => props.reloadSequence, () => { if (mounted) load(true) })
 onMounted(async () => { mounted = true; if (!validRange.value) return; const pending = messages.load({ ...query.value }); const cached = page.value !== null; if (cached) await restoreScroll(); await pending; if (!cached) await restoreScroll() })
+watch(() => page.value !== null, (ready, before) => { if (ready && !before) void restoreScroll() })
 onBeforeUnmount(() => { mounted = false; scrollGeneration++; searchScheduler.cancel(); rememberScroll(); messages.dispose() })
 function localDay(value: Date) { return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value) }
 function time(value: string) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) }
 function loadQuery(): UnifiedMessageQuery {
   try {
-    const saved = sessionStorage.getItem(storageKey)
-    const value = saved ? JSON.parse(saved) : readPreviousNewowQuery()
+    const previous = sessionStorage.getItem(storageKey)
+    const value = readMarketWatchPreference(storageKey, value => value as UnifiedMessageQuery | null,
+      previous ? JSON.parse(previous) : readPreviousNewowQuery())
     if (!value || typeof value !== 'object') return { ...defaults }
     const strategy = newowMessageStrategies.some(row => row.value === value.strategy) ? value.strategy : ''
     const frequency = periods.some(row => row.value === value.frequency) ? value.frequency : ''

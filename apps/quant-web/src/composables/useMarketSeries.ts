@@ -4,6 +4,7 @@ import { resolveWsURL } from '../utils/network.ts'
 import { normalizeBarSeries } from '../utils/barSeries.ts'
 import { historicalDisplayBar, normalizePhysicalContract, toBarData } from '../utils/marketBarDisplay.ts'
 import { normalizeMarketBarWire, normalizeMarketTickQuoteWire } from '../api/marketWire.ts'
+import { validateDetailPrice } from '../utils/detailPricePreview.ts'
 import type {
   BarData,
   CanonicalBarDto,
@@ -56,6 +57,7 @@ export interface MarketWebSocket {
 }
 
 export interface MarketSeriesDependencies {
+  cachePricePreview?: boolean
   fetchPage?: (params: MarketBarsPageRequest, signal?: AbortSignal) => Promise<MarketBarsPageResponse>
   fetchState?: (identity: MarketSeriesIdentity, signal?: AbortSignal) => Promise<MarketReadState>
   createWebSocket?: (url: string) => MarketWebSocket
@@ -219,6 +221,7 @@ function normalizeMarketWsMessage(value: unknown): MarketWsMessage | null {
 
 export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   const bars = ref<BarData[]>([])
+  const cachedPriceBars = ref<BarData[]>([])
   const activity = ref<MarketStudyActivity | null>(null)
   const quote = ref<MarketTickQuote | null>(null)
   const visibleActivity = computed(() => activity.value && isLater(activity.value.bar.time, latestEnd(bars.value))
@@ -322,6 +325,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     reconnectAttempts = 0
     identity = nextIdentity ? { ...nextIdentity } : null
     canonicalBars = []
+    cachedPriceBars.value = []
     retainedBars = []
     clearPreview()
     clearOverlay()
@@ -687,8 +691,15 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     const requestGeneration = resetSeriesState(nextIdentity)
     loadingInitial.value = true
     const signal = reads.signal
+    const query = toPageRequest(nextIdentity, snapshot?.before)
+    const priceCache = dependencies.cachePricePreview && !snapshot && !candidatePreview.enabled
+      ? import('../api/detailPriceCache.ts') : null
+    if (priceCache) void priceCache.then(async cache => {
+      const cached = cache.peekDetailPrice(query) ?? await cache.restoreDetailPrice(query)
+      if (cached && !signal.aborted && !bars.value.length) cachedPriceBars.value = mergeInitialPage(cached).bars
+    }).catch(() => undefined)
     try {
-      const page = await fetchPage(toPageRequest(nextIdentity, snapshot?.before), signal)
+      const page = await fetchPage(query, signal)
       if (!isCurrentGeneration(requestGeneration, generation)) return
       const merged = mergeInitialPage(page)
       canonicalBars = merged.bars
@@ -696,6 +707,10 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       nextBefore.value = merged.nextBefore
       canonicalCoverage.value = loadedCanonicalCoverage(canonicalBars)
       publishMerged({ kind: 'replace' })
+      cachedPriceBars.value = []
+      if (priceCache && canonicalBars.length) void priceCache.then(cache => {
+        if (!signal.aborted) cache.rememberDetailPrice(query, validateDetailPrice(page, query))
+      }).catch(() => undefined)
       if (!snapshot) void connectFromState(requestGeneration, nextIdentity)
     } catch (error) {
       if (!signal.aborted && isCurrentGeneration(requestGeneration, generation)) throw error
@@ -779,6 +794,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
 
   return {
     bars,
+    cachedPriceBars,
     activeBar,
     studyActivity,
     studyCompletedAvailable,

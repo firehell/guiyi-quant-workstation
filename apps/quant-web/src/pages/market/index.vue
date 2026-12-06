@@ -24,8 +24,10 @@ import { loadMarketHomePreferences, saveMarketHomePreferences } from '@/utils/ma
 import { marketHomeUnifiedProductChartQuery, marketHomeViewChartQuery } from '@/utils/marketHomeRoutes'
 import { filterAndSortMarketHomeRows, homeScrollElement, nextMarketHomeSort, type MarketHomeSort, type MarketHomeSortDirection } from '@/utils/marketHomeWorkspace'
 import { projectMarketHomeLiveRows } from '@/utils/marketHomeLiveView'
+import { readMarketWatchPreference, saveMarketWatchPreference } from '@/utils/marketWatchPreferences'
 
 import { homeSnapshotCache, homeCacheNamespace } from '@/api/homeSnapshotCache'
+import { invalidateWatchPrices } from '@/api/detailPriceCache'
 import { validateStoredMarketHomeOverview } from '@/utils/marketHomeTypes'
 const router = useRouter()
 const route = useRoute()
@@ -61,15 +63,19 @@ const home = useMarketHome({
   validateOverview: validateStoredMarketHomeOverview,
   validateDirectory: normalizeMarketProductDirectory,
   directoryMaxAgeMs: developHome ? 0 : 24 * 60 * 60_000,
+  onVisibleTick: readVisibleResearch,
+  onHidden: research.cancel,
 })
 const productOptions = computed(() => normalizeProductOptions(home.directory.data.value?.items ?? []))
 const directoryStatus = computed(() => home.directory.unavailable.value ? 'error' : home.directory.data.value == null ? 'loading' : 'ready')
 const overviewOutdated = computed(() => home.overview.stale.value || Boolean(home.overview.data.value?.projection_status && home.overview.data.value.projection_status !== 'ready'))
 const model = computed(() => buildMarketHomeViewModel({ overview: home.overview.data.value ?? null, overviewStale: overviewOutdated.value, runtime: home.runtime.data.value ?? null, runtimeStale: home.runtime.stale.value ?? false }))
-const live = useMarketHomeLive({ onAuthorityChanged: () => {
-  research.invalidate()
+const live = useMarketHomeLive({ retainOnReturn: true, onAuthorityChanged: () => {
+  research.invalidate(true)
+  invalidateWatchPrices()
   home.authorityChanged()
   dailyReadRevision.value += 1
+  if (panel.value === 'scan') scanner.value?.revalidate()
 } })
 const loading = computed(() => Boolean(home.overview.loading.value))
 const displayRows = computed(() => projectMarketHomeLiveRows(model.value.rows, live.items.value))
@@ -80,19 +86,21 @@ const needsResearch = computed(() => receiptOnlyHome || !home.overview.data.valu
 const autoReadDaily = computed(() => panel.value === 'overview' && directoryStatus.value === 'ready' && needsResearch.value
   && (receiptOnlyHome || home.overview.data.value !== null || home.overview.unavailable.value))
 watch([autoReadDaily, dailyReadRevision], ([ready]) => {
-  if (ready) void research.run()
+  if (ready && (typeof document === 'undefined' || document.visibilityState === 'visible')) void research.run()
 }, { immediate: true })
 const board = computed(() => {
   const directory = home.directory.data.value?.items ?? []
   const snapshots = new Map((receiptOnlyHome ? [] : model.value.rows).map(row => [row.symbol, row]))
   if (needsResearch.value) for (const [symbol, row] of research.reads.value) snapshots.set(symbol, row)
-  return boardRows(directory, [...snapshots.values()], live.items.value)
+  return boardRows(directory, [...snapshots.values()], live.items.value, research.owners.value)
 })
 const scanRows = computed(() => {
   const snapshots = new Map((needsResearch.value ? [] : model.value.rows).map(row => [row.symbol, row]))
-  for (const [symbol, row] of research.reads.value) snapshots.set(symbol, row)
-  return boardRows(home.directory.data.value?.items ?? [], [...snapshots.values()], live.items.value)
+  if (needsResearch.value) for (const [symbol, row] of research.reads.value) snapshots.set(symbol, row)
+  return boardRows(home.directory.data.value?.items ?? [], [...snapshots.values()], live.items.value, research.owners.value)
 })
+const hourlyScanRows = computed(() => boardRows(home.directory.data.value?.items ?? [], [...research.scanReads.value.values()],
+  live.items.value, research.owners.value))
 const boardDay = computed(() => board.value.reduce((max, row) => row.dailyAsOf && row.dailyAsOf > max ? row.dailyAsOf : max, '') || null)
 function openFree(symbol: string, contract?: string, frequency: '1d' | '1w' | '60m' = '1d') {
   rememberPageState()
@@ -107,6 +115,12 @@ const liveStatus = computed(() => {
   return '分钟行情连接中'
 })
 let restoreFrame: number | null = null
+const scanner = ref<{ revalidate(): void } | null>(null)
+
+function readVisibleResearch() {
+  if (autoReadDaily.value) void research.run()
+  if (panel.value === 'scan') scanner.value?.revalidate()
+}
 
 async function refreshAll() {
   if (activeTab.value === 'messages') {
@@ -115,8 +129,10 @@ async function refreshAll() {
     return
   }
   research.invalidate()
+  invalidateWatchPrices()
   await home.refreshAll()
   dailyReadRevision.value += 1
+  if (panel.value === 'scan') scanner.value?.revalidate()
   cardReloadSequence.value += 1
   live.restart()
 }
@@ -176,17 +192,18 @@ function openView(view: 'newow' | 'htdy' | 'free', symbol: string) {
   void router.push({ name: 'market-chart', query: { ...marketHomeViewChartQuery(view, symbol, frequency), ...(view === 'newow' && homeNewowSource ? { newow_source: homeNewowSource } : {}) } })
 }
 
-function rememberPageState() {
+function rememberPageState(active = panel.value) {
   if (typeof window === 'undefined') return
-  try {
-    sessionStorage.setItem('guiyi.market-home.scroll.v1', String(homeScrollElement()?.scrollTop ?? 0))
-  } catch {}
+  if (active === 'messages') return
+  saveMarketWatchPreference(`scroll:${active}`, homeScrollElement()?.scrollTop ?? 0)
 }
 
 function restorePageScroll() {
   if (typeof window === 'undefined') return
-  let top = 0
-  try { top = Number(sessionStorage.getItem('guiyi.market-home.scroll.v1') ?? 0) || 0 } catch {}
+  if (restoreFrame !== null) window.cancelAnimationFrame(restoreFrame)
+  if (panel.value === 'messages') return
+  const top = readMarketWatchPreference(`scroll:${panel.value}`,
+    value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0, 0)
   restoreFrame = window.requestAnimationFrame(() => {
     restoreFrame = window.requestAnimationFrame(() => {
       homeScrollElement()?.scrollTo({ top })
@@ -194,6 +211,11 @@ function restorePageScroll() {
     })
   })
 }
+
+watch(panel, (_active, previous) => {
+  rememberPageState(previous)
+  void nextTick(restorePageScroll)
+}, { flush: 'pre' })
 
 function changeSort(column: MarketHomeSort) {
   const next = nextMarketHomeSort({ sort: sort.value, sortDirection: sortDirection.value }, column)
@@ -214,7 +236,7 @@ onMounted(() => {
   home.start()
   live.start()
   if (!homeNewowSource) void newowCapabilities.load()
-  void nextTick(restorePageScroll)
+  void research.restore().then(() => nextTick(restorePageScroll))
 })
 
 onBeforeUnmount(() => {
@@ -235,7 +257,7 @@ onBeforeUnmount(() => {
         <p v-if="directoryStatus === 'error' && !productOptions.length" class="board-warning" role="alert">品种目录读取失败。</p>
         <p v-if="!receiptOnlyHome && overviewOutdated" class="board-warning" role="status">盘后概览正在重新核验，已读取的快照保留原日期。</p>
         <MarketHomeQuoteBoard :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
-          :stale="overviewOutdated && !research.reads.value.size" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
+          :stale="needsResearch ? research.stale.value : overviewOutdated" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
           :needs-read="needsResearch" :running="research.running.value" :research-status="research.status.value"
           @sector="sector = $event" @open-view="openView" @refresh="refreshAll"/>
         <details v-if="!receiptOnlyHome && model.rows.length" class="market-dashboard-page board-legacy" @toggle="strategyOpen = ($event.currentTarget as HTMLDetailsElement).open">
@@ -243,7 +265,8 @@ onBeforeUnmount(() => {
           <MarketHomeStrategyCards v-if="strategyOpen" :active="strategyOpen" :rows="rows" :products="strategyProducts" :authority="homeCardsReloadIdentity(home.overview.data.value)" :refresh-sequence="cardReloadSequence" :sort="sort" :sort-direction="sortDirection" :live-stale="live.stale.value" @sort="changeSort" @open="openProduct" @chart="openCardChart" />
         </details>
       </template>
-      <MarketHomeScanner v-else-if="panel === 'scan'" :rows="scanRows" :needs-read="needsResearch" :loading="loading"
+      <MarketHomeScanner v-else-if="panel === 'scan'" ref="scanner" :rows="scanRows" :hourly-rows="hourlyScanRows" :needs-read="needsResearch" :loading="loading" :stale="needsResearch && research.stale.value"
+        :hourly-stale="research.scanStale.value"
         :running="research.running.value" :status="research.status.value" @run="research.run" @cancel="research.cancel"
         @chart="openFree" />
       <MarketHomeContracts v-else-if="panel === 'contracts'" :reload-sequence="cardReloadSequence" @chart="openFree" />

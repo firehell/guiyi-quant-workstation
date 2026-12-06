@@ -250,7 +250,7 @@ async function loadPage(initialSector = '', marketFoundation = false, mode = 'te
     .replace('import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION', JSON.stringify(marketFoundation ? '1' : '0'))
     .replace('import.meta.env?.MODE', JSON.stringify(mode))
     .replace(/import ['"]@\/styles\/marketHome.css['"];?/g, '')
-    .replace(/from ['"]@\/utils\/(newowBacktestReader|marketDisplay|marketHomeBoard)['"]/g,
+    .replace(/from ['"]@\/utils\/(newowBacktestReader|marketDisplay|marketHomeBoard|marketWatchPreferences)['"]/g,
       (_match, specifier: string) => `from '${new URL(`../src/utils/${specifier}.ts`, import.meta.url).href}'`)
     .replace(/from ['"]@\/utils\/marketHomeTab['"]/g, `from '${new URL('../src/utils/marketHomeTab.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/utils\/productSearch['"]/g, `from '${new URL('../src/utils/productSearch.ts', import.meta.url).href}'`)
@@ -261,11 +261,12 @@ async function loadPage(initialSector = '', marketFoundation = false, mode = 'te
     .replace(/from ['"]@\/components\/market\/([^'"]+\.vue)['"]/g, (_match, file: string) => (
       `from '${file === 'MarketHomeHeader.vue' ? headerComponent : file === 'MarketHomeQuoteBoard.vue' ? productComponent : file === 'MarketHomeMessages.vue' ? messageComponent : plainComponent}'`
     ))
+    .replace(/from ['"]@\/api\/detailPriceCache['"]/g, `from '${moduleUrl('export function invalidateWatchPrices(){}')}'`)
     .replace(/from ['"]@\/api\/homeSnapshotCache['"]/g, `from '${moduleUrl("export const homeCacheNamespace='test';export const homeSnapshotCache=null")}'`)
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
-    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),running:ref(false),status:ref(''),owners:ref([]),run(...args){globalThis.__marketHomeDailyReads?.push(args)},inspect(){},cancel(){},clearStatus(){}}}")}'`)
+    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),scanReads:ref(new Map()),owners:ref(new Map()),stale:ref(false),scanStale:ref(false),running:ref(false),status:ref(''),restore:async()=>{},run(...args){globalThis.__marketHomeDailyReads?.push(args)},invalidate(){},cancel(){},clearStatus(){}}}")}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeLive['"]/g, `from '${liveModule}'`)
     .replace(/from ['"]@\/composables\/useNewowCapabilities['"]/g, `from '${capabilitiesModule}'`)

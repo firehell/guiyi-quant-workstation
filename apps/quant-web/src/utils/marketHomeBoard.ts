@@ -9,6 +9,26 @@ export interface ResearchRow extends MarketHomeRow {
   history?: number[]
 }
 
+export function validateCachedResearchRow(value: unknown, includeHourly = false): ResearchRow | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as ResearchRow
+  const day = (text: unknown) => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text)
+  const finite = (number: unknown) => typeof number === 'number' && Number.isFinite(number)
+  if (typeof row.symbol !== 'string' || !/^[a-z0-9]+$/.test(row.symbol)
+    || typeof row.actual_contract !== 'string' || !physicalContract(row.symbol, row.actual_contract)
+    || !day(row.data_as_of) || !day(row.dominant_mapping_date) || row.data_as_of > row.dominant_mapping_date
+    || ![row.product_name, row.exchange, row.sector].every(text => typeof text === 'string')
+    || !finite(row.close) || row.close! <= 0
+    || ![row.price_change_1d, row.volume, row.open_interest, row.volume_ratio20, row.oi_change_1d, row.ema21_slope_bps]
+      .every(number => number == null || finite(number))
+    || ![row.dailyState, row.weeklyState].every(state => typeof state === 'string' && Object.hasOwn(trendLabel, state))
+    || !Array.isArray(row.reason_codes) || !row.reason_codes.every(reason => typeof reason === 'string')
+    || (row.history !== undefined && (!Array.isArray(row.history) || row.history.length > 32 || !row.history.every(finite)))) return null
+  const verifiedHour = includeHourly && row.hourly && Object.hasOwn(trendLabel, row.hourly)
+    && typeof row.hourlyBarEnd === 'string' && Number.isFinite(Date.parse(row.hourlyBarEnd))
+  return { ...row, hourly: verifiedHour ? row.hourly : 'unavailable', hourlyBarEnd: verifiedHour ? row.hourlyBarEnd : null }
+}
+
 export interface BoardRow {
   symbol: string
   name: string
@@ -39,7 +59,10 @@ export interface BoardRow {
 export type BoardSort = 'symbol' | 'price' | 'change' | 'volume' | 'interest' | 'ratio' | 'oiChange'
 export const trendLabel = { up: '偏多', down: '偏空', neutral: '中性', unavailable: '待核验' }
 
-export function boardRows(directory: readonly MarketProductDirectoryItem[], daily: readonly ResearchRow[], live: ReadonlyMap<string, MarketHomeLiveItem>): BoardRow[] {
+export function boardRows(
+  directory: readonly MarketProductDirectoryItem[], daily: readonly ResearchRow[],
+  live: ReadonlyMap<string, MarketHomeLiveItem>, owners?: ReadonlyMap<string, DominantContractItem>,
+): BoardRow[] {
   const bySymbol = new Map(daily.map(row => [row.symbol, row]))
   const products = new Map(directory.map(row => [row.product.toLowerCase(), row]))
   for (const row of daily) {
@@ -48,17 +71,21 @@ export function boardRows(directory: readonly MarketProductDirectoryItem[], dail
   return [...products].map(([symbol, product]) => {
     const snapshot = bySymbol.get(symbol)
     const observed = live.get(symbol)
-    const obsoleteOwner = snapshot && observed?.tradingDay && observed.physicalContract !== snapshot.actual_contract
-      && observed.tradingDay < snapshot.dominant_mapping_date
+    const mapping = owners?.get(symbol)
+    const obsoleteOwner = mapping && observed?.physicalContract !== mapping.actual_contract
+      ? !observed?.tradingDay || observed.tradingDay <= mapping.dominant_mapping_date
+      : snapshot && observed?.tradingDay && observed.physicalContract !== snapshot.actual_contract
+        && observed.tradingDay < snapshot.dominant_mapping_date
     const observation = obsoleteOwner ? null : observed
-    const owner = observation?.physicalContract ?? snapshot?.actual_contract?.toUpperCase() ?? null
+    const owner = observation?.physicalContract ?? mapping?.actual_contract ?? snapshot?.actual_contract?.toUpperCase() ?? null
     const sameOwner = snapshot && snapshot.actual_contract?.toUpperCase() === owner ? snapshot : null
     // A retained historical quote cannot replace a more recent completed daily close.
     const quote = observation?.source !== 'none' && observation?.price != null
       && (!sameOwner || (observation.tradingDay ?? '') >= sameOwner.data_as_of) ? observation : null
     return {
       symbol, name: product.product_name, sector: product.sector, exchange: product.exchange, contract: owner,
-      mappingDay: sameOwner?.dominant_mapping_date ?? null, quoteDay: quote?.tradingDay ?? sameOwner?.data_as_of ?? null, quoteTime: quote?.barEnd ?? null,
+      mappingDay: mapping?.actual_contract === owner ? mapping?.dominant_mapping_date ?? null : sameOwner?.dominant_mapping_date ?? null,
+      quoteDay: quote?.tradingDay ?? sameOwner?.data_as_of ?? null, quoteTime: quote?.barEnd ?? null,
       source: quote?.source === 'completed_1m' ? 'completed_1m' : (quote || sameOwner ? 'completed_1d' : null),
       price: quote ? quote.price : sameOwner?.close ?? null, change: quote ? quote.priceChange : sameOwner?.price_change_1d ?? null,
       hourly: sameOwner?.hourly ?? 'unavailable', hourlyBarEnd: sameOwner?.hourlyBarEnd ?? null, history: sameOwner?.history ?? null, breakout: sameOwner?.daily_range_break ?? null,

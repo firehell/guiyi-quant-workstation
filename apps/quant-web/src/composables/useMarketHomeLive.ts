@@ -5,6 +5,7 @@ import { resolveWsURL } from '../utils/network.ts'
 
 interface MarketHomeSocket { onmessage: ((event: { data: string }) => void) | null; onclose: (() => void) | null; close: () => void }
 interface Dependencies {
+  retainOnReturn?: boolean
   createWebSocket?: (url: string) => MarketHomeSocket
   resolveWsURL?: () => string
   scheduleReconnect?: (callback: () => void, delayMs: number) => unknown
@@ -12,12 +13,14 @@ interface Dependencies {
   onAuthorityChanged?: () => void
 }
 const MAX_RECONNECTS = 6
+let retained: { items: Map<string, MarketHomeLiveItem>; observedAt: string } | undefined
 
 export function useMarketHomeLive(dependencies: Dependencies = {}) {
-  const items = shallowRef(new Map<string, MarketHomeLiveItem>())
-  const connection = shallowRef<'idle' | 'connecting' | 'connected' | 'stale' | 'unavailable'>('idle')
-  const stale = shallowRef(false)
-  const observedAt = shallowRef<string | null>(null)
+  const previous = dependencies.retainOnReturn && retained && Date.now() - Date.parse(retained.observedAt) < 24 * 60 * 60_000 ? retained : undefined
+  const items = shallowRef(previous?.items ?? new Map<string, MarketHomeLiveItem>())
+  const connection = shallowRef<'idle' | 'connecting' | 'connected' | 'stale' | 'unavailable'>(previous ? 'stale' : 'idle')
+  const stale = shallowRef(Boolean(previous))
+  const observedAt = shallowRef<string | null>(previous?.observedAt ?? null)
   const createWebSocket = dependencies.createWebSocket ?? ((url) => new WebSocket(url) as unknown as MarketHomeSocket)
   const websocketUrl = dependencies.resolveWsURL ?? defaultWsUrl
   const scheduleReconnect = dependencies.scheduleReconnect ?? ((callback, delay) => setTimeout(callback, delay))
@@ -117,6 +120,7 @@ export function useMarketHomeLive(dependencies: Dependencies = {}) {
     open(generation)
   }
   function dispose() {
+    if (dependencies.retainOnReturn && observedAt.value && items.value.size) retained = { items: items.value, observedAt: observedAt.value }
     disposed = true; generation += 1
     if (listening && typeof document !== 'undefined') { document.removeEventListener('visibilitychange', onVisibilityChange); listening = false }
     if (reconnectHandle !== null) { clearReconnect(reconnectHandle); reconnectHandle = null }
