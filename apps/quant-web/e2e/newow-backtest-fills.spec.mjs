@@ -51,9 +51,10 @@ async function mockChart(page) {
     products: [
       { product: 'i', product_name: '铁矿石', sector: '黑色', exchange: 'DCE' },
       { product: 'ma', product_name: '甲醇', sector: '化工', exchange: 'CZCE' },
+      { product: 'bz', product_name: '纯苯', sector: '化工', exchange: 'DCE' },
     ],
     barsPage: ({ url, symbol }) => {
-      if (url.searchParams.get('frequency') !== '30m') return undefined
+      if (!['5m', '30m'].includes(url.searchParams.get('frequency'))) return undefined
       return { bars: [detailBar(symbol, 0, 200), detailBar(symbol, 2, 201)] }
     },
   })
@@ -134,6 +135,22 @@ test('甲醇无匹配回测时仅显示指标，且不请求成交', async ({ pa
   await expect(group(page)).toHaveCount(0)
   await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
   expect(fills).toEqual([])
+})
+
+test('未登记的品种和周期跳过成交与回测发现请求', async ({ page }) => {
+  await mockChart(page)
+  const requests = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/v1/backtests/')) requests.push(request.url())
+  })
+  await page.route(latestPath, route => route.fulfill({ json: { result: null } }))
+  for (const [product, frequency] of [['bz', '30m'], ['i', '5m']]) {
+    await page.goto(chartUrl(product, frequency))
+    await ready(page)
+    await expect(group(page)).toHaveCount(0)
+    await expect(shell(page)).toHaveAttribute('data-research-marker-count', '0')
+    expect(requests).toEqual([])
+  }
 })
 
 test('查询失败时 K 线仍可用，并可独立重读回测', async ({ page }) => {
