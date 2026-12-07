@@ -128,18 +128,16 @@ test('system status shows process, business health, deployment, and partial read
   expect(reads).toBe(2)
 })
 
-test('messages identify the published reference source', async ({ page }) => {
+test('retired messages link opens the market overview without reading legacy messages', async ({ page }) => {
   await mockSources(page)
-  await page.route('**/api/market/messages?**', route => {
-    expect(route.request().method()).toBe('GET')
-    return route.fulfill({ json: {
-      dataset_hash: 'fixture', items: [], next_cursor: null, available_count: 0, coverage: 'complete',
-      sources: {}, snapshot: { cutoff: '2026-11-28T00:00:00Z' },
-    } })
+  const legacyReads = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/market/messages')) legacyReads.push(request)
   })
   await page.goto('/market?panel=messages')
-  await expect(page.getByRole('heading', { name: '消息与信号' })).toBeVisible()
-  await expect(page.getByText('牛哇已保存参考动作 · 按交易日查询')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '行情总览' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '品种速览' })).toBeVisible()
+  expect(legacyReads).toHaveLength(0)
 })
 
 test('system follows a contract from the directory through a historical gap and back', async ({ page }) => {
