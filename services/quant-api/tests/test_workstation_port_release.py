@@ -519,3 +519,52 @@ def test_rollback_refuses_an_interpreter_in_a_writable_directory(tmp_path, monke
     monkeypatch.setattr(release, "read_command", lambda *_, **__: pytest.fail("untrusted interpreter was invoked"))
     with pytest.raises(ValueError, match="WORKSTATION_ROLLBACK_BUILD_UNPROVEN"):
         release.verify_rollback_target(host, root, *release.V2_ROLLBACK)
+
+
+@pytest.mark.parametrize(("failure", "outcome"), [
+    (None, "verified"), ("non_formal", "legacy"), ("disabled", "legacy"),
+    ("contract", "rejected"), ("marker", "rejected"), ("unready", "rejected"),
+    ("owner_replaced", "rejected"), ("config_changed", "rejected"), ("arguments", "rejected"),
+])
+def test_port_handover_preserves_an_exact_formal_home_owner(tmp_path, monkeypatch, failure, outcome):
+    from types import SimpleNamespace
+    from app import workstation_port_release as release
+
+    root = tmp_path.resolve()
+    home = replace(service("home-projection", root), enabled=failure != "disabled")
+    raw = b"exact plist"
+    path = root / "home.plist"
+    marker = root / "home.enabled"
+    pid = iter((42, 43 if failure == "owner_replaced" else 42))
+    config = iter(("config", "other" if failure == "config_changed" else "config"))
+    formal = SimpleNamespace(
+        directory=root, target_config=root / "market-tick.env", path=lambda _: path, marker=lambda _: marker,
+        plist=lambda _: raw, ready=lambda _: failure != "unready",
+        running_owner=lambda _: next(pid), config_proof=lambda: next(config),
+        contents=lambda p: ((None if failure == "marker" else b"enabled\n") if p == marker
+                            else b"legacy" if failure == "non_formal" else raw),
+    )
+    monkeypatch.setattr(release, "FormalHomeActivationHost", lambda: formal)
+    monkeypatch.setattr(release, "read_launchd_service", lambda *_, **__: "loaded")
+    monkeypatch.setattr(release, "verify_loaded_service", lambda *_, **__: {"pid": "42"})
+    monkeypatch.setattr(release, "launchd_arguments", lambda _: ("old",) if failure == "arguments" else ("current",))
+    monkeypatch.setattr(release, "authorized_program_arguments", lambda *_: ("current",))
+    monkeypatch.setattr(release, "launchd_environments", lambda _: ({
+        "GUIYI_PROJECT_ROOT": home.root, "GUIYI_RUNTIME_COMMIT": home.commit, "GUIYI_RUNTIME_TAG": home.tag,
+        "GUIYI_RUNTIME_GENERATION": str(home.generation), "GUIYI_RUNTIME_ENV": str(formal.target_config),
+    },))
+    checked = []
+    host = SimpleNamespace(
+        directory=root, home=root, verify_release=lambda *args: checked.append(args),
+        contracts=lambda _: {} if failure == "contract" else home.contracts, settings=lambda: ({}, "config"),
+    )
+    if outcome == "rejected":
+        with pytest.raises(ValueError, match="WORKSTATION_HOME_PEER_"):
+            release.formal_home_peer(host, home, root)
+    elif outcome == "legacy":
+        assert release.formal_home_peer(host, home, root) is None
+        assert not checked
+    else:
+        proof = release.formal_home_peer(host, home, root)
+        assert proof["pid"] == 42 and proof["config_sha256"] == "config"
+        assert checked == [(root, home.tag, home.commit)]
