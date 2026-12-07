@@ -26,6 +26,20 @@ export const newowBacktestStrategyId = (strategy: NewowFillStrategy) => `newow_$
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 const tradingDayPattern = /^\d{4}-\d{2}-\d{2}$/
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
+// These products have verified trend and oscillation Runs for all three periods.
+const registeredProducts: ReadonlySet<string> = new Set([
+  'ag', 'al', 'ao', 'ap', 'au', 'bu', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'hc', 'i', 'j',
+  'jm', 'l', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pg', 'pk', 'pl', 'pp', 'pr',
+  'ps', 'px', 'rb', 'rm', 'ru', 'sa', 'sc', 'sf', 'sh', 'si', 'sm', 'sn', 'sr', 'ss', 'ta', 'ur',
+  'v', 'y', 'zn',
+])
+const registeredPeriods: ReadonlySet<MarketFrequency> = new Set(['15m', '30m', '60m'])
+
+export function isRegisteredNewowBacktest({ product, frequency, strategy }: NewowFillSelection): boolean {
+  return registeredProducts.has(product) && registeredPeriods.has(frequency)
+    && (strategy === 'trend' || strategy === 'oscillation')
+}
+
 const fillFrequencies: ReadonlySet<string> = new Set(['5m', '15m', '30m', '60m', '1d', '1w'])
 
 export function supportsNewowFillFrequency(frequency: MarketFrequency): frequency is NewowFillFrequency {

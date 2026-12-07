@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { readBacktestChartFills, readLatestNewowBacktest } from '@/api/backtestCenter'
 import type { BarData, KlineBarWindow } from '../types/market.ts'
 import {
-  newowBacktestStrategyId, newowFillMarkers, newowFillWindows, readNewowChartRun, supportsNewowFillFrequency,
+  isRegisteredNewowBacktest, newowBacktestStrategyId, newowFillMarkers, newowFillWindows, readNewowChartRun,
   type NewowChartFill, type NewowChartRun, type NewowFillSelection, type NewowFillWindow,
 } from '../utils/newowBacktestFills.ts'
 import { createSessionResources } from '../utils/newowSessionResources.ts'
@@ -53,7 +53,7 @@ export function useNewowBacktestFills(
   const retry = ref(0)
   const selectedKey = computed(() => {
     const selected = selection(), range = viewport()
-    if (!selected || !supportsNewowFillFrequency(selected.frequency) || !range
+    if (!selected || !isRegisteredNewowBacktest(selected) || !range
       || !(Date.parse(range.from) <= Date.parse(range.through))) return null
     return JSON.stringify([selected.product, selected.strategy, selected.frequency])
   })
