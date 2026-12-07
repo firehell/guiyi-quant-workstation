@@ -167,6 +167,12 @@ class RuntimeRetainedAfterMarketSuccess(BaseModel):
     error_code: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
+class RuntimeRetainedArchive(BaseModel):
+    trading_day: str
+    finished_at: str
+    product_count: int
+
+
 class RuntimeAfterMarketHealth(BaseModel):
     """由本地公开状态文件派生的盘后维护摘要。"""
 
@@ -177,6 +183,7 @@ class RuntimeAfterMarketHealth(BaseModel):
     current_run: RuntimeAfterMarketCurrentRun | None = None
     last_run: RuntimeAfterMarketRun | None = None
     retained_success: RuntimeRetainedAfterMarketSuccess | None = Field(default=None, exclude_if=lambda value: value is None)
+    retained_archive: RuntimeRetainedArchive | None = Field(default=None, exclude_if=lambda value: value is None)
     retained_failure: RuntimeRetainedAfterMarketSuccess | None = Field(default=None, exclude_if=lambda value: value is None)
     last_interruption: RuntimeAfterMarketInterruption | None = Field(default=None, exclude_if=lambda value: value is None)
     last_successful_trading_day: str | None = None

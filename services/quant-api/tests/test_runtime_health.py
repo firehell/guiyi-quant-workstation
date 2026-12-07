@@ -890,6 +890,73 @@ def test_after_market_weekend_missing_status_remains_pending(
     assert after_market["expected_trading_day"] == "2026-08-21"
 
 
+@pytest.mark.parametrize(
+    ("day_offset", "last_status", "known_previous_scope", "expected_state"),
+    [
+        (4, "skipped", True, "retained"),
+        (4, "skipped", False, "degraded"),
+        (0, None, True, "degraded"),
+        (4, "failed", True, "failed"),
+    ],
+)
+def test_after_market_reads_formal_archive_across_scope_change(
+    monkeypatch, tmp_path, day_offset, last_status, known_previous_scope, expected_state,
+):
+    from types import SimpleNamespace
+
+    from app.market_data.market_archive import retain_archive_status
+    from app.schemas.runtime import RuntimeAfterMarketHealth
+    from app.services import runtime_health
+    from tests.data_foundation.test_market_archive import DAY, FINISHED, _status
+
+    products = ("jm", "im")
+    status_path = tmp_path / "after-market-status.json"
+    archive_root = tmp_path / "formal-archive"
+    retain_archive_status(_status(), now=FINISHED, archive_root=archive_root, formal=True)
+    monkeypatch.setattr(runtime_health, "DEFAULT_AFTER_MARKET_STATUS_PATH", status_path)
+    monkeypatch.setattr(
+        runtime_health, "resolve_service_binding",
+        lambda service: SimpleNamespace(root=str(tmp_path), enabled=True) if service == "after-market" else None,
+    )
+    monkeypatch.setattr(runtime_health, "load_operational_products", lambda: products)
+    monkeypatch.setattr(
+        "app.market_data.day_preparation.day_metadata_archive_scopes",
+        lambda: ((tmp_path, ("jm",)), (tmp_path, products)) if known_previous_scope else ((tmp_path, products),),
+    )
+    monkeypatch.setattr("app.market_data.market_archive.formal_archive_root", lambda: archive_root)
+    now = FINISHED + timedelta(days=day_offset)
+    monkeypatch.setattr(runtime_health, "_expected_after_market_day", lambda *args, **kwargs: (DAY, day_offset == 0))
+    if last_status is not None:
+        run_day = DAY if last_status == "failed" else DAY + timedelta(days=2)
+        started = FINISHED + (run_day - DAY)
+        status_path = tmp_path / ".run" / status_path.name
+        status_path.parent.mkdir()
+        status_path.write_text(json.dumps({
+            "schema_version": 3, "current_run": None, "last_successful_trading_day": None,
+            "last_run": {
+                "status": last_status, "trading_day": DAY.isoformat(), "products": list(products),
+                "started_at": started.isoformat(), "finished_at": started.isoformat(),
+                "attempts": 0 if last_status == "skipped" else 1,
+                "error_code": "NON_TRADING_DAY" if last_status == "skipped" else "RQDATA_NOT_READY",
+            },
+        }))
+    with _session_factory()() as session:
+        payload = build_runtime_health(
+            session, redis_factory=FakeRedis, now=now, live_runtime_enabled=False,
+            after_market_automation_enabled=True, after_market_status_path=tmp_path / "after-market-status.json",
+        )
+    health = RuntimeAfterMarketHealth.model_validate(payload["components"]["after_market"])
+    assert health.run_state == expected_state
+    if expected_state == "retained":
+        assert health.last_run.status == "skipped"
+        assert health.last_successful_trading_day == DAY.isoformat()
+        assert health.retained_archive.model_dump() == {
+            "trading_day": DAY.isoformat(), "finished_at": FINISHED.isoformat(), "product_count": 1,
+        }
+    else:
+        assert health.retained_archive is None
+
+
 def test_after_market_stale_success_is_degraded_missed(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "app.services.runtime_health.load_operational_products",

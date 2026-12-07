@@ -44,6 +44,10 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
           <dt>调度状态</dt><dd>{{ healthLabel(archive.run_state) }}</dd>
           <dt>应归档交易日</dt><dd>{{ archive.expected_trading_day ?? '—' }}</dd>
           <dt>最近归档成功交易日</dt><dd>{{ archive.last_successful_trading_day ?? '—' }}</dd>
+          <template v-if="archive.retained_archive">
+            <dt>正式归档凭证</dt>
+            <dd>{{ formatBeijingInstant(archive.retained_archive.finished_at) }} · {{ archive.retained_archive.product_count }} 个品种</dd>
+          </template>
           <template v-if="archive.error_type"><dt>任务诊断</dt><dd><code>{{ archive.error_type }}</code></dd></template>
         </dl>
         <div v-if="current" class="system-fact">

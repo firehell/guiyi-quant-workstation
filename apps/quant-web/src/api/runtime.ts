@@ -76,6 +76,7 @@ export interface RuntimeAfterMarketHealth {
   current_run: RuntimeAfterMarketCurrentRun | null
   last_run: RuntimeAfterMarketRun | null
   retained_success?: RuntimeRetainedAfterMarketRun
+  retained_archive?: { trading_day: string; finished_at: string; product_count: number }
   retained_failure?: RuntimeRetainedAfterMarketRun
   last_interruption?: RuntimeAfterMarketInterruption | null
   last_successful_trading_day: string | null
