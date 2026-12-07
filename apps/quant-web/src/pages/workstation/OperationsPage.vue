@@ -182,7 +182,9 @@ const issues = computed<Issue[]>(() => {
   for (const row of componentRows(health.value).filter(row => needsAttention(row.status))) {
     if (row.key === 'live_market' && result.length && !row.diagnostic) continue
     const hash = row.key === 'after_market' ? '#maintenance' : row.key === 'weekly_audit' ? '#logs' : '#runtime'
-    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), row.diagnostic].filter(Boolean).join(' · '),
+    const indicatorCount = row.key === 'reference_worker' ? health.value?.components.reference_worker?.indicator_archive_unavailable : undefined
+    const diagnostic = indicatorCount && indicatorCount > 0 ? `${indicatorCount} 个品种与周期组合未归档` : row.diagnostic
+    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), diagnostic].filter(Boolean).join(' · '),
       to: { name: 'system', hash }, fields: [['健康快照', time(health.value?.generated_at)],
         ...(row.key === 'after_market' ? [['应归档交易日', archive.value?.expected_trading_day ?? '—'],
           ['最近成功交易日', archive.value?.last_successful_trading_day ?? '—'],
