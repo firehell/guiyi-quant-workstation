@@ -21,6 +21,7 @@ from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
+from .cffex_reporting import OPENING_LIMIT_POLICY as CFFEX_OPENING_LIMIT_POLICY
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
@@ -290,7 +291,7 @@ class NativeRun(CheckedRun):
         self.ec_limit_orders = costs is not None and costs.order_policy == EC_LIMIT_ORDER_POLICY
         opening_budget = costs.opening_budget if costs is not None else None
         self.gross_opening_budget = (opening_budget.days
-                                     if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
+                                     if opening_budget is not None and opening_budget.policy in {PS_GROSS_OPENING_BUDGET, CFFEX_OPENING_LIMIT_POLICY} else None)
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract

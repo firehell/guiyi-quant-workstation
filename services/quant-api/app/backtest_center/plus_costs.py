@@ -11,13 +11,14 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import ec_transition
+from . import cffex_reporting, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
+    CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
     HistoricalCostSlice, read_cost_slice,
 )
-from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
+from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
 if TYPE_CHECKING:
     from .plus_inputs import Session
@@ -538,7 +539,7 @@ def _read(path: Path) -> bytes:
 
 
 def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
-    minimum_size = product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
+    minimum_size = product in CFFEX_INDEX_PRODUCTS or product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
     return (minimum_size and strategy in {"newow_trend", "newow_oscillation"}
             and frequency in {"15m", "30m", "60m"})
 
@@ -822,7 +823,9 @@ class DatedCosts:
             "member": historical.member_sha256,
             "rows": [dated_archive[day] for day in sorted(dated_archive)],
         })
-        profile = COMBINED_COST_PROFILE if historical.index_sha256 == COMBINED_COST_INDEX_SHA256 else HISTORICAL_COST_PROFILE
+        profile = {
+            COMBINED_COST_INDEX_SHA256: COMBINED_COST_PROFILE, CFFEX_COST_INDEX_SHA256: CFFEX_COST_PROFILE,
+        }.get(historical.index_sha256, HISTORICAL_COST_PROFILE)
         return cls(
             historical.member, historical.member_sha256, rows_hash, rows, settlement, contract,
             profile, (historical.index_sha256,), effective, historical_costs=historical,
@@ -834,6 +837,26 @@ class DatedCosts:
         minimum_order_size: bool = False, verified_sessions: tuple["Session", ...] | None = None,
     ) -> "DatedCosts":
         required = tuple(days)
+        if contract[:-4].lower() in CFFEX_INDEX_PRODUCTS:
+            if path is None or path.name != "index.json" or not minimum_order_size:
+                raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            historical = cls.read_historical_costs(path, contract, required)
+            # CFFEX stock index futures use size 1–10 for market orders and
+            # cap speculative daily opening per contract at 500 lots.
+            slots = 240 // int(signal_frequency[:-1]) if signal_frequency in {"15m", "30m", "60m"} else 0
+            if not slots:
+                raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            archived = historical.historical_costs.rows
+            for day, row in archived.items():
+                policy = ("cffex_fixed_cny1_per_order_message_v1" if day < cffex_reporting.TIERED_FROM
+                          else "cffex_20260601_graduated_order_messages_v1")
+                if (row.get("market_order") != {"minimum_quantity": 1, "maximum_quantity": 10, "gross_day_open_limit": 500}
+                        or (row.get("reporting_fee") or {}).get("fee_schedule") != policy):
+                    raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            bounds = {day: (1, 1, 10) for day in required}
+            return replace(historical, minimum_market_bounds=bounds,
+                           opening_budget=OpeningBudget(cffex_reporting.OPENING_LIMIT_POLICY,
+                                                        {day: (slots, 500) for day in required}))
         index = path if path and path.name == "index.json" else None
         supplement_silicon_warmup = minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS
         historical = cls.read_historical_costs(index, contract, required) if index and not supplement_silicon_warmup else None
