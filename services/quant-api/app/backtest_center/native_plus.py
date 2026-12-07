@@ -21,10 +21,12 @@ from guiyi_quant.newow.models import NewowDailyBar
 from guiyi_quant.newow.product_contracts import ActionKind, ProductBar, ProductFrequency
 from guiyi_quant.reference_trading.adapters import strategy_input_fingerprint
 
+from . import ao_delivery, ao_execution, ao_listing, ec_reviewed
+from .cffex_reporting import OPENING_LIMIT_POLICY as CFFEX_OPENING_LIMIT_POLICY
 from .codec import digest
 from .errors import BacktestError, ExpiryInterrupted
 from .execution_ticks import CHANGES, POLICY as TICK_POLICY, bind_native_tick, execution_tick, tick_identity
-from .ec_transition import POLICY as EC_LIMIT_ORDER_POLICY, bind_native_transition, limit_price as ec_limit_price
+from .ec_transition import LIMIT_ORDER_POLICIES, bind_native_transition, limit_price as ec_limit_price
 from .incremental import VERSION as INCREMENTAL_VERSION
 from .incremental import Continuation, capture_native, checkpoint, execution_identity
 from .native_products import GUIDED_PRODUCTS
@@ -287,10 +289,13 @@ class NativeRun(CheckedRun):
         self.execution_identity = identity
         self.continuation = continuation
         self.ec_transition = None
-        self.ec_limit_orders = costs is not None and costs.order_policy == EC_LIMIT_ORDER_POLICY
+        self.limit_orders = costs is not None and costs.order_policy in (
+            *LIMIT_ORDER_POLICIES, ao_listing.POLICY, ao_execution.POLICY, ec_reviewed.POLICY,
+        )
+        self.ao_dated_orders = costs is not None and costs.order_policy == ao_execution.POLICY
         opening_budget = costs.opening_budget if costs is not None else None
         self.gross_opening_budget = (opening_budget.days
-                                     if opening_budget is not None and opening_budget.policy == PS_GROSS_OPENING_BUDGET else None)
+                                     if opening_budget is not None and opening_budget.policy in {PS_GROSS_OPENING_BUDGET, CFFEX_OPENING_LIMIT_POLICY} else None)
         self.native_checkpoint: dict | None = None
         self.first_evaluation_state: dict | None = None
         self.contract = config.contract
@@ -605,14 +610,20 @@ class NativeRun(CheckedRun):
         freeze_price = reference
         day = self.env.trading_dt.date()
         buying = action is ActionKind.BUILD
+        if self.ao_dated_orders and buying and ao_delivery.opening_prohibited(self.contract, day, opening):
+            attempt["reason"] = "AO_DELIVERY_OPEN_BLOCKED"
+            return
         quantity = 1 if buying else self.witness.open_fill["quantity"]
-        if self.config.minimum_order_size and not self.ec_limit_orders:
+        if self.ao_dated_orders or (self.config.minimum_order_size and not self.limit_orders):
             buy_minimum, sell_minimum, maximum = self.costs.minimum_market_bounds[day]
             if buying:
                 quantity = buy_minimum
             elif not sell_minimum <= quantity <= maximum:
                 attempt["reason"] = "DATED_CLOSE_ORDER_QUANTITY_LIMIT"
                 return
+        if self.ao_dated_orders and not ao_delivery.order_quantity_valid(self.contract, day, quantity):
+            attempt["reason"] = "AO_DELIVERY_ORDER_MULTIPLE_UNVERIFIED"
+            return
         attempt["order_quantity"] = quantity
         if buying and self.gross_opening_budget is not None:
             if self.outstanding is not None:
@@ -622,11 +633,18 @@ class NativeRun(CheckedRun):
             if limit is not None and opened + quantity > limit:
                 attempt["reason"] = "DATED_GROSS_DAILY_OPENING_LIMIT"
                 return
-        if self.ec_limit_orders:
+        if self.limit_orders:
             from rqalpha.model.order import LimitOrder
 
             facts = self.packet.days[day]
-            freeze_price = ec_limit_price(day, facts, buy=action is ActionKind.BUILD)
+            policy = self.costs.order_policy
+            if self.ao_dated_orders:
+                freeze_price = ao_execution.limit_price(day, facts, buy=buying)
+            elif policy == ec_reviewed.POLICY:
+                freeze_price = facts.limit_up if buying else facts.limit_down
+            else:
+                price_for_order = ao_listing.limit_price if policy == ao_listing.POLICY else ec_limit_price
+                freeze_price = price_for_order(day, facts, buy=buying, policy=policy)
             arguments["style"] = LimitOrder(float(freeze_price))
             raw_money(ZERO, self.account.frozen_cash, account=True)
         with self.board.freeze(self.contract, reference):
@@ -644,7 +662,7 @@ class NativeRun(CheckedRun):
         attempt.update(native_order_id=str(order.order_id), native_order_at=local(order.datetime).isoformat(),
                        native_order_trading_at=local(order.trading_datetime).isoformat(),
                        native_frozen_price=raw_money(freeze_price, order.frozen_price))
-        if self.ec_limit_orders:
+        if self.limit_orders:
             if order.type.name != "LIMIT" or Decimal(str(order.price)) != freeze_price:
                 raise BacktestError("PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
             reserve = ZERO
@@ -659,7 +677,7 @@ class NativeRun(CheckedRun):
 
     def cancel_candidate(self, order, attempt) -> None:
         self.env.broker.cancel_order(order)
-        if self.ec_limit_orders:
+        if self.limit_orders:
             if order.status.name != "CANCELLED":
                 raise BacktestError("PLUS_NATIVE_ORDER_CANCELLATION_UNVERIFIED")
             attempt.update(native_order_status=order.status.name,
@@ -741,12 +759,37 @@ class NativeRun(CheckedRun):
         self.fills_hash = strategy_input_fingerprint({"prior": self.fills_hash, "fill": row})
         self.account_as_of = stamp
         self.witness.trade(row, candidate.session.day, price, fee)
-        if self.ec_limit_orders:
+        if self.limit_orders:
             attempt.update(native_order_status=order.status.name,
                            native_frozen_cash_after_fill=raw_money(ZERO, self.account.frozen_cash, account=True))
         self.markers.append({"at": modeled.isoformat(), "kind": "ENTRY" if effect == "OPEN" else "EXIT",
                              "price": text(price), "label": effect, "signal_id": attempt["signal_id"],
                              "native_trade_id": row["native_trade_id"], "contract": self.contract})
+
+    def close_for_delivery(self, at: datetime, source: Minute) -> None:
+        position = self.witness.open_fill
+        day = source.session.day
+        if (position is None or self.outstanding is not None or self.awaiting_submission is not None
+                or not ao_delivery.opening_prohibited(self.contract, day, at)
+                or not ao_delivery.adjustment_required(self.contract, day, position["quantity"])):
+            return
+        reference = self.packet.minutes.get(at - MINUTE)
+        following = self.packet.minutes.get(at + MINUTE)
+        if reference is None or following is None or reference.session != source.session or following.session != source.session:
+            return
+        payload = _bar_input([reference], self.packet.dataset_revision, self.config, self.owner)
+        if payload.available_at >= at:
+            raise BacktestError("PLUS_AO_DELIVERY_REFERENCE_UNVERIFIED")
+        available_at = payload.available_at.isoformat()
+        attempt = {
+            "signal_id": digest({"run": self.execution_identity or self.run_id, "delivery_close_at": at.isoformat()}),
+            "role": ao_delivery.CLOSE_ROLE, "action": ActionKind.CLEAR.value, "contract": self.contract,
+            "trading_day": day.isoformat(), "signal_bar_end": reference.end.isoformat(),
+            "signal_available_at": available_at, "effective_after": available_at,
+            "order_reference_available_at": available_at,
+        }
+        self.attempts.append(attempt)
+        self.submit(ActionKind.CLEAR, payload, at, attempt)
 
     def handle_bar(self, _, bars) -> None:
         env = self.env
@@ -784,6 +827,8 @@ class NativeRun(CheckedRun):
             if at == opening:
                 self.awaiting_submission = None
                 self.submit(action, payload, opening, attempt)
+        if self.ao_dated_orders and self.contract == ao_delivery.CONTRACT and source.session.day == ao_delivery.ADJUSTMENT_DAY:
+            self.close_for_delivery(at, source)
         revision = self.execution_identity or self.packet.dataset_revision
         if self.publication_signals:
             if at in self.signal_ends:
@@ -804,6 +849,10 @@ class NativeRun(CheckedRun):
         queued = self.awaiting_submission
         if self.outstanding is not None or (queued is not None and (not self.publication_signals or queued[2] <= clock)):
             raise BacktestError("PLUS_SETTLEMENT_WITH_LIVE_ORDER")
+        if self.ao_dated_orders and self.witness.open_fill is not None and ao_delivery.adjustment_required(
+            self.contract, self.env.trading_dt.date(), self.witness.open_fill["quantity"],
+        ):
+            raise BacktestError("PLUS_AO_DELIVERY_POSITION_UNADJUSTED")
 
     def pre_settlement(self, _) -> None:
         day = self.env.trading_dt.date()

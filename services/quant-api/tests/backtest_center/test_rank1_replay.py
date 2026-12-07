@@ -71,3 +71,26 @@ def test_replay_requires_the_full_dated_universe_and_a_contiguous_predecessor(tm
     file.write_text(json.dumps(source))
     with pytest.raises(ValueError, match="BACKTEST_RANK1_REPLAY_INVALID"):
         read_reconstructions(file, "fu")
+
+
+def test_cffex_expiry_filter_keeps_complete_prior_facts_in_identity(tmp_path):
+    from app.backtest_center.rank1_replay import CFFEX_REPLAY_POLICY
+
+    old, successor = 'IC2602', 'IC2603'
+    row = {'trading_day': '2026-02-24', 'source_day': '2026-02-13',
+           'source_closed_at': '2026-02-13T07:00:00+00:00', 'first_session_open': '2026-02-24T01:30:00+00:00',
+           'source_sessions_sha256': 'b' * 64,
+           'candidates': [[old, 30, 20, 'a' * 64], [successor, 20, 30, 'c' * 64]]}
+    data = {'policy': CFFEX_REPLAY_POLICY, 'product': 'ic', 'days': [row],
+            'universe': [[old, '2025-08-01', '2026-02-24'], [successor, '2025-09-01', '2026-03-20']]}
+    source = tmp_path / 'ic.json'
+    source.write_text(json.dumps(data))
+    outcome = read_reconstructions(source, 'ic', policy=CFFEX_REPLAY_POLICY)[date(2026, 2, 24)]
+    assert outcome.contract == successor and outcome.policy == CFFEX_REPLAY_POLICY
+    row['candidates'][0][1] = 31
+    source.write_text(json.dumps(data))
+    assert read_reconstructions(source, 'ic', policy=CFFEX_REPLAY_POLICY)[outcome.trading_day].evidence_sha256 != outcome.evidence_sha256
+    row['candidates'].pop(0)
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='BACKTEST_RANK1_REPLAY_INVALID'):
+        read_reconstructions(source, 'ic', policy=CFFEX_REPLAY_POLICY)

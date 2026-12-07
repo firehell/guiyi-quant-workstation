@@ -110,7 +110,11 @@ test('only registered products, periods and strategies may look up chart fills',
   for (const strategy of ['trend', 'oscillation'] as const) {
     for (const frequency of ['15m', '30m', '60m'] as const) {
       assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency }), true)
-      for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'ic', 'im', 'jd']) {
+      for (const product of ['ic', 'im']) {
+        assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }),
+          strategy === 'oscillation' || frequency !== '60m')
+      }
+      for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'jd']) {
         assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), false)
       }
     }

@@ -73,7 +73,19 @@ GUIDED_PRODUCTS = {
     "ao": NativeProduct("氧化铝 · AO", "SHFE", Decimal(1), 20, time(1)),
     "pb": NativeProduct("铅 · PB", "SHFE", Decimal(5), 5, time(1)),
     "ss": NativeProduct("不锈钢 · SS", "SHFE", Decimal(5), 5, time(1)),
+    "ic": NativeProduct("中证500 · IC", "CFFEX", Decimal("0.2"), 200, None),
+    "im": NativeProduct("中证1000 · IM", "CFFEX", Decimal("0.2"), 200, None),
 }
+CFFEX_INDEX_PRODUCTS = frozenset({"ic", "im"})
+
+
+def index_combination_admitted(product: str, strategy: str, frequency: str) -> bool:
+    if product not in CFFEX_INDEX_PRODUCTS:
+        return True
+    return ((strategy == "newow_trend" and frequency in {"15m", "30m"})
+            or (strategy == "newow_oscillation" and frequency in {"15m", "30m", "60m"}))
+
+
 PRODUCT_LABELS = {product: spec.label for product, spec in GUIDED_PRODUCTS.items()}
 GUIDED_INTRADAY_PERIODS = ("5m", "15m", "30m", "60m")
 GUIDED_SIGNAL_PERIODS = (*GUIDED_INTRADAY_PERIODS, "1d", "1w")

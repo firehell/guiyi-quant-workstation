@@ -20,8 +20,8 @@ from .native_strategy import strategy_for
 from .plus_costs import DatedCosts, MINIMUM_SIZE_EXECUTION_POLICY
 from .plus_inputs import MINUTE, NativeConfig, local, preflight
 from .plus_reconcile import ACCOUNT_BINARY_TOLERANCE, MONEY_POLICY, ZERO, metrics, money, text
-from .rank1_replay import REPLAY_POLICY
-from . import rollover_checkpoint
+from .rank1_replay import CFFEX_REPLAY_POLICY, REPLAY_POLICY
+from . import ao_delivery, cffex_reporting, rollover_checkpoint
 from .rollover_identity import product_policy
 from .rollover_trial import _require, init_account, settlement_attribution
 
@@ -127,7 +127,7 @@ class NativeRollover(CheckedRun):
             day = leg.config.start
             row = mapping.get(day.isoformat(), {})
             switch = local(datetime.fromisoformat(row["first_session_open"]))
-            if row.get("replay_policy") == REPLAY_POLICY:
+            if row.get("replay_policy") in {REPLAY_POLICY, CFFEX_REPLAY_POLICY}:
                 proof_time = row.get("source_available_at", row["source_closed_at"])
             else:
                 proof_time = row["readback_by"]
@@ -141,6 +141,9 @@ class NativeRollover(CheckedRun):
                  and tuple(self.days) == tuple(day for day in self.packet.days if config.start <= day <= config.end),
                  "ROLLOVER_NATIVE_MAPPING_MISMATCH")
         self.costs = self
+        self.reporting = (cffex_reporting.ReportingFees(terms)
+                          if GUIDED_PRODUCTS[config.product].exchange == "CFFEX" else None)
+        self.reporting_amounts, self.reporting_details, self.reporting_reserve = None, None, None
         self.active = 0
         self.started = False
         self.interruption = self.error = self.native_checkpoint = self.before_settlement = None
@@ -164,16 +167,37 @@ class NativeRollover(CheckedRun):
         from rqalpha.core.events import EVENT
 
         init_account(self, self.legs, self.terms, allow_expiry=True)
+        if self.reporting is not None:
+            _require(self.source is None, "CFFEX_REPORTING_INCREMENTAL_UNVERIFIED")
+            self.reporting.bind(self.account)
+            for kind, callback in ((EVENT.ORDER_CREATION_PASS, self.reporting.submit),
+                                   (EVENT.ORDER_CANCELLATION_PASS, self.reporting.cancel)):
+                self.env.event_bus.add_listener(kind, self.checked(self._reporting_callback(callback)))
+            self.env.event_bus.add_listener(EVENT.ORDER_UNSOLICITED_UPDATE, self.checked(self._reporting_implicit_cancel))
         _require((self.env.config.base.start_date, self.env.config.base.end_date)
                  == (self.engine_start, next(reversed(self.packet.days))), "PLUS_NATIVE_RUNTIME_CONTRACT_MISMATCH")
         if self.source is not None:
             rollover_checkpoint.restore(self, self.source, self.through)
             for leg in self.legs[self.active + 1:]:
                 leg.warm_before(self.engine_start)
-        if self.checkpointed:
+        if self.checkpointed and self.reporting is None:
             self.env.event_bus.add_listener(EVENT.POST_STRATEGY_RUN, self.checked(self.capture_boundary))
         self.admit(self.snapshot)
         self.started = True
+
+    def _reporting_callback(self, callback):
+        def report(event):
+            order = event.order
+            day = self.env.trading_dt.date()
+            _require(event.account is self.account and order.trading_datetime.date() == day,
+                     cffex_reporting.EVENT_ERROR)
+            callback(day, order.order_book_id, str(order.order_id))
+            self.reporting.verify_intraday_cash(day, self.account.cash)
+        return report
+
+    def _reporting_implicit_cancel(self, event):
+        if event.order.status.name == "CANCELLED":
+            self._reporting_callback(self.reporting.cancel)(event)
 
     def capture_boundary(self, event):
         if self.source is not None:
@@ -226,7 +250,7 @@ class NativeRollover(CheckedRun):
         _require(positions == target_position,
                  "ROLLOVER_ORDER_POSITION_MISMATCH")
         attempt["positions_before"] = positions
-        if not old_close:
+        if not old_close and attempt.get("role") != ao_delivery.CLOSE_ROLE:
             attempt["role"] = ("ROLL_OPEN_NEW" if first_open else "STRATEGY_OPEN" if action is ActionKind.BUILD
                                else "STRATEGY_CLOSE")
         NativeRun.submit(leg, action, payload, opening, attempt)
@@ -240,6 +264,15 @@ class NativeRollover(CheckedRun):
                  "ROLLOVER_UNEXPECTED_NATIVE_FILL")
         _, attempt = leg.outstanding
         leg.fill(event)
+        if self.reporting is not None:
+            day = self.env.trading_dt.date()
+            self.reporting.trade(day, leg.contract, str(event.trade.order_id))
+            fill = leg.fills[-1]
+            cash = Decimal(str(self.account.cash))
+            if fill["position_effect"] == "OPEN":
+                matched_margin = Decimal(fill["price"]) * leg.multiplier * fill["quantity"] * leg.rates[day]["margin"]
+                cash = min(cash, cash + Decimal(str(self.account.margin)) - matched_margin)
+            self.reporting.verify_intraday_cash(day, cash)
         row = {**leg.fills[-1], "role": attempt["role"], "signal_bar_end": attempt.get("signal_bar_end"),
                "signal_available_at": attempt["signal_available_at"], "positions_before": attempt["positions_before"],
                "order_reference_available_at": attempt.get("order_reference_available_at", attempt["signal_available_at"]),
@@ -302,6 +335,9 @@ class NativeRollover(CheckedRun):
         self.before_settlement, _ = leg.witness.account(self.account, day, facts.pre_settlement_close,
                                                          leg.rates[day]["margin"], settled=False,
                                                          carried_margin_mark=facts.intraday_margin_reference)
+        if self.reporting is not None:
+            self.reporting_reserve = self.reporting.minimum_cash_after_reserve
+            self.reporting_amounts, self.reporting_details = self.reporting.prepare(day)
         for item in self.legs:
             if day in item.execution_day_set:
                 self.router.routes[item.contract].begin_settlement(day, item.instrument)
@@ -313,13 +349,16 @@ class NativeRollover(CheckedRun):
         leg = self.legs[self.active]
         facts = leg.packet.days[day]
         margin = leg.costs.settlement_long_margin(day)
+        if self.reporting is not None:
+            self.reporting.confirm(self.account)
+            leg.witness.cash_basis -= sum(self.reporting_amounts.values(), ZERO)
         after, equity = leg.witness.account(self.account, day, facts.settlement, margin, settled=True)
         _require(day.isoformat() not in self.native_daily_equity and self.before_settlement is not None,
                  "ROLLOVER_NATIVE_SETTLEMENT_TRACE_INCOMPLETE")
         self.native_daily_equity[day.isoformat()] = after["native_equity"]["repr"]
         if day in self.days:
             self._record_settlement(day, clock, equity, leg, margin, after)
-        self.before_settlement = None
+        self.before_settlement = self.reporting_amounts = self.reporting_details = self.reporting_reserve = None
         for source in self.router.routes.values():
             source._settling = None
 
@@ -335,14 +374,23 @@ class NativeRollover(CheckedRun):
         marks = [{"contract": item.contract, "settlement": text(item.packet.days[day].settlement),
                   "previous_settlement": text(item.packet.days[day].previous_settlement),
                   "quantity": positions.get(item.contract, 0)} for item in marked]
-        _require(settlement_attribution(marks, day_fills, previous_positions, multiplier=leg.multiplier)
+        reporting = {}
+        if self.reporting is not None:
+            fee = sum(self.reporting_amounts.values(), ZERO)
+            reporting = {"order_reporting_policy": cffex_reporting.POLICY, "order_reporting_fees": text(fee),
+                         "order_reporting_by_contract": self.reporting_details,
+                         "legacy_reporting_cash_after_reserve_min": (text(self.reporting_reserve)
+                                                                     if self.reporting_reserve is not None else None)}
+            fees += fee
+        _require(settlement_attribution(marks, day_fills, previous_positions, multiplier=leg.multiplier,
+                                        reporting_fees=self.reporting_amounts)
                  == money(equity - previous),
                  "ROLLOVER_SETTLEMENT_ATTRIBUTION_MISMATCH")
         self.settlements.append({"trading_day": day.isoformat(), "at": clock.isoformat(), "equity": text(equity),
                                  "previous_equity": text(previous), "fees": text(money(fees)), "contract": leg.contract,
                                  "settlement_price": text(leg.packet.days[day].settlement),
                                  "settlement_long_margin": text(margin), "before": self.before_settlement,
-                                 "after": after, "positions": positions, "marks": marks})
+                                 "after": after, "positions": positions, "marks": marks, **reporting})
         self.peak = max(self.peak, equity)
         self.equity.append({"at": clock.isoformat(), "trading_day": day.isoformat(), "equity": text(equity),
                             "drawdown": text(1 - equity / self.peak)})
@@ -527,6 +575,8 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     if run_config.minimum_order_size:
         snapshot.update(execution_policy_version=MINIMUM_SIZE_EXECUTION_POLICY,
                         order_size_policy=MINIMUM_SIZE_EXECUTION_POLICY)
+    if spec.exchange == "CFFEX":
+        snapshot["order_reporting_policy"] = cffex_reporting.POLICY
     if checkpointed:
         snapshot["continuation_policy"] = TIMELINE_VERSION
     run = NativeRollover(run_config, run_id, specs, terms, segments, rank1_proof, snapshot, admit,

@@ -16,6 +16,8 @@ from .native_products import GUIDED_PRODUCTS
 COST_INDEX_SCHEMA = "newow_historical_settlement_terms_candidate_v1"
 COST_INDEX_SHA256 = "0d6f76f0b052a457873994ebb7027a1fc96d0e296e6c9613a3e046db297ec043"
 COMBINED_COST_INDEX_SHA256 = "178372a223c925ddcbdb4f1ba58e093f1a8b1286c69a330c47b9c2bf6338eb06"
+CFFEX_COST_INDEX_SHA256 = "0d39fbb9087ab7402810a40114e676acc9452518702e172c46a05fc5575f9971"
+CFFEX_COST_PROFILE = "cffex_index_dated_native_terms_2023_2026_v1"
 COST_PROFILE = "newow_historical_settlement_terms_2023_2026_v1"
 COMBINED_COST_PROFILE = "newow_historical_settlement_terms_2023_2026_v2"
 _INDEX_BYTES = 512 * 1024
@@ -64,7 +66,9 @@ def read_cost_slice(
     try:
         index_data = _read_regular(index, _INDEX_BYTES)
         index_sha = sha256(index_data).hexdigest()
-        if index_sha not in (COST_INDEX_SHA256, COMBINED_COST_INDEX_SHA256):
+        trusted = ((CFFEX_COST_INDEX_SHA256,) if spec.exchange == "CFFEX"
+                   else (COST_INDEX_SHA256, COMBINED_COST_INDEX_SHA256))
+        if index_sha not in trusted:
             raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
         manifest = json.loads(index_data)
         if manifest["schema"] != COST_INDEX_SCHEMA or manifest["unresolved_settlement_fields"]:

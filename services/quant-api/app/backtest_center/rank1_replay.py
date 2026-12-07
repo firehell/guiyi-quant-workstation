@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -13,6 +13,8 @@ from .codec import digest
 
 
 REPLAY_POLICY = "completed_physical_minutes_incumbent_then_volume_v1"
+CFFEX_REPLAY_POLICY = "cffex_preannounced_expiry_excluded_completed_minutes_v1"
+CFFEX_REPLAY_INDEX_SHA256 = "03cde09241bff24762de45b6fda91d52596e5e2a4eb9388d42b568567ea16d07"
 REPLAY_INDEX = "rank1-replay-index.json"
 _CONTRACT = re.compile(r"([A-Z]{1,8})[0-9]{4}")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -84,23 +86,36 @@ class Rank1Reconstruction:
     source_available_at: datetime | None = None
     predecessor: Rank1Reconstruction | None = None
     source_sessions_sha256: str | None = None
+    policy: str = REPLAY_POLICY
 
 
 def replay_day(facts: PriorMarket, trading_day: date, opening: datetime,
-               prior: Rank1Reconstruction | None) -> Rank1Reconstruction | None:
+               prior: Rank1Reconstruction | None, *, expiries: dict[str, date] | None = None) -> Rank1Reconstruction | None:
     if facts.trading_day >= trading_day:
         return None
     state = prior if (prior is not None and prior.trading_day == facts.trading_day
                       and prior.first_session_open < facts.closes_at) else None
-    selected = reconstruct(facts, opening, incumbent=None)
+    policy = REPLAY_POLICY
+    eligible = facts
+    excluded = {}
+    if expiries is not None:
+        policy = CFFEX_REPLAY_POLICY
+        excluded = {row.contract: expiries[row.contract].isoformat() for row in facts.candidates
+                    if expiries[row.contract] <= trading_day}
+        candidates = tuple(row for row in facts.candidates if row.contract not in excluded)
+        if not candidates or facts.closes_at + timedelta(minutes=1) >= opening:
+            return None
+        eligible = replace(facts, candidates=candidates)
+    selected = reconstruct(eligible, opening, incumbent=None)
     predecessor = None
     if selected is None and state is not None:
-        selected = reconstruct(facts, opening, incumbent=state.contract)
+        selected = reconstruct(eligible, opening, incumbent=state.contract)
         predecessor = state.evidence_sha256
     if selected is None:
         return None
     identity = digest({
-        "policy": REPLAY_POLICY,
+        "policy": policy,
+        **({"removed_on_target_day": excluded} if expiries is not None else {}),
         "product": facts.product,
         "source_day": facts.trading_day.isoformat(),
         "source_closed_at": facts.closes_at.astimezone(UTC).isoformat(),
@@ -115,16 +130,19 @@ def replay_day(facts: PriorMarket, trading_day: date, opening: datetime,
     })
     return Rank1Reconstruction(trading_day, selected, facts.trading_day, facts.closes_at, opening,
                                identity, facts.available_at, state if predecessor is not None else None,
-                               facts.source_sessions_sha256)
+                               facts.source_sessions_sha256, policy)
 
 
-def read_reconstructions(path: Path, product: str, *, expected_sha256: str | None = None) -> dict[date, Rank1Reconstruction]:
+def read_reconstructions(path: Path, product: str, *, expected_sha256: str | None = None,
+                         policy: str = REPLAY_POLICY) -> dict[date, Rank1Reconstruction]:
     """Read server-managed market evidence and replay it without any dated rank1 answers."""
     data = path.read_bytes()
     if expected_sha256 is not None and sha256(data).hexdigest() != expected_sha256:
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
     raw = json.loads(data)
-    if raw.get("policy") != REPLAY_POLICY or raw.get("product") != product:
+    if (raw.get("policy") != policy or raw.get("product") != product
+            or policy not in {REPLAY_POLICY, CFFEX_REPLAY_POLICY}
+            or (policy == CFFEX_REPLAY_POLICY and product not in {"ic", "im"})):
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
     lifetimes = {}
     for contract, start, end in raw["universe"]:
@@ -134,6 +152,7 @@ def read_reconstructions(path: Path, product: str, *, expected_sha256: str | Non
         if bounds[0] >= bounds[1]:
             raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
         lifetimes[contract] = bounds
+    expiries = {code: bounds[1] for code, bounds in lifetimes.items()} if policy == CFFEX_REPLAY_POLICY else None
     records = {}
     previous = None
     previous_day = date.min
@@ -152,7 +171,7 @@ def read_reconstructions(path: Path, product: str, *, expected_sha256: str | Non
         expected = {contract for contract, (start, end) in lifetimes.items() if start <= source_day <= end}
         if {row.contract for row in facts.candidates} != expected:
             raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
-        previous = replay_day(facts, trading_day, first_open, previous)
+        previous = replay_day(facts, trading_day, first_open, previous, expiries=expiries)
         if previous is not None:
             records[trading_day] = previous
     return records
@@ -165,11 +184,13 @@ def read_approved_reconstructions(root: Path, index_sha256: str, product: str) -
     if sha256(index_data).hexdigest() != index_sha256:
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
     index = json.loads(index_data)
-    if index["policy"] != REPLAY_POLICY:
+    if (index["policy"] != REPLAY_POLICY
+            and (index["policy"] != CFFEX_REPLAY_POLICY or product not in {"ic", "im"}
+                 or index_sha256 != CFFEX_REPLAY_INDEX_SHA256)):
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
     checksum = index["products"].get(product)
     if checksum is None:
         return {}
     if not _SHA256.fullmatch(checksum):
         raise ValueError("BACKTEST_RANK1_REPLAY_INVALID")
-    return read_reconstructions(root / f"{product}.json", product, expected_sha256=checksum)
+    return read_reconstructions(root / f"{product}.json", product, expected_sha256=checksum, policy=index["policy"])

@@ -11,7 +11,7 @@ from app.services.strategy_center.catalog import CATALOG
 
 from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
-from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, supported_history_window
+from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, index_combination_admitted, supported_history_window
 from .native_strategy import strategy_for
 from .plus_costs import uses_minimum_size
 
@@ -174,8 +174,9 @@ def guided_choices() -> list[dict]:
     strategies = (strategy_for(key) for key in CATALOG if key.startswith("newow_"))
     return [{"product": product, "product_label": PRODUCT_LABELS[product], "strategy_id": strategy.strategy_id,
              "strategy_label": CATALOG[strategy.strategy_id].name,
-             "frequencies": [period for period in GUIDED_SIGNAL_PERIODS if strategy.selects(period)]}
-            for strategy in strategies for product in GUIDED_PRODUCTS]
+             "frequencies": [period for period in GUIDED_SIGNAL_PERIODS if strategy.selects(period) and index_combination_admitted(product, strategy.strategy_id, period)]}
+            for strategy in strategies for product in GUIDED_PRODUCTS
+            if any(index_combination_admitted(product, strategy.strategy_id, period) for period in GUIDED_SIGNAL_PERIODS)]
 
 
 def eligibility() -> list[dict]:
@@ -235,7 +236,8 @@ def admission_code(config: RunConfig) -> str | None:
     if config.formula_version != strategy.formula_version or config.profile_id != strategy.profile_id:
         return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
     if (config.product not in GUIDED_PRODUCTS or config.signal_frequency not in GUIDED_SIGNAL_PERIODS
-            or not strategy.selects(config.signal_frequency)):
+            or not strategy.selects(config.signal_frequency)
+            or not index_combination_admitted(config.product, config.strategy_id, config.signal_frequency)):
         return "STRATEGY_COMBINATION_UNVERIFIED"
     supported = {DELAY_PARAMETER}
     if (uses_minimum_size(config.product, config.strategy_id, config.signal_frequency)

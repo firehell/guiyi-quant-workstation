@@ -11,13 +11,14 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import ec_transition
+from . import ao_execution, ao_listing, cffex_reporting, ec_reviewed, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
+    CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
     HistoricalCostSlice, read_cost_slice,
 )
-from .native_products import GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
+from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
 
 if TYPE_CHECKING:
     from .plus_inputs import Session
@@ -324,6 +325,52 @@ REVIEWED_COSTS = {
                "dce_jm2409_2023_2026_dated_terms_v1"),
     "JM2501": ("jm2501-2023-2026-timeline", "4c5d06dbb357035ff04bf56e4479af37eef8b99adcefdbef95e9a58b06bbf7ae",
                "dce_jm2501_2023_2026_dated_terms_v1"),
+    "LH2303": ("lh2303-2023-2026-timeline", "ad9bd366ddecc57b84b85b080eb174ed4072eda6690dc6dfe3f9760fcd404608",
+               "dce_lh2303_2023_2026_dated_terms_v1"),
+    "LH2305": ("lh2305-2023-2026-timeline", "1aaa56a89223cae885b628c93504905eebb8c9376b644c3a0260bdb1dd46f9cb",
+               "dce_lh2305_2023_2026_dated_terms_v1"),
+    "LH2307": ("lh2307-2023-2026-timeline", "26d3353748acbdb0a245ef5ed7718bc68c9eff18fb50bfecd36b7c916f2b3fbf",
+               "dce_lh2307_2023_2026_dated_terms_v1"),
+    "LH2309": ("lh2309-2023-2026-timeline", "77acce1a034d1a2451fcdac02d301da45a74c65ad8066d4e45477925a7fb2e30",
+               "dce_lh2309_2023_2026_dated_terms_v1"),
+    "LH2311": ("lh2311-2023-2026-timeline", "12fa9fa8a96420afcf327f0c175cf8507f6aff701a14f4a84a4d0e98854e4c62",
+               "dce_lh2311_2023_2026_dated_terms_v1"),
+    "LH2401": ("lh2401-2023-2026-timeline", "a0c2654af65130c0d6a3ed0ab0a47f2355d33c049474332336297a7f03204d5d",
+               "dce_lh2401_2023_2026_dated_terms_v1"),
+    "LH2403": ("lh2403-2023-2026-timeline", "71c65fd255704af8749712af0f765c278ad7f0145415d16a3aafd376ad8b414c",
+               "dce_lh2403_2023_2026_dated_terms_v1"),
+    "LH2405": ("lh2405-2023-2026-timeline", "e85138847ccb1ed76bc4d351f3631aee9f5ab779c26627903f13901083992254",
+               "dce_lh2405_2023_2026_dated_terms_v1"),
+    "LH2409": ("lh2409-2023-2026-timeline", "788c9bb6d4f1ada573c68e8ecfd9e2774597a9b6c1c7d8263b2d20dfc089a7db",
+               "dce_lh2409_2023_2026_dated_terms_v1"),
+    "LH2411": ("lh2411-2023-2026-timeline", "d294fcd61d12747f86ce4afdce977704b51400606126acc8dc4b840693ad8452",
+               "dce_lh2411_2023_2026_dated_terms_v1"),
+    "LH2501": ("lh2501-2023-2026-timeline", "a26906b4b366eee00be3e57ca75a658965b0dab5016d5aaea8c4737a491501cb",
+               "dce_lh2501_2023_2026_dated_terms_v1"),
+    "LH2503": ("lh2503-2023-2026-timeline", "ef7898db5f8074277436e7a3c0a1f1c23d32340f89b0e5489e236b5446502184",
+               "dce_lh2503_2023_2026_dated_terms_v1"),
+    "LH2505": ("lh2505-2023-2026-timeline", "3cd4e4481fdfb6760bf0ec92f4273628d765d002404480c22d4cfb7a382d6481",
+               "dce_lh2505_2023_2026_dated_terms_v1"),
+    "LH2509": ("lh2509-2023-2026-timeline", "bf6ab4dccf5a23de56b901a6c4fca72f4907c9f55b73dd03d47d18c74b38ffde",
+               "dce_lh2509_2023_2026_dated_terms_v1"),
+    "LH2511": ("lh2511-2023-2026-timeline", "0ddf36ba3ac1db3725f0bc72362de84c9ae770ccd31d95518c588f528563ffc6",
+               "dce_lh2511_2023_2026_dated_terms_v1"),
+    "LH2601": ("lh2601-2023-2026-timeline", "19421f25b77564cc4ff422517a92757239a04d4d875f326e61325cfa646f466d",
+               "dce_lh2601_2023_2026_dated_terms_v1"),
+    "LH2603": ("lh2603-2023-2026-timeline", "5d253cd478097dc0d06aa79ca0da38147e6839a9b07974d9fef26be47c8bf378",
+               "dce_lh2603_2023_2026_dated_terms_v1"),
+    "LH2605": ("lh2605-2023-2026-timeline", "f5e9d0916437b3d448f1664b3d44e1c19935ae5c1fb2fe044022eafeb29c0540",
+               "dce_lh2605_2023_2026_dated_terms_v1"),
+    "LH2607": ("lh2607-2023-2026-timeline", "669cd3113d5e03406111a9a77ef9b6dca0305258ba7f99a2736d07900629bafb",
+               "dce_lh2607_2023_2026_dated_terms_v1"),
+    "LH2609": ("lh2609-2023-2026-timeline", "06190d2e4d629aca607f5d47f3d34c2f84f3163fab1483265cce4a69ef3df57e",
+               "dce_lh2609_2023_2026_dated_terms_v1"),
+    "LH2611": ("lh2611-2023-2026-timeline", "70721c45f739894d9bbf8a37e49dfe2f6d86aa036f965f8bff207baa1116e181",
+               "dce_lh2611_2023_2026_dated_terms_v1"),
+    "LH2701": ("lh2701-2023-2026-timeline", "6741bcda5a50d5c465ff87d7129a62f0413628f697ad126495d93784d44857a0",
+               "dce_lh2701_2023_2026_dated_terms_v1"),
+    "LH2703": ("lh2703-2023-2026-timeline", "b2ad07214e33c9978b8cea50a6b6e51db052937a2ae913de80bb96280f8ac8c7",
+               "dce_lh2703_2023_2026_dated_terms_v1"),
     "JM2505": ("jm2505-2023-2026-timeline", "ecf0d05c4537b547d9681f1d42796a4e8ab92e00adc893efdaa75dd9d0ccc655",
                "dce_jm2505_2023_2026_dated_terms_v1"),
     "JM2509": ("jm2509-2023-2026-timeline", "3fbfc285b6ab72563e7388f3b6e7e50a77ba011a85ed342af90352bc303ef21b",
@@ -458,8 +505,6 @@ REVIEWED_COSTS = {
               "dce_v2701_20261102_20261201_dated_terms_v1"),
     "PG2701": ("pg2701-20261102-20261201", "6c0962a35c7a2426d9a30e4a4ff471947eb090104eaa28afb3a05d7a4e04de3d",
                "dce_pg2701_20261102_20261201_dated_terms_v1"),
-    "LH2703": ("lh2703-20261028-20261201", "34b75703928ee7c2f00e33e6b56e31fba8c5a4c21645c2f7b2ba5b5fe0a33b7e",
-               "dce_lh2703_20261028_20261201_dated_terms_v1"),
     "CF2701": ("cf2701-20261102-20261201", "ee3839630965d15b576352c5c58f6b6d22ae4fb6a6100e7ed3d87d8364b6881a",
                "czce_cf2701_20261102_20261201_dated_terms_v1"),
     "FG2701": ("fg2701-20261102-20261201", "92226838210bf153915b59139e0c707dd781cc8719fc1c0ecf6f36e14110613f",
@@ -494,8 +539,6 @@ REVIEWED_COSTS = {
                "gfex_lc2605_20251121_20251225_dated_terms_v1"),
     "PS2601": ("ps2601-20251106-20251210", "00dc6d5297eafe89f71399606cc4aa0883d3015dc0c7faa428ce1dd5bf6ceb6f",
                "gfex_ps2601_20251106_20251210_dated_terms_v1"),
-    "LH2701": ("lh2701-20261112-20261124", "d7f799506be4ab17ce131e32025854b939b971e2d1f3f5ea652707dcbaa9b7ea",
-               "dce_lh2701_20261112_20261124_dated_terms_v1"),
     "PG2612": ("pg2612-20261023-20261119", "eec867653b1e4299e4855445f18be6cf73cf7e3cd20804d90baf19740d3e4872",
                "dce_pg2612_20261023_20261119_dated_terms_v2"),
     **dict.fromkeys(("AO2701", "PB2701", "SS2701"), (
@@ -538,7 +581,7 @@ def _read(path: Path) -> bytes:
 
 
 def uses_minimum_size(product: str, strategy: str, frequency: str) -> bool:
-    minimum_size = product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
+    minimum_size = product in CFFEX_INDEX_PRODUCTS or product in MINIMUM_SIZE_PRODUCTS or (product == "si" and strategy == "newow_trend")
     return (minimum_size and strategy in {"newow_trend", "newow_oscillation"}
             and frequency in {"15m", "30m", "60m"})
 
@@ -550,6 +593,8 @@ def _reviewed_terms(contract: str, minimum_order_size: bool) -> tuple[str, str, 
 
 
 def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Path | None:
+    if minimum_order_size and (path := ao_execution.profile_path(contract)) is not None:
+        return path
     if terms := _reviewed_terms(contract, minimum_order_size):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
         return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
@@ -822,7 +867,9 @@ class DatedCosts:
             "member": historical.member_sha256,
             "rows": [dated_archive[day] for day in sorted(dated_archive)],
         })
-        profile = COMBINED_COST_PROFILE if historical.index_sha256 == COMBINED_COST_INDEX_SHA256 else HISTORICAL_COST_PROFILE
+        profile = {
+            COMBINED_COST_INDEX_SHA256: COMBINED_COST_PROFILE, CFFEX_COST_INDEX_SHA256: CFFEX_COST_PROFILE,
+        }.get(historical.index_sha256, HISTORICAL_COST_PROFILE)
         return cls(
             historical.member, historical.member_sha256, rows_hash, rows, settlement, contract,
             profile, (historical.index_sha256,), effective, historical_costs=historical,
@@ -834,6 +881,58 @@ class DatedCosts:
         minimum_order_size: bool = False, verified_sessions: tuple["Session", ...] | None = None,
     ) -> "DatedCosts":
         required = tuple(days)
+        if contract[:-4].lower() in CFFEX_INDEX_PRODUCTS:
+            if path is None or path.name != "index.json" or not minimum_order_size:
+                raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            historical = cls.read_historical_costs(path, contract, required)
+            # CFFEX stock index futures use size 1–10 for market orders and
+            # cap speculative daily opening per contract at 500 lots.
+            slots = 240 // int(signal_frequency[:-1]) if signal_frequency in {"15m", "30m", "60m"} else 0
+            if not slots:
+                raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            archived = historical.historical_costs.rows
+            for day, row in archived.items():
+                policy = ("cffex_fixed_cny1_per_order_message_v1" if day < cffex_reporting.TIERED_FROM
+                          else "cffex_20260601_graduated_order_messages_v1")
+                if (row.get("market_order") != {"minimum_quantity": 1, "maximum_quantity": 10, "gross_day_open_limit": 500}
+                        or (row.get("reporting_fee") or {}).get("fee_schedule") != policy):
+                    raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
+            bounds = {day: (1, 1, 10) for day in required}
+            return replace(historical, minimum_market_bounds=bounds,
+                           opening_budget=OpeningBudget(cffex_reporting.OPENING_LIMIT_POLICY,
+                                                        {day: (slots, 500) for day in required}))
+        ao_launch = (contract == ao_listing.CONTRACT and required and path and path.name == "index.json"
+                     and all(ao_listing.FIRST_DAY <= day.isoformat() <= ao_listing.LAST_DAY for day in required))
+        # Keep the existing one-lot market-price profile available to callers without a dated Session.
+        ao_legacy = contract == "AO2701" and verified_sessions is None
+        if minimum_order_size and not ao_launch and not ao_legacy and contract in ao_execution.PROFILE_PINS:
+            terms_path, pin, dated, bounds = ao_execution.read_profile(contract, required, signal_frequency, verified_sessions)
+            phases = {day: date.fromisoformat(row["effective_successor"]) for day, row in dated.items()
+                      if row["effective_successor"] is not None}
+            return cls(
+                terms_path, pin, digest({"profile": pin, "trading_days": [day.isoformat() for day in dated]}),
+                {day: {key: row[key] for key in ao_execution.MONEY_FIELDS} for day, row in dated.items()},
+                {day: row["settlement_margin"] for day, row in dated.items()},
+                contract, f"shfe_{contract.lower()}_dated_timeline_v1", ao_execution.PRICE_RULES, phases,
+                order_policy=ao_execution.POLICY, order_policy_evidence_sha256=pin, minimum_market_bounds=bounds,
+            )
+        existing_launch = (contract == ec_transition.LAUNCH_CONTRACT
+                           and set(required) <= ec_transition.LAUNCH_ORDER_DAYS | ec_transition.LAUNCH_EXTENSION_DAYS)
+        existing_transition = contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS
+        if (path and path.name == "index.json" and minimum_order_size and contract in ec_reviewed.FILES
+                and not existing_launch and not existing_transition):
+            terms, terms_sha, member_sha, sources, daily = ec_reviewed.read(contract, required)
+            opening = ec_reviewed.opening_budget(daily, sources, signal_frequency, verified_sessions)
+            supplement = dict(ec_reviewed.supplemental_rows(contract, daily))
+            historical = cls.read_historical_costs(path, contract, required, supplement=supplement)
+            ec_reviewed.verify_costs(historical, member_sha, required, supplement)
+            return replace(
+                historical, path=terms, order_terms_sha256=terms_sha,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": terms_sha}),
+                evidence=historical.evidence + tuple(sources.values()) + (ec_reviewed.LIMIT_ORDER_CONFIRMATION,),
+                order_policy=ec_reviewed.POLICY, order_policy_evidence_sha256=terms_sha,
+                opening_budget=OpeningBudget(ec_reviewed.POLICY, opening),
+            )
         index = path if path and path.name == "index.json" else None
         supplement_silicon_warmup = minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS
         historical = cls.read_historical_costs(index, contract, required) if index and not supplement_silicon_warmup else None
@@ -846,11 +945,47 @@ class DatedCosts:
                 evidence=historical.evidence + ec_transition.EXECUTION_EVIDENCE,
                 order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
             )
+        if historical and contract == ec_transition.LAUNCH_CONTRACT and minimum_order_size:
+            archived = historical.historical_costs.rows
+            proof = ec_transition.load_launch_extension(contract, required)
+            if proof is not None:
+                ec_transition.check_launch_extension_terms(
+                    required, archived, historical.margin_at_settlement, historical.effective_at_settlement,
+                    signal_frequency, proof,
+                )
+                return replace(
+                    historical, path=ec_transition.LAUNCH_EXTENSION_PATH,
+                    order_terms_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                    rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_EXTENSION_POLICY,
+                                        "order_sources": ec_transition.LAUNCH_EXTENSION_SHA256}),
+                    evidence=historical.evidence + ec_transition.launch_extension_evidence(proof, required),
+                    order_policy=ec_transition.LAUNCH_EXTENSION_POLICY,
+                    order_policy_evidence_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                )
+            ec_transition.check_launch_order_terms(required, archived, historical.margin_at_settlement, signal_frequency)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_POLICY,
+                                    "order_sources": ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + ec_transition.LAUNCH_EXECUTION_EVIDENCE,
+                order_policy=ec_transition.LAUNCH_POLICY,
+                order_policy_evidence_sha256=ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256,
+            )
+        if historical and contract == ao_listing.CONTRACT and minimum_order_size:
+            evidence = ao_listing.check_order_terms(required, historical, signal_frequency, verified_sessions)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ao_listing.POLICY,
+                                    "order_sources": ao_listing.ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + evidence,
+                order_policy=ao_listing.POLICY,
+                order_policy_evidence_sha256=ao_listing.ORDER_EVIDENCE_SHA256,
+            )
         reviewed = _reviewed_terms(contract, minimum_order_size)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
-            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size)
+            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size and not ao_legacy)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
         try:
@@ -1012,6 +1147,8 @@ class DatedCosts:
         return snapshot
 
     def verify_unchanged(self) -> None:
+        if self.order_policy == ao_listing.POLICY:
+            ao_listing.verify_unchanged()
         if self.historical_costs is not None:
             self.historical_costs.verify_unchanged()
             if self.order_terms_sha256 is None:

@@ -127,7 +127,7 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
 
     if rollover:
         manager = object.__new__(NativeRollover)
-        manager.active, manager.legs, manager.days = 0, [run], {}
+        manager.active, manager.legs, manager.days, manager.reporting = 0, [run], {}, None
         manager.env, manager.config = run.env, config
         manager.router = SimpleNamespace(routes={run.contract: run.cost_data_source})
         manager.pre_settlement(None)
@@ -191,6 +191,7 @@ def test_late_opposing_signal_cannot_submit_the_old_action(earlier_action, later
 def test_published_future_intent_survives_settlement_but_live_or_overdue_orders_fail():
     run = object.__new__(NativeRun)
     run.publication_signals = True
+    run.ao_dated_orders = False
     run.outstanding = None
     clock = close(FIRST)
     queued = (ActionKind.BUILD, object(), clock + timedelta(hours=6, minutes=1), {})
