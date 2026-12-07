@@ -109,10 +109,8 @@ test('weekly markers anchor only to the exact bar of the same trading week and s
 test('only registered products, periods and strategies may look up chart fills', () => {
   for (const strategy of ['trend', 'oscillation'] as const) {
     for (const frequency of ['15m', '30m', '60m'] as const) {
-      assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency }), true)
-      for (const product of ['ic', 'im']) {
-        assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }),
-          strategy === 'oscillation' || frequency !== '60m')
+      for (const product of ['si', 'ic', 'im']) {
+        assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), true)
       }
       for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'jd']) {
         assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), false)
@@ -120,7 +118,9 @@ test('only registered products, periods and strategies may look up chart fills',
     }
   }
   for (const frequency of ['1m', '5m', '1d', '1w'] as const) {
-    assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy: 'trend', frequency }), false)
+    for (const product of ['si', 'ic', 'im']) {
+      assert.equal(isRegisteredNewowBacktest({ product, strategy: 'trend', frequency }), false)
+    }
   }
   for (const strategy of ['main_rise', 'dual_fusion'] as const) {
     assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency: '15m' }), false)
