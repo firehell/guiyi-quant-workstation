@@ -6,7 +6,6 @@ import { getMarketBarsPage } from '@/api/market'
 import ChartBarFacts from '@/components/market/detail/ChartBarFacts.vue'
 import GenericChartSettings from '@/components/market/detail/GenericChartSettings.vue'
 import NewowDetailDialog from '@/components/market/detail/newow/NewowDetailDialog.vue'
-import MarketDetailIcon from '@/components/market/detail/MarketDetailIcon.vue'
 import ContractStrip from '@/components/workstation/ContractStrip.vue'
 import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import MarketKlineStage from '@/components/market/detail/MarketKlineStage.vue'
@@ -25,7 +24,7 @@ import { projectMarketDetailQuoteHeader, useMarketDetailQuote } from '@/composab
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { useWorkstationChartPanes } from '@/composables/useWorkstationChartPanes'
 import { useNewowBacktestFills } from '@/composables/useNewowBacktestFills'
-import { matchingNewowFillRuns, newowFillStrategyLabel, type NewowFillStrategy } from '@/utils/newowBacktestFills'
+import { newowFillStrategyLabel, type NewowFillSelection, type NewowFillStrategy } from '@/utils/newowBacktestFills'
 import { rememberWorkstationChart } from '@/utils/workstationRoutes'
 import { paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
@@ -35,7 +34,6 @@ import { MARKET_CHART_STUDY_CONTEXT, type FreeChartStudy } from '@/utils/marketC
 import { readProductFavorites, saveProductFavorites } from '@/utils/marketProductFavorites'
 import { historicalDisplayBar } from '@/utils/marketBarDisplay'
 import { formatBeijingInstant, marketFrequencyLabel } from '@/utils/marketDisplay'
-import { newowRecordingWindow } from '@/utils/newowRecording'
 import { subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
 import { buildMarketDetailHeaderModel } from '@/utils/marketDetailViewModel'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
@@ -158,20 +156,21 @@ const marketAxisKey = computed(() => {
 watch(marketAxisKey, key => chartSession.setIdentity(key), { immediate: true, flush: 'sync' })
 const identityKey = computed(() => [explicitIdentity.value?.view, marketAxisKey.value].join(':'))
 const fillViewport = ref<KlineBarWindow | null>(null)
-const fillStrategy = ref<NewowFillStrategy>('trend')
-const chartFillRuns = computed(() => {
+const fillStrategy = computed<NewowFillStrategy>(() => explicitIdentity.value?.newowMode === 'dual'
+  ? 'dual_fusion' : explicitIdentity.value?.strategy ?? 'trend')
+const fillSelection = computed<NewowFillSelection | null>(() => {
   const id = explicitIdentity.value
   return id?.view === 'newow' && singleChartVisible.value && !candidatePreview.enabled
-    ? matchingNewowFillRuns(id.symbol, id.frequency) : []
+    && id.frequency !== '1m' && fillViewport.value && chartBars.value.length
+    ? { product: id.symbol, strategy: fillStrategy.value, frequency: id.frequency } : null
 })
-const chartFillRun = computed(() => chartFillRuns.value.find(run => run.strategy === fillStrategy.value) ?? null)
 const chartFills = useNewowBacktestFills(
-  () => chartFillRun.value, () => chartBars.value, () => fillViewport.value,
-  () => pinnedChart.value ? indicators.snapshot.value?.revision ?? null : controller.studyRevision.value,
+  () => fillSelection.value, () => chartBars.value, () => fillViewport.value,
+  () => indicators.archiveSnapshot.value?.revision ?? (historyMode.value
+    ? indicators.snapshot.value?.revision ?? null : controller.studyRevision.value),
 )
+const chartFillRun = chartFills.run
 watch([identityKey, singleChartVisible], () => { fillViewport.value = null }, { flush: 'sync' })
-watch([() => explicitIdentity.value?.symbol, () => explicitIdentity.value?.frequency],
-  () => { fillStrategy.value = 'trend' }, { flush: 'sync' })
 watch(identityKey, chartSession.restoreInspectionCursor, { flush: 'post' })
 watch(explicitIdentity, identity => { if (identity) rememberWorkstationChart(identity) }, { immediate: true })
 const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts(() => !isNewowView.value || contractsOpen.value)
@@ -247,12 +246,11 @@ function selectIdentity(identity: MarketDetailIdentity) {
   saveMarketDetailPreferences(preferences.value)
   void router.push({ path: '/market/chart', query: serializeActiveMarketDetailIdentity(identity) })
 }
-function chooseHistory(enabled: boolean, day?: string) {
+function selectFillStrategy(strategy: NewowFillStrategy) {
   const id = explicitIdentity.value
-  if (!id || (day && day > newowRecordingWindow().through)) return
-  selectIdentity({ ...id, newowSource: enabled ? 'canonical-recompute' : undefined,
-    newowTradingDay: enabled ? day || lastChartBar.value?.trading_day : undefined,
-    newowRevision: undefined, focusBarEnd: undefined })
+  if (!id || id.view !== 'newow' || fillStrategy.value === strategy) return
+  selectIdentity({ ...id, strategy: strategy === 'dual_fusion' ? 'trend' : strategy,
+    newowMode: strategy === 'dual_fusion' ? 'dual' : undefined })
 }
 function changeFrequency(frequency: MarketDetailIdentity['frequency']) {
   const id = explicitIdentity.value
@@ -372,9 +370,10 @@ onUnmounted(() => chartSession.dispose())
         :single-chart="singleChartVisible" @select="selectIdentity" @settings="settingsOpen = true">
         <template #display-controls>
           <label v-if="!isNewowView" class="execution-toggle"><input v-model="showExecutions" type="checkbox"> 委托/成交</label>
-          <button v-if="isNewowView" class="history-tool" type="button" :aria-pressed="historyMode" @click="chooseHistory(!historyMode)">
-            <MarketDetailIcon name="history" :size="16" />历史回看
-          </button>
+          <div v-if="isNewowView && singleChartVisible" class="workstation-quick-pane" role="group" aria-label="回测策略">
+            <button v-for="(label, strategy) in newowFillStrategyLabel" :key="strategy" type="button"
+              :aria-pressed="fillStrategy === strategy" @click="selectFillStrategy(strategy)">{{ label }}</button>
+          </div>
         </template>
       </MarketDetailViewNav>
       <NewowDetailDialog v-if="settingsOpen && chartStudyContext" :open="settingsOpen" :identity-key="identityKey" title="图表设置" wide @close="settingsOpen = false">
@@ -421,12 +420,6 @@ onUnmounted(() => chartSession.dispose())
         </template>
         <section class="market-detail-page__workspace" data-detail-section="workspace-slot" :data-active-view="routeResult.identity.view">
           <template v-if="isNewowView">
-            <div v-if="historyMode" class="workstation-quick-pane history-bar" role="group" aria-label="历史回看">
-              <label>交易日 <input type="date" aria-label="历史交易日" :max="newowRecordingWindow().through"
-                :value="routeResult.identity.newowTradingDay ?? lastChartBar?.trading_day ?? ''"
-                @change="chooseHistory(true, ($event.target as HTMLInputElement).value)" /></label>
-              <button type="button" @click="chooseHistory(false)">返回最新图表</button>
-            </div>
             <ChartBarFacts :bar="lastChartBar" :period="routeResult.identity.frequency" />
             <p v-if="historicalPending || (!historyMode && controller.state.value.loading)" class="market-detail-page__loading" role="status">正在读取已完成 K 线…</p>
             <MarketDetailUnavailable v-else-if="!chartBars.length" title="当前窗口缺少可核验的行情"
@@ -443,7 +436,7 @@ onUnmounted(() => chartSession.dispose())
               :focus-bar-end="pinnedChart ? undefined : routeResult.identity.focusBarEnd" :has-more-before="pinnedChart ? undefined : controller.hasMoreBefore.value"
               :loading-before="!pinnedChart && controller.loadingBefore.value" :history-error="pinnedChart ? null : controller.historyError.value"
               @load-earlier="!pinnedChart && controller.loadMoreBefore()" @focus-resolved="resolveFocus">
-              <template v-if="supportedPanes || chartFillRuns.length" #pane-toolbar>
+              <template v-if="supportedPanes" #pane-toolbar>
                 <div class="workstation-chart-controls">
                   <div v-if="supportedPanes" class="workstation-quick-pane" role="group" aria-label="切换首个副图">
                     <button v-for="option in paneOptions" :key="option.id" type="button" :aria-pressed="workstationLayers.panes[0]?.id === option.id"
@@ -464,18 +457,15 @@ onUnmounted(() => chartSession.dispose())
                   <p v-else-if="sourceEvidence" class="workstation-chart-source" role="status" :data-testid="sourceEvidence.receipt ? 'newow-independent-indicator-archive' : 'newow-indicator-source'">
                     {{ sourceEvidence.receipt ? '盘后归档' : 'Canonical 指标' }} · 截至 {{ formatBeijingInstant(sourceEvidence.cutoff) }}
                   </p>
-                  <div v-if="chartFillRuns.length" class="workstation-quick-pane" role="group" aria-label="回测成交">
-                    <button v-for="run in chartFillRuns" :key="run.runId" type="button"
-                      :aria-pressed="chartFillRun?.runId === run.runId" @click="fillStrategy = run.strategy">
-                      {{ newowFillStrategyLabel[run.strategy] }}
-                    </button>
-                    <RouterLink v-if="chartFillRun" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">回测成交截至 {{ chartFillRun.through }}</RouterLink>
-                    <span v-if="chartFills.failed.value" role="status">部分回测成交暂不可用</span>
-                    <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
-                  </div>
                 </div>
               </template>
             </MarketKlineStage>
+            <div v-if="chartFillRun || chartFills.failed.value" class="workstation-quick-pane" role="group" aria-label="回测成交">
+              <RouterLink v-if="chartFillRun && chartFillRun.source === 'local'" :to="{ name: 'backtests', params: { runId: chartFillRun.runId } }">本地回测成交</RouterLink>
+              <span v-else-if="chartFillRun">本地回测成交</span>
+              <span v-if="chartFills.failed.value" role="status">回测成交暂不可用</span>
+              <button v-if="chartFills.failed.value" type="button" @click="chartFills.retry.value++">重读成交</button>
+            </div>
           </template>
           <p v-else-if="controller.state.value.loading" class="market-detail-page__loading" role="status">正在加载当前图表…</p>
           <MarketDetailUnavailable v-else-if="controller.state.value.error || !header || !chartBars.length"
@@ -533,7 +523,7 @@ onUnmounted(() => chartSession.dispose())
 .quote-favorite[aria-pressed=true] { color:#e6ba74; }
 .quote-pending { display:flex; align-items:center; gap:14px; color:var(--gy-text-muted); font-size:12px; }
 .quote-pending b { color:var(--gy-text-primary); font-size:25px; }
-.history-tool, .chart-source-bar { display:flex; align-items:center; gap:6px; }
+.chart-source-bar { display:flex; align-items:center; gap:6px; }
 .chart-source-bar { padding:5px 9px; min-height:24px; background:var(--gy-bg-selected); border-bottom:1px solid var(--gy-border); color:var(--gy-text-secondary); font-size:11px; }
 .chart-source-bar strong { font-weight:500; }
 .chart-source-bar button { margin-left:auto; padding:0; color:var(--gy-link); border:0; background:none; cursor:pointer; }
@@ -544,9 +534,6 @@ onUnmounted(() => chartSession.dispose())
 .dialog-context { margin:0 0 12px; }
 .dialog-footer { display:flex; align-items:center; justify-content:space-between; width:100%; gap:12px; }
 .dialog-footer button { background:var(--gy-accent); color:var(--gy-text-on-accent); }
-.history-bar { align-items:center; background:var(--gy-status-warning-soft); color:var(--gy-status-warning); font-size:12px; }
-.history-bar button { margin-inline-start:auto; }
-.history-bar input { padding:3px 5px; font:inherit; color:var(--gy-text-primary); background:var(--gy-bg-app); border:1px solid var(--gy-border); }
 @media(max-width:650px) { .workstation-market .ws-quote-band { grid-template-columns:minmax(0,1fr) auto; } .ws-quote-band > :deep(.quote-header), .quote-pending { grid-row:2; grid-column:1/-1; } .quote-favorite { grid-row:1; grid-column:2; } }
 .execution-toggle { padding-inline: 8px; white-space: nowrap; }
 .execution-details { padding: 12px; border-top: 1px solid var(--gy-border); }

@@ -13,13 +13,11 @@ import { normalizeNewowProductResponse } from '../utils/newowProductTypes'
 import { isRecordingTradingDay } from '../utils/newowRecording'
 import { matchedArchiveChart } from '../utils/workstationChartPanes'
 import { projectMarketReferenceChart } from '../utils/newowMarketReference'
-import type { NewowChartClosedTrade } from '../utils/newowActionReturnDisplay'
 
 type Component = typeof NEWOW_AUXILIARY_COMPONENTS[number]
 type HistoricalResponse = {
   source: string; trading_day: string; cutoff: string; revision: string; chart: unknown
   auxiliaries: Record<Component, unknown>; frames: MarketAfterCloseFrame[]
-  closed_trades?: NewowChartClosedTrade[]
 }
 
 function apiErrorCode(error: unknown): string | undefined {
@@ -81,7 +79,7 @@ async function readHistoricalChart(selected: MarketDetailIdentity, signal: Abort
   if (!chart || !eligible.length || chart.value.bars.length !== eligible.length || chart.value.bars.at(-1)?.trading_day !== result.trading_day) throw fail()
   const accepted = new Set(chart.value.bars.map(b => Date.parse(b.bar_end)))
   const bars = candidates.filter(b => accepted.has(Date.parse(b.time)))
-  return { chart, auxiliaries, bars, closedTrades: Array.isArray(result.closed_trades) ? result.closed_trades : [],
+  return { chart, auxiliaries, bars,
     projection: projectMarketReferenceChart(frames, bars, product, strategy, frequency, revision),
     evidence: { kind: 'canonical_recompute' as const, trading_day: result.trading_day, cutoff, revision,
       market_input_sha256: normalized.meta.shared_input_proof!.market_input_sha256 } }

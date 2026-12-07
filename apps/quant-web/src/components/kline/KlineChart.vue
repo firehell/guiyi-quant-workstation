@@ -387,6 +387,11 @@ const savedReferenceSeries = new Map<string, ISeriesApi<'Line'> | null>()
 const referencePriceLevels = new Map<string, IPriceLine>()
 let renderedMarkerById = new Map<string, KlineMarker>()
 const drawnMarkers = shallowRef<KlineMarker[]>([])
+const hoveredBacktestFills = computed(() => {
+  const bar = hoverContext.value?.bar
+  return bar ? drawnMarkers.value.filter(marker => marker.fact?.layer === 'backtest_fills'
+    && marker.fact.physicalContract === bar.physicalContract && marker.time === bar.time) : []
+})
 let viewportStabilityFrame: number | null = null
 let viewportStabilityTarget: ChartViewportRange | null = null
 let viewportStabilityAutomatic = false
@@ -1973,6 +1978,7 @@ defineExpose({
     </div>
     <KlineHoverLegend
       :context="hoverContext"
+      :backtest-fills="hoveredBacktestFills"
       :period="period"
       :show-macd="!workstationPanes || talibMacd"
     />

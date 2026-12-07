@@ -119,8 +119,9 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   strategySwitching?: boolean
   showTools?: boolean
+  showReferenceActions?: boolean
   hasMoreBefore?: boolean
-}>(), { showTools: true, loading: false, hasMoreBefore: false, focusRequestId: 0 })
+}>(), { showTools: true, showReferenceActions: true, loading: false, hasMoreBefore: false, focusRequestId: 0 })
 
 const emit = defineEmits<{
   loadEarlier: []
@@ -1027,7 +1028,7 @@ function syncMainLines(tracks: readonly { model: NewowProductChartModel; source:
 function renderMarkers(value: NewowProductChartModel | null): void {
   if (!host || !candles) return
   const anchor = candles
-  const hidden = pure.value || comparisonActive.value || !showActions.value
+  const hidden = !props.showReferenceActions || pure.value || comparisonActive.value || !showActions.value
   const response = value === null ? null : strategySource.value
   const latest = response ? value?.bars.at(-1) : null
   const featureStatus = response?.status?.status
@@ -1068,7 +1069,7 @@ function renderEventDiagnostics(): void {
     })
   }
   record('hints', 'newow_hints', showHints.value && !dual, primary, current?.hints !== undefined)
-  record('detail', 'newow_detail', detailLabels.value && showActions.value, primary,
+  record('detail', 'newow_detail', props.showReferenceActions && detailLabels.value && showActions.value, primary,
     current?.actions !== undefined, primary ? displayVersion('newow_detail') : null)
   record('caution', 'newow_caution', showHints.value, primary, !!current?.bars.length, CHART_CAUTION_VERSION)
 
@@ -1224,6 +1225,8 @@ function projectActionLabels(value: NewowProductChartModel | null = model.value)
       const x = timeToCoordinate.call(scale, chartMarkerTime(bar.barEnd, value.identity.frequency, bar.tradingDay))
       return x !== null && x >= 0 && x <= width ? [{ x, from: point.from, to: point.to }] : []
     })
+    positionedActions.value = []
+    if (!props.showReferenceActions || !showActions.value) return
     const points: DualPoint[] = []
     for (const track of trackModels.value) {
       const origin: 'trend' | 'oscillation' = track.identity.strategy === 'trend' ? 'trend' : 'oscillation'
@@ -1242,10 +1245,10 @@ function projectActionLabels(value: NewowProductChartModel | null = model.value)
           boxWidth: (detailLabels.value ? Math.max(100, actionWidth(callout, origin)) : Math.max(86, newowSimpleDualLabel(origin, callout.above, callout.price).length * 7 + 12)) + (fourStepMarks.value?.has(callout.id) ? 16 : 0), boxHeight: detailLabels.value ? 28 : 18 }]
       }))
     }
-    positionedComparison.value = showActions.value ? layoutNewowDualCallouts(points, width, height) : []
-    positionedActions.value = []
+    positionedComparison.value = layoutNewowDualCallouts(points, width, height)
     return
   }
+  if (!props.showReferenceActions) return
   const breakout = newowOscillationBreakout(value)
   const breakoutY = breakout ? priceToCoordinate.call(candles, breakout.price) : null
   const reserved = breakoutY === null ? [] : [{ left: Math.max(0, width - 110), top: breakoutY - 22, width: 110, height: 44 }]
@@ -1762,12 +1765,12 @@ defineExpose({ revealSignal, scrollToLatest, inspectLayers })
             <div class="newow-product-chart-stage__controls">
               <button v-if="!followLatest" type="button" @click="scrollToLatest">回到最新</button>
             </div>
-            <p v-if="!comparisonActive && referenceTradesComplete === false" class="newow-product-chart-stage__reference-record-status" role="status">单笔参考收益仅显示已核对记录；未显示收益不代表没有交易。下方参考记录可按需加载。</p>
+            <p v-if="showReferenceActions && !comparisonActive && referenceTradesComplete === false" class="newow-product-chart-stage__reference-record-status" role="status">单笔参考收益仅显示已核对记录；未显示收益不代表没有交易。下方参考记录可按需加载。</p>
           </div>
         </details>
     </ChartReferenceToolbar>
-    <p v-if="!comparisonActive && referenceStatsError" class="newow-product-chart-stage__reference-record-status" role="status">清仓参考收益读取未完成：{{ referenceStatsError }} <button type="button" :disabled="referenceStatsLoading" @click="emit('load-reference-stats')">重试</button></p>
-    <div v-if="comparisonActive" class="newow-product-chart-stage__dual-summary" aria-label="双策略本视图摘要" :title="referenceTradesComplete === false ? '历史记录按需分页，未证明覆盖全部图表信号；仅显示已核对单笔。' : `统计仅含已绘制清仓标签对应的 ${comparisonStats.samples} 笔已完成参考交易，不含融合配对收益`">主导：{{ comparisonDominant === 'trend' ? '趋势' : comparisonDominant === 'oscillation' ? '震荡' : '—' }} · 上=趋势 下=震荡 · 本视图 {{ comparisonStats.count }} 个信号 · <template v-if="referenceTradesComplete !== false">平均盈亏 {{ comparisonStats.average }} · 胜率 {{ comparisonStats.winRate }} · 最大 {{ comparisonStats.maximum }}</template><template v-else>参考收益需完整记录，当前不显示统计 <button type="button" :disabled="referenceStatsLoading" @click="emit('load-reference-stats')">{{ referenceStatsLoading ? '正在核对完整记录…' : '读取完整参考统计' }}</button><span v-if="referenceStatsError" role="alert">{{ referenceStatsError }}</span></template> · 背景深色=趋势蓝带</div>
+    <p v-if="showReferenceActions && !comparisonActive && referenceStatsError" class="newow-product-chart-stage__reference-record-status" role="status">清仓参考收益读取未完成：{{ referenceStatsError }} <button type="button" :disabled="referenceStatsLoading" @click="emit('load-reference-stats')">重试</button></p>
+    <div v-if="showReferenceActions && comparisonActive" class="newow-product-chart-stage__dual-summary" aria-label="双策略本视图摘要" :title="referenceTradesComplete === false ? '历史记录按需分页，未证明覆盖全部图表信号；仅显示已核对单笔。' : `统计仅含已绘制清仓标签对应的 ${comparisonStats.samples} 笔已完成参考交易，不含融合配对收益`">主导：{{ comparisonDominant === 'trend' ? '趋势' : comparisonDominant === 'oscillation' ? '震荡' : '—' }} · 上=趋势 下=震荡 · 本视图 {{ comparisonStats.count }} 个信号 · <template v-if="referenceTradesComplete !== false">平均盈亏 {{ comparisonStats.average }} · 胜率 {{ comparisonStats.winRate }} · 最大 {{ comparisonStats.maximum }}</template><template v-else>参考收益需完整记录，当前不显示统计 <button type="button" :disabled="referenceStatsLoading" @click="emit('load-reference-stats')">{{ referenceStatsLoading ? '正在核对完整记录…' : '读取完整参考统计' }}</button><span v-if="referenceStatsError" role="alert">{{ referenceStatsError }}</span></template> · 背景深色=趋势蓝带</div>
     <NewowChartSettings :open="settingsOpen" :identity-key="settingsIdentity"
       v-model:annotations="annotations" v-model:overlays="visualOverlays" :layers="layers"
       :dual="comparisonActive" :oscillation="strategy === 'oscillation' || comparisonActive"
@@ -1803,7 +1806,7 @@ defineExpose({ revealSignal, scrollToLatest, inspectLayers })
       <span v-for="item in attackOverlays" :key="item.id" :data-hint-kind="item.kind" :style="{ left: `${item.x}px`, top: `${item.y}px`, width: item.kind === 'OSCILLATION_J' ? '12px' : `${item.width}px`, height: item.kind === 'OSCILLATION_J' ? '14px' : `${item.height}px` }" :class="item.kind">{{ item.kind === 'OSCILLATION_J' ? 'J' : '' }}</span>
     </div>
     <div
-      v-if="!pure && !comparisonActive && showActions && detailLabels && model?.actions.length"
+      v-if="showReferenceActions && !pure && !comparisonActive && showActions && detailLabels && model?.actions.length"
       class="newow-product-chart-stage__action-callouts"
       :style="{ left: `${actionOverlayLeft}px`, top: `${actionOverlayTop}px`, width: `${actionOverlayWidth}px`, height: `${actionOverlayHeight}px` }"
       aria-label="策略参考动作"

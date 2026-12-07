@@ -1,10 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
 import sys
 from threading import Event
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,6 +16,8 @@ from app.backtest_center.contracts import BacktestError, RunConfig
 from app.backtest_center.store import RunStore, read_published_runs, read_published_trades
 from app.backtest_center.worker import Settings, Worker
 from app.market_data.aggregation import SessionWindow
+from app.market_data.domain import BarFrequency, ContractTradingDayQuery
+from app.market_data.market_data_service import MarketDataError
 
 
 CONFIG = {
@@ -224,6 +227,189 @@ def test_chart_fill_window_projects_native_session_bucket_without_changing_origi
     assert missing.status_code == 409
     assert missing.json()["detail"]["code"] == "BACKTEST_FILL_CHART_ANCHOR_UNAVAILABLE"
     assert client.get(endpoint, params=params).json() == plain
+
+
+def test_latest_chart_run_uses_exact_identity_and_actual_completion(store, client, monkeypatch):
+    from app.backtest_center import store as store_module
+
+    def admit(key, **changes):
+        run_id = store.submit(key, {**CONFIG, **changes})["run_id"]
+        assert store.claim()["run_id"] == run_id
+        assert store.admit(run_id, SNAPSHOT)
+        return run_id
+
+    first = admit("submitted-first")
+    later = admit("submitted-second")
+    clock = "2026-01-10T10:00:00+00:00"
+    monkeypatch.setattr(store_module, "_now", lambda: clock)
+    assert store.publish(later, RESULT)
+    clock = "2026-01-10T11:00:00+00:00"
+    assert store.publish(first, RESULT)
+    clock = "2026-01-10T12:00:00+00:00"
+    assert store.publish(admit("different-period", signal_frequency="30m"), RESULT)
+    assert store.publish(admit("different-strategy", strategy_id="newow_oscillation"), RESULT)
+    assert store.publish(admit("different-product", product="i", contract="I2605"), RESULT)
+    malformed = admit("no-completion-event")
+    assert store.publish(malformed, RESULT)
+    store.submit("still-queued", CONFIG)
+    with store.connection(write=True) as db:
+        db.execute("UPDATE bt_runs SET updated_at=? WHERE run_id=?", (clock, later))
+        db.execute("DELETE FROM bt_events WHERE run_id=? AND status='SUCCEEDED'", (malformed,))
+
+    path = "/api/v1/backtests/chart-runs/latest"
+    query = {"product": "FU", "strategy_id": "newow_trend", "signal_frequency": "5m"}
+    assert client.get(path, params=query).json() == {"result": {
+        "run_id": first, "result_digest": store.get(first)["result_digest"], "product": "fu",
+        "strategy_id": "newow_trend", "signal_frequency": "5m", "source": "local",
+        "completed_at": "2026-01-10T11:00:00+00:00", "since": CONFIG["start"], "through": CONFIG["end"],
+        "contracts": ["FU2603"],
+    }}
+    assert client.get(path, params={**query, "product": "ma"}).json() == {"result": None}
+    with store.connection(write=True) as db:
+        db.execute("UPDATE bt_events SET at=? WHERE run_id=? AND status='SUCCEEDED'",
+                   ("2026-01-10T11:00:00+00:00", later))
+    assert client.get(path, params=query).json()["result"]["run_id"] == max(first, later)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_chart_fills_keep_source_and_bind_pnl_to_terminal_close(store, client, monkeypatch, legacy):
+    from app.api import backtest_center
+    from app.backtest_center import chart_fills, store as store_module
+
+    published = RunStore(store.path.with_name("published.db"))
+    monkeypatch.setattr(backtest_center, "default_store_path", lambda: published.path)
+    client.app.state.develop_readonly = True
+    day = date(2026, 1, 6)
+    monkeypatch.setattr(chart_fills, "read_chart_sessions", lambda product, days: {
+        day: [SessionWindow(datetime.fromisoformat("2026-01-06T09:00:00+08:00"),
+                            datetime.fromisoformat("2026-01-06T11:30:00+08:00"))],
+    })
+    native = []
+    for identity, at, effect in (("entry", "09:01", "OPEN"), ("partial", "09:06", "CLOSE"),
+                                 ("terminal", "09:12", "CLOSE_TODAY"), ("ambiguous", "09:22", "CLOSE"),
+                                 ("ambiguous-peer", "09:22", "CLOSE"), ("unlinked", "09:26", "CLOSE")):
+        timestamp = f"{day}T{at}:00+08:00"
+        native.append({"contract": "FU2603", "native_trade_id": identity, "modeled_fill_at": timestamp,
+                       "native_fill_at": timestamp, "trading_day": day.isoformat(), "position_effect": effect})
+
+    def publish(owner, name, result):
+        run_id = owner.submit(name, CONFIG)["run_id"]
+        assert owner.claim()["run_id"] == run_id
+        assert owner.admit(run_id, SNAPSHOT)
+        assert owner.publish(run_id, result)
+        return run_id
+
+    monkeypatch.setattr(store_module, "_now", lambda: "2026-01-10T10:00:00+00:00")
+    publish(store, "local", RESULT)
+    monkeypatch.setattr(store_module, "_now", lambda: "2026-01-10T11:00:00+00:00")
+    trade = {**TRADE, "status": "CLOSED", "native_entry_id": "entry", "native_exit_ids": ["partial", "terminal"],
+             "exit_at": native[2]["modeled_fill_at"], "net_pnl": "-51.20"}
+    run_id = publish(published, "published", {**RESULT, "report": {"native_fills": native}, "trades": [
+        trade,
+        {**trade, "trade_id": "foreign", "contract": "FU2701", "net_pnl": "999.00"},
+        {**trade, "trade_id": "ambiguous", "native_exit_ids": ["ambiguous", "ambiguous-peer"],
+         "exit_at": native[3]["modeled_fill_at"], "net_pnl": "10.00"},
+    ]})
+    if legacy:
+        with published.connection(write=True) as db:
+            db.execute("DROP TABLE bt_native_fills")
+            db.execute("DROP TABLE bt_native_fill_index")
+    path = "/api/v1/backtests/chart-runs/latest"
+    choice = client.get(path, params={"product": "fu", "strategy_id": "newow_trend", "signal_frequency": "5m"})
+    assert choice.json()["result"]["source"] == "published"
+    assert choice.json()["result"]["run_id"] == run_id
+    endpoint = f"/api/v1/backtests/runs/{run_id}/fills"
+    params = {"contract": "FU2603", "after": f"{day}T09:10:00+08:00", "through": f"{day}T09:30:00+08:00",
+              "chart_anchors": True, "chart_source": "published", "expected_result_digest": choice.json()["result"]["result_digest"]}
+    page = client.get(endpoint, params=params).json()
+    assert page["strategy_id"] == "newow_trend"
+    assert [(row["native_trade_id"], row.get("closed_trade_net_pnl")) for row in page["items"]] == [
+        ("terminal", "-51.20"), ("ambiguous", None), ("ambiguous-peer", None), ("unlinked", None),
+    ]
+    early = client.get(endpoint, params={**params, "after": f"{day}T09:00:00+08:00", "through": params["after"]})
+    assert [row.get("closed_trade_net_pnl") for row in early.json()["items"]] == [None, None]
+    assert client.get(endpoint, params={**params, "chart_source": "local"}).status_code == 404
+    stale = client.get(endpoint, params={**params, "expected_result_digest": "0" * 64})
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "BACKTEST_RESULT_DIGEST_MISMATCH"
+    assert client.get(endpoint, params={**params, "chart_anchors": False}).status_code == 422
+
+    with published.connection(write=True) as db:
+        db.execute("""
+            UPDATE bt_rows SET payload=json_set(payload, '$.net_pnl', '7000.00')
+            WHERE run_id=? AND kind='trades' AND identity=?
+            """, (run_id, trade["trade_id"]))
+    tampered = client.get(endpoint, params=params)
+    assert tampered.status_code == 409
+    assert tampered.json()["detail"]["code"] == "BACKTEST_RESULT_DIGEST_MISMATCH"
+    if not legacy:
+        opened = client.get(endpoint, params={**params, "after": f"{day}T09:00:00+08:00", "through": f"{day}T09:05:00+08:00"})
+        assert opened.status_code == 200
+        assert [row["native_trade_id"] for row in opened.json()["items"]] == ["entry"]
+
+
+@pytest.mark.parametrize(("frequency", "endpoint_day"), [(BarFrequency.D1, 6), (BarFrequency.W1, 8)])
+def test_chart_period_anchor_requires_physical_canonical_endpoint(monkeypatch, frequency, endpoint_day):
+    from app.backtest_center import chart_fills
+
+    day = date(2026, 1, 6)
+    endpoint = date(2026, 1, endpoint_day)
+    close = datetime.fromisoformat(f"{endpoint}T07:00:00+00:00")
+
+    def calendar_week_facts(*, symbol, week_monday):
+        assert symbol == "fu" and week_monday == date(2026, 1, 5)
+        return tuple((date(2026, 1, index), index <= 8) for index in range(5, 12))
+
+    def query_contract_trading_days(query):
+        assert query == ContractTradingDayQuery("fu", "FU2603", frequency, endpoint, endpoint)
+        return SimpleNamespace(bars=(SimpleNamespace(trading_day=endpoint, bar_end=close),))
+
+    market = SimpleNamespace(calendar_week_facts=calendar_week_facts, query_contract_trading_days=query_contract_trading_days)
+    sessions = {day: [SessionWindow(datetime.fromisoformat(f"{day}T01:00:00+00:00"),
+                                   datetime.fromisoformat(f"{day}T07:00:00+00:00"))]}
+    monkeypatch.setattr(chart_fills, "read_period_chart_anchors", lambda *args: (
+        sessions, chart_fills._period_chart_anchors(market, *args),
+    ))
+    fill = {"native_fill_at": f"{day}T09:06:00+08:00", "trading_day": day.isoformat()}
+    page = {"product": "fu", "contract": "FU2603", "signal_frequency": frequency, "items": [fill]}
+    assert chart_fills.anchor_chart_fills(page)["items"] == [{**fill, "chart_bar_end": close.isoformat()}]
+    market.query_contract_trading_days = lambda query: SimpleNamespace(bars=())
+    assert chart_fills.anchor_chart_fills(page) == page
+
+    def corrupt(query):
+        raise MarketDataError("PARTITION_INTEGRITY_INVALID")
+
+    market.query_contract_trading_days = corrupt
+    with pytest.raises(BacktestError, match="BACKTEST_FILL_CHART_ANCHOR_UNAVAILABLE"):
+        chart_fills.anchor_chart_fills(page)
+
+
+def test_chart_anchor_keeps_closed_week_when_same_page_has_unpublished_week(monkeypatch):
+    from app.backtest_center import chart_fills
+
+    day, pending = date(2026, 1, 6), date(2026, 1, 13)
+    closed_week = date(2026, 1, 9)
+    end = datetime.fromisoformat(f"{closed_week}T07:00:00+00:00")
+
+    def calendar_week_facts(*, symbol, week_monday):
+        return tuple((week_monday + timedelta(days=offset), offset < 5) for offset in range(7))
+
+    def query_contract_trading_days(query):
+        if query.since != closed_week or query.through != closed_week:
+            raise MarketDataError("QUERY_WINDOW_EMPTY")
+        return SimpleNamespace(bars=(SimpleNamespace(trading_day=closed_week, bar_end=end),))
+
+    market = SimpleNamespace(calendar_week_facts=calendar_week_facts, query_contract_trading_days=query_contract_trading_days)
+    sessions = {date_: [SessionWindow(datetime.fromisoformat(f"{date_}T01:00:00+00:00"),
+                                     datetime.fromisoformat(f"{date_}T07:00:00+00:00"))] for date_ in (day, pending)}
+    monkeypatch.setattr(chart_fills, "read_period_chart_anchors", lambda *args: (
+        sessions, chart_fills._period_chart_anchors(market, *args),
+    ))
+    fills = [{"native_trade_id": identity, "native_fill_at": f"{date_}T09:06:00+08:00", "trading_day": date_.isoformat()}
+             for identity, date_ in (("complete", day), ("pending", pending))]
+    page = {"product": "fu", "contract": "FU2603", "signal_frequency": "1w", "items": fills, "total": 2}
+    assert chart_fills.anchor_chart_fills(page) == {**page, "items": [
+        {**fills[0], "chart_bar_end": end.isoformat()}, fills[1],
+    ]}
 
 
 def test_cancel_publish_and_restart_readback(store):

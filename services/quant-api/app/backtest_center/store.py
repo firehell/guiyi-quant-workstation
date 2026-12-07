@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 import re
@@ -113,6 +113,8 @@ QUEUE_LIMIT = 64
 STATUSES = ("QUEUED", "RUNNING", "CANCELING", "SUCCEEDED", "FAILED", "CANCELED")
 _RESULT_FIELDS = ("trades", "equity", "bars", "markers")
 _PHYSICAL_CONTRACT = re.compile(r"[A-Z]{1,8}[0-9]{3,4}")
+_RESULT_DIGEST = re.compile(r"[0-9a-f]{64}")
+_CLOSE_EFFECTS = ("CLOSE", "CLOSE_TODAY")
 
 
 def _fill_time_key(at: datetime) -> str:
@@ -145,11 +147,57 @@ def _fill_index(report: dict):
         yield contract, at, identity, fill
 
 
+def _contract_fill_index(report: dict, contract: str) -> list[tuple[str, str, dict]]:
+    return [(at, identity, fill) for owner, at, identity, fill in _fill_index(report) if owner == contract]
+
+
 def _fill_day_manifest(rows) -> dict:
     by_day = defaultdict(list)
     for at, identity, payload_digest in rows:
         by_day[at[:10]].append((at, identity, payload_digest))
     return {day: digest(sorted(records)) for day, records in by_day.items()}
+
+
+def _verified_index_fill(record):
+    try:
+        fill = json.loads(record["payload"])
+    except ValueError:
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
+    if (digest(fill) != record["payload_digest"]
+            or _native_fill_key(fill) != (record["contract"], record["at"], record["fill_id"])):
+        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+    return fill
+
+
+def _trade_exit_ids(trade: dict) -> set[str]:
+    return {identity for identity, role in fill_roles(trade).items() if role == "EXIT"}
+
+
+def _closed_trade_pnl(items: list[dict], trades, linked_fills: dict[str, dict]) -> list[dict]:
+    """Associate a stored net amount with its uniquely proved last close fill."""
+    claims, amounts = Counter(), {}
+    for trade in trades:
+        try:
+            exits = _trade_exit_ids(trade)
+            claims.update(exits)
+            if not exits or any(linked_fills.get(key, {}).get("position_effect") not in _CLOSE_EFFECTS for key in exits):
+                continue
+            timed = sorted((_native_fill_key(linked_fills[key])[1], key) for key in exits)
+            terminal_at, terminal_id = timed[-1]
+            exit_at = datetime.fromisoformat(trade["exit_at"])
+            amount = trade["net_pnl"]
+            if (len(timed) > 1 and timed[-2][0] == terminal_at or exit_at.utcoffset() is None
+                    or _fill_time_key(exit_at) != terminal_at or not isinstance(amount, str)
+                    or not Decimal(amount).is_finite()):
+                continue
+            amounts[terminal_id] = amount
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            continue
+    return [
+        {**fill, "closed_trade_net_pnl": amounts[fill_id]}
+        if (fill_id := fill["native_trade_id"]) in amounts and claims[fill_id] == 1 else fill
+        for fill in items
+    ]
 
 
 def _rollover_clock(value) -> datetime:
@@ -776,6 +824,16 @@ class RunStore:
         return {"summary": json.loads(row["summary"]), "report": json.loads(row["report"]),
                 **{kind: self._rows(db, row["run_id"], kind) for kind in _RESULT_FIELDS}}
 
+    def _verified_artifact(self, db, row):
+        try:
+            artifact = self._artifact(db, row)
+            artifact_digest = digest(artifact)
+        except (TypeError, ValueError):
+            raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH") from None
+        if artifact_digest != row["result_digest"]:
+            raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
+        return artifact
+
     def page(self, run_id: str, kind: str, offset: int, limit: int) -> dict:
         with self.connection() as db:
             self._succeeded(db, run_id)
@@ -796,8 +854,46 @@ class RunStore:
             row = self._succeeded(db, run_id)
             return json.loads(row["report"])
 
+    def latest_chart_run(self, product: str, strategy_id: str, signal_frequency: str) -> dict | None:
+        """Return the newest completed publication for the exact chart identity."""
+        with self.connection() as db:
+            rows = db.execute("""
+                SELECT run_id, config, snapshot, result_digest,
+                    (SELECT at FROM bt_events WHERE run_id=bt_runs.run_id
+                     AND status='SUCCEEDED' AND phase='PUBLISHED' ORDER BY seq DESC LIMIT 1) AS completed_at
+                FROM bt_runs
+                WHERE status='SUCCEEDED' AND phase='PUBLISHED' AND result_digest IS NOT NULL
+                    AND snapshot IS NOT NULL AND report IS NOT NULL AND summary IS NOT NULL
+                    AND json_extract(config, '$.product')=?
+                    AND json_extract(config, '$.strategy_id')=?
+                    AND json_extract(config, '$.signal_frequency')=?
+                ORDER BY completed_at DESC, run_id DESC
+                """, (product, strategy_id, signal_frequency))
+            for row in rows:
+                try:
+                    completed = datetime.fromisoformat(row["completed_at"])
+                    config, snapshot = json.loads(row["config"]), json.loads(row["snapshot"])
+                    contracts = physical_scope(config, snapshot)
+                    since, through = date.fromisoformat(config["start"]), date.fromisoformat(config["end"])
+                    if (completed.utcoffset() is None or not _RESULT_DIGEST.fullmatch(row["result_digest"])
+                            or since > through or not contracts
+                            or not all(_PHYSICAL_CONTRACT.fullmatch(contract)
+                                       and contract.rstrip("0123456789").lower() == product for contract in contracts)
+                            or not all(snapshot.get(key) for key in ("data_revision", "input_sha256"))):
+                        continue
+                except (KeyError, TypeError, ValueError):
+                    continue
+                return {
+                    "run_id": row["run_id"], "result_digest": row["result_digest"],
+                    "product": product, "strategy_id": strategy_id, "signal_frequency": signal_frequency,
+                    "completed_at": completed.astimezone(UTC).isoformat(),
+                    "since": since.isoformat(), "through": through.isoformat(), "contracts": list(contracts),
+                }
+        return None
+
     def native_fills(self, run_id: str, contract: str, after: datetime, through: datetime,
-                     offset: int, limit: int, *, include_product: bool = False) -> dict:
+                     offset: int, limit: int, *, include_product: bool = False,
+                     expected_result_digest: str | None = None) -> dict:
         """Read (after, through] by physical contract from an immutable Run."""
         if (not _PHYSICAL_CONTRACT.fullmatch(contract)
                 or after.utcoffset() is None or through.utcoffset() is None
@@ -812,18 +908,22 @@ class RunStore:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             if row["status"] != "SUCCEEDED":
                 raise BacktestError("BACKTEST_RESULT_UNAVAILABLE")
+            if expected_result_digest is not None and row["result_digest"] != expected_result_digest:
+                raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
             config, snapshot = json.loads(row["config"]), json.loads(row["snapshot"])
             try:
                 contracts = physical_scope(config, snapshot)
             except (KeyError, TypeError, ValueError):
                 raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH") from None
-            if contracts is not None and contract not in contracts:
+            if ((expected_result_digest is not None and not contracts)
+                    or contracts is not None and contract not in contracts):
                 raise BacktestError("BACKTEST_FILL_CONTRACT_MISMATCH")
             manifest = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bt_native_fill_index'"
             ).fetchone() and db.execute(
                 "SELECT result_digest,manifest FROM bt_native_fill_index WHERE run_id=?", (run_id,)
             ).fetchone()
+            artifact, published_fills = None, None
             if manifest:
                 if manifest["result_digest"] != row["result_digest"]:
                     raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
@@ -840,50 +940,50 @@ class RunStore:
                 where = "FROM bt_native_fills WHERE run_id=? AND contract=? AND at>? AND at<=?"
                 params = (run_id, contract, start_key, end_key)
                 total = db.execute("SELECT COUNT(*) " + where, params).fetchone()[0]
-                items = []
-                for record in db.execute(
+                items = [_verified_index_fill(record) for record in db.execute(
                     "SELECT contract,at,fill_id,payload,payload_digest " + where + " ORDER BY at, fill_id LIMIT ? OFFSET ?",
                     (*params, limit, offset),
-                ):
-                    try:
-                        fill = json.loads(record["payload"])
-                    except ValueError:
-                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID") from None
-                    if (digest(fill) != record["payload_digest"]
-                            or _native_fill_key(fill) != (record["contract"], record["at"], record["fill_id"])):
-                        raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
-                    items.append(fill)
+                )]
             else:
                 # Archived Runs predate the index. Integrity-check the original publication.
-                artifact = self._artifact(db, self._succeeded(db, run_id))
-                if digest(artifact) != row["result_digest"]:
-                    raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
+                artifact = self._verified_artifact(db, self._succeeded(db, run_id))
+                published_fills = _contract_fill_index(artifact["report"], contract)
                 matches = sorted(
-                    (at, identity, fill) for owner, at, identity, fill in _fill_index(artifact["report"])
-                    if owner == contract and start_key < at <= end_key
+                    (at, identity, fill) for at, identity, fill in published_fills if start_key < at <= end_key
                 )
                 total = len(matches)
                 items = [fill for _, _, fill in matches[offset:offset + limit]]
+            if expected_result_digest is not None and any(fill.get("position_effect") in _CLOSE_EFFECTS for fill in items):
+                if artifact is None:
+                    # The native index verifies fills. The publication digest separately covers net PnL.
+                    artifact = self._verified_artifact(db, self._succeeded(db, run_id))
+                    published_fills = _contract_fill_index(artifact["report"], contract)
+                linked = {identity: fill for _, identity, fill in published_fills}
+                if any(linked.get(fill["native_trade_id"]) != fill for fill in items):
+                    raise BacktestError("BACKTEST_NATIVE_FILL_INDEX_INVALID")
+                trades = (trade for trade in artifact["trades"]
+                          if trade.get("contract") == contract and trade.get("status") == "CLOSED")
+                items = _closed_trade_pnl(items, trades, linked)
         return {
             "run_id": run_id, "contract": contract, "signal_frequency": config["signal_frequency"],
             "data_revision": snapshot["data_revision"], "input_sha256": snapshot["input_sha256"],
             "result_digest": row["result_digest"], "after": after.isoformat(), "through": through.isoformat(),
             "items": items, "total": total,
             **({"product": config["product"]} if include_product else {}),
+            **({"strategy_id": config["strategy_id"]} if expected_result_digest is not None else {}),
         }
 
     def research_publication(self, run_id: str) -> dict:
         """Read one intact immutable Run and its source identity in the same transaction."""
         with self.connection() as db:
             row = self._succeeded(db, run_id)
+            artifact = self._verified_artifact(db, row)
             try:
-                artifact = self._artifact(db, row)
-                artifact_digest = digest(artifact)
                 snapshot = json.loads(row["snapshot"])
                 config = json.loads(row["config"])
             except (TypeError, ValueError):
                 raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH") from None
-            if artifact_digest != row["result_digest"] or not isinstance(snapshot, dict) or not isinstance(config, dict):
+            if not isinstance(snapshot, dict) or not isinstance(config, dict):
                 raise BacktestError("BACKTEST_RESULT_DIGEST_MISMATCH")
             return {
                 **artifact,

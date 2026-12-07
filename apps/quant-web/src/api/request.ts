@@ -10,7 +10,10 @@ import { purgeLegacyWebCredentials } from '@/utils/settings'
 import { candidatePreview } from '../utils/candidatePreview.ts'
 
 declare module 'axios' {
-  interface AxiosRequestConfig { readPriority?: ReadPriority }
+  interface AxiosRequestConfig {
+    readPriority?: ReadPriority
+    readChannel?: 'backtestChart'
+  }
 }
 
 interface RequestMetadata {
@@ -47,6 +50,7 @@ const request: AxiosInstance = axios.create({
 purgeLegacyWebCredentials()
 
 const admitRead = createReadAdmission(2)
+const admitBacktestChartRead = createReadAdmission(1)
 request.interceptors.request.use(
   async (config) => {
     const timedConfig = config as TimedAxiosRequestConfig
@@ -59,7 +63,8 @@ request.interceptors.request.use(
     timedConfig.baseURL = url.startsWith('/api/') && !url.startsWith('/api/v1/') ? '' : resolveBaseURL()
     timedConfig.metadata = { startTime: Date.now() }
     if ((timedConfig.method ?? 'get').toLowerCase() === 'get') {
-      timedConfig.metadata.release = await admitRead(timedConfig.signal as AbortSignal | undefined, timedConfig.readPriority)
+      const admit = timedConfig.readChannel === 'backtestChart' ? admitBacktestChartRead : admitRead
+      timedConfig.metadata.release = await admit(timedConfig.signal as AbortSignal | undefined, timedConfig.readPriority)
     }
     return timedConfig
   },

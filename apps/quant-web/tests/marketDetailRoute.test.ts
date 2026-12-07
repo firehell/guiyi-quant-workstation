@@ -37,13 +37,13 @@ test('pins a historical Newow window and restricts date and revision to that sou
   assert.equal(parseMarketDetailRoute({ ...query, source_revision: undefined, trading_day: undefined }).kind, 'valid')
 })
 
-test('retired chart options migrate to the ordinary market identity without a strategy or reference endpoint', async () => {
+test('legacy reference endpoints are retired while the chart keeps its backtest selection', async () => {
   const { activeMarketDetailRoute, retiredMarketChartQuery, serializeActiveMarketDetailIdentity } = await import('../src/utils/marketDetailRoute.ts')
   const query = { view: 'newow', symbol: 'rb', strategy: 'trend', newow_mode: 'dual', newow_source: 'after-market',
     ref_trade: 'retired', ref_stream: 'retired', frequency: '1d', focus_bar_end: '2026-09-02T07:00:00Z' }
-  assert.deepEqual(retiredMarketChartQuery(query), { view: 'newow', symbol: 'rb', frequency: '1d' })
+  assert.deepEqual(retiredMarketChartQuery(query), { view: 'newow', symbol: 'rb', strategy: 'trend', newow_mode: 'dual', frequency: '1d' })
   const result = activeMarketDetailRoute(query)
-  assert.deepEqual(result, { kind: 'valid', identity: { view: 'newow', symbol: 'rb', seriesKind: 'actual_dominant', frequency: '1d' } })
+  assert.deepEqual(result, { kind: 'valid', identity: { view: 'newow', symbol: 'rb', strategy: 'trend', newowMode: 'dual', seriesKind: 'actual_dominant', frequency: '1d' } })
   const dated = activeMarketDetailRoute({ view: 'newow', symbol: 'rb', frequency: '1m', newow_source: 'canonical-recompute',
     trading_day: '2026-11-06', contract: 'RB2701', series_kind: 'contract' })
   assert.equal(dated.kind, 'valid')

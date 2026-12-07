@@ -13,6 +13,8 @@ interface MarketHomeOptions<O, R, D> {
   persistence?: HomeSnapshotCache
   validateOverview?: (value: unknown) => O
   validateDirectory?: (value: unknown) => D
+  onVisibleTick?: () => void
+  onHidden?: () => void
 }
 
 type ResourceError = 'request-failed' | 'typed-unavailable'
@@ -116,7 +118,11 @@ export function useMarketHome<O, R, D>(options: MarketHomeOptions<O, R, D>) {
     if (document.visibilityState === 'visible') {
       startTimer()
       void Promise.all([refreshOverviewIfExpired(), refreshRuntime(), refreshDirectoryIfExpired()])
-    } else stopTimer()
+      options.onVisibleTick?.()
+    } else {
+      stopTimer()
+      options.onHidden?.()
+    }
   }
 
   function start() {
@@ -131,7 +137,10 @@ export function useMarketHome<O, R, D>(options: MarketHomeOptions<O, R, D>) {
 
   function startTimer() {
     if (timer !== null) return
-    timer = setInterval(() => { void Promise.all([refreshOverviewIfExpired(), refreshRuntime(), refreshDirectoryIfExpired()]) }, 60_000)
+    timer = setInterval(() => {
+      void Promise.all([refreshOverviewIfExpired(), refreshRuntime(), refreshDirectoryIfExpired()])
+      options.onVisibleTick?.()
+    }, 60_000)
   }
 
   function stopTimer() {

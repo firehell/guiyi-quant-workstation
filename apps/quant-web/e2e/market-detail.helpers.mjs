@@ -73,6 +73,7 @@ export async function mockMarketDetail(page, options = {}) {
   await page.route('**/api/v1/reference-trading/**', route => route.fulfill({
     status: 503, json: { detail: 'Explicit fixture: persisted reference unavailable' },
   }))
+  await page.route('**/api/v1/backtests/chart-runs/latest?*', route => route.fulfill({ json: { result: null } }))
   await page.route('**/api/v1/market/**', async (route) => {
     const url = new URL(route.request().url())
     requests.push(url)
@@ -117,7 +118,7 @@ export async function mockMarketDetail(page, options = {}) {
     }
 
     if (url.pathname.endsWith('/product-directory')) {
-      return route.fulfill({ json: { items: [
+      return route.fulfill({ json: { items: options.products ?? [
         { product: 'jm', product_name: '焦煤', sector: '黑色', exchange: 'DCE' },
         { product: 'rb', product_name: '螺纹钢', sector: '黑色', exchange: 'SHFE' },
       ] } })

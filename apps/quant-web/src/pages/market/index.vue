@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { invalidateWatchPrices } from '@/api/detailPriceCache'
 import { useRoute, useRouter } from 'vue-router'
 import { boardRows } from '@/utils/marketHomeBoard'
 import { useMarketHomeResearch } from '@/composables/useMarketHomeResearch'
@@ -30,6 +31,8 @@ const panel = computed(() => {
 const research = useMarketHomeResearch()
 watch(panel, research.clearStatus)
 const cardReloadSequence = ref(0)
+const dailyReadRevision = ref(0)
+const scanner = ref<{ revalidate(): void } | null>(null)
 const home = useMarketHome({
   fetchDirectory: getMarketProductDirectory,
   fetchRuntime: getRuntimeHealth,
@@ -37,15 +40,29 @@ const home = useMarketHome({
   persistence: homeSnapshotCache,
   validateDirectory: normalizeMarketProductDirectory,
   directoryMaxAgeMs: 24 * 60 * 60_000,
+  onVisibleTick: readVisibleResearch,
+  onHidden: research.cancel,
 })
 const productOptions = computed(() => normalizeProductOptions(home.directory.data.value?.items ?? []))
 const directoryStatus = computed(() => home.directory.unavailable.value ? 'error' : home.directory.data.value == null ? 'loading' : 'ready')
-const live = useMarketHomeLive({ onAuthorityChanged: () => { research.invalidate(); home.authorityChanged() } })
+const live = useMarketHomeLive({ retainOnReturn: true, onAuthorityChanged: () => {
+  research.invalidate(true)
+  invalidateWatchPrices()
+  home.authorityChanged()
+  dailyReadRevision.value++
+  if (panel.value === 'scan') scanner.value?.revalidate()
+} })
+const autoReadDaily = computed(() => panel.value === 'overview' && directoryStatus.value === 'ready')
+watch([autoReadDaily, dailyReadRevision], ([ready]) => {
+  if (ready && (typeof document === 'undefined' || document.visibilityState === 'visible')) void research.run()
+}, { immediate: true })
 const loading = computed(() => Boolean(home.directory.loading.value))
 const board = computed(() => {
   const directory = home.directory.data.value?.items ?? []
-  return boardRows(directory, [...research.reads.value.values()], live.items.value)
+  return boardRows(directory, [...research.reads.value.values()], live.items.value, research.owners.value)
 })
+const scanRows = computed(() => boardRows(home.directory.data.value?.items ?? [], [...research.scanReads.value.values()],
+  live.items.value, research.owners.value))
 const boardDay = computed(() => board.value.reduce((max, row) => row.dailyAsOf && row.dailyAsOf > max ? row.dailyAsOf : max, '') || null)
 function openFree(symbol: string, contract?: string, frequency: '1d' | '1w' | '60m' = '1d') {
   rememberPageState()
@@ -60,11 +77,19 @@ const liveStatus = computed(() => {
 })
 let restoreFrame: number | null = null
 
+function readVisibleResearch() {
+  if (autoReadDaily.value) void research.run()
+  if (panel.value === 'scan') scanner.value?.revalidate()
+}
+
 async function refreshAll() {
   research.invalidate()
+  invalidateWatchPrices()
   await home.refreshAll()
   cardReloadSequence.value += 1
   live.restart()
+  dailyReadRevision.value++
+  if (panel.value === 'scan') scanner.value?.revalidate()
 }
 
 function openView(view: 'newow' | 'free', symbol: string) {
@@ -96,6 +121,7 @@ watch([sector, compactDensity], () => saveMarketHomePreferences({
 }))
 
 onMounted(() => {
+  void research.restore()
   home.start()
   live.start()
   void nextTick(restorePageScroll)
@@ -116,11 +142,12 @@ onBeforeUnmount(() => {
       <template v-if="panel === 'overview'">
         <p v-if="home.directory.unavailable.value" class="board-warning" role="alert">品种目录读取失败{{ productOptions.length ? '，保留上次选项。' : '。' }}</p>
         <MarketHomeQuoteBoard :rows="board" :sector="sector" :live-status="liveStatus" :daily-as-of="boardDay"
-          :stale="live.stale.value" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
-          needs-read :running="research.running.value" :research-status="research.status.value" :refresh-sequence="cardReloadSequence" @inspect="research.inspect" @read-daily="research.run" @cancel="research.cancel"
+          :stale="research.stale.value" :loading="loading || Boolean(home.directory.loading.value)" :directory-ready="directoryStatus === 'ready'"
+          needs-read :running="research.running.value" :research-status="research.status.value"
           @sector="sector = $event" @open-view="openView" @refresh="refreshAll"/>
       </template>
-      <MarketHomeScanner v-else-if="panel === 'scan'" :rows="board" needs-read :loading="loading"
+      <MarketHomeScanner v-else-if="panel === 'scan'" ref="scanner" :rows="board" :hourly-rows="scanRows" needs-read :loading="loading"
+        :stale="research.stale.value" :hourly-stale="research.scanStale.value"
         :running="research.running.value" :status="research.status.value" @run="research.run" @cancel="research.cancel"
         @chart="openFree" />
       <MarketHomeContracts v-else-if="panel === 'contracts'" :reload-sequence="cardReloadSequence" @chart="openFree" />

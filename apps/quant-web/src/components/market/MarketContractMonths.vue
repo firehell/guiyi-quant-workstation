@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { getMarketContractDirectory, type PhysicalContractMonth } from '@/api/market'
+import type { PhysicalContractMonth } from '@/api/market'
+import { readMarketWatchContracts } from '@/api/marketWatchOwners'
 import type { DominantContractItem } from '@/types/market'
 import { marketFrequencyLabel } from '@/utils/marketDisplay'
 
@@ -18,14 +19,14 @@ const refresh = ref(0)
 const owner = computed(() => props.owners.find(item => item.product === props.product))
 const selectedDominant = computed(() => props.activeProduct === props.product && props.seriesKind === 'actual_dominant')
 const currentPhysical = (contract: string) => props.activeProduct === props.product && props.seriesKind === 'contract' && props.activeContract === contract
-watch([() => props.product, refresh], async ([symbol], _, cleanup) => {
-  months.value = []
+watch([() => props.product, refresh], async ([symbol, attempt], [previous, lastAttempt], cleanup) => {
+  if (symbol !== previous) months.value = []
   state.value = 'loading'
   if (!symbol) return
   const controller = new AbortController()
   cleanup(() => controller.abort())
   try {
-    const result = await getMarketContractDirectory(symbol, controller.signal)
+    const result = await readMarketWatchContracts(symbol, controller.signal, attempt !== lastAttempt && lastAttempt !== undefined)
     if (!controller.signal.aborted) { months.value = result; state.value = 'ready' }
   } catch { if (!controller.signal.aborted) state.value = 'error' }
 }, { immediate: true })
