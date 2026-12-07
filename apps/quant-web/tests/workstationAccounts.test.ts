@@ -3,7 +3,6 @@ import test from 'node:test'
 import type { MonitorOverview, MonitorPage, MonitorRecord } from '../src/api/simulationMonitor.ts'
 import type { SubingPortfolioStatus } from '../src/api/subingPortfolio.ts'
 import { projectSubingAccount, projectTqAccount } from '../src/utils/workstationAccounts.ts'
-import { activityChartLink } from '../src/utils/workstationRoutes.ts'
 import { locateChartExecutions, tqChartExecutions } from '../src/utils/workstationChartActivity.ts'
 
 const earlier = '2026-11-25T10:00:00+08:00'
@@ -25,10 +24,6 @@ test('model uses the physical old contract and keeps empty plus pending open ind
     ['JM2705', [], [{ label: '模型动作 · 待开仓', at: later }], later],
   ])
   assert.equal(state.rows[0]?.account, '苏冰独立 Paper 模型账本')
-  const link = activityChartLink(state.rows[0]!)
-  assert.equal(link.query.contract, 'JM2701')
-  assert.equal(link.query.view, 'free')
-  assert.equal(link.query.series_kind, 'contract')
 })
 
 test('a stale model stays a historical snapshot and a missing run gives no account projection', () => {

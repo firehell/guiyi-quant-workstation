@@ -388,6 +388,7 @@ test('research links retain the selected run and case without starting a task', 
 test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
   const bar = minute => `2026-11-27T14:${minute}:00+08:00`
   let backtestReads = 0
+  let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
     runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
@@ -406,10 +407,13 @@ test('operations keeps verified coverage and task links when other sources fail'
     backtestReads++
     return route.fulfill({ json: { items: [{ run_id: 'recent-run', status: 'RUNNING', config: { product: 'JM', contract: 'JM2701' }, updated_at: bar(30) }] } })
   })
-  await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: {
-    run_id: 'older-run', status: 'STALE_OR_STOPPED', observed_at: bar(28), products: [], sequence: 42,
-    account: { equity: '1234.00' }, auto_order: false,
-  } }))
+  await page.route('**/api/v1/subing-portfolio/status', route => {
+    paperReads++
+    return route.fulfill({ json: {
+      run_id: 'older-run', status: 'STALE_OR_STOPPED', observed_at: bar(28), products: [], sequence: 42,
+      account: { equity: '1234.00' }, auto_order: false,
+    } })
+  })
   await page.setViewportSize({ width: 1164, height: 960 })
   await page.goto('/workstation')
   await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
@@ -434,10 +438,14 @@ test('operations keeps verified coverage and task links when other sources fail'
   await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('heading', { name: '行情与策略推进' })).toBeVisible()
+  const previousPaperReads = paperReads
   await page.goto('/workstation?view=account&section=actions')
   await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('row', { name: /苏冰共享 Paper/ })).toContainText('最近可读权益')
+  await expect(page.getByRole('table', { name: '账户快照' }).getByRole('row')).toHaveCount(2)
   await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
+  expect(paperReads).toBe(previousPaperReads)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })
