@@ -1,6 +1,13 @@
+<script lang="ts">
+import type { LocationQueryRaw as JournalPeriodQuery } from 'vue-router'
+
+const journalScrollPositions = new Map<string, number>()
+const periodQueries = new Map<string, JournalPeriodQuery>()
+</script>
+
 <script setup lang="ts">
-import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import {
   readCalendar, readCase, readEvidence, readJournal, readLibrary, readPlanRevisions, writeJournal,
   type AssessmentKey, type Detail, type Direction, type EvidenceList, type FilterSource,
@@ -49,6 +56,7 @@ const summaryFields = computed(() => period.value === 'month' ? ([
 const frequencies = ['1m', '5m', '15m', '30m', '60m', '1d', '1w']
 const route = useRoute()
 const router = useRouter()
+const journalRoot = ref<HTMLElement>()
 const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)
 const caseId = computed(() => typeof route.params.caseId === 'string' ? route.params.caseId : undefined)
 const tabs = [
@@ -71,7 +79,11 @@ const detailTabs = [
   ['fills', '成交记录'], ['research', '研究对照'], ['review', '五维复盘'],
 ] as const
 type DetailTab = typeof detailTabs[number][0]
-const detailTab = ref<DetailTab>('replay')
+const detailTab = computed<DetailTab>(() => detailTabs.find(([key]) => route.query.caseView === key)?.[0] ?? 'replay')
+function selectDetailTab(value: DetailTab) {
+  return router.push({ name: 'trade-journal', params: { caseId: caseId.value },
+    query: { ...route.query, caseView: value === 'replay' ? undefined : value } })
+}
 const replayMode = ref<'entry' | 'latest'>('latest')
 const scopedReplay = computed(() => detailTab.value === 'replay' && replayMode.value === 'entry')
 const reviewLabels = { day: '日', week: '周', month: '月' }
@@ -83,14 +95,20 @@ const selectedDay = computed({
     const stamp = Date.parse(day)
     return Number.isFinite(stamp) && new Date(stamp).toISOString().startsWith(day) ? day : today
   },
-  set(day: string) { void router.push({ name: 'trade-journal', query: periodQuery(day, period.value) }) },
+  set(day: string) { void router.push({ name: 'trade-journal', query: { ...periodQuery(day), caseOffset: undefined } }) },
 })
 const period = computed<Period>({
   get: () => route.query.period === 'month' ? 'month' : route.query.period === 'week' ? 'week' : 'day',
-  set(value) { void router.push({ name: 'trade-journal', query: periodQuery(selectedDay.value, value) }) },
+  set(value) {
+    if (value === period.value) return
+    const query = periodQueries.get(`${tab.value}/${value}`)
+      ?? { ...periodQuery(selectedDay.value, value), caseOffset: undefined }
+    void router.push({ name: 'trade-journal', query })
+  },
 })
 function periodQuery(day: string, value: Period = period.value): LocationQueryRaw {
-  const { compose: _compose, frequency: _frequency, fromCase: _fromCase, fromObservation: _fromObservation, ...query } = route.query
+  const { compose: _compose, frequency: _frequency, fromCase: _fromCase, fromObservation: _fromObservation,
+    caseView: _caseView, ...query } = route.query
   return { ...query, day, period: value === 'day' ? undefined : value }
 }
 const anchor = computed(() => {
@@ -187,7 +205,12 @@ watch([month, calendarSource, calendarScope, calendarRetry, tab], async (_, __, 
 
 const workspace = shallowRef<Workspace>()
 const detail = shallowRef<Detail>()
-const offset = ref(0)
+const offset = computed(() => {
+  const raw = route.query.caseOffset
+  if (tab.value !== 'cases' || typeof raw !== 'string' || !/^\d+$/.test(raw)) return 0
+  const value = Number(raw)
+  return Number.isSafeInteger(value) && value % 50 === 0 ? value : 0
+})
 const loading = ref(false)
 const detailLoading = ref(false)
 const saving = ref(false)
@@ -212,9 +235,13 @@ const assessments = reactive(Object.fromEntries(dimensions.map(([key]) => [key, 
 const manual = reactive({ kind: 'NOTE', day: today, at: '', note: '', price: '', quantity: '', fee: '' })
 const manualId = ref('')
 const removal = ref<{ row: TimelineRow; reason: string }>()
+const correctedEvent = shallowRef<{ caseId: string; row: TimelineRow }>()
 const history = ref(false)
 const manualDialog = ref<HTMLDialogElement>()
-const caseListMode = ref<'cases' | 'fills'>('cases')
+const caseListMode = computed(() => route.query.caseMode === 'fills' ? 'fills' : 'cases')
+function selectCaseListMode(value: 'cases' | 'fills') {
+  void router.push({ query: { ...route.query, caseMode: value === 'fills' ? value : undefined } })
+}
 const evidenceSearch = reactive({ source: 'SIMNOW' as Source, scope: '', day: today, nativeId: '', manualId: '' })
 const evidence = shallowRef<EvidenceList>()
 const sourceQueryIdentity = ref('')
@@ -367,7 +394,7 @@ async function loadDetail(preserve = false) {
   }
 }
 
-watch([selectedDay, period, tab, () => route.query.caseProduct, () => route.query.caseTag,
+watch([selectedDay, period, tab, offset, () => route.query.caseProduct, () => route.query.caseTag,
   () => route.query.caseSource, () => route.query.caseDirection, () => route.query.caseStrategy, () => route.query.casePnl], () => {
   product.value = String(route.query.caseProduct ?? '')
   tag.value = String(route.query.caseTag ?? '')
@@ -375,7 +402,6 @@ watch([selectedDay, period, tab, () => route.query.caseProduct, () => route.quer
   filterDirection.value = (route.query.caseDirection ?? '') as Direction | ''
   filterStrategy.value = String(route.query.caseStrategy ?? '')
   filterPnl.value = String(route.query.casePnl ?? '')
-  offset.value = 0
   workspace.value = undefined
   if (planEditor.value?.day !== selectedDay.value) planEditor.value = undefined
   if (caseEditor.value?.day !== selectedDay.value) caseEditor.value = undefined
@@ -383,13 +409,13 @@ watch([selectedDay, period, tab, () => route.query.caseProduct, () => route.quer
 }, { immediate: true })
 watch(caseId, () => {
   detail.value = undefined
-  detailTab.value = 'replay'
   replayMode.value = 'latest'
   detailError.value = formError.value = notification.value = ''
   history.value = false
   manualId.value = ''
   Object.assign(manual, { kind: 'NOTE', day: today, at: '', note: '', price: '', quantity: '', fee: '' })
   evidence.value = removal.value = undefined
+  correctedEvent.value = undefined
   evidenceSearch.scope = evidenceSearch.nativeId = evidenceSearch.manualId = ''
   selectedEvidence.value = []
   sourceRequest?.abort()
@@ -398,8 +424,8 @@ watch(caseId, () => {
 }, { immediate: true })
 
 function filters() {
-  offset.value = 0
   void router.push({ query: { ...periodQuery(selectedDay.value),
+    caseOffset: undefined,
     caseProduct: product.value.trim().toUpperCase() || undefined, caseTag: tag.value.trim() || undefined,
     caseSource: filterSource.value || undefined, caseDirection: filterDirection.value || undefined,
     caseStrategy: filterStrategy.value.trim() || undefined, casePnl: filterPnl.value || undefined,
@@ -407,8 +433,8 @@ function filters() {
 }
 
 function pageBy(delta: number) {
-  offset.value = Math.max(0, offset.value + delta)
-  void loadWorkspace(true)
+  const next = Math.max(0, offset.value + delta)
+  void router.push({ query: { ...periodQuery(selectedDay.value), caseOffset: next || undefined } })
 }
 
 async function commit(path: string, body: object) {
@@ -424,6 +450,7 @@ async function save(work: () => Promise<void>, done: string) {
   if (saving.value) return
   saving.value = true
   formError.value = notification.value = ''
+  correctedEvent.value = undefined
   try {
     await work()
     notification.value = done
@@ -635,9 +662,30 @@ function removeEvent() {
   if (!id || !item) return
   void save(async () => {
     await commit('/cases/' + id + '/events/' + item.row.id + '/removal', { reason: item.reason })
+    if (caseId.value !== id) return
     removal.value = undefined
     await Promise.all([loadDetail(true), loadWorkspace(true)])
+    if (caseId.value === id) correctedEvent.value = { caseId: id, row: item.row }
   }, '已撤销关联或记录')
+}
+
+function correctionId(row: TimelineRow) {
+  return 'journal-event-' + row.id
+}
+
+async function showCorrection() {
+  const event = correctedEvent.value
+  if (!event || event.caseId !== caseId.value) return
+  history.value = true
+  await selectDetailTab(event.row.kind === 'COMPARISON' ? 'research' : 'timeline')
+  const readCorrection = () => caseId.value === event.caseId
+    && detail.value?.timeline.some(row => row.id === event.row.id && row.removed_at)
+  if (!readCorrection()) await loadDetail(true)
+  if (!readCorrection()) return
+  await nextTick()
+  const row = document.getElementById(correctionId(event.row))
+  row?.focus({ preventScroll: true })
+  row?.scrollIntoView({ block: 'nearest' })
 }
 
 function saveSummary() {
@@ -675,15 +723,56 @@ function replacement(row: TimelineRow) {
   return timeline.value.find(link => !link.removed_at && link.replaces_manual === row.id)
 }
 
+const journalViewKey = computed(() => {
+  const { day: _day, period: _period, tab: _tab, ...query } = route.query
+  return JSON.stringify([caseId.value ?? '', selectedDay.value, period.value, _tab ?? 'overview',
+    Object.entries(query).sort(([left], [right]) => left.localeCompare(right))])
+})
+let scrollObserver: ResizeObserver | undefined
+function rememberJournalView() {
+  if (!caseId.value) periodQueries.set(`${tab.value}/${period.value}`, periodQuery(selectedDay.value))
+  const viewport = journalRoot.value?.closest('.ws-content')
+  if (!viewport) return
+  const key = journalViewKey.value
+  journalScrollPositions.delete(key)
+  journalScrollPositions.set(key, viewport.scrollTop)
+  if (journalScrollPositions.size > 48) {
+    const oldest = journalScrollPositions.keys().next().value
+    if (oldest !== undefined) journalScrollPositions.delete(oldest)
+  }
+}
+function restoreJournalScroll() {
+  scrollObserver?.disconnect()
+  const root = journalRoot.value
+  const viewport = root?.closest('.ws-content')
+  if (!root || !viewport) return
+  const top = journalScrollPositions.get(journalViewKey.value) ?? 0
+  viewport.scrollTop = top
+  // A view can mount before its workspace, case, or source evidence arrives.
+  if (viewport.scrollTop + 1 < top) {
+    const observer = new ResizeObserver(() => {
+      viewport.scrollTop = top
+      if (viewport.scrollTop + 1 >= top) observer.disconnect()
+    })
+    scrollObserver = observer
+    observer.observe(root)
+  }
+}
+onBeforeRouteUpdate(rememberJournalView)
+onBeforeRouteLeave(rememberJournalView)
+onMounted(restoreJournalScroll)
+watch(journalViewKey, restoreJournalScroll, { flush: 'post' })
+
 onScopeDispose(() => {
   listRequest?.abort()
   caseRequest?.abort()
   sourceRequest?.abort()
+  scrollObserver?.disconnect()
 })
 </script>
 
 <template>
-  <main class="journal">
+  <main ref="journalRoot" class="journal">
     <header class="heading">
       <div>
         <RouterLink v-if="caseId" class="back" :to="{ name: 'trade-journal', query: periodQuery(selectedDay) }">← 交易复盘</RouterLink>
@@ -704,7 +793,10 @@ onScopeDispose(() => {
       <button v-for="[key, label] in tabs" :key="key" type="button" :aria-pressed="tab === key" @click="selectTab(key)">{{ label }}</button>
     </nav>
 
-    <p v-if="notification" class="notice" role="status">{{ notification }}</p>
+    <div v-if="notification" class="buttons">
+      <p class="notice" role="status">{{ notification }}</p>
+      <button v-if="correctedEvent && correctedEvent.caseId === caseId" type="button" @click="showCorrection">查看更正记录</button>
+    </div>
     <p v-if="formError" class="error" role="alert">{{ formError }}</p>
 
     <template v-if="!caseId">
@@ -848,8 +940,8 @@ onScopeDispose(() => {
         <section v-if="tab === 'cases'" class="panel">
           <h2>交易案例</h2>
           <div class="buttons case-modes">
-            <button type="button" :aria-pressed="caseListMode === 'cases'" @click="caseListMode = 'cases'">已归档案例</button>
-            <button type="button" :aria-pressed="caseListMode === 'fills'" @click="caseListMode = 'fills'">成交归集</button>
+            <button type="button" :aria-pressed="caseListMode === 'cases'" @click="selectCaseListMode('cases')">已归档案例</button>
+            <button type="button" :aria-pressed="caseListMode === 'fills'" @click="selectCaseListMode('fills')">成交归集</button>
           </div>
           <template v-if="caseListMode === 'fills'">
             <JournalFillInbox :day="selectedDay" />
@@ -911,7 +1003,7 @@ onScopeDispose(() => {
           <span>最近操作 {{ lastOperation ? formatBeijingInstant(lastOperation.occurred_at) : '未记录' }}</span>
         </div>
         <nav class="segments detail-tabs" aria-label="案例详情">
-          <button v-for="[key, label] in detailTabs" :key="key" type="button" :aria-pressed="detailTab === key" @click="detailTab = key">{{ label }}</button>
+          <button v-for="[key, label] in detailTabs" :key="key" type="button" :aria-pressed="detailTab === key" @click="selectDetailTab(key)">{{ label }}</button>
         </nav>
         <div :class="{ overview: detailTab === 'replay', 'calendar-layout': detailTab === 'replay' }">
           <section v-if="detailTab === 'replay'" class="panel">
@@ -939,7 +1031,7 @@ onScopeDispose(() => {
             <div class="section-heading"><h2>执行时间线</h2><label v-if="detailTab === 'timeline'" class="inline"><input v-model="history" type="checkbox">显示更正记录</label></div>
             <p v-if="!displayedTimeline.length" class="quiet">此处暂无操作记录。</p>
             <ol v-else class="timeline">
-              <li v-for="row in displayedTimeline" :key="row.id" :class="{ revoked: row.removed_at }">
+              <li v-for="row in displayedTimeline" :id="correctionId(row)" :key="row.id" :class="{ revoked: row.removed_at }" tabindex="-1">
                 <div class="section-heading">
                   <strong>{{ (row.evidence && (actions[row.evidence.action] ?? row.evidence.action)) || (actions[row.kind] ?? '关联成交') }}</strong>
                   <span class="quiet">{{ row.source ? sources[row.source] : sources.MANUAL }}</span>
@@ -974,17 +1066,18 @@ onScopeDispose(() => {
         </section>
 
         <section v-if="detailTab === 'research'" class="panel">
-          <h2>研究对照</h2>
+          <div class="section-heading"><h2>研究对照</h2><label class="inline"><input v-model="history" type="checkbox">显示更正记录</label></div>
           <p v-if="!comparisons.length" class="quiet">暂无关联的页面参考交易或因果回测。</p>
-          <article v-for="row in comparisons" :key="row.id" class="plan-row" :class="{ revoked: row.removed_at }">
+          <article v-for="row in comparisons" :id="correctionId(row)" :key="row.id" class="plan-row" :class="{ revoked: row.removed_at }" tabindex="-1">
             <strong>{{ row.source ? sources[row.source] : '' }}</strong>
             <p class="quiet">{{ row.scope }} · {{ row.native_id }}</p>
             <p v-if="row.evidence">{{ row.evidence.contract }} · 入场价 {{ row.evidence.price ?? '未提供' }} · 退出价 {{ row.evidence.exit_price ?? '未提供' }}
               <template v-if="row.source === 'NEWOW_REFERENCE'"> · 页面参考收益 {{ row.evidence.reference_return ?? '未提供' }}</template>
               <template v-else> · 回测净盈亏 {{ row.evidence.net_pnl ?? '未提供' }}</template>
             </p>
-            <p v-else class="quiet">{{ row.removed_at ? '已撤销 · ' + row.removal_reason : sourceStatuses[row.evidence_status ?? 'NO_EVIDENCE'] }}</p>
-            <button v-if="!row.removed_at" type="button" @click="removal = { row, reason: '' }">撤销关联</button>
+            <p v-else-if="!row.removed_at" class="quiet">{{ sourceStatuses[row.evidence_status ?? 'NO_EVIDENCE'] }}</p>
+            <p v-if="row.removed_at" class="quiet">已撤销 {{ formatBeijingInstant(row.removed_at) }} · {{ row.removal_reason }}</p>
+            <button v-else type="button" @click="removal = { row, reason: '' }">撤销关联</button>
           </article>
         </section>
 

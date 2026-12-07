@@ -1,8 +1,7 @@
 import { expect, test } from '@playwright/test'
 
-test.skip(process.env.GUIYI_TRADE_JOURNAL_E2E !== '1', 'Requires the isolated trade journal API and test database.')
-
 test('plan revision, four-fill case, week review and no-trade day survive reload', async ({ page, baseURL }) => {
+  test.skip(process.env.GUIYI_TRADE_JOURNAL_E2E !== '1', 'Requires the isolated trade journal API and test database.')
   expect(baseURL).toBe('http://127.0.0.1:5191')
   const title = '回抽案例 ' + Date.now()
   const consoleErrors = []
@@ -126,4 +125,108 @@ test('plan revision, four-fill case, week review and no-trade day survive reload
   await page.reload()
   await expect(page.getByLabel('错过的机会')).toHaveValue('观察但无成交')
   expect(consoleErrors).toEqual([])
+})
+
+const journalDay = '2026-11-30'
+const journalVersion = { component_version: '0.1.2' }
+const caseRows = (prefix, product, trading_day = journalDay) => Array.from({ length: 50 }, (_, index) => ({
+  id: prefix + '-' + index, title: prefix + ' 案例 ' + index, trading_day, product,
+  contract: product + '2701', direction: 'LONG', closed: false, reviewed: false, tags: [],
+}))
+
+test('keeps case filters, pagination and scroll when returning from a case and between periods', async ({ page }) => {
+  const dayCases = caseRows('日', 'RB')
+  const weekCases = caseRows('周', 'CU')
+  const monthCases = caseRows('月', 'AG')
+  await page.route(/\/api\/v1\/trade-journal(?:\/|\?|$)/, async route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname.endsWith('/library')) return route.fulfill({ json: { ...journalVersion, tags: [], entries: [] } })
+    if (pathname.includes('/cases/')) return route.fulfill({ json: {
+      ...journalVersion, case: { ...dayCases[19], version: 1, review: null }, plan: null, timeline: [],
+    } })
+    const period = searchParams.get('period')
+    const cases = period === 'week' ? weekCases : period === 'month' ? monthCases : dayCases
+    return route.fulfill({ json: { ...journalVersion, plans: [], cases, summary: null, next_offset: null } })
+  })
+  await page.goto('/trade-journal?tab=cases&day=' + journalDay + '&caseProduct=RB&caseOffset=50')
+  const viewport = page.locator('.ws-content')
+  const readPosition = () => viewport.evaluate(element => element.scrollTop)
+  const scroll = top => viewport.evaluate((element, value) => { element.scrollTop = value }, top)
+  const open = page.getByRole('link', { name: '日 案例 19', exact: true })
+  await open.scrollIntoViewIfNeeded()
+  const dayPosition = await readPosition()
+  expect(dayPosition).toBeGreaterThan(100)
+  await open.click()
+  await page.getByRole('button', { name: '研究对照', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '关联来源证据' })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: '行情回放', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '← 交易复盘' }).click()
+  await expect(page.getByLabel('品种', { exact: true })).toHaveValue('RB')
+  await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled()
+  await expect.poll(readPosition).toBe(dayPosition)
+
+  // Dispatch the toolbar clicks without scrolling them into view first.
+  await page.getByRole('button', { name: '交易周', exact: true }).dispatchEvent('click')
+  await expect(page.getByRole('link', { name: '周 案例 19', exact: true })).toBeVisible()
+  await page.getByLabel('品种', { exact: true }).fill('CU')
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  await expect(page).toHaveURL(/caseProduct=CU/)
+  await expect(page.getByRole('link', { name: '周 案例 19', exact: true })).toBeVisible()
+  await scroll(650)
+  expect(await readPosition()).toBe(650)
+  await page.getByRole('button', { name: '交易月', exact: true }).dispatchEvent('click')
+  await expect(page.getByRole('link', { name: '月 案例 19', exact: true })).toBeVisible()
+  await page.getByLabel('品种', { exact: true }).fill('AG')
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  await expect(page).toHaveURL(/caseProduct=AG/)
+  await expect(page.getByRole('link', { name: '月 案例 19', exact: true })).toBeVisible()
+  await scroll(950)
+  expect(await readPosition()).toBe(950)
+  await page.getByRole('button', { name: '交易日', exact: true }).dispatchEvent('click')
+  await expect(page.getByLabel('品种', { exact: true })).toHaveValue('RB')
+  await expect(page.getByRole('button', { name: '上一页' })).toBeEnabled()
+  await expect.poll(readPosition).toBe(dayPosition)
+  await page.getByRole('button', { name: '交易周', exact: true }).dispatchEvent('click')
+  await expect(page.getByLabel('品种', { exact: true })).toHaveValue('CU')
+  await expect.poll(readPosition).toBe(650)
+  await page.getByRole('button', { name: '交易月', exact: true }).dispatchEvent('click')
+  await expect(page.getByLabel('品种', { exact: true })).toHaveValue('AG')
+  await expect.poll(readPosition).toBe(950)
+})
+
+test('opens the newly corrected research evidence and shows its recorded reason', async ({ page }) => {
+  const row = { ...caseRows('样本', 'RB')[0], id: 'case-1' }
+  const event = {
+    id: 'comparison-1', kind: 'COMPARISON', source: 'NEWOW_REFERENCE',
+    occurred_at: '2026-11-30T01:05:00Z', recorded_at: '2026-11-30T01:06:00Z',
+    trading_day: journalDay, scope: 'model', native_id: 'reference-1', removed_at: null, removal_reason: null,
+    evidence: { contract: row.contract, price: '3000', exit_price: '3005', reference_return: '0.1%' },
+  }
+  await page.route(/\/api\/v1\/trade-journal(?:\/|\?|$)/, async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith('/removal')) {
+      expect(route.request().method()).toBe('PUT')
+      expect(route.request().postDataJSON()).toEqual({ reason: '合约关联更正' })
+      event.removed_at = '2026-11-30T02:00:00Z'
+      event.removal_reason = '合约关联更正'
+      return route.fulfill({ json: journalVersion })
+    }
+    if (pathname.endsWith('/case-1')) return route.fulfill({ json: {
+      ...journalVersion, case: { ...row, version: 1, review: null }, plan: null, timeline: [event],
+    } })
+    if (pathname.endsWith('/library')) return route.fulfill({ json: { ...journalVersion, tags: [], entries: [] } })
+    return route.fulfill({ json: { ...journalVersion, plans: [], cases: [row], summary: null, next_offset: null } })
+  })
+  await page.goto('/trade-journal/case-1?tab=cases&caseView=research&day=' + journalDay)
+  await page.getByRole('button', { name: '撤销关联', exact: true }).click()
+  await page.getByLabel('更正原因', { exact: true }).fill('合约关联更正')
+  await page.getByRole('button', { name: '确认撤销', exact: true }).click()
+  await expect(page.getByText('已撤销关联或记录')).toBeVisible()
+  await expect(page.getByText('合约关联更正')).toHaveCount(0)
+  await page.getByRole('button', { name: '查看更正记录', exact: true }).click()
+  await expect(page.getByLabel('显示更正记录')).toBeChecked()
+  const corrected = page.locator('#journal-event-comparison-1')
+  await expect(corrected).toContainText('合约关联更正')
+  await expect(corrected).toBeFocused()
 })

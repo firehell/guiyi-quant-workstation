@@ -148,12 +148,14 @@ test('system follows a contract from the directory through a historical gap and 
   const first = '2026-11-26T13:01:00Z'
   const other = { state: 'not_applicable', expected: [], verified: [] }
   const frequencies = ['1m', '5m', '15m', '30m', '60m', '1d', '1w']
+  const product = { product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: 'black' }
   await page.route('**/api/v1/market/**', route => {
     expect(route.request().method()).toBe('GET')
     const url = new URL(route.request().url())
     const { pathname, searchParams } = url
-    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: {
-      items: [{ product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: '黑色' }],
+    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: { items: [product] } })
+    if (pathname.endsWith('/dominants')) return route.fulfill({ json: {
+      items: [{ ...product, actual_contract: 'JM2701', dominant_mapping_date: '2026-11-27' }],
     } })
     if (pathname.endsWith('/contracts')) return route.fulfill({ json: {
       items: [{ contract: 'JM2701', month: '2027-01', listed_date: '2026-01-02',
@@ -177,7 +179,19 @@ test('system follows a contract from the directory through a historical gap and 
     return route.fulfill({ status: 503, json: {} })
   })
   await page.goto('/system')
-  await page.getByRole('button', { name: 'JM', exact: true }).click()
+  const productDirectory = page.getByRole('table', { name: '品种目录' })
+  const productSearch = page.getByRole('searchbox', { name: '筛选品种和主力映射' })
+  const dominantTable = page.getByRole('table', { name: '最新主力映射' })
+  await expect(productDirectory).toContainText('大连商品交易所')
+  await expect(productDirectory).toContainText('黑色系')
+  await productSearch.fill('上海期货交易所')
+  await expect(page.getByText('目录中没有匹配的品种。')).toBeVisible()
+  await expect(page.getByText('没有读回匹配的 rank 1 映射。')).toBeVisible()
+  await productSearch.fill('黑色系')
+  await expect(productDirectory.getByRole('row', { name: /焦煤/ })).toBeVisible()
+  await productSearch.fill('大连商品交易所')
+  await expect(dominantTable.getByRole('row', { name: /JM2701/ })).toBeVisible()
+  await productDirectory.getByRole('button', { name: 'JM', exact: true }).click()
   await page.getByRole('link', { name: 'JM2701', exact: true }).click()
   await page.getByLabel('交易月份', { exact: true }).fill('2026-11')
   await page.getByRole('button', { name: '查询Catalog 分区' }).click()
