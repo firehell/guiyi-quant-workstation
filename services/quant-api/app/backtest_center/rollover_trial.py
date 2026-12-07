@@ -25,9 +25,12 @@ def _require(condition: bool, reason: str) -> None:
         raise BacktestError(reason)
 
 
-def settlement_attribution(marks, fills, previous_positions, *, multiplier: int = 10):
+def settlement_attribution(marks, fills, previous_positions, *, multiplier: int = 10, reporting_fees=None):
     """Reconcile the one-account daily change by applying each fill to its own mark."""
     _require(type(multiplier) is int and multiplier > 0, "ROLLOVER_CONTRACT_SPEC_UNVERIFIED")
+    if reporting_fees is not None:
+        _require(reporting_fees.keys() <= {mark["contract"] for mark in marks},
+                 "CFFEX_REPORTING_SETTLEMENT_UNVERIFIED")
     for mark in marks:
         contract = mark["contract"]
         start_quantity = previous_positions.get(contract, 0)
@@ -35,6 +38,10 @@ def settlement_attribution(marks, fills, previous_positions, *, multiplier: int 
         prior = Decimal(mark["previous_settlement"])
         trades = [row for row in fills if row["contract"] == contract]
         fees = sum((Decimal(row["fee"]) for row in trades), ZERO)
+        if reporting_fees is not None:
+            reporting = reporting_fees.get(contract, ZERO)
+            mark["order_reporting_fees"] = text(money(reporting))
+            fees += reporting
         gross = (current - prior) * start_quantity * multiplier
         inventory = start_quantity
         for row in trades:

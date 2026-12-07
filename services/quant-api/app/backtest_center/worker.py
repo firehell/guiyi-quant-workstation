@@ -410,6 +410,11 @@ class Worker:
             raise BacktestError("PLUS_NATIVE_BUNDLE_UNAVAILABLE")
         identity = self.settings.code_identity(config.strategy_id)
         minimum_order_size = config.parameters.get("minimum_order_size") == 1
+        if config.product in {"ic", "im"}:
+            if not rollover or submitted is None:
+                raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
+            if run.get("incremental"):
+                raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
         if config.signal_frequency in PUBLISHED_FREQUENCIES and not proof.get("signal_publications_sha256"):
             raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if proof.get("signal_publications_sha256"):

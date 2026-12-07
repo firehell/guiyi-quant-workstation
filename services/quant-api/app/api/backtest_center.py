@@ -195,7 +195,7 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
         if isinstance(body, SubmitRequest):
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
-            if body.config.strategy_id == "luyao_mechanical":
+            if body.config.product in {"ic", "im"} or body.config.strategy_id == "luyao_mechanical":
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
@@ -323,6 +323,8 @@ def extend(run_id: Key, body: ExtendRequest, store: Store):
         source = store.get(run_id)
         if source is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+        if source["config"]["product"] in {"ic", "im"}:
+            raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
         if body.end <= date.fromisoformat(source["config"]["end"]):
             raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
         previous = (source["submission_identity"] or {}).get("selection_proof")

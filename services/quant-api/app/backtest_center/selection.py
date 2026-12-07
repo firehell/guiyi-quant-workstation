@@ -32,9 +32,11 @@ from .codec import digest, encode
 from .contracts import REASONS, BacktestSelection, RunConfig
 from .errors import BacktestError
 from .native_products import (
+    CFFEX_INDEX_PRODUCTS,
     GUIDED_PRODUCTS,
     GUIDED_SIGNAL_PERIODS,
     MAX_WEEKLY_WARMUP_DAYS,
+    index_combination_admitted,
     physical_contract,
     supported_history_window,
 )
@@ -43,7 +45,7 @@ from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
 from .native_strategy import strategy_for
 from .plus_costs import uses_minimum_size
 from .provenance import signal_authority_digest
-from .rank1_replay import REPLAY_POLICY, read_approved_reconstructions
+from .rank1_replay import CFFEX_REPLAY_INDEX_SHA256, read_approved_reconstructions
 from .rollover_identity import product_policy
 from .incremental import TIMELINE_VERSION
 
@@ -221,7 +223,8 @@ def _check_selection(selection: BacktestSelection, *, checkpointed: bool = False
     mechanical = selection.strategy_id == "luyao_mechanical" and selection.product == "jm"
     if ((not mechanical and not selection.strategy_id.startswith("newow_")) or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
-            or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)):
+            or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)
+            or not index_combination_admitted(selection.product, selection.strategy_id, selection.signal_frequency)):
         raise SelectionBlocked("STRATEGY_COMBINATION_UNVERIFIED")
     if not date(2000, 1, 1) < selection.start <= selection.end:
         raise SelectionBlocked("BACKTEST_WINDOW_INVALID")
@@ -330,7 +333,7 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
                 raise SelectionBlocked("BACKTEST_RANK1_REPLAY_UNVERIFIED", day, contract=contract)
             sessions[day.isoformat()] = windows
             record = {"trading_day": day.isoformat(), "contract": contract,
-                      "replay_policy": REPLAY_POLICY, "evidence_sha256": replay.evidence_sha256,
+                      "replay_policy": replay.policy, "evidence_sha256": replay.evidence_sha256,
                       "source_day": replay.source_day.isoformat(),
                       "source_sessions_sha256": replay.source_sessions_sha256,
                       "source_closed_at": replay.source_closed_at.astimezone(UTC).isoformat(),
@@ -406,7 +409,8 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
         ):
             last = trading_days[-1]
             raise SelectionBlocked("BACKTEST_WEEKLY_NO_CLOSED_PERIOD", last, contract=rows[last], segments=segments)
-    policy = [_POLICY, REPLAY_POLICY] if any("replay_policy" in row for row in proof) else _POLICY
+    replay_policies = sorted({row["replay_policy"] for row in proof if "replay_policy" in row})
+    policy = [_POLICY, *replay_policies] if replay_policies else _POLICY
     return SelectionPlan(config, segments, digest({"policy": policy, "rows": proof}), sessions, tuple(proof),
                          tuple(legs), tuple(signal_publications), checkpointed)
 
@@ -421,6 +425,9 @@ def load_selection_plan(selection: BacktestSelection, *, checkpointed: bool = Fa
             rows = market.main_contracts(symbol=selection.product, since=selection.start, through=selection.end)
             replay_directory = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_DIR")
             replay_index = os.getenv("GUIYI_BACKTEST_RANK1_REPLAY_SHA256")
+            if selection.product in CFFEX_INDEX_PRODUCTS:
+                replay_directory = os.getenv("GUIYI_BACKTEST_CFFEX_RANK1_REPLAY_DIR")
+                replay_index = CFFEX_REPLAY_INDEX_SHA256 if replay_directory else None
             replay_rows = None
 
             def replay_for_day(day):

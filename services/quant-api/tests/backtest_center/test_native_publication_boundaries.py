@@ -127,7 +127,7 @@ def test_published_signal_due_during_settlement_waits_for_native_order_callback(
 
     if rollover:
         manager = object.__new__(NativeRollover)
-        manager.active, manager.legs, manager.days = 0, [run], {}
+        manager.active, manager.legs, manager.days, manager.reporting = 0, [run], {}, None
         manager.env, manager.config = run.env, config
         manager.router = SimpleNamespace(routes={run.contract: run.cost_data_source})
         manager.pre_settlement(None)

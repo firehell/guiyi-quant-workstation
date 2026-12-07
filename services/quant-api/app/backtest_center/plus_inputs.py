@@ -219,6 +219,8 @@ def _calendar_days(path: Path, start: date, end: date, np) -> tuple[tuple[date, 
 def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     product = contract.rstrip("0123456789")
     if spec := GUIDED_PRODUCTS.get(product.lower()):
+        if spec.exchange == "CFFEX":
+            return ((time(9, 30), time(11, 30)), (time(13), time(15)))
         return DAY_SESSIONS if spec.night_close is None else ((time(21), spec.night_close), *DAY_SESSIONS)
     if product == "I":
         return NIGHT_AND_DAY_SESSIONS

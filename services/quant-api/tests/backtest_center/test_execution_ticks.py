@@ -64,8 +64,11 @@ def test_guided_entry_lists_active_products_with_execution_support():
     products = {line.strip().lower() for line in scope_file.read_text().splitlines()
                 if line.strip() and not line.startswith("#")}
     choices = [row for row in guided_choices() if row["strategy_id"].startswith("newow_")]
-    guided_products = products - {"ic", "im"}
-    assert len(guided_products) == 57
-    assert {choice["product"] for choice in choices} == guided_products
-    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 57 * 4
-    assert all(tuple(choice["frequencies"]) == GUIDED_SIGNAL_PERIODS for choice in choices)
+    assert {choice["product"] for choice in choices} == products
+    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 57 * 4 + 2 * 2
+    equity_index = {"newow_trend": ["15m", "30m"], "newow_oscillation": ["15m", "30m", "60m"]}
+    for choice in choices:
+        if choice["product"] in {"ic", "im"}:
+            assert choice["frequencies"] == equity_index[choice["strategy_id"]]
+        else:
+            assert tuple(choice["frequencies"]) == GUIDED_SIGNAL_PERIODS
