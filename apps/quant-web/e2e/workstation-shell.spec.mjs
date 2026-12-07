@@ -468,7 +468,7 @@ test('operations keeps verified coverage and task links when other sources fail'
   const gap = page.getByRole('button', { name: /行情完成分钟缺口/ })
   await expect(gap).toHaveCount(1)
   await expect(gap).toContainText('影响 2 个品种')
-  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('4 项')
+  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('3 项')
   await gap.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('1 / 2 个受影响品种')
@@ -482,20 +482,19 @@ test('operations keeps verified coverage and task links when other sources fail'
   await expect(page.getByRole('row', { name: /回测运行 JM/ }).getByRole('link')).toHaveAttribute('href', '/backtests/recent-run')
   await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
   await page.goBack()
-  await expect(page.getByRole('heading', { name: '行情与策略推进' })).toBeVisible()
-  const previousPaperReads = paperReads
+  await expect(page.getByRole('heading', { name: '行情推进' })).toBeVisible()
   await page.goto('/workstation?view=account&section=actions')
   await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('table', { name: '账户快照' }).getByRole('row')).toHaveCount(2)
   await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
-  expect(paperReads).toBe(previousPaperReads)
+  expect(paperReads).toBe(0)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })
 
-test('operations reports Newow indicator archives and backtests without the retired strategy runtime', async ({ page }) => {
+test('operations reports indicator archives, backtests and SimNow without legacy paper or Newow monitoring', async ({ page }) => {
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: '2026-12-07T11:30:00Z',
     components: {
@@ -507,6 +506,7 @@ test('operations reports Newow indicator archives and backtests without the reti
   await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: { domains: {
     newow: { status: 'UNKNOWN', domain_status: 'calculation_paused' },
     subing: { status: 'STALE', domain_status: 'STALE_OR_STOPPED' },
+    htdy: { status: 'AVAILABLE' },
   } } }))
   await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: {
     run_id: 'older-run', status: 'STALE_OR_STOPPED', products: [], sequence: 42,
@@ -515,10 +515,16 @@ test('operations reports Newow indicator archives and backtests without the reti
   await page.route('**/api/v1/backtests/runs?*', route => route.fulfill({ json: { items: [
     { run_id: 'newow-run', status: 'SUCCEEDED', phase: 'PUBLISHED', config: { product: 'jm', contract: 'JM2701' } },
   ] } }))
+  await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
+    source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'trial-a',
+    accounts: [{ alias: 'trial-a', status: 'STALE' }], readback: null, equity: [], fills: [],
+  } }))
   await page.goto('/workstation?view=tasks&section=exceptions')
   const finding = page.getByRole('button', { name: /牛哇指标归档/ })
   await expect(finding).toContainText('38 个品种与周期组合未归档')
-  await expect(page.getByRole('button', { name: /苏冰策略运行/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /SimNow · trial-a/ })).toContainText('读回已过期')
+  await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /苏冰/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /牛哇策略运行/ })).toHaveCount(0)
   await finding.click()
   const detail = page.getByRole('dialog')
@@ -529,13 +535,16 @@ test('operations reports Newow indicator archives and backtests without the reti
   const tasks = page.getByRole('table', { name: '任务监控' })
   await expect(tasks.getByRole('row', { name: /回测运行 jm · JM2701/ }).getByRole('link'))
     .toHaveAttribute('href', '/backtests/newow-run')
-  await expect(tasks.getByRole('row', { name: /策略计算 苏冰/ })).toBeVisible()
+  await expect(tasks.getByRole('row', { name: /策略计算 苏冰/ })).toHaveCount(0)
   await expect(tasks.getByRole('row', { name: /策略计算 牛哇/ })).toHaveCount(0)
   await page.getByRole('link', { name: '策略运行', exact: true }).click()
   const strategies = page.getByRole('table', { name: '策略运行概览' })
-  await expect(strategies.getByRole('row', { name: /苏冰/ })).toBeVisible()
+  await expect(strategies.getByRole('row', { name: /火天大有/ })).toContainText('可用')
+  await expect(strategies.getByRole('row', { name: /苏冰/ })).toHaveCount(0)
   await expect(strategies.getByRole('row', { name: /牛哇/ })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '最近信号' })).toHaveCount(0)
   await page.getByRole('link', { name: '运行概览', exact: true }).click()
-  await expect(page.getByRole('link', { name: /^苏冰.*过期/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /SimNow · trial-a/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /苏冰/ })).toHaveCount(0)
   await expect(page.getByRole('link', { name: /^牛哇 策略域状态/ })).toHaveCount(0)
 })
