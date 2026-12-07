@@ -145,7 +145,10 @@ const chartStudyContext = computed(() => {
 })
 provide(MARKET_CHART_STUDY_CONTEXT, chartStudyContext)
 
-const chartSession = createDetailChartSession({ createChart })
+const chartSession = createDetailChartSession({
+  createChart,
+  rememberViewport: () => Boolean(explicitIdentity.value && !explicitIdentity.value.focusBarEnd && !pinnedChart.value && !candidatePreview.enabled),
+})
 provide(DETAIL_CHART_SESSION, chartSession)
 const marketAxisKey = computed(() => {
   const id = explicitIdentity.value

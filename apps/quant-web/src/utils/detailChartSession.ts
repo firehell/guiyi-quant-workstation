@@ -7,6 +7,7 @@ import { toChartTimeForPeriod } from './barTime.ts'
 import { previewInstant } from './candidatePreviewInstant.ts'
 import { LineSeries, LineStyle } from 'lightweight-charts'
 import { freezeChartOverlays } from './observationOverlay.ts'
+import { readMarketWatchPreference, saveMarketWatchPreference } from './marketWatchPreferences.ts'
 
 export interface ManualChartLevel { contract: string; price: number; at: string }
 
@@ -61,6 +62,13 @@ export function detailChartTimeAt(chart: IChartApi, index: number): Time | null 
 function timeKey(time: Time): string {
   return typeof time === 'object' ? `${time.year}-${String(time.month).padStart(2, '0')}-${String(time.day).padStart(2, '0')}` : String(time)
 }
+type SavedViewport = { first: string; last: string; left: number; right: number; contract: string }
+const viewportPreference = 'chart:viewport'
+
+function storedViewports() {
+  return readMarketWatchPreference<Record<string, SavedViewport>>(viewportPreference, value =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, SavedViewport> : {}, {})
+}
 
 /** Page-scoped canvas and price series. Leases own only strategy resources.
  * Keeping the native chart here also preserves manual price-axis scale settings.
@@ -68,6 +76,7 @@ function timeKey(time: Time): string {
 export function createDetailChartSession(dependencies: {
   createChart: typeof createChart
   createContainer?: () => HTMLElement
+  rememberViewport?: () => boolean
 }) {
   let chart: IChartApi | null = null, surface: HTMLElement | null = null
   let host: ChartHost | null = null
@@ -118,6 +127,16 @@ export function createDetailChartSession(dependencies: {
     if (identity && range && hasPrices && ownsViewport) {
       viewports.delete(identity); viewports.set(identity, { ...range })
       if (viewports.size > 32) viewports.delete(viewports.keys().next().value!)
+      if (!dependencies.rememberViewport?.()) return
+      const candles = knownCandles()
+      const firstIndex = Math.max(0, Math.min(candles.length - 1, Math.floor(range.from)))
+      const lastIndex = Math.max(0, Math.min(candles.length - 1, Math.floor(range.to)))
+      const first = candles[firstIndex], last = candles[lastIndex], contract = candles.at(-1)?.physicalContract
+      if (!first || !last || !contract) return
+      const saved = storedViewports()
+      delete saved[identity]
+      saved[identity] = { first: timeKey(first.time), last: timeKey(last.time), left: range.from - firstIndex, right: range.to - lastIndex, contract }
+      saveMarketWatchPreference(viewportPreference, Object.fromEntries(Object.entries(saved).slice(-32)))
     }
   }
   function setIdentity(next: string) {
@@ -308,6 +327,19 @@ export function createDetailChartSession(dependencies: {
           }
           writePrices(target, role, data)
           if (role === 'candles' && data.length) {
+            if (!range && !previous.length && dependencies.rememberViewport?.()) {
+              const saved = storedViewports()[identity]
+              if (saved && saved.contract === data.at(-1)?.physicalContract && Number.isFinite(saved.left) && Number.isFinite(saved.right)) {
+                const first = data.findIndex(point => timeKey(point.time) === saved.first)
+                const last = data.findIndex(point => timeKey(point.time) === saved.last)
+                const from = first + saved.left, to = last + saved.right
+                if (first >= 0 && last >= first && from < to) {
+                  mappedRange = { from, to } as LogicalRange
+                  ownsViewport = true
+                  viewports.set(identity, mappedRange)
+                }
+              }
+            }
             hasPrices = true
             if (range && !mappedRange) ownsViewport = false
             if (mappedRange) native.timeScale().setVisibleLogicalRange(mappedRange)

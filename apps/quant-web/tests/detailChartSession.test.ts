@@ -3,11 +3,11 @@ import test from 'node:test'
 import { createChartHost } from '@guiyi/quant-chart'
 import { createDetailChartSession, detailChartVolumeBars, detailChartIndex, detailChartLength, detailChartTimeAt, placeDetailChartViewport } from '../src/utils/detailChartSession.ts'
 
-function fixture() {
+function fixture(rememberViewport?: () => boolean) {
   const calls = { creates: 0, removes: 0, candles: 0, updates: 0, overlays: 0, detached: 0 }
   let range: any = { from: 3, to: 7 }
   const surfaceListeners = new Map<string, (event: any) => void>()
-  const container = () => ({ style: {}, appendChild() {}, clientWidth: 1000, clientHeight: 700,
+  const container = () => ({ style: {}, appendChild() {}, clientWidth: 1000, clientHeight: 700, isConnected: true,
     addEventListener(name: string, listener: (event: any) => void) { surfaceListeners.set(name, listener) },
     removeEventListener(name: string, listener: (event: any) => void) {
       if (surfaceListeners.get(name) === listener) surfaceListeners.delete(name)
@@ -20,11 +20,44 @@ function fixture() {
     addSeries(definition: any) { return { setData() { if (definition.type === 'Candlestick') calls.candles++ }, update() { calls.updates++ }, applyOptions() {}, attachPrimitive() {}, detachPrimitive() { calls.detached++ }, createPriceLine() { return {} }, removePriceLine() {} } },
     removeSeries() { calls.overlays++ }, applyOptions() {}, timeScale: () => scale, remove() { calls.removes++ },
   } as any
-  const session = createDetailChartSession({ createChart: (() => { calls.creates++; return raw }) as any, createContainer: container })
+  const session = createDetailChartSession({ createChart: (() => { calls.creates++; return raw }) as any, createContainer: container, rememberViewport })
   const candle = { type: 'Candlestick' } as any, line = { type: 'Line' } as any
   const bars = [{ time: 1, open: 1, high: 2, low: 1, close: 2 }]
   return { session, calls, raw, container, candle, line, bars, surfaceListeners }
 }
+
+test('a new chart session restores the saved time anchors on the same physical contract', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const stored = new Map()
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  } })
+  try {
+    const first = fixture(() => true)
+    const rows = [10, 20, 30].map(time => ({ ...first.bars[0]!, time, physicalContract: 'JM2701' }))
+    first.session.setIdentity('jm:actual_dominant::1d')
+    const old = first.session.acquire(first.container(), {})
+    old.addSeries(first.candle).setData(rows)
+    old.timeScale().setVisibleLogicalRange({ from: 0, to: 2 } as any)
+    first.session.dispose()
+    const make = (enabled: boolean, contract: string) => {
+      const next = fixture(() => enabled)
+      next.session.setIdentity('jm:actual_dominant::1d')
+      const lease = next.session.acquire(next.container(), {})
+      lease.addSeries(next.candle).setData([{ ...rows[0]!, time: 5 }, ...rows].map(row => ({ ...row, physicalContract: contract })))
+      const range = next.session.viewport()
+      next.session.dispose()
+      return range
+    }
+    assert.equal(make(false, 'JM2701'), null)
+    assert.equal(make(true, 'JM2705'), null)
+    assert.deepEqual(make(true, 'JM2701'), { from: 1, to: 3 })
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
 
 test('one price series and canvas survive an adapter change without rewriting unchanged candles', () => {
   const f = fixture(); f.session.setIdentity('jm:1d')
