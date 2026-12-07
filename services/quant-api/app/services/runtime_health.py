@@ -231,8 +231,11 @@ def _service_health_status(name: str, component: Mapping[str, object]) -> str:
 
 
 def _collect_reference_owner_health(now, runtime_identity):
-    """Read one owner proof; never load the recording matrix on health polling."""
+    """Read the installed worker's proof without loading the archive files."""
+    from app.market_data.market_foundation_scope import formal_tick_requested
     from app.runtime_handover import read_service_state
+    formal = formal_tick_requested()
+    unavailable = "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
     try:
         binding = resolve_service_binding("reference-worker")
         if binding is None:
@@ -244,15 +247,24 @@ def _collect_reference_owner_health(now, runtime_identity):
             return {"status": "degraded" if enabled else "disabled", "error_type": "reference_identity_unavailable" if enabled else None}
         if not binding.enabled:
             return {"status": "disabled", "error_type": None}
+        if formal and runtime_identity is None:
+            # Develop reads the installed archive owner without claiming its own deployment identity.
+            runtime_identity = deployment_identity_health(
+                root=Path(binding.root), commit=binding.commit, service_keys=frozenset({"reference_worker"}),
+            )
         identity = (runtime_identity or {}).get("services", {}).get("reference_worker", {})
         state = read_service_state("reference-worker")
         return _reference_owner_health(binding, identity, state, now or datetime.now(UTC))
     except Exception:
-        return {"status": "degraded", "error_type": "reference_owner_proof_unavailable"}
+        return {"status": "degraded", "error_type": unavailable}
 
 
 def _reference_owner_health(binding, identity, state, now):
-    unavailable = {"status": "degraded", "error_type": "reference_owner_proof_unavailable"}
+    from app.market_data.market_foundation_scope import formal_tick_requested
+    formal = formal_tick_requested()
+    unavailable = {"status": "degraded", "error_type": (
+        "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
+    )}
     if (not isinstance(state, Mapping) or identity.get("status") != "matched"
             or type(identity.get("loaded_pid")) is not int
             or state.get("pid") != identity["loaded_pid"]
@@ -260,25 +272,31 @@ def _reference_owner_health(binding, identity, state, now):
         return unavailable
     stamp = _optional_timestamp(state.get("at"))
     if stamp is None or stamp > now or now - stamp > timedelta(seconds=300):
-        return {**unavailable, "error_type": "reference_owner_proof_stale",
+        return {**unavailable, "error_type": (
+                    "newow_indicator_archive_proof_stale" if formal else "reference_owner_proof_stale"),
                 "last_heartbeat_at": _iso(stamp) if stamp is not None and stamp <= now else None}
     outer_proof = state.get("proof")
     if not isinstance(outer_proof, Mapping):
         return unavailable
-    from app.market_data.market_foundation_scope import formal_tick_requested
-
-    if formal_tick_requested():
+    if formal:
         from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 
         if outer_proof.get("reference_retired") is True:
             stage = outer_proof.get("indicator_archive")
-            status = {"current": "ok", "waiting_archive": "pending", "calculating": "pending",
-                      "partial": "degraded", "unavailable": "degraded"}.get(stage)
-            if status is None:
+            stages = {"waiting_archive": "pending", "calculating": "pending", "current": "ok",
+                      "partial": "degraded", "unavailable": "degraded"}
+            count = outer_proof.get("indicator_archive_unavailable")
+            if (not isinstance(stage, str) or stage not in stages
+                    or count is not None and (type(count) is not int or count < 0)
+                    or stage == "partial" and not count or stage == "current" and count != 0):
                 return unavailable
-            return {"status": status, "stage": stage, "reference_retired": True,
-                    "indicator_archive_unavailable": outer_proof.get("indicator_archive_unavailable"),
-                    "error_type": outer_proof.get("failure_code"), "last_heartbeat_at": _iso(stamp)}
+            failure = outer_proof.get("failure_code")
+            if not isinstance(failure, str) or not failure:
+                failure = {"partial": "newow_indicator_archive_partial",
+                           "unavailable": "newow_indicator_archive_unavailable"}.get(stage)
+            return {"status": stages[stage], "stage": stage, "reference_retired": True,
+                    "indicator_archive_unavailable": count, "error_type": failure,
+                    "last_heartbeat_at": _iso(stamp)}
         receipt_stage = outer_proof.get("reference_receipts")
         if receipt_stage == REFERENCE_CALCULATION_PAUSED:
             return {"status": RUNTIME_STATUS_DISABLED, "error_type": None, "last_heartbeat_at": _iso(stamp),

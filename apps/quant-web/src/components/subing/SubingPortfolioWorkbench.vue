@@ -123,6 +123,13 @@ watch(() => props.mode, (mode, _, onCleanup) => {
     </header>
     <p class="model-context">{{ mode === 'status' ? '持续观察' : '历史回放' }} · 同一16品种共享资金与风险模型 · 自动下单关闭</p>
     <p v-if="snapshot?.run_id" class="model-context">{{ mode === 'status' ? '持续运行' : '历史结果' }}身份：{{ snapshot.run_id }}</p>
+    <p v-if="mode === 'status' && snapshot?.predecessor" class="model-context">
+      苏冰已封存运行 {{ snapshot.predecessor.run_id }} · {{ stamp(snapshot.predecessor.observed_at) }}
+      · 组合权益 {{ money(snapshot.predecessor.equity) }} · 封存段净损益 {{ money(snapshot.predecessor.net) }}
+      <RouterLink :to="{ name: 'simulation-evidence', query: { source: 'paper', run: snapshot.predecessor.run_id, seq: String(snapshot.predecessor.sequence) } }">
+        查看封存账本证据
+      </RouterLink>
+    </p>
     <p v-if="error" class="notice" role="alert">读取失败。{{ snapshot ? '正在显示最后一次读取的快照。' : '暂无可用快照。' }}</p>
     <SubingTradeComparison v-if="mode === 'history'" />
     <section class="panel overview" aria-label="共享账户摘要">

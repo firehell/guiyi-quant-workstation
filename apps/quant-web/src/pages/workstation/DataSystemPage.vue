@@ -42,6 +42,10 @@ const diagnosticLabels: Record<string, string> = {
   market_feed_heartbeat_identity_mismatch: '行情接收心跳与部署身份不一致',
   market_feed_input_unavailable: '行情接收报告数据源不可用',
   reference_owner_proof_stale: '牛哇副图归档心跳已过期',
+  newow_indicator_archive_proof_stale: '牛哇副图归档心跳已过期',
+  newow_indicator_archive_proof_unavailable: '牛哇副图归档状态待核验',
+  newow_indicator_archive_partial: '部分品种与周期组合未归档',
+  newow_indicator_archive_unavailable: '牛哇副图归档不可用',
   after_market_run_missed: '应执行的盘后归档缺少完成记录',
 }
 const services = computed(() => {

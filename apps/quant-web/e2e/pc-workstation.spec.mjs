@@ -15,7 +15,7 @@ function portfolio() {
   }
 }
 const fillTime = detailBar('jm', 110).bar_end
-async function fixtures(page, { live = true, paperFill = false } = {}) {
+async function fixtures(page, { live = true, paperFill = false, simnowActivity = false } = {}) {
   const requests = await mockMarketDetail(page, {
     live,
     barsPage({ url, symbol }) {
@@ -27,9 +27,14 @@ async function fixtures(page, { live = true, paperFill = false } = {}) {
     },
   })
   await page.route('**/api/v1/market/dominants', route => route.fulfill({ json: { items: [
-    { product: 'jm', product_name: '焦煤', exchange: 'DCE', actual_contract: 'JM2701' },
-    { product: 'rb', product_name: '螺纹钢', exchange: 'SHFE', actual_contract: 'RB2601' },
+    { product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: '黑色', actual_contract: 'JM2701', dominant_mapping_date: '2026-09-03' },
+    { product: 'rb', product_name: '螺纹钢', exchange: 'SHFE', sector: '黑色', actual_contract: 'RB2601', dominant_mapping_date: '2026-09-03' },
   ] } }))
+  await page.route('**/api/v1/market/contract-directory?*', route => {
+    const symbol = new URL(route.request().url()).searchParams.get('symbol')
+    const contracts = symbol === 'jm' ? ['JM2601', 'JM2701'] : ['RB2601']
+    return route.fulfill({ json: { symbol, items: contracts.map(contract => ({ contract, frequencies: ['30m'] })) } })
+  })
   let stale = false
   let model = portfolio()
   if (paperFill) model.products[0].accounts[0].fills.push({ fill_at: fillTime, price: '209', action: 'OPEN' })
@@ -37,8 +42,13 @@ async function fixtures(page, { live = true, paperFill = false } = {}) {
   await page.route('**/api/v1/subing-portfolio/history', route => route.fulfill({ json: { ...model, status: 'NOT_REGISTERED', run_id: null } }))
   await page.route('**/api/v1/simulations', route => route.fulfill({ json: {
     version: 'simulation_center_v1', source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: simnowAlias,
-    accounts: [{ alias: simnowAlias, deployment: null, status: stale ? 'STALE' : 'REGISTERED', status_at: at }],
-    readback: null, equity: [], fills: [], next_fill: null,
+    accounts: [{ alias: simnowAlias, deployment: null, status: stale ? 'STALE' : simnowActivity ? 'OBSERVING' : 'REGISTERED', status_at: at }],
+    readback: simnowActivity ? {
+      observed_at: at, trading_day: '2026-09-03',
+      account: { equity: '100020', available: '99800', margin: '220', currency: 'CNY' },
+      positions: [{ id: 'position', exchange: 'DCE', contract: 'JM2601', direction: 'LONG', quantity: 1 }],
+      orders: [{ id: 'order', exchange: 'DCE', contract: 'JM2701', direction: 'LONG', quantity: 2, filled: 1, status: '1' }],
+    } : null, equity: [], fills: [], next_fill: null,
   } }))
   await installDetailFakeWebSocket(page)
   return { requests, setStale() { stale = true; model = { ...model, run_id: null, status: 'NOT_STARTED', products: [] } } }
@@ -212,34 +222,32 @@ test('execution layer diagnostics report the Paper fill and clear it when hidden
   await expect(diagnostics).not.toContainText('fixture-paper:JM2601:')
 })
 
-test('operations separates SimNow and Paper and restores the watchlist from the held contract', async ({ page }) => {
-  const fixture = await fixtures(page)
+test('operations lists only SimNow activity and remembers the chart of the held contract', async ({ page }) => {
+  const fixture = await fixtures(page, { simnowActivity: true })
   await page.goto('/workstation')
   await expect(page.getByRole('heading', { name: '运行总览' })).toBeVisible()
   await page.getByRole('link', { name: '账户概览', exact: true }).click()
   await page.getByRole('link', { name: '待处理动作', exact: true }).click()
-  const closing = page.getByRole('row').filter({ hasText: '模型动作 · 待平仓' })
-  await expect(closing).toContainText('苏冰独立 Paper 模型账本')
-  await expect(closing).toContainText('JM2601')
-  await expect(closing).toContainText('多 1 手')
-  await expect(closing).toContainText('2026-09-03 10:30 北京时间')
-  const opening = page.getByRole('row').filter({ hasText: '模型动作 · 待开仓' })
-  await expect(opening).toContainText('JM2701')
-  await expect(opening).toContainText('空仓')
-  await expect(opening).toContainText('2026-09-03 10:30 北京时间')
-  await expect(page.getByRole('row').filter({ hasText: 'SimNow · fixture-simnow' })).toContainText('已登记，等待读回')
+  const account = page.getByRole('table', { name: '账户快照' })
+  const activity = page.getByRole('table', { name: '账户活动' })
+  await expect(account.getByRole('row')).toHaveCount(2)
+  await expect(account.getByRole('row', { name: /SimNow · fixture-simnow/ })).toContainText('已读回')
+  const order = activity.getByRole('row', { name: /JM2701/ })
+  await expect(activity.getByRole('row')).toHaveCount(2)
+  await expect(order).toContainText('部分成交 · 排队 · 1/2 手')
+  await expect(order).toContainText('SimNow · fixture-simnow')
+  await expect(order).toContainText('2026-09-03 10:30 北京时间')
   await expect(page.getByRole('link', { name: '查看 SimNow 原生持仓与委托' })).toHaveAttribute('href', '/simulations?view=accounts&account=fixture-simnow')
-  await expect(closing).not.toContainText(simnowAlias)
   await page.getByRole('link', { name: '当前持仓', exact: true }).click()
-  await page.getByText('苏冰已核验空仓且无待处理动作（1）').click()
-  await expect(page.getByRole('link', { name: /看图 JM2705/ })).toBeVisible()
+  const position = activity.getByRole('row', { name: /JM2601/ })
+  await expect(activity.getByRole('row')).toHaveCount(2)
+  await expect(position).toContainText('多 1 手')
+  await expect(position).toContainText('SimNow · fixture-simnow')
   await screenshot(page, '运行台-隔离样本')
-  await page.getByRole('link', { name: '待处理动作', exact: true }).click()
-  await closing.getByRole('link', { name: /看图/ }).click()
+  await position.getByRole('link', { name: /看图/ }).click()
   await expect(page).toHaveURL(/view=free.*contract=JM2601/)
   await expect(page.getByTestId('kline-shell')).toBeVisible()
   await expect.poll(async () => Number(await page.locator('[data-kline-count]').getAttribute('data-kline-count'))).toBe(180)
-  await expect(page.getByRole('checkbox', { name: '委托/成交' })).toBeChecked()
   await page.getByRole('button', { name: '合约列表', exact: true }).click()
   const strip = page.getByRole('region', { name: '合约列表' })
   const search = strip.getByRole('searchbox')
@@ -260,8 +268,8 @@ test('operations separates SimNow and Paper and restores the watchlist from the 
   fixture.setStale()
   await page.getByRole('link', { name: '运行总览', exact: true }).click()
   await page.getByRole('link', { name: '账户概览', exact: true }).click()
-  await expect(page.getByRole('row').filter({ hasText: '苏冰共享 Paper' })).toContainText('尚无运行记录')
-  await expect(page.getByText('苏冰 · 当前持仓与待处理动作待核验')).toBeVisible()
+  await expect(account.getByRole('row', { name: /SimNow · fixture-simnow/ })).toContainText('读回已过期')
+  await expect(page.getByText('SimNow · 最近快照 · 待核验')).toBeVisible()
   await page.getByRole('link', { name: '我的看盘', exact: true }).click()
   await expect(page).toHaveURL(/view=free.*contract=JM2601/)
 })

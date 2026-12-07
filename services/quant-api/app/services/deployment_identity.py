@@ -20,7 +20,8 @@ SERVICE_LABELS = {
 
 
 def deployment_identity_health(*, root: Path, commit: str, home: Path | None = None,
-                               service_reader: Callable | None = None) -> dict:
+                               service_reader: Callable | None = None,
+                               service_keys: frozenset[str] | None = None) -> dict:
     account_home = Path.home() if home is None else home
     reader = _read_launchd_service if service_reader is None else service_reader
     services: dict[str, dict[str, Any]] = {}
@@ -29,11 +30,13 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
     except RuntimeBindingError:
         return {"status": "unknown", "services": {name: {
             "status": "unknown", "error_type": "runtime_binding_registry_invalid"
-        } for name in SERVICE_LABELS}}
+        } for name in SERVICE_LABELS if service_keys is None or name in service_keys}}
     labels = SERVICE_LABELS if registry is None else {
         next((key for key, value in SERVICE_LABELS.items() if value == service), service): service
         for service in registry.services
     }
+    if service_keys is not None:
+        labels = {name: service for name, service in labels.items() if name in service_keys}
     for name, service in labels.items():
         label = f"com.guiyi.quant-{service}"
         result: dict[str, Any] = {"status": "unknown", "error_type": "runtime_identity_unavailable"}

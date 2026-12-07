@@ -39,6 +39,9 @@ class RuntimeServiceHealthSummary(BaseModel):
 
 
 class RuntimeReferenceWorkerHealth(RuntimeServiceHealthSummary):
+    stage: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reference_retired: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    indicator_archive_unavailable: int | None = Field(default=None, exclude_if=lambda value: value is None)
     receipt_stage: Literal["waiting_archive", "calculating", "current", "pending", "unavailable"] | None = Field(
         default=None, exclude_if=lambda stage: stage is None,
     )

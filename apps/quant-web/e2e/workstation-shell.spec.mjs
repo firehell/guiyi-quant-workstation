@@ -128,18 +128,16 @@ test('system status shows process, business health, deployment, and partial read
   expect(reads).toBe(2)
 })
 
-test('messages identify the published reference source', async ({ page }) => {
+test('retired messages link opens the market overview without reading legacy messages', async ({ page }) => {
   await mockSources(page)
-  await page.route('**/api/market/messages?**', route => {
-    expect(route.request().method()).toBe('GET')
-    return route.fulfill({ json: {
-      dataset_hash: 'fixture', items: [], next_cursor: null, available_count: 0, coverage: 'complete',
-      sources: {}, snapshot: { cutoff: '2026-11-28T00:00:00Z' },
-    } })
+  const legacyReads = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/market/messages')) legacyReads.push(request)
   })
   await page.goto('/market?panel=messages')
-  await expect(page.getByRole('heading', { name: '消息与信号' })).toBeVisible()
-  await expect(page.getByText('牛哇已保存参考动作 · 按交易日查询')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '行情总览' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '品种速览' })).toBeVisible()
+  expect(legacyReads).toHaveLength(0)
 })
 
 test('system follows a contract from the directory through a historical gap and back', async ({ page }) => {
@@ -148,12 +146,14 @@ test('system follows a contract from the directory through a historical gap and 
   const first = '2026-11-26T13:01:00Z'
   const other = { state: 'not_applicable', expected: [], verified: [] }
   const frequencies = ['1m', '5m', '15m', '30m', '60m', '1d', '1w']
+  const product = { product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: 'black' }
   await page.route('**/api/v1/market/**', route => {
     expect(route.request().method()).toBe('GET')
     const url = new URL(route.request().url())
     const { pathname, searchParams } = url
-    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: {
-      items: [{ product: 'jm', product_name: '焦煤', exchange: 'DCE', sector: '黑色' }],
+    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: { items: [product] } })
+    if (pathname.endsWith('/dominants')) return route.fulfill({ json: {
+      items: [{ ...product, actual_contract: 'JM2701', dominant_mapping_date: '2026-11-27' }],
     } })
     if (pathname.endsWith('/contracts')) return route.fulfill({ json: {
       items: [{ contract: 'JM2701', month: '2027-01', listed_date: '2026-01-02',
@@ -177,7 +177,19 @@ test('system follows a contract from the directory through a historical gap and 
     return route.fulfill({ status: 503, json: {} })
   })
   await page.goto('/system')
-  await page.getByRole('button', { name: 'JM', exact: true }).click()
+  const productDirectory = page.getByRole('table', { name: '品种目录' })
+  const productSearch = page.getByRole('searchbox', { name: '筛选品种和主力映射' })
+  const dominantTable = page.getByRole('table', { name: '最新主力映射' })
+  await expect(productDirectory).toContainText('大连商品交易所')
+  await expect(productDirectory).toContainText('黑色系')
+  await productSearch.fill('上海期货交易所')
+  await expect(page.getByText('目录中没有匹配的品种。')).toBeVisible()
+  await expect(page.getByText('没有读回匹配的 rank 1 映射。')).toBeVisible()
+  await productSearch.fill('黑色系')
+  await expect(productDirectory.getByRole('row', { name: /焦煤/ })).toBeVisible()
+  await productSearch.fill('大连商品交易所')
+  await expect(dominantTable.getByRole('row', { name: /JM2701/ })).toBeVisible()
+  await productDirectory.getByRole('button', { name: 'JM', exact: true }).click()
   await page.getByRole('link', { name: 'JM2701', exact: true }).click()
   await page.getByLabel('交易月份', { exact: true }).fill('2026-11')
   await page.getByRole('button', { name: '查询Catalog 分区' }).click()
@@ -374,6 +386,7 @@ test('research links retain the selected run and case without starting a task', 
 test('operations keeps verified coverage and task links when other sources fail', async ({ page }) => {
   const bar = minute => `2026-11-27T14:${minute}:00+08:00`
   let backtestReads = 0
+  let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
     runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
@@ -392,10 +405,13 @@ test('operations keeps verified coverage and task links when other sources fail'
     backtestReads++
     return route.fulfill({ json: { items: [{ run_id: 'recent-run', status: 'RUNNING', config: { product: 'JM', contract: 'JM2701' }, updated_at: bar(30) }] } })
   })
-  await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: {
-    run_id: 'older-run', status: 'STALE_OR_STOPPED', observed_at: bar(28), products: [], sequence: 42,
-    account: { equity: '1234.00' }, auto_order: false,
-  } }))
+  await page.route('**/api/v1/subing-portfolio/status', route => {
+    paperReads++
+    return route.fulfill({ json: {
+      run_id: 'older-run', status: 'STALE_OR_STOPPED', observed_at: bar(28), products: [], sequence: 42,
+      account: { equity: '1234.00' }, auto_order: false,
+    } })
+  })
   await page.setViewportSize({ width: 1164, height: 960 })
   await page.goto('/workstation')
   await expect(page.getByLabel('运行读回摘要')).toContainText('1 / 2 在线')
@@ -420,10 +436,33 @@ test('operations keeps verified coverage and task links when other sources fail'
   await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('heading', { name: '行情与策略推进' })).toBeVisible()
+  const previousPaperReads = paperReads
   await page.goto('/workstation?view=account&section=actions')
   await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('row', { name: /苏冰共享 Paper/ })).toContainText('最近可读权益')
+  await expect(page.getByRole('table', { name: '账户快照' }).getByRole('row')).toHaveCount(2)
   await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByRole('row', { name: /SimNow/ })).toContainText('账户读取失败')
+  expect(paperReads).toBe(previousPaperReads)
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+})
+
+test('operations reports partial Newow indicator archives with the affected count', async ({ page }) => {
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: '2026-12-07T11:30:00Z',
+    components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'ok' }, after_market: { status: 'ok' },
+      reference_worker: { status: 'degraded', stage: 'partial', reference_retired: true,
+        indicator_archive_unavailable: 38, error_type: 'newow_indicator_archive_partial' },
+    },
+  } }))
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  const finding = page.getByRole('button', { name: /牛哇副图归档/ })
+  await expect(finding).toContainText('38 个品种与周期组合未归档')
+  await expect(page.getByText('策略参考计算', { exact: true })).toHaveCount(0)
+  await finding.click()
+  const detail = page.getByRole('dialog')
+  await expect(detail).toContainText('牛哇副图归档')
+  await expect(detail.getByRole('link', { name: /查看原始诊断/ })).toHaveAttribute('href', '/system#runtime')
 })

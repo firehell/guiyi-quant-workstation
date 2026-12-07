@@ -13,7 +13,7 @@ import { componentRows, coverageWindowLink, healthLabel, needsAttention } from '
 import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
-import { activityChartLink, workstationChartLink } from '@/utils/workstationRoutes'
+import { workstationChartLink } from '@/utils/workstationRoutes'
 import { physicalContract } from '@/utils/workstationAccounts'
 
 const tabs = [
@@ -22,18 +22,19 @@ const tabs = [
 const route = useRoute()
 const view = computed(() => tabs.find(([key]) => key === route.query.view)?.[0] ?? '')
 const taskView = computed(() => view.value === 'tasks')
+const showStrategyData = computed(() => view.value !== 'account')
 const showIssues = computed(() => route.query.section === 'exceptions')
 const showActions = computed(() => route.query.section === 'actions')
 const tab = (view?: string, section?: string) => ({ name: 'operations', query: { view: view || undefined, section } })
 const healthRead = useWorkstationRead(readWorkstationHealth)
-const directoryRead = useWorkstationRead(readStrategies)
-const strategyRead = useWorkstationRead(readStrategyRuntime)
+const directoryRead = useWorkstationRead(readStrategies, showStrategyData)
+const strategyRead = useWorkstationRead(readStrategyRuntime, showStrategyData)
 const simulation = useWorkstationRead(readSimulationWorkspace)
 const backtests = useWorkstationRead(signal => readRuns({
   strategy_id: '', product: '', signal_frequency: '', start: '', end: '', status: '',
 }, 0, 10, signal), taskView)
 const research = useWorkstationRead(readResearchTasks, taskView)
-const { subing, subingAccount, rows } = useWorkstationAccounts()
+const { subing, subingAccount, rows } = useWorkstationAccounts(() => showStrategyData.value)
 const health = healthRead.value
 const model = subing.value
 const live = computed(() => health.value?.components.live_market)
@@ -82,17 +83,12 @@ const tone = (status?: string | null) => {
 }
 const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有', bd: 'BD 双仓趋势' }
 const paperVerified = computed(() => subing.status.value === 'ready' && subingAccount.value.verified)
-const paperAt = computed(() => latest(model.value?.products.flatMap(product =>
-  product.accounts.map(account => account.valuation_at)) ?? []))
 function latest(values: (string | null | undefined)[]) {
   return values.filter((at): at is string => Number.isFinite(instant(at)))
     .reduce<string | undefined>((result, at) => !result || instant(at) > instant(result) ? at : result, undefined)
 }
 const paperStatus = computed(() => subing.status.value === 'error' ? '模型读取失败'
   : subing.status.value === 'loading' ? '正在读取' : label(model.value?.status))
-const paperEvidence = computed<RouteLocationRaw>(() => model.value?.run_id && model.value.sequence != null
-  ? { name: 'simulation-evidence', query: { source: 'paper', run: model.value.run_id, seq: String(model.value.sequence) } }
-  : { name: 'subing-decision' })
 const paperProgress = computed(() => {
   const journal = model.value?.sequence
   const waiting = model.value?.missing_observations?.length
@@ -124,7 +120,7 @@ const simVerified = computed(() => selectedSim.value?.status === 'OBSERVING' && 
 const simPositions = computed(() => (simSnapshot.value?.positions ?? []).filter(row => row.quantity > 0))
 const simOrders = computed(() => (simSnapshot.value?.orders ?? []).filter(row => ['1', '3', 'a', 'b', 'c'].includes(row.status)))
 const simOrderLabels: Record<string, string> = { '1': '部分成交 · 排队', '3': '未成交 · 排队', a: '状态未知', b: '尚未触发', c: '已触发' }
-const paperRows = computed(() => rows.value.filter(row => showActions.value ? row.actions.length : row.positions.length))
+const accountActivity = computed(() => showActions.value ? simOrders.value : simPositions.value)
 const simLink = (account?: string) => ({ name: 'simulations', query: { view: 'accounts', account } })
 function simEvidence(account: string) {
   const at = account === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined
@@ -182,7 +178,9 @@ const issues = computed<Issue[]>(() => {
   for (const row of componentRows(health.value).filter(row => needsAttention(row.status))) {
     if (row.key === 'live_market' && result.length && !row.diagnostic) continue
     const hash = row.key === 'after_market' ? '#maintenance' : row.key === 'weekly_audit' ? '#logs' : '#runtime'
-    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), row.diagnostic].filter(Boolean).join(' · '),
+    const indicatorCount = row.key === 'reference_worker' ? health.value?.components.reference_worker?.indicator_archive_unavailable : undefined
+    const diagnostic = indicatorCount && indicatorCount > 0 ? `${indicatorCount} 个品种与周期组合未归档` : row.diagnostic
+    result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), diagnostic].filter(Boolean).join(' · '),
       to: { name: 'system', hash }, fields: [['健康快照', time(health.value?.generated_at)],
         ...(row.key === 'after_market' ? [['应归档交易日', archive.value?.expected_trading_day ?? '—'],
           ['最近成功交易日', archive.value?.last_successful_trading_day ?? '—'],
@@ -247,11 +245,13 @@ async function openIssue(row: Issue) {
   drawer.value?.showModal()
 }
 watch(() => route.fullPath, () => drawer.value?.close())
-const readers = [healthRead, directoryRead, strategyRead, simulation]
-const loading = computed(() => readers.some(read => read.state.value === 'loading') || subing.status.value === 'loading')
+const activeReaders = computed(() => showStrategyData.value
+  ? [healthRead, directoryRead, strategyRead, simulation] : [healthRead, simulation])
+const loading = computed(() => activeReaders.value.some(read => read.state.value === 'loading')
+  || (showStrategyData.value && subing.status.value === 'loading'))
 function refresh() {
-  for (const reader of readers) void reader.refresh()
-  void subing.refresh()
+  for (const reader of activeReaders.value) void reader.refresh()
+  if (showStrategyData.value) void subing.refresh()
   if (taskView.value) {
     void backtests.refresh()
     void research.refresh()
@@ -389,31 +389,18 @@ function refresh() {
     <section v-if="!view || view === 'account'" class="op-card">
       <header><h2>{{ view ? '账户概览' : '账户快照' }}</h2><RouterLink v-if="!view" :to="tab('account')">查看持仓 ›</RouterLink></header>
       <div class="op-scroll"><table aria-label="账户快照">
-        <thead><tr><th>账户来源</th><th>状态</th><th>估值／读回时间</th><th>权益（元）</th><th>日内净损益（元）</th><th>证据</th></tr></thead>
+        <thead><tr><th>账户来源</th><th>状态</th><th>读回时间</th><th>权益（元）</th><th>证据</th></tr></thead>
         <tbody>
-          <tr>
-            <th scope="row">苏冰共享 Paper</th><td><span class="op-status" :class="tone(model?.status)">{{ paperStatus }}</span><small v-if="model && !model.run_id">尚无运行记录</small></td>
-            <td>{{ time(paperAt) }}<small>最近提交 {{ time(model?.observed_at) }}</small></td>
-            <td class="op-num">{{ model?.account.valuation_unproven?.length ? '待核验' : monitorMoney(model?.account.equity) }}<small v-if="model?.account.equity && !paperVerified">最近可读权益</small></td>
-            <td class="op-num">{{ model?.account.valuation_unproven?.length ? '待核验' : monitorMoney(model?.day_net) }}<small v-if="model?.day_net">{{ model.trading_day }}<template v-if="!paperVerified"> · 历史快照</template></small></td>
-            <td><RouterLink :to="paperEvidence">账户证据</RouterLink></td>
-          </tr>
           <tr v-for="account in simAccounts" :key="account.alias">
             <th scope="row">SimNow · {{ account.alias }}</th>
             <td><span class="op-status" :class="account.status === 'OBSERVING' && account.alias === selectedSim?.alias && simSnapshot ? 'ok' : 'muted'">{{ account.status === 'OBSERVING' && (account.alias !== selectedSim?.alias || !simSnapshot) ? '本页读回待核验' : simulationAccountLabel(account.status) }}</span></td>
             <td>{{ time(account.alias === selectedSim?.alias ? simSnapshot?.observed_at : undefined) }}</td>
             <td class="op-num">{{ account.alias === selectedSim?.alias && simSnapshot ? monitorMoney(simSnapshot.account.equity) : '待核验' }}<small v-if="account.alias === selectedSim?.alias && simSnapshot && !simVerified">最近快照</small></td>
-            <td>—</td><td><RouterLink :to="simEvidence(account.alias)">账户证据</RouterLink></td>
+            <td><RouterLink :to="simEvidence(account.alias)">账户证据</RouterLink></td>
           </tr>
           <tr v-if="!simAccounts.length">
-            <th scope="row">SimNow</th><td colspan="4">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : '暂无登记账户' }}</td>
+            <th scope="row">SimNow</th><td colspan="3">{{ simulation.state.value === 'error' ? '账户读取失败' : simulation.state.value === 'loading' ? '正在读取' : simNow?.status === 'NOT_CONFIGURED' ? '读回未配置' : '暂无登记账户' }}</td>
             <td><RouterLink :to="simLink()">模拟交易</RouterLink></td>
-          </tr>
-          <tr v-if="view === 'account' && model?.predecessor">
-            <th scope="row">苏冰已封存运行<small>{{ model.predecessor.run_id }}</small></th><td>已封存</td>
-            <td>{{ time(model.predecessor.observed_at) }}</td><td class="op-num">{{ monitorMoney(model.predecessor.equity) }}</td>
-            <td>—<small>封存段净损益 {{ monitorMoney(model.predecessor.net) }}</small></td>
-            <td><RouterLink :to="{ name: 'simulation-evidence', query: { source: 'paper', run: model.predecessor.run_id, seq: String(model.predecessor.sequence) } }">账户证据</RouterLink></td>
           </tr>
         </tbody></table></div>
     </section>
@@ -424,21 +411,12 @@ function refresh() {
         <RouterLink :to="tab('account', 'actions')" :aria-current="showActions ? 'page' : undefined">待处理动作</RouterLink>
       </nav></header>
       <div class="op-body op-notes">
-        <p>苏冰 · {{ paperVerified ? '模型账户已读回' : '当前持仓与待处理动作待核验' }}</p>
         <p>SimNow · {{ simVerified ? '柜台已读回' : simSnapshot ? '最近快照 · 待核验' : '持仓与委托待核验' }}　<RouterLink :to="simLink(selectedSim?.alias)">查看 SimNow 原生持仓与委托</RouterLink></p>
       </div>
       <div class="op-scroll"><table aria-label="账户活动">
         <thead><tr><th>账户来源</th><th>物理合约</th><th>持仓</th><th v-if="showActions">待处理动作</th><th>更新时间</th><th>行情</th></tr></thead>
         <tbody>
-          <tr v-for="row in paperRows" :key="row.contract">
-            <td>{{ row.account }}<small v-if="!paperVerified">最近快照 · 待核验</small></td>
-            <th scope="row">{{ row.contract }}</th>
-            <td>{{ row.positions.join(' / ') || (paperVerified ? '空仓' : '待核验') }}</td>
-            <td v-if="showActions"><div v-for="action in row.actions" :key="action.label">{{ action.label }}<small v-if="action.at">{{ time(action.at) }}</small></div></td>
-            <td>{{ time(row.updatedAt) }}</td>
-            <td><RouterLink :to="activityChartLink(row)" :aria-label="`看图 ${row.contract} ${row.account}`">看图</RouterLink></td>
-          </tr>
-          <tr v-for="row in showActions ? simOrders : simPositions" :key="row.id">
+          <tr v-for="row in accountActivity" :key="row.id">
             <td>SimNow · {{ selectedSim?.alias }}<small v-if="!simVerified">最近快照 · 待核验</small></td>
             <th scope="row">{{ row.contract }}</th>
             <td>{{ 'status' in row ? '—' : `${row.direction === 'LONG' ? '多' : row.direction === 'SHORT' ? '空' : row.direction} ${row.quantity} 手` }}</td>
@@ -446,17 +424,11 @@ function refresh() {
             <td>{{ time(simSnapshot?.observed_at) }}</td>
             <td><RouterLink v-if="contractChart(row.contract, '30m')" :to="contractChart(row.contract, '30m')!">看图</RouterLink><span v-else>—</span></td>
           </tr>
-          <tr v-if="!paperRows.length && !(showActions ? simOrders : simPositions).length">
-            <td :colspan="showActions ? 6 : 5">{{ paperVerified || simVerified ? (showActions ? '已核验账户暂无待处理动作' : '已核验账户暂无持仓') : '暂无可核验明细' }}</td>
+          <tr v-if="!accountActivity.length">
+            <td :colspan="showActions ? 6 : 5">{{ simVerified ? (showActions ? '已核验账户暂无待处理动作' : '已核验账户暂无持仓') : '暂无可核验明细' }}</td>
           </tr>
         </tbody>
       </table></div>
-      <details v-if="paperVerified && !showActions && subingAccount.idleRows.length" class="op-body">
-        <summary>苏冰已核验空仓且无待处理动作（{{ subingAccount.idleRows.length }}）</summary>
-        <ul><li v-for="row in subingAccount.idleRows" :key="row.contract">{{ row.contract }} · {{ time(row.updatedAt) }}
-          <RouterLink :to="activityChartLink(row)" :aria-label="`看图 ${row.contract} ${row.account}`">看图</RouterLink>
-        </li></ul>
-      </details>
     </section>
 
     <section v-if="taskView && !showIssues" class="op-card">
