@@ -1,6 +1,5 @@
 import type { MarketDetailIdentity } from '../types/marketDetail.ts'
 import { parseMarketDetailRoute, serializeMarketDetailIdentity } from './marketDetailRoute.ts'
-import type { WorkstationContractActivity } from './workstationAccounts.ts'
 
 export const marketCenterVersion = 'market-center/v0.1.0'
 
@@ -8,16 +7,6 @@ const chartKey = 'guiyi.workstation.chart.v1'
 
 export function workstationChartLink(identity: MarketDetailIdentity) {
   return { name: 'market-chart', query: serializeMarketDetailIdentity(identity) }
-}
-
-export function activityChartLink(row: Pick<WorkstationContractActivity, 'source' | 'product' | 'contract'>) {
-  return {
-    ...workstationChartLink({
-      view: row.source === 'subing' ? 'free' : row.source, symbol: row.product, contract: row.contract,
-      seriesKind: 'contract', frequency: row.source === 'htdy' ? '60m' : '30m',
-    }),
-    state: { showWorkstationExecutions: true },
-  }
 }
 
 export function lastWorkstationChartIdentity(): MarketDetailIdentity | null {

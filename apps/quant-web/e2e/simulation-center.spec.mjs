@@ -11,6 +11,8 @@ test('simulation center reports absent cabinet configuration', async ({ page }) 
   await expect(page.getByRole('heading', { name: '模拟交易中心' })).toBeVisible()
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '模拟交易中心导航' }).getByRole('link')).toHaveCount(9)
+  await expect(page.getByRole('region', { name: '账户来源与快照' })).toContainText('SimNow 柜台 · VeighNa CTP')
+  await expect(page.getByRole('navigation', { name: '模拟来源' })).toHaveCount(0)
 })
 
 test('account selection only renders that account and native read status', async ({ page }) => {
@@ -114,64 +116,30 @@ test('cabinet and archive order details use exact account evidence', async ({ pa
   await expect(detail.getByRole('link', { name: '查看该次完整采样' })).toHaveAttribute('href', /account=trial-a.*at=2026-11-27/)
 })
 
-test('Paper valuation gaps and future live confirmation stay read-only', async ({ page }) => {
-  let modelReads = 0
-  const writes = []
-  page.on('request', request => { if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method())) writes.push(request.url()) })
-  await page.route('**/api/v1/subing-portfolio/status?*', route => {
-    const window = new URL(route.request().url()).searchParams.get('simulation_days')
-    expect(window).toBe(modelReads++ === 0 ? '20' : '5')
-    return route.fulfill({ json: {
-      run_id: 'paper-run', status: 'STALE_OR_STOPPED', auto_order: false, products: [], sequence: 12,
-      trading_day: '2026-11-30', observed_at: now, account: { equity: '900.123', margin: '110.55', valuation_unproven: ['JM2701'] },
-      simulation: { positions: [], intents: [], fills: [], risk_records: [], floating: null, realized: null,
-        daily_equity: [{ trading_day: '2026-11-30', equity: null }] },
-    } })
+test('old Paper links open historical research without loading a simulation account', async ({ page }) => {
+  const accountRequests = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/api/v1/simulations' || path === '/api/v1/subing-portfolio/status') accountRequests.push(path)
   })
-  await page.goto('/simulations?source=paper')
-  const source = page.getByRole('region', { name: '账户来源与快照' })
-  await expect(source).toContainText('苏冰共享 Paper · 本地独立账本')
-  await expect(source).toContainText('paper-run')
-  await expect(source.locator('time')).toHaveAttribute('datetime', now)
-  await expect(source.getByRole('status')).toHaveText('心跳过期或已停止，显示最后提交的账本')
-  await expect(source).toContainText('未提供已核验估值')
-  await expect(page.getByText('缺少独立估值凭证的交易日留空。')).toBeVisible()
-  await expect(page.getByText('¥ 900.123')).toHaveCount(0)
-  await expect(page.getByText('¥ 110.55')).toHaveCount(0)
-  await page.getByRole('link', { name: '近 5 个交易日' }).click()
-  await expect.poll(() => modelReads).toBe(2)
-  await page.getByRole('link', { name: '持仓', exact: true }).click()
-  await expect(page.getByText(/该账本快照为空仓。.*快照 2026-11-27 21:03:00/)).toBeVisible()
-  await page.getByRole('link', { name: '委托', exact: true }).click()
-  await expect(page.getByText(/该账本快照无待执行模型意图。.*快照 2026-11-27 21:03:00/)).toBeVisible()
-  await page.getByRole('link', { name: '实盘 · 规划' }).click()
-  await page.getByRole('button', { name: '查看确认单样式' }).click()
-  const dialog = page.getByRole('dialog', { name: '人工确认单 · 样式预览' })
-  await expect(dialog).toBeVisible()
-  const dialogBox = await dialog.boundingBox()
-  const viewport = page.viewportSize()
-  expect(Math.abs(dialogBox.x + dialogBox.width / 2 - viewport.width / 2)).toBeLessThan(2)
-  expect(Math.abs(dialogBox.y + dialogBox.height / 2 - viewport.height / 2)).toBeLessThan(2)
-  await expect(dialog.getByRole('button')).toHaveCount(1)
-  await page.keyboard.press('Escape')
-  await expect(dialog).not.toBeVisible()
-  expect(writes).toEqual([])
-})
-
-test('Paper exposes a proven position valuation separately from the ledger commit', async ({ page }) => {
-  const valued = '2026-11-27T21:00:00+08:00'
-  await page.route('**/api/v1/subing-portfolio/status?*', route => route.fulfill({ json: {
-    run_id: 'paper-run', status: 'RUNNING', auto_order: false, products: [], sequence: 12,
-    trading_day: '2026-11-30', observed_at: now, account: { equity: '900.123', margin: '110.55', valuation_unproven: ['JM2701'] },
-    simulation: { positions: [
-      { contract: 'JM2701', direction: 'LONG', quantity: 1, mark: null, valuation_at: now },
-      { contract: 'RB2701', direction: 'LONG', quantity: 1, mark: '4140', valuation_at: valued },
-    ], intents: [], fills: [], risk_records: [], floating: null, realized: null, daily_equity: [] },
+  await page.route('**/api/v1/subing-portfolio/history**', route => route.fulfill({ json: {
+    status: 'NOT_REGISTERED', run_id: null, products: [], account: {}, auto_order: false,
   } }))
   await page.goto('/simulations?source=paper&view=performance')
-  const source = page.getByRole('region', { name: '账户来源与快照' })
-  await expect(source.locator(`time[datetime="${now}"]`)).toBeVisible()
-  await expect(source.locator(`time[datetime="${valued}"]`)).toBeVisible()
-  await expect(source.getByText(/21:00:00.*RB2701/)).toBeVisible()
-  await expect(source.getByRole('status')).toHaveText('已提交模型账本快照')
+  await expect(page).toHaveURL(/\/research\/subing-decision\?mode=history$/)
+  await expect(page.getByRole('button', { name: '历史回放' })).toHaveAttribute('aria-pressed', 'true')
+  expect(accountRequests).toEqual([])
+})
+
+test('Paper commit evidence remains readable by exact run and sequence', async ({ page }) => {
+  await page.route('**/api/v1/subing-portfolio/runs/paper-run/commits/12', route => route.fulfill({ json: {
+    source: 'SUBING_PORTFOLIO_JOURNAL', run_id: 'paper-run', sequence: 12, trading_day: '2026-11-27',
+    observed_at: now, event_id: 'commit-12', event_hash: 'fixture-hash',
+    account: { equity: '900.123', margin: '110.55', valuation_unproven: ['JM2701'] },
+  } }))
+  await page.goto('/simulations/evidence?source=paper&run=paper-run&seq=12')
+  await expect(page.getByRole('heading', { name: '苏冰共享 Paper 组合' })).toBeVisible()
+  await expect(page.getByText(/Run paper-run · 账本序号 12/)).toBeVisible()
+  await expect(page.getByText(/组合权益 待核验.*估值待核验 JM2701/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '返回苏冰历史回放' })).toHaveAttribute('href', '/research/subing-decision?mode=history')
 })

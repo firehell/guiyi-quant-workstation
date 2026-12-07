@@ -169,7 +169,7 @@ const newowAfterMarketOnly = computed(() => {
   return marketFoundation || !!identity?.newowSource
     || (import.meta.env.MODE === 'develop' && identity?.view === 'newow' && !identity.newowTest)
 })
-const showExecutions = ref(typeof window !== 'undefined' && window.history.state?.showWorkstationExecutions === true)
+const showExecutions = ref(false)
 const showAccountExecutions = computed(() => explicitIdentity.value?.view !== 'newow' && showExecutions.value)
 const { rows: accountActivity, subing, subingAccount } = useWorkstationAccounts(() =>
   explicitIdentity.value?.view !== 'newow' || contractsOpen.value)

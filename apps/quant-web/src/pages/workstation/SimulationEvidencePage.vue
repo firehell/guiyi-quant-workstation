@@ -38,7 +38,8 @@ watch(() => route.query, async (q, _, onCleanup) => {
 
 <template>
   <main class="simulation-workspace">
-    <RouterLink :to="{ name: 'simulations', query: { source: route.query.source === 'paper' ? 'paper' : undefined, account: native?.alias, view: 'evidence' } }">返回模拟交易中心</RouterLink>
+    <RouterLink v-if="route.query.source === 'paper'" :to="{ name: 'subing-decision', query: { mode: 'history' } }">返回苏冰历史回放</RouterLink>
+    <RouterLink v-else :to="{ name: 'simulations', query: { account: native?.alias, view: 'evidence' } }">返回模拟交易中心</RouterLink>
     <h1>账户证据</h1>
     <section v-if="native || paper" class="sim-context" aria-label="账户来源与快照">
       <dl class="sim-snapshot">
