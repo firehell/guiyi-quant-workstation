@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { getMarketBarsPage } from '@/api/market'
-import { validateDetailPrice } from '@/utils/detailPricePreview'
+import { peekDetailPrice, readWatchPrice, restoreDetailPrice } from '@/api/detailPriceCache'
+import type { MarketBarsPageResponse } from '@/types/market'
 import type { BoardRow } from '@/utils/marketHomeBoard'
 
 const props = defineProps<{ row: BoardRow }>()
@@ -15,13 +15,23 @@ watch(() => [props.row.symbol, props.row.contract, props.row.quoteDay, props.row
   cleanup(() => controller.abort())
   const query = { symbol, contract, frequency: '1d', series_kind: 'contract', limit: 32 } as const
   state.value = '正在读取日线'
-  try {
-    const page = validateDetailPrice(await getMarketBarsPage(query, controller.signal), query)
-    if (controller.signal.aborted) return
-    const bars = page.bars.filter(bar => bar.trading_day <= day)
+  function show(page: MarketBarsPageResponse, cached = false) {
+    const bars = page.bars.filter(bar => bar.trading_day <= day!)
     values.value = bars.map(bar => bar.close)
-    state.value = values.value.length > 1 ? '最近 ' + values.value.length + ' 根日线 · 截至 ' + bars.at(-1)?.trading_day : '日线样本不足'
-  } catch { if (!controller.signal.aborted) state.value = '日线价格暂不可用' }
+    state.value = values.value.length > 1
+      ? `最近 ${values.value.length} 根日线 · 截至 ${bars.at(-1)?.trading_day}${cached ? ' · 待核验' : ''}`
+      : '日线样本不足'
+  }
+  let verified = false
+  const cached = peekDetailPrice(query)
+  if (cached) show(cached, true)
+  else void restoreDetailPrice(query).then(page => { if (page && !verified && !controller.signal.aborted) show(page, true) }).catch(() => undefined)
+  try {
+    const page = await readWatchPrice(query, controller.signal)
+    if (controller.signal.aborted) return
+    verified = true
+    show(page)
+  } catch { if (!controller.signal.aborted && !values.value.length) state.value = '日线价格暂不可用' }
 }, { immediate: true })
 const points = computed(() => {
   const low = Math.min(...values.value), range = Math.max(...values.value) - low

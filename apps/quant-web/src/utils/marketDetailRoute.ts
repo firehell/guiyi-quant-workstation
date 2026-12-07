@@ -115,7 +115,8 @@ export function retiredMarketChartQuery<T extends Record<string, unknown>>(query
   if (next.view === 'htdy' || next.view === 'subing') next.view = 'free'
   if (next.overlay === 'htdy') delete next.overlay
   for (const name of Object.keys(next)) {
-    if (name.startsWith('ref_') || ['strategy', 'newow_mode', 'newow_test', 'home_context', 'subing_alerts'].includes(name)) delete next[name]
+    if (name.startsWith('ref_') || ['newow_test', 'home_context', 'subing_alerts'].includes(name)
+      || (next.view !== 'newow' && ['strategy', 'newow_mode'].includes(name))) delete next[name]
   }
   if (query.ref_trade !== undefined) delete next.focus_bar_end
   if (next.view !== 'newow' || next.newow_source === 'after-market') delete next.newow_source
@@ -123,8 +124,9 @@ export function retiredMarketChartQuery<T extends Record<string, unknown>>(query
 }
 
 export function activeMarketDetailRoute(query: Record<string, unknown>): MarketDetailRouteResult {
-  const result = parseMarketDetailRoute(retiredMarketChartQuery(query))
-  if (result.kind === 'valid') delete result.identity.strategy
+  const activeQuery = retiredMarketChartQuery(query)
+  const result = parseMarketDetailRoute(activeQuery)
+  if (result.kind === 'valid' && activeQuery.strategy === undefined) delete result.identity.strategy
   return result
 }
 

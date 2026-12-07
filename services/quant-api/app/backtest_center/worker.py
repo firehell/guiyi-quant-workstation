@@ -49,6 +49,10 @@ _MAX_RESULT_BYTES = 96 * 1024 * 1024
 _MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
 
 
+def default_store_path() -> Path:
+    return Path.home() / ".local/state/guiyi/backtest-center/research.sqlite3"
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     path: Path
@@ -61,7 +65,7 @@ class Settings:
 
     @classmethod
     def local(cls):
-        default = Path.home() / ".local/state/guiyi/backtest-center/research.sqlite3"
+        default = default_store_path()
         python = os.getenv("GUIYI_BACKTEST_PLUS_PYTHON")
         bundle = os.getenv("GUIYI_BACKTEST_PLUS_BUNDLE")
         costs = os.getenv("GUIYI_BACKTEST_PLUS_COST_PROFILE")

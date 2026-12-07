@@ -168,6 +168,7 @@ export interface MarketBarsPageWireResponse extends Omit<MarketBarsPageResponse,
 }
 
 export interface ProductResearchResponse {
+  quality_reasons?: string[]
   symbol: string
   product_name: string
   sector: string

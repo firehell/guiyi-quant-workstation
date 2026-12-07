@@ -1,58 +1,19 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { setImmediate as flush } from 'node:timers/promises'
 import test from 'node:test'
-import { matchingNewowFillRuns, newowFillMarkers, newowFillWindows } from '../src/utils/newowBacktestFills.ts'
-import type { BarData } from '../src/types/market.ts'
+import { effectScope, ref } from 'vue'
+import { newowFillMarkers, newowFillWindows, readNewowChartRun, type NewowFillSelection, type NewowFillWindow } from '../src/utils/newowBacktestFills.ts'
+import type { BarData, KlineBarWindow } from '../src/types/market.ts'
 
-const run = matchingNewowFillRuns('jm', '30m')[0]!
+const run = readNewowChartRun({ product: 'jm', strategy: 'trend', frequency: '30m' }, { result: {
+  run_id: 'trend-jm', result_digest: 'a'.repeat(64), product: 'jm', strategy_id: 'newow_trend',
+  signal_frequency: '30m', source: 'published', completed_at: '2026-12-02T08:00:00Z',
+  since: '2023-01-01', through: '2026-12-02', contracts: ['JM2609', 'JM2701'],
+} })!
 const bar = (time: string, trading_day = '2026-11-30', physicalContract = 'JM2701'): BarData => ({
   marketSource: 'canonical', confirmed: true, time, trading_day, physicalContract,
   open: 1511, high: 1516, low: 1509, close: 1515, volume: 100,
-})
-
-test('only registered product, strategy and period combinations are eligible', () => {
-  const both = { '15m': ['trend', 'oscillation'], '30m': ['trend', 'oscillation'], '60m': ['trend', 'oscillation'] }
-  const oscillationOnly = { '15m': ['oscillation'], '30m': ['oscillation'], '60m': ['oscillation'] }
-  const completeProducts = [
-    'ag', 'al', 'ao', 'ap', 'au', 'bu', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'hc', 'i',
-    'j', 'jm', 'l', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pg', 'pk', 'pl', 'pp',
-    'pr', 'ps', 'px', 'rb', 'rm', 'ru', 'sa', 'sc', 'sf', 'sh', 'sm', 'sn', 'sr', 'ss',
-    'ta', 'ur', 'v', 'y', 'zn',
-  ]
-  const expected: Record<string, Record<string, string[]>> = {
-    ...Object.fromEntries(completeProducts.map(product => [product, both])),
-    si: oscillationOnly,
-  }
-  const periods = ['15m', '30m', '60m']
-  const listingDates: Record<string, string> = {
-    ao: '2023-06-19', ec: '2023-08-18', lc: '2023-07-21', pl: '2025-07-22',
-    pr: '2024-08-30', ps: '2024-12-26', px: '2023-09-15', sh: '2023-09-15',
-  }
-  const runs = Object.entries(expected).flatMap(([product, admitted]) => periods.flatMap(period => {
-    const matches = matchingNewowFillRuns(product, period)
-    assert.deepEqual(matches.map(run => run.strategy), admitted[period], product + '/' + period)
-    for (const run of matches) {
-      assert.equal(run.product, product)
-      assert.equal(run.frequency, period)
-      if (listingDates[product]) assert.ok(run.since > listingDates[product]!, product + '/' + period)
-      else assert.equal(run.since, '2023-01-01')
-      assert.equal(run.through, '2026-12-02')
-      assert.match(run.runId, /^[0-9a-f]{32}$/)
-      assert.match(run.resultDigest, /^[0-9a-f]{64}$/)
-      assert.ok(run.contracts.length > 0)
-      assert.ok(run.contracts.every(contract => new RegExp('^' + product.toUpperCase() + '[0-9]{3,4}$').test(contract)))
-    }
-    return matches
-  }))
-  assert.equal(runs.length, 303)
-  assert.equal(new Set(runs.map(run => run.runId)).size, runs.length)
-  for (const product of Object.keys(expected)) {
-    for (const period of ['1m', '5m', '1d', '1w']) {
-      assert.deepEqual(matchingNewowFillRuns(product, period), [])
-    }
-  }
-  for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'ic', 'im', 'jd', 'unknown']) {
-    for (const period of periods) assert.deepEqual(matchingNewowFillRuns(product, period), [])
-  }
 })
 
 test('request windows are bounded, stable while panning and absent outside recorded coverage', () => {
@@ -102,4 +63,122 @@ test('executes no nearest-bar or cross-contract placement and deduplicates nativ
     bar(anchor.time, '2026-11-27'), bar(anchor.time, '2026-11-30', 'JM2609'),
     bar('2026-11-27T15:01:00Z'), { ...anchor, confirmed: false },
   ]) assert.deepEqual(newowFillMarkers(run, [rejected], [fill]), [])
+})
+
+const selected = { product: 'jm', strategy: 'dual_fusion', frequency: '1w' } as const
+const latest = {
+  run_id: 'latest-jm', result_digest: 'f'.repeat(64), product: 'jm', strategy_id: 'newow_dual_fusion',
+  signal_frequency: '1w', source: 'local', completed_at: '2026-12-01T08:00:00Z',
+  since: '2026-10-01', through: '2026-11-30', contracts: ['JM2701'],
+}
+
+test('latest chart result must prove the selected identity and physical scope', () => {
+  assert.equal(readNewowChartRun(selected, { result: null }), null)
+  assert.deepEqual(readNewowChartRun(selected, { result: latest }), {
+    ...selected, source: 'local', runId: latest.run_id, resultDigest: latest.result_digest,
+    completedAt: latest.completed_at, since: latest.since, through: latest.through, contracts: latest.contracts,
+  })
+  for (const invalid of [
+    { strategy_id: 'newow_trend' }, { product: 'j' }, { signal_frequency: '1d' }, { source: 'research' },
+    { contracts: ['J2701'] }, { through: '2026-02-30' }, { result_digest: 'digest' },
+  ]) assert.throws(() => readNewowChartRun(selected, { result: { ...latest, ...invalid } }))
+})
+
+test('weekly markers anchor only to the exact bar of the same trading week and show stored close net profit', () => {
+  const weekly = readNewowChartRun(selected, { result: latest })!
+  const anchor = bar('2026-11-27T07:00:00Z', '2026-11-27')
+  const fill = {
+    native_trade_id: 'close-id', contract: 'JM2701', trading_day: '2026-11-23',
+    chart_bar_end: anchor.time, native_fill_at: '2026-11-23T01:01:00Z',
+    modeled_fill_at: '2026-11-23T01:01:00Z',
+    side: 'SELL', position_effect: 'CLOSE_TODAY', price: '1515', quantity: 1, closed_trade_net_pnl: '-0.01',
+  }
+  const [marker] = newowFillMarkers(weekly, [anchor], [fill])
+  assert.match(marker?.tooltip ?? '', /双策略.*回测平仓.*净收益 -0\.01/)
+  assert.deepEqual(newowFillMarkers(weekly, [anchor], [{ ...fill, trading_day: '2026-11-20' }]), [])
+  assert.deepEqual(newowFillMarkers({ ...weekly, frequency: '1d' }, [anchor], [fill]), [])
+  const [open] = newowFillMarkers(weekly, [anchor], [{ ...fill, side: 'BUY', position_effect: 'OPEN' }])
+  assert.doesNotMatch(open?.tooltip ?? '', /净收益/)
+  for (const frequency of ['5m', '1d', '1w'] as const) {
+    const window = newowFillWindows({ ...weekly, frequency }, [anchor], { from: anchor.time, through: anchor.time })
+    assert.ok(window.length > 0)
+    if (frequency === '1w') assert.ok(window.some(item => Date.parse(item.after) < Date.parse(fill.native_fill_at)))
+  }
+})
+
+test('discovery waits for a viewport, refreshes without blanking markers and drops late replies for other strategies', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T09:00:00Z') })
+  const moduleUrl = new URL('../src/composables/useNewowBacktestFills.ts', import.meta.url).href
+  const transportSymbol = Symbol.for('newowChartTestTransport')
+  const apiUrl = 'data:text/javascript,' + encodeURIComponent(`
+    const transport = globalThis[Symbol.for('newowChartTestTransport')]
+    export const { readLatestNewowBacktest, readBacktestChartFills } = transport
+  `)
+  const lookups: Array<{ selection: NewowFillSelection; signal: AbortSignal; resolve(value: unknown): void }> = []
+  const reads: NewowFillWindow[] = []
+  const anchor = bar('2026-11-27T07:00:00Z', '2026-11-27')
+  const scope = effectScope()
+  Object.assign(globalThis, { [transportSymbol]: {
+    readLatestNewowBacktest: (selection: NewowFillSelection, signal: AbortSignal) =>
+      new Promise(resolve => lookups.push({ selection, signal, resolve })),
+    readBacktestChartFills: async (id: string, window: NewowFillWindow) => {
+      reads.push(window)
+      const at = '2026-11-24T01:05:00Z'
+      const inWindow = Date.parse(at) > Date.parse(window.after) && Date.parse(at) <= Date.parse(window.through)
+      return {
+        run_id: id, product: 'jm', strategy_id: latest.strategy_id, signal_frequency: latest.signal_frequency,
+        result_digest: latest.result_digest, ...window, total: inWindow ? 1 : 0,
+        items: inWindow ? [{ native_trade_id: 'stored', contract: window.contract, trading_day: '2026-11-24',
+          chart_bar_end: anchor.time, native_fill_at: at, modeled_fill_at: at, side: 'SELL', position_effect: 'CLOSE',
+          price: '1515', quantity: 1, closed_trade_net_pnl: '123.45' }] : [],
+      }
+    },
+  } })
+  t.after(() => { scope.stop(); Reflect.deleteProperty(globalThis, transportSymbol) })
+  const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+    if (context.parentURL === moduleUrl && specifier === '@/api/backtestCenter') return { url: apiUrl, shortCircuit: true }
+    return nextResolve(specifier, context)
+  } })
+  const { useNewowBacktestFills } = await import(moduleUrl).finally(() => hook.deregister())
+  const chosen = ref<NewowFillSelection>(selected)
+  const viewport = ref<KlineBarWindow | null>(null)
+  const state = scope.run(() => useNewowBacktestFills(() => chosen.value, () => [anchor], () => viewport.value, () => 'proof'))!
+  await flush()
+  assert.equal(lookups.length, 0)
+  viewport.value = { from: anchor.time, through: anchor.time }
+  await flush()
+  assert.deepEqual(lookups[0]!.selection, selected)
+  assert.equal(reads.length, 0)
+  assert.deepEqual(state.markers.value, [])
+  lookups[0]!.resolve({ result: latest })
+  await flush()
+  t.mock.timers.tick(120)
+  await flush()
+  assert.match(state.markers.value[0]!.tooltip, /净收益 123\.45/)
+  const fillsRead = reads.length
+
+  t.mock.timers.tick(30_000)
+  await flush()
+  assert.equal(lookups.length, 2)
+  assert.equal(state.markers.value.length, 1)
+  assert.equal(reads.length, fillsRead)
+  chosen.value = { ...selected, strategy: 'trend' }
+  assert.equal(state.run.value, null)
+  assert.deepEqual(state.markers.value, [])
+  await flush()
+  assert.ok(lookups[1]!.signal.aborted)
+  lookups[1]!.resolve({ result: { ...latest, run_id: 'stale-reply' } })
+  lookups[2]!.resolve({ result: null })
+  await flush()
+  assert.equal(state.run.value, null)
+  assert.equal(reads.length, fillsRead)
+
+  chosen.value = selected
+  await flush()
+  assert.equal(lookups.length, 4)
+  assert.deepEqual(state.markers.value, [])
+  lookups[3]!.resolve({ result: latest })
+  await flush()
+  assert.equal(state.markers.value.length, 1)
+  assert.equal(reads.length, fillsRead)
 })

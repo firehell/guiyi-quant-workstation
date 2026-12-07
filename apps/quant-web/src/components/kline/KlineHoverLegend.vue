@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { regimeLabel, phaseLabel } from '@/utils/dynamicRange'
 import type { Time } from 'lightweight-charts'
-import type { HoverKlineContext } from '@/types/market'
+import type { HoverKlineContext, KlineMarker } from '@/types/market'
 import { formatChartTimeInShanghai, toKlineDisplayTimeForPeriod } from '@/utils/barTime'
 import { formatKlineHoverValue } from '@/utils/klineViewModel'
 
 const props = defineProps<{
   context: HoverKlineContext | null
+  backtestFills?: readonly KlineMarker[]
   period: string
   showMacd: boolean
 }>()
@@ -30,9 +31,12 @@ function displayTime(context: HoverKlineContext): string {
     <span v-for="indicator in context.mainIndicators" :key="indicator.id">
       {{ indicator.displayName }} {{ formatKlineHoverValue(indicator.value) }}
     </span>
-    <span v-if="context.marker?.tooltip" data-testid="kline-hover-marker">
+    <span v-if="context.marker?.tooltip && context.marker.fact?.layer !== 'backtest_fills'" data-testid="kline-hover-marker">
       {{ context.marker.tooltip }}
     </span>
+    <div v-if="backtestFills?.length" class="backtest-fills" data-testid="kline-hover-marker">
+      <div v-for="fill in backtestFills" :key="fill.id">{{ fill.tooltip }}</div>
+    </div>
     <span v-if="context.dynamicRangeEnabled" data-testid="kline-hover-dynamic-range">
       <template v-if="context.dynamicRange">{{ regimeLabel[context.dynamicRange.regime] }} · {{ phaseLabel[context.dynamicRange.phase] }}
         ER {{ formatKlineHoverValue(context.dynamicRange.er) }} / CHOP {{ formatKlineHoverValue(context.dynamicRange.chop) }}
@@ -76,4 +80,5 @@ function displayTime(context: HoverKlineContext): string {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.backtest-fills { flex-basis: 100%; }
 </style>
