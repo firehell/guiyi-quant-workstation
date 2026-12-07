@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module'
 import { setImmediate as flush } from 'node:timers/promises'
 import test from 'node:test'
 import { effectScope, ref } from 'vue'
-import { newowFillMarkers, newowFillWindows, readNewowChartRun, type NewowFillSelection, type NewowFillWindow } from '../src/utils/newowBacktestFills.ts'
+import { isRegisteredNewowBacktest, newowFillMarkers, newowFillWindows, readNewowChartRun, type NewowFillSelection, type NewowFillWindow } from '../src/utils/newowBacktestFills.ts'
 import type { BarData, KlineBarWindow } from '../src/types/market.ts'
 
 const run = readNewowChartRun({ product: 'jm', strategy: 'trend', frequency: '30m' }, { result: {
@@ -106,9 +106,30 @@ test('weekly markers anchor only to the exact bar of the same trading week and s
   }
 })
 
+test('only registered products, periods and strategies may look up chart fills', () => {
+  for (const strategy of ['trend', 'oscillation'] as const) {
+    for (const frequency of ['15m', '30m', '60m'] as const) {
+      assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency }), true)
+      for (const product of ['a', 'b', 'bz', 'eb', 'eg', 'ic', 'im', 'jd']) {
+        assert.equal(isRegisteredNewowBacktest({ product, strategy, frequency }), false)
+      }
+    }
+  }
+  for (const frequency of ['1m', '5m', '1d', '1w'] as const) {
+    assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy: 'trend', frequency }), false)
+  }
+  for (const strategy of ['main_rise', 'dual_fusion'] as const) {
+    assert.equal(isRegisteredNewowBacktest({ product: 'si', strategy, frequency: '15m' }), false)
+  }
+})
+
 test('discovery waits for a viewport, refreshes without blanking markers and drops late replies for other strategies', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T09:00:00Z') })
   const moduleUrl = new URL('../src/composables/useNewowBacktestFills.ts', import.meta.url).href
+  const selected = { product: 'jm', strategy: 'trend', frequency: '30m' } as const
+  const latest = { result_digest: 'f'.repeat(64), run_id: 'latest-jm', product: 'jm', strategy_id: 'newow_trend',
+    signal_frequency: '30m', source: 'local', completed_at: '2026-12-01T08:00:00Z',
+    since: '2026-10-01', through: '2026-11-30', contracts: ['JM2701'] }
   const transportSymbol = Symbol.for('newowChartTestTransport')
   const apiUrl = 'data:text/javascript,' + encodeURIComponent(`
     const transport = globalThis[Symbol.for('newowChartTestTransport')]
@@ -123,12 +144,12 @@ test('discovery waits for a viewport, refreshes without blanking markers and dro
       new Promise(resolve => lookups.push({ selection, signal, resolve })),
     readBacktestChartFills: async (id: string, window: NewowFillWindow) => {
       reads.push(window)
-      const at = '2026-11-24T01:05:00Z'
+      const at = '2026-11-27T06:55:00Z'
       const inWindow = Date.parse(at) > Date.parse(window.after) && Date.parse(at) <= Date.parse(window.through)
       return {
         run_id: id, product: 'jm', strategy_id: latest.strategy_id, signal_frequency: latest.signal_frequency,
         result_digest: latest.result_digest, ...window, total: inWindow ? 1 : 0,
-        items: inWindow ? [{ native_trade_id: 'stored', contract: window.contract, trading_day: '2026-11-24',
+        items: inWindow ? [{ native_trade_id: 'stored', contract: window.contract, trading_day: '2026-11-27',
           chart_bar_end: anchor.time, native_fill_at: at, modeled_fill_at: at, side: 'SELL', position_effect: 'CLOSE',
           price: '1515', quantity: 1, closed_trade_net_pnl: '123.45' }] : [],
       }
@@ -140,12 +161,19 @@ test('discovery waits for a viewport, refreshes without blanking markers and dro
     return nextResolve(specifier, context)
   } })
   const { useNewowBacktestFills } = await import(moduleUrl).finally(() => hook.deregister())
-  const chosen = ref<NewowFillSelection>(selected)
+  const chosen = ref<NewowFillSelection>({ ...selected, frequency: '1w' })
   const viewport = ref<KlineBarWindow | null>(null)
   const state = scope.run(() => useNewowBacktestFills(() => chosen.value, () => [anchor], () => viewport.value, () => 'proof'))!
   await flush()
   assert.equal(lookups.length, 0)
   viewport.value = { from: anchor.time, through: anchor.time }
+  await flush()
+  assert.equal(lookups.length, 0)
+  chosen.value = { ...selected, product: 'bz' }
+  await flush()
+  assert.equal(lookups.length, 0)
+  assert.equal(reads.length, 0)
+  chosen.value = selected
   await flush()
   assert.deepEqual(lookups[0]!.selection, selected)
   assert.equal(reads.length, 0)
@@ -162,7 +190,7 @@ test('discovery waits for a viewport, refreshes without blanking markers and dro
   assert.equal(lookups.length, 2)
   assert.equal(state.markers.value.length, 1)
   assert.equal(reads.length, fillsRead)
-  chosen.value = { ...selected, strategy: 'trend' }
+  chosen.value = { ...selected, strategy: 'oscillation' }
   assert.equal(state.run.value, null)
   assert.deepEqual(state.markers.value, [])
   await flush()
