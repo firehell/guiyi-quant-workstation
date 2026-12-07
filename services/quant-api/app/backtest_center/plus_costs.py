@@ -15,6 +15,7 @@ from . import ao_execution, ao_listing, cffex_reporting, ec_reviewed, ec_transit
 from .errors import BacktestError
 from .historical_plus_costs import (
     CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
+    CFFEX_HOURLY_TREND_COST_INDEX_SHA256, CFFEX_HOURLY_TREND_COST_PROFILE,
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
     HistoricalCostSlice, read_cost_slice,
 )
@@ -869,6 +870,7 @@ class DatedCosts:
         })
         profile = {
             COMBINED_COST_INDEX_SHA256: COMBINED_COST_PROFILE, CFFEX_COST_INDEX_SHA256: CFFEX_COST_PROFILE,
+            CFFEX_HOURLY_TREND_COST_INDEX_SHA256: CFFEX_HOURLY_TREND_COST_PROFILE,
         }.get(historical.index_sha256, HISTORICAL_COST_PROFILE)
         return cls(
             historical.member, historical.member_sha256, rows_hash, rows, settlement, contract,
