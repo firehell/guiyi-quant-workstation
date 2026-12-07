@@ -115,6 +115,7 @@ test('a partial watch read resumes missing products and reload shows dated data 
     await page.goto('/market')
     await expect(quote(page, '白银')).toContainText('100.00')
     await shellNav(page, '运行总览').click()
+    await expect(page).toHaveURL(/\/workstation$/)
     allowOthers()
     await page.goBack()
     await expect(quote(page, '铜')).toContainText('100.00')
