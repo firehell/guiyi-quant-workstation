@@ -82,8 +82,7 @@ CFFEX_INDEX_PRODUCTS = frozenset({"ic", "im"})
 def index_combination_admitted(product: str, strategy: str, frequency: str) -> bool:
     if product not in CFFEX_INDEX_PRODUCTS:
         return True
-    return ((strategy == "newow_trend" and frequency in {"15m", "30m"})
-            or (strategy == "newow_oscillation" and frequency in {"15m", "30m", "60m"}))
+    return strategy in {"newow_trend", "newow_oscillation"} and frequency in {"15m", "30m", "60m"}
 
 
 PRODUCT_LABELS = {product: spec.label for product, spec in GUIDED_PRODUCTS.items()}
