@@ -1637,6 +1637,43 @@ def test_reference_owner_health_distinguishes_work_from_durable_fault(stage, blo
     assert _reference_owner_health(binding, identity, state, now)["status"] == "degraded"
 
 
+@pytest.mark.parametrize(
+    ("stage", "count", "status", "error_type"),
+    [
+        ("partial", 40, "degraded", "newow_indicator_archive_partial"),
+        ("current", 0, "ok", None),
+        ("waiting_archive", 0, "pending", None),
+        ("unavailable", None, "degraded", "newow_indicator_archive_unavailable"),
+    ],
+)
+def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, count, status, error_type):
+    from types import SimpleNamespace
+    from app.schemas.runtime import RuntimeReferenceWorkerHealth
+    from app.services.runtime_health import _collect_reference_owner_health, _reference_owner_health
+
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    now = datetime(2026, 12, 7, 11, tzinfo=UTC)
+    binding = SimpleNamespace(generation=132, enabled=True, root="/release", commit="a" * 40)
+    identity = {"status": "matched", "loaded_pid": 123}
+    state = {"generation": 132, "pid": 123, "phase": "active", "at": now.isoformat(),
+             "proof": {"reference_retired": True, "reference_receipts": "calculation_paused",
+                       "indicator_archive": stage, "indicator_archive_unavailable": count}}
+    monkeypatch.setattr("app.services.runtime_health.resolve_service_binding", lambda name: binding)
+    monkeypatch.setattr("app.runtime_handover.read_service_state", lambda name: state)
+
+    def read_identity(**options):
+        assert options["service_keys"] == {"reference_worker"}
+        return {"services": {"reference_worker": identity}}
+
+    monkeypatch.setattr("app.services.runtime_health.deployment_identity_health", read_identity)
+    business = _collect_reference_owner_health(now, None)
+    public = RuntimeReferenceWorkerHealth.model_validate(business).model_dump()
+    assert (public["status"], public["error_type"], public["indicator_archive_stage"]) == (status, error_type, stage)
+    assert public.get("indicator_archive_unavailable") == count
+    state["pid"] = 124
+    assert _reference_owner_health(binding, identity, state, now)["error_type"] == "newow_indicator_archive_proof_unavailable"
+
+
 def test_runtime_live_health_exposes_preparation_separately_without_raw_error_text():
     now = datetime(2026,10,26,14,tzinfo=UTC)
     prep = {'running':True,'error':None,'counts':{'WAITING_SOURCE':1},

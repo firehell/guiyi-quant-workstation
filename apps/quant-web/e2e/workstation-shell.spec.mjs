@@ -494,3 +494,22 @@ test('operations keeps verified coverage and task links when other sources fail'
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })
+
+test('operations reports partial Newow indicator archives with the affected count', async ({ page }) => {
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'degraded', generated_at: '2026-12-07T11:30:00Z',
+    components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'ok' }, after_market: { status: 'ok' },
+      reference_worker: { status: 'degraded', indicator_archive_stage: 'partial',
+        indicator_archive_unavailable: 38, error_type: 'newow_indicator_archive_partial' },
+    },
+  } }))
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  const finding = page.getByRole('button', { name: /牛哇指标归档/ })
+  await expect(finding).toContainText('38 个品种与周期组合未归档')
+  await expect(page.getByText('策略参考计算', { exact: true })).toHaveCount(0)
+  await finding.click()
+  const detail = page.getByRole('dialog')
+  await expect(detail).toContainText('牛哇指标归档')
+  await expect(detail.getByRole('link', { name: /查看原始诊断/ })).toHaveAttribute('href', '/system#runtime')
+})

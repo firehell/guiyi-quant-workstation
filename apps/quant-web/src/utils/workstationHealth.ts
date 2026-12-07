@@ -16,7 +16,7 @@ export function healthLabel(status?: string | null) {
 const components = [
   ['db', 'PostgreSQL Catalog'], ['redis', 'Redis'], ['live_market', '盘中行情'],
   ['after_market', '盘后归档'], ['weekly_audit', '历史质量审计'],
-  ['reference_worker', '策略参考计算'], ['late_provider_recovery', '延迟行情恢复'],
+  ['reference_worker', '牛哇指标归档'], ['late_provider_recovery', '延迟行情恢复'],
 ] as const
 
 export function componentRows(health?: RuntimeHealthResponse) {

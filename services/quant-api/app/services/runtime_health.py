@@ -231,8 +231,11 @@ def _service_health_status(name: str, component: Mapping[str, object]) -> str:
 
 
 def _collect_reference_owner_health(now, runtime_identity):
-    """Read one owner proof; never load the recording matrix on health polling."""
+    """Read the installed worker's proof without loading the archive files."""
+    from app.market_data.market_foundation_scope import formal_tick_requested
     from app.runtime_handover import read_service_state
+    formal = formal_tick_requested()
+    unavailable = "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
     try:
         binding = resolve_service_binding("reference-worker")
         if binding is None:
@@ -244,15 +247,24 @@ def _collect_reference_owner_health(now, runtime_identity):
             return {"status": "degraded" if enabled else "disabled", "error_type": "reference_identity_unavailable" if enabled else None}
         if not binding.enabled:
             return {"status": "disabled", "error_type": None}
+        if formal and runtime_identity is None:
+            # Develop reads the installed archive owner without claiming its own deployment identity.
+            runtime_identity = deployment_identity_health(
+                root=Path(binding.root), commit=binding.commit, service_keys=frozenset({"reference_worker"}),
+            )
         identity = (runtime_identity or {}).get("services", {}).get("reference_worker", {})
         state = read_service_state("reference-worker")
         return _reference_owner_health(binding, identity, state, now or datetime.now(UTC))
     except Exception:
-        return {"status": "degraded", "error_type": "reference_owner_proof_unavailable"}
+        return {"status": "degraded", "error_type": unavailable}
 
 
 def _reference_owner_health(binding, identity, state, now):
-    unavailable = {"status": "degraded", "error_type": "reference_owner_proof_unavailable"}
+    from app.market_data.market_foundation_scope import formal_tick_requested
+    formal = formal_tick_requested()
+    unavailable = {"status": "degraded", "error_type": (
+        "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
+    )}
     if (not isinstance(state, Mapping) or identity.get("status") != "matched"
             or type(identity.get("loaded_pid")) is not int
             or state.get("pid") != identity["loaded_pid"]
@@ -260,21 +272,27 @@ def _reference_owner_health(binding, identity, state, now):
         return unavailable
     stamp = _optional_timestamp(state.get("at"))
     if stamp is None or stamp > now or now - stamp > timedelta(seconds=300):
-        return {**unavailable, "error_type": "reference_owner_proof_stale",
+        return {**unavailable, "error_type": (
+                    "newow_indicator_archive_proof_stale" if formal else "reference_owner_proof_stale"),
                 "last_heartbeat_at": _iso(stamp) if stamp is not None and stamp <= now else None}
     outer_proof = state.get("proof")
     if not isinstance(outer_proof, Mapping):
         return unavailable
-    from app.market_data.market_foundation_scope import formal_tick_requested
-
-    if formal_tick_requested():
-        receipt_stage = outer_proof.get("reference_receipts")
-        if receipt_stage not in {"waiting_archive", "calculating", "current", "pending", "unavailable"}:
+    if formal:
+        if outer_proof.get("reference_retired") is not True:
+            return unavailable
+        stage = outer_proof.get("indicator_archive")
+        status = {"waiting_archive": "pending", "calculating": "pending", "current": "ok",
+                  "partial": "degraded", "unavailable": "degraded"}.get(stage) if isinstance(stage, str) else None
+        count = outer_proof.get("indicator_archive_unavailable")
+        if (status is None or count is not None and (type(count) is not int or count < 0)
+                or stage == "partial" and not count or stage == "current" and count != 0):
             return unavailable
         return {
-            "status": "degraded" if receipt_stage == "unavailable" else "ok" if receipt_stage == "current" else "pending",
-            "error_type": "reference_worker_failed" if receipt_stage == "unavailable" else None,
-            "last_heartbeat_at": _iso(stamp), "stage": receipt_stage, "receipt_stage": receipt_stage,
+            "status": status, "last_heartbeat_at": _iso(stamp), "indicator_archive_stage": stage,
+            "indicator_archive_unavailable": count,
+            "error_type": {"partial": "newow_indicator_archive_partial",
+                           "unavailable": "newow_indicator_archive_unavailable"}.get(stage),
         }
 
     proof = outer_proof.get("reference_runtime")
