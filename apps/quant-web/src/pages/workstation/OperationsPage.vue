@@ -84,7 +84,8 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有', bd: '波段', luyao: '路遥' }
+type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow'>
+const domainNames: Record<RuntimeStrategyDomain, string> = { subing: '苏冰', htdy: '火天大有', bd: '波段', luyao: '路遥' }
 const paperVerified = computed(() => subing.status.value === 'ready' && subingAccount.value.verified)
 function latest(values: (string | null | undefined)[]) {
   return values.filter((at): at is string => Number.isFinite(instant(at)))
@@ -105,7 +106,7 @@ const signals = computed(() => (model.value?.products ?? []).flatMap(product => 
 const latestDecision = computed(() => latest(model.value?.products.flatMap(product =>
   product.accounts.map(account => account.latest_decision?.at)) ?? []))
 
-const strategyRows = computed(() => (Object.keys(domainNames) as StrategyDomain[]).map(domain => {
+const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategyDomain[]).map(domain => {
   const fact = strategyRead.value.value?.domains[domain]
   const definitions = directoryRead.value.value?.items.filter(item => item.domain === domain) ?? []
   const to: RouteLocationRaw = { name: 'strategies', params: { strategyId: definitions[0]?.strategy_id } }
@@ -224,10 +225,10 @@ const taskRows = computed(() => {
       progress: current?.current_symbol ?? archive.value?.last_successful_trading_day ?? '—',
       at: current?.updated_at ?? archive.value?.last_run?.finished_at, to: '/system#maintenance' },
   ]
-  return [...base, ...strategyRows.value.filter(row => row.domain === 'newow' || row.domain === 'subing').map(row => ({
+  return [...base, ...strategyRows.value.filter(row => row.domain === 'subing').map(row => ({
     id: row.domain, name: '策略计算', source: row.name, status: row.status,
-    progress: row.domain === 'subing' ? paperProgress.value : label(row.fact?.domain_status),
-    at: row.domain === 'subing' ? latestDecision.value : typeof row.fact?.watermark === 'string' ? row.fact.watermark : undefined,
+    progress: paperProgress.value,
+    at: latestDecision.value,
     to: row.to,
   })), ...(backtests.value.value?.items ?? []).map(run => ({
     id: 'backtest-' + run.run_id, name: '回测运行', source: [run.config.product, run.config.contract === run.config.product ? null : run.config.contract].filter(Boolean).join(' · '),
@@ -349,8 +350,8 @@ function refresh() {
       </section>
       <section v-if="!view" class="op-card">
         <header><h2>策略运行</h2><RouterLink :to="tab('strategy')">查看策略 ›</RouterLink></header>
-        <RouterLink v-for="row in strategyRows.filter(row => ['newow', 'subing'].includes(row.domain))" :key="row.domain" class="op-listrow" :to="row.to">
-          <span><strong>{{ row.name }}</strong><small>{{ row.domain === 'subing' ? paperProgress : '策略域状态' }}</small></span>
+        <RouterLink v-for="row in strategyRows.filter(row => row.domain === 'subing')" :key="row.domain" class="op-listrow" :to="row.to">
+          <span><strong>{{ row.name }}</strong><small>{{ paperProgress }}</small></span>
           <span class="op-status" :class="tone(row.status)">{{ label(row.status) }}</span>
         </RouterLink>
       </section>

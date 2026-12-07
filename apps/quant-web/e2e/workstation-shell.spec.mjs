@@ -495,7 +495,7 @@ test('operations keeps verified coverage and task links when other sources fail'
   expect(await page.locator('.ws-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
 })
 
-test('operations reports partial Newow indicator archives with the affected count', async ({ page }) => {
+test('operations reports Newow indicator archives and backtests without the retired strategy runtime', async ({ page }) => {
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: '2026-12-07T11:30:00Z',
     components: {
@@ -504,12 +504,38 @@ test('operations reports partial Newow indicator archives with the affected coun
         indicator_archive_unavailable: 38, error_type: 'newow_indicator_archive_partial' },
     },
   } }))
+  await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: { domains: {
+    newow: { status: 'UNKNOWN', domain_status: 'calculation_paused' },
+    subing: { status: 'STALE', domain_status: 'STALE_OR_STOPPED' },
+  } } }))
+  await page.route('**/api/v1/subing-portfolio/status', route => route.fulfill({ json: {
+    run_id: 'older-run', status: 'STALE_OR_STOPPED', products: [], sequence: 42,
+    account: { equity: '1234.00' }, auto_order: false,
+  } }))
+  await page.route('**/api/v1/backtests/runs?*', route => route.fulfill({ json: { items: [
+    { run_id: 'newow-run', status: 'SUCCEEDED', phase: 'PUBLISHED', config: { product: 'jm', contract: 'JM2701' } },
+  ] } }))
   await page.goto('/workstation?view=tasks&section=exceptions')
   const finding = page.getByRole('button', { name: /牛哇指标归档/ })
   await expect(finding).toContainText('38 个品种与周期组合未归档')
-  await expect(page.getByText('策略参考计算', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /苏冰策略运行/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /牛哇策略运行/ })).toHaveCount(0)
   await finding.click()
   const detail = page.getByRole('dialog')
   await expect(detail).toContainText('牛哇指标归档')
   await expect(detail.getByRole('link', { name: /查看原始诊断/ })).toHaveAttribute('href', '/system#runtime')
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', { name: '任务监控', exact: true }).click()
+  const tasks = page.getByRole('table', { name: '任务监控' })
+  await expect(tasks.getByRole('row', { name: /回测运行 jm · JM2701/ }).getByRole('link'))
+    .toHaveAttribute('href', '/backtests/newow-run')
+  await expect(tasks.getByRole('row', { name: /策略计算 苏冰/ })).toBeVisible()
+  await expect(tasks.getByRole('row', { name: /策略计算 牛哇/ })).toHaveCount(0)
+  await page.getByRole('link', { name: '策略运行', exact: true }).click()
+  const strategies = page.getByRole('table', { name: '策略运行概览' })
+  await expect(strategies.getByRole('row', { name: /苏冰/ })).toBeVisible()
+  await expect(strategies.getByRole('row', { name: /牛哇/ })).toHaveCount(0)
+  await page.getByRole('link', { name: '运行概览', exact: true }).click()
+  await expect(page.getByRole('link', { name: /^苏冰.*过期/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /^牛哇 策略域状态/ })).toHaveCount(0)
 })
