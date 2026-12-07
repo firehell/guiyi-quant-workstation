@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .codec import digest
-from . import cffex_reporting, ec_transition
+from . import ao_execution, ao_listing, cffex_reporting, ec_reviewed, ec_transition
 from .errors import BacktestError
 from .historical_plus_costs import (
     CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
@@ -551,6 +551,8 @@ def _reviewed_terms(contract: str, minimum_order_size: bool) -> tuple[str, str, 
 
 
 def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Path | None:
+    if minimum_order_size and (path := ao_execution.profile_path(contract)) is not None:
+        return path
     if terms := _reviewed_terms(contract, minimum_order_size):
         exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
         return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
@@ -857,6 +859,38 @@ class DatedCosts:
             return replace(historical, minimum_market_bounds=bounds,
                            opening_budget=OpeningBudget(cffex_reporting.OPENING_LIMIT_POLICY,
                                                         {day: (slots, 500) for day in required}))
+        ao_launch = (contract == ao_listing.CONTRACT and required and path and path.name == "index.json"
+                     and all(ao_listing.FIRST_DAY <= day.isoformat() <= ao_listing.LAST_DAY for day in required))
+        # Keep the existing one-lot market-price profile available to callers without a dated Session.
+        ao_legacy = contract == "AO2701" and verified_sessions is None
+        if minimum_order_size and not ao_launch and not ao_legacy and contract in ao_execution.PROFILE_PINS:
+            terms_path, pin, dated, bounds = ao_execution.read_profile(contract, required, signal_frequency, verified_sessions)
+            phases = {day: date.fromisoformat(row["effective_successor"]) for day, row in dated.items()
+                      if row["effective_successor"] is not None}
+            return cls(
+                terms_path, pin, digest({"profile": pin, "trading_days": [day.isoformat() for day in dated]}),
+                {day: {key: row[key] for key in ao_execution.MONEY_FIELDS} for day, row in dated.items()},
+                {day: row["settlement_margin"] for day, row in dated.items()},
+                contract, f"shfe_{contract.lower()}_dated_timeline_v1", ao_execution.PRICE_RULES, phases,
+                order_policy=ao_execution.POLICY, order_policy_evidence_sha256=pin, minimum_market_bounds=bounds,
+            )
+        existing_launch = (contract == ec_transition.LAUNCH_CONTRACT
+                           and set(required) <= ec_transition.LAUNCH_ORDER_DAYS | ec_transition.LAUNCH_EXTENSION_DAYS)
+        existing_transition = contract == ec_transition.CONTRACT and set(required) <= ec_transition.ORDER_DAYS
+        if (path and path.name == "index.json" and minimum_order_size and contract in ec_reviewed.FILES
+                and not existing_launch and not existing_transition):
+            terms, terms_sha, member_sha, sources, daily = ec_reviewed.read(contract, required)
+            opening = ec_reviewed.opening_budget(daily, sources, signal_frequency, verified_sessions)
+            supplement = dict(ec_reviewed.supplemental_rows(contract, daily))
+            historical = cls.read_historical_costs(path, contract, required, supplement=supplement)
+            ec_reviewed.verify_costs(historical, member_sha, required, supplement)
+            return replace(
+                historical, path=terms, order_terms_sha256=terms_sha,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "order_terms": terms_sha}),
+                evidence=historical.evidence + tuple(sources.values()) + (ec_reviewed.LIMIT_ORDER_CONFIRMATION,),
+                order_policy=ec_reviewed.POLICY, order_policy_evidence_sha256=terms_sha,
+                opening_budget=OpeningBudget(ec_reviewed.POLICY, opening),
+            )
         index = path if path and path.name == "index.json" else None
         supplement_silicon_warmup = minimum_order_size and contract.startswith("SI") and contract in REVIEWED_MINIMUM_COSTS
         historical = cls.read_historical_costs(index, contract, required) if index and not supplement_silicon_warmup else None
@@ -869,11 +903,47 @@ class DatedCosts:
                 evidence=historical.evidence + ec_transition.EXECUTION_EVIDENCE,
                 order_policy=ec_transition.POLICY, order_policy_evidence_sha256=ec_transition.ORDER_EVIDENCE_SHA256,
             )
+        if historical and contract == ec_transition.LAUNCH_CONTRACT and minimum_order_size:
+            archived = historical.historical_costs.rows
+            proof = ec_transition.load_launch_extension(contract, required)
+            if proof is not None:
+                ec_transition.check_launch_extension_terms(
+                    required, archived, historical.margin_at_settlement, historical.effective_at_settlement,
+                    signal_frequency, proof,
+                )
+                return replace(
+                    historical, path=ec_transition.LAUNCH_EXTENSION_PATH,
+                    order_terms_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                    rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_EXTENSION_POLICY,
+                                        "order_sources": ec_transition.LAUNCH_EXTENSION_SHA256}),
+                    evidence=historical.evidence + ec_transition.launch_extension_evidence(proof, required),
+                    order_policy=ec_transition.LAUNCH_EXTENSION_POLICY,
+                    order_policy_evidence_sha256=ec_transition.LAUNCH_EXTENSION_SHA256,
+                )
+            ec_transition.check_launch_order_terms(required, archived, historical.margin_at_settlement, signal_frequency)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ec_transition.LAUNCH_POLICY,
+                                    "order_sources": ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + ec_transition.LAUNCH_EXECUTION_EVIDENCE,
+                order_policy=ec_transition.LAUNCH_POLICY,
+                order_policy_evidence_sha256=ec_transition.LAUNCH_ORDER_EVIDENCE_SHA256,
+            )
+        if historical and contract == ao_listing.CONTRACT and minimum_order_size:
+            evidence = ao_listing.check_order_terms(required, historical, signal_frequency, verified_sessions)
+            return replace(
+                historical,
+                rows_sha256=digest({"dated_costs": historical.rows_sha256, "policy": ao_listing.POLICY,
+                                    "order_sources": ao_listing.ORDER_EVIDENCE_SHA256}),
+                evidence=historical.evidence + evidence,
+                order_policy=ao_listing.POLICY,
+                order_policy_evidence_sha256=ao_listing.ORDER_EVIDENCE_SHA256,
+            )
         reviewed = _reviewed_terms(contract, minimum_order_size)
         if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
-            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size)
+            path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size and not ao_legacy)
         if path is None or not path.is_absolute() or (contract not in ADJACENT_SETTLEMENT and not reviewed):
             raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
         try:
@@ -1035,6 +1105,8 @@ class DatedCosts:
         return snapshot
 
     def verify_unchanged(self) -> None:
+        if self.order_policy == ao_listing.POLICY:
+            ao_listing.verify_unchanged()
         if self.historical_costs is not None:
             self.historical_costs.verify_unchanged()
             if self.order_terms_sha256 is None:

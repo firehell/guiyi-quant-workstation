@@ -346,7 +346,8 @@ def test_prematch_slippage_outside_daily_limit_cancels_only_on_candidate_callbac
     packet = SimpleNamespace(minutes={at: minute(session, at, DEC(2799))}, days={JAN5: daily})
     run = NativeRun.__new__(NativeRun)
     run.config, run.packet, run.tick = replace(config(), slippage_ticks=2), packet, DEC(1)
-    run.ec_limit_orders = False
+    run.limit_orders = False
+    run.ao_dated_orders = False
     order = SimpleNamespace(is_final=lambda: False)
     attempt = {"action": "BUILD", "candidate_bar_end": at.isoformat()}
     canceled = []
@@ -451,7 +452,8 @@ def test_dated_minimum_orders_close_actual_quantity_and_reconcile_fees(monkeypat
     run.config = replace(config(), minimum_order_size=True, initial_capital=DEC(1_000_000))
     run.packet = SimpleNamespace(minutes=fills, days={JAN5: facts})
     run.contract = "FU2603"
-    run.ec_limit_orders = False
+    run.limit_orders = False
+    run.ao_dated_orders = False
     run.costs = SimpleNamespace(minimum_market_bounds={JAN5: (qty, 1, 100)})
     run.gross_opening_budget = {JAN5: (5, 50)} if guarded else None
     run.witness = AccountWitness(DEC(1_000_000), run.contract, 10)
@@ -505,7 +507,8 @@ def test_ps_gross_opening_guard_counts_shared_fills_and_blocks_over_cap(monkeypa
     run.config = replace(config(), minimum_order_size=True)
     run.costs = SimpleNamespace(minimum_market_bounds={day: (10, 1, 1000) for day in (JAN5, JAN6)})
     run.witness = SimpleNamespace(open_fill=None)
-    run.ec_limit_orders = False
+    run.limit_orders = False
+    run.ao_dated_orders = False
     run.gross_opening_budget = {day: (12, 50) for day in (JAN5, JAN6)}
     run.board = SimpleNamespace(freeze=lambda *_: nullcontext())
     run.fills = []
