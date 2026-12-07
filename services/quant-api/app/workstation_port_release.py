@@ -268,7 +268,7 @@ def formal_home_peer(host, binding, root):
     config = formal.config_proof()
     loaded = read_launchd_service(binding.label, root=home_root)
     require(loaded is not None, "WORKSTATION_HOME_PEER_IDENTITY_UNPROVEN")
-    fields = verify_loaded_service(loaded, root=home_root, commit=binding.commit, working_directory=host.home)
+    fields = verify_loaded_service(loaded, root=home_root, commit=binding.commit, working_directory=home_root)
     declared = {
         "GUIYI_PROJECT_ROOT": binding.root, "GUIYI_RUNTIME_COMMIT": binding.commit, "GUIYI_RUNTIME_TAG": binding.tag,
         "GUIYI_RUNTIME_GENERATION": str(binding.generation), "GUIYI_RUNTIME_ENV": str(formal.target_config),

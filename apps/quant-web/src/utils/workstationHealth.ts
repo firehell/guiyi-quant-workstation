@@ -1,6 +1,6 @@
 import type { RuntimeHealthResponse } from '../api/runtime.ts'
 
-export const systemOperationsVersion = 'system-operations-center/v0.3.3'
+export const systemOperationsVersion = 'system-operations-center/v0.3.4'
 
 const labels: Record<string, string> = {
   ok: '正常', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',

@@ -546,7 +546,12 @@ def test_port_handover_preserves_an_exact_formal_home_owner(tmp_path, monkeypatc
     )
     monkeypatch.setattr(release, "FormalHomeActivationHost", lambda: formal)
     monkeypatch.setattr(release, "read_launchd_service", lambda *_, **__: "loaded")
-    monkeypatch.setattr(release, "verify_loaded_service", lambda *_, **__: {"pid": "42"})
+    def loaded_owner(_, *, root, commit, working_directory):
+        assert root == working_directory == tmp_path.resolve()
+        assert commit == home.commit
+        return {"pid": "42"}
+
+    monkeypatch.setattr(release, "verify_loaded_service", loaded_owner)
     monkeypatch.setattr(release, "launchd_arguments", lambda _: ("old",) if failure == "arguments" else ("current",))
     monkeypatch.setattr(release, "authorized_program_arguments", lambda *_: ("current",))
     monkeypatch.setattr(release, "launchd_environments", lambda _: ({
@@ -555,7 +560,7 @@ def test_port_handover_preserves_an_exact_formal_home_owner(tmp_path, monkeypatc
     },))
     checked = []
     host = SimpleNamespace(
-        directory=root, home=root, verify_release=lambda *args: checked.append(args),
+        directory=root, home=root / "login-home", verify_release=lambda *args: checked.append(args),
         contracts=lambda _: {} if failure == "contract" else home.contracts, settings=lambda: ({}, "config"),
     )
     if outcome == "rejected":
