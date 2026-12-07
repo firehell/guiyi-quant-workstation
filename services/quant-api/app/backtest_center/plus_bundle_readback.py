@@ -61,7 +61,12 @@ def verify_day(root: Path, contract: str, day: date, ends: tuple[datetime, ...])
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    api = Path(__file__).resolve().parents[2]
+    core = api.parents[1] / "packages/quant-core"
+    sys.path.insert(0, str(api))
+    if core.exists():
+        sys.path.insert(0, str(core))
+
     from app.backtest_center.errors import BacktestError
 
     try:
