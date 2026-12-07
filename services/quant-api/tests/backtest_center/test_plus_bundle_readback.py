@@ -1,6 +1,10 @@
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
+import json
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -60,3 +64,33 @@ def test_native_day_index_needs_exact_minute_endpoints(tmp_path, second_time, ra
         assert verify_day(*args) == expected
         with h5py.File(minute_root / "FU2701.h5", "r") as minutes:
             assert all(row["trading_date"] == 0 for row in minutes["data"])
+
+
+def test_standalone_readback_loads_worktree_core(tmp_path):
+    pytest.importorskip("h5py")
+    from app.backtest_center import plus_bundle_readback
+
+    script = Path(plus_bundle_readback.__file__).resolve()
+    bootstrap = """
+import runpy
+import sys
+from pathlib import Path
+
+script, bundle = sys.argv[1:3]
+source_core = str(Path(script).parents[4] / "packages/quant-core")
+
+class PlusImportBoundary:
+    def find_spec(self, name, path=None, target=None):
+        if name == "guiyi_quant" and source_core not in sys.path:
+            raise ModuleNotFoundError(name)
+
+sys.meta_path.insert(0, PlusImportBoundary())
+sys.argv = [script, bundle]
+runpy.run_path(script, run_name="__main__")
+"""
+    request = {"day": "2026-12-03", "targets": {"JM2701": ["2026-12-03T09:01:00+08:00"]}}
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", bootstrap, str(script), str(tmp_path)],
+        input=json.dumps(request), text=True, capture_output=True, check=True, timeout=30,
+    )
+    assert json.loads(result.stdout) == {"error": "PLUS_BASE_BUNDLE_INCOMPLETE"}
