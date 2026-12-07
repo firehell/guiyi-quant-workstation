@@ -207,6 +207,7 @@ test('system follows a live gap through historical evidence and the archive read
           last_observed_bar_end: latest, first_missing_bar_end: endpoint,
           sessions: [{ start: '2026-11-27T13:00:00Z', end: '2026-11-27T15:00:00Z' }] },
         rb: { state: 'ok', trading_day: tradingDay, contract: 'RB2701', last_observed_bar_end: latest },
+        i: { state: 'unverified', trading_day: tradingDay, contract: 'I2701', expected_bar_end: expected },
       } },
       after_market: { status: 'ok', run_state: 'completed', last_successful_trading_day: tradingDay,
         last_run: { trading_day: tradingDay, status: 'passed', products: ['jm'], attempts: 2 } },
@@ -232,8 +233,13 @@ test('system follows a live gap through historical evidence and the archive read
   await expect(row.getByText('2026-11-27 21:10')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:08')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:01')).toBeVisible()
-  await page.getByRole('checkbox', { name: '只看需核对' }).check()
-  await expect(table.getByRole('row', { name: /RB2701/ })).toHaveCount(0)
+  const coverageFilter = page.getByRole('combobox', { name: '实时覆盖', exact: true })
+  await coverageFilter.selectOption('unverified')
+  await expect(table.getByRole('row', { name: /I2701/ })).toBeVisible()
+  await expect(row).toHaveCount(0)
+  await coverageFilter.selectOption('gap')
+  await expect(row).toBeVisible()
+  await expect(table.getByRole('row', { name: /RB2701|I2701/ })).toHaveCount(0)
   const opener = row.getByRole('button', { name: '查看 JM 覆盖证据' })
   await opener.click()
   const drawer = page.getByRole('dialog', { name: 'JM 覆盖证据' })
@@ -283,7 +289,9 @@ test('system labels stale live coverage and gaps without a verified contract or 
   const refresh = page.getByRole('button', { name: '刷新读回' })
   await expect(page.getByText(/盘中行情心跳已过期.*最近心跳.*2026-12-02 21:01/)).toBeVisible()
   await expect(metrics.filter({ hasText: '盘中覆盖状态' })).toContainText('待核验')
-  await expect(metrics.filter({ hasText: '需核对品种' }).locator('strong')).toHaveText('—')
+  for (const label of ['分钟缺口', '覆盖待核验']) {
+    await expect(metrics.filter({ hasText: label }).locator('strong')).toHaveText('—')
+  }
   await expect(table.getByRole('columnheader', { name: '上次报告覆盖' })).toBeVisible()
   await expect(row.getByText('正常')).toHaveAttribute('data-tone', 'neutral')
 
