@@ -7,7 +7,8 @@ import DataSystemContractMonth from './DataSystemContractMonth.vue'
 import { useDetailOverlay } from '@/components/market/detail/overlay/useDetailOverlay'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import { coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import type { LiveCoverageFilter } from '@/utils/workstationHealth'
+import { coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, needsAttention } from '@/utils/workstationHealth'
 
 const props = defineProps<{
   live?: RuntimeLiveMarketHealth
@@ -18,7 +19,7 @@ const props = defineProps<{
 }>()
 const route = useRoute()
 const filter = ref('')
-const issuesOnly = ref(false)
+const coverageFilter = ref<'all' | LiveCoverageFilter>('all')
 const selected = ref('')
 const dialog = useTemplateRef<HTMLDialogElement>('evidence')
 const historyWindow = useTemplateRef<HTMLElement>('historyWindow')
@@ -39,12 +40,13 @@ const sourceIssue = computed(() => {
   return null
 })
 const coverageStatus = computed(() => sourceIssue.value?.status ?? props.live?.coverage_state)
-const issues = computed(() => coverage.value.filter(([, item]) => needsAttention(item.state) || !!item.first_missing_bar_end))
+const breakdown = computed(() => liveCoverageBreakdown(props.live?.coverage))
 const rows = computed(() => {
   const query = filter.value.trim().toLowerCase()
-  return (issuesOnly.value ? issues.value : coverage.value)
+  return coverage.value
+    .filter(([, row]) => coverageFilter.value === 'all' || liveCoverageIssue(row) === coverageFilter.value)
     .filter(([product, row]) => product.toLowerCase().includes(query) || row.contract?.toLowerCase().includes(query))
-    .sort(([a, left], [b, right]) => Number(!!right.first_missing_bar_end) - Number(!!left.first_missing_bar_end) || a.localeCompare(b))
+    .sort(([a, left], [b, right]) => Number(liveCoverageIssue(right) === 'gap') - Number(liveCoverageIssue(left) === 'gap') || a.localeCompare(b))
 })
 const fact = computed(() => props.live?.coverage?.[selected.value])
 const historyLink = computed(() => fact.value && coverageWindowLink(selected.value, fact.value))
@@ -78,7 +80,8 @@ watch([() => route.fullPath, historyWindow], () => {
       <div class="ws-metrics">
         <div><small>{{ sourceIssue && coverage.length ? '上次报告 · ' : '' }}已订阅 / 运行范围</small><strong>{{ sourceIssue && !coverage.length ? '— / —' : (live?.subscribed_count ?? '—') + ' / ' + (live?.operational_count ?? '—') }}</strong></div>
         <div><small>盘中覆盖状态</small><strong :class="{ 'ws-attention': needsAttention(coverageStatus), 'ws-good': coverageStatus === 'ok' }">{{ healthLabel(coverageStatus) }}</strong></div>
-        <div><small>需核对品种</small><strong>{{ !sourceIssue && coverage.length ? issues.length : '—' }}</strong></div>
+        <div><small>分钟缺口</small><strong>{{ !sourceIssue && coverage.length ? breakdown.gap : '—' }}</strong></div>
+        <div><small>覆盖待核验</small><strong>{{ !sourceIssue && coverage.length ? breakdown.unverified : '—' }}</strong></div>
         <div><small>{{ sourceIssue ? '上次报告完成 1m' : '最近完成 1m' }}</small><strong>{{ formatBeijingInstant(live?.last_bar_at) }}</strong></div>
       </div>
       <div v-if="!sourceIssue && gaps.length">
@@ -87,7 +90,13 @@ watch([() => route.fullPath, historyWindow], () => {
       </div>
       <div class="system-filters">
         <label>筛选品种或合约 <input v-model="filter" type="search" placeholder="JM 或 JM2701"></label>
-        <label class="system-check"><input v-model="issuesOnly" type="checkbox">{{ sourceIssue ? '只看上次报告需核对' : '只看需核对' }}</label>
+        <label>{{ sourceIssue ? '上次报告' : '实时覆盖' }}
+          <select v-model="coverageFilter">
+            <option value="all">全部品种</option>
+            <option value="gap">分钟缺口</option>
+            <option value="unverified">覆盖待核验</option>
+          </select>
+        </label>
       </div>
       <p v-if="!coverage.length" role="status">{{ loading ? '正在读取盘中覆盖' : '暂无可核验的分品种覆盖读回。' }}</p>
       <p v-else-if="!rows.length" role="status">没有符合筛选条件的品种。</p>

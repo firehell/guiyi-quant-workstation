@@ -1,4 +1,4 @@
-import type { RuntimeHealthResponse } from '../api/runtime.ts'
+import type { RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
 export const systemOperationsVersion = 'system-operations-center/v0.3.5'
 
@@ -36,6 +36,23 @@ export function componentRows(health?: RuntimeHealthResponse) {
 
 export function needsAttention(status?: string) {
   return !status || ['failed', 'degraded', 'unknown', 'unverified', 'stale', 'lagging', 'findings', 'missed', 'stuck', 'invalid', 'mismatch'].includes(status)
+}
+
+export function liveCoverageIssue(row: RuntimeMarketCoverage) {
+  if (row.first_missing_bar_end && Number.isFinite(Date.parse(row.first_missing_bar_end))) return 'gap'
+  if (needsAttention(row.state)) return 'unverified'
+  return null
+}
+
+export type LiveCoverageFilter = 'gap' | 'unverified'
+
+export function liveCoverageBreakdown(coverage?: Record<string, RuntimeMarketCoverage>) {
+  const counts = { gap: 0, unverified: 0 }
+  for (const row of Object.values(coverage ?? {})) {
+    const issue = liveCoverageIssue(row)
+    if (issue) counts[issue] += 1
+  }
+  return counts
 }
 
 export function marketGapGroups(health?: RuntimeHealthResponse) {
