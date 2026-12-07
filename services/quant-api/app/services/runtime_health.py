@@ -66,6 +66,10 @@ def build_runtime_health(
     current_time = now or datetime.now(UTC)
     try:
         after_binding = resolve_service_binding("after-market")
+        use_formal_archive = (
+            after_binding is not None and after_binding.enabled
+            and after_market_status_path == DEFAULT_AFTER_MARKET_STATUS_PATH
+        )
         weekly_binding = resolve_service_binding("weekly-audit")
         if after_binding is not None and after_market_status_path == DEFAULT_AFTER_MARKET_STATUS_PATH:
             after_market_status_path = Path(after_binding.root) / ".run/after-market-status.json"
@@ -80,6 +84,7 @@ def build_runtime_health(
         after_market_status_path = weekly_audit_status_path = None
         weekly_identity = {}
         recovery_root = None
+        use_formal_archive = False
     # live_runtime_enabled 保留为测试/本地装配可注入开关。
     # 真实启动状态来自项目固定 .run 标记，而非另一个 launchd job 的进程环境。
     freshness_seconds = live_freshness_seconds or _env_positive_int(
@@ -117,6 +122,7 @@ def build_runtime_health(
         after_market_status_path,
         now=current_time,
         configured_enabled=after_market_enabled,
+        use_formal_archive=use_formal_archive,
     )
     # The top level describes service operation. Strategy input/readiness and
     # retained evaluation failures remain on their existing component fields.
@@ -585,6 +591,7 @@ def _collect_after_market_health(
     *,
     now: datetime,
     configured_enabled: bool,
+    use_formal_archive: bool = False,
 ) -> dict[str, Any]:
     """Keep current failures authoritative and expose retained evidence separately."""
     result = _collect_current_after_market_health(
@@ -604,13 +611,13 @@ def _collect_after_market_health(
             return result
         return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
                 "error_type": "after_market_history_invalid"}
-    if history is None:
-        return result
     if (result.get("current_run") is not None
             or result.get("run_state") not in {"pending", "missed", "completed"}
             or result.get("last_failure") is not None
             or (result.get("last_run") or {}).get("status") in {"failed", "interrupted"}):
         return result
+    if history is None:
+        return _with_retained_archive(result, now=now) if use_formal_archive else result
     day = history["status"]["last_successful_trading_day"]
     last = history["status"]["last_run"]
     negative = history["status"].get("last_failure")
@@ -633,10 +640,39 @@ def _collect_after_market_health(
                   "source_run_status": last["status"], "retained_at": history["retained_at"]}}
     expected = result.get("expected_trading_day")
     if expected is not None and day < expected:
-        return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "missed",
-                "error_type": "after_market_run_missed"}
+        result = {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "missed",
+                  "error_type": "after_market_run_missed"}
+        return _with_retained_archive(result, now=now) if use_formal_archive else result
     return {**result, "status": RUNTIME_STATUS_OK,
             "run_state": "retained" if result.get("last_run") is None else "completed",
+            "error_type": None, "error_message": None}
+
+
+def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str, Any]:
+    from app.market_data.day_preparation import day_metadata_archive_scopes
+    from app.market_data.market_archive import current_retained_receipt, formal_archive_root
+    from app.runtime_handover import HandoverError
+
+    expected = result.get("expected_trading_day")
+    if expected is None or result["run_state"] not in {"pending", "missed"}:
+        return result
+    try:
+        receipt = current_retained_receipt(formal_archive_root(), now=now)
+        if receipt is None or receipt.trading_day.isoformat() != expected:
+            return result
+        scopes = day_metadata_archive_scopes()
+        receipt_products = set(receipt.revisions)
+        allowed_scopes = scopes if receipt.trading_day < now.astimezone(SHANGHAI).date() else scopes[-1:]
+        if not any(receipt_products == set(products) for _, products in allowed_scopes):
+            return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
+                    "error_type": "after_market_archive_scope_mismatch"}
+    except (OSError, ValueError, HandoverError):
+        return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
+                "error_type": "after_market_archive_receipt_invalid"}
+    return {**result, "status": RUNTIME_STATUS_OK, "run_state": "retained",
+            "last_successful_trading_day": expected,
+            "retained_archive": {"trading_day": expected, "finished_at": receipt.finished_at.isoformat(),
+                                 "product_count": len(receipt.revisions)},
             "error_type": None, "error_message": None}
 
 
