@@ -34,10 +34,12 @@ const registeredProducts: ReadonlySet<string> = new Set([
   'v', 'y', 'zn',
 ])
 const registeredPeriods: ReadonlySet<MarketFrequency> = new Set(['15m', '30m', '60m'])
+const registeredIndexProducts = new Set(['ic', 'im'])
 
 export function isRegisteredNewowBacktest({ product, frequency, strategy }: NewowFillSelection): boolean {
-  return registeredProducts.has(product) && registeredPeriods.has(frequency)
-    && (strategy === 'trend' || strategy === 'oscillation')
+  if (!registeredPeriods.has(frequency) || (strategy !== 'trend' && strategy !== 'oscillation')) return false
+  if (registeredIndexProducts.has(product)) return strategy === 'oscillation' || frequency !== '60m'
+  return registeredProducts.has(product)
 }
 
 const fillFrequencies: ReadonlySet<string> = new Set(['5m', '15m', '30m', '60m', '1d', '1w'])
