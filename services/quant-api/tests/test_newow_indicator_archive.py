@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from guiyi_quant.compute.owned import owned_indicator
 from guiyi_quant.newow.product_contracts import ProductFrequency
 from app.api.market_newow import archived_indicators
 from app.market_data import market_archive
@@ -20,10 +21,18 @@ RECEIPT = market_archive.MarketArchiveReceipt("a" * 64, DAY, FINISHED, {"rb": "b
 
 
 def window():
-    return {"cutoff": CUTOFF.isoformat(), "trading_day": DAY.isoformat(), "revision": "c" * 64,
-            "pane_data": {component: {"availability": {"status": "ready"}, "formula_version": "formula-v1",
-                "value": {"component": component, "formula_version": "formula-v1", "segments": []}}
-                for component in ("main_force_control", "trend_reversal", "up_down_energy", "zhaoyao_mirror")}}
+    panes = {}
+    for component in ("main_force_control", "trend_reversal", "up_down_energy", "zhaoyao_mirror"):
+        version = owned_indicator(
+            f"newow.{component}", frequency=ProductFrequency.DAILY.value, use="web",
+        ).formula_version
+        panes[component] = {
+            "availability": {"status": "ready"},
+            "formula_version": version,
+            "value": {"component": component, "formula_version": version, "segments": []},
+        }
+    return {"cutoff": CUTOFF.isoformat(), "trading_day": DAY.isoformat(),
+            "revision": "c" * 64, "pane_data": panes}
 
 
 @pytest.fixture
