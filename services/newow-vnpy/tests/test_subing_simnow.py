@@ -3,7 +3,14 @@ from decimal import Decimal
 
 import pytest
 
-from subing_simnow import Ledger, PilotError, reconcile, verify_baseline
+from subing_simnow import (
+    EXECUTION_PROFILE,
+    InstrumentVolume,
+    Ledger,
+    PilotError,
+    reconcile,
+    verify_baseline,
+)
 
 DAY = date(2026, 12, 8)
 NOW = datetime(2026, 12, 8, 2, 0, tzinfo=UTC)
@@ -37,6 +44,7 @@ def claim(**changes):
         "kind": "OPEN",
         "offset": "OPEN",
         "price": "1234.5",
+        "quantity": 1,
         "claimed_at": (NOW - timedelta(seconds=1)).isoformat(),
         **changes,
     }
@@ -98,7 +106,8 @@ def test_only_correlated_cabinet_fill_changes_strategy_position():
     )
 
 
-def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
+@pytest.mark.parametrize("quantity", [1, 4])
+def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, quantity):
     from app.subing_model.account import encode_execution
     from subing_simnow import Pilot, VERSION
     from tests.unit.subing_one_lot.test_policy import fixture
@@ -114,6 +123,7 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
         day=day,
         contract=first.physical_contract,
         balance="100000",
+        execution_profile=EXECUTION_PROFILE,
     )
     baseline = sample(
         trading_day=day, observed_at=(first.bar_end - timedelta(seconds=1)).isoformat()
@@ -135,10 +145,15 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
     with Ledger(path) as ledger:
         pilot = Pilot(ledger, identity)
         pilot.start(baseline)
+        pilot.bind_volume(day, InstrumentVolume(quantity, 1000))
         sent = first.bar_end + timedelta(seconds=2)
         pilot.observe(observation(executions[0]), baseline, sent)
         action = pilot.prepare(baseline, sent)
-        assert action["kind"] == "OPEN" and pilot.model.layers == []
+        assert (
+            action["kind"] == "OPEN"
+            and action["quantity"] == quantity
+            and pilot.model.layers == []
+        )
         action["native_id"] = f"{day}:DCE:1:2:3"
         pilot.record("claim", action, key=f"claim:{action['decision_id']}")
     with Ledger(path) as ledger:
@@ -150,8 +165,8 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
             contract=first.physical_contract,
             direction="LONG",
             offset="OPEN",
-            quantity=1,
-            filled=1,
+            quantity=quantity,
+            filled=quantity,
             price=action["price"],
             status="0",
             system_id="cabinet-42",
@@ -164,7 +179,7 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
             direction="LONG",
             offset="OPEN",
             price="100",
-            quantity=1,
+            quantity=quantity,
             occurred_at=(first.bar_end + timedelta(seconds=4)).isoformat(),
             fee=None,
         )
@@ -173,18 +188,27 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
             contract=first.physical_contract,
             direction="LONG",
             hedge_flag="1",
-            quantity=1,
+            quantity=quantity,
             frozen=0,
         )
+        fills = [fill]
+        if quantity > 1:
+            fills = [
+                {**fill, "quantity": 1, "price": "99.5"},
+                {**fill, "quantity": quantity - 1, "id": f"{day}:DCE:fill-43"},
+            ]
         fact = {
             **baseline,
             "orders": [order],
-            "fills": [fill],
+            "fills": fills,
             "positions": [position],
             "observed_at": (second.bar_end + timedelta(seconds=2)).isoformat(),
         }
         assert pilot.cabinet(fact)
-        assert pilot.model.layers[0]["price"] == Decimal("100")
+        assert pilot.model.layers[0]["price"] == (
+            Decimal("100") if quantity == 1 else Decimal("99.875")
+        )
+        assert pilot.position_quantity == quantity
         pilot.observe(
             observation(executions[1]), fact, second.bar_end + timedelta(seconds=3)
         )
@@ -204,14 +228,16 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path):
         restored = Pilot(ledger, identity)
         assert restored.model.pending["kind"] == "CLOSE"
         assert restored.model.last_observation == third
-        assert fill["id"] in restored.known_fills
+        assert restored.position_quantity == quantity
+        assert restored.known_fills == {row["id"] for row in fills}
         with pytest.raises(PilotError, match="SUBING_SIMNOW_UNEXPECTED_WORKING_ORDER"):
             restored.cabinet(
                 {**fact, "orders": [{**order, "status": "3", "filled": 0}]}
             )
 
 
-def test_pinned_veighna_fak_uses_native_session_identity_and_one_lot(tmp_path):
+@pytest.mark.parametrize("quantity", [1, 4])
+def test_pinned_veighna_uses_native_session_identity_and_minimum(tmp_path, quantity):
     from queue import Queue
     from threading import Event
 
@@ -219,7 +245,7 @@ def test_pinned_veighna_fak_uses_native_session_identity_and_one_lot(tmp_path):
 
     with claim_workdir(tmp_path.resolve(), "simnow-first"):
         pytest.importorskip("vnpy_ctp")
-        from vnpy_ctp.api import THOST_FTDC_TC_IOC
+        from vnpy_ctp.api import THOST_FTDC_TC_IOC, THOST_FTDC_VC_AV, THOST_FTDC_VC_CV
 
         events = Queue()
         engine, gateway = build_gateway(events, Event(), subing_contract="JM2701")
@@ -242,17 +268,28 @@ def test_pinned_veighna_fak_uses_native_session_identity_and_one_lot(tmp_path):
             )
             assert events.get(timeout=2) == ("login", "20261208")
             gateway.settled = True
+            gateway.bind_pilot_volume(str(DAY), InstrumentVolume(quantity, 1000))
             native_id = gateway.pilot_identity(str(DAY))
             sent = []
-            td.reqOrderInsert = (
-                lambda request, reqid: sent.append((request, reqid)) or 0
+            td.reqOrderInsert = lambda request, reqid: (
+                sent.append((request, reqid)) or 0
             )
             with pytest.raises(PilotUnsent):
                 gateway.submit_pilot(
-                    claim(native_id=native_id), str(DAY), gateway.fence + 1
+                    claim(native_id=native_id, quantity=quantity),
+                    str(DAY),
+                    gateway.fence + 1,
+                )
+            with pytest.raises(PilotUnsent, match="SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN"):
+                gateway.submit_pilot(
+                    claim(native_id=native_id, quantity=quantity + 1),
+                    str(DAY),
+                    gateway.fence,
                 )
             assert not sent
-            gateway.submit_pilot(claim(native_id=native_id), str(DAY), gateway.fence)
+            gateway.submit_pilot(
+                claim(native_id=native_id, quantity=quantity), str(DAY), gateway.fence
+            )
             request, reqid = sent[0]
             assert (
                 request["ExchangeID"],
@@ -260,8 +297,10 @@ def test_pinned_veighna_fak_uses_native_session_identity_and_one_lot(tmp_path):
                 request["OrderRef"],
             ) == ("DCE", "jm2701", "3")
             assert (
-                request["VolumeTotalOriginal"] == 1
+                request["VolumeTotalOriginal"] == quantity
                 and request["TimeCondition"] == THOST_FTDC_TC_IOC
+                and request["VolumeCondition"]
+                == (THOST_FTDC_VC_AV if quantity == 1 else THOST_FTDC_VC_CV)
             )
             td.onRspOrderInsert(request, {"ErrorID": 17}, reqid, True)
             assert events.get(timeout=2) == ("order_rejected", native_id, 17)
@@ -318,7 +357,12 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
     day = str(executions[0].bar.trading_day)
     contract = executions[0].bar.physical_contract
     identity = dict(
-        version=VERSION, run_id="shared", day=day, contract=contract, balance="100000"
+        version=VERSION,
+        run_id="shared",
+        day=day,
+        contract=contract,
+        balance="100000",
+        execution_profile=EXECUTION_PROFILE,
     )
     first = executions[0].bar.bar_end
     flat = sample(
@@ -356,12 +400,18 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
     with Ledger(path) as ledger:
         pilot = Pilot(ledger, identity)
         pilot.start(flat)
+        pilot.bind_volume(day, InstrumentVolume(4, 1000))
         payload, now = observation(0, ["sell"])
         pilot.observe(payload, flat, now)
-        assert pilot.prepare(flat, now)["strategy"] != HTDY  # SuBing completed first.
+        first_action = pilot.prepare(flat, now)
+        assert first_action["strategy"] != HTDY and first_action["quantity"] == 4
         # Force the other owner's opening through the same durable shared gate.
         action = pilot.prepare_htdy(flat, now)
-        assert action["kind"] == "OPEN" and action["side"] == "SHORT"
+        assert (
+            action["kind"] == "OPEN"
+            and action["side"] == "SHORT"
+            and action["quantity"] == 4
+        )
         action["native_id"] = f"{day}:DCE:1:2:31"
         pilot.claim_order(action, now)
         assert pilot.model.pending is None
@@ -378,8 +428,8 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
             contract=contract,
             direction="SHORT",
             offset="OPEN",
-            quantity=1,
-            filled=1,
+            quantity=4,
+            filled=4,
             price=action["price"],
             status="0",
             system_id="cabinet-31",
@@ -392,7 +442,7 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
             direction="SHORT",
             offset="OPEN",
             price="100",
-            quantity=1,
+            quantity=3,
             occurred_at=(first + timedelta(seconds=5)).isoformat(),
             fee=None,
         )
@@ -401,23 +451,26 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
             contract=contract,
             direction="SHORT",
             hedge_flag="1",
-            quantity=1,
+            quantity=4,
             frozen=0,
         )
         held = {
             **flat,
             "orders": [order],
-            "fills": [fill],
+            "fills": [fill, {**fill, "id": f"{day}:DCE:fill-32", "quantity": 1}],
             "positions": [position],
             "observed_at": (first + timedelta(seconds=6)).isoformat(),
         }
         assert pilot.cabinet(held)
         assert pilot.position_owner == HTDY and pilot.position_side == "SHORT"
+        assert pilot.position_quantity == 4
+        assert pilot.known_fills == {f"{day}:DCE:fill-31", f"{day}:DCE:fill-32"}
         assert pilot.model.side is None
         payload, now = observation(1, ["buy"])
         held["observed_at"] = (now - timedelta(seconds=1)).isoformat()
         pilot.observe(payload, held, now)
         closing = pilot.prepare(held, now)
+        assert closing["quantity"] == 4
         assert (closing["strategy"], closing["kind"], closing["side"]) == (
             HTDY,
             "CLOSE",
@@ -536,8 +589,125 @@ def test_startup_rejects_hole_inside_completed_grace_even_with_later_bar(monkeyp
         active=lambda now: True,
     )
     rows = {(second, "jm", "1m"): event}
-    monkeypatch.setattr(host, "preflight_prefix", lambda *args: rows)
+
+    def load_recovered(missing, now):
+        if missing:
+            assert missing == {(first, "jm", "1m")}
+            raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+
+    market.load_recovered_warmup = load_recovered
+    monkeypatch.setattr(host, "read_completed", lambda *args: (rows, "0-0"))
     with pytest.raises(PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"):
         host.verify_live_prefix(market)
     rows[first, "jm", "1m"] = SimpleNamespace(confirmed_at=first + timedelta(seconds=3))
     host.verify_live_prefix(market)
+
+
+def test_minimum_volume_uses_native_contract_limits_without_clamping():
+    assert InstrumentVolume(4, 200).quantity("OPEN", 0) == 4
+    assert InstrumentVolume(2, 200).quantity("CLOSE", 4) == 4
+    with pytest.raises(PilotError, match="SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN"):
+        InstrumentVolume(5, 200).quantity("CLOSE", 4)
+    with pytest.raises(PilotError, match="SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN"):
+        InstrumentVolume(0, 200)
+
+
+def test_atomic_multi_lot_reconciliation_retains_every_native_fill():
+    action = claim(quantity=4)
+    order = dict(
+        id=action["native_id"],
+        exchange="DCE",
+        contract=action["contract"],
+        direction="LONG",
+        offset="OPEN",
+        quantity=4,
+        filled=4,
+        price=action["price"],
+        status="0",
+        system_id="cabinet-101",
+    )
+    one = dict(
+        id=f"{DAY}:DCE:f1",
+        order_id=order["id"],
+        exchange="DCE",
+        contract=action["contract"],
+        direction="LONG",
+        offset="OPEN",
+        price="1232",
+        quantity=1,
+        occurred_at=NOW.isoformat(),
+        fee=None,
+    )
+    rest = {**one, "id": f"{DAY}:DCE:f2", "quantity": 3, "price": "1234"}
+    matched = reconcile(sample(orders=[order], fills=[rest, one]), action, {})
+    assert matched["quantity"] == 4
+    assert Decimal(matched["price"]) == Decimal("1233.5")
+    assert {row["id"] for row in matched["native_fills"]} == {one["id"], rest["id"]}
+    with pytest.raises(PilotError, match="SIMNOW_NATIVE_ATOMIC_SIZE_UNPROVEN"):
+        reconcile(
+            sample(orders=[{**order, "filled": 1, "status": "2"}], fills=[one]),
+            action,
+            {},
+        )
+
+
+@pytest.mark.parametrize(
+    "day_offset, dirty_cabinet", [(0, False), (0, True), (1, False)]
+)
+def test_adopt_empty_existing_book_preserves_baseline_and_settlement(
+    tmp_path, day_offset, dirty_cabinet
+):
+    from subing_simnow import Pilot, VERSION
+
+    original = dict(
+        version=VERSION,
+        run_id="shared",
+        day=str(DAY),
+        contract="JM2701",
+        balance="100000",
+        code="a" * 64,
+        account_key="c" * 64,
+    )
+    updated = {**original, "code": "b" * 64, "execution_profile": EXECUTION_PROFILE}
+    path = tmp_path / "book.sqlite3"
+    baseline = sample()
+    handoff_day = str(DAY + timedelta(days=day_offset))
+    previous = sample(
+        trading_day=handoff_day,
+        observed_at=(NOW + timedelta(days=day_offset, seconds=1)).isoformat(),
+    )
+    last = sample(
+        trading_day=handoff_day,
+        observed_at=(NOW + timedelta(days=day_offset, seconds=2)).isoformat(),
+    )
+    last["account"].update(deposits="0", withdrawals="0")
+    if dirty_cabinet:
+        last["positions"] = [dict(quantity=1, frozen=0)]
+    with Ledger(path, account_key=original["account_key"]) as ledger:
+        Pilot(ledger, original).start(baseline)
+        ledger.append("settlement_claim", {"day": str(DAY)})
+        ledger.publish(baseline, previous, last)
+        with pytest.raises(PilotError, match="SUBING_SIMNOW_RUN_IDENTITY_CHANGED"):
+            Pilot(ledger, updated)
+        pilot = Pilot(ledger, updated, adopt_empty_from=original["code"])
+        if dirty_cabinet:
+            with pytest.raises(PilotError, match="SUBING_SIMNOW_BASELINE_UNPROVEN"):
+                pilot.start(last)
+            assert [kind for kind, _ in ledger.events()] == [
+                "baseline",
+                "settlement_claim",
+            ]
+            return
+        pilot.start(last)
+        assert pilot.identity == updated
+        assert [kind for kind, _ in ledger.events()] == [
+            "baseline",
+            "settlement_claim",
+            "execution_revision",
+        ]
+    with Ledger(path, account_key=original["account_key"]) as ledger:
+        pilot = Pilot(ledger, updated)
+        assert pilot.baseline == baseline and pilot.settlement_attempts == {str(DAY)}
+        assert handoff_day in pilot.day_equity
+        assert pilot.activation_after == datetime.fromisoformat(last["observed_at"])
+        assert list(ledger.samples()) == [baseline, previous, last]

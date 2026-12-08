@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
 from app.runtime_handover import runtime_directory
 from app.subing_portfolio_journal import source_hashes
-from app.subing_portfolio_worker import preflight_prefix
+from app.subing_portfolio_worker import read_completed
 from app.simulation_center.config import read_config
 from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
 from guiyi_quant.simnow_execution.credentials import CredentialError
@@ -35,7 +35,16 @@ from simulation_observer import (
     build_gateway,
     claim_workdir,
 )
-from subing_simnow import Ledger, MAX_AGE, Pilot, PilotError, VERSION, verify_baseline
+from subing_simnow import (
+    EXECUTION_PROFILE,
+    InstrumentVolume,
+    Ledger,
+    MAX_AGE,
+    Pilot,
+    PilotError,
+    VERSION,
+    verify_baseline,
+)
 from subing_simnow_market import MarketDay
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -174,12 +183,12 @@ class Cabinet:
                             == self.pilot.identity["contract"]
                             and row["ExchangeID"] == "DCE"
                             and row["IsTrading"] == 1
-                            and row["MinLimitOrderVolume"] == 1
-                            and row["MaxLimitOrderVolume"] >= 1
                             and row["VolumeMultiple"] > 0
                             and Decimal(str(row["PriceTick"])) > 0
                         ):
-                            return row
+                            return row, InstrumentVolume(
+                                row["MinLimitOrderVolume"], row["MaxLimitOrderVolume"]
+                            )
                         break
                 case ("response_error", reqid, _, _) if reqid == request:
                     break
@@ -259,16 +268,21 @@ def run_session(
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
         return
     pilot.start(second)
+    market.require_recovery_before(pilot.activation_after)
     pilot.begin_market_day(market, second)
     if not pilot.cabinet(second):
         raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
     if pilot.finished_day == str(market.day):
         raise PilotError("SUBING_SIMNOW_TRADING_DAY_ALREADY_CLOSED")
+    instrument, volume = cabinet.instrument()
+    cabinet.gateway.bind_pilot_volume(str(market.day), volume)
+    pilot.bind_volume(market.day, volume)
     cabinet.settle()
-    instrument = cabinet.instrument()
-    after = datetime.fromisoformat(pilot.baseline["observed_at"])
+    after = pilot.activation_after
     if pilot.latest:
         after = max(after, datetime.fromisoformat(pilot.latest["technical"]["at"]))
+    else:
+        after = max(after, datetime.now(UTC))
     print(f"SUBING_SIMNOW_EXECUTION_STARTED {market.contract}", flush=True)
     while not cabinet.stop.is_set():
         try:
@@ -365,7 +379,7 @@ def run_session(
 
 def verify_live_prefix(market):
     now = datetime.now(UTC)
-    rows = preflight_prefix(market.stream, market.day, market.contexts, now)
+    rows, _ = read_completed(market.stream, market.day, market.contexts, "0-0")
     due = now - LIVE_FINALIZATION_DELAY
     expected = {
         (end, "jm", frequency)
@@ -373,8 +387,12 @@ def verify_live_prefix(market):
         for end in endpoints
         if end <= due
     }
-    if expected - rows.keys():
-        raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+    if any(
+        at <= now and event.confirmed_at > now for (at, _, _), event in rows.items()
+    ):
+        raise PilotError("PORTFOLIO_OBSERVATION_FROM_FUTURE")
+    missing = expected - rows.keys()
+    market.load_recovered_warmup(missing, now)
     last = max(
         (
             at
@@ -387,6 +405,15 @@ def verify_live_prefix(market):
         raise PilotError("SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE")
     if market.active(now) and now - last > timedelta(minutes=2):
         raise PilotError("SIMNOW_SHARED_COMPLETED_MINUTE_STALE")
+    if missing:
+        print(
+            "SIMNOW_SHARED_RECOVERED_WARMUP "
+            + ", ".join(
+                f"{frequency}@{end.isoformat()}"
+                for end, _, frequency in sorted(missing)
+            ),
+            flush=True,
+        )
     print(f"SIMNOW_SHARED_COMPLETED_MINUTE {last.isoformat()}", flush=True)
 
 
@@ -448,6 +475,10 @@ def main():
     parser.add_argument("--account-config", type=Path)
     parser.add_argument("--workdir", type=Path)
     parser.add_argument(
+        "--adopt-empty-run-from",
+        help="original code digest for the existing SimNow ledger before its first order",
+    )
+    parser.add_argument(
         "--facts-registry",
         type=Path,
         default=runtime_directory() / "subing-paper" / "facts",
@@ -459,6 +490,8 @@ def main():
         help="read-only pre-open watch, then start only with complete input",
     )
     args = parser.parse_args()
+    if args.adopt_empty_run_from and not args.run:
+        parser.error("--adopt-empty-run-from requires --run")
     if not args.market_check and (
         args.expected_balance is None
         or not args.expected_balance.is_finite()
@@ -501,7 +534,7 @@ def main():
             market.context["first_open"]
         ) <= datetime.now(UTC) < datetime.fromisoformat(market.context["day_end"]):
             raise PilotError("SUBING_SIMNOW_MARKET_DAY_NOT_CURRENT")
-        if args.run:
+        if args.run and not args.wait_market_until:
             verify_live_prefix(market)
         if version("vnpy") != "4.4.0" or version("vnpy-ctp") != "6.7.7.2":
             raise PilotError("SUBING_SIMNOW_NATIVE_SDK_UNPROVEN")
@@ -539,6 +572,7 @@ def main():
             contract=market.contract,
             code=_digest(code),
             balance=format(args.expected_balance.normalize(), "f"),
+            execution_profile=EXECUTION_PROFILE,
         )
         with (
             global_account_lock(config.account_id),
@@ -548,7 +582,11 @@ def main():
                 account_key=identity["account_key"],
             ) as ledger,
         ):
-            pilot = Pilot(ledger, identity) if args.run else None
+            pilot = (
+                Pilot(ledger, identity, adopt_empty_from=args.adopt_empty_run_from)
+                if args.run
+                else None
+            )
             print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
             engine, gateway = build_gateway(
                 messages,
