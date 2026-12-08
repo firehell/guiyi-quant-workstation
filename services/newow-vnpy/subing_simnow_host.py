@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
 from app.runtime_handover import runtime_directory
 from app.subing_portfolio_journal import source_hashes
 from app.subing_portfolio_worker import preflight_prefix
@@ -365,6 +366,15 @@ def run_session(
 def verify_live_prefix(market):
     now = datetime.now(UTC)
     rows = preflight_prefix(market.stream, market.day, market.contexts, now)
+    due = now - LIVE_FINALIZATION_DELAY
+    expected = {
+        (end, "jm", frequency)
+        for frequency, endpoints in market.ends.items()
+        for end in endpoints
+        if end <= due
+    }
+    if expected - rows.keys():
+        raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
     last = max(
         (
             at
@@ -398,6 +408,7 @@ def wait_for_market(day, deadline):
                 "PORTFOLIO_OWNER_MAPPING_MISSING",
                 "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE",
                 "SIMNOW_SHARED_WAITING_FOR_OPEN",
+                "SIMNOW_SHARED_COMPLETED_PREFIX_PENDING",
                 "SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE",
                 "SIMNOW_SHARED_COMPLETED_MINUTE_STALE",
             }:

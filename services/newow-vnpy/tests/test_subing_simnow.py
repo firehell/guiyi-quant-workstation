@@ -517,3 +517,27 @@ def test_preopen_watch_waits_for_formal_input_but_propagates_fatal_failure(monke
     with pytest.raises(PilotError, match="SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN"):
         host.wait_for_market(DAY, expiry)
     assert checked[-1] == "closed"
+
+
+def test_startup_rejects_hole_inside_completed_grace_even_with_later_bar(monkeypatch):
+    from types import SimpleNamespace
+
+    import subing_simnow_host as host
+
+    now = datetime.now(UTC)
+    first = now - timedelta(seconds=85)
+    second = now - timedelta(seconds=25)
+    event = SimpleNamespace(confirmed_at=second + timedelta(seconds=3))
+    market = SimpleNamespace(
+        day=DAY,
+        contexts={},
+        stream=object(),
+        ends={"1m": {first, second}},
+        active=lambda now: True,
+    )
+    rows = {(second, "jm", "1m"): event}
+    monkeypatch.setattr(host, "preflight_prefix", lambda *args: rows)
+    with pytest.raises(PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"):
+        host.verify_live_prefix(market)
+    rows[first, "jm", "1m"] = SimpleNamespace(confirmed_at=first + timedelta(seconds=3))
+    host.verify_live_prefix(market)
