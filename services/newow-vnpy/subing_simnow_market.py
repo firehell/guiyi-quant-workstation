@@ -110,6 +110,8 @@ class MarketDay:
             self.minutes = sorted(self.ends["1m"])
             self.resources = resources.pop_all()
         self.rows, self.cursor = {}, "0-0"
+        self.recovered_warmup = {}
+        self.recovery_through = None
         self.index = 0
         self.facts = None
 
@@ -121,6 +123,92 @@ class MarketDay:
             stamp(start) <= now < stamp(end) for start, end in self.context["sessions"]
         )
 
+    def reader(self, db):
+        return MarketReadService(
+            market_data=MarketDataService(
+                MarketCatalog(db, self.root), CanonicalMonthlyStore(self.root)
+            ),
+            phase_resolver=MarketPhaseResolver(db),
+            operational_products=self.operational_products,
+            live_store=RedisLiveStore(self.stream.redis),
+        )
+
+    def load_recovered_warmup(self, missing, now):
+        self.recovered_warmup = {}
+        self.recovery_through = None
+        if not missing:
+            return
+        store = RedisLiveStore(self.stream.redis)
+        try:
+            state = store.recovery_state(self.day, PRODUCT, self.contract)
+            if (
+                state is None
+                or not max(at for at, _, _ in missing) <= state.recovered_through <= now
+            ):
+                raise ValueError
+            recovered = {}
+            with (
+                Session(self.sql, autoflush=False) as db,
+                readonly_transaction(db, timeout_seconds=5),
+            ):
+                reader = self.reader(db)
+                for frequency, scheduled in self.ends.items():
+                    gaps = {at for at, _, period in missing if period == frequency}
+                    if not gaps:
+                        continue
+                    first, end = min(gaps), max(gaps)
+                    limit = sum(first <= at <= end for at in scheduled)
+                    window = reader.bars_until(
+                        SeriesPageQuery(
+                            SeriesKind.ACTUAL_DOMINANT, PRODUCT, BarFrequency(frequency)
+                        ),
+                        trading_day=self.day,
+                        end=end,
+                        limit=limit,
+                    )
+                    if (
+                        window.contract != self.contract
+                        or window.trading_day != self.day
+                        or window.recovery_state != state
+                        or window.cutoff != end
+                    ):
+                        raise ValueError
+                    live = {
+                        item.bar.bar_end: item.bar
+                        for item in store.bar_observations(
+                            self.day,
+                            PRODUCT,
+                            frequency,
+                            first,
+                            end,
+                            inclusive_after=True,
+                            expected_contract=self.contract,
+                        )
+                    }
+                    for bar, owner in zip(
+                        window.bars, window.bar_contracts, strict=True
+                    ):
+                        if (
+                            bar.bar_end in gaps
+                            and bar.trading_day == self.day
+                            and owner == self.contract
+                            and live.get(bar.bar_end) == bar
+                        ):
+                            recovered[bar.bar_end, PRODUCT, frequency] = bar
+            if (
+                recovered.keys() != missing
+                or store.recovery_state(self.day, PRODUCT, self.contract) != state
+            ):
+                raise ValueError
+        except (MarketReadWindowError, ValueError, RedisError):
+            raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING") from None
+        self.recovered_warmup = recovered
+        self.recovery_through = state.recovered_through
+
+    def require_recovery_before(self, activation):
+        if self.recovery_through is not None and self.recovery_through > activation:
+            raise PilotError("SIMNOW_SHARED_RECOVERY_AFTER_ACTIVATION")
+
     def htdy_signal(self, end, original):
         """Evaluate the official H1 window at its indexed Tick original."""
         try:
@@ -128,15 +216,7 @@ class MarketDay:
                 Session(self.sql, autoflush=False) as db,
                 readonly_transaction(db, timeout_seconds=5),
             ):
-                market = MarketDataService(
-                    MarketCatalog(db, self.root), CanonicalMonthlyStore(self.root)
-                )
-                reader = MarketReadService(
-                    market_data=market,
-                    phase_resolver=MarketPhaseResolver(db),
-                    operational_products=self.operational_products,
-                    live_store=RedisLiveStore(self.stream.redis),
-                )
+                reader = self.reader(db)
                 window = reader.bars_until(
                     self.htdy_identity,
                     trading_day=self.day,
@@ -202,13 +282,34 @@ class MarketDay:
                 for frequency in self.ends
                 if end in self.ends[frequency]
             ]
-            if any(key not in self.rows for key in keys):
+            if not all(
+                key in self.rows or (end <= after and key in self.recovered_warmup)
+                for key in keys
+            ):
                 if now - end > timedelta(minutes=2):
                     raise PilotError("SUBING_SIMNOW_COMPLETED_GAP")
                 return
-            signal_known_at = max(self.rows[key].confirmed_at for key in keys)
-            if signal_known_at > now:
+            if any(
+                self.rows[key].confirmed_at > now for key in keys if key in self.rows
+            ):
                 raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
+            if end <= after:
+                for key in keys:
+                    event = self.rows.pop(key, None)
+                    recovered = self.recovered_warmup.get(key)
+                    if (
+                        event is not None
+                        and recovered is not None
+                        and decode_bar(event.data) != recovered
+                    ):
+                        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                    if key[-1] != "1m":
+                        self.factor.step(
+                            key[-1], decode_bar(event.data) if event else recovered
+                        )
+                self.index += 1
+                continue
+            signal_known_at = max(self.rows[key].confirmed_at for key in keys)
             if end > after and self.facts is None:
                 if capture:
                     refresh_facts(registry, self.day, self.contexts, now)
@@ -227,8 +328,6 @@ class MarketDay:
                 if frequency != "1m":
                     self.factor.step(frequency, item)
             self.index += 1
-            if end <= after:
-                continue
             local = end.astimezone(SH)
             technical = self.factor.observation(
                 item,

@@ -10,7 +10,11 @@ from sqlalchemy.engine import make_url
 
 from app.htdy_execution import htdy_window_digest
 from app.market_data.domain import BarFrequency, CanonicalBar, SeriesKind
-from app.market_data.live_market import LiveRecoveryState, _bar_payload
+from app.market_data.live_market import (
+    LiveBarObservation,
+    LiveRecoveryState,
+    _bar_payload,
+)
 from app.market_data.market_foundation_scope import formal_tick_fingerprint
 from app.market_data.market_read_service import MarketReadWindow, MarketReadWindowError
 from app.market_data.observation_stream import ObservationEnvelope
@@ -254,6 +258,84 @@ def test_pre_activation_hourly_original_only_primes(scenario, h1_reader):
     assert following["htdy"] is None
     assert stepped == [("60m", END), ("30m", END)]
     assert h1_reader.reads == []
+
+
+def test_recovered_prefix_only_primes_then_fresh_original_can_trade(
+    scenario, monkeypatch
+):
+    day, redis, stepped = scenario
+    recovered_at = END + timedelta(seconds=9)
+    state = LiveRecoveryState(1, recovered_at)
+    monkeypatch.setattr(market.RedisLiveStore, "recovery_state", lambda *args: state)
+    monkeypatch.setattr(
+        market.RedisLiveStore,
+        "bar_observations",
+        lambda *args, **kw: (LiveBarObservation(candle(END), "JM2701"),),
+    )
+    redis.originals = [
+        event
+        for event in redis.originals
+        if event.channel.endswith(":30m") or event.data["bar_end"] != END.isoformat()
+    ]
+    keys = {(END, "jm", "1m"), (END, "jm", "60m")}
+
+    def window_read(self, identity, *, trading_day, end, limit):
+        assert limit == 1 and end == END and trading_day == DAY
+        return MarketReadWindow(
+            "jm",
+            "actual_dominant",
+            identity.frequency.value,
+            DAY,
+            "JM2701",
+            END,
+            (candle(END),),
+            ("JM2701",),
+            recovery_state=state,
+        )
+
+    monkeypatch.setattr(market.MarketReadService, "bars_until", window_read)
+    day.load_recovered_warmup(keys, recovered_at)
+    assert day.recovered_warmup.keys() == keys
+    with pytest.raises(
+        market.PilotError, match="SIMNOW_SHARED_RECOVERY_AFTER_ACTIVATION"
+    ):
+        day.require_recovery_before(END)
+    day.require_recovery_before(recovered_at)
+    (following,) = day.poll(NEXT + timedelta(seconds=4), recovered_at, None)
+    assert following["originals"] == {"1m": redis.originals[-1].observation_id}
+    assert following["htdy"] is None
+    assert stepped == [("60m", END), ("30m", END)]
+
+    monkeypatch.setattr(
+        market.RedisLiveStore, "bar_observations", lambda *args, **kw: ()
+    )
+    with pytest.raises(
+        market.PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"
+    ):
+        day.load_recovered_warmup(keys, recovered_at)
+
+    def unavailable(*args, **kwargs):
+        raise MarketReadWindowError("MARKET_READ_WINDOW_INCOMPLETE")
+
+    monkeypatch.setattr(market.MarketReadService, "bars_until", unavailable)
+    with pytest.raises(
+        market.PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"
+    ):
+        day.load_recovered_warmup(keys, recovered_at)
+    assert day.recovered_warmup == {}
+
+
+def test_recovered_warmup_cannot_satisfy_missing_execution_endpoint(scenario):
+    day, redis, stepped = scenario
+    redis.originals = [
+        event
+        for event in redis.originals
+        if event.data["bar_end"] != END.isoformat() or not event.channel.endswith(":1m")
+    ]
+    day.recovered_warmup[(END, "jm", "1m")] = candle(END)
+    with pytest.raises(market.PilotError, match="SUBING_SIMNOW_COMPLETED_GAP"):
+        list(day.poll(END + timedelta(minutes=3), START, None))
+    assert stepped == [] and day.index == 0
 
 
 def test_stale_post_activation_original_is_still_evaluated_for_exit(

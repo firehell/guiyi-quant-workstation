@@ -589,7 +589,14 @@ def test_startup_rejects_hole_inside_completed_grace_even_with_later_bar(monkeyp
         active=lambda now: True,
     )
     rows = {(second, "jm", "1m"): event}
-    monkeypatch.setattr(host, "preflight_prefix", lambda *args: rows)
+
+    def load_recovered(missing, now):
+        if missing:
+            assert missing == {(first, "jm", "1m")}
+            raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+
+    market.load_recovered_warmup = load_recovered
+    monkeypatch.setattr(host, "read_completed", lambda *args: (rows, "0-0"))
     with pytest.raises(PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"):
         host.verify_live_prefix(market)
     rows[first, "jm", "1m"] = SimpleNamespace(confirmed_at=first + timedelta(seconds=3))

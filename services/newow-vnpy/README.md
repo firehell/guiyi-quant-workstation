@@ -115,6 +115,8 @@ export PYTHONPATH="$PWD/services/newow-vnpy:$PWD/services/quant-api:$PWD/package
 
 `--verify-reset` 登录并写入本地核验快照，连接退出前无结算确认、报单或撤单。
 `--run` 先校验已到期正式完成原件，建立账户基线后才处理启用后的新信号。
+盘中接续时，启用前已提交到正式 Live 的修复分钟线可以补齐预热。缺口必须通过统一行情读取核对当日实月、端点和恢复水位。
+恢复线只参与预热。启用后的策略决策仍要求对应周期的正式 Tick 完成原件。
 盘前可附 `--wait-market-until` 指定带时区的截止时间。等待期间仅查询正式行情，行情通过后才连接柜台。
 缺当天执行参数时，`--capture-facts` 复用现有有界采集器和原登记目录。
 核对到委托终态及已关联成交时，宿主输出 `SIMNOW_ORDER_RECONCILED`，带策略、委托、成交和持仓。

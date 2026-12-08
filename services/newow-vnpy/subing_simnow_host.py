@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
 from app.runtime_handover import runtime_directory
 from app.subing_portfolio_journal import source_hashes
-from app.subing_portfolio_worker import preflight_prefix
+from app.subing_portfolio_worker import read_completed
 from app.simulation_center.config import read_config
 from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
 from guiyi_quant.simnow_execution.credentials import CredentialError
@@ -268,6 +268,7 @@ def run_session(
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
         return
     pilot.start(second)
+    market.require_recovery_before(pilot.activation_after)
     pilot.begin_market_day(market, second)
     if not pilot.cabinet(second):
         raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
@@ -378,7 +379,7 @@ def run_session(
 
 def verify_live_prefix(market):
     now = datetime.now(UTC)
-    rows = preflight_prefix(market.stream, market.day, market.contexts, now)
+    rows, _ = read_completed(market.stream, market.day, market.contexts, "0-0")
     due = now - LIVE_FINALIZATION_DELAY
     expected = {
         (end, "jm", frequency)
@@ -386,8 +387,12 @@ def verify_live_prefix(market):
         for end in endpoints
         if end <= due
     }
-    if expected - rows.keys():
-        raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+    if any(
+        at <= now and event.confirmed_at > now for (at, _, _), event in rows.items()
+    ):
+        raise PilotError("PORTFOLIO_OBSERVATION_FROM_FUTURE")
+    missing = expected - rows.keys()
+    market.load_recovered_warmup(missing, now)
     last = max(
         (
             at
@@ -400,6 +405,15 @@ def verify_live_prefix(market):
         raise PilotError("SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE")
     if market.active(now) and now - last > timedelta(minutes=2):
         raise PilotError("SIMNOW_SHARED_COMPLETED_MINUTE_STALE")
+    if missing:
+        print(
+            "SIMNOW_SHARED_RECOVERED_WARMUP "
+            + ", ".join(
+                f"{frequency}@{end.isoformat()}"
+                for end, _, frequency in sorted(missing)
+            ),
+            flush=True,
+        )
     print(f"SIMNOW_SHARED_COMPLETED_MINUTE {last.isoformat()}", flush=True)
 
 
@@ -520,7 +534,7 @@ def main():
             market.context["first_open"]
         ) <= datetime.now(UTC) < datetime.fromisoformat(market.context["day_end"]):
             raise PilotError("SUBING_SIMNOW_MARKET_DAY_NOT_CURRENT")
-        if args.run:
+        if args.run and not args.wait_market_until:
             verify_live_prefix(market)
         if version("vnpy") != "4.4.0" or version("vnpy-ctp") != "6.7.7.2":
             raise PilotError("SUBING_SIMNOW_NATIVE_SDK_UNPROVEN")
