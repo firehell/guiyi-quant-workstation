@@ -1,0 +1,45 @@
+[project]
+name = "guiyi-market-runtime"
+version = "0.1.0"
+description = "Locked environment for the Guiyi Market Foundation services"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic==1.18.4",
+    "fastapi==0.138.0",
+    "guiyi-quant-core @ https://github.com/firehell/guiyi-quant-workstation/releases/download/quant-core/v0.4.5/guiyi_quant_core-0.4.5-py3-none-any.whl#sha256=78c3e2077039381554cb7ff20201348a2fd0d720a624e37dc75c90df99b20a3d",
+    "pandas==3.0.3",
+    "psycopg[binary]==3.3.4",
+    "pyarrow==24.0.0",
+    "pydantic==2.13.4",
+    "python-dotenv==1.2.2",
+    "redis==8.0.0",
+    "rqdatac==3.5.6.1",
+    "sqlalchemy==2.0.51",
+    "websockets==16.0",
+]
+
+[tool.uv]
+package = false
+# Keep the shared runtime packages on the tested API baseline during adoption.
+constraint-dependencies = [
+    "annotated-doc==0.0.4",
+    "annotated-types==0.7.0",
+    "anyio==4.14.0",
+    "brotli==1.2.0",
+    "greenlet==3.5.2",
+    "idna==3.18",
+    "mako==1.3.12",
+    "markupsafe==3.0.3",
+    "msgpack==1.2.1",
+    "numpy==2.5.0",
+    "orjson==3.11.9",
+    "python-dateutil==2.9.0.post0",
+    "python-rapidjson==1.23",
+    "starlette==1.3.1",
+    "typing-extensions==4.15.0",
+    "typing-inspection==0.4.2",
+    "tzdata==2026.2",
+    "zstandard==0.25.0",
+]
+# RQData's wheel metadata still caps pandas below its supported version.
+override-dependencies = ["pandas==3.0.3"]
