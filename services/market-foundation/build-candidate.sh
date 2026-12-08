@@ -30,4 +30,6 @@ wheel_root="$venv/market-artifacts"
 core_requirement="$("${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" core "$1")"
 "${build_env[@]}" "$uv_bin" --no-config pip install --python "$venv/bin/python" --no-deps --only-binary vnpy --link-mode copy \
     --require-hashes -r "$project/headless-requirements.txt" -r - <<< "$core_requirement"
-"${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" smoke "$1"
+proof="$("${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" smoke "$1")"
+printf '%s\n' "$proof" > "$wheel_root/build.json"
+printf '%s\n' "$proof"

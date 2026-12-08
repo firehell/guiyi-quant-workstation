@@ -4,6 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
+interface ProgressStage {
+  status: 'verified' | 'scope_verified' | 'unknown' | 'missing'
+  at: string | null
+  reason: string | null
+}
+
 interface Coverage {
   contract: string
   end: string
@@ -16,7 +22,22 @@ interface Coverage {
   hour_observations?: {capture_id: string; comparison_id: string | null; observed_at: string; status: string; captured_sha256: string;
     source_revision: string | null; differences: Record<string, {observed: string; canonical: string}>}[]
   window_input_sha256: string
+  progress?: {
+    endpoint: string
+    source: ProgressStage
+    received: ProgressStage
+    completed: ProgressStage
+    archive: ProgressStage
+    canonical: ProgressStage
+    consumers: {consumer: string; status: 'reached' | 'behind' | 'unknown'}[] | null
+  }
 }
+const stageLabels = {
+  source: '供应商行情证据', received: '采集写入', completed: '分钟确认',
+  archive: '当日归档', canonical: '历史端点读回',
+} as const
+const stageStatus = { verified: '已核验', scope_verified: '已核验当日归档范围', unknown: '缺少证据', missing: '缺失端点' }
+const cursorStatus = { reached: '游标已到达', behind: '游标尚未到达', unknown: '游标待核验' }
 const props = defineProps<{ refreshRevision?: number }>()
 const route = useRoute()
 const router = useRouter()
@@ -63,7 +84,7 @@ watch([windowKey, () => route.hash, () => route.query.frequency, () => props.ref
   busy.value = true
   try {
     const response = await request.get<unknown, Coverage>('/market/contract-hour-coverage', {
-      params: { ...window, observed_at: window.observed_at || undefined }, signal: controller.signal,
+      params: { ...window, observed_at: window.observed_at || undefined, include_progress: true }, signal: controller.signal,
     })
     if (!controller.signal.aborted) result.value = response
   } catch (error) {
@@ -96,6 +117,22 @@ watch([windowKey, () => route.hash, () => route.query.frequency, () => props.ref
       <p>{{ result.contract }} · {{ formatBeijingInstant(result.end) }} · Canonical 1m
         · 已核验 {{ result.verified.length }} / {{ result.expected.length }}
         <span v-if="result.first_missing"> · 首缺 {{ formatBeijingInstant(result.first_missing) }}</span></p>
+      <details v-if="result.progress">
+        <summary>{{ formatBeijingInstant(result.progress.endpoint) }} 分钟端点处理进度</summary>
+        <dl>
+          <template v-for="(label, stage) in stageLabels" :key="stage">
+            <dt>{{ label }}</dt>
+            <dd>{{ stageStatus[result.progress[stage].status] }}
+              <span v-if="result.progress[stage].at"> · {{ formatBeijingInstant(result.progress[stage].at!) }}</span>
+              <code v-if="result.progress[stage].reason">{{ result.progress[stage].reason }}</code>
+            </dd>
+          </template>
+        </dl>
+        <p v-if="result.progress.consumers === null">消费游标待核验</p>
+        <ul v-else>
+          <li v-for="row in result.progress.consumers" :key="row.consumer">{{ row.consumer }} · {{ cursorStatus[row.status] }}</li>
+        </ul>
+      </details>
       <details><summary>分钟端点及窗口输入指纹</summary>
         <ul><li v-for="point in result.expected" :key="point">{{ formatBeijingInstant(point) }} · {{ !result.partition_available ? '缺分区' : result.missing.includes(point) ? '缺失' : '已核验' }}</li></ul>
         <code>{{ result.window_input_sha256 }}</code>

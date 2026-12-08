@@ -27,6 +27,8 @@ fi
 RUNTIME_DIR="${GUIYI_RUNTIME_DIR:-$HOME/Library/Application Support/GuiyiQuant}"
 RUNTIME_ENV="${GUIYI_RUNTIME_ENV:-$RUNTIME_DIR/project.env}"
 PYTHON_BIN="$PROJECT_ROOT/services/quant-api/.venv/bin/python"
+MARKET_PYTHON="$PROJECT_ROOT/services/market-foundation/.venv/bin/python"
+MARKET_LAUNCHER="$PROJECT_ROOT/services/market-foundation/launch.py"
 AUTHORITY_HOME="$HOME"
 EXPECTED_AFTER_MARKET_STATUS_SHA256="${GUIYI_EXPECTED_AFTER_MARKET_STATUS_SHA256:-}"
 
@@ -135,11 +137,16 @@ case "$SERVICE" in
     exec "$PYTHON_BIN" -m app.runtime_cohort resolve-restored "$@"
     ;;
   handover-candidate)
+    case "${2:?}" in
+      market-feed|live)
+        exec "$MARKET_PYTHON" -IB "$MARKET_LAUNCHER" app.runtime_deployment candidate "$2" "${3:?}" "${4:?}"
+        ;;
+    esac
     exec "$PYTHON_BIN" -m app.runtime_deployment candidate "${2:?}" "${3:?}" "${4:?}"
     ;;
-  market-feed)
-    [[ -x "$PYTHON_BIN" ]] || exit 78
-    exec "$PYTHON_BIN" -m app.runtime_entry market-feed
+  market-feed|live|after-market|late-provider-recovery|weekly-audit|weekly-audit-scheduled)
+    [[ -x "$MARKET_PYTHON" ]] || exit 78
+    exec "$MARKET_PYTHON" -IB "$MARKET_LAUNCHER" app.runtime_entry "$SERVICE"
     ;;
   api)
     [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable: %s\n' "$PYTHON_BIN" >&2; exit 78; }
@@ -150,10 +157,6 @@ case "$SERVICE" in
     fi
     exec "$PYTHON_BIN" -m uvicorn app.main:app --app-dir "$PROJECT_ROOT/services/quant-api" --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
     ;;
-  live)
-    [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable: %s\n' "$PYTHON_BIN" >&2; exit 78; }
-    exec "$PYTHON_BIN" -m app.runtime_entry live
-    ;;
   home-projection)
     [[ -x "$PYTHON_BIN" ]] || exit 78
     exec "$PYTHON_BIN" -m app.runtime_entry home-projection
@@ -161,22 +164,6 @@ case "$SERVICE" in
   reference-worker)
     [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable\n' >&2; exit 78; }
     exec "$PYTHON_BIN" -m app.reference_trading.worker_entry
-    ;;
-  after-market)
-    [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable: %s\n' "$PYTHON_BIN" >&2; exit 78; }
-    exec "$PYTHON_BIN" -m app.runtime_entry after-market
-    ;;
-  late-provider-recovery)
-    [[ -x "$PYTHON_BIN" ]] || exit 78
-    exec "$PYTHON_BIN" -m app.runtime_entry late-provider-recovery
-    ;;
-  weekly-audit)
-    [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable\n' >&2; exit 78; }
-    exec "$PYTHON_BIN" -m app.runtime_entry weekly-audit
-    ;;
-  weekly-audit-scheduled)
-    [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable\n' >&2; exit 78; }
-    exec "$PYTHON_BIN" -m app.runtime_entry weekly-audit-scheduled
     ;;
   web)
     [[ -f "$PROJECT_ROOT/apps/quant-web/dist/index.html" ]] || { printf '[run-local-service] frontend dist missing; run pnpm --dir apps/quant-web build\n' >&2; exit 2; }

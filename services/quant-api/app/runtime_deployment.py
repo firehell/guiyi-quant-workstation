@@ -25,6 +25,7 @@ from uuid import uuid4
 from app.runtime_optional_service import OptionalServiceError
 from app.runtime_bindings import (BindingRegistry, ServiceBinding,
     bindings_sha256, build_release_plan, read_bindings, resolve_service_binding, write_bindings)
+from app.runtime_market_environment import uses_market_environment, verify_market_environments
 from app.runtime_handover import (_read, _write, runtime_directory,
     request_drain, cancel_drain, read_service_state, owner_lock_available, deployment_lock)
 
@@ -674,6 +675,10 @@ def apply_plan(payload):
                                commit=identity['commit'], registry_sha256=bindings_sha256())
     if fresh != payload or fresh['status'] != 'ready':
         raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
+    try:
+        verify_market_environments(ServiceBinding(**data) for data in fresh["candidate_bindings"].values())
+    except ValueError as exc:
+        raise DeploymentError(str(exc)) from None
     for service in fresh['completed_ports']:
         binding = registry.services[service]
         state = read_service_state(service)
@@ -690,6 +695,16 @@ def apply_plan(payload):
     from app.runtime_scheduled import SCHEDULED
     if set(affected) - (CONTINUOUS | SCHEDULED):
         raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
+    live_candidate = fresh["candidate_bindings"].get("live")
+    check_preparation = live_candidate and live_candidate["enabled"] and uses_market_environment(
+        Path(live_candidate["root"]), "live",
+    )
+    if check_preparation:
+        from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+        try:
+            preparation_handoff_digest()
+        except ValueError as exc:
+            raise DeploymentError(str(exc)) from None
     from app.services.deployment_identity import deployment_identity_health
     authority = registry.services.get('api') or next(iter(registry.services.values()))
     identity_rows = deployment_identity_health(root=Path(authority.root), commit=authority.commit).get('services', {})
@@ -710,6 +725,8 @@ def apply_plan(payload):
             latest = read_bindings()
             if latest is None or latest != registry or latest.services[service] != expected:
                 raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
+            if service == "live" and check_preparation:
+                preparation_handoff_digest()
             next_binding = backend.candidates[service] if service in CONTINUOUS else proposed
             registry = BindingRegistry(1, {**registry.services, service: next_binding})
             write_bindings(registry, expected_sha256=current)

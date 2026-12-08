@@ -12,6 +12,7 @@ from app.market_data.domain import BarFrequency, DatasetKey, DatasetKind
 from app.market_data.market_archive import formal_archive_root, retained_cleanup_receipt
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.session_clock import SHANGHAI
+from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES
 
 from .contracts import eligibility
 from .errors import BacktestError
@@ -67,8 +68,7 @@ def _profile(*, apply: bool) -> tuple[Settings, str]:
         local = Path(__file__).resolve().parents[1]
         # The existing API and worker must participate before a writer can be enabled.
         if not all((installed / name).is_file() and (installed / name).read_bytes() == (local / name).read_bytes()
-                   for name in ("api/backtest_center.py", "backtest_center/plus_bundle_access.py",
-                                "backtest_center/worker.py", "backtest_center/store.py")):
+                   for name in PLUS_BUNDLE_PEER_FILES):
             raise BacktestError("PLUS_BUNDLE_API_LOCK_UNAVAILABLE")
         try:
             store = _formal_backtest_path(api, for_bundle_update=True)

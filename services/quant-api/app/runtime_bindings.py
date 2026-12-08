@@ -18,7 +18,7 @@ from typing import Any
 from app.market_release_identity import (
     MARKET_SERVICES, MARKET_VERSION_PATH, declared_market_release_tag, market_release_version, valid_release_tag,
 )
-from app.runtime_contracts import SERVICES
+from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES, SERVICES
 
 CONTRACTS = frozenset({"db", "live", "input", "formula", "reference", "launcher"})
 _HISTORY_CAPABILITY = object()
@@ -307,6 +307,12 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
 BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
+MARKET_ENVIRONMENT_INPUTS = frozenset({
+    "services/market-foundation/pyproject.toml",
+    "services/market-foundation/uv.lock",
+    "services/market-foundation/headless-requirements.txt",
+    "services/market-foundation/core-wheel.sha256",
+})
 OFFLINE_RESEARCH = frozenset({
     "scripts/research/subing-replay.sh",
     "scripts/research/subing_exit_comparison.py",
@@ -327,6 +333,8 @@ def _owners(path: str) -> frozenset[str]:
         return frozenset()
     if path in MARKET_PRIVATE_OWNERS:
         return frozenset({MARKET_PRIVATE_OWNERS[path]})
+    if path in MARKET_ENVIRONMENT_INPUTS:
+        return MARKET_SERVICES
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
@@ -361,6 +369,11 @@ def contract_fingerprints(root: Path) -> dict[str, str]:
         "reference": ("services/quant-api/app/reference_trading/",),
         "launcher": ("services/quant-api/app/runtime_identity.py", "services/quant-api/app/private_settings.py", "scripts/ops/macos/run-local-service.sh", "scripts/ops/macos/runtime-service-dispatch.sh", "services/quant-api/app/runtime_bindings.py", "services/quant-api/app/runtime_contracts.py", "services/quant-api/app/runtime_entry", "services/quant-api/app/runtime_handover.py", "services/quant-api/app/runtime_deployment.py", "services/quant-api/app/runtime_optional_service.py", "services/quant-api/app/runtime_bootstrap.py", "services/quant-api/app/runtime_scheduled.py")}
     result = {}
+    prefixes["launcher"] += (
+        "services/quant-api/app/runtime_market_environment.py",
+        "services/market-foundation/launch.py",
+        "services/market-foundation/verify.py",
+    )
     for name, paths in prefixes.items():
         selected = {key: value for key, value in files.items() if key.startswith(paths)}
         if not selected:
@@ -396,12 +409,23 @@ MARKET_PRIVATE_OWNERS = {
 def _market_release_changes(name, old_files, new_files):
     changed = {path for path in old_files.keys() | new_files.keys()
                if old_files.get(path) != new_files.get(path)}
+    environment = changed & MARKET_ENVIRONMENT_INPUTS & old_files.keys() & new_files.keys()
     private = {path for path in changed if MARKET_PRIVATE_OWNERS.get(path) == name}
+    if name in MARKET_SERVICES:
+        private |= environment
     incompatible = sorted(path for path in changed if
                           (path in MARKET_PRIVATE_OWNERS and path not in new_files)
                           or (path not in MARKET_PRIVATE_OWNERS and path != MARKET_VERSION_PATH
-                               and _owners(path) & MARKET_SERVICES))
+                               and path not in environment and _owners(path) & MARKET_SERVICES))
     return private, incompatible
+
+
+def _plus_peer_mismatch(api_files, archive_files):
+    root = "services/quant-api/app/"
+    if root + "backtest_center/plus_bundle_daily.py" not in archive_files:
+        return []
+    return [root + name for name in PLUS_BUNDLE_PEER_FILES
+            if root + name not in archive_files or archive_files[root + name] != api_files.get(root + name)]
 
 
 
@@ -433,7 +457,7 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
             if old_market_version is not None and market_version <= old_market_version:
                 reasons.append({"service": name, "code": "MARKET_RELEASE_FORWARD_VERSION_REQUIRED"})
             affected.add(name)
-            owned = {path for path, service in MARKET_PRIVATE_OWNERS.items() if service == name}
+            owned = {path for path, service in MARKET_PRIVATE_OWNERS.items() if service == name} | MARKET_ENVIRONMENT_INPUTS
         else:
             if old_market_version is not None:
                 continue
@@ -487,6 +511,15 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
                 reasons.append({"service": name, "code": "MIXED_CONTRACT_INCOMPATIBLE", "contracts": incompatible})
     if market_version is not None and not affected:
         reasons.append({"code": "MARKET_RELEASE_NO_AFFECTED_SERVICE"})
+    if {"api", "after-market"} & affected and all(
+        name in registry.services and registry.services[name].enabled for name in ("api", "after-market")
+    ):
+        proposed_files = (
+            candidate_files if name in affected or name in exact_target else _tracked(Path(registry.services[name].root))
+            for name in ("api", "after-market")
+        )
+        if mismatches := _plus_peer_mismatch(*proposed_files):
+            reasons.append({"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": mismatches})
     payload = {"schema_version": 1, "readonly": True, "registry_sha256": registry_sha256,
                "candidate": {"root": str(candidate_root), "tag": tag, "commit": commit},
                "previous_bindings": asdict(registry)["services"], "candidate_bindings": candidates,

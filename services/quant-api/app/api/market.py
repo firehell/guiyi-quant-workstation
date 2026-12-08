@@ -49,6 +49,7 @@ from app.market_data.market_home_overview import MarketHomeOverviewError
 from app.market_data.newow.status_observation import status_observation
 from app.market_data.session_clock import SessionClockError
 from app.market_data.workstation_maintenance import read_contract_maintenance
+from app.market_data.window_progress import contract_window_progress
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
 from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
@@ -118,6 +119,7 @@ def contract_hour_coverage(
     contract: Annotated[str, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")],
     endpoint_kind: Literal["hour", "minute"] = "hour",
     observed_at: str | None = None,
+    include_progress: bool = False,
     session: Session = Depends(get_db),
 ) -> dict:
     try:
@@ -141,7 +143,9 @@ def contract_hour_coverage(
                     )
                 except RepositoryConflict:
                     result["observation_issue"] = "SOURCE_REVISION_PROOF_UNVERIFIED"
-            return result
+        if include_progress and getattr(request.state, "candidate_preview_as_of", None) is None:
+            result["progress"] = contract_window_progress(result, endpoint=at, now=cutoff)
+        return result
     except ContractError as exc:
         raise HTTPException(422, detail={"code": exc.code}) from None
     except (MarketDataError, CatalogError, AggregationError, SessionClockError) as exc:

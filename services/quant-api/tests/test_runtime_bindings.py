@@ -55,6 +55,57 @@ def test_present_invalid_registry_never_falls_back(tmp_path, defect):
         read_bindings(home=tmp_path)
 
 
+def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch):
+    from app import runtime_bindings
+    from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES
+
+    installed = tmp_path / "installed"
+    candidate = tmp_path / "candidate"
+    archive = tmp_path / "archive"
+    for root in (installed, candidate, archive):
+        root.mkdir()
+    backwards = binding(installed, "api").contracts
+    old_archive = ServiceBinding("after-market", str(archive), "market-foundation/v0.2.8",
+                                 "a" * 40, 1, True, backwards)
+    registry = BindingRegistry(1, {
+        "api": binding(installed, "api"), "web": binding(installed, "web"),
+        "after-market": old_archive,
+    })
+    app = "services/quant-api/app/"
+    peers = {app + name: "old" for name in PLUS_BUNDLE_PEER_FILES}
+    current = {**peers, "apps/web/index.html": "old"}
+    proposed = {**current, "apps/web/index.html": "new"}
+    archive_files = {**current, app + "backtest_center/plus_bundle_daily.py": "writer"}
+    trees = {installed: current, candidate: proposed, archive: archive_files}
+    monkeypatch.setattr(runtime_bindings, "_tracked", trees.__getitem__)
+    monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
+    monkeypatch.setattr(runtime_bindings, "contract_fingerprints", lambda _: backwards)
+
+    def plan():
+        return runtime_bindings.build_release_plan(
+            registry, candidate_root=candidate, tag="v1.2.4", commit="b" * 40,
+        )
+
+    assert plan()["affected_services"] == ["api", "web"]
+    assert plan()["status"] == "ready"
+    changed = app + PLUS_BUNDLE_PEER_FILES[0]
+    proposed[changed] = "new"
+    assert plan()["status"] == "blocked"
+    assert plan()["blocked"] == [{"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": [changed]}]
+
+
+def test_market_lock_upgrade_preserves_private_release_classification():
+    from app.runtime_bindings import _market_release_changes
+    from app.market_release_identity import MARKET_SERVICES
+
+    lock = "services/market-foundation/uv.lock"
+    for service in MARKET_SERVICES:
+        assert _market_release_changes(service, {lock: "old"}, {lock: "new"}) == ({lock}, [])
+    assert _market_release_changes("api", {lock: "old"}, {lock: "new"}) == (set(), [])
+    for previous, updated in (({}, {lock: "new"}), ({lock: "old"}, {})):
+        assert _market_release_changes("live", previous, updated) == (set(), [lock])
+
+
 @pytest.mark.parametrize("change_path, expected, blocked", [
     ("apps/web/main.ts", ["api", "web"], False),
     ("services/quant-api/app/routers/ordinary.py", ["api", "web"], False),

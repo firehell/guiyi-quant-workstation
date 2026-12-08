@@ -19,6 +19,8 @@ import re
 import subprocess
 import time
 
+from app.runtime_market_environment import service_python_command
+
 VERSION = "feed_verified_empty_retirement_v3"
 
 
@@ -308,7 +310,7 @@ class Native:
     def loaded_pid(self):
         from app.runtime_identity import read_launchd_service, verify_loaded_service
 
-        raw = read_launchd_service("com.guiyi.quant-market-feed", root=self.active)
+        raw = read_launchd_service(self.binding["launchd_label"] or "com.guiyi.quant-market-feed", root=self.active)
         require(raw is not None)
         verify_loaded_service(raw, root=self.active, commit=self.commit)
         match = re.search(r"^\s*pid = (\d+)", raw, re.M)
@@ -318,11 +320,15 @@ class Native:
     def process_identity(self, pid):
         start = self.command(["/bin/ps", "-p", pid, "-o", "lstart="])
         command = self.command(["/bin/ps", "-p", pid, "-o", "command="])
-        require(
-            command
-            == str(self.active / "services/quant-api/.venv/bin/python")
-            + " -m app.runtime_entry market-feed"
-        )
+        label = self.binding["launchd_label"]
+        if label:
+            match = re.fullmatch(r"com\.guiyi\.quant-market-feed-candidate-([0-9a-f]{32})", label)
+            require(match is not None)
+            argv = service_python_command(self.active, "market-feed", "app.runtime_deployment",
+                                          "candidate", "market-feed", match[1], str(self.generation))
+        else:
+            argv = service_python_command(self.active, "market-feed", "app.runtime_entry", "market-feed")
+        require(command == " ".join(argv))
         return hashlib.sha256(f"{pid}:{start}".encode()).hexdigest()
 
     def processes(self):
@@ -342,6 +348,7 @@ class Native:
                 p
                 for p, _, cmd in rows
                 if re.search(r"(?:^| )app\.runtime_entry market-feed$", cmd)
+                or re.search(r"(?:^| )app\.runtime_deployment candidate market-feed [0-9a-f]{32} [1-9][0-9]*$", cmd)
             ]
             == [pid],
             "OTHER_FEED_WRITER",

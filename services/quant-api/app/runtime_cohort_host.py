@@ -35,6 +35,9 @@ from app.runtime_deployment import (
     assert_no_unknown_deployment,
     owner_process_matches,
 )
+from app.runtime_market_environment import (
+    MARKET_CORE_PACKAGE, service_python_command, uses_market_environment, verify_market_environments,
+)
 
 
 IDENTITY_NAMES = {
@@ -410,9 +413,10 @@ class CohortHost(FaultRecoveryHost):
             sources = value["source_roots"]
             if sources["project_root"] != str(root) or sources["version"] != tag[1:]:
                 return False
+            core = MARKET_CORE_PACKAGE if uses_market_environment(root, value["service"]) else Path("packages/quant-core/guiyi_quant")
             for name, package in (
                 ("app", root / "services/quant-api/app"),
-                ("core", root / "packages/quant-core/guiyi_quant"),
+                ("core", root / core),
             ):
                 path = Path(sources[name])
                 if (
@@ -449,6 +453,7 @@ class CohortHost(FaultRecoveryHost):
 
     def prewarm(self, plan):
         old, new = registry(plan["old"]), registry(plan["new"])
+        verify_market_environments(new.services.values())
         root = Path(new.services["api"].root)
         if old.services["web"].enabled:
             self._verify_web_dependencies(root)
@@ -503,13 +508,7 @@ class CohortHost(FaultRecoveryHost):
             )
             try:
                 result = subprocess.run(
-                    [
-                        str(root / "services/quant-api/.venv/bin/python"),
-                        "-m",
-                        "app.runtime_cohort",
-                        "warmup",
-                        service,
-                    ],
+                    service_python_command(root, service, "app.runtime_cohort", "warmup", service),
                     cwd=root,
                     env=env,
                     capture_output=True,
@@ -697,6 +696,10 @@ class CohortHost(FaultRecoveryHost):
             stack.enter_context(self.after_market_guard())
             stack.enter_context(self.maintenance_guard())
             stack.enter_context(self.owner_guards(registry(plan["old"])))
+            live = registry(plan["new"]).services.get("live")
+            if live and live.enabled and uses_market_environment(Path(live.root), "live"):
+                from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+                preparation_handoff_digest()
             yield
 
     def stop_old(self, plan, proof):

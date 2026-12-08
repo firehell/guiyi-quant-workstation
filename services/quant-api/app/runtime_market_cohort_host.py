@@ -48,6 +48,7 @@ from app.runtime_handover import _read, _write, deployment_lock, owner_lock_avai
 from app.runtime_identity import SUBING_PAPER_LABEL, RuntimeIdentityError, command_result, read_command, read_launchd_service
 from app.runtime_market_account_readback import tq_watermark
 from app.runtime_market_macos import _TQ_LABEL, _paper, _paper_identity, _private, _tq
+from app.runtime_market_environment import service_python_command
 from app.runtime_market_source_handover import (
     old_observation_snapshot,
     read_first_completed_minutes,
@@ -597,9 +598,10 @@ class MarketCohortHost(CohortHost):
         candidate = registry(plan["new"]).services["market-feed"]
         root = Path(candidate.root)
         env = {**os.environ, **settings, "GUIYI_MARKET_SOURCE": "rqdata_tick",
-               "GUIYI_PROJECT_ROOT": candidate.root, "PYTHONDONTWRITEBYTECODE": "1"}
+               "GUIYI_PROJECT_ROOT": candidate.root, "GUIYI_RUNTIME_COMMIT": candidate.commit,
+               "PYTHONDONTWRITEBYTECODE": "1"}
         result = subprocess.run(
-            [str(root / "services/quant-api/.venv/bin/python"), "-m", "app.runtime_cohort", "warmup", "market-source-staged"],
+            service_python_command(root, "market-feed", "app.runtime_cohort", "warmup", "market-source-staged"),
             cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, check=False, timeout=min(60, max(1, self.deadline - monotonic())),
         )

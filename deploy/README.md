@@ -578,7 +578,11 @@ launchd 配置的单一 `home-projection`。目标发布须与所有启用服务
 `release-market-foundation-v0.1.0`，与应用版本目录并列。切换沿用
 `--plan-release` 和 `--apply-release-plan`，按实际变更选择服务。
 对精确 tag 的待用发布树运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`，
-同步锁定的 Python 依赖并校验 headless EventEngine。
+安装独立 Market 环境并校验 headless EventEngine。采用新 launcher 的工作站发布树
+也要先构建该环境。制品位于 `services/market-foundation/.venv`，其中
+`market-artifacts/build.json` 提供精确提交、Market 锁、Core wheel 和 headless 清单摘要。
+工作站清单引用实际候选构建输出。采用前对所有受影响且启用的 Market 服务检查环境，
+按适用的同 Redis Tick 或协调交接流程执行。[构建和复验入口](../services/market-foundation/README.md)
 
 首次采用前，先按应用发布流程更新读取 registry 的服务和部署控制器，
 使它们识别 Market tag 并采用新的合同基线。独立计划比对各服务已安装提交，

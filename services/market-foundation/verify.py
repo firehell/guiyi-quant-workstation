@@ -11,12 +11,14 @@ import re
 import subprocess
 import sys
 import tomllib
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "services/market-foundation"
 API_SOURCE = ROOT / "services/quant-api"
 ENVIRONMENT = PROJECT / ".venv"
+BUILD_RECEIPT = ENVIRONMENT / "market-artifacts/build.json"
 
 
 def git(*arguments: str) -> str:
@@ -75,6 +77,54 @@ def core(commit: str) -> None:
     print(f"guiyi-quant-core @ {path.as_uri()} --hash=sha256:{digest}")
 
 
+def artifact_identity(commit: str) -> dict:
+    _, core_digest, _ = core_identity()
+    return {
+        "commit": commit,
+        "core_wheel_sha256": core_digest,
+        "headless_requirements_sha256": hashlib.sha256((PROJECT / "headless-requirements.txt").read_bytes()).hexdigest(),
+        "lock_sha256": hashlib.sha256((PROJECT / "uv.lock").read_bytes()).hexdigest(),
+    }
+
+
+def verify_interpreter() -> None:
+    if (not sys.flags.isolated or Path(sys.prefix).resolve() != ENVIRONMENT
+            or ENVIRONMENT.resolve(strict=True) != ENVIRONMENT):
+        raise ValueError("MARKET_BUILD_INTERPRETER_INVALID")
+
+
+def verify_installed_packages() -> None:
+    lock = (PROJECT / "uv.lock").read_bytes()
+    dependencies = {
+        package["name"]: package["version"]
+        for package in tomllib.loads(lock.decode())["package"]
+        if "version" in package and package["name"] != "guiyi-market-runtime"
+    }
+    core_version, _, wheel = core_identity()
+    dependencies["guiyi-quant-core"] = core_version
+    dependencies["vnpy"] = "4.4.0"
+    installed = {
+        re.sub(r"[-_.]+", "-", item.metadata["Name"]).lower(): item.version
+        for item in importlib.metadata.distributions()
+        if Path(item.locate_file("")).resolve().is_relative_to(ENVIRONMENT)
+    }
+    project = tomllib.loads((PROJECT / "pyproject.toml").read_text())["project"]
+    required = {re.split(r"[\[=]", entry, maxsplit=1)[0] for entry in project["dependencies"]}
+    if not required | {"vnpy", "guiyi-quant-core"} <= installed.keys() or any(
+        dependencies.get(name) != version for name, version in installed.items()
+    ):
+        raise ValueError("MARKET_BUILD_DEPENDENCY_UNPROVEN")
+    distribution = importlib.metadata.distribution("guiyi-quant-core")
+    with ZipFile(wheel) as artifact:
+        for entry in artifact.infolist():
+            if entry.is_dir() or not entry.filename.startswith("guiyi_quant/"):
+                continue
+            installed_path = Path(distribution.locate_file(entry.filename))
+            if (not installed_path.resolve(strict=True).is_relative_to(ENVIRONMENT)
+                    or installed_path.read_bytes() != artifact.read(entry)):
+                raise ValueError("MARKET_BUILD_CORE_INSTALL_MISMATCH")
+
+
 def refuse_connections(event: str, _arguments: tuple) -> None:
     if event in {"socket.connect", "socket.getaddrinfo"}:
         raise RuntimeError("MARKET_BUILD_NETWORK_FORBIDDEN")
@@ -82,9 +132,7 @@ def refuse_connections(event: str, _arguments: tuple) -> None:
 
 def smoke(commit: str) -> None:
     verify_source(commit)
-    if (not sys.flags.isolated or Path(sys.prefix).resolve() != ENVIRONMENT
-            or ENVIRONMENT.resolve(strict=True) != ENVIRONMENT):
-        raise ValueError("MARKET_BUILD_INTERPRETER_INVALID")
+    verify_interpreter()
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     sys.addaudithook(refuse_connections)
     sys.path.insert(0, str(API_SOURCE))
@@ -116,32 +164,8 @@ def smoke(commit: str) -> None:
         raise ValueError("MARKET_BUILD_ENTRY_INVALID")
     EventEngine().put(Event("guiyi-market-build-smoke"))
 
-    lock = (PROJECT / "uv.lock").read_bytes()
-    dependencies = {
-        package["name"]: package["version"]
-        for package in tomllib.loads(lock.decode())["package"]
-        if "version" in package and package["name"] != "guiyi-market-runtime"
-    }
-    core_version, core_digest, _ = core_identity()
-    dependencies["guiyi-quant-core"] = core_version
-    dependencies["vnpy"] = "4.4.0"
-    installed = {
-        re.sub(r"[-_.]+", "-", item.metadata["Name"]).lower(): item.version
-        for item in importlib.metadata.distributions()
-    }
-    project = tomllib.loads((PROJECT / "pyproject.toml").read_text())["project"]
-    required = {re.split(r"[\[=]", entry, maxsplit=1)[0] for entry in project["dependencies"]}
-    if not required | {"vnpy", "guiyi-quant-core"} <= installed.keys() or any(
-        dependencies.get(name) != version for name, version in installed.items()
-    ):
-        raise ValueError("MARKET_BUILD_DEPENDENCY_UNPROVEN")
-    print(json.dumps({
-        "commit": commit,
-        "core_wheel_sha256": core_digest,
-        "lock_sha256": hashlib.sha256(lock).hexdigest(),
-        "headless_requirements_sha256": hashlib.sha256((PROJECT / "headless-requirements.txt").read_bytes()).hexdigest(),
-        "services": sorted(commands),
-    }, sort_keys=True))
+    verify_installed_packages()
+    print(json.dumps({**artifact_identity(commit), "services": sorted(commands)}, sort_keys=True))
 
 
 if __name__ == "__main__":

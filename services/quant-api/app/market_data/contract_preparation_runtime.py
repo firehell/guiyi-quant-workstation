@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+import hashlib
+import json
+import os
 import re
+import stat
 from pathlib import Path
 from threading import Event, Thread
 
@@ -16,6 +20,34 @@ from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCT
 def contract_preparation_state_path():
     # Stable across approved release worktree switches; never rooted in checkout.
     return Path.home() / "Library/Application Support/GuiyiQuant/market-contract-preparation.json"
+
+
+def preparation_handoff_digest(path=None):
+    """Read the durable preparation frontier while the old writer is fenced."""
+    path = path if path is not None else contract_preparation_state_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_size > 16_000_000):
+                raise ValueError
+            raw = stream.read(16_000_001)
+        value = json.loads(raw)
+        if (len(raw) != info.st_size or value["version"] != "contract_preparation_v1"
+                or not isinstance(value["budgets"], dict)):
+            raise ValueError
+        states = [unit["status"] for record in value["requests"].values() for unit in record["units"].values()]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
+    if set(states) & {"INFLIGHT", "READBACK_REQUIRED"}:
+        raise PreparationError("CONTRACT_PREPARATION_READBACK_REQUIRED")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def build_contract_preparation_requester(*, state_path=None):

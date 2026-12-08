@@ -26,10 +26,11 @@ if registry and any(Path(binding.root) == root for binding in registry.services.
     raise SystemExit("MARKET_BUILD_ACTIVE_RELEASE")
 print(tag)
 PYCODE
-        UV_PROJECT_ENVIRONMENT="$root/services/quant-api/.venv" uv sync --locked --project "$root/services/quant-api"
+        exec /bin/bash "$root/services/market-foundation/build-candidate.sh" "$(git -C "$root" rev-parse HEAD)"
         ;;
     *) exit 64 ;;
 esac
+bash "$root/services/market-foundation/build-candidate.sh" "$(git -C "$root" rev-parse HEAD)"
 [[ -x "$python" && -f "$root/services/quant-api/uv.lock" ]]
 # EventEngine needs no GUI or VeighNa trading plugins. Lock the official pure
 # Python wheel independently so uv does not install the desktop dependency tree.
@@ -45,6 +46,4 @@ if version("vnpy") != "4.4.0" or version("rqdatac") != "3.5.6.1":
 engine = EventEngine()
 engine.put(Event("guiyi-market-build-smoke"))
 PY
-if [[ "${1:-}" != --data-only ]]; then
-    VITE_GUIYI_MARKET_FOUNDATION=1 pnpm --dir "$root/apps/quant-web" run build
-fi
+VITE_GUIYI_MARKET_FOUNDATION=1 pnpm --dir "$root/apps/quant-web" run build
