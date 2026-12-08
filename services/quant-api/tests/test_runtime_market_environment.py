@@ -47,6 +47,9 @@ def test_live_preparation_handoff_refuses_unresolved_attempt(tmp_path):
     path.write_text(json.dumps(state))
     with pytest.raises(ValueError, match="CONTRACT_PREPARATION_READBACK_REQUIRED"):
         preparation_handoff_digest(path)
+    status["attempts"] = 0
+    path.write_text(json.dumps(state))
+    assert len(preparation_handoff_digest(path)) == 64
     status["status"] = "READY"
     path.write_text(json.dumps(state))
     assert len(preparation_handoff_digest(path)) == 64

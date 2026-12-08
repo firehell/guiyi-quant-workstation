@@ -515,7 +515,7 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
         name in registry.services and registry.services[name].enabled for name in ("api", "after-market")
     ):
         proposed_files = (
-            candidate_files if name in affected or name in exact_target else _tracked(Path(registry.services[name].root))
+            candidate_files if name in affected else _tracked(Path(registry.services[name].root))
             for name in ("api", "after-market")
         )
         if mismatches := _plus_peer_mismatch(*proposed_files):

@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import Event, Thread
 
 from app.market_data.contract_preparation import (
-    ContractPreparation, FREQUENCIES, PreparationDemand, PreparationPlan, PreparationError, _digest, _safe_code, enqueue_request,
+    ContractPreparation, FREQUENCIES, STATES, VERSION, PreparationDemand, PreparationPlan, PreparationError, _digest, _safe_code, enqueue_request,
 )
 from app.market_data.market_phase import MarketPhase
 from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, assert_not_retired
@@ -39,13 +39,17 @@ def preparation_handoff_digest(path=None):
                 raise ValueError
             raw = stream.read(16_000_001)
         value = json.loads(raw)
-        if (len(raw) != info.st_size or value["version"] != "contract_preparation_v1"
+        if (len(raw) != info.st_size or value["version"] != VERSION
                 or not isinstance(value["budgets"], dict)):
             raise ValueError
-        states = [unit["status"] for record in value["requests"].values() for unit in record["units"].values()]
+        units = [unit for record in value["requests"].values() for unit in record["units"].values()]
+        if any(unit["status"] not in STATES or type(unit["attempts"]) is not int
+               or unit["attempts"] not in {0, 1, 2} for unit in units):
+            raise ValueError
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
-    if set(states) & {"INFLIGHT", "READBACK_REQUIRED"}:
+    if any(unit["status"] == "INFLIGHT" or (unit["status"] == "READBACK_REQUIRED" and unit["attempts"])
+           for unit in units):
         raise PreparationError("CONTRACT_PREPARATION_READBACK_REQUIRED")
     return hashlib.sha256(raw).hexdigest()
 
