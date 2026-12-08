@@ -13,6 +13,8 @@ export interface RuntimeMarketCoverage {
   contract?: string | null
   sessions?: { start: string; end: string }[]
   first_missing_bar_end?: string | null
+  archived_first_missing_bar_end?: string
+  archived_gap_trading_day?: string
   expected_bar_end?: string | null
   last_observed_bar_end?: string | null
   expected_by_frequency?: Record<string, string>

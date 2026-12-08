@@ -133,6 +133,7 @@ watch([mode, coverageHeading], ([value, heading]) => {
             <td :class="{ 'ws-attention': item.first_missing_bar_end }">
               {{ formatBeijingInstant(item.first_missing_bar_end) }}
               <small v-if="item.first_missing_bar_end && !coverageWindowLink(product, item)" class="system-unbound-gap">合约或交易日归属待核验</small>
+              <small v-if="item.archived_first_missing_bar_end">已补齐 {{ formatBeijingInstant(item.archived_first_missing_bar_end) }}</small>
             </td>
             <td><span class="system-state" :data-tone="sourceIssue ? 'neutral' : liveCoverageIssue(item) ? 'warning' : item.state === 'ok' ? 'ok' : 'neutral'">{{ healthLabel(item.state) }}</span></td>
             <td><button type="button" class="ws-button" :aria-label="'查看 ' + product.toUpperCase() + ' 覆盖证据'" @click="selected = product">查看证据</button></td>
@@ -160,6 +161,9 @@ watch([mode, coverageHeading], ([value, heading]) => {
             {{ formatBeijingInstant(fact.first_missing_bar_end) }}
             <small v-if="fact.first_missing_bar_end && !historyLink" class="system-unbound-gap">合约或交易日归属待核验</small>
           </dd>
+          <template v-if="fact.archived_first_missing_bar_end">
+            <dt>盘后已补齐的首缺</dt><dd>{{ formatBeijingInstant(fact.archived_first_missing_bar_end) }} · {{ fact.archived_gap_trading_day }} 交易日</dd>
+          </template>
         </dl>
         <h3>交易时段</h3>
         <ul v-if="fact.sessions?.length"><li v-for="window in fact.sessions" :key="window.start">{{ formatBeijingInstant(window.start) }} → {{ formatBeijingInstant(window.end) }}</li></ul>

@@ -116,6 +116,7 @@ def build_runtime_health(
         now=current_time,
         configured_enabled=live_enabled,
         freshness_seconds=freshness_seconds,
+        archived_gap_day=_archived_live_gap_lookup(session, current_time) if use_formal_archive else None,
     )
     components["after_market"] = _collect_after_market_health(
         session,
@@ -407,12 +408,47 @@ def _public_contract_preparation(raw):
                 "active":[],"active_truncated":False,"budgets":{}}
 
 
+def _archived_live_gap_lookup(session: Session, now: datetime) -> Callable[[str, datetime], date | None]:
+    from app.market_data.composition import build_market_data_service
+    from app.market_data.market_archive import formal_archive_root, retained_cleanup_receipt
+    from app.market_data.market_data_service import MarketDataError
+    from app.runtime_handover import HandoverError
+    from sqlalchemy.exc import SQLAlchemyError
+
+    archive_by_day: dict[date, Mapping[str, object] | None] = {}
+
+    def lookup(symbol: str, endpoint: datetime) -> date | None:
+        try:
+            # A night endpoint's natural date can precede its exchange trading day.
+            with session.begin_nested():
+                windows = build_market_data_service(session).session_windows_overlapping_window(
+                    symbol=symbol, start=endpoint - timedelta(minutes=1), end=endpoint,
+                )
+            days = [day for day, sessions in windows
+                    if any(span.start < endpoint <= span.end for span in sessions)]
+            if len(days) != 1:
+                return None
+            day = days[0]
+            if day not in archive_by_day:
+                archive_by_day[day] = retained_cleanup_receipt(
+                    formal_archive_root(), day=day, now=now, products=load_operational_products(),
+                )
+            proof = archive_by_day[day]
+            revisions = proof.get("canonical_readback") if proof else None
+            return day if isinstance(revisions, Mapping) and symbol in revisions else None
+        except (OSError, ValueError, HandoverError, MarketDataError, SQLAlchemyError):
+            return None
+
+    return lookup
+
+
 def _collect_live_market_health(
     connection: Redis | None,
     *,
     now: datetime,
     configured_enabled: bool,
     freshness_seconds: int,
+    archived_gap_day: Callable[[str, datetime], date | None] | None = None,
 ) -> dict[str, Any]:
     """从短 TTL Redis heartbeat 读取 Live V1 状态；不创建订阅或写 Redis。"""
     empty: dict[str, Any] = {
@@ -481,6 +517,28 @@ def _collect_live_market_health(
             **empty,
             "error_type": "live_heartbeat_invalid" if configured_enabled else None,
         }
+    if archived_gap_day is not None and timedelta(0) <= now - heartbeat_at <= timedelta(seconds=freshness_seconds):
+        for symbol, item in coverage.items():
+            if item["state"] != "lagging":
+                continue
+            raw_item = heartbeat["coverage"][symbol]
+            try:
+                carried = _optional_timestamp(raw_item.get("previous_unresolved"))
+                first = _optional_timestamp(item["first_missing_bar_end"])
+                expected = _optional_timestamp(item["expected_bar_end"])
+                observed = _optional_timestamp(item["last_observed_bar_end"])
+            except ValueError:
+                continue
+            if carried is None or carried > heartbeat_at:
+                continue
+            resolved_day = archived_gap_day(symbol, carried)
+            if resolved_day is None:
+                continue
+            item["archived_first_missing_bar_end"] = _iso(carried)
+            item["archived_gap_trading_day"] = resolved_day.isoformat()
+            if first == carried:
+                item["first_missing_bar_end"] = None
+                item["state"] = "ok" if expected and observed and observed >= expected else "unverified"
     phase_unverified = (
         sum(phase_counts.values()) != operational_count
         or phase_counts.get("UNKNOWN", 0) > 0

@@ -389,6 +389,40 @@ def test_runtime_health_exposes_one_stalled_live_product() -> None:
     assert live["coverage"]["ag"]["first_missing_bar_end"] == (now - timedelta(minutes=6)).isoformat()
 
 
+def test_archived_live_gap_does_not_mask_a_new_gap_or_lose_the_old_endpoint() -> None:
+    now = datetime(2026, 12, 8, 13, 15, tzinfo=UTC)
+    old_gap = "2026-12-07T13:08:00+00:00"
+    new_gap = "2026-12-08T13:10:00+00:00"
+    expected = "2026-12-08T13:14:00+00:00"
+    heartbeat = {
+        "generated_at": now.isoformat(), "operational_count": 3, "subscribed_count": 3,
+        "phase_counts": {"TRADING": 3}, "available": True, "coverage_schema_version": 1,
+        "coverage": {
+            symbol: {"state": "lagging", "first_missing_bar_end": first, "previous_unresolved": old_gap,
+                     "expected_bar_end": expected, "last_observed_bar_end": expected}
+            for symbol, first in (("a", old_gap), ("b", new_gap), ("c", old_gap))
+        },
+    }
+
+    def find_archive(symbol, endpoint):
+        assert endpoint.isoformat() == old_gap
+        return date(2026, 12, 8) if symbol in {"a", "b"} else None
+
+    live = _collect_live_market_health(
+        FakeRedis(values={"live:heartbeat": json.dumps(heartbeat)}), now=now,
+        configured_enabled=True, freshness_seconds=300, archived_gap_day=find_archive,
+    )
+    ready, current, unknown = (live["coverage"][symbol] for symbol in ("a", "b", "c"))
+    assert ready["state"] == "ok"
+    assert ready["first_missing_bar_end"] is None
+    assert ready["archived_first_missing_bar_end"] == old_gap
+    assert ready["archived_gap_trading_day"] == "2026-12-08"
+    assert current["first_missing_bar_end"] == new_gap
+    assert current["archived_first_missing_bar_end"] == old_gap
+    assert unknown["first_missing_bar_end"] == old_gap
+    assert live["status"] == "degraded"
+
+
 def test_runtime_health_missing_or_stale_live_heartbeat_only_degrades_when_enabled() -> (
     None
 ):
