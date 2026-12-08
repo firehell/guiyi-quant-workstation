@@ -1,8 +1,10 @@
 """Requested isolated Market runtime and display paths on native services."""
 from datetime import timedelta
+from multiprocessing import get_context
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.market_data.live_market import RedisLiveStore
@@ -18,6 +20,89 @@ from tests.data_foundation.test_tick_htdy_integration import (
 @pytest.fixture
 def disposable_market():
     yield from native_market_fixture.__wrapped__()
+
+
+def _run_headless_tick_phase(database_url, schema, redis_url, canonical, quotes):
+    engine = create_engine(database_url).execution_options(schema_translate_map={None: schema})
+    now = [OPEN + timedelta(seconds=quotes[0][0])]
+
+    class TickSocket:
+        _client = object()
+
+        def subscribe(self, channels):
+            assert channels == [f"tick_{CONTRACT}"]
+
+        def listen(self, *, handler):
+            self.handler = handler
+
+        def close(self):
+            pass
+
+    socket = TickSocket()
+    try:
+        with Session(engine) as session, open_isolated_tick_market(
+            session=session, database_url=engine.url, redis_url=redis_url, canonical_root=canonical,
+            products=(PRODUCT,), client_factory=lambda: socket, clock=lambda: now[0],
+        ) as market:
+            market.bind_day(DAY)
+            assert market.poll(now[0]) == (None, None)
+            for offset, volume in quotes:
+                observed = OPEN + timedelta(seconds=offset)
+                now[0] = observed + timedelta(milliseconds=25)
+                socket.handler({"action": "feed", "channel": f"tick_{CONTRACT}", "order_book_id": CONTRACT,
+                                "datetime": observed, "last": 100 + volume, "volume": volume,
+                                "total_turnover": 100 * volume})
+                assert market.poll(now[0]) == (None, None)
+            now[0] += timedelta(seconds=3)
+            assert market.poll(now[0]) == (None, None)
+    finally:
+        engine.dispose()
+
+
+def test_headless_tick_process_restarts_from_durable_source(disposable_market, tmp_path, monkeypatch):
+    """Run the isolated Tick assembly twice with neither HTTP nor Web processes."""
+    import json
+
+    engine, redis = disposable_market
+    canonical = tmp_path / "canonical"
+    canonical.mkdir()
+    _seed_history(engine, canonical)
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
+    monkeypatch.setenv("GUIYI_MARKET_FOUNDATION_SANDBOX", str(tmp_path))
+    monkeypatch.setenv("GUIYI_CANONICAL_DATA_ROOT", str(canonical))
+    schema = engine.get_execution_options()["schema_translate_map"][None]
+    redis_url = f"redis://127.0.0.1:{redis.connection_pool.connection_kwargs['port']}/12"
+    source = ObservationStream(redis, kind="source")
+    completed = ObservationStream(redis, kind="completed")
+    context = get_context("spawn")
+
+    def start(quotes):
+        worker = context.Process(
+            target=_run_headless_tick_phase, args=(engine.url, schema, redis_url, canonical, quotes),
+        )
+        worker.start()
+        try:
+            worker.join(30)
+            assert worker.exitcode == 0
+        finally:
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(5)
+            worker.close()
+
+    start(((0, 0), (1, 2), (60, 3)))
+    saved = redis.xrange(completed.key(DAY))
+    assert len(saved) == 1
+    before = source.cursor("live", DAY)
+    assert before == source.tail(DAY)
+    start(((120, 4), (121, 5), (180, 6), (181, 7), (240, 8)))
+    rows = redis.xrange(completed.key(DAY))
+    assert rows[:1] == saved
+    assert len(rows) == 2
+    ends = [json.loads(fields["envelope"])["data"]["bar_end"] for _, fields in rows]
+    assert ends == [(OPEN + minute * MINUTE).isoformat() for minute in (1, 4)]
+    after = source.cursor("live", DAY)
+    assert before != after == source.tail(DAY)
 
 
 def test_tick_writer_and_display_share_exact_isolated_runtime(disposable_market, tmp_path, monkeypatch):
