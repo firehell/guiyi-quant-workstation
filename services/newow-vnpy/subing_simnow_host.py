@@ -35,7 +35,16 @@ from simulation_observer import (
     build_gateway,
     claim_workdir,
 )
-from subing_simnow import Ledger, MAX_AGE, Pilot, PilotError, VERSION, verify_baseline
+from subing_simnow import (
+    EXECUTION_PROFILE,
+    InstrumentVolume,
+    Ledger,
+    MAX_AGE,
+    Pilot,
+    PilotError,
+    VERSION,
+    verify_baseline,
+)
 from subing_simnow_market import MarketDay
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -174,12 +183,12 @@ class Cabinet:
                             == self.pilot.identity["contract"]
                             and row["ExchangeID"] == "DCE"
                             and row["IsTrading"] == 1
-                            and row["MinLimitOrderVolume"] == 1
-                            and row["MaxLimitOrderVolume"] >= 1
                             and row["VolumeMultiple"] > 0
                             and Decimal(str(row["PriceTick"])) > 0
                         ):
-                            return row
+                            return row, InstrumentVolume(
+                                row["MinLimitOrderVolume"], row["MaxLimitOrderVolume"]
+                            )
                         break
                 case ("response_error", reqid, _, _) if reqid == request:
                     break
@@ -264,11 +273,15 @@ def run_session(
         raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
     if pilot.finished_day == str(market.day):
         raise PilotError("SUBING_SIMNOW_TRADING_DAY_ALREADY_CLOSED")
+    instrument, volume = cabinet.instrument()
+    cabinet.gateway.bind_pilot_volume(str(market.day), volume)
+    pilot.bind_volume(market.day, volume)
     cabinet.settle()
-    instrument = cabinet.instrument()
-    after = datetime.fromisoformat(pilot.baseline["observed_at"])
+    after = pilot.activation_after
     if pilot.latest:
         after = max(after, datetime.fromisoformat(pilot.latest["technical"]["at"]))
+    else:
+        after = max(after, datetime.now(UTC))
     print(f"SUBING_SIMNOW_EXECUTION_STARTED {market.contract}", flush=True)
     while not cabinet.stop.is_set():
         try:
@@ -448,6 +461,10 @@ def main():
     parser.add_argument("--account-config", type=Path)
     parser.add_argument("--workdir", type=Path)
     parser.add_argument(
+        "--adopt-empty-run-from",
+        help="original code digest for the existing SimNow ledger before its first order",
+    )
+    parser.add_argument(
         "--facts-registry",
         type=Path,
         default=runtime_directory() / "subing-paper" / "facts",
@@ -459,6 +476,8 @@ def main():
         help="read-only pre-open watch, then start only with complete input",
     )
     args = parser.parse_args()
+    if args.adopt_empty_run_from and not args.run:
+        parser.error("--adopt-empty-run-from requires --run")
     if not args.market_check and (
         args.expected_balance is None
         or not args.expected_balance.is_finite()
@@ -539,6 +558,7 @@ def main():
             contract=market.contract,
             code=_digest(code),
             balance=format(args.expected_balance.normalize(), "f"),
+            execution_profile=EXECUTION_PROFILE,
         )
         with (
             global_account_lock(config.account_id),
@@ -548,7 +568,11 @@ def main():
                 account_key=identity["account_key"],
             ) as ledger,
         ):
-            pilot = Pilot(ledger, identity) if args.run else None
+            pilot = (
+                Pilot(ledger, identity, adopt_empty_from=args.adopt_empty_run_from)
+                if args.run
+                else None
+            )
             print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
             engine, gateway = build_gateway(
                 messages,

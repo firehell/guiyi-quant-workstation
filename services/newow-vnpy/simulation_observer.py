@@ -164,6 +164,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             self.fence_lock = RLock()
             self.settled = False
             self.pilot_request = None
+            self.pilot_volume = None
 
         def emit(self, *message):
             with self.fence_lock:
@@ -171,6 +172,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                     self.fence += 1
                 if message[0] in {"login", "disconnected", "login_failed"}:
                     self.settled = False
+                    self.pilot_volume = None
                 if message[0] == "login":
                     self.pilot_day = datetime.strptime(message[1], "%Y%m%d").date().isoformat() if subing_contract else None
                 if message[0] == "reply":
@@ -226,6 +228,13 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 raise ReadbackError("SUBING_SIMNOW_INSTRUMENT_REQUEST_REJECTED")
             return td.reqid
 
+        def bind_pilot_volume(self, day, volume):
+            with self.fence_lock:
+                self._require_pilot()
+                if self.pilot_day != day:
+                    raise ReadbackError("SUBING_SIMNOW_CABINET_DAY_MISMATCH")
+                self.pilot_volume = volume
+
         def pilot_identity(self, day, excluded=()):
             self._require_pilot()
             td = self.td_api
@@ -268,14 +277,21 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 price = Decimal(action["price"])
                 if not price.is_finite() or price <= 0 or Decimal(str(float(price))) != price:
                     raise PilotUnsent("SUBING_SIMNOW_LIMIT_PRICE_INVALID")
+                quantity = action.get("quantity")
+                volume = self.pilot_volume
+                if (volume is None or type(quantity) is not int
+                        or not volume.minimum <= quantity <= volume.maximum
+                        or (action["kind"] == "OPEN" and quantity != volume.minimum)):
+                    raise PilotUnsent("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
                 direction = Direction.LONG if order_direction(action) == "LONG" else Direction.SHORT
                 offset = {"OPEN": Offset.OPEN, "CLOSE": Offset.CLOSE}[action["offset"]]
-                price_type, time_condition, volume_condition = ORDERTYPE_VT2CTP[OrderType.FAK]
+                order_type = OrderType.FAK if quantity == 1 else OrderType.FOK
+                price_type, time_condition, volume_condition = ORDERTYPE_VT2CTP[order_type]
                 td.order_ref = int(action["native_id"].split(":")[-1])
                 td.reqid += 1
                 request = {
                     "InstrumentID": subing_contract.lower(), "ExchangeID": "DCE", "LimitPrice": float(price),
-                    "VolumeTotalOriginal": 1, "OrderPriceType": price_type, "Direction": DIRECTION_VT2CTP[direction],
+                    "VolumeTotalOriginal": quantity, "OrderPriceType": price_type, "Direction": DIRECTION_VT2CTP[direction],
                     "CombOffsetFlag": OFFSET_VT2CTP[offset], "OrderRef": str(td.order_ref), "InvestorID": td.userid,
                     "UserID": td.userid, "BrokerID": td.brokerid, "CombHedgeFlag": THOST_FTDC_HF_Speculation,
                     "ContingentCondition": THOST_FTDC_CC_Immediately, "ForceCloseReason": THOST_FTDC_FCC_NotForceClose,

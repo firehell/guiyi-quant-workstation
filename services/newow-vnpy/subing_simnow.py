@@ -1,5 +1,6 @@
-"""One-lot SuBing execution against reconciled SimNow cabinet facts."""
+"""Shared SuBing and Huo Tian Da You execution against SimNow cabinet facts."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 import json
@@ -25,6 +26,7 @@ from guiyi_quant.subing_one_lot import (
 from guiyi_quant.subing_one_lot.portfolio import required_margin
 
 VERSION = "subing_htdy_jm_shared_simnow_fak_v1"
+EXECUTION_PROFILE = "simnow_ctp_native_minimum_v2"
 SUBING = "subing_portfolio_16"
 HTDY = "htdy_60m"
 EXCHANGE = "DCE"
@@ -36,6 +38,27 @@ TERMINAL_CANCEL = {"4", "5"}
 
 class PilotError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class InstrumentVolume:
+    minimum: int
+    maximum: int
+
+    def __post_init__(self):
+        if (
+            type(self.minimum) is not int
+            or type(self.maximum) is not int
+            or not 0 < self.minimum <= self.maximum <= 2**31 - 1
+        ):
+            raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
+
+    def quantity(self, kind, holding):
+        if kind == "OPEN" and holding == 0:
+            return self.minimum
+        if kind == "CLOSE" and self.minimum <= holding <= self.maximum:
+            return holding
+        raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
 
 
 class Ledger:
@@ -106,6 +129,12 @@ class Ledger:
         ):
             yield kind, json.loads(payload)
 
+    def samples(self):
+        for (payload,) in self.db.execute(
+            "SELECT payload FROM cabinet_samples ORDER BY sequence"
+        ):
+            yield json.loads(payload)
+
     def publish(self, *samples):
         with self.db:
             previous = self.db.execute(
@@ -163,11 +192,15 @@ def order_direction(action):
 
 
 def reconcile(sample, action, rejected):
-    """Return one native fill, an authoritative no-fill, or unresolved."""
+    """Return a fully matched native execution, a terminal no-fill, or unresolved."""
+    quantity = action.get("quantity", 1)
     order = next(
         (row for row in sample["orders"] if row["id"] == action["native_id"]), None
     )
+    fills = [fill for fill in sample["fills"] if fill["order_id"] == action["native_id"]]
     if order is None:
+        if fills and action["native_id"] in rejected:
+            raise PilotError("SUBING_SIMNOW_FILL_CONFLICT")
         return False if action["native_id"] in rejected else None
     if (
         order["exchange"],
@@ -180,47 +213,64 @@ def reconcile(sample, action, rejected):
         action["contract"],
         order_direction(action),
         action["offset"],
-        1,
+        quantity,
     ) or D(order["price"]) != D(action["price"]):
         raise PilotError("SUBING_SIMNOW_ORDER_CONFLICT")
-    if order["status"] in TERMINAL_CANCEL and order["filled"] == 0:
-        return False
-    if order["status"] != "0" or order["filled"] != 1 or not order["system_id"]:
-        return None
-    fills = [fill for fill in sample["fills"] if fill["order_id"] == order["id"]]
-    if not fills:
-        return None
-    if len(fills) != 1:
-        raise PilotError("SUBING_SIMNOW_FILL_CONFLICT")
-    fill = fills[0]
     bound = D(action["price"])
-    price = D(fill["price"])
     claim_floor = datetime.fromisoformat(action["claimed_at"]).replace(microsecond=0)
-    if (
-        (
-            fill["exchange"],
-            fill["contract"],
-            fill["direction"],
-            fill["offset"],
-            fill["quantity"],
-        )
-        != (EXCHANGE, action["contract"], order_direction(action), action["offset"], 1)
-        or (price > bound if order["direction"] == "LONG" else price < bound)
-        or not claim_floor
-        <= datetime.fromisoformat(fill["occurred_at"])
-        <= datetime.fromisoformat(sample["observed_at"])
-    ):
+    for fill in fills:
+        price = D(fill["price"])
+        if (
+            (fill["exchange"], fill["contract"], fill["direction"], fill["offset"])
+            != (EXCHANGE, action["contract"], order_direction(action), action["offset"])
+            or type(fill["quantity"]) is not int
+            or fill["quantity"] <= 0
+            or not price.is_finite()
+            or price <= 0
+            or (price > bound if order["direction"] == "LONG" else price < bound)
+            or not claim_floor
+            <= datetime.fromisoformat(fill["occurred_at"])
+            <= datetime.fromisoformat(sample["observed_at"])
+        ):
+            raise PilotError("SUBING_SIMNOW_FILL_CONFLICT")
+    filled = sum(row["quantity"] for row in fills)
+    if len({row["id"] for row in fills}) != len(fills) or filled > quantity:
         raise PilotError("SUBING_SIMNOW_FILL_CONFLICT")
-    return fill
+    if order["status"] in TERMINAL_CANCEL | {"2"}:
+        if not order["filled"] and not filled and order["status"] in TERMINAL_CANCEL:
+            return False
+        raise PilotError("SIMNOW_NATIVE_ATOMIC_SIZE_UNPROVEN")
+    if order["status"] != "0" or not order["system_id"]:
+        return None
+    if order["filled"] != quantity:
+        raise PilotError("SIMNOW_NATIVE_ATOMIC_SIZE_UNPROVEN")
+    if filled < quantity:
+        return None
+    if len(fills) == 1:
+        return fills[0]
+    return {
+        "quantity": quantity,
+        "price": str(
+            sum(D(row["price"]) * row["quantity"] for row in fills) / quantity
+        ),
+        "occurred_at": max(row["occurred_at"] for row in fills),
+        "native_fills": sorted(fills, key=lambda row: row["id"]),
+    }
 
 
 class Pilot:
-    def __init__(self, ledger, identity):
+    def __init__(self, ledger, identity, *, adopt_empty_from=None):
         self.ledger = ledger
         self.identity = identity
+        self.target_identity = identity
         self.baseline = self.model = self.claim = self.latest = self.finished_day = (
             self.halt
         ) = None
+        self.execution_started = False
+        self.position_quantity = 0
+        self.volume = None
+        self.volume_day = None
+        self.activation_after = None
         self.day_equity = {}
         self.bars, self.schedule, self.structures = {}, {}, {}
         self.known_orders, self.known_fills, self.rejected = set(), set(), {}
@@ -232,9 +282,29 @@ class Pilot:
         self.htdy_attempt_bar = self.htdy_exit_signal = None
         self.halted_days = set()
         for kind, payload in ledger.events():
+            if kind == "baseline" and self.baseline is None:
+                self.identity = payload["identity"]
             self._apply(kind, payload)
+        if self.identity != identity and (
+            self.identity["code"] != adopt_empty_from or not self.can_adopt(identity)
+        ):
+            raise PilotError("SUBING_SIMNOW_RUN_IDENTITY_CHANGED")
+
+    def can_adopt(self, identity):
+        previous = self.identity
+        return (
+            self.baseline is not None
+            and not self.execution_started
+            and "execution_profile" not in previous
+            and identity.get("execution_profile") == EXECUTION_PROFILE
+            and previous["code"] != identity["code"]
+            and previous.keys() | {"execution_profile"} == identity.keys()
+            and all(previous[key] == identity[key] for key in previous if key != "code")
+        )
 
     def _apply(self, kind, payload):
+        if kind not in {"baseline", "settlement_claim", "execution_revision"}:
+            self.execution_started = True
         if kind == "baseline":
             if self.baseline is not None or payload["identity"] != self.identity:
                 raise PilotError("SUBING_SIMNOW_RUN_IDENTITY_CHANGED")
@@ -245,6 +315,30 @@ class Pilot:
             verify_baseline(payload["sample"], day, D(self.identity["balance"]))
             self.baseline = payload["sample"]
             self.day_equity[str(day)] = D(self.baseline["account"]["equity"])
+            self.activation_after = datetime.fromisoformat(self.baseline["observed_at"])
+        elif kind == "execution_revision":
+            sample = payload["sample"]
+            day = sample["trading_day"]
+            if (
+                payload["previous_code"] != self.identity["code"]
+                or not self.can_adopt(payload["identity"])
+                or day < self.baseline["trading_day"]
+            ):
+                raise PilotError("SUBING_SIMNOW_RUN_IDENTITY_CHANGED")
+            verify_baseline(sample, day, D(self.identity["balance"]))
+            if day != self.baseline["trading_day"]:
+                if any(
+                    D(sample["account"][key]) for key in ("deposits", "withdrawals")
+                ):
+                    raise PilotError("SUBING_SIMNOW_EXTERNAL_FUNDS_CHANGED")
+                self.day_equity[day] = D(sample["account"]["equity"])
+            self.identity = payload["identity"]
+            self.activation_after = datetime.fromisoformat(sample["observed_at"])
+        elif kind == "instrument_volume":
+            if payload["day"] not in self.day_equity:
+                raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
+            self.volume_day = payload["day"]
+            self.volume = InstrumentVolume(payload["minimum"], payload["maximum"])
         elif kind == "settlement_claim":
             self.settlement_attempts.add(payload["day"])
         elif kind == "day_start":
@@ -304,6 +398,12 @@ class Pilot:
                 )
             ):
                 raise PilotError("SIMNOW_SHARED_CLAIM_CONFLICT")
+            if self.identity.get("execution_profile") == EXECUTION_PROFILE and (
+                payload["native_id"].split(":", 1)[0] != self.volume_day
+                or type(payload.get("quantity")) is not int
+                or payload["quantity"] != self.order_quantity(payload["kind"])
+            ):
+                raise PilotError("SIMNOW_SHARED_CLAIM_CONFLICT")
             if strategy == SUBING and (
                 self.model.pending is None
                 or self.model.pending["decision_id"] != payload["decision_id"]
@@ -339,7 +439,10 @@ class Pilot:
                 if self.claim is None:
                     raise PilotError("SIMNOW_SHARED_FILL_WITHOUT_CLAIM")
                 self.position_owner = strategy if self.claim["kind"] == "OPEN" else None
-                self.known_fills.add(fill["id"])
+                self.position_quantity = fill["quantity"] if self.position_owner else 0
+                self.known_fills.update(
+                    row["id"] for row in fill.get("native_fills", [fill])
+                )
             if self.claim:
                 self.knowledge_floor = datetime.fromisoformat(payload["known_at"])
             if payload.get("unsent"):
@@ -396,8 +499,43 @@ class Pilot:
                 {"identity": self.identity, "sample": sample},
                 key="baseline",
             )
+        elif self.identity != self.target_identity:
+            samples = list(self.ledger.samples())
+            day = sample["trading_day"]
+            if (
+                len(samples) < 2
+                or samples[-1] != sample
+                or samples[-2]["trading_day"] != day
+                or day < self.baseline["trading_day"]
+            ):
+                raise PilotError("SIMNOW_SHARED_EMPTY_HANDOFF_UNPROVEN")
+            for prior in samples:
+                verify_baseline(
+                    prior, prior["trading_day"], D(self.identity["balance"])
+                )
+            self.record(
+                "execution_revision",
+                {
+                    "previous_code": self.identity["code"],
+                    "identity": self.target_identity,
+                    "sample": sample,
+                },
+                key="execution-revision",
+            )
 
-    def position_matches(self, sample, expected):
+    def bind_volume(self, day, volume):
+        if self.volume_day != str(day) or self.volume != volume:
+            self.record(
+                "instrument_volume",
+                {"day": str(day), "minimum": volume.minimum, "maximum": volume.maximum},
+            )
+
+    def order_quantity(self, kind):
+        if self.volume is None:
+            raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
+        return self.volume.quantity(kind, self.position_quantity)
+
+    def position_matches(self, sample, expected, quantity=None):
         active = [
             row for row in sample["positions"] if row["quantity"] or row["frozen"]
         ]
@@ -409,7 +547,8 @@ class Pilot:
             and active[0]["contract"] == self.identity["contract"]
             and active[0]["direction"] == expected
             and active[0]["hedge_flag"] == "1"
-            and active[0]["quantity"] == 1
+            and active[0]["quantity"]
+            == (self.position_quantity if quantity is None else quantity)
             and active[0]["frozen"] == 0
         )
 
@@ -474,7 +613,12 @@ class Pilot:
                 if outcome
                 else side
             )
-            if outcome is None or not self.position_matches(sample, expected):
+            opening_quantity = (
+                self.claim.get("quantity", 1) if outcome and expected else None
+            )
+            if outcome is None or not self.position_matches(
+                sample, expected, opening_quantity
+            ):
                 return False
             self.resolve(datetime.fromisoformat(sample["observed_at"]), outcome or None)
         elif not self.position_matches(sample, side):
@@ -498,10 +642,22 @@ class Pilot:
         at = max(at, self.model.last_at + timedelta(microseconds=1))
         if fill and pending["kind"] == "OPEN":
             facts = decode_execution(self.latest["execution"]).facts
-            risk = planned_loss(
-                D(fill["price"]), pending["initial_stop"], pending["side"], facts, 1
-            )
-            if risk is None or risk > D(POLICY["trade_loss_budget"]):
+            risks = [
+                (
+                    planned_loss(
+                        D(row["price"]),
+                        pending["initial_stop"],
+                        pending["side"],
+                        facts,
+                        1,
+                    ),
+                    row["quantity"],
+                )
+                for row in fill.get("native_fills", [fill])
+            ]
+            if any(risk is None for risk, _ in risks) or sum(
+                risk * quantity for risk, quantity in risks
+            ) > D(POLICY["trade_loss_budget"]):
                 reason = "SUBING_SIMNOW_NATIVE_FILL_REQUIRES_PROTECTION"
                 self.record(
                     "halt",
@@ -542,6 +698,8 @@ class Pilot:
             or (self.model.latest_frame if self.model else None)
         )
         facts = execution.facts
+        if self.volume_day != str(bar.trading_day):
+            raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
         equity, available, margin = (
             D(funds[key]) for key in ("equity", "available", "margin")
         )
@@ -552,13 +710,14 @@ class Pilot:
             fee_kind = (
                 "close_today" if entry["trading_day"] == bar.trading_day else "close"
             )
-            remaining = (
+            remaining = self.position_quantity * (
                 direction_sign(side) * (bar.close - entry["price"]) * facts.multiplier
                 - entry["open_fee"]
                 - facts.fees.amount(fee_kind, bar.close, facts.multiplier)
             )
-        reserve = required_margin(bar.close, facts, side) + facts.fees.amount(
-            "open", bar.close, facts.multiplier
+        reserve = self.volume.minimum * (
+            required_margin(bar.close, facts, side)
+            + facts.fees.amount("open", bar.close, facts.multiplier)
         )
         timely = (
             timedelta(0) <= now - bar.confirmed_at <= MAX_AGE
@@ -612,7 +771,7 @@ class Pilot:
         htdy = self.prepare_htdy(sample, now)
         if subing and htdy:
             # Both owners read the same completed minute. The first confirmed
-            # signal receives the lot, with a stable tie break for equal times.
+            # signal receives the allocation, with a stable tie break for equal times.
             return min(
                 (subing, htdy),
                 key=lambda order: (
@@ -653,7 +812,7 @@ class Pilot:
             return None
         side, kind = pending["side"], pending["kind"]
         if kind not in {"OPEN", "CLOSE"}:
-            raise PilotError("SUBING_SIMNOW_ONE_LOT_ONLY")
+            raise PilotError("SUBING_SIMNOW_SINGLE_ALLOCATION_REQUIRED")
         opening = kind == "OPEN"
         if not self.position_matches(sample, None if opening else side):
             raise PilotError("SUBING_SIMNOW_POSITION_MISMATCH")
@@ -673,21 +832,23 @@ class Pilot:
             return None
         price = bar.close + facts.tick_size * direction_sign(order_direction(pending))
         price = max(facts.limit_down, min(facts.limit_up, price))
+        quantity = self.order_quantity(kind)
         if opening:
             risk = planned_loss(price, pending["initial_stop"], side, facts, 1)
             fund = sample["account"]
             equity, free, margin = (
                 D(fund[field]) for field in ("equity", "available", "margin")
             )
-            reserve = required_margin(price, facts, side) + facts.fees.amount(
-                "open", price, facts.multiplier
+            reserve = quantity * (
+                required_margin(price, facts, side)
+                + facts.fees.amount("open", price, facts.multiplier)
             )
             if (
                 risk is None
-                or risk > D(POLICY["trade_loss_budget"])
+                or risk * quantity > D(POLICY["trade_loss_budget"])
                 or free < reserve
                 or margin + reserve > equity * D(POLICY["margin_fraction"])
-                or self.day_equity[str(bar.trading_day)] - equity + risk
+                or self.day_equity[str(bar.trading_day)] - equity + risk * quantity
                 > D(POLICY["daily_loss_budget"])
             ):
                 self.resolve(now)
@@ -701,6 +862,7 @@ class Pilot:
             contract=self.identity["contract"],
             side=side,
             kind=kind,
+            quantity=quantity,
             price=str(price),
             offset="OPEN" if opening else "CLOSE",
             claimed_at=now.isoformat(),
@@ -758,9 +920,11 @@ class Pilot:
         pending = dict(side=side, kind=kind)
         price = bar.close + facts.tick_size * direction_sign(order_direction(pending))
         price = max(facts.limit_down, min(facts.limit_up, price))
+        quantity = self.order_quantity(kind)
         if kind == "OPEN":
-            reserve = required_margin(price, facts, side) + facts.fees.amount(
-                "open", price, facts.multiplier
+            reserve = quantity * (
+                required_margin(price, facts, side)
+                + facts.fees.amount("open", price, facts.multiplier)
             )
             if available < reserve or margin + reserve > equity * D(
                 POLICY["margin_fraction"]
@@ -773,6 +937,7 @@ class Pilot:
             contract=self.identity["contract"],
             side=side,
             kind=kind,
+            quantity=quantity,
             price=str(price),
             offset=kind,
             claimed_at=now.isoformat(),
