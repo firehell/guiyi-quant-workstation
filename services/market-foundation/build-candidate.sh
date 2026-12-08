@@ -22,7 +22,8 @@ for name in UV_CACHE_DIR HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy 
         build_env+=("$name=${!name}")
     fi
 done
-"${build_env[@]}" "$uv_bin" sync --locked --no-dev --no-build --no-python-downloads --python 3.13 --project "$project"
-"${build_env[@]}" "$uv_bin" pip install --python "$venv/bin/python" --no-deps --only-binary :all \
+"${build_env[@]}" "$uv_bin" sync --locked --no-dev --no-build --no-python-downloads --link-mode copy \
+    --python 3.13 --project "$project"
+"${build_env[@]}" "$uv_bin" pip install --python "$venv/bin/python" --no-deps --only-binary vnpy --link-mode copy \
     --require-hashes -r "$project/headless-requirements.txt"
 "${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" smoke "$1"

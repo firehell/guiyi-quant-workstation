@@ -97,9 +97,11 @@ def smoke(commit: str) -> None:
         for package in tomllib.loads(lock.decode())["package"]
         if "version" in package and package["name"] != "guiyi-market-runtime"
     }
-    if sys.platform != "win32":
-        dependencies.pop("win-inet-pton", None)
-        dependencies.pop("colorama", None)
+    if sys.platform not in {"win32", "emscripten"}:
+        dependencies.pop("tzdata", None)
+    for name in ("win-inet-pton", "colorama"):
+        if sys.platform != "win32":
+            dependencies.pop(name, None)
     dependencies["vnpy"] = "4.4.0"
     installed = {
         re.sub(r"[-_.]+", "-", item.metadata["Name"]).lower(): item.version
