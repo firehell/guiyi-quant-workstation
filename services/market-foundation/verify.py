@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import subprocess
 import sys
@@ -35,19 +36,43 @@ def verify_source(commit: str) -> None:
             raise ValueError("MARKET_BUILD_PATH_INVALID")
 
 
-def prepare(commit: str) -> None:
+def prepare(commit: str, cache: str) -> None:
     verify_source(commit)
     sys.path.insert(0, str(API_SOURCE))
     from app.runtime_bindings import read_bindings
 
-    registry = read_bindings()
+    authority_home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(strict=True)
+    cache_root = (Path(cache) if cache else authority_home / ".cache/uv").resolve()
+    registry = read_bindings(home=authority_home)
     if registry is not None:
         for binding in registry.services.values():
             active = Path(binding.root)
             if ROOT.is_relative_to(active) or active.is_relative_to(ROOT):
                 raise ValueError("MARKET_BUILD_ACTIVE_RELEASE")
+            if cache_root.is_relative_to(active) or active.is_relative_to(cache_root):
+                raise ValueError("MARKET_BUILD_ACTIVE_CACHE")
+    if cache_root.is_relative_to(ROOT) or ROOT.is_relative_to(cache_root):
+        raise ValueError("MARKET_BUILD_CACHE_OVERLAP")
     if os.path.lexists(ENVIRONMENT):
         raise ValueError("MARKET_BUILD_ENVIRONMENT_EXISTS")
+    print(cache_root)
+
+
+def core_identity() -> tuple[str, str, Path]:
+    expected, name = (PROJECT / "core-wheel.sha256").read_text().split()
+    match = re.fullmatch(r"guiyi_quant_core-([0-9]+\.[0-9]+\.[0-9]+)-py3-none-any\.whl", name)
+    if match is None or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("MARKET_BUILD_CORE_LOCK_INVALID")
+    wheel = ENVIRONMENT / "market-artifacts" / name
+    if wheel.resolve(strict=True) != wheel or hashlib.sha256(wheel.read_bytes()).hexdigest() != expected:
+        raise ValueError("MARKET_BUILD_CORE_HASH_MISMATCH")
+    return match[1], expected, wheel
+
+
+def core(commit: str) -> None:
+    verify_source(commit)
+    _, digest, path = core_identity()
+    print(f"guiyi-quant-core @ {path.as_uri()} --hash=sha256:{digest}")
 
 
 def refuse_connections(event: str, _arguments: tuple) -> None:
@@ -97,20 +122,22 @@ def smoke(commit: str) -> None:
         for package in tomllib.loads(lock.decode())["package"]
         if "version" in package and package["name"] != "guiyi-market-runtime"
     }
-    if sys.platform not in {"win32", "emscripten"}:
-        dependencies.pop("tzdata", None)
-    for name in ("win-inet-pton", "colorama"):
-        if sys.platform != "win32":
-            dependencies.pop(name, None)
+    core_version, core_digest, _ = core_identity()
+    dependencies["guiyi-quant-core"] = core_version
     dependencies["vnpy"] = "4.4.0"
     installed = {
         re.sub(r"[-_.]+", "-", item.metadata["Name"]).lower(): item.version
         for item in importlib.metadata.distributions()
     }
-    if installed != dependencies:
+    project = tomllib.loads((PROJECT / "pyproject.toml").read_text())["project"]
+    required = {re.split(r"[\[=]", entry, maxsplit=1)[0] for entry in project["dependencies"]}
+    if not required | {"vnpy", "guiyi-quant-core"} <= installed.keys() or any(
+        dependencies.get(name) != version for name, version in installed.items()
+    ):
         raise ValueError("MARKET_BUILD_DEPENDENCY_UNPROVEN")
     print(json.dumps({
         "commit": commit,
+        "core_wheel_sha256": core_digest,
         "lock_sha256": hashlib.sha256(lock).hexdigest(),
         "headless_requirements_sha256": hashlib.sha256((PROJECT / "headless-requirements.txt").read_bytes()).hexdigest(),
         "services": sorted(commands),
@@ -119,8 +146,8 @@ def smoke(commit: str) -> None:
 
 if __name__ == "__main__":
     try:
-        operation, commit = sys.argv[1:]
-        {"prepare": prepare, "smoke": smoke}[operation](commit)
+        operation, *args = sys.argv[1:]
+        {"prepare": prepare, "core": core, "smoke": smoke}[operation](*args)
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as exc:
         code = str(exc)
         sys.exit(code if re.fullmatch(r"[A-Z][A-Z0-9_]+", code) else "MARKET_BUILD_VALIDATION_FAILED")
