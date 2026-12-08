@@ -126,7 +126,7 @@ def test_archive_endpoint_requires_formal_mode_and_exact_keys(archive, monkeypat
 
 
 @pytest.mark.parametrize("product", ("ic", "im"))
-@pytest.mark.parametrize("frequency", ("5m", "15m", "30m", "60m"))
+@pytest.mark.parametrize("frequency", ("1w", "1d", "5m", "15m", "30m", "60m"))
 def test_archive_exposes_formal_interval_for_index_futures(archive, monkeypatch, product, frequency):
     ind_frequency = ProductFrequency(frequency)
     receipt = market_archive.MarketArchiveReceipt(RECEIPT.identity, DAY, FINISHED,
