@@ -24,6 +24,15 @@ from app.market_data.session_clock import SHANGHAI
 from .workstation_history import INDICATOR_COMPONENTS, indicator_window
 
 
+INDICATOR_ARCHIVE_FREQUENCIES = (
+    ProductFrequency.WEEKLY,
+    ProductFrequency.DAILY,
+    ProductFrequency.HOURLY,
+    ProductFrequency.FIVE_MINUTE,
+    ProductFrequency.QUARTER_HOURLY,
+    ProductFrequency.HALF_HOURLY,
+)
+
 _SCHEMA = "newow_indicator_archive_v1"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _PANES = frozenset(component.value for component in INDICATOR_COMPONENTS)
@@ -47,7 +56,7 @@ def _current_receipt(root: Path, now: datetime) -> MarketArchiveReceipt | None:
 
 def _path(root: Path, receipt: MarketArchiveReceipt, product: str, frequency: ProductFrequency) -> Path:
     if (not _SHA256.fullmatch(receipt.identity) or re.fullmatch(r"[a-z]{1,8}", product) is None
-            or frequency is ProductFrequency.MINUTE):
+            or frequency not in INDICATOR_ARCHIVE_FREQUENCIES):
         raise ValueError("NEWOW_INDICATOR_ARCHIVE_IDENTITY_INVALID")
     return root / "newow-indicator-archive" / product / f"{frequency.value}.json"
 

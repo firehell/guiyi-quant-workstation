@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -42,9 +43,22 @@ UNKNOWN = "FORMAL_HOME_ACTIVATION_OUTCOME_UNKNOWN"
 
 
 class FormalHomeActivationHost(OptionalServiceHost):
+    service = SERVICE
+    activation_kind = KIND
+    upgrade_kind = UPGRADE_KIND
+
+    def handover_proof(self):
+        return None
+
+    def switch_guard(self):
+        return nullcontext()
+
     def __init__(self):
         super().__init__()
         self.target_config = self.directory / "market-tick.env"
+
+    def verify_forward_version(self, tag, registry):
+        _require_forward_application_release(tag, registry)
 
     def candidate(self, registry, *, root, tag, commit):
         from app.compute_runtime.artifact import require_locked_core
@@ -55,8 +69,8 @@ class FormalHomeActivationHost(OptionalServiceHost):
                 and Path(sys.prefix).resolve() == (root / "services/quant-api/.venv").resolve(),
                 "FORMAL_HOME_RELEASE_ROOT_UNPROVEN")
         verify_release(root, tag, commit)
-        _require_forward_application_release(tag, registry)
-        previous = registry.services[SERVICE]
+        self.verify_forward_version(tag, registry)
+        previous = registry.services[self.service]
         verify_release(Path(previous.root), previous.tag, previous.commit)
         api = registry.services["api"]
         require(api.enabled and all(item.contracts == api.contracts for item in registry.services.values() if item.enabled),
@@ -70,7 +84,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
             require(peer.enabled and loaded is not None, "FORMAL_HOME_PEER_IDENTITY_UNPROVEN")
             verify_loaded_service(loaded, root=peer_root, commit=peer.commit, working_directory=self.home)
             require(self._declares_tick(peer, loaded), "FORMAL_HOME_PEER_IDENTITY_UNPROVEN")
-        candidate = replace(api, service=SERVICE, root=str(root), tag=tag, commit=commit,
+        candidate = replace(api, service=self.service, root=str(root), tag=tag, commit=commit,
                             generation=max(item.generation for item in registry.services.values()) + 1,
                             launchd_label=None)
         self.verify(candidate)
@@ -103,10 +117,10 @@ class FormalHomeActivationHost(OptionalServiceHost):
         require(self._launchd_disabled(binding) is True, "FORMAL_HOME_LAUNCHD_NOT_DISABLED")
 
     def _current_drain(self, binding):
-        control = _read(self.directory / f"{SERVICE}.handover.json")
+        control = _read(self.directory / f"{self.service}.handover.json")
         if control is None:
             return None
-        require(control.get("schema_version") == 1 and control.get("service") == SERVICE
+        require(control.get("schema_version") == 1 and control.get("service") == self.service
                 and control.get("phase") in {"drain", "cancelled"} and type(control.get("generation")) is int
                 and re.fullmatch(r"[0-9a-f]{32}", str(control.get("request_id"))) is not None,
                 "FORMAL_HOME_PREVIOUS_DRAIN_UNPROVEN")
@@ -115,7 +129,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
         return None
 
     def _owner_pid(self, binding, phase):
-        state = read_service_state(SERVICE, runtime_dir=self.directory)
+        state = read_service_state(self.service, runtime_dir=self.directory)
         if not state or state.get("generation") != binding.generation or state.get("phase") != phase:
             return None
         loaded = read_launchd_service(binding.label, root=Path(binding.root))
@@ -130,17 +144,17 @@ class FormalHomeActivationHost(OptionalServiceHost):
     def running_owner(self, binding):
         pid = self._owner_pid(binding, "active")
         require(pid is not None and self._launchd_disabled(binding) is False and self._current_drain(binding) is None
-                and not owner_lock_available(SERVICE, runtime_dir=self.directory),
+                and not owner_lock_available(self.service, runtime_dir=self.directory),
                 "FORMAL_HOME_PREVIOUS_OWNER_UNPROVEN")
         return pid
 
     def request_previous_drain(self, binding, request_id):
         require(self._current_drain(binding) is None, "FORMAL_HOME_PREVIOUS_DRAIN_UNPROVEN")
-        request_drain(SERVICE, generation=binding.generation, runtime_dir=self.directory, request_id=request_id)
+        request_drain(self.service, generation=binding.generation, runtime_dir=self.directory, request_id=request_id)
 
     def _previous_parked(self, binding, pid):
         return (self._owner_pid(binding, "parked") == pid
-                and owner_lock_available(SERVICE, runtime_dir=self.directory))
+                and owner_lock_available(self.service, runtime_dir=self.directory))
 
     def wait_previous_parked(self, binding, pid):
         deadline = monotonic() + 30
@@ -154,7 +168,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
         current = self._current_drain(binding)
         if current is not None:
             require(current == request_id, "FORMAL_HOME_PREVIOUS_DRAIN_UNPROVEN")
-            cancel_drain(SERVICE, runtime_dir=self.directory, request_id=request_id)
+            cancel_drain(self.service, runtime_dir=self.directory, request_id=request_id)
 
     def definition_absent(self, binding):
         return read_launchd_service(binding.label, root=Path(binding.root)) is None
@@ -212,8 +226,8 @@ class FormalHomeActivationHost(OptionalServiceHost):
             CohortHost._replace_plist(path, previous_plist)
 
 
-def _peer_identity(registry):
-    return digest({name: asdict(item) for name, item in registry.services.items() if name != SERVICE})
+def _peer_identity(registry, service):
+    return digest({name: asdict(item) for name, item in registry.services.items() if name != service})
 
 
 def _journal(host):
@@ -224,7 +238,8 @@ def plan_activation(host, *, root, tag, commit, upgrade=False):
     registry = host.bindings()
     expected = host.binding_hash()
     require(registry is not None, "FORMAL_HOME_BINDING_MISSING")
-    previous = registry.services.get(SERVICE)
+    require(upgrade or host.activation_kind is not None, "FORMAL_HOME_PLAN_INVALID")
+    previous = registry.services.get(host.service)
     require(previous is not None and previous.enabled is upgrade and previous.launchd_label is None,
             "FORMAL_HOME_ENABLED_BINDING_REQUIRED" if upgrade else "FORMAL_HOME_DISABLED_BINDING_REQUIRED")
     binding = host.candidate(registry, root=root, tag=tag, commit=commit)
@@ -240,25 +255,28 @@ def plan_activation(host, *, root, tag, commit, upgrade=False):
     require(host.bindings() == registry and host.binding_hash() == expected, "FORMAL_HOME_PLAN_DRIFT")
     now = host.now()
     plan = {
-        "kind": UPGRADE_KIND if upgrade else KIND, "schema_version": 1,
+        "kind": host.upgrade_kind if upgrade else host.activation_kind, "schema_version": 1,
         "previous_binding": asdict(previous), "new_binding": asdict(binding),
-        "registry_sha256": expected, "peer_sha256": _peer_identity(registry), "plist_sha256": plist_sha256,
+        "registry_sha256": expected, "peer_sha256": _peer_identity(registry, host.service), "plist_sha256": plist_sha256,
         "config_sha256": config_sha256, "created_at": now.isoformat(), "expires_at": (now + TTL).isoformat(),
     }
+    proof = host.handover_proof()
+    if proof is not None:
+        plan["handover_proof"] = proof
     if upgrade:
         require(host.running_owner(previous) == old_pid, "FORMAL_HOME_PLAN_DRIFT")
         plan["old_pid"] = old_pid
     return {**plan, "plan_sha256": digest(plan)}
 
 
-def _validated_bindings(plan):
-    require(plan.get("kind") in {KIND, UPGRADE_KIND} and plan.get("schema_version") == 1
+def _validated_bindings(host, plan):
+    require(plan.get("kind") in {kind for kind in (host.activation_kind, host.upgrade_kind) if kind} and plan.get("schema_version") == 1
             and plan.get("plan_sha256") == digest({k: v for k, v in plan.items() if k != "plan_sha256"}),
             "FORMAL_HOME_PLAN_INVALID")
     previous = ServiceBinding(**plan["previous_binding"])
     target = ServiceBinding(**plan["new_binding"])
-    upgrade = plan["kind"] == UPGRADE_KIND
-    require(previous.service == target.service == SERVICE and previous.enabled is upgrade and target.enabled
+    upgrade = plan["kind"] == host.upgrade_kind
+    require(previous.service == target.service == host.service and previous.enabled is upgrade and target.enabled
             and previous.launchd_label is None and target.launchd_label is None, "FORMAL_HOME_PLAN_INVALID")
     require(not upgrade or (type(plan.get("old_pid")) is int and plan["old_pid"] > 1),
             "FORMAL_HOME_PLAN_INVALID")
@@ -270,11 +288,11 @@ def _rollback_upgrade(host, plan, record, previous, target, before):
     require(host.config_proof() == plan["config_sha256"] and host.contents(host.marker(previous)) == b"enabled\n",
             "FORMAL_HOME_ROLLBACK_DRIFT")
     current = host.bindings()
-    require(current is not None and _peer_identity(current) == plan["peer_sha256"]
-            and current.services.get(SERVICE) in (previous, target), "FORMAL_HOME_ROLLBACK_DRIFT")
+    require(current is not None and _peer_identity(current, host.service) == plan["peer_sha256"]
+            and current.services.get(host.service) in (previous, target), "FORMAL_HOME_ROLLBACK_DRIFT")
     request = record["drain_request"]
     if record["phase"] == "draining":
-        require(current.services.get(SERVICE) == previous and host.contents(host.path(previous)) == before
+        require(current.services.get(host.service) == previous and host.contents(host.path(previous)) == before
                 and host.contents(host.marker(target)) is None, "FORMAL_HOME_ROLLBACK_DRIFT")
         host.cancel_previous_drain(previous, request)
         require(host.ready(previous) and host.running_owner(previous) == plan["old_pid"], UNKNOWN)
@@ -284,7 +302,7 @@ def _rollback_upgrade(host, plan, record, previous, target, before):
         except Exception:
             raise OptionalServiceError(UNKNOWN) from None
         host.restore_transition(target, before)
-        restored = BindingRegistry(1, {**current.services, SERVICE: previous})
+        restored = BindingRegistry(1, {**current.services, host.service: previous})
         if current != restored:
             host.commit(restored, host.binding_hash())
         require(host.bindings() == restored, "FORMAL_HOME_ROLLBACK_DRIFT")
@@ -298,11 +316,11 @@ def _rollback_upgrade(host, plan, record, previous, target, before):
             _halt_unknown(host, path, record, previous)
             raise OptionalServiceError(UNKNOWN) from None
     _write(path, {**record, "phase": "rolled_back"})
-    return {"status": "rolled_back", "service": SERVICE}
+    return {"status": "rolled_back", "service": host.service}
 
 
 def rollback_activation(host, plan):
-    previous, target = _validated_bindings(plan)
+    previous, target = _validated_bindings(host, plan)
     path = _journal(host)
     record = _read(path)
     phases = {"draining", "stopping", "prepared"} if previous.enabled else {"prepared"}
@@ -313,23 +331,27 @@ def rollback_activation(host, plan):
         return _rollback_upgrade(host, plan, record, previous, target, before)
     host.assert_disabled(target)
     current = host.bindings()
-    require(_peer_identity(current) == plan["peer_sha256"] and current.services.get(SERVICE) in (previous, target),
+    require(_peer_identity(current, host.service) == plan["peer_sha256"] and current.services.get(host.service) in (previous, target),
             "FORMAL_HOME_ROLLBACK_DRIFT")
     host.restore_transition(target, before)
-    restored = BindingRegistry(1, {**current.services, SERVICE: previous})
+    restored = BindingRegistry(1, {**current.services, host.service: previous})
     if current != restored:
         host.commit(restored, host.binding_hash())
     require(host.bindings() == restored, "FORMAL_HOME_ROLLBACK_DRIFT")
     _write(path, {**record, "phase": "rolled_back"})
-    return {"status": "rolled_back", "service": SERVICE}
+    return {"status": "rolled_back", "service": host.service}
 
 
 def _readback(host, plan, target):
     current = host.bindings()
-    require(current is not None and _peer_identity(current) == plan["peer_sha256"]
-            and current.services.get(SERVICE) == target and host.contents(host.path(target)) == host.plist(target)
+    require(current is not None and _peer_identity(current, host.service) == plan["peer_sha256"]
+            and current.services.get(host.service) == target and host.contents(host.path(target)) == host.plist(target)
             and host.contents(host.marker(target)) == b"enabled\n"
             and host.config_proof() == plan["config_sha256"], "FORMAL_HOME_ACTIVATION_READBACK_DRIFT")
+
+
+def _verify_handover_proof(host, plan):
+    require(host.handover_proof() == plan.get("handover_proof"), "FORMAL_HOME_HANDOVER_PROOF_CHANGED")
 
 
 def _halt_unknown(host, path, record, binding):
@@ -367,13 +389,13 @@ def _drain_and_stop(host, plan, record, previous):
 
 
 def apply_activation(host, plan):
-    previous, target = _validated_bindings(plan)
+    previous, target = _validated_bindings(host, plan)
     path = _journal(host)
     record = _read(path)
     if record and record.get("plan") == plan and record.get("phase") == "switched":
         _readback(host, plan, target)
         require(host.ready(target), "FORMAL_HOME_OWNER_NOT_READY")
-        return {"status": "already_applied", "service": SERVICE, "tag": target.tag, "generation": target.generation}
+        return {"status": "already_applied", "service": host.service, "tag": target.tag, "generation": target.generation}
     require(record is None or record.get("phase") in {"switched", "rolled_back"}, UNKNOWN)
     created, expires = (datetime.fromisoformat(plan[key]) for key in ("created_at", "expires_at"))
     require(expires - created == TTL and created <= host.now() < expires, "FORMAL_HOME_PLAN_EXPIRED")
@@ -385,14 +407,16 @@ def apply_activation(host, plan):
     require(sha256(old_plist).hexdigest() == plan["plist_sha256"], "FORMAL_HOME_PLAN_DRIFT")
     old = host.bindings()
     require(host.binding_hash() == plan["registry_sha256"], "FORMAL_HOME_PLAN_DRIFT")
-    new = BindingRegistry(1, {**old.services, SERVICE: target})
+    new = BindingRegistry(1, {**old.services, host.service: target})
     record = {"schema_version": 1, "phase": "prepared", "plan_sha256": plan["plan_sha256"],
               "plan": plan, "previous_plist_hex": old_plist.hex()}
     if previous.enabled:
         record = _drain_and_stop(host, plan, record, previous)
     _write(path, record)
     try:
+        _verify_handover_proof(host, plan)
         host.install_transition(target, old_plist)
+        _verify_handover_proof(host, plan)
         host.commit(new, plan["registry_sha256"])
         _readback(host, plan, target)
         _write(path, {**record, "phase": "starting"})
@@ -409,28 +433,31 @@ def apply_activation(host, plan):
         host.start(target)
         require(host.ready(target), "FORMAL_HOME_OWNER_NOT_READY")
         _readback(host, plan, target)
+        _verify_handover_proof(host, plan)
         _write(path, {**record, "phase": "switched"})
     except Exception:
         _halt_unknown(host, path, record, target)
         raise OptionalServiceError(UNKNOWN) from None
-    return {"status": "switched", "service": SERVICE, "tag": target.tag, "generation": target.generation}
+    return {"status": "switched", "service": host.service, "tag": target.tag, "generation": target.generation}
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None, *, host_class=FormalHomeActivationHost, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     commands = parser.add_subparsers(dest="mode", required=True)
     plan_args = commands.add_parser("plan")
     plan_args.add_argument("--tag", required=True)
-    plan_args.add_argument("--upgrade", action="store_true", help="replace the running formal home owner")
+    if host_class.activation_kind is not None:
+        plan_args.add_argument("--upgrade", action="store_true", help="replace the running formal home owner")
     plan_args.add_argument("--commit", required=True)
     for mode in ("apply", "rollback"):
         commands.add_parser(mode).add_argument("--plan", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
-        host = FormalHomeActivationHost()
+        host = host_class()
         if args.mode == "plan":
             assert_no_unknown_deployment()
-            result = plan_activation(host, root=PROJECT_ROOT, tag=args.tag, commit=args.commit, upgrade=args.upgrade)
+            result = plan_activation(host, root=PROJECT_ROOT, tag=args.tag, commit=args.commit,
+                                     upgrade=getattr(args, "upgrade", True))
         else:
             with deployment_lock():
                 assert_no_unknown_deployment(allow_optional=True)
@@ -438,13 +465,16 @@ def main(argv=None):
                 require(plan is not None, "FORMAL_HOME_PLAN_MISSING")
                 require(Path(plan["new_binding"]["root"]) == PROJECT_ROOT, "FORMAL_HOME_RELEASE_ROOT_UNPROVEN")
                 action = apply_activation if args.mode == "apply" else rollback_activation
-                result = action(host, plan)
+                with host.switch_guard():
+                    result = action(host, plan)
         print(json.dumps(result, sort_keys=True))
         return 0
     except Exception as exc:
         code = str(exc)
         if not re.fullmatch(r"[A-Z][A-Z0-9_]{2,90}", code):
             code = "FORMAL_HOME_ACTIVATION_BLOCKED"
+        if host_class.service != SERVICE and code.startswith("FORMAL_HOME_"):
+            code = "FORMAL_REFERENCE_" + code.removeprefix("FORMAL_HOME_")
         print(json.dumps({"status": "blocked", "code": code}))
         return 1
 

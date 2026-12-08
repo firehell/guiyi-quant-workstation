@@ -322,7 +322,9 @@ def serve_formal_receipts(ownership, *, stop_requested):
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
     from app.market_data.market_foundation_scope import require_formal_tick_binding
     from app.market_data.operational_universe import load_operational_products
-    from app.market_data.newow.indicator_archive import admit_indicator_receipt, publish_indicator_window
+    from app.market_data.newow.indicator_archive import (
+        INDICATOR_ARCHIVE_FREQUENCIES, admit_indicator_receipt, publish_indicator_window,
+    )
     from app.redis_connections import get_redis_connection
     from redis.exceptions import RedisError
 
@@ -360,7 +362,7 @@ def serve_formal_receipts(ownership, *, stop_requested):
                 if identity != current_receipt:
                     current_receipt = identity
                     pending = deque((symbol, frequency, 0) for symbol, frequency in combinations(
-                        sorted(receipt.revisions), FREQUENCIES)) if receipt else deque()
+                        sorted(receipt.revisions), INDICATOR_ARCHIVE_FREQUENCIES)) if receipt else deque()
                     unavailable = 0
                 indicator_status = ("waiting_archive" if receipt is None else "calculating" if pending else
                                     "partial" if unavailable else "current")

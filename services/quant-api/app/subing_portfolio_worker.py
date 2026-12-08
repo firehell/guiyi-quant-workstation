@@ -350,14 +350,27 @@ def startup_wait_status(code):
     return None
 
 
-def completed_stream(settings, redis, database):
-    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+def completed_stream(settings, redis, database, *, formal_tick=False):
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_formal_tick_binding
 
-    raw_settings = read_private_settings_content(STATE_ROOT.parent / "project.env")
-    if runtime_dependency_settings(raw_settings) != settings:
+    config_root = STATE_ROOT.parent
+    config_name = "market-tick.env" if formal_tick else "project.env"
+    raw_settings = read_private_settings_content(config_root / config_name)
+    tick_marked = b"# guiyi-market-source: rqdata_tick" in raw_settings.splitlines()
+    if runtime_dependency_settings(raw_settings) != settings or (formal_tick and not tick_marked):
         raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
-    if b"# guiyi-market-source: rqdata_tick" in raw_settings.splitlines():
-        redis = FormalMarketReadRedis(redis, make_url(database), Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
+    if formal_tick:
+        # The current-facts capture subprocess reads project.env. Its Catalog
+        # must agree with the formal reader before a provider attempt can start.
+        facts_settings = runtime_dependency_settings(read_private_settings_content(config_root / "project.env"))
+        if (normalize_database_url(facts_settings.get("DATABASE_URL", "")) != database
+                or facts_settings.get("GUIYI_CANONICAL_DATA_ROOT") != settings["GUIYI_CANONICAL_DATA_ROOT"]):
+            raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
+    if tick_marked:
+        catalog = make_url(database)
+        canonical = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
+        require_formal_tick_binding(redis, catalog, canonical)
+        redis = FormalMarketReadRedis(redis, catalog, canonical)
     return ObservationStream(redis, kind="completed")
 
 
@@ -380,6 +393,7 @@ def main():
     parser.add_argument("--facts-registry", type=Path, default=FACTS_REGISTRY)
     parser.add_argument("--start", choices=("16",))
     parser.add_argument("--check", choices=("16",))
+    parser.add_argument("--formal-tick", action="store_true", help="read the bound formal market-tick.env")
     parser.add_argument("--refresh-facts", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--restart-from-proof", type=Path)
@@ -388,7 +402,11 @@ def main():
         parser.error("choose --check or --start")
     if args.restart_from_proof and not args.start:
         parser.error("--restart-from-proof requires --start 16")
-    settings, redis = settings_and_redis()
+    if args.formal_tick:
+        settings, redis = settings_and_redis(STATE_ROOT.parent / "market-tick.env")
+    else:
+        settings, redis = settings_and_redis()
+    binding_options = {"formal_tick": True} if args.formal_tick else {}
     database = normalize_database_url(settings["DATABASE_URL"])
     sql = create_engine(database, connect_args={"connect_timeout": 5})
     store = None
@@ -400,7 +418,7 @@ def main():
     try:
         # Read-only preflight does not create state, a run, or invoke the provider.
         if args.check:
-            stream = completed_stream(settings, redis, database)
+            stream = completed_stream(settings, redis, database, **binding_options)
             now = datetime.now(UTC)
             day = args.day or trading_day(settings, sql, now)[0]
             contexts, _ = prepare_day(settings, sql, day, EXPANDED_PORTFOLIO_PRODUCTS)
@@ -420,7 +438,7 @@ def main():
             if not owner.scalar(text("SELECT pg_try_advisory_lock(183047232)")):
                 raise ValueError("PORTFOLIO_WORKER_ALREADY_RUNNING")
             owns_lock = True
-            stream = completed_stream(settings, redis, database)
+            stream = completed_stream(settings, redis, database, **binding_options)
             atomic(HEARTBEAT, dict(run_id=None, at=datetime.now(UTC), status="WARMING_UP"))
             active = read_registration(ACTIVE_PORTFOLIO)
             recovered = active is None
