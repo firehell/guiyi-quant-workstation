@@ -286,3 +286,234 @@ def test_verify_only_archives_two_rounds_and_never_settles():
         cabinet, writer, None, SimpleNamespace(day=DAY), None, Decimal("100000")
     )
     assert calls == ["login", first, second]
+
+
+def test_later_trade_day_can_form_initial_confirmed_baseline(tmp_path):
+    from subing_simnow import Pilot, VERSION
+
+    identity = dict(
+        version=VERSION,
+        run_id="later",
+        day="2026-12-08",
+        contract="JM2701",
+        balance="100000",
+    )
+    sample_later = sample(trading_day="2026-12-09")
+    with Ledger(tmp_path / "later.sqlite3") as ledger:
+        pilot = Pilot(ledger, identity)
+        pilot.start(sample_later)
+        assert pilot.baseline["trading_day"] == "2026-12-09"
+        assert pilot.day_equity == {"2026-12-09": Decimal("100000")}
+        assert Pilot(ledger, identity).day_equity == pilot.day_equity
+
+
+def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
+    from app.subing_model.account import encode_execution
+    from subing_simnow import HTDY, Pilot, VERSION
+    from tests.unit.subing_one_lot.test_policy import fixture
+
+    executions, tech, schedule, structures = fixture(
+        [100, 100, 101], {0: {"near_zero_golden": True}}
+    )
+    day = str(executions[0].bar.trading_day)
+    contract = executions[0].bar.physical_contract
+    identity = dict(
+        version=VERSION, run_id="shared", day=day, contract=contract, balance="100000"
+    )
+    first = executions[0].bar.bar_end
+    flat = sample(
+        trading_day=day, observed_at=(first - timedelta(seconds=1)).isoformat()
+    )
+    flat["account"].update(deposits="0", withdrawals="0")
+    cal = schedule[day]
+
+    def observation(index, directions):
+        execution = executions[index]
+        at = execution.bar.bar_end
+        # The H1 signal and completed minute are processed as one batch.
+        observed = at + timedelta(seconds=1)
+        return (
+            dict(
+                execution=encode_execution(execution),
+                technical=tech[at],
+                structure=structures[at.isoformat()],
+                schedule=cal,
+                sessions=[[cal["first_open"], cal["day_end"]]],
+                htdy=dict(
+                    source_id=f"htdy-{index}",
+                    bar_end=at.isoformat(),
+                    observed_at=observed.isoformat(),
+                    directions=directions,
+                    contract=contract,
+                    previous_bar_end=None,
+                    input_hash="a" * 64,
+                ),
+            ),
+            at + timedelta(seconds=3),
+        )
+
+    path = tmp_path / "shared.sqlite3"
+    with Ledger(path) as ledger:
+        pilot = Pilot(ledger, identity)
+        pilot.start(flat)
+        payload, now = observation(0, ["sell"])
+        pilot.observe(payload, flat, now)
+        assert pilot.prepare(flat, now)["strategy"] != HTDY  # SuBing completed first.
+        # Force the other owner's opening through the same durable shared gate.
+        action = pilot.prepare_htdy(flat, now)
+        assert action["kind"] == "OPEN" and action["side"] == "SHORT"
+        action["native_id"] = f"{day}:DCE:1:2:31"
+        pilot.claim_order(action, now)
+        assert pilot.model.pending is None
+        assert pilot.prepare(flat, now) is None
+        assert not pilot.cabinet(
+            flat
+        )  # Unproven submission keeps the only slot reserved.
+
+    with Ledger(path) as ledger:
+        pilot = Pilot(ledger, identity)
+        order = dict(
+            id=action["native_id"],
+            exchange="DCE",
+            contract=contract,
+            direction="SHORT",
+            offset="OPEN",
+            quantity=1,
+            filled=1,
+            price=action["price"],
+            status="0",
+            system_id="cabinet-31",
+        )
+        fill = dict(
+            id=f"{day}:DCE:fill-31",
+            order_id=order["id"],
+            exchange="DCE",
+            contract=contract,
+            direction="SHORT",
+            offset="OPEN",
+            price="100",
+            quantity=1,
+            occurred_at=(first + timedelta(seconds=5)).isoformat(),
+            fee=None,
+        )
+        position = dict(
+            exchange="DCE",
+            contract=contract,
+            direction="SHORT",
+            hedge_flag="1",
+            quantity=1,
+            frozen=0,
+        )
+        held = {
+            **flat,
+            "orders": [order],
+            "fills": [fill],
+            "positions": [position],
+            "observed_at": (first + timedelta(seconds=6)).isoformat(),
+        }
+        assert pilot.cabinet(held)
+        assert pilot.position_owner == HTDY and pilot.position_side == "SHORT"
+        assert pilot.model.side is None
+        payload, now = observation(1, ["buy"])
+        held["observed_at"] = (now - timedelta(seconds=1)).isoformat()
+        pilot.observe(payload, held, now)
+        closing = pilot.prepare(held, now)
+        assert (closing["strategy"], closing["kind"], closing["side"]) == (
+            HTDY,
+            "CLOSE",
+            "SHORT",
+        )
+        with pytest.raises(PilotError, match="SIMNOW_SHARED_CLAIM_CONFLICT"):
+            pilot.claim_order(
+                {**closing, "kind": "OPEN", "native_id": f"{day}:DCE:1:2:32"}, now
+            )
+
+
+def test_new_local_cabinet_book_keeps_two_rounds_atomically(tmp_path):
+    from app.simulation_center.readback import ReadbackError
+
+    path = tmp_path / "cabinet.sqlite3"
+    first, second = (
+        sample(),
+        sample(observed_at=(NOW + timedelta(seconds=2)).isoformat()),
+    )
+    with Ledger(path) as ledger:
+        ledger.publish(first, second)
+        assert ledger.db.execute("SELECT count(*) FROM cabinet_samples").fetchone() == (
+            2,
+        )
+        newer = sample(observed_at=(NOW + timedelta(seconds=4)).isoformat())
+        with pytest.raises(ReadbackError, match="READBACK_REGRESSION"):
+            ledger.publish(newer, second)
+    with Ledger(path) as ledger:
+        times = ledger.db.execute(
+            "SELECT observed_at FROM cabinet_samples ORDER BY sequence"
+        ).fetchall()
+        assert times == [(first["observed_at"],), (second["observed_at"],)]
+
+
+def test_new_local_book_rejects_identity_changes_and_unbound_prior_evidence(tmp_path):
+    path = tmp_path / "cabinet.sqlite3"
+    with Ledger(path, account_key="1" * 64) as ledger:
+        ledger.publish(sample())
+    with Ledger(path, account_key="1" * 64):
+        pass
+    with pytest.raises(PilotError, match="SIMNOW_SHARED_CABINET_IDENTITY_CHANGED"):
+        Ledger(path, account_key="2" * 64)
+    unowned = tmp_path / "unbound.sqlite3"
+    with Ledger(unowned) as ledger:
+        ledger.publish(sample())
+    with pytest.raises(PilotError, match="SIMNOW_SHARED_CABINET_IDENTITY_UNPROVEN"):
+        Ledger(unowned, account_key="1" * 64)
+
+
+def test_confirmed_native_fill_cannot_change_without_a_new_trade_id(tmp_path):
+    first_fill = dict(id="DCE:known-trade", order_id="DCE:order", price="120")
+    first = sample(fills=[first_fill])
+    later = sample(
+        observed_at=(NOW + timedelta(seconds=2)).isoformat(),
+        fills=[{**first_fill, "price": "121"}],
+    )
+    with Ledger(tmp_path / "cabinet.sqlite3") as ledger:
+        ledger.publish(first)
+        with pytest.raises(PilotError, match="SIMNOW_SHARED_RETAINED_FILL_CONFLICT"):
+            ledger.publish(later)
+        assert ledger.db.execute("SELECT count(*) FROM cabinet_samples").fetchone() == (
+            1,
+        )
+
+
+def test_preopen_watch_waits_for_formal_input_but_propagates_fatal_failure(monkeypatch):
+    from types import SimpleNamespace
+
+    import subing_simnow_host as host
+
+    checked = []
+    opened = SimpleNamespace(
+        active=lambda now: True, close=lambda: checked.append("closed")
+    )
+    candidates = iter((ValueError("PORTFOLIO_OWNER_MAPPING_MISSING"), opened))
+
+    def market_for(day):
+        current = next(candidates)
+        if isinstance(current, Exception):
+            raise current
+        return current
+
+    monkeypatch.setattr(host, "MarketDay", market_for)
+    monkeypatch.setattr(host, "sleep", lambda seconds: checked.append("waited"))
+    monkeypatch.setattr(
+        host, "verify_live_prefix", lambda market: checked.append(market)
+    )
+    expiry = datetime.now(UTC) + timedelta(seconds=3)
+    assert host.wait_for_market(DAY, expiry) is opened
+    assert checked == ["waited", opened]
+
+    def bad_input(market):
+        raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN")
+
+    monkeypatch.setattr(host, "MarketDay", lambda day: opened)
+    monkeypatch.setattr(host, "verify_live_prefix", bad_input)
+    with pytest.raises(PilotError, match="SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN"):
+        host.wait_for_market(DAY, expiry)
+    assert checked[-1] == "closed"

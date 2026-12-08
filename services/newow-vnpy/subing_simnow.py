@@ -4,9 +4,11 @@ from datetime import datetime, timedelta
 from decimal import Decimal as D
 import json
 import os
+import re
 import sqlite3
 import stat
 
+from app.simulation_center.store import check_order_prefix
 from app.subing_model.account import decode_execution
 from guiyi_quant.subing_decision import (
     REGIME_PROFILE,
@@ -22,7 +24,9 @@ from guiyi_quant.subing_one_lot import (
 )
 from guiyi_quant.subing_one_lot.portfolio import required_margin
 
-VERSION = "subing_jm_simnow_fak_v1"
+VERSION = "subing_htdy_jm_shared_simnow_fak_v1"
+SUBING = "subing_portfolio_16"
+HTDY = "htdy_60m"
 EXCHANGE = "DCE"
 PRODUCT = "jm"
 POLICY = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
@@ -37,13 +41,14 @@ class PilotError(ValueError):
 class Ledger:
     """Private single-owner journal. Persist the claim before any cabinet I/O."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, account_key=None):
         fd = os.open(path, os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW, 0o600)
         try:
             info = os.fstat(fd)
             if (
                 not stat.S_ISREG(info.st_mode)
                 or info.st_uid != os.getuid()
+                or info.st_nlink != 1
                 or info.st_mode & 0o077
             ):
                 raise PilotError("SUBING_SIMNOW_PRIVATE_LEDGER_REQUIRED")
@@ -54,6 +59,40 @@ class Ledger:
         self.db.execute("""CREATE TABLE IF NOT EXISTS events (
             sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, identity TEXT UNIQUE
         )""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS cabinet_samples (
+            sequence INTEGER PRIMARY KEY, observed_at TEXT NOT NULL UNIQUE, payload TEXT NOT NULL
+        )""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS account_binding (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), account_key TEXT NOT NULL
+        )""")
+        if account_key is not None:
+            try:
+                self.bind_account(account_key)
+            except Exception:
+                self.db.close()
+                raise
+
+    def bind_account(self, account_key):
+        if not isinstance(account_key, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", account_key
+        ):
+            raise PilotError("SIMNOW_SHARED_CABINET_IDENTITY_INVALID")
+        with self.db:
+            stored = self.db.execute(
+                "SELECT account_key FROM account_binding WHERE slot=1"
+            ).fetchone()
+            if stored is not None:
+                if stored != (account_key,):
+                    raise PilotError("SIMNOW_SHARED_CABINET_IDENTITY_CHANGED")
+            elif self.db.execute(
+                "SELECT EXISTS(SELECT 1 FROM events) OR EXISTS(SELECT 1 FROM cabinet_samples)"
+            ).fetchone() == (1,):
+                raise PilotError("SIMNOW_SHARED_CABINET_IDENTITY_UNPROVEN")
+            else:
+                self.db.execute(
+                    "INSERT INTO account_binding(slot, account_key) VALUES (1, ?)",
+                    (account_key,),
+                )
 
     def __enter__(self):
         return self
@@ -66,6 +105,28 @@ class Ledger:
             "SELECT kind, payload FROM events ORDER BY sequence"
         ):
             yield kind, json.loads(payload)
+
+    def publish(self, *samples):
+        with self.db:
+            previous = self.db.execute(
+                "SELECT payload FROM cabinet_samples ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            previous = json.loads(previous[0]) if previous else None
+            for sample in samples:
+                if previous is not None:
+                    check_order_prefix(previous, sample)
+                    if previous["trading_day"] == sample["trading_day"]:
+                        current_fills = {fill["id"]: fill for fill in sample["fills"]}
+                        if any(
+                            current_fills.get(fill["id"]) != fill
+                            for fill in previous["fills"]
+                        ):
+                            raise PilotError("SIMNOW_SHARED_RETAINED_FILL_CONFLICT")
+                self.db.execute(
+                    "INSERT INTO cabinet_samples(observed_at, payload) VALUES (?, ?)",
+                    (sample["observed_at"], json.dumps(_wire(sample), sort_keys=True)),
+                )
+                previous = sample
 
     def append(self, kind, payload, *, key=None):
         try:
@@ -165,6 +226,11 @@ class Pilot:
         self.known_orders, self.known_fills, self.rejected = set(), set(), {}
         self.settlement_attempts, self.unsent_orders = set(), set()
         self.knowledge_floor = None
+        self.position_owner = self.htdy_side = self.htdy_target = self.htdy_signal = (
+            None
+        )
+        self.htdy_attempt_bar = self.htdy_exit_signal = None
+        self.halted_days = set()
         for kind, payload in ledger.events():
             self._apply(kind, payload)
 
@@ -172,7 +238,10 @@ class Pilot:
         if kind == "baseline":
             if self.baseline is not None or payload["identity"] != self.identity:
                 raise PilotError("SUBING_SIMNOW_RUN_IDENTITY_CHANGED")
-            day = datetime.fromisoformat(self.identity["day"]).date()
+            effective = datetime.fromisoformat(self.identity["day"]).date()
+            day = datetime.fromisoformat(payload["sample"]["trading_day"]).date()
+            if day < effective:
+                raise PilotError("SUBING_SIMNOW_EFFECTIVE_DAY_NOT_REACHED")
             verify_baseline(payload["sample"], day, D(self.identity["balance"]))
             self.baseline = payload["sample"]
             self.day_equity[str(day)] = D(self.baseline["account"]["equity"])
@@ -182,6 +251,8 @@ class Pilot:
             self.day_equity[payload["day"]] = D(payload["previous_balance"])
         elif kind == "day_end":
             self.finished_day = payload["day"]
+        elif kind == "daily_loss":
+            self.halted_days.add(payload["day"])
         elif kind == "observe":
             execution = decode_execution(payload["execution"])
             bar = execution.bar
@@ -213,14 +284,33 @@ class Pilot:
                     )
             self.model.apply(payload["technical"])
             self.latest = payload
+            self.update_htdy(payload.get("htdy"), bar.bar_end)
         elif kind == "claim":
+            strategy = payload.get("strategy", SUBING)
+            holding = payload["kind"] == "CLOSE"
             if (
                 self.claim is not None
                 or payload["native_id"] in self.known_orders
-                or self.model.pending is None
+                or strategy not in {SUBING, HTDY}
+                or payload["kind"] not in {"OPEN", "CLOSE"}
+                or payload["offset"] != payload["kind"]
+                or payload["side"] not in {"LONG", "SHORT"}
+                or payload["contract"] != self.identity["contract"]
+                or (holding and payload["side"] != self.position_side)
+                or (
+                    self.position_owner != strategy
+                    if holding
+                    else self.position_owner is not None
+                )
+            ):
+                raise PilotError("SIMNOW_SHARED_CLAIM_CONFLICT")
+            if strategy == SUBING and (
+                self.model.pending is None
                 or self.model.pending["decision_id"] != payload["decision_id"]
             ):
                 raise PilotError("SUBING_SIMNOW_CLAIM_CONFLICT")
+            if strategy == HTDY:
+                self.htdy_attempt_bar = payload["bar_end"]
             self.claim = payload
             self.known_orders.add(payload["native_id"])
         elif kind == "reject":
@@ -230,20 +320,68 @@ class Pilot:
         elif kind == "halt":
             self.halt = payload["reason"]
         elif kind == "resolution":
-            ack = payload["ack"]
-            at = datetime.fromisoformat(ack["at"])
             fill = payload["fill"]
-            if fill is not None:
-                self.bars[at] = decode_execution(self.latest["execution"])
-            self.model.apply(ack)
-            if fill is not None:
+            strategy = self.claim.get("strategy", SUBING) if self.claim else SUBING
+            if strategy == HTDY:
+                if fill:
+                    self.htdy_side = (
+                        self.claim["side"] if self.claim["kind"] == "OPEN" else None
+                    )
+                    self.htdy_exit_signal = None
+            else:
+                ack = payload["ack"]
+                if fill:
+                    self.bars[datetime.fromisoformat(ack["at"])] = decode_execution(
+                        self.latest["execution"]
+                    )
+                self.model.apply(ack)
+            if fill:
+                if self.claim is None:
+                    raise PilotError("SIMNOW_SHARED_FILL_WITHOUT_CLAIM")
+                self.position_owner = strategy if self.claim["kind"] == "OPEN" else None
                 self.known_fills.add(fill["id"])
-            self.knowledge_floor = datetime.fromisoformat(payload["known_at"])
+            if self.claim:
+                self.knowledge_floor = datetime.fromisoformat(payload["known_at"])
             if payload.get("unsent"):
                 self.unsent_orders.add(self.claim["native_id"])
             self.claim = None
         else:
             raise PilotError("SUBING_SIMNOW_LEDGER_EVENT_INVALID")
+
+    def update_htdy(self, signal, bar_end):
+        if signal is None:
+            return
+        at = datetime.fromisoformat(signal["bar_end"])
+        seen = datetime.fromisoformat(signal["observed_at"])
+        directions = signal["directions"]
+        if (
+            at != bar_end
+            or seen <= at
+            or signal["contract"] != self.identity["contract"]
+            or not re.fullmatch(r"[0-9a-f]{64}", signal["input_hash"])
+            or (
+                signal["previous_bar_end"] is not None
+                and datetime.fromisoformat(signal["previous_bar_end"]) >= at
+            )
+            or len(set(directions)) != len(directions)
+            or not set(directions) <= {"buy", "sell"}
+        ):
+            raise PilotError("HTDY_SIMNOW_SIGNAL_IDENTITY_INVALID")
+        if not directions:
+            return
+        self.htdy_signal = signal
+        if len(directions) != 1:
+            self.htdy_target = self.htdy_side
+        else:
+            self.htdy_target = "LONG" if directions == ["buy"] else "SHORT"
+            if self.position_owner == HTDY and self.htdy_target != self.htdy_side:
+                self.htdy_exit_signal = self.htdy_exit_signal or signal
+
+    @property
+    def position_side(self):
+        if self.position_owner == HTDY:
+            return self.htdy_side
+        return self.model.side if self.model else None
 
     def record(self, kind, payload, *, key=None):
         self._apply(kind, payload)
@@ -328,7 +466,7 @@ class Pilot:
             }
         if any(row["id"] not in allowed_fills for row in sample["fills"]):
             raise PilotError("SUBING_SIMNOW_FOREIGN_FILL")
-        side = self.model.side if self.model else None
+        side = self.position_side
         if self.claim:
             outcome = reconcile(sample, self.claim, self.rejected)
             expected = (
@@ -344,6 +482,13 @@ class Pilot:
         return True
 
     def resolve(self, known_at, fill=None, *, unsent=None):
+        if self.claim and self.claim.get("strategy") == HTDY:
+            self.record(
+                "resolution",
+                {"fill": fill, "known_at": known_at.isoformat(), "unsent": unsent},
+                key=f"resolution:{self.claim['decision_id']}",
+            )
+            return
         pending = self.model.pending
         at = known_at
         if self.claim:
@@ -419,7 +564,18 @@ class Pilot:
             timedelta(0) <= now - bar.confirmed_at <= MAX_AGE
             and now - bar.bar_end <= MAX_AGE
         )
+        day = str(bar.trading_day)
         day_loss = loss >= D(POLICY["daily_loss_budget"])
+        if day_loss and day not in self.halted_days:
+            self.record(
+                "daily_loss",
+                {
+                    "day": day,
+                    "equity": str(equity),
+                    "observed_at": sample["observed_at"],
+                },
+                key=f"daily-loss:{day}",
+            )
         event = dict(
             body["technical"],
             reconciled=True,
@@ -427,11 +583,12 @@ class Pilot:
             base_net=str(remaining) if entry else None,
             layer_nets={},
             round_loss=bool(entry and remaining <= -D(POLICY["trade_loss_budget"])),
-            day_loss=day_loss,
+            day_loss=day in self.halted_days,
             admission=bool(
                 timely
                 and not entry
-                and not day_loss
+                and self.position_owner is None
+                and day not in self.halted_days
                 and equity > 0
                 and (self.knowledge_floor is None or bar.bar_end > self.knowledge_floor)
                 and available >= reserve
@@ -445,8 +602,41 @@ class Pilot:
         )
 
     def prepare(self, sample, now):
+        if self.claim or not self.latest:
+            return None
+        if self.position_owner == HTDY:
+            return self.prepare_htdy(sample, now)
+        subing = self.prepare_subing(sample, now)
+        if self.position_owner == SUBING:
+            return subing
+        htdy = self.prepare_htdy(sample, now)
+        if subing and htdy:
+            # Both owners read the same completed minute. The first confirmed
+            # signal receives the lot, with a stable tie break for equal times.
+            return min(
+                (subing, htdy),
+                key=lambda order: (
+                    datetime.fromisoformat(order["signal_known_at"]),
+                    order["strategy"] != SUBING,
+                ),
+            )
+        return subing or htdy
+
+    def claim_order(self, action, now):
+        if (
+            action["strategy"] == HTDY
+            and self.model
+            and self.model.pending
+            and self.model.pending["kind"] == "OPEN"
+        ):
+            # The other strategy's opening was never sent. Clear it so it
+            # cannot survive another owner's fill or restart.
+            self.resolve(now)
+        self.record("claim", action, key=f"claim:{action['decision_id']}")
+
+    def prepare_subing(self, sample, now):
         pending = self.model.pending if self.model else None
-        if not pending or self.claim:
+        if not pending:
             return None
         execution = decode_execution(self.latest["execution"])
         bar, facts = execution.bar, execution.facts
@@ -503,6 +693,10 @@ class Pilot:
                 self.resolve(now)
                 return None
         return dict(
+            strategy=SUBING,
+            signal_known_at=self.latest.get(
+                "signal_known_at", bar.confirmed_at.isoformat()
+            ),
             decision_id=pending["decision_id"],
             contract=self.identity["contract"],
             side=side,
@@ -511,4 +705,76 @@ class Pilot:
             offset="OPEN" if opening else "CLOSE",
             claimed_at=now.isoformat(),
             bar_end=bar.bar_end.isoformat(),
+        )
+
+    def prepare_htdy(self, sample, now):
+        execution = decode_execution(self.latest["execution"])
+        bar, facts = execution.bar, execution.facts
+        at = bar.bar_end.isoformat()
+        if self.htdy_attempt_bar == at or not self.htdy_signal:
+            return None
+        observed = datetime.fromisoformat(sample["observed_at"])
+        signal = (
+            self.htdy_exit_signal or self.htdy_signal
+            if self.position_owner == HTDY
+            else self.htdy_signal
+        )
+        known = datetime.fromisoformat(signal["observed_at"])
+        if (
+            not timedelta(0) < now - observed <= MAX_AGE
+            or now <= known
+            or not timedelta(0) <= now - bar.bar_end <= MAX_AGE
+            or bar.confirmed_at > now
+            or bar.volume <= 0
+        ):
+            return None
+        if not any(
+            datetime.fromisoformat(start) <= now < datetime.fromisoformat(end)
+            for start, end in self.latest["sessions"]
+        ):
+            return None
+        funds = sample["account"]
+        equity, available, margin = (
+            D(funds[key]) for key in ("equity", "available", "margin")
+        )
+        day_loss = str(bar.trading_day) in self.halted_days or self.day_equity[
+            str(bar.trading_day)
+        ] - equity >= D(POLICY["daily_loss_budget"])
+        if self.position_owner == HTDY:
+            if self.htdy_exit_signal is None and not day_loss:
+                return None
+            side, kind = self.htdy_side, "CLOSE"
+        else:
+            if (
+                self.position_owner is not None
+                or not self.htdy_target
+                or day_loss
+                or now - known > MAX_AGE
+                or self.latest["technical"]["day_end_window"]
+                or (self.knowledge_floor is not None and known <= self.knowledge_floor)
+            ):
+                return None
+            side, kind = self.htdy_target, "OPEN"
+        pending = dict(side=side, kind=kind)
+        price = bar.close + facts.tick_size * direction_sign(order_direction(pending))
+        price = max(facts.limit_down, min(facts.limit_up, price))
+        if kind == "OPEN":
+            reserve = required_margin(price, facts, side) + facts.fees.amount(
+                "open", price, facts.multiplier
+            )
+            if available < reserve or margin + reserve > equity * D(
+                POLICY["margin_fraction"]
+            ):
+                return None
+        return dict(
+            strategy=HTDY,
+            signal_known_at=known.isoformat(),
+            decision_id=f"htdy:{signal['source_id']}:{at}:{kind}",
+            contract=self.identity["contract"],
+            side=side,
+            kind=kind,
+            price=str(price),
+            offset=kind,
+            claimed_at=now.isoformat(),
+            bar_end=at,
         )

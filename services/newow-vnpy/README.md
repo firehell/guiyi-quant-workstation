@@ -82,39 +82,41 @@ PYTHONPATH="$PWD/services/quant-api:$PWD/packages/quant-core" "$SDK_PYTHON" \
 测试在一次性空库依序应用 `simulation_schema.sql` 和 `simulation_execution_schema.sql`。使用隔离测试 DSN，
 运行 `tests/test_simulation_execution.py` 和 `quant-api/tests/simulation_center/test_execution_store.py`。离线表独立于现有 SimNow 验收数据库。
 
-## 苏冰 SimNow 焦煤单手仿真
+## 苏冰和火天大有共享 SimNow 焦煤单手仿真
 
-前台宿主 `subing_simnow_host.py` 固定使用已登记的 SimNow 第一套账户 `simnow-first`，
-从 2026-12-08 重置柜台快照建立独立运行。只有归一量化当日 rank1 的 DCE 焦煤实月合约可以执行。
-正式完成流提供 1m / 30m / 60m，Canonical 提供预热。苏冰一手策略沿用原公式和组合风险预算，
-资金与持仓由 CTP 读回核对。订单使用一手限价 FAK，撤余由柜台执行。当前试点使用 DCE 的普通平仓标志。
-原 Paper、历史回放和账户记录继续按原入口读取。
+前台宿主 `subing_simnow_host.py` 固定使用已登记的 SimNow 第一套账户 `simnow-first`。
+从 2026-12-08 重置生效后的两轮一致柜台快照建立仿真运行，仅读正式 Tick 完成流和同库 Canonical。
+焦煤仅使用核验通过的 DCE 当日 rank1 实月。苏冰读取 1m、30m、60m，火天大有读取已确认的 60m
+原件及截至该原件的 32 根窗口。每笔委托只由一个策略发起，并由同一进程领取报单。
 
-启动前连续两轮核对资金、持仓、委托和成交。首次运行要求重置金额准确到账，且空仓、无委托、无成交、无资金冻结。
-结算先查询，再按交易日领取单次确认请求。执行前还核对柜台合约的可交易状态、最小报单手数、乘数和 tick。
-确认意图、发送前领取以及原生回报保存在专用工作目录的 `subing-simnow.sqlite3`。
-资金、持仓、委托和成交证据追加到现有模拟交易中心。缺原生逐笔手续费时，成交手续费保留缺项。
-策略风控使用现行执行参数估计手续费，柜台成交事实及净收益有各自证据口径。
+同一账户最多占用一手或一笔未决委托。空仓时优先处理先确认的合规开仓信号，同时间苏冰优先。
+收到一手成交后，由该笔开仓策略管理仓位及退出。另一个策略继续计算信号，等恢复空仓并收到新信号才可开仓。
+组合日亏达到原预算后同时禁止两套策略新增风险。柜台资金、冻结、持仓及报价所需的执行参数均须在发送前核对。
+两个策略均使用一手限价 FAK，未成交部分由柜台撤销。原 Paper 和历史回测继续按原入口读取。
 
-终端命令使用相同工作目录、私有账户配置及已登记 writer DSN。`$SDK_PYTHON` 指向上文锁定的原生环境，
-`$API_PYTHON` 指向本机工作站 API 的 3.13 环境。后者提供 Redis、Arrow 和 API 依赖。`$RESET_BALANCE` 填写官网回执值。
-私有目录权限为 0700，配置和 DSN 权限为 0600。市场预检可在账户查验前运行。
+启动前核对两轮账户资金、持仓、委托和成交。首次运行要求到账金额准确，空仓、无委托、无成交且无冻结。
+结算先查询，再按交易日领取单次确认请求。执行前核对柜台合约的可交易状态、最小报单手数、乘数和 tick。
+策略归属、发送前领取及原生回报持久化到专用目录的 `jm-shared-simnow.sqlite3`。
+柜台四段读回追加到同一新账本。原模拟交易中心证据库继续保存原件。缺逐笔原生手续费时保留缺项。
+
+`$SDK_PYTHON` 为上文锁定的原生环境，`$API_PYTHON` 为本机工作站 API 的 3.13 环境。
+三条命令使用同一个待验交易日 `$PILOT_TRADING_DAY`，以柜台实际交易日和正式行情交易日双证核对。
+`$RESET_BALANCE` 填写已确认的重置金额。试点固定使用 `~/Library/Application Support/GuiyiQuant/simnow-jm-shared-pilot`，目录权限为 0700。
+账户配置和本地证据账本权限为 0600。账本必须与钥匙串的既有账户身份一致。
 
 ```sh
 pilot_api_site="$("$API_PYTHON" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
 export PYTHONPATH="$PWD/services/newow-vnpy:$PWD/services/quant-api:$PWD/packages/quant-core:$PWD:$pilot_api_site"
-"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --market-check --day 2026-12-08
-"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --verify-reset --day 2026-12-08 \
-    --expected-balance "$RESET_BALANCE" --account-config "$ACCOUNT_CONFIG" \
-    --writer-dsn-file "$WRITER_DSN_FILE" --workdir "$PILOT_WORKDIR"
-"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --run --day 2026-12-08 \
-    --expected-balance "$RESET_BALANCE" --account-config "$ACCOUNT_CONFIG" \
-    --writer-dsn-file "$WRITER_DSN_FILE" --workdir "$PILOT_WORKDIR" --capture-facts
+"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --market-check --day "$PILOT_TRADING_DAY"
+"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --verify-reset --day "$PILOT_TRADING_DAY"     --expected-balance "$RESET_BALANCE" --account-config "$ACCOUNT_CONFIG"     --workdir "$PILOT_WORKDIR"
+"$SDK_PYTHON" services/newow-vnpy/subing_simnow_host.py --run --day "$PILOT_TRADING_DAY"     --expected-balance "$RESET_BALANCE" --account-config "$ACCOUNT_CONFIG"     --workdir "$PILOT_WORKDIR" --capture-facts
 ```
 
-`--verify-reset` 登录并写入核验快照，连接退出前无结算确认、报单或撤单。
-`--run` 才会确认结算并接收新意图。若缺当天执行参数，`--capture-facts` 使用现有有界采集器及同一登记目录。
-同日重启从原日志回放，并核对已知委托与持仓。已领取且提交结果未知时保留原委托和持仓义务，
-收到可对账的柜台回报前不重发。明确尚未调用 SDK 的失败单独记为未发送。
-若结束时仍持有一手，同一实月后续交易日可以用同一工作目录显式续跑，先证明前一交易日已结束并重新对账。
-当前主力切换、前一交易日缺档、未完成委托或开仓成交穿越初始止损时停止自动执行，保留持仓与账本供复核。
+`--verify-reset` 登录并写入本地核验快照，连接退出前无结算确认、报单或撤单。
+`--run` 先校验已到期正式完成原件，建立账户基线后才处理启用后的新信号。
+盘前可附 `--wait-market-until` 指定带时区的截止时间。等待期间仅查询正式行情，行情通过后才连接柜台。
+缺当天执行参数时，`--capture-facts` 复用现有有界采集器和原登记目录。
+核对到委托终态及已关联成交时，宿主输出 `SIMNOW_ORDER_RECONCILED`，带策略、委托、成交和持仓。
+
+同日重启先重放原日志并核对原持仓、委托。提交结果未知时保留原领取和仓位义务，无明确结果时停止新报单。
+下一交易日继续使用同一工作目录，先验证前一交易日已结束、同一实月仍为当前主力，并完成柜台对账。

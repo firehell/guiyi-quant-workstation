@@ -1,7 +1,7 @@
 """Foreground SimNow JM pilot. The normal observer remains read-only."""
 
 import argparse
-from contextlib import nullcontext
+import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
@@ -12,19 +12,18 @@ import signal
 import sqlite3
 from threading import Event
 from types import SimpleNamespace
-from time import monotonic
+from time import monotonic, sleep
 from zoneinfo import ZoneInfo
 
 import psycopg
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api.workstation_settings import PROFILE, READER, profile
-from app.private_settings import read_private_settings_content
 from app.runtime_handover import runtime_directory
 from app.subing_portfolio_journal import source_hashes
+from app.subing_portfolio_worker import preflight_prefix
 from app.simulation_center.config import read_config
 from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
-from app.simulation_center.store import Writer, preflight_writer
+from guiyi_quant.simnow_execution.credentials import CredentialError
 from guiyi_quant.simnow_execution.settlement import SettlementConfirmation
 from guiyi_quant.simnow_execution.supervisor import global_account_lock
 from guiyi_quant.subing_decision import _digest
@@ -253,7 +252,7 @@ def run_session(
     cabinet.login()
     first, second = cabinet.stable_sample()
     if pilot is None or pilot.baseline is None:
-        verify_baseline(second, EFFECTIVE_DAY, expected_balance)
+        verify_baseline(second, market.day, expected_balance)
     writer.publish(first, second)
     if pilot is None:
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
@@ -285,6 +284,7 @@ def run_session(
                 raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER") from None
             raise
         writer.publish(sample)
+        claimed = pilot.claim
         if not pilot.cabinet(sample):
             if (
                 datetime.now(UTC) - datetime.fromisoformat(pilot.claim["claimed_at"])
@@ -292,6 +292,32 @@ def run_session(
             ):
                 raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
             continue
+        if claimed:
+            fills = [
+                fill
+                for fill in sample["fills"]
+                if fill["order_id"] == claimed["native_id"]
+            ]
+            order = next(
+                (row for row in sample["orders"] if row["id"] == claimed["native_id"]),
+                None,
+            )
+            print(
+                json.dumps(
+                    {
+                        "event": "SIMNOW_ORDER_RECONCILED",
+                        "strategy": claimed.get("strategy"),
+                        "decision_id": claimed["decision_id"],
+                        "native_order_id": claimed["native_id"],
+                        "order": order,
+                        "fills": fills,
+                        "positions": sample["positions"],
+                        "observed_at": sample["observed_at"],
+                    },
+                    ensure_ascii=False,
+                ),
+                flush=True,
+            )
         now = datetime.now(UTC)
         for body in market.poll(now, after, registry, capture=capture):
             terms = body["execution"]["facts"]
@@ -314,7 +340,7 @@ def run_session(
                 action["native_id"] = cabinet.gateway.pilot_identity(
                     str(market.day), pilot.unsent_orders
                 )
-                pilot.record("claim", action, key=f"claim:{action['decision_id']}")
+                pilot.claim_order(action, now)
                 sent_at = datetime.now(UTC)
                 try:
                     if (
@@ -336,6 +362,70 @@ def run_session(
                 break
 
 
+def verify_live_prefix(market):
+    now = datetime.now(UTC)
+    rows = preflight_prefix(market.stream, market.day, market.contexts, now)
+    last = max(
+        (
+            at
+            for (at, _, frequency), event in rows.items()
+            if frequency == "1m" and event.confirmed_at <= now
+        ),
+        default=None,
+    )
+    if last is None:
+        raise PilotError("SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE")
+    if market.active(now) and now - last > timedelta(minutes=2):
+        raise PilotError("SIMNOW_SHARED_COMPLETED_MINUTE_STALE")
+    print(f"SIMNOW_SHARED_COMPLETED_MINUTE {last.isoformat()}", flush=True)
+
+
+def wait_for_market(day, deadline):
+    last_reason = None
+    while datetime.now(UTC) < deadline:
+        market = None
+        try:
+            market = MarketDay(day)
+            if not market.active(datetime.now(UTC)):
+                raise PilotError("SIMNOW_SHARED_WAITING_FOR_OPEN")
+            verify_live_prefix(market)
+            return market
+        except ValueError as exc:
+            if market is not None:
+                market.close()
+            reason = str(exc)
+            if reason not in {
+                "PORTFOLIO_OWNER_MAPPING_MISSING",
+                "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE",
+                "SIMNOW_SHARED_WAITING_FOR_OPEN",
+                "SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE",
+                "SIMNOW_SHARED_COMPLETED_MINUTE_STALE",
+            }:
+                raise
+            if reason != last_reason:
+                print(f"SIMNOW_SHARED_MARKET_WAIT {reason}", flush=True)
+                last_reason = reason
+        except Exception:
+            if market is not None:
+                market.close()
+            raise
+        sleep(min(15, max(0, (deadline - datetime.now(UTC)).total_seconds())))
+    raise PilotError(
+        f"SIMNOW_SHARED_MARKET_WAIT_EXPIRED {last_reason or 'NOT_STARTED'}"
+    )
+
+
+def read_dedicated_account(config_path, workdir):
+    if workdir != runtime_directory() / "simnow-jm-shared-pilot":
+        raise PilotError("SIMNOW_SHARED_WORKDIR_NOT_DEDICATED")
+    print("SIMNOW_KEYCHAIN_CHECK", flush=True)
+    config = read_config(config_path)
+    if config.alias != ALIAS or config.deployment is not None:
+        raise PilotError("SUBING_SIMNOW_ACCOUNT_NOT_DEDICATED")
+    print("SIMNOW_KEYCHAIN_READY", flush=True)
+    return config
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -345,7 +435,6 @@ def main():
     parser.add_argument("--day", type=date.fromisoformat, required=True)
     parser.add_argument("--expected-balance", type=Decimal)
     parser.add_argument("--account-config", type=Path)
-    parser.add_argument("--writer-dsn-file", type=Path)
     parser.add_argument("--workdir", type=Path)
     parser.add_argument(
         "--facts-registry",
@@ -353,54 +442,77 @@ def main():
         default=runtime_directory() / "subing-paper" / "facts",
     )
     parser.add_argument("--capture-facts", action="store_true")
+    parser.add_argument(
+        "--wait-market-until",
+        type=datetime.fromisoformat,
+        help="read-only pre-open watch, then start only with complete input",
+    )
     args = parser.parse_args()
     if not args.market_check and (
         args.expected_balance is None
         or not args.expected_balance.is_finite()
         or args.expected_balance <= 0
         or not args.account_config
-        or not args.writer_dsn_file
         or not args.workdir
     ):
         parser.error(
-            "a positive expected balance and private account, writer and workdir paths are required"
+            "a positive expected balance, private account config and workdir are required"
         )
+    market = None
     try:
         now = datetime.now(UTC)
         if not args.market_check and (
             now.astimezone(SHANGHAI).date() < EFFECTIVE_DAY or args.day < EFFECTIVE_DAY
         ):
             raise PilotError("SUBING_SIMNOW_EFFECTIVE_DAY_NOT_CURRENT")
-        if args.verify_reset:
+        config = None
+        if args.wait_market_until:
+            deadline = args.wait_market_until
+            if (
+                not args.run
+                or deadline.utcoffset() is None
+                or not timedelta(0) < deadline - now <= timedelta(hours=2)
+            ):
+                raise PilotError("SIMNOW_SHARED_MARKET_WAIT_INVALID")
+            config = read_dedicated_account(args.account_config, args.workdir)
+            market = wait_for_market(args.day, deadline)
+        elif args.verify_reset:
             # The cabinet reset can be checked even if the Market prerequisites are missing.
             market = SimpleNamespace(day=args.day, contract=None)
         else:
             market = MarketDay(args.day)
         if args.market_check:
-            print(f"SUBING_SIMNOW_MARKET_INPUTS_READY {market.contract}")
+            print(f"SIMNOW_SHARED_RANK1_AND_WARMUP_READY {market.contract}", flush=True)
+            verify_live_prefix(market)
+            print(f"SIMNOW_SHARED_MARKET_INPUTS_READY {market.contract}")
             return 0
-        if args.verify_reset and (
-            args.day != EFFECTIVE_DAY
-            or now.astimezone(SHANGHAI).date() != EFFECTIVE_DAY
-        ):
-            raise PilotError("SUBING_SIMNOW_EFFECTIVE_DAY_NOT_CURRENT")
         if args.run and not datetime.fromisoformat(
             market.context["first_open"]
         ) <= datetime.now(UTC) < datetime.fromisoformat(market.context["day_end"]):
             raise PilotError("SUBING_SIMNOW_MARKET_DAY_NOT_CURRENT")
+        if args.run:
+            verify_live_prefix(market)
         if version("vnpy") != "4.4.0" or version("vnpy-ctp") != "6.7.7.2":
             raise PilotError("SUBING_SIMNOW_NATIVE_SDK_UNPROVEN")
-        if not args.writer_dsn_file.is_absolute():
-            raise PilotError("SUBING_SIMNOW_PRIVATE_WRITER_REQUIRED")
-        config = read_config(args.account_config)
-        if config.alias != ALIAS or config.deployment is not None:
-            raise PilotError("SUBING_SIMNOW_ACCOUNT_NOT_DEDICATED")
-        dsn = read_private_settings_content(args.writer_dsn_file).decode().strip()
-        reader_dsn = profile(runtime_directory() / PROFILE)[0][READER]
+        if config is None:
+            config = read_dedicated_account(args.account_config, args.workdir)
         stop, overflow, messages = Event(), Event(), Queue(maxsize=8192)
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         code = source_hashes() if args.run else {}
+        if args.run:
+            root = Path(__file__).resolve().parents[2]
+            for dependency in (
+                "services/quant-api/app/htdy_execution.py",
+                "services/quant-api/app/market_data/htdy_observation.py",
+                "services/quant-api/app/market_data/market_read_service.py",
+                "packages/quant-core/guiyi_quant/htdy_execution.py",
+                "packages/quant-core/guiyi_quant/reference_trading/htdy.py",
+            ):
+                code[dependency] = sha256((root / dependency).read_bytes()).hexdigest()
+        previous_book = args.workdir / "subing-simnow.sqlite3"
+        if args.run and (previous_book.exists() or previous_book.is_symlink()):
+            raise PilotError("SIMNOW_SHARED_PREVIOUS_PILOT_LEDGER_PRESENT")
         for name in (
             "subing_simnow.py",
             "subing_simnow_host.py",
@@ -420,49 +532,35 @@ def main():
         with (
             global_account_lock(config.account_id),
             claim_workdir(args.workdir, config.alias),
+            Ledger(
+                args.workdir / "jm-shared-simnow.sqlite3",
+                account_key=identity["account_key"],
+            ) as ledger,
         ):
-            preflight_writer(dsn, reader_dsn, config)
-            with (
-                Ledger(args.workdir / "subing-simnow.sqlite3")
-                if args.run
-                else nullcontext()
-            ) as ledger:
-                pilot = Pilot(ledger, identity) if args.run else None
-                engine, gateway = build_gateway(
-                    messages,
-                    overflow,
-                    single_connection=True,
-                    subing_contract=market.contract,
+            pilot = Pilot(ledger, identity) if args.run else None
+            print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
+            engine, gateway = build_gateway(
+                messages,
+                overflow,
+                single_connection=True,
+                subing_contract=market.contract,
+            )
+            try:
+                cabinet = Cabinet(
+                    gateway, messages, overflow, stop, args.day, config, pilot
                 )
-                try:
-                    with Writer.claim(dsn, config, registered_only=True) as writer:
-                        writer.status("RECONCILING")
-                        try:
-                            cabinet = Cabinet(
-                                gateway,
-                                messages,
-                                overflow,
-                                stop,
-                                args.day,
-                                config,
-                                pilot,
-                            )
-                            run_session(
-                                cabinet,
-                                writer,
-                                pilot,
-                                market,
-                                args.facts_registry,
-                                args.expected_balance,
-                                capture=args.capture_facts,
-                            )
-                        except Exception:
-                            writer.status("OBSERVER_FAILED")
-                            raise
-                        writer.status("STOPPED")
-                finally:
-                    engine.close()
-    except (PilotError, ReadbackError) as exc:
+                run_session(
+                    cabinet,
+                    ledger,
+                    pilot,
+                    market,
+                    args.facts_registry,
+                    args.expected_balance,
+                    capture=args.capture_facts,
+                )
+            finally:
+                engine.close()
+    except (PilotError, ReadbackError, CredentialError) as exc:
         parser.exit(1, str(exc) + "\n")
     except ValueError as exc:
         reason = str(exc)
@@ -483,6 +581,9 @@ def main():
         sqlite3.Error,
     ):
         parser.exit(1, "SUBING_SIMNOW_INPUT_OR_STORAGE_UNAVAILABLE\n")
+    finally:
+        if isinstance(market, MarketDay):
+            market.close()
     return 0
 
 

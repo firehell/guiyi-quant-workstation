@@ -1,13 +1,40 @@
-"""Read the existing formal completed stream for the single SuBing pilot product."""
+"""Read formal completed Tick bars for the shared JM SimNow pilot."""
 
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 import re
 
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+from sqlalchemy.orm import Session
 
+from app.db.readonly import readonly_transaction
 from app.db.url import normalize_database_url
+from app.htdy_execution import signal_from_window
+from app.market_data.catalog import MarketCatalog
+from app.market_data.domain import BarFrequency, SeriesKind, SeriesPageQuery
+from app.market_data.htdy_observation import HtdyEvaluationError
+from app.market_data.live_market import RedisLiveStore
+from app.market_data.market_data_service import MarketDataService
+from app.market_data.market_foundation_scope import (
+    FormalMarketReadRedis,
+    require_formal_tick_binding,
+)
+from app.market_data.market_phase import MarketPhaseResolver
+from app.market_data.market_read_service import MarketReadService, MarketReadWindowError
+from app.market_data.observation_stream import ObservationStream
+from app.market_data.operational_universe import load_operational_products
+from app.market_data.storage import CanonicalMonthlyStore
+from app.private_settings import (
+    read_private_settings_content,
+    runtime_dependency_settings,
+)
+from app.runtime_handover import runtime_directory
 from app.subing_model.pipeline import SH, bar as decode_bar
-from app.subing_model.worker import settings_and_redis
 from app.subing_portfolio_journal import (
     PreparedObservation,
     SCHEDULE_FIELDS,
@@ -16,48 +43,150 @@ from app.subing_portfolio_journal import (
 )
 from app.subing_portfolio_supervision import refresh_facts
 from app.subing_portfolio_worker import (
-    completed_stream,
     prepare_day,
     read_completed,
     registered_facts,
 )
+from guiyi_quant.reference_trading.htdy import CONTEXT_BARS
 from guiyi_quant.subing_decision import _wire
 from subing_simnow import PRODUCT, PilotError
 
 
+def formal_market_settings():
+    """Bind to the fixed Tick profile and the facts capture catalog."""
+    directory = runtime_directory()
+    try:
+        tick = read_private_settings_content(directory / "market-tick.env")
+        if b"# guiyi-market-source: rqdata_tick" not in tick.splitlines():
+            raise ValueError
+        settings = runtime_dependency_settings(tick)
+        facts = runtime_dependency_settings(
+            read_private_settings_content(directory / "project.env")
+        )
+        database = make_url(normalize_database_url(settings["DATABASE_URL"]))
+        root = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
+        if (
+            database != make_url(normalize_database_url(facts["DATABASE_URL"]))
+            or root != Path(facts["GUIYI_CANONICAL_DATA_ROOT"])
+            or not settings["REDIS_URL"]
+        ):
+            raise ValueError
+    except (ArgumentError, KeyError, ValueError):
+        raise PilotError("SUBING_SIMNOW_FORMAL_MARKET_SETTINGS_UNPROVEN") from None
+    return settings, database, root
+
+
 class MarketDay:
     def __init__(self, day):
-        settings, redis = settings_and_redis()
-        dsn = normalize_database_url(settings["DATABASE_URL"])
-        sql = create_engine(dsn, connect_args={"connect_timeout": 5})
-        try:
-            self.contexts, factors = prepare_day(settings, sql, day, (PRODUCT,))
-        finally:
-            sql.dispose()
-        self.stream = completed_stream(settings, redis, dsn)
-        self.day = day
-        self.context, self.factor = self.contexts[PRODUCT], factors[PRODUCT]
-        self.contract = self.context["contract"]
-        if not re.fullmatch(r"JM[0-9]{4}", self.contract):
-            raise PilotError("SUBING_SIMNOW_PHYSICAL_CONTRACT_UNPROVEN")
+        settings, database, self.root = formal_market_settings()
+        with ExitStack() as resources:
+            try:
+                redis = Redis.from_url(
+                    settings["REDIS_URL"], socket_timeout=5, socket_connect_timeout=5
+                )
+                resources.callback(redis.close)
+                require_formal_tick_binding(redis, database, self.root)
+            except (RedisError, ValueError):
+                raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN") from None
+            self.stream = ObservationStream(
+                FormalMarketReadRedis(redis, database, self.root), kind="completed"
+            )
+            self.sql = create_engine(database, connect_args={"connect_timeout": 5})
+            resources.callback(self.sql.dispose)
+            self.contexts, factors = prepare_day(settings, self.sql, day, (PRODUCT,))
+            self.context, self.factor = self.contexts[PRODUCT], factors[PRODUCT]
+            self.contract = self.context["contract"]
+            if not re.fullmatch(r"JM[0-9]{4}", self.contract):
+                raise PilotError("SUBING_SIMNOW_PHYSICAL_CONTRACT_UNPROVEN")
+            self.operational_products = load_operational_products()
+            self.day = day
+            self.htdy_identity = SeriesPageQuery(
+                SeriesKind.ACTUAL_DOMINANT, PRODUCT, BarFrequency.H1, limit=CONTEXT_BARS
+            )
+            self.ends = {
+                frequency: {stamp(raw) for raw in self.context[f"expected_{frequency}"]}
+                for frequency in ("60m", "30m", "1m")
+            }
+            self.minutes = sorted(self.ends["1m"])
+            self.resources = resources.pop_all()
         self.rows, self.cursor = {}, "0-0"
-        self.ends = {
-            frequency: {stamp(raw) for raw in self.context[f"expected_{frequency}"]}
-            for frequency in ("60m", "30m", "1m")
-        }
-        self.minutes = sorted(self.ends["1m"])
         self.index = 0
         self.facts = None
+
+    def close(self):
+        self.resources.close()
 
     def active(self, now):
         return any(
             stamp(start) <= now < stamp(end) for start, end in self.context["sessions"]
         )
 
+    def htdy_signal(self, end, original):
+        """Evaluate the official H1 window at its indexed Tick original."""
+        try:
+            with (
+                Session(self.sql, autoflush=False) as db,
+                readonly_transaction(db, timeout_seconds=5),
+            ):
+                market = MarketDataService(
+                    MarketCatalog(db, self.root), CanonicalMonthlyStore(self.root)
+                )
+                reader = MarketReadService(
+                    market_data=market,
+                    phase_resolver=MarketPhaseResolver(db),
+                    operational_products=self.operational_products,
+                    live_store=RedisLiveStore(self.stream.redis),
+                )
+                window = reader.bars_until(
+                    self.htdy_identity,
+                    trading_day=self.day,
+                    end=end,
+                    limit=CONTEXT_BARS,
+                )
+                if (
+                    window.trading_day != self.day
+                    or window.contract != self.contract
+                    or window.cutoff != end
+                    or not window.bars
+                    or window.bars[-1] != decode_bar(original.data)
+                ):
+                    raise PilotError("HTDY_SIMNOW_COMPLETED_ORIGINAL_CONFLICT")
+                signal = signal_from_window(
+                    reader,
+                    window,
+                    source_id=original.observation_id,
+                    observed_at=original.confirmed_at,
+                )
+        except PilotError:
+            raise
+        except (HtdyEvaluationError, MarketReadWindowError, ValueError):
+            raise PilotError("HTDY_SIMNOW_WINDOW_UNAVAILABLE") from None
+        return {
+            "source_id": signal.source_id,
+            "bar_end": signal.bar_end.isoformat(),
+            "observed_at": signal.observed_at.isoformat(),
+            "directions": list(signal.directions),
+            "contract": signal.contract,
+            "previous_bar_end": signal.previous_bar_end.isoformat()
+            if signal.previous_bar_end
+            else None,
+            "input_hash": signal.input_hash,
+        }
+
     def poll(self, now, after, registry, *, capture=False):
-        fresh, self.cursor = read_completed(
-            self.stream, self.day, self.contexts, self.cursor
-        )
+        try:
+            fresh, self.cursor = read_completed(
+                self.stream, self.day, self.contexts, self.cursor
+            )
+        except RedisError:
+            raise PilotError("SUBING_SIMNOW_COMPLETED_STREAM_UNAVAILABLE") from None
+        except ValueError as exc:
+            if str(exc) in {
+                "MARKET_FORMAL_BINDING_INVALID",
+                "MARKET_FORMAL_BINDING_UNPROVEN",
+            }:
+                raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN") from None
+            raise
         if (
             fresh.keys() & self.rows.keys()
             or self.index
@@ -77,7 +206,8 @@ class MarketDay:
                 if now - end > timedelta(minutes=2):
                     raise PilotError("SUBING_SIMNOW_COMPLETED_GAP")
                 return
-            if any(self.rows[key].confirmed_at > now for key in keys):
+            signal_known_at = max(self.rows[key].confirmed_at for key in keys)
+            if signal_known_at > now:
                 raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
             if end > after and self.facts is None:
                 if capture:
@@ -86,6 +216,9 @@ class MarketDay:
                 self.facts = registered_facts(
                     registry, self.day, self.contexts, now, observations=self.rows
                 )[PRODUCT]
+            htdy = None
+            if end in self.ends["60m"] and after < end:
+                htdy = self.htdy_signal(end, self.rows[end, PRODUCT, "60m"])
             originals = {key[-1]: self.rows[key].observation_id for key in keys}
             for key in keys:
                 event = self.rows.pop(key)
@@ -121,4 +254,6 @@ class MarketDay:
                 "originals": originals,
                 "schedule": {key: self.context[key] for key in SCHEDULE_FIELDS},
                 "sessions": self.context["sessions"],
+                "signal_known_at": signal_known_at.isoformat(),
+                "htdy": htdy,
             }
