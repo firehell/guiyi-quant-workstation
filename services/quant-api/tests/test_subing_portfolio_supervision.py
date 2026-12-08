@@ -355,3 +355,72 @@ def test_day_only_open_holding_keeps_asof_and_pauses_risk_until_real_day_mark():
     portfolio.marks['JM2701'] = SimpleNamespace(bar=SimpleNamespace(trading_day=day))
     journal.apply_current_knowledge({'lc':raw}, day, now)
     assert portfolio.unproven_marks == set()
+
+
+def test_formal_paper_binds_only_the_tick_config(monkeypatch, tmp_path):
+    from app import subing_portfolio_worker as worker
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+    from app.market_data.market_foundation_scope import formal_tick_fingerprint
+    from sqlalchemy.engine import make_url
+
+    state = tmp_path / "subing-paper"
+    canonical = tmp_path / "canonical"
+    database = "postgresql+psycopg://localhost/guiyi_quant"
+    project = f"DATABASE_URL={database}\nGUIYI_CANONICAL_DATA_ROOT={canonical}\n"
+    tick = (
+        "# guiyi-market-source: rqdata_tick\n"
+        + project
+        + "REDIS_URL=redis://127.0.0.1:16379/0\n"
+    )
+    monkeypatch.setattr(worker, "STATE_ROOT", state)
+    project_path, tick_path = tmp_path / "project.env", tmp_path / "market-tick.env"
+    configs = {project_path: project, tick_path: tick}
+    monkeypatch.setattr(worker, "read_private_settings_content", lambda path: configs[path].encode())
+    settings = worker.runtime_dependency_settings(tick.encode())
+
+    class Redis:
+        connection_pool = SimpleNamespace(connection_kwargs={"host": "127.0.0.1", "port": 16379, "db": 0})
+
+        def mget(self, *keys):
+            return [formal_tick_fingerprint(self, make_url(database), canonical), None,
+                    "rqdata-tick-v1", None]
+
+    redis = Redis()
+    assert isinstance(worker.completed_stream(settings, redis, database, formal_tick=True).redis,
+                      FormalMarketReadRedis)
+    with pytest.raises(ValueError, match="PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN"):
+        worker.completed_stream(settings, redis, database)
+    configs[tick_path] = tick.removeprefix("# guiyi-market-source: rqdata_tick\n")
+    with pytest.raises(ValueError, match="PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN"):
+        worker.completed_stream(settings, redis, database, formal_tick=True)
+    configs[tick_path] = tick
+    configs[project_path] = project.replace(str(canonical), str(tmp_path / "other"))
+    with pytest.raises(ValueError, match="PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN"):
+        worker.completed_stream(settings, redis, database, formal_tick=True)
+
+
+def test_formal_paper_check_selects_tick_path_without_opening_owner(monkeypatch, tmp_path):
+    from app import subing_portfolio_worker as worker
+
+    config = tmp_path / "market-tick.env"
+    settings = {"DATABASE_URL": "unused"}
+    redis = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(worker, "STATE_ROOT", tmp_path/"subing-paper")
+    monkeypatch.setattr(worker, "normalize_database_url", lambda value: value)
+    monkeypatch.setattr(worker, "create_engine", lambda *a, **k: SimpleNamespace(dispose=lambda: None))
+
+    def load(config_path):
+        assert config_path == config
+        return settings, redis
+
+    def bind(read_settings, connection, database, *, formal_tick):
+        assert (read_settings, connection, database, formal_tick) == (settings, redis, "unused", True)
+        raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
+
+    monkeypatch.setattr(worker, "settings_and_redis", load)
+    monkeypatch.setattr(worker, "completed_stream", bind)
+    monkeypatch.setattr(worker, "ModelStore", lambda *a: pytest.fail("preflight opened an owner"))
+    monkeypatch.setattr(worker, "atomic", lambda *a: pytest.fail("preflight wrote state"))
+    monkeypatch.setattr("sys.argv", ["worker", "--check", "16", "--formal-tick"])
+    with pytest.raises(SystemExit, match="PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN"):
+        worker.main()

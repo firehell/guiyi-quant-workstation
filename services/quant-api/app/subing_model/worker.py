@@ -26,9 +26,11 @@ def atomic(path,value):
     with os.fdopen(fd,'w') as f:json.dump(_wire(value),f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
     os.replace(tmp,path)
 
-def settings_and_redis():
+def settings_and_redis(config_path=None):
     from redis import Redis
-    settings,_=load_private_readonly_settings(Path.home()/'Library/Application Support/GuiyiQuant/project.env')
+    if config_path is None:
+        config_path = Path.home() / 'Library/Application Support/GuiyiQuant/project.env'
+    settings,_=load_private_readonly_settings(config_path)
     url=settings.get('REDIS_URL','redis://127.0.0.1:6379/0')
     if url=='redis://127.0.0.1:6379/0':
         password=settings.get('REDIS_PASSWORD') or settings.get('POSTGRES_PASSWORD')

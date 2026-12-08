@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from guiyi_quant.compute.owned import owned_indicator
 from guiyi_quant.newow.product_contracts import ProductFrequency
 from app.api.market_newow import archived_indicators
 from app.market_data import market_archive
@@ -19,11 +20,14 @@ FINISHED = datetime(2026, 12, 4, 10, tzinfo=UTC)
 RECEIPT = market_archive.MarketArchiveReceipt("a" * 64, DAY, FINISHED, {"rb": "b" * 64})
 
 
-def window():
+def window(frequency=ProductFrequency.DAILY):
+    panes = {}
+    for component in ("main_force_control", "trend_reversal", "up_down_energy", "zhaoyao_mirror"):
+        version = owned_indicator(f"newow.{component}", frequency=frequency.value, use="web").formula_version
+        panes[component] = {"availability": {"status": "ready"}, "formula_version": version,
+                            "value": {"component": component, "formula_version": version, "segments": []}}
     return {"cutoff": CUTOFF.isoformat(), "trading_day": DAY.isoformat(), "revision": "c" * 64,
-            "pane_data": {component: {"availability": {"status": "ready"}, "formula_version": "formula-v1",
-                "value": {"component": component, "formula_version": "formula-v1", "segments": []}}
-                for component in ("main_force_control", "trend_reversal", "up_down_energy", "zhaoyao_mirror")}}
+            "pane_data": panes}
 
 
 @pytest.fixture
@@ -119,3 +123,51 @@ def test_archive_endpoint_requires_formal_mode_and_exact_keys(archive, monkeypat
     monkeypatch.setattr(indicator_archive, "indicator_window", lambda *_a, **_k: window())
     assert publish(archive)
     assert client.get(path).json() == {"status": "ready", "receipt": RECEIPT.identity, **window()}
+
+
+@pytest.mark.parametrize("product", ("ic", "im"))
+@pytest.mark.parametrize("frequency", ("1w", "1d", "5m", "15m", "30m", "60m"))
+def test_archive_exposes_formal_interval_for_index_futures(archive, monkeypatch, product, frequency):
+    ind_frequency = ProductFrequency(frequency)
+    receipt = market_archive.MarketArchiveReceipt(RECEIPT.identity, DAY, FINISHED,
+                                                  {product: RECEIPT.revisions["rb"]})
+    monkeypatch.setattr(indicator_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
+    monkeypatch.setattr(indicator_archive, "load_operational_products", lambda: (product,))
+    monkeypatch.setattr(indicator_archive, "indicator_window", lambda *_a, **_k: window(ind_frequency))
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    app = FastAPI()
+    app.add_api_route("/archived-indicators", archived_indicators)
+    client = TestClient(app)
+    url = f"/archived-indicators?product={product.upper()}&frequency={frequency}"
+    assert client.get(url).json() == {"status": "pending", "receipt": None}
+    assert indicator_archive.publish_indicator_window(
+        archive, receipt, product, ind_frequency, session_factory=nullcontext,
+        now=NOW, cancelled=lambda: False,
+    )
+    assert client.get(url).json() == {"status": "ready", "receipt": receipt.identity, **window(ind_frequency)}
+    assert client.get(url.replace(f"frequency={frequency}", "frequency=1m")).json() == {
+        "detail": {"code": "NEWOW_FREQUENCY_NOT_OPEN"}
+    }
+
+
+def test_archive_keeps_preview_and_retired_product_closed(archive, monkeypatch):
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    app = FastAPI()
+    app.add_api_route("/archived-indicators", archived_indicators)
+
+    @app.middleware("http")
+    async def preview(request, call_next):
+        if request.headers.get("X-Test-Preview") == "1":
+            request.state.candidate_preview_as_of = NOW
+        return await call_next(request)
+
+    client = TestClient(app)
+    retired_response = client.get("/archived-indicators?product=rs&frequency=5m")
+    assert retired_response.status_code == 409
+    assert retired_response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
+
+    preview_response = client.get(
+        "/archived-indicators?product=rb&frequency=1d", headers={"X-Test-Preview": "1"},
+    )
+    assert preview_response.status_code == 409
+    assert preview_response.json() == {"detail": {"code": "MARKET_INDICATOR_ARCHIVE_NOT_ENABLED"}}
