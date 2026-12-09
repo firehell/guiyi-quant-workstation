@@ -49,7 +49,7 @@ def _targets(manager, archive_root: Path, day: date, now: datetime) -> dict[str,
 def _profile(*, apply: bool) -> tuple[Settings, str]:
     from app.api.workstation_settings import PLUS, PROFILE, profile
     from app.runtime_bindings import resolve_service_binding
-    from app.runtime_deployment import DeploymentError, _formal_backtest_path
+    from app.runtime_deployment import _formal_backtest_path
     from app.runtime_handover import runtime_directory
 
     path = runtime_directory() / PROFILE
@@ -72,7 +72,7 @@ def _profile(*, apply: bool) -> tuple[Settings, str]:
             raise BacktestError("PLUS_BUNDLE_API_LOCK_UNAVAILABLE")
         try:
             store = _formal_backtest_path(api, for_bundle_update=True)
-        except DeploymentError:
+        except (OSError, ValueError, RuntimeError):
             raise BacktestError("PLUS_BUNDLE_STORE_UNPROVEN") from None
         if store is None or settings.path.resolve() != store.resolve():
             raise BacktestError("PLUS_BUNDLE_STORE_UNPROVEN")

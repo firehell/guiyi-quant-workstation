@@ -62,6 +62,7 @@ A component release MUST identify its exact code, lock and artifacts. Formal ser
 - **WHEN** the formal post-close path finishes with an archive success and a Plus failure, or with an unavailable archive
 - **THEN** preserve the archive result and expose the independent Plus failure or skip. An eligible success triggers the existing bounded update with the required owner and locks
 - **AND** first adoption requires an isolated successful eligible case, a skip, a failure and evidence against duplicate writes; a consumer failure cannot silently remove the existing daily action.
+- **AND** before Plus writes, verify the running API's release identity and its authoritative store. Missing or conflicting launchd identity or a store override blocks the update.
 
 ### Requirement: Compatible consumer releases preserve the independent Market lifecycle
 

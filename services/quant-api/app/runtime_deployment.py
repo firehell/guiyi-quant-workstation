@@ -450,7 +450,7 @@ def _quiet_backtest_port(path: Path):
 
 def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = False) -> Path | None:
     from app.private_settings import literal_settings, read_private_settings_content
-    from app.runtime_identity import launchd_environments, read_launchd_service
+    from app.runtime_identity import launchd_environments, read_command, read_launchd_service, verify_loaded_service
 
     root, home, directory = Path(binding.root), Path.home(), runtime_directory()
     output = read_launchd_service(binding.label, root=root)
@@ -459,6 +459,16 @@ def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = 
     environments = launchd_environments(output)
     project_env = directory / 'project.env'
     if for_bundle_update:
+        try:
+            verify_loaded_service(output, root=root, commit=binding.commit, working_directory=home)
+            loaded = [env for env in environments if env.get('GUIYI_PROJECT_ROOT') == binding.root
+                      and env.get('GUIYI_RUNTIME_COMMIT') == binding.commit]
+            if (len(loaded) != 1 or loaded[0].get('GUIYI_RUNTIME_TAG') != binding.tag
+                    or loaded[0].get('GUIYI_RUNTIME_GENERATION') != str(binding.generation)
+                    or read_command(['/bin/launchctl', 'getenv', 'GUIYI_BACKTEST_STORE'], root=root)):
+                raise ValueError
+        except (ValueError, OSError, RuntimeError):
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN') from None
         declared = {env['GUIYI_RUNTIME_ENV'] for env in environments if 'GUIYI_RUNTIME_ENV' in env}
         if len(declared) > 1 or not declared <= {str(project_env), str(directory / 'market-tick.env')}:
             raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
@@ -473,6 +483,11 @@ def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = 
     fallback = read_private_settings_content(dotenv) if os.path.lexists(dotenv) else b''
     settings = literal_settings(content)
     fallback_settings = literal_settings(fallback)
+    if for_bundle_update and any(
+        values.get('GUIYI_RUNTIME_DIR', str(directory)) != str(directory)
+        for values in (settings, fallback_settings)
+    ):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
     marked = b'# guiyi-market-source: rqdata_tick' in (content if content else fallback).splitlines()
     declared = any(env.get('GUIYI_MARKET_SOURCE') == 'rqdata_tick' for env in environments)
     if (not marked and not declared

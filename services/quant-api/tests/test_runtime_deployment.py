@@ -334,7 +334,9 @@ def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_pat
     project_env = directory / 'project.env'
     project_env.write_text('# guiyi-market-source: rqdata_tick\n')
     project_env.chmod(0o600)
-    binding = SimpleNamespace(root=str(home), label='com.guiyi.quant-api')
+    binding = SimpleNamespace(root=str(home), label='com.guiyi.quant-api', commit='a' * 40,
+                              tag='v1.2.3', generation=7)
+    parse_environments = runtime_identity.launchd_environments
     monkeypatch.setattr(deployment, 'runtime_directory', lambda: directory)
     monkeypatch.setattr(runtime_identity, 'read_launchd_service', lambda _label, *, root: 'loaded')
     monkeypatch.setattr(runtime_identity, 'launchd_environments', lambda _output: ({},))
@@ -352,6 +354,19 @@ def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_pat
     dotenv.chmod(0o600)
     with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
         deployment._formal_backtest_path(binding)
+    environment = {
+        'GUIYI_PROJECT_ROOT': binding.root, 'GUIYI_RUNTIME_COMMIT': binding.commit,
+        'GUIYI_RUNTIME_TAG': binding.tag, 'GUIYI_RUNTIME_GENERATION': str(binding.generation),
+    }
+
+    def loaded_api():
+        env_lines = '\n'.join(f'{key} => {value}' for key, value in environment.items())
+        return (f'gui/fixture = {{\nstate = running\npid = 901\nworking directory = {home}\n'
+                f'environment = {{\n{env_lines}\n}}\n}}')
+
+    monkeypatch.setattr(runtime_identity, 'read_command', lambda *_args, **_kwargs: '')
+    monkeypatch.setattr(runtime_identity, 'read_launchd_service', lambda _label, *, root: loaded_api())
+    monkeypatch.setattr(runtime_identity, 'launchd_environments', parse_environments)
     with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
         deployment._formal_backtest_path(binding, for_bundle_update=True)
     dotenv.write_text('# No store or HOME override\n')
@@ -361,11 +376,18 @@ def test_formal_backtest_scope_uses_only_the_authoritative_default_store(tmp_pat
     market_env = directory / 'market-tick.env'
     market_env.write_text('# guiyi-market-source: rqdata_tick\n')
     market_env.chmod(0o600)
-    monkeypatch.setattr(runtime_identity, 'launchd_environments',
-                        lambda _output: ({'GUIYI_RUNTIME_ENV': str(market_env)},))
+    environment['GUIYI_RUNTIME_ENV'] = str(market_env)
     assert deployment._formal_backtest_path(binding, for_bundle_update=True) == (
         home / '.local/state/guiyi/backtest-center/research.sqlite3'
     )
+    environment['GUIYI_RUNTIME_GENERATION'] = '6'
+    with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+        deployment._formal_backtest_path(binding, for_bundle_update=True)
+    environment['GUIYI_RUNTIME_GENERATION'] = str(binding.generation)
+    with monkeypatch.context() as contaminated:
+        contaminated.setattr(runtime_identity, 'read_command', lambda *_args, **_kwargs: 'other.sqlite3')
+        with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
+            deployment._formal_backtest_path(binding, for_bundle_update=True)
     market_env.write_text('# guiyi-market-source: rqdata_tick\nGUIYI_BACKTEST_STORE=other.sqlite3\n')
     with pytest.raises(deployment.DeploymentError, match='WORKSTATION_BACKTEST_STORE_UNPROVEN'):
         deployment._formal_backtest_path(binding, for_bundle_update=True)
