@@ -15,7 +15,7 @@ function selectView(mode: 'status' | 'history') {
 <template>
   <div class="subing-workbench">
     <MarketNavigation active-tab="subing-decision">
-      <template #actions><span class="boundary">苏冰独立量化 · 16品种共享 Paper</span></template>
+      <template #actions><span class="boundary">苏冰独立量化 · 共享 Paper</span></template>
     </MarketNavigation>
     <main>
       <nav class="mode-nav" aria-label="苏冰数据模式">

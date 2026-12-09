@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.db.session import SessionLocal
 from app.market_data.market_foundation_scope import formal_minute_requested
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.services.newow_reference_mode import market_reference_receipts_only
 from app.strategy_center import bd, htdy, luyao, newow, subing
 from app.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
@@ -90,6 +91,11 @@ async def runtime(request: Request, strategy_id: str):
 
 
 def _selection(strategy: Strategy, product, frequency):
+    if product is not None:
+        try:
+            assert_not_retired(product)
+        except ProductRetiredError as exc:
+            raise HTTPException(410, detail={"code": exc.code}) from None
     if (product is None) != (frequency is None) or strategy.domain != "newow" and product is not None:
         raise HTTPException(422, detail={"code": "STRATEGY_SELECTION_INVALID"})
 

@@ -17,12 +17,13 @@ import {
 } from '@/api/strategyCenter'
 import { isRecordingTradingDay } from '@/utils/newowRecording'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const domains = [
   { id: 'newow', label: '牛哇', result: '参考交易', scope: '按品种与周期' },
   { id: 'htdy', label: '火天大有', result: 'SimNow 验证', scope: '60m' },
   { id: 'bd', label: 'BD', result: '历史回测', scope: '30m' },
-  { id: 'subing', label: '苏冰', result: '共享 Paper', scope: '16 品种共享' },
+  { id: 'subing', label: '苏冰', result: '共享 Paper', scope: '15 品种共享' },
   { id: 'luyao', label: '路遥', result: '形态研究', scope: '30m' },
 ] as const
 
@@ -114,7 +115,7 @@ const frequency = computed(() => {
   if (typeof requested === 'string' && frequencies.value.includes(requested)) return requested
   return frequencies.value.includes('1d') ? '1d' : frequencies.value[0] ?? ''
 })
-const products = computed(() => detail.value?.capability?.[frequency.value] ?? [])
+const products = computed(() => (detail.value?.capability?.[frequency.value] ?? []).filter(symbol => !isRetiredProduct(symbol)))
 const product = computed(() => {
   const requested = route.query.product
   if (typeof requested === 'string' && products.value.includes(requested)) return requested

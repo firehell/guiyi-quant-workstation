@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.backtest_center.codec import encode
 from app.backtest_center.contracts import BacktestError, Key, RunConfig
+from app.backtest_center.native_products import require_backtest_product
 from app.backtest_center.plus_reconcile import ACCOUNT_BINARY_TOLERANCE
 from app.backtest_center.replay import crosses_main_contracts
 
@@ -220,6 +221,8 @@ def _initial(request: ExperimentRequest) -> dict:
 
 
 def create_experiment(store, request: ExperimentRequest) -> dict:
+    for config in request.configs:
+        require_backtest_product(config.product)
     state = _initial(request)
     with closing(_connect(_path(store))) as db:
         db.execute(SCHEMA)

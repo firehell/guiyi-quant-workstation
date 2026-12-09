@@ -346,7 +346,7 @@ Market正常日切准备与Newow历史刷新分别使用既有稳定运行目录
 `inflight/blocked`仍须读回，不因新版本重新消费provider或重建资产；不兼容状态版本须显式迁移或阻断。
 本次首次启用没有旧运行状态需迁移，initial历史receipt继续保留在任务证据目录。
 
-Reference 历史刷新只在前台健康轮授予本地许可后领取一个工作单元，且 operational 60 品种
+Reference 历史刷新只在前台健康轮授予本地许可后领取一个工作单元，且 operational 品种
 均由既有 MarketPhaseResolver 确认为 BREAK/CLOSED、下一 Session 距今超过 140 秒时才开始。
 交易中、临近开盘或权威未知时保留 pending 意图并延后，线程等待不表示历史资产已完成。
 单次许可最多一个已提交批次，保存现有恢复状态后在既有批次边界让出；完整输入读取仍保持
@@ -503,14 +503,14 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 
 工作台通过 [模拟交易中心](../openspec/specs/simulation-center/spec.md) 读取 VeighNa CTP 上报的 SimNow 证据。快期执行已退役，交易复盘通过 `TQKQ_HISTORY` 查询旧证据。历史的账户原件、权限隔离和确切源码引用仍用于审计与部署保留扫描。
 
-### 苏冰16品种共享 Paper 托管
+### 苏冰 15 品种共享 Paper 托管
 
-唯一现役模型为16品种共享组合，独立于快期和标准cohort，`auto_order=false`。
+现役模型为 15 品种共享组合，独立于快期和标准 cohort，`auto_order=false`。
 使用exact-tag发布树的 `scripts/ops/macos/install-subing-paper.py` 安装唯一
 `com.guiyi.quant-subing-paper`；私有状态固定AppSupport/GuiyiQuant/subing-paper，不随源码树移动。
 旧 `com.guiyi.quant-subing-development-model` 应停用并移除其自启动plist，原账户和事件保留。
 安装/业务输入与恢复边界见 [苏冰共享模型](../docs/SUBING_DEVELOPMENT_MODEL.md)。
-托管进程已启动不等于16品种事实就绪或模型自然业务已完成；缺当前事实时明确等待，不虚构run/成交。
+托管验收分别核对进程身份、15 品种事实和自然业务水位。缺当前事实时保持等待。旧 16 品种运行需先完成范围交接。
 
 ### 首页策略摘要恢复任务（可选，默认未启用）
 

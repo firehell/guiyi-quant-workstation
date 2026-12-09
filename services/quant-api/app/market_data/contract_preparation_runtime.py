@@ -15,7 +15,9 @@ from app.market_data.contract_preparation import (
 )
 from app.market_data import contract_preparation_retention as retention
 from app.market_data.market_phase import MarketPhase
-from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, assert_not_retired
+from app.market_data.product_retirement import (
+    MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_51_DELTA, assert_not_retired,
+)
 
 
 def contract_preparation_state_path():
@@ -77,7 +79,7 @@ def preparation_handoff_digest(path=None, *, candidate_root=None, expected_bindi
 
 def preparation_binding_id(database, canonical_root, products, *, formal_minute):
     host = {"catalog": database.render_as_string(hide_password=True), "canonical_root": str(Path(canonical_root).resolve())}
-    scope = set(products)
+    scope = set(products) | PRODUCT_RETIREMENT_51_DELTA
     if formal_minute:
         scope.update(MARKET_FOUNDATION_RETIRED_PRODUCTS)
         # The approved ledger predates IC/IM. Bind only this existing ledger to
@@ -105,7 +107,7 @@ def loaded_live_uses_formal_minute(binding):
 
 
 def verify_live_preparation_handoff(candidate_root, *, formal_minute=False):
-    """Resolve the target preparation identity using the stable formal Tick settings."""
+    """Resolve the target preparation identity using the stable formal minute settings."""
     from app.db.url import normalize_database_url
     from app.market_data.operational_universe import load_operational_products
     from app.private_settings import private_dependency_settings
@@ -221,7 +223,8 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
     products = tuple(products)
     root = Path(canonical_root).resolve()
     path = Path(state_path) if state_path is not None else contract_preparation_state_path()
-    retired = MARKET_FOUNDATION_RETIRED_PRODUCTS if formal_minute else frozenset()
+    retired = (MARKET_FOUNDATION_RETIRED_PRODUCTS | PRODUCT_RETIREMENT_51_DELTA
+               if formal_minute else PRODUCT_RETIREMENT_51_DELTA)
     # Keep the original ledger binding and unresolved reservations across the
     # Market cutover. The effective consumer scope below only admits survivors.
     # Database identity remains private: only its hash is persisted.
@@ -375,8 +378,11 @@ class ContractPreparationWorker:
     def _cache_state(self, state):
         """Background-only in-memory summary; durable publication calls this per unit."""
         counts, active = {}, []
+        retained_products = getattr(self.preparation, "retained_products", frozenset())
         for request in state["requests"].values():
             identity = request.get("identity", {})
+            if identity.get("product") in retained_products:
+                continue
             for frequency, unit in request["units"].items():
                 status = unit["status"]
                 counts[status] = counts.get(status, 0) + 1

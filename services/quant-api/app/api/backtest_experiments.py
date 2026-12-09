@@ -14,6 +14,7 @@ from app.backtest_center.experiments import (
     list_experiments,
     read_experiment,
 )
+from app.backtest_center.native_products import require_backtest_product
 
 router = APIRouter(prefix="/api/v1/backtests/experiments", tags=["backtest-center"])
 ExperimentId = Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")]
@@ -44,14 +45,24 @@ def experiments(
         raise HTTPException(503, detail={"code": "EXPERIMENT_STORE_UNAVAILABLE"}) from None
 
 
+def _admitted_request(request: ExperimentRequest) -> ExperimentRequest:
+    try:
+        for config in request.configs:
+            require_backtest_product(config.product)
+    except BacktestError as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+    return request
+
+
 @router.post("", status_code=202, dependencies=Writes)
-def submit_experiment(request: ExperimentRequest, store=Depends(get_store)):
+def submit_experiment(request: Annotated[ExperimentRequest, Depends(_admitted_request)], store=Depends(get_store)):
     try:
         return create_experiment(store, request)
     except BacktestError as exc:
         status = {
             "EXPERIMENT_REQUEST_KEY_CONFLICT": 409,
             "EXPERIMENT_QUEUE_FULL": 429,
+            "PRODUCT_RETIRED": 409,
         }.get(exc.code, 422)
         raise HTTPException(status, detail={"code": exc.code}) from None
     except ValidationError:

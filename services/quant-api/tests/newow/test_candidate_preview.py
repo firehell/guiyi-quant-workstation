@@ -287,7 +287,7 @@ def test_hourly_preview_ignores_leftover_au_env_when_ap_hourly_is_set(preview, m
     assert sessions == []
 
 
-def test_hourly_preview_preserves_pd_pt_scope(preview, monkeypatch):
+def test_hourly_preview_preserves_pd_pt_wire_contract_after_retirement(preview, monkeypatch):
     monkeypatch.setenv("GUIYI_HOURLY_PREVIEW_PRODUCTS", "pd,pt")
     app, sessions, _factory = preview
     client = TestClient(app)
@@ -297,12 +297,12 @@ def test_hourly_preview_preserves_pd_pt_scope(preview, monkeypatch):
     assert capability.json()["schema_version"] == "newow_product_capabilities_v6"
     assert capability.json()["release_stage"] == "pd_pt_hourly_candidate"
     assert capability.json()["open_frequencies"] == ["1d", "60m"]
-    admitted = client.get(
+    retired = client.get(
         "/api/v1/market/newow/strategy-detail",
         params={"product": "pd", "strategy": "trend", "frequency": "60m"},
     )
-    assert admitted.status_code != 403
-    assert admitted.json().get("detail", {}).get("code") != "NEWOW_FREQUENCY_NOT_OPEN"
+    assert retired.status_code == 409
+    assert retired.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
     assert capability.json()["deferred_frequencies"] == [
         {"frequency": "1w", "reason_code": "NEWOW_WEEKLY_RELEASE_PENDING"}
     ]

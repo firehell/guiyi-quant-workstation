@@ -81,7 +81,7 @@ import {
   type FlexibleDetailPreferences,
   type FreeDetailPreferences,
 } from '@/utils/marketDetailPreferences'
-import { isMarketDetailPeriodSwitch, isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
+import { isMarketDetailPeriodSwitch, isNewowStrategySwitch, originalNewowCombinationSupported, parseMarketDetailRoute, retiredTradeArchiveIdentity, serializeMarketDetailIdentity } from '@/utils/marketDetailRoute'
 
 const archiveEndpoint = ref<ArchivedTradeEndpoint | null>(null)
 const route = useRoute()
@@ -100,6 +100,7 @@ function toggleFavorite(symbol: string) {
 }
 const controller = useMarketDetailController({ routeQuery: () => ({ ...route.query }) })
 const routeResult = computed(() => parseMarketDetailRoute({ ...route.query }))
+const retiredTradeReceipt = computed(() => retiredTradeArchiveIdentity(route.query))
 const explicitIdentity = computed(() => routeResult.value.kind === 'valid' ? routeResult.value.identity : null)
 const marketFoundation = import.meta.env?.VITE_GUIYI_MARKET_FOUNDATION === '1'
 const canRecomputeNewow = (marketFoundation || import.meta.env.MODE === 'develop') && !candidatePreview.enabled
@@ -766,7 +767,7 @@ onUnmounted(() => chartSession.dispose())
           :options="productOptions"
           :selected-symbol="explicitIdentity?.symbol ?? null"
           :status="productSelectorStatus"
-          :label="marketFoundation ? '搜索品种' : '搜索60品种'"
+          label="搜索品种"
           @select="selectProduct"
         />
       </template>
@@ -776,13 +777,14 @@ onUnmounted(() => chartSession.dispose())
     </MarketNavigation>
     <template v-if="routeResult.kind === 'invalid'">
       <MarketDetailUnavailable
-        title="详情页地址无效"
-        message="当前地址与统一详情页身份合同不一致，已拒绝静默修正。"
+        :title="routeResult.code === 'PRODUCT_RETIRED' ? '品种已退役' : '详情页地址无效'"
+        :message="routeResult.code === 'PRODUCT_RETIRED' ? '该品种已退出当前市场范围。' : '当前地址与统一详情页身份合同不一致，已拒绝静默修正。'"
         :can-recover="routeResult.recovery !== null"
         :can-return-market="true"
         @recover="recover"
         @return-market="goBack"
       />
+      <ArchivedTradeLocation v-if="retiredTradeReceipt" :query="route.query" :identity="retiredTradeReceipt" receipt-only />
     </template>
 
     <template v-else-if="routeResult.kind === 'valid'">

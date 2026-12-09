@@ -19,7 +19,7 @@ from .historical_plus_costs import (
     COMBINED_COST_INDEX_SHA256, COMBINED_COST_PROFILE, COST_PROFILE as HISTORICAL_COST_PROFILE,
     HistoricalCostSlice, read_cost_slice,
 )
-from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS
+from .native_products import CFFEX_INDEX_PRODUCTS, GUIDED_INTRADAY_PERIODS, GUIDED_PRODUCTS, registered_product
 
 if TYPE_CHECKING:
     from .plus_inputs import Session
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 COST_PROFILE = "shfe_fu2603_rqdata_dated_terms_v1"
 RESEARCH_PROFILE = "newow_trend_fu_5m_rqalpha_plus_dated_costs_trial_v2"
 CONTRACT = "FU2603"
-MINIMUM_SIZE_PRODUCTS = frozenset({"ao", "bz", "ec", "lc", "pl", "pr", "ps", "px", "sh"})
+MINIMUM_SIZE_PRODUCTS = frozenset({"ao", "bz", "ec", "lc", "pl", "pr", "ps", "px", "sh"} & GUIDED_PRODUCTS.keys())
 MINIMUM_SIZE_EXECUTION_POLICY = "dated_minimum_open_size_physical_next_same_session_1m_v1"
 SOURCE = "rqdatac.futures.get_trading_parameters"
 CZCE_NO_PUBLISHED_DAILY_LIMIT = "czce_clear_and_reference_trade_limit_v1"
@@ -463,8 +463,8 @@ def reviewed_cost_path(contract: str, *, minimum_order_size: bool = False) -> Pa
     if minimum_order_size and (path := ao_execution.profile_path(contract)) is not None:
         return path
     if terms := _reviewed_terms(contract, minimum_order_size):
-        exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
-        return Path(__file__).with_name("inputs") / f"{exchange}-{terms[0]}.json"
+        if spec := registered_product(contract[:-4].lower()):
+            return Path(__file__).with_name("inputs") / f"{spec.exchange.lower()}-{terms[0]}.json"
     return None
 
 
@@ -861,7 +861,8 @@ class DatedCosts:
                 order_policy_evidence_sha256=ao_listing.ORDER_EVIDENCE_SHA256,
             )
         reviewed = _reviewed_terms(contract, minimum_order_size)
-        if historical and (not reviewed or GUIDED_PRODUCTS[contract[:-4].lower()].exchange not in {"DCE", "CZCE", "GFEX"}):
+        spec = registered_product(contract[:-4].lower())
+        if historical and (not reviewed or spec is None or spec.exchange not in {"DCE", "CZCE", "GFEX"}):
             raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         if reviewed:
             path = reviewed_cost_path(contract, minimum_order_size=minimum_order_size and not ao_legacy)
@@ -886,7 +887,9 @@ class DatedCosts:
                 _, expected, profile = reviewed
                 if artifact_sha256 != expected:
                     raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
-                exchange = GUIDED_PRODUCTS[contract[:-4].lower()].exchange.lower()
+                if spec is None:
+                    raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
+                exchange = spec.exchange.lower()
                 sources = raw["evidence"]
                 if exchange in {"dce", "czce", "gfex"}:
                     reporting = sources[f"{exchange}_order_report_fee"]

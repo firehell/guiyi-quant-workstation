@@ -33,7 +33,7 @@ CATALOG = MappingProxyType({
         Strategy("htdy_60m", "htdy", "火天大有 60m", "DOMAIN_STRATEGY", "htdy",
                  "60m 原始观察与 SimNow 验证"),
         Strategy("subing_portfolio_16", "subing", "苏冰共享 Paper 组合", "PORTFOLIO", "portfolio",
-                 "16 品种共享一个组合资金与账本"),
+                 "15 品种共享一个组合资金与账本"),
         Strategy(BD_STRATEGY, "bd", "BD 双仓趋势", "DOMAIN_STRATEGY", "bd",
                  "30 分钟 BDMA 突破与 BD 翻色加仓", lifecycle="RESEARCH"),
         Strategy(LUYAO_STRATEGY, "luyao", "路遥形态策略", "DOMAIN_STRATEGY", "luyao",

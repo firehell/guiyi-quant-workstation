@@ -604,10 +604,18 @@ class MarketDataService:
 
     def calendar_day_facts(self, *, symbol: str, since: date, through: date):
         """Authoritative rows, including closed days; callers must prove coverage."""
+        try:
+            assert_not_retired(symbol)
+        except ProductRetiredError as exc:
+            raise MarketDataError(exc.code) from exc
         return self.catalog.calendar_days(symbol, since, through)
 
     def main_contracts(self, *, symbol: str, since: date, through: date) -> tuple[MainMapFact, ...]:
         """Read the current Catalog mapping for comparison with past publication evidence."""
+        try:
+            assert_not_retired(symbol)
+        except ProductRetiredError as exc:
+            raise MarketDataError(exc.code) from exc
         return self.catalog.main_map(symbol, since, through)
 
     def previous_trading_day(self, symbol: str, trading_day: date) -> date:

@@ -397,7 +397,7 @@ from an empty result. No Alert history route or filter is served.
 
 ### Requirement: Persistent display snapshots revalidate independently
 
-The browser SHALL persist successful directory, completed overview and per-product D1/W1 display cards in IndexedDB, isolated by origin/API environment, app version and schema/display contract. Budgets SHALL be at most 60 product cards, 10 MiB and seven days. Invalid, incompatible or expired entries SHALL be discarded; unavailable or stalled storage SHALL degrade to memory without blocking network reads. Restored facts SHALL show original time and remain stale until a successful current read. Runtime health SHALL NOT be persisted.
+The browser SHALL persist successful directory, completed overview and per-product D1/W1 display cards in IndexedDB, isolated by origin/API environment, app version, schema/display contract and the retired product list. Budgets SHALL be at most 60 product cards, 10 MiB and seven days. Invalid, incompatible or expired entries SHALL be discarded; unavailable or stalled storage SHALL degrade to memory without blocking network reads. Restored facts SHALL show original time and remain stale until a successful current read. Runtime health SHALL NOT be persisted.
 
 Visible resources SHALL reconcile every five minutes and after visibility/authority changes or manual refresh. Reconciliation SHALL preserve accepted rows, expanded state and scrolling, replacing changed product facts. Same-identity completed minute updates SHALL affect only the independent price overlay. Late obsolete responses SHALL NOT replace current ownership. Hidden products SHALL revalidate changed authority on readmission.
 

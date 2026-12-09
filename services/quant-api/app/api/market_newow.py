@@ -45,9 +45,9 @@ from app.market_data.newow.product_release import (
     INTRADAY_SINGLE_PREVIEW_SYMBOLS,
     AU_PERIOD_PREVIEW_SCHEMA_VERSION,
     AU_PERIOD_PREVIEW_STAGE,
+    ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS,
     CAPABILITY_SCHEMA_VERSION,
     CANDIDATE_CAPABILITY_SCHEMA_VERSION,
-    CANDIDATE_WEEKLY_PRODUCTS,
     CANDIDATE_DEFERRED_FREQUENCIES,
     CANDIDATE_OPEN_FREQUENCIES,
     CANDIDATE_RELEASE_STAGE,
@@ -94,6 +94,7 @@ from app.market_data.operational_universe import (
     ActiveUniverseError,
     load_active_products,
 )
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.market_data.product_taxonomy import ProductTaxonomyError
 from app.schemas.market_newow_product import (
     CurrentSnapshotContextOut,
@@ -212,7 +213,12 @@ def _normalize_public_product(product: str) -> str:
         raise HTTPException(
             status_code=422, detail={"code": "NEWOW_INVALID_PRODUCT"}
         )
-    return product.lower()
+    product = product.lower()
+    try:
+        assert_not_retired(product)
+    except ProductRetiredError as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
+    return product
 
 
 def _hourly_preview_products(request: Request) -> frozenset[str] | None:
@@ -345,7 +351,7 @@ def newow_product_capabilities(request: Request) -> NewowProductCapabilitiesResp
             "dual": [item.value for item in frequencies],
         } if not candidate else None),
         weekly_products=(
-            list(CANDIDATE_WEEKLY_PRODUCTS)
+            list(ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS)
             if candidate and not au_preview and not hourly_preview
             else list(OPEN_WEEKLY_PRODUCTS) if not candidate else None
         ),
@@ -526,25 +532,22 @@ def workstation_historical_chart(
     from app.db.readonly import readonly_transaction
     from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.workstation_history import historical_chart
-    from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
-
     from app.services.newow_reference_mode import after_market_only
 
     if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
         raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
+    product = _normalize_public_product(product)
     if not formal_minute_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
         raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]
     if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
-    product = _normalize_public_product(product)
     deadline = monotonic() + 90
 
     def cancelled():
         return monotonic() >= deadline or from_thread.run(request.is_disconnected)
 
     try:
-        assert_not_retired(product)
         _enforce_product_frequency(request, product, frequency.value)
         _require_strategy_frequency(request, strategy.value, frequency.value)
         with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
@@ -552,8 +555,6 @@ def workstation_historical_chart(
                                     now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
     except HTTPException:
         raise
-    except ProductRetiredError:
-        raise HTTPException(409, detail={"code": "PRODUCT_RETIRED"}) from None
     except SQLAlchemyError:
         raise HTTPException(503, detail={"code": "NEWOW_DATA_UNAVAILABLE"}) from None
     except Exception as exc:

@@ -1403,22 +1403,23 @@ strategy/period. Unavailable combinations stay visible and cannot be recommended
 
 ### Requirement: Current completed daily weekly intraday product capability
 
-The active formal capability `newow_product_capabilities_v35` SHALL use release stage
-`daily_weekly_intraday_current`. All sixty operational products SHALL support trend, oscillation,
-main-rise and independent dual reference recording at D1/W1/60m. `strategy_frequencies`
+The active formal capability `newow_product_capabilities_v36` SHALL use release stage
+`daily_weekly_intraday_current`. The current 51 products SHALL be eligible for D1.
+W1 and 5m/15m/30m/60m SHALL use their qualified 49-product lists. IC and IM
+remain unqualified for those periods. Trend, oscillation, main-rise and independent
+dual use the capability's per-period product admission. `strategy_frequencies`
 SHALL declare main-rise at 5m/15m/30m/60m/D1/W1; 1m remains
 aggregation input only. `latest_completed_frequencies` SHALL be exactly `1d,1w,60m,5m,15m,30m`.
-All four recording strategies SHALL support 5m/15m/30m, giving 24 supported routes per product
-and 1440 overall. Supported routes SHALL NOT create, enable or expand persisted Scope;
-unconfigured routes SHALL remain unconfigured.
+The historical v35 contract enumerated 24 recording routes per product and 1440 overall.
+Current chart capability SHALL NOT create, enable or expand persisted Scope.
 
 Formal D1/W1/60m/5m/15m/30m requests SHALL use the requested completed Canonical cutoff through the
 existing Catalog/MainContractMap/MDS reader, with no fixed September 24 cap. Intraday reference
 reads SHALL use current public reference assets rather than the frozen pilot schema; missing
 or stale assets SHALL remain unavailable. Unconfirmed Live input SHALL NOT enter Canonical
 page calculations. The existing v31 wire, source evidence and exact historical cutoff remain
-immutable together with v33 and the v34 candidate; v35 formal short-minute requests use current primary historical assets.
-The v35 `intraday_as_of` SHALL be null; explicit historical requests still bind one
+immutable together with v33, the v34 candidate and the v35 release. The v36
+`intraday_as_of` SHALL be null. Explicit historical requests still bind one
 completed Canonical as-of. Completed Live observation remains separately labelled and
 SHALL NOT be substituted into historical page calculations.
 
@@ -1430,14 +1431,14 @@ historical cutoff helpers remain readable. Existing formulas, scores, sample gat
 semantics, page-parity and non-executable boundaries SHALL remain unchanged.
 
 #### Scenario: Current hourly main-rise retains minute boundaries
-- **GIVEN** v35 and verified completed hourly Canonical input for an operational product
+- **GIVEN** v36 and verified completed hourly Canonical input for a qualified product
 - **WHEN** main-rise 60m is requested after the former fixed cutoff
 - **THEN** the current authoritative input is read with the unchanged main-rise kernel
 - **AND** 5m/15m/30m main-rise uses the same kernel, original MA35/45, J, D1–D6 and 4/7/11 parameters
 - **AND** frozen intraday previews still reject main-rise intraday and 1m remains closed
 
 #### Scenario: Short main-rise selection preserves the selected frequency
-- **GIVEN** v35 and a 5m/15m/30m selected chart
+- **GIVEN** v36 and a 5m/15m/30m selected chart for a qualified product
 - **WHEN** the user selects main-rise
 - **THEN** chart, auxiliary, reference history and ordinary/theoretical performance retain the frequency
 - **AND** previous response, snapshot and pagination identities cannot overwrite the new selection

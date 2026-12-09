@@ -414,10 +414,10 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
 
     exchange_products = {
         "DCE": ("jm", "v", "i"), "GFEX": ("lc",), "SHFE": ("rb",), "INE": ("ec", "sc"),
-        "CZCE": ("sa", "fg", "ma", "pr", "ta", "ur", "sh", "cj", "oi"),
+        "CZCE": ("sa", "fg", "ma", "ta", "ur", "sh", "cj", "oi"),
     }
     exchanges = {product: exchange for exchange, items in exchange_products.items() for product in items}
-    assert len(TRADING_PRODUCTS) == 16 and set(exchanges) == set(TRADING_PRODUCTS)
+    assert len(TRADING_PRODUCTS) == 15 and set(exchanges) == set(TRADING_PRODUCTS)
     products = tuple(product.upper() for product in TRADING_PRODUCTS)
     contracts = {product: product.upper() + ("2702" if product == "ec" else "2701") for product in TRADING_PRODUCTS}
     scope = tuple((product, contracts[product], exchanges[product]) for product in TRADING_PRODUCTS)
@@ -503,7 +503,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         events = tuple(completed.read_original(DAY, f"{DAY}:{contract}:60m:{end.isoformat()}")
                        for contract in contracts.values())
         assert {event.channel for event in events} == set(topics)
-        assert len({event.stream_id for event in events}) == 16
+        assert len({event.stream_id for event in events}) == len(products)
         assert all(event.notification_eligible and event.source_generation.startswith("rqdata-minute:") for event in events)
         return events
 
@@ -538,7 +538,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         assert {signal.product: signal.contract for signal in signals} == {
             product.upper(): contract for product, contract in contracts.items()
         }
-        assert len({signal.source_id for signal in signals}) == 16
+        assert len({signal.source_id for signal in signals}) == len(products)
         assert all(signal.bar_end == end for signal in signals)
 
     def floors(state):
@@ -586,7 +586,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
             assert ledger.current().phase == "RECOVERY_REQUIRED"
             proofs = market.recovery(ledger.current(), clock())
             assert market.issues == {}
-            assert len(proofs) == 16
+            assert len(proofs) == len(products)
             assert {proof.product: (proof.contract, proof.bar_end) for proof in proofs} == {
                 product.upper(): (contract, CUTOFF) for product, contract in contracts.items()
             }
@@ -617,7 +617,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
             verify_duplicate_originals(market, next_originals, floors(finished), next_end)
             for signal in following:
                 duplicate = ledger.execute("tq-signal:" + signal.source_id, command(signal))
-                assert duplicate.duplicate and duplicate.sequence == recovered.sequence + 16
+                assert duplicate.duplicate and duplicate.sequence == recovered.sequence + len(products)
             assert ledger.current() == finished and compute_runtime().queue_load()["live"]["peak_pending"] == 1
         finally:
             ledger.close()

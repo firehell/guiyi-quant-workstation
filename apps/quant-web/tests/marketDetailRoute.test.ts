@@ -5,6 +5,7 @@ import {
   isMarketDetailPeriodSwitch,
   isNewowStrategySwitch,
   parseMarketDetailRoute,
+  retiredTradeArchiveIdentity,
   resolveViewSwitchIdentity,
   serializeMarketDetailIdentity,
 } from '../src/utils/marketDetailRoute.ts'
@@ -25,6 +26,20 @@ test('migrates an omitted view deterministically to Free', () => {
   assert.deepEqual(parseMarketDetailRoute({ symbol: 'jm' }), {
     kind: 'valid', identity: { view: 'free', symbol: 'jm', seriesKind: 'actual_dominant', frequency: '15m' },
   })
+})
+
+test('retired chart addresses stay disabled even when an archived receipt can be located', () => {
+  const query = { view: 'free', symbol: 'PR', series_kind: 'contract', contract: 'PR2701', frequency: '60m',
+    focus_bar_end: '2026-12-08T07:00:00Z', ref_trade: 'archived-trade' }
+  assert.deepEqual(parseMarketDetailRoute(query), { kind: 'invalid', code: 'PRODUCT_RETIRED', recovery: null })
+  assert.deepEqual(retiredTradeArchiveIdentity(query), {
+    view: 'free', symbol: 'pr', seriesKind: 'contract', contract: 'PR2701', frequency: '60m',
+    focusBarEnd: query.focus_bar_end,
+  })
+  for (const invalid of [{ ref_trade: '' }, { focus_bar_end: undefined }, { contract: 'PP2701' }]) {
+    assert.equal(retiredTradeArchiveIdentity({ ...query, ...invalid }), null)
+  }
+  assert.equal(parseMarketDetailRoute({ ...query, symbol: 'pp', contract: 'PP2701' }).kind, 'valid')
 })
 
 test('rejects retired analysis links and offers a Free chart recovery', () => {

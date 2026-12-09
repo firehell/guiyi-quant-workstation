@@ -111,6 +111,7 @@ export const diagnosticLabels: Record<string, string> = {
   BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE: '跨主力样本外对比暂未通过核验。',
   BACKTEST_ROLLOVER_PUBLICATION_INVALID: '已核对的主力分段与两腿成交记录无法对应。',
   STRATEGY_COMBINATION_UNVERIFIED: '所选品种、策略和信号周期组合尚未通过简化回测核验。',
+  PRODUCT_RETIRED: '该品种已退役，现有回测可在历史记录中查看。',
   BACKTEST_MARKET_EVIDENCE_UNAVAILABLE: '本机无法读取行情目录证据。',
   BACKTEST_PLUS_CALENDAR_SESSION_MISMATCH: '交易日历和 Plus 原生交易时段无法对齐。',
   BACKTEST_PREFLIGHT_BUSY: '另一个资格检查正在执行，请稍后重试。',

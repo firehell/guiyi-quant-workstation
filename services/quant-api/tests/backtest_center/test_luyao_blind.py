@@ -54,6 +54,16 @@ def decisions(study, side="LONG"):
     ])
 
 
+def test_retired_blind_window_is_rejected_before_market_preparation(env):
+    client, _, _, calls = env
+    payload = request()
+    payload["windows"][0]["product"] = "SN"
+    response = client.post(URL, json=payload)
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
+    assert calls == []
+
+
 def test_full_blind_lifecycle_is_sealed_and_idempotent(env):
     client, store, market, calls = env
     assert client.get(URL).json() == {"items": [], "total": 0}
@@ -282,3 +292,59 @@ def test_standard_selection_audit_is_atomic_and_secret_until_revealed(env, monke
         sample.store_sampling_audit(db,row,audit,expected_prefix=sealed["prefix_digest"])
         with pytest.raises(blind.BacktestError, match="AUDIT_CONFLICT"):
             sample.store_sampling_audit(db,row,{**audit,"provenance":"altered"},expected_prefix=sealed["prefix_digest"])
+
+
+def test_new_entry_sampling_uses_current_key_and_the_historical_cohort_still_reveals(env, monkeypatch):
+    from app.backtest_center import luyao_enrollment, luyao_sampling
+
+    client, store, market, _ = env
+    market.reveal = lambda _windows, prefixes, _labels: {
+        "cases": [{"case_id": prefix["case_id"], "status": "UNSCORED"} for prefix in prefixes]
+    }
+    counts = []
+    windows = request()["windows"]
+    for i, (cohort, (_, natural, _)) in enumerate(luyao_sampling.COHORTS.items()):
+        for window, product in zip(windows[3*i:3*i+3], natural.split()[:3], strict=True):
+            window.update(product=product, sampling_arm="natural")
+        for arm, route in (("natural", None), ("opportunity", "ANCHOR"), ("opportunity", "ABSOLUTE_REVERSAL")):
+            counts.append({"cohort": cohort, "arm": arm, "route": route, "requested": 3,
+                           "selected": 3 if arm == "natural" else 0, "skipped": {}})
+    legacy_counts = deepcopy(counts)
+    legacy_counts[3]["selected"] = 2
+    legacy_counts[4]["selected"] = 1
+    legacy_windows = [{**window, "since": f"2023{window['since'][4:]}",
+                       "through": f"2023{window['through'][4:]}", "cutoff": f"2023{window['cutoff'][4:]}"}
+                      for window in windows]
+    legacy_windows[-1].update(product="sn", sampling_arm="opportunity")
+    legacy_audit = luyao_sampling.selection_audit(legacy_windows, legacy_counts, provenance="AT_ENROLLMENT")
+    with monkeypatch.context() as archived:
+        archived.setattr(blind, "require_backtest_product", lambda _product: None)
+        historic = blind.create_study(
+            store, blind.CreateStudy(request_key=luyao_sampling.DESIGN, windows=legacy_windows,
+                                     review_mode="ENTRY_MANAGEMENT"), sampling_audit=legacy_audit,
+        )
+
+    monkeypatch.setattr(luyao_enrollment, "select_windows", lambda _store: (windows, counts))
+    sample_url = URL + "/sampling/entry-v1"
+    response = client.post(sample_url)
+    assert response.status_code == 201, response.json()
+    current = response.json()
+    assert current["study_id"] != historic["study_id"]
+    assert client.post(sample_url).json() == current
+    for study, design, has_tin in (
+        (historic, luyao_sampling.DESIGN, True),
+        (current, luyao_enrollment.DESIGN, False),
+    ):
+        path = f'{URL}/{study["study_id"]}'
+        labels = decisions(study, "NEUTRAL")
+        for label in labels["labels"]:
+            label["route"] = "UNRESOLVED"
+        for reviewer in ("A", "B"):
+            response = client.post(f"{path}/labels/{reviewer}", json=labels)
+            assert response.status_code == 200, response.json()
+        response = client.post(f"{path}/reveal")
+        assert response.status_code == 200, response.json()
+        revealed = response.json()
+        assert revealed["sampling_audit"]["design"] == design
+        assert ("sn" in {window["product"] for window in revealed["windows"]}) is has_tin
+        assert ("sn" in revealed["sampling_audit"]["screens"][4]["products"]) is has_tin

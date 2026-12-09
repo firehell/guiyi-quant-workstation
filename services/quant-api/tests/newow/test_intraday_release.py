@@ -8,7 +8,7 @@ from app.api import market_newow
 from app.main import app
 
 
-PRODUCTS = sorted('rb hc i j jm ma ur ta sh v sa au ag sf sm cj jd ap c lh m rm pk sr cf oi p y lc ps fg a b bz eb ec eg l pd pf pg pl pr pt px rs si sc ao ru bu cu ni pb sn al zn fu ss pp'.split())
+PRODUCTS = sorted('rb hc i j jm ma ur ta sh v sa au ag sf sm cj jd ap c lh m rm pk sr cf oi p y lc ps fg a b eb ec eg l pg si sc ao ru bu cu ni al zn fu pp'.split())
 
 
 def test_formal_capability_has_exact_historical_scope():
@@ -16,12 +16,12 @@ def test_formal_capability_has_exact_historical_scope():
         response = client.get('/api/v1/market/newow/product-capabilities')
     data = response.json()
     assert response.status_code == 200
-    assert data['schema_version'] == 'newow_product_capabilities_v35'
+    assert data['schema_version'] == 'newow_product_capabilities_v36'
     assert data['intraday_products'] == PRODUCTS
-    assert len(PRODUCTS) == 60
+    assert len(PRODUCTS) == 49
     assert data['intraday_as_of'] is None
     assert data['open_frequencies'] == ['5m', '15m', '30m', '60m', '1d', '1w']
-    assert len(data['weekly_products']) == 60
+    assert len(data['weekly_products']) == 49
 
 
 @pytest.mark.parametrize('product', PRODUCTS)

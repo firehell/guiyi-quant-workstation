@@ -36,7 +36,9 @@ from app.market_data.market_foundation_scope import (
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_active_products, load_operational_products
-from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS
+from app.market_data.product_retirement import (
+    MARKET_FOUNDATION_RETIRED_PRODUCTS, predecessor_59_market_scope,
+)
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import private_dependency_settings, read_only_dependency_environment
 from app.reference_trading.recovery_campaign import digest
@@ -261,12 +263,15 @@ class MarketCohortHost(CohortHost):
     def _authority(self, settings, old_day, source_products):
         now = self.now()
         products = load_operational_products()
+        targets = frozenset(products)
+        predecessor = frozenset(predecessor_59_market_scope(products))
         require(products == load_active_products()
                 and len(source_products) == len(set(source_products))
-                and set(source_products) in (set(products), set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS)
-                and tuple(product for product in source_products if product not in MARKET_FOUNDATION_RETIRED_PRODUCTS)
-                == products, "COHORT_SCOPE_INVALID")
-        targets = frozenset(products)
+                and frozenset(source_products) in (
+                    targets, predecessor, predecessor | MARKET_FOUNDATION_RETIRED_PRODUCTS,
+                )
+                and tuple(product for product in source_products if product in targets) == products,
+                "COHORT_SCOPE_INVALID")
         with self._catalog_session(settings) as (session, canonical):
             resolver = MarketPhaseResolver(session)
             market = MarketDataService(MarketCatalog(session, canonical), CanonicalMonthlyStore(canonical))
@@ -311,14 +316,20 @@ class MarketCohortHost(CohortHost):
                 days.add(target_day)
             require(len(days) == 1, "MARKET_SOURCE_NEXT_DAY_UNPROVEN")
             day = days.pop()
-            preparation_path = self.directory / "market-day-metadata-preparation.json"
+            if frozenset(source_products) == targets:
+                preparation_path = self.directory / "market-day-metadata-preparation-minute-51.json"
+            elif frozenset(source_products) == predecessor:
+                preparation_path = self.directory / "market-day-metadata-preparation-tick-59.json"
+            else:
+                preparation_path = self.directory / "market-day-metadata-preparation.json"
             preparation_binding = metadata_preparation_binding(session, canonical, source_products)
             require(all(DayMetadataPreparation.previous_day_status(
                 preparation_path, preparation_binding, checked_day,
             ) in {None, "passed"} for checked_day in (old_day, day)), "METADATA_PREPARATION_READBACK_REQUIRED")
             receipt = current_retained_receipt(self.directory / "market-foundation", now=now)
             if receipt is not None:
-                require(receipt.trading_day <= old_day and set(receipt.revisions) == set(products)
+                require(receipt.trading_day <= old_day
+                        and set(receipt.revisions) in (targets, frozenset(source_products))
                         and all(reference_catalog_revision(session, p, receipt.trading_day, archive_scope=True)
                                 == receipt.revisions[p] for p in products),
                         "MARKET_SOURCE_REFERENCE_RECEIPT_UNQUALIFIED")

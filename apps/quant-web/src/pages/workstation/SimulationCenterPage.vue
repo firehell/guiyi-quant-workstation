@@ -30,7 +30,7 @@ const orderStatuses: Record<string, string> = {
 const actions: Record<string, string> = {
   OPEN: '开仓', CLOSE: '平仓', CLOSETODAY: '平今', CLOSEYESTERDAY: '平昨',
 }
-const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰 16 品种组合' }
+const strategies: Record<string, string> = { htdy_60m: '火天大有 60m', subing_portfolio_16: '苏冰共享组合' }
 
 const route = useRoute()
 const router = useRouter()

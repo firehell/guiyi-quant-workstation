@@ -94,6 +94,75 @@ def test_open_workbench_reads_only_and_never_creates_a_run_store(tmp_path, monke
         assert not hasattr(app.state, "backtest_store")
 
 
+def test_retired_products_are_rejected_before_backtest_inputs_and_pp_stays_selectable(monkeypatch):
+    from app.api import backtest_center
+    from app.api.backtest_experiments import router as experiments_router
+    from app.market_data.operational_universe import load_active_products
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_51_DELTA
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Retired product reached the Backtest input resolver")
+
+    store_dependency = backtest_center.get_store
+    monkeypatch.setattr(backtest_center, "get_store", forbidden)
+    monkeypatch.setattr("app.backtest_center.selection.load_selection_plan", forbidden)
+    app = FastAPI()
+    app.include_router(router)
+    app.include_router(experiments_router)
+    app.dependency_overrides[store_dependency] = lambda: forbidden()
+    with TestClient(app) as client:
+        guided = client.get("/api/v1/backtests/eligibility").json()["guided"]
+        assert {choice["product"] for choice in guided} == set(load_active_products())
+        assert any(choice["product"] == "pp" for choice in guided)
+        for product in sorted(PRODUCT_RETIREMENT_51_DELTA):
+            config = {**CONFIG, "product": product.upper(), "contract": f"{product.upper()}2603"}
+            selection = {key: config[key] for key in ("product", "start", "end")}
+            selection.update(strategy_id="newow_trend", signal_frequency="15m")
+            preflight = client.post("/api/v1/backtests/preflight", json=selection)
+            assert preflight.json() == {"status": "BLOCKED", "diagnostic": {"code": "PRODUCT_RETIRED"}, "segments": []}
+            for method, path, payload in (
+                ("POST", "/runs", {"request_key": "physical", "config": config}),
+                ("POST", "/runs", {"request_key": "guided", "selection": selection, "preflight_id": "a" * 64}),
+                ("PUT", "/templates/retired", {"name": "retired", "config": config}),
+                ("POST", "/experiments", {"kind": "comparison", "request_key": "comparison", "axes": ["slippage"],
+                                         "configs": [config, {**config, "slippage_ticks": 1}]}),
+            ):
+                response = client.request(method, f"/api/v1/backtests{path}", json=payload)
+                assert response.status_code == 409, (product, path, response.json())
+                assert response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
+
+
+def test_published_retired_run_stays_readable_by_id_and_cannot_create_derivations(store, client, monkeypatch):
+    from app.backtest_center import store as store_module
+
+    contract = "PL2603"
+    config = {**CONFIG, "product": "pl", "contract": contract}
+    with monkeypatch.context() as archived:
+        archived.setattr(store_module, "require_backtest_product", lambda _product: None)
+        run_id = store.submit("before-retirement", config)["run_id"]
+        store.save_template("before-retirement", "Old", RunConfig.model_validate(config))
+    store.claim()
+    store.admit(run_id, {**SNAPSHOT, "physical_contract": contract})
+    trade = {**TRADE, "contract": contract}
+    assert store.publish(run_id, {**RESULT, "trades": [trade]})
+    path = f"/api/v1/backtests/runs/{run_id}"
+    assert client.get(path).json()["config"]["product"] == "pl"
+    assert client.get(f"{path}/report").status_code == 200
+    assert client.get(f"{path}/trades").json()["items"] == [trade]
+    assert client.get(f"{path}/replay/fill_a").status_code == 200
+    assert client.get("/api/v1/backtests/templates").json()["items"] == []
+    for suffix, body in (
+        ("rerun", {"request_key": "rerun"}),
+        ("holdout", {"request_key": "holdout", "start": "2026-01-09", "end": "2026-01-11"}),
+        ("extend", {"request_key": "extend", "end": "2026-01-11"}),
+    ):
+        response = client.post(f"{path}/{suffix}", json=body)
+        assert response.status_code == 409, response.json()
+        assert response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
+    response = client.post(f"{path}/holdout/preflight", json={"start": "2026-01-09", "end": "2026-01-11"})
+    assert response.json()["diagnostic"]["code"] == "PRODUCT_RETIRED"
+
+
 def test_concurrent_archive_reader_waits_for_another_store_transaction(store):
     reader = RunStore.open_reader(store.path)
     attempting = Event()

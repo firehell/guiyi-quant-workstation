@@ -13,8 +13,10 @@ def test_night_repair_counts_recovery_and_recomputed_periods(tmp_path):
     minute = dict(symbol='ag', contract='AG2702', trading_day=day,
                   frequency='1m', bar_end=end, live_comparison='missing_live')
     derived = dict(minute, frequency='5m', live_comparison='recomputed')
+    retired_minute = dict(minute, symbol='pr', contract='PR2702')
+    retired_derived = dict(derived, symbol='pr', contract='PR2702')
     path = tmp_path / 'current.parquet'
-    table = pa.Table.from_pylist([minute, derived]).replace_schema_metadata({
+    table = pa.Table.from_pylist([minute, derived, retired_minute, retired_derived]).replace_schema_metadata({
         b'scope': b'develop isolated repair; not active Canonical or Live observation',
         b'coverage_cutoff': b'2026-12-05T02:30:02+08:00',
     })

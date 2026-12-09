@@ -4,7 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .codec import digest
-from .native_products import GUIDED_PRODUCTS
+from .native_products import registered_product
 
 POLICY = "fu_native_flat_then_fresh_build_v1"
 SHFE_POLICY = "shfe_native_flat_then_fresh_build_v1"
@@ -19,7 +19,7 @@ _ADAPTERS = ("rollover_identity.py", "rollover_entry.py", "rollover_native.py", 
 def product_policy(product: str) -> str:
     if product == "fu":
         return POLICY
-    spec = GUIDED_PRODUCTS.get(product)
+    spec = registered_product(product)
     return {"INE": INE_POLICY, "DCE": DCE_POLICY, "CZCE": CZCE_POLICY, "GFEX": GFEX_POLICY, "CFFEX": CFFEX_POLICY}.get(
         spec.exchange if spec else None, SHFE_POLICY,
     )

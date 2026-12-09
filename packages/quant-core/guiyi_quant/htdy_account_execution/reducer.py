@@ -1379,8 +1379,11 @@ def apply(state, key, cmd):
         prior_scope = trading_scope(state)
         if prior_scope is not None:
             raise ValueError("TQ_SCOPE_ALREADY_APPLIED")
+        exact = cmd.policy_version == m.TQ_EXACT_SCOPE_POLICY
+        if exact and cmd.products != tuple(p.product for p in state.products):
+            raise ValueError("TQ_SCOPE_HANDOFF_PENDING")
         state = enforce_scope(state, cmd)
-        reason = "TQ_SCOPE_FLATTEN_REQUESTED"
+        reason = "TQ_SCOPE_BOUND" if exact else "TQ_SCOPE_FLATTEN_REQUESTED"
     elif type(cmd) is m.TqKqHistoricalManualClosesV1:
         # Dated native proof confirms only these imported orders. Current native
         # collections stay unchanged; old-day IDs are never synthesized into them.

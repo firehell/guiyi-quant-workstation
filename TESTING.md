@@ -241,12 +241,15 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
 对60m测试2和1d测试1重放基线/双费，记录逐笔成交与首次日停机时刻；年度结果须与原JSON完全
 一致（仅排除独立合约诊断），否则不输出trace。该诊断不写账户或改原始结果。
 
-## Newow 当前 v35 六周期能力与文档一致性
+## Newow 当前 v36 六周期能力与文档一致性
 
-当前能力为 `newow_product_capabilities_v35`：三主策略与独立融合支持5m/15m/30m/60m/1d/1w，
-记录支持矩阵为60×24=1440组合；不代表正式Scope或Runtime已扩展。v33与v34候选合同保持冻结。
+当前 `newow_product_capabilities_v36` 的 D1 范围为 51 品种，W1 与四个分钟周期的已核验范围各为 49 品种。
+v35 的 60×24=1440 条记录能力矩阵保留原合同。实际记录与 Runtime 以各自登记和读回为准。
 短分钟 `decision_v2`／路径仍关闭，完整解释分区仍按能力合同声明不可用。
 下方带日期或候选名称的验证入口保留历史合同，不作为当前能力声明。
+
+退役范围定向浏览器回归覆盖搜索、自选和指定合约恢复、旧图表书签及归档端点。通过
+`pnpm -C apps/quant-web exec playwright test -c playwright.config.mjs e2e/market-watch-cache.spec.mjs --workers=1` 运行。
 
 ```bash
 node tools/generate_newow_capabilities.mjs --check
@@ -1673,7 +1676,7 @@ Runtime health/当前事件不伪装成同一历史快照，各自保留响应�
 `PREVIEW_ROUTE_FORBIDDEN`，无 Live subscription。
 停止候选进程即关闭预览；没有数据写入需要回滚，正式 Runtime 与 release Gate 不因预览通过而改变。
 
-Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 60 品种首页、
+Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 51 品种首页、
 真实 AU/JM Newow 与 SuBing reference、周线最近完整区间动作、密集 callout 桌面/移动/全屏边界；不得把
 fixture 结果计作真实数据通过：
 
@@ -1993,7 +1996,7 @@ pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/mark
 真实构建仅执行显式 `guiyi home build --output <开发派生文件>`，默认operational全集，可指定
 `--products a,ag`。只读现有源，写派生文件，不下载/修复。开发API使用同一
 `GUIYI_HOME_PROJECTION_PATH`，与正式默认 `.derived/newow-home.json` 隔离。
-性能分开测量首次读取、批量读取P95、浏览器生产首屏与板块切换；fixture不代替真实60品种读回。
+性能分开测量首次读取、批量读取 P95、浏览器生产首屏与板块切换。真实验收读回现役 51 品种。
 
 真实生产构建浏览器性能验收（先构建并在5185启动本轮生产预览）：
 
@@ -2001,7 +2004,7 @@ pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/mark
 HOME_PROJECTION_REAL=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:5185 pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/home-projection-readonly.spec.mjs
 ```
 
-该测试使用实际60品种、空浏览器存储及二次reload，分别记录首屏、浏览器缓存恢复、本地板块切换、
+该测试使用实际 51 品种、空浏览器存储及二次 reload，分别记录首屏、浏览器缓存恢复、本地板块切换、
 API请求时间与JS错误；不把API耗时当作首屏。截图/JSON保存在Playwright测试结果目录。
 
 
@@ -2309,7 +2312,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core se
 node --test apps/quant-web/tests/subingPortfolioSurface.test.ts
 ```
 
-核对有效 16 品种回放、旧 14 品种文件、哈希错误、回放游标、持续状态与账本重放。
+核对 15 品种持续范围、旧 14 与 16 品种回放的原身份、哈希错误、回放游标、范围交接状态与账本重放。
 隔离测试只验证代码和测试输入。自然新 Bar、意图与模型成交分别依据正式原件读回。
 
 2026-11-05 RS/UR恢复使用独立 `htdy_conflict_recovery_20261105_v1`，仅冻结两路旧revision、capture、checkpoint和activation generation（RS1、UR2），OPEN集合必须为空。复用既有权威MDS来源、完整原件/Inbox及历史retirement证明、真实停驻锁、两路同事务与单次attempt；旧历史不重算，从未来FLAT继续。正常HTDY窗口比较、公式和schema均不变。定向验证 `test_htdy_two_conflict_scope.py`，并回归既有来源、retirement、PostgreSQL和CLI测试。

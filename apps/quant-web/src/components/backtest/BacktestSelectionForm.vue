@@ -7,6 +7,7 @@ import {
 } from '@/api/backtestCenter'
 import { diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
 import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,7 +35,7 @@ const frequencyLabel = (frequency: string) => frequency === '1d' ? '日线' : fr
 onMounted(async () => {
   try {
     const { guided } = await readEligibility(lifetime.signal)
-    if (guided?.length) choices.value = guided
+    if (guided?.length) choices.value = guided.filter(row => !isRetiredProduct(row.product))
   } catch { /* The original FU option still validates against the backend on submit. */ }
 })
 function updateChoice() {
@@ -45,7 +46,8 @@ let checkingRequest: AbortController | undefined
 const sourceRun = computed(() => typeof route.query.source_run === 'string' ? route.query.source_run : '')
 const ready = computed(() => preview.value?.status === 'READY' ? preview.value : undefined)
 const complete = computed(() => Boolean(draft.product && draft.strategy_id && draft.signal_frequency
-  && draft.start && draft.end && draft.start <= draft.end))
+  && draft.start && draft.end && draft.start <= draft.end
+  && (unresolved.value || !isRetiredProduct(draft.product))))
 
 watch(draft, () => {
   checkingRequest?.abort()
@@ -69,6 +71,10 @@ watch(sourceRun, async (id, previousId, onCleanup) => {
     const run = await readRun(id, controller.signal)
     if (controller.signal.aborted) return
     if (run.run_id !== id) throw new Error('BACKTEST_RUN_IDENTITY_MISMATCH')
+    if (isRetiredProduct(run.config.product)) {
+      error.value = 'PRODUCT_RETIRED'
+      return
+    }
     for (const key of ['product', 'strategy_id', 'signal_frequency', 'start', 'end'] as const) {
       draft[key] = run.config[key]
     }
@@ -120,6 +126,7 @@ async function advance() {
       if (unresolved.value) clearSelectionSubmission(unresolved.value.request_key)
       unresolved.value = undefined
       preview.value = undefined
+      if (diagnostic.code === 'PRODUCT_RETIRED') Object.assign(draft, blankSelection())
     }
     if (!lifetime.signal.aborted) {
       error.value = unresolved.value
@@ -142,7 +149,7 @@ async function advance() {
           <legend class="bt-visually-hidden">回测范围</legend>
           <label>品种
             <select v-model="draft.product" required @change="updateChoice">
-              <option v-if="!products.has(draft.product)" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
+              <option v-if="!products.has(draft.product) && !isRetiredProduct(draft.product)" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
               <option v-for="[product, label] in products" :key="product" :value="product">{{ label }}</option>
             </select>
           </label>

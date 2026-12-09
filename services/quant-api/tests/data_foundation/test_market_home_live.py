@@ -57,7 +57,7 @@ def test_mixed_unknown_phase_does_not_stop_known_home_live_quote() -> None:
         }[symbol]),
         live_store=FakeLiveStore(
             heartbeat={"available": True, "generated_at": NOW.isoformat()},
-            subscriptions={DAY: {"j": "J2609"}},
+            subscriptions={DAY: {"j": "J2609", "ag": "AG2609"}},
             latest={"j": LiveBarObservation(live, "J2609")},
         ),
         operational_products=("j", "ag"),
@@ -65,6 +65,28 @@ def test_mixed_unknown_phase_does_not_stop_known_home_live_quote() -> None:
     items = {item.symbol: item for item in service.snapshot(NOW).items}
     assert items["j"].availability == "live"
     assert items["ag"].availability != "live"
+
+
+def test_snapshot_never_uses_live_quotes_from_predecessor_scope() -> None:
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_51_DELTA
+
+    market = FakeMarketData(
+        dominants={"j": "J2609"},
+        bars={"J2609": (_bar(date(2026, 8, 14), NOW - timedelta(days=1), "100"),)},
+    )
+    subscriptions = {symbol: f"{symbol.upper()}2609" for symbol in PRODUCT_RETIREMENT_51_DELTA}
+    subscriptions["j"] = "J2609"
+    service = _service(
+        market=market,
+        phases={"j": _phase("j", MarketPhase.TRADING, DAY)},
+        store=FakeLiveStore(
+            heartbeat={"available": True, "generated_at": NOW.isoformat()},
+            subscriptions={DAY: subscriptions},
+            latest={"j": LiveBarObservation(_bar(DAY, NOW, "108"), "J2609")},
+        ),
+    )
+    item = service.snapshot(NOW).items[0]
+    assert (item.symbol, item.availability, item.price) == ("j", "historical", Decimal("100"))
 
 
 def test_closed_snapshot_uses_previous_bar_as_baseline_instead_of_quote_itself() -> None:

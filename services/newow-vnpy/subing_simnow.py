@@ -18,7 +18,7 @@ from guiyi_quant.subing_decision import (
     direction_sign,
 )
 from guiyi_quant.subing_one_lot import (
-    EXPANDED_PORTFOLIO_PRODUCTS,
+    LEGACY_EXPANDED_PORTFOLIO_PRODUCTS,
     build_engine,
     planned_loss,
     portfolio_policy,
@@ -31,7 +31,8 @@ SUBING = "subing_portfolio_16"
 HTDY = "htdy_60m"
 EXCHANGE = "DCE"
 PRODUCT = "jm"
-POLICY = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
+# Select the model identity recorded by the independent JM-only pilot.
+POLICY = portfolio_policy(LEGACY_EXPANDED_PORTFOLIO_PRODUCTS)
 MAX_AGE = timedelta(seconds=25)
 TERMINAL_CANCEL = {"4", "5"}
 
@@ -416,7 +417,7 @@ class Pilot:
                     structures=self.structures,
                     execution_model="completed_close",
                     portfolio=True,
-                    portfolio_products=EXPANDED_PORTFOLIO_PRODUCTS,
+                    portfolio_products=LEGACY_EXPANDED_PORTFOLIO_PRODUCTS,
                 )
                 self.model = model(
                     bar.physical_contract,

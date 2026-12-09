@@ -658,6 +658,14 @@ class _MarketPageReader:
     def query_completed_history_prefix(self, request: SeriesPageQuery) -> MarketSeriesPageResult:
         return self.query_page(request)
 
+    def dominant_segment_for_day(self, symbol: str, trading_day: date) -> ResolvedContractSegment:
+        return next(segment for segment in self._segments
+                    if segment.start_trading_day <= trading_day <= segment.end_trading_day)
+
+    @staticmethod
+    def previous_trading_day(symbol: str, trading_day: date) -> date:
+        raise MarketDataError("CALENDAR_UNAVAILABLE")
+
     @staticmethod
     def validate_actual_dominant_completed_window(**_kwargs) -> None:
         return None
@@ -859,11 +867,15 @@ def test_mixed_unknown_phase_keeps_known_market_read_eligible() -> None:
         "jm": ProductMarketPhase("jm", MarketPhase.TRADING, DAY_2, None, None),
         "ag": ProductMarketPhase("ag", MarketPhase.UNKNOWN, None, None, None),
     }
+    class Store(_LiveStore):
+        def subscriptions(self, trading_day: date) -> dict[str, str]:
+            return {**super().subscriptions(trading_day), "ag": "AG2701"}
+
     service = MarketReadService(
         market_data=_MarketPageReader((), ()),
         phase_resolver=type("Phases", (), {"resolve": lambda _self, symbol, _now: phases[symbol]})(),
         operational_products=("jm", "ag"),
-        live_store=_LiveStore((), "JM2705"),
+        live_store=Store((), "JM2705"),
     )
     known = service.state(SeriesPageQuery("actual_dominant", "jm", "15m"), LIVE_END)
     unknown = service.state(SeriesPageQuery("actual_dominant", "ag", "15m"), LIVE_END)

@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from datetime import date, time
 from decimal import Decimal
 
+from app.market_data.product_retirement import ProductRetiredError, is_retired, load_retired_products
+
+from .errors import BacktestError
+
 
 @dataclass(frozen=True)
 class NativeProduct:
@@ -15,7 +19,8 @@ class NativeProduct:
     night_close: time | None
 
 
-GUIDED_PRODUCTS = {
+# Dated source evidence and registered Runs still identify these contract families.
+_REGISTERED_PRODUCTS = {
     "fu": NativeProduct("燃料油 · FU", "SHFE", Decimal(1), 10, time(23)),
     "rb": NativeProduct("螺纹钢 · RB", "SHFE", Decimal(1), 10, time(23)),
     "hc": NativeProduct("热卷 · HC", "SHFE", Decimal(1), 10, time(23)),
@@ -76,7 +81,22 @@ GUIDED_PRODUCTS = {
     "ic": NativeProduct("中证500 · IC", "CFFEX", Decimal("0.2"), 200, None),
     "im": NativeProduct("中证1000 · IM", "CFFEX", Decimal("0.2"), 200, None),
 }
+_RETIRED_PRODUCTS = load_retired_products()
+GUIDED_PRODUCTS = {product: spec for product, spec in _REGISTERED_PRODUCTS.items() if product not in _RETIRED_PRODUCTS}
 CFFEX_INDEX_PRODUCTS = frozenset({"ic", "im"})
+
+
+def backtest_product_retired(product: str) -> bool:
+    return is_retired(product, retired=_RETIRED_PRODUCTS)
+
+
+def require_backtest_product(product: str) -> None:
+    if backtest_product_retired(product):
+        raise BacktestError(ProductRetiredError.code)
+
+
+def registered_product(product: str) -> NativeProduct | None:
+    return _REGISTERED_PRODUCTS.get(product)
 
 
 def index_combination_admitted(product: str, strategy: str, frequency: str) -> bool:
@@ -101,6 +121,10 @@ def supported_history_window(warmup: date, start: date, end: date, frequency: st
 
 
 def physical_contract(product: str, contract: str) -> bool:
-    return product in GUIDED_PRODUCTS and re.fullmatch(r"[A-Z]+[0-9]{2}(?:0[1-9]|1[0-2])", contract) is not None and (
+    return product in GUIDED_PRODUCTS and registered_physical_contract(product, contract)
+
+
+def registered_physical_contract(product: str, contract: str) -> bool:
+    return product in _REGISTERED_PRODUCTS and re.fullmatch(r"[A-Z]+[0-9]{2}(?:0[1-9]|1[0-2])", contract) is not None and (
         contract[:-4] == product.upper()
     )

@@ -153,7 +153,7 @@ def test_two_committed_locks_before_close_and_no_early_answers(env):
     assert client.post(url + "/labels/close/A", json=changed).json()["labels"] is None
     done = client.post(url + "/labels/close/B", json=changed).json()
     assert done["status"] == "REVEALED" and done["sampling_audit"] == {
-        "source": "audit"
+        "source": "audit", "design": pair.PAIRED_ENROLLMENT_DESIGN,
     }
     assert (
         done["cases"][0]["close"]["current"] == "106"
@@ -229,3 +229,48 @@ def test_anchor_design_is_opt_in_and_idempotent(env):
     assert client.post(BASE, params={"design": "anchor_pressure"}).json() == new
     assert client.post(BASE).json() == original
     assert client.post(BASE, params={"design": "unknown"}).status_code == 422
+
+
+@pytest.mark.parametrize("design", ["paired", "anchor_pressure"])
+def test_new_pair_enrollment_skips_old_design_and_old_study_still_reveals(env, monkeypatch, design):
+    from app.backtest_center import luyao_blind
+    from app.backtest_center import luyao_pair_market
+
+    client, _, _, source, window = env
+    source.DESIGN = luyao_pair_market.DESIGN
+    source.ANCHOR_DESIGN = luyao_pair_market.ANCHOR_DESIGN
+    enrollment_key = "ANCHOR_ENROLLMENT_DESIGN" if design == "anchor_pressure" else "PAIRED_ENROLLMENT_DESIGN"
+    archived_key = source.ANCHOR_DESIGN if design == "anchor_pressure" else source.DESIGN
+    old_select = source.select_pairs
+
+    def selection(store):
+        _, packets, _ = old_select(store)
+        return [window.copy()], packets, {"products": ["sn", "pp"]}
+
+    source.select_pairs = source.select_anchors = selection
+    source.close_packets = lambda _windows, packets: [{**packets[0], "current": "106"}]
+    with monkeypatch.context() as historical:
+        historical.setattr(pair, enrollment_key, archived_key)
+        historical.setattr(pair, "backtest_product_retired", lambda _product: False)
+        historical.setattr(luyao_blind, "require_backtest_product", lambda _product: None)
+        window.update(product="sn", contract="SN2505")
+        old = client.post(BASE, params={"design": design}).json()
+    window.update(product="pp", contract="PP2505")
+    current = client.post(BASE, params={"design": design}).json()
+    assert current["study_id"] != old["study_id"]
+    assert client.post(BASE, params={"design": design}).json() == current
+    assert client.get(f'{BASE}/{old["study_id"]}').json() == old
+    for study, product, key, scope in (
+        (old, "sn", archived_key, ["sn", "pp"]),
+        (current, "pp", getattr(pair, enrollment_key), ["pp"]),
+    ):
+        path = f'{BASE}/{study["study_id"]}'
+        for stage in ("trigger", "close"):
+            first = sheet(study, False)
+            assert client.post(f"{path}/labels/{stage}/A", json=first).status_code == 200
+            response = client.post(f"{path}/labels/{stage}/B", json=first)
+            assert response.status_code == 200, response.json()
+            study = response.json()
+        assert study["status"] == "REVEALED"
+        assert study["cases"][0]["product"] == product
+        assert study["sampling_audit"] == {"design": key, "products": scope}

@@ -10,16 +10,16 @@ from app.market_data.newow.product_release import INTRADAY_HISTORY_AS_OF, requir
 from guiyi_quant.newow.product_contracts import ProductFrequency
 
 
-def test_v33_publishes_latest_completed_scope_and_strategy_support():
+def test_v36_publishes_latest_completed_scope_and_strategy_support():
     with TestClient(app) as client:
         response = client.get('/api/v1/market/newow/product-capabilities')
     payload = response.json()
     assert response.status_code == 200
-    assert payload['schema_version'] == 'newow_product_capabilities_v33'
+    assert payload['schema_version'] == 'newow_product_capabilities_v36'
     assert payload['latest_completed_frequencies'] == ['1d', '1w', '60m', '5m', '15m', '30m']
-    assert payload['strategy_frequencies']['main_rise'] == ['1d', '1w', '60m']
+    assert payload['strategy_frequencies']['main_rise'] == payload['open_frequencies']
     assert payload['strategy_frequencies']['dual'] == payload['open_frequencies']
-    assert len(payload['intraday_products']) == 60
+    assert len(payload['intraday_products']) == 49
     require_open_frequency(ProductFrequency.HOURLY)
 
 
@@ -59,8 +59,7 @@ def test_detail_uses_current_canonical_only_for_current_scope(monkeypatch, strat
         app.dependency_overrides.clear()
 
 
-@pytest.mark.parametrize('frequency', ['5m', '15m', '30m'])
-def test_non_hourly_main_rise_stays_closed(monkeypatch, frequency):
+def test_one_minute_main_rise_stays_closed(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail('closed strategy must not build data readers')
     monkeypatch.setattr(market_newow, '_build_product_service', forbidden)
@@ -68,7 +67,7 @@ def test_non_hourly_main_rise_stays_closed(monkeypatch, frequency):
     try:
         with TestClient(app) as client:
             response = client.get('/api/v1/market/newow/strategy-detail', params={
-                'product': 'pp', 'strategy': 'main_rise', 'frequency': frequency,
+                'product': 'pp', 'strategy': 'main_rise', 'frequency': '1m',
             })
         assert response.status_code == 409
         assert response.json()['detail']['code'] == 'NEWOW_FREQUENCY_NOT_OPEN'

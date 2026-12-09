@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from .codec import digest, encode
 from .errors import BacktestError
+from .native_products import require_backtest_product
 from .store import RunStore
 
 SCHEMA = """
@@ -196,6 +197,8 @@ def _preview_reader(store):
 
 
 def _check_unseen(db, windows, preview):
+    for window in windows:
+        require_backtest_product(window["product"])
     history = _prior_course_windows()
     if _exists(db):
         for row in db.execute("SELECT windows FROM bt_luyao_blind"):
@@ -245,13 +248,17 @@ def _protocol(market, mode):
 
 
 def create_study(store, request, *, sampling_audit=None):
+    from .luyao_enrollment import DESIGN as ENROLLMENT_DESIGN
+    from .luyao_sampling import DESIGN as ARCHIVED_DESIGN
+
+    for window in request.windows:
+        require_backtest_product(window.product)
+    if request.request_key in {ARCHIVED_DESIGN, ENROLLMENT_DESIGN} and sampling_audit is None:
+        raise BacktestError("BLIND_SAMPLING_AUDIT_REQUIRED")
     windows = [w.model_dump(mode="json", exclude_none=True) for w in request.windows]
     with store.connection() as db:
         if existing := _retry(db, request.request_key, windows, request.review_mode):
             return existing
-        from .luyao_sampling import DESIGN
-        if request.request_key == DESIGN and sampling_audit is None:
-            raise BacktestError("BLIND_SAMPLING_AUDIT_REQUIRED")
         with _preview_reader(store) as preview:
             _check_unseen(db, windows, preview)
     market = _market()
@@ -283,8 +290,11 @@ def create_study(store, request, *, sampling_audit=None):
                                          encode(stored_windows), protocol, code, encode(prefixes), digest(prefixes)))
         sealed = _study(db, study_id)
         if sampling_audit is not None:
-            from .luyao_sampling import store_sampling_audit
-            store_sampling_audit(db, sealed, sampling_audit, expected_prefix=digest(prefixes))
+            if request.request_key == ENROLLMENT_DESIGN:
+                from .luyao_enrollment import store_enrollment_audit as store_audit
+            else:
+                from .luyao_sampling import store_sampling_audit as store_audit
+            store_audit(db, sealed, sampling_audit, expected_prefix=digest(prefixes))
         return _view(db, sealed)
 
 

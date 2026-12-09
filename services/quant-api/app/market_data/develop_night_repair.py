@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
+from app.market_data.product_retirement import load_retired_products
+
 
 def read_night_repair(path: Path) -> dict:
     columns = ['symbol', 'contract', 'trading_day', 'frequency', 'bar_end', 'live_comparison']
@@ -21,6 +23,7 @@ def read_night_repair(path: Path) -> dict:
     items = {}
     seen = set()
     derived = 0
+    retired = load_retired_products()
     for row in rows:
         symbol, contract = row['symbol'], row['contract']
         frequency, end, comparison = row['frequency'], row['bar_end'], row['live_comparison']
@@ -38,7 +41,8 @@ def read_night_repair(path: Path) -> dict:
             item['repaired_count'] += comparison == 'missing_live'
             item['corrected_count'] += comparison == 'differs_from_live'
         elif frequency in ('5m', '15m', '30m', '60m') and comparison == 'recomputed':
-            derived += 1
+            if symbol not in retired:
+                derived += 1
         else:
             raise ValueError('DEVELOP_NIGHT_REPAIR_INVALID')
 
@@ -47,4 +51,4 @@ def read_night_repair(path: Path) -> dict:
             raise ValueError('DEVELOP_NIGHT_REPAIR_INVALID')
         item['last_1m'] = item['last_1m'].isoformat()
     return {'trading_day': days.pop().isoformat(), 'cutoff': cutoff.isoformat(),
-            'derived_count': derived, 'items': [items[symbol] for symbol in sorted(items)]}
+            'derived_count': derived, 'items': [items[symbol] for symbol in sorted(items.keys() - retired)]}

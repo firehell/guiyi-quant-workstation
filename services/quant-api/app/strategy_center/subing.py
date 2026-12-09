@@ -34,7 +34,7 @@ def _status(data):
         return "STALE"
     if raw == "NOT_STARTED":
         return "UNKNOWN"
-    if raw in {"INTERRUPTED", "BLOCKED"}:
+    if raw in {"INTERRUPTED", "BLOCKED", "SCOPE_HANDOFF_PENDING"}:
         return "BLOCKED"
     if raw.startswith("WAITING_") or raw == "WARMING_UP":
         return "WAITING"
@@ -59,8 +59,11 @@ def runtime(data=None):
 def bindings(data=None):
     if data is None:
         data = read_status(include_charts=False)
+    state = data["status"] if data["status"] == "SCOPE_HANDOFF_PENDING" else (
+        "REGISTERED" if data["run_id"] else "NOT_REGISTERED"
+    )
     return projection(
-        SOURCE, "REGISTERED" if data["run_id"] else "NOT_REGISTERED",
+        SOURCE, state,
         source_as_of=data.get("observed_at"), run_id=data["run_id"],
         products=[row["product"] for row in data["products"] if row["enabled"]],
         policy=data["account"].get("policy"),

@@ -29,6 +29,7 @@ from app.market_data.after_market import (
 from app.market_data.after_market_limits import MAX_PUBLICATIONS, MAX_PUBLICATION_BYTES, MAX_STATUS_BYTES
 from app.market_data.historical_data_manager import UpdateRequest
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import predecessor_59_market_scope
 from app.market_data.session_clock import SHANGHAI
 
 SAFE_FAILURES = {"RQDATA_NOT_READY", "NEXT_TRADING_SESSION_NOT_READY"}
@@ -343,6 +344,8 @@ def prepare_natural_archive(archive: AfterMarketUpdater) -> str | None:
         return "COMMIT_OUTCOME_UNKNOWN"
     for day, row in sorted(payload["runs"].items()):
         if _has_cleanup_checkpoint(row):
+            if tuple(row["products"]) != load_operational_products():
+                return "CANONICAL_READBACK_UNVERIFIED"
             blocker = _formal_archive_blocker(archive.status_path, payload)
             if blocker == "commit_outcome_unknown":
                 return "COMMIT_OUTCOME_UNKNOWN"
@@ -370,6 +373,7 @@ def run_scheduled(
     current = _local_timestamp(now())
     payload = _read(path)
     outcome = "not_due"
+    products_now = load_operational_products()
     if formal_archive is not None:
         blocker = _formal_archive_blocker(formal_archive.status_path, payload)
         if blocker is not None:
@@ -380,6 +384,9 @@ def run_scheduled(
 
     for day, row in sorted(payload["runs"].items()):
         if formal_archive is not None and _has_cleanup_checkpoint(row):
+            if tuple(row["products"]) != products_now:
+                return {"schema_version": 1, "command": "data.late-provider-recovery",
+                        "status": "archive_scope_changed"}
             # Continue the existing claim only from a durable pre-delete proof.
             # This path cannot call the provider or write the historical Catalog.
             outcome = _finish_cleanup_claim(formal_archive, date.fromisoformat(day), row,
@@ -391,7 +398,10 @@ def run_scheduled(
         if row.get("archive_mode") != ("rqdata_minute" if formal_archive is not None else None):
             outcome = "archive_source_changed"
             continue
-        if tuple(row["products"]) != load_operational_products():
+        if tuple(row["products"]) != products_now:
+            if tuple(row["products"]) == predecessor_59_market_scope(products_now):
+                outcome = "archive_scope_changed"
+                continue
             raise ValueError("LATE_RECOVERY_STATE_INVALID")
         if current.date() != due.date() or current >= due + timedelta(hours=1):
             row.update(state="expired", finished_at=current.isoformat())

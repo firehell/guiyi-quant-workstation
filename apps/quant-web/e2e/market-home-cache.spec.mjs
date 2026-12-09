@@ -96,7 +96,7 @@ test('expired visible-page reconciliation keeps expanded row, accepts304 and rep
   await returnToVisiblePage(page)
   await expect.poll(() => control.cardCalls).toBeGreaterThan(1)
   await expect(first).toHaveAttribute('aria-expanded','true')
-  await expect(page.locator('.strategy-list-row')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-row')).toHaveCount(51)
   await page.clock.runFor(6_000)
   await expect(page.locator('.list-reference').first()).toHaveText('125.00',{timeout:15000})
   expect(control.conditional).toBeGreaterThan(0)
@@ -110,7 +110,7 @@ test('reload failure retains labelled cached facts and never reports current hea
   await expect.poll(()=>stored(page)).toBeGreaterThan(0)
   control.fail=true
   await page.reload()
-  await expect(page.locator('.strategy-list-row')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-row')).toHaveCount(51)
   await expect(page.locator('.list-reference').first()).toHaveText('120.00')
   await expect(page.getByText(/行情刷新失败/)).toBeVisible()
   await expect(page.locator('.strategy-list-item').first()).toContainText(/保留上次快照|快照待核对/)
@@ -135,7 +135,7 @@ test('cold browser displays server lastgood rows and strategy facts with stale l
   const control = await setup(page)
   control.stale = true
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(51)
   await expect(page.locator('.list-reference').first()).toHaveText('120.00')
   await expect(page.getByRole('alert')).toContainText('上一份成功快照')
 })

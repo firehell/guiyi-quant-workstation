@@ -25,10 +25,10 @@ async function setup(page) {
   return control
 }
 
-for(const width of [1440,390]) test(`60 strategy rows and independent period details at ${width}px`, async ({page})=>{
+for(const width of [1440,390]) test(`51 strategy rows and independent period details at ${width}px`, async ({page})=>{
   await page.setViewportSize({width,height:900})
   const control=await setup(page);await page.goto('/market')
-  const rows=page.locator('.strategy-list-item');await expect(rows).toHaveCount(60)
+  const rows=page.locator('.strategy-list-item');await expect(rows).toHaveCount(51)
   const first=rows.first();await expect(first.locator('[aria-label="豆一趋势日线建仓"]')).toBeVisible()
   await expect(first.locator('[aria-label="豆一趋势周线持有"]')).toBeVisible()
   await first.getByRole('button',{name:'豆一展开策略摘要'}).click()
@@ -37,7 +37,7 @@ for(const width of [1440,390]) test(`60 strategy rows and independent period det
   await first.getByRole('button',{name:'豆一展开策略摘要'}).click();await expect(summary).toHaveCount(0)
   while(await page.getByRole('button',{name:/读取更多策略摘要/}).count()) await page.getByRole('button',{name:/读取更多策略摘要/}).click()
   await expect.poll(()=>control.products.length).toBe(1)
-  expect(control.products.every(x=>x.length===60)).toBe(true);expect(new Set(control.products.flat()).size).toBe(60);expect(control.maximum).toBeLessThanOrEqual(2)
+  expect(control.products.every(x=>x.length===51)).toBe(true);expect(new Set(control.products.flat()).size).toBe(51);expect(control.maximum).toBeLessThanOrEqual(2)
   await expect(rows.last().locator('[aria-label$="趋势周线持有"]')).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);expect(control.errors).toEqual([])
 })

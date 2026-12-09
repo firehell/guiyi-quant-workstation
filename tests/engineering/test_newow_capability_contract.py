@@ -5,19 +5,34 @@ import json
 from pathlib import Path
 import subprocess
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 from starlette.responses import Response
 
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "services/quant-api/app/market_data/newow/capability_contracts.json"
 
 
-def test_existing_32_capability_contracts_remain_frozen():
+def test_capability_contracts_through_v35_remain_frozen():
     contracts = json.loads(REGISTRY.read_text())
     frozen = {f"newow_product_capabilities_v{number}": contracts[f"newow_product_capabilities_v{number}"]
-              for number in range(3, 35)}
+              for number in range(3, 36)}
     digest = hashlib.sha256(json.dumps(frozen, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    assert digest == "e794a557731cdaafc6878a4a58772b756b4311be2b3c4a4b248c6706baf04bf7"
+    assert digest == "273d0ee0af4dc3e5c105a59f9cfd2d689fd893ecac270cfe729f68c3e15f8625"
+
+
+def test_v36_only_narrows_the_formal_capability_to_active_products():
+    from app.market_data.operational_universe import load_active_products
+
+    contracts = json.loads(REGISTRY.read_text())
+    previous = contracts["newow_product_capabilities_v35"]["response"]
+    current = contracts["newow_product_capabilities_v36"]["response"]
+    active = frozenset(load_active_products())
+    expected = dict(previous, schema_version="newow_product_capabilities_v36")
+    for field in ("weekly_products", "intraday_products"):
+        expected[field] = [product for product in previous[field] if product in active]
+        assert len(expected[field]) == 49
+        assert "pp" in expected[field]
+    assert current == expected
 
 
 def test_generated_web_contract_is_current():
@@ -41,7 +56,7 @@ def test_real_backend_capabilities_pass_the_actual_web_validator():
     ]
     cases = []
     for state in scenarios:
-        request = Request({"type": "http", "state": state, "headers": []})
+        request = Request({"type": "http", "app": FastAPI(), "state": state, "headers": []})
         result = newow_product_capabilities(request)
         payload = (json.loads(result.body) if isinstance(result, Response)
                    else result.model_dump(mode="json", exclude_none=True))

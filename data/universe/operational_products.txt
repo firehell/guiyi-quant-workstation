@@ -6,7 +6,6 @@ ap
 au
 b
 bu
-bz
 c
 cf
 cj
@@ -31,15 +30,10 @@ ma
 ni
 oi
 p
-pb
-pf
 pg
 pk
-pl
 pp
-pr
 ps
-px
 rb
 rm
 ru
@@ -49,9 +43,7 @@ sf
 sh
 si
 sm
-sn
 sr
-ss
 ta
 ur
 v

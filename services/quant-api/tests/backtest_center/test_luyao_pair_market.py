@@ -6,6 +6,7 @@ import pytest
 
 from app.backtest_center import luyao_pair_market as pm
 from app.backtest_center.errors import BacktestError
+from app.backtest_center.native_products import require_backtest_product
 from app.market_data.aggregation import SessionWindow
 
 
@@ -39,8 +40,8 @@ def test_select_stops_on_first_eligible_clock_and_does_not_share_products(monkey
     monkeypatch.setattr(pm, "readonly_transaction", lambda db: nullcontext())
     monkeypatch.setattr(pm, "build_market_data_service", lambda db: m)
     monkeypatch.setattr(pm, "_preview_reader", lambda store: nullcontext(None))
-    monkeypatch.setattr(pm, "_check_unseen", lambda *args: None)
-    monkeypatch.setattr(pm, "PRODUCTS", ["c", "rm"])
+    monkeypatch.setattr(pm, "_check_unseen", lambda _db, windows, _preview: require_backtest_product(windows[0]["product"]))
+    monkeypatch.setattr(pm, "PRODUCTS", ["sn", "ss", "c", "rm"])
     monkeypatch.setattr(pm, "QUOTA", 1)
     calls = {}
 
@@ -73,6 +74,7 @@ def test_select_stops_on_first_eligible_clock_and_does_not_share_products(monkey
         )
         assert w["trigger_at"] < w["cutoff"]
     assert audit["counts"]["ANCHOR"]["selected"] == 1
+    assert all(count["PRODUCT_RETIRED"] == 1 for count in audit["counts"].values())
 
 
 def test_close_rechecks_trigger_digest_before_asking_for_any_later_price(monkeypatch):
@@ -138,9 +140,9 @@ def test_anchor_expansion_orders_all_clocks_with_frozen_product_ties(monkeypatch
     monkeypatch.setattr(pm, "readonly_transaction", lambda db: nullcontext())
     monkeypatch.setattr(pm, "build_market_data_service", lambda db: None)
     monkeypatch.setattr(pm, "_preview_reader", lambda store: nullcontext(None))
-    monkeypatch.setattr(pm, "_check_unseen", lambda *args: None)
+    monkeypatch.setattr(pm, "_check_unseen", lambda _db, windows, _preview: require_backtest_product(windows[0]["product"]))
     monkeypatch.setattr(pm, "_prior", lambda *args: prior)
-    monkeypatch.setattr(pm, "PRODUCTS", ["b", "a", "c"])
+    monkeypatch.setattr(pm, "PRODUCTS", ["b", "a", "sn", "c"])
     monkeypatch.setattr(pm, "ANCHOR_DAYS", 1)
     visits = []
 
@@ -158,6 +160,7 @@ def test_anchor_expansion_orders_all_clocks_with_frozen_product_ties(monkeypatch
     ]
     assert [w["product"] for w in windows] == ["a", "b"]
     assert audit["counts"]["no_trigger"] == 1
+    assert audit["counts"]["PRODUCT_RETIRED"] == 1
 
 
 def test_ambiguous_anchor_does_not_request_minutes(monkeypatch):

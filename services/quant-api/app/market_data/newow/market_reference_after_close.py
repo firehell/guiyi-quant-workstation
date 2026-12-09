@@ -319,11 +319,12 @@ def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_
 
 
 def _current_scope_receipt(receipt, products):
-    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
+    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA, predecessor_59_market_scope
 
     if receipt is None or set(receipt.revisions) == products:
         return receipt
-    if set(receipt.revisions) == products | RS_RETIREMENT_SCOPE_DELTA:
+    predecessor = set(predecessor_59_market_scope(products))
+    if set(receipt.revisions) in (predecessor, predecessor | RS_RETIREMENT_SCOPE_DELTA):
         return None
     raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
 

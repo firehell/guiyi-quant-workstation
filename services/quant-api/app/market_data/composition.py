@@ -365,8 +365,8 @@ def build_live_market_service(session: Session, *, _feed: bool = False) -> LiveM
     products = scopes[-1][1]
     preparation = build_day_metadata_preparation(
         SessionLocal,
-        state_path=scopes[-1 if formal else 0][0],
-        previous_scopes=scopes[:-1] if formal else (),
+        state_path=scopes[-1][0],
+        previous_scopes=scopes[:-1],
         products=products, canonical_root=canonical_root(),
     )
     market_data = build_market_data_service(session)
@@ -471,11 +471,12 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                 if receipt_only and resolve_service_binding("reference-worker") != reference:
                     return None
                 if evidence is None and receipt_only:
-                    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA
+                    from app.market_data.product_retirement import predecessor_59_market_scope
 
-                    previous = tuple(sorted(set(products) | RS_RETIREMENT_SCOPE_DELTA))
-                    if set(previous) - set(products) == RS_RETIREMENT_SCOPE_DELTA:
-                        evidence = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
+                    # An already-clean predecessor may establish the closed-day
+                    # handoff only. It does not publish any survivor's new day.
+                    previous = predecessor_59_market_scope(products)
+                    evidence = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
                 if evidence is None or evidence["code_commit"] is None or resolve_service_binding('after-market') != binding:
                     return None
                 return dict(trading_day=day.isoformat(), cleanup_verified=True,

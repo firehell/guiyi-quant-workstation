@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 
 test.skip(process.env.HOME_PROJECTION_REAL !== '1', 'explicit isolated development projection acceptance only')
 
-test('real production home reads 60 precomputed products without computation HTTP', async ({ page }, testInfo) => {
+test('real production home reads 51 precomputed products without computation HTTP', async ({ page }, testInfo) => {
   const requests = [], errors = []
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) requests.push(new URL(request.url()).pathname) })
   page.on('pageerror', error => errors.push(error.message))
@@ -11,7 +11,7 @@ test('real production home reads 60 precomputed products without computation HTT
     window.__homeFirstFacts = null
     const observer = new MutationObserver(() => {
       if (window.__homeFirstFacts !== null) return
-      if (document.querySelectorAll('.strategy-list-item').length === 60 && [...document.querySelectorAll('.list-reference strong')].some(item => item.textContent.trim() !== '--')) {
+      if (document.querySelectorAll('.strategy-list-item').length === 51 && [...document.querySelectorAll('.list-reference strong')].some(item => item.textContent.trim() !== '--')) {
         window.__homeFirstFacts = -1
         requestAnimationFrame(() => requestAnimationFrame(() => { window.__homeFirstFacts = performance.now() }))
       }
@@ -20,7 +20,7 @@ test('real production home reads 60 precomputed products without computation HTT
   })
   await page.goto('/market', { waitUntil:'domcontentloaded' })
   await page.waitForFunction(() => window.__homeFirstFacts > 0)
-  await expect(page.locator('.strategy-list-item')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(51)
   const firstScreen = await page.evaluate(() => window.__homeFirstFacts)
   const before = requests.filter(path => path.endsWith('/home-projection')).length
   const sectorMs = await page.evaluate(async () => {
@@ -37,7 +37,7 @@ test('real production home reads 60 precomputed products without computation HTT
   const resources = await page.evaluate(() => performance.getEntriesByType('resource').filter(item => item.name.includes('/api/')).map(item => ({name:new URL(item.name).pathname,start_ms:item.startTime,duration_ms:item.duration})))
   const result = { resources, first_screen_ms:firstScreen, sector_switch_ms:sectorMs, projection_requests:before, errors }
   await page.getByRole('button', {name:/^全部/}).click()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(51)
   await page.reload({waitUntil:'domcontentloaded'})
   await page.waitForFunction(() => window.__homeFirstFacts > 0)
   result.browser_cache_restore_ms = await page.evaluate(() => window.__homeFirstFacts)
@@ -55,7 +55,7 @@ test('real projected card matches compact desktop and mobile layout without comp
   const requests=[]
   page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/')) requests.push(new URL(request.url()).pathname)})
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(51)
   const reads = requests.filter(path=>path.endsWith('/home-projection')).length
   await expect(page.locator('.strategy-sort')).toHaveCount(0)
   await page.getByRole('button',{name:'鸡蛋展开策略摘要',exact:true}).click()
@@ -80,7 +80,7 @@ test('real MA60 arrows match persisted D1 facts across strategy and sector switc
   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/newow/home-projection') && r.status()===200)
   await page.goto('/market')
   const payload=await (await response).json()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(60)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(51)
   const expected=payload.items.filter(item=>item.strategies.trend['1d'].independent_trend?.status==='ready')
   expect(expected.length).toBeGreaterThan(0)
   for (const item of expected) {

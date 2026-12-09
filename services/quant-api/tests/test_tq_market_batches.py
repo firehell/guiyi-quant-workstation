@@ -46,6 +46,7 @@ def test_ready_recovery_only_selects_known_blocked_and_rotates_shrinking_set():
 def test_bridge_bounds_signal_and_recovery_work_in_same_request(monkeypatch):
     import io
     import json
+    from contextlib import nullcontext
     from datetime import datetime, UTC
     from app import tq_simulation_market as bridge
 
@@ -95,7 +96,9 @@ def test_bridge_bounds_signal_and_recovery_work_in_same_request(monkeypatch):
         bridge, "load_operational_products", lambda: tuple(p.lower() for p in products)
     )
     monkeypatch.setattr(bridge, "TRADING_PRODUCTS", tuple(p.lower() for p in products))
-    monkeypatch.setattr(bridge, "PortfolioMarket", Market)
+    monkeypatch.setattr(bridge, "compose_market", lambda products: nullcontext(
+        Market(products, record_closed_tails=True, require_completed_journal=True)
+    ))
     monkeypatch.setattr(bridge, "load_market_state", lambda _: s)
     monkeypatch.setattr(
         bridge.codec, "encode", lambda p: p if isinstance(p, str) else p.product
@@ -134,20 +137,34 @@ def test_scope_recovery_never_calculates_retired_products():
     assert recovery_batch(s, 0, allowed)[0] == allowed
 
 
-def test_legacy_authority_requires_exact_owned_physical_contract():
-    from app.tq_simulation_market import legacy_managed_contract
-    assert not legacy_managed_contract(None, "AP", "AP2701")
-    # No inventory/order means no authority, regardless of a stale zero target.
-    empty = NS(products=(NS(product="AU", desired=0, signal_id=True),), managed_contracts=())
-    assert not legacy_managed_contract(empty, "AU", "AU2701")
-    # Existing working OPEN before scope is inspectable even with desired=1.
-    pending = NS(products=(NS(product="AP", desired=1, signal_id=True),),
-                 managed_contracts=(("AP", "AP2701"),))
-    assert legacy_managed_contract(pending, "AP", "AP2701")
-    assert not legacy_managed_contract(pending, "AP", "AP2705")
-    assert not legacy_managed_contract(pending, "AU", "AU2701")
-    pending.products[0].desired = 0
-    assert legacy_managed_contract(pending, "AP", "AP2701")
+def test_new_tq_requests_reject_retired_contract_before_calculating(monkeypatch):
+    import io
+    import json
+    from contextlib import nullcontext
+    from datetime import UTC, datetime
+
+    import pytest
+    from app import tq_simulation_market as bridge
+    from guiyi_quant.trading_universe import TRADING_PRODUCTS
+
+    requests = [
+        dict(mode="poll", request_id="b" * 32,
+             contracts=[{"product": p, "contract": p + "2701"}])
+        for p in ("BZ", "PB", "PF", "PL", "PR", "PX", "SN", "SS")
+    ]
+    market = NS(started=datetime.now(UTC), activate=lambda _: None,
+                poll=lambda *a, **k: pytest.fail("calculated for retired request"))
+    monkeypatch.setattr(bridge, "load_operational_products", lambda: TRADING_PRODUCTS)
+    monkeypatch.setattr(bridge, "compose_market", lambda _: nullcontext(market))
+    monkeypatch.setattr(bridge.sys, "stdin", NS(buffer=io.BytesIO(
+        "".join(json.dumps(request) + "\n" for request in requests).encode()
+    )))
+    output = io.StringIO()
+    monkeypatch.setattr(bridge.sys, "stdout", output)
+    assert bridge.main() == 0
+    responses = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert len(responses) == len(requests)
+    assert {r["code"] for r in responses} == {"TQ_PRODUCT_RETIRED"}
 
 
 def test_legacy_contract_authority_constructs_only_its_own_reader_identity(monkeypatch):

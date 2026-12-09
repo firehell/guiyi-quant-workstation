@@ -13,9 +13,12 @@ from pydantic import Field, StrictBool
 from .codec import digest, encode
 from .errors import BacktestError
 from .luyao_blind import BlindInput, _checked_json, _check_unseen, _preview_reader
+from .native_products import backtest_product_retired
 
 Stage = Literal["trigger", "close"]
 Level = Annotated[Decimal, Field(gt=0, max_digits=40)]
+PAIRED_ENROLLMENT_DESIGN = "luyao_trigger_close_202508_v3"
+ANCHOR_ENROLLMENT_DESIGN = "luyao_anchor_all_202511_v2"
 TABLE = """CREATE TABLE IF NOT EXISTS bt_luyao_pairs (
     study_id TEXT PRIMARY KEY, design TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
     windows TEXT NOT NULL, audit TEXT NOT NULL, selection_digest TEXT NOT NULL,
@@ -58,7 +61,7 @@ def _fingerprint(source, design):
     from . import luyao_pair_stats, luyao_blind_market
 
     extra = ()
-    if design == getattr(source, "ANCHOR_DESIGN", None):
+    if design in {getattr(source, "ANCHOR_DESIGN", None), ANCHOR_ENROLLMENT_DESIGN}:
         from . import luyao_near_obstacle
 
         extra = (luyao_near_obstacle,)
@@ -221,7 +224,7 @@ def _align(windows, packets):
 def create(store, design="paired"):
     source = _source()
     anchored = design == "anchor_pressure"
-    design_key = source.ANCHOR_DESIGN if anchored else source.DESIGN
+    design_key = ANCHOR_ENROLLMENT_DESIGN if anchored else PAIRED_ENROLLMENT_DESIGN
     with store.connection() as db:
         if existing := _prior(db, design_key):
             return existing
@@ -231,6 +234,15 @@ def create(store, design="paired"):
     )(store)
     if _fingerprint(source, design_key) != version:
         raise BacktestError("BLIND_PROTOCOL_CHANGED")
+    # Enrollment revisions own candidate scope. Packet interpretation retains its recorded design.
+    audit = {**audit, "design": design_key}
+    if "products_by_route" in audit:
+        audit["products_by_route"] = {
+            route: [product for product in products if not backtest_product_retired(product)]
+            for route, products in audit["products_by_route"].items()
+        }
+    if "products" in audit:
+        audit["products"] = [product for product in audit["products"] if not backtest_product_retired(product)]
     _align(windows, packets)
     study_id = uuid4().hex
     with store.connection(write=True) as db:

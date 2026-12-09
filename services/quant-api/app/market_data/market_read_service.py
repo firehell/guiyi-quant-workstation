@@ -314,7 +314,7 @@ class MarketReadService:
         cutoff = end.astimezone(UTC)
 
         try:
-            subscriptions = self._live_store.subscriptions(trading_day)
+            subscriptions = self._current_subscriptions(trading_day)
         except Exception as exc:  # noqa: BLE001 - Alert must fail closed at the Redis seam
             raise MarketReadWindowError("MARKET_READ_CONTRACT_UNAVAILABLE") from exc
         contract = normalize_contract_for_symbol(
@@ -573,7 +573,7 @@ class MarketReadService:
         if current != window.recovery_state:
             raise MarketReadWindowError("MARKET_READ_RECOVERY_CHANGED")
         try:
-            subscriptions = self._live_store.subscriptions(window.trading_day)
+            subscriptions = self._current_subscriptions(window.trading_day)
             if subscriptions is None or subscriptions.get(window.symbol) != window.contract:
                 raise ValueError("LIVE_IDENTITY_CHANGED")
         except Exception as exc:
@@ -779,7 +779,7 @@ class MarketReadService:
         """
         if symbol not in self._operational_products or as_of.tzinfo is None or as_of.utcoffset() is None:
             raise MarketReadWindowError("MARKET_READ_IDENTITY_UNSUPPORTED")
-        subscriptions = self._live_store.subscriptions(trading_day)
+        subscriptions = self._current_subscriptions(trading_day)
         contract = normalize_contract_for_symbol(symbol, subscriptions.get(symbol) if subscriptions else None)
         if contract is None:
             raise MarketReadWindowError("MARKET_READ_CONTRACT_UNAVAILABLE")
@@ -843,7 +843,7 @@ class MarketReadService:
                 self.current_contract_replay_window(window, after=None)
             except Exception:
                 row["error_codes"].append("CONTRACT_REPLAY_UNAVAILABLE")
-        if self._live_store.subscriptions(trading_day) != subscriptions:
+        if self._current_subscriptions(trading_day) != subscriptions:
             row["error_codes"].append("LIVE_IDENTITY_CHANGED")
         row["status"] = "blocked" if row["error_codes"] else "ready"
         return row
@@ -1639,11 +1639,17 @@ class MarketReadService:
         latest = self.history_page(replace(identity, before=None, limit=1))
         return latest.bars[0].bar_end if latest.bars else None
 
+    def _current_subscriptions(self, trading_day: date) -> Mapping[str, object] | None:
+        snapshot = self._live_store.subscriptions(trading_day)
+        if snapshot is None or set(snapshot) != self._operational_products:
+            return None
+        return snapshot
+
     def _live_status(self, *, symbol: str, trading_day: date | None) -> tuple[str | None, bool]:
         if trading_day is None:
             return None, False
         try:
-            subscriptions = self._live_store.subscriptions(trading_day)
+            subscriptions = self._current_subscriptions(trading_day)
             heartbeat = self._live_store.heartbeat()
         except Exception:  # noqa: BLE001 - Redis is an explicit historical-safe boundary
             return None, False
@@ -1654,7 +1660,7 @@ class MarketReadService:
 
     def _subscription_contract(self, *, symbol: str, trading_day: date) -> str | None:
         try:
-            subscriptions = self._live_store.subscriptions(trading_day)
+            subscriptions = self._current_subscriptions(trading_day)
         except Exception:  # noqa: BLE001 - Redis failure must preserve historical display
             return None
         return normalize_contract_for_symbol(
@@ -1899,4 +1905,14 @@ def _load_after_market_status(path: Path) -> Mapping[str, object]:
         payload = json.loads(_bytes(path))
     except (OSError, TypeError, ValueError):
         payload = {}
-    return MappingProxyType(public_after_market_status(payload))
+    public = public_after_market_status(payload)
+    from app.market_data.product_retirement import load_retired_products
+
+    retired = load_retired_products()
+    for key in ("current_run", "last_run"):
+        entry = public.get(key)
+        if isinstance(entry, Mapping) and retired.intersection(entry.get("products") or ()):
+            public[key] = None
+            if key == "last_run":
+                public["last_successful_trading_day"] = None
+    return MappingProxyType(public)

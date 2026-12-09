@@ -40,8 +40,9 @@ def scope_status(state, now=None):
     verified = (state.readback.at <= now < state.readback.valid_until
                 and state.readback_valid and state.phase == "READY"
                 and state.readback.at >= scope.at and not state.unresolved_fill_ids)
+    pending_status = "NATIVE_READBACK_PENDING" if scope.policy_version == m.TQ_EXACT_SCOPE_POLICY else "FLATTEN_PENDING"
     return {"status": "ACTIVE" if not (positions or pending or reservations) and verified
-            else "FLATTEN_PENDING", "version": scope.scope_version,
+            else pending_status, "version": scope.scope_version,
             "products": list(scope.products),
             "pending_positions": [{"product": p.product, "contract": p.contract,
                                    "quantity": p.quantity} for p in positions],

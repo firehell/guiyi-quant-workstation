@@ -115,8 +115,10 @@ def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypa
 
 
 @pytest.mark.parametrize("reference_enabled", [False, True])
-def test_formal_cleanup_reads_exact_prior_rs_scope_for_enabled_reference(monkeypatch, reference_enabled):
+def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monkeypatch, reference_enabled):
     from app.market_data import composition, market_archive
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
 
     day = date(2026, 11, 30)
     now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
@@ -127,20 +129,22 @@ def test_formal_cleanup_reads_exact_prior_rs_scope_for_enabled_reference(monkeyp
     archive_root = object()
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: archive_root)
     scopes = []
+    products = load_operational_products()
+    predecessor = predecessor_59_market_scope(products)
 
     def retained_cleanup(store, root, *, day, products, now):
         assert root is archive_root
         scopes.append(products)
-        if products == ("rb", "rs"):
+        if products == predecessor:
             return {"code_commit": "a" * 40, "cleanup_checked_at": now.isoformat()}
         return None
 
     monkeypatch.setattr(market_archive, "verified_retained_cleanup", retained_cleanup)
-    evidence = composition.build_closed_cleanup_evidence(object(), ("rb",), formal_tick=True)(day, now)
+    evidence = composition.build_closed_cleanup_evidence(object(), products, formal_minute=True)(day, now)
 
     if reference_enabled:
-        assert scopes == [("rb",), ("rb", "rs")]
+        assert scopes == [products, predecessor]
         assert evidence["completed_receipt_only"] is True
     else:
-        assert scopes == [("rb",)]
+        assert scopes == [products]
         assert evidence is None

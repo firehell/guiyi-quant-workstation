@@ -245,7 +245,7 @@ def test_operational_products_recover_afternoon_first_minute_and_all_derived_buc
     from app.market_data.operational_universe import load_operational_products
 
     products = load_operational_products()
-    assert len(products) == 59
+    assert len(products) == 51
     redis = FakeRedis()
     store = RedisLiveStore(redis)
     day = date(2026, 9, 7)
@@ -281,7 +281,7 @@ def test_operational_products_recover_afternoon_first_minute_and_all_derived_buc
     assert redis.published == []
 
 
-def test_monday_open_freezes_operational_contracts_and_schedules_45_night_prefixes():
+def test_monday_open_freezes_operational_contracts_and_schedules_remaining_night_prefixes():
     """The normal foreground snapshot owns Monday recovery identity and sessions."""
     from app.market_data.live_market import LiveMarketService, RQDataLiveProvider
     from app.market_data.operational_universe import load_operational_products
@@ -302,15 +302,15 @@ def test_monday_open_freezes_operational_contracts_and_schedules_45_night_prefix
     )
     night_products = frozenset(
         (
-            "a", "ag", "al", "ao", "au", "b", "bu", "bz", "c", "cf", "cu",
+            "a", "ag", "al", "ao", "au", "b", "bu", "c", "cf", "cu",
             "eb", "eg", "fg", "fu", "hc", "i", "j", "jm", "l", "m", "ma",
-            "ni", "oi", "p", "pb", "pf", "pg", "pl", "pp", "pr", "px", "rb",
-            "rm", "ru", "sa", "sc", "sh", "sn", "sr", "ss", "ta", "v", "y",
+            "ni", "oi", "p", "pg", "pp", "rb",
+            "rm", "ru", "sa", "sc", "sh", "sr", "ta", "v", "y",
             "zn",
         )
     )
-    assert len(products) == 59
-    assert len(night_products) == 45
+    assert len(products) == 51
+    assert len(night_products) == 37
     assert night_products < set(products)
     contracts = {symbol: f"{symbol.upper()}2701" for symbol in products}
     fake_redis = FakeRedis()
@@ -372,15 +372,15 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
     products = load_operational_products()
     night_products = frozenset(
         (
-            "a", "ag", "al", "ao", "au", "b", "bu", "bz", "c", "cf", "cu",
+            "a", "ag", "al", "ao", "au", "b", "bu", "c", "cf", "cu",
             "eb", "eg", "fg", "fu", "hc", "i", "j", "jm", "l", "m", "ma",
-            "ni", "oi", "p", "pb", "pf", "pg", "pl", "pp", "pr", "px", "rb",
-            "rm", "ru", "sa", "sc", "sh", "sn", "sr", "ss", "ta", "v", "y",
+            "ni", "oi", "p", "pg", "pp", "rb",
+            "rm", "ru", "sa", "sc", "sh", "sr", "ta", "v", "y",
             "zn",
         )
     )
-    assert len(products) == 59
-    assert len(night_products) == 45
+    assert len(products) == 51
+    assert len(night_products) == 37
     trading_day = date(2026, 9, 14)
     prior_trading_day = date(2026, 9, 11)
     contracts = {symbol: f"{symbol.upper()}2701" for symbol in products}
@@ -572,7 +572,7 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
             if request.endpoints()
         }
         assert open_night_targets == night_products
-        assert len(client.calls) == 45
+        assert len(client.calls) == len(night_products)
         assert all(
             start == end == trading_day and frequency == "1m"
             for _contract, start, end, frequency in client.calls

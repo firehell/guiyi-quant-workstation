@@ -1,5 +1,6 @@
 import { physicalContract } from './workstationAccounts.ts'
 import { alignmentFor } from './marketHomeViewModel.ts'
+import { isRetiredProduct } from './retiredProducts.ts'
 import type { DominantContractItem, ProductResearchResponse, MarketHomeLiveItem, MarketHomeTrend, MarketProductDirectoryItem } from '../types/market.ts'
 import type { MarketHomeRow } from './marketHomeViewModel.ts'
 
@@ -14,7 +15,7 @@ export function validateCachedResearchRow(value: unknown, includeHourly = false)
   const row = value as ResearchRow
   const day = (text: unknown) => typeof text === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(text)
   const finite = (number: unknown) => typeof number === 'number' && Number.isFinite(number)
-  if (typeof row.symbol !== 'string' || !/^[a-z0-9]+$/.test(row.symbol)
+  if (typeof row.symbol !== 'string' || !/^[a-z0-9]+$/.test(row.symbol) || isRetiredProduct(row.symbol)
     || typeof row.actual_contract !== 'string' || !physicalContract(row.symbol, row.actual_contract)
     || !day(row.data_as_of) || !day(row.dominant_mapping_date) || row.data_as_of > row.dominant_mapping_date
     || ![row.product_name, row.exchange, row.sector].every(text => typeof text === 'string')
@@ -155,7 +156,7 @@ export function verifiedBoardOwners(owners: DominantContractItem[]) {
       || !/^\d{4}-\d{2}-\d{2}$/.test(owner.dominant_mapping_date)) throw new Error('INVALID_DOMINANT_DIRECTORY')
     symbols.add(symbol)
   }
-  return owners
+  return owners.filter(owner => !isRetiredProduct(owner.product))
 }
 
 /** A physical series is eligible only for the verified rank-one owner and mapping day. */

@@ -58,7 +58,7 @@ def create(body: CreateStudy, store: Store):
 
 @router.post("/sampling/entry-v1", status_code=201, dependencies=Writes)
 def sample_entries(store: Store):
-    from app.backtest_center.luyao_sampling import create_sampled_study
+    from app.backtest_center.luyao_enrollment import create_sampled_study
     return _call(create_sampled_study, store)
 
 

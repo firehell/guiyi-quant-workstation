@@ -92,12 +92,17 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert (flow["sample"]["physical_contract"], flow["sample"]["bars"], flow["sample"]["count"]) == ("AP2605", 450, 2)
     assert client.get(f"{url}/evidence?product=rb&frequency=30m").status_code == 422
     paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
-    assert len(paper["policy"]["products"]) == 16
+    assert len(paper["policy"]["products"]) == 15
+    assert "pr" not in paper["policy"]["products"]
+    assert paper["policy"]["version"] == "subing_portfolio_one_lot_v3"
     assert paper["policy"]["initial_cash"] == "1000000"
     assert paper["policy"]["max_lots"] == 1
     assert client.get(f"{PREFIX}/htdy_60m/evidence?product=jm&frequency=60m").status_code == 422
     assert client.get(f"{PREFIX}/newow_trend/bindings?product=jm").status_code == 422
-    assert client.get(f"{PREFIX}/newow_trend/bindings?product=rs&frequency=60m").json()["status"] == "UNSUPPORTED"
+    for product in ("bz", "pb", "pf", "pl", "pr", "px", "sn", "ss", "rs"):
+        response = client.get(f"{PREFIX}/newow_trend/bindings?product={product}&frequency=60m")
+        assert response.status_code == 410
+        assert response.json()["detail"]["code"] == "PRODUCT_RETIRED"
 
 
 def test_formal_runtime_keeps_receipt_and_heartbeat_identities(monkeypatch):

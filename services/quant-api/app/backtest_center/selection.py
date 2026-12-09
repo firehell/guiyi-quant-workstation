@@ -38,6 +38,7 @@ from .native_products import (
     MAX_WEEKLY_WARMUP_DAYS,
     index_combination_admitted,
     physical_contract,
+    require_backtest_product,
     supported_history_window,
 )
 from .native_published_signals import expected_signal_periods, read_signal_publications
@@ -220,6 +221,10 @@ def _validate_replay_chain(market, product, replay, day, first_open, rows, verif
 
 
 def _check_selection(selection: BacktestSelection, *, checkpointed: bool = False) -> None:
+    try:
+        require_backtest_product(selection.product)
+    except BacktestError as exc:
+        raise SelectionBlocked(exc.code) from None
     mechanical = selection.strategy_id == "luyao_mechanical" and selection.product == "jm"
     if ((not mechanical and not selection.strategy_id.startswith("newow_")) or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
@@ -552,6 +557,7 @@ def prepare_selection(
     selection: BacktestSelection, *, holdout_source: RunConfig | None = None,
     capital_policy: str | None = MINIMUM_SIZE_CAPITAL_POLICY, checkpointed: bool = True,
 ) -> tuple[SelectionPlan, dict]:
+    require_backtest_product(selection.product)
     from .worker import Settings
 
     if selection.strategy_id == "luyao_price_action":

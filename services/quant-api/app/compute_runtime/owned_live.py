@@ -51,12 +51,15 @@ class OwnedLiveScope:
     trading_day: date
 
     def __post_init__(self) -> None:
+        from app.market_data.product_retirement import assert_not_retired
+
         allowed = {"htdy_simulation": ("60m",), "subing_simulation": ("30m", "60m")}
         if (self.frequency not in allowed.get(self.consumer, ())
                 or fullmatch(r"[a-z]{1,8}", self.product) is None
                 or fullmatch(self.product.upper() + r"[0-9]{3,4}", self.contract) is None
                 or type(self.trading_day) is not date):
             raise ValueError("COMPUTE_OWNED_LIVE_SCOPE_INVALID")
+        assert_not_retired(self.product)
 
 
 @dataclass(frozen=True, slots=True)

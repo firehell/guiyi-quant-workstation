@@ -1,3 +1,5 @@
+import { isRetiredProduct } from './retiredProducts.ts'
+
 export interface ProductOption {
   symbol: string
   name: string
@@ -14,7 +16,7 @@ export function normalizeProductOptions(items: readonly ProductDirectoryLike[]):
   const options = new Map<string, ProductOption>()
   for (const item of items) {
     const symbol = item.product.trim().toLowerCase()
-    if (!/^[a-z]+$/.test(symbol) || options.has(symbol)) continue
+    if (!/^[a-z]+$/.test(symbol) || isRetiredProduct(symbol) || options.has(symbol)) continue
     options.set(symbol, {
       symbol,
       name: item.product_name.trim() || symbol.toUpperCase(),

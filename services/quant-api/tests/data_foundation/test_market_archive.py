@@ -334,21 +334,24 @@ def test_stable_formal_receipt_survives_release_rotation(tmp_path):
     assert read_archive_receipt(path, now=later) == first
 
 
-def test_formal_reference_waits_for_current_scope_after_rs_retirement():
+def test_formal_reference_waits_for_current_scope_after_product_retirement():
     from types import SimpleNamespace
 
     import pytest
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
 
     products = set(load_operational_products())
+    predecessor = predecessor_59_market_scope(products)
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
-    former = SimpleNamespace(revisions={**current.revisions, "rs": "verified"})
+    former = SimpleNamespace(revisions=dict.fromkeys(predecessor, "verified"))
+    earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
     unexpected = SimpleNamespace(revisions={**current.revisions, "pt": "verified"})
 
     assert _current_scope_receipt(current, products) is current
     assert _current_scope_receipt(former, products) is None
-    assert "rs" in former.revisions
+    assert _current_scope_receipt(earlier, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
 

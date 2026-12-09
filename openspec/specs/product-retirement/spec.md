@@ -2,23 +2,46 @@
 
 ## Purpose
 
-Defines the exclusion of retired products from the active research universe after the one-time production purge has completed.
+Defines retirement from current market, research and operational entry points while preserving existing historical evidence.
 
 ## Requirements
 
-### Requirement: Active universe is 59 products excluding retired codes
-The system SHALL treat `data/universe/active_products.txt` as the sole active product universe, containing exactly 59 unique lowercase product codes and MUST NOT include `br`, `cs`, `if`, `ih`, `lu`, `nr`, `pd`, `pt`, `rs`, or `sp`. The system SHALL keep `data/universe/retired_products.txt` as the retired exact-match list containing exactly those ten codes, mutually exclusive with the active list. Product window starts MUST omit retired codes.
+### Requirement: Research and operational universes exclude retired codes
+
+`data/universe/active_products.txt` defines the 51-product research scope and
+`data/universe/operational_products.txt` independently defines the 51-product
+operational scope. Both SHALL contain unique lowercase codes. The exact retired
+codes in `data/universe/retired_products.txt` are `br`, `bz`, `cs`, `if`,
+`ih`, `lu`, `nr`, `pb`, `pd`, `pf`, `pl`, `pr`, `pt`, `px`,
+`rs`, `sn`, `sp`, and `ss`. Both scopes and product window starts
+SHALL omit those codes. `pp` SHALL remain eligible as a separate product.
 
 #### Scenario: Active universe load validates count and exclusion
 - **WHEN** the CLI loads `--universe active`
-- **THEN** it returns exactly 59 unique codes and none of `br`/`cs`/`if`/`ih`/`lu`/`nr`/`pd`/`pt`/`rs`/`sp`
+- **THEN** it returns exactly 51 unique codes, including `pp` and excluding every retired code
 
 #### Scenario: Window starts omit retired products
 - **WHEN** product window starts are loaded for maintenance planning
-- **THEN** no row exists for `br`, `cs`, `if`, `ih`, `lu`, `nr`, `pd`, `pt`, `rs`, or `sp`
+- **THEN** no row exists for a retired code
 
 ### Requirement: Exact-match hard rejection of retired products
-The system SHALL reject any maintenance, metadata sync, or market series request whose product symbol normalizes (lowercase strip) to a retired code using exact membership only. Rejection MUST use the public error code `PRODUCT_RETIRED` and MUST fail closed without writing catalog or Canonical data for that symbol. Dominant/list surfaces MUST NOT present retired symbols once filtered or after purge.
+Current maintenance, metadata, market reads, live subscriptions, strategy
+admission and new backtest requests SHALL reject retired symbols after trimming
+and lowercasing. Rejection SHALL use `PRODUCT_RETIRED` before submitting work
+or writing data for that symbol. Current market directories, ranges, selectors
+and defaults SHALL exclude retired symbols. Existing exported results,
+Canonical and Catalog history, orders, journals and observations SHALL retain
+their original identities and remain accessible through their archive contracts.
+
+#### Scenario: The browser restores an old market watchlist
+- **WHEN** browser storage contains a retired product or physical contract and a retained preference
+- **THEN** current watchlist views omit the retired product or contract and keep the retained preference
+- **AND** a directly bookmarked current chart for a retired product reports retirement without loading cached prices
+
+#### Scenario: A retired product's reference trade receipt is opened
+- **WHEN** an explicit physical-contract trade bookmark locates a matching archived receipt for a retired product
+- **THEN** the browser displays the receipt's original action and identity
+- **AND** the browser does not read current market bars or subscribe to prices for that product
 
 #### Scenario: Explicit symbol update is rejected
 - **WHEN** a caller requests `guiyi data update --symbol br` (or any other retired code)

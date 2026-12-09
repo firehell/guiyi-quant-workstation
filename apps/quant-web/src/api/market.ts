@@ -16,13 +16,14 @@ import type {
 } from '@/types/market'
 import { normalizeMarketHomeOverviewResponse } from '@/utils/marketHomeTypes'
 import { normalizeMarketBarsPageResponse } from './marketWire.ts'
+import { isRetiredProduct } from '../utils/retiredProducts.ts'
 
 export { normalizeMarketBarsPageResponse } from './marketWire.ts'
 
 export function normalizeHomeDirectory(value: unknown): DominantContractListResponse {
   const body = value as DominantContractListResponse
   if (!body || !Array.isArray(body.items) || body.items.some(item => !item || typeof item.product !== 'string' || typeof item.product_name !== 'string')) throw new Error('INVALID_HOME_DIRECTORY')
-  return body
+  return { ...body, items: body.items.filter(item => !isRetiredProduct(item.product)) }
 }
 export const getMarketDominants = createConditionalHomeRead('/market/dominants', normalizeHomeDirectory)
 
@@ -46,7 +47,9 @@ export function normalizeMarketProductDirectory(value: unknown): MarketProductDi
     || typeof item.sector !== 'string' || !item.sector.trim()
     || 'actual_contract' in item || 'dominant_mapping_date' in item)
     || new Set(body.items.map(item => item.product)).size !== body.items.length) throw new Error('INVALID_PRODUCT_DIRECTORY')
-  return body
+  const items = body.items.filter(item => !isRetiredProduct(item.product))
+  if (!items.length) throw new Error('INVALID_PRODUCT_DIRECTORY')
+  return { ...body, items }
 }
 export const getMarketProductDirectory = createConditionalHomeRead(
   '/market/product-directory', normalizeMarketProductDirectory, import.meta.env?.MODE === 'develop',
