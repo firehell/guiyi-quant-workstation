@@ -8,12 +8,15 @@ from datetime import UTC, datetime
 from guiyi_quant.newow.product_contracts import ProductFrequency
 from guiyi_quant.newow.product_identity import InputQualityPolicy
 
+from app.market_data.operational_universe import load_active_products
+
 from .capability_contracts import capability_response, capability_intraday_scope
 
-CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v35"] = "newow_product_capabilities_v35"
+CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v36"] = "newow_product_capabilities_v36"
 CANDIDATE_CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v34"] = "newow_product_capabilities_v34"
 _CURRENT_CAPABILITY = capability_response(CAPABILITY_SCHEMA_VERSION)
 _CANDIDATE_CAPABILITY = capability_response(CANDIDATE_CAPABILITY_SCHEMA_VERSION)
+_ACTIVE_PRODUCTS = frozenset(load_active_products())
 
 
 INTRADAY_BATCH_PREVIEW_SYMBOLS = capability_intraday_scope("newow_product_capabilities_v26")
@@ -57,21 +60,16 @@ CANDIDATE_RELEASE_STAGE: Literal["daily_weekly_candidate"] = cast(Literal["daily
 CANDIDATE_OPEN_FREQUENCIES = tuple(ProductFrequency(value) for value in _CANDIDATE_CAPABILITY["open_frequencies"])
 OPEN_WEEKLY_PRODUCTS = tuple(_CURRENT_CAPABILITY["weekly_products"])
 REMAINING_WEEKLY_V2_PRODUCTS: tuple[str, ...] = ()
-FORMAL_WEEKLY_V2_PRODUCTS = ("b", "bz", "cj", "eb", "eg", "j", "oi", "pf", "pg", "pk", "pl", "pr", "px", "rs", "sf", "sh", "si", "sm", "sr")
-# v9 is an immutable candidate wire contract. Keep its original ordering even as
-# products graduate into later formal capability versions.
-CANDIDATE_WEEKLY_PRODUCTS = tuple(_CANDIDATE_CAPABILITY["weekly_products"])
+# Dated weekly publications retain the input policy recorded at publication.
+_REGISTERED_WEEKLY_V2_PRODUCTS = ("b", "bz", "cj", "eb", "eg", "j", "oi", "pf", "pg", "pk", "pl", "pr", "px", "rs", "sf", "sh", "si", "sm", "sr")
+# Preserve the v34 wire payload for the explicit historical preview.
+ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS = tuple(_CANDIDATE_CAPABILITY["weekly_products"])
+CANDIDATE_WEEKLY_PRODUCTS = tuple(product for product in ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS if product in _ACTIVE_PRODUCTS)
 if (
-    len(OPEN_WEEKLY_PRODUCTS) != 60
-    or len(REMAINING_WEEKLY_V2_PRODUCTS) != 0
-    or len(FORMAL_WEEKLY_V2_PRODUCTS) != 19
-    or set(FORMAL_WEEKLY_V2_PRODUCTS) - set(OPEN_WEEKLY_PRODUCTS)
-    or set(OPEN_WEEKLY_PRODUCTS) & set(REMAINING_WEEKLY_V2_PRODUCTS)
-    or len(CANDIDATE_WEEKLY_PRODUCTS) != 60
-    or set(CANDIDATE_WEEKLY_PRODUCTS)
-    != set(OPEN_WEEKLY_PRODUCTS) | set(REMAINING_WEEKLY_V2_PRODUCTS)
+    not set(OPEN_WEEKLY_PRODUCTS + OPEN_INTRADAY_PRODUCTS).issubset(_ACTIVE_PRODUCTS)
+    or set(CANDIDATE_WEEKLY_PRODUCTS) != set(OPEN_WEEKLY_PRODUCTS)
 ):
-    raise RuntimeError("NEWOW_WEEKLY_PRODUCT_SCOPE_INVALID")
+    raise RuntimeError("NEWOW_PRODUCT_SCOPE_INVALID")
 CANDIDATE_DEFERRED_FREQUENCIES: tuple[tuple[ProductFrequency, str], ...] = ()
 AU_PERIOD_PREVIEW_SCHEMA_VERSION = "newow_product_capabilities_v5"
 AU_PERIOD_PREVIEW_STAGE = capability_response(AU_PERIOD_PREVIEW_SCHEMA_VERSION)["release_stage"]
@@ -100,7 +98,7 @@ def candidate_input_quality_policy(
         return InputQualityPolicy.DAILY_V2
     if selected is not ProductFrequency.WEEKLY:
         return InputQualityPolicy.V1
-    if product in FORMAL_WEEKLY_V2_PRODUCTS:
+    if product in _REGISTERED_WEEKLY_V2_PRODUCTS:
         return InputQualityPolicy.WEEKLY_V2
     if candidate_weekly and product in REMAINING_WEEKLY_V2_PRODUCTS:
         return InputQualityPolicy.WEEKLY_V2

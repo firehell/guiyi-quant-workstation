@@ -33,18 +33,20 @@ def metadata_preparation_binding(session, canonical_root, products):
 def day_metadata_archive_scopes():
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import (
-        INDEX_FUTURES_SCOPE_ADDITIONS, MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA,
+        MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA, predecessor_59_market_scope,
     )
 
     products = load_operational_products()
-    before_index_futures = set(products) - INDEX_FUTURES_SCOPE_ADDITIONS
+    predecessor = predecessor_59_market_scope(products)
+    before_index_futures = set(predecessor) - {"ic", "im"}
     legacy = Path.home() / "Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json"
     return (
         (legacy, before_index_futures | MARKET_FOUNDATION_RETIRED_PRODUCTS),
         (legacy.with_name("market-day-metadata-preparation-tick.json"), before_index_futures | RS_RETIREMENT_SCOPE_DELTA),
         (legacy.with_name("market-day-metadata-preparation-tick-57.json"), before_index_futures),
-        (legacy.with_name("market-day-metadata-preparation-tick-59.json"), products),
-        (legacy.with_name("market-day-metadata-preparation-minute.json"), products),
+        (legacy.with_name("market-day-metadata-preparation-tick-59.json"), predecessor),
+        (legacy.with_name("market-day-metadata-preparation-minute.json"), predecessor),
+        (legacy.with_name("market-day-metadata-preparation-minute-51.json"), products),
     )
 
 

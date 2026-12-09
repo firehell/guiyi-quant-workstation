@@ -311,7 +311,7 @@ test('does not leak a stale symbol websocket message after switching the display
   await page.goto('/market/chart?view=free&symbol=ag&series_kind=actual_dominant&frequency=15m')
   await expect.poll(() => page.evaluate(() => window.__marketSockets.filter((socket) => socket.url.includes('/api/v1/market/ws') && !socket.closed).length)).toBe(1)
 
-  const productSearch = page.getByRole('combobox', { name: '搜索60品种' })
+  const productSearch = page.getByRole('combobox', { name: '搜索品种' })
   await productSearch.fill('jm')
   await page.getByRole('option', { name: /焦煤.*JM/ }).click()
   await expect(displayedContract(page)).toHaveText('JM2601')

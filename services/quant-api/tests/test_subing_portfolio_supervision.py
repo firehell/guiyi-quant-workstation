@@ -6,26 +6,31 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.subing_portfolio_journal import PortfolioJournal, source_hashes, KIND
-from app.subing_portfolio_worker import require_active_scope, registered_facts
+from app.subing_portfolio_worker import registered_facts
 from app.subing_portfolio_supervision import refresh_facts
-from guiyi_quant.subing_one_lot import PORTFOLIO_PRODUCTS, EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
+from guiyi_quant.subing_one_lot import (
+    PORTFOLIO_PRODUCTS, LEGACY_EXPANDED_PORTFOLIO_PRODUCTS, EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy,
+)
 from test_subing_portfolio_journal import MemoryStore, inputs
 
 
-def test_only_sixteen_can_be_initialized_and_history_fourteen_still_replays():
+@pytest.mark.parametrize("products", [PORTFOLIO_PRODUCTS, LEGACY_EXPANDED_PORTFOLIO_PRODUCTS])
+def test_legacy_runs_have_read_only_replay_and_cannot_be_active(products):
     now = datetime.now(UTC)
     store = MemoryStore()
     with pytest.raises(ValueError, match='ACTIVE_SCOPE_RETIRED'):
-        PortfolioJournal.create(store, 'old', now, products=PORTFOLIO_PRODUCTS)
+        PortfolioJournal.create(store, 'old', now, products=products)
     assert store.record is None
-    identity = dict(kind=KIND, policy=portfolio_policy(PORTFOLIO_PRODUCTS),
+    identity = dict(kind=KIND, policy=portfolio_policy(products),
         started_at=now.isoformat(), code_hashes=source_hashes())
     old = PortfolioJournal(store, 'historical14', identity)
     store.create(old.run_id, identity, old.projection())
     before = deepcopy(store.record)
-    assert PortfolioJournal.restore(store, old.run_id).products == PORTFOLIO_PRODUCTS
-    with pytest.raises(ValueError, match='ACTIVE_SCOPE_RETIRED'):
-        require_active_scope(old.products)
+    assert PortfolioJournal.restore(store, old.run_id).products == products
+    with pytest.raises(ValueError, match='SCOPE_HANDOFF_PENDING'):
+        PortfolioJournal.restore(store, old.run_id, active=True)
+    with pytest.raises(ValueError, match='SCOPE_HANDOFF_PENDING'):
+        old.submit(now.date(), now, now, {})
     assert store.record == before
 
 
@@ -100,7 +105,7 @@ def test_losing_singleton_cannot_load_or_overwrite_owner_status(monkeypatch, tmp
     monkeypatch.setattr(worker, 'ModelStore', lambda *a: SimpleNamespace(engine=model_engine))
     monkeypatch.setattr(worker, 'read_registration', lambda *a: pytest.fail('losing owner read registration'))
     monkeypatch.setattr(worker, 'atomic', lambda *a: pytest.fail('losing owner overwrote heartbeat'))
-    monkeypatch.setattr('sys.argv', ['worker', '--day', str(now.date()), '--start', '16', '--once'])
+    monkeypatch.setattr('sys.argv', ['worker', '--day', str(now.date()), '--start', '15', '--once'])
     with pytest.raises(SystemExit, match='WORKER_ALREADY_RUNNING'):
         worker.main()
     assert set(disposed) == {'model', 'sql'}
@@ -117,7 +122,7 @@ def test_readonly_preflight_never_creates_model_store(monkeypatch, tmp_path):
     monkeypatch.setattr(worker, 'preflight_prefix', lambda *a: {})
     monkeypatch.setattr(worker, 'ModelStore', lambda *a: pytest.fail('preflight created DB owner'))
     monkeypatch.setattr(worker, 'atomic', lambda *a: pytest.fail('preflight wrote state'))
-    monkeypatch.setattr('sys.argv', ['worker', '--check', '16', '--day', str(now.date()), '--facts-registry', str(tmp_path)])
+    monkeypatch.setattr('sys.argv', ['worker', '--check', '15', '--day', str(now.date()), '--facts-registry', str(tmp_path)])
     with pytest.raises(SystemExit, match='EXECUTION_FACTS_MISSING_JM'):
         worker.main()
     assert list(tmp_path.iterdir()) == []
@@ -130,11 +135,14 @@ def test_lost_registration_recovers_original_shared_run_without_new_equity():
         connection = SimpleNamespace(execute=lambda query: SimpleNamespace(all=lambda: rows))
         return SimpleNamespace(engine=SimpleNamespace(connect=lambda:nullcontext(connection)))
     old = ('historical14', {'policy': portfolio_policy(PORTFOLIO_PRODUCTS)})
-    shared = ('original16', {'policy': portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)})
+    shared = ('original16', {'policy': portfolio_policy(LEGACY_EXPANDED_PORTFOLIO_PRODUCTS)})
     assert recover_registration(store_with([old])) is None
     assert recover_registration(store_with([old, shared])) == {'run_id': 'original16'}
     successor = ('new16', {**shared[1], 'predecessor': {'run_id': 'original16'}})
     assert recover_registration(store_with([old, shared, successor])) == {'run_id': 'new16'}
+    current = ('new15', {'policy': portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS),
+                         'predecessor': {'run_id': 'new16'}})
+    assert recover_registration(store_with([old, shared, successor, current])) == {'run_id': 'new15'}
     with pytest.raises(ValueError, match='SHARED_OWNER_AMBIGUOUS'):
         recover_registration(store_with([old, successor]))
     with pytest.raises(ValueError, match='SHARED_OWNER_AMBIGUOUS'):
@@ -222,7 +230,7 @@ def test_process_singleton_survives_database_backend_loss(monkeypatch, tmp_path)
     monkeypatch.setattr(worker, 'ObservationStream', lambda *a, **k:None)
     monkeypatch.setattr(worker, 'ModelStore', lambda *a:pytest.fail('second owner reached DB after backend lock was lost'))
     monkeypatch.setattr(worker, 'atomic', lambda *a:pytest.fail('second owner wrote heartbeat'))
-    monkeypatch.setattr('sys.argv', ['worker','--day','2026-11-19','--start','16'])
+    monkeypatch.setattr('sys.argv', ['worker','--day','2026-11-19','--start','15'])
     # No PostgreSQL lock exists here: the process lock alone must exclude owner 2.
     with (tmp_path/'owner.lock').open('w') as owner:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -261,6 +269,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
     monkeypatch.setattr(worker, 'ObservationStream', lambda *a, **k:None)
     monkeypatch.setattr(worker, 'read_private_settings_content', lambda *a:b'private')
     monkeypatch.setattr(worker, 'runtime_dependency_settings', lambda *a:{'DATABASE_URL':'unused'})
+    monkeypatch.setattr(worker, 'completed_stream', lambda *a: None)
     owner = SimpleNamespace(scalar=lambda *a:True)
     engine = SimpleNamespace(connect=lambda:nullcontext(owner), dispose=lambda:None)
     monkeypatch.setattr(worker, 'ModelStore', lambda *a:SimpleNamespace(engine=engine))
@@ -299,7 +308,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
     monkeypatch.setattr(worker, "atomic", heartbeat)
     monkeypatch.setattr(worker, "refresh_facts", lambda *a: pytest.fail("spent provider attempts without a complete prefix"))
     monkeypatch.setattr(worker.PortfolioJournal, "create", lambda *a, **k: pytest.fail("opened run without all inputs"))
-    argv = ["worker", "--start", "16", "--refresh-facts"]
+    argv = ["worker", "--start", "15", "--refresh-facts"]
     if gate == "resume":
         def create(*args, **kwargs):
             calls.append("created")
@@ -308,7 +317,7 @@ def test_first_owner_waits_for_input_without_provider_or_run(monkeypatch, tmp_pa
 
         def write_registration(path, value):
             if path == worker.ACTIVE_PORTFOLIO:
-                assert value["run_id"].startswith("subing-portfolio-16-")
+                assert value["run_id"].startswith("subing-portfolio-15-")
                 value = {"run_id": "new-run"}
             heartbeat(path, value)
 

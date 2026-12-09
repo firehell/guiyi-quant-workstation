@@ -39,10 +39,11 @@ import { buildMarketDetailHeaderModel } from '@/utils/marketDetailViewModel'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type KlineBarWindow } from '@/types/market'
 import { productSectorLabel } from '@/utils/productDirectory'
+import ArchivedTradeLocation from '@/components/market/detail/ArchivedTradeLocation.vue'
 import { normalizeProductOptions, type ProductOption } from '@/utils/productSearch'
 import { defaultMarketDetailPreferences, loadMarketDetailPreferences, replaceFreeDetailPreferences,
   saveMarketDetailPreferences, type FreeDetailPreferences } from '@/utils/marketDetailPreferences'
-import { activeMarketDetailRoute, serializeActiveMarketDetailIdentity } from '@/utils/marketDetailRoute'
+import { activeMarketDetailRoute, retiredTradeArchiveIdentity, serializeActiveMarketDetailIdentity } from '@/utils/marketDetailRoute'
 import { NEWOW_PRODUCT_FREQUENCIES } from '@/types/newowProduct'
 import '@/styles/marketDetailUnified.css'
 
@@ -63,6 +64,7 @@ function toggleFavorite(symbol: string) {
 
 const controller = useMarketDetailController({ routeQuery: () => ({ ...route.query }) })
 const routeResult = computed(() => activeMarketDetailRoute({ ...route.query }))
+const retiredTradeReceipt = computed(() => retiredTradeArchiveIdentity(route.query))
 const explicitIdentity = computed(() => routeResult.value.kind === 'valid' ? routeResult.value.identity : null)
 const isNewowView = computed(() => explicitIdentity.value?.view === 'newow')
 const historyMode = computed(() => isNewowView.value && explicitIdentity.value?.newowSource === 'canonical-recompute')
@@ -337,13 +339,14 @@ onUnmounted(() => chartSession.dispose())
     </MarketNavigation>
     <template v-if="routeResult.kind === 'invalid'">
       <MarketDetailUnavailable
-        title="详情页地址无效"
-        message="当前地址与统一详情页身份合同不一致，已拒绝静默修正。"
+        :title="routeResult.code === 'PRODUCT_RETIRED' ? '品种已退役' : '详情页地址无效'"
+        :message="routeResult.code === 'PRODUCT_RETIRED' ? '该品种已退出当前市场范围。' : '当前地址与统一详情页身份合同不一致，已拒绝静默修正。'"
         :can-recover="routeResult.recovery !== null"
         :can-return-market="true"
         @recover="recover"
         @return-market="goBack"
       />
+      <ArchivedTradeLocation v-if="retiredTradeReceipt" :query="route.query" :identity="retiredTradeReceipt" receipt-only />
     </template>
 
     <template v-else-if="routeResult.kind === 'valid'">

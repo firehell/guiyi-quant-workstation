@@ -113,7 +113,9 @@ class Market:
         if deferred is not None:
             raise deferred
         if result.get("status") != "ok":
-            raise ValueError("TQ_MARKET_AUTHORITY_UNAVAILABLE")
+            code = result.get("code")
+            raise ValueError(code if code in {"TQ_PRODUCT_RETIRED", "TQ_SCOPE_HANDOFF_PENDING"}
+                             else "TQ_MARKET_AUTHORITY_UNAVAILABLE")
         return result
 
     def poll(self, state=None, contracts=(), *, inspect=False):

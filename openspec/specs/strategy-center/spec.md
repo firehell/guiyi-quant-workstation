@@ -8,7 +8,8 @@ Provide a read-only strategy directory and workspace for the retained strategies
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The active directory SHALL expose the HTDY 60m domain strategy, the SuBing 16-product Paper Portfolio, and the BD dual-tranche research strategy. The four retired Newow Reference keys SHALL retain their original identities for independent research history and backtest records. The Strategy Center SHALL report their Reference runtime and evidence as retired without looking up legacy Reference streams.
+The active directory SHALL expose the HTDY 60m domain strategy, the SuBing 15-product Paper Portfolio capability, and the BD dual-tranche research strategy. The four retired Newow Reference keys SHALL retain their original identities for independent research history and backtest records. The Strategy Center SHALL report their Reference runtime and evidence as retired without looking up legacy Reference streams.
+Existing 16-product Paper runs SHALL retain their original ledger and scope identities. Scope handover SHALL require readback of the predecessor obligations and SHALL NOT silently remove positions or enable a successor account.
 
 #### Scenario: The catalog is loaded
 
@@ -135,15 +136,15 @@ HTDY SHALL retain the original 60m formula and retrospective observation classif
 - **THEN** it labels them as retrospective observation
 - **AND** it does not classify them as causal backtest or formal trading signals
 
-### Requirement: SuBing remains one shared 16-product Portfolio
+### Requirement: SuBing remains one shared 15-product Portfolio
 
-SuBing SHALL remain a single Portfolio strategy with one shared capital/risk state and its existing PortfolioJournal authority. Each continuous execution lifecycle SHALL have one portfolio-level Run; its 16 products MUST NOT be converted into independent strategy accounts, independent capital ledgers, or independent product Runs. Continuous observation and historical replay SHALL remain distinct views of the same Portfolio identity.
+SuBing SHALL remain a single Portfolio strategy with one shared capital/risk state and its existing PortfolioJournal authority. Its active `subing_portfolio_one_lot_v3` policy uses the 15-member scope `shared_fifteen_products_v2`. Each continuous execution lifecycle SHALL have one portfolio-level Run and shared capital ledger. Historical replay SHALL retain the member list and policy of its registered result.
 
 #### Scenario: The SuBing portfolio is displayed
 
 - **WHEN** the Strategy Center reads SuBing
 - **THEN** it presents one shared Portfolio and its product members
-- **AND** it references the existing Run and Journal rather than creating 16 strategy Runs
+- **AND** it references one portfolio-level Run and Journal
 
 #### Scenario: A SuBing product has incomplete input
 
@@ -267,7 +268,7 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 #### Scenario: The SuBing detail is opened
 
 - **WHEN** the user opens SuBing
-- **THEN** the page presents one 16-product shared Portfolio, shared capital/risk state, Run/Journal references, and product-level diagnostics
+- **THEN** the page presents one 15-product shared Portfolio, shared capital/risk state, Run/Journal references, and product-level diagnostics
 - **AND** it does not display 16 independent strategy accounts
 
 ### Requirement: Strategy workspace reads are source-labeled and do not mutate configuration
@@ -326,6 +327,6 @@ Retired strategies SHALL be excluded from the current active catalog and new def
 
 #### Scenario: A retired SuBing model is queried
 
-- **WHEN** a user opens an old standalone JM or 14-product SuBing record
+- **WHEN** a user opens an old standalone JM, 14-product or 16-product SuBing record
 - **THEN** it is labeled retired/historical with its original identity
-- **AND** it is not presented as the current 16-product shared Portfolio
+- **AND** the current 15-product Portfolio keeps its own policy and Run identity

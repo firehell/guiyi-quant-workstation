@@ -170,7 +170,7 @@ guiyi data daily-recovery \
   [--apply --expected-plan-sha256 PLAN_SHA256]
 ```
 
-它不接受 `--symbol/--universe/--since`，品种只取已验证 Runtime binding 的 operational P60；固定构造
+它不接受 `--symbol/--universe/--since`，品种只取已验证 Runtime binding 的 operational 范围。固定构造
 `since=None`、`mode=daily`、`sync_current_day_metadata=false`。默认 dry-run 不初始化 provider client，
 不发 provider 请求，也不写 DB、Canonical、status、projection 或 Redis；返回 canonical target windows，
 每个窗口除 dataset/year/month 和 expected/missing 起止及数量外，还携带完整排序 UTC ISO 时间戳序列的
@@ -306,7 +306,7 @@ warm-up 只读结果的 `scope_diagnostics` 保留整个 frequency scope 的逐�
 W1 的 partial-source-exception 只用于周线既有合同；D1 发生任何部分提交后仍立即停批，不能导入或间接携带
 W1 partial receipt，也不能把部分提交改写成零提交隔离。D1 apply 终态落盘后由独立只读进程在相同冻结
 `as_of` 重做全部已处理单元的分类保持 replan（明确 unattempted 除外）和完整 operational D1 dependency
-audit，并以同一冻结时间、默认窗口及 snapshot token 核对 60 品种 Chart/Comparator 的 owner 与 replay
+audit，并以同一冻结时间、默认窗口及 snapshot token 核对本次冻结范围内品种 Chart/Comparator 的 owner 与 replay
 prefix；最终审计、比较器证据失败、超时或保存失败
 不得抹去已知执行事实，但必须阻止输入可用结论和成功退出。最终结果分别表达盘点完整、普通恢复完成及
 品种×consumer 输入可用性；public D1 matrix 仍保持 `UNOPENED`，不因数据验证自动开放产品能力。
@@ -400,8 +400,8 @@ Newow 默认日线由独立只读解析取得最近完整收盘快照，并显�
 `canonical_updated` 和盘后任务 passed 只说明各自原有阶段，不直接证明牛哇三策略全部可读。
 若当日映射尚未发布，Newow 仅允许验证并显示前一完成日，标记当日待更新；
 其他输入质量或身份冲突继续失败关闭。此机制不引入盘中 RQData 抓取或额外重试。
-盘后主任务终态写入并释放维护锁后，以新只读事务分别验证 operational 60 的 D1 和固定候选
-60 品种的 W1。两个范围都覆盖三策略主图、参考与 5 个已开放辅助面板；D1 按每品种目标日
+盘后主任务终态写入并释放维护锁后，以新只读事务分别验证当前 operational 品种的 D1 和
+Newow 能力合同开放品种的 W1。两个范围都覆盖三策略主图、参考与 5 个已开放辅助面板。D1 按每品种目标日
 Session 截止，W1 按已发布完整周截止。健康路径复用同一行情窗口，先验证消费者；只有阻断失败
 品种才调用 `ContractWarmupPlanner` 生成只读差量提案，不在消费者阶段执行下载或写入。D1/W1
 各使用 600 秒、总计 1200 秒的非抢占协作预算，在产品、分组与报告调用边界检查；底层只读事务仍以数据库
@@ -816,8 +816,10 @@ absent，其他退出码或输出均为 unknown。部分安装失败先逆序停
 不得回滚已启用 Runtime，也不得返回可被误读为“安装未发生”的普通失败；安装器成功退出并报告
 `cleanup=unknown retry_safe=false` 与 `do not retry`，后续只能只读核实清理状态。
 
-V2 研究和运行名单各有 59 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
-PD（钯金）、PT（铂金）与 RS（油菜籽）登记在 `retired_products.txt`，与 active 互斥。
+研究和运行名单各有 51 个品种，分别使用 `active_products.txt` 与 `operational_products.txt`。
+BZ（纯苯）、PB（铅）、PF（短纤）、PL（丙烯）、PR（瓶片）、PX（对二甲苯）、SN（锡）、SS（不锈钢）
+与此前退役品种均登记在 `retired_products.txt`。PP（聚丙烯）继续纳入研究和运行范围。
+现役目录、显式行情与研究请求拒绝退役品种，已有证据保留原身份。
 IC、IM 使用中金所按交易日发布的 Session，日内采集分别按 09:30 和 13:00 起算，
 首个完成分钟端点分别为 09:31 和 13:01。切换采集范围须保留生效前的订阅快照和原始流身份。
 历史 Canonical、Catalog、原始观察和归档凭证按当时范围保留。参考计算等待新范围首份有效凭证，
@@ -880,7 +882,7 @@ Feed 按当日正式订阅快照建立 rank1 `bar_<contract>` 通道。夜盘使
 日切前核实上一交易日清理凭证、原消费者水位及目标交易日 rank1/Session。首分钟使用推送原件和正式完成校验。
 运行日志区分订阅范围、实际接收、完成确认及缺口。
 
-正式分钟日切状态保存在 `~/Library/Application Support/GuiyiQuant/market-day-metadata-preparation-minute.json`，
+正式分钟日切状态保存在 `~/Library/Application Support/GuiyiQuant/market-day-metadata-preparation-minute-51.json`，
 独立于发布树 `.run`，绑定 Catalog 连接、Canonical 根和运行范围。旧来源的状态、快照、计划及回执按原身份留存。
 切换前先核实跨来源的同日未决提交。
 索引保留 status、source/plan hash、receipt 和归档引用；passed/blocked 的完整 snapshot、exact plan 与

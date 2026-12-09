@@ -113,18 +113,21 @@ def build_runtime_health(
 
     from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_minute_requested
 
+    formal = formal_minute_requested()
+    active_scope = frozenset(load_operational_products()) if formal else None
     live_connection = redis_connection
     if redis_connection is not None:
         from app.market_data.composition import canonical_root
 
         live_connection = FormalMarketReadRedis(
-            redis_connection, session.get_bind().url, canonical_root(), formal=formal_minute_requested(),
+            redis_connection, session.get_bind().url, canonical_root(), formal=formal,
         )
     components["live_market"] = _collect_live_market_health(
         live_connection,
         now=current_time,
         configured_enabled=live_enabled,
         freshness_seconds=freshness_seconds,
+        expected_products=active_scope,
     )
     components["after_market"] = _collect_after_market_health(
         session,
@@ -167,7 +170,8 @@ def build_runtime_health(
             overall = RUNTIME_STATUS_DEGRADED
         feed_identity = runtime_identity["services"].get("market-feed")
         if feed_identity is not None:
-            components["market_feed"] = _collect_market_feed_health(live_connection, feed_identity, current_time)
+            components["market_feed"] = _collect_market_feed_health(live_connection, feed_identity, current_time,
+                                                                     expected_products=active_scope)
     components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
     observed_overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
@@ -186,7 +190,7 @@ def build_runtime_health(
     }
 
 
-def _collect_market_feed_health(connection, identity, now):
+def _collect_market_feed_health(connection, identity, now, *, expected_products=None):
     """Project the existing short-lived Feed heartbeat for the verified service."""
     if identity["status"] == "disabled":
         return {"status": "disabled"}
@@ -208,6 +212,10 @@ def _collect_market_feed_health(connection, identity, now):
         "runtime_root", "runtime_commit", "runtime_tag", "runtime_generation",
     )):
         return {"status": "unknown", "error_type": "market_feed_heartbeat_identity_mismatch"}
+    if expected_products is not None:
+        phases = heartbeat.get("phase_by_product")
+        if not isinstance(phases, Mapping) or set(phases) != expected_products:
+            return {"status": "unknown", "error_type": "market_feed_scope_mismatch"}
     if not timedelta(0) <= now - at <= timedelta(seconds=30):
         status, error_type = "degraded", "market_feed_heartbeat_stale"
     elif not available or heartbeat.get("input_failure") is not None:
@@ -437,6 +445,7 @@ def _collect_live_market_health(
     now: datetime,
     configured_enabled: bool,
     freshness_seconds: int,
+    expected_products: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """从短 TTL Redis heartbeat 读取 Live V1 状态；不创建订阅或写 Redis。"""
     empty: dict[str, Any] = {
@@ -510,6 +519,15 @@ def _collect_live_market_health(
             else RUNTIME_STATUS_DISABLED,
             **empty,
             "error_type": "live_heartbeat_invalid" if configured_enabled else None,
+        }
+    from app.market_data.product_retirement import load_retired_products
+
+    if (set(coverage) & load_retired_products()
+            or expected_products is not None and set(coverage) != expected_products):
+        return {
+            **empty,
+            "status": RUNTIME_STATUS_DEGRADED if configured_enabled else RUNTIME_STATUS_DISABLED,
+            "error_type": "live_scope_mismatch" if configured_enabled else None,
         }
     phase_unverified = (
         sum(phase_counts.values()) != operational_count
@@ -697,7 +715,6 @@ def _collect_after_market_health(
 
 
 def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str, Any]:
-    from app.market_data.day_preparation import day_metadata_archive_scopes
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
     from app.runtime_handover import HandoverError
 
@@ -708,10 +725,7 @@ def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str
         receipt = current_retained_receipt(formal_archive_root(), now=now)
         if receipt is None or receipt.trading_day.isoformat() != expected:
             return result
-        scopes = day_metadata_archive_scopes()
-        receipt_products = set(receipt.revisions)
-        allowed_scopes = scopes if receipt.trading_day < now.astimezone(SHANGHAI).date() else scopes[-1:]
-        if not any(receipt_products == set(products) for _, products in allowed_scopes):
+        if set(receipt.revisions) != set(load_operational_products()):
             return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
                     "error_type": "after_market_archive_scope_mismatch"}
     except (OSError, ValueError, HandoverError):
@@ -832,7 +846,23 @@ def _collect_current_after_market_health(
         }
     if "last_interruption" in public:
         base["last_interruption"] = public["last_interruption"]
+    from app.market_data.product_retirement import load_retired_products
+
+    retired = load_retired_products()
+
+    def retired_scope(key: str) -> bool:
+        entry = public.get(key)
+        return isinstance(entry, Mapping) and not retired.isdisjoint(entry.get("products") or ())
+
+    def scope_mismatch() -> dict[str, Any]:
+        return {**base, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
+                "error_type": "after_market_archive_scope_mismatch"}
+
+    if retired_scope("current_run"):
+        return scope_mismatch()
     if expected_day_error:
+        if retired_scope("last_run"):
+            return scope_mismatch()
         if public.get("schema_version") != 5:
             return {"status": RUNTIME_STATUS_DEGRADED, **base}
         return {"status": RUNTIME_STATUS_DEGRADED, **base,
@@ -879,6 +909,8 @@ def _collect_current_after_market_health(
             "current_run": current_run,
             "error_type": "after_market_run_stuck",
         }
+    if retired_scope("last_run"):
+        return scope_mismatch()
     last_run = public["last_run"]
     last_successful_day = public["last_successful_trading_day"]
     if isinstance(last_run, Mapping) and last_run.get("status") == "interrupted":

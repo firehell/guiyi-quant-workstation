@@ -15,6 +15,7 @@ from sqlalchemy.engine import make_url
 
 from app.market_data.observation_stream import ObservationEnvelope, ObservationStream
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_51_DELTA
 from app.runtime_cohort import CohortError, apply_cohort, freeze_cohort, market_source_recovery_direction, validate
 from app.runtime_market_source_handover import (
     old_observation_snapshot,
@@ -110,9 +111,13 @@ def disposable_market():
 
 
 @pytest.mark.isolated_postgresql
-@pytest.mark.parametrize("retired_products", [(), ("pd", "pt", "rs")])
+@pytest.mark.parametrize(("retired_products", "preparation_file"), [
+    (frozenset(), "market-day-metadata-preparation-minute-51.json"),
+    (PRODUCT_RETIREMENT_51_DELTA, "market-day-metadata-preparation-tick-59.json"),
+    (PRODUCT_RETIREMENT_51_DELTA | MARKET_FOUNDATION_RETIRED_PRODUCTS, "market-day-metadata-preparation.json"),
+])
 def test_source_handover_preserves_old_terminals_and_stages_current_products(
-    tmp_path, redis_pair, disposable_market, monkeypatch, retired_products,  # noqa: F811
+    tmp_path, redis_pair, disposable_market, monkeypatch, retired_products, preparation_file,  # noqa: F811
 ):
     from contextlib import contextmanager
 
@@ -170,7 +175,7 @@ def test_source_handover_preserves_old_terminals_and_stages_current_products(
     assert tuple(subscribed) == products
     assert all(windows[product][2:] == (None, ()) for product in retired_products)
     host.directory.mkdir(parents=True)
-    previous = host.directory / "market-day-metadata-preparation.json"
+    previous = host.directory / preparation_file
     with Session(engine) as session:
         previous.write_text(json.dumps({
             "version": VERSION,
@@ -773,7 +778,9 @@ def test_macos_uses_target_redis_socket_and_native_account_watermark(redis_pair,
     checking_old = old_end + timedelta(seconds=3)
     checking_new = new_end + timedelta(seconds=3)
     try:
-        store.execute("scope", model.TqKqTradingScopeV1(activated, products, TRADING_SCOPE_VERSION))
+        store.execute("scope", model.TqKqTradingScopeV1(
+            activated, products, TRADING_SCOPE_VERSION, model.TQ_EXACT_SCOPE_POLICY,
+        ))
         for product in products:
             store.execute("owner:" + product, model.Owner(product, product + "2701", activated, "owner:" + product))
         record(old_end, None)

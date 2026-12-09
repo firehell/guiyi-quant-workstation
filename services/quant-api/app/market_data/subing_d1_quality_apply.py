@@ -23,6 +23,7 @@ from app.market_data.domain import (
     SeriesQuery,
 )
 from app.market_data.market_data_service import MarketDataService
+from app.market_data.product_retirement import ProductRetiredError, assert_products_not_retired
 from app.market_data.source_quality import (
     NonpositiveCloseFact,
     PriceUnavailableFact,
@@ -250,6 +251,10 @@ def _validate_inputs(
         fields = ("symbol", "contract", "month", "operation", "partition_id")
         if any(target.get(field) != item.get(field) for field in fields):
             raise QualityCandidateApplyError("CANDIDATE_SCOPE_INVALID")
+    try:
+        assert_products_not_retired(tuple(target["symbol"] for target in targets))
+    except ProductRetiredError as exc:
+        raise QualityCandidateApplyError(exc.code) from exc
 
 
 def _load_candidate(

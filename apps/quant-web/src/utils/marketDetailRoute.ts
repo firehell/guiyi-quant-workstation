@@ -1,6 +1,7 @@
 import { isRecordingTradingDay, newowRecordingWindow } from './newowRecording.ts'
 import { parseHomeContext } from './newowHomeContext.ts'
 import { MARKET_FREQUENCIES, type MarketFrequency } from '../types/market.ts'
+import { isRetiredProduct } from './retiredProducts.ts'
 import {
   MARKET_DETAIL_VIEWS,
   NEWOW_FREQUENCIES,
@@ -29,6 +30,21 @@ const FREQUENCIES = new Set<MarketFrequency>(MARKET_FREQUENCIES)
 const NEWOW_FREQUENCY_SET = new Set<MarketFrequency>(NEWOW_FREQUENCIES)
 const NEWOW_STRATEGY_SET = new Set<string>(NEWOW_STRATEGIES)
 export function parseMarketDetailRoute(query: Record<string, unknown>): MarketDetailRouteResult {
+  const symbol = normalizeSymbol(query.symbol)
+  if (symbol && isRetiredProduct(symbol)) return invalid('PRODUCT_RETIRED', symbol, null)
+  return parseChartIdentity(query)
+}
+
+/** A retired trade bookmark can locate its exact receipt without activating a market chart. */
+export function retiredTradeArchiveIdentity(query: Record<string, unknown>): MarketDetailIdentity | null {
+  const symbol = normalizeSymbol(query.symbol)
+  if (!symbol || !isRetiredProduct(symbol) || query.view !== 'free' || query.series_kind !== 'contract'
+    || typeof query.ref_trade !== 'string' || !query.ref_trade) return null
+  const route = parseChartIdentity(query)
+  return route.kind === 'valid' && route.identity.focusBarEnd ? route.identity : null
+}
+
+function parseChartIdentity(query: Record<string, unknown>): MarketDetailRouteResult {
   if (query.series_kind === 'continuous') {
     query = { ...query, series_kind: 'actual_dominant' }
     delete query.contract

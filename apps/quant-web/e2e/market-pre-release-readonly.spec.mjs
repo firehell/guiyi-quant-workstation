@@ -7,7 +7,7 @@ const cutoff = '2026-09-14T11:00:00+00:00'
 const strategies = ['trend', 'oscillation', 'main_rise']
 const homeBudgetMs = 10_000
 
-test('real candidate home keeps 60 products across cold, hard reload and SPA tab return', async ({ page }, testInfo) => {
+test('real candidate home keeps 51 products across cold, hard reload and SPA tab return', async ({ page }, testInfo) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const coldStarted = Date.now()
@@ -38,15 +38,15 @@ test('real candidate home keeps 60 products across cold, hard reload and SPA tab
   await page.getByRole('link', { name: '消息' }).click()
   await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('link', { name: '行情总览' }).click()
-  await expect(page.locator('.table-wrap tbody tr')).toHaveCount(60)
-  const search = page.getByRole('combobox', { name: '搜索60品种' })
+  await expect(page.locator('.table-wrap tbody tr')).toHaveCount(51)
+  const search = page.getByRole('combobox', { name: '搜索品种' })
   await search.fill('JM')
   await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()
   await search.press('Enter')
   await expect(page).toHaveURL(/\/market\/chart\?.*symbol=jm/)
   await expect(page.locator('[data-detail-workspace]')).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '搜索60品种' })).toBeVisible()
-  await expect(page.getByRole('listbox', { name: '搜索60品种' })).toHaveCount(0)
+  await expect(page.getByRole('combobox', { name: '搜索品种' })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: '搜索品种' })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('real-home-60.png'), fullPage: true })
   const concurrentStarted = Date.now()
   const concurrent = await Promise.all(Array.from({ length: 2 }, () => page.request.get('/api/v1/market/research/home-overview')))

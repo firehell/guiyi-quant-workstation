@@ -29,6 +29,7 @@ from app.market_data.after_market import (
 from app.market_data.after_market_limits import MAX_PUBLICATIONS, MAX_PUBLICATION_BYTES, MAX_STATUS_BYTES
 from app.market_data.historical_data_manager import UpdateRequest
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import predecessor_59_market_scope
 from app.market_data.session_clock import SHANGHAI
 
 SAFE_FAILURES = {"RQDATA_NOT_READY", "NEXT_TRADING_SESSION_NOT_READY"}
@@ -381,6 +382,7 @@ def run_scheduled(
     current = _local_timestamp(now())
     payload = _read(path)
     outcome = "not_due"
+    products_now = load_operational_products()
     if formal_archive is not None:
         blocker = _formal_archive_blocker(formal_archive.status_path, payload)
         if blocker is not None:
@@ -404,7 +406,10 @@ def run_scheduled(
         if row.get("archive_mode") != ("rqdata_minute" if formal_archive is not None else None):
             outcome = "archive_source_changed"
             continue
-        if tuple(row["products"]) != load_operational_products():
+        if tuple(row["products"]) != products_now:
+            if tuple(row["products"]) == predecessor_59_market_scope(products_now):
+                outcome = "archive_scope_changed"
+                continue
             raise ValueError("LATE_RECOVERY_STATE_INVALID")
         if current.date() != due.date() or current >= due + timedelta(hours=1):
             row.update(state="expired", finished_at=current.isoformat())

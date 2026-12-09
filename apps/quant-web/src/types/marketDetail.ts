@@ -45,6 +45,7 @@ export interface MarketDetailIdentity {
 }
 
 export type MarketDetailRouteErrorCode =
+  | 'PRODUCT_RETIRED'
   | 'DETAIL_VIEW_UNKNOWN'
   | 'DETAIL_SYMBOL_INVALID'
   | 'DETAIL_NEWOW_IDENTITY_INVALID'

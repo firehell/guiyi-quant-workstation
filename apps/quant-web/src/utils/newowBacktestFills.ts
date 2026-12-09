@@ -1,4 +1,5 @@
 import type { BarData, KlineBarWindow, KlineMarker, MarketFrequency } from '../types/market.ts'
+import { isRetiredProduct } from './retiredProducts.ts'
 
 export const newowFillStrategyLabel = { trend: '趋势', oscillation: '震荡', dual_fusion: '双策略', main_rise: '主升浪' } as const
 export type NewowFillStrategy = keyof typeof newowFillStrategyLabel
@@ -37,7 +38,7 @@ const registeredPeriods: ReadonlySet<MarketFrequency> = new Set(['15m', '30m', '
 
 export function isRegisteredNewowBacktest({ product, frequency, strategy }: NewowFillSelection): boolean {
   if (!registeredPeriods.has(frequency) || (strategy !== 'trend' && strategy !== 'oscillation')) return false
-  return registeredProducts.has(product)
+  return !isRetiredProduct(product) && registeredProducts.has(product)
 }
 
 const fillFrequencies: ReadonlySet<string> = new Set(['5m', '15m', '30m', '60m', '1d', '1w'])

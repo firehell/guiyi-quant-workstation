@@ -267,7 +267,9 @@ def test_expanded_scope_fills_both_new_products_and_restarts(model):
     assert expanded.submit(*batches[0], contexts=contexts)
     assert expanded.submit(*batches[1])
     state = PortfolioJournal.restore(store, "expanded").projection()["result"]
-    assert state["policy"]["version"] == "subing_portfolio_one_lot_v2"
+    assert state["policy"]["version"] == "subing_portfolio_one_lot_v3"
+    assert len(state["policy"]["products"]) == 15 and "pr" not in state["policy"]["products"]
+    assert "PR2609" not in state["accounts"]
     assert state["accounts"]["OI2609"]["summary"]["fill_count"] == 1
     assert state["accounts"]["I2609"]["summary"]["fill_count"] == 1
     assert original.projection()["result"]["accounts"] == {}

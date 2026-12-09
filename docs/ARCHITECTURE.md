@@ -228,6 +228,6 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 
 快期仿真执行已退役。交易复盘通过 `TQKQ_HISTORY` 查询已保存的原始成交。
 
-## 苏冰16品种共享 Paper 模型
+## 苏冰 15 品种共享 Paper 模型
 
-`app.subing_portfolio_worker` 从 MDS 取得物理合约与预热输入，消费既有 completed ObservationStream。`PortfolioJournal` 按分钟提交不可变事实与共享账户状态。16 品种共享资金，每品种最多一手；事实中断时保留保护义务，换月需显式处理。历史14品种和单JM账户按原身份重放。工作台的持续模式读取已提交快照，历史模式读取登记回放，本地研究对照可直接导入。详细合同与启动恢复入口见[苏冰共享模型](SUBING_DEVELOPMENT_MODEL.md)。
+`app.subing_portfolio_worker` 从 MDS 取得物理合约与预热输入，消费既有 completed ObservationStream。`PortfolioJournal` 按分钟提交不可变事实与共享账户状态。15 品种共享资金，每品种最多一手。事实中断时保留保护义务，换月需显式处理。工作台持续模式读取已提交快照，历史模式按登记结果的原范围读取，旧 16 品种、14 品种和单 JM 账目保留原身份。详细合同与启动恢复入口见[苏冰共享模型](SUBING_DEVELOPMENT_MODEL.md)。

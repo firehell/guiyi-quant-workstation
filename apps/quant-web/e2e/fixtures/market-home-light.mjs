@@ -46,14 +46,14 @@ export function lightHomeOverview() {
 
 export function lightHomeOverviewWithUnavailablePrice() {
   const overview = lightHomeOverview()
-  const row = overview.items.find((item) => item.symbol === 'rs')
-  if (!row) throw new Error('controlled 60-product fixture must include rs')
+  const row = overview.items.find((item) => item.symbol === 'pp')
+  if (!row) throw new Error('controlled 51-product fixture must include pp')
   const previousPriceChange = Number(row.price_change_1d)
   if (previousPriceChange > 0) overview.summary.price_up_count -= 1
   else if (previousPriceChange < 0) overview.summary.price_down_count -= 1
   else overview.summary.price_flat_count -= 1
-  // RS2609 has a completed target-day close; its prior completed D1 close is zero.
-  row.actual_contract = 'RS2609'
+  // PP2609 has a completed target-day close; its prior completed D1 close is zero.
+  row.actual_contract = 'PP2609'
   row.close = '1234.5'
   row.price_change_1d = null
   overview.summary.price_unavailable_count = 1

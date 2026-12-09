@@ -297,21 +297,24 @@ def test_stable_formal_receipt_survives_release_rotation(tmp_path):
     assert read_archive_receipt(path, now=later) == first
 
 
-def test_formal_reference_waits_for_current_scope_after_rs_retirement():
+def test_formal_reference_waits_for_current_scope_after_product_retirement():
     from types import SimpleNamespace
 
     import pytest
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
 
     products = set(load_operational_products())
+    predecessor = predecessor_59_market_scope(products)
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
-    former = SimpleNamespace(revisions={**current.revisions, "rs": "verified"})
+    former = SimpleNamespace(revisions=dict.fromkeys(predecessor, "verified"))
+    earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
     unexpected = SimpleNamespace(revisions={**current.revisions, "pt": "verified"})
 
     assert _current_scope_receipt(current, products) is current
     assert _current_scope_receipt(former, products) is None
-    assert "rs" in former.revisions
+    assert _current_scope_receipt(earlier, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
 
@@ -323,8 +326,9 @@ def test_formal_reference_waits_for_current_scope_after_ic_im_join():
 
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
 
-    products = set(load_operational_products())
+    products = set(predecessor_59_market_scope(load_operational_products()))
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
     previous = SimpleNamespace(revisions=dict.fromkeys(products - {"ic", "im"}, "verified"))
     partial = SimpleNamespace(revisions=dict.fromkeys(products - {"im"}, "verified"))
@@ -340,9 +344,10 @@ def test_formal_feed_recognizes_cleaned_predecessor_day_after_ic_im_join(tmp_pat
     from app.market_data.composition import build_closed_cleanup_evidence
     from app.market_data.market_archive import retain_archive_status
     from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
 
     root = tmp_path / "archive"
-    products = load_operational_products()
+    products = predecessor_59_market_scope(load_operational_products())
     prior = sorted(set(products) - {"ic", "im"})
     binding = SimpleNamespace(enabled=True, generation=3)
     monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", lambda _: binding)

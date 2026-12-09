@@ -8,6 +8,7 @@ import { formatMarketDecimal } from '@/utils/marketDisplay'
 import { recordingPointLabel } from '@/utils/newowRecording'
 import { createMessageQueryScheduler } from '@/utils/messageQueryScheduler'
 import { homeScrollElement } from '@/utils/marketHomeWorkspace'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const props = defineProps<{ options: ProductOption[]; directoryStatus: 'ready' | 'loading' | 'error'; reloadSequence: number }>()
 const emit = defineEmits<{ openNewow: [event: NewowMessage] }>()
@@ -118,7 +119,7 @@ function readPreviousNewowQuery() {
       <article v-for="row in items" :key="row.id" class="board-event" :class="{selected: row.id === selected?.id}">
         <span class="event-icon" :class="recordingPointLabel(row.event.point) === '建仓' ? 'positive' : recordingPointLabel(row.event.point) === '清仓' ? 'negative' : ''">{{ recordingPointLabel(row.event.point) === '建仓' ? 'B' : recordingPointLabel(row.event.point) === '清仓' ? 'C' : '·' }}</span>
         <button class="event-select" :aria-pressed="row.id === selected?.id" @click="selectedId = row.id"><strong>{{ productName(row.event) }} <small>{{ row.event.contract ?? row.symbol.toUpperCase() }}</small>　{{ recordingPointLabel(row.event.point) }}</strong><small>牛哇 · {{ strategyName(row.event.strategy) }} · {{ periodLabel(row.event.frequency) }} · 参考动作</small></button>
-        <time :datetime="row.event.bar_end">{{ row.event.trading_day }}<br>{{ time(row.event.bar_end).split(' ').at(-1) }}</time><button class="board-link" @click="open(row)">定位图表 ›</button>
+        <time :datetime="row.event.bar_end">{{ row.event.trading_day }}<br>{{ time(row.event.bar_end).split(' ').at(-1) }}</time><button v-if="!isRetiredProduct(row.symbol)" class="board-link" @click="open(row)">定位图表 ›</button><small v-else>品种已退役</small>
       </article>
       <p v-if="!items.length && !messages.loading.value && !messages.error.value" class="board-empty">{{ page.coverage === 'complete' ? '当前查询范围暂无匹配消息' : '当前可读取范围内暂无匹配消息，覆盖不完整' }}</p>
       <p v-if="messages.retentionCapped.value" class="board-notice" role="status">达到本页显示上限，查询范围可能仍有其他记录。</p>
@@ -127,7 +128,7 @@ function readPreviousNewowQuery() {
     <footer>站内只读记录 · 已就绪牛哇策略流的留存参考动作</footer></section>
     <aside class="board-side"><section class="board-panel"><header class="board-panel-head"><h2>动作详情</h2></header><template v-if="selected"><div class="board-body"><strong>{{ productName(selected.event) }} · {{ selected.event.contract ?? '合约未记录' }}</strong><p>{{ strategyName(selected.event.strategy) }} · {{ periodLabel(selected.event.frequency) }} · {{ recordingPointLabel(selected.event.point) }}</p></div>
       <dl class="board-kv"><dt>交易日</dt><dd>{{ selected.event.trading_day }}</dd><dt>Bar 截止</dt><dd>{{ time(selected.event.bar_end) }}</dd><dt>记录时间</dt><dd>{{ time(selected.event.observed_at) }}</dd><dt>参考价格</dt><dd>{{ formatMarketDecimal(selected.event.point.value.reference_price == null ? null : String(selected.event.point.value.reference_price)) }}</dd><dt>动作性质</dt><dd>{{ selected.event.point.value.retrospective ? '回看提示' : '策略参考' }}</dd></dl>
-      <div class="board-body"><button class="board-primary board-full" @click="open(selected)">查看对应 K 线</button></div></template><p v-else class="board-empty">选择记录查看详情</p></section>
+      <div v-if="!isRetiredProduct(selected.symbol)" class="board-body"><button class="board-primary board-full" @click="open(selected)">查看对应 K 线</button></div></template><p v-else class="board-empty">选择记录查看详情</p></section>
       <section class="board-panel"><header class="board-panel-head"><h2>来源状态</h2></header><dl class="board-kv"><dt>来源</dt><dd>牛哇已存参考动作</dd><dt>查询起止</dt><dd>{{ query.startDay }} 至 {{ query.endDay }}</dd><dt>快照截止</dt><dd>{{ validRange && page ? time(page.snapshot.cutoff) : '—' }}</dd></dl></section>
     </aside>
   </div>

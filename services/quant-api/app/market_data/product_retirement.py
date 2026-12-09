@@ -7,14 +7,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.core.env import PROJECT_ROOT
-
-
-_RETIRED_PATH = PROJECT_ROOT / "data/universe/retired_products.txt"
-_EXPECTED_RETIRED_COUNT = 10
+_RETIRED_PATH = Path(__file__).resolve().parents[4] / "data/universe/retired_products.txt"
+_EXPECTED_RETIRED_COUNT = 18
 MARKET_FOUNDATION_RETIRED_PRODUCTS = frozenset({"pd", "pt", "rs"})
 RS_RETIREMENT_SCOPE_DELTA = frozenset({"rs"})
 INDEX_FUTURES_SCOPE_ADDITIONS = frozenset({"ic", "im"})
+PRODUCT_RETIREMENT_51_DELTA = frozenset({"bz", "pb", "pf", "pl", "pr", "px", "sn", "ss"})
+
+
+def predecessor_59_market_scope(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[str, ...]:
+    """Exact predecessor of the 51-product Market scope, for retained proofs."""
+    return tuple(sorted(set(products) | PRODUCT_RETIREMENT_51_DELTA))
 
 
 class ProductRetiredError(ValueError):

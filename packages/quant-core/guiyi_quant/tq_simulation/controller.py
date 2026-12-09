@@ -12,6 +12,20 @@ from .journal import Journal, digest
 from .gateway import SubmissionNotSent, decimal, quantity, instant_ns
 
 TERMINAL = {"FILLED", "CANCELLED", "REJECTED"}
+SCOPE_HANDOFF_PENDING = "TQ_SCOPE_HANDOFF_PENDING"
+
+
+def scope_handoff_pending(state, products):
+    from ..htdy_account_execution.scope import trading_scope
+    from ..trading_universe import TRADING_SCOPE_VERSION
+
+    if state is None:
+        return False
+    scope = trading_scope(state)
+    return tuple(p.product for p in state.products) != products or (
+        scope is not None
+        and (scope.products != products or scope.scope_version != TRADING_SCOPE_VERSION)
+    )
 
 
 class Controller:
@@ -57,6 +71,8 @@ class Controller:
     def bootstrap(self, snapshot, at):
         if self.store is not None:
             return
+        if self.journal.has_account_history():
+            raise ValueError("TQ_ACCOUNT_JOURNAL_MISSING")
         if snapshot["positions"] or any(
             o["state"] not in TERMINAL for o in snapshot["orders"]
         ):
@@ -72,10 +88,15 @@ class Controller:
     def apply_trading_scope(self, at):
         from ..trading_universe import TRADING_PRODUCTS, TRADING_SCOPE_VERSION
         from ..htdy_account_execution.scope import trading_scope
-        if self.store is None or trading_scope(self.store.current()) is not None:
+        if self.store is None:
             return
-        cmd = m.TqKqTradingScopeV1(max(at, self.store.current().clock),
-            tuple(p.upper() for p in TRADING_PRODUCTS), TRADING_SCOPE_VERSION)
+        state = self.store.current()
+        products = tuple(p.upper() for p in TRADING_PRODUCTS)
+        if scope_handoff_pending(state, products):
+            raise ValueError(SCOPE_HANDOFF_PENDING)
+        if trading_scope(state) is not None:
+            return
+        cmd = m.TqKqTradingScopeV1(max(at, state.clock), products, TRADING_SCOPE_VERSION, m.TQ_EXACT_SCOPE_POLICY)
         self.store.execute("tq-scope:" + TRADING_SCOPE_VERSION, cmd)
 
     def manual_orders(self):
@@ -343,6 +364,8 @@ class Controller:
             raise ValueError("TQ_ACCOUNT_RECONCILIATION_REQUIRED")
 
     def tick(self, inputs, at, *, opening_allowed, stopping=False):
+        if scope_handoff_pending(self.store.current(), self.products):
+            raise ValueError(SCOPE_HANDOFF_PENDING)
         cmd = m.TqKqTick(at, tuple(inputs), opening_allowed, stopping=stopping)
         started = monotonic_ns()
         tx = self.store.execute("tq-tick:" + command_digest(cmd), cmd)
@@ -425,6 +448,8 @@ class Controller:
         lock_started = monotonic_ns()
         timing["before_lock_us"] = (lock_started - started) // 1000
         with self.store.dispatch_guard() as state:
+            if scope_handoff_pending(state, self.products):
+                raise ValueError(SCOPE_HANDOFF_PENDING)
             locked = monotonic_ns()
             timing["lock_wait_us"] = (locked - lock_started) // 1000
             at = self.clock()

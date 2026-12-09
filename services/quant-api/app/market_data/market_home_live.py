@@ -92,6 +92,7 @@ class MarketHomeLiveService:
         self._phase_resolver = phase_resolver
         self._live_store = live_store
         self._products = tuple(normalize_symbol(item) for item in operational_products)
+        self._product_set = frozenset(self._products)
 
     def snapshot(
         self,
@@ -144,7 +145,7 @@ class MarketHomeLiveService:
                 if authority_day not in subscription_cache:
                     try:
                         subscription_cache[authority_day] = (
-                            self._live_store.subscriptions(authority_day) or {}
+                            self._current_subscriptions(authority_day)
                         )
                     except Exception:  # noqa: BLE001 - historical fallback remains available
                         subscription_cache[authority_day] = {}
@@ -212,7 +213,7 @@ class MarketHomeLiveService:
             )
         ):
             try:
-                mapping = self._live_store.subscriptions(authority_day) or {}
+                mapping = self._current_subscriptions(authority_day)
             except Exception:  # noqa: BLE001 - historical fallback remains available
                 mapping = {}
             candidate = mapping.get(normalized) if hasattr(mapping, "get") else None
@@ -231,6 +232,10 @@ class MarketHomeLiveService:
             now=observed_at,
             previous=previous,
         )
+
+    def _current_subscriptions(self, trading_day: date) -> dict:
+        mapping = self._live_store.subscriptions(trading_day)
+        return mapping if isinstance(mapping, dict) and set(mapping) == self._product_set else {}
 
     def _item(
         self,

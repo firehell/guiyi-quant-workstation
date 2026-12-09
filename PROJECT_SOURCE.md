@@ -10,6 +10,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## Market Web
 
+- 研究和运行名单各含 51 品种。市场搜索、行情区间、自选与现役策略入口排除退役品种，旧书签显示退役状态。历史查询按原策略、行情或账户记录身份保留。见[品种退役合同](openspec/specs/product-retirement/spec.md)。
 - Market 页面为 `/market` 与 `/market/chart`；苏冰共享 Paper 工作台为 `/research/subing-decision`。
 - Web 隐藏主连入口，仅保留真实主力及已有指定合约。旧 `series_kind=continuous` 链接在请求前迁移为真实主力，保留品种、视图与合法周期，清除旧合约及记录定位，替换地址并提示；旧显示偏好只迁移序列。不匹配当前序列的统计不展示。底层 continuous API、行情与内部研究能力保留。
 - Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 牛哇 Reference 动作记录；浏览器不按品种请求、不重算指标或策略。人工点击品种或参考动作 后进入 `/market/chart` 复核。
@@ -31,7 +32,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 展示七个策略身份。牛哇、火天大有及苏冰共六个目录身份为 `ACTIVE`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 16 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 展示七个策略身份。牛哇、火天大有及苏冰共六个目录身份为 `ACTIVE`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示 15 品种共享 Paper 组合能力及历史回放登记，16 品种原账本按原身份保留。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -53,11 +54,11 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 苏冰独立量化与 L.M.S 研究
 
-苏冰量化的现役模型为 16 品种共享资金 Paper。工作台从 `/api/v1/subing-portfolio/status` 和 `/history` 读取持续观察与历史结果。新苏冰 V1/V2、焦煤日线、环境—需求及 LMS-inspired V1 已退出产品面，历史材料保留。L.M.S 作者计划和 Near405 继续独立研究。
+新范围使用 15 品种共享资金 Paper，旧 16 品种 run、持仓和退出义务沿用各自的原始身份。工作台从 `/api/v1/subing-portfolio/status` 和 `/history` 读取持续观察与历史结果。新苏冰 V1/V2、焦煤日线、环境—需求及 LMS-inspired V1 已退出产品面，历史材料保留。L.M.S 作者计划和 Near405 继续独立研究。
 
 ## Newow 与参考交易
 
-牛哇记录支持矩阵为 operational 60 品种 × 六周期（5m/15m/30m/60m/1d/1w）× 四策略（趋势、震荡、主升浪、独立双策略），共1440个支持组合。支持能力不自动创建、启用或扩展已保存Scope；实际持续记录范围、当前配置和自然验收只看 `STATUS.md` 及运行读回。历史资产由完成的 Canonical 重算；持续观察的四分钟周期来自实际捕获的 completed Live，日周来自 completed Canonical。动作、Hint与逐Bar状态独立保存，历史预热不算实际观察，不创建账户事实或发送通知。
+牛哇当前页面范围见下文能力合同。已保存参考记录按生成时的范围与身份保留，实际持续记录范围、配置和自然验收以 `STATUS.md` 及运行读回为准。历史资产由完成的 Canonical 重算。持续观察的四个分钟周期来自实际捕获的 completed Live，日周来自 completed Canonical。动作、Hint 与逐 Bar 状态独立保存。
 
 - 本节冻结允许实现的稳定产品合同，不声明 Newow 三策略 × 六周期、ReferenceTrade 或新 Workspace 已发布、已部署或通过生产验收。
 - 公共 `ReferenceTrading` canonical 已冻结两种不可混淆的记录口径：`historical_replay` 是可从固定 Canonical 输入和版本重建的研究投影；`forward_observation` 只记录明确启用后实际观察的 completed 输入，默认 FLAT 起点。统一域提供纯 contracts/reducer、checkpoint、历史 plan/build/resume/rebuild、前向 capture/recovery、仓储及 HTTP/Web 查询。worker 与消费者切换受显式启用约束；代码存在不代表生产 migration/bootstrap 或 Runtime 已启用，阶段事实只见 `STATUS.md`；详见 `openspec/specs/reference-trading/spec.md`。
@@ -77,14 +78,14 @@ Newow 提供显式历史快照入口：当前数据缺失时可主动选择已�
 ### 分阶段开放边界
 
 分钟 Newow 产品周期为 `5m/15m/30m/60m`，使用同物理合约 Canonical 1m 独立聚合。
-正式开放以capability的品种、周期与section为边界；v35六周期页面使用当前已发布completed Canonical截止，
+正式开放以 capability 的品种、周期与 section 为边界。v36 页面使用当前已发布 completed Canonical 截止，
 显式历史as_of仍受快照身份校验，旧v31/v32固定截止证据保持原身份；页面明确来源与时间。
 持续记录不由历史验收或源码发布自动启用，现场配置与验收见 `STATUS.md`。
 1m仅承担行情事实和聚合输入，Newow的1m页面与策略产品后续单独版本处理；保留通用Market的1m能力。
 RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当前开放与验收状态见 `STATUS.md`。
 
 十八组合为当前代码支持面，不表示所有品种、窗口与面板均通过生产数据或Runtime验收。
-日线、日周、60m和短分钟为历史分阶段交付顺序；当前支持范围以v35能力合同为准。
+日线、日周、60m 和短分钟为历史分阶段交付顺序。当前支持范围以 v36 能力合同为准。
 同周期主图、主动作/状态、选定副图和ReferenceTrade按各自输入独立验收；依赖未开放周期的
 完整综合解释继续明确不可用。`decision_v2`及路径仍只接受1d/1w/60m，不将短分钟替换成60m。
 旧链接、偏好和API必须与能力合同一致；不改变HTDY/SuBing/Free、通用分钟链路或正式运行配置。
@@ -94,9 +95,9 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 新版综合评分、公式、参考价格和推送不随日周恢复或 60m 开放自动变更。
 
 实际分阶段开放由 `GET /api/v1/market/newow/product-capabilities` 作为 Web 与 typed API 的共同 authority；
-当前 `newow_product_capabilities_v35` 使用 `daily_weekly_intraday_current`，对operational 60品种
-声明趋势、震荡、主升浪及独立双策略的六周期支持；页面使用当前completed Canonical截止。
-旧v31/v32历史截止、v33与v34候选wire保持冻结；不把旧合同限制用于当前v35，也不改写历史证据。
+当前 `newow_product_capabilities_v36` 使用 `daily_weekly_intraday_current`，D1 支持现役 51 品种，
+W1 与四个分钟周期使用各自已核验的 49 品种名单。IC、IM 的 Newow 周线和分钟周期仍待核验。
+旧 v31/v32 历史截止、v33 与 v34 候选及 v35 发布合同按各自原身份保存。
 1m仅作为聚合输入。完整 `explanation` section仍显式未开放；独立 `decision_v2` 与分析入口
 按各自合同读取已完成输入，不能据此声称所有解释面板均已开放。
 当前发布身份、配置和自然运行验收仍只看 `STATUS.md` 与真实 evidence。
@@ -143,4 +144,4 @@ RQData -> staging + hard validation -> Canonical Parquet
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 
-苏冰唯一现役模型为16品种共享资金 Paper 组合，持续观察与历史回放是同一组合的两种视图。旧独立JM及14品种启动入口退役，原账本和历史研究身份保留；Paper 与 SimNow 账户独立且 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。
+苏冰新范围为 15 品种共享资金 Paper 组合。旧独立 JM、14 品种和 16 品种账本与研究结果按原身份留存。Paper 与 SimNow 使用独立账户，现役 Paper 的 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。

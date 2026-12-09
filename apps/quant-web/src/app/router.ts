@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 import { lastWorkstationChart } from '@/utils/workstationRoutes'
 import { formalOperationsUrl } from '@/utils/formalOperations'
-import { retiredMarketChartQuery } from '@/utils/marketDetailRoute'
+import { retiredMarketChartQuery, retiredTradeArchiveIdentity } from '@/utils/marketDetailRoute'
 
 /** 应用路由表：Market 工作台；meta.title 供导航使用 */
 const routes: RouteRecordRaw[] = [
@@ -61,7 +61,7 @@ export const router = createRouter({
 })
 
 router.beforeEach(to => {
-  if (to.name === 'market-chart') {
+  if (to.name === 'market-chart' && !retiredTradeArchiveIdentity(to.query)) {
     const query = retiredMarketChartQuery(to.query)
     if (JSON.stringify(query) !== JSON.stringify(to.query)) return { name: to.name, query, hash: to.hash, replace: true }
   }

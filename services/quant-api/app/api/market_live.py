@@ -42,6 +42,7 @@ from app.market_data.market_read_service import (
     MarketRetainedTail,
 )
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.redis_connections import get_async_redis_connection
 from redis.asyncio import Redis as AsyncRedis
 from app.schemas.market import MarketProgressResponse, MarketReadStateResponse
@@ -86,7 +87,14 @@ def _request_reader(request: Request, session: Session) -> AbstractContextManage
     return runtime.open_reader() if runtime is not None else nullcontext(build_market_read_service(session))
 
 
-@router.get("/state", response_model=MarketReadStateResponse)
+def require_market_product(symbol: str) -> None:
+    try:
+        assert_not_retired(symbol)
+    except ProductRetiredError as exc:
+        raise HTTPException(status_code=410, detail={"code": exc.code}) from None
+
+
+@router.get("/state", response_model=MarketReadStateResponse, dependencies=[Depends(require_market_product)])
 def market_state(
     request: Request,
     series_kind: str = Query(...),
@@ -105,7 +113,7 @@ def market_state(
     return _state_response(state)
 
 
-@router.get("/chart-progress", response_model=MarketProgressResponse)
+@router.get("/chart-progress", response_model=MarketProgressResponse, dependencies=[Depends(require_market_product)])
 def market_chart_progress(
     request: Request,
     series_kind: str = Query(...),
@@ -134,6 +142,9 @@ async def market_websocket(websocket: WebSocket) -> None:
             websocket.query_params.get("contract"),
         )
         after = _after(websocket.query_params.get("after"))
+    except ProductRetiredError as exc:
+        await websocket.close(code=1008, reason=exc.code)
+        return
     except ContractError:
         await websocket.close(code=1008, reason="MARKET_DATA_CONTRACT_INVALID")
         return
@@ -556,13 +567,15 @@ def _identity(
     frequency: str,
     contract: str | None,
 ) -> SeriesPageQuery:
-    return SeriesPageQuery(
+    identity = SeriesPageQuery(
         series_kind=cast(SeriesKind, series_kind),
         symbol=symbol,
         contract=contract,
         frequency=cast(BarFrequency, frequency),
         limit=1,
     )
+    assert_not_retired(identity.symbol)
+    return identity
 
 
 def _state_response(state: MarketReadState) -> MarketReadStateResponse:

@@ -3,6 +3,7 @@
 from decimal import Decimal
 from ..htdy_account_execution.reducer import local_occupancy
 from .journal import digest
+from .controller import SCOPE_HANDOFF_PENDING
 from ..htdy_account_execution.tq_types import TQ_RISK_VERSION, TQ_EXECUTION_VERSION
 from ..htdy_account_execution import model as m
 
@@ -103,7 +104,19 @@ def projection(
     out["trading_scope"] = scope_status(state, now) if state else {"status": "NOT_APPLIED", "version": None}
     if scope and not fresh:
         out["trading_scope"]["native_readback_verified"] = False
-        out["trading_scope"]["status"] = "FLATTEN_PENDING"
+        out["trading_scope"]["status"] = (
+            "NATIVE_READBACK_PENDING" if scope.policy_version == m.TQ_EXACT_SCOPE_POLICY else "FLATTEN_PENDING"
+        )
+    if state and code == SCOPE_HANDOFF_PENDING:
+        out["trading_scope"]["status"] = "SCOPE_HANDOFF_PENDING"
+        out["positions"] = [
+            {
+                "id": "tq-position:" + p.contract, "product": p.product, "contract": p.contract,
+                "side": "LONG" if p.quantity > 0 else "SHORT", "quantity": abs(p.quantity),
+                "status": "UNVERIFIED", "as_of": state.readback.at.isoformat(),
+            }
+            for p in state.positions
+        ]
     if scope:
         blocked.intersection_update(scope.products)
     products = set(scope.products) if scope else ({p.product for p in state.products} if state else set())

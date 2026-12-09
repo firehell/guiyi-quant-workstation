@@ -84,11 +84,15 @@ def test_formal_minute_build_does_not_initialize_provider(monkeypatch, tmp_path,
     assert live._recovery_guard_enabled is (recovery_enabled == "1")
     assert feed._recovery_guard_enabled is False
     for call in calls:
-        assert call["state_path"].name == "market-day-metadata-preparation-tick-59.json"
+        from app.market_data.product_retirement import predecessor_59_market_scope
+
+        assert call["state_path"].name == "market-day-metadata-preparation-minute-51.json"
         assert call["products"] == load_operational_products()
-        path, prior_scope = call["previous_scopes"][-1]
-        assert path.name == "market-day-metadata-preparation-tick-57.json"
-        assert prior_scope == set(call["products"]) - {"ic", "im"}
+        prior = {path.name: scope for path, scope in call["previous_scopes"]}
+        expected = predecessor_59_market_scope(call["products"])
+        assert prior["market-day-metadata-preparation-tick-59.json"] == expected
+        assert prior["market-day-metadata-preparation-minute.json"] == expected
+        assert prior["market-day-metadata-preparation-tick-57.json"] == set(expected) - {"ic", "im"}
 
 
 def test_metadata_synchronizer_uses_existing_composition_boundary(

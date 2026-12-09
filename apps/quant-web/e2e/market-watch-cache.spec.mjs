@@ -52,6 +52,78 @@ const shellNav = (page, name) => page.getByRole('navigation', { name: '工作站
 const homeSocketIndexes = page => page.evaluate(() => window.__marketDetailSockets.flatMap((socket, index) =>
   socket.url.includes('/research/home-live/ws') && !socket.closed ? [index] : []))
 
+test('retired products stay out of search, saved favorites and the active chart', async ({ page }) => {
+  await mockWatch(page)
+  await page.route('**/api/v1/subing-portfolio/status', route =>
+    route.fulfill({ json: { status: 'NOT_STARTED', products: [], account: {}, auto_order: false } }))
+  const retired = ['bz', 'pb', 'pf', 'pl', 'pr', 'px', 'sn', 'ss']
+  await page.addInitScript(symbols => {
+    localStorage.setItem('guiyi.workstation.desk.v1.favorites', JSON.stringify([...symbols, 'jm']))
+    localStorage.setItem('guiyi.workstation.watchlist.v1', JSON.stringify([
+      { product: 'pr', contract: 'PR2701', name: '瓶片' }, { product: 'jm', contract: 'JM2601', name: '焦煤' },
+    ]))
+    localStorage.setItem('guiyi.workstation.chart.v1', JSON.stringify({
+      view: 'free', symbol: 'pr', series_kind: 'actual_dominant', frequency: '60m',
+    }))
+  }, retired)
+  const directory = [...products, { product: 'pp', product_name: '聚丙烯', exchange: 'DCE', sector: 'chemical' },
+    ...retired.map(product => ({ product, product_name: product, exchange: 'TEST', sector: 'chemical' }))]
+  await page.route('**/api/v1/market/product-directory', route => route.fulfill({ json: { items: directory } }))
+  await page.goto('/market')
+  const search = page.getByRole('combobox', { name: '搜索品种' })
+  for (const product of retired) {
+    await search.fill(product)
+    await expect(page.getByText('没有匹配品种')).toBeVisible()
+  }
+  await search.fill('pp')
+  await expect(page.getByRole('option', { name: /聚丙烯.*PP/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: '★ 自选 1' })).toBeVisible()
+
+  const retiredRequests = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/api/') && (url.pathname.split('/').includes('pr') ||
+      url.searchParams.get('symbol') === 'pr' || url.searchParams.get('product') === 'pr')) retiredRequests.push(url.pathname)
+  })
+  await page.goto('/market/chart?view=free&symbol=pr&series_kind=actual_dominant&frequency=60m')
+  await expect(page.getByRole('heading', { name: '品种已退役' })).toBeVisible()
+  expect(retiredRequests).toEqual([])
+  await page.goto('/market/chart')
+  await expect(page).toHaveURL(/symbol=jm/)
+  await page.getByRole('button', { name: '合约列表' }).click()
+  await page.getByRole('button', { name: '重点关注', exact: true }).click()
+  await expect(page.getByRole('row').filter({ hasText: 'JM2601' })).toBeVisible()
+  await expect(page.getByRole('row').filter({ hasText: 'PR2701' })).toHaveCount(0)
+})
+
+test('an explicit retired trade archive bookmark shows the receipt without price reads', async ({ page }) => {
+  await mockWatch(page)
+  await page.route('**/api/v1/subing-portfolio/status', route =>
+    route.fulfill({ json: { status: 'NOT_STARTED', products: [], account: {}, auto_order: false } }))
+  const barEnd = '2026-12-08T07:00:00Z'
+  const marketRequests = []
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.pathname.startsWith('/api/v1/market/') &&
+      (url.pathname.split('/').includes('pr') || url.searchParams.get('symbol') === 'pr')) marketRequests.push(url.pathname)
+  })
+  await page.route('**/api/v1/reference-trading/newow/trade-endpoint?**', route => route.fulfill({ json: {
+    product: 'pr', frequency: '60m', contract: 'PR2701', bar_end: barEnd, trading_day: '2026-12-08',
+    trade_id: 'archive-trade', action_id: 'archive-action', leg: 'entry', reference_price: '6000.00',
+    segment_id: 'archive-segment', revision_id: 'archive-revision', seq: 7, source_bar_sha256: 'a'.repeat(64),
+  } }))
+  const query = new URLSearchParams({ view: 'free', symbol: 'pr', series_kind: 'contract', contract: 'PR2701',
+    frequency: '60m', focus_bar_end: barEnd, ref_trade: 'archive-trade', ref_stream: 'archive-stream',
+    ref_leg: 'entry', ref_through: '2026-12-08', ref_cutoff: barEnd, ref_snapshot: 'archive-snapshot',
+    ref_day: '2026-12-08' })
+  await page.goto('/market/chart?' + query)
+  await expect(page.getByRole('heading', { name: '品种已退役' })).toBeVisible()
+  await expect(page.getByLabel('参考交易原始端点')).toContainText('历史归档 · 建仓参考价 6000.00')
+  await page.getByText('归档证据', { exact: true }).click()
+  await expect(page.getByText(/archive-action.*archive-revision/)).toBeVisible()
+  expect(marketRequests).toEqual([])
+})
+
 function storedDailyRows(page, expireSymbol) {
   return page.evaluate(async (expire) => {
     const name = (await indexedDB.databases()).find(database => database.name?.startsWith('guiyi-home:'))?.name

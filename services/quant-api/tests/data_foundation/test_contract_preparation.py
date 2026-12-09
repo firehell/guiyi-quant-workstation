@@ -404,12 +404,28 @@ def test_reviewed_ledger_binding_survives_only_exact_formal_scope_extension(tmp_
     root = tmp_path / "canonical"
     old_scope = ("rb", "pg")
     new_scope = (*old_scope, "ic", "im")
-    previous = preparation_binding_id(database, root, old_scope, formal_tick=True)
+    previous = preparation_binding_id(database, root, old_scope, formal_minute=True)
     monkeypatch.setattr(retention, "RETAINED_BINDING_ID", previous)
-    assert preparation_binding_id(database, root, new_scope, formal_tick=True) == previous
-    assert preparation_binding_id(database, root, (*new_scope, "jm"), formal_tick=True) != previous
-    assert preparation_binding_id(database, tmp_path / "other", new_scope, formal_tick=True) != previous
-    assert preparation_binding_id(database, root, new_scope, formal_tick=False) != previous
+    assert preparation_binding_id(database, root, new_scope, formal_minute=True) == previous
+    assert preparation_binding_id(database, root, (*new_scope, "jm"), formal_minute=True) != previous
+    assert preparation_binding_id(database, tmp_path / "other", new_scope, formal_minute=True) != previous
+    assert preparation_binding_id(database, root, new_scope, formal_minute=False) != previous
+
+
+@pytest.mark.parametrize("formal_minute", [False, True])
+def test_preparation_ledger_keeps_predecessor_binding_after_retirement(tmp_path, formal_minute):
+    from sqlalchemy.engine import make_url
+
+    from app.market_data.contract_preparation_runtime import preparation_binding_id
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
+
+    database = make_url("postgresql+psycopg://market@127.0.0.1:5545/guiyi_test")
+    products = load_operational_products()
+    predecessor = predecessor_59_market_scope(products)
+    assert preparation_binding_id(database, tmp_path, products, formal_minute=formal_minute) == (
+        preparation_binding_id(database, tmp_path, predecessor, formal_minute=formal_minute)
+    )
 
 
 def test_explicit_formal_handoff_rejects_missing_config_and_ledger(tmp_path, monkeypatch):
@@ -418,7 +434,7 @@ def test_explicit_formal_handoff_rejects_missing_config_and_ledger(tmp_path, mon
 
     monkeypatch.setattr(runtime, "contract_preparation_state_path", lambda: tmp_path / "state.json")
     with pytest.raises(ValueError, match="CONTRACT_PREPARATION_HANDOFF_UNPROVEN"):
-        runtime.verify_live_preparation_handoff(PROJECT_ROOT, formal_tick=True)
+        runtime.verify_live_preparation_handoff(PROJECT_ROOT, formal_minute=True)
     assert runtime.verify_live_preparation_handoff(PROJECT_ROOT) is None
 
 

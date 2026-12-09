@@ -48,6 +48,24 @@ def runner(path, current, ready=lambda day: False, manager=None, **kw):
     )
 
 
+def test_pending_predecessor_scope_is_retained_without_accessing_provider(tmp_path, monkeypatch):
+    from app.market_data import late_provider_recovery as late
+    from app.market_data.product_retirement import predecessor_59_market_scope
+
+    predecessor = predecessor_59_market_scope(PRODUCTS)
+    path = tmp_path / "late.json"
+    with monkeypatch.context() as historical:
+        historical.setattr(late, "load_operational_products", lambda: predecessor)
+        schedule_failure(
+            path, AfterMarketResult("failed", DAY, 2, "RQDATA_NOT_READY"), predecessor,
+            datetime(2026, 9, 30, 18, 5, tzinfo=SHANGHAI),
+        )
+    original = path.read_bytes()
+    result = runner(path, clock(2), ready=lambda _: pytest.fail("predecessor scope queried provider"))
+    assert result["status"] == "archive_scope_changed"
+    assert path.read_bytes() == original
+
+
 @pytest.fixture
 def formal_late(tmp_path, monkeypatch):
     from app.market_data import late_provider_recovery as late

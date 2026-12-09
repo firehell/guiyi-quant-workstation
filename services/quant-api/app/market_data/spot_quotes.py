@@ -18,16 +18,16 @@ _SOURCE = "https://www.100ppi.com/sf/"
 _CACHE = runtime_directory() / "market-sunsirs-spot-quotes.json"
 _SYMBOLS = {
     "铜": "cu", "螺纹钢": "rb", "锌": "zn", "铝": "al", "黄金": "au",
-    "燃料油": "fu", "天然橡胶": "ru", "铅": "pb", "白银": "ag",
-    "石油沥青": "bu", "热轧卷板": "hc", "镍": "ni", "锡": "sn", "纸浆": "sp",
-    "不锈钢": "ss", "丁二烯橡胶": "br", "PTA": "ta", "白糖": "sr",
+    "燃料油": "fu", "天然橡胶": "ru", "白银": "ag",
+    "石油沥青": "bu", "热轧卷板": "hc", "镍": "ni", "纸浆": "sp",
+    "PTA": "ta", "白糖": "sr",
     "棉花": "cf", "菜籽油": "oi", "菜籽油OI": "oi", "玻璃": "fg", "菜籽粕": "rm", "硅铁": "sf",
     "锰硅": "sm", "甲醇MA": "ma", "棉纱": "cy", "尿素": "ur", "纯碱": "sa",
-    "涤纶短纤": "pf", "PX": "px", "烧碱": "sh", "瓶片": "pr", "丙烯": "pl",
+    "烧碱": "sh",
     "棕榈油": "p", "聚氯乙烯": "v", "聚乙烯": "l", "豆一": "a", "豆粕": "m",
     "豆油": "y", "玉米": "c", "焦炭": "j", "焦煤": "jm", "铁矿石": "i",
     "鸡蛋": "jd", "聚丙烯": "pp", "乙二醇": "eg", "苯乙烯": "eb",
-    "液化石油气": "pg", "生猪": "lh", "纯苯": "bz", "工业硅": "si",
+    "液化石油气": "pg", "生猪": "lh", "工业硅": "si",
     "碳酸锂": "lc", "多晶硅": "ps",
 }
 _UNITS = {"au": "元/克", "ag": "元/千克", "fg": "元/平方米", "jd": "元/公斤",
@@ -123,6 +123,9 @@ def _save(path: Path, snapshot: dict) -> None:
 
 
 def daily_spot_quotes() -> dict:
+    from app.market_data.operational_universe import load_active_products
+
+    active = set(load_active_products())
     _CACHE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _CACHE.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -137,6 +140,7 @@ def daily_spot_quotes() -> dict:
                 raise ValueError("MARKET_SPOT_QUOTE_CACHE_INVALID")
         except (FileNotFoundError, ValueError):
             snapshot = {"attempted_on": None, "quotes": {}}
+        snapshot["quotes"] = {symbol: quote for symbol, quote in snapshot["quotes"].items() if symbol in active}
         if snapshot["attempted_on"] == today.isoformat():
             return snapshot["quotes"]
 
@@ -149,7 +153,7 @@ def daily_spot_quotes() -> dict:
             logging.getLogger(__name__).warning("MARKET_SPOT_QUOTE_REFRESH_FAILED")
             return snapshot["quotes"]
         for symbol, quote in latest.items():
-            if quote["date"] >= snapshot["quotes"].get(symbol, {}).get("date", ""):
+            if symbol in active and quote["date"] >= snapshot["quotes"].get(symbol, {}).get("date", ""):
                 snapshot["quotes"][symbol] = quote
         _save(_CACHE, snapshot)
         return snapshot["quotes"]

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import SubingTradeComparison from './SubingTradeComparison.vue'
 import SubingReplayChart from './SubingReplayChart.vue'
 import { label } from './labels'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const props = defineProps<{ mode: 'status' | 'history' }>()
 const names: Record<string, string> = {
@@ -17,19 +18,31 @@ const states: Record<string, string> = {
   WARMING_UP: '正在准备模型', WAITING_MARKET_METADATA: '等待交易日历或主力合约',
   WAITING_OBSERVATIONS: '等待完整行情原件', WAITING_EXECUTION_FACTS: '等待当日执行事实',
   BLOCKED: '启动或运行受阻',
+  SCOPE_HANDOFF_PENDING: '等待范围交接',
   HISTORICAL_RESULT: '历史回放 · 窗口结果', OPEN: '持仓', PENDING: '待执行', COMPLETED: '空仓',
 }
 type Row = Record<string, any>
+type ProductRow = Row & { code: string; name: string; accounts?: Row[] }
 const snapshot = ref<Row | null>(null)
 const selected = ref('jm')
 const loading = ref(false)
 const error = ref(false)
 const tab = ref('decisions')
-const rows = computed(() => Object.entries(names).map(([code, name]) => ({
-  code, name, ...snapshot.value?.products?.find((row: Row) => row.product === code),
-})))
-const current = computed(() => rows.value.find(row => row.code === selected.value)!)
-const accounts = computed<Row[]>(() => current.value.accounts ?? [])
+const activeProducts = Object.keys(names).filter(code => !isRetiredProduct(code))
+const historical = computed(() => props.mode === 'history' && snapshot.value?.status === 'HISTORICAL_RESULT')
+const handoffPending = computed(() => props.mode === 'status' && snapshot.value?.status === 'SCOPE_HANDOFF_PENDING')
+const rows = computed<ProductRow[]>(() => {
+  const projected = (snapshot.value?.products ?? []) as Row[]
+  const products = historical.value ? projected.map(row => String(row.product)) : activeProducts
+  return products.map(code => ({
+    code, name: names[code] ?? code.toUpperCase(), ...projected.find(row => row.product === code),
+  }))
+})
+watch(rows, list => {
+  if (!list.some(row => row.code === selected.value)) selected.value = list[0]?.code ?? ''
+})
+const current = computed(() => rows.value.find(row => row.code === selected.value))
+const accounts = computed<Row[]>(() => current.value?.accounts ?? [])
 const account = computed(() => accounts.value[0])
 const combined = computed(() => snapshot.value?.account)
 const dayNet = computed(() => snapshot.value?.day_net)
@@ -117,12 +130,12 @@ watch(() => props.mode, (mode, _, onCleanup) => {
 <template>
   <div class="portfolio">
     <header class="heading">
-      <h1>苏冰决策 <small>16品种共享模型账户</small></h1>
+      <h1>苏冰决策 <small>{{ rows.length }} 品种{{ historical ? '历史回放' : handoffPending ? '共享模型交接' : '共享模型账户' }}</small></h1>
     <p v-if="mode === 'status'">事实来源 · 苏冰独立 Paper 模型账本</p>
       <button type="button" :disabled="loading" @click="refresh(snapshot?.index)">刷新</button>
     </header>
-    <p class="model-context">{{ mode === 'status' ? '持续观察' : '历史回放' }} · 同一16品种共享资金与风险模型 · 自动下单关闭</p>
-    <p v-if="snapshot?.run_id" class="model-context">{{ mode === 'status' ? '持续运行' : '历史结果' }}身份：{{ snapshot.run_id }}</p>
+    <p class="model-context">{{ mode === 'status' ? '持续观察' : '历史回放' }} · 共享资金与风险模型 · 自动下单关闭</p>
+    <p v-if="snapshot?.run_id" class="model-context">{{ historical ? '历史结果' : handoffPending ? '交接前账户' : '持续运行' }}身份：{{ snapshot.run_id }}</p>
     <p v-if="mode === 'status' && snapshot?.predecessor" class="model-context">
       苏冰已封存运行 {{ snapshot.predecessor.run_id }} · {{ stamp(snapshot.predecessor.observed_at) }}
       · 组合权益 {{ money(snapshot.predecessor.equity) }} · 封存段净损益 {{ money(snapshot.predecessor.net) }}
@@ -157,7 +170,7 @@ watch(() => props.mode, (mode, _, onCleanup) => {
     </div>
     <div class="workspace">
       <aside class="panel products" aria-label="品种列表">
-        <h2>品种 <small>16 个</small></h2>
+        <h2>品种 <small>{{ rows.length }} 个</small></h2>
         <button v-for="row in rows" :key="row.code" type="button" :aria-pressed="row.code === selected" @click="selected = row.code">
           <b>{{ row.name }}</b><small>{{ row.code.toUpperCase() }}</small>
           <span>{{ rowStatus(row) }}</span>
@@ -166,7 +179,7 @@ watch(() => props.mode, (mode, _, onCleanup) => {
       <div class="detail">
         <section class="panel">
           <header class="decision">
-            <h2>当前决策 <small>{{ current.name }} {{ account?.contract ?? selected.toUpperCase() }}</small></h2>
+            <h2>当前决策 <small>{{ current?.name }} {{ account?.contract ?? selected.toUpperCase() }}</small></h2>
             <span>主需求 <b>{{ decision?.demand ? label(decision.demand) : '—' }}</b></span>
             <span>下一等待条件 <b>{{ decision?.next_wait ? label(decision.next_wait) : '—' }}</b></span>
             <span>持仓 <b>{{ account?.summary?.open_quantity ?? '—' }}</b> · 未决 <b>{{ account?.pending ? label(account.pending.kind) : '—' }}</b></span>

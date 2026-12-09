@@ -21,6 +21,7 @@ from app.db.url import normalize_database_url
 from app.market_data.catalog import MarketCatalog
 from app.market_data.composition import build_database_coverage_source
 from app.market_data.domain import BarFrequency, DatasetKey, DatasetKind
+from app.market_data.product_retirement import assert_products_not_retired
 from app.market_data.subing_d1_quality_candidates import (
     CandidatePreparationError,
     build_candidate_manifest,
@@ -53,6 +54,7 @@ def main() -> int:
 
     plan = _read_json(args.plan)
     validate_apply_binding(plan, args.expected_plan_sha256)
+    assert_products_not_retired(tuple(item["symbol"] for item in plan["targets"]))
     verify_plan_input_files(plan, {
         "d1-17-source-diagnosis.json": args.diagnosis,
         "d1-17-source-evidence-refresh.json": args.evidence_refresh,

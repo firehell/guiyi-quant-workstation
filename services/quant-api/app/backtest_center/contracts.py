@@ -11,7 +11,7 @@ from app.services.strategy_center.catalog import CATALOG
 
 from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
-from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, index_combination_admitted, supported_history_window
+from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, index_combination_admitted, require_backtest_product, supported_history_window
 from .native_strategy import strategy_for
 from .plus_costs import uses_minimum_size
 
@@ -218,6 +218,10 @@ def eligibility() -> list[dict]:
 
 
 def admission_code(config: RunConfig) -> str | None:
+    try:
+        require_backtest_product(config.product)
+    except BacktestError as exc:
+        return exc.code
     if config.strategy_id in REASONS:
         return REASONS[config.strategy_id]
     if config.contract_selection == "dominant":

@@ -158,10 +158,10 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
 
     assert response.status_code == 200
     assert response.json() == {
-        "schema_version": "newow_product_capabilities_v35",
+        "schema_version": "newow_product_capabilities_v36",
         "release_stage": "daily_weekly_intraday_current",
         "open_frequencies": ["5m", "15m", "30m", "60m", "1d", "1w"],
-        "intraday_products": sorted("rb hc i j jm ma ur ta sh v sa au ag sf sm cj jd ap c lh m rm pk sr cf oi p y lc ps fg a b bz eb ec eg l pd pf pg pl pr pt px rs si sc ao ru bu cu ni pb sn al zn fu ss pp".split()),
+        "intraday_products": sorted("rb hc i j jm ma ur ta sh v sa au ag sf sm cj jd ap c lh m rm pk sr cf oi p y lc ps fg a b eb ec eg l pg si sc ao ru bu cu ni al zn fu pp".split()),
         "intraday_as_of": None,
         "latest_completed_frequencies": ["1d", "1w", "60m", "5m", "15m", "30m"],
         "strategy_frequencies": {
@@ -171,10 +171,10 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
             "dual": ["5m", "15m", "30m", "60m", "1d", "1w"],
         },
         "weekly_products": [
-            "a", "ag", "al", "ao", "ap", "au", "b", "bu", "bz", "c", "cf", "cj", "cu",
+            "a", "ag", "al", "ao", "ap", "au", "b", "bu", "c", "cf", "cj", "cu",
             "eb", "ec", "eg", "fg", "fu", "hc", "i", "j", "jd", "jm", "l", "lc",
-            "lh", "m", "ma", "ni", "oi", "p", "pb", "pd", "pf", "pg", "pk", "pl", "pp", "pr", "ps", "pt", "px", "rb",
-            "rm", "rs", "ru", "sa", "sc", "sf", "sh", "si", "sm", "sn", "sr", "ss", "ta", "ur", "v", "y", "zn",
+            "lh", "m", "ma", "ni", "oi", "p", "pg", "pk", "pp", "ps", "rb",
+            "rm", "ru", "sa", "sc", "sf", "sh", "si", "sm", "sr", "ta", "ur", "v", "y", "zn",
         ],
         "deferred_frequencies": [],
         "open_sections": ["chart", "auxiliary", "reference", "comparator"],
@@ -187,6 +187,35 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
     }
 
 
+def test_newow_active_read_routes_reject_each_retired_product_before_data(monkeypatch):
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_51_DELTA
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Retired product reached the market data reader")
+
+    monkeypatch.setattr(market_newow, "_build_product_service", forbidden)
+    monkeypatch.setattr(market_newow, "_build_snapshot_inputs", forbidden)
+    monkeypatch.setattr(market_newow, "build_market_data_service", forbidden)
+    app.dependency_overrides[get_db] = object
+    try:
+        with TestClient(app) as client:
+            for product in sorted(PRODUCT_RETIREMENT_51_DELTA):
+                for route, params in (
+                    ("strategy-detail", {"frequency": "5m", "strategy": "trend"}),
+                    ("historical-chart", {"frequency": "5m", "strategy": "trend"}),
+                    ("historical-snapshot", {"frequency": "1d", "strategy": "trend"}),
+                    ("daily-snapshot", {"frequency": "1d", "strategy": "trend"}),
+                    ("weekly-snapshot", {"frequency": "1w", "strategy": "trend"}),
+                    ("experiments", {"frequency": "15m", "kind": "osc-test"}),
+                    ("ai-analysis", {"as_of": "2026-10-23T07:00:00Z"}),
+                ):
+                    response = client.get(f"/api/v1/market/newow/{route}", params={"product": product.upper(), **params})
+                    assert response.status_code == 409, (product, route, response.json())
+                    assert response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
+    finally:
+        app.dependency_overrides.pop(get_db)
+
+
 def test_formal_sr_weekly_scope_uses_v2_and_keeps_other_one_closed():
     require_open_weekly_product("sr")
     assert candidate_input_quality_policy(
@@ -197,60 +226,19 @@ def test_formal_sr_weekly_scope_uses_v2_and_keeps_other_one_closed():
             require_open_weekly_product(product)
 
 
-def test_formal_rs_weekly_scope_uses_v2_and_keeps_other_one_closed():
-    require_open_weekly_product("rs")
+@pytest.mark.parametrize("product", ["bz", "pf", "pl", "pr", "px", "rs"])
+def test_retired_product_is_closed_and_its_archived_weekly_policy_stays_v2(product):
+    with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
+        require_open_weekly_product(product)
     assert candidate_input_quality_policy(
-        "rs", ProductFrequency.WEEKLY, candidate_weekly=False
+        product, ProductFrequency.WEEKLY, candidate_weekly=False
     ) is InputQualityPolicy.WEEKLY_V2
-    for product in ("zz",):
-        with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
-            require_open_weekly_product(product)
 
 
 def test_formal_pk_weekly_scope_uses_v2_and_keeps_other_one_closed():
     require_open_weekly_product("pk")
     assert candidate_input_quality_policy(
         "pk", ProductFrequency.WEEKLY, candidate_weekly=False
-    ) is InputQualityPolicy.WEEKLY_V2
-    for product in ("zz",):
-        with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
-            require_open_weekly_product(product)
-
-
-def test_formal_pf_weekly_scope_uses_v2_and_keeps_other_one_closed():
-    require_open_weekly_product("pf")
-    assert candidate_input_quality_policy(
-        "pf", ProductFrequency.WEEKLY, candidate_weekly=False
-    ) is InputQualityPolicy.WEEKLY_V2
-    for product in ("zz",):
-        with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
-            require_open_weekly_product(product)
-
-
-def test_formal_pl_weekly_scope_uses_v2_and_keeps_other_one_closed():
-    require_open_weekly_product("pl")
-    assert candidate_input_quality_policy(
-        "pl", ProductFrequency.WEEKLY, candidate_weekly=False
-    ) is InputQualityPolicy.WEEKLY_V2
-    for product in ("zz",):
-        with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
-            require_open_weekly_product(product)
-
-
-def test_formal_pr_weekly_scope_uses_v2_and_keeps_other_one_closed():
-    require_open_weekly_product("pr")
-    assert candidate_input_quality_policy(
-        "pr", ProductFrequency.WEEKLY, candidate_weekly=False
-    ) is InputQualityPolicy.WEEKLY_V2
-    for product in ("zz",):
-        with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
-            require_open_weekly_product(product)
-
-
-def test_formal_px_weekly_scope_uses_v2_and_keeps_other_one_closed():
-    require_open_weekly_product("px")
-    assert candidate_input_quality_policy(
-        "px", ProductFrequency.WEEKLY, candidate_weekly=False
     ) is InputQualityPolicy.WEEKLY_V2
     for product in ("zz",):
         with pytest.raises(ValueError, match="NEWOW_PRODUCT_FREQUENCY_NOT_OPEN"):
@@ -310,7 +298,7 @@ def test_daily_snapshot_endpoint_returns_exact_verified_cutoff_and_pending_day(m
     }
 
 
-@pytest.mark.parametrize("product", ["rs", "rb", "pl", "pf"])
+@pytest.mark.parametrize("product", ["rb", "pp", "pg", "pk"])
 def test_daily_snapshot_uses_formal_quality_policy(product, monkeypatch):
     now = datetime(2026, 9, 24, 7, 0, 0, 1, tzinfo=UTC)
     selected = []
