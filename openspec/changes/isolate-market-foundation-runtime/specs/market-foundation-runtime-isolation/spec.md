@@ -57,6 +57,15 @@ A component release MUST identify its exact code, lock and artifacts. Formal ser
 - **WHEN** a restart or handoff intersects a contract-preparation unit with a reserved budget and an uncertain publication
 - **THEN** preserve its durable attempt, budget, lease evidence and readback-required state; verify the authoritative historical outcome before any retry. Stream tail continuity alone cannot clear the unit.
 
+#### Scenario: Transfer the sixteen reviewed historical unknowns
+
+- **GIVEN** the existing preparation binding and the exact sixteen reviewed reservations, with identity, frequency, full attempt history and reservation counts verified against their approved digests
+- **WHEN** the old writer is fenced and the target uses the same retention and retry protection
+- **THEN** the handoff may carry those records forward in their original `READBACK_REQUIRED` state, without authorizing a provider call or historical publication
+- **AND** the target refuses preparation if a reviewed reservation disappears or changes, preserves any still-available budget rows for the reviewed days, and continues blocking repeat or advanced requests in each existing source family
+- **AND** a new reserved unknown or any in-flight attempt still blocks the handoff. Missing aggregate budget rows predating the review remain absent, and all retained reservation counters are carried as recorded.
+
+
 #### Scenario: Post-close Market and Plus results differ
 
 - **WHEN** the formal post-close path finishes with an archive success and a Plus failure, or with an unavailable archive

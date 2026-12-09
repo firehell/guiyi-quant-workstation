@@ -220,6 +220,9 @@ def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False):
             for k, v in previous.services.items()
         },
     )
+    check_preparation = getattr(host, "check_preparation_handoff", None)
+    if callable(check_preparation):
+        check_preparation(new)
     now = host.now()
     result = {
         "schema_version": 1,

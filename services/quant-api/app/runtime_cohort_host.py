@@ -388,7 +388,16 @@ class CohortHost(FaultRecoveryHost):
         except Exception:
             raise CohortError("COHORT_REFERENCE_BACKLOG_UNPROVEN") from None
 
+    @staticmethod
+    def check_preparation_handoff(target):
+        live = target.services.get("live")
+        if live and live.enabled and uses_market_environment(Path(live.root), "live"):
+            from app.market_data.contract_preparation_runtime import verify_live_preparation_handoff
+
+            verify_live_preparation_handoff(Path(live.root))
+
     def check_plan(self, plan):
+        self.check_preparation_handoff(registry(plan["new"]))
         self.check_reference_receiving_intent(plan)
         self.check_schema_compatibility(plan)
         assert_no_unknown_deployment(cohort_plan_sha256=plan["plan_sha256"])
@@ -696,10 +705,7 @@ class CohortHost(FaultRecoveryHost):
             stack.enter_context(self.after_market_guard())
             stack.enter_context(self.maintenance_guard())
             stack.enter_context(self.owner_guards(registry(plan["old"])))
-            live = registry(plan["new"]).services.get("live")
-            if live and live.enabled and uses_market_environment(Path(live.root), "live"):
-                from app.market_data.contract_preparation_runtime import preparation_handoff_digest
-                preparation_handoff_digest()
+            self.check_preparation_handoff(registry(plan["new"]))
             yield
 
     def stop_old(self, plan, proof):
@@ -1007,6 +1013,7 @@ class CohortHost(FaultRecoveryHost):
         return write_bindings(self.check_commit(plan), expected_sha256=plan["registry_sha256"])
 
     def check_commit(self, plan):
+        self.check_preparation_handoff(registry(plan["new"]))
         self.check_schema_compatibility(plan)
         old, new = registry(plan["old"]), registry(plan["new"])
         require(

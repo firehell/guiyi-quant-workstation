@@ -975,6 +975,7 @@ Feed 在闭市启动也只使用当前 Calendar 证明的交易日；先证明�
 同源周期等待不消耗attempt，不反向阻断原任务唯一一次一小时后provider未就绪重试；partial、未知提交、
 身份/质量异常与进程中断均保留READBACK_REQUIRED，不以新key、重启或重复需求绕过。
 READY依赖漂移只触发重新读回，不自动重跑已不明的生产写入。稳定状态与不可变终态归档跨发布保留。
+本次正式交接仅允许原账本中精确复核的 16 个历史保留单元随新 Market 进程迁移。实际原件、预算和状态保持，同合约同源周期仍受依赖门禁。候选保护不符、记录缺失或有名单外未决保留时拒绝交接。
 
 闭市启动恢复仍以既有 `MarketPhaseResolver.completed_observation_trading_day` 的最新已开始Session owner为准；
 不使用CLOSED的自然日展示字段。仅当已完成历史截止严格早于该owner交易日时准备当前合约；

@@ -673,6 +673,7 @@ def test_candidate_source_roots_reject_cross_checkout_imports(tmp_path):
         path.parent.mkdir(parents=True)
         path.write_text("")
     value = {
+        "service": "api",
         "source_roots": {
             "app": str(app),
             "core": str(core),

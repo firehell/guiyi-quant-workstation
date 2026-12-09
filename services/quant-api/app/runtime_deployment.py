@@ -715,9 +715,12 @@ def apply_plan(payload):
         Path(live_candidate["root"]), "live",
     )
     if check_preparation:
-        from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+        from app.market_data.contract_preparation_runtime import (
+            loaded_live_uses_formal_tick, verify_live_preparation_handoff,
+        )
         try:
-            preparation_handoff_digest()
+            formal_tick = loaded_live_uses_formal_tick(registry.services["live"])
+            verify_live_preparation_handoff(Path(live_candidate["root"]), formal_tick=formal_tick)
         except ValueError as exc:
             raise DeploymentError(str(exc)) from None
     from app.services.deployment_identity import deployment_identity_health
@@ -741,7 +744,7 @@ def apply_plan(payload):
             if latest is None or latest != registry or latest.services[service] != expected:
                 raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
             if service == "live" and check_preparation:
-                preparation_handoff_digest()
+                verify_live_preparation_handoff(Path(live_candidate["root"]), formal_tick=formal_tick)
             next_binding = backend.candidates[service] if service in CONTINUOUS else proposed
             registry = BindingRegistry(1, {**registry.services, service: next_binding})
             write_bindings(registry, expected_sha256=current)
