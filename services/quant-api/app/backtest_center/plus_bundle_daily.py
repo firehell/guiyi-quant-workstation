@@ -47,43 +47,10 @@ def _targets(manager, archive_root: Path, day: date, now: datetime) -> dict[str,
 
 
 
-def _prove_api_store(api) -> Path:
-    """Bind to the default store used by the V2 Tick cohort."""
-    from app.private_settings import literal_settings, read_private_settings_content
-    from app.runtime_handover import runtime_directory
-    from app.runtime_identity import launchd_environments, read_command, read_launchd_service, verify_loaded_service
-
-    root, home, directory = Path(api.root), Path.home(), runtime_directory()
-    code = "PLUS_BUNDLE_STORE_UNPROVEN"
-    try:
-        output = read_launchd_service(api.label, root=root)
-        if output is None:
-            raise BacktestError(code)
-        verify_loaded_service(output, root=root, commit=api.commit, working_directory=home)
-        environments = launchd_environments(output)
-        declared = {env["GUIYI_RUNTIME_ENV"] for env in environments if "GUIYI_RUNTIME_ENV" in env}
-        if declared != {str(directory / "market-tick.env")}:
-            raise BacktestError(code)
-        if not any(env.get("GUIYI_RUNTIME_TAG") == api.tag
-                   and env.get("GUIYI_RUNTIME_GENERATION") == str(api.generation) for env in environments):
-            raise BacktestError(code)
-        paths = (directory / "market-tick.env", root / ".env")
-        contents = (read_private_settings_content(path) for path in paths if os.path.lexists(path))
-        settings = tuple(literal_settings(raw) for raw in contents)
-        if (not settings or any(
-                env.get("HOME", str(home)) != str(home)
-                or env.get("GUIYI_RUNTIME_DIR", str(directory)) != str(directory)
-                or "GUIYI_BACKTEST_STORE" in env for env in (*settings, *environments))
-                or read_command(["/bin/launchctl", "getenv", "GUIYI_BACKTEST_STORE"], root=root)):
-            raise BacktestError(code)
-    except (OSError, RuntimeError, ValueError):
-        raise BacktestError(code) from None
-    return (home / ".local/state/guiyi/backtest-center/research.sqlite3").resolve()
-
-
 def _profile(*, apply: bool) -> tuple[Settings, str]:
     from app.api.workstation_settings import PLUS, PROFILE, profile
     from app.runtime_bindings import resolve_service_binding
+    from app.runtime_deployment import _formal_backtest_path
     from app.runtime_handover import runtime_directory
 
     path = runtime_directory() / PROFILE
@@ -104,8 +71,11 @@ def _profile(*, apply: bool) -> tuple[Settings, str]:
         if not all((installed / name).is_file() and (installed / name).read_bytes() == (local / name).read_bytes()
                    for name in PLUS_BUNDLE_PEER_FILES):
             raise BacktestError("PLUS_BUNDLE_API_LOCK_UNAVAILABLE")
-        store = _prove_api_store(api)
-        if settings.path.resolve() != store:
+        try:
+            store = _formal_backtest_path(api, for_bundle_update=True)
+        except (OSError, ValueError, RuntimeError):
+            raise BacktestError("PLUS_BUNDLE_STORE_UNPROVEN") from None
+        if store is None or settings.path.resolve() != store.resolve():
             raise BacktestError("PLUS_BUNDLE_STORE_UNPROVEN")
     return Settings(
         Path(store), Path(values["GUIYI_BACKTEST_PLUS_PYTHON"]), Path(values["GUIYI_BACKTEST_PLUS_BUNDLE"]),
