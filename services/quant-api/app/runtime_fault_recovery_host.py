@@ -296,7 +296,9 @@ class FaultRecoveryHost:
                     "GUIYI_OBSERVATION_STREAM_ENABLED": "1",
                 }.items()
             )
-            and env.get("GUIYI_RUNTIME_ENV") in (None, str(self.directory / "market-tick.env")),
+            and env.get("GUIYI_RUNTIME_ENV") in (
+                None, str(self.directory / "market-tick.env"), str(self.directory / "market-minute.env"),
+            ),
             "FAULT_RECOVERY_PLIST_IDENTITY_INVALID",
         )
         if binding.service in CALENDARS:

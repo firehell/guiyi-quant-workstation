@@ -9,6 +9,7 @@ from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
@@ -42,12 +43,16 @@ from app.market_data.product_retirement import (
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import private_dependency_settings, read_only_dependency_environment
 from app.reference_trading.recovery_campaign import digest
+from app.runtime_bindings import authorized_program_arguments
 from app.runtime_cohort import continuous_services, market_source_recovery_direction, registry, require, validate
 from app.runtime_cohort_errors import CohortError
 from app.runtime_cohort_host import CohortHost
 from app.runtime_deployment import owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
-from app.runtime_identity import SUBING_PAPER_LABEL, RuntimeIdentityError, command_result, read_command, read_launchd_service
+from app.runtime_identity import (
+    SUBING_PAPER_LABEL, RuntimeIdentityError, command_result, launchd_arguments,
+    launchd_environments, read_command, read_launchd_service, verify_loaded_service,
+)
 from app.runtime_market_account_readback import tq_watermark
 from app.runtime_market_macos import _TQ_LABEL, _paper, _paper_identity, _private, _tq
 from app.runtime_market_source_handover import (
@@ -64,7 +69,14 @@ from guiyi_quant.trading_universe import TRADING_PRODUCTS
 
 
 _REDIS_SETTING = re.compile(rb"^\s*(?:export )?REDIS_URL=")
+_MARKET_SOURCE_MARKER = b"# guiyi-market-source:"
+_TICK_MARKER = b"# guiyi-market-source: rqdata_tick"
 _MINUTE_MARKER = b"# guiyi-market-source: rqdata_minute"
+_SOURCE_OWNERS = ("market-feed", "live", "after-market")
+_CONTROLLER_DEPENDENCIES = (
+    "DATABASE_URL", "GUIYI_CANONICAL_DATA_ROOT", "GUIYI_LIVE_RECOVERY_ENABLED",
+    "POSTGRES_PASSWORD", "REDIS_PASSWORD", "REDIS_URL",
+)
 _RETIRED_TICK_GENERATION = "rqdata-tick:"
 _ACCOUNTS = {"tqkq": (_TQ_LABEL, "tqkq-simulation"), "subing": (SUBING_PAPER_LABEL, "subing-paper")}
 
@@ -128,24 +140,23 @@ def _private_configuration(path):
     return content, read_only_dependency_environment(settings)
 
 
+def _source_markers(raw):
+    return tuple(line for line in raw.splitlines() if line.lstrip().startswith(_MARKET_SOURCE_MARKER))
+
+
+def _unchanged_settings(raw):
+    return [line for line in raw.splitlines()
+            if not _REDIS_SETTING.match(line) and line not in {_MINUTE_MARKER, _TICK_MARKER}]
+
+
 def _market_config_pair(old_path, target_path):
     old, old_settings = _private_configuration(old_path)
     target, target_settings = _private_configuration(target_path)
-    # The stopped predecessor profile is preserved byte-for-byte for audit.
-    # Its source marker is the only legacy setting allowed to differ.
-    old_marker = b"# guiyi-market-source: rqdata_tick"
-
-    def unchanged(raw):
-        return [line for line in raw.splitlines()
-                if not _REDIS_SETTING.match(line) and line not in {_MINUTE_MARKER, old_marker}]
-
     require(
-        unchanged(old) == unchanged(target)
+        _unchanged_settings(old) == _unchanged_settings(target)
         and b"\r" not in target and b"\0" not in target and target.endswith(b"\n")
-        and _MINUTE_MARKER not in old.splitlines()
-        and old.splitlines().count(old_marker) == 1
-        and old_marker not in target.splitlines()
-        and target.splitlines().count(_MINUTE_MARKER) == 1
+        and _source_markers(old) == (_TICK_MARKER,)
+        and _source_markers(target) == (_MINUTE_MARKER,)
         and all(settings.get("REDIS_URL") for settings in (old_settings, target_settings))
         and old_settings["REDIS_URL"] != target_settings["REDIS_URL"],
         "MARKET_SOURCE_CONFIG_TRANSITION_INVALID",
@@ -243,8 +254,94 @@ class MarketCohortHost(CohortHost):
     def target_config(self):
         return self.directory / "market-minute.env"
 
+    @property
+    def legacy_source_config(self):
+        return self.directory / "market-tick.env"
+
     def _configs(self):
-        return _market_config_pair(self.project_config, self.target_config)
+        return _market_config_pair(self.legacy_source_config, self.target_config)
+
+    def _prove_legacy_source_config(self, bindings):
+        code = "MARKET_SOURCE_LEGACY_BINDINGS_UNPROVEN"
+        require(bindings is not None and set(_SOURCE_OWNERS) <= bindings.services.keys(), code)
+        profile = str(self.legacy_source_config)
+        try:
+            for name in _SOURCE_OWNERS:
+                binding = bindings.services[name]
+                require(binding.enabled, code)
+                payload = plistlib.loads(self.bytes(self.path(binding)))
+                self.verify_plist(binding, payload)
+                require(payload["EnvironmentVariables"].get("GUIYI_RUNTIME_ENV") == profile, code)
+                root = Path(binding.root)
+                output = read_launchd_service(binding.label, root=root)
+                require(output is not None, code)
+                idle = name == "after-market"
+                verify_loaded_service(output, root=root, commit=binding.commit, allow_idle=idle, require_idle=idle)
+                require(launchd_arguments(output) == authorized_program_arguments(binding, self.home), code)
+                environments = launchd_environments(output)
+                require(
+                    [env["GUIYI_RUNTIME_ENV"] for env in environments if "GUIYI_RUNTIME_ENV" in env] == [profile]
+                    and any(env.get("GUIYI_RUNTIME_ENV") == profile
+                            and env.get("GUIYI_PROJECT_ROOT") == binding.root
+                            and env.get("GUIYI_RUNTIME_COMMIT") == binding.commit
+                            and env.get("GUIYI_RUNTIME_TAG") == binding.tag
+                            and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
+                            for env in environments),
+                    code,
+                )
+        except (OSError, KeyError, ValueError, RuntimeIdentityError, plistlib.InvalidFileException):
+            raise CohortError(code) from None
+        raw, settings, _, _ = self._configs()
+        project, _ = _private_configuration(self.project_config)
+        require(_source_markers(project) in ((), (_TICK_MARKER,))
+                and _unchanged_settings(project) == _unchanged_settings(raw),
+                "MARKET_SOURCE_PROJECT_CONFIG_TRANSITION_INVALID")
+        return raw, settings
+
+    @staticmethod
+    def _controller_environment(settings, *, source):
+        env = {key: settings.get(key) for key in _CONTROLLER_DEPENDENCIES}
+        return {**env, "GUIYI_MARKET_SOURCE": source, "GUIYI_RUNTIME_HANDOVER_ENABLED": "1",
+                "GUIYI_OBSERVATION_STREAM_ENABLED": "1"}
+
+    @staticmethod
+    def _set_controller_environment(env):
+        for key, value in env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def configure_controller(self):
+        _, settings = self._prove_legacy_source_config(self.bindings())
+        self._set_controller_environment(self._controller_environment(settings, source="rqdata_tick"))
+
+    @contextmanager
+    def forward_controller(self, settings):
+        env = self._controller_environment(settings, source="rqdata_minute")
+        original = {key: os.getenv(key) for key in env}
+        try:
+            self._set_controller_environment(env)
+            yield
+        finally:
+            self._set_controller_environment(original)
+
+    def protected(self, old, **kwargs):
+        protected = super().protected(old, **kwargs)
+        path = self.legacy_source_config
+        if os.path.lexists(path):
+            protected["files"][str(path)] = sha256(_private(path)).hexdigest()
+        return protected
+
+    def _stopped_config_preimages(self, plan):
+        old, _, proposed, settings = self._configs()
+        before = _private(self.project_config)
+        files = plan["protected"]["files"]
+        require(sha256(old).hexdigest() == files.get(str(self.legacy_source_config))
+                and sha256(before).hexdigest() == files.get(str(self.project_config))
+                and sha256(proposed).hexdigest() == self._target_config_sha,
+                "MARKET_SOURCE_CONFIG_DRIFT")
+        return before, proposed, settings
 
     @contextmanager
     def _catalog_session(self, settings):
@@ -403,7 +500,9 @@ class MarketCohortHost(CohortHost):
     def freeze_market_source_handover(self, old_registry, new_registry, window):
         from app.redis_connections import get_redis_connection
 
+        old_raw, settings = self._prove_legacy_source_config(old_registry)
         old_config, old_settings, target_config, target_settings = self._configs()
+        require((old_config, old_settings) == (old_raw, settings), "MARKET_SOURCE_CONFIG_DRIFT")
         self.check_controller_catalog(old_settings)
         candidate = Path(new_registry.services["api"].root)
         source_products = _bound_operational_products(old_registry)
@@ -593,10 +692,7 @@ class MarketCohortHost(CohortHost):
 
     def stage_market_source(self, plan, proof, retained):
         self._assert_stopped(plan)
-        original, _, target_config, target = self._configs()
-        require(sha256(original).hexdigest() == plan["protected"]["files"][str(self.project_config)]
-                and sha256(target_config).hexdigest() == self._target_config_sha,
-                "MARKET_SOURCE_CONFIG_DRIFT")
+        _, _, target = self._stopped_config_preimages(plan)
         args = self._target_arguments(plan, target)
         sessions = {product: self._old_windows[product][2:] for product in args["subscriptions"]}
         sessions_sha = _target_sessions_digest(sessions)
@@ -609,14 +705,11 @@ class MarketCohortHost(CohortHost):
 
     def install(self, plan, attempt):
         self._assert_stopped(plan)
-        before, _, target, settings = self._configs()
-        require(sha256(before).hexdigest() == plan["protected"]["files"][str(self.project_config)]
-                and sha256(target).hexdigest() == self._target_config_sha,
-                "MARKET_SOURCE_CONFIG_DRIFT")
+        before, target, settings = self._stopped_config_preimages(plan)
         warmup = self._prewarm_staged(plan, settings)
         result = super().install(plan, attempt)
         self._assert_stopped(plan)
-        require(_private(self.project_config) == before and _private(self.target_config) == target,
+        require(self._stopped_config_preimages(plan)[:2] == (before, target),
                 "MARKET_SOURCE_CONFIG_DRIFT")
         self._replace_plist(self.project_config, target)
         require(_private(self.project_config) == target, "MARKET_SOURCE_CONFIG_ACTIVATION_UNKNOWN")
@@ -646,6 +739,8 @@ class MarketCohortHost(CohortHost):
             command = service_python_command(root, "market-feed", "app.runtime_cohort", "warmup", *args)
         env = {**os.environ, **settings, "GUIYI_MARKET_SOURCE": "rqdata_minute",
                "GUIYI_PROJECT_ROOT": candidate.root, "GUIYI_RUNTIME_COMMIT": candidate.commit,
+               "GUIYI_RUNTIME_TAG": candidate.tag, "GUIYI_RUNTIME_GENERATION": str(candidate.generation),
+               "GUIYI_OBSERVATION_STREAM_ENABLED": "1", "GUIYI_RUNTIME_HANDOVER_ENABLED": "1",
                "PYTHONDONTWRITEBYTECODE": "1"}
         result = subprocess.run(
             command,
@@ -667,6 +762,7 @@ class MarketCohortHost(CohortHost):
         active, target = _private_configuration(self.project_config)
         require(sha256(active).hexdigest() == staged["config_sha256"] and active == _private(self.target_config),
                 "MARKET_SOURCE_CONFIG_DRIFT")
+        self.assert_protected(plan)
         self._verify_stopped_namespaces(plan, retained, staged, target)
         candidate = Path(registry(plan["new"]).services["api"].root)
         require(_candidate_market_component(candidate) == self._market_component,
@@ -710,7 +806,12 @@ class MarketCohortHost(CohortHost):
                 pass
         staged = effects.get("market_source_stage")
         active = _private(self.project_config)
-        old_sha = plan["protected"]["files"][str(self.project_config)]
+        files = plan["protected"]["files"]
+        legacy_path = str(self.legacy_source_config)
+        if legacy_path in files:
+            require(sha256(_private(self.legacy_source_config)).hexdigest() == files[legacy_path],
+                    "MARKET_SOURCE_CONFIG_DRIFT")
+        old_sha = files[str(self.project_config)]
         if staged is not None:
             _, target = _private_configuration(self.target_config)
             require(sha256(_private(self.target_config)).hexdigest() == staged["config_sha256"],
@@ -763,27 +864,38 @@ class MarketCohortHost(CohortHost):
             require(False, "MARKET_SOURCE_OLD_ACCOUNT_RESTORE_UNPROVEN")
 
     def assert_protected(self, plan):
-        require(_MINUTE_MARKER in _private(self.project_config).splitlines(), "MARKET_SOURCE_CONFIG_DRIFT")
+        require(_source_markers(_private(self.project_config)) == (_MINUTE_MARKER,), "MARKET_SOURCE_CONFIG_DRIFT")
         current = self.protected(registry(plan["old"]))
-        observed = current["files"].pop(str(self.project_config))
-        expected = dict(plan["protected"]["files"])
-        expected.pop(str(self.project_config))
-        require(observed == self._target_config_sha and current["files"] == expected
-                and current["db_scope_policy_identity_sha256"] == plan["protected"]["db_scope_policy_identity_sha256"],
-                "COHORT_PROTECTED_FACT_DRIFT")
+        expected = plan["protected"]
+        path = str(self.legacy_source_config)
+        if path not in expected["files"]:
+            current["files"].pop(path, None)  # Historical inline Tick profile.
+        require(current == {**expected, "files": {**expected["files"],
+                str(self.project_config): self._target_config_sha}}, "COHORT_PROTECTED_FACT_DRIFT")
 
     def _attempt(self, plan):
         return self.directory / "cohort-attempts" / plan["plan_sha256"]
 
-    def retained_project_config(self, plan):
+    def _retained_config(self, plan, path):
         originals = self._attempt(plan) / "originals"
         index = json.loads(_private(originals / "index.json"))
-        rows = [row for row in index["files"] if row["source"] == str(self.project_config)]
-        require(len(rows) == 1 and re.fullmatch(r"[0-9]{3}\.bin", rows[0]["file"]),
+        rows = [row for row in index["files"] if row["source"] == str(path)]
+        require(len(rows) == 1 and re.fullmatch(r"[0-9]{3}\.bin", rows[0].get("file", "")),
                 "MARKET_SOURCE_CONFIG_PREIMAGE_UNPROVEN")
         raw, settings = _private_configuration(originals / rows[0]["file"])
-        require(sha256(raw).hexdigest() == plan["protected"]["files"][str(self.project_config)],
+        require(sha256(raw).hexdigest() == plan["protected"]["files"].get(str(path)),
                 "MARKET_SOURCE_CONFIG_PREIMAGE_UNPROVEN")
+        return raw, settings
+
+    def retained_project_config(self, plan):
+        return self._retained_config(plan, self.project_config)
+
+    def retained_market_source_config(self, plan):
+        path = self.legacy_source_config
+        if str(path) not in plan["protected"]["files"]:
+            path = self.project_config  # Historical inline Tick profile.
+        raw, settings = self._retained_config(plan, path)
+        require(_source_markers(raw) == (_TICK_MARKER,), "MARKET_SOURCE_CONFIG_PREIMAGE_UNPROVEN")
         return raw, settings
 
     def _active_target(self, plan):

@@ -45,7 +45,7 @@ PY
     "$api/tests/reference_trading/test_query.py" \
     "$api/tests/test_workstation_historical_chart.py" \
     "$api/tests/backtest_center" \
-    "$api/tests/test_runtime_tick_cohort.py" \
+    "$api/tests/test_runtime_market_source_handover.py" \
     "$api/tests/test_strategy_center.py" \
     "$api/tests/reference_trading/test_reference_cli.py" \
     "$root/tests/test_reference_retirement_ops.py" \

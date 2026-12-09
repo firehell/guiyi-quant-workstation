@@ -493,11 +493,15 @@ class CohortHost(FaultRecoveryHost):
             if service not in old.services or not old.services[service].enabled:
                 continue
             if service == "reference-worker" and "market_source_handover" in plan:
-                # The target receipt-only role is checked on the staged Tick
+                # The target receipt-only role is checked on the staged minute
                 # source before CAS. The old Redis serves the forward role.
                 continue
             env = dict(os.environ)
             b = new.services[service]
+            if "market_source_handover" in plan:
+                # This read-only warmup uses the predecessor Redis until the
+                # successor minute journal is staged and verified separately.
+                env["GUIYI_MARKET_SOURCE"] = "bar_1m"
             env.update(
                 GUIYI_PROJECT_ROOT=b.root,
                 GUIYI_RUNTIME_COMMIT=b.commit,
@@ -963,6 +967,9 @@ class CohortHost(FaultRecoveryHost):
                 bytes.fromhex(plan["installed"][name]["plist_hex"])
             )
             env = dict(payload["EnvironmentVariables"])
+            if ("market_source_handover" in plan
+                    and env.get("GUIYI_RUNTIME_ENV") == str(self.directory / "market-tick.env")):
+                env.pop("GUIYI_RUNTIME_ENV")
             env.update(
                 GUIYI_PROJECT_ROOT=binding.root,
                 GUIYI_RUNTIME_COMMIT=binding.commit,

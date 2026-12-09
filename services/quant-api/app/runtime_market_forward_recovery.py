@@ -1,6 +1,7 @@
 """Resume a committed Market source generation before its first target session."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import date
 from hashlib import sha256
 import json
@@ -134,7 +135,7 @@ def _verify_original(host, plan, state, new):
     require(set(host._accounts) == _ACCOUNTS.keys()
             and all(digest(row) == intent[f"{name}_sha256"] for name, row in host._accounts.items()),
             "MARKET_SOURCE_FORWARD_ACCOUNT_PREIMAGE_DRIFT")
-    raw, host._old_settings = host.retained_project_config(plan)
+    raw, host._old_settings = host.retained_market_source_config(plan)
     host._target_config_sha = staged["config_sha256"]
     journals = {k: v for k, v in retained.items() if k != "archive_sha256"}
     require(digest({"old_config": sha256(raw).hexdigest(), "target_config": host._target_config_sha,
@@ -160,9 +161,9 @@ def _verify_original(host, plan, state, new):
     return args, staged, windows
 
 
-def recover_market_source_forward(host, supplied):
+def recover_market_source_forward(host, supplied, *, prepare_controller=None):
     """One separate startup attempt against the current registry. No CAS or config write."""
-    with deployment_lock(runtime_dir=host.directory):
+    with deployment_lock(runtime_dir=host.directory), ExitStack() as resources:
         plan, state = host._evidence(supplied)
         new = registry(plan["new"])
         pointer_path = host.directory / "cohort-release.json"
@@ -180,7 +181,11 @@ def recover_market_source_forward(host, supplied):
         registry_sha = host.binding_hash()
         host.deadline = monotonic() + plan["downtime_seconds"]
         host._target_config_sha = state["effects"]["market_source_stage"]["config_sha256"]
-        host.check_controller_catalog(host._active_target(plan))
+        settings = host._active_target(plan)
+        resources.enter_context(host.forward_controller(settings))
+        if prepare_controller is not None:
+            prepare_controller()
+        host.check_controller_catalog(settings)
 
         def immutable():
             host._before_deadline()

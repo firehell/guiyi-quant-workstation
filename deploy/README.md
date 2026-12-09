@@ -422,9 +422,9 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 失败先使用 `--read-runtime-cutover --plan <absolute-plan>` 核对绑定。证实为新绑定时使用
 `--resume-runtime-cutover` 继续启动同一版本。若仍为旧绑定，保留停驻和安装回执供向前处理。
 
-#### Tick V2 同源休市整组发布
+#### Tick V2 同源休市整组发布（历史入口）
 
-现役 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
+以下命令对应退役前的 Tick 发布树。旧 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
 `install-local-services.sh --plan-tick-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
 先按 lock 安装 API、Quant Core 与 Market Foundation 依赖。计划有效 15 分钟，覆盖已启用的常驻服务及盘后、晚到恢复、周审计和日志轮转。首页投影按现役启用状态随组交接，Paper 与柜台宿主沿用自身绑定。
 
@@ -461,6 +461,12 @@ Canonical 根。候选配置只替换旧来源标记及 Redis 拓扑身份。旧
 首次切换先校验原来源最后完成分钟、全部消费尾部、实际运行绑定、在用账户所有权、账本及当日归档。旧 Feed 和共享来源的消费者均须确认退出。控制器在锁内封存旧证据，并以经校验的新交易日、rank1、Session 和新游标建立分钟基线。
 接管保留原启用服务及账户账本，行情运行品种采用候选发布固定的范围。退役合约原件按原身份留存。
 切换后分别核验自然首根分钟、Live 完成流、消费者水位、账户和盘后归档。正式现场以 [STATUS](../STATUS.md) 及实际只读读回为准。
+
+从候选发布树运行
+`install-local-services.sh --plan-market-source-handover --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`，
+以权限 0600 保存计划。通过预检后用 `--apply-market-source-handover --plan <plan>` 执行。若提交结果未知，
+先用下述恢复读回入口核验注册表。确认新一代已提交且仍在首个 Session 前，才以同一计划调用
+`--recover-market-source-forward --plan <plan>`，并保留原尝试结果。
 
 `install-local-services.sh --read-market-source-first-completed --plan <plan>` 读取已接管的逐品种自然首根，核对
 物理合约、分钟端点、接收/确认时间及来源代次。`--read-market-source-recovery` 和 `--read-market-source-accounts`
@@ -603,7 +609,7 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 
 ### 苏冰 15 品种共享 Paper 托管
 
-现役模型为 15 品种共享组合，独立于快期和标准 cohort，`auto_order=false`。
+新范围为 15 品种共享组合，独立于快期和标准 cohort，`auto_order=false`。正在运行的旧 16 品种组合保留原身份、账户和退出义务，等待核验范围交接。
 使用exact-tag发布树的 `scripts/ops/macos/install-subing-paper.py` 安装唯一
 `com.guiyi.quant-subing-paper`；私有状态固定AppSupport/GuiyiQuant/subing-paper，不随源码树移动。
 旧 `com.guiyi.quant-subing-development-model` 应停用并移除其自启动plist，原账户和事件保留。

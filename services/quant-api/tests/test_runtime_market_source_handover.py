@@ -384,9 +384,11 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
                   for client in (old, target)]
     stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
               'DATABASE_URL=postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant\n').encode()
-    original = stable + f"REDIS_URL={redis_urls[0]}\n# guiyi-market-source: rqdata_tick\n".encode()
+    original = stable + b"REDIS_URL=redis://127.0.0.1:6379/0\n"
+    legacy = stable + f"REDIS_URL={redis_urls[0]}\n# guiyi-market-source: rqdata_tick\n".encode()
     proposed = stable + f"REDIS_URL={redis_urls[1]}\n# guiyi-market-source: rqdata_minute\n".encode()
     native._private_original(native.project_config, original)
+    native._private_original(native.legacy_source_config, legacy)
     native._target_config_sha = sha256(proposed).hexdigest()
     accounts = {"tqkq": {"pid": 1234, "helper_pid": 1235}, "subing": {"pid": 1236}}
     old_end = datetime(2026, 10, 23, 7, tzinfo=UTC)
@@ -408,13 +410,14 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             return bindings.bindings_sha256(home=home)
 
         def protected(self, old):
-            return {"files": {str(native.project_config): sha256(original).hexdigest()}}
+            return {"files": {str(native.project_config): sha256(original).hexdigest(),
+                              str(native.legacy_source_config): sha256(legacy).hexdigest()}}
 
         def freeze_market_source_handover(self, old_registry, new, window):
             intent = super().freeze_market_source_handover(old_registry, new, window)
             journals = _snapshot(old, check_budget=lambda: None)
             return {**intent, **{f"{name}_sha256": digest(row) for name, row in accounts.items()},
-                    "host_sha256": digest({"old_config": sha256(original).hexdigest(),
+                    "host_sha256": digest({"old_config": sha256(legacy).hexdigest(),
                                            "target_config": native._target_config_sha, "journals": journals})}
 
         def stop_old(self, plan, proof):
@@ -426,8 +429,10 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             copies = attempt / "originals"
             copies.mkdir(mode=0o700)
             native._private_original(copies / "000.bin", original)
+            native._private_original(copies / "001.bin", legacy)
             native._private_original(copies / "index.json", json.dumps({"files": [
                 {"source": str(native.project_config), "file": "000.bin"},
+                {"source": str(native.legacy_source_config), "file": "001.bin"},
             ]}).encode())
             native._replace_plist(native.project_config, proposed)
 
@@ -533,10 +538,15 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
         calls.append("verify")
         return {"continuous_identity": "matched"}
 
+    def check_controller(settings):
+        assert settings["REDIS_URL"] == os.environ["REDIS_URL"] == redis_urls[1]
+        assert os.environ["GUIYI_MARKET_SOURCE"] == "rqdata_minute"
+
+    monkeypatch.setenv("REDIS_URL", "unset-before-forward")
     for name, replacement in {
         "guards": guards, "assert_new_installed": lambda _new: None,
         "verify_release": lambda *args: None, "check_schema_compatibility": lambda _plan: None,
-        "check_controller_catalog": lambda _settings: None,
+        "check_controller_catalog": check_controller,
         "assert_protected": lambda _plan: None, "_pid_absent": lambda _pid: True,
         "_verify_stopped_accounts": lambda _plan, _windows: None,
         "_account_absent": lambda _name: True, "definition_absent": lambda binding: binding.service not in loaded,
@@ -816,10 +826,11 @@ with Redis(host='127.0.0.1', port=int(sys.argv[1])) as client, client.pubsub() a
 
 
 @pytest.mark.parametrize(("subscribers", "verified"), [
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], True),
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": 16}], False),
-    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], False),
-    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": 16}], False),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": None}], True),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": None}], False),
+    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": None}], False),
+    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": None}], False),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": "extra"}], False),
 ])
 def test_macos_redis_socket_requires_same_pid_tcp_tuple_and_database(monkeypatch, subscribers, verified):
     from types import SimpleNamespace
@@ -829,9 +840,11 @@ def test_macos_redis_socket_requires_same_pid_tcp_tuple_and_database(monkeypatch
     monkeypatch.setattr(host, "command_result", lambda *_args, **_kwargs: SimpleNamespace(
         returncode=0, stdout="n127.0.0.1:30100->127.0.0.1:16400\n",
     ))
+    expected = len(host.TRADING_PRODUCTS)
+    rows = [{**row, "sub": expected if row["sub"] is None else expected + 1} for row in subscribers]
     redis = SimpleNamespace(
         connection_pool=SimpleNamespace(connection_kwargs={"host": "127.0.0.1", "port": 16400}),
-        client_list=lambda: subscribers,
+        client_list=lambda: rows,
         pubsub_numsub=lambda *channels: [(channel, 1) for channel in channels],
     )
     assert host._connects_to(redis, 123) is verified
@@ -949,17 +962,22 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     native = MarketCohortHost()
     native.directory = fixture.directory
     private = native.project_config
+    source = native.legacy_source_config
     candidate = native.target_config
     old_redis_url, target_redis_url = [f"redis://127.0.0.1:{r.connection_pool.connection_kwargs['port']}/0"
                                       for r in redis_pair]
     stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
               'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:5432/guiyi_quant\n').encode()
-    original = stable + f"REDIS_URL={old_redis_url}\n# guiyi-market-source: rqdata_tick\n".encode()
+    original = stable + f"REDIS_URL={old_redis_url}\n".encode()
+    legacy = original + b"# guiyi-market-source: rqdata_tick\n"
     proposed = stable + f"REDIS_URL={target_redis_url}\n# guiyi-market-source: rqdata_minute\n".encode()
     native._private_original(private, original)
+    native._private_original(source, legacy)
     native._private_original(candidate, proposed)
-    plan["protected"] = {"files": {str(private): sha256(original).hexdigest()}}
-    _, native._old_settings, _, _ = _market_config_pair(private, candidate)
+    plan["protected"] = {"files": {
+        str(private): sha256(original).hexdigest(), str(source): sha256(legacy).hexdigest(),
+    }}
+    _, native._old_settings, _, _ = _market_config_pair(source, candidate)
     native._target_config_sha = sha256(proposed).hexdigest()
     native._old_terminals = None
     start = datetime(2026, 10, 26, 1, tzinfo=UTC)
@@ -981,13 +999,18 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     originals = attempt / "originals"
     originals.mkdir(mode=0o700)
     native._private_original(originals / "000.bin", original)
+    native._private_original(originals / "001.bin", legacy)
     native._private_original(originals / "index.json", json.dumps({"files": [
         {"source": str(private), "file": "000.bin"},
+        {"source": str(source), "file": "001.bin"},
     ]}).encode())
     native._replace_plist(private, proposed)
     native.deadline = monotonic() - 1
     native.verify_market_source_restore(plan, {"market_source_preserve": retained, "market_source_stage": staged})
     assert private.read_bytes() == original
+    assert source.read_bytes() == legacy
+    kept, settings = native.retained_market_source_config(plan)
+    assert kept == legacy and settings["REDIS_URL"] == old_redis_url
     assert fixture.target.dbsize() > 0
 
 
@@ -1194,6 +1217,7 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
     host.check_commit = lambda _plan: None
     host._assert_stopped = lambda _plan: None
     host._verify_stopped_namespaces = lambda *_args: None
+    host.assert_protected = lambda _plan: None
     monkeypatch.setattr(module, "_private_configuration", lambda _path: (b"candidate", {}))
     monkeypatch.setattr(module, "_private", lambda _path: b"candidate")
     monkeypatch.setattr(module, "registry", lambda _raw: SimpleNamespace(
@@ -1205,3 +1229,128 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
         host.check_staged_market_source(
             {"new": {}}, {}, {}, {"config_sha256": sha256(b"candidate").hexdigest()},
         )
+
+
+@pytest.mark.parametrize("mismatch", [None, "installed", "loaded", "ambient", "settings"])
+def test_controller_uses_profile_proven_by_all_bound_market_owners(tmp_path, monkeypatch, mismatch):
+    import plistlib
+    from types import SimpleNamespace
+
+    from app import runtime_market_cohort_host as module
+    from app.runtime_bindings import CONTRACTS, ServiceBinding, authorized_program_arguments
+
+    host = module.MarketCohortHost()
+    host.home = tmp_path
+    host.directory = tmp_path / "runtime"
+    host.directory.mkdir(mode=0o700)
+    stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
+              'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:5432/guiyi_quant\n').encode()
+    host._private_original(host.project_config, stable + b"REDIS_URL=redis://127.0.0.1:6395/0\n")
+    host._private_original(host.legacy_source_config, stable + b"REDIS_URL=redis://127.0.0.1:6396/0\n"
+                           + module._TICK_MARKER + b"\n")
+    target = stable + b"REDIS_URL=redis://127.0.0.1:6397/0\n" + module._MINUTE_MARKER + b"\n"
+    if mismatch == "settings":
+        target += b"CORS_ORIGINS=changed\n"
+    host._private_original(host.target_config, target)
+
+    contracts = {key: "a" * 64 for key in CONTRACTS}
+    services = {name: ServiceBinding(name, str(tmp_path), "v2.0.66", "c" * 40, 130, True, contracts)
+                for name in module._SOURCE_OWNERS}
+    installed, loaded = {}, {}
+    for name, binding in services.items():
+        profile = {
+            "GUIYI_PROJECT_ROOT": binding.root, "GUIYI_RUNTIME_COMMIT": binding.commit,
+            "GUIYI_RUNTIME_TAG": binding.tag, "GUIYI_RUNTIME_GENERATION": str(binding.generation),
+            "GUIYI_OBSERVATION_STREAM_ENABLED": "1", "GUIYI_RUNTIME_HANDOVER_ENABLED": "1",
+            "GUIYI_RUNTIME_ENV": str(host.legacy_source_config),
+        }
+        arguments = authorized_program_arguments(binding, host.home)
+        installed_environment = dict(profile)
+        if name == "market-feed" and mismatch == "installed":
+            installed_environment.pop("GUIYI_RUNTIME_ENV")
+        installed[host.path(binding)] = plistlib.dumps({
+            "Label": binding.label, "ProgramArguments": list(arguments),
+            "WorkingDirectory": binding.root, "EnvironmentVariables": installed_environment,
+            "RunAtLoad": False, "KeepAlive": False, "StartCalendarInterval": {"Hour": 18},
+        })
+        if name == "live" and mismatch == "loaded":
+            profile["GUIYI_RUNTIME_TAG"] = "v2.0.65"
+        state = "state = not running" if name == "after-market" else "state = running\npid = 42"
+        ambient = []
+        if name == "live" and mismatch == "ambient":
+            ambient = ["inherited environment = {", f"GUIYI_RUNTIME_ENV => {host.project_config}", "}"]
+        loaded[binding.label] = "\n".join([
+            f"gui/501/{binding.label} = {{", state, f"working directory = {binding.root}",
+            "arguments = {", *arguments, "}", "environment = {",
+            *(f"{key} => {value}" for key, value in profile.items()), "}", *ambient, "}",
+        ])
+
+    monkeypatch.setattr(host, "bindings", lambda: SimpleNamespace(services=services))
+    monkeypatch.setattr(host, "bytes", installed.__getitem__)
+    monkeypatch.setattr(module, "read_launchd_service", lambda label, *, root: loaded[label])
+    for key in (*module._CONTROLLER_DEPENDENCIES, "GUIYI_MARKET_SOURCE",
+                "GUIYI_RUNTIME_HANDOVER_ENABLED", "GUIYI_OBSERVATION_STREAM_ENABLED"):
+        monkeypatch.setenv(key, "caller-value")
+
+    if mismatch is not None:
+        code = "MARKET_SOURCE_CONFIG_TRANSITION_INVALID" if mismatch == "settings" else "MARKET_SOURCE_LEGACY_BINDINGS_UNPROVEN"
+        with pytest.raises(CohortError, match=code):
+            host.configure_controller()
+        assert os.environ["REDIS_URL"] == "caller-value"
+    else:
+        host.configure_controller()
+        assert os.environ["REDIS_URL"] == "redis://127.0.0.1:6396/0"
+        assert os.environ["DATABASE_URL"].startswith("postgresql+psycopg://test")
+        assert "REDIS_PASSWORD" not in os.environ
+        assert os.environ["GUIYI_MARKET_SOURCE"] == "rqdata_tick"
+
+
+def test_market_source_cli_dispatch_is_explicit(tmp_path, monkeypatch, capsys):
+    from app import runtime_cohort as cli, runtime_market_forward_recovery as forward
+    from app.runtime_market_cohort_host import MarketCohortHost
+
+    calls = []
+    monkeypatch.setattr(MarketCohortHost, "configure_controller", lambda self: calls.append("verified-old"))
+    monkeypatch.setattr(cli, "freeze_cohort", lambda host, **kwargs: (
+        calls.append((type(host), kwargs["market_source"])) or {"status": "plan"}
+    ))
+    monkeypatch.setattr(cli, "apply_cohort", lambda host, plan: (
+        calls.append((type(host), plan["market_source_handover"])) or {"status": "applied"}
+    ))
+    monkeypatch.setattr(forward, "recover_market_source_forward", lambda host, plan_path, *, prepare_controller: (
+        calls.append((type(host), plan_path, prepare_controller)) or {"status": "recovered"}
+    ))
+    source = tmp_path / "source-plan.json"
+    monkeypatch.setattr(cli, "read_plan", lambda path: json.dumps(
+        {"market_source_handover": "sealed"} if path == source else {}
+    ))
+    assert cli.main(["plan-market-source", "--candidate-root", str(tmp_path),
+                     "--tag", "v2.0.67", "--commit", "c" * 40]) == 0
+    assert cli.main(["apply-plan", "--plan", str(source)]) == 1
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["code"] == "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED"
+    assert cli.main(["apply-market-source", "--plan", str(tmp_path / "ordinary.json")]) == 1
+    assert cli.main(["apply-market-source", "--plan", str(source)]) == 0
+    assert cli.main(["recover-market-source-forward", "--plan", str(source)]) == 0
+    assert calls == ["verified-old", (MarketCohortHost, True), "verified-old", (MarketCohortHost, "sealed"),
+                     (MarketCohortHost, source, None)]
+
+
+def test_market_source_controller_reloads_exact_program_once(monkeypatch):
+    from app import runtime_cohort as cli
+
+    forwarded = ["plan-market-source", "--tag", "v2.0.67"]
+    monkeypatch.setattr(sys, "argv", ["runtime_cohort.py", *forwarded])
+    monkeypatch.delenv("GUIYI_COHORT_CONTROLLER_REEXEC", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6396/0")
+    spawned = []
+    monkeypatch.setattr(os, "execve", lambda executable, argv, env: spawned.append((executable, argv, env)))
+
+    cli._reexec_market_source_controller()
+    assert len(spawned) == 1
+    executable, command, environment = spawned[0]
+    assert executable == sys.executable
+    assert command == [sys.executable, "-I", "-B", "-m", "app.runtime_cohort", *forwarded]
+    assert environment["REDIS_URL"] == "redis://127.0.0.1:6396/0"
+    monkeypatch.setenv("GUIYI_COHORT_CONTROLLER_REEXEC", environment["GUIYI_COHORT_CONTROLLER_REEXEC"])
+    cli._reexec_market_source_controller()
+    assert len(spawned) == 1 and "GUIYI_COHORT_CONTROLLER_REEXEC" not in os.environ

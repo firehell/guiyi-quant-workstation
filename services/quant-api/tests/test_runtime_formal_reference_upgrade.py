@@ -163,7 +163,7 @@ def test_reference_native_proof_requires_idle_archive_and_retired_cursor(monkeyp
         return cursor
 
     monkeypatch.setattr(reference, "_redis", lambda _: nullcontext(SimpleNamespace(get=read)))
-    monkeypatch.setattr(reference, "require_formal_tick_binding", lambda *_: "2" * 64)
+    monkeypatch.setattr(reference, "require_formal_minute_binding", lambda *_: "2" * 64)
     if expected is None:
         assert host.handover_proof() == {"receipt": "0" * 64, "trading_day": "2026-12-08",
                                          "market_binding": "2" * 64, "reference_cursor": None}

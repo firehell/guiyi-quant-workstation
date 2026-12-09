@@ -28,13 +28,11 @@ from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort_errors import CohortError
 
 CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
-PREDECESSOR_CONTINUOUS = ("market-feed", "live", RETIRED_ALERT_SERVICE, "reference-worker", "api", "web")
 
 
 def continuous_services(bindings):
     """Core owners plus explicitly enabled optional owners; absent stays absent."""
-    order = PREDECESSOR_CONTINUOUS if RETIRED_ALERT_SERVICE in bindings.services else CONTINUOUS
-    return tuple(name for name in order if name in bindings.services) + tuple(
+    return tuple(name for name in CONTINUOUS if name in bindings.services) + tuple(
         name for name in sorted(OPTIONAL_CONTINUOUS)
         if name in bindings.services and bindings.services[name].enabled
     )
@@ -899,18 +897,32 @@ def resolve_restored_cohort(host, plan_path):
         }
 
 
-def main(argv=None):
+def _reexec_market_source_controller():
+    import sys
+
+    # Dependency modules capture their settings on import. Re-run the binding
+    # proof with clean client instances after loading the private profile.
+    marker = "GUIYI_COHORT_CONTROLLER_REEXEC"
+    if os.environ.pop(marker, None) == "1":
+        return
+    env = {**os.environ, marker: "1"}
+    os.execve(sys.executable, [sys.executable, "-I", "-B", "-m", "app.runtime_cohort", *sys.argv[1:]], env)
+
+
+def main(argv=None, *, prepare_controller=None):
     import argparse
     from app.runtime_cohort_host import CohortHost
 
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="mode", required=True)
-    p = sub.add_parser("plan")
-    p.add_argument("--candidate-root", required=True, type=Path)
-    p.add_argument("--tag", required=True)
-    p.add_argument("--commit", required=True)
-    p = sub.add_parser("apply-plan")
-    p.add_argument("--plan", required=True, type=Path)
+    for mode in ("plan", "plan-market-source"):
+        p = sub.add_parser(mode)
+        p.add_argument("--candidate-root", required=True, type=Path)
+        p.add_argument("--tag", required=True)
+        p.add_argument("--commit", required=True)
+    for mode in ("apply-plan", "apply-market-source", "recover-market-source-forward"):
+        p = sub.add_parser(mode)
+        p.add_argument("--plan", required=True, type=Path)
     p = sub.add_parser("resolve-restored")
     p.add_argument("--plan", required=True, type=Path)
     p = sub.add_parser("warmup")
@@ -984,20 +996,42 @@ def main(argv=None):
                 )
             )
             return 0
-        host = CohortHost()
-        if args.mode == "plan":
+        market_source = args.mode in {"plan-market-source", "apply-market-source"}
+        plan = None
+        if args.mode in {"apply-plan", "apply-market-source"}:
+            raw = read_plan(args.plan)
+            require(raw is not None, "COHORT_PLAN_MISSING")
+            plan = json.loads(raw)
+            require(isinstance(plan, dict), "COHORT_PLAN_INVALID")
+            require(("market_source_handover" in plan) == market_source,
+                    "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+        forward = args.mode == "recover-market-source-forward"
+        if market_source or forward:
+            from app.runtime_market_cohort_host import MarketCohortHost
+
+            host = MarketCohortHost()
+            if market_source:
+                host.configure_controller()
+                if prepare_controller is not None:
+                    prepare_controller()
+        else:
+            host = CohortHost()
+        if forward:
+            from app.runtime_market_forward_recovery import recover_market_source_forward
+
+            result = recover_market_source_forward(host, args.plan, prepare_controller=prepare_controller)
+        elif args.mode in {"plan", "plan-market-source"}:
             result = freeze_cohort(
                 host,
                 candidate_root=args.candidate_root,
                 tag=args.tag,
                 commit=args.commit,
+                market_source=market_source,
             )
         elif args.mode == "resolve-restored":
             result = resolve_restored_cohort(host, args.plan)
         else:
-            raw = read_plan(args.plan)
-            require(raw is not None, "COHORT_PLAN_MISSING")
-            result = apply_cohort(host, json.loads(raw))
+            result = apply_cohort(host, plan)
         print(json.dumps(result, sort_keys=True))
         return 0
     except Exception as error:
@@ -1021,4 +1055,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(prepare_controller=_reexec_market_source_controller))
