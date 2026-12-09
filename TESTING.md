@@ -1191,8 +1191,11 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/test_captured_recovery_runtime.py
 ```
 
-真实锁和只读事务另用下文同一防误连变量、精确隔离库执行
-`services/quant-api/tests/data_foundation/test_after_market_closeout_postgresql.py`；未配置时 skip 不算通过。
+`services/quant-api/tests/data_foundation/test_after_market_closeout_postgresql.py` 使用两个一次性 PostgreSQL 库。
+锁与提交读回用 `GUIYI_ISOLATED_PUBLICATION_DATABASE_URL` 指向 `guiyi_canonical_isolated_test`，
+无 Web/API 的 Tick 冷启、续接、归档和跨进程 MDS 读回用 `GUIYI_MARKET_FOUNDATION_TEST_DATABASE_URL`
+指向 `guiyi_market_foundation`。两个 URL 都使用本机回环和非默认端口。Redis 测试用 `GUIYI_TEST_REDIS_PORT`
+指定专用实例的回环端口，Tick 回放使用该实例中空的 DB 12。缺少任一用例所需配置时，skip 不计入通过。
 测试包括旧次数未知、中断 health、默认只读、部分完成、窗口外损坏、额外端点、锁冲突、危险文件类型、
 CAS 漂移、时钟倒退和替换后 fsync 不确定；还覆盖目标配置/实际依赖一致性、源替换、PID 变化、
 shell/libpq 覆盖、第二 dotenv 来源和私有文件权限；所有 apply 只写临时状态文件。

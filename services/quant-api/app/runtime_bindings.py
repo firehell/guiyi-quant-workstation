@@ -514,12 +514,17 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
     if {"api", "after-market"} & affected and all(
         name in registry.services and registry.services[name].enabled for name in ("api", "after-market")
     ):
-        proposed_files = (
-            candidate_files if name in affected else _tracked(Path(registry.services[name].root))
-            for name in ("api", "after-market")
-        )
-        if mismatches := _plus_peer_mismatch(*proposed_files):
-            reasons.append({"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": mismatches})
+        api_files = _tracked(Path(registry.services["api"].root))
+        archive_files = (candidate_files if "after-market" in affected
+                         else _tracked(Path(registry.services["after-market"].root)))
+        proposed_api = candidate_files if "api" in affected else api_files
+        mismatches = set(_plus_peer_mismatch(proposed_api, archive_files))
+        if {"api", "after-market"} <= affected:
+            # The per-service runner applies after-market before API. Its calendar
+            # becomes runnable as soon as that binding commits.
+            mismatches.update(_plus_peer_mismatch(api_files, archive_files))
+        if mismatches:
+            reasons.append({"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": sorted(mismatches)})
     payload = {"schema_version": 1, "readonly": True, "registry_sha256": registry_sha256,
                "candidate": {"root": str(candidate_root), "tag": tag, "commit": commit},
                "previous_bindings": asdict(registry)["services"], "candidate_bindings": candidates,

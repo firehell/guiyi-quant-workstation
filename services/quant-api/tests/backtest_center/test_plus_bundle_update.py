@@ -1,5 +1,7 @@
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+import json
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -19,6 +21,56 @@ from app.runtime_entry import run_after_market
 DAY = date(2026, 11, 30)
 END = datetime(2026, 11, 30, 7, tzinfo=UTC)
 TARGETS = {"FU2701": (END,)}
+
+
+def test_plus_profile_accepts_coordinated_peers_and_rejects_mixed_release(tmp_path, monkeypatch):
+    from app import runtime_bindings, runtime_deployment, runtime_handover, runtime_identity
+    from app.api.workstation_settings import PROFILE
+    from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    market_env = runtime / "market-tick.env"
+    market_env.write_text("# guiyi-market-source: rqdata_tick\n")
+    market_env.chmod(0o600)
+    profile = runtime / PROFILE
+    profile.write_text(json.dumps({
+        "GUIYI_BACKTEST_PLUS_PYTHON": str(tmp_path / "bin" / "python"),
+        "GUIYI_BACKTEST_PLUS_BUNDLE": str(tmp_path / "bundle"),
+        "GUIYI_BACKTEST_PLUS_COST_PROFILE": str(tmp_path / "costs.json"),
+        "RQSDK_LICENSE": "test-only",
+    }))
+    profile.chmod(0o600)
+    store = tmp_path / "research.sqlite3"
+    monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(store))
+    monkeypatch.setattr(runtime_deployment, "_default_backtest_path", lambda _home: store)
+    monkeypatch.setattr(runtime_deployment, "runtime_directory", lambda: runtime)
+    monkeypatch.setattr(runtime_handover, "runtime_directory", lambda: runtime)
+    monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_args, **_kwargs: "fixture")
+    monkeypatch.setattr(runtime_identity, "launchd_environments",
+                        lambda _output: ({"GUIYI_RUNTIME_ENV": str(market_env)},))
+
+    current_app = Path(daily.__file__).resolve().parents[1]
+    archive = tmp_path / "archive" / "services/quant-api/app"
+    api_root = tmp_path / "api"
+    api = api_root / "services/quant-api/app"
+    for app in (archive, api):
+        for name in PLUS_BUNDLE_PEER_FILES:
+            target = app / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((current_app / name).read_bytes())
+    monkeypatch.setattr(daily, "__file__", str(archive / "backtest_center/plus_bundle_daily.py"))
+    binding = SimpleNamespace(root=str(api_root), label="com.guiyi.quant-api", enabled=True)
+    monkeypatch.setattr(runtime_bindings, "resolve_service_binding", lambda _service: binding)
+
+    settings, signature = daily._profile(apply=True)
+    assert settings.path == store and settings.bundle == tmp_path / "bundle"
+    assert len(signature) == 64
+    peer = api / PLUS_BUNDLE_PEER_FILES[0]
+    peer.write_bytes(peer.read_bytes() + b"\n# different deployed peer\n")
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_API_LOCK_UNAVAILABLE"):
+        daily._profile(apply=True)
+    assert not store.exists()
 
 
 def test_selection_follows_formal_rank1_and_rejects_missing_proof(monkeypatch, tmp_path):

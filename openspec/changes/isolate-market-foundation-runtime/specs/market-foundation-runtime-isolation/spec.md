@@ -73,6 +73,11 @@ Consumers MUST use the applicable historical read contract, verified archive rec
 - **THEN** the plan and the resulting deployment retain Market bindings and resident writer processes, and subsequent eligible per-contract progress and archive remain verifiable.
 - **AND** a due, configured Plus daily update is verified independently; when an API edit breaks the enforced cross-root writer match, preflight requires coordination or a separately proven transfer of the writer.
 
+#### Scenario: Sequential changes to both Plus peers
+
+- **WHEN** a plan switches both the API and the scheduled archive writer and the archive can run before API handoff
+- **THEN** preflight checks the Plus peer files against the API running at archive activation as well as the final API binding. An incompatible pair blocks that plan even when the final bindings agree.
+
 #### Scenario: Market-only implementation release
 
 - **WHEN** an enabled Market service adopts a private change under an unchanged consumer contract

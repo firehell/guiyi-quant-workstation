@@ -55,7 +55,8 @@ def test_present_invalid_registry_never_falls_back(tmp_path, defect):
         read_bindings(home=tmp_path)
 
 
-def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("archive_tag", ["market-foundation/v0.2.8", "v1.2.3"])
+def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch, archive_tag):
     from app import runtime_bindings
     from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES
 
@@ -65,7 +66,7 @@ def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch)
     for root in (installed, candidate, archive):
         root.mkdir()
     backwards = binding(installed, "api").contracts
-    old_archive = ServiceBinding("after-market", str(archive), "market-foundation/v0.2.8",
+    old_archive = ServiceBinding("after-market", str(archive), archive_tag,
                                  "a" * 40, 1, True, backwards)
     registry = BindingRegistry(1, {
         "api": binding(installed, "api"), "web": binding(installed, "web"),
@@ -73,9 +74,9 @@ def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch)
     })
     app = "services/quant-api/app/"
     peers = {app + name: "old" for name in PLUS_BUNDLE_PEER_FILES}
-    current = {**peers, "apps/web/index.html": "old"}
+    current = {**peers, "apps/web/index.html": "old", app + "backtest_center/plus_bundle_daily.py": "writer"}
     proposed = {**current, "apps/web/index.html": "new"}
-    archive_files = {**current, app + "backtest_center/plus_bundle_daily.py": "writer"}
+    archive_files = dict(current)
     trees = {installed: current, candidate: proposed, archive: archive_files}
     monkeypatch.setattr(runtime_bindings, "_tracked", trees.__getitem__)
     monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
@@ -92,6 +93,12 @@ def test_application_plan_blocks_incompatible_plus_writer(tmp_path, monkeypatch)
     proposed[changed] = "new"
     assert plan()["status"] == "blocked"
     assert plan()["blocked"] == [{"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": [changed]}]
+    if archive_tag == "v1.2.3":
+        proposed[app + "market_data/archive_worker_policy.py"] = "new archive"
+        # Both bindings ultimately use the same build, but after-market can
+        # start after its own update while API still uses the original peers.
+        assert plan()["affected_services"] == ["after-market", "api", "web"]
+        assert plan()["blocked"] == [{"code": "PLUS_BUNDLE_COORDINATED_RELEASE_REQUIRED", "paths": [changed]}]
 
 
 def test_market_lock_upgrade_preserves_private_release_classification():

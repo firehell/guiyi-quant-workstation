@@ -12,6 +12,9 @@ from app.models import Contract, Exchange, Instrument
 from tests.data_foundation.test_catalog_publication_postgresql import isolated_postgresql  # noqa: F401
 from tests.data_foundation.test_daily_maintenance import daily_manager
 from tests.data_foundation.test_observation_stream import isolated_redis  # noqa: F401
+from tests.data_foundation.test_tick_runtime import (
+    _run_headless_tick_phase, disposable_market, run_headless_process,  # noqa: F401
+)
 from tests.data_foundation.test_after_market_closeout import (
     close, closeout_case, test_real_partial_catalog_and_parquet_closeout_is_readonly as assert_partial,  # noqa: F401
 )
@@ -178,9 +181,25 @@ def test_candidate_archive_reads_commits_in_fresh_postgresql_transaction_and_kee
                 pytest.fail("pointer mismatch must not qualify")
 
 
-def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
-    isolated_postgresql, isolated_redis, tmp_path, monkeypatch,  # noqa: F811
-):
+def _read_archived_minutes(database_url, schema, canonical, product, contract, opened, expected):
+    from sqlalchemy import create_engine
+
+    from app.db.readonly import readonly_transaction
+    from app.market_data.domain import SeriesQuery
+    from app.market_data.market_data_service import MarketDataService
+    from app.market_data.storage import CanonicalMonthlyStore
+
+    engine = create_engine(database_url).execution_options(schema_translate_map={None: schema})
+    try:
+        with Session(engine) as reader, readonly_transaction(reader, timeout_seconds=10):
+            market = MarketDataService(MarketCatalog(reader, canonical), CanonicalMonthlyStore(canonical))
+            result = market.query(SeriesQuery("contract", product, "1m", opened, expected[-1].bar_end, contract))
+            assert result.bars == expected
+    finally:
+        engine.dispose()
+
+
+def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(disposable_market, tmp_path, monkeypatch):
     from contextlib import contextmanager
     from datetime import time, timedelta
     from decimal import Decimal
@@ -199,21 +218,27 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
         RECEIPT_DIRECTORY, read_archive_receipt, verified_archive_readback,
     )
     from app.market_data.newow.market_reference_after_close import latest_reference, run_receipt
+    from app.market_data.observation_stream import ObservationStream
     from app.models import MainContractMap, TradingCalendar, TradingSession
     from app.reference_trading.models import ReferenceStream
     from tests.data_foundation.test_daily_maintenance import FakeProvider, _manager
 
-    Base.metadata.create_all(isolated_postgresql)
-    factory = sessionmaker(isolated_postgresql, expire_on_commit=False)
+    engine, redis = disposable_market
+    schema = engine.get_execution_options()["schema_translate_map"][None]
+    redis_url = f"redis://127.0.0.1:{redis.connection_pool.connection_kwargs['port']}/12"
+    factory = sessionmaker(engine, expire_on_commit=False)
     sandbox = tmp_path
     canonical = sandbox / "canonical"
     starts = sandbox / "starts.csv"
     floor = sandbox / "floor.txt"
     first = date(2026, 10, 5)
     day = date(2026, 10, 30)
+    opened = datetime.combine(day, time(1), tzinfo=UTC)
     now = datetime.combine(day, time(10, 10), tzinfo=UTC)
     starts.write_text(f"product,window_start\njm,{first}\n")
     floor.write_text(f"{first}\n")
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
+    monkeypatch.setenv("GUIYI_MARKET_FOUNDATION_SANDBOX", str(sandbox))
     monkeypatch.setenv("GUIYI_CANONICAL_DATA_ROOT", str(canonical))
     def coverage_for(session, **_kwargs):
         return DatabaseCoverageSource(session, starts, history_floor_path=floor, now=lambda: now)
@@ -259,8 +284,24 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             with factory() as reader:
                 yield _manager(reader, canonical, coverage_for(reader), provider)
 
-        live = RedisLiveStore(isolated_redis)
-        live.set_subscriptions(day, {"jm": "JM2701"})
+        def start(quotes):
+            run_headless_process(_run_headless_tick_phase, engine.url, schema, redis_url, canonical, quotes,
+                                 product="jm", contract="JM2701", day=day, opened=opened)
+
+        source = ObservationStream(redis, kind="source")
+        completed = ObservationStream(redis, kind="completed")
+        start(((0, 0), (1, 2), (60, 3)))
+        prefix = redis.xrange(completed.key(day))
+        assert len(prefix) == 1
+        before = source.cursor("live", day)
+        assert before == source.tail(day)
+        start(((120, 4), (121, 5), (180, 6), (181, 7), (240, 8)))
+        completed_rows = redis.xrange(completed.key(day))
+        assert len(completed_rows) == 2 and completed_rows[:1] == prefix
+        assert before != source.cursor("live", day) == source.tail(day)
+
+        live = RedisLiveStore(redis)
+        assert live.subscriptions(day) == {"jm": "JM2701"}
         path = sandbox / "after-market-status.json"
         outcomes = []
         def reference_after_close(receipt_path, selected_day):
@@ -282,6 +323,12 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             research_update=reference_after_close,
         )
         assert archive.run().status == "passed"
+        assert live.subscriptions(day) is None
+        assert redis.xrange(completed.key(day)) == completed_rows
+        archive_minutes = tuple(bar for bar in data[("contract", "jm", "JM2701", "1m")] if bar.trading_day == day)
+        assert len(archive_minutes) == 5
+        run_headless_process(_read_archived_minutes, engine.url, schema, canonical, "jm", "JM2701", opened,
+                             archive_minutes)
         assert outcomes[0]["status"] == "completed", (outcomes, (sandbox / "newow-historical-refresh-state.json").read_text())
         assert outcomes[0]["routes"] == 24
         assert outcomes[0]["sections"] == {"status": "completed", "expected": 18, "complete": 18}
@@ -303,6 +350,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
                 yield session
 
         with monkeypatch.context() as formal:
+            formal.delenv("GUIYI_NEWOW_REFERENCE_MODE")
             formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
             formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
             client = TestClient(workstation)

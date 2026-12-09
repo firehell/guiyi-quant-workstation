@@ -263,7 +263,7 @@ def test_apply_rechecks_completed_port_before_preparing_the_remaining_owner(monk
     api = SimpleNamespace(generation=9, root='/fixture', commit='a' * 40, enabled=True)
     registry = SimpleNamespace(services={'api': api})
     plan = {'candidate': {'root': '/fixture', 'tag': 'v1.2.3', 'commit': 'a' * 40},
-            'status': 'ready', 'completed_ports': ['api'], 'affected_services': []}
+            'status': 'ready', 'completed_ports': ['api'], 'affected_services': [], 'candidate_bindings': {}}
     monkeypatch.setattr(deployment, 'assert_no_unknown_deployment', lambda: None)
     monkeypatch.setattr(deployment, 'read_bindings', lambda: registry)
     monkeypatch.setattr(deployment, 'build_release_plan', lambda *_args, **_kwargs: plan)

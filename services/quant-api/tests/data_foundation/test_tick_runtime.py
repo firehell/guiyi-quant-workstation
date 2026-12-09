@@ -22,15 +22,16 @@ def disposable_market():
     yield from native_market_fixture.__wrapped__()
 
 
-def _run_headless_tick_phase(database_url, schema, redis_url, canonical, quotes):
+def _run_headless_tick_phase(database_url, schema, redis_url, canonical, quotes, *,
+                             product, contract, day, opened):
     engine = create_engine(database_url).execution_options(schema_translate_map={None: schema})
-    now = [OPEN + timedelta(seconds=quotes[0][0])]
+    now = [opened + timedelta(seconds=quotes[0][0])]
 
     class TickSocket:
         _client = object()
 
         def subscribe(self, channels):
-            assert channels == [f"tick_{CONTRACT}"]
+            assert channels == [f"tick_{contract}"]
 
         def listen(self, *, handler):
             self.handler = handler
@@ -42,14 +43,14 @@ def _run_headless_tick_phase(database_url, schema, redis_url, canonical, quotes)
     try:
         with Session(engine) as session, open_isolated_tick_market(
             session=session, database_url=engine.url, redis_url=redis_url, canonical_root=canonical,
-            products=(PRODUCT,), client_factory=lambda: socket, clock=lambda: now[0],
+            products=(product,), client_factory=lambda: socket, clock=lambda: now[0],
         ) as market:
-            market.bind_day(DAY)
+            market.bind_day(day)
             assert market.poll(now[0]) == (None, None)
             for offset, volume in quotes:
-                observed = OPEN + timedelta(seconds=offset)
+                observed = opened + timedelta(seconds=offset)
                 now[0] = observed + timedelta(milliseconds=25)
-                socket.handler({"action": "feed", "channel": f"tick_{CONTRACT}", "order_book_id": CONTRACT,
+                socket.handler({"action": "feed", "channel": f"tick_{contract}", "order_book_id": contract,
                                 "datetime": observed, "last": 100 + volume, "volume": volume,
                                 "total_turnover": 100 * volume})
                 assert market.poll(now[0]) == (None, None)
@@ -57,6 +58,19 @@ def _run_headless_tick_phase(database_url, schema, redis_url, canonical, quotes)
             assert market.poll(now[0]) == (None, None)
     finally:
         engine.dispose()
+
+
+def run_headless_process(target, *args, **kwargs):
+    worker = get_context("spawn").Process(target=target, args=args, kwargs=kwargs)
+    worker.start()
+    try:
+        worker.join(30)
+        assert worker.exitcode == 0
+    finally:
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(5)
+        worker.close()
 
 
 def test_headless_tick_process_restarts_from_durable_source(disposable_market, tmp_path, monkeypatch):
@@ -74,21 +88,11 @@ def test_headless_tick_process_restarts_from_durable_source(disposable_market, t
     redis_url = f"redis://127.0.0.1:{redis.connection_pool.connection_kwargs['port']}/12"
     source = ObservationStream(redis, kind="source")
     completed = ObservationStream(redis, kind="completed")
-    context = get_context("spawn")
-
     def start(quotes):
-        worker = context.Process(
-            target=_run_headless_tick_phase, args=(engine.url, schema, redis_url, canonical, quotes),
+        run_headless_process(
+            _run_headless_tick_phase, engine.url, schema, redis_url, canonical, quotes,
+            product=PRODUCT, contract=CONTRACT, day=DAY, opened=OPEN,
         )
-        worker.start()
-        try:
-            worker.join(30)
-            assert worker.exitcode == 0
-        finally:
-            if worker.is_alive():
-                worker.terminate()
-                worker.join(5)
-            worker.close()
 
     start(((0, 0), (1, 2), (60, 3)))
     saved = redis.xrange(completed.key(DAY))
