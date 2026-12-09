@@ -406,6 +406,7 @@ def _assert_recovery_fence(redis, store, inlet, recovery_key, clock):
 
 
 def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market, tmp_path, monkeypatch):
+    from app.market_data.operational_universe import load_operational_products
     from app.simnow_controlled_market import MarketBridge
     from guiyi_quant import htdy_account_execution as account_api, htdy_execution as execution
     from guiyi_quant.htdy_account_execution.model import TqKqObservedSignalV1
@@ -427,6 +428,10 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     root.mkdir()
     _seed_history(engine, root, scope)
     formal = engine.url.database == "guiyi_quant"
+    market_products = load_operational_products() if formal else TRADING_PRODUCTS
+    market_contracts = {
+        product: contracts.get(product, f"{product.upper()}2701") for product in market_products
+    }
     if formal:
         from app.market_data.market_foundation_scope import formal_minute_fingerprint
 
@@ -440,7 +445,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         bind_market_redis(redis, tmp_path, engine.url)
     bind_minute_source(redis)
     store = RedisLiveStore(redis)
-    store.set_subscriptions(DAY, contracts)
+    store.set_subscriptions(DAY, market_contracts)
     source = ObservationStream(redis, kind="source")
     source.initialize("live", DAY, cursor="0-0")
     completed = ObservationStream(redis, kind="completed")
@@ -449,13 +454,13 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     def clock():
         return clock_now
 
-    client = MinuteTestClient(*contracts.values())
+    client = MinuteTestClient(*market_contracts.values())
     window = SessionWindow(OPEN, OPEN + timedelta(hours=6))
     market_args = dict(
-        dominant_source=FakeDominants({(product, DAY): contract for product, contract in contracts.items()}),
-        phase_resolver=FakePhases({product: _phase(product, DAY, window) for product in TRADING_PRODUCTS}),
+        dominant_source=FakeDominants({(product, DAY): contract for product, contract in market_contracts.items()}),
+        phase_resolver=FakePhases({product: _phase(product, DAY, window) for product in market_products}),
         coverage_sessions=lambda *_: (window,),
-        operational_products=TRADING_PRODUCTS, authoritative_dominants=True, clock=clock,
+        operational_products=market_products, authoritative_dominants=True, clock=clock,
     )
     feed = MarketFeedService(
         source_stream=source, store=FeedLiveStore(redis), minute_source=True,
@@ -470,7 +475,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         for minute in range(start, stop):
             seen = OPEN + minute * MINUTE
             clock_now = seen + timedelta(milliseconds=10)
-            for index, contract in enumerate(contracts.values()):
+            for index, contract in enumerate(market_contracts.values()):
                 price = 101 + index + minute
                 if minute:
                     client.handler(raw_minute(contract, seen, DAY, price=price, turnover=price))
@@ -551,6 +556,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     native_identity = "TQKQ:simnow-test:htdy_tqkq_v1"
     initial = account_api.start("simnow-test", products, OPEN, readback(OPEN))
     assert feed.poll(OPEN) is None and publisher.poll(OPEN) is None
+    assert store.subscriptions(DAY) == market_contracts
     with inlet() as (market, compute_runtime):
         try:
             _wait_for_subscriber(redis, topics)
