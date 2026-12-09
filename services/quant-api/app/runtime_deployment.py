@@ -523,6 +523,12 @@ def apply_plan(payload):
                                commit=identity['commit'], registry_sha256=bindings_sha256())
     if fresh != payload or fresh['status'] != 'ready':
         raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
+    from app.runtime_market_environment import verify_market_environments
+
+    try:
+        verify_market_environments(ServiceBinding(**data) for data in fresh["candidate_bindings"].values())
+    except ValueError as exc:
+        raise DeploymentError(str(exc)) from None
     backend = LaunchdBackend()
     results = {}
     # Preflight all services before changing any owner, including unimplemented job transitions.
@@ -531,6 +537,19 @@ def apply_plan(payload):
     from app.runtime_scheduled import SCHEDULED
     if set(affected) - (CONTINUOUS | SCHEDULED):
         raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
+    live_candidate = fresh["candidate_bindings"].get("live")
+    if live_candidate and live_candidate["enabled"]:
+        from app.market_data.contract_preparation_runtime import (
+            loaded_live_uses_formal_tick,
+            verify_live_preparation_handoff,
+        )
+
+        live_target = Path(live_candidate["root"])
+        formal_tick = loaded_live_uses_formal_tick(registry.services["live"])
+        try:
+            verify_live_preparation_handoff(live_target, formal_tick=formal_tick)
+        except ValueError as exc:
+            raise DeploymentError(str(exc)) from None
     from app.services.deployment_identity import deployment_identity_health
     authority = registry.services.get('api') or next(iter(registry.services.values()))
     identity_rows = deployment_identity_health(root=Path(authority.root), commit=authority.commit).get('services', {})
@@ -551,6 +570,8 @@ def apply_plan(payload):
             latest = read_bindings()
             if latest is None or latest != registry or latest.services[service] != expected:
                 raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
+            if service == "live":
+                verify_live_preparation_handoff(live_target, formal_tick=formal_tick)
             next_binding = backend.candidates[service] if service in CONTINUOUS else proposed
             registry = BindingRegistry(1, {**registry.services, service: next_binding})
             write_bindings(registry, expected_sha256=current)

@@ -10,3 +10,10 @@ REQUIRED_SERVICES = frozenset({
 
 OPTIONAL_CONTINUOUS = frozenset({"home-projection"})
 SERVICES = REQUIRED_SERVICES | OPTIONAL_CONTINUOUS
+
+PLUS_BUNDLE_PEER_FILES = (
+    "api/backtest_center.py",
+    "backtest_center/plus_bundle_access.py",
+    "backtest_center/worker.py",
+    "backtest_center/store.py",
+)

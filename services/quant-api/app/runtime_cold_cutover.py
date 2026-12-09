@@ -28,6 +28,9 @@ class ColdCutoverHost(TickCohortHost):
         return None
 
     def prewarm(self, plan):
+        from app.runtime_market_environment import verify_market_environments
+
+        verify_market_environments(registry(plan["new"]).services.values())
         return {"reference_archive_deferred": plan["tick"]["frontier"]["reference_receipt"]}
 
     def prove_predecessor(self, binding, pid):
