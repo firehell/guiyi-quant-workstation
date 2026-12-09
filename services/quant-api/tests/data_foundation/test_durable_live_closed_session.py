@@ -9,11 +9,12 @@ from sqlalchemy.engine import make_url
 
 from app.market_data.live_market import RedisLiveStore
 from app.market_data.market_feed import DurableLiveMarketService, FeedLiveStore, MarketFeedService, StreamLiveProvider
-from app.market_data.market_foundation_scope import stage_empty_formal_tick_namespace
+from app.market_data.market_foundation_scope import stage_empty_formal_minute_namespace
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.session_clock import session_windows_for_trading_day
-from app.market_data.tick_feed import TickMarketDataProvider, TickPreviewStore
+from app.market_data.live_market import RQDataLiveProvider
+from tests.data_foundation.minute_feed_fixture import MinuteTestClient, raw_minute
 from app.models import TradingCalendar
 from tests.data_foundation.test_live_market import FakeDominants
 from tests.data_foundation.test_market_phase import session as session_fixture, _now
@@ -50,7 +51,7 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
     contracts = {'jm': 'JM2505', 'ap': 'AP2505'}
     products = tuple(contracts)
     monkeypatch.setattr('app.market_data.operational_universe.load_operational_products', lambda: products)
-    binding = stage_empty_formal_tick_namespace(
+    binding = stage_empty_formal_minute_namespace(
         target, make_url('postgresql://operator@127.0.0.1/guiyi_quant'), tmp_path,
         day=next_day, subscriptions=contracts,
     )
@@ -93,7 +94,7 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
             session, exchange='DCE' if symbol == 'jm' else 'CZCE', symbol=symbol, trading_day=day,
         ),
         prepare_trading_day=lambda _: pytest.fail('Staged receive must not run metadata preparation'),
-        **({'formal_tick_binding': binding} if fault != 'no_formal_binding' else {}),
+        **({'formal_minute_binding': binding} if fault != 'no_formal_binding' else {}),
     )
     if fault == 'no_formal_binding':
         common.pop('prepare_trading_day')
@@ -104,11 +105,11 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
             stop=lambda: None, snapshot=lambda: {},
         )
         return (
-            DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_tick=True),
+            DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_minute=True),
                                      store=RedisLiveStore(target), history_preparation=history,
                                      clock=lambda: now, sleep=lambda _: None, **common),
-            MarketFeedService(source_stream=source, store=FeedLiveStore(target), tick_source=True,
-                              provider_factory=lambda: pytest.fail('CLOSED must not open the Tick provider'), **common),
+            MarketFeedService(source_stream=source, store=FeedLiveStore(target), minute_source=True,
+                              provider_factory=lambda: pytest.fail('CLOSED must not open the minute provider'), **common),
         )
 
     before = {key: target.dump(key) for key in target.scan_iter()}
@@ -155,30 +156,16 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
         start = _now(3, 21)
         clock = [start]
 
-        class Client:
-            def subscribe(self, channels):
-                assert channels == ['tick_JM2505']
-
-            def listen(self, *, handler):
-                self.handler = handler
-
-        client = Client()
-        feed._provider_factory = lambda: TickMarketDataProvider(
-            client, connection_identity=lambda: client, preview=TickPreviewStore(), clock=lambda: clock[0],
-        )
+        client = MinuteTestClient("JM2505")
+        feed._provider_factory = lambda: RQDataLiveProvider(client, clock=lambda: clock[0])
         feed._prepare_trading_day = live._prepare_trading_day = None
         assert feed.poll(start) is None
-        for minute in (0, 1):
-            seen = start + timedelta(minutes=minute)
-            clock[0] = seen + timedelta(milliseconds=10)
-            client.handler({
-                'channel': 'tick_JM2505', 'action': 'feed', 'order_book_id': 'JM2505',
-                'datetime': seen, 'last': 100 + minute, 'volume': minute,
-                'total_turnover': 100 * minute, 'open_interest': 51,
-            })
-            clock[0] = seen + timedelta(seconds=3)
-            assert feed.poll(clock[0]) is None
-            assert live.poll(clock[0]) is None
+        end = start + timedelta(minutes=1)
+        clock[0] = end + timedelta(milliseconds=10)
+        client.handler(raw_minute("JM2505", end, next_day, price=101, turnover=100))
+        clock[0] = end + timedelta(seconds=3)
+        assert feed.poll(clock[0]) is None
+        assert live.poll(clock[0]) is None
         reading = completed.read_original(next_day, f'{next_day}:JM2505:1m:{(start + timedelta(minutes=1)).astimezone(UTC).isoformat()}')
         assert reading.channel == 'live:bar:jm:1m'
         assert reading.data['contract'] == 'JM2505' and reading.trading_day == next_day
@@ -187,7 +174,7 @@ def test_market_owners_start_from_staged_next_day_after_close(redis_pair, sessio
         assert live._can_start_history_preparation()
 
 
-def make_service(redis, session, *, registered_day=date(2025, 1, 6), formal_tick_binding=None):
+def make_service(redis, session, *, registered_day=date(2025, 1, 6), formal_minute_binding=None):
     products = ('jm', 'ap')
     contracts = {'jm': 'JM2505', 'ap': 'AP2505'}
     source = ObservationStream(redis, kind='source')
@@ -200,14 +187,14 @@ def make_service(redis, session, *, registered_day=date(2025, 1, 6), formal_tick
     service = DurableLiveMarketService(source_provider=StreamLiveProvider(source),
         dominant_source=FakeDominants({(symbol, registered_day): contract for symbol, contract in contracts.items()}),
         phase_resolver=resolver, store=store, operational_products=products, authoritative_dominants=True,
-        formal_tick_binding=formal_tick_binding,
+        formal_minute_binding=formal_minute_binding,
         coverage_sessions=lambda symbol, day: session_windows_for_trading_day(session,
             exchange='DCE' if symbol == 'jm' else 'CZCE', symbol=symbol, trading_day=day))
     return service, source, completed, store, resolver
 
 
 def test_formal_live_resumes_history_preparation_on_proved_cleaned_day(isolated_redis, session):
-    service, source, completed, store, _ = make_service(isolated_redis, session, formal_tick_binding='a' * 64)
+    service, source, completed, store, _ = make_service(isolated_redis, session, formal_minute_binding='a' * 64)
     day = date(2025, 1, 6)
     isolated_redis.delete(store._subscription_key(day))
     service.closed_cleanup_evidence = lambda *_: {'trading_day': day.isoformat(), 'cleanup_verified': True}

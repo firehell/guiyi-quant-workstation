@@ -37,41 +37,29 @@ class _SafeFormatter(logging.Formatter):
         }
         fields = getattr(record, "diagnostic_fields", {})
         if isinstance(fields, dict):
-            if code == "TICK_SUBSCRIPTION_REQUESTED":
-                requested_at = fields.get("requested_at")
-                if isinstance(requested_at, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", requested_at):
-                    payload["requested_at"] = requested_at
-            if code == "TICK_SESSION_FIRST_OBSERVATION":
-                for key in ("session_start", "observed_at", "received_at"):
-                    value = fields.get(key)
-                    if isinstance(value, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", value):
-                        payload[key] = value
-                baseline = fields.get("baseline")
-                if baseline in ("proved", "unproved"):
-                    payload["baseline"] = baseline
-            if code.startswith("TICK_"):
-                for key in ("client_id", "provider_instance"):
+            if code.startswith("MINUTE_"):
+                for key in ("client_id",):
                     value = fields.get(key)
                     if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value):
                         payload[key] = value
-                for key in ("connection_generation", "transport_generation", "count", "channels", "close_code"):
+                for key in ("connection_generation", "count", "channels", "close_code"):
                     value = fields.get(key)
                     maximum = 70 if key in ("count", "channels") else 100000
                     if type(value) is int and 0 <= value <= maximum:
                         payload[key] = value
-                for key in ("volume_zero", "turnover_zero", "reconnect"):
+                for key in ("reconnect",):
                     value = fields.get(key)
                     if type(value) is bool:
                         payload[key] = value
-                for key in ("reason", "error_type"):
+                for key in ("error_type",):
                     value = fields.get(key)
                     if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", value):
                         payload[key] = value
-                if code == "TICK_PREOPEN_LISTENING":
+                if code == "MINUTE_PREOPEN_LISTENING":
                     start = fields.get("session_start")
                     if isinstance(start, str) and re.fullmatch(r"[0-9T:+.Z\-]{10,40}", start):
                         payload["session_start"] = start
-                if code == "TICK_SUBSCRIPTION_CONFIRMED":
+                if code == "MINUTE_SUBSCRIPTION_CONFIRMED":
                     contracts = fields.get("contracts")
                     if isinstance(contracts, list) and len(contracts) <= 70 and all(
                         isinstance(item, str) and re.fullmatch(r"[A-Z]{1,3}[0-9]{3,4}", item) for item in contracts

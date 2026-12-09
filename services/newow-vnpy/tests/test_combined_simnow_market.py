@@ -15,7 +15,7 @@ from app.market_data.live_market import (
     LiveRecoveryState,
     _bar_payload,
 )
-from app.market_data.market_foundation_scope import formal_tick_fingerprint
+from app.market_data.market_foundation_scope import formal_minute_fingerprint
 from app.market_data.market_read_service import MarketReadWindow, MarketReadWindowError
 from app.market_data.observation_stream import ObservationEnvelope
 from app.subing_portfolio_journal import SCHEDULE_FIELDS
@@ -27,7 +27,7 @@ END = datetime(2026, 12, 8, 2, tzinfo=UTC)
 NEXT = END + timedelta(minutes=1)
 START = END - timedelta(hours=1)
 DSN = "postgresql+psycopg://fixture@127.0.0.1/guiyi_quant"
-TICK_URL = "redis://127.0.0.1:7483/0"
+MINUTE_URL = "redis://127.0.0.1:7483/0"
 
 
 def candle(end):
@@ -50,22 +50,22 @@ def original(end, frequency, row):
         trading_day=DAY,
         source_observed_at=end,
         channel=f"live:bar:jm:{frequency}",
-        data=_bar_payload(candle(end), contract="JM2701"),
+        data={**_bar_payload(candle(end), contract="JM2701"), "market_source": "rqdata-minute-v1"},
         notification_eligible=True,
         stream_id=f"{row}-0",
         raw_received_at=end + timedelta(seconds=1),
         confirmed_at=end + timedelta(seconds=3 if frequency == "30m" else 2),
-        source_generation=f"rqdata-tick:{'1' * 32}:1",
+        source_generation=f"rqdata-minute:{'1' * 32}:1",
     )
 
 
-class TickRedis:
+class MinuteRedis:
     connection_pool = SimpleNamespace(
         connection_kwargs={"host": "127.0.0.1", "port": 7483}
     )
 
     def __init__(self, root):
-        self.bound = formal_tick_fingerprint(self, make_url(DSN), root)
+        self.bound = formal_minute_fingerprint(self, make_url(DSN), root)
         self.originals = [
             original(END, "1m", 1),
             original(END, "30m", 2),
@@ -75,7 +75,7 @@ class TickRedis:
         self.closed = False
 
     def mget(self, *_):
-        return [self.bound, None, "rqdata-tick-v1", None]
+        return [self.bound, None, "rqdata-minute-v1", None]
 
     def xrange(self, key, min, count):
         assert key == f"live:observations:completed:{DAY}"
@@ -100,19 +100,19 @@ class TickRedis:
 def formal(monkeypatch, tmp_path):
     def profile(name, *, root=tmp_path, dsn=DSN, marked=True):
         path = tmp_path / name
-        marker = "# guiyi-market-source: rqdata_tick\n" if marked else ""
-        url = TICK_URL if name == "market-tick.env" else "redis://127.0.0.1:6379/0"
+        marker = "# guiyi-market-source: rqdata_minute\n" if marked else ""
+        url = MINUTE_URL if name == "market-minute.env" else "redis://127.0.0.1:6379/0"
         path.write_text(
             f'{marker}DATABASE_URL={dsn}\nGUIYI_CANONICAL_DATA_ROOT="{root}"\nREDIS_URL={url}\n'
         )
         path.chmod(0o600)
 
     profile("project.env", marked=False)
-    profile("market-tick.env")
-    redis = TickRedis(tmp_path)
+    profile("market-minute.env")
+    redis = MinuteRedis(tmp_path)
 
     def connect(url, **_):
-        assert url == TICK_URL
+        assert url == MINUTE_URL
         return redis
 
     monkeypatch.setattr(market, "runtime_directory", lambda: tmp_path)
@@ -190,24 +190,24 @@ def test_formal_profile_has_to_match_catalog_used_for_execution_facts(
 ):
     profile, _ = formal
     if fault == "marker":
-        profile("market-tick.env", marked=False)
+        profile("market-minute.env", marked=False)
     elif fault == "root":
-        profile("market-tick.env", root=tmp_path / "wrong")
+        profile("market-minute.env", root=tmp_path / "wrong")
     else:
-        profile("market-tick.env", dsn=DSN.replace("guiyi_quant", "another_catalog"))
+        profile("market-minute.env", dsn=DSN.replace("guiyi_quant", "another_catalog"))
     with pytest.raises(market.PilotError, match="FORMAL_MARKET_SETTINGS_UNPROVEN"):
         market.MarketDay(DAY)
 
 
-def test_tick_binding_is_checked_before_sql_and_fenced_on_completed_reads(
+def test_minute_binding_is_checked_before_sql_and_fenced_on_completed_reads(
     formal, scenario
 ):
     _, redis = formal
     day, *_ = scenario
     redis.bound = "invalid"
-    with pytest.raises(market.PilotError, match="FORMAL_TICK_BINDING_UNPROVEN"):
+    with pytest.raises(market.PilotError, match="FORMAL_MINUTE_BINDING_UNPROVEN"):
         list(day.poll(END + timedelta(seconds=4), START, None))
-    with pytest.raises(market.PilotError, match="FORMAL_TICK_BINDING_UNPROVEN"):
+    with pytest.raises(market.PilotError, match="FORMAL_MINUTE_BINDING_UNPROVEN"):
         market.MarketDay(DAY)
     assert redis.closed
 

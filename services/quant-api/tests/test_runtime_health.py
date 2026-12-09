@@ -1515,6 +1515,9 @@ class FakeRedis:
     def get(self, key: str) -> object:
         return self.values.get(key)
 
+    def mget(self, *keys: str) -> list[object]:
+        return [self.values.get(key) for key in keys]
+
 
 def _completed_after_market_status(
     *,
@@ -1685,7 +1688,7 @@ def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, co
     from app.schemas.runtime import RuntimeReferenceWorkerHealth
     from app.services.runtime_health import _collect_reference_owner_health, _reference_owner_health
 
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     now = datetime(2026, 12, 7, 11, tzinfo=UTC)
     binding = SimpleNamespace(generation=132, enabled=True, root="/release", commit="a" * 40)
     identity = {"status": "matched", "loaded_pid": 123}
@@ -1743,3 +1746,30 @@ def test_preparation_authority_wait_is_bounded_and_does_not_invent_contract():
     assert "must-not-leak" not in json.dumps(invalid)
     raw["authority_waiting"] = [{}] * 17
     assert _public_contract_preparation(raw)["error"] == "CONTRACT_PREPARATION_STATUS_INVALID"
+
+
+def test_runtime_health_cannot_adopt_the_retired_live_namespace(monkeypatch):
+    monkeypatch.delenv("GUIYI_MARKET_SOURCE", raising=False)
+    now = datetime(2026, 12, 9, 13, tzinfo=UTC)
+
+    class RetiredRedis(FakeRedis):
+        def get(self, key):
+            pytest.fail(f"Retired market payload accessed: {key}")
+
+    redis = RetiredRedis(values={
+        "live:market-foundation:formal-binding": "a" * 64,
+        "live:market-foundation:source": "rqdata-tick-v1",
+    })
+    with _session_factory()() as session:
+        payload = build_runtime_health(
+            session, redis_factory=lambda: redis, now=now,
+            live_runtime_enabled=True, after_market_status_path=None,
+        )
+
+    live = payload["components"]["live_market"]
+    assert payload["components"]["redis"]["status"] == "ok"
+    assert live["status"] == "degraded"
+    assert live["error_type"] == "minute_source_unbound"
+    assert live["last_heartbeat_at"] is None
+    assert live["last_bar_at"] is None
+    assert live["coverage"] == {}

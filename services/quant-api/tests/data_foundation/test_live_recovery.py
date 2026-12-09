@@ -74,12 +74,12 @@ def test_tick_recovery_fills_available_gaps_from_rqdata_and_preserves_live_facts
                          int(later_gap.bar_end.timestamp() * 1000))
     provider_rows = (bars[0], replace(bars[1], high=bars[1].high + 1))
     outcome = recover_product(store, request, lambda _: provider_rows,
-                              clock=lambda: request.cutoff, tick_gap_fill=True)
+                              clock=lambda: request.cutoff, minute_gap_fill=True)
     assert outcome == "RECOVERED"
     committed = store.bar_observations(request.trading_day, "rb", "1m", None, request.cutoff,
                                        inclusive_after=True, expected_contract="RB2505")
     assert tuple(row.bar for row in committed) == (*bars[:10], *bars[11:])
-    assert committed[0].recovery_policy == "rqdata_tick_gap_fill_v1"
+    assert committed[0].recovery_policy == "rqdata_minute_gap_fill_v1"
     assert committed[1].recovery_policy is None
     assert len(store.bars_after(request.trading_day, "rb", "5m", None)) == 2
     assert store.bars_after(request.trading_day, "rb", "15m", None) == ()
@@ -99,7 +99,7 @@ def test_tick_recovery_rejects_unproven_provider_rows(bad_source):
     }[bad_source]
     with pytest.raises(ValueError, match="LIVE_RECOVERY_(COVERAGE|TRADING_DAY)_INVALID"):
         recover_product(store, request, lambda _: (first, invalid),
-                        clock=lambda: request.cutoff, tick_gap_fill=True)
+                        clock=lambda: request.cutoff, minute_gap_fill=True)
     assert store.bars_after(request.trading_day, "rb", "1m", None) == bars[1:]
     assert store.recovery_state(request.trading_day, "rb", "RB2505") is None
     assert redis.published == []

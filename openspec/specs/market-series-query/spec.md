@@ -199,6 +199,29 @@ completed筛选必须使用精确session end≤as-of以及coverage上限；周�
 - **THEN** Session/Calendar数据库查询次数保持有界，不随逐日重复查询线性增长，窗口结果与既有completed语义一致
 
 
+### Requirement: Live market display consumes completed RQData minutes
+
+Feed SHALL receive completed `1m` pushes from RQData `bar_<contract>` for the operational range's
+frozen rank1 physical contracts. Normal completion SHALL retain the `rqdata-minute-v1` source,
+connection generation, original receive time and confirmation time. Existing Calendar, Session,
+endpoint, confirmation delay, arrival, deduplication and consumer eligibility checks SHALL apply.
+Each `5m`, `15m`, `30m` and `60m` Bar SHALL come from a complete bucket of valid `1m` endpoints
+in the same physical contract, trading day and Session. Missing or mismatched input SHALL remain explicit.
+
+Display MAY use recovered minutes and derive studies once the display prefix is proven. Recovery SHALL
+remain identified as such and MAY serve as warmup. It SHALL NOT emit a normal completed event or
+trigger a new signal, decision or order. The Market detail read model and public socket SHALL provide
+confirmed Bars and explicit source/availability state. Unfinished chart activity, per-tick quotes and
+five-level order-book frames SHALL be absent. An explicitly retained completed close MAY be displayed
+with its original identity. Daily and weekly prices and after-close historical archives SHALL use Canonical.
+
+#### Scenario: A missing minute is recovered after a feed interruption
+
+- **GIVEN** the authority proves a gap in a physical contract's current Session
+- **WHEN** historical minute recovery supplies a valid matching endpoint
+- **THEN** display and warmup may use the recovered endpoint with its recovery identity
+- **AND** forward consumers wait for a fresh eligible RQData completed observation before making a new decision.
+
 ### Requirement: WebSocket reads are bounded and isolated from the event loop
 WebSocket SHALL subscribe before reading its initial snapshot. Synchronous Catalog, Parquet and Redis
 reads, including Session and client construction and cleanup, MUST run on a worker thread. Each read

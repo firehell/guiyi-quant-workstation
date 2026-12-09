@@ -422,11 +422,11 @@ def run_home_recovery_forever(*, assert_owned=None, stop_requested=None, mark_re
     finally:
         os.close(fd)
     stop_requested = stop_requested or (lambda: False)
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
 
-    formal_tick = formal_tick_requested()
-    if formal_tick and (assert_owned is None or mark_ready is None):
-        raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
+    formal_minute = formal_minute_requested()
+    if formal_minute and (assert_owned is None or mark_ready is None):
+        raise ValueError("MARKET_MINUTE_SUPERVISOR_REQUIRED")
 
     guard, ready = owner_heartbeat(assert_owned, mark_ready, stop_requested)
     home = build_home_projection()
@@ -436,7 +436,7 @@ def run_home_recovery_forever(*, assert_owned=None, stop_requested=None, mark_re
         worker._recover()
     ready()
     while not stop_requested():
-        worker.tick(overview_only=formal_tick)
+        worker.tick(overview_only=formal_minute)
         for _ in range(60):
             if stop_requested():
                 return

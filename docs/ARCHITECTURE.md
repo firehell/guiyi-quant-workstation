@@ -94,7 +94,7 @@ flowchart LR
 - `MarketDataService` 是唯一 Historical Bar reader；普通区间和分页用 Calendar/Session/lifecycle/rank1 证明所承诺窗口的每个端点，`actual_dominant` 只通过 `MainContractMap rank=1` 解析，identity、coverage 或物理可读性异常 fail-closed。维护 strict-read 用冻结目标端点精确读回，避免同一事务内第二次解析 Calendar。
 - 默认关闭的 `app.preview` 只组合 Market/Newow routers、SuBing 历史 reference GET 与共享 read-only transaction，固定 code SHA / cutoff；不导入正常 app 或创建 Live/EOD/provider。候选 Web 精确白名单代理到 8010，只有现有 Runtime health GET 到受监督的 8000，并显示独立来源与时间口径；启动入口与 fixture 验证见 `TESTING.md`。
 - Web 只消费 typed Market 和 Reference API，不计算策略、建仓或清仓。
-- Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 不冒充 tick 实时。Pub/Sub 与发送继续在事件循环执行。
+- Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset。定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 以原来源展示。Pub/Sub 与发送继续在事件循环执行。
 - `chart.vue` 只挂载 `MarketDetailPage`。无 `view` 旧链接按 overlay 明确迁移到 HTDY 或 Free，保留合法品种、序列、合约、周期与定位；参数缺省使用 actual_dominant/15m，非法组合拒绝并提供恢复入口。首页普通进入仍为 Newow 趋势日线，Newow 动作经统一身份构造器精确定位。工程与用户视觉验收状态见 `STATUS.md`。
 - Newow P1–P6 active 代码路径在图中以实线表示：`MarketDataService` 后的 completed `1w/1d/60m` reader 取得物理 owner 区段和同合约 warm-up，typed adapter 输出主状态、`BUILD/CLEAR` Action 与 `quantity_effect=none` Hint；MACD display adapter 只把同一 owner Bar 送入通用 MACD kernel，并保留参数/hash/点级状态。sectioned product service 负责统计截止、来源事实、snapshot/cursor 验证、有限进程内复用和有界重型执行，`GET /api/v1/market/newow/strategy-detail` 只做 typed 序列化；无 DB 的 `product-capabilities` 在 reader/service 前收窄当前发布面，Web 同样据此显示 staged combinations。三周期代码存在不等于当前全部开放；频率、品种、section 和输入质量政策以 `product_release` 的版本化合同 `capability_contracts.json`、派生常量及 capability 响应为准，本文不复制逐批扩展名单。Release 不代表 Runtime promotion、OOS、原站完整 parity 或真实工作站验收。
 - Newow 快照共用 reader、section service 与 MarketDataService，但保留不同政策：日线默认在最近 20 个权威已完成交易日内选择经验证的可读截点；周线同时依据发布状态决定当前/待更新/失败；显式历史快照提供人工恢复入口。所有面板绑定同一 as_of 与 snapshot token，展示实际数据日期和待更新状态；身份、映射、数据损坏或未知错误不得伪装成普通缺数而自动跳过。
@@ -109,7 +109,7 @@ flowchart LR
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
 - 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
 - `/market` 的市场/消息 Tab 分别消费 overview、`GET /api/runtime/health`、有界牛哇 Reference 动作历史 与独立 completed 1m 报价。首页成功快照在详情往返间复用，失效后后台刷新；消息不阻塞市场。首页只允许一个 server 固定 operational Scope 的批量 WebSocket，无 per-product HTTP 或写入；详情原有单品种 WebSocket 不作为60品种 fanout 使用。
-- 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，也不把休市、断线或历史收盘标成 tick 实时。
+- 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复。后端以 Decimal 从同合约昨收计算涨跌幅。报价保留原来源、时间和完成状态，日周概览和历史权威由 Canonical 提供。
 - 消息历史只读取已就绪牛哇 Reference 流，游标绑定查询、快照截止时间和源修订。
 - V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
 - 默认关闭的 Live recovery worker 属于既有 Market Runtime；复用 RQData adapter、Session 与聚合器，
@@ -171,9 +171,11 @@ Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`�
 
 ### 连续交接 Runtime
 
-`market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
-是新拓扑的 transient observation 链。Reference 使用持久 cursor 消费；Canonical/MDS、策略公式、Scope 与通知
-one-shot 身份不变。稳定 service-bindings 按服务固定发布根/commit/tag/代次；稳定 dispatcher 不再要求业务服务同根。
+`RQData bar_<contract> -> market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
+是盘中已完成分钟观察链。正常来源使用 `rqdata-minute-v1`；同一物理合约、交易日和 Session 内的完整 1m
+生成 5m、15m、30m、60m。历史补取使用独立恢复来源，只供展示和预热。D1/W1、归档和牛哇参考策略使用
+Canonical/MDS。既有盘中消费者按原范围和权限使用带确认时刻、接收时间和来源代次的完成流；Reference
+使用持久 cursor 处理其获准输入。稳定 service-bindings 按服务固定发布根/commit/tag/代次。
 候选只读预热、旧版收尾、OS 独占锁、新代次核对、进度现场读回组成单机交接 seam，避免引入消息平台或第二正式 API。
 部署与首次迁移见 `deploy/README.md`。旧一根模式仅在 registry 不存在时兼容，corrupt registry 不回退。
 

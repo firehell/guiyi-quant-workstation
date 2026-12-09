@@ -33,7 +33,7 @@ _CHART_COMPUTE = ComputeRuntime(REGISTRY, batch_pending=1, cache_entries=64, cac
 ANCHOR_POLICY = "trading_month_256_v1"
 WARM_PREFIX = 256
 _MAX_PREFIX_PAGES = 8
-ChartBarSource = Literal["canonical", "completed_live", "active_preview"]
+ChartBarSource = Literal["canonical", "completed_live"]
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,7 +17,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 - 「消息与信号」分页查询已发布的牛哇 Reference 动作，支持品种、周期、动作和交易日筛选。更多直接命名自由看盘，下拉使用统一 SVG 图标；日周未同向用独立分向图标，不表达空仓。
 - 首页的红/橙/绿/蓝/灰图标仅表达冻结的 completed-period/数据状态，不表达策略、持仓、买卖建议、订单或交易结果。
 - 通用 Research Overlay 仅 `none | htdy`；Newow 使用自身 typed API 和 Workspace 图层，不注册为通用 Overlay。SuBing 的正式 `S↑/S↓` marker 只来自 Event；HTDY 与 SuBing 主图不展示参考交易或收益，也不加载历史参考回放。图表设置保留通用 EMA、MACD、Range Detector 与合约控制。
-- Market 详情使用同一工作台切换牛哇、HTDY 与自由看盘。牛哇双策略展示趋势和震荡，并保留独立融合身份，主升浪保留独立策略身份及 URL/API。牛哇图表保留策略状态、指标和提示。成交只叠加品种、策略和周期完全匹配的最近完成本地回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载，参考动作和参考收益仍可从独立研究入口读取。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
+- Market 详情使用同一工作台切换牛哇、HTDY 与自由看盘。牛哇双策略展示趋势和震荡，并保留独立融合身份，主升浪保留独立策略身份及 URL/API。牛哇图表保留策略状态、全部现有主图叠加、副图和提示。盘中市场图层以已完成分钟 K 线更新，日线、周线和牛哇策略归档从 Canonical 读取。未完成 K 线、逐笔报价和五档盘口已退出产品范围。成交只叠加品种、策略和周期完全匹配的最近完成本地回测，终笔平仓提示读取该回测已记录的每笔净盈亏。指标与回测成交独立加载，参考动作和参考收益仍可从独立研究入口读取。见[工作台合同](openspec/specs/workstation-ui/spec.md)。
 - 策略详情不显示模糊的“全历史策略效果”，不把账户收益、持仓、订单或成交混入参考交易，也不恢复已退役策略事件。首页独立模拟交易监控可只读展示 TqKq 账户事实；Newow 的固定统计窗口 ReferenceTrade 摘要是只读研究投影，与该账户事实分离。
 
 自由看盘和火天大有六周期（5m/15m/30m/60m/1d/1w）成交量采用 `subing_volume_tier_display_v1`：保留红绿柱，本根量相对同物理合约、同计算段的前一根已完成量，2≤倍数<3在柱顶显示蓝色圆点，倍数≥3显示紫色菱形；低档、无前根、零分母、质量中断及未确认输入不标记。不恢复成交量说明文字、按钮或弹窗。这是独立展示扩展，不修改仅30m分档的研究因子、预警规则或策略动作；牛哇保持现有成交量展示。
@@ -133,6 +133,7 @@ RQData -> staging + hard validation -> Canonical Parquet
 ```
 
 - RQData 是唯一外部行情事实源，Canonical Parquet 是唯一 active Historical Bar 存储，PostgreSQL 不存 Bar。
+- 盘中正式来源为 RQData `bar_<contract>` 实时推送的已完成 1m，经物理合约、交易日、Session 和接收时间校验后进入 Live。5m、15m、30m、60m 由同物理合约、同 Session 的完整 1m 桶聚合。历史补取的分钟只用于展示与预热，盘中新决策由符合既有准入条件的新源完成观察触发。旧 Tick 来源、事件和决策原件作为历史审计证据保存。
 - RQData `1m` session 首根时间是首根 `bar_end`；adapter 必须先减一分钟，将其规范化为统一 `(start, end]` 的排他 start。Canonical 仍只有一个 V2 当前事实，不并行创建 data-version。
 - V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义持续 Runtime 授权。PD（钯金）、PT（铂金）与 RS（油菜籽）已列入退役名单。
 - 物理 Dataset 只有 `continuous` 与 `contract`；`actual_dominant` 只通过 `MainContractMap rank=1` 有效区间拼接。

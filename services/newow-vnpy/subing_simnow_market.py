@@ -1,4 +1,4 @@
-"""Read formal completed Tick bars for the shared JM SimNow pilot."""
+"""Read formal completed RQData minute-derived bars for the shared JM SimNow pilot."""
 
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
@@ -22,7 +22,7 @@ from app.market_data.live_market import RedisLiveStore
 from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
     FormalMarketReadRedis,
-    require_formal_tick_binding,
+    require_formal_minute_binding,
 )
 from app.market_data.market_phase import MarketPhaseResolver
 from app.market_data.market_read_service import MarketReadService, MarketReadWindowError
@@ -53,13 +53,13 @@ from subing_simnow import PRODUCT, PilotError
 
 
 def formal_market_settings():
-    """Bind to the fixed Tick profile and the facts capture catalog."""
+    """Bind to the fixed minute profile and the facts capture catalog."""
     directory = runtime_directory()
     try:
-        tick = read_private_settings_content(directory / "market-tick.env")
-        if b"# guiyi-market-source: rqdata_tick" not in tick.splitlines():
+        minute = read_private_settings_content(directory / "market-minute.env")
+        if b"# guiyi-market-source: rqdata_minute" not in minute.splitlines():
             raise ValueError
-        settings = runtime_dependency_settings(tick)
+        settings = runtime_dependency_settings(minute)
         facts = runtime_dependency_settings(
             read_private_settings_content(directory / "project.env")
         )
@@ -85,9 +85,9 @@ class MarketDay:
                     settings["REDIS_URL"], socket_timeout=5, socket_connect_timeout=5
                 )
                 resources.callback(redis.close)
-                require_formal_tick_binding(redis, database, self.root)
+                require_formal_minute_binding(redis, database, self.root)
             except (RedisError, ValueError):
-                raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN") from None
+                raise PilotError("SUBING_SIMNOW_FORMAL_MINUTE_BINDING_UNPROVEN") from None
             self.stream = ObservationStream(
                 FormalMarketReadRedis(redis, database, self.root), kind="completed"
             )
@@ -210,7 +210,7 @@ class MarketDay:
             raise PilotError("SIMNOW_SHARED_RECOVERY_AFTER_ACTIVATION")
 
     def htdy_signal(self, end, original):
-        """Evaluate the official H1 window at its indexed Tick original."""
+        """Evaluate the official H1 window at its indexed minute-derived original."""
         try:
             with (
                 Session(self.sql, autoflush=False) as db,
@@ -265,7 +265,7 @@ class MarketDay:
                 "MARKET_FORMAL_BINDING_INVALID",
                 "MARKET_FORMAL_BINDING_UNPROVEN",
             }:
-                raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN") from None
+                raise PilotError("SUBING_SIMNOW_FORMAL_MINUTE_BINDING_UNPROVEN") from None
             raise
         if (
             fresh.keys() & self.rows.keys()

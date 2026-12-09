@@ -1273,7 +1273,6 @@ def test_runtime_parser_exposes_active_runtime_commands() -> None:
     assert set(command_action.choices) == {
         "status",
         "live",
-        "recover-live-captured",
     }
 
 

@@ -43,7 +43,7 @@ def test_future_date_precedes_reader_access():
     ("product=rb&strategy=trend&frequency=1d&receipt=wrong", "NEWOW_INVALID_QUERY"),
 ])
 def test_invalid_or_retired_queries_do_not_compute(query, code, monkeypatch):
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     app = FastAPI()
     app.add_api_route("/historical-chart", workstation_historical_chart)
     response = TestClient(app).get("/historical-chart?" + query)

@@ -353,11 +353,11 @@ def test_market_writer_plan_ignores_unmoved_consumer_private_tree_but_keeps_shar
         "api": binding(consumer, "api"),
     })
     identity = runtime_bindings.MARKET_IDENTITY_PATH
-    feed = "services/quant-api/app/market_data/tick_rqdata_client.py"
+    feed = "services/quant-api/app/market_data/minute_rqdata_client.py"
     writer_files = {identity: "market", feed: "old"}
     consumer_files = {**writer_files, "scripts/consumer-only-proof.py": "new"}
     candidate_files = {**writer_files, feed: "new",
-                       "services/quant-api/app/market_data/feed_tick_capture.py": "new"}
+                       "services/quant-api/app/market_data/feed_buffer.py": "new"}
     live_files = dict(writer_files)
     trees = {writer: writer_files, live: live_files, consumer: consumer_files, candidate: candidate_files}
     digests = {root: dict(contracts) for root in trees}

@@ -1,5 +1,7 @@
 # 实施与验收清单
 
+> 历史实施记录。以下 Tick 工作项和验证保留原日期与结论，已完成 RQData 分钟的现行验收见 [TESTING.md](../../../TESTING.md#完成分钟行情与指标)。
+
 按依赖顺序实施。工程、隔离验证、发布身份、实际进程与自然业务证据分别记录。复用已有测试输出、绑定读回和归档凭证。[设计与入口](design.md) · [OpenSpec 验收场景](specs/market-foundation-runtime-isolation/spec.md)
 
 ## 1. 独立构建和旁路验证

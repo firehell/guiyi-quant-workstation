@@ -77,7 +77,7 @@ test('keeps navigation and one workspace slot mounted while source data changes 
   assert.match(template, /data-detail-section="workspace-slot"/)
   assert.match(template, /:data-active-view="routeResult\.identity\.view"/)
   assert.match(template, /:aria-busy="controller\.state\.value\.loading"/)
-  assert.match(template, /<p\s+v-if="controller\.state\.value\.loading && routeResult\.identity\.view !== 'newow'"[\s\S]+正在加载当前图表/)
+  assert.match(template, /<p\s+v-else-if="controller\.state\.value\.loading && routeResult\.identity\.view !== 'newow'"[\s\S]+正在加载当前图表/)
   assert.doesNotMatch(template, /<p v-if="controller\.state\.value\.loading" class="market-detail-page__loading"[\s\S]+<MarketDetailViewNav/)
 })
 

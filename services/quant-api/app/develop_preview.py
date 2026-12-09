@@ -135,7 +135,7 @@ def run_strategy_preview(settings):
     import uvicorn
 
     os.environ.update(read_only_dependency_environment(settings))
-    os.environ["GUIYI_MARKET_SOURCE"] = "rqdata_tick"
+    os.environ["GUIYI_MARKET_SOURCE"] = "rqdata_minute"
 
     from app.db.session import engine
 

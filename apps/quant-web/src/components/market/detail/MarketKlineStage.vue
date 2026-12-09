@@ -34,7 +34,6 @@ const props = withDefaults(defineProps<{
   newowMain?: WorkstationNewowMain
   newowIdentity?: string
   bars: BarData[]
-  activeBar?: BarData | null
   mutation: MarketSeriesMutation
   loading: boolean
   error: string | null
@@ -78,13 +77,12 @@ const studyContext = computed(() => {
 const showTalibMacd = computed(() => props.workstationPanes ? props.workstationPanes.some(p => p.id === 'macd') : studyContext.value?.talibMacd === true)
 const freeStudies = computed(() => props.chartProfile === 'free' ? studyContext.value?.freeStudies ?? [] : [])
 const { demand: studyRequest, canonical: studyDisplay, canonicalIssue: studyIssue, historyUnavailable: studyUnavailable,
-  baseLoading: studyLoading, completed: studyCompleted, preview: studyPreview, tailIssue: studyTailIssue, retry: retryStudy } = useMarketChartStudies(
+  baseLoading: studyLoading, completed: studyCompleted, tailIssue: studyTailIssue, retry: retryStudy } = useMarketChartStudies(
   () => studyContext.value,
   () => props.bars,
   () => [...props.visibleMainIndicators, ...freeStudies.value, ...(showTalibMacd.value ? ['macd' as const] : [])],
 )
 const indicatorCutoff = computed(() => marketChartStudyCutoff(props.bars, studyRequest.value?.ids ?? [], studyDisplay.value, studyCompleted.value))
-const activeDisplayBar = computed(() => props.activeBar ?? (studyContext.value?.allowTail ? studyContext.value.active.value?.bar : null) ?? null)
 const followLatest = ref(true)
 const fullscreen = ref(false)
 let resolvedFocusKey: string | null = null
@@ -165,7 +163,6 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       :show-derived-markers="showDerivedMarkers"
       ref="chart"
       :bars="bars"
-      :active-bar="activeDisplayBar"
       :subing-volume-tiers="subingVolumeTiers"
       :volume-scoring="volumeScoring"
       :research-markers="researchMarkers"
@@ -182,7 +179,6 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       :study-display="studyDisplay"
       :study-issue="studyIssue"
       :study-completed="studyCompleted"
-      :study-preview="studyPreview"
       :study-tail-issue="studyTailIssue"
       :talib-macd="showTalibMacd"
       :free-studies="freeStudies"

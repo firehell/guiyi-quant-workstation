@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.db.session import SessionLocal
-from app.market_data.market_foundation_scope import formal_tick_requested
+from app.market_data.market_foundation_scope import formal_minute_requested
 from app.services.newow_reference_mode import market_reference_receipts_only
 from app.strategy_center import bd, htdy, luyao, newow, subing
 from app.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
@@ -36,7 +36,7 @@ def _newow(request):
     return newow.Newow(
         sessions if sessions is not None else SessionLocal,
         receipt_only=sessions is not None or market_reference_receipts_only(),
-        formal=formal_tick_requested(),
+        formal=formal_minute_requested(),
         develop=getattr(request.app.state, 'develop_readonly', False),
     )
 

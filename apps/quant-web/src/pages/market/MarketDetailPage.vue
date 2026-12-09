@@ -135,7 +135,6 @@ const chartStudyContext = computed(() => {
   if (identity?.view === 'newow' && newowAfterMarketOnly.value) {
     return {
       identity: { ...identity, profile: 'newow' as const }, talibMacd: false, toggleMacd() {},
-      active: historyMode.value ? ref(null) : controller.studyActivity,
       allowCompleted: historyMode.value ? ref(false) : controller.studyCompletedAvailable,
       revision: historyMode.value ? computed(() => historical.window.value?.evidence.revision ?? null) : controller.studyRevision,
       revisionPending: historyMode.value ? historical.loading : controller.studyRevisionPending, allowTail: false,
@@ -156,7 +155,6 @@ const chartStudyContext = computed(() => {
       }
       saveMarketDetailPreferences(preferences.value)
     },
-    active: controller.studyActivity,
     allowCompleted: controller.studyCompletedAvailable,
     revision: controller.studyRevision,
     revisionPending: controller.studyRevisionPending,
@@ -870,7 +868,7 @@ onUnmounted(() => chartSession.dispose())
           :preferences="{ chart: preferences, workstation: workstationLayers, ...(route.query.ref_trade && archiveEndpoint ? { reference_endpoint: archiveEndpoint } : {}) }"
           :free-studies="preferences.free.studies" @toggle-free-study="toggleFreeStudy"
           :newow-evidence="sourceEvidence"
-          :bars="historyMode ? chartBars : controller.studyActivity.value?.bar ? [...controller.bars.value, controller.studyActivity.value.bar] : controller.bars.value"
+          :bars="chartBars"
           @single="singleChartVisible = $event" @select="selectProduct" @period="selectIdentity({ ...routeResult.identity, frequency: $event, focusBarEnd: undefined })">
           <template #periods="{ quad }">
             <DetailChartToolbar :identity="routeResult.identity" :disabled="quad" :frequencies="isNewowView ? newowOpenFrequencies : undefined" :show-reference-prices="false"
@@ -1051,8 +1049,6 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity"
             :header="header"
             :bars="controller.bars.value"
-            :active-bar="routeResult.identity.focusBarEnd ? null : controller.activeBar.value"
-            :quote="routeResult.identity.focusBarEnd ? null : controller.quote.value"
             :mutation="controller.mutation.value"
             :loading="controller.state.value.loading"
             :error="controller.state.value.error"

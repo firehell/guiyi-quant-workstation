@@ -310,7 +310,6 @@ BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-m
 MARKET_ENVIRONMENT_INPUTS = frozenset({
     "services/market-foundation/pyproject.toml",
     "services/market-foundation/uv.lock",
-    "services/market-foundation/headless-requirements.txt",
     "services/market-foundation/core-wheel.sha256",
 })
 OFFLINE_RESEARCH = frozenset({
@@ -398,8 +397,7 @@ MARKET_IDENTITY_PATH = "services/quant-api/app/market_release_identity.py"
 # Unknown runtime changes require a coordinated application release.
 MARKET_PRIVATE_OWNERS = {
     "services/quant-api/app/market_data/feed_buffer.py": "market-feed",
-    "services/quant-api/app/market_data/tick_rqdata_client.py": "market-feed",
-    "services/quant-api/app/market_data/feed_tick_capture.py": "market-feed",
+    "services/quant-api/app/market_data/minute_rqdata_client.py": "market-feed",
     "services/quant-api/app/market_data/completed_worker_policy.py": "live",
     "services/quant-api/app/market_data/archive_worker_policy.py": "after-market",
     "services/quant-api/app/market_data/late_worker_policy.py": "late-provider-recovery",

@@ -125,7 +125,7 @@ API/Web 配套影响。受影响范围按共享合同的实际使用者确定。
 ./scripts/ops/macos/install-local-services.sh --apply-release-plan --plan /absolute/service-plan.json
 ```
 
-拓扑初始化按候选安装器的 exact 身份和只读预检进行。已登记的正式 Tick V2 Runtime 使用其对应发布树的切换入口。
+拓扑初始化按候选安装器的 exact 身份和只读预检进行。来源切换需要下列独立的退役与接管校验。
 
 后两项只交接受影响的服务。候选使用临时 label，最多 120 秒纯读取/计算预热。
 旧版停止领取，最多 10 秒收尾并释放 OS 独占锁；超时取消，旧版恢复领取。
@@ -133,7 +133,7 @@ API/Web 配套影响。受影响范围按共享合同的实际使用者确定。
 API/Web 还核对默认端口由已验证 owner 的子进程独占监听，API 读回发布版本，Web 对照构建的首页字节。定时服务仅在维护锁与无运行 PID 证明成立后重新注册日历，不 kickstart 业务任务。候选 label 晋升后继续由 KeepAlive 监督，直到下次被精确退休。
 采集器本身的交接仍限于权威休息段、实际 pending=0 与 source cursor=tail。
 API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布不会切换未受影响的 Feed/Live/Reference。
-正式 Tick 的 API 交接先核对旧 owner 启动时的回测库路径摘要，并确认回测和实验均已结束。排空期间持有默认 SQLite 两库的写入保留锁。旧 owner 缺少启动证明时，端口交接停止在排空前。
+正式 API 交接先核对旧 owner 启动时的回测库路径摘要，并确认回测和实验均已结束。排空期间持有默认 SQLite 两库的写入保留锁。旧 owner 缺少启动证明时，端口交接停止在排空前。
 同一工作台版本的 API/Web 使用同一代次。如果只完成其中一个端口，先读取现有交接记录和 owner 事实。终态明确后重建计划，已验证的端口保持原绑定，只交接剩余端口。
 
 交接后的未知结果写入 `deployment-outcome.json` 并请求候选协作停止领取，不恢复旧发送权，不重试 provider。
@@ -340,7 +340,7 @@ Market 盘后仍在本地 18:05 自然运行，`RQDATA_NOT_READY` 或
 ### 持续记录的跨版本恢复状态
 
 Market正常日切准备与Newow历史刷新分别使用既有稳定运行目录
-`~/Library/Application Support/GuiyiQuant/market-day-metadata-preparation.json`和
+`~/Library/Application Support/GuiyiQuant/market-day-metadata-preparation-minute.json` 和
 `~/Library/Application Support/GuiyiQuant/newow-historical-refresh-state.json`，不放在release `.run`中。
 对应独立锁、0600文件、原子提交及fsync保持；切换版本、退休worktree不得删除或重新初始化。
 `inflight/blocked`仍须读回，不因新版本重新消费provider或重建资产；不兼容状态版本须显式迁移或阻断。
@@ -359,19 +359,23 @@ Canonical 维护锁。普通扫描不会反复取消长输入读取，真实 com
 
 仅当旧拓扑已经局部停用、schema仍0050且没有新registry/观察基线/owner/安装preimage时，`python -m app.runtime_bootstrap recover-readback --output <absolute-plan>`冻结有限恢复计划；`recover-legacy --plan <absolute-plan>`重新校验后恢复原loaded Web启用状态和原空闲日历服务，不kickstart。原未知journal按原字节保留，失败恢复attempt禁止盲重试；恢复终态通过后另生成新的拓扑计划。该入口不处理已经迁移、安装或候选发送过的未知结果。
 
+### 正式分钟来源接管
+
+正式分钟候选使用私有 `~/Library/Application Support/GuiyiQuant/market-minute.env`，精确标记为
+`# guiyi-market-source: rqdata_minute`。`rqdata-minute-v1` 绑定独立、初始为空的本机 Redis、现有 Catalog 和
+Canonical 根。候选配置只替换旧来源标记及 Redis 拓扑身份。旧 Tick 停止采集后的源流、完成流、配置前像、游标、事件和决策原件保全；新实例不复制旧游标为新来源进度。
+
+首次切换先校验原来源最后完成分钟、全部消费尾部、实际运行绑定、在用账户所有权、账本及当日归档。共享来源的消费者与
+旧 Feed 均须确认退出，锁内保留旧证据并以经证的新交易日、rank1、Session 和新游标建立分钟基线。保留原启用服务与 Scope。
+切换后分别核验自然首根分钟、Live 完成流、消费者水位、账户和盘后归档。正式现场以 [STATUS](../STATUS.md) 及实际只读读回为准。
+
+`install-local-services.sh --read-market-source-first-completed --plan <plan>` 读取已接管的逐品种自然首根，核对
+物理合约、分钟端点、接收/确认时间及来源代次。`--read-market-source-recovery` 和 `--read-market-source-accounts`
+通过同一精确计划分别读取部署和账户事实。普通同源 `--plan-cohort` 不授予跨来源接管能力。
+
 ### 既有整组部署的交接与恢复
 
-正式 v2.0.0 Tick Runtime 的一次性 Alert 退役由发布线的 exact same-Redis 控制器完成。
-已登记的旧拓扑按正式发布树的 `--retire-alert` 预检和恢复合同操作，保留旧游标和历史记录。
-
-以下条件属于既有 `--plan-cohort`、`--apply-cohort-plan` 安装器及其已记录的历史部署和恢复材料。
-
-Market 跨 Redis 交接前，可在候选代码所在 macOS 宿主运行
-`install-local-services.sh --read-market-account-handover --trading-day YYYY-MM-DD --consumer tqkq`
-和 `--consumer subing` 查询一次性迁移的历史水位。
-该入口仅读取服务绑定、私有设置和账本，输出预检证据。正式跨 Redis apply 仍受独立接管与配置校验保护。
-
-常规整组向前切换要求现役服务身份、启用状态和 Schema 合同通过预检。旧六常驻 Tick 拓扑以正式发布线控制器的预检为准。
+常规整组向前切换要求现役服务身份、启用状态和 Schema 合同通过预检。
 所有 operational 品种须由权威 Calendar/Session 证明休市、无 grace、距离下一 Session 超过660秒；未知仍阻断。
 计划有效15分钟，预热后和CAS前重新验证；停机预算600秒。预热只读Canonical，不伪造Live订阅、消费信号或发送通知。
 日历先暂停，Feed先排空，全部旧所有者退出后持维护/所有者锁，一次CAS提交全部新绑定；消费者先于Feed启动，最后仅注册原日历。
@@ -402,21 +406,6 @@ Newow与SuBing forward共用MDS发布边界：Session完成不等于Canonical已
 
 
 ### 已完成CAS后的同版本启动恢复
-
-#### 已关闭且空缓冲的原Feed受限恢复
-
-`python -m app.runtime_feed_session_recovery plan|apply --directory <runtime>/feed-session-recovery-<32位唯一hex> --plan <directory>/plan.private.json --old-day YYYY-MM-DD --day YYYY-MM-DD --expected-pid PID`
-绑定当前已验证release/generation、精确PID出生身份与旧/新交易日，仅处理已完成client close但保留retirement失败的现场，不承担版本promotion。目标日须由现有Session resolver证明且metadata完整。
-先通过既有原生停止/对账流程停止Tq worker，保留全部持仓及账本；计划采样保护文件时必须取得既有Tq账户owner锁，apply全程持锁，活跃worker直接拒绝。Tq配置、control、账户库与dispatch库逐字节冻结；不重置基线、补单或清仓。
-控制前像仅接纳同代次cancelled或严格旧代次的drain/cancelled；当前binding、loaded、owner及唯一writer均须一致。旧控制原字节和SHA保存在新私有计划，apply持锁重验后才发唯一当前代次drain，不改旧attempt/state，不取消旧代次请求；同代未决drain、未来代次及漂移仍拒绝。
-控制器自身须为exact annotated release的干净源码。先用只读LLDB/CPython debug_offsets取得双fresh证明：
-固定PID出生和实际代码、同service/provider对象、client close成功、两个listener不存活、raw及pending均0，
-隔离原day/contracts一致；不执行目标函数、不写内存、不输出地址、凭据或raw buffer。未知诊断禁止继续。
-部署锁内冻结原cancelled控制前像、配置和完整source/completed注册、identity、payload及ACK前缀，原件私有归档。
-独占耐久意图先于唯一drain；原异常退出不称parked，必须等待原PID退出、新冷进程在精确drain下真实parked、
-owner锁free及两轮完整前缀/保护文件不变，才允许唯一cancel恢复同版本Feed。未知即停止，不重试close、
-drain、bootout或kickstart，不重放或清cursor。旧retirement失败、SimNow许可/账本/block/预算均保持。
-实际完成以新唯一writer、fresh Feed heartbeat、正常目标日注册/前缀接续和元数据读回证明，不以fixture或退出本身替代。
 
 版本CAS已被独立证明完成、但后续启动验收失败时，保留原cohort的 `outcome_unknown` attempt，使用独立 `postcas_forward_recovery_v1` 计划和receipt恢复当前已安装generation。该入口不安装、不CAS、不改配置、不回退版本或接收语义，只取消当前generation的精确drain并按消费者、Feed、原定时服务顺序恢复。混合安装、未知writer、身份/配置漂移或不能证明已完成CAS时拒绝。
 
@@ -545,13 +534,13 @@ selective发布明确要求 `COHORT_REQUIRED`，避免候选Disabled/marker不�
 正式默认 `guiyi home build` 只读回已启用所有者状态，独立开发构建请显式选择Canonical外JSON输出。
 停用不删除 `.derived/newow-home.json` 或 `.work.json`，失败/中断与历史截止仍需如实展示。
 
-正式 Tick 的首页任务从包含正式概览生成能力的精确应用发布树启用。该入口适用于已禁用、未加载、无 owner 且已有可核验
+正式分钟来源的首页任务从包含正式概览生成能力的精确应用发布树启用。该入口适用于已禁用、未加载、无 owner 且已有可核验
 launchd 配置的单一 `home-projection`。目标发布须与所有启用服务的运行合同一致，保持其他服务的版本、绑定和进程。
-它沿用现役 `market-tick.env`，只更新首页任务的 launchd 配置和绑定，保留启用前快照及结果。
+它沿用现役 `market-minute.env`，只更新首页任务的 launchd 配置和绑定，保留启用前快照及结果。
 
 从目标发布树运行 `services/quant-api/.venv/bin/python -I -B -m app.runtime_formal_home_activation plan --tag <annotated-tag> --commit <peeled-commit>`。
 将计划输出保存为权限 0600 的私有文件。用同一入口的 `apply --plan <absolute-plan>` 生效，计划有效 15 分钟。
-已运行的正式 Tick 首页任务使用同一入口的 `plan --upgrade`，继续提供精确发布 tag 和 commit。计划固定旧 owner 的
+已运行的正式分钟来源首页任务使用同一入口的 `plan --upgrade`，继续提供精确发布 tag 和 commit。计划固定旧 owner 的
 进程和代次。应用时先请求旧 owner 排空，确认已停驻并释放写入锁，再卸载它的 launchd 任务。旧标签和旧进程均退出后，
 切换首页任务的绑定并启动新 owner。其余服务与容器保持原有运行状态。
 
@@ -578,11 +567,11 @@ launchd 配置的单一 `home-projection`。目标发布须与所有启用服务
 `release-market-foundation-v0.1.0`，与应用版本目录并列。切换沿用
 `--plan-release` 和 `--apply-release-plan`，按实际变更选择服务。
 对精确 tag 的待用发布树运行 `bash scripts/ops/macos/build-market-foundation.sh --data-only`，
-安装独立 Market 环境并校验 headless EventEngine。采用新 launcher 的工作站发布树
+安装独立 Market 环境并校验分钟接入模块。采用新 launcher 的工作站发布树
 也要先构建该环境。制品位于 `services/market-foundation/.venv`，其中
-`market-artifacts/build.json` 提供精确提交、Market 锁、Core wheel 和 headless 清单摘要。
+`market-artifacts/build.json` 提供精确提交、Market 锁和 Core wheel 摘要。
 工作站清单引用实际候选构建输出。采用前对所有受影响且启用的 Market 服务检查环境，
-按适用的同 Redis Tick 或协调交接流程执行。[构建和复验入口](../services/market-foundation/README.md)
+按适用的同源或协调交接流程执行。[构建和复验入口](../services/market-foundation/README.md)
 
 首次采用前，先按应用发布流程更新读取 registry 的服务和部署控制器，
 使它们识别 Market tag 并采用新的合同基线。独立计划比对各服务已安装提交，
@@ -593,9 +582,9 @@ Redis/journal、归档凭证和其他共享运行代码变更需要协调发布�
 
 Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source 尾部读回和现有 CAS。
 提交前失败按现有取消流程恢复原 owner，提交状态未知则先独立读回绑定和消费水位。
-首次组件发布沿用 [Market Foundation 待核对事项](../openspec/changes/guiyi-v2-market-foundation/tasks.md)。
-现场读回与首启状态见 [STATUS](../STATUS.md)。V2 候选范围为 57 个品种，旧源按原绑定完整留存。
+现场读回与首启状态见 [STATUS](../STATUS.md)。范围由当前发布中的 `operational_products.txt` 和实际绑定共同证明；
+旧源按其原运行身份留存。
 现役范围变更需先确认上一范围的归档、订阅和游标，再生成适用的切换计划。
-Tick 次日元数据准备使用独立状态文件。旧范围在同一交易日存在未决提交时，先核实原任务结果。
+次日元数据准备使用来源与范围绑定的独立状态文件。旧来源或范围在同一交易日存在未决提交时，先核实原任务结果。
 正式 Canonical Compute 的订阅跳过退役品种，并使用新版进度文件保留旧范围的计算水位。
 旧范围的盘后状态、成功凭证和迟到处理记录随切换前像留存，新范围的盘后水位从自身首份凭证开始。旧盘后提交结果未明时阻断切换。

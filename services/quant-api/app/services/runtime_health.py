@@ -111,8 +111,17 @@ def build_runtime_health(
     )
     components["redis"] = redis_health
 
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_minute_requested
+
+    live_connection = redis_connection
+    if redis_connection is not None:
+        from app.market_data.composition import canonical_root
+
+        live_connection = FormalMarketReadRedis(
+            redis_connection, session.get_bind().url, canonical_root(), formal=formal_minute_requested(),
+        )
     components["live_market"] = _collect_live_market_health(
-        redis_connection,
+        live_connection,
         now=current_time,
         configured_enabled=live_enabled,
         freshness_seconds=freshness_seconds,
@@ -159,7 +168,7 @@ def build_runtime_health(
             overall = RUNTIME_STATUS_DEGRADED
         feed_identity = runtime_identity["services"].get("market-feed")
         if feed_identity is not None:
-            components["market_feed"] = _collect_market_feed_health(redis_connection, feed_identity, current_time)
+            components["market_feed"] = _collect_market_feed_health(live_connection, feed_identity, current_time)
     components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
     observed_overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
@@ -233,9 +242,9 @@ def _service_health_status(name: str, component: Mapping[str, object]) -> str:
 
 def _collect_reference_owner_health(now, runtime_identity):
     """Read the installed worker's proof without loading the archive files."""
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.runtime_handover import read_service_state
-    formal = formal_tick_requested()
+    formal = formal_minute_requested()
     unavailable = "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
     try:
         binding = resolve_service_binding("reference-worker")
@@ -261,8 +270,8 @@ def _collect_reference_owner_health(now, runtime_identity):
 
 
 def _reference_owner_health(binding, identity, state, now):
-    from app.market_data.market_foundation_scope import formal_tick_requested
-    formal = formal_tick_requested()
+    from app.market_data.market_foundation_scope import formal_minute_requested
+    formal = formal_minute_requested()
     unavailable = {"status": "degraded", "error_type": (
         "newow_indicator_archive_proof_unavailable" if formal else "reference_owner_proof_unavailable"
     )}
@@ -476,12 +485,18 @@ def _collect_live_market_health(
     try:
         raw = connection.get("live:heartbeat")
     except Exception as exc:  # noqa: BLE001 - health reads must fail closed.
+        error = _error_fields(exc)
+        if isinstance(exc, ValueError) and str(exc) in {
+            "MARKET_FORMAL_BINDING_INVALID", "MARKET_FORMAL_BINDING_UNPROVEN",
+            "MARKET_BAR_WRITER_NAMESPACE_CONFLICT",
+        }:
+            error["error_type"] = "minute_source_unbound"
         return {
             "status": RUNTIME_STATUS_DEGRADED
             if configured_enabled
             else RUNTIME_STATUS_DISABLED,
             **empty,
-            **(_error_fields(exc) if configured_enabled else {}),
+            **(error if configured_enabled else {}),
         }
     try:
         heartbeat = _json_mapping(raw)

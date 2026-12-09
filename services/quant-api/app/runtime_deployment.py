@@ -168,7 +168,7 @@ def prove_feed_quiescent(binding):
     from app.db.session import SessionLocal
     from app.market_data.composition import build_market_data_service
     from app.market_data.market_foundation_scope import (
-        formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
+        formal_minute_requested, require_bar_writer_namespace, require_formal_minute_binding,
     )
     from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
     from app.market_data.operational_universe import load_operational_products
@@ -195,8 +195,8 @@ def prove_feed_quiescent(binding):
                 raise DeploymentError('MARKET_FEED_SESSION_BREAK_REQUIRED')
         redis = get_redis_connection()
         try:
-            if formal_tick_requested():
-                require_formal_tick_binding(redis, session.get_bind().url, market.catalog.canonical_root)
+            if formal_minute_requested():
+                require_formal_minute_binding(redis, session.get_bind().url, market.catalog.canonical_root)
             else:
                 require_bar_writer_namespace(redis)
             raw = redis.get('live:feed:heartbeat')
@@ -353,9 +353,9 @@ def _run_port_service(service):
         owner.assert_owned()
         proof = {'http_ready': True}
         if service == 'api':
-            from app.market_data.market_foundation_scope import formal_tick_requested
+            from app.market_data.market_foundation_scope import formal_minute_requested
 
-            proof['formal_tick'] = formal_tick_requested()
+            proof['formal_minute'] = formal_minute_requested()
             if not os.path.lexists(PROJECT_ROOT / '.env') and 'GUIYI_BACKTEST_STORE' not in os.environ:
                 proof['backtest_store_path_sha256'] = _backtest_path_fingerprint(_default_backtest_path(Path.home()))
         child = subprocess.Popen(command, cwd=PROJECT_ROOT)
@@ -470,7 +470,7 @@ def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = 
         except (ValueError, OSError, RuntimeError):
             raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN') from None
         declared = {env['GUIYI_RUNTIME_ENV'] for env in environments if 'GUIYI_RUNTIME_ENV' in env}
-        if len(declared) > 1 or not declared <= {str(project_env), str(directory / 'market-tick.env')}:
+        if len(declared) > 1 or not declared <= {str(project_env), str(directory / 'market-minute.env')}:
             raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
         if declared:
             project_env = Path(declared.pop())
@@ -488,10 +488,10 @@ def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = 
         for values in (settings, fallback_settings)
     ):
         raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
-    marked = b'# guiyi-market-source: rqdata_tick' in (content if content else fallback).splitlines()
-    declared = any(env.get('GUIYI_MARKET_SOURCE') == 'rqdata_tick' for env in environments)
+    marked = b'# guiyi-market-source: rqdata_minute' in (content if content else fallback).splitlines()
+    declared = any(env.get('GUIYI_MARKET_SOURCE') == 'rqdata_minute' for env in environments)
     if (not marked and not declared
-            and settings.get('GUIYI_MARKET_SOURCE', fallback_settings.get('GUIYI_MARKET_SOURCE')) != 'rqdata_tick'):
+            and settings.get('GUIYI_MARKET_SOURCE', fallback_settings.get('GUIYI_MARKET_SOURCE')) != 'rqdata_minute'):
         return None
     if ((os.path.lexists(dotenv) and not for_bundle_update)
             or any(values.get('HOME', str(home)) != str(home) or 'GUIYI_BACKTEST_STORE' in values
@@ -559,7 +559,7 @@ class LaunchdBackend:
             path = _formal_backtest_path(binding)
             state = read_service_state(service)
             proof = (state or {}).get('proof') or {}
-            if path is None and proof.get('formal_tick') is True:
+            if path is None and proof.get('formal_minute') is True:
                 raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
             if path is not None:
                 if not (state and state.get('phase') == 'active' and state.get('ready') is True
@@ -716,11 +716,11 @@ def apply_plan(payload):
     )
     if check_preparation:
         from app.market_data.contract_preparation_runtime import (
-            loaded_live_uses_formal_tick, verify_live_preparation_handoff,
+            loaded_live_uses_formal_minute, verify_live_preparation_handoff,
         )
         try:
-            formal_tick = loaded_live_uses_formal_tick(registry.services["live"])
-            verify_live_preparation_handoff(Path(live_candidate["root"]), formal_tick=formal_tick)
+            formal_minute = loaded_live_uses_formal_minute(registry.services["live"])
+            verify_live_preparation_handoff(Path(live_candidate["root"]), formal_minute=formal_minute)
         except ValueError as exc:
             raise DeploymentError(str(exc)) from None
     from app.services.deployment_identity import deployment_identity_health
@@ -744,7 +744,7 @@ def apply_plan(payload):
             if latest is None or latest != registry or latest.services[service] != expected:
                 raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
             if service == "live" and check_preparation:
-                verify_live_preparation_handoff(Path(live_candidate["root"]), formal_tick=formal_tick)
+                verify_live_preparation_handoff(Path(live_candidate["root"]), formal_minute=formal_minute)
             next_binding = backend.candidates[service] if service in CONTINUOUS else proposed
             registry = BindingRegistry(1, {**registry.services, service: next_binding})
             write_bindings(registry, expected_sha256=current)

@@ -17,7 +17,11 @@ def main():
         from app.private_settings import load_private_readonly_settings, read_only_dependency_environment
 
         directory = Path.home() / 'Library/Application Support/GuiyiQuant'
-        values, _ = load_private_readonly_settings(directory / 'market-tick.env')
+        market_profile = directory / 'market-minute.env'
+        # Before a formal minute profile is installed, the existing authoritative
+        # Catalog still supplies historical reads. The minute Redis fence excludes
+        # the predecessor's observations.
+        values, _ = load_private_readonly_settings(market_profile if market_profile.is_file() else directory / 'project.env')
         dependencies = read_only_dependency_environment(values)
         database = make_url(dependencies['DATABASE_URL'])
         redis = urlsplit(dependencies['REDIS_URL'])
@@ -34,7 +38,7 @@ def main():
                 raise SystemExit('DEVELOP_LOCAL_READER_REQUIRED')
         env = {**os.environ, **{k: dependencies[k] for k in (
             "DATABASE_URL", "REDIS_URL", "GUIYI_CANONICAL_DATA_ROOT", "PGOPTIONS",
-        )}, "GUIYI_MARKET_SOURCE": "rqdata_tick"}
+        )}, "GUIYI_MARKET_SOURCE": "rqdata_minute"}
         for key in READERS:
             env[key] = readers.get(key, '')
         env['GUIYI_BACKTEST_STORE'] = str(Path(__file__).resolve().parents[3] / '.run/backtest-preview/runs.sqlite3')

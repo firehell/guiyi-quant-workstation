@@ -367,7 +367,7 @@ def test_develop_reads_committed_reference_when_current_scope_differs(tmp_path, 
     monkeypatch.setattr(market_archive, 'formal_archive_root', lambda: tmp_path)
     monkeypatch.setattr(market_archive, 'current_retained_receipt', lambda *_args, **_kwargs: receipt)
     monkeypatch.setattr(operational_universe, 'load_operational_products', lambda: ('jm', 'ic'))
-    monkeypatch.setattr(market_foundation_scope, 'formal_tick_requested', lambda: True)
+    monkeypatch.setattr(market_foundation_scope, 'formal_minute_requested', lambda: True)
     saved = dict(stream_id='jm-stream', seq=7, cutoff=FINISHED, through=DAY.isoformat())
     monkeypatch.setattr(reference, 'latest_reference', lambda product, *args, **kwargs: saved if product == 'jm' else None)
 

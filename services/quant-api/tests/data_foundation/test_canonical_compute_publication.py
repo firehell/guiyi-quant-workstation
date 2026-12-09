@@ -22,7 +22,7 @@ from app.models import Contract, Exchange, Instrument, MainContractMap, TradingS
 from guiyi_quant.compute import FeatureRequest
 from tests.data_foundation.test_market_archive import DAY, FINISHED, _status
 from tests.data_foundation.test_market_pagination import _bar, _publish
-from tests.data_foundation.test_tick_htdy_integration import disposable_market  # noqa: F401
+from tests.data_foundation.test_minute_htdy_integration import disposable_market  # noqa: F401
 
 
 def _scope(contract, since, through):

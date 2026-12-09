@@ -12,9 +12,9 @@ def after_market_only() -> bool:
     return market_foundation_isolated()
 
 def market_reference_receipts_only() -> bool:
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
 
-    return after_market_only() or formal_tick_requested()
+    return after_market_only() or formal_minute_requested()
 
 
 def require_isolated_redis(url: str) -> None:

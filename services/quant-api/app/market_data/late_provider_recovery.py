@@ -155,7 +155,7 @@ def _read(path: Path) -> dict:
             or row.get("state")
             not in {"pending", "claimed", "passed", "failed", "expired"}
             or row.get("error_code") not in SAFE_FAILURES
-            or row.get("archive_mode") not in (None, "rqdata_tick")
+            or row.get("archive_mode") not in (None, "rqdata_tick", "rqdata_minute")
             or "archive_scope_sha256" in row and (
                 not isinstance(row["archive_scope_sha256"], str)
                 or re.fullmatch(r"[0-9a-f]{64}", row["archive_scope_sha256"]) is None
@@ -192,7 +192,7 @@ def schedule_failure(
         "checks": 0,
     }
     if archive_scope is not None:
-        payload["runs"][day]["archive_mode"] = "rqdata_tick"
+        payload["runs"][day]["archive_mode"] = "rqdata_minute"
         if (proof := archive_scope()) is not None:
             payload["runs"][day]["archive_scope_sha256"] = proof
     _write(path, payload)
@@ -201,7 +201,7 @@ def schedule_failure(
 def _unresolved_archive_commit(payload: dict) -> bool:
     return any(
         row.get("recovery_error") == "COMMIT_OUTCOME_UNKNOWN"
-        or row.get("archive_mode") == "rqdata_tick"
+        or row.get("archive_mode") in {"rqdata_tick", "rqdata_minute"}
         and row["state"] == "claimed" and row.get("stage") in {"metadata_apply", "apply"}
         for row in payload["runs"].values()
     )
@@ -317,7 +317,7 @@ def _resume_formal_cleanup(
 
 
 def _has_cleanup_checkpoint(row: dict) -> bool:
-    return (row.get("archive_mode") == "rqdata_tick" and row["state"] == "claimed"
+    return (row.get("archive_mode") == "rqdata_minute" and row["state"] == "claimed"
             and row.get("stage") in {"live_cleanup", "receipt"})
 
 
@@ -388,15 +388,15 @@ def run_scheduled(
         due = datetime.fromisoformat(row["due_at"])
         if row["state"] != "pending" or current < due:
             continue
+        if row.get("archive_mode") != ("rqdata_minute" if formal_archive is not None else None):
+            outcome = "archive_source_changed"
+            continue
         if tuple(row["products"]) != load_operational_products():
             raise ValueError("LATE_RECOVERY_STATE_INVALID")
         if current.date() != due.date() or current >= due + timedelta(hours=1):
             row.update(state="expired", finished_at=current.isoformat())
             persist()
             outcome = "expired"
-            continue
-        if (formal_archive is not None) != (row.get("archive_mode") == "rqdata_tick"):
-            outcome = "archive_source_changed"
             continue
         verify_identity()
         claimed_at = _local_timestamp(now())
@@ -515,14 +515,14 @@ def run_runtime_scheduled(manager) -> dict:
     from app.market_data.after_market import build_after_market_updater
 
     from app.market_data.market_foundation_scope import (
-        formal_tick_requested,
+        formal_minute_requested,
         require_bar_writer_namespace,
-        require_formal_tick_binding,
+        require_formal_minute_binding,
     )
     from app.redis_connections import get_redis_connection
 
-    formal_tick = formal_tick_requested()
-    updater = build_after_market_updater(manager, late_recovery=formal_tick)
+    formal_minute = formal_minute_requested()
+    updater = build_after_market_updater(manager, late_recovery=formal_minute)
 
     def verify() -> None:
         from app.runtime_bindings import authorized_program_arguments, read_bindings, verify_release
@@ -531,7 +531,7 @@ def run_runtime_scheduled(manager) -> dict:
         if read_bindings() != registry or registry is None:
             raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
         services = ("api", "live", "after-market", "late-provider-recovery")
-        if formal_tick:
+        if formal_minute:
             services += ("market-feed",)
         for service in services:
             binding = registry.services[service]
@@ -563,10 +563,10 @@ def run_runtime_scheduled(manager) -> dict:
                 working_directory=Path.home() if service == "api" else root,
             )
         with get_redis_connection() as redis:
-            if formal_tick:
+            if formal_minute:
                 if updater.status_path != Path(registry.services["after-market"].root) / ".run/after-market-status.json":
                     raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
-                require_formal_tick_binding(redis, manager.catalog.session.get_bind().url, manager.catalog.canonical_root)
+                require_formal_minute_binding(redis, manager.catalog.session.get_bind().url, manager.catalog.canonical_root)
             else:
                 require_bar_writer_namespace(redis)
 
@@ -585,7 +585,7 @@ def run_runtime_scheduled(manager) -> dict:
             invalidate=updater._invalidate_market_home_projection,
             verify_identity=verify,
             live_store=updater.live_store,
-            formal_archive=updater if formal_tick else None,
+            formal_archive=updater if formal_minute else None,
         )
     return result
 

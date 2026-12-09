@@ -6,7 +6,7 @@ import { formatChartTimeInShanghai } from '@/utils/barTime'
 import NewowMinuteChart from './NewowMinuteChart.vue'
 
 const props = defineProps<{identity: MarketDetailIdentity; asOf?: string | null}>()
-const { result, message, loading, disconnected, preview, refresh } = useNewowMinuteMarket(
+const { result, message, loading, disconnected, refresh } = useNewowMinuteMarket(
   computed(() => props.identity), computed(() => props.asOf ?? null))
 </script>
 
@@ -31,9 +31,6 @@ const { result, message, loading, disconnected, preview, refresh } = useNewowMin
         :upper-limit="result.priceLimits?.upper" :lower-limit="result.priceLimits?.lower"
         :total-slots="result.times.length" :session-times="result.times" :incomplete="result.missing > 0" />
     </template>
-    <p v-if="preview" class="minute-source" data-testid="minute-active-preview">
-      未完成分钟预览 · {{ formatChartTimeInShanghai(preview.time) }} · {{ preview.price }}
-    </p>
   </section>
 </template>
 

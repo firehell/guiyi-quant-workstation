@@ -524,7 +524,7 @@ def workstation_historical_chart(
 ):
     """User-selected historical study with a single completed Canonical input for every pane."""
     from app.db.readonly import readonly_transaction
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.workstation_history import historical_chart
     from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
@@ -532,7 +532,7 @@ def workstation_historical_chart(
 
     if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
         raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
-    if not formal_tick_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
+    if not formal_minute_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
         raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]
     if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:

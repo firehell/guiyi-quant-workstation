@@ -333,12 +333,12 @@ def warmup_formal_receipts() -> dict:
     from app.db.session import engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.market_data.operational_universe import load_operational_products
     from app.redis_connections import get_redis_connection
 
     with get_redis_connection() as redis:
-        binding = require_formal_tick_binding(redis, engine.url, canonical_root())
+        binding = require_formal_minute_binding(redis, engine.url, canonical_root())
     receipt = _current_scope_receipt(
         current_retained_receipt(formal_archive_root(), now=datetime.now(UTC)),
         set(load_operational_products()),
@@ -355,7 +355,7 @@ def serve_formal_receipts(ownership, *, stop_requested):
     from app.db.session import SessionLocal, engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.market_data.operational_universe import load_operational_products
     from app.redis_connections import get_redis_connection
     from redis.exceptions import RedisError
@@ -383,7 +383,7 @@ def serve_formal_receipts(ownership, *, stop_requested):
           FormalCanonicalPublications(engine, canonical, now=lambda: datetime.now(UTC)) as compute):
         while not check_owner():
             try:
-                require_formal_tick_binding(redis, engine.url, canonical)
+                require_formal_minute_binding(redis, engine.url, canonical)
                 root = formal_archive_root()
                 receipt = _current_scope_receipt(
                     current_retained_receipt(root, now=datetime.now(UTC)), products,
@@ -431,9 +431,9 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.receipt is not None and not re.fullmatch(r"[0-9a-f]{64}", arguments.receipt):
         raise SystemExit("MARKET_ARCHIVE_RECEIPT_INVALID")
-    from app.market_data.market_foundation_scope import formal_tick_requested, require_formal_tick_binding
+    from app.market_data.market_foundation_scope import formal_minute_requested, require_formal_minute_binding
 
-    formal = formal_tick_requested()
+    formal = formal_minute_requested()
     if not market_foundation_isolated() and not formal:
         raise SystemExit("MARKET_FOUNDATION_ISOLATION_REQUIRED")
     if formal and arguments.receipt is None:
@@ -451,7 +451,7 @@ def main() -> None:
             from app.redis_connections import get_redis_connection
 
             with get_redis_connection() as redis:
-                require_formal_tick_binding(redis, engine.url, root)
+                require_formal_minute_binding(redis, engine.url, root)
             sandbox = formal_archive_root()
         else:
             sandbox = require_isolated_archive(engine.url, REDIS_URL, root)

@@ -33,7 +33,7 @@ from app.api.strategy_center import router as strategy_center_router
 from app.api.subing_portfolio import router as subing_portfolio_router
 from app.middleware.request_timing import RequestTimingMiddleware
 from app.services.newow_reference_mode import after_market_only, market_reference_receipts_only
-from app.market_data.market_foundation_scope import formal_tick_requested, require_formal_tick_socket
+from app.market_data.market_foundation_scope import formal_minute_requested, require_formal_minute_socket
 from app.version import APP_VERSION
 
 logging.basicConfig(level=logging.INFO)
@@ -62,14 +62,14 @@ def resolve_cors_origins() -> list[str]:
 app = FastAPI(title="归一量化 API", version=APP_VERSION, lifespan=api_lifespan)
 
 
-if formal_tick_requested():
+if formal_minute_requested():
     from app.api.market_live import MarketDisplayRuntime
     from app.db.session import SessionLocal, engine
     from app.market_data.composition import canonical_root, open_market_home_live_service, open_market_read_service
     from app.redis_connections import get_async_redis_connection
 
     async def verify_socket_binding(redis):
-        await require_formal_tick_socket(redis, engine.url, canonical_root())
+        await require_formal_minute_socket(redis, engine.url, canonical_root())
 
     app.state.market_display_runtime = MarketDisplayRuntime(
         open_market_read_service, get_async_redis_connection, open_market_home_live_service,

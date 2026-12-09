@@ -137,7 +137,7 @@ def test_formal_late_retains_same_receipt_contract_and_preserves_natural_status(
     binding = SimpleNamespace(enabled=True, generation=7)
     monkeypatch.setattr(runtime_bindings, "resolve_service_binding", lambda _: binding)
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: updater.archive_root)
-    closed = build_closed_cleanup_evidence(updater.live_store, PRODUCTS, formal_tick=True)
+    closed = build_closed_cleanup_evidence(updater.live_store, PRODUCTS, formal_minute=True)
     assert closed(DAY, clock(2))["after_market_generation"] == 7
     assert closed(date(2026, 10, 8), clock(2)) is None
     assert runner(path, clock(2), manager=updater.manager, formal_archive=updater,
@@ -233,6 +233,35 @@ def test_formal_does_not_consume_legacy_pending_claim(formal_late, tmp_path):
     assert path.read_bytes() == initial and events == []
 
 
+@pytest.mark.parametrize("state,stage,recovery_day,expected,natural_blocker", [
+    ("pending", None, 2, "archive_source_changed", None),
+    ("pending", None, 3, "archive_source_changed", None),
+    ("claimed", "live_cleanup", 2, "not_due", None),
+    ("claimed", "receipt", 2, "not_due", None),
+    ("claimed", "metadata_apply", 2, "commit_outcome_unknown", "COMMIT_OUTCOME_UNKNOWN"),
+    ("claimed", "apply", 2, "commit_outcome_unknown", "COMMIT_OUTCOME_UNKNOWN"),
+])
+def test_retired_tick_claim_stays_immutable(
+    formal_late, state, stage, recovery_day, expected, natural_blocker,
+):
+    from app.market_data.late_provider_recovery import prepare_natural_archive
+
+    path, updater, events, live = formal_late
+    payload = json.loads(path.read_bytes())
+    row = payload["runs"][DAY.isoformat()]
+    row.update(archive_mode="rqdata_tick", state=state, products=["rb"])
+    if stage is not None:
+        row["stage"] = stage
+    initial = json.dumps(payload).encode()
+    path.write_bytes(initial)
+
+    result = runner(path, clock(recovery_day), manager=updater.manager, formal_archive=updater,
+                    ready=lambda _: pytest.fail("retired claim attempted provider access"))
+    assert result["status"] == expected
+    assert prepare_natural_archive(updater) == natural_blocker
+    assert path.read_bytes() == initial and events == [] and DAY in live
+
+
 @pytest.mark.parametrize("next_entry", ["late", "natural"])
 def test_formal_late_resumes_only_proved_cleanup_after_process_exit(formal_late, next_entry, monkeypatch):
     from app.market_data.market_archive import current_retained_receipt
@@ -267,16 +296,16 @@ def test_formal_late_resumes_only_proved_cleanup_after_process_exit(formal_late,
     assert row["state"] == "passed" and row["checks"] == 1 and "historical_publications" not in row
 
 
-@pytest.mark.parametrize("formal_tick", [False, True])
-def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeypatch, formal_tick):
+@pytest.mark.parametrize("formal_minute", [False, True])
+def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeypatch, formal_minute):
     from app import redis_connections, runtime_bindings, runtime_identity
     from app.core import env
     from app.market_data import after_market, captured_recovery_runtime, late_provider_recovery as late
     from app.market_data import live_recovery_guard, market_foundation_scope
 
     monkeypatch.delenv("GUIYI_MARKET_SOURCE", raising=False)
-    if formal_tick:
-        monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    if formal_minute:
+        monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     tags = {"GUIYI_RUNTIME_COMMIT": "a" * 40, "GUIYI_RUNTIME_TAG": "fixture", "GUIYI_RUNTIME_GENERATION": "1"}
     for key, value in tags.items():
         monkeypatch.setenv(key, value)
@@ -299,9 +328,9 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [tags])
     monkeypatch.setattr(captured_recovery_runtime, "_verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(live_recovery_guard, "after_market_recovery_guard", lambda **_: nullcontext())
-    connection = SimpleNamespace(mget=lambda *_: [b"formal-tick-marker", None])
+    connection = SimpleNamespace(mget=lambda *_: [b"formal-minute-marker", None])
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: nullcontext(connection))
-    monkeypatch.setattr(market_foundation_scope, "require_formal_tick_binding", lambda redis, *_: (
+    monkeypatch.setattr(market_foundation_scope, "require_formal_minute_binding", lambda redis, *_: (
         None if redis is connection else pytest.fail("binding Redis changed")
     ))
     status_path = archive_owner / ".run" / "after-market-status.json"
@@ -314,16 +343,16 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     )
 
     def build(_manager, *, late_recovery):
-        assert late_recovery is formal_tick
+        assert late_recovery is formal_minute
         return updater
 
     def run(_manager, *, path, formal_archive, **_):
-        assert formal_tick and path.parent == status_path.parent and formal_archive is updater
+        assert formal_minute and path.parent == status_path.parent and formal_archive is updater
         return {"status": "not_due"}
 
     monkeypatch.setattr(after_market, "build_after_market_updater", build)
     monkeypatch.setattr(late, "run_scheduled", run)
-    if formal_tick:
+    if formal_minute:
         assert late.run_runtime_scheduled(manager)["status"] == "not_due"
     else:
         with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):

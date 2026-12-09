@@ -12,8 +12,8 @@ from app.models import Contract, Exchange, Instrument
 from tests.data_foundation.test_catalog_publication_postgresql import isolated_postgresql  # noqa: F401
 from tests.data_foundation.test_daily_maintenance import daily_manager
 from tests.data_foundation.test_observation_stream import isolated_redis  # noqa: F401
-from tests.data_foundation.test_tick_runtime import (
-    _run_headless_tick_phase, disposable_market, run_headless_process,  # noqa: F401
+from tests.data_foundation.test_minute_runtime import (
+    _run_headless_minute_phase, disposable_market, run_headless_process,  # noqa: F401
 )
 from tests.data_foundation.test_after_market_closeout import (
     close, closeout_case, test_real_partial_catalog_and_parquet_closeout_is_readonly as assert_partial,  # noqa: F401
@@ -199,7 +199,7 @@ def _read_archived_minutes(database_url, schema, canonical, product, contract, o
         engine.dispose()
 
 
-def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(disposable_market, tmp_path, monkeypatch):
+def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(disposable_market, tmp_path, monkeypatch):  # noqa: F811
     from contextlib import contextmanager
     from datetime import time, timedelta
     from decimal import Decimal
@@ -285,17 +285,17 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
                 yield _manager(reader, canonical, coverage_for(reader), provider)
 
         def start(quotes):
-            run_headless_process(_run_headless_tick_phase, engine.url, schema, redis_url, canonical, quotes,
+            run_headless_process(_run_headless_minute_phase, engine.url, schema, redis_url, canonical, quotes,
                                  product="jm", contract="JM2701", day=day, opened=opened)
 
         source = ObservationStream(redis, kind="source")
         completed = ObservationStream(redis, kind="completed")
-        start(((0, 0), (1, 2), (60, 3)))
+        start(((60, 3),))
         prefix = redis.xrange(completed.key(day))
         assert len(prefix) == 1
         before = source.cursor("live", day)
         assert before == source.tail(day)
-        start(((120, 4), (121, 5), (180, 6), (181, 7), (240, 8)))
+        start(((240, 8),))
         completed_rows = redis.xrange(completed.key(day))
         assert len(completed_rows) == 2 and completed_rows[:1] == prefix
         assert before != source.cursor("live", day) == source.tail(day)
@@ -351,7 +351,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(d
 
         with monkeypatch.context() as formal:
             formal.delenv("GUIYI_NEWOW_REFERENCE_MODE")
-            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
             formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
             client = TestClient(workstation)
             response = client.get("/api/v1/market/newow/historical-chart", params={

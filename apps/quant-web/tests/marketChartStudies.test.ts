@@ -198,23 +198,15 @@ test('chart study diagnostics distinguish missing, waiting, source rejection and
     'MARKET_CHART_STUDY_POINT_UNAVAILABLE')
 })
 
-test('tail demand uses completed Live and exact active Market samples, excluding retained prices', () => {
+test('tail demand includes only completed Live bars, excluding retained prices', () => {
   const { request, wire } = fixtures()
   const history = projectMarketChartStudyDisplay(wire, request)!
   const completed = { ...bars[2]!, marketSource: 'completed_live' as const, trading_day: '2026-11-20' }
   const retained = { ...completed, marketSource: 'retained' as const }
-  const activity = {
-    bar: { ...completed, time: '2026-11-20T08:00:00Z', marketSource: 'active_preview' as const },
-    generation: 'gen2', observedAt: '2026-11-20T07:46:01Z', receivedAt: '2026-11-20T07:46:02Z',
-  }
-  assert.equal(marketChartStudyTailRequest(request, history, [...request.bars, retained], true, null), null)
-  const tail = marketChartStudyTailRequest(request, history, [...request.bars, completed], true, activity)!
+  assert.equal(marketChartStudyTailRequest(request, history, [...request.bars, retained]), null)
+  const tail = marketChartStudyTailRequest(request, history, [...request.bars, completed])!
   assert.equal(tail.query.completed_through, completed.time)
-  assert.equal(tail.query.include_preview, true)
   assert.equal(tail.query.source_revision, history.sourceRevision)
-
-  const daily = marketChartStudyRequest({ ...identity, frequency: '1d' }, ['ema_21'], request.bars)!
-  assert.equal(marketChartStudyTailRequest(daily, history, [...daily.bars, retained], false, activity)?.query.include_preview, true)
 })
 
 test('historical proof accepts reseeded segments under the same physical owner', () => {
@@ -231,15 +223,11 @@ test('historical proof accepts reseeded segments under the same physical owner',
   assert.throws(() => projectMarketChartStudyDisplay(wire, request), /MARKET_CHART_STUDY_SEGMENT_INVALID/)
 })
 
-test('tail proof distinguishes completed Live from exact preview observation', () => {
+test('tail proof verifies completed Live ownership, revision and the prefix before a gap', () => {
   const { request, wire } = fixtures()
   const history = projectMarketChartStudyDisplay(wire, request)!
   const completed = { ...bars[2]!, marketSource: 'completed_live' as const, trading_day: '2026-11-20' }
-  const activity = {
-    bar: { ...completed, time: '2026-11-20T08:00:00Z', marketSource: 'active_preview' as const },
-    generation: 'gen2', observedAt: '2026-11-20T07:46:01Z', receivedAt: '2026-11-20T07:46:02Z',
-  }
-  const demand = marketChartStudyTailRequest(request, history, [...request.bars, completed], true, activity)!
+  const demand = marketChartStudyTailRequest(request, history, [...request.bars, completed])!
   const fixtureSegment = wire.segments[0]!
   function segment(bar: BarData) {
     return {
@@ -247,36 +235,21 @@ test('tail proof distinguishes completed Live from exact preview observation', (
       features: [{ ...fixtureSegment.features[0]!, points: [fixtureSegment.features[0]!.points[1]!] }],
     }
   }
-  const payload = { ...wire, segments: [segment(completed)], tail_unavailable_reason: null,
-    preview: { segment: segment(activity.bar), generation: activity.generation, observed_at: activity.observedAt, received_at: activity.receivedAt } }
+  const payload = { ...wire, segments: [segment(completed)], tail_unavailable_reason: null }
   const result = projectMarketChartStudyTail(payload, demand)
   assert.equal(result.completed?.points.ema_21?.[completed.time]?.values?.value, 0)
-  assert.equal(result.preview?.data.points.ema_21?.[activity.bar.time]?.values?.value, 0)
-  for (const mutate of [
-    (value: typeof payload) => { value.preview.generation = 'gen1' },
-    (value: typeof payload) => { value.preview.observed_at = '2026-11-20T07:46:01.000001Z' },
-    (value: typeof payload) => { value.preview.received_at = '2026-11-20T07:46:02.000001Z' },
-    (value: typeof payload) => { value.preview.segment.bars[0]!.trading_day = '2026-11-21' },
-    (value: typeof payload) => { value.preview.segment.bars[0]!.open = '1' },
-  ]) {
-    const changed = structuredClone(payload); mutate(changed)
-    const result = projectMarketChartStudyTail(changed, demand)
-    assert.equal(result.preview, null)
-    assert.equal(result.completed?.points.ema_21?.[completed.time]?.status, 'READY')
-  }
   const wrongSource = structuredClone(payload)
   wrongSource.segments[0]!.bars[0]!.source = 'retained'
   assert.throws(() => projectMarketChartStudyTail(wrongSource, demand), /MARKET_CHART_STUDY_BAR_MISMATCH/)
   assert.throws(() => projectMarketChartStudyTail({ ...payload, source_revision: 'f'.repeat(64) }, demand), /MARKET_CHART_STUDY_SOURCE_INVALID/)
 
   const afterGap = { ...completed, time: '2026-11-20T08:15:00Z' }
-  const withGap = marketChartStudyTailRequest(request, history, [...request.bars, completed, afterGap], true, null)!
+  const withGap = marketChartStudyTailRequest(request, history, [...request.bars, completed, afterGap])!
   assert.throws(() => projectMarketChartStudyTail(payload, withGap), /MARKET_CHART_STUDY_WINDOW_MISMATCH/)
   const partial = { ...payload, tail_unavailable_reason: 'MARKET_CHART_STUDY_LIVE_GAP' }
   const beforeGap = projectMarketChartStudyTail(partial, withGap)
   assert.equal(beforeGap.completed?.points.ema_21?.[completed.time]?.status, 'READY')
   assert.equal(beforeGap.completed?.points.ema_21?.[afterGap.time], undefined)
-  assert.equal(beforeGap.preview, null)
   assert.equal(beforeGap.issue?.reason, 'MARKET_CHART_STUDY_LIVE_GAP')
   assert.throws(() => projectMarketChartStudyTail({ ...partial, segments: [segment(afterGap)] }, withGap), /MARKET_CHART_STUDY_BAR_MISMATCH/)
 })

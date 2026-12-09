@@ -201,11 +201,11 @@ def newow_after_close(request: Request, product: str, strategy: str, frequency: 
             raise HTTPException(status_code=503, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"}) from None
         factory = SessionLocal
     _keys(request, frozenset({"product", "strategy", "frequency"}))
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.market_reference_after_close import latest_formal_reference, latest_reference
 
     resolve = (partial(latest_formal_reference, develop=getattr(request.app.state, 'develop_readonly', False))
-               if formal_tick_requested() else latest_reference)
+               if formal_minute_requested() else latest_reference)
     return {"result": _run(lambda: resolve(product, strategy, frequency, session_factory=factory))}
 
 
@@ -246,9 +246,9 @@ def newow_after_close_section(request: Request, product: str, strategy: str, fre
     sandbox = getattr(request.app.state, "market_foundation_section_root", None)
     if sandbox is None and factory is not None:
         from app.market_data.market_archive import formal_archive_root
-        from app.market_data.market_foundation_scope import formal_tick_requested
+        from app.market_data.market_foundation_scope import formal_minute_requested
 
-        if formal_tick_requested():
+        if formal_minute_requested():
             try:
                 sandbox = formal_archive_root()
             except (OSError, ValueError):
@@ -258,12 +258,12 @@ def newow_after_close_section(request: Request, product: str, strategy: str, fre
     _keys(request, frozenset({"product", "strategy", "frequency", "section", "component"}))
     if section not in {"auxiliary", "comparator"} or (component is None) != (section == "comparator"):
         raise HTTPException(status_code=422, detail={"code": "QUERY_INVALID"})
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.market_reference_after_close import latest_formal_reference, latest_reference
     from app.market_data.newow.market_reference_sections import saved_section
 
     def read():
-        formal = formal_tick_requested()
+        formal = formal_minute_requested()
         develop = getattr(request.app.state, 'develop_readonly', False)
         resolve = partial(latest_formal_reference, develop=develop) if formal else latest_reference
         reference = resolve(product, strategy, frequency, session_factory=factory)

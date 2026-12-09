@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .owned_live import OwnedLiveCommit, OwnedLiveScope, verify_tick_original
+from .owned_live import OwnedLiveCommit, OwnedLiveScope, verify_minute_original
 
 if TYPE_CHECKING:
     from app.market_data.domain import CanonicalBar
@@ -23,7 +23,7 @@ def require_isolated_database(url, *, database: str) -> None:
 
 
 def require_isolated_market_binding(market_url, redis, canonical_root: Path) -> None:
-    from app.market_data.market_foundation_scope import require_isolated_market_tick
+    from app.market_data.market_foundation_scope import require_isolated_market_minute
 
     require_isolated_database(market_url, database="guiyi_market_foundation")
     endpoint = redis.connection_pool.connection_kwargs
@@ -31,7 +31,7 @@ def require_isolated_market_binding(market_url, redis, canonical_root: Path) -> 
             or canonical_root.name != "canonical" or not canonical_root.is_absolute()
             or not canonical_root.is_dir() or canonical_root.resolve() != canonical_root):
         raise ValueError("COMPUTE_LIVE_ISOLATION_REQUIRED")
-    require_isolated_market_tick(redis, canonical_root.parent, market_url)
+    require_isolated_market_minute(redis, canonical_root.parent, market_url)
 
 
 def paper_live_scopes(day: date, contexts: Mapping) -> tuple[OwnedLiveScope, ...]:
@@ -77,7 +77,7 @@ class PaperLiveFactors:
 
     def observation(self, candle: "CanonicalBar", day_end_window: bool):
         original = self._original("1m", candle)
-        verify_tick_original(original, self._product, self._factor.contract, "1m", self._day)
+        verify_minute_original(original, self._product, self._factor.contract, "1m", self._day)
         return self._factor.observation(candle, day_end_window)
 
     def _original(self, frequency: str, candle: "CanonicalBar"):

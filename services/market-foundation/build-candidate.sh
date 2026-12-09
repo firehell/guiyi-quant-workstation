@@ -28,8 +28,8 @@ wheel_root="$venv/market-artifacts"
 "${build_env[@]}" SOURCE_DATE_EPOCH=1704067200 "$uv_bin" --no-config build --wheel --no-sources \
     --python "$venv/bin/python" --out-dir "$wheel_root" "$root/packages/quant-core"
 core_requirement="$("${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" core "$1")"
-"${build_env[@]}" "$uv_bin" --no-config pip install --python "$venv/bin/python" --no-deps --only-binary vnpy --link-mode copy \
-    --require-hashes -r "$project/headless-requirements.txt" -r - <<< "$core_requirement"
+"${build_env[@]}" "$uv_bin" --no-config pip install --python "$venv/bin/python" --no-deps --only-binary :all: --link-mode copy \
+    --require-hashes -r - <<< "$core_requirement"
 proof="$("${isolated_env[@]}" "$venv/bin/python" -IB "$project/verify.py" smoke "$1")"
 printf '%s\n' "$proof" > "$wheel_root/build.json"
 printf '%s\n' "$proof"

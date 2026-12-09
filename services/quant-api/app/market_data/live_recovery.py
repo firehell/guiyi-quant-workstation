@@ -30,7 +30,7 @@ from app.market_data.domain import (
 from app.market_data.live_market import (
     RedisLiveStore,
     LiveRecoveryState,
-    TICK_GAP_FILL_POLICY,
+    MINUTE_GAP_FILL_POLICY,
     _LIVE_TTL_SECONDS,
     _as_text,
     _bar_observation_from_payload,
@@ -80,19 +80,19 @@ class LiveRecoveryRequest:
         return ends
 
 
-def _recovery_additions(request, source, existing, *, tick_gap_fill=False):
+def _recovery_additions(request, source, existing, *, minute_gap_fill=False):
     """Keep stored facts and derive only complete buckets from the resulting series."""
     ends = request.endpoints()
     missing = set(ends) - existing[0].keys()
     source_ends = tuple(v.bar_end for v in source)
-    if tick_gap_fill:
+    if minute_gap_fill:
         if tuple(sorted(set(source_ends))) != source_ends or not set(source_ends) <= set(ends):
             raise ValueError("LIVE_RECOVERY_COVERAGE_INVALID")
     elif source_ends != ends:
         raise ValueError("LIVE_RECOVERY_COVERAGE_INVALID")
     if any(v.trading_day != request.trading_day for v in source):
         raise ValueError("LIVE_RECOVERY_TRADING_DAY_INVALID")
-    if not tick_gap_fill and any(v.bar_end in existing[0] and existing[0][v.bar_end] != v for v in source):
+    if not minute_gap_fill and any(v.bar_end in existing[0] and existing[0][v.bar_end] != v for v in source):
         raise ValueError("LIVE_BAR_CONFLICT")
     additions: list[list[CanonicalBar]] = [[v for v in source if v.bar_end in missing]]
     # Derive from the facts the Live reader will actually see after the commit.
@@ -129,7 +129,7 @@ def _recovery_additions(request, source, existing, *, tick_gap_fill=False):
         if any(end not in valid_ends for end in existing[index]):
             raise ValueError("LIVE_RECOVERY_SESSION_INVALID")
         additions.append(derived)
-    if tick_gap_fill and missing and not any(additions):
+    if minute_gap_fill and missing and not any(additions):
         raise ValueError("LIVE_RECOVERY_COVERAGE_INVALID")
     return additions
 
@@ -205,12 +205,12 @@ def recover_product(
     *,
     clock: Callable[[], datetime],
     commit_guard: Callable[[], ContextManager] = nullcontext,
-    tick_gap_fill: bool = False,
+    minute_gap_fill: bool = False,
 ) -> str:
     """Validate the recovery input against the completed prefix and add only absent facts."""
     return _recover_product(
         store, request, fetch, clock=clock, commit_guard=commit_guard,
-        claim_attempt=_claim_regular_attempt, tick_gap_fill=tick_gap_fill,
+        claim_attempt=_claim_regular_attempt, minute_gap_fill=minute_gap_fill,
     )
 
 
@@ -221,7 +221,7 @@ def _claim_regular_attempt(redis, budget_key, circuit_key, cutoff):
     ) == 1
 
 
-def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attempt, tick_gap_fill=False):
+def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attempt, minute_gap_fill=False):
     """Shared validation/CAS path; public callers retain the ordinary three claims."""
     ends = request.endpoints()
     if not ends:
@@ -270,7 +270,7 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
             raise ValueError("LIVE_RECOVERY_SNAPSHOT_DRIFT")
         # Normal completed writes may have filled part or all of the request
         # while the provider was outside the lock. Never overwrite their facts.
-        additions = _recovery_additions(request, source, current.existing, tick_gap_fill=tick_gap_fill)
+        additions = _recovery_additions(request, source, current.existing, minute_gap_fill=minute_gap_fill)
         if not any(additions):
             return "NO_GAP"
         state = current.state
@@ -282,7 +282,7 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
                 "recovered_through": through.isoformat(),
             }
         )
-        provenance = {"recovery_policy": TICK_GAP_FILL_POLICY} if tick_gap_fill else {}
+        provenance = {"recovery_policy": MINUTE_GAP_FILL_POLICY} if minute_gap_fill else {}
         plan = json.dumps(
             [
                 {
@@ -295,7 +295,7 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
                             ),
                             **({"identity": completed_observation_id(
                                 request.trading_day, request.contract, frequency.value, v.bar_end,
-                            )} if tick_gap_fill else {}),
+                            )} if minute_gap_fill else {}),
                         }
                         for v in bars
                     ],
@@ -312,7 +312,7 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
                 for f in _FREQUENCIES
             ),
         ]
-        if tick_gap_fill:
+        if minute_gap_fill:
             keys.append(ObservationStream(redis, kind="completed").identity_key(request.trading_day))
         try:
             result = redis.eval(
@@ -345,13 +345,13 @@ class LiveRecoveryWorker:
         *,
         clock: Callable[[], datetime],
         guard_factory: Callable[[str], ContextManager] | None = None,
-        tick_gap_fill: bool = False,
+        minute_gap_fill: bool = False,
     ):
         self._store = store
         self._fetch_factory = fetch_factory
         self._clock = clock
         self._guard_factory = guard_factory
-        self._tick_gap_fill = tick_gap_fill
+        self._minute_gap_fill = minute_gap_fill
         self._stopping = Event()
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="live-recovery"
@@ -404,7 +404,7 @@ class LiveRecoveryWorker:
                     commit_guard=(lambda: guard_factory(request.symbol))
                     if guard_factory
                     else nullcontext,
-                    tick_gap_fill=self._tick_gap_fill,
+                    minute_gap_fill=self._minute_gap_fill,
                 )
             except (
                 Exception

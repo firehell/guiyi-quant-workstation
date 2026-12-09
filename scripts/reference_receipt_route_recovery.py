@@ -196,7 +196,7 @@ def main():
             'REFRESH_RECOVERY_SCOPE_CONFLICT')
     from app.db.session import SessionLocal, engine
     from app.market_data.composition import canonical_root
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.market_data.operational_universe import load_operational_products
     from app.redis_connections import get_redis_connection
 
@@ -208,7 +208,7 @@ def main():
         return receipt
 
     with get_redis_connection() as redis:
-        require_formal_tick_binding(redis, engine.url, canonical_root())
+        require_formal_minute_binding(redis, engine.url, canonical_root())
     with _file_guard('newow-receipt.lock', root=root/'live-recovery-guards', legacy_root=True, wait=False):
         proof, archive = args.verify_only or args.resume_prepared or (args.apply_proof, None)
         require(proof is None or re.fullmatch('[0-9a-f]{64}', proof), 'REFRESH_RECOVERY_SCOPE_CONFLICT')

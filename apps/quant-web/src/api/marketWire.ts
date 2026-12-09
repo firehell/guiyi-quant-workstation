@@ -1,4 +1,4 @@
-import type { CanonicalBarDto, MarketBarsPageResponse, MarketBarsPageWireResponse, MarketTickQuote } from '../types/market.ts'
+import type { CanonicalBarDto, MarketBarsPageResponse, MarketBarsPageWireResponse } from '../types/market.ts'
 
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 
@@ -30,23 +30,6 @@ export function normalizeMarketBarWire(payload: unknown, field = 'bar'): Canonic
     turnover: nullableDisplayNumber(value.turnover, `${field}.turnover`),
     open_interest: nullableDisplayNumber(value.open_interest, `${field}.open_interest`),
   }
-}
-
-export function normalizeMarketTickQuoteWire(payload: unknown): MarketTickQuote {
-  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid Tick quote')
-  const quote = payload as MarketTickQuote
-  if (quote.stale !== undefined && typeof quote.stale !== 'boolean') throw new Error('Invalid Tick quote freshness')
-  if (typeof quote.last_price !== 'string' || displayNumber(quote.last_price, 'quote.last_price') <= 0) throw new Error('Invalid Tick price')
-  for (const levels of [quote.bids, quote.asks]) {
-    if (!Array.isArray(levels) || levels.length > 5) throw new Error('Invalid order book')
-    for (const pair of levels) {
-      if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(value => typeof value === 'string')
-        || displayNumber(pair[0], 'quote.price') <= 0 || displayNumber(pair[1], 'quote.size') < 0) {
-        throw new Error('Invalid order book level')
-      }
-    }
-  }
-  return quote
 }
 
 export function normalizeMarketBarsPageResponse(payload: unknown): MarketBarsPageResponse {

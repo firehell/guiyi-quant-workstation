@@ -1,5 +1,7 @@
 # Market Foundation 独立运行与发布设计
 
+> 历史候选设计。Tick 采样、聚合与接管仅作取证参考。正式分钟来源运行方式见[部署合同](../../../deploy/README.md#正式分钟来源接管)。
+
 ## 1. 起点和事实源
 
 设计核对点为本地 develop 提交 `dd26f5e08`。该提交的组件声明是 0.1.7，本地已有的 `market-foundation/v0.2.8` 对应提交 `70724ec49`。两者是源码比较起点；实施时另查正式发布记录和各服务的实际绑定。对比选中源码、已发 Market 修复和现役服务所用修复后再确定新组件身份，不按数字大的一侧覆盖另一侧。[版本声明](../../../services/quant-api/app/market_version.py) · [部署合同](../../../deploy/README.md#market-foundation-独立发布)

@@ -6,10 +6,10 @@ from pathlib import Path
 
 from guiyi_quant.compute import REGISTRY
 
-from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_formal_tick_binding
+from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_formal_minute_binding
 
 from .isolated_simulation import bind_completed_paper_factors, paper_live_scopes
-from .owned_live import verify_tick_original
+from .owned_live import verify_minute_original
 from .runtime import ComputeRuntime
 
 
@@ -33,12 +33,12 @@ def continue_frozen_paper(worker, *, stream_class, private_config):
         connection = redis
         try:
             config = read_private_settings_content(private_config)
-            if (b"# guiyi-market-source: rqdata_tick" not in config.splitlines()
+            if (b"# guiyi-market-source: rqdata_minute" not in config.splitlines()
                     or runtime_dependency_settings(config) != settings):
                 raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
             root = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
             url = make_url(normalize_database_url(settings["DATABASE_URL"]))
-            require_formal_tick_binding(redis, url, root)
+            require_formal_minute_binding(redis, url, root)
             bound = FormalMarketReadRedis(redis, url, root)
             stream = stream_class(bound, kind="completed")
         except BaseException:
@@ -91,7 +91,7 @@ def verify_source_prefix(journal, day, target, stream, stamp, decode_bar):
             if event is None or event.stream_id != minute["producer_stream_id"]:
                 raise ValueError("PORTFOLIO_COMPLETED_PREFIX_MISMATCH")
             original = stream.read_original(day, recorded["source_identity"])
-            verify_tick_original(original, product, recorded["physical_contract"], "1m", day)
+            verify_minute_original(original, product, recorded["physical_contract"], "1m", day)
             candle = decode_bar(original.data)
             if (original.stream_id != event.stream_id or original.confirmed_at != stamp(recorded["confirmed_at"])
                     or candle.bar_end != endpoint

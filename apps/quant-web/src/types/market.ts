@@ -119,7 +119,7 @@ export interface MarketBarWireDto {
 
 export interface BarData {
   confirmed?: boolean
-  marketSource?: 'canonical' | 'completed_live' | 'active_preview' | 'retained'
+  marketSource?: 'canonical' | 'completed_live' | 'retained'
   time: string
   trading_day?: string
   physicalContract?: string
@@ -212,42 +212,14 @@ export interface MarketReadState {
   live_contract: string | null
   canonical_end: string | null
   after_market: Record<string, unknown>
-  display_preview?: boolean
+  status_stream?: boolean
   canonical_revision?: string | null
-}
-
-export interface MarketTickQuote {
-  trading_day: string
-  contract: string
-  generation: string
-  observed_at: string
-  received_at: string
-  last_price: string
-  stale?: boolean
-  bids: [string, string][]
-  asks: [string, string][]
-}
-
-export interface MarketActivityFrame {
-  contract: string
-  generation: string
-  observed_at: string
-  received_at: string
-  bar: CanonicalBarDto
-}
-
-export interface MarketStudyActivity {
-  bar: BarData
-  generation: string
-  observedAt: string
-  receivedAt: string
 }
 
 export type MarketOverlaySource = 'none' | 'realtime' | 'post_close'
 export type MarketWsMessage =
   | { type: 'state'; state: MarketReadState }
   | { type: 'snapshot'; source: MarketOverlaySource; trading_day: string | null; contract: string | null; bars: CanonicalBarDto[] }
-  | { type: 'preview'; quote: MarketTickQuote | null; activity: MarketActivityFrame | null }
   | { type: 'retained'; trading_day: string | null; contract: string | null; bars: CanonicalBarDto[] }
   | { type: 'bar'; bar: CanonicalBarDto }
   | { type: 'reset'; trading_day: string | null; contract: string | null }

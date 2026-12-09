@@ -103,7 +103,7 @@ def prepare_day(settings, sql, day, products, *, warmup=True):
 
 
 def read_completed(stream, day, contexts, after):
-    from app.compute_runtime.owned_live import verify_tick_original
+    from app.compute_runtime.owned_live import verify_minute_original
     from app.market_data.market_foundation_scope import FormalMarketReadRedis
 
     result = {}
@@ -135,7 +135,7 @@ def read_completed(stream, day, contexts, after):
         ):
             raise ValueError("PORTFOLIO_OBSERVATION_INVALID")
         if isinstance(stream.redis, FormalMarketReadRedis):
-            verify_tick_original(event, product, contexts[product]["contract"], freq, day)
+            verify_minute_original(event, product, contexts[product]["contract"], freq, day)
         key = (minute.bar_end, product, freq)
         if key in result:
             raise ValueError("PORTFOLIO_OBSERVATION_DUPLICATE")
@@ -351,13 +351,15 @@ def startup_wait_status(code):
 
 
 def completed_stream(settings, redis, database):
-    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_bar_writer_namespace
 
     raw_settings = read_private_settings_content(STATE_ROOT.parent / "project.env")
     if runtime_dependency_settings(raw_settings) != settings:
         raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
-    if b"# guiyi-market-source: rqdata_tick" in raw_settings.splitlines():
+    if b"# guiyi-market-source: rqdata_minute" in raw_settings.splitlines():
         redis = FormalMarketReadRedis(redis, make_url(database), Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
+    else:
+        require_bar_writer_namespace(redis)
     return ObservationStream(redis, kind="completed")
 
 

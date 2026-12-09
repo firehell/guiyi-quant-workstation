@@ -4,7 +4,7 @@ import {
   marketChartStudyBaseExpired, marketChartStudyIssue, marketChartStudyRequest, marketChartStudyTailRequest,
   projectMarketChartStudyDisplay, projectMarketChartStudyTail,
   type MarketChartStudyContext, type MarketChartStudyDemand, type MarketChartStudyDisplay, type MarketChartStudyIssue,
-  type MarketChartStudyPreview, type MarketChartStudyTailDemand, type MarketStudySelection,
+  type MarketChartStudyTailDemand, type MarketStudySelection,
 } from '../utils/marketChartStudies.ts'
 import type { BarData } from '../types/market.ts'
 
@@ -73,12 +73,11 @@ export function useMarketChartStudies(
   const wanted = computed(() => {
     const market = context()
     const saved = compatibleHistory.value
-    if (!saved || !market?.allowTail || !visible.value
+    if (!saved || !market?.allowTail || !market.allowCompleted.value || !visible.value
       || (baseLoading.value && saved.demand.key === demand.value?.key)) return null
-    return marketChartStudyTailRequest(saved.demand, saved.display, bars(), market.allowCompleted.value, market.active.value)
+    return marketChartStudyTailRequest(saved.demand, saved.display, bars())
   })
   const completedResult = shallowRef<{ demand: MarketChartStudyTailDemand; display: MarketChartStudyDisplay } | null>(null)
-  const previewResult = shallowRef<{ key: string; value: MarketChartStudyPreview } | null>(null)
   const tailIssue = shallowRef<MarketChartStudyIssue | null>(null)
   const completed = computed(() => {
     const current = wanted.value
@@ -87,7 +86,6 @@ export function useMarketChartStudies(
       || !result.demand.barKeys.every((key, index) => key === current.barKeys[index])) return null
     return result.display
   })
-  const preview = computed(() => previewResult.value?.key === wanted.value?.key ? previewResult.value?.value ?? null : null)
 
   let pending: { controller: AbortController; baseKey: string } | null = null
   let sentKey: string | null = null
@@ -114,25 +112,15 @@ export function useMarketChartStudies(
         if (controller.signal.aborted) return
         const payload = await getMarketChartStudyTail(requested.query, controller.signal)
         const current = wanted.value
-        if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return
+        if (controller.signal.aborted || !current || current.key !== requested.key) return
         const result = projectMarketChartStudyTail(payload, current)
-        if (result.completed || result.preview || result.issue === null) recoveredBase = null
-        if (result.completed && (
-          completedResult.value?.demand.completedKey !== current.completedKey
-          || Object.keys(completedResult.value.display.segmentsByTime).length !== Object.keys(result.completed.segmentsByTime).length
-        )) {
-          completedResult.value = { demand: current, display: result.completed }
-        } else if (!result.completed && requested.key === current.key) {
-          completedResult.value = null
-        }
-        previewResult.value = result.preview ? { key: current.key, value: result.preview } : null
-        tailIssue.value = requested.key === current.key || result.issue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'
-          ? result.issue : null
+        if (result.completed || result.issue === null) recoveredBase = null
+        completedResult.value = result.completed ? { demand: current, display: result.completed } : null
+        tailIssue.value = result.issue
       } catch (error) {
         const current = wanted.value
-        if (controller.signal.aborted || !current || current.completedKey !== requested.completedKey) return
+        if (controller.signal.aborted || !current || current.key !== requested.key) return
         completedResult.value = null
-        previewResult.value = null
         tailIssue.value = marketChartStudyIssue(error)
         if (marketChartStudyBaseExpired(error) && recoveredBase !== current.baseKey) {
           recoveredBase = current.baseKey
@@ -155,7 +143,6 @@ export function useMarketChartStudies(
       timer = undefined
       sentKey = null
       completedResult.value = null
-      previewResult.value = null
     }
     readLatest()
   }, { immediate: true })
@@ -177,5 +164,5 @@ export function useMarketChartStudies(
   }
 
   const historyUnavailable = computed(() => demand.value?.query.series_kind === 'continuous' || (canonical.value === null && canonicalIssue.value !== null))
-  return { demand, canonical, canonicalIssue, historyUnavailable, baseLoading, completed, preview, tailIssue, retry }
+  return { demand, canonical, canonicalIssue, historyUnavailable, baseLoading, completed, tailIssue, retry }
 }

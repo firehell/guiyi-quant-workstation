@@ -3,19 +3,16 @@ import { candidatePreview } from '../utils/candidatePreview.ts'
 import { resolveWsURL } from '../utils/network.ts'
 import { normalizeBarSeries } from '../utils/barSeries.ts'
 import { historicalDisplayBar, normalizePhysicalContract, toBarData } from '../utils/marketBarDisplay.ts'
-import { normalizeMarketBarWire, normalizeMarketTickQuoteWire } from '../api/marketWire.ts'
+import { normalizeMarketBarWire } from '../api/marketWire.ts'
 import { validateDetailPrice } from '../utils/detailPricePreview.ts'
 import type {
   BarData,
   CanonicalBarDto,
-  MarketActivityFrame,
   MarketBarsPageRequest,
   MarketBarsPageResponse,
   MarketFrequency,
   MarketOverlaySource,
   MarketReadState,
-  MarketStudyActivity,
-  MarketTickQuote,
   MarketWsMessage,
   SeriesKind,
 } from '../types/market'
@@ -146,7 +143,7 @@ function loadedCanonicalCoverage(items: BarData[]): MarketBarsPageResponse['cano
 
 function canonicalRevision(state: MarketReadState): string | null {
   const revision = state.canonical_revision
-  return state.display_preview === true && typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)
+  return typeof revision === 'string' && /^[0-9a-f]{64}$/.test(revision)
     ? revision : null
 }
 
@@ -205,28 +202,12 @@ function normalizeMarketWsMessage(value: unknown): MarketWsMessage | null {
     if (!Array.isArray(message.bars)) return null
     return { ...message, bars: message.bars.map((bar, index) => normalizeMarketBarWire(bar, `websocket.bars[${index}]`)) }
   }
-  if (type === 'preview') {
-    const message = value as Extract<MarketWsMessage, { type: 'preview' }>
-    return {
-      type,
-      quote: message.quote === null ? null : normalizeMarketTickQuoteWire(message.quote),
-      activity: message.activity === null ? null : {
-        ...message.activity,
-        bar: normalizeMarketBarWire(message.activity?.bar, 'websocket.activity.bar'),
-      },
-    }
-  }
   return null
 }
 
 export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   const bars = ref<BarData[]>([])
   const cachedPriceBars = ref<BarData[]>([])
-  const activity = ref<MarketStudyActivity | null>(null)
-  const quote = ref<MarketTickQuote | null>(null)
-  const visibleActivity = computed(() => activity.value && isLater(activity.value.bar.time, latestEnd(bars.value))
-    ? activity.value : null)
-  const activeBar = computed(() => visibleActivity.value?.bar ?? null)
   const hasMoreBefore = ref(false)
   const nextBefore = ref<string | null>(null)
   const canonicalCoverage = ref<MarketBarsPageResponse['canonical_coverage']>(null)
@@ -265,11 +246,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   })
   const canonicalEdgePending = computed(() =>
     isLater(marketState.value?.canonical_end ?? null, canonicalCoverage.value?.end ?? null))
-  const studyActivity = computed(() => {
-    const phase = marketState.value?.phase
-    return (phase === 'TRADING' || phase === 'BREAK') && !canonicalEdgePending.value
-      ? visibleActivity.value : null
-  })
   const studySocketHasBars = ref(false)
   const studyCompletedAvailable = computed(() => {
     const state = marketState.value
@@ -279,11 +255,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     return overlaySource.value === 'realtime' && !liveUnavailable.value && state.live_available
       && latest.physicalContract === normalizePhysicalContract(state.live_contract)
   })
-
-  function clearPreview(): void {
-    quote.value = null
-    activity.value = null
-  }
 
   function clearOverlay(): void {
     studySocketHasBars.value = false
@@ -327,7 +298,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     canonicalBars = []
     cachedPriceBars.value = []
     retainedBars = []
-    clearPreview()
     clearOverlay()
     hasMoreBefore.value = false
     nextBefore.value = null
@@ -348,7 +318,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
     nextIdentity: MarketSeriesIdentity,
     nextState: MarketReadState,
   ): boolean {
-    return nextState.display_preview === true || isIdentityLiveCapable(nextIdentity, nextState)
+    return nextState.status_stream === true || isIdentityLiveCapable(nextIdentity, nextState)
       || shouldAwaitAfterMarketSeam(nextIdentity, nextState)
   }
 
@@ -442,7 +412,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         revisionRefresh = null
         if (!ok && isCurrentGeneration(requestGeneration, generation)) {
           clearSocket()
-          clearPreview()
           marketState.value = null
           retryLive(requestGeneration, nextIdentity)
         }
@@ -537,31 +506,9 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         return
       }
       if (payload === null) return
-      if (payload.type === 'preview') {
-        const state = marketState.value
-        const accepts = (item: MarketTickQuote | MarketActivityFrame, day: string): boolean => {
-          const contract = normalizePhysicalContract(item.contract)
-          return state?.display_preview === true && state.trading_day === day && !!contract
-            && physicalOwnerMatches(nextIdentity, contract)
-            && (state.live_contract === null || state.live_contract === contract)
-            && typeof item.generation === 'string' && !!item.generation
-            && Number.isFinite(Date.parse(item.observed_at))
-            && Date.parse(item.observed_at) <= Date.parse(item.received_at)
-        }
-        quote.value = payload.quote && accepts(payload.quote, payload.quote.trading_day) ? payload.quote : null
-        activity.value = payload.activity && accepts(payload.activity, payload.activity.bar.trading_day)
-          && Date.parse(payload.activity.observed_at) <= Date.parse(payload.activity.bar.bar_end)
-          ? {
-            bar: { ...toBarData(payload.activity.bar, normalizePhysicalContract(payload.activity.contract)), confirmed: false, marketSource: 'active_preview' },
-            generation: payload.activity.generation,
-            observedAt: payload.activity.observed_at,
-            receivedAt: payload.activity.received_at,
-          } : null
-        return
-      }
       if (payload.type === 'retained') {
         const state = marketState.value
-        if (!state?.display_preview) return
+        if (!state?.operational) return
         const day = payload.trading_day
         const contract = normalizePhysicalContract(payload.contract)
         if (!day && !contract && retainedBars.length
@@ -633,7 +580,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         return
       }
       if (payload.type === 'reset') {
-        clearPreview()
         clearOverlay()
         const resetContract = normalizePhysicalContract(payload.contract)
         if (payload.trading_day !== null && resetContract !== undefined && !(
@@ -649,24 +595,11 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         publishMerged({ kind: 'replace' })
         return
       }
-      if (marketState.value?.trading_day !== payload.state.trading_day
-        || marketState.value?.live_contract !== payload.state.live_contract || !payload.state.display_preview) {
-        clearPreview()
-      }
       marketState.value = payload.state
-      if (!payload.state.display_preview && retainedBars.length) {
-        retainedBars = []
-        publishMerged({ kind: 'replace' })
-      }
       liveUnavailable.value = !payload.state.live_available
       const canonicalRefresh = reconcileCanonical(requestGeneration, nextIdentity, payload.state)
-      if (payload.state.phase === 'CLOSED' && !payload.state.display_preview && canonicalRefresh) {
-        void canonicalRefresh.then(() => {
-          if (isCurrentGeneration(requestGeneration, generation) && socket === activeSocket) clearSocket()
-        })
-        return
-      }
-      if (!shouldKeepStateSocket(nextIdentity, payload.state)) {
+      const closeAfterRefresh = payload.state.phase === 'CLOSED' && payload.state.status_stream !== true && canonicalRefresh
+      if (closeAfterRefresh || !shouldKeepStateSocket(nextIdentity, payload.state)) {
         if (canonicalRefresh) {
           void canonicalRefresh.then(() => {
             if (isCurrentGeneration(requestGeneration, generation) && socket === activeSocket) clearSocket()
@@ -682,7 +615,6 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       if (!isCurrentGeneration(requestGeneration, generation) || socket !== activeSocket) return
       activeSocket = null
       studySocketHasBars.value = false
-      clearPreview()
       retryLive(requestGeneration, nextIdentity)
     }
   }
@@ -795,12 +727,9 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   return {
     bars,
     cachedPriceBars,
-    activeBar,
-    studyActivity,
     studyCompletedAvailable,
     studyRevisionPending,
     studyRevision: appliedCanonicalRevision,
-    quote,
     hasMoreBefore,
     canonicalCoverage,
     loadingInitial,

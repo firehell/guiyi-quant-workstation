@@ -1193,9 +1193,9 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
 
 `services/quant-api/tests/data_foundation/test_after_market_closeout_postgresql.py` 使用两个一次性 PostgreSQL 库。
 锁与提交读回用 `GUIYI_ISOLATED_PUBLICATION_DATABASE_URL` 指向 `guiyi_canonical_isolated_test`，
-无 Web/API 的 Tick 冷启、续接、归档和跨进程 MDS 读回用 `GUIYI_MARKET_FOUNDATION_TEST_DATABASE_URL`
+无 Web/API 的 Feed/Live 冷启、续接、归档和跨进程 MDS 读回用 `GUIYI_MARKET_FOUNDATION_TEST_DATABASE_URL`
 指向 `guiyi_market_foundation`。两个 URL 都使用本机回环和非默认端口。Redis 测试用 `GUIYI_TEST_REDIS_PORT`
-指定专用实例的回环端口，Tick 回放使用该实例中空的 DB 12。缺少任一用例所需配置时，skip 不计入通过。
+指定专用实例的回环端口，分钟回放使用该实例中空的 DB 12。缺少任一用例所需配置时，skip 不计入通过。
 测试包括旧次数未知、中断 health、默认只读、部分完成、窗口外损坏、额外端点、锁冲突、危险文件类型、
 CAS 漂移、时钟倒退和替换后 fsync 不确定；还覆盖目标配置/实际依赖一致性、源替换、PID 变化、
 shell/libpq 覆盖、第二 dotenv 来源和私有文件权限；所有 apply 只写临时状态文件。
@@ -1218,7 +1218,6 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/test_runtime_entry.py \
   services/quant-api/tests/test_runtime_logging.py \
   services/quant-api/tests/test_runtime_health.py \
-  services/quant-api/tests/test_captured_recovery_cli.py \
   tests/engineering/test_market_runtime_launchd.py
 
 pnpm_config_verify_deps_before_run=false pnpm -C apps/quant-web exec node --test \
@@ -1844,38 +1843,31 @@ codex execpolicy check --pretty --rules .codex/rules/workflow.rules -- git push 
 Runtime health 与 data audit 提供只读证据。Runtime 切换与自然证据另按部署合同核验。
 
 
-## 捕获源文件的有界 Live 恢复
+## 完成分钟行情与指标
 
-代码验证在独立 worktree 的 `services/quant-api` 执行。测试使用合成 fixture、临时目录及内存 SQLite，
-不读取生产配置、不调用 RQData、不写生产数据；实际 Lua 测试须显式设置 `GUIYI_TEST_REDIS_PORT`
-指向本次创建、无持久卷且非 6379 的一次性 Redis，不得使用生产连接。
+用固定源消息、隔离 DB 和专用 Redis 验证 Feed/Live。覆盖 `bar_<contract>` 订阅、物理合约及交易日身份、
+夜盘跨自然日、开盘首根、收盘尾根、重连与重启、迟到降级、去重与冲突、同 Session 的完整分钟聚合，
+以及恢复数据只供展示与预热。已有完成流及消费者水位应保持可审计，生产 Redis 和账户不参与测试。
+
+图表验收覆盖 Free、HTDY、Newow 的已完成分钟更新，同合约昨收，D1/W1 的 Canonical 来源，
+以及 Newow 所有启用主图与副图。旧未完成 K 线、逐笔报价和五档盘口入口应缺席。
 
 ```bash
-.venv/bin/python -m pytest tests/data_foundation/test_captured_live_recovery.py tests/data_foundation/test_live_recovery.py tests/test_live_recovery_guard.py tests/test_captured_recovery_cli.py tests/test_captured_recovery_runtime.py tests/test_subing_ths_kernel.py -q
+PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quant-api pytest -q \
+  services/quant-api/tests/data_foundation/test_minute_runtime.py \
+  services/quant-api/tests/data_foundation/test_minute_night_recovery.py \
+  services/quant-api/tests/data_foundation/test_minute_completed_integration.py \
+  services/quant-api/tests/data_foundation/test_minute_htdy_integration.py \
+  services/quant-api/tests/data_foundation/test_market_foundation_closeout.py \
+  services/quant-api/tests/data_foundation/test_observation_stream.py \
+  services/quant-api/tests/data_foundation/test_live_market.py \
+  services/quant-api/tests/data_foundation/test_live_recovery.py \
+  services/quant-api/tests/data_foundation/test_market_home_live_websocket.py
+node --test apps/quant-web/tests/marketDisplay.test.ts \
+  apps/quant-web/tests/newowAdditionalPanes.test.ts apps/quant-web/tests/newowDualChartDisplay.test.ts
 ```
 
-以下为人工操作语法，普通测试不得执行。CLI 默认只读，但连接生产前仍须明确只读范围。
-须先部署通过审查的新 exact tag，证明 Live/After-market 同根同 commit、共享锁已启用、Live 心跳新鲜；开发 worktree
-和 v1.10.3 的旧心跳不满足该 Gate。`test_captured_recovery_runtime.py` 包含 launchd 定时触发
-`=> {` 与 `= {` 混合嵌套回归，验证 idle/waiting/running、字段层级、重复身份和括号不平衡拒绝。
-源文件必须来自已授权查询，不能为了运行此命令临时下载。
-
-```text
-guiyi runtime recover-live-captured --trading-day YYYY-MM-DD --symbol rs --contract RS2609 --source /absolute/captured-source.json --source-sha256 SOURCE_SHA256
-```
-
-将上述完整 JSON 输出保存为计划文件后，重新核对五根目标及水位/TTL 副作用，并取得一次明确 apply
-授权；下列命令不构成授权，也不会部署/切换 Runtime：
-
-```text
-guiyi runtime recover-live-captured --trading-day YYYY-MM-DD --symbol rs --contract RS2609 --source /absolute/captured-source.json --source-sha256 SOURCE_SHA256 --apply --plan /absolute/plan.json --plan-sha256 PLAN_SHA256
-```
-
-日期、两种哈希和路径均须替换为当前仍有效的精确计划值，不允许沿用已过期的 2026-09-08 候选。
-源和计划读取均有 512 KiB 上限；每次至多 225 行源数据，必须恰好五根增量。
-成功返回 `passed`，证明已修复的重复调用仅只读 `noop`；错误非零退出，禁止自动重试。
-验收核对五根/原值、恢复水位、provider 请求为零、预算/circuit 未变，再走独立只读 readiness；
-不调用历史 evaluator、不重置错误或游标、不发送测试通知，不能由恢复成功宣称 RUNTIME_READY。
+自然盘中首根分钟和后续消费者水位通过绑定实际发布的只读入口单独验收。
 
 
 ## 首页慢请求、目录独立与恢复回归

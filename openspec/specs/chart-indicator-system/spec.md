@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This specification defines chart study registration, rendering and lifecycle behavior. It governs bounded market-data reads and the Web-only meaning of Canonical, completed Live and active preview calculations.
+This specification defines chart study registration, rendering and lifecycle behavior. It governs bounded market-data reads and the Web-only meaning of Canonical and completed Live calculations.
 
 ## Requirements
 
@@ -160,17 +160,17 @@ The Web adapter SHALL evaluate each whitelisted chart study in a deterministic b
 
 ### Requirement: Generic chart demand may consume typed transient market display bars
 
-The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profiles and visible registered studies EMA10, EMA21, EMA60, BOLL and TA-Lib MACD under their existing default parameter contracts. BDMA and BD SHALL additionally be available for explicit Free requests. Same-name THS MACD is an independent observation display. The after-close Newow profile SHALL consume only verified Canonical windows for these generic studies. Its archived strategy layers SHALL be independently bound to the selected strategy, frequency and matching source Bars; an unavailable archive SHALL NOT acquire a replacement from Live or another strategy. During full market closure the generic studies SHALL be driven by the latest verified Canonical data. When the Market display reader proves the same physical owner, frequency, Calendar and Session continuity, completed Live Bars MAY extend a display-only computed prefix beyond Canonical coverage. A current Market activity snapshot MAY be evaluated against a fork of the completed prefix. The interface SHALL identify Canonical, completed Live and active preview inputs separately and bind projected values to the corresponding immutable Bar facts or exact preview observation, including generation, trading day, owner and observed/received timestamps. Daily and weekly previews SHALL use Market-provided D1/W1 activity, without aggregating intraday Bars or quotes in the adapter. Retained price-only tails are ineligible without completed continuity evidence. A completed or preview Bar in a new trading-day month selects its own block seed. A transient result SHALL have Web display permission only. Canonical publication SHALL take precedence over overlapping observations. A same-endpoint revision shall invalidate the affected seed and every dependent result, including later completed and active results computed from that seed. Live unavailability SHALL preserve verified Canonical results and remove unsupported transient points.
+The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profiles and visible registered studies EMA10, EMA21, EMA60, BOLL and TA-Lib MACD under their existing default parameter contracts. BDMA and BD SHALL additionally be available for explicit Free requests. Same-name THS MACD is an independent observation display. The after-close Newow profile SHALL consume only verified Canonical windows for these generic studies. All existing Newow overlays and subplots SHALL remain available under their own archived strategy identity and SHALL bind to the selected strategy, frequency and matching source Bars. An unavailable archive SHALL NOT acquire a replacement from Live or another strategy. D1/W1 and studies during full market closure SHALL use the latest verified Canonical data. When the Market display reader proves the same physical owner, frequency, Calendar and Session continuity, completed intraday Live Bars MAY extend a display-only computed prefix beyond Canonical coverage. The interface SHALL identify Canonical, completed Live and recovered display inputs and bind projected values to the corresponding Bar facts and source identity, including trading day and owner. Retained price-only tails are ineligible without completed continuity evidence. A completed Bar in a new trading-day month selects its own block seed. A transient result SHALL have Web display permission only. Canonical publication SHALL take precedence over overlapping observations. A same-endpoint revision SHALL invalidate the affected seed and every dependent result. Live unavailability SHALL preserve verified Canonical results and remove unsupported transient points.
 
-#### Scenario: Multiple ticks replace the active Bar
+#### Scenario: An intraday minute has yet to complete
 
-- **WHEN** the Market display provides two observations for the same unfinished endpoint
-- **THEN** each preview starts from the same completed prefix
-- **AND** neither preview commits that endpoint to the completed state.
+- **WHEN** the completed Live prefix ends before the current minute
+- **THEN** the chart and its studies hold their last verified values
+- **AND** no unfinished endpoint enters the display calculation.
 
 #### Scenario: Live input is interrupted by a disconnect, owner change or missing expected endpoint
 
-- **WHEN** Live or preview input cannot be bound to the exact current Market identity and Session
+- **WHEN** completed Live input cannot be bound to the exact current Market identity and Session
 - **THEN** the display rejects the unsupported transient points
 - **AND** a new owner starts a separate warm-up using only its own verified segment.
 
@@ -178,7 +178,7 @@ The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profi
 
 - **WHEN** the authoritative Calendar and Session prove a continuous completed prefix before the first missing endpoint
 - **THEN** the chart retains study values for that prefix and reports the Live gap
-- **AND** study values and active preview stop before the missing endpoint until Market supplies the required inputs.
+- **AND** study values stop before the missing endpoint until Market supplies the required inputs.
 
 #### Scenario: A newer Canonical publication overlaps a completed Live tail
 
@@ -190,7 +190,7 @@ The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profi
 
 - **WHEN** a chart shows a published Newow layer, retrospective component, HTDY observation, Alert, Paper event or simulation fill
 - **THEN** the layer retains its existing authority and consumer permissions
-- **AND** generic Live or preview demand cannot trigger any corresponding calculation or publication workflow.
+- **AND** generic Live display demand cannot trigger any corresponding calculation or publication workflow.
 
 ### Requirement: Transient generic study delivery preserves chart resources
 

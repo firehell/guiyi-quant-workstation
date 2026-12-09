@@ -1,5 +1,7 @@
 # 归一量化 V2 · 需求与验收
 
+> 历史 V2 方案。已退役的 Tick 来源和盘中预览设计保留供审计，现行行为见[已完成 RQData 分钟合同](../../specs/market-series-query/spec.md#requirement-live-market-display-consumes-completed-rqdata-minutes)。
+
 > **2026-11-26 owner 边界修订：** 第一阶段 Market 底座另见 [guiyi-v2-market-foundation](../guiyi-v2-market-foundation/proposal.md)。RQAlpha 数据由独立研究域维护，不纳入 Market 下载、存储、迁移、对照或验收；下文已有 MDS 冻结输入及 P3/P4 盘后接线描述仅为既有隔离实现/历史证据，不能作为新目标的数据耦合要求。研究域改造另行设计，当前不改代码、收益、触发器或正式运行；Market 盘后参考与研究数据就绪分别核验。
 
 2026-11-25 根据 owner 对运行时机的更正更新。目前生产身份由 active 合同、STATUS 和实际读回决定。本变更描述待实现、待验收的 V2。

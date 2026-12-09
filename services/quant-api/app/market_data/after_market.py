@@ -1214,15 +1214,15 @@ def build_after_market_updater(
     from app.market_data.late_provider_recovery import schedule_failure
 
     from app.market_data.market_foundation_scope import (
-        formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
+        formal_minute_requested, require_bar_writer_namespace, require_formal_minute_binding,
     )
 
     redis = get_redis_connection()
-    formal_tick = formal_tick_requested()
+    formal_minute = formal_minute_requested()
     archive_readback = None
     archive_root = None
     archive_binding = None
-    if formal_tick:
+    if formal_minute:
         from contextlib import contextmanager
         from sqlalchemy.orm import Session
 
@@ -1240,7 +1240,7 @@ def build_after_market_updater(
         def prove_formal_binding() -> str:
             if formal_after_market_status_path().parent != state_root:
                 raise ValueError("MARKET_FORMAL_ARCHIVE_OWNER_UNPROVEN")
-            return require_formal_tick_binding(redis, bind.url, root)
+            return require_formal_minute_binding(redis, bind.url, root)
 
         prove_formal_binding()
         archive_binding = prove_formal_binding
@@ -1269,20 +1269,20 @@ def build_after_market_updater(
         now=lambda: datetime.now(SHANGHAI),
         market_home_projection_invalidate=projection_store.invalidate,
         market_home_projection_refresh=None,
-        home_strategy_projection_refresh=None if formal_tick else refresh_home_strategy_projection,
+        home_strategy_projection_refresh=None if formal_minute else refresh_home_strategy_projection,
         recovery_guard_factory=lambda: after_market_recovery_guard(wait=True),
         consumer_guard_factory=lambda: after_market_recovery_guard(wait=False),
-        consumer_audit=None if formal_tick else audit_newow_consumers,
-        consumer_revision=None if formal_tick else _read_newow_consumer_revisions,
+        consumer_audit=None if formal_minute else audit_newow_consumers,
+        consumer_revision=None if formal_minute else _read_newow_consumer_revisions,
         archive_readback=archive_readback,
         archive_root=archive_root,
         archive_binding=archive_binding,
         verify_source_namespace=(lambda: require_bar_writer_namespace(redis))
-        if not formal_tick else None,
+        if not formal_minute else None,
         consumer_check_keys=("newow_d1", "newow_w1"),
         late_failure_schedule=lambda result, products, started: schedule_failure(
             state_root / "late-provider-recovery-status.json", result, products, started,
-            archive_scope=(lambda: updater.archive_scope_proof(products, result.trading_day)) if formal_tick else None,
+            archive_scope=(lambda: updater.archive_scope_proof(products, result.trading_day)) if formal_minute else None,
         ),
     )
     return updater

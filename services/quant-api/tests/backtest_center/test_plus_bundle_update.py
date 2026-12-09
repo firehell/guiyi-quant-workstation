@@ -30,8 +30,8 @@ def test_plus_profile_accepts_coordinated_peers_and_rejects_mixed_release(tmp_pa
 
     runtime = tmp_path / "runtime"
     runtime.mkdir(mode=0o700)
-    market_env = runtime / "market-tick.env"
-    market_env.write_text("# guiyi-market-source: rqdata_tick\n")
+    market_env = runtime / "market-minute.env"
+    market_env.write_text("# guiyi-market-source: rqdata_minute\n")
     market_env.chmod(0o600)
     profile = runtime / PROFILE
     profile.write_text(json.dumps({
@@ -85,7 +85,7 @@ def test_plus_profile_accepts_coordinated_peers_and_rejects_mixed_release(tmp_pa
         config.write("GUIYI_RUNTIME_DIR=/other/runtime\n")
     with pytest.raises(BacktestError, match="PLUS_BUNDLE_STORE_UNPROVEN"):
         daily._profile(apply=True)
-    market_env.write_text("# guiyi-market-source: rqdata_tick\n")
+    market_env.write_text("# guiyi-market-source: rqdata_minute\n")
     peer = api / PLUS_BUNDLE_PEER_FILES[0]
     peer.write_bytes(peer.read_bytes() + b"\n# different deployed peer\n")
     with pytest.raises(BacktestError, match="PLUS_BUNDLE_API_LOCK_UNAVAILABLE"):

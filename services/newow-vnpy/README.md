@@ -85,7 +85,7 @@ PYTHONPATH="$PWD/services/quant-api:$PWD/packages/quant-core" "$SDK_PYTHON" \
 ## 苏冰和火天大有共享 SimNow 焦煤仿真
 
 前台宿主 `subing_simnow_host.py` 固定使用已登记的 SimNow 第一套账户 `simnow-first`。
-从 2026-12-08 重置生效后的两轮一致柜台快照建立仿真运行，仅读正式 Tick 完成流和同库 Canonical。
+从 2026-12-08 重置生效后的两轮一致柜台快照建立仿真运行，读取正式 `rqdata-minute-v1` 完成流和同库 Canonical。
 焦煤仅使用核验通过的 DCE 当日 rank1 实月。苏冰读取 1m、30m、60m，火天大有读取已确认的 60m
 原件及截至该原件的 32 根窗口。每笔委托只由一个策略发起，并由同一进程领取报单。
 
@@ -116,7 +116,7 @@ export PYTHONPATH="$PWD/services/newow-vnpy:$PWD/services/quant-api:$PWD/package
 `--verify-reset` 登录并写入本地核验快照，连接退出前无结算确认、报单或撤单。
 `--run` 先校验已到期正式完成原件，建立账户基线后才处理启用后的新信号。
 盘中接续时，启用前已提交到正式 Live 的修复分钟线可以补齐预热。缺口必须通过统一行情读取核对当日实月、端点和恢复水位。
-恢复线只参与预热。启用后的策略决策仍要求对应周期的正式 Tick 完成原件。
+恢复线只参与预热。启用后的策略决策要求对应周期内符合既有准入条件的新确认 RQData 推送完成原件。
 盘前可附 `--wait-market-until` 指定带时区的截止时间。等待期间仅查询正式行情，行情通过后才连接柜台。
 缺当天执行参数时，`--capture-facts` 复用现有有界采集器和原登记目录。
 核对到委托终态及已关联成交时，宿主输出 `SIMNOW_ORDER_RECONCILED`，带策略、委托、成交和持仓。

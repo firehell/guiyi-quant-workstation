@@ -113,6 +113,7 @@ def _open_forward_worker(*, ownership=None, warmup=False, warmup_deadline=None,
         build_database_coverage_source, build_market_data_service,
         build_market_read_service, canonical_root,
     )
+    from app.market_data.market_foundation_scope import require_bar_writer_namespace
     from app.market_data.newow.product_reader import NewowProductReader
     from app.market_data.newow.product_release import (
         candidate_input_quality_policy, require_open_frequency,
@@ -136,6 +137,7 @@ def _open_forward_worker(*, ownership=None, warmup=False, warmup_deadline=None,
         publish_stage('database_open')
         redis = get_redis_connection()
         try:
+            require_bar_writer_namespace(redis)
             market_data = build_market_data_service(session, check_cancelled=check_foreground_cancelled)
             market_read = build_market_read_service(session, redis=redis,
                                                    check_cancelled=check_foreground_cancelled)
@@ -372,11 +374,11 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     def run(ownership=None):
-        from app.market_data.market_foundation_scope import formal_tick_requested
+        from app.market_data.market_foundation_scope import formal_minute_requested
 
-        if formal_tick_requested():
+        if formal_minute_requested():
             if ownership is None:
-                raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
+                raise ValueError("MARKET_MINUTE_SUPERVISOR_REQUIRED")
             require_worker_enabled()
             from app.market_data.newow.market_reference_after_close import serve_formal_receipts
 
@@ -414,9 +416,9 @@ if __name__ == "__main__":
 
 def warmup_reference_worker(*, allow_classified_weekly_unavailable=False):
     """Validate every route while sharing raw inputs for one scheduling group."""
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
 
-    if formal_tick_requested():
+    if formal_minute_requested():
         from app.market_data.newow.market_reference_after_close import warmup_formal_receipts
 
         return warmup_formal_receipts()

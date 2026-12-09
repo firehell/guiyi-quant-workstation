@@ -1698,9 +1698,8 @@ reuse SHALL remain the only reuse path; route hints SHALL NOT become a market da
 - **WHEN** the detail chart proves a different cutoff, input hash or physical calculation owner
 - **THEN** the page identifies the update and preserves historical event positioning separately from current state.
 
-Preview quotes and incomplete Bars SHALL remain separate from completed strategy inputs, multi-period
-facts, reference trade projection and returns. Night-session trading day and actual per-role Bar cutoff
-SHALL remain explicit; interface consistency SHALL NOT flatten them into one fictitious timestamp.
+Completed Canonical inputs SHALL determine multi-period facts, reference trade projection and returns.
+Night-session trading day and actual per-role Bar cutoff SHALL remain explicit.
 
 
 ### Requirement: Completed-bar caution display events have stable first-observation anchors

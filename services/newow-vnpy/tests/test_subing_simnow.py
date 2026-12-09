@@ -563,11 +563,11 @@ def test_preopen_watch_waits_for_formal_input_but_propagates_fatal_failure(monke
     assert checked == ["waited", opened]
 
     def bad_input(market):
-        raise PilotError("SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN")
+        raise PilotError("SUBING_SIMNOW_FORMAL_MINUTE_BINDING_UNPROVEN")
 
     monkeypatch.setattr(host, "MarketDay", lambda day: opened)
     monkeypatch.setattr(host, "verify_live_prefix", bad_input)
-    with pytest.raises(PilotError, match="SUBING_SIMNOW_FORMAL_TICK_BINDING_UNPROVEN"):
+    with pytest.raises(PilotError, match="SUBING_SIMNOW_FORMAL_MINUTE_BINDING_UNPROVEN"):
         host.wait_for_market(DAY, expiry)
     assert checked[-1] == "closed"
 

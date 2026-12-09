@@ -180,11 +180,11 @@ def _require_forward_application_release(tag, previous):
 
 
 def freeze_cohort(host, *, candidate_root, tag, commit, market_source=False):
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
 
     # This existing controller compares old and new stream IDs in one Redis.
     # A source transition crosses instances and needs its own cutoff proof.
-    require(not formal_tick_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+    require(not formal_minute_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
     if market_source:
         _market_host(host)
     previous = host.bindings()
@@ -388,9 +388,9 @@ def _check_reference_handover(host, plan, proof):
 
 
 def apply_cohort(host, plan):
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
 
-    require(not formal_tick_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+    require(not formal_minute_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
 
     market_source = "market_source_handover" in plan
     old, _new = validate(plan, host.now(), allow_market_source=market_source)
@@ -798,15 +798,13 @@ def main(argv=None):
                 from app.db.session import SessionLocal
                 from app.db.readonly import readonly_transaction
                 from app.market_data.composition import build_market_feed_service
-                from app.market_data.market_foundation_scope import formal_tick_requested
+                from app.market_data.market_foundation_scope import formal_minute_requested
                 from app.market_data.newow.market_reference_after_close import warmup_formal_receipts
-                from app.market_data.tick_runtime import open_formal_tick_dispatch
                 from datetime import UTC
 
-                require(formal_tick_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
-                with (SessionLocal() as session, readonly_transaction(session, timeout_seconds=20),
-                      open_formal_tick_dispatch() as dispatch):
-                    feed = build_market_feed_service(session, tick_dispatch=dispatch)
+                require(formal_minute_requested(), "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED")
+                with SessionLocal() as session, readonly_transaction(session, timeout_seconds=20):
+                    feed = build_market_feed_service(session)
                     require(feed.quiescent(datetime.now(UTC)), "MARKET_SOURCE_STAGED_FEED_NOT_QUIESCENT")
                 proof = warmup_formal_receipts()
             elif args.service == "reference-worker":

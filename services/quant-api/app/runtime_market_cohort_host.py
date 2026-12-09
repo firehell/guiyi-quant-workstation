@@ -1,4 +1,4 @@
-"""macOS stopped-world transition from legacy Market Redis to formal Tick Redis."""
+"""macOS stopped-world transition from the retired Tick source to formal minute Redis."""
 from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
@@ -31,7 +31,7 @@ from app.market_data.day_preparation import DayMetadataPreparation, metadata_pre
 from app.market_data.market_archive import current_retained_receipt, reference_catalog_revision
 from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
-    formal_tick_fingerprint, require_formal_tick_binding, verify_formal_tick_preopen,
+    formal_minute_fingerprint, require_formal_minute_binding, verify_formal_minute_preopen,
 )
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
@@ -63,8 +63,16 @@ from guiyi_quant.trading_universe import TRADING_PRODUCTS
 
 
 _REDIS_SETTING = re.compile(rb"^\s*(?:export )?REDIS_URL=")
-_TICK_MARKER = b"# guiyi-market-source: rqdata_tick"
+_MINUTE_MARKER = b"# guiyi-market-source: rqdata_minute"
+_RETIRED_TICK_GENERATION = "rqdata-tick:"
 _ACCOUNTS = {"tqkq": (_TQ_LABEL, "tqkq-simulation"), "subing": (SUBING_PAPER_LABEL, "subing-paper")}
+
+
+def _observation_catalog(settings):
+    return {
+        "database": make_url(normalize_database_url(settings["DATABASE_URL"])),
+        "canonical": Path(settings["GUIYI_CANONICAL_DATA_ROOT"]),
+    }
 
 
 def _candidate_market_component(candidate: Path) -> tuple[str, str]:
@@ -122,14 +130,21 @@ def _private_configuration(path):
 def _market_config_pair(old_path, target_path):
     old, old_settings = _private_configuration(old_path)
     target, target_settings = _private_configuration(target_path)
+    # The stopped predecessor profile is preserved byte-for-byte for audit.
+    # Its source marker is the only legacy setting allowed to differ.
+    old_marker = b"# guiyi-market-source: rqdata_tick"
+
     def unchanged(raw):
-        return [line for line in raw.splitlines() if not _REDIS_SETTING.match(line) and line != _TICK_MARKER]
+        return [line for line in raw.splitlines()
+                if not _REDIS_SETTING.match(line) and line not in {_MINUTE_MARKER, old_marker}]
 
     require(
         unchanged(old) == unchanged(target)
         and b"\r" not in target and b"\0" not in target and target.endswith(b"\n")
-        and _TICK_MARKER not in old.splitlines()
-        and target.splitlines().count(_TICK_MARKER) == 1
+        and _MINUTE_MARKER not in old.splitlines()
+        and old.splitlines().count(old_marker) == 1
+        and old_marker not in target.splitlines()
+        and target.splitlines().count(_MINUTE_MARKER) == 1
         and all(settings.get("REDIS_URL") for settings in (old_settings, target_settings))
         and old_settings["REDIS_URL"] != target_settings["REDIS_URL"],
         "MARKET_SOURCE_CONFIG_TRANSITION_INVALID",
@@ -225,7 +240,7 @@ class MarketCohortHost(CohortHost):
 
     @property
     def target_config(self):
-        return self.directory / "market-tick.env"
+        return self.directory / "market-minute.env"
 
     def _configs(self):
         return _market_config_pair(self.project_config, self.target_config)
@@ -248,7 +263,7 @@ class MarketCohortHost(CohortHost):
         products = load_operational_products()
         require(products == load_active_products()
                 and len(source_products) == len(set(source_products))
-                and set(source_products) == set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS
+                and set(source_products) in (set(products), set(products) | MARKET_FOUNDATION_RETIRED_PRODUCTS)
                 and tuple(product for product in source_products if product not in MARKET_FOUNDATION_RETIRED_PRODUCTS)
                 == products, "COHORT_SCOPE_INVALID")
         targets = frozenset(products)
@@ -344,6 +359,7 @@ class MarketCohortHost(CohortHost):
             accounts["subing"] = _paper(
                 self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
                 day, old_url, [redis_instance(old), ObservationStream(old, kind="completed").tail(day)],
+                generation_prefix=_RETIRED_TICK_GENERATION,
             )
             accounts["tqkq"] = _tq(self.home, self.directory,
                                     self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now())
@@ -394,7 +410,7 @@ class MarketCohortHost(CohortHost):
                     "MARKET_SOURCE_CONTROLLER_REDIS_UNPROVEN")
             canonical = Path(target_settings["GUIYI_CANONICAL_DATA_ROOT"])
             database = make_url(normalize_database_url(target_settings["DATABASE_URL"]))
-            formal_tick_fingerprint(target, database, canonical)
+            formal_minute_fingerprint(target, database, canonical)
             require(not target.info("keyspace") and len(target.client_list()) == 1,
                     "MARKET_SOURCE_TARGET_NOT_EMPTY")
             old_day = date.fromisoformat(window["registered_trading_day"])
@@ -410,6 +426,7 @@ class MarketCohortHost(CohortHost):
             old_journal = old_observation_snapshot(
                 old, old_day, check_budget=budget,
                 terminals=self._terminals(windows, source_products, "1m"),
+                **_observation_catalog(old_settings),
             )
             accounts = self._account_frontiers(old, old_settings["REDIS_URL"], old_day, windows)
         self._old_settings, self._accounts, self._old_journal = old_settings, accounts, old_journal
@@ -499,7 +516,7 @@ class MarketCohortHost(CohortHost):
         with _redis(old_url) as old:
             paper = _paper(self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
                            old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
-                           stopped=True)
+                           generation_prefix=_RETIRED_TICK_GENERATION, stopped=True)
         previous = self._accounts["subing"]
         require(paper["status"] == "verified" and all(paper[k] == v for k, v in previous.items() if k != "pid"),
                 "MARKET_SOURCE_STOPPED_SUBING_DRIFT")
@@ -545,6 +562,7 @@ class MarketCohortHost(CohortHost):
             retained = preserve_stopped_observations(
                 old, date.fromisoformat(intent["old_day"]),
                 attempt=attempt, check_budget=self._before_deadline, terminals=self._old_terminals,
+                **_observation_catalog(self._old_settings),
             )
         require({k: v for k, v in retained.items() if k != "archive_sha256"} == self._old_journal,
                 "MARKET_SOURCE_STOPPED_FRONTIER_DRIFT")
@@ -597,7 +615,7 @@ class MarketCohortHost(CohortHost):
     def _prewarm_staged(self, plan, settings):
         candidate = registry(plan["new"]).services["market-feed"]
         root = Path(candidate.root)
-        env = {**os.environ, **settings, "GUIYI_MARKET_SOURCE": "rqdata_tick",
+        env = {**os.environ, **settings, "GUIYI_MARKET_SOURCE": "rqdata_minute",
                "GUIYI_PROJECT_ROOT": candidate.root, "GUIYI_RUNTIME_COMMIT": candidate.commit,
                "PYTHONDONTWRITEBYTECODE": "1"}
         result = subprocess.run(
@@ -646,6 +664,7 @@ class MarketCohortHost(CohortHost):
             legacy = old_observation_snapshot(
                 old, date.fromisoformat(intent["old_day"]),
                 check_budget=check_budget, terminals=self._old_terminals,
+                **_observation_catalog(self._old_settings),
             )
             require(legacy == {k: v for k, v in retained.items() if k != "archive_sha256"},
                     "MARKET_SOURCE_STOPPED_FRONTIER_DRIFT")
@@ -714,7 +733,7 @@ class MarketCohortHost(CohortHost):
             require(False, "MARKET_SOURCE_OLD_ACCOUNT_RESTORE_UNPROVEN")
 
     def assert_protected(self, plan):
-        require(_TICK_MARKER in _private(self.project_config).splitlines(), "MARKET_SOURCE_CONFIG_DRIFT")
+        require(_MINUTE_MARKER in _private(self.project_config).splitlines(), "MARKET_SOURCE_CONFIG_DRIFT")
         current = self.protected(registry(plan["old"]))
         observed = current["files"].pop(str(self.project_config))
         expected = dict(plan["protected"]["files"])
@@ -740,7 +759,7 @@ class MarketCohortHost(CohortHost):
     def _active_target(self, plan):
         raw, settings = _private_configuration(self.project_config)
         require(sha256(raw).hexdigest() == self._target_config_sha
-                and _TICK_MARKER in raw.splitlines(), "MARKET_SOURCE_CONFIG_DRIFT")
+                and _MINUTE_MARKER in raw.splitlines(), "MARKET_SOURCE_CONFIG_DRIFT")
         return settings
 
     def _ready_on_target(self, plan, settings, args, *, feed):
@@ -748,9 +767,9 @@ class MarketCohortHost(CohortHost):
         intent = plan["market_source_handover"]
         with _redis(settings["REDIS_URL"]) as target:
             require(redis_instance(target) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
-            binding = require_formal_tick_binding(target, args["database"], args["canonical"])
+            binding = require_formal_minute_binding(target, args["database"], args["canonical"])
             day = args["day"]
-            require(verify_formal_tick_preopen(target, binding, day=day, prior_day=date.fromisoformat(intent["old_day"]),
+            require(verify_formal_minute_preopen(target, binding, day=day, prior_day=date.fromisoformat(intent["old_day"]),
                                                subscriptions=args["subscriptions"]),
                     "MARKET_SOURCE_CLOSED_BASELINE_DRIFT")
             modes = {}
@@ -818,7 +837,7 @@ class MarketCohortHost(CohortHost):
             paper = _paper(
                 self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
                 old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
-                active_instance=intent["target_instance"],
+                generation_prefix=_RETIRED_TICK_GENERATION, active_instance=intent["target_instance"],
             )
         if paper["status"] != "verified" or paper["heartbeat_status"] != "SESSION_CLOSED":
             return None
@@ -929,7 +948,7 @@ class MarketCohortHost(CohortHost):
                     with _redis(settings["REDIS_URL"]) as redis:
                         url = make_url(normalize_database_url(settings["DATABASE_URL"]))
                         if (redis_instance(redis) == plan["market_source_handover"]["target_instance"]
-                                and require_formal_tick_binding(redis, url, Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
+                                and require_formal_minute_binding(redis, url, Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
                                 == staged["binding"]):
                             name = "target"
                 except (ValueError, CohortError, RedisError):
@@ -964,7 +983,7 @@ class MarketCohortHost(CohortHost):
             require(sessions and _target_sessions_digest(sessions) == staged.get("target_sessions_sha256"),
                     "MARKET_SOURCE_CATALOG_DRIFT")
             require(redis_instance(redis) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
-            require(require_formal_tick_binding(redis, session.get_bind().url, canonical) == staged["binding"],
+            require(require_formal_minute_binding(redis, session.get_bind().url, canonical) == staged["binding"],
                     "MARKET_SOURCE_FORMAL_BINDING_DRIFT")
             result = read_first_completed_minutes(redis, day, sessions=sessions, now=self.now())
             require(redis_instance(redis) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
@@ -996,12 +1015,12 @@ class MarketCohortHost(CohortHost):
                 return result
             with _redis(settings["REDIS_URL"]) as redis:
                 require(redis_instance(redis) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
-                require(require_formal_tick_binding(redis, session.get_bind().url, canonical) == staged["binding"],
+                require(require_formal_minute_binding(redis, session.get_bind().url, canonical) == staged["binding"],
                         "MARKET_SOURCE_FORMAL_BINDING_DRIFT")
                 frontier = [intent["target_instance"], ObservationStream(redis, kind="completed").tail(day)]
                 result = _paper(
                     self.home, self.directory, expected(EXPANDED_PORTFOLIO_PRODUCTS, "1m"), day, settings["REDIS_URL"], frontier,
-                    generation_prefix="rqdata-tick:", prefix=[old["sequence"], old["tail_hash"]],
+                    generation_prefix="rqdata-minute:", prefix=[old["sequence"], old["tail_hash"]],
                     active_instance=intent["target_instance"],
                 )
                 tq = _tq(self.home, self.directory, expected(TRADING_PRODUCTS, "60m"), self.now())

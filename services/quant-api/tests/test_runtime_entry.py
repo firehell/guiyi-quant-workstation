@@ -124,14 +124,14 @@ def test_actual_runtime_launch_module_imports_no_offline_research() -> None:
     assert result.stdout.strip() == "0"
 
 
-def test_formal_market_feed_entry_passes_owned_tick_dispatch(monkeypatch):
+def test_formal_market_feed_entry_uses_supervised_owner(monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
 
     from app import runtime_entry
-    from app.market_data import composition, tick_runtime
+    from app.market_data import composition
 
-    session, dispatch = object(), object()
+    session = object()
     milestones = []
 
     class Feed:
@@ -142,8 +142,8 @@ def test_formal_market_feed_entry_passes_owned_tick_dispatch(monkeypatch):
             assert not should_stop()
             assert self.poll(None) is None
 
-    def build(bound_session, *, tick_dispatch):
-        assert bound_session is session and tick_dispatch is dispatch
+    def build(bound_session):
+        assert bound_session is session
         milestones.append("build")
         return Feed()
 
@@ -152,9 +152,8 @@ def test_formal_market_feed_entry_passes_owned_tick_dispatch(monkeypatch):
         mark_not_ready=lambda: None,
         mark_ready=lambda _: milestones.append("ready"),
     )
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     monkeypatch.setenv("GUIYI_RUNTIME_HANDOVER_ENABLED", "1")
-    monkeypatch.setattr(tick_runtime, "open_formal_tick_dispatch", lambda: nullcontext(dispatch))
     monkeypatch.setattr(composition, "build_market_feed_service", build)
     monkeypatch.setattr(runtime_entry, "_owned_runner", lambda service, run: run(owner, lambda: False))
 

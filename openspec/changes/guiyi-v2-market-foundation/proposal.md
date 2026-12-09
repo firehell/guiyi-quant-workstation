@@ -1,5 +1,7 @@
 # 归一量化 V2 · 市场与数据底座
 
+> 历史方案。其 Tick 接入和切换要求已由[已完成 RQData 分钟合同](../../specs/market-series-query/spec.md#requirement-live-market-display-consumes-completed-rqdata-minutes)取代。原架构、数据和验收记录供审计引用。
+
 2026-11-26 · owner 已确认架构方向和隔离实施范围，生产切换另行交办。
 
 ## Why

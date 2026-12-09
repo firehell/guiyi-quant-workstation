@@ -65,7 +65,7 @@ test('workstation uses a historical-only Quant Core request, verifies fixed sett
       bars:[{...row,volume:String(row.volume),source:'canonical'}],features:[feature]}]}
   const data = projectMarketChartStudyDisplay(body,request)!
   assert.equal(data.points.ema_10?.[time]?.values?.value,100.5)
-  assert.equal(marketChartStudyTailRequest(request,data,[{...bar,marketSource:'completed_live'}],true,null),null)
+  assert.equal(marketChartStudyTailRequest(request,data,[{...bar,marketSource:'completed_live'}]),null)
   feature.parameters_hash = 'b'.repeat(16)
   assert.throws(() => projectMarketChartStudyDisplay(body,request), /FEATURE_IDENTITY_MISMATCH/)
 })

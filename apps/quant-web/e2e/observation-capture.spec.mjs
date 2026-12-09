@@ -37,19 +37,21 @@ test('only captured canonical price and volume identities qualify for pinned rep
     const point = { time: Date.parse(bar.time)/1000, x: .2, open: 3000, high: 3000, low: 3000, close: 3000,
       contract: bar.physicalContract, day: bar.trading_day, segment: bar.calculationSegmentId, stage: 'canonical', confirmed: true,
       hash: bar.sourceBarSha256, volume: 12, drawnVolume: 12 }
-    const capture = (overrides, preview) => {
-      const session = { captureViewport: () => ({ canvas: document.createElement('canvas'), points: [{...point, ...overrides}],
-          gaps: [], priceRanges: [], heights: [], logical: { from: 0, to: 1 }, includesTime: () => true }),
-        inspectDisplayedLayers: () => preview ? [{ indicatorId:'price_preview', status:'ready', sourceStage:'active_preview',
-          dataCutoff: '2026-11-27T13:15:00Z' }] : [] }
-      const next = { ...bar, marketSource:'active_preview', confirmed:false, trading_day:'2026-11-30', time:'2026-11-27T13:15:00Z' }
-      return captureObservationPane(session, id, preview ? [bar, next] : [bar], [], {}).pane
+    const capture = (overrides, includeLive = false) => {
+      const next = { ...bar, marketSource:'completed_live', confirmed:false, trading_day:'2026-11-30', time:'2026-11-27T13:15:00Z', sourceBarSha256: undefined }
+      const points = [{...point, ...overrides}]
+      if (includeLive) points.push({ ...point, time: Date.parse(next.time)/1000, x: .8,
+        stage: 'completed_live', confirmed: false, day: next.trading_day, hash: undefined })
+      const session = { captureViewport: () => ({ canvas: document.createElement('canvas'), points,
+          gaps: [], priceRanges: [], heights: [], logical: { from: 0, to: 1 } }),
+        inspectDisplayedLayers: () => [] }
+      return captureObservationPane(session, id, includeLive ? [bar, next] : [bar], [], {}).pane
     }
-    const separate = capture({},true)
-    return [capture({},false).source.historical, capture({hash:'b'.repeat(64)},false).source.historical,
-      capture({drawnVolume:11},false).source.historical, separate.source.historical, separate.source.trading_day]
+    const live = capture({}, true)
+    return [capture({}).source.historical, capture({hash:'b'.repeat(64)}).source.historical,
+      capture({drawnVolume:11}).source.historical, live.source.historical, live.source.trading_day, live.source.stages]
   })
-  expect(results).toEqual([true, false, false, false, '2026-11-30'])
+  expect(results).toEqual([true, false, false, false, '2026-11-30', ['canonical', 'completed_live']])
 })
 
 test('the original image names drawn layers once and retains every diagnostic in the snapshot', async ({ page }) => {

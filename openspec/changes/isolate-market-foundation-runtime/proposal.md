@@ -1,5 +1,7 @@
 # Market Foundation 独立运行与发布
 
+> 历史候选方案。Tick 复演和切换部分已由[完成分钟来源合同](../../specs/market-series-query/spec.md#requirement-live-market-display-consumes-completed-rqdata-minutes)取代，独立环境的现行入口见 [Market Foundation](../../../services/market-foundation/README.md)。
+
 ## Why
 
 已有独立 Market tag、服务绑定、行情写入者和历史查询入口。当前数据构建仍安装整套 API 依赖，启动、预热和部分恢复代码也指定 API 的解释器。业务应用的依赖更新与行情运行之间还缺少一条可验证的边界。
