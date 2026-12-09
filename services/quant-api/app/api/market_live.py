@@ -171,7 +171,7 @@ async def market_websocket(websocket: WebSocket) -> None:
                 "bars": [_bar_response(bar) for bar in snapshot],
             }
         )
-        extras = _DisplayExtras()
+        extras = _DisplayExtras(recovery_revision=display.recovery_revision)
         await extras.send(websocket, display, force=display.state.display_preview)
         last_sent = snapshot[-1].bar_end if snapshot else cutoff
         current_state = initial_state
@@ -604,6 +604,7 @@ async def _read_detail_display(
 class _DisplayExtras:
     preview: MarketPreview | None = None
     retained: MarketRetainedTail | None = None
+    recovery_revision: int | None = None
 
     async def send(
         self, websocket: WebSocket, snapshot: MarketDisplaySnapshot, *, force: bool = False,
@@ -665,7 +666,19 @@ async def _refresh_detail_display(
     next_state = refreshed.state
     next_authority = _detail_display_authority(refreshed)
     reset = next_authority != current_authority
+    gap_filled = False
+    revision = refreshed.recovery_revision
+    if not reset and revision is not None and revision != extras.recovery_revision:
+        replacement = await _read_detail_display(identity, after, after, runtime)
+        if (_detail_display_authority(replacement) == next_authority
+                and replacement.recovery_revision is not None
+                and replacement.recovery_revision >= revision):
+            refreshed = replacement
+            next_state = replacement.state
+            extras.recovery_revision = replacement.recovery_revision
+            gap_filled = True
     if reset:
+        extras.recovery_revision = revision
         await websocket.send_json(
             {
                 "type": "reset",
@@ -682,13 +695,13 @@ async def _refresh_detail_display(
     refreshed_bars = _newer_bars(
         refreshed.bars,
         canonical_end=next_state.canonical_end,
-        after=last_sent,
+        after=after if gap_filled else last_sent,
     )
-    if refreshed.source == "post_close" and refreshed_bars:
+    if (gap_filled or refreshed.source == "post_close") and refreshed_bars:
         await websocket.send_json(
             {
                 "type": "snapshot",
-                "source": "post_close",
+                "source": refreshed.source,
                 "trading_day": (
                     None if refreshed.trading_day is None else refreshed.trading_day.isoformat()
                 ),
@@ -696,7 +709,7 @@ async def _refresh_detail_display(
                 "bars": [_bar_response(bar) for bar in refreshed_bars],
             }
         )
-        return next_state, next_authority, refreshed_bars[-1].bar_end
+        return next_state, next_authority, _later(last_sent, refreshed_bars[-1].bar_end)
     for bar in refreshed_bars:
         await websocket.send_json({"type": "bar", "bar": _bar_response(bar)})
         last_sent = bar.bar_end

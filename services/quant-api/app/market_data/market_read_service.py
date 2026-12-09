@@ -195,6 +195,7 @@ class MarketDisplaySnapshot:
     bars: tuple[CanonicalBar, ...]
     preview: MarketPreview | None = None
     retained: MarketRetainedTail | None = None
+    recovery_revision: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1601,6 +1602,7 @@ class MarketReadService:
             and state.trading_day is not None
             and state.live_contract is not None
         ):
+            revision = self._display_recovery_revision(state.trading_day, identity.symbol, state.live_contract)
             bars = self._display_snapshot_bars(
                 identity,
                 state,
@@ -1619,6 +1621,7 @@ class MarketReadService:
                 trading_day=state.trading_day,
                 contract=state.live_contract,
                 bars=bars,
+                recovery_revision=revision,
             )
 
         if (
@@ -1642,6 +1645,7 @@ class MarketReadService:
         ):
             return _empty_display_snapshot(state)
 
+        revision = self._display_recovery_revision(state.trading_day, identity.symbol, contract)
         bars = self._display_snapshot_bars(
             identity,
             state,
@@ -1667,7 +1671,15 @@ class MarketReadService:
             trading_day=state.trading_day,
             contract=contract,
             bars=bars,
+            recovery_revision=revision,
         )
+
+    def _display_recovery_revision(self, day: date, symbol: str, contract: str) -> int | None:
+        try:
+            state = self._read_recovery_state(day, symbol, contract)
+        except MarketReadWindowError:
+            return None
+        return state.revision if state else None
 
     def _display_snapshot_bars(
         self,

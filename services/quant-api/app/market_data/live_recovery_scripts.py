@@ -13,9 +13,14 @@ return 1
 
 COMMIT_RECOVERY = r"""-- live-recovery-v1
 local frozen = ARGV[7] and cjson.decode(ARGV[7]) or nil
+local originals = not frozen and KEYS[8] or nil
 local plan = cjson.decode(ARGV[3])
 local ttl = tonumber(ARGV[6])
 if #plan ~= 5 or not ttl or ttl < 1 or ttl > 259200 or ttl ~= math.floor(ttl) then return -4 end
+if originals then
+  local kind = redis.call('TYPE', originals).ok
+  if kind ~= 'none' and kind ~= 'hash' then return -5 end
+end
 if frozen then
   if #frozen.types ~= #KEYS or #frozen.values ~= #KEYS then return -4 end
   for i, key in ipairs(KEYS) do
@@ -59,6 +64,10 @@ for i, series in ipairs(plan) do
     if type(bar.score) ~= 'number' or bar.score ~= bar.score or bar.score <= 0
        or bar.score == math.huge or bar.score ~= math.floor(bar.score)
        or type(bar.payload) ~= 'string' or #bar.payload == 0 then return -4 end
+    if originals then
+      if type(bar.identity) ~= 'string' or #bar.identity == 0 then return -4 end
+      if redis.call('HEXISTS', originals, bar.identity) ~= 0 then return -5 end
+    end
     if frozen and #redis.call('ZRANGEBYSCORE', KEYS[i+2], bar.score, bar.score) ~= 0 then return -3 end
   end
 end
