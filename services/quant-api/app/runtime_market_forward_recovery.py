@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from time import monotonic
 
-from app.market_data.market_foundation_scope import require_formal_tick_binding, verify_formal_tick_preopen
+from app.market_data.market_foundation_scope import require_formal_minute_binding, verify_formal_minute_preopen
 from app.market_data.observation_stream import ObservationStream
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort import (
@@ -24,7 +24,9 @@ from app.runtime_cohort import (
 from app.runtime_cohort_errors import CohortError
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import HandoverError, _read, _write, cancel_drain, deployment_lock, read_service_state
-from app.runtime_market_cohort_host import _ACCOUNTS, _account_lock, _bound_operational_products, _private, _redis
+from app.runtime_market_cohort_host import (
+    _ACCOUNTS, _account_lock, _bound_operational_products, _observation_catalog, _private, _redis,
+)
 from app.runtime_market_source_handover import old_observation_snapshot, redis_instance, verify_preserved_observations
 
 
@@ -109,12 +111,12 @@ def _check_zero_target(host, plan, args, staged):
     day = args["day"]
     with _redis(settings["REDIS_URL"]) as target:
         require(redis_instance(target) == args["expected_instance"]
-                and require_formal_tick_binding(target, args["database"], args["canonical"]) == staged["binding"],
+                and require_formal_minute_binding(target, args["database"], args["canonical"]) == staged["binding"],
                 "MARKET_SOURCE_FORWARD_TARGET_DRIFT")
         source = ObservationStream(target, kind="source")
         completed = ObservationStream(target, kind="completed")
         require(source.days() == (day,) and not completed.days()
-                and verify_formal_tick_preopen(target, staged["binding"], day=day,
+                and verify_formal_minute_preopen(target, staged["binding"], day=day,
                                                prior_day=date.fromisoformat(plan["market_source_handover"]["old_day"]),
                                                subscriptions=args["subscriptions"]),
                 "MARKET_SOURCE_FORWARD_TARGET_NOT_PRISTINE")
@@ -151,7 +153,8 @@ def _verify_original(host, plan, state, new):
     verify_preserved_observations(host._attempt(plan), retained["archive_sha256"], check_budget=host._before_deadline)
     with _redis(host._old_settings["REDIS_URL"]) as old:
         require(old_observation_snapshot(old, old_day,
-                                         check_budget=host._before_deadline, terminals=terminals) == journals,
+                                         check_budget=host._before_deadline, terminals=terminals,
+                                         **_observation_catalog(host._old_settings)) == journals,
                 "MARKET_SOURCE_FORWARD_OLD_FRONTIER_DRIFT")
     _check_zero_target(host, plan, args, staged)
     return args, staged, windows

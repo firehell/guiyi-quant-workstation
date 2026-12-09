@@ -136,7 +136,6 @@ const chartStudyContext = computed(() => {
         talibMacd: talibMacd ? current.filter(value => value !== 'free') : [...current, 'free'] }
       saveMarketDetailPreferences(preferences.value)
     },
-    active: profile === 'free' ? controller.studyActivity : ref(null),
     allowCompleted: profile === 'free' ? controller.studyCompletedAvailable : ref(false),
     revision: pinnedChart.value ? computed(() => indicators.snapshot.value?.revision ?? null) : controller.studyRevision,
     revisionPending: pinnedChart.value ? indicators.loading : controller.studyRevisionPending,
@@ -404,7 +403,7 @@ onUnmounted(() => chartSession.dispose())
         :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
         :preferences="{ chart: preferences, workstation: workstationLayers }"
         :free-studies="preferences.free.studies" :newow-evidence="sourceEvidence"
-        :bars="!isNewowView && controller.studyActivity.value?.bar ? [...chartBars, controller.studyActivity.value.bar] : chartBars"
+        :bars="chartBars"
         @single="singleChartVisible = $event" @select="selectProduct" @period="changeFrequency" @toggle-free-study="toggleFreeStudy">
         <template #periods="{ quad }">
           <DetailChartToolbar :identity="routeResult.identity" :disabled="quad" :show-reference-prices="false" @select="changeFrequency" />
@@ -480,8 +479,6 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity"
             :header="header"
             :bars="controller.bars.value"
-            :active-bar="routeResult.identity.focusBarEnd ? null : controller.activeBar.value"
-            :quote="routeResult.identity.focusBarEnd ? null : controller.quote.value"
             :mutation="controller.mutation.value"
             :loading="controller.state.value.loading"
             :error="controller.state.value.error"

@@ -24,8 +24,9 @@ MarketDataService
 `continuous|contract`；主连的 `series_or_contract=MAIN`；`actual_dominant` 是查询模式，不是物理
 Dataset。
 
-RQData 实时分钟只聚合当时已收到的 tick，盘后历史按完整 tick 重新清洗，数值差异以盘后历史为准。
-Live 原件和 first-seen 参考计算保持原始身份；不得以盘后价格改写原观察或真实接收时间。
+盘中完成分钟使用 RQData `bar_<contract>` 推送，单独记录为 `rqdata-minute-v1`。同物理合约、交易日及
+Bar 端点的盘中值与盘后值出现差异时，历史读取、修复与派生周期重算使用后续已校验的 RQData Canonical 值。
+Live 原件（包括旧 Tick 留存）、first-seen 参考计算、事件及决策保留各自的原始来源和真实接收时间。
 H1 的已验证同身份数值修订通过 `rqdata_live_history_revision_v1` 追加证据，Canonical 历史独立复算；
 身份、端点、质量、未知值或哈希错误仍阻断。精确比较、幂等与展示合同见 reference-trading canonical。
 
@@ -319,17 +320,18 @@ Durable Live 前置清理检查中的 Redis 连接或超时读取失败返回
 不可通过网络恢复自动清除这类保护。运行 owner 保留固定清理、跨日及游标错误码，
 未知文本仍脱敏。
 
-`GUIYI_LIVE_RECOVERY_ENABLED` 默认关闭，只有精确值 `1` 才组合恢复 worker。启用前必须核实同一
-Runtime root/version 下 Live 具备恢复水位及共享锁协议；单纯订阅任务不包含
+`GUIYI_LIVE_RECOVERY_ENABLED` 默认关闭。配置为 `1` 时，Live 消费进程组合恢复 worker。
+恢复按先盘后维护锁、再品种锁的顺序核对当前运行 owner。Live 退出时等待已开始的恢复结束。
+启用前必须核实同一 Runtime root/version 下 Live 具备恢复水位及共享锁协议；单纯订阅任务不包含
 补取数据或恢复 Redis 写入。关闭时不实例化恢复 adapter/worker；只读诊断不创建锁或调用 provider。
 
 恢复只处理 operational 品种、当日冻结 rank1 subscription snapshot 对应物理合约。Calendar/Session
 定义完整 completed 1m 前缀，保留正常 Live 的两秒确认延迟，夜盘请求使用交易日；通过既有 RQData
 公开 `get_price` 1m adapter 补取。跨自然日夜盘按交易日读取冻结订阅、预算和恢复水位，保留各端点的实际时间。
-Feed 持有已有的同交易日 Tick 订阅直至该品种复市，仍由 Session 证明 Tick 归属以及首尾分钟的完整性。
-重连后没有足够 Tick 证据的分钟留给恢复 worker，墙钟不能补作 Tick 或成交量基线。
+重连后缺失的分钟由恢复 worker 从历史分钟补取。既有消费者仅以已验证的补取值预热，
+由新的合格完成推送触发其后续决策。恢复产物不成为盘中新完成原件或 Canonical。
 
-Tick 计算进程的自动恢复使用 `rqdata_tick_gap_fill_v1`。它从米筐返回的合法已完成端点中只补当前
+Live 自动恢复从米筐返回的合法已完成端点中只补当前
 Redis 缺失的 1m。已有实时端点保留原值，米筐在重叠端点的值不参与聚合。米筐尚未给出部分分钟时，
 可以先补已验证的端点，剩余端点继续显式报缺。派生周期只用合并后的完整 1m 桶生成，已存在却与该桶
 不一致的派生事实仍报冲突。恢复产物在 Redis 带本策略身份。固定捕获和事故入口继续核验冻结的完整
@@ -340,7 +342,7 @@ Live observation，Canonical 仍由盘后归档链负责。
 一个后台 worker 合并待检查品种，调度间隔至少 60 秒；每品种每 Session 最多三次 provider 尝试，计数
 存入当日 Redis，重启不重置。初始化及查询阶段的权限/额度失败停止当日后续 provider 请求。已有完整
 1m 但派生周期缺失时，直接用原 1m 重建完整桶，不下载、不消耗 provider 次数。
-Tick worker 可在权威 Session 收盘后四分钟内检查尾段覆盖，仍使用已登记交易日与该 Session 的原有预算。
+Live worker 可在权威 Session 收盘后四分钟内检查尾段覆盖，仍使用已登记交易日与该 Session 的原有预算。
 夜盘收盘后的自然日标签只用于阶段展示，补齐继续绑定原交易日、冻结订阅和现有清理锁。
 
 缺失 1m 的请求在领取 provider 尝试预算前，必须用带时区的当前时钟证明
@@ -361,13 +363,13 @@ Redis 故障。恢复仅在本轮正常 ingest/flush 收尾后调度，已有 co
 只有锁获取阶段的 busy 可以暂缓该品种；释放失败保留已写入/发布和 finalized 事实，不回滚或重放。
 
 恢复初始快照也在同品种锁内读取，避免把正常派生中间态误判缺口。查询返回后在提交锁内重新读取完整
-快照：冻结订阅、恢复 revision/水位以及旧 raw payload 不得被改写或删除。Tick 自动补齐以临界区重读的
+快照：冻结订阅、恢复 revision/水位以及旧 raw payload 不得被改写或删除。自动补齐以临界区重读的
 已有端点为准，查询途中正常追加的端点也不再补齐。Lua 严格核对这次重读的完整前像，身份漂移或提交前
 再次漂移均拒绝。
 所有周期实际缺口均已消失时返回 `NO_GAP`，不创建或推进水位；真实派生缺口仍允许无 provider 修复。
 重新核验和聚合后仍检查原 cutoff 的 60 秒提交边界，不刷新 cutoff、不撤销已发生的 provider 尝试。
 
-恢复不发布历史 Bar 消息。已标记补齐的 1m 如果后来收到原生 Tick 分钟，保留 Feed 原始记录，正常推进
+恢复不发布历史 Bar 消息。已标记补齐的 1m 如果后来收到原生推送分钟，保留 Feed 原始记录，正常推进
 消费游标，同时保留补齐缓存及其派生事实，不补发完成观察或前向通知。有数值差异时记录合约和端点供核对。
 已打开的行情图表在读到同一合约和交易日的恢复代次变化后重读展示快照，使早于最新 K 线的补点也能显示。
 提交结果未知时停止恢复 worker。数据查询在锁外，最终 CAS 和提交时钟在同品种进程间锁内。原始窗口读取、
@@ -391,46 +393,7 @@ owner 则公开失败，不缩窗、不补值、不回退 continuous。历史 ow
 owner；相同端点的 Canonical/Live 只有事实和合约均一致时才可去重，Live provenance 异常公开为
 `MARKET_READ_LIVE_UNAVAILABLE`，不进入 Kernel、Event 或发送。
 
-### 已捕获源数据的五根 Live 恢复
-
-显式人工入口 `runtime recover-live-captured` 默认只读规划；`--apply` 必须携带新计划及精确计划哈希，
-每次真实写入仍须核对目标、环境、范围是否属于交办任务。计划与源哈希仅绑定内容，不证明现场适合执行。
-该入口不是后台 worker 的 retry/fallback，不改变正常 CLOSED 调度限制，也不扩大持续 Runtime 授权。
-
-范围限同一自然日/交易日、operational 冻结 rank1 物理合约、收盘后完整 completed 1m 前缀，
-捕获文件至多 512 KiB、225 行；增量必须恰为 1m/5m/15m/30m/60m 各一根。
-CLI 读取显式绝对路径的当前用户普通文件，拒绝符号链接、硬链接、超限和读取期间变化；
-源内容以 SHA-256 固定，复用 RQData 行规范化、Session/Calendar 与正式聚合。
-额外行、缺行、重复、身份/日期、OHLCV/OI、完整桶及任一重叠事实冲突全部拒绝。
-源文件来自先前经授权的真实查询；该入口无 provider/callback 能力，不能为了补齐输入重新下载。
-
-provider 已耗尽的三次预算保持原值；零下载模式不 claim、不重置或借用其他 Session 预算。
-计划冻结各 Session 预算及当日 circuit；权限/额度 circuit 非空、已记录预算消失或并发变化都停止。
-在既有提交 Lua 中核对这些原值以及订阅、所有原序列/score、key 类型、有效 TTL、恢复 revision 后，
-才允许一次追加五根并写实际提交时间的单调恢复水位。已有键不得过期后重建。
-五个 ZSET 及恢复水位沿用 3 天 TTL，成功时会刷新，预算 TTL 不刷新；水位同时绑定源和计划哈希供只读 NOOP 证明。
-这六个键的修改与共享锁文件使用均须包含在实际执行范围中。
-
-CLI 仅从 clean detached annotated exact-tag Runtime 运行，Live/After-market 已加载 root/commit 必须匹配；
-launchd 身份读取须保持块层级：识别 `= {` 与嵌套定时触发块 `=> {`，但 root/commit 只取
-服务直接 `environment = {`，state/PID/WorkingDirectory 只取服务顶层；重复字段与不平衡块仍拒绝。
-两条独立心跳须新鲜且明确证明该进程实际组合了恢复共享锁。缺字段的旧版本不合格；不能仅凭 shell
-开关推断另一进程状态。心跳新增 `runtime_root`、`runtime_commit`、`recovery_guard_enabled`，
-保留已退役的预警历史状态。未运行/已过期/未来心跳均拒绝。
-盘后任务正在运行、同日盘后维护已尝试或状态不可证明时，要求重新诊断消费者与 Canonical/Live 边界。
-使用既有 OS 锁协议的 `.run/live-recovery-guards/after-market.lock` 串行化盘后维护与人工恢复：
-恢复先非阻塞获取此全局锁，再取品种锁，在两把锁内检查盘后状态并提交；盘后任务先获取全局锁，
-从写 current_run 前一直持有到终态（含既有受限 retry），避免检查和提交之间启动维护。
-该有界锁文件是新增的运行副作用，随新版本部署和后续 apply 分别确认；dry-run 不创建锁文件。
-
-apply 重新解析权威身份并生成当前 cutoff，锁内提交时钟必须在 cutoff 后 60 秒内。
-跨日、订阅/版本/源/预算/数据变化使计划失效；已有五根全一致且对应恢复水位可证明时仅只读 NOOP，
-不重复刷新 TTL 或 revision。部分写入、Lua 错误、网络响应不确定均停止，不自动重试或回滚；人工入口专用 Redis client 关闭底层重试，连接/读写超时分别为 3/5 秒。
-Lua 隔离不是错误回滚保证；结果未知后仅只读核对五根及水位，再由 owner 决定新处置。
-
-恢复不发布历史消息、不调用 evaluator、不改现有消费者游标或历史审计事实，也不清除运行故障、
-不补发通知。输入恢复与自然 completed Bar 评估、通知实际送达及 RUNTIME_READY 分别验收。
-具体命令和隔离测试入口只见 `TESTING.md`。
+### 日线候选与盘后消费核验
 
 Newow 默认日线由独立只读解析取得最近完整收盘快照，并显式区分目标交易日与实际可用交易日。
 18:05 盘后任务继续负责运行名单的增量与当日映射发布；
@@ -901,7 +864,7 @@ volume=1、turnover=34525、OI=1684时，仅high改为6910。不是米筐确认�
 
 ### 正常交易日日切 metadata 准备
 
-Market Live 的既有前台 poll（包括 CLOSED tick）在开始新交易日订阅前运行正常准备 hook；
+Market Live 的既有前台轮询（包括休市）在开始新交易日订阅前运行正常准备 hook；
 它直接复用 MarketPhaseResolver 的 Calendar/Session 权威，在当前交易或距离开盘 30 分钟内选择
 唯一 trading_day，夜盘使用 Session 所属交易日，不使用本机自然日期推断主力。
 独立Feed在旧reader已验证退役后，必须先运行该准备hook，再进入CLOSED_CLEANED或旧日清理fence；
@@ -913,23 +876,20 @@ MetadataSynchronizer.capture_current_day，冻结 snapshot 和经过共享 exact
 不改历史 Canonical、不将 Redis 映射晋升 Catalog，也不调用或放宽 failed/interrupted recovery CLI Gate。
 RQData 尚未发布下一交易日主力或 capture 异常属于真实 source 失败证据，不能依据单元测试判定已可用。
 
-Tick Feed 已持有当日正式订阅快照、且集合内暂无交易时段时，可在权威 Session 开始前 30 秒内预订阅同交易日的现有 rank1 通道。
-跨交易日夜盘使用同一 30 秒窗口。仅在上一交易日清理凭证有效、原消费者均追平、下一交易日 rank1 和 Session 已验证时，提前建立 Tick 连接并启动监听。开盘前的缓存仅留在进程内。权威 Session 开始后重新验证合约及完整时段，沿用现有日切入口，再将预订阅连接交给正常 Feed 处理。首分钟继续按 Tick 基线规则确认。
-运行日志记录本地订阅请求、服务端确认的合约集合、连接失败或重连结果，以及各 Session 首笔有效 Tick 的来源、接收时间和基线判定。
-首个 Session 开头，首分钟内的零累计成交量且零或缺失累计额，可用作差分基线。首笔较晚且累计量已非零时保留缺口。
+Feed 按当日正式订阅快照建立 rank1 `bar_<contract>` 通道。夜盘使用 Session 的交易日。
+日切前核实上一交易日清理凭证、原消费者水位及目标交易日 rank1/Session。首分钟使用推送原件和正式完成校验。
+运行日志区分订阅范围、实际接收、完成确认及缺口。
 
-日切 state 保存在 `~/Library/Application Support/GuiyiQuant/`。旧 Bar 源、原 58 品种 Tick 和当前 57 品种 Tick
-分别使用 `market-day-metadata-preparation.json`、`market-day-metadata-preparation-tick.json` 和
-`market-day-metadata-preparation-tick-59.json`，旧 57 品种状态保存在原 `tick-57.json` 文件中。
-这些文件独立于发布树的 `.run`，分别绑定 Catalog 连接身份、
-Canonical root 和对应运行范围。新版日切先核对前两份的同日状态。
+正式分钟日切状态保存在 `~/Library/Application Support/GuiyiQuant/market-day-metadata-preparation-minute.json`，
+独立于发布树 `.run`，绑定 Catalog 连接、Canonical 根和运行范围。旧来源的状态、快照、计划及回执按原身份留存。
+切换前先核实跨来源的同日未决提交。
 索引保留 status、source/plan hash、receipt 和归档引用；passed/blocked 的完整 snapshot、exact plan 与
 receipt 按日写入相邻 `.json.archives` 目录，以 day+content SHA 文件名不可变保留，文件和目录
 fsync 后才替换 index。当前选中日验证 archive hash、大小、Catalog binding 和记录摘要；
 缺失或损坏 fail-closed，不读取所有旧日快照。已有完整 v1 terminal 在 flock 内归档，prepared/inflight
 保持原 attempt；索引提交或 archive fsync 失败仍保留此前完整状态和证据，不重做 source/DB 操作。
 同日 inflight、blocked、未知提交或进程中断需要独立 readback，
-不会因为重启、换 release、已有 Catalog 行或再次 tick 自动重试。维护 lease 忙且尚未捕获 source
+不会因为重启、换 release、已有 Catalog 行或再次轮询自动重试。维护 lease 忙且尚未捕获 source
 不消耗 attempt。缓存已验证 ready 的全部相关事实 fingerprint；任何 owner、Calendar、Session 或
 合约身份变化触发重新验证。新日 Redis 订阅只能使用已发布 Catalog rank1，并核对已有 Redis 冻结映射，
 冲突禁止订阅。metadata 的运行名单范围不扩大实际 TRADING phase 的 quote channels。
@@ -942,16 +902,16 @@ prepared 记录，在 lease 内复核后提交，无 provider 调用。目标日
 
 ## 盘中交接观察缓冲
 
-新拓扑由唯一 `market-feed` 正式 RQData 连接复用 operational、MainContractMap 与 Session 入口，将真实来源观察写入
-`live:observations:source:<trading_day>`；Live 保持两秒完成确认、质量和恢复合同，消费 source 后原子提交正常 Bar、
-`completed` journal 及连续消费前沿。Pub/Sub 仅唤醒提示。Redis journal 不晋升 Canonical，不成为历史或账户权威。
-D1/W1 继续既有 Canonical 与持久捕获；恢复下载保留 recovery 身份和 notification_eligible=false。
+唯一 `market-feed` 按 operational、MainContractMap 与 Session 订阅 RQData `bar_<contract>`，将完成分钟原件写入
+按交易日划分的 source journal。Live 保持两秒完成确认、既有接收时限和质量校验，原子提交正常 Bar、
+`completed` journal 及消费前沿。5m、15m、30m、60m 必须从同物理合约、同交易日、同 Session 的完整 1m 桶生成。
+Pub/Sub 仅唤醒。D1/W1 和历史归档使用 Canonical。分钟历史补取带恢复身份，`notification_eligible=false`，只供展示及预热。
 
 两类 Stream 按交易日分区，三天保留、每日每类 120,000 条上限；Lua mutation 前验证键类型、身份、内容、容量及 cursor。
 不静默 trim 未消费条目。相同身份内容幂等，冲突/过期/进度缺失/提交未知显式阻断。跨日先排空旧注册分区，再由 Feed
-在新空分区推进注册日；不能从最新一根假装恢复。source 中未完成的 future preview 不阻止前面已确认的连续 cursor 前缀。
+在新空分区推进注册日。缺失的连续前缀显式阻断，消费进度从原游标接续。
 成功 NEW_DAY 只延长已证明到达旧尾部的现有 cursor 保留期，至少覆盖当时旧 journal 的剩余寿命及新一轮三天保留，且不缩短既有 TTL；不重建缺失 cursor、不改 ID 或 ACK。无期限旧 journal 显式阻断换日。
-APPEND 与 Live completed 原子提交在任何 mutation 前复核注册日，已换日的旧事务不得追加内容、发布消息或延长旧 journal/identities/cursor TTL。已完全排空、无待写项且不推进 cursor 的旧日空 Live tick，仅在新注册日及其真实 cursor 复核通过后作为无写入 NOOP；其余身份或游标缺失仍 fail-closed。
+APPEND 与 Live completed 原子提交在任何 mutation 前复核注册日，已换日的旧事务不得追加内容、发布消息或延长旧 journal/identities/cursor TTL。已完全排空、无待写项且不推进 cursor 的旧日空轮询，仅在新注册日及其真实 cursor 复核通过后作为无写入 NOOP；其余身份或游标缺失仍 fail-closed。
 重启排旧分区前，Live 从既有 Calendar/Session 权威入口恢复该日 Session 缓存；合法末 Bar 仍按原始接收时间
 和原有 60 秒 Session-end arrival grace 校验，不使用当前墙钟窗口替代旧日窗口，也不扩大宽限。
 Feed 在闭市启动也只使用当前 Calendar 证明的交易日；先证明旧注册消费者到达真实尾部及目标分区无孤儿内容，
@@ -959,7 +919,7 @@ Feed 在闭市启动也只使用当前 Calendar 证明的交易日；先证明�
 
 `raw_received_at` 与 `source_observed_at` 保留真实原始接收时间；`confirmed_at` 是首次正常 completed 原子提交时刻，
 幂等重放复用已提交值。Reference 捕获以 confirmed 时刻证明 completed 合法性，通知时效仍用原始接收时间，
-不会通过确认、扫描或重启延长 30 秒预算。原始 preview 不具备正式通知资格。
+不会通过确认、扫描或重启延长 30 秒预算。未完成更新和逐笔报价已退出活跃来源与图表合同。
 
 
 ### 正常主力切换的历史准备

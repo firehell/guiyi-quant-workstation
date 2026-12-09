@@ -82,7 +82,6 @@ def artifact_identity(commit: str) -> dict:
     return {
         "commit": commit,
         "core_wheel_sha256": core_digest,
-        "headless_requirements_sha256": hashlib.sha256((PROJECT / "headless-requirements.txt").read_bytes()).hexdigest(),
         "lock_sha256": hashlib.sha256((PROJECT / "uv.lock").read_bytes()).hexdigest(),
     }
 
@@ -102,7 +101,6 @@ def verify_installed_packages() -> None:
     }
     core_version, _, wheel = core_identity()
     dependencies["guiyi-quant-core"] = core_version
-    dependencies["vnpy"] = "4.4.0"
     installed = {
         re.sub(r"[-_.]+", "-", item.metadata["Name"]).lower(): item.version
         for item in importlib.metadata.distributions()
@@ -110,7 +108,7 @@ def verify_installed_packages() -> None:
     }
     project = tomllib.loads((PROJECT / "pyproject.toml").read_text())["project"]
     required = {re.split(r"[\[=]", entry, maxsplit=1)[0] for entry in project["dependencies"]}
-    if not required | {"vnpy", "guiyi-quant-core"} <= installed.keys() or any(
+    if not required | {"guiyi-quant-core"} <= installed.keys() or any(
         dependencies.get(name) != version for name, version in installed.items()
     ):
         raise ValueError("MARKET_BUILD_DEPENDENCY_UNPROVEN")
@@ -140,12 +138,11 @@ def smoke(commit: str) -> None:
     from app.core.env import PROJECT_ROOT
     from app.market_release_identity import MARKET_SERVICES
     from app.runtime_entry import _COMMANDS
-    from vnpy.event import Event, EventEngine
 
     # Include imports deferred by the entrypoint until the first work cycle.
     for name in (
-        "app.market_data.tick_runtime",
-        "app.market_data.tick_rqdata_client",
+        "app.market_data.minute_runtime",
+        "app.market_data.minute_rqdata_client",
         "app.market_data.contract_preparation_runtime",
         "app.market_data.late_provider_recovery",
         "app.market_data.weekly_audit",
@@ -153,7 +150,6 @@ def smoke(commit: str) -> None:
         "app.api.workstation_settings",
         "guiyi_quant",
         "rqdatac",
-        "vnpy.event",
     ):
         module = importlib.import_module(name)
         expected_root = API_SOURCE if name.startswith("app.") else ENVIRONMENT
@@ -162,8 +158,6 @@ def smoke(commit: str) -> None:
     commands = MARKET_SERVICES | {"weekly-audit-scheduled"}
     if PROJECT_ROOT != ROOT or not commands <= _COMMANDS.keys():
         raise ValueError("MARKET_BUILD_ENTRY_INVALID")
-    EventEngine().put(Event("guiyi-market-build-smoke"))
-
     verify_installed_packages()
     print(json.dumps({**artifact_identity(commit), "services": sorted(commands)}, sort_keys=True))
 

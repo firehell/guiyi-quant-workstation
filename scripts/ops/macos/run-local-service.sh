@@ -53,8 +53,10 @@ if [[ "$SERVICE" == "market-runtime-preflight" ]]; then
         set -a
         source "$runtime_env" >/dev/null 2>&1
         set +a
-        if /usr/bin/grep -Fxq "# guiyi-market-source: rqdata_tick" "$runtime_env"; then
-          export GUIYI_MARKET_SOURCE=rqdata_tick
+        if /usr/bin/grep -q "^# guiyi-market-source:" "$runtime_env"; then
+          /usr/bin/grep -Fxq "# guiyi-market-source: rqdata_minute" "$runtime_env" || exit 78
+          [[ "$(/usr/bin/grep -c "^# guiyi-market-source:" "$runtime_env")" == 1 ]] || exit 78
+          export GUIYI_MARKET_SOURCE=rqdata_minute
         fi
       fi
       export HOME="$authority_home"
@@ -97,6 +99,9 @@ if [[ "$SERVICE" == "log-rotate" ]]; then
   exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/rotate-local-service-logs.sh"
 fi
 
+if [[ ! -f "$RUNTIME_ENV" && -f "$PROJECT_ROOT/.env" ]]; then
+  RUNTIME_ENV="$PROJECT_ROOT/.env"
+fi
 if [[ -f "$RUNTIME_ENV" ]]; then
   set -a
   # shellcheck disable=SC1091
@@ -104,14 +109,14 @@ if [[ -f "$RUNTIME_ENV" ]]; then
   set +a
   # The source marker is a comment so the independently pinned account
   # readers can continue using their unchanged project.env parser.
-  if /usr/bin/grep -Fxq '# guiyi-market-source: rqdata_tick' "$RUNTIME_ENV"; then
-    export GUIYI_MARKET_SOURCE=rqdata_tick
+  if /usr/bin/grep -q '^# guiyi-market-source:' "$RUNTIME_ENV"; then
+    if ! /usr/bin/grep -Fxq '# guiyi-market-source: rqdata_minute' "$RUNTIME_ENV" ||
+       [[ "$(/usr/bin/grep -c '^# guiyi-market-source:' "$RUNTIME_ENV")" != 1 ]]; then
+      printf '[run-local-service] Market source profile unsupported\n' >&2
+      exit 78
+    fi
+    export GUIYI_MARKET_SOURCE=rqdata_minute
   fi
-elif [[ -f "$PROJECT_ROOT/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  source "$PROJECT_ROOT/.env"
-  set +a
 fi
 
 

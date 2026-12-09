@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from contextlib import nullcontext
-import importlib
-import json
 import os
 from pathlib import Path
 import plistlib
@@ -12,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.market_data import captured_recovery_runtime as module
+
 
 NOW = datetime(2026, 9, 8, 2, 0, tzinfo=UTC)
 COMMIT = "a" * 40
@@ -19,17 +19,13 @@ COMMIT = "a" * 40
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    module = importlib.import_module("app.market_data.captured_recovery_runtime")
     root = tmp_path.resolve()
     marker_dir = root / ".run"
     marker_dir.mkdir(mode=0o700)
     marker = marker_dir / "market-runtime-enabled"
     marker.write_text("enabled\n")
     marker.chmod(0o600)
-    monkeypatch.setenv("GUIYI_LIVE_RECOVERY_ENABLED", "1")
     outputs = {
-        "root": str(root), "branch": "HEAD", "commit": COMMIT,
-        "tag": "v1.10.4", "tag_type": "tag", "peeled": COMMIT, "status": "",
         "live": f"gui/501/com.guiyi.quant-live = {{\nstate = running\npid = 123\n"
         f"working directory = {root}\nenvironment = {{\n"
         f"GUIYI_PROJECT_ROOT => {root}\nGUIYI_RUNTIME_COMMIT => {COMMIT}\n}}\n"
@@ -46,67 +42,12 @@ def runtime(tmp_path, monkeypatch):
         "Label": "com.guiyi.quant-after-market", "WorkingDirectory": str(root),
         "EnvironmentVariables": {"GUIYI_PROJECT_ROOT": str(root), "GUIYI_RUNTIME_COMMIT": COMMIT},
     }))
-    calls = []
-
-    def run(args, **kwargs):
-        calls.append((args, kwargs))
-        if args[0] == "/bin/launchctl":
-            key = "live" if args[-1].endswith("quant-live") else "after_market"
-        elif args[-1] == "--show-toplevel":
-            key = "root"
-        elif "--abbrev-ref" in args:
-            key = "branch"
-        elif "--exact-match" in args:
-            key = "tag"
-        elif "cat-file" in args:
-            key = "tag_type"
-        elif args[-1].endswith("^{commit}"):
-            key = "peeled"
-        elif "status" in args:
-            key = "status"
-        else:
-            key = "commit"
-        return SimpleNamespace(returncode=0, stdout=outputs[key], stderr="secret stderr")
-
-    monkeypatch.setattr(module.subprocess, "run", run)
     heartbeat = {
         "generated_at": NOW.isoformat(), "runtime_root": str(root),
         "runtime_commit": COMMIT, "recovery_guard_enabled": True,
     }
     return SimpleNamespace(module=module, root=root, outputs=outputs,
-                           heartbeat=heartbeat, calls=calls, plist=plist)
-
-
-def verify(runtime, **changes):
-    values = dict(now=NOW, root=runtime.root,
-                  live_heartbeat=runtime.heartbeat.copy())
-    values.update(changes)
-    return runtime.module.verify_captured_recovery_runtime(**values)
-
-
-def test_exact_runtime_identity_and_fixed_read_only_commands(runtime):
-    result = verify(runtime)
-    assert result == json.dumps({"root": str(runtime.root), "commit": COMMIT,
-                                 "tag": "v1.10.4"}, sort_keys=True, separators=(",", ":"))
-    for args, kwargs in runtime.calls:
-        assert args[0] in {"/usr/bin/git", "/bin/launchctl"}
-        assert kwargs["timeout"] <= 5
-        assert not kwargs.get("shell", False)
-        assert kwargs["stderr"] == subprocess.DEVNULL
-
-
-@pytest.mark.parametrize("key,value", [
-    ("root", "/other"), ("branch", "develop"), ("commit", "wrong"),
-    ("tag", "v1.10.4-1-gabc"), ("tag", "candidate"), ("status", " M tracked.py"),
-    ("status", "?? untracked.py"), ("live", ""),
-    ("tag_type", "commit"), ("peeled", "b" * 40),
-])
-def test_inexact_code_or_loaded_identity_fails_closed(runtime, key, value):
-    runtime.outputs[key] = value
-    with pytest.raises(runtime.module.CapturedRecoveryRuntimeError) as caught:
-        verify(runtime)
-    assert caught.value.code.startswith("CAPTURED_RECOVERY_RUNTIME_")
-    assert str(caught.value) == caught.value.code
+                           heartbeat=heartbeat, plist=plist)
 
 
 @pytest.mark.parametrize("replace", [
@@ -117,7 +58,7 @@ def test_inexact_code_or_loaded_identity_fails_closed(runtime, key, value):
 def test_loaded_service_must_be_running_and_match(runtime, replace):
     runtime.outputs["live"] = runtime.outputs["live"].replace(*replace)
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
+        runtime.module._verify_loaded_service(runtime.outputs["live"], root=runtime.root, commit=COMMIT)
 
 
 def test_duplicate_identity_fields_fail_closed(runtime):
@@ -126,7 +67,7 @@ def test_duplicate_identity_fields_fail_closed(runtime):
         f"GUIYI_RUNTIME_COMMIT => {COMMIT}\nGUIYI_RUNTIME_COMMIT => {COMMIT}",
     )
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
+        runtime.module._verify_loaded_service(runtime.outputs["live"], root=runtime.root, commit=COMMIT)
 
 
 @pytest.mark.parametrize("change", [
@@ -139,12 +80,12 @@ def test_duplicate_identity_fields_fail_closed(runtime):
 def test_old_stale_mismatched_or_disabled_heartbeat_is_rejected(runtime, change):
     heartbeat = None if change is None else ({**runtime.heartbeat, **change} if change else {})
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime, live_heartbeat=heartbeat)
+        runtime.module._verify_heartbeat(heartbeat, now=NOW, root=runtime.root, commit=COMMIT)
 
 
 def test_freshness_boundary_is_inclusive(runtime):
     runtime.heartbeat["generated_at"] = (NOW - timedelta(seconds=30)).isoformat()
-    verify(runtime)
+    runtime.module._verify_heartbeat(runtime.heartbeat, now=NOW, root=runtime.root, commit=COMMIT)
 
 
 @pytest.mark.parametrize("mode", ["missing", "unsafe", "symlink", "contents"])
@@ -159,23 +100,16 @@ def test_marker_must_be_safe_enabled_regular_file(runtime, mode):
     else:
         marker.write_text("disabled\n")
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
-
-
-def test_environment_disabled_before_commands(runtime, monkeypatch):
-    monkeypatch.delenv("GUIYI_LIVE_RECOVERY_ENABLED")
-    with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
-    assert not runtime.calls
+        runtime.module._verify_markers(runtime.root)
 
 
 @pytest.mark.parametrize("error", [OSError("secret"), subprocess.TimeoutExpired("secret", 5)])
 def test_subprocess_failures_are_sanitized(runtime, monkeypatch, error):
     def fail(*args, **kwargs):
         raise error
-    monkeypatch.setattr(runtime.module.subprocess, "run", fail)
+    monkeypatch.setattr("app.runtime_identity.subprocess.run", fail)
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError) as caught:
-        verify(runtime)
+        runtime.module._read_command(["/usr/bin/git", "rev-parse", "HEAD"], root=runtime.root)
     assert "secret" not in str(caught.value)
 
 
@@ -453,16 +387,14 @@ def test_live_heartbeat_proves_actual_worker_and_guard(monkeypatch, worker, guar
 
 
 def test_heartbeat_does_not_publish_unvalidated_commit(monkeypatch):
-    module = importlib.import_module("app.market_data.captured_recovery_runtime")
     monkeypatch.setenv("GUIYI_RUNTIME_COMMIT", "secret\ninvalid")
-    assert module.runtime_heartbeat_identity()["runtime_commit"] is None
+    assert module.runtime_identity.runtime_heartbeat_identity()["runtime_commit"] is None
 
 
 @pytest.mark.parametrize("state", ["not running", "waiting", "running"])
 def test_after_market_loaded_same_version_may_be_idle(runtime, state):
     runtime.outputs["after_market"] = runtime.outputs["live"].replace("state = running", f"state = {state}")
-    verify(runtime)
-    assert any(args[-1].endswith("quant-after-market") for args, _ in runtime.calls)
+    runtime.module._verify_loaded_service(runtime.outputs["after_market"], root=runtime.root, commit=COMMIT, allow_idle=True)
 
 
 @pytest.mark.parametrize("alteration", ["missing", "commit", "root", "state", "running_no_pid"])
@@ -480,7 +412,7 @@ def test_after_market_loaded_identity_must_prove_shared_guard_code(runtime, alte
         output = output.replace("state = not running", "state = running")
     runtime.outputs["after_market"] = output
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
+        runtime.module._verify_loaded_service(output, root=runtime.root, commit=COMMIT, allow_idle=True)
 
 
 @pytest.mark.parametrize("alteration", ["missing", "invalid", "symlink", "unsafe", "commit", "root", "label"])
@@ -505,7 +437,7 @@ def test_after_market_installed_plist_must_match_loaded_identity(runtime, altera
             payload["Label"] = "wrong"
         runtime.plist.write_bytes(plistlib.dumps(payload))
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError):
-        verify(runtime)
+        runtime.module._verify_after_market_plist(root=runtime.root, commit=COMMIT)
 
 
 # Matches the observed launchctl nesting; labels and values are synthetic.
@@ -535,8 +467,10 @@ def test_scheduled_service_accepts_mixed_arrow_and_equals_blocks(runtime, state)
     runtime.outputs["after_market"] = _with_calendar_trigger(
         runtime.outputs["live"].replace("state = running", f"state = {state}")
     )
-    result = json.loads(verify(runtime))
-    assert result == {"root": str(runtime.root), "commit": COMMIT, "tag": "v1.10.4"}
+    identity = runtime.module._verify_loaded_service(
+        runtime.outputs["after_market"], root=runtime.root, commit=COMMIT, allow_idle=True,
+    )
+    assert identity["state"] == state
 
 
 def test_arrow_trigger_cannot_override_service_or_environment_fields(runtime):
@@ -551,7 +485,8 @@ environment = {
     GUIYI_RUNTIME_COMMIT => invalid
 }""")
     runtime.outputs["after_market"] = output
-    assert json.loads(verify(runtime))["commit"] == COMMIT
+    identity = runtime.module._verify_loaded_service(output, root=runtime.root, commit=COMMIT, allow_idle=True)
+    assert identity["state"] == "not running"
 
 
 @pytest.mark.parametrize("alteration", [
@@ -579,21 +514,5 @@ def test_scheduled_service_keeps_identity_and_structure_checks(runtime, alterati
         output = output.replace("gui/501/com.guiyi.quant-live = {", "gui/501/com.guiyi.quant-live => {")
     runtime.outputs["after_market"] = output
     with pytest.raises(runtime.module.CapturedRecoveryRuntimeError) as caught:
-        verify(runtime)
+        runtime.module._verify_loaded_service(output, root=runtime.root, commit=COMMIT, allow_idle=True)
     assert caught.value.code == "CAPTURED_RECOVERY_RUNTIME_SERVICE_IDENTITY_INVALID"
-
-
-def test_market_marker_check_requires_only_active_market_marker(tmp_path):
-    module = importlib.import_module("app.market_data.captured_recovery_runtime")
-    directory = tmp_path / ".run"
-    directory.mkdir(mode=0o700)
-    marker = directory / "market-runtime-enabled"
-    marker.write_text("enabled\n")
-    marker.chmod(0o600)
-    module._verify_markers(tmp_path)
-    marker.chmod(0o644)
-    with pytest.raises(module.CapturedRecoveryRuntimeError):
-        module._verify_markers(tmp_path)
-    marker.unlink()
-    with pytest.raises(module.CapturedRecoveryRuntimeError):
-        module._verify_markers(tmp_path)

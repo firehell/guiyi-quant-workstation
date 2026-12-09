@@ -1481,6 +1481,9 @@ class FakeRedis:
     def get(self, key: str) -> object:
         return self.values.get(key)
 
+    def mget(self, *keys: str) -> list[object]:
+        return [self.values.get(key) for key in keys]
+
 
 def _completed_after_market_status(
     *,
@@ -1651,7 +1654,7 @@ def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, co
     from app.schemas.runtime import RuntimeReferenceWorkerHealth
     from app.services.runtime_health import _collect_reference_owner_health, _reference_owner_health
 
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     now = datetime(2026, 12, 7, 11, tzinfo=UTC)
     binding = SimpleNamespace(generation=132, enabled=True, root="/release", commit="a" * 40)
     identity = {"status": "matched", "loaded_pid": 123}
@@ -1719,7 +1722,7 @@ def test_paused_reference_serializes_as_disabled_without_receipt_progress(monkey
     from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
     from app.services.runtime_health import _reference_owner_health
 
-    monkeypatch.setattr("app.market_data.market_foundation_scope.formal_tick_requested", lambda: True)
+    monkeypatch.setattr("app.market_data.market_foundation_scope.formal_minute_requested", lambda: True)
     at = datetime(2026, 12, 4, 0, tzinfo=UTC)
     reference = _reference_owner_health(
         SimpleNamespace(generation=117),

@@ -1,2 +1,0 @@
-# Install only the EventEngine wheel. The worker does not use the GUI or trading plugins.
-vnpy==4.4.0 --hash=sha256:e496e63a6b6954c2313396ace3a5ffac9d86b354c0da5900dcbcd8bef60dae06

@@ -279,12 +279,12 @@ def warmup_formal_receipts(*, archive_root: Path | None = None) -> dict:
     from app.db.session import engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.market_data.operational_universe import load_operational_products
     from app.redis_connections import get_redis_connection
 
     with get_redis_connection() as redis:
-        binding = require_formal_tick_binding(redis, engine.url, canonical_root())
+        binding = require_formal_minute_binding(redis, engine.url, canonical_root())
     receipt = _current_scope_receipt(
         current_retained_receipt(
             formal_archive_root() if archive_root is None else archive_root, now=datetime.now(UTC),
@@ -320,7 +320,7 @@ def serve_formal_receipts(ownership, *, stop_requested):
     from app.db.session import SessionLocal, engine
     from app.market_data.composition import canonical_root
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.newow.indicator_archive import admit_indicator_receipt, publish_indicator_window
     from app.redis_connections import get_redis_connection
@@ -351,7 +351,7 @@ def serve_formal_receipts(ownership, *, stop_requested):
     with get_redis_connection() as redis:
         while not check_owner():
             try:
-                require_formal_tick_binding(redis, engine.url, canonical)
+                require_formal_minute_binding(redis, engine.url, canonical)
                 root = formal_archive_root()
                 active_receipt = current_retained_receipt(root, now=datetime.now(UTC))
                 market_receipt = _current_scope_receipt(active_receipt, products)

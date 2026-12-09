@@ -522,12 +522,12 @@ def _build_weekly_resolver(
 def archived_indicators(request: Request, product: str, frequency: ProductFrequency):
     """Read only the four indicator panes archived from a verified Market receipt."""
     from app.market_data.market_archive import formal_archive_root
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.indicator_archive import read_indicator_archive
     from app.market_data.product_retirement import ProductRetiredError
     from app.services.newow_reference_mode import after_market_only
 
-    if (not formal_tick_requested() or after_market_only()
+    if (not formal_minute_requested() or after_market_only()
             or getattr(request.state, "candidate_preview_as_of", None) is not None):
         raise HTTPException(409, detail={"code": "MARKET_INDICATOR_ARCHIVE_NOT_ENABLED"})
     keys = [key for key, _ in request.query_params.multi_items()]

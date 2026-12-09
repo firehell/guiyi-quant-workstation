@@ -269,7 +269,7 @@ def verify_formal_overview(snapshot, *, receipt, products):
 
 
 def build_home_projection(*, output_path=None, now=None):
-    from app.market_data.market_foundation_scope import formal_tick_requested
+    from app.market_data.market_foundation_scope import formal_minute_requested
     from app.services.newow_reference_mode import market_foundation_isolated
 
     products = load_operational_products()
@@ -279,17 +279,17 @@ def build_home_projection(*, output_path=None, now=None):
         # Request-local input reuse never crosses this transaction or period.
         with SessionLocal() as session, readonly_transaction(session, timeout_seconds=600):
             return compute_period(session, product, frequency, instant())
-    formal_tick = formal_tick_requested()
+    formal_minute = formal_minute_requested()
 
     def overview():
         from app.market_data.composition import build_market_home_overview_service
         from app.market_data.market_home_projection import market_home_response
-        receipt = formal_home_receipt(products) if formal_tick else None
-        if formal_tick and receipt is None:
+        receipt = formal_home_receipt(products) if formal_minute else None
+        if formal_minute and receipt is None:
             raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_UNAVAILABLE')
         with SessionLocal() as session, readonly_transaction(session, timeout_seconds=120):
             snapshot = build_market_home_overview_service(session).snapshot()
-        if formal_tick:
+        if formal_minute:
             verify_formal_overview(snapshot, receipt=receipt, products=products)
             if formal_home_receipt(products) != receipt:
                 raise MarketHomeOverviewError('MARKET_HOME_ARCHIVE_SOURCE_CHANGED')
@@ -297,9 +297,9 @@ def build_home_projection(*, output_path=None, now=None):
 
     projection = HomeProjection(
         ProjectionStore(path), products, lambda: current_versions(products), compute, now=instant, overview=overview,
-        enforce_overview_scope=formal_tick or market_foundation_isolated(),
+        enforce_overview_scope=formal_minute or market_foundation_isolated(),
     )
-    if formal_tick:
+    if formal_minute:
         from app.schemas.market import MarketHomeOverviewResponse
 
         def verify_published_overview(value, receipt):

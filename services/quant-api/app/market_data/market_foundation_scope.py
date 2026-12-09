@@ -12,7 +12,7 @@ from sqlalchemy.engine import URL
 
 _BINDING = "live:market-foundation:binding"
 _SOURCE = "live:market-foundation:source"
-_TICK_POLICY = "rqdata-tick-v1"
+MINUTE_SOURCE_POLICY = "rqdata-minute-v1"
 _FORMAL_BINDING = "live:market-foundation:formal-binding"
 _FORMAL_INITIAL_DAY = "live:market-foundation:initial-trading-day"
 _LEGACY_REFERENCE = "live:observations:registered:completed:reference"
@@ -43,19 +43,19 @@ def bind_market_redis(redis, sandbox: Path, database: URL) -> None:
         raise ValueError("MARKET_FOUNDATION_REDIS_BINDING_CONFLICT")
 
 
-def require_isolated_market_tick(redis, sandbox: Path, database: URL) -> None:
+def require_isolated_market_minute(redis, sandbox: Path, database: URL) -> None:
     """Prove the candidate source without installing or changing Redis markers."""
     isolated, formal, source = redis.mget(_BINDING, _FORMAL_BINDING, _SOURCE)
     identity = _isolated_market_fingerprint(sandbox, database)
     if (isolated not in {identity, identity.encode()} or formal is not None
-            or source not in {_TICK_POLICY, _TICK_POLICY.encode()}
+            or source not in {MINUTE_SOURCE_POLICY, MINUTE_SOURCE_POLICY.encode()}
             or redis.connection_pool.connection_kwargs.get("db", 0) != 0
             and "db0" in redis.info("keyspace")):
         raise ValueError("COMPUTE_LIVE_ISOLATION_REQUIRED")
 
 
-def bind_tick_source(redis) -> None:
-    # Never attach a Tick writer to a retained minute-provider frontier,
+def bind_minute_source(redis) -> None:
+    # Never attach a minute writer to an existing unbound frontier,
     # even if the local sandbox and Redis endpoints otherwise match.
     result = redis.eval(
         """
@@ -65,24 +65,24 @@ def bind_tick_source(redis) -> None:
         redis.call('SET', KEYS[1], ARGV[1])
         return 1
         """,
-        2, _SOURCE, "live:observations:registered:source:live", _TICK_POLICY,
+        2, _SOURCE, "live:observations:registered:source:live", MINUTE_SOURCE_POLICY,
     )
     if result != 1:
-        raise ValueError("MARKET_FOUNDATION_TICK_SOURCE_CONFLICT")
+        raise ValueError("MARKET_FOUNDATION_MINUTE_SOURCE_CONFLICT")
 
 
 _BAR_SOURCE = "bar_1m"
-_FORMAL_TICK_SOURCE = "rqdata_tick"
+_FORMAL_MINUTE_SOURCE = "rqdata_minute"
 
 
-def formal_tick_requested() -> bool:
+def formal_minute_requested() -> bool:
     mode = os.getenv("GUIYI_MARKET_SOURCE", _BAR_SOURCE)
-    if mode not in {_BAR_SOURCE, _FORMAL_TICK_SOURCE}:
+    if mode not in {_BAR_SOURCE, _FORMAL_MINUTE_SOURCE}:
         raise ValueError("MARKET_SOURCE_MODE_INVALID")
-    return mode == _FORMAL_TICK_SOURCE
+    return mode == _FORMAL_MINUTE_SOURCE
 
 
-def formal_tick_fingerprint(redis, database: URL, canonical_root: Path) -> str:
+def formal_minute_fingerprint(redis, database: URL, canonical_root: Path) -> str:
     endpoint = redis.connection_pool.connection_kwargs
     if (endpoint.get("host") not in {"127.0.0.1", "::1"}
             or type(endpoint.get("port")) is not int or endpoint["port"] == 6379
@@ -92,40 +92,44 @@ def formal_tick_fingerprint(redis, database: URL, canonical_root: Path) -> str:
             or not canonical_root.is_absolute() or canonical_root.resolve() != canonical_root):
         raise ValueError("MARKET_FORMAL_BINDING_INVALID")
     identity = (
-        "formal-rqdata-tick-v1", str(canonical_root), database.host,
+        "formal-rqdata-minute-v1", str(canonical_root), database.host,
         str(database.port or 5432), database.database, endpoint["host"], str(endpoint["port"]),
     )
     return sha256("\0".join(identity).encode()).hexdigest()
 
 
-def require_formal_tick_binding(redis, database: URL, canonical_root: Path) -> str:
-    fingerprint = formal_tick_fingerprint(redis, database, canonical_root)
+def require_formal_minute_binding(redis, database: URL, canonical_root: Path) -> str:
+    fingerprint = formal_minute_fingerprint(redis, database, canonical_root)
     _verify_formal_values(fingerprint, redis.mget(_FORMAL_BINDING, _BINDING, _SOURCE, _LEGACY_REFERENCE))
     return fingerprint
 
 
-async def require_formal_tick_socket(redis, database: URL, canonical_root: Path) -> None:
-    fingerprint = formal_tick_fingerprint(redis, database, canonical_root)
+async def require_formal_minute_socket(redis, database: URL, canonical_root: Path) -> None:
+    fingerprint = formal_minute_fingerprint(redis, database, canonical_root)
     _verify_formal_values(fingerprint, await redis.mget(_FORMAL_BINDING, _BINDING, _SOURCE, _LEGACY_REFERENCE))
 
 
 def _verify_formal_values(fingerprint, values):
     formal, isolated, source, legacy_reference = values
     if (formal not in {fingerprint, fingerprint.encode()} or isolated is not None
-            or source not in {_TICK_POLICY, _TICK_POLICY.encode()} or legacy_reference is not None):
+            or source not in {MINUTE_SOURCE_POLICY, MINUTE_SOURCE_POLICY.encode()} or legacy_reference is not None):
         raise ValueError("MARKET_FORMAL_BINDING_UNPROVEN")
 
 
 class FormalMarketReadRedis:
-    """Fence completed/heartbeat reads as well as Tick previews."""
+    """Fence completed observations and heartbeat reads to their bound minute source."""
 
-    def __init__(self, redis, database: URL, canonical_root: Path) -> None:
+    def __init__(self, redis, database: URL, canonical_root: Path, *, formal: bool = True) -> None:
         self._redis = redis
+        self._formal = formal
         self._database = database
         self._canonical_root = canonical_root
 
     def __getattr__(self, name):
-        require_formal_tick_binding(self._redis, self._database, self._canonical_root)
+        if self._formal:
+            require_formal_minute_binding(self._redis, self._database, self._canonical_root)
+        else:
+            require_bar_writer_namespace(self._redis)
         return getattr(self._redis, name)
 
 
@@ -143,7 +147,7 @@ def _formal_baseline(fingerprint, day, subscriptions):
     baseline = {
         _FORMAL_BINDING: (fingerprint, -1),
         _FORMAL_INITIAL_DAY: (day.isoformat(), -1),
-        _SOURCE: (_TICK_POLICY, -1),
+        _SOURCE: (MINUTE_SOURCE_POLICY, -1),
         RedisLiveStore._subscription_key(day): (
             json.dumps(subscriptions, sort_keys=True, separators=(",", ":")), TTL_SECONDS,
         ),
@@ -153,14 +157,14 @@ def _formal_baseline(fingerprint, day, subscriptions):
     return baseline
 
 
-def formal_tick_initial_day(redis) -> date | None:
+def formal_minute_initial_day(redis) -> date | None:
     value = redis.get(_FORMAL_INITIAL_DAY)
     if value is None:
         return None
     return date.fromisoformat(value.decode() if isinstance(value, bytes) else value)
 
 
-def verify_formal_tick_preopen(redis, fingerprint: str, *, day: date, prior_day: date,
+def verify_formal_minute_preopen(redis, fingerprint: str, *, day: date, prior_day: date,
                                subscriptions: dict[str, str]) -> bool:
     """Recheck the staged journal keys after owners have started writing heartbeats."""
     from app.market_data.live_market import RedisLiveStore
@@ -188,7 +192,7 @@ def verify_formal_tick_preopen(redis, fingerprint: str, *, day: date, prior_day:
     )
 
 
-def stage_empty_formal_tick_namespace(
+def stage_empty_formal_minute_namespace(
     redis, database: URL, canonical_root: Path, *,
     day: date, subscriptions: dict[str, str], expected_run_id: str | None = None,
 ) -> str:
@@ -201,11 +205,11 @@ def stage_empty_formal_tick_namespace(
             or any(normalize_contract_for_symbol(product, owner) != owner
                    for product, owner in subscriptions.items())
             or (expected_run_id is not None and not re.fullmatch(r"[0-9a-f]{40}", expected_run_id))):
-        raise ValueError("MARKET_TICK_INITIAL_BASELINE_INVALID")
+        raise ValueError("MARKET_MINUTE_INITIAL_BASELINE_INVALID")
     retry = redis.connection_pool.connection_kwargs.get("retry")
     if retry is None or retry.get_retries() != 0:
-        raise ValueError("MARKET_TICK_INITIAL_RETRY_FORBIDDEN")
-    fingerprint = formal_tick_fingerprint(redis, database, canonical_root)
+        raise ValueError("MARKET_MINUTE_INITIAL_RETRY_FORBIDDEN")
+    fingerprint = formal_minute_fingerprint(redis, database, canonical_root)
     baseline = _formal_baseline(fingerprint, day, subscriptions)
     result = redis.eval(
         """
@@ -227,13 +231,13 @@ def stage_empty_formal_tick_namespace(
         *(part for pair in baseline.values() for part in pair),
     )
     if result == -1:
-        raise ValueError("MARKET_TICK_INITIAL_INSTANCE_DRIFT")
+        raise ValueError("MARKET_MINUTE_INITIAL_INSTANCE_DRIFT")
     if result != 1:
-        raise ValueError("MARKET_TICK_INITIAL_NAMESPACE_NOT_EMPTY")
+        raise ValueError("MARKET_MINUTE_INITIAL_NAMESPACE_NOT_EMPTY")
     return fingerprint
 
 
-def check_empty_formal_tick_baseline(
+def check_empty_formal_minute_baseline(
     redis, fingerprint: str, *, day: date, subscriptions: dict[str, str], run_id: str,
 ) -> bool:
     """Use one read-only Redis operation to prove all keys on the dedicated instance."""

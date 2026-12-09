@@ -22,7 +22,7 @@ function snapshot(contract, bars) {
   return { type: 'snapshot', source: 'realtime', trading_day: '2026-09-03', contract, bars }
 }
 
-test('price, preview, volume and MACD diagnostics follow their own plotted inputs', async ({ page }) => {
+test('completed price, volume and MACD diagnostics follow their plotted inputs', async ({ page }) => {
   await installDetailFakeWebSocket(page)
   const hash = 'a'.repeat(64)
   const historical = { ...detailBar('jm', 0), source_bar_sha256: hash }
@@ -37,14 +37,9 @@ test('price, preview, volume and MACD diagnostics follow their own plotted input
   const rows = diagnostics.locator('.chart-layer-diagnostics__row')
   const completed = rows.filter({ has: page.getByText('price · 就绪', { exact: true }) })
   await completed.locator('summary').click()
-  await expect(completed).toContainText(hash)
-  await expect(completed).toContainText(historical.bar_end)
-  await expect(completed).not.toContainText(live.bar_end)
-
-  const preview = rows.filter({ has: page.getByText('price_preview · 就绪', { exact: true }) })
-  await preview.locator('summary').click()
-  await expect(preview).toContainText(live.bar_end)
-  await expect(preview).not.toContainText(hash)
+  await expect(completed).toContainText(live.bar_end)
+  await expect(completed).toContainText('completed_live')
+  await expect(completed).not.toContainText(hash)
 
   const volume = rows.filter({ has: page.getByText('subing_volume · 就绪', { exact: true }) }).first()
   await volume.locator('summary').click()
@@ -171,7 +166,6 @@ test('native price, volume and THS write failures clear diagnostics and recover 
   await failed.locator('summary').click()
   await expect(failed).toContainText('CHART_RENDERER_UPDATE_FAILED')
   await expect(failed).not.toContainText(historical.source_bar_sha256)
-  await expect(rows.getByText('price_preview · 就绪', { exact: true })).toHaveCount(0)
   const macd = rows.filter({ has: page.getByText('ths_macd · 就绪', { exact: true }) })
   await macd.locator('summary').click()
   await expect(macd).toContainText(first.bar_end)

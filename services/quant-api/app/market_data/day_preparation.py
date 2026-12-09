@@ -44,6 +44,7 @@ def day_metadata_archive_scopes():
         (legacy.with_name("market-day-metadata-preparation-tick.json"), before_index_futures | RS_RETIREMENT_SCOPE_DELTA),
         (legacy.with_name("market-day-metadata-preparation-tick-57.json"), before_index_futures),
         (legacy.with_name("market-day-metadata-preparation-tick-59.json"), products),
+        (legacy.with_name("market-day-metadata-preparation-minute.json"), products),
     )
 
 

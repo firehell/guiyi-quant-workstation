@@ -9,13 +9,16 @@ def main():
     if sys.argv[1:] != ["serve"]:
         from app.private_settings import load_private_readonly_settings, read_only_dependency_environment
 
-        values, _ = load_private_readonly_settings(
-            Path.home() / "Library/Application Support/GuiyiQuant/market-tick.env"
-        )
+        directory = Path.home() / 'Library/Application Support/GuiyiQuant'
+        market_profile = directory / 'market-minute.env'
+        # Before a formal minute profile is installed, the existing authoritative
+        # Catalog still supplies historical reads. The minute Redis fence excludes
+        # the predecessor's observations.
+        values, _ = load_private_readonly_settings(market_profile if market_profile.is_file() else directory / 'project.env')
         dependencies = read_only_dependency_environment(values)
         env = {**os.environ, **{k: dependencies[k] for k in (
             "DATABASE_URL", "REDIS_URL", "GUIYI_CANONICAL_DATA_ROOT", "PGOPTIONS",
-        )}, "GUIYI_MARKET_SOURCE": "rqdata_tick"}
+        )}, "GUIYI_MARKET_SOURCE": "rqdata_minute"}
         # The settings parser imports provider types. Import all DB/Redis singletons
         # in a fresh interpreter after installing the read-only dependency settings.
         os.execve(sys.executable, [sys.executable, "-m", "app.market_develop", "serve"], env)

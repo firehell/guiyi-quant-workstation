@@ -358,7 +358,7 @@ def test_formal_feed_recognizes_cleaned_predecessor_day_after_ic_im_join(tmp_pat
 
     readback = dict(remaining_bar_keys=0, subscription_present=False)
     store = SimpleNamespace(cleanup_readback=lambda _: readback)
-    cleanup = build_closed_cleanup_evidence(store, products, formal_tick=True)
+    cleanup = build_closed_cleanup_evidence(store, products, formal_minute=True)
     assert cleanup(DAY, FINISHED)["source_commit"] == "b" * 40
     assert cleanup(DAY + timedelta(days=1), FINISHED) is None
     readback["subscription_present"] = True

@@ -30,14 +30,14 @@ from app.runtime_handover import (
 from app.runtime_identity import (
     file_snapshot, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
 )
-from app.runtime_market_cohort_host import _TICK_MARKER, _private_configuration
+from app.runtime_market_cohort_host import _MINUTE_MARKER, _private_configuration
 from app.runtime_optional_service import OptionalServiceError, OptionalServiceHost, require
 from app.version import APP_VERSION
 
 
 SERVICE = "home-projection"
-KIND = "formal_tick_home_activation_v1"
-UPGRADE_KIND = "formal_tick_home_upgrade_v1"
+KIND = "formal_minute_home_activation_v1"
+UPGRADE_KIND = "formal_minute_home_upgrade_v1"
 TTL = timedelta(minutes=15)
 UNKNOWN = "FORMAL_HOME_ACTIVATION_OUTCOME_UNKNOWN"
 
@@ -55,7 +55,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
 
     def __init__(self):
         super().__init__()
-        self.target_config = self.directory / "market-tick.env"
+        self.target_config = self.directory / "market-minute.env"
 
     def verify_forward_version(self, tag, registry):
         _require_forward_application_release(tag, registry)
@@ -104,7 +104,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
 
     def config_proof(self):
         content, _ = _private_configuration(self.target_config)
-        require(content.splitlines().count(_TICK_MARKER) == 1, "FORMAL_HOME_TICK_CONFIG_UNPROVEN")
+        require(content.splitlines().count(_MINUTE_MARKER) == 1, "FORMAL_HOME_TICK_CONFIG_UNPROVEN")
         return sha256(content).hexdigest()
 
     def _launchd_disabled(self, binding):

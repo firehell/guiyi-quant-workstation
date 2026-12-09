@@ -1,20 +1,17 @@
-"""Read-only identity gate for captured recovery; never starts a service or provider."""
+"""Shared read-only Market runtime identity checks."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-import json
 import os
 from pathlib import Path
 import plistlib
 import re
 import stat
-import subprocess  # noqa: F401 - historical isolated runner seam
 from typing import NoReturn
 
-from app.core.env import PROJECT_ROOT
 from app import runtime_identity
-from app.runtime_bindings import authorized_program_arguments, read_bindings, resolve_service_binding, verify_release
+from app.runtime_bindings import authorized_program_arguments, resolve_service_binding
 
 
 class CapturedRecoveryRuntimeError(ValueError):
@@ -29,23 +26,12 @@ def _reject(suffix: str) -> NoReturn:
     raise CapturedRecoveryRuntimeError(f"CAPTURED_RECOVERY_RUNTIME_{suffix}") from None
 
 
-runtime_heartbeat_identity = runtime_identity.runtime_heartbeat_identity
-
 MARKET_CLOSEOUT_SERVICES = ("api", "web", "live", "after-market")
 
 
 def _read_command(arguments: list[str], *, root: Path) -> str:
     try:
         return runtime_identity.read_command(arguments, root=root)
-    except runtime_identity.RuntimeIdentityError as exc:
-        _reject(exc.code)
-
-
-def _command_result(
-    arguments: list[str], *, root: Path, capture_stderr: bool = False
-) -> subprocess.CompletedProcess[str]:
-    try:
-        return runtime_identity.command_result(arguments, root=root, capture_stderr=capture_stderr)
     except runtime_identity.RuntimeIdentityError as exc:
         _reject(exc.code)
 
@@ -156,83 +142,3 @@ def _verify_heartbeat(payload: dict | None, *, now: datetime, root: Path, commit
             _reject("HEARTBEAT_INVALID")
     except (KeyError, TypeError, ValueError, OverflowError):
         _reject("HEARTBEAT_INVALID")
-
-
-def verify_captured_recovery_runtime(
-    *, now: datetime, live_heartbeat: dict | None,
-    root: Path = PROJECT_ROOT,
-) -> str:
-    """Require an exact clean detached release and fresh shared-guard evidence.
-
-    ``root`` is a test seam; the public CLI must always use the code-root default.
-    The Live heartbeat is supplied by the caller so this module never connects to Redis.
-    """
-    if os.environ.get("GUIYI_LIVE_RECOVERY_ENABLED") != "1":
-        _reject("DISABLED")
-    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
-        _reject("CLOCK_INVALID")
-    try:
-        if not root.is_absolute() or root != root.resolve(strict=True) or not root.is_dir():
-            _reject("ROOT_INVALID")
-    except (OSError, RuntimeError):
-        _reject("ROOT_INVALID")
-    git = ["/usr/bin/git", "-c", "core.fsmonitor=false"]
-    if _read_command([*git, "rev-parse", "--show-toplevel"], root=root) != str(root):
-        _reject("ROOT_INVALID")
-    if _read_command([*git, "rev-parse", "--abbrev-ref", "HEAD"], root=root) != "HEAD":
-        _reject("CODE_IDENTITY_INVALID")
-    commit = _read_command([*git, "rev-parse", "HEAD"], root=root)
-    tag = _read_command([*git, "describe", "--exact-match", "--tags", "HEAD"], root=root)
-    if (re.fullmatch(r"[0-9a-f]{40}", commit) is None
-            or re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) is None
-            or _read_command([*git, "status", "--porcelain=v1", "--untracked-files=all"], root=root)):
-        _reject("CODE_IDENTITY_INVALID")
-    tag_ref = f"refs/tags/{tag}"
-    if (_read_command([*git, "cat-file", "-t", tag_ref], root=root) != "tag"
-            or _read_command([*git, "rev-parse", f"{tag_ref}^{{commit}}"], root=root) != commit):
-        _reject("CODE_IDENTITY_INVALID")
-    services = ("live", "after-market")
-    registry = read_bindings(services=services)
-    if registry is not None:
-        if any(service not in registry.services or not registry.services[service].enabled for service in services):
-            _reject("SERVICE_IDENTITY_INVALID")
-        if str(root) not in {registry.services[service].root for service in ("live", "after-market")}:
-            _reject("ROOT_INVALID")
-        for service in services:
-            binding = registry.services[service]
-            service_root = Path(binding.root)
-            verify_release(service_root, binding.tag, binding.commit)
-            label = binding.label
-            output = _read_command(["/bin/launchctl", "print", f"gui/{os.getuid()}/{label}"], root=service_root)
-            _verify_loaded_service(output, root=service_root, commit=binding.commit, allow_idle=service == "after-market")
-            from app.runtime_identity import launchd_arguments as _arguments, launchd_environments as _environments
-            if _arguments(output) != authorized_program_arguments(binding, Path.home()):
-                _reject("SERVICE_IDENTITY_INVALID")
-            declarations = [item for item in _environments(output)
-                if item.get("GUIYI_PROJECT_ROOT") == binding.root and item.get("GUIYI_RUNTIME_COMMIT") == binding.commit]
-            if (len(declarations) != 1 or declarations[0].get("GUIYI_RUNTIME_GENERATION") != str(binding.generation)
-                    or declarations[0].get("GUIYI_RUNTIME_TAG") != binding.tag):
-                _reject("SERVICE_IDENTITY_INVALID")
-            if service == "after-market":
-                _verify_after_market_plist(root=service_root, commit=binding.commit, label=binding.label)
-        live = registry.services["live"]
-        _verify_heartbeat(live_heartbeat, now=now, root=Path(live.root), commit=live.commit)
-        if (live_heartbeat is None or live_heartbeat.get("runtime_generation") != live.generation
-                or live_heartbeat.get("runtime_tag") != live.tag):
-            _reject("HEARTBEAT_INVALID")
-        if read_bindings(services=services) != registry:
-            _reject("SERVICE_IDENTITY_INVALID")
-        return json.dumps({"root": str(root), "commit": commit, "tag": tag}, sort_keys=True, separators=(",", ":"))
-    _verify_markers(root)
-    output = _read_command(
-        ["/bin/launchctl", "print", f"gui/{os.getuid()}/com.guiyi.quant-live"], root=root,
-    )
-    _verify_loaded_service(output, root=root, commit=commit)
-    _verify_after_market_plist(root=root, commit=commit)
-    output = _read_command(
-        ["/bin/launchctl", "print", f"gui/{os.getuid()}/com.guiyi.quant-after-market"], root=root,
-    )
-    _verify_loaded_service(output, root=root, commit=commit, allow_idle=True)
-    _verify_heartbeat(live_heartbeat, now=now, root=root, commit=commit)
-    return json.dumps({"root": str(root), "commit": commit, "tag": tag},
-                      sort_keys=True, separators=(",", ":"))

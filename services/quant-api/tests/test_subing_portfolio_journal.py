@@ -374,7 +374,7 @@ def test_market_handoff_resumes_paper_worker_on_the_same_postgres_run(monkeypatc
     from app.compute_runtime import ComputeRuntime
     from app.compute_runtime.isolated_simulation import bind_paper_live_factors, paper_live_scopes
     from app.market_data.live_market import _bar_payload
-    from app.market_data.market_foundation_scope import bind_market_redis, bind_tick_source
+    from app.market_data.market_foundation_scope import bind_market_redis, bind_minute_source
     import sys
     from app.market_data.observation_stream import ObservationStream
 
@@ -403,7 +403,7 @@ def test_market_handoff_resumes_paper_worker_on_the_same_postgres_run(monkeypatc
     old_day, _, _, _ = last
     new_day, at, observed, prepared = upcoming
     contexts = sessions[new_day]
-    generation = "rqdata-tick:" + "b" * 32 + ":"
+    generation = "rqdata-minute:" + "b" * 32 + ":"
     heartbeat = tmp_path / "heartbeat.json"
     canonical_root = tmp_path / "canonical"
     canonical_root.mkdir()
@@ -433,24 +433,24 @@ def test_market_handoff_resumes_paper_worker_on_the_same_postgres_run(monkeypatc
         old = target_stream(old_redis, kind="completed")
         target = target_stream(target_redis, kind="completed")
         if formal_market:
-            from app.market_data.market_foundation_scope import formal_tick_fingerprint
+            from app.market_data.market_foundation_scope import formal_minute_fingerprint
             from app.private_settings import runtime_dependency_settings
 
             target_redis.set("live:market-foundation:formal-binding",
-                             formal_tick_fingerprint(target_redis, market_url, canonical_root))
+                             formal_minute_fingerprint(target_redis, market_url, canonical_root))
             config = tmp_path / "project.env"
             content = (
                 f"DATABASE_URL={formal_market}\n"
                 f"GUIYI_CANONICAL_DATA_ROOT={canonical_root}\n"
                 f"REDIS_URL=redis://127.0.0.1:{ports[1]}/0\n"
-                "# guiyi-market-source: rqdata_tick\n"
+                "# guiyi-market-source: rqdata_minute\n"
             ).encode()
             config.write_bytes(content)
             config.chmod(0o600)
             settings = runtime_dependency_settings(content)
         else:
             bind_market_redis(target_redis, tmp_path, market_url)
-        bind_tick_source(target_redis)
+        bind_minute_source(target_redis)
         store = ModelStore(url, test_only=True)
         try:
             store.initialize()
@@ -500,7 +500,8 @@ def test_market_handoff_resumes_paper_worker_on_the_same_postgres_run(monkeypatc
                     for frequency in ("60m", "30m", "1m"):
                         identifiers.append(target.append(replace(
                             target_envelope.from_json(row.envelope.to_json()),
-                            stream_id="", channel=live_bar_channel(product, frequency), data=data,
+                            stream_id="", channel=live_bar_channel(product, frequency),
+                            data={**data, "market_source": "rqdata-minute-v1"},
                             observation_id=f"{new_day}:{contract}:{frequency}:{data['bar_end']}",
                             source_observed_at=end, raw_received_at=end + timedelta(milliseconds=10),
                             source_generation=None if frequency == legacy_period else generation + "1",

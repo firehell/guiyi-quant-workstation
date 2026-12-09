@@ -67,7 +67,7 @@ class MarketChartStudyFeatureOut(BaseModel):
 class MarketChartStudyBarOut(BaseModel):
     bar_end: datetime
     trading_day: date
-    source: Literal["canonical", "completed_live", "active_preview"]
+    source: Literal["canonical", "completed_live"]
     open: Decimal
     high: Decimal
     low: Decimal
@@ -82,13 +82,6 @@ class MarketChartStudySegmentOut(BaseModel):
     calculation_anchor: datetime
     bars: list[MarketChartStudyBarOut]
     features: list[MarketChartStudyFeatureOut]
-
-
-class MarketChartStudyPreviewOut(BaseModel):
-    segment: MarketChartStudySegmentOut
-    generation: str
-    observed_at: datetime
-    received_at: datetime
 
 
 MarketChartStudyProfile = Literal["free", "htdy", "subing"]
@@ -152,7 +145,6 @@ class MarketChartStudyDisplayOut(BaseModel):
     source_revision: str | None = Field(pattern=r"^[a-f0-9]{64}$")
     unavailable_reason: Literal["PHYSICAL_OWNER_REQUIRED"] | None
     segments: list[MarketChartStudySegmentOut]
-    preview: MarketChartStudyPreviewOut | None = None
     tail_unavailable_reason: str | None = None
     patterns: MarketPatternDisplayOut | None = Field(None, exclude_if=lambda value: value is None)
 
@@ -180,7 +172,7 @@ class MarketReadStateResponse(BaseModel):
     live_contract: str | None
     canonical_end: datetime | None
     after_market: dict[str, object]
-    display_preview: bool = False
+    status_stream: bool = False
     canonical_revision: str | None = None
 
 

@@ -39,7 +39,7 @@ test('night retains Friday and Saturday timestamps on the Monday grid with break
 })
 test('only completed same-owner minutes enter the point sequence; gaps and verified no-trade are distinct', () => {
   const zero = {open:0,high:0,low:0,close:0,volume:0}
-  const bars = [bar(0),bar(1, zero),bar(2,{marketSource:'active_preview'}),bar(3,{marketSource:'completed_live'}),bar(4)]
+  const bars = [bar(0),bar(1, zero),bar(2,{marketSource:'retained'}),bar(3,{marketSource:'completed_live'}),bar(4)]
   const value = minutePoints(bars, session, 'AG2612', grid.slots, Date.parse(grid.times[3]))
   assert.deepEqual(value.points.map(p => p.slot), [0,3])
   assert.equal(value.noTrade, 1)
@@ -120,33 +120,26 @@ test('changing product during a pending metadata read drops that response on ret
   } finally { scope.stop() }
 })
 
-test('fresh tick preview is separate from completed points, disappears on rollover and never enters volume', async () => {
-  const base = Math.floor(Date.now() / 60_000) * 60_000
-  const now = new Date(base + 20_000).toISOString()
-  const window: MinuteSession = {...session, windows: [{start: new Date(base - 60_000).toISOString(), end: new Date(base + 120_000).toISOString()}]}
+test('completed bars advance minute prices and volume until the contract rolls', async () => {
   const scope = effectScope()
-  const clock = Date.now
-  Date.now = () => base + 21_000
   const state = {symbol:'ag', series_kind:'actual_dominant', frequency:'1m', operational:true, phase:'TRADING',
-    trading_day:day, live_eligible:true,live_available:true,live_contract:'AG2612',canonical_end:null,after_market:{},display_preview:true} as const
+    trading_day:day, live_eligible:true,live_available:true,live_contract:'AG2612',canonical_end:null,after_market:{},status_stream:true} as const
   const socket = {onopen:null, onclose:null, onmessage:null as ((event: {data:string}) => void) | null,close() {}}
   const result = scope.run(() => useNewowMinuteMarket(ref(id),ref(null), {
-    fetchSession: async () => window,
-    fetchPage: async r => page(r, r.frequency === '1d' ? [] : [row(new Date(base).toISOString())]),
+    fetchSession: async () => session,
+    fetchPage: async r => page(r, r.frequency === '1d' ? [] : [row(grid.times[0])]),
     fetchState: async () => state, createWebSocket: () => socket, resolveWsURL: () => 'ws://127.0.0.1/ws',
   }))!
   try {
     await settle()
-    const quote = {stale:false, observed_at:now,received_at:now,contract:'AG2612',trading_day:day,
-      generation:'1',last_price:'103',bids:[],asks:[]}
     const send = (value: unknown) => socket.onmessage!({data:JSON.stringify(value)})
-    send({type:'preview',quote,activity:null})
-    assert.deepEqual(result.preview.value,{price:103,time:now})
     assert.deepEqual(result.result.value?.points.map(p => [p.price,p.volume]),[[100,2]])
-    send({type:'preview',quote:{...quote,stale:true},activity:null})
-    assert.equal(result.preview.value,null)
-    send({type:'preview',quote,activity:null})
+    send({type:'snapshot',source:'realtime',trading_day:day,contract:'AG2612',bars:[row(grid.times[1],day,103)]})
+    assert.deepEqual(result.result.value?.points.map(p => [p.price,p.volume]),[[100,2],[103,2]])
+    assert.equal(result.result.value?.live,true)
     send({type:'state',state:{...state,live_contract:'AG2701'}})
-    assert.equal(result.preview.value,null)
-  } finally { scope.stop(); Date.now = clock }
+    await settle()
+    assert.equal(result.result.value,null)
+    assert.match(result.message.value,/合约身份不一致/)
+  } finally { scope.stop() }
 })

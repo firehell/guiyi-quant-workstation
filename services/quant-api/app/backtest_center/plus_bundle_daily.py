@@ -114,7 +114,7 @@ def _profile(*, apply: bool) -> tuple[Settings, str]:
 
 def run_daily_bundle(day: date, *, session_factory, manager_factory, apply: bool) -> dict:
     from app.api.workstation_settings import PROFILE, profile
-    from app.market_data.market_foundation_scope import require_formal_tick_binding
+    from app.market_data.market_foundation_scope import require_formal_minute_binding
     from app.redis_connections import get_redis_connection
     from app.runtime_bindings import resolve_service_binding
     from app.runtime_handover import runtime_directory
@@ -134,7 +134,7 @@ def run_daily_bundle(day: date, *, session_factory, manager_factory, apply: bool
         def read_targets():
             with session_factory() as session, readonly_transaction(session, timeout_seconds=10):
                 manager = manager_factory(session)
-                require_formal_tick_binding(
+                require_formal_minute_binding(
                     get_redis_connection(), session.get_bind().url, manager.catalog.canonical_root,
                 )
                 return _targets(manager, archive_root, day, datetime.now(SHANGHAI))

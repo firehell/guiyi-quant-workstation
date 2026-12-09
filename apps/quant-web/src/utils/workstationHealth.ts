@@ -30,7 +30,8 @@ export function componentRows(health?: RuntimeHealthResponse) {
   if (!health) return []
   return components.filter(([key]) => key in health.components || !['late_provider_recovery', 'reference_worker', 'weekly_audit'].includes(key)).map(([key, title]) => {
     const fact = health.components[key]
-    return { key, title, status: fact?.status, diagnostic: fact && 'error_type' in fact ? fact.error_type : null }
+    const diagnostic = fact && 'error_type' in fact ? fact.error_type : null
+    return { key, title, status: fact?.status, diagnostic: diagnostic === 'minute_source_unbound' ? '分钟行情源待接入' : diagnostic }
   })
 }
 

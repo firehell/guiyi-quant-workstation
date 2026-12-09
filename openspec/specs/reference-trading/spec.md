@@ -704,9 +704,9 @@ Unknown commits, incomplete groups and unrelated input failures SHALL NOT grant 
 ### Requirement: RQData Live and historical numeric source revisions remain separate facts
 
 `rqdata_live_history_revision_v1` SHALL preserve first-seen H1 observations and their existing
-reference computations, positions, actions and actual processing times. RQData documents that realtime
-minutes may omit late ticks and that post-market history is cleaned from the complete tick set; historical
-Canonical is authoritative for independent historical replay, not a replacement for a prior observation.
+reference computations, positions, actions and actual processing times, including historical Tick-sourced originals.
+The active Live lineage is `rqdata-minute-v1`. Independently verified post-market Canonical data SHALL supply
+the values for historical replay and affected historical derived periods. Prior observations retain their original lineage and values.
 
 Only the native MDS reader, after exact physical contract, rank1 owner/calculation segment, Session endpoint,
 immutable content and quality validation, MAY classify a finite valid same-endpoint numeric difference as a

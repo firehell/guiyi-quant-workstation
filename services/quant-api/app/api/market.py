@@ -396,10 +396,10 @@ async def market_chart_tail_studies(
     profile: MarketChartStudyProfile, canonical_end: str,
     source_revision: str = Query(pattern=r"^[0-9a-f]{64}$"),
     studies: str = Query(pattern=_CHART_STUDIES_PATTERN),
-    completed_through: str | None = None, include_preview: bool = False,
+    completed_through: str | None = None,
     contract: str | None = None, session: Session = Depends(get_db),
 ) -> MarketChartStudyDisplayOut:
-    """Read a verified completed Live prefix and an optional independent active point."""
+    """Read a verified completed Live prefix."""
     now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
     try:
         requested = _chart_studies(studies, profile)
@@ -425,7 +425,7 @@ async def market_chart_tail_studies(
             check()
             response = project_chart_study_tail(
                 service, query, display, seed, canonical_end=end, revision=source_revision,
-                studies=requested, through=through, include_preview=include_preview, now=as_of, check_cancelled=check,
+                studies=requested, through=through, now=as_of, check_cancelled=check,
             )
         # If a Canonical publication raced the transient read, suppress the old
         # prefix rather than delivering a momentarily obsolete mixed result.

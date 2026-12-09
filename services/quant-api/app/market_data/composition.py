@@ -35,7 +35,6 @@ from app.market_data.market_home_projection import (
 )
 from app.market_data.market_home_live import MarketHomeLiveService
 from app.market_data.market_phase import MarketPhaseResolver
-from app.market_data.market_display_preview import MarketPreviewReader
 from app.market_data.market_read_service import MarketReadService
 from app.market_data.market_research_service import MarketResearchService
 from app.market_data.operational_universe import (
@@ -251,20 +250,18 @@ def build_market_home_projection(session: Session) -> MarketHomeProjection:
 
 def build_market_read_service(
     session: Session, *, redis: RedisClient | None = None,
-    check_cancelled=None, preview_reader: MarketPreviewReader | None = None,
+    check_cancelled=None,
     after_market_status_path: Path | None = None,
 ) -> MarketReadService:
     """Compose Market reads with an optional transient Redis Live overlay."""
 
-    from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_tick_requested
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_minute_requested
 
     connection = redis if redis is not None else cast(RedisClient, get_redis_connection())
     market_data = build_market_data_service(session, check_cancelled=check_cancelled)
-    if formal_tick_requested():
-        from app.market_data.tick_preview_redis import RedisTickPreviewReader
-
-        connection = FormalMarketReadRedis(connection, session.get_bind().url, canonical_root())
-        preview_reader = RedisTickPreviewReader(connection, sessions=market_data.session_windows)
+    formal = formal_minute_requested()
+    connection = FormalMarketReadRedis(connection, session.get_bind().url, canonical_root(), formal=formal)
+    if formal:
         if after_market_status_path is None:
             from app.market_data.market_archive import formal_after_market_status_path
 
@@ -274,7 +271,6 @@ def build_market_read_service(
         phase_resolver=MarketPhaseResolver(session),
         operational_products=load_operational_products(),
         live_store=RedisLiveStore(connection),
-        preview_reader=preview_reader,
         after_market_status_path=after_market_status_path,
     )
 
@@ -297,11 +293,10 @@ def open_market_home_live_service() -> Iterator[MarketHomeLiveService]:
     with SessionLocal() as session:
         redis = get_redis_connection()
         try:
-            from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_tick_requested
+            from app.market_data.market_foundation_scope import FormalMarketReadRedis, formal_minute_requested
 
-            connection = cast(RedisClient, redis)
-            if formal_tick_requested():
-                connection = FormalMarketReadRedis(redis, session.get_bind().url, canonical_root())
+            connection = FormalMarketReadRedis(redis, session.get_bind().url, canonical_root(),
+                                               formal=formal_minute_requested())
             yield MarketHomeLiveService(
                 market_data=build_market_data_service(session),
                 phase_resolver=MarketPhaseResolver(session),
@@ -312,23 +307,23 @@ def open_market_home_live_service() -> Iterator[MarketHomeLiveService]:
             redis.close()
 
 
-def build_live_market_service(session: Session, *, _feed: bool = False, tick_dispatch=None) -> LiveMarketService:
+def build_live_market_service(session: Session, *, _feed: bool = False) -> LiveMarketService:
     """Compose the foreground Live observation service without starting it."""
 
     from app.market_data.rqdata_adapter import RQDataClient
     from app.market_data.market_foundation_scope import (
-        formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
+        formal_minute_requested, require_bar_writer_namespace, require_formal_minute_binding,
     )
 
-    tick = formal_tick_requested()
+    formal = formal_minute_requested()
     durable = os.getenv('GUIYI_OBSERVATION_STREAM_ENABLED', '0') == '1'
     connection = get_redis_connection()
-    tick_binding = None
-    if tick:
+    minute_binding = None
+    if formal:
         if not durable or os.getenv('GUIYI_RUNTIME_HANDOVER_ENABLED') != '1':
-            raise ValueError('MARKET_TICK_SUPERVISOR_REQUIRED')
-        tick_binding = require_formal_tick_binding(connection, session.get_bind().url, canonical_root())
-    elif _feed or not durable:
+            raise ValueError('MARKET_MINUTE_SUPERVISOR_REQUIRED')
+        minute_binding = require_formal_minute_binding(connection, session.get_bind().url, canonical_root())
+    else:
         require_bar_writer_namespace(connection)
 
     from app.market_data.aggregation import SessionWindow
@@ -364,15 +359,14 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
         recovery_fetch_factory = RQDataLiveRecoveryAdapter
         recovery_sessions_source = coverage_sessions
         recovery_guard_factory = recovery_guard
-    rqdata = None if tick else RQDataClient()
     from app.market_data.day_preparation import build_day_metadata_preparation, day_metadata_archive_scopes
     products = load_operational_products()
     archive_scopes = day_metadata_archive_scopes()
-    state_path = archive_scopes[-1 if tick else 0][0]
+    state_path = archive_scopes[-1 if formal else 0][0]
     preparation = build_day_metadata_preparation(
         SessionLocal,
         state_path=state_path,
-        previous_scopes=archive_scopes[:-1] if tick else (),
+        previous_scopes=archive_scopes[:-1] if formal else (),
         products=products, canonical_root=canonical_root(),
     )
     market_data = build_market_data_service(session)
@@ -386,6 +380,14 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
         session.rollback()  # See the committed day metadata on the next phase / rank1 read.
         return failure
 
+    from app.market_data.contract_preparation_runtime import (
+        ContractPreparationWorker, build_contract_preparation,
+    )
+    # The Market computation process owns history preparation; the dedicated
+    # quote-feed process never downloads or publishes historical partitions.
+    history_preparation = None if _feed else ContractPreparationWorker(build_contract_preparation(
+        SessionLocal, canonical_root=canonical_root(), products=products, formal_minute=formal,
+    ))
     common_kwargs: dict[str, Any] = dict(
         dominant_source=CatalogDominants(),
         prepare_trading_day=prepare_trading_day, authoritative_dominants=True,
@@ -403,45 +405,49 @@ def build_live_market_service(session: Session, *, _feed: bool = False, tick_dis
         common_kwargs.update(store=FeedLiveStore(cast(RedisClient, connection)), recovery_fetch_factory=None,
                              recovery_sessions=None, recovery_guard_factory=None)
         common_kwargs['closed_cleanup_evidence'] = build_closed_cleanup_evidence(
-            common_kwargs['store'], products, formal_tick=tick,
+            common_kwargs['store'], products, formal_minute=formal,
         )
         from app.market_data.live_recovery_guard import after_market_recovery_guard
         common_kwargs['shutdown_guard_factory'] = lambda: after_market_recovery_guard(wait=False)
+        client = None
+
         def bar_provider():
-            assert rqdata is not None
-            return RQDataLiveProvider(rqdata.live_market_client())
+            nonlocal client
+            from app.market_data.minute_rqdata_client import create_minute_client
 
-        if tick:
-            from app.market_data.tick_runtime import build_formal_tick_feed
+            if client is None:
+                client = RQDataClient()
+            return RQDataLiveProvider(create_minute_client(client))
 
-            return build_formal_tick_feed(
-                connection, client_factory=RQDataClient, dispatch=tick_dispatch,
-                formal_tick_binding=tick_binding, **common_kwargs,
-            )
-        return MarketFeedService(provider_factory=bar_provider,
-                                 source_stream=ObservationStream(connection, kind='source'), **common_kwargs)
+        return MarketFeedService(
+            provider_factory=bar_provider, source_stream=ObservationStream(connection, kind='source'),
+            minute_source=formal, formal_minute_binding=minute_binding, **common_kwargs,
+        )
     if durable:
         from app.market_data.market_feed import DurableLiveMarketService, StreamLiveProvider
         from app.market_data.observation_stream import ObservationStream
         common_kwargs['prepare_trading_day'] = None
         common_kwargs['closed_cleanup_evidence'] = build_closed_cleanup_evidence(
-            common_kwargs['store'], products, formal_tick=tick,
+            common_kwargs['store'], products, formal_minute=formal,
         )
         return DurableLiveMarketService(source_provider=StreamLiveProvider(
-            ObservationStream(connection, kind='source'), require_tick=tick),
-            formal_tick_binding=tick_binding, **common_kwargs)
-    assert rqdata is not None
-    return LiveMarketService(provider_factory=lambda: RQDataLiveProvider(rqdata.live_market_client()),
-                             **common_kwargs)
+            ObservationStream(connection, kind='source'), require_minute=formal),
+            formal_minute_binding=minute_binding, history_preparation=history_preparation, **common_kwargs)
+    def standalone_bar_provider():
+        from app.market_data.minute_rqdata_client import create_minute_client
+
+        return RQDataLiveProvider(create_minute_client(RQDataClient()))
+
+    return LiveMarketService(provider_factory=standalone_bar_provider, **common_kwargs)
 
 
-def build_market_feed_service(session: Session, *, tick_dispatch=None) -> LiveMarketService:
+def build_market_feed_service(session: Session) -> LiveMarketService:
     if os.getenv('GUIYI_OBSERVATION_STREAM_ENABLED', '0') != '1':
         raise ValueError('OBSERVATION_STREAM_NOT_ENABLED')
-    return build_live_market_service(session, _feed=True, tick_dispatch=tick_dispatch)
+    return build_live_market_service(session, _feed=True)
 
 
-def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
+def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
     """Bind existing terminal cleanup evidence; this never runs maintenance."""
     from app.market_data.after_market import public_after_market_status
     from app.market_data.after_market_history import NAME, _bytes, read_history
@@ -454,7 +460,7 @@ def build_closed_cleanup_evidence(store, products, *, formal_tick=False):
             binding = resolve_service_binding('after-market')
             if binding is None or not binding.enabled:
                 return None
-            if formal_tick:
+            if formal_minute:
                 from app.market_data.market_archive import (
                     current_retained_receipt, formal_archive_root, verified_retained_cleanup,
                 )

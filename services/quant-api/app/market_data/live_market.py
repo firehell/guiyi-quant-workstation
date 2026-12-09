@@ -23,13 +23,13 @@ from app.market_data.market_phase import MarketPhase, ProductMarketPhase
 _LIVE_TTL_SECONDS = 3 * 24 * 60 * 60
 _HEARTBEAT_TTL_SECONDS = 30
 LIVE_SESSION_END_ARRIVAL_GRACE = timedelta(seconds=60)
-_TICK_RECOVERY_CLOSE_WINDOW = timedelta(minutes=4)
+_MINUTE_RECOVERY_CLOSE_WINDOW = timedelta(minutes=4)
 _PROVIDER_RETRY_DELAY = timedelta(seconds=10)
 _LIVE_BAR_FRESHNESS = timedelta(minutes=5)
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 LIVE_BAR_CHANNEL_PREFIX = "live:bar"
 LIVE_STATE_CHANNEL = "market:state"
-TICK_GAP_FILL_POLICY = "rqdata_tick_gap_fill_v1"
+MINUTE_GAP_FILL_POLICY = "rqdata_minute_gap_fill_v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +361,7 @@ def _bar_observation_from_payload(
         or normalized_contract is None
         or stored_contract != normalized_contract
         or normalized_contract != expected_contract
-        or ("recovery_policy" in payload and recovery_policy != TICK_GAP_FILL_POLICY)
+        or ("recovery_policy" in payload and recovery_policy != MINUTE_GAP_FILL_POLICY)
     ):
         raise ValueError("LIVE_BAR_PROVENANCE_INVALID")
     return LiveBarObservation(
@@ -434,7 +434,7 @@ def _raw_datetime(value: Any) -> datetime:
             return parsed.replace(tzinfo=_SHANGHAI).astimezone(UTC)
         return parsed.astimezone(UTC)
     digits = str(value)
-    if not digits.isdigit() or len(digits) < 14:
+    if not digits.isdigit() or len(digits) < 14 or any(digit != "0" for digit in digits[14:]):
         raise ValueError("LIVE_RAW_DATETIME_INVALID")
     return datetime.strptime(digits[:14], "%Y%m%d%H%M%S").replace(tzinfo=_SHANGHAI).astimezone(UTC)
 
@@ -491,13 +491,14 @@ class ProviderRetirementPending(ValueError):
 class RQDataLiveProvider:
     """唯一的 RQData raw-feed adapter：注册 handler、缓冲 raw dict、输出 CanonicalBar。
 
-    仅接受完整的 1m OHLCV feed；tick、partial 或未知 payload 一律不进入服务层。
+    仅接受完整的 1m OHLCV feed；其他通道或不完整数据不进入服务层。
     """
 
-    def __init__(self, client: RawLiveMarketClient) -> None:
+    def __init__(self, client: RawLiveMarketClient, *, clock: Callable[[], datetime] | None = None) -> None:
         self._client = client
-        self._messages: deque[tuple[Mapping[str, Any], datetime]] = deque()
-        self._received: dict[tuple[str, CanonicalBar], datetime] = {}
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._messages: deque[tuple[Mapping[str, Any], datetime, str | None]] = deque()
+        self._received: dict[tuple[str, CanonicalBar], tuple[datetime, str | None]] = {}
         self._message_lock = Lock()
         self._listener: LiveListener | None = None
         self._closed = False
@@ -511,12 +512,15 @@ class RQDataLiveProvider:
     def unsubscribe(self, channels: tuple[str, ...]) -> None:
         self._client.unsubscribe(list(channels))
 
-    def poll(self) -> tuple[tuple[str, CanonicalBar], ...]:
+    def start_listening(self) -> None:
         if self._closed:
             raise ConnectionError("LIVE_PROVIDER_CLOSED")
         if self._listener is None:
             # RQData handler mode owns its background socket reader; this method only drains memory.
             self._listener = self._client.listen(handler=self._buffer_message)
+
+    def poll(self) -> tuple[tuple[str, CanonicalBar], ...]:
+        self.start_listening()
         return self.poll_buffered()
 
     def poll_buffered(self) -> tuple[tuple[str, CanonicalBar], ...]:
@@ -528,11 +532,11 @@ class RQDataLiveProvider:
             )
         buffered_items = []
         self._received.clear()
-        for message, received_at in messages:
+        for message, received_at, generation in messages:
             item = _canonical_bar_from_raw_feed(message)
             if item is not None:
                 buffered_items.append(item)
-                self._received.setdefault(item, received_at)
+                self._received.setdefault(item, (received_at, generation))
         buffered = tuple(buffered_items)
         # Preserve a valid final Bar that the handler accepted immediately before
         # its listener stopped. The next poll reports the dead provider.
@@ -581,12 +585,19 @@ class RQDataLiveProvider:
             return len(self._messages)
 
     def source_observed_at(self, contract: str, bar: CanonicalBar) -> datetime | None:
-        return self._received.get((contract, bar))
+        return self._received.get((contract, bar), (None, None))[0]
+
+    def source_generation(self, contract: str, bar: CanonicalBar) -> str | None:
+        return self._received.get((contract, bar), (None, None))[1]
 
     def _buffer_message(self, message: object) -> None:
-        if isinstance(message, MappingABC):
-            with self._message_lock:
-                self._messages.append((message, datetime.now(UTC)))
+        if not isinstance(message, MappingABC):
+            return
+        received_at = self._clock()
+        connection = getattr(self._client, "_client", None)
+        generation = getattr(connection, "market_source_generation", None)
+        with self._message_lock:
+            self._messages.append((dict(message), received_at, generation))
 
 
 class DominantSource(Protocol):
@@ -621,7 +632,7 @@ class LiveMarketService:
         recovery_sessions: Callable[[str, date], tuple[SessionWindow, ...]] | None = None,
         coverage_sessions: Callable[[str, date], tuple[SessionWindow, ...]] | None = None,
         recovery_guard_factory: Callable[[str], ContextManager] | None = None,
-        tick_gap_fill: bool = False,
+        minute_gap_fill: bool = False,
         prepare_trading_day: Callable[[datetime], str | None] | None = None,
         authoritative_dominants: bool = False,
         history_preparation=None,
@@ -660,7 +671,7 @@ class LiveMarketService:
         self.next_provider_retry_at: datetime | None = None
         self.rejections: list[str] = []
         self._recovery_sessions = recovery_sessions
-        self._tick_gap_fill = tick_gap_fill
+        self._minute_gap_fill = minute_gap_fill
         self._recovery_guard_factory = recovery_guard_factory
         self._recovery_guard_enabled = (
             recovery_fetch_factory is not None and recovery_guard_factory is not None
@@ -673,7 +684,7 @@ class LiveMarketService:
             self._recovery_worker = LiveRecoveryWorker(
                 store, recovery_fetch_factory, clock=self._clock,
                 guard_factory=self._recovery_commit_guard if recovery_guard_factory is not None else None,
-                tick_gap_fill=tick_gap_fill,
+                minute_gap_fill=minute_gap_fill,
             )
 
     def _recovery_commit_guard(self, symbol: str) -> ContextManager:
@@ -821,7 +832,7 @@ class LiveMarketService:
             if day is None or symbol not in self._contracts:
                 continue
             active = phase.trading_day == day and phase.phase in (MarketPhase.TRADING, MarketPhase.BREAK)
-            if not active and not self._recent_tick_close(symbol, phase, now):
+            if not active and not self._recent_minute_close(symbol, phase, now):
                 continue
             requests.append(LiveRecoveryRequest(
                 day, symbol, self._contracts[symbol],
@@ -829,16 +840,16 @@ class LiveMarketService:
             ))
         self._recovery_worker.schedule(tuple(requests), now)
 
-    def _recent_tick_close(self, symbol: str, phase: ProductMarketPhase, now: datetime) -> bool:
+    def _recent_minute_close(self, symbol: str, phase: ProductMarketPhase, now: datetime) -> bool:
         day = self._trading_day
-        if (not self._tick_gap_fill or self._recovery_worker is None or day is None
+        if (not self._minute_gap_fill or self._recovery_worker is None or day is None
                 or phase.phase is not MarketPhase.CLOSED
                 or (phase.trading_day is not None and phase.trading_day > day)):
             return False
         # CLOSED can carry the civil calendar date after a night session.
         # Use only the frozen day and its known Session, never that civil date.
         return any(
-            LIVE_FINALIZATION_DELAY <= now - window.end <= _TICK_RECOVERY_CLOSE_WINDOW
+            LIVE_FINALIZATION_DELAY <= now - window.end <= _MINUTE_RECOVERY_CLOSE_WINDOW
             for window in self._known_sessions.get((symbol, day), ())
         )
 

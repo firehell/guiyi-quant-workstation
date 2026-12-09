@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 TTL_SECONDS = 259200
 DAILY_LIMIT = 120000
-_TICK_FORWARD_MAX_DELAY = timedelta(seconds=30)
+_FORWARD_MAX_DELAY = timedelta(seconds=30)
 _ID = re.compile(r'^[0-9]+-[0-9]+$')
 _NAME = re.compile(r'^[a-zA-Z0-9_.:-]{1,128}$')
 
@@ -101,7 +101,7 @@ class ObservationEnvelope:
             raise ValueError('OBSERVATION_ENVELOPE_INVALID')
         if self.source_generation is not None and (
             not isinstance(self.source_generation, str)
-            or not re.fullmatch(r"rqdata-tick:[0-9a-f]{32}:[1-9][0-9]*", self.source_generation)
+            or not re.fullmatch(r"rqdata-(?:minute|tick):[0-9a-f]{32}:[1-9][0-9]*", self.source_generation)
             or self.raw_received_at is None or self.raw_received_at < self.source_observed_at
             or self.confirmed_at is not None and self.confirmed_at < self.raw_received_at
         ):
@@ -110,11 +110,11 @@ class ObservationEnvelope:
             raise ValueError('OBSERVATION_ENVELOPE_INVALID')
 
     def timely_for_forward(self, bar_end: datetime, confirmed_at: datetime) -> bool:
-        # Tick recovery after a stopped computation process is retained as
+        # Delayed observations after a stopped computation process are retained as
         # evidence. The existing 30-second observation window still fences
         # fresh strategy/notification admission.
         return self.source_generation is None or (
-            timedelta(0) <= confirmed_at - bar_end <= _TICK_FORWARD_MAX_DELAY
+            timedelta(0) <= confirmed_at - bar_end <= _FORWARD_MAX_DELAY
         )
 
     def to_json(self) -> str:

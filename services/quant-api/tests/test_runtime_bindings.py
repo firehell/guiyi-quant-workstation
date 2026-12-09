@@ -225,3 +225,128 @@ def test_runtime_consumers_share_exact_service_contract():
         'api', 'web', 'live', 'market-feed', 'reference-worker',
         'after-market', 'weekly-audit', 'late-provider-recovery', 'log-rotate', 'home-projection',
     })
+
+
+def test_workstation_plan_reuses_proven_port_generation_and_preserves_peer_contracts(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from app import runtime_bindings as runtime
+    from app.runtime_contracts import REQUIRED_SERVICES
+
+    old, candidate = (tmp_path / name for name in ("old", "new"))
+    old.mkdir()
+    candidate.mkdir()
+    old, candidate = old.resolve(), candidate.resolve()
+    contracts = dict.fromkeys(runtime.CONTRACTS, "f" * 64)
+    monkeypatch.setattr(runtime, "verify_release", lambda *args: None)
+    monkeypatch.setattr(runtime, "contract_fingerprints", lambda _root: contracts)
+    monkeypatch.setattr(runtime, "_tracked", lambda root: {
+        "services/quant-api/app/api/workstation.py": "new" if root == candidate else "old",
+    })
+    peers = REQUIRED_SERVICES | {"home-projection"}
+    services = {
+        name: runtime.ServiceBinding(name, str(old), "v1.0.0", "a" * 40,
+                                     17 if name == "weekly-audit" else 5, name != "home-projection", contracts)
+        for name in peers
+    }
+
+    def plan(bindings):
+        return runtime.build_release_plan(
+            runtime.BindingRegistry(1, bindings), candidate_root=candidate, tag="v1.0.1", commit="b" * 40,
+        )
+
+    first = plan(services)
+    assert first["status"] == "ready"
+    assert first["affected_services"] == ["api", "web"]
+    assert first["completed_ports"] == []
+    assert first["candidate_bindings"]["api"]["generation"] == first["candidate_bindings"]["web"]["generation"] == 18
+    assert first["previous_bindings"]["weekly-audit"]["enabled"] is True
+    assert first["previous_bindings"]["log-rotate"]["enabled"] is True
+    assert first["previous_bindings"]["home-projection"]["enabled"] is False
+    for broken in (
+        {**services, "web": replace(services["web"], enabled=False)},
+        {name: binding for name, binding in services.items() if name != "web"},
+    ):
+        assert plan(broken)["blocked"] == [{"code": "WORKSTATION_PORT_SCOPE_INVALID"}]
+
+    api = runtime.ServiceBinding(**first["candidate_bindings"]["api"])
+    partial = plan({**services, "api": api})
+    assert partial["status"] == "ready"
+    assert partial["affected_services"] == ["web"]
+    assert partial["completed_ports"] == ["api"]
+    assert partial["candidate_bindings"]["web"]["generation"] == api.generation
+    assert plan({**services, "api": replace(api, generation=17)})["status"] == "blocked"
+
+    web = runtime.ServiceBinding(**partial["candidate_bindings"]["web"])
+    complete = plan({**services, "api": api, "web": web})
+    assert complete["status"] == "ready"
+    assert complete["affected_services"] == []
+    assert complete["completed_ports"] == ["api", "web"]
+    assert plan({**services, "api": api, "web": replace(web, generation=19)})["status"] == "blocked"
+
+
+def test_retired_alert_binding_is_readable_only_as_explicit_history(tmp_path):
+    from dataclasses import asdict
+
+    from app.runtime_cohort import continuous_services, registry
+
+    live = asdict(binding(tmp_path))
+    alert = {**live, "service": "alert"}
+    stored = {"schema_version": 1, "services": {"live": live, "alert": alert}}
+
+    with pytest.raises(RuntimeBindingError, match="INVALID_SERVICE_BINDING"):
+        registry(stored)
+    audited = registry(stored, historical=True)
+    assert asdict(audited) == stored
+    assert continuous_services(audited) == ("live",)
+    with pytest.raises(RuntimeBindingError, match="INVALID_BINDING_REGISTRY"):
+        write_bindings(audited, home=tmp_path, expected_sha256=None)
+    assert not registry_path(tmp_path).exists()
+
+
+def test_market_writer_plan_ignores_unmoved_consumer_private_tree_but_keeps_shared_gates(tmp_path, monkeypatch):
+    from app import runtime_bindings
+
+    writer, live, consumer, candidate = (tmp_path / name for name in ("writer", "live", "consumer", "candidate"))
+    for root in (writer, live, consumer, candidate):
+        root.mkdir()
+    contracts = binding(writer).contracts
+    registry = BindingRegistry(1, {
+        "market-feed": binding(writer, "market-feed"),
+        "live": binding(live, "live"),
+        "api": binding(consumer, "api"),
+    })
+    identity = runtime_bindings.MARKET_IDENTITY_PATH
+    feed = "services/quant-api/app/market_data/minute_rqdata_client.py"
+    writer_files = {identity: "market", feed: "old"}
+    consumer_files = {**writer_files, "scripts/consumer-only-proof.py": "new"}
+    candidate_files = {**writer_files, feed: "new",
+                       "services/quant-api/app/market_data/feed_buffer.py": "new"}
+    live_files = dict(writer_files)
+    trees = {writer: writer_files, live: live_files, consumer: consumer_files, candidate: candidate_files}
+    digests = {root: dict(contracts) for root in trees}
+    monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
+    monkeypatch.setattr(runtime_bindings, "_tracked", trees.__getitem__)
+    monkeypatch.setattr(runtime_bindings, "contract_fingerprints", digests.__getitem__)
+
+    def plan():
+        return runtime_bindings.build_release_plan(
+            registry, candidate_root=candidate, tag="market-foundation/v0.2.11", commit="b" * 40,
+        )
+
+    assert plan()["status"] == "ready"
+    assert plan()["affected_services"] == ["market-feed"]
+    digests[candidate]["launcher"] = "c" * 64
+    assert plan()["status"] == "blocked"
+    assert "MIXED_CONTRACT_INCOMPATIBLE" in {reason["code"] for reason in plan()["blocked"]}
+    digests[candidate]["launcher"] = contracts["launcher"]
+    candidate_files["scripts/unknown-writer-dependency.py"] = "new"
+    assert plan()["status"] == "blocked"
+    assert "MARKET_RELEASE_SHARED_CHANGE" in {reason["code"] for reason in plan()["blocked"]}
+
+    candidate_files.pop("scripts/unknown-writer-dependency.py")
+    live_files["scripts/unknown-live-dependency.py"] = "old live only"
+    assert plan()["affected_services"] == ["market-feed"]
+    assert plan()["blocked"] == [{
+        "service": "live", "code": "MARKET_RELEASE_SHARED_CHANGE", "paths": ["scripts/unknown-live-dependency.py"],
+    }]

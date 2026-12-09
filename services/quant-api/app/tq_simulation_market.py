@@ -94,11 +94,11 @@ def authority(market, product, now, contract=None, trading_day=None):
 @contextmanager
 def compose_market(products, *, session_factory=None, receipt_clock=None):
     from app.market_data.market_foundation_scope import (
-        FormalMarketReadRedis, formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
+        FormalMarketReadRedis, formal_minute_requested, require_bar_writer_namespace, require_formal_minute_binding,
     )
     from app.redis_connections import get_redis_connection
 
-    if not formal_tick_requested():
+    if not formal_minute_requested():
         with get_redis_connection() as redis:
             require_bar_writer_namespace(redis)
             market = PortfolioMarket(products, redis=redis, record_closed_tails=True, require_completed_journal=True)
@@ -121,7 +121,7 @@ def compose_market(products, *, session_factory=None, receipt_clock=None):
     # Pub/Sub is a wake-up. All originals, windows and signals are still
     # checked by the native H1 inlet against the bound Market store.
     with get_redis_connection() as redis:
-        require_formal_tick_binding(redis, url, root)
+        require_formal_minute_binding(redis, url, root)
         compute = HTDYLiveCompute(products)
         bound = FormalMarketReadRedis(redis, url, root)
         market = PortfolioMarket(

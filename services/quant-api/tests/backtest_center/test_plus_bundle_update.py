@@ -21,6 +21,76 @@ END = datetime(2026, 11, 30, 7, tzinfo=UTC)
 TARGETS = {"FU2701": (END,)}
 
 
+def test_plus_profile_accepts_coordinated_peers_and_rejects_mixed_release(tmp_path, monkeypatch):
+    from app import runtime_bindings, runtime_deployment, runtime_handover, runtime_identity
+    from app.api.workstation_settings import PROFILE
+    from app.runtime_contracts import PLUS_BUNDLE_PEER_FILES
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    market_env = runtime / "market-minute.env"
+    market_env.write_text("# guiyi-market-source: rqdata_minute\n")
+    market_env.chmod(0o600)
+    profile = runtime / PROFILE
+    profile.write_text(json.dumps({
+        "GUIYI_BACKTEST_PLUS_PYTHON": str(tmp_path / "bin" / "python"),
+        "GUIYI_BACKTEST_PLUS_BUNDLE": str(tmp_path / "bundle"),
+        "GUIYI_BACKTEST_PLUS_COST_PROFILE": str(tmp_path / "costs.json"),
+        "RQSDK_LICENSE": "test-only",
+    }))
+    profile.chmod(0o600)
+    store = tmp_path / "research.sqlite3"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(store))
+    monkeypatch.setattr(runtime_deployment, "_default_backtest_path", lambda _home: store)
+    monkeypatch.setattr(runtime_deployment, "runtime_directory", lambda: runtime)
+    monkeypatch.setattr(runtime_handover, "runtime_directory", lambda: runtime)
+
+    current_app = Path(daily.__file__).resolve().parents[1]
+    archive = tmp_path / "archive" / "services/quant-api/app"
+    api_root = tmp_path / "api"
+    api = api_root / "services/quant-api/app"
+    for app in (archive, api):
+        for name in PLUS_BUNDLE_PEER_FILES:
+            target = app / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((current_app / name).read_bytes())
+    monkeypatch.setattr(daily, "__file__", str(archive / "backtest_center/plus_bundle_daily.py"))
+    binding = SimpleNamespace(root=str(api_root), label="com.guiyi.quant-api", enabled=True,
+                              commit="a" * 40, tag="v1.2.3", generation=7)
+    monkeypatch.setattr(runtime_bindings, "resolve_service_binding", lambda _service: binding)
+    loaded = (
+        f"gui/fixture = {{\nstate = running\npid = 901\nworking directory = {tmp_path}\nenvironment = {{\n"
+        f"GUIYI_PROJECT_ROOT => {api_root}\nGUIYI_RUNTIME_COMMIT => {binding.commit}\n"
+        f"GUIYI_RUNTIME_TAG => {binding.tag}\nGUIYI_RUNTIME_GENERATION => {binding.generation}\n"
+        f"GUIYI_RUNTIME_ENV => {market_env}\n}}\n}}"
+    )
+    monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_args, **_kwargs: loaded)
+    monkeypatch.setattr(runtime_identity, "read_command", lambda *_args, **_kwargs: "")
+
+    settings, signature = daily._profile(apply=True)
+    assert settings.path == store and settings.bundle == tmp_path / "bundle"
+    assert len(signature) == 64
+    with monkeypatch.context() as malformed:
+        malformed.setattr(runtime_identity, "read_launchd_service", lambda *_args, **_kwargs: "invalid")
+        with pytest.raises(BacktestError, match="PLUS_BUNDLE_STORE_UNPROVEN"):
+            daily._profile(apply=True)
+    market_env.chmod(0o644)
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_STORE_UNPROVEN"):
+        daily._profile(apply=True)
+    market_env.chmod(0o600)
+    with market_env.open("a") as config:
+        config.write("GUIYI_RUNTIME_DIR=/other/runtime\n")
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_STORE_UNPROVEN"):
+        daily._profile(apply=True)
+    market_env.write_text("# guiyi-market-source: rqdata_minute\n")
+    peer = api / PLUS_BUNDLE_PEER_FILES[0]
+    peer.write_bytes(peer.read_bytes() + b"\n# different deployed peer\n")
+    with pytest.raises(BacktestError, match="PLUS_BUNDLE_API_LOCK_UNAVAILABLE"):
+        daily._profile(apply=True)
+    assert not store.exists()
+
+
 def test_selection_follows_formal_rank1_and_rejects_missing_proof(monkeypatch, tmp_path):
     monkeypatch.setattr(daily, "load_operational_products", lambda: ("fu", "rb"))
     ranks = {"fu": "FU2701", "rb": "RB2701"}
