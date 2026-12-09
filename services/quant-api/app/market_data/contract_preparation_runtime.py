@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+import hashlib
+import json
+import os
 import re
+import stat
 from pathlib import Path
 from threading import Event, Thread
 
 from app.market_data.contract_preparation import (
-    ContractPreparation, FREQUENCIES, PreparationDemand, PreparationPlan, PreparationError, _digest, _safe_code, enqueue_request,
+    ContractPreparation, FREQUENCIES, STATES, VERSION, PreparationDemand, PreparationPlan, PreparationError, _digest, _safe_code, enqueue_request,
 )
+from app.market_data import contract_preparation_retention as retention
 from app.market_data.market_phase import MarketPhase
 from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, assert_not_retired
 
@@ -16,6 +21,113 @@ from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCT
 def contract_preparation_state_path():
     # Stable across approved release worktree switches; never rooted in checkout.
     return Path.home() / "Library/Application Support/GuiyiQuant/market-contract-preparation.json"
+
+
+def preparation_handoff_digest(path=None, *, candidate_root=None, expected_binding_id=None, require_state=False):
+    """Read the durable preparation frontier while the old writer is fenced."""
+    path = path if path is not None else contract_preparation_state_path()
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if require_state or expected_binding_id == retention.RETAINED_BINDING_ID:
+            raise PreparationError("CONTRACT_PREPARATION_RETENTION_UNPROVEN") from None
+        return None
+    except OSError:
+        raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_size > 16_000_000):
+                raise ValueError
+            raw = stream.read(16_000_001)
+        value = json.loads(raw, object_pairs_hook=retention.unique_json_fields)
+        if (len(raw) != info.st_size or value["version"] != VERSION
+                or not isinstance(value["budgets"], dict)):
+            raise ValueError
+        units = [(key, frequency, unit) for key, record in value["requests"].items()
+                 for frequency, unit in record["units"].items()]
+        if any(unit["status"] not in STATES or type(unit["attempts"]) is not int
+               or unit["attempts"] not in {0, 1, 2} for _, _, unit in units):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
+    try:
+        if expected_binding_id and value.get("binding_id") != expected_binding_id:
+            raise ValueError
+        retained = retention.retained_reservations(value)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise PreparationError("CONTRACT_PREPARATION_RETENTION_UNPROVEN") from None
+    if any(
+        unit["status"] == "INFLIGHT"
+        or (unit["attempts"] and (key, frequency) not in retained
+            and (unit["status"] == "READBACK_REQUIRED" or (retained and unit["status"] != "READY")))
+        for key, frequency, unit in units
+    ):
+        raise PreparationError("CONTRACT_PREPARATION_READBACK_REQUIRED")
+    if retained:
+        try:
+            if expected_binding_id is not None and expected_binding_id != retention.RETAINED_BINDING_ID:
+                raise ValueError
+            retention.verify_retention_candidate(candidate_root)
+        except (OSError, ValueError):
+            raise PreparationError("CONTRACT_PREPARATION_RETENTION_UNPROVEN") from None
+    return hashlib.sha256(raw).hexdigest()
+
+
+def preparation_binding_id(database, canonical_root, products, *, formal_tick):
+    host = {"catalog": database.render_as_string(hide_password=True), "canonical_root": str(Path(canonical_root).resolve())}
+    scope = set(products)
+    if formal_tick:
+        scope.update(MARKET_FOUNDATION_RETIRED_PRODUCTS)
+        # The approved ledger predates IC/IM. Bind only this existing ledger to
+        # the extended formal scope and keep every original request key.
+        if {"ic", "im"} <= scope:
+            predecessor = _digest({**host, "products": sorted(scope - {"ic", "im"})})
+            if predecessor == retention.RETAINED_BINDING_ID:
+                return predecessor
+    return _digest({**host, "products": sorted(scope)})
+
+
+def loaded_live_uses_formal_tick(binding):
+    from app.runtime_identity import launchd_environments, read_launchd_service
+
+    if not binding.enabled:
+        return False
+    output = read_launchd_service(binding.label, root=Path(binding.root))
+    if output is None:
+        return False
+    return any(
+        Path(env.get("GUIYI_RUNTIME_ENV", "")).name == "market-tick.env"
+        or env.get("GUIYI_MARKET_SOURCE") == "rqdata_tick"
+        for env in launchd_environments(output)
+    )
+
+
+def verify_live_preparation_handoff(candidate_root, *, formal_tick=False):
+    """Resolve the target preparation identity using the stable formal Tick settings."""
+    from app.db.url import normalize_database_url
+    from app.market_data.operational_universe import load_operational_products
+    from app.private_settings import private_dependency_settings
+    from sqlalchemy.engine import make_url
+
+    path = contract_preparation_state_path()
+    settings_path = path.with_name("market-tick.env")
+    expected = None
+    if formal_tick or os.path.lexists(settings_path):
+        try:
+            values, _ = private_dependency_settings(settings_path)
+            universe = Path(candidate_root) / "data/universe"
+            products = load_operational_products(universe / "operational_products.txt",
+                active_path=universe / "active_products.txt", retired_path=universe / "retired_products.txt")
+            expected = preparation_binding_id(make_url(normalize_database_url(values["DATABASE_URL"])),
+                values["GUIYI_CANONICAL_DATA_ROOT"], products, formal_tick=True)
+        except (KeyError, OSError, ValueError):
+            raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
+    # A reviewed state must never enter a different candidate namespace. An
+    # empty authority here is only applicable to unrelated legacy hosts.
+    return preparation_handoff_digest(path, candidate_root=Path(candidate_root),
+                                      expected_binding_id=expected or "", require_state=expected is not None)
 
 
 def build_contract_preparation_requester(*, state_path=None):
@@ -112,11 +224,9 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
     retired = MARKET_FOUNDATION_RETIRED_PRODUCTS if formal_tick else frozenset()
     # Keep the original ledger binding and unresolved reservations across the
     # Market cutover. The effective consumer scope below only admits survivors.
-    binding_products = set(products) | retired
     # Database identity remains private: only its hash is persisted.
     with session_factory() as session:
-        binding_id = _digest({"catalog": session.get_bind().url.render_as_string(hide_password=True),
-                              "canonical_root": str(root), "products": sorted(binding_products)})
+        binding_id = preparation_binding_id(session.get_bind().url, root, products, formal_tick=formal_tick)
 
     def read_service(session):
         return MarketDataService(MarketCatalog(session, root), CanonicalMonthlyStore(root))

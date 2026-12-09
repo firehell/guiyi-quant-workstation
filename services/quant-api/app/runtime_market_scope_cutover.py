@@ -64,7 +64,9 @@ def prior_tick_scope(products):
     return tuple(sorted(set(products) | RS_RETIREMENT_SCOPE_DELTA))
 
 
-def archived_tick_frontier(client, archive_root, *, day, products, archive_commit, now):
+def archived_tick_frontier(
+    client, archive_root, *, day, products, archive_commit, now, retirement=None, admission=None,
+):
     """Pin terminal cursors and original stream/index bytes without changing their TTLs."""
     store = RedisLiveStore(client)
     receipt = current_retained_receipt(archive_root, now=now)
@@ -74,7 +76,7 @@ def archived_tick_frontier(client, archive_root, *, day, products, archive_commi
             and cleanup["canonical_readback"] == receipt.revisions
             and cleanup["rank1_matches_snapshot"] is True
             and cleanup["formal_rank1_sha256"] == cleanup["snapshot_sha256"], _ARCHIVE_REQUIRED)
-    streams, subscriptions = _tick_journals(client, day, products)
+    streams, subscriptions = _tick_journals(client, day, products, retirement=retirement, admission=admission)
     require(_evidence_hash(subscriptions) == cleanup["formal_rank1_sha256"], _ARCHIVE_REQUIRED)
     return {"archive": receipt.identity, "archive_commit": archive_commit, "prior_day": day.isoformat(),
             "rank1_sha256": cleanup["formal_rank1_sha256"], "streams": streams}
@@ -120,7 +122,13 @@ def _switched_retirement_anchor(runtime_dir, day, selection, subscriptions, stre
     raise CohortError(_JOURNAL_REQUIRED)
 
 
-def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | None:
+def _same_admission_config_after_restart(plan, runtime_config_sha256):
+    return (isinstance(runtime_config_sha256, str)
+            and re.fullmatch(r"[a-f0-9]{64}", runtime_config_sha256) is not None
+            and plan.get("config_sha256") == runtime_config_sha256)
+
+
+def retirement_prefix(client, runtime_dir: Path | None, *, runtime_config_sha256=None) -> RetirementPrefix | None:
     """Use the exact previous selection and byte frontier from a scope cutover."""
     if runtime_dir is None:
         return None
@@ -160,7 +168,8 @@ def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | No
             before, after = json.loads(retained), authority["subscriptions"]
             require(isinstance(before, dict) and isinstance(after, dict) and after, _JOURNAL_REQUIRED)
             if index_admission:
-                require(redis_instance(client) == plan["target_instance"]
+                require((redis_instance(client) == plan["target_instance"]
+                         or _same_admission_config_after_restart(plan, runtime_config_sha256))
                         and after.keys() - before.keys() == INDEX_FUTURES_SCOPE_ADDITIONS
                         and all(after.get(product) == contract for product, contract in before.items()),
                         _JOURNAL_REQUIRED)
@@ -190,7 +199,7 @@ def retirement_prefix(client, runtime_dir: Path | None) -> RetirementPrefix | No
     return candidates[0]
 
 
-def admitted_history(client, runtime_dir, current_day, products):
+def admitted_history(client, runtime_dir, current_day, products, *, runtime_config_sha256=None):
     if runtime_dir is None or len(products) != 59 or not INDEX_FUTURES_SCOPE_ADDITIONS <= set(products):
         return None
     days = {kind: set(ObservationStream(client, kind=kind).days()) for kind in ("source", "completed")}
@@ -210,7 +219,8 @@ def admitted_history(client, runtime_dir, current_day, products):
                                       "generation": generation}
                 and path.parent.name == plan["plan_sha256"]
                 and set(authority["subscriptions"]) == set(products)
-                and authority["retained_tick"]["redis_instance"] == redis_instance(client), _JOURNAL_REQUIRED)
+                and (authority["retained_tick"]["redis_instance"] == redis_instance(client)
+                     or _same_admission_config_after_restart(plan, runtime_config_sha256)), _JOURNAL_REQUIRED)
         retained = authority["retained_tick"]["streams"]
         matches.append({kind: {day: retained[kind][day.isoformat()]
                                for day in partition if day < boundary}

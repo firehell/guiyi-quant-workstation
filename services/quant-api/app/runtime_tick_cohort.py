@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import stat
+import subprocess
 from time import monotonic, sleep
 
 from app.api.workstation_settings import PLUS, RESEARCH_PROFILE, api_profile, profile
@@ -65,12 +67,25 @@ from app.version import APP_VERSION
 from app.workstation_port_release import isolated_port, parked_reference, quiet_backtest, verify_archive_reader
 
 CONSUMERS = ("api", "web", "live", "reference-worker")
+HOME_PROJECTION = "home-projection"
+HOME_MARKER = "home-projection-enabled"
 MARKERS = {
     "live": "market-runtime-enabled",
     "reference-worker": "reference-worker-enabled",
     "weekly-audit": "weekly-audit-enabled",
 }
 SCHEDULE_FIELDS = ("RunAtLoad", "KeepAlive", "StartCalendarInterval", "StartInterval", "WatchPaths", "QueueDirectories")
+
+
+def _cohort_consumers(bindings):
+    home = bindings.services.get(HOME_PROJECTION)
+    return (*CONSUMERS, HOME_PROJECTION) if home is not None and home.enabled else CONSUMERS
+
+
+def _cohort_markers(bindings):
+    if HOME_PROJECTION in _cohort_consumers(bindings):
+        return {**MARKERS, HOME_PROJECTION: HOME_MARKER}
+    return MARKERS
 
 
 def journal_frontier(redis, day, subscriptions, *, runtime_dir=None, retain_source_backlog=False):
@@ -206,6 +221,12 @@ class TickCohortHost(RecoveryHost):
 
     retain_source_backlog = False
 
+    def _journal_authority(self, redis, window):
+        return journal_frontier(
+            redis, date.fromisoformat(window["day"]), window["subscriptions"], runtime_dir=self.directory,
+            retain_source_backlog=self.retain_source_backlog,
+        )
+
     def frontier(self, window, *, retire_alert=False):
         settings, config = self.settings()
         day = date.fromisoformat(window["day"])
@@ -215,10 +236,7 @@ class TickCohortHost(RecoveryHost):
             binding = require_formal_tick_binding(redis, *self._storage(settings))
             initial = formal_tick_initial_day(redis)
             require(initial is not None and initial <= day, "TICK_COHORT_REDIS_BINDING_DRIFT")
-            journals = journal_frontier(
-                redis, day, window["subscriptions"], runtime_dir=self.directory,
-                retain_source_backlog=self.retain_source_backlog,
-            )
+            journals = self._journal_authority(redis, window)
             retired = historical_redis(redis, day) if retire_alert else None
             require(redis_instance(redis) == instance, "TICK_COHORT_REDIS_INSTANCE_CHANGED")
         archive = formal_archive_directory()
@@ -344,7 +362,18 @@ class TickCohortHost(RecoveryHost):
         verify_installed_schema(root, settings["DATABASE_URL"])
         return proofs
 
+    def check_preparation_handoff(self, plan):
+        from app.market_data.contract_preparation import PreparationError
+        from app.market_data.contract_preparation_runtime import verify_live_preparation_handoff
+
+        live = registry(plan["new"]).services["live"]
+        try:
+            verify_live_preparation_handoff(Path(live.root), formal_tick=True)
+        except PreparationError as exc:
+            raise CohortError(str(exc)) from None
+
     def tick_intent(self, plan):
+        self.check_preparation_handoff(plan)
         old, new = registry(plan["old"]), registry(plan["new"])
         target = new.services["api"]
         root = Path(target.root)
@@ -379,14 +408,18 @@ class TickCohortHost(RecoveryHost):
         require(self.bytes(self.directory / "run-local-service.sh")
                 == self.bytes(root / "scripts/ops/macos/runtime-service-dispatch.sh"),
                 "TICK_COHORT_LAUNCHER_DRIFT")
-        old_markers = {**MARKERS, RETIRED_ALERT_SERVICE: ALERT_MARKER} if retire_alert else MARKERS
+        old_markers = _cohort_markers(old)
+        if retire_alert:
+            old_markers = {**old_markers, RETIRED_ALERT_SERVICE: ALERT_MARKER}
         for name, marker in old_markers.items():
-            require(self.bytes(Path(old.services[name].root) / ".run" / marker) == b"enabled\n",
-                    "TICK_COHORT_OLD_MARKER_UNPROVEN")
+            if name == HOME_PROJECTION:
+                self._check_home_marker(old.services[name], required=True, error="TICK_COHORT_OLD_MARKER_UNPROVEN")
+            else:
+                require(self.bytes(Path(old.services[name].root) / ".run" / marker) == b"enabled\n",
+                        "TICK_COHORT_OLD_MARKER_UNPROVEN")
         if retire_alert:
             require(not os.path.lexists(root / ".run" / ALERT_MARKER), "ALERT_RETIREMENT_TARGET_MARKER_PRESENT")
-        require(not os.path.lexists(root / ".run/home-projection-enabled"),
-                "TICK_COHORT_OPTIONAL_MARKER_PRESENT")
+        self._check_home_marker(new.services[HOME_PROJECTION], required=False)
         values, workstation_hash = api_profile(self.directory)
         research = self.directory / RESEARCH_PROFILE
         research_hash = profile(research, research=True)[1] if os.path.lexists(research) else None
@@ -417,7 +450,34 @@ class TickCohortHost(RecoveryHost):
         self.deadline = monotonic() + 60
         proof = self._prove_staged_warmup(new.services["api"], settings, expected["binding"], direct=True)
         require(proof["receipt"] == expected["reference_receipt"], "TICK_COHORT_REFERENCE_RECEIPT_DRIFT")
+        if new.services[HOME_PROJECTION].enabled:
+            self._prewarm_home_projection(new.services[HOME_PROJECTION], settings)
         return proof
+
+    def _prewarm_home_projection(self, binding, settings):
+        from app.compute_runtime.artifact import locked_core
+
+        root = Path(binding.root)
+        _, core_package = locked_core(root / "services/quant-api/quant-core-release.toml")
+        env = {
+            **os.environ, **settings, "GUIYI_PROJECT_ROOT": binding.root,
+            "GUIYI_MARKET_SOURCE": "rqdata_tick", "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        try:
+            result = subprocess.run(
+                [str(root / "services/quant-api/.venv/bin/python"), "-m", "app.runtime_cohort",
+                 "warmup", HOME_PROJECTION],
+                cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                timeout=min(30, max(1, self.deadline - monotonic())), check=False,
+            )
+            value = json.loads(result.stdout.strip().splitlines()[-1])
+            require(result.returncode == 0 and isinstance(value, dict)
+                    and value.get("status") == "ready" and value.get("service") == HOME_PROJECTION
+                    and value.get("proof") == {"runner_available": True}
+                    and self._candidate_sources(value, root, binding.tag, core_package=core_package),
+                    "TICK_COHORT_HOME_WARMUP_UNPROVEN")
+        except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+            raise CohortError("TICK_COHORT_HOME_WARMUP_UNPROVEN") from None
 
     def _boundary(self, plan):
         require(self.session_proof() == plan["window"], "TICK_COHORT_SESSION_CHANGED")
@@ -494,6 +554,7 @@ class TickCohortHost(RecoveryHost):
               quiet_backtest(self.backtest_path, reserve=True)):
             self._holding_old_owner_guards = True
             try:
+                self.check_preparation_handoff(plan)
                 yield
             finally:
                 self._holding_old_owner_guards = False
@@ -597,10 +658,11 @@ class TickCohortHost(RecoveryHost):
         return CohortHost.restore_old(self, plan)
 
     def restored_service_order(self, old):
-        consumers = CONSUMERS
+        consumers = _cohort_consumers(old)
         if RETIRED_ALERT_SERVICE in old.services:
-            consumers = (*CONSUMERS, RETIRED_ALERT_SERVICE)
-        return (*consumers, "market-feed", *CALENDARS, "home-projection")
+            consumers = (*consumers, RETIRED_ALERT_SERVICE)
+        disabled_home = (HOME_PROJECTION,) if HOME_PROJECTION in old.services and HOME_PROJECTION not in consumers else ()
+        return (*consumers, "market-feed", *CALENDARS, *disabled_home)
 
     def restored_owner_state(self, name):
         return read_service_state(
@@ -675,9 +737,52 @@ class TickCohortHost(RecoveryHost):
     def assert_protected(self, plan):
         return CohortHost.assert_protected(self, plan)
 
+    @staticmethod
+    def _check_home_marker(binding, *, required, error="TICK_COHORT_TARGET_MARKER_DRIFT"):
+        path = Path(binding.root) / ".run" / HOME_MARKER
+        if not os.path.lexists(path):
+            require(not binding.enabled or not required, error)
+            return
+        require(binding.enabled, "TICK_COHORT_OPTIONAL_MARKER_PRESENT")
+        try:
+            content, identity = file_snapshot(path, limit=8)
+            info = path.lstat()
+        except (OSError, ValueError):
+            raise CohortError(error) from None
+        require(
+            content == b"enabled\n" and stat.S_IMODE(info.st_mode) == 0o600
+            and identity == (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns),
+            error,
+        )
+
+    def verify_installed(self, new):
+        super().verify_installed(new)
+        self._check_home_marker(new.services[HOME_PROJECTION], required=True)
+
+    def _changed_definitions(self, plan):
+        old, new = registry(plan["old"]), registry(plan["new"])
+        return [previous for name, previous in old.services.items()
+                if name in new.services and previous.label != new.services[name].label]
+
+    def _retire_replaced_definitions(self, plan):
+        for previous in self._changed_definitions(plan):
+            path = self.path(previous)
+            require(self.definition_absent(previous)
+                    and self.bytes(path) == bytes.fromhex(plan["installed"][previous.service]["plist_hex"]),
+                    "TICK_COHORT_OLD_DEFINITION_DRIFT")
+            path.unlink()
+            self._sync_directory(path.parent)
+
+    def _verify_replaced_definitions_absent(self, plan):
+        for previous in self._changed_definitions(plan):
+            require(self.definition_absent(previous) and not os.path.lexists(self.path(previous)),
+                    "TICK_COHORT_OLD_DEFINITION_PRESENT")
+
     def install(self, plan, attempt):
         old, new = registry(plan["old"]), registry(plan["new"])
         self.attempt = attempt
+        if plan["kind"] != COLD_CUTOVER_KIND:
+            self._retire_replaced_definitions(plan)
         if plan["kind"] in ALERT_RETIREMENT_KINDS:
             alert = old.services[RETIRED_ALERT_SERVICE]
             path = self.path(alert)
@@ -690,7 +795,7 @@ class TickCohortHost(RecoveryHost):
             path = self.path(binding)
             expected = plan["installed"][name]["sha256"] if binding.label == old.services[name].label else None
             self._install_file(path, self._plist(binding), attempt, {path.name: expected})
-        for marker in MARKERS.values():
+        for marker in _cohort_markers(new).values():
             path = Path(new.services["api"].root) / ".run" / marker
             if not os.path.lexists(path):
                 self.install_marker(path)
@@ -725,9 +830,11 @@ class TickCohortHost(RecoveryHost):
         )
 
     def check_commit(self, plan):
+        self.check_preparation_handoff(plan)
         new = super().check_commit(plan)
         self.verify_installed(new)
         self.verify_alert_retired(plan)
+        self._verify_replaced_definitions_absent(plan)
         if plan["kind"] in ALERT_RETIREMENT_KINDS:
             settings, _ = self.settings()
             require(
@@ -771,9 +878,10 @@ class TickCohortHost(RecoveryHost):
     def start_consumers(self, plan):
         new = registry(plan["new"])
         self._close_parked_reference_after_commit(plan, new)
-        for name in CONSUMERS:
+        consumers = _cohort_consumers(new)
+        for name in consumers:
             self._start_bound(new.services[name])
-        return {"started": list(CONSUMERS)}
+        return {"started": list(consumers)}
 
     def _close_parked_reference_after_commit(self, plan, new):
         name = "reference-worker"
@@ -834,7 +942,7 @@ class TickCohortHost(RecoveryHost):
     def consumers_ready(self, plan, proof):
         new = registry(plan["new"])
         self.verify_alert_retired(plan)
-        ready = {name: self._wait_ready(new.services[name]) for name in CONSUMERS}
+        ready = {name: self._wait_ready(new.services[name]) for name in _cohort_consumers(new)}
         state = read_service_state("reference-worker", runtime_dir=self.directory) or {}
         receipt = plan["tick"]["frontier"]["reference_receipt"]
         reference = state.get("proof", {})
@@ -867,14 +975,16 @@ class TickCohortHost(RecoveryHost):
             self.verify_calendar(item)
             if not started:
                 self.launch("enable", f"gui/{os.getuid()}/{item.label}")
-        item = new.services["home-projection"]
-        require(self.definition_absent(item), "TICK_COHORT_OPTIONAL_OWNER_PRESENT")
-        self.launch("disable", f"gui/{os.getuid()}/{item.label}")
+        item = new.services[HOME_PROJECTION]
+        if not item.enabled:
+            require(self.definition_absent(item), "TICK_COHORT_OPTIONAL_OWNER_PRESENT")
+            self.launch("disable", f"gui/{os.getuid()}/{item.label}")
         disabled, loaded = self.authorities(Path(new.services["api"].root))
         require(loaded == {item.label for item in new.services.values() if item.enabled}
                 and all(disabled.get(item.label, False) is not item.enabled for item in new.services.values()),
                 "TICK_COHORT_FINAL_REGISTRATION_UNPROVEN")
         self.verify_alert_retired(plan)
+        self._verify_replaced_definitions_absent(plan)
         return {"calendar_registration_only": True, "identity": "matched"}
 
     def halt_unknown(self, plan):
@@ -884,7 +994,7 @@ class TickCohortHost(RecoveryHost):
         if self.bindings() != new:
             return
         failed = []
-        for name in ("market-feed", *CONSUMERS):
+        for name in ("market-feed", *_cohort_consumers(new)):
             if (name == "reference-worker" and "parked_drain" in plan["installed"][name]
                     and not os.path.lexists(self.attempt / f"start-{name}.json")):
                 continue
@@ -1068,7 +1178,7 @@ def resume(host, plan):
                 } and not host.definition_absent(item), "TICK_COHORT_DRAIN_READBACK_REQUIRED")
                 cancel_drain(name, request_id=control["request_id"], runtime_dir=host.directory)
         try:
-            for name in CONSUMERS:
+            for name in _cohort_consumers(new):
                 release_parked(name)
             host.start_consumers(plan)
             host.consumers_ready(plan, None)
@@ -1096,26 +1206,40 @@ def main(argv=None):
     make.add_argument("--tag", required=True)
     make.add_argument("--commit", required=True)
     make.add_argument("--retire-alert", action="store_true")
+    make.add_argument("--after-archive", action="store_true",
+                      help="Use verified archive cleanup between two trading days on the same Redis.")
     make.add_argument("--cold-cutover", action="store_true",
                       help="Replace the exact installed Runtime after all old owners exit.")
     for mode in ("apply", "read", "resume", "restore"):
         sub.add_parser(mode).add_argument("--plan", type=Path, required=True)
     args = parser.parse_args(argv)
-    def host_for(cold):
+    def host_for(cold, *, after_archive=False, archived_commit=None):
         if cold:
             from app.runtime_cold_cutover import ColdCutoverHost
 
             return ColdCutoverHost()
+        if after_archive:
+            from app.runtime_tick_archive_window import ArchivedTickCohortHost
+
+            return ArchivedTickCohortHost(archived_commit=archived_commit)
         return TickCohortHost()
 
     try:
         if args.mode == "plan":
-            host = host_for(args.cold_cutover)
+            require(not args.after_archive or not (args.cold_cutover or args.retire_alert),
+                    "TICK_COHORT_ARCHIVE_PLAN_INVALID")
+            host = host_for(args.cold_cutover, after_archive=args.after_archive)
             out = freeze(host, candidate_root=args.candidate_root, tag=args.tag, commit=args.commit,
                          retire_alert=args.retire_alert or args.cold_cutover, cold_cutover=args.cold_cutover)
         else:
             _, plan = _resolution_source(args.plan)
-            host = host_for(plan.get("kind") == COLD_CUTOVER_KIND)
+            after_archive = "after_archive" in plan.get("window", {})
+            archived_commit = None
+            if after_archive:
+                old, _ = validate(plan, datetime.fromisoformat(plan["created_at"]), same_redis_tick=True)
+                archived_commit = old.services["after-market"].commit
+            host = host_for(plan.get("kind") == COLD_CUTOVER_KIND, after_archive=after_archive,
+                            archived_commit=archived_commit)
             if args.mode == "apply":
                 out = apply_cohort(host, plan, same_redis_tick=True)
             elif args.mode == "resume":

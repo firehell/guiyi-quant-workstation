@@ -120,13 +120,25 @@ def test_index_admission_rechecks_archived_bytes_and_cursor_in_later_cohort(monk
         assert mapping == new and streams["source"][DAY.isoformat()] == sealed
 
 
-def test_admitted_history_can_read_sealed_predecessor_after_release_tree_retirement(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("current_instance", "current_config", "accepted"),
+    [
+        ("redis-proof", None, True),
+        ("restarted", "c" * 64, True),
+        ("restarted", "d" * 64, False),
+        ("restarted", None, False),
+    ],
+)
+def test_admitted_history_requires_anchored_formal_config_after_restart(
+    monkeypatch, tmp_path, current_instance, current_config, accepted,
+):
     products = tuple(f"old{index}" for index in range(57)) + ("ic", "im")
     next_day = date(2026, 12, 1)
     generation = 129
     frozen = {"tail": "1-0", "count": 1, "sha256": "a" * 64, "cursors": {}}
     streams = {kind: {DAY.isoformat(): frozen} for kind in ("source", "completed")}
-    plan = {"kind": cutover._KIND, "day": next_day.isoformat(), "new": {"services": {"market-feed": {
+    plan = {"kind": cutover._KIND, "day": next_day.isoformat(), "config_sha256": "c" * 64,
+            "new": {"services": {"market-feed": {
         "generation": generation, "root": str(tmp_path / "already-retired"),
     }}}, "authority": {"scope_change": cutover.INDEX_ADMISSION, "subscriptions": dict.fromkeys(products, "bound"),
                         "retained_tick": {"streams": streams, "redis_instance": "redis-proof"}}}
@@ -138,9 +150,13 @@ def test_admitted_history_can_read_sealed_predecessor_after_release_tree_retirem
         f = attempt / name
         f.touch(mode=0o600)
         f.write_text(json.dumps(value))
-    monkeypatch.setattr(cutover, "redis_instance", lambda _: "redis-proof")
+    monkeypatch.setattr(cutover, "redis_instance", lambda _: current_instance)
     monkeypatch.setattr(cutover, "ObservationStream", lambda *_, **__: SimpleNamespace(days=lambda: (DAY, next_day)))
-    assert cutover.admitted_history(None, tmp_path, next_day, products) == {
+    if not accepted:
+        with pytest.raises(CohortError, match="MARKET_SCOPE_CUTOVER_JOURNAL_UNPROVEN"):
+            cutover.admitted_history(None, tmp_path, next_day, products, runtime_config_sha256=current_config)
+        return
+    assert cutover.admitted_history(None, tmp_path, next_day, products, runtime_config_sha256=current_config) == {
         "source": {DAY: frozen}, "completed": {DAY: frozen},
     }
 

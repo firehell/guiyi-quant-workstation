@@ -159,6 +159,7 @@ def test_live_foreground_loop_starts_and_drains_history_worker():
         def stop(self):
             calls.append("stop")
     service = LiveMarketService.__new__(LiveMarketService)
+    service._recovery_worker = None
     service._sleep = lambda seconds: None
     service._history_preparation = Worker()
     service._discard_provider = lambda: calls.append("close quote")
@@ -548,6 +549,7 @@ def test_persisted_drain_does_not_launch_preparation_on_cold_start():
         def stop(self):
             calls.append("stop idle")
     service = LiveMarketService.__new__(LiveMarketService)
+    service._recovery_worker = None
     service._sleep = lambda _: None
     service._history_preparation = Preparation()
     service._discard_provider = lambda: calls.append("close quote")

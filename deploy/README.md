@@ -418,11 +418,16 @@ services/quant-api/.venv/bin/guiyi data update-plus-bundle --trading-day YYYY-MM
 
 ### 休市窗口整组发布
 
-现役 57 品种 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
+现役 Tick V2 在同一 Redis 上升级时，从已构建的候选发布树运行
 `install-local-services.sh --plan-tick-cohort --candidate-root <absolute-release-root> --tag <annotated-tag> --commit <peeled-commit>`。
-先按 lock 安装 API、Quant Core 与 Market Foundation 依赖。计划有效 15 分钟，包含五项常驻服务及盘后、晚到恢复、周审计和日志轮转。首页投影保持关闭，Paper 与柜台宿主沿用自身绑定。
+先按 lock 安装 API、Quant Core 与 Market Foundation 依赖。计划有效 15 分钟，覆盖已启用的常驻服务及盘后、晚到恢复、周审计和日志轮转。首页投影按现役启用状态随组交接，Paper 与柜台宿主沿用自身绑定。
 
 同一 Redis 的整组升级可在权威 Calendar/Session 认定的 `CLOSED` 或盘中休息 `BREAK` 执行。任一品种有活动 Session、仍处于末 Bar 60 秒确认宽限、距下一次开盘不超过 660 秒，或交易日身份不明，均停止切换。盘中休息和下一段 Session 必须属于 Redis 已登记的交易日；逐次重验既有订阅、Feed 排空和消费水位。历史冷停切换入口继续要求 `CLOSED`。
+收盘归档完成后，下一段 Session 属于新交易日时，同一 Redis 计划增加 `--after-archive`。
+入口要求上一交易日的正式归档和订阅清理已经通过 Canonical 读回，下一交易日全品种 Catalog 和 Session 已就绪且实时流尚未建立。
+Redis 曾重启时，现役正式绑定和涉及品种切换的原计划配置必须一致，留存源流、完成流和索引按已封存摘要逐项复验。
+切换沿用已有消费水位，并保留日历注册和在途准备记录。
+
 盘中重启 Feed 后，下一段 Session 的首根 1m 若缺少 Tick 端点证据，将保留为缺口，依赖该分钟的聚合桶同样不发布。通过既有晚到恢复与盘后归档核对缺口。
 
 旧牛哇历史 Reference 自动计算暂停。正式盘后归档与 Plus 增量仍按原生合同执行，已有 Reference 结果、确认和游标继续保留。

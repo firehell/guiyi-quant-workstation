@@ -826,3 +826,31 @@ def test_stopped_tick_plan_binds_installed_journal_proof(prepared):
     for invalid in (wrong_layout, wrong_revision, wrong_migration):
         with pytest.raises(CohortError, match="TICK_COHORT_SCHEMA_CHANGE_UNSUPPORTED"):
             validate(seal(invalid), at, same_redis_tick=True)
+
+
+@pytest.mark.parametrize("drift", [None, "file", "loaded"])
+def test_replaced_api_plist_must_match_protected_original_before_removal(monkeypatch, tmp_path, drift):
+    old = SimpleNamespace(service="api", label="old")
+    new = SimpleNamespace(service="api", label="new")
+    plan = {
+        "old": SimpleNamespace(services={"api": old}),
+        "new": SimpleNamespace(services={"api": new}),
+        "installed": {"api": {"plist_hex": b"original".hex()}},
+    }
+    old_path = tmp_path / "old.plist"
+    old_path.write_bytes(b"drift" if drift == "file" else b"original")
+    monkeypatch.setattr(tick, "registry", lambda value: value)
+    host = object.__new__(tick.TickCohortHost)
+    host.path = lambda _: old_path
+    host.definition_absent = lambda _: drift != "loaded"
+    host.bytes = lambda path: path.read_bytes()
+    if drift:
+        with pytest.raises(CohortError, match="TICK_COHORT_OLD_DEFINITION_DRIFT"):
+            host._retire_replaced_definitions(plan)
+        assert old_path.exists()
+        return
+    host._retire_replaced_definitions(plan)
+    host._verify_replaced_definitions_absent(plan)
+    old_path.write_bytes(b"original")
+    with pytest.raises(CohortError, match="TICK_COHORT_OLD_DEFINITION_PRESENT"):
+        host._verify_replaced_definitions_absent(plan)
