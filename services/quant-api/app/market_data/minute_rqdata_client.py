@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+from pathlib import Path
 import re
-from ssl import create_default_context
+from ssl import create_default_context, get_default_verify_paths
+import stat
+from sys import platform
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -16,6 +20,23 @@ from app.market_data.rqdata_adapter import RQDataClient
 _LOCKED_VERSION = "3.5.6.1"
 _LOGGER = logging.getLogger(__name__)
 _MINUTE_CHANNEL = re.compile(r'bar_[A-Z]{1,3}[0-9]{3,4}')
+_MACOS_CA_BUNDLE = Path("/etc/ssl/cert.pem")
+
+
+def _verified_tls_context():
+    context = create_default_context()
+    if context.cert_store_stats()["x509_ca"] or get_default_verify_paths().capath:
+        return context
+    if platform == "darwin" and not os.environ.keys() & {"SSL_CERT_FILE", "SSL_CERT_DIR"}:
+        try:
+            info = _MACOS_CA_BUNDLE.stat()
+            if info.st_uid == 0 and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022:
+                context.load_verify_locations(cafile=str(_MACOS_CA_BUNDLE))
+        except OSError:
+            raise ValueError("MINUTE_RQDATA_CA_TRUST_UNAVAILABLE") from None
+    if not context.cert_store_stats()["x509_ca"]:
+        raise ValueError("MINUTE_RQDATA_CA_TRUST_UNAVAILABLE")
+    return context
 
 
 class _ObservedConnection:
@@ -90,7 +111,7 @@ def create_minute_client(provider: RQDataClient):
                 if url.scheme != 'wss' or not url.hostname or url.username or url.password:
                     raise ValueError('MINUTE_RQDATA_TRANSPORT_INVALID')
                 connection = connect(
-                    self._ws_server_uri, proxy=self._proxy_url, ssl=create_default_context(),
+                    self._ws_server_uri, proxy=self._proxy_url, ssl=_verified_tls_context(),
                     open_timeout=5, close_timeout=2,
                 )
                 connection.send(json.dumps(login_data).encode('utf-8'))
