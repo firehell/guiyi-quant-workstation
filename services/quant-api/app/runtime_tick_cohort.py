@@ -444,7 +444,10 @@ class TickCohortHost(RecoveryHost):
         require(self.tick_intent(plan) == plan["tick"], "TICK_COHORT_INTENT_CHANGED")
 
     def prewarm(self, plan):
+        from app.runtime_market_environment import verify_market_environments
+
         new = registry(plan["new"])
+        verify_market_environments(new.services.values())
         settings, _ = self.settings()
         expected = plan["tick"]["frontier"]
         self.deadline = monotonic() + 60
