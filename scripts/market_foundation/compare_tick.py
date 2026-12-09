@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import file_digest, sha256
 import json
 import os
@@ -21,6 +21,7 @@ from app.market_data.historical_data_manager import BarFetchRequest
 from app.market_data.live_market import _canonical_bar_from_raw_feed
 from app.market_data.market_data_service import MarketDataError, MarketDataService
 from app.market_data.rqdata_adapter import RQDataClient, RQDataMarketAdapter
+from app.market_data.session_clock import SHANGHAI
 from app.market_data.storage import CanonicalMonthlyStore
 from app.market_data.tick_market import TickMinuteBuilder, decode_rqdata_tick
 from app.private_settings import load_private_readonly_settings
@@ -100,6 +101,11 @@ def _read_capture(path, *, provider_history):
         diagnostics: Counter[str] = Counter()
         conflicts = {"tick": set(), "bar": set()}
         footer = None
+        in_feed = metadata.get("capture_source") == "existing_feed_transport"
+        previous_receive = None
+        if in_feed:
+            opened = datetime.fromisoformat(metadata["started_at"])
+            closed = datetime.fromisoformat(metadata["planned_end_at"])
         for line in source:
             item = json.loads(line)
             if footer is not None:
@@ -110,6 +116,13 @@ def _read_capture(path, *, provider_history):
                     raise ValueError("CAPTURE_END_INVALID")
                 continue
             payload = item["payload"]
+            if in_feed:
+                received = datetime.fromisoformat(item["received_at"])
+                if (not opened <= received < closed or previous_receive is not None and received < previous_receive
+                        or type(item["connection"]) is not int or item["connection"] < 1
+                        or payload.get("channel") != f"tick_{contract}"):
+                    raise ValueError("CAPTURE_FEED_RECORD_INVALID")
+                previous_receive = received
             if payload.get("order_book_id") != contract:
                 raise ValueError("CAPTURE_OWNER_MISMATCH")
             if payload["channel"] == f"bar_{contract}":
@@ -142,6 +155,19 @@ def _read_capture(path, *, provider_history):
                 if prior != bar:
                     diagnostics["tick_conflict"] += 1
                     conflicts["tick"].add(bar.bar_end)
+        if in_feed:
+            if (footer is None or footer.get("reason") != "window_elapsed"
+                    or footer.get("counts") != {f"tick_{contract}": diagnostics["tick_input"]}
+                    or datetime.fromisoformat(footer["ended_at"]) < closed):
+                raise ValueError("CAPTURE_FEED_INCOMPLETE")
+            # The first minute can lack the cumulative baseline. The last
+            # endpoint needs a Tick beyond it and must be inside the window.
+            interior = {point for point in expected_intraday_ends(sessions, BarFrequency.M1)
+                        if opened + timedelta(minutes=1) < point < closed}
+            if (not interior or not interior <= tick_bars.keys()
+                    or len({point.astimezone(SHANGHAI).date() for point in interior}) != 2
+                    or conflicts["tick"] or not diagnostics["tick_input"]):
+                raise ValueError("CAPTURE_FEED_MIDNIGHT_UNPROVEN")
     return (symbol, contract, day, sessions), identity, tick_bars, direct_bars, diagnostics, conflicts, footer
 
 

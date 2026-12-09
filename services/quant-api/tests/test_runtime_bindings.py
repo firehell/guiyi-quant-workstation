@@ -338,3 +338,51 @@ def test_retired_alert_binding_is_readable_only_as_explicit_history(tmp_path):
     with pytest.raises(RuntimeBindingError, match="INVALID_BINDING_REGISTRY"):
         write_bindings(audited, home=tmp_path, expected_sha256=None)
     assert not registry_path(tmp_path).exists()
+
+
+def test_market_writer_plan_ignores_unmoved_consumer_private_tree_but_keeps_shared_gates(tmp_path, monkeypatch):
+    from app import runtime_bindings
+
+    writer, live, consumer, candidate = (tmp_path / name for name in ("writer", "live", "consumer", "candidate"))
+    for root in (writer, live, consumer, candidate):
+        root.mkdir()
+    contracts = binding(writer).contracts
+    registry = BindingRegistry(1, {
+        "market-feed": binding(writer, "market-feed"),
+        "live": binding(live, "live"),
+        "api": binding(consumer, "api"),
+    })
+    identity = runtime_bindings.MARKET_IDENTITY_PATH
+    feed = "services/quant-api/app/market_data/tick_rqdata_client.py"
+    writer_files = {identity: "market", feed: "old"}
+    consumer_files = {**writer_files, "scripts/consumer-only-proof.py": "new"}
+    candidate_files = {**writer_files, feed: "new",
+                       "services/quant-api/app/market_data/feed_tick_capture.py": "new"}
+    live_files = dict(writer_files)
+    trees = {writer: writer_files, live: live_files, consumer: consumer_files, candidate: candidate_files}
+    digests = {root: dict(contracts) for root in trees}
+    monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
+    monkeypatch.setattr(runtime_bindings, "_tracked", trees.__getitem__)
+    monkeypatch.setattr(runtime_bindings, "contract_fingerprints", digests.__getitem__)
+
+    def plan():
+        return runtime_bindings.build_release_plan(
+            registry, candidate_root=candidate, tag="market-foundation/v0.2.11", commit="b" * 40,
+        )
+
+    assert plan()["status"] == "ready"
+    assert plan()["affected_services"] == ["market-feed"]
+    digests[candidate]["launcher"] = "c" * 64
+    assert plan()["status"] == "blocked"
+    assert "MIXED_CONTRACT_INCOMPATIBLE" in {reason["code"] for reason in plan()["blocked"]}
+    digests[candidate]["launcher"] = contracts["launcher"]
+    candidate_files["scripts/unknown-writer-dependency.py"] = "new"
+    assert plan()["status"] == "blocked"
+    assert "MARKET_RELEASE_SHARED_CHANGE" in {reason["code"] for reason in plan()["blocked"]}
+
+    candidate_files.pop("scripts/unknown-writer-dependency.py")
+    live_files["scripts/unknown-live-dependency.py"] = "old live only"
+    assert plan()["affected_services"] == ["market-feed"]
+    assert plan()["blocked"] == [{
+        "service": "live", "code": "MARKET_RELEASE_SHARED_CHANGE", "paths": ["scripts/unknown-live-dependency.py"],
+    }]

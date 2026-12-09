@@ -399,6 +399,7 @@ MARKET_IDENTITY_PATH = "services/quant-api/app/market_release_identity.py"
 MARKET_PRIVATE_OWNERS = {
     "services/quant-api/app/market_data/feed_buffer.py": "market-feed",
     "services/quant-api/app/market_data/tick_rqdata_client.py": "market-feed",
+    "services/quant-api/app/market_data/feed_tick_capture.py": "market-feed",
     "services/quant-api/app/market_data/completed_worker_policy.py": "live",
     "services/quant-api/app/market_data/archive_worker_policy.py": "after-market",
     "services/quant-api/app/market_data/late_worker_policy.py": "late-provider-recovery",
@@ -447,12 +448,17 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
         previous = _tracked(Path(old.root))
         old_market_version = market_release_version(old.tag)
         if market_version is not None:
-            private, incompatible = _market_release_changes(name, previous, candidate_files)
             if old.enabled and MARKET_IDENTITY_PATH not in previous:
                 reasons.append({"service": name, "code": "MARKET_RELEASE_BINDING_UPGRADE_REQUIRED"})
-            if old.enabled and incompatible:
+            if name not in MARKET_SERVICES or not old.enabled:
+                continue
+            # A consumer keeps its installed tree. Its shared fingerprints
+            # are still checked below. Every enabled Market tree is compared,
+            # including writers with no private change.
+            private, incompatible = _market_release_changes(name, previous, candidate_files)
+            if incompatible:
                 reasons.append({"service": name, "code": "MARKET_RELEASE_SHARED_CHANGE", "paths": incompatible})
-            if name not in MARKET_SERVICES or not old.enabled or not private:
+            if not private:
                 continue
             if old_market_version is not None and market_version <= old_market_version:
                 reasons.append({"service": name, "code": "MARKET_RELEASE_FORWARD_VERSION_REQUIRED"})

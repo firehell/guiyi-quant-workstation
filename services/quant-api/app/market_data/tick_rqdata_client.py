@@ -11,6 +11,7 @@ from uuid import uuid4
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
+from app.market_data.feed_tick_capture import open_feed_capture
 from app.market_data.rqdata_adapter import RQDataClient
 
 _LOCKED_VERSION = "3.5.6.1"
@@ -19,8 +20,9 @@ _TICK_CHANNEL = re.compile(r'tick_[A-Z]{1,3}[0-9]{3,4}')
 
 
 class _ObservedConnection:
-    def __init__(self, socket, *, client_id: str, generation: int):
+    def __init__(self, socket, *, client_id: str, generation: int, capture=None):
         self._socket = socket
+        self._capture = capture
         self.tick_transport_generation = generation
         self._fields = {'client_id': client_id, 'connection_generation': generation}
         self._receive_failed = False
@@ -43,6 +45,13 @@ class _ObservedConnection:
         marker = b'subscribe_reply' if isinstance(raw, bytes) else 'subscribe_reply'
         if isinstance(raw, (bytes, str)) and marker in raw:
             self._record_subscription_reply(raw)
+        if self._capture is not None:
+            try:
+                self._capture.offer(raw, client_id=self._fields['client_id'],
+                                    generation=self.tick_transport_generation)
+            except Exception:  # Evidence failure must never become a transport failure.
+                self._capture.invalidate()
+                self._capture = None
         return raw
 
     def _record_subscription_reply(self, raw):
@@ -67,6 +76,7 @@ def create_tick_client(provider: RQDataClient):
     if provider.client_version != _LOCKED_VERSION:
         raise ValueError("TICK_RQDATA_VERSION_UNPROVED")
     client_class = provider.api.LiveMarketDataClient
+    capture = open_feed_capture()
 
     class VerifiedConnection(client_class):
         # The pinned SDK retries certificate errors without verification.
@@ -106,7 +116,7 @@ def create_tick_client(provider: RQDataClient):
                 raise
             self._tick_generation += 1
             self._client = _ObservedConnection(connection, client_id=self.tick_client_id,
-                                               generation=self._tick_generation)
+                                               generation=self._tick_generation, capture=capture)
             self._info = response
             _LOGGER.info('TICK_TRANSPORT_RECONNECTED' if reconnect else 'TICK_TRANSPORT_CONNECTED',
                          extra={'diagnostic_fields': {**fields, 'connection_generation': self._tick_generation}})
