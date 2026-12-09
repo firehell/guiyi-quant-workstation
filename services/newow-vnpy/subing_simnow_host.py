@@ -474,9 +474,14 @@ def main():
     parser.add_argument("--expected-balance", type=Decimal)
     parser.add_argument("--account-config", type=Path)
     parser.add_argument("--workdir", type=Path)
-    parser.add_argument(
+    continuation = parser.add_mutually_exclusive_group()
+    continuation.add_argument(
         "--adopt-empty-run-from",
         help="original code digest for the existing SimNow ledger before its first order",
+    )
+    continuation.add_argument(
+        "--resume-flat-run-from",
+        help="last execution code digest of the existing flat SimNow ledger with no orders",
     )
     parser.add_argument(
         "--facts-registry",
@@ -490,8 +495,8 @@ def main():
         help="read-only pre-open watch, then start only with complete input",
     )
     args = parser.parse_args()
-    if args.adopt_empty_run_from and not args.run:
-        parser.error("--adopt-empty-run-from requires --run")
+    if (args.adopt_empty_run_from or args.resume_flat_run_from) and not args.run:
+        parser.error("ledger continuation requires --run")
     if not args.market_check and (
         args.expected_balance is None
         or not args.expected_balance.is_finite()
@@ -583,7 +588,12 @@ def main():
             ) as ledger,
         ):
             pilot = (
-                Pilot(ledger, identity, adopt_empty_from=args.adopt_empty_run_from)
+                Pilot(
+                    ledger,
+                    identity,
+                    adopt_empty_from=args.adopt_empty_run_from,
+                    resume_flat_from=args.resume_flat_run_from,
+                )
                 if args.run
                 else None
             )

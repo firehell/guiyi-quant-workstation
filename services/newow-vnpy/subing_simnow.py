@@ -197,7 +197,9 @@ def reconcile(sample, action, rejected):
     order = next(
         (row for row in sample["orders"] if row["id"] == action["native_id"]), None
     )
-    fills = [fill for fill in sample["fills"] if fill["order_id"] == action["native_id"]]
+    fills = [
+        fill for fill in sample["fills"] if fill["order_id"] == action["native_id"]
+    ]
     if order is None:
         if fills and action["native_id"] in rejected:
             raise PilotError("SUBING_SIMNOW_FILL_CONFLICT")
@@ -259,10 +261,13 @@ def reconcile(sample, action, rejected):
 
 
 class Pilot:
-    def __init__(self, ledger, identity, *, adopt_empty_from=None):
+    def __init__(
+        self, ledger, identity, *, adopt_empty_from=None, resume_flat_from=None
+    ):
         self.ledger = ledger
         self.identity = identity
         self.target_identity = identity
+        self.resume_flat_from = resume_flat_from
         self.baseline = self.model = self.claim = self.latest = self.finished_day = (
             self.halt
         ) = None
@@ -285,10 +290,28 @@ class Pilot:
             if kind == "baseline" and self.baseline is None:
                 self.identity = payload["identity"]
             self._apply(kind, payload)
-        if self.identity != identity and (
+        if resume_flat_from is not None:
+            if self.identity.get(
+                "code"
+            ) != resume_flat_from or not self.can_resume_flat(identity):
+                raise PilotError("SIMNOW_SHARED_FLAT_RESUME_UNPROVEN")
+        elif self.identity != identity and (
             self.identity["code"] != adopt_empty_from or not self.can_adopt(identity)
         ):
             raise PilotError("SUBING_SIMNOW_RUN_IDENTITY_CHANGED")
+
+    def can_resume_flat(self, identity):
+        return (
+            self.baseline is not None
+            and self.identity.get("execution_profile") == EXECUTION_PROFILE
+            and {**self.identity, "code": identity["code"]} == identity
+            and self.claim is None
+            and not self.known_orders
+            and not self.known_fills
+            and self.position_owner is None
+            and self.position_quantity == 0
+            and self.halt is None
+        )
 
     def can_adopt(self, identity):
         previous = self.identity
@@ -334,6 +357,34 @@ class Pilot:
                 self.day_equity[day] = D(sample["account"]["equity"])
             self.identity = payload["identity"]
             self.activation_after = datetime.fromisoformat(sample["observed_at"])
+        elif kind == "flat_resume":
+            sample = payload["sample"]
+            day = sample["trading_day"]
+            resumed_at = datetime.fromisoformat(sample["observed_at"])
+            last_bar = (
+                datetime.fromisoformat(self.latest["technical"]["at"])
+                if self.latest
+                else self.activation_after
+            )
+            if (
+                payload["previous_code"] != self.identity["code"]
+                or not self.can_resume_flat(payload["identity"])
+                or day < max(self.day_equity)
+                or day == self.finished_day
+                or not max(self.activation_after, last_bar) < resumed_at
+            ):
+                raise PilotError("SIMNOW_SHARED_FLAT_RESUME_UNPROVEN")
+            verify_baseline(sample, day, D(self.identity["balance"]))
+            if any(D(sample["account"][key]) for key in ("deposits", "withdrawals")):
+                raise PilotError("SUBING_SIMNOW_EXTERNAL_FUNDS_CHANGED")
+            self.identity = payload["identity"]
+            self.activation_after = resumed_at
+            self.day_equity[day] = D(sample["account"]["equity"])
+            self.model = self.latest = self.knowledge_floor = None
+            self.htdy_side = self.htdy_target = self.htdy_signal = None
+            self.htdy_attempt_bar = self.htdy_exit_signal = None
+            self.bars, self.schedule, self.structures = {}, {}, {}
+            self.volume = self.volume_day = None
         elif kind == "instrument_volume":
             if payload["day"] not in self.day_equity:
                 raise PilotError("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
@@ -493,6 +544,30 @@ class Pilot:
     def start(self, sample):
         if self.halt:
             raise PilotError(self.halt)
+        if self.resume_flat_from is not None:
+            samples = list(self.ledger.samples())
+            day = sample["trading_day"]
+            if (
+                len(samples) < 2
+                or samples[-1] != sample
+                or samples[-2]["trading_day"] != day
+            ):
+                raise PilotError("SIMNOW_SHARED_FLAT_RESUME_UNPROVEN")
+            for prior in samples:
+                verify_baseline(
+                    prior, prior["trading_day"], D(self.identity["balance"])
+                )
+            self.record(
+                "flat_resume",
+                {
+                    "previous_code": self.resume_flat_from,
+                    "identity": self.target_identity,
+                    "sample": sample,
+                },
+                key=f"flat-resume:{sample['observed_at']}",
+            )
+            self.resume_flat_from = None
+            return
         if self.baseline is None:
             self.record(
                 "baseline",

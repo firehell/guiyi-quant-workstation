@@ -125,3 +125,8 @@ export PYTHONPATH="$PWD/services/newow-vnpy:$PWD/services/quant-api:$PWD/package
 下一交易日继续使用同一工作目录，先验证前一交易日已结束、同一实月仍为当前主力，并完成柜台对账。
 从旧版执行接续尚无策略观察或委托的账本，可传 `--adopt-empty-run-from` 指定旧版代码摘要。
 原账户、合约和基线身份须匹配，两轮新柜台快照须证实空仓、无委托成交且资金相符。接续记录追加到原账本，新信号从接续后开始处理。
+试点因行情中断且从未领取报单时，可用 `--resume-flat-run-from` 指定账本最后一次执行版本的代码摘要。
+两轮新柜台读回和原账本均须证明空仓、无委托成交，接续后重新计算策略状态，原观察和结算记录继续留存。
+
+`simnow_pilot_projection.py --writer-dsn-file /absolute/private/writer.dsn` 只读接续账本，把尚未发布的柜台快照追加到工作站模拟中心。
+正式工作站读库与写入角色经原生权限预检后才运行。单次同步保留停用状态。前台同步可加 `--follow` 随账本发布新快照。

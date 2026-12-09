@@ -612,6 +612,56 @@ def test_minimum_volume_uses_native_contract_limits_without_clamping():
         InstrumentVolume(0, 200)
 
 
+@pytest.mark.parametrize("unexpected_order", [False, True])
+def test_flat_resume_preserves_interrupted_run_and_requires_flat_evidence(
+    tmp_path, unexpected_order
+):
+    from subing_simnow import Pilot, VERSION
+
+    original = dict(
+        version=VERSION,
+        run_id="shared",
+        day=str(DAY),
+        contract="JM2701",
+        balance="100000",
+        code="a" * 64,
+        account_key="c" * 64,
+        execution_profile=EXECUTION_PROFILE,
+    )
+    updated = {**original, "code": "b" * 64}
+    day = str(DAY + timedelta(days=1))
+    first = sample(trading_day=day, observed_at=(NOW + timedelta(days=1)).isoformat())
+    first["account"].update(deposits="0", withdrawals="0")
+    later = {**first, "observed_at": (NOW + timedelta(days=1, seconds=2)).isoformat()}
+    if unexpected_order:
+        later["positions"] = [dict(quantity=1, frozen=0)]
+    with Ledger(
+        tmp_path / "shared.sqlite3", account_key=original["account_key"]
+    ) as ledger:
+        initial = Pilot(ledger, original)
+        initial.start(sample())
+        initial.bind_volume(DAY, InstrumentVolume(1, 1000))
+        ledger.publish(sample(), first, later)
+        pilot = Pilot(ledger, updated, resume_flat_from=original["code"])
+        if unexpected_order:
+            with pytest.raises(PilotError, match="SUBING_SIMNOW_BASELINE_UNPROVEN"):
+                pilot.start(later)
+            assert [kind for kind, _ in ledger.events()] == [
+                "baseline",
+                "instrument_volume",
+            ]
+            return
+        pilot.start(later)
+        assert pilot.activation_after == datetime.fromisoformat(later["observed_at"])
+        assert pilot.finished_day is None and pilot.day_equity[day] == Decimal("100000")
+        assert [kind for kind, _ in ledger.events()] == [
+            "baseline",
+            "instrument_volume",
+            "flat_resume",
+        ]
+        assert Pilot(ledger, updated).activation_after == pilot.activation_after
+
+
 def test_atomic_multi_lot_reconciliation_retains_every_native_fill():
     action = claim(quantity=4)
     order = dict(
