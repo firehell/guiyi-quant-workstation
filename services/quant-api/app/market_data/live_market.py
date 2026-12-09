@@ -23,17 +23,20 @@ from app.market_data.market_phase import MarketPhase, ProductMarketPhase
 _LIVE_TTL_SECONDS = 3 * 24 * 60 * 60
 _HEARTBEAT_TTL_SECONDS = 30
 LIVE_SESSION_END_ARRIVAL_GRACE = timedelta(seconds=60)
+_TICK_RECOVERY_CLOSE_WINDOW = timedelta(minutes=4)
 _PROVIDER_RETRY_DELAY = timedelta(seconds=10)
 _LIVE_BAR_FRESHNESS = timedelta(minutes=5)
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 LIVE_BAR_CHANNEL_PREFIX = "live:bar"
 LIVE_STATE_CHANNEL = "market:state"
+TICK_GAP_FILL_POLICY = "rqdata_tick_gap_fill_v1"
 
 
 @dataclass(frozen=True, slots=True)
 class LiveBarObservation:
     bar: CanonicalBar
     contract: str
+    recovery_policy: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,16 +355,19 @@ def _bar_observation_from_payload(
         raise ValueError("LIVE_BAR_PROVENANCE_INVALID")
     stored_contract = payload.get("contract")
     normalized_contract = normalize_contract_for_symbol(symbol, stored_contract)
+    recovery_policy = payload.get("recovery_policy")
     if (
         not isinstance(stored_contract, str)
         or normalized_contract is None
         or stored_contract != normalized_contract
         or normalized_contract != expected_contract
+        or ("recovery_policy" in payload and recovery_policy != TICK_GAP_FILL_POLICY)
     ):
         raise ValueError("LIVE_BAR_PROVENANCE_INVALID")
     return LiveBarObservation(
         bar=_bar_from_payload(raw),
         contract=normalized_contract,
+        recovery_policy=recovery_policy,
     )
 
 
@@ -615,6 +621,7 @@ class LiveMarketService:
         recovery_sessions: Callable[[str, date], tuple[SessionWindow, ...]] | None = None,
         coverage_sessions: Callable[[str, date], tuple[SessionWindow, ...]] | None = None,
         recovery_guard_factory: Callable[[str], ContextManager] | None = None,
+        tick_gap_fill: bool = False,
         prepare_trading_day: Callable[[datetime], str | None] | None = None,
         authoritative_dominants: bool = False,
         history_preparation=None,
@@ -653,6 +660,7 @@ class LiveMarketService:
         self.next_provider_retry_at: datetime | None = None
         self.rejections: list[str] = []
         self._recovery_sessions = recovery_sessions
+        self._tick_gap_fill = tick_gap_fill
         self._recovery_guard_factory = recovery_guard_factory
         self._recovery_guard_enabled = (
             recovery_fetch_factory is not None and recovery_guard_factory is not None
@@ -665,6 +673,7 @@ class LiveMarketService:
             self._recovery_worker = LiveRecoveryWorker(
                 store, recovery_fetch_factory, clock=self._clock,
                 guard_factory=self._recovery_commit_guard if recovery_guard_factory is not None else None,
+                tick_gap_fill=tick_gap_fill,
             )
 
     def _recovery_commit_guard(self, symbol: str) -> ContextManager:
@@ -808,15 +817,30 @@ class LiveMarketService:
             if symbol in pending_symbols:
                 continue
             phase = phases[symbol]
-            if phase.trading_day != self._trading_day or phase.phase not in (MarketPhase.TRADING, MarketPhase.BREAK):
+            day = self._trading_day
+            if day is None or symbol not in self._contracts:
                 continue
-            if phase.trading_day is None or symbol not in self._contracts:
+            active = phase.trading_day == day and phase.phase in (MarketPhase.TRADING, MarketPhase.BREAK)
+            if not active and not self._recent_tick_close(symbol, phase, now):
                 continue
             requests.append(LiveRecoveryRequest(
-                phase.trading_day, symbol, self._contracts[symbol],
-                tuple(self._contracts.items()), self._recovery_sessions(symbol, phase.trading_day), now,
+                day, symbol, self._contracts[symbol],
+                tuple(self._contracts.items()), self._recovery_sessions(symbol, day), now,
             ))
         self._recovery_worker.schedule(tuple(requests), now)
+
+    def _recent_tick_close(self, symbol: str, phase: ProductMarketPhase, now: datetime) -> bool:
+        day = self._trading_day
+        if (not self._tick_gap_fill or self._recovery_worker is None or day is None
+                or phase.phase is not MarketPhase.CLOSED
+                or (phase.trading_day is not None and phase.trading_day > day)):
+            return False
+        # CLOSED can carry the civil calendar date after a night session.
+        # Use only the frozen day and its known Session, never that civil date.
+        return any(
+            LIVE_FINALIZATION_DELAY <= now - window.end <= _TICK_RECOVERY_CLOSE_WINDOW
+            for window in self._known_sessions.get((symbol, day), ())
+        )
 
     def ingest(self, contract: str, bar: CanonicalBar, *, now: datetime) -> str | None:
         """保留最新未完成 payload；完成后不允许覆盖。"""

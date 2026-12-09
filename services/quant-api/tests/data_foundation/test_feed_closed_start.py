@@ -177,6 +177,26 @@ def test_tick_preopening_requires_same_frozen_authority_and_bounded_window(isola
     assert feed._current_day_opening_channels(opening - timedelta(seconds=30), phases) == set()
 
 
+def test_tick_feed_keeps_existing_subscription_through_same_day_break(isolated_redis):
+    day = _bar(1).trading_day
+    feed = build(isolated_redis, day, current_day=day)
+    feed._tick_source = True
+    feed._formal_tick_binding = "test-binding"
+    feed._trading_day = day
+    feed._contracts = {"rb": "RB2505", "jm": "JM2505"}
+    feed._channels = {"bar_RB2505", "bar_JM2505"}
+    feed.source_stream.initialize("live", day, cursor="0-0")
+    feed._store.set_subscriptions(day, feed._contracts)
+    now = _bar(1).bar_end
+    feed._phase_resolver = FakePhases({
+        "rb": ProductMarketPhase("rb", MarketPhase.BREAK, day, None, now + timedelta(minutes=15)),
+        "jm": ProductMarketPhase("jm", MarketPhase.CLOSED, day, None, now + timedelta(hours=8)),
+    })
+    assert feed._current_day_opening_channels(now, feed._phases(now)) == {"bar_RB2505"}
+    feed._store.set_subscriptions(day, {"rb": "RB2501", "jm": "JM2505"})
+    assert feed._current_day_opening_channels(now, feed._phases(now)) == set()
+
+
 @pytest.mark.parametrize("kind", ("stream", "identity", "cursor"))
 def test_orphan_target_partition_never_receives_new_authority(isolated_redis, kind):
     source, _, new = initialize_previous(isolated_redis)

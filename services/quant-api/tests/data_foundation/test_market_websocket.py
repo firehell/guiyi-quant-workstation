@@ -345,6 +345,42 @@ def test_market_websocket_recovers_same_connection_without_a_state_event(monkeyp
     assert messages[-1]["bar"]["bar_end"] == "2025-01-02T01:02:00Z"
 
 
+def test_market_websocket_resends_a_display_snapshot_when_an_older_gap_is_filled(monkeypatch):
+    state = _state()
+    recovered, later = _bar(2), _bar(3)
+    reads = []
+
+    class GapFillReadService:
+        def display_snapshot(self, identity, after, now):
+            reads.append(after)
+            filled = len(reads) > 1
+            bars = ((recovered, later) if filled else (later,))
+            return MarketDisplaySnapshot(
+                state, "realtime", state.trading_day, state.live_contract,
+                tuple(bar for bar in bars if after is None or bar.bar_end > after),
+                recovery_revision=1 if filled else None,
+            )
+
+    pubsub = RecoveringWithoutStatePubSub(later)
+    _mock_read_scope(monkeypatch, GapFillReadService())
+    monkeypatch.setattr("app.api.market_live._MARKET_DETAIL_REFRESH_SECONDS", 0)
+    monkeypatch.setattr("app.api.market_live.get_async_redis_connection", lambda: FakeAsyncRedis(pubsub))
+
+    with TestClient(app).websocket_connect(
+        "/api/v1/market/ws?series_kind=actual_dominant&symbol=j&frequency=1m"
+    ) as websocket:
+        messages = []
+        with pytest.raises(WebSocketDisconnect):
+            while True:
+                messages.append(websocket.receive_json())
+
+    assert reads[:3] == [None, later.bar_end, None]
+    assert [message["type"] for message in messages] == ["state", "snapshot", "snapshot"]
+    assert [bar["bar_end"] for bar in messages[-1]["bars"]] == [
+        "2025-01-02T01:02:00Z", "2025-01-02T01:03:00Z",
+    ]
+
+
 def test_market_websocket_periodic_refresh_resets_before_new_owner_bars(monkeypatch) -> None:
     """Catches a delayed old-owner watermark suppressing a new trading-day snapshot."""
     next_day = date(2025, 1, 3)

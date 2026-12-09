@@ -17,7 +17,8 @@ from app.market_data.aggregation import SessionWindow, aggregate_from_1m, bucket
 from app.market_data.domain import BarFrequency, CanonicalBar, normalize_contract_for_symbol
 from app.runtime_identity import runtime_heartbeat_identity
 from app.market_data.live_market import (
-    LiveMarketService, LiveProvider, ProviderRetirementPending, RedisLiveStore, _ProviderUnavailable, _bar_from_payload, _bar_payload, _compact_json,
+    TICK_GAP_FILL_POLICY, LiveMarketService, LiveProvider, ProviderRetirementPending, RedisLiveStore,
+    _ProviderUnavailable, _bar_from_payload, _bar_payload, _compact_json,
     _epoch_millis, live_bar_channel,
 )
 from app.market_data.completed_worker_policy import due_observations
@@ -728,21 +729,33 @@ class MarketFeedService(LiveMarketService):
     def _current_day_opening_channels(self, now, phases):
         if not self._tick_source or self._formal_tick_binding is None or self._trading_day is None:
             return set()
+        day = self._trading_day
+        # An already-owned channel can remain subscribed between two sessions
+        # of this trading day, without reopening a provider or changing rank1.
+        retained = {
+            f'bar_{contract}' for symbol, contract in self._contracts.items()
+            if phases[symbol].phase is MarketPhase.BREAK
+            and phases[symbol].trading_day == day
+            and phases[symbol].next_session_start is not None
+            and now < phases[symbol].next_session_start
+            and f'bar_{contract}' in self._channels
+        }
+        if retained and (self._registered_source_day() != day or self._store.subscriptions(day) != self._contracts):
+            return set()
         # The provider is shared. An early subscribe failure must not interrupt
         # another contract that is already receiving ticks.
         if any(phase.phase is MarketPhase.TRADING for phase in phases.values()):
-            return set()
+            return retained
         candidates = {symbol: phase.next_session_start for symbol, phase in phases.items()
                       if phase.phase in (MarketPhase.CLOSED, MarketPhase.BREAK)
                       and phase.next_session_start is not None
                       and timedelta(0) < phase.next_session_start - now <= _TICK_PREOPEN_LEAD}
         if not candidates:
-            return set()
-        day = self._trading_day
+            return retained
         if (self._registered_source_day() != day or self._store.subscriptions(day) != self._contracts
                 or _formal_rank1_conflict(self, day, self._contracts) is not None):
             return set()
-        channels = set()
+        channels = retained
         for symbol, start in candidates.items():
             opening = self._phase_resolver.resolve(symbol, start)
             if (symbol in self._contracts and opening.trading_day == day and opening.phase is MarketPhase.TRADING
@@ -979,7 +992,7 @@ class StreamLiveProvider:
 class DurableLiveMarketService(LiveMarketService):
     def __init__(self, *, source_provider: StreamLiveProvider, closed_cleanup_evidence=None,
                  formal_tick_binding: str | None = None, **kwargs: Any) -> None:
-        super().__init__(provider_factory=lambda: source_provider, **kwargs)
+        super().__init__(provider_factory=lambda: source_provider, tick_gap_fill=source_provider.require_tick, **kwargs)
         self.source_provider = source_provider
         self._formal_tick_binding = formal_tick_binding
         self._formal_preopen_day: date | None = None
@@ -1168,8 +1181,11 @@ class DurableLiveMarketService(LiveMarketService):
                     # Restarts in a quiet window have no TRADING phase to select
                     # a day. Restore only the already registered input identity,
                     # with the same Session and frozen-subscription authority.
-                    if trading_days != {registered_day} or any(
+                    if any(
                             p.phase is MarketPhase.BREAK and p.trading_day is None for p in phases.values()):
+                        raise ValueError('OBSERVATION_DAY_MISSING')
+                    day_mismatch = trading_days != {registered_day}
+                    if day_mismatch and not (self._tick_gap_fill and self._recovery_worker is not None):
                         raise ValueError('OBSERVATION_DAY_MISSING')
                     frozen = self._store.subscriptions(registered_day)
                     if frozen is None or set(frozen) != set(self._products):
@@ -1177,6 +1193,13 @@ class DurableLiveMarketService(LiveMarketService):
                     failure = self._restore_frozen_day(registered_day)
                     if failure:
                         return self._reject(failure)
+                    if day_mismatch and not any(
+                        phase.phase is MarketPhase.CLOSED
+                        and any(left.end <= now < right.start for left, right in zip(windows, windows[1:]))
+                        for symbol, phase in phases.items()
+                        if (windows := self._known_sessions.get((symbol, registered_day), ()))
+                    ):
+                        raise ValueError('OBSERVATION_DAY_MISSING')
                     self._available = True
                 failure = self._reconcile_prepared(now)
                 if failure:
@@ -1190,9 +1213,11 @@ class DurableLiveMarketService(LiveMarketService):
                     raise ValueError('OBSERVATION_SUBSCRIPTION_CONFLICT')
                 failure = self.ingest(contract, bar, now=event.raw_received_at or event.source_observed_at)
                 if failure == 'LIVE_BAR_FINALIZED':
-                    existing = self._store.bars_between(bar.trading_day, event.channel.split(':')[2],
-                        '1m', bar.bar_end, bar.bar_end)
-                    if existing != (bar,):
+                    symbol = event.channel.split(':')[2]
+                    existing = self._minute_at(symbol, contract, bar)
+                    if tuple(item.bar for item in existing) != (bar,) and not self._minute_already_gap_filled(
+                        symbol, contract, bar, existing,
+                    ):
                         raise ValueError('OBSERVATION_CONTENT_CONFLICT')
                 elif failure:
                     self._halted = failure
@@ -1213,6 +1238,31 @@ class DurableLiveMarketService(LiveMarketService):
             self._halted = code
             return self._reject(code)
 
+    def _minute_at(self, symbol, contract, bar):
+        return self._store.bar_observations(
+            bar.trading_day, symbol, BarFrequency.M1, bar.bar_end, bar.bar_end,
+            inclusive_after=True, expected_contract=contract,
+        )
+
+    def _minute_already_gap_filled(self, symbol, contract, bar, existing):
+        if (not self.source_provider.require_tick or len(existing) != 1
+                or existing[0].recovery_policy != TICK_GAP_FILL_POLICY
+                or existing[0].bar.trading_day != bar.trading_day
+                or existing[0].bar.bar_end != bar.bar_end):
+            return False
+        identity = completed_observation_id(bar.trading_day, contract, '1m', bar.bar_end)
+        if self.completed_stream.redis.hget(self.completed_stream.identity_key(bar.trading_day), identity) is not None:
+            return False
+        state = self._store.recovery_state(bar.trading_day, symbol, contract)
+        if state is None or state.recovered_through < bar.bar_end:
+            raise ValueError('OBSERVATION_CONTENT_CONFLICT')
+        if existing[0].bar != bar:
+            _LOGGER.info('LIVE_RECOVERY_LATE_TICK_DIFFERENCE', extra={'diagnostic_fields': {
+                'symbol': symbol, 'contract': contract, 'trading_day': bar.trading_day.isoformat(),
+                'bar_end': bar.bar_end.isoformat(),
+            }})
+        return True
+
     def _flush_pending(self, now, phases, pending):
         source_events = self.source_provider.events
         due = due_observations(pending, source_events, now)
@@ -1220,7 +1270,15 @@ class DurableLiveMarketService(LiveMarketService):
             return ()
         plan = []
         try:
-            for (symbol, _), bar, window, contract in due:
+            natural = []
+            for item in due:
+                (symbol, _), bar, _, contract = item
+                if self.source_provider.require_tick:
+                    existing = self._minute_at(symbol, contract, bar)
+                    if self._minute_already_gap_filled(symbol, contract, bar, existing):
+                        continue
+                natural.append(item)
+            for (symbol, _), bar, window, contract in natural:
                 event = self.source_provider.events[(contract, bar.bar_end)]
                 plan.append((symbol, BarFrequency.M1, bar, contract, event))
                 for frequency in (BarFrequency.M5, BarFrequency.M15, BarFrequency.M30, BarFrequency.H1):
@@ -1231,7 +1289,7 @@ class DurableLiveMarketService(LiveMarketService):
                         bar.trading_day, symbol, '1m', bucket.start, bucket.end,
                         inclusive_after=False, expected_contract=contract)}
                     # Include completed facts in this atomic batch before deriving.
-                    existing.update({b.bar_end: b for (s, _), b, _, c in due
+                    existing.update({b.bar_end: b for (s, _), b, _, c in natural
                                      if s == symbol and c == contract and bucket.start < b.bar_end <= bucket.end})
                     ends = tuple(bucket.start + timedelta(minutes=m) for m in range(
                         1, int((bucket.end - bucket.start).total_seconds() // 60) + 1))
@@ -1255,7 +1313,7 @@ class DurableLiveMarketService(LiveMarketService):
                 self._coverage_dirty.add(key[0])
                 self._last_bar_at = max(self._last_bar_at or bar.bar_end, bar.bar_end)
             self._publish_heartbeat(now, phases or self._phases(now))
-            return tuple(item[1] for item in due)
+            return tuple(item[1] for item in natural)
         except Exception as exc:  # noqa: BLE001 - unknown commit requires readback, never automatic retry
             self._halted = str(exc) if isinstance(exc, ValueError) else 'OBSERVATION_COMMIT_UNKNOWN'
             self._last_flush_failed = True
@@ -1288,8 +1346,16 @@ class DurableLiveMarketService(LiveMarketService):
             score = _epoch_millis(bar.bar_end)
             serialized_payload = _compact_json(payload)
             existing_bars = stream.redis.zrangebyscore(key, score, score)
+            gap_filled = False
             if existing_bars:
-                if len(existing_bars) != 1 or not _equivalent_bar_payload(json.loads(existing_bars[0]), payload):
+                if len(existing_bars) != 1:
+                    raise ValueError('OBSERVATION_CONTENT_CONFLICT')
+                stored = json.loads(existing_bars[0])
+                if (source.require_tick and type(stored) is dict
+                        and stored.get('recovery_policy') == TICK_GAP_FILL_POLICY):
+                    stored.pop('recovery_policy')
+                    gap_filled = True
+                if not _equivalent_bar_payload(stored, payload):
                     raise ValueError('OBSERVATION_CONTENT_CONFLICT')
                 # The Lua transaction still requires this exact value: a later writer cannot bypass CAS.
                 serialized_payload = existing_bars[0]
@@ -1302,8 +1368,10 @@ class DurableLiveMarketService(LiveMarketService):
                 record = json.loads(existing)
                 prior = ObservationEnvelope.from_json(record['payload'])
                 original_confirmation = prior.confirmed_at
-            recovered = (source.require_tick and bool(existing_bars) and existing is None
-                         and self._store.recovery_state(bar.trading_day, symbol, contract) is not None)
+            recovered = gap_filled or (
+                source.require_tick and bool(existing_bars) and existing is None
+                and self._store.recovery_state(bar.trading_day, symbol, contract) is not None
+            )
             envelope = ObservationEnvelope(
                 identity, bar.trading_day, source_event.source_observed_at, channel, payload,
                 not recovered and source_event.timely_for_forward(bar.bar_end, original_confirmation),
