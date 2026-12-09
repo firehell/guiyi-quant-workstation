@@ -1,3 +1,5 @@
+from dataclasses import asdict, replace
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -299,3 +301,131 @@ def test_ready_hint_forces_fresh_readonly_readback_and_never_reapplies(tmp_path)
     restarted.request("rb", "RB2701", DAY, ("5m",))
     restarted.tick(NOW + timedelta(hours=2))
     assert calls == []
+
+
+@pytest.fixture
+def retained_preparation(tmp_path, monkeypatch):
+    from app.market_data import contract_preparation_retention as retention
+
+    service, _ = system(tmp_path, result={"status": "partial", "applied": 1})
+    service.tick(NOW)
+    state = service.snapshot()
+    item = demand()
+    record = state["requests"][item.key]
+    digest = retention.reservation_digest(record["identity"], "5m", record["units"]["5m"])
+    monkeypatch.setattr(retention, "RETAINED_BINDING_ID", "test")
+    monkeypatch.setattr(retention, "RETAINED_RESERVATIONS", frozenset({digest}))
+    return service, state
+
+
+def test_retained_unknown_survives_restart_hint_cutoff_and_budget_expiry(tmp_path, retained_preparation):
+    _, state = retained_preparation
+    initial = demand()
+    advanced = replace(initial, trading_day=DAY + timedelta(days=1), through=DAY,
+                       frequencies=("15m",), scope_fingerprint="changed-scope")
+    new_contract = replace(initial, product="au", contract="AU2702", trading_day=DAY + timedelta(days=3),
+                           through=DAY + timedelta(days=2), scope_fingerprint="separate")
+    restarted, calls = system(tmp_path, demands=[initial, advanced, new_contract])
+    assert restarted.request(initial.product, initial.contract, DAY, ("5m",))
+    assert restarted.tick(NOW + timedelta(days=4)) is None
+
+    after = restarted.snapshot()
+    assert after["requests"][initial.key] == state["requests"][initial.key]
+    assert after["requests"][advanced.key]["units"]["15m"]["status"] == "WAITING_DEPENDENCY"
+    assert calls == [("plan", "5m"), ("apply", "5m"), ("readback", "5m")]
+    assert after["budgets"][DAY.isoformat()] == state["budgets"][DAY.isoformat()]
+
+
+@pytest.mark.parametrize("drift", ["missing_file", "missing_unit", "status", "attempt", "history", "budget"])
+def test_retained_unknown_drift_stops_before_native_plan(tmp_path, retained_preparation, drift):
+    service, state = retained_preparation
+    unit = state["requests"][demand().key]["units"]["5m"]
+    if drift == "missing_file":
+        service.path.unlink()
+    else:
+        if drift == "missing_unit":
+            del state["requests"][demand().key]["units"]["5m"]
+        elif drift == "status":
+            unit["status"] = "READY"
+        elif drift == "attempt":
+            unit["plan_sha256"] = "b" * 64
+        elif drift == "history":
+            unit["history"] = []
+        else:
+            unit["reserved_bars"] = 0
+        service._write(state)
+    restarted, calls = system(tmp_path)
+    assert restarted.tick(NOW + timedelta(days=4)) == "CONTRACT_PREPARATION_STATE_INVALID"
+    assert calls == []
+
+
+def test_live_handoff_accepts_only_retained_unknowns_and_candidate_code(retained_preparation):
+    from app.core.env import PROJECT_ROOT
+    from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+
+    service, state = retained_preparation
+    original = service.path.read_bytes()
+    assert len(preparation_handoff_digest(service.path, candidate_root=PROJECT_ROOT)) == 64
+    assert service.path.read_bytes() == original
+    with pytest.raises(ValueError, match="CONTRACT_PREPARATION_RETENTION_UNPROVEN"):
+        preparation_handoff_digest(service.path, candidate_root=service.path.parent)
+    extra = demand(("1d",))
+    state["requests"][extra.key] = {
+        "identity": json.loads(json.dumps(asdict(extra), default=str)),
+        "units": {"1d": {"status": "READBACK_REQUIRED", "attempts": 1}}
+    }
+    service._write(state)
+    with pytest.raises(ValueError, match="CONTRACT_PREPARATION_READBACK_REQUIRED"):
+        preparation_handoff_digest(service.path, candidate_root=PROJECT_ROOT)
+    for status in ("INFLIGHT", "WAITING_SOURCE", "WAITING_LEASE"):
+        state["requests"][extra.key]["units"]["1d"]["status"] = status
+        service._write(state)
+        with pytest.raises(ValueError, match="CONTRACT_PREPARATION_READBACK_REQUIRED"):
+            preparation_handoff_digest(service.path, candidate_root=PROJECT_ROOT)
+
+
+def test_handoff_rejects_missing_reviewed_ledger_even_before_target_starts(tmp_path, retained_preparation):
+    from app.core.env import PROJECT_ROOT
+    from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+
+    service, _ = retained_preparation
+    service.path.unlink()
+    with pytest.raises(ValueError, match="CONTRACT_PREPARATION_RETENTION_UNPROVEN"):
+        preparation_handoff_digest(service.path, candidate_root=PROJECT_ROOT, expected_binding_id="test")
+
+
+def test_reviewed_ledger_binding_survives_only_exact_formal_scope_extension(tmp_path, monkeypatch):
+    from sqlalchemy.engine import make_url
+
+    from app.market_data import contract_preparation_retention as retention
+    from app.market_data.contract_preparation_runtime import preparation_binding_id
+
+    database = make_url("postgresql+psycopg://market@127.0.0.1:5545/guiyi_test")
+    root = tmp_path / "canonical"
+    old_scope = ("rb", "pg")
+    new_scope = (*old_scope, "ic", "im")
+    previous = preparation_binding_id(database, root, old_scope, formal_tick=True)
+    monkeypatch.setattr(retention, "RETAINED_BINDING_ID", previous)
+    assert preparation_binding_id(database, root, new_scope, formal_tick=True) == previous
+    assert preparation_binding_id(database, root, (*new_scope, "jm"), formal_tick=True) != previous
+    assert preparation_binding_id(database, tmp_path / "other", new_scope, formal_tick=True) != previous
+    assert preparation_binding_id(database, root, new_scope, formal_tick=False) != previous
+
+
+def test_explicit_formal_handoff_rejects_missing_config_and_ledger(tmp_path, monkeypatch):
+    from app.core.env import PROJECT_ROOT
+    from app.market_data import contract_preparation_runtime as runtime
+
+    monkeypatch.setattr(runtime, "contract_preparation_state_path", lambda: tmp_path / "state.json")
+    with pytest.raises(ValueError, match="CONTRACT_PREPARATION_HANDOFF_UNPROVEN"):
+        runtime.verify_live_preparation_handoff(PROJECT_ROOT, formal_tick=True)
+    assert runtime.verify_live_preparation_handoff(PROJECT_ROOT) is None
+
+
+def test_formal_handoff_cannot_adopt_another_ledger(tmp_path):
+    from app.market_data.contract_preparation_runtime import preparation_handoff_digest
+
+    service, _ = system(tmp_path)
+    service.tick(NOW)
+    with pytest.raises(ValueError, match="CONTRACT_PREPARATION_RETENTION_UNPROVEN"):
+        preparation_handoff_digest(service.path, expected_binding_id="a different formal binding", require_state=True)

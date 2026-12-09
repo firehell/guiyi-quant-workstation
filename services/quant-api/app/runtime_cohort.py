@@ -315,6 +315,20 @@ def freeze_cohort(
     return result
 
 
+def _valid_tick_archive_window(window, transition):
+    day = window.get("day")
+    next_day = transition.get("next_trading_day")
+    try:
+        first = date.fromisoformat(day)
+        second = date.fromisoformat(next_day)
+    except (TypeError, ValueError):
+        return False
+    return day == first.isoformat() and next_day == second.isoformat() and second > first and all(
+        isinstance(transition.get(key), str) and re.fullmatch(r"[0-9a-f]{64}", transition[key])
+        for key in ("next_catalog_sha256", "next_session_sha256")
+    )
+
+
 def validate(
     plan, now, *, historical=False, history_directory=None, history_verifier=None,
     allow_market_source=False, same_redis_tick=False,
@@ -361,12 +375,26 @@ def validate(
         require(valid_topology, "COHORT_SERVICE_SET_INVALID")
         if same_redis_tick:
             require(
-                complete_service_set(new_names) and not new.services["home-projection"].enabled
+                complete_service_set(new_names) and "home-projection" in new_names
+                and (not retire_alert or not new.services["home-projection"].enabled)
                 and all(new.services[k].enabled for k in REQUIRED_SERVICES)
                 and isinstance(plan.get("tick"), dict)
                 and not {"reference_receiving_handover", "market_source_handover"} & plan.keys()
                 and (not retire_alert or "schema_compatibility" not in plan),
                 "TICK_COHORT_PLAN_INVALID",
+            )
+        window = plan["window"]
+        if "after_archive" in window:
+            transition = window["after_archive"]
+            require(
+                same_redis_tick and not retire_alert
+                and type(transition) is dict
+                and set(transition) == {"next_trading_day", "next_catalog_sha256", "next_session_sha256"}
+                and _valid_tick_archive_window(window, transition)
+                and isinstance(plan["tick"].get("frontier"), dict)
+                and isinstance(plan["tick"]["frontier"].get("journals"), dict)
+                and isinstance(plan["tick"]["frontier"]["journals"].get("after_archive"), dict),
+                "TICK_COHORT_ARCHIVE_PLAN_INVALID",
             )
         require(plan["downtime_seconds"] == 600, "COHORT_BUDGET_INVALID")
         require(

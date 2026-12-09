@@ -19,6 +19,8 @@ import re
 import stat
 from time import monotonic as system_monotonic
 
+from app.market_data import contract_preparation_retention as retention
+
 VERSION = "contract_preparation_v1"
 FREQUENCIES = ("1m", "5m", "15m", "30m", "60m", "1d", "1w")
 RETRYABLE = {"RQDATA_NOT_READY", "NEXT_TRADING_SESSION_NOT_READY"}
@@ -183,6 +185,8 @@ class ContractPreparation:
 
     def snapshot(self):
         if not self.path.exists():
+            if self.binding_id == retention.RETAINED_BINDING_ID:
+                raise ValueError("CONTRACT_PREPARATION_STATE_INVALID")
             return self._empty()
         try:
             fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -190,7 +194,7 @@ class ContractPreparation:
                 info = os.fstat(file.fileno())
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 16_000_000:
                     raise ValueError
-                value = json.loads(file.read(16_000_001))
+                value = json.loads(file.read(16_000_001), object_pairs_hook=retention.unique_json_fields)
             if (set(value) != {"version", "binding_id", "requests", "budgets", "archives"}
                     or value["version"] != VERSION or value["binding_id"] != self.binding_id
                     or not isinstance(value["requests"], dict) or len(value["requests"]) > 4096
@@ -215,6 +219,7 @@ class ContractPreparation:
                 for cost in (budget, *budget["contracts"].values()):
                     if any(type(cost[key]) is not int or cost[key] < 0 for key in ("requests", "bars")):
                         raise ValueError
+            retention.retained_reservations(value)
             for scope_key, proof in value["archives"].items():
                 self._read_archive(scope_key, proof)
             return value
@@ -301,7 +306,14 @@ class ContractPreparation:
         # Current/future reservations never disappear. Historical authority cannot
         # rediscover an old trading day, so completed old daily ledgers may expire.
         threshold = (now.date() - timedelta(days=2)).isoformat()
-        state["budgets"] = {day: budget for day, budget in state["budgets"].items() if day >= threshold}
+        retained = [state["requests"][key]["identity"]
+                    for key, _frequency in retention.retained_reservations(state)]
+        retained_days = {identity["trading_day"] for identity in retained}
+        retained_contracts = {_digest(tuple(identity[field] for field in ("product", "contract", "listed_date", "expired_date")))
+                              for identity in retained}
+        state["budgets"] = {day: budget for day, budget in state["budgets"].items()
+                            if day >= threshold or day in retained_days
+                            or retained_contracts.intersection(budget["contracts"])}
         self._write(state)
 
     def _write(self, value):
