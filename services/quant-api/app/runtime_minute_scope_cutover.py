@@ -1,0 +1,348 @@
+"""Cold start the 44-product release over an intact, archived formal minute source."""
+
+from contextlib import nullcontext
+from dataclasses import replace
+from datetime import date, datetime
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from time import monotonic, sleep
+from urllib.request import urlopen
+
+from app.market_data.day_preparation import catalog_day_fingerprint, catalog_day_ready
+from app.market_data.live_market import RedisLiveStore
+from app.market_data.market_data_service import MarketDataError
+from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
+from app.market_data.market_archive import current_retained_receipt, formal_archive_root, verified_retained_cleanup
+from app.market_data.market_foundation_scope import formal_minute_initial_day, require_formal_minute_binding
+from app.market_data.observation_stream import ObservationStream
+from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, predecessor_51_market_scope
+from app.runtime_bindings import BindingRegistry
+from app.market_release_identity import MARKET_SERVICES
+from app.runtime_cohort import CALENDARS, continuous_services, registry, require
+from app.runtime_deployment import (
+    _backtest_path_fingerprint, _formal_backtest_path, _quiet_backtest_port, owner_process_matches,
+)
+from app.runtime_handover import _read, _write, owner_lock_available, read_service_state, request_drain
+from app.runtime_identity import launchd_environments, read_launchd_service
+from app.runtime_market_cohort_host import _bound_operational_products, _redis
+from app.runtime_market_direct_start import MINUTE_RETIREMENT, MarketDirectStartHost, _target_bindings
+from app.runtime_market_source_handover import _consumers, redis_instance
+
+_JOURNAL = "MINUTE_RETIREMENT_JOURNAL_UNPROVEN"
+_SCOPE = "MINUTE_RETIREMENT_PREDECESSOR_UNPROVEN"
+_OWNER = "MINUTE_RETIREMENT_OWNER_UNPROVEN"
+
+
+def _proof(stream, day, consumers):
+    require(_consumers(stream) == consumers, _JOURNAL)
+    tail = stream.tail(day)
+    require(tail != "0-0" and all(
+        stream.registered_day(name) == day and stream.cursor(name, day) == tail for name in consumers
+    ), _JOURNAL)
+    keys = [stream.key(day), stream.identity_key(day),
+            *(stream.cursor_key(name, day) for name in consumers)]
+    payloads = [stream.redis.dump(key) for key in keys]
+    require(all(isinstance(value, bytes) for value in payloads)
+            and stream.redis.xlen(keys[0]) == stream.redis.hlen(keys[1])
+            and stream.tail(day) == tail
+            and all(stream.cursor(name, day) == tail for name in consumers), _JOURNAL)
+    return {"tail": tail, "keys": {key: sha256(value).hexdigest() for key, value in zip(keys, payloads, strict=True)}}
+
+
+def _target_empty(client, day):
+    source = ObservationStream(client, kind="source")
+    completed = ObservationStream(client, kind="completed")
+    require(not client.exists(RedisLiveStore._subscription_key(day), source.key(day), source.identity_key(day),
+                              source.cursor_key("live", day), completed.key(day), completed.identity_key(day)),
+            "MINUTE_RETIREMENT_TARGET_DAY_OCCUPIED")
+
+
+class RetainedMinuteStartHost(MarketDirectStartHost):
+    def __init__(self, *, plan=None):
+        super().__init__()
+        self.plan = plan
+
+    def may_relabel_predecessor(self, name):
+        return name in {"market-feed", "live"} or super().may_relabel_predecessor(name)
+
+    def retained_minute_bindings(self, previous, root, tag, commit, contracts, component):
+        self._archive_owner(previous)
+        new = _target_bindings(previous, root, tag, commit, contracts)
+        require({name: row.enabled for name, row in new.services.items()}
+                == {name: row.enabled for name, row in previous.services.items()}, _SCOPE)
+        market_tag, market_commit = component
+        market_root = root.parent.parent / f"release-{market_tag.replace('/', '-')}" / root.name
+        self.verify_release(market_root, market_tag, market_commit)
+        require(self.contracts(market_root) == contracts, "MINUTE_RETIREMENT_COMPONENT_DRIFT")
+        from app.runtime_market_environment import verify_market_environments
+
+        result = BindingRegistry(1, {
+            name: replace(binding, root=str(market_root), tag=market_tag, commit=market_commit)
+            if name in MARKET_SERVICES else binding for name, binding in new.services.items()
+        })
+        verify_market_environments(result.services.values())
+        return result
+
+    def _archive_owner(self, bindings):
+        require(bindings is not None and len(load_operational_products()) == 44
+                and _bound_operational_products(bindings) == predecessor_51_market_scope(load_operational_products()),
+                _SCOPE)
+        market = bindings.services["after-market"]
+        require(market.enabled and all(
+            bindings.services[name].enabled and
+            (bindings.services[name].root, bindings.services[name].tag, bindings.services[name].commit,
+             bindings.services[name].generation) == (market.root, market.tag, market.commit, market.generation)
+            for name in MARKET_SERVICES),
+            _SCOPE)
+        self.verify_release(Path(market.root), market.tag, market.commit)
+        return market.commit
+
+    def _retained(self, settings, day, archive_commit, *, target_day=None):
+        database, canonical = self._storage(settings)
+        archive_root = formal_archive_root()
+        products = predecessor_51_market_scope(load_operational_products())
+        with _redis(settings["REDIS_URL"]) as client:
+            binding = require_formal_minute_binding(client, database, canonical)
+            instance = redis_instance(client)
+            initial = formal_minute_initial_day(client)
+            require(initial is not None and initial <= day, _JOURNAL)
+            if target_day is not None:
+                _target_empty(client, target_day)
+            now = self.now()
+            receipt = current_retained_receipt(archive_root, now=now)
+            cleanup = verified_retained_cleanup(RedisLiveStore(client), archive_root, day=day, products=products, now=now)
+            require(receipt is not None and receipt.trading_day == day and set(receipt.revisions) == set(products)
+                    and cleanup is not None and cleanup["code_commit"] == archive_commit
+                    and cleanup["canonical_readback"] == receipt.revisions and cleanup["rank1_matches_snapshot"] is True,
+                    "MINUTE_RETIREMENT_ARCHIVE_UNPROVEN")
+            streams = {kind: _proof(ObservationStream(client, kind=kind), day, consumers)
+                       for kind, consumers in (("source", ("live",)), ("completed", ()))}
+            require(redis_instance(client) == instance, _JOURNAL)
+        return {"instance": instance, "binding": binding, "initial_day": initial.isoformat(),
+                "archive": receipt.identity, "archive_commit": archive_commit, "streams": streams}
+
+    def authority(self, settings, root, day):
+        try:
+            authority = super().authority(settings, root, day)
+        except MarketDataError as error:
+            if error.code != "MAIN_CONTRACT_MAP_MISSING":
+                raise
+            from app.runtime_cohort_errors import CohortError
+
+            raise CohortError("MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING") from None
+        with self._catalog_session(settings) as (session, _):
+            products = load_operational_products()
+            require(catalog_day_ready(session, products, day), "MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING")
+            authority["catalog_sha256"] = catalog_day_fingerprint(session, products, day)
+        if self.plan is None:
+            commit = self._archive_owner(self.bindings())
+        else:
+            commit = self.plan["authority"]["retained_minute"]["archive_commit"]
+        prior_day = date.fromisoformat(authority["prior_day"])
+        proof = self._retained(settings, prior_day, commit, target_day=day)
+        return {**authority, "scope_change": MINUTE_RETIREMENT, "retained_minute": proof}
+
+    def target_instance(self, settings, authority):
+        return authority["retained_minute"]["instance"]
+
+    def _check_retained(self, plan, settings):
+        authority = plan["authority"]
+        retained = authority["retained_minute"]
+        require(retained == self._retained(settings, date.fromisoformat(authority["prior_day"]),
+                                           retained["archive_commit"], target_day=date.fromisoformat(plan["day"])),
+                _JOURNAL)
+
+    def check_predecessor_quiescent(self, old, plan, settings, attempt):
+        require(self._archive_owner(old) == plan["authority"]["retained_minute"]["archive_commit"], _SCOPE)
+        self._check_retained(plan, settings)
+        api = old.services["api"]
+        self._backtest_path(api, read_service_state("api", runtime_dir=self.directory) or {})
+        for name in CALENDARS:
+            binding = old.services[name]
+            if plan["predecessor_installation"][name]["loaded"]:
+                output = read_launchd_service(binding.label, root=Path(binding.root))
+                require(output is not None, _OWNER)
+                self._assert_old_job_idle(binding, output)
+        for name in MARKET_SERVICES:
+            binding = old.services[name]
+            if plan["predecessor_installation"][name]["loaded"]:
+                output = read_launchd_service(binding.label, root=Path(binding.root))
+                require(output is not None and any(
+                    env.get("GUIYI_RUNTIME_ENV") == str(self.target_config)
+                    for env in launchd_environments(output)
+                ), _OWNER)
+        self._prove_feed_closed(old.services["market-feed"], settings)
+        self._prove_staged_warmup(registry(plan["new"]).services["api"], settings,
+                                  plan["authority"]["retained_minute"]["binding"], direct=True)
+
+    def _prove_feed_closed(self, feed, settings):
+        now = self.now()
+        previous = predecessor_51_market_scope(load_operational_products())
+        with self._catalog_session(settings) as (session, _):
+            resolver = MarketPhaseResolver(session)
+            require(all(resolver.resolve(product, now).phase is MarketPhase.CLOSED for product in previous),
+                    "MINUTE_RETIREMENT_PREDECESSOR_SESSION_OPEN")
+        window = {"mode": "closed_idle", "phases": {product: {"phase": "CLOSED"} for product in previous}}
+        deadline = monotonic() + 5
+        with _redis(settings["REDIS_URL"]) as client:
+            while monotonic() < deadline:
+                state = read_service_state("market-feed", runtime_dir=self.directory) or {}
+                if (state.get("generation") == feed.generation and owner_process_matches(state, feed)
+                        and self._feed_closed_healthy(feed, state, window, redis=client)):
+                    return
+                sleep(0.2)
+        require(False, "MINUTE_RETIREMENT_PREDECESSOR_FEED_UNPROVEN")
+
+    @staticmethod
+    def _backtest_path(binding, state):
+        path = _formal_backtest_path(binding, for_bundle_update=True)
+        require(path is not None and state.get("proof", {}).get("backtest_store_path_sha256")
+                == _backtest_path_fingerprint(path), "WORKSTATION_BACKTEST_STORE_UNPROVEN")
+        return path
+
+    def prepare_retained_scope(self, old, plan, settings, attempt, *, before_drain=None):
+        self._archive_owner(old)
+        self._check_retained(plan, settings)
+        drains_path = attempt / "scope-drains.json"
+        exits_path = attempt / "scope-exits.json"
+        drains, exits = _read(drains_path) or {}, _read(exits_path) or {}
+        if before_drain is not None:
+            before_drain()
+        for name in continuous_services(old):
+            binding = old.services[name]
+            if not binding.enabled:
+                continue
+            pid = plan["predecessor_installation"][name]["loaded_pid"]
+            require(pid is not None and int(pid) > 1, _OWNER)
+            if name in exits:
+                require(exits[name] == int(pid), _OWNER)
+                self._await_old_absent(binding, int(pid), deadline=min(self.deadline, monotonic() + 30))
+                continue
+            self._drain_scope_owner(binding, pid, drains, drains_path)
+            self.launch("disable", f"gui/{os.getuid()}/{binding.label}")
+            exits[name] = int(pid)
+            _write(exits_path, exits)
+            self._bootout_old_once(binding, int(pid), deadline=min(self.deadline, monotonic() + 30))
+        self._check_retained(plan, settings)
+
+    def _drain_scope_owner(self, binding, pid, drains, path):
+        name = binding.service
+        state = read_service_state(name, runtime_dir=self.directory) or {}
+        require(str(self.loaded(binding, allow_idle=True)) == str(pid)
+                and state.get("generation") == binding.generation and str(state.get("pid")) == str(pid)
+                and owner_process_matches(state, binding), _OWNER)
+        current = _read(self.directory / f"{name}.handover.json") or {}
+        token = drains.get(name)
+        pending = current.get("generation") == binding.generation and current.get("phase") == "drain"
+        require(not pending or token is not None and current.get("request_id") == token, _OWNER)
+        guard = nullcontext()
+        if name == "api" and not pending:
+            guard = _quiet_backtest_port(self._backtest_path(binding, state))
+        with guard:
+            if not pending:
+                require(state.get("phase") == "active", _OWNER)
+                def remember(identifier):
+                    drains[name] = identifier
+                    _write(path, drains)
+
+                request_drain(name, generation=binding.generation, runtime_dir=self.directory,
+                              request_id=token, before_install=remember)
+            deadline = min(self.deadline, monotonic() + 25)
+            while monotonic() < deadline:
+                state = read_service_state(name, runtime_dir=self.directory) or {}
+                if (state.get("phase") == "parked" and state.get("generation") == binding.generation
+                        and str(state.get("pid")) == str(pid) and owner_process_matches(state, binding)
+                        and owner_lock_available(name, runtime_dir=self.directory)):
+                    return
+                sleep(0.1)
+            require(False, "MINUTE_RETIREMENT_OWNER_DRAIN_TIMEOUT")
+
+    def stage(self, plan, settings, *, may_exist):
+        self._check_retained(plan, settings)
+
+    def verify_staged(self, plan, settings):
+        self._check_retained(plan, settings)
+
+    def read_target(self, plan, *, bound):
+        settings, config_hash = self.settings()
+        require(config_hash == plan["config_sha256"], "MARKET_DIRECT_START_CONFIG_DRIFT")
+        if not bound:
+            self._check_retained(plan, settings)
+            return "retained"
+        database, canonical = self._storage(settings)
+        retained = plan["authority"]["retained_minute"]
+        with _redis(settings["REDIS_URL"]) as client:
+            initial = formal_minute_initial_day(client)
+            require(initial is not None and initial.isoformat() == retained["initial_day"]
+                    and redis_instance(client) == retained["instance"]
+                    and require_formal_minute_binding(client, database, canonical) == retained["binding"], _JOURNAL)
+        return "bound"
+
+    def _await_direct(self, plan, settings, args, *, feed):
+        bindings = registry(plan["new"])
+        names = ("api", "web", "reference-worker", "live") + (("market-feed",) if feed else ())
+        window = {**plan["authority"], "registered_trading_day": plan["authority"]["prior_day"]}
+        deadline = min(self.deadline, monotonic() + 90)
+        with _redis(settings["REDIS_URL"]) as client:
+            while monotonic() < deadline:
+                self.read_target(plan, bound=True)
+                now = self.now()
+                ready = True
+                for name in names:
+                    binding = bindings.services[name]
+                    state = read_service_state(name, runtime_dir=self.directory) or {}
+                    if not (state.get("phase") == "active" and state.get("ready") is True
+                            and state.get("generation") == binding.generation and owner_process_matches(state, binding)
+                            and not owner_lock_available(name, runtime_dir=self.directory)
+                            and 0 <= (now - datetime.fromisoformat(state["at"])).total_seconds() <= 30):
+                        ready = False
+                        break
+                    if name in {"live", "market-feed"}:
+                        cleaned = state.get("proof", {}).get("closed_cleaned") or {}
+                        if (cleaned.get("status") != "CLOSED_CLEANED" or
+                                cleaned.get("trading_day") != window["registered_trading_day"]):
+                            ready = False
+                            break
+                    if name == "live":
+                        pulse = json.loads(client.get("live:heartbeat") or b"{}")
+                        if not (pulse.get("available") is True and pulse.get("runtime_commit") == binding.commit
+                                and pulse.get("runtime_generation") == binding.generation
+                                and pulse.get("runtime_tag") == binding.tag
+                                and 0 <= (now - datetime.fromisoformat(pulse["generated_at"])).total_seconds() <= 30):
+                            ready = False
+                            break
+                    if name == "market-feed" and not self._feed_closed_healthy(binding, state, window, redis=client):
+                        ready = False
+                        break
+                if ready:
+                    if feed:
+                        self._check_retained(plan, settings)
+                    return True
+                sleep(0.2)
+        require(False, "MINUTE_RETIREMENT_OWNERS_NOT_READY")
+
+    def start_new(self, plan, *, verify_running_only):
+        settings, _ = self.settings()
+        if verify_running_only:
+            day = date.fromisoformat(plan["day"])
+            with _redis(settings["REDIS_URL"]) as client:
+                source = ObservationStream(client, kind="source")
+                require(source.registered_day("live") == day
+                        and RedisLiveStore(client).subscriptions(day) == plan["authority"]["subscriptions"],
+                        "MINUTE_RETIREMENT_ACTIVE_SUBSCRIPTION_DRIFT")
+                for row in plan["authority"]["retained_minute"]["streams"].values():
+                    for key, expected in row["keys"].items():
+                        dumped = client.dump(key)
+                        require(isinstance(dumped, bytes) and sha256(dumped).hexdigest() == expected, _JOURNAL)
+        super().start_new(plan, verify_running_only=verify_running_only)
+        if not verify_running_only:
+            self._check_retained(plan, settings)
+        with urlopen("http://127.0.0.1:8000/api/v1/market/product-directory", timeout=5) as response:
+            products = [item["product"] for item in json.load(response)["items"]]
+        require(len(products) == 44 and set(products) == set(plan["authority"]["subscriptions"])
+                and not PRODUCT_RETIREMENT_44_DELTA.intersection(products),
+                "MINUTE_RETIREMENT_API_SCOPE_DRIFT")
+        return {"products": len(products), "same_redis": True}
