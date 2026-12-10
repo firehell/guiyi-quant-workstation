@@ -127,7 +127,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("input", type=Path)
-    parser.add_argument("--tier", type=int, choices=range(3), action="append")
+    parser.add_argument("--tier", type=int, choices=range(3), action="append",
+                        help="Replay only the selected costs and retain other tiers with the same input.")
     args = parser.parse_args()
     source = json.loads(args.input.read_bytes())
     payload, input_sha = source["payload"], source["sha256"]
