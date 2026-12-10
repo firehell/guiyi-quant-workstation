@@ -48,9 +48,9 @@ def test_native_matcher_and_slippage_share_instrument_trading_day_tick(monkeypat
 
 
 def test_dated_tick_rejects_an_unverified_native_instrument():
-    instrument = SimpleNamespace(order_book_id="Y2605", tick_size=lambda: 5)
+    instrument = SimpleNamespace(order_book_id="P2605", tick_size=lambda: 5)
     with pytest.raises(BacktestError, match="UNVERIFIED"):
-        bind_native_tick(None, instrument, "y", "UNVERIFIED")
+        bind_native_tick(None, instrument, "p", "UNVERIFIED")
 
 
 def test_guided_entry_lists_active_products_with_execution_support():
@@ -65,7 +65,7 @@ def test_guided_entry_lists_active_products_with_execution_support():
                 if line.strip() and not line.startswith("#")}
     choices = [row for row in guided_choices() if row["strategy_id"].startswith("newow_")]
     assert {choice["product"] for choice in choices} == products
-    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 49 * 4 + 2 * 2
+    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 42 * 4 + 2 * 2
     for choice in choices:
         if choice["product"] in {"ic", "im"}:
             assert choice["strategy_id"] in {"newow_trend", "newow_oscillation"}

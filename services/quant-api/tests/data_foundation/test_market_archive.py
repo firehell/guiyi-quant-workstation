@@ -340,21 +340,38 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     import pytest
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
-    from app.market_data.product_retirement import predecessor_59_market_scope
+    from app.market_data.product_retirement import predecessor_51_market_scope, predecessor_59_market_scope
 
     products = set(load_operational_products())
     predecessor = predecessor_59_market_scope(products)
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
+    immediate = SimpleNamespace(revisions=dict.fromkeys(predecessor_51_market_scope(products), "verified"))
     former = SimpleNamespace(revisions=dict.fromkeys(predecessor, "verified"))
     earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
-    unexpected = SimpleNamespace(revisions={**current.revisions, "pt": "verified"})
+    unexpected = SimpleNamespace(revisions={**current.revisions, "hc": "verified"})
 
     assert _current_scope_receipt(current, products) is current
+    assert _current_scope_receipt(immediate, products) is None
     assert _current_scope_receipt(former, products) is None
     assert _current_scope_receipt(earlier, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
 
+
+
+def test_formal_reference_waits_while_the_latest_receipt_is_the_51_product_predecessor(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from app.market_data import market_archive
+    from app.market_data.newow import market_reference_after_close as reference
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_51_market_scope
+
+    former = predecessor_51_market_scope(load_operational_products())
+    receipt = SimpleNamespace(revisions=dict.fromkeys(former, "verified"))
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: tmp_path)
+    monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_args, **_kwargs: receipt)
+    assert reference.latest_formal_reference("jm", "trend", "60m", session_factory=None) is None
 
 def test_develop_reads_committed_reference_when_current_scope_differs(tmp_path, monkeypatch):
     from types import SimpleNamespace

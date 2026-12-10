@@ -248,12 +248,12 @@ def _protocol(market, mode):
 
 
 def create_study(store, request, *, sampling_audit=None):
-    from .luyao_enrollment import DESIGN as ENROLLMENT_DESIGN
+    from .luyao_enrollment import DESIGN as ENROLLMENT_DESIGN, PREVIOUS_DESIGN
     from .luyao_sampling import DESIGN as ARCHIVED_DESIGN
 
     for window in request.windows:
         require_backtest_product(window.product)
-    if request.request_key in {ARCHIVED_DESIGN, ENROLLMENT_DESIGN} and sampling_audit is None:
+    if request.request_key in {ARCHIVED_DESIGN, PREVIOUS_DESIGN, ENROLLMENT_DESIGN} and sampling_audit is None:
         raise BacktestError("BLIND_SAMPLING_AUDIT_REQUIRED")
     windows = [w.model_dump(mode="json", exclude_none=True) for w in request.windows]
     with store.connection() as db:

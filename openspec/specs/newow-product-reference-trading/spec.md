@@ -1403,9 +1403,9 @@ strategy/period. Unavailable combinations stay visible and cannot be recommended
 
 ### Requirement: Current completed daily weekly intraday product capability
 
-The active formal capability `newow_product_capabilities_v36` SHALL use release stage
-`daily_weekly_intraday_current`. The current 51 products SHALL be eligible for D1.
-W1 and 5m/15m/30m/60m SHALL use their qualified 49-product lists. IC and IM
+The active formal capability `newow_product_capabilities_v37` SHALL use release stage
+`daily_weekly_intraday_current`. The current 44 products SHALL be eligible for D1.
+W1 and 5m/15m/30m/60m SHALL use their qualified 42-product lists. IC and IM
 remain unqualified for those periods. Trend, oscillation, main-rise and independent
 dual use the capability's per-period product admission. `strategy_frequencies`
 SHALL declare main-rise at 5m/15m/30m/60m/D1/W1; 1m remains
@@ -1418,10 +1418,13 @@ existing Catalog/MainContractMap/MDS reader, with no fixed September 24 cap. Int
 reads SHALL use current public reference assets rather than the frozen pilot schema; missing
 or stale assets SHALL remain unavailable. Unconfirmed Live input SHALL NOT enter Canonical
 page calculations. The existing v31 wire, source evidence and exact historical cutoff remain
-immutable together with v33, the v34 candidate and the v35 release. The v36
+immutable together with v33, the v34 candidate and the v35 and v36 releases. The v37
 `intraday_as_of` SHALL be null. Explicit historical requests still bind one
 completed Canonical as-of. Completed Live observation remains separately labelled and
 SHALL NOT be substituted into historical page calculations.
+
+The current D1/W1 candidate preview SHALL use `newow_product_capabilities_v38`.
+Its W1 list SHALL contain the same 42 qualified products as the current formal capability.
 
 Current `decision_v2` requests SHALL use one explicit as-of across D1/W1/60m and retain
 same-owner, segmentation and independent quality-policy checks. Formal AI response
@@ -1431,14 +1434,14 @@ historical cutoff helpers remain readable. Existing formulas, scores, sample gat
 semantics, page-parity and non-executable boundaries SHALL remain unchanged.
 
 #### Scenario: Current hourly main-rise retains minute boundaries
-- **GIVEN** v36 and verified completed hourly Canonical input for a qualified product
+- **GIVEN** v37 and verified completed hourly Canonical input for a qualified product
 - **WHEN** main-rise 60m is requested after the former fixed cutoff
 - **THEN** the current authoritative input is read with the unchanged main-rise kernel
 - **AND** 5m/15m/30m main-rise uses the same kernel, original MA35/45, J, D1–D6 and 4/7/11 parameters
 - **AND** frozen intraday previews still reject main-rise intraday and 1m remains closed
 
 #### Scenario: Short main-rise selection preserves the selected frequency
-- **GIVEN** v36 and a 5m/15m/30m selected chart for a qualified product
+- **GIVEN** v37 and a 5m/15m/30m selected chart for a qualified product
 - **WHEN** the user selects main-rise
 - **THEN** chart, auxiliary, reference history and ordinary/theoretical performance retain the frequency
 - **AND** previous response, snapshot and pagination identities cannot overwrite the new selection

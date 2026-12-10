@@ -202,8 +202,8 @@ def latest_formal_reference(
         return None
     products = set(load_operational_products())
     receipt_products = set(receipt.revisions) if receipt is not None else set()
-    if receipt is not None and receipt_products != products and not (develop and receipt_products < products):
-        raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
+    if not (develop and receipt_products < products):
+        receipt = _current_scope_receipt(receipt, products)
     if product not in products:
         return None
     routes = _acknowledged_routes(root, receipt.identity) if receipt is not None and receipt_products == products else ()
@@ -319,12 +319,11 @@ def saved_trade_endpoint(reader, stream_id, *, snapshot, through, cutoff, trade_
 
 
 def _current_scope_receipt(receipt, products):
-    from app.market_data.product_retirement import RS_RETIREMENT_SCOPE_DELTA, predecessor_59_market_scope
+    from app.market_data.product_retirement import retained_predecessor_market_scopes
 
     if receipt is None or set(receipt.revisions) == products:
         return receipt
-    predecessor = set(predecessor_59_market_scope(products))
-    if set(receipt.revisions) in (predecessor, predecessor | RS_RETIREMENT_SCOPE_DELTA):
+    if set(receipt.revisions) in retained_predecessor_market_scopes(products):
         return None
     raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
 

@@ -16,7 +16,7 @@ from app.backtest_center.store import RunStore
 
 def request():
     windows = []
-    for index, product in enumerate(("rb", "cu", "i", "ma", "ta", "y")):
+    for index, product in enumerate(("rb", "cu", "i", "ma", "ta", "p")):
         start = date(2024, 4, 1) + timedelta(days=index)
         windows.append(dict(product=product, since=start.isoformat(), cutoff=f"{start}T14:30:00+08:00",
                             through=(start+timedelta(days=2)).isoformat(),
@@ -261,11 +261,13 @@ def test_locked_entry_and_stepwise_management_survive_restart(env):
 def test_standard_selection_audit_is_atomic_and_secret_until_revealed(env, monkeypatch):
     from app.backtest_center import luyao_sampling as sample
     from app.backtest_center.codec import digest
+    from app.backtest_center.native_products import backtest_product_retired
     client, store, _market, _calls = env
     req = request()
     counts = []
     for j, (cohort, (_, products, _)) in enumerate(sample.COHORTS.items()):
-        for row, product in zip(req["windows"][3*j:3*j+3], products.split()[:3], strict=True):
+        eligible = [product for product in products.split() if not backtest_product_retired(product)]
+        for row, product in zip(req["windows"][3*j:3*j+3], eligible[:3], strict=True):
             row.update(sampling_arm="natural", product=product)
         for arm, route in (("natural", None), ("opportunity", "ANCHOR"), ("opportunity", "ABSOLUTE_REVERSAL")):
             counts.append(dict(cohort=cohort,arm=arm,route=route,selected=3 if route is None else 0,
@@ -296,6 +298,7 @@ def test_standard_selection_audit_is_atomic_and_secret_until_revealed(env, monke
 
 def test_new_entry_sampling_uses_current_key_and_the_historical_cohort_still_reveals(env, monkeypatch):
     from app.backtest_center import luyao_enrollment, luyao_sampling
+    from app.backtest_center.native_products import backtest_product_retired
 
     client, store, market, _ = env
     market.reveal = lambda _windows, prefixes, _labels: {
@@ -304,7 +307,8 @@ def test_new_entry_sampling_uses_current_key_and_the_historical_cohort_still_rev
     counts = []
     windows = request()["windows"]
     for i, (cohort, (_, natural, _)) in enumerate(luyao_sampling.COHORTS.items()):
-        for window, product in zip(windows[3*i:3*i+3], natural.split()[:3], strict=True):
+        eligible = [product for product in natural.split() if not backtest_product_retired(product)]
+        for window, product in zip(windows[3*i:3*i+3], eligible[:3], strict=True):
             window.update(product=product, sampling_arm="natural")
         for arm, route in (("natural", None), ("opportunity", "ANCHOR"), ("opportunity", "ABSOLUTE_REVERSAL")):
             counts.append({"cohort": cohort, "arm": arm, "route": route, "requested": 3,
@@ -348,3 +352,6 @@ def test_new_entry_sampling_uses_current_key_and_the_historical_cohort_still_rev
         assert revealed["sampling_audit"]["design"] == design
         assert ("sn" in {window["product"] for window in revealed["windows"]}) is has_tin
         assert ("sn" in revealed["sampling_audit"]["screens"][4]["products"]) is has_tin
+        if not has_tin:
+            assert all(not backtest_product_retired(product)
+                       for screen in revealed["sampling_audit"]["screens"] for product in screen["products"])

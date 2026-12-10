@@ -29,7 +29,7 @@ from app.market_data.after_market import (
 from app.market_data.after_market_limits import MAX_PUBLICATIONS, MAX_PUBLICATION_BYTES, MAX_STATUS_BYTES
 from app.market_data.historical_data_manager import UpdateRequest
 from app.market_data.operational_universe import load_operational_products
-from app.market_data.product_retirement import predecessor_59_market_scope
+from app.market_data.product_retirement import predecessor_51_market_scope, predecessor_59_market_scope
 from app.market_data.session_clock import SHANGHAI
 
 SAFE_FAILURES = {"RQDATA_NOT_READY", "NEXT_TRADING_SESSION_NOT_READY"}
@@ -399,7 +399,7 @@ def run_scheduled(
             outcome = "archive_source_changed"
             continue
         if tuple(row["products"]) != products_now:
-            if tuple(row["products"]) == predecessor_59_market_scope(products_now):
+            if tuple(row["products"]) in (predecessor_51_market_scope(products_now), predecessor_59_market_scope(products_now)):
                 outcome = "archive_scope_changed"
                 continue
             raise ValueError("LATE_RECOVERY_STATE_INVALID")

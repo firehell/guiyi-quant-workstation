@@ -7,7 +7,8 @@ from .errors import BacktestError
 from .luyao_sampling import COHORTS, select_windows, selection_audit, read_sampling_audit
 from .native_products import backtest_product_retired
 
-DESIGN = "luyao_entry_2024h2_2025h1_v2"
+DESIGN = "luyao_entry_2024h2_2025h1_v3"
+PREVIOUS_DESIGN = "luyao_entry_2024h2_2025h1_v2"
 
 
 def store_enrollment_audit(db, study, audit, *, expected_prefix):

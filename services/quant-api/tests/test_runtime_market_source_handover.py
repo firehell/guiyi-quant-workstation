@@ -15,7 +15,8 @@ from sqlalchemy.engine import make_url
 
 from app.market_data.observation_stream import ObservationEnvelope, ObservationStream
 from app.market_data.operational_universe import load_operational_products
-from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_51_DELTA
+from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA
+from guiyi_quant.trading_universe import TRADING_PRODUCTS
 from app.runtime_cohort import CohortError, apply_cohort, freeze_cohort, market_source_recovery_direction, validate
 from app.runtime_market_source_handover import (
     old_observation_snapshot,
@@ -112,9 +113,10 @@ def disposable_market():
 
 @pytest.mark.isolated_postgresql
 @pytest.mark.parametrize(("retired_products", "preparation_file"), [
-    (frozenset(), "market-day-metadata-preparation-minute-51.json"),
-    (PRODUCT_RETIREMENT_51_DELTA, "market-day-metadata-preparation-tick-59.json"),
-    (PRODUCT_RETIREMENT_51_DELTA | MARKET_FOUNDATION_RETIRED_PRODUCTS, "market-day-metadata-preparation.json"),
+    (frozenset(), "market-day-metadata-preparation-minute-44.json"),
+    (PRODUCT_RETIREMENT_44_DELTA, "market-day-metadata-preparation-minute-51.json"),
+    (PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA, "market-day-metadata-preparation-tick-59.json"),
+    (PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA | MARKET_FOUNDATION_RETIRED_PRODUCTS, "market-day-metadata-preparation.json"),
 ])
 def test_source_handover_preserves_old_terminals_and_stages_current_products(
     tmp_path, redis_pair, disposable_market, monkeypatch, retired_products, preparation_file,  # noqa: F811
@@ -816,10 +818,10 @@ with Redis(host='127.0.0.1', port=int(sys.argv[1])) as client, client.pubsub() a
 
 
 @pytest.mark.parametrize(("subscribers", "verified"), [
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], True),
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": 16}], False),
-    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], False),
-    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": 16}], False),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": len(TRADING_PRODUCTS)}], True),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": len(TRADING_PRODUCTS)}], False),
+    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": len(TRADING_PRODUCTS)}], False),
+    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": len(TRADING_PRODUCTS)}], False),
 ])
 def test_macos_redis_socket_requires_same_pid_tcp_tuple_and_database(monkeypatch, subscribers, verified):
     from types import SimpleNamespace

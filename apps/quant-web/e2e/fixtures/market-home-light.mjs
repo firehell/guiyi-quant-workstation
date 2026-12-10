@@ -47,7 +47,7 @@ export function lightHomeOverview() {
 export function lightHomeOverviewWithUnavailablePrice() {
   const overview = lightHomeOverview()
   const row = overview.items.find((item) => item.symbol === 'pp')
-  if (!row) throw new Error('controlled 51-product fixture must include pp')
+  if (!row) throw new Error('controlled 44-product fixture must include pp')
   const previousPriceChange = Number(row.price_change_1d)
   if (previousPriceChange > 0) overview.summary.price_up_count -= 1
   else if (previousPriceChange < 0) overview.summary.price_down_count -= 1

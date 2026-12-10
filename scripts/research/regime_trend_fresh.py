@@ -32,7 +32,7 @@ def build(root, output, batch="first"):
     # Fixed product/frequency pairs chosen before examining new owner labels.
     pairs = [('cf','30m'), ('sa','30m'), ('cu','60m'), ('m','60m'), ('rb','1d'), ('a','1d')]
     if batch in ('support', 'plateau'):
-        pairs = [('i','30m'), ('p','30m'), ('cf','60m'), ('sa','60m'), ('rb','60m'), ('a','60m'), ('m','1d'), ('y','1d')]
+        pairs = [('i','30m'), ('p','30m'), ('cf','60m'), ('sa','60m'), ('rb','60m'), ('a','60m'), ('m','1d')]
     if batch == 'plateau':
         pairs = [('cf','30m'), ('sa','30m'), ('p','30m'), ('cf','60m'), ('sa','60m'), ('rb','60m')]
     samples = []
@@ -90,14 +90,12 @@ def build(root, output, batch="first"):
             raise ValueError(f'INSUFFICIENT:{symbol}:{frequency}')
         samples.append(best)
     template = Path('scripts/research/regime_trend_review.html').read_text()
-    template = template.replace('4个已见片段','6个新开发片段').replace('4个片段','6个片段').replace('这4段','这6段')
+    count = len(samples)
+    batch_label = {'first': '新开发片段', 'support': '补充开发片段', 'plateau': '整理边界片段'}[batch]
+    template = template.replace('4个已见片段',f'{count}个{batch_label}').replace('4个片段',f'{count}个片段').replace('这4段',f'这{count}段')
     template = template.replace('这是已见开发案例的语义校准，不是未见测试', '这些片段未出现在此前复核卡片中，属于开发区语义验证，不是封存测试')
     template = template.replace('${current+1}/4','${current+1}/${DATA.samples.length}').replace('${Object.values(answers).filter(done).length}/4','${Object.values(answers).filter(done).length}/${DATA.samples.length}').replace('current===3','current===DATA.samples.length-1')
     template = template.replace('表示原方向还在，但已开始衰减','表示该方向已经成立，但存在走弱或失败风险；不表示尚未确认')
-    if batch in ('support', 'plateau'):
-        template = template.replace('6个新开发片段', '8个补充开发片段').replace('这6段', '这8段')
-    if batch == 'plateau':
-        template = template.replace('8个补充开发片段', '6个整理边界片段').replace('这8段', '这6段')
     payload = dict(label_version=VERSION,source_dataset_id=run['dataset_id'],samples=samples,start=40,
         role='FRESH_DEVELOPMENT_SEMANTICS_NOT_SEALED_TEST',batch=batch,sampling='fixed pairs; minimum SHA256 over eligible stride16 windows; excludes all prior displayed cards; support CF/SA60m initial cut40 downward EMA context; plateau initial14 ER<=0.3 and input starts after 2025-07-01',template_hash=sha256(template.encode()).hexdigest())
     public = dict(payload,dataset_id=payload_hash(payload))

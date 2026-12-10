@@ -98,11 +98,11 @@ def test_actual_provider_attempt_is_counted_when_commit_clock_becomes_invalid(
     assert redis.published == []
 
 
-def test_operational_slow_queue_converges_45_gaps_without_spending_stale_request_budget():
+def test_operational_slow_queue_converges_38_gaps_without_spending_stale_request_budget():
     _, _, base, bars = _setup()
     products = load_operational_products()
-    assert len(products) == 51
-    complete_prefixes = len(products) - 45
+    assert len(products) == 44
+    complete_prefixes = len(products) - 38
     redis = FakeRedis()
     store = RedisLiveStore(redis)
     snapshot = {symbol: f"{symbol.upper()}2505" for symbol in products}
@@ -158,16 +158,16 @@ def test_operational_slow_queue_converges_45_gaps_without_spending_stale_request
             worker._future.result(timeout=5)
             outcomes.extend(worker.outcomes)
             now = max(now, cutoff + timedelta(seconds=60))
-        assert sum(result == "RECOVERED" for _, result in outcomes) == 45
+        assert sum(result == "RECOVERED" for _, result in outcomes) == 38
         assert all(result != "RETRY_BUDGET_BLOCKED" for _, result in outcomes)
-        assert len(calls) == 50  # 45 commits plus five genuinely slow attempts.
+        assert len(calls) == 42  # 38 commits plus four genuinely slow attempts.
         budgets = [
             json.loads(value)
             for key, value in redis.values.items()
             if ":attempt:" in key
         ]
-        assert len(budgets) == 45
-        assert sum(budget["count"] for budget in budgets) == 50
+        assert len(budgets) == 38
+        assert sum(budget["count"] for budget in budgets) == 42
         assert max(budget["count"] for budget in budgets) == 2
         for request in requests:
             assert (

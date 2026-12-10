@@ -128,14 +128,12 @@ def test_daily_weekly_candidate_capabilities_are_available_without_database(prev
     response = TestClient(app).get("/api/v1/market/newow/product-capabilities")
 
     assert response.status_code == 200
-    assert response.json()["schema_version"] == "newow_product_capabilities_v34"
+    assert response.json()["schema_version"] == "newow_product_capabilities_v38"
     assert response.json()["release_stage"] == "daily_weekly_candidate"
     assert response.json()["open_frequencies"] == ["1d", "1w"]
-    assert len(response.json()["weekly_products"]) == 60
+    assert len(response.json()["weekly_products"]) == 42
     assert "au" in response.json()["weekly_products"]
-    assert "b" in response.json()["weekly_products"]
-    # Candidate preview keeps its D1/W1 identity; the active public hourly lane
-    # is no longer release-pending and is not silently added to this wire.
+    assert set(response.json()["weekly_products"]).isdisjoint({"b", "bu", "hc", "l", "pg", "sf", "y"})
     assert response.json()["deferred_frequencies"] == []
     assert response.json()["open_sections"] == [
         "chart",

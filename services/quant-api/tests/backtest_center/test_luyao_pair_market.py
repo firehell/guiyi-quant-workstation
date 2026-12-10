@@ -142,7 +142,7 @@ def test_anchor_expansion_orders_all_clocks_with_frozen_product_ties(monkeypatch
     monkeypatch.setattr(pm, "_preview_reader", lambda store: nullcontext(None))
     monkeypatch.setattr(pm, "_check_unseen", lambda _db, windows, _preview: require_backtest_product(windows[0]["product"]))
     monkeypatch.setattr(pm, "_prior", lambda *args: prior)
-    monkeypatch.setattr(pm, "PRODUCTS", ["b", "a", "sn", "c"])
+    monkeypatch.setattr(pm, "PRODUCTS", ["ag", "a", "hc", "c"])
     monkeypatch.setattr(pm, "ANCHOR_DAYS", 1)
     visits = []
 
@@ -150,15 +150,15 @@ def test_anchor_expansion_orders_all_clocks_with_frozen_product_ties(monkeypatch
         cutoff = cutoff.astimezone(pm.ZONE)
         assert all_anchors and cutoff.time() < time(15)
         visits.append((cutoff.time(), product))
-        if product == "a" or (product == "b" and cutoff.time() == time(14, 30)):
+        if product == "a" or (product == "ag" and cutoff.time() == time(14, 30)):
             return {"direction": "LONG", "case_id": case_id}
 
     monkeypatch.setattr(pm, "_at", visit)
     windows, _, audit = pm.select_anchors(NS(connection=lambda: nullcontext(None)))
-    assert visits == [(time(14), p) for p in ["b", "a", "c"]] + [
-        (time(14, 30), p) for p in ["b", "c"]
+    assert visits == [(time(14), p) for p in ["ag", "a", "c"]] + [
+        (time(14, 30), p) for p in ["ag", "c"]
     ]
-    assert [w["product"] for w in windows] == ["a", "b"]
+    assert [w["product"] for w in windows] == ["a", "ag"]
     assert audit["counts"]["no_trigger"] == 1
     assert audit["counts"]["PRODUCT_RETIRED"] == 1
 

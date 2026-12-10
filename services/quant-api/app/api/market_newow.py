@@ -45,7 +45,7 @@ from app.market_data.newow.product_release import (
     INTRADAY_SINGLE_PREVIEW_SYMBOLS,
     AU_PERIOD_PREVIEW_SCHEMA_VERSION,
     AU_PERIOD_PREVIEW_STAGE,
-    ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS,
+    CANDIDATE_WEEKLY_PRODUCTS,
     CAPABILITY_SCHEMA_VERSION,
     CANDIDATE_CAPABILITY_SCHEMA_VERSION,
     CANDIDATE_DEFERRED_FREQUENCIES,
@@ -295,7 +295,8 @@ def _enforce_product_frequency(request: Request, product: str, frequency: str) -
 )
 def newow_product_capabilities(request: Request) -> NewowProductCapabilitiesResponse | JSONResponse:
     """Return the single public scope used by clients for this staged release."""
-    if getattr(request.app.state, "market_foundation_reference_sessions", None) is not None:
+    if (getattr(request.app.state, "market_foundation_reference_sessions", None) is not None
+            and not getattr(request.app.state, "develop_readonly", False)):
         return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     if getattr(request.state, "intraday_preview_products", None) is not None:
         batch = getattr(request.state, "intraday_preview_batch", False)
@@ -351,7 +352,7 @@ def newow_product_capabilities(request: Request) -> NewowProductCapabilitiesResp
             "dual": [item.value for item in frequencies],
         } if not candidate else None),
         weekly_products=(
-            list(ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS)
+            list(CANDIDATE_WEEKLY_PRODUCTS)
             if candidate and not au_preview and not hourly_preview
             else list(OPEN_WEEKLY_PRODUCTS) if not candidate else None
         ),
