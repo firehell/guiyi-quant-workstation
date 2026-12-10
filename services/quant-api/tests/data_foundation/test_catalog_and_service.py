@@ -3243,6 +3243,48 @@ def _home_quality_market(
     return MarketDataService(catalog, store)
 
 
+@pytest.mark.parametrize("quality_kind", ["gap_days", "nonpositive_days"])
+def test_actual_daily_range_checks_quality_only_for_requested_rank1_endpoints(
+    session, tmp_path, quality_kind,
+):
+    market = _home_quality_market(session, tmp_path, **{quality_kind: (2, 3)})
+    session.add(Contract(
+        contract_code="JM2505", instrument_symbol="jm", exchange_code="DCE",
+        listed_date=date(2025, 1, 2), expired_date=date(2025, 5, 1), provider="rqdata",
+    ))
+    second = DatasetKey("contract", "jm", "JM2505", "1d")
+    _publish(market.catalog, market.store, second, (_bar(3, 203),))
+    market.catalog.upsert_main_contracts(tuple(
+        ("jm", date(2025, 1, day), contract)
+        for day, contract in ((2, "JM2509"), (3, "JM2505"), (4, "JM2509"))
+    ))
+    session.commit()
+
+    request = SeriesQuery(
+        "actual_dominant", "jm", "1d", datetime(2025, 1, 3, 1, tzinfo=UTC),
+        _bar(4, 104).bar_end,
+    )
+    result = market.query(request)
+    assert result.bars == (_bar(3, 203), _bar(4, 104))
+    assert [part.contract for part in result.resolved_contract_segments] == ["JM2505", "JM2509"]
+
+    with pytest.raises(MarketDataError, match="PRICE_UNAVAILABLE"):
+        market.query(replace(request, start=datetime(2025, 1, 2, 1, tzinfo=UTC)))
+
+    market.catalog.upsert_main_contracts((("jm", date(2025, 1, 3), "JM2509"),))
+    with pytest.raises(MarketDataError, match="PRICE_UNAVAILABLE"):
+        market.query(request)
+
+    market.catalog.upsert_main_contracts((("jm", date(2025, 1, 3), "JM2505"),))
+    quality_partition = session.scalar(select(MarketPartition).where(
+        MarketPartition.source_quality_sha256.is_not(None),
+    ))
+    quality_partition.source_quality_sha256 = "e" * 64
+    session.flush()
+    with pytest.raises(MarketDataError, match="PARTITION_INTEGRITY_INVALID"):
+        market.query(request)
+
+
 def test_weekly_identity_conflict_is_not_classified_as_missing_history(session, tmp_path):
     catalog = MarketCatalog(session, tmp_path)
     store = CanonicalMonthlyStore(tmp_path)

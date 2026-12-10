@@ -556,6 +556,8 @@ class MarketDirectStartHost(MarketCohortHost):
                     raise CohortError("MARKET_DIRECT_START_PORT_BUSY") from None
 
     def _plist(self, binding):
+        from app.runtime_logging import bind_launchd_log_paths
+
         root = Path(binding.root)
         payload = plistlib.loads((root / "deploy/launchd" / f"{binding.label}.plist.template").read_bytes())
         env = payload["EnvironmentVariables"]
@@ -568,6 +570,7 @@ class MarketDirectStartHost(MarketCohortHost):
                        Disabled=not binding.enabled)
         for key in ("StandardOutPath", "StandardErrorPath"):
             payload[key] = str(self.home / "Library/Logs/GuiyiQuant" / Path(payload[key]).name)
+        bind_launchd_log_paths(payload, binding.service, self.home)
         if binding.service in CALENDARS:
             payload.update(RunAtLoad=False, KeepAlive=False)
         self.verify_plist(binding, payload)

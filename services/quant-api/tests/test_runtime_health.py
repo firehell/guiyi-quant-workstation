@@ -953,6 +953,33 @@ def test_after_market_reads_formal_archive_across_scope_change(
         assert health.retained_archive is None
 
 
+def test_after_market_current_scope_awaits_own_archive_when_predecessor_closed(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.market_data import market_archive
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import retained_predecessor_market_scopes
+    from app.schemas.runtime import RuntimeAfterMarketHealth
+    from app.services import runtime_health
+
+    products = load_operational_products()
+    previous_scope = retained_predecessor_market_scopes(products)[0]
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    today = now.date()
+    monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_args, **_kwargs:
+                        SimpleNamespace(trading_day=today, revisions=dict.fromkeys(previous_scope)))
+    snapshot = {
+        "status": "degraded", "run_state": "missed", "configured_enabled": True,
+        "expected_trading_day": today.isoformat(), "error_type": "after_market_run_missed",
+        "last_successful_trading_day": None,
+    }
+    result = RuntimeAfterMarketHealth.model_validate(runtime_health._with_retained_archive(snapshot, now=now))
+    assert (result.status, result.run_state) == ("degraded", "degraded")
+    assert result.error_type == "after_market_predecessor_scope_archived"
+    assert result.last_successful_trading_day is None
+    assert result.retained_archive is None
+
+
 def test_after_market_stale_success_is_degraded_missed(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(
         "app.services.runtime_health.load_operational_products",

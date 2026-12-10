@@ -56,8 +56,9 @@ H1 的已验证同身份数值修订通过 `rqdata_live_history_revision_v1` 追
 inspect 区分 old/candidate/mixed，恢复核对旧文件哈希、D1 前像和当前 candidate 身份；结果不明不重试。
 
 苏冰 D1 候选合同新增显式 opt-in 的 source-quality union：正常 Bar、既有 `PRICE_UNAVAILABLE` 与版本化
-`NONPOSITIVE_CLOSE` 必须精确覆盖 expected endpoints。全零行归入后者，不得称为 `NO_TRADE`。普通 strict
-reader 和旧版 Newow reader 的接受范围不变；Newow D1 质量策略 v2 单独接入已验证 union，按新计算与输入版本切断计算；未知、缺失、重复、Session/Map/owner 或证据身份冲突继续
+`NONPOSITIVE_CLOSE` 必须精确覆盖 expected endpoints。全零行归入后者，不得称为 `NO_TRADE`。D1 实际主力的严格范围查询
+校验完整物理月分区，只拒绝请求窗口内由 rank1 合约拥有的质量端点。普通物理合约严格读取和旧版 Newow reader
+的质量政策保持；Newow D1 质量策略 v2 单独接入已验证 union，按新计算与输入版本切断计算；未知、缺失、重复、Session/Map/owner 或证据身份冲突继续
 fail closed。生产发布须使用不可变文件、旧 pointer/hash compare、维护锁、原子 Catalog commit、严格读回和
 可恢复旧 pointer；候选代码与 prepare-only plan 不证明生产写入已完成。
 分区写入、正式数据恢复及 Runtime 切换分别受各自 Gate 约束。

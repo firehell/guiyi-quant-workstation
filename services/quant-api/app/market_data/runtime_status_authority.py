@@ -110,11 +110,11 @@ def _installed_identity(home: Path) -> tuple[Path, str] | None:
     except (KeyError, OSError, TypeError, ValueError, plistlib.InvalidFileException):
         raise ValueError from None
     if binding is not None:
-        verify_release(Path(binding.root), binding.tag, binding.commit)
-        if (root != Path(binding.root) or commit != binding.commit
+        if (not binding.enabled or root != Path(binding.root) or commit != binding.commit
                 or environment.get("GUIYI_RUNTIME_GENERATION") != str(binding.generation)
                 or environment.get("GUIYI_RUNTIME_TAG") != binding.tag):
             raise ValueError
+        verify_release(Path(binding.root), binding.tag, binding.commit)
     return root, commit
 
 
@@ -231,8 +231,8 @@ def resolve_market_runtime_status_authority(
 ) -> RuntimeStatusAuthority:
     """Resolve loaded, exact stopped-terminal, or genuine first-install ownership."""
     home = _account_home()
-    installed = _installed_identity(home)
     binding = resolve_service_binding("after-market", home=home)
+    installed = _installed_identity(home)
     label = _LABEL if binding is None else binding.label
     output = service_reader(label, root=candidate_root)
     if output is not None:
@@ -241,9 +241,13 @@ def resolve_market_runtime_status_authority(
         root, commit = installed
 
         def recheck_loaded() -> None:
-            if _installed_identity(home) != installed:
+            if (_installed_identity(home) != installed
+                    or resolve_service_binding("after-market", home=home) != binding):
                 raise ValueError
-            verify_runtime_release_identity(root, commit)
+            if binding is None:
+                verify_runtime_release_identity(root, commit)
+            else:
+                verify_runtime_release_identity(root, commit, tag=binding.tag)
             _verify_after_market_plist(root=root, commit=commit, home=home, label=label)
             current = service_reader(label, root=root)
             if current is None:
@@ -256,6 +260,17 @@ def resolve_market_runtime_status_authority(
                 require_idle=True,
                 working_directory=root,
             )
+            if binding is not None:
+                matching_environments = [
+                    environment for environment in _environments(current)
+                    if environment.get("GUIYI_PROJECT_ROOT") == str(root)
+                    and environment.get("GUIYI_RUNTIME_COMMIT") == commit
+                ]
+                if (_arguments(current) != authorized_program_arguments(binding, home)
+                        or len(matching_environments) != 1
+                        or matching_environments[0].get("GUIYI_RUNTIME_GENERATION") != str(binding.generation)
+                        or matching_environments[0].get("GUIYI_RUNTIME_TAG") != binding.tag):
+                    raise ValueError
 
         recheck_loaded()
         return RuntimeStatusAuthority(

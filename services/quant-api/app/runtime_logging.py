@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from collections.abc import Iterator
 from datetime import UTC, datetime
 import json
 import logging
@@ -11,6 +13,41 @@ from pathlib import Path
 import re
 import stat
 import sys
+
+from app.runtime_identity import safe_directory
+
+_INDEPENDENT_LAUNCHD_STREAMS = frozenset({
+    "market-feed", "live", "after-market", "late-provider-recovery", "weekly-audit", "log-rotate",
+})
+
+
+def bind_launchd_log_paths(payload: dict, service: str, home: Path) -> None:
+    if service in _INDEPENDENT_LAUNCHD_STREAMS:
+        # launchd opens these files before Python can recreate its diagnostics directory.
+        path = str(home / "Library/Logs" / f"guiyi-{service}.launchd.log")
+        payload.update(StandardOutPath=path, StandardErrorPath=path)
+
+
+def ensure_runtime_log_directory(home: Path) -> None:
+    """Restore the managed diagnostics directory for service starts and legacy streams."""
+    root = home / "Library/Logs/GuiyiQuant"
+    with _log_directory(root, create=True):
+        pass
+
+
+@contextmanager
+def _log_directory(path: Path, *, create: bool = False) -> Iterator[int]:
+    try:
+        if create:
+            with safe_directory(path.parent) as directory:
+                try:
+                    os.mkdir(path.name, 0o700, dir_fd=directory)
+                except FileExistsError:
+                    pass
+        with safe_directory(path) as directory:
+            yield directory
+    except (OSError, ValueError):
+        raise ValueError("RUNTIME_LOG_UNSAFE") from None
 
 
 def _progress_diagnostic(value: object) -> dict | None:
@@ -144,19 +181,20 @@ class _SafeWatchedHandler(WatchedFileHandler):
             pass
 
     def _open(self):
-        parent = Path(self.baseFilename).parent
-        info = parent.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            raise ValueError("RUNTIME_LOG_UNSAFE")
-        try:
-            fd = os.open(self.baseFilename, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        except OSError:
-            raise ValueError("RUNTIME_LOG_UNSAFE") from None
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            os.close(fd)
-            raise ValueError("RUNTIME_LOG_UNSAFE")
-        return os.fdopen(fd, "a", encoding="utf-8")
+        path = Path(self.baseFilename)
+        managed_root = Path.home() / "Library/Logs/GuiyiQuant"
+        with _log_directory(path.parent, create=path.parent == managed_root) as directory:
+            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(path.name, flags, 0o600, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or info.st_nlink != 1 or info.st_mode & 0o022):
+                    raise ValueError("RUNTIME_LOG_UNSAFE")
+                return os.fdopen(fd, "a", encoding="utf-8")
+            except BaseException:
+                os.close(fd)
+                raise
 
 
 def runtime_diagnostic_handler(path: Path) -> logging.Handler:

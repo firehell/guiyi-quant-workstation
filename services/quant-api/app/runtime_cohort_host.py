@@ -961,6 +961,8 @@ class CohortHost(FaultRecoveryHost):
         }
 
     def install(self, plan, attempt):
+        from app.runtime_logging import bind_launchd_log_paths
+
         new = registry(plan["new"])
         for name, binding in new.services.items():
             payload = plistlib.loads(
@@ -991,6 +993,7 @@ class CohortHost(FaultRecoveryHost):
                 payload.update(RunAtLoad=False, KeepAlive=False)
             else:
                 payload.update(RunAtLoad=True, KeepAlive=True)
+            bind_launchd_log_paths(payload, name, self.home)
             self.verify_plist(binding, payload)
             self._replace_plist(self.path(binding), plistlib.dumps(payload))
         self.install_launcher(new, plan)

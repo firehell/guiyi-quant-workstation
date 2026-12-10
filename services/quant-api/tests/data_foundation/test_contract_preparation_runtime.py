@@ -125,8 +125,8 @@ def test_real_composition_keeps_apply_lease_reservation_and_fresh_readback_sessi
         def query_contract_trading_days(self, request):
             calls.append(("MDS", self.session))
             assert request.contract == selected.contract
-    monkeypatch.setattr(service_module, "MarketDataService", Data)
     fake_catalog_authority(monkeypatch, selected, {"phase": MarketPhase.CLOSED, "owner_day": selected.trading_day} if closed else {})
+    monkeypatch.setattr(service_module, "MarketDataService", Data)
     monkeypatch.setattr(module, "operational_preparation_scopes", lambda products: {"rb": (selected.frequencies, "scope")})
     preparation = module.build_contract_preparation(session_factory, canonical_root=tmp_path / "canonical", products=("rb",),
                                                    state_path=tmp_path / "state.json", manager_factory=lambda session, **kwargs: Manager(session), clock=lambda: NOW)

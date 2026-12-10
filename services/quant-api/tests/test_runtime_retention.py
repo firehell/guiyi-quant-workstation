@@ -127,17 +127,20 @@ def test_inventory_accepts_only_proven_missing_retired_workstation_roots(tmp_pat
         backend._binding_inventory()
 
 
-def test_market_redis_definition_requires_stable_private_configuration(tmp_path, monkeypatch):
+@pytest.mark.parametrize("redis_kind", ["target", "minute"])
+def test_market_redis_definition_requires_stable_private_configuration(tmp_path, monkeypatch, redis_kind):
     import plistlib
-    from app.runtime_retention import MARKET_TARGET_REDIS_LABEL as label
     from app.runtime_retention import RetentionBackend
 
+    label = f"com.guiyi.quant-market-{redis_kind}-redis"
     root = tmp_path.resolve()
     anchor = root / "Library/Application Support/GuiyiQuant/market-tick-redis"
     anchor.mkdir(parents=True, mode=0o700)
-    data = anchor / "data"
-    data.mkdir()
-    binary, config = anchor / "redis-server", anchor / "redis.conf"
+    release = root / "Library/Application Support/GuiyiQuant/market-minute-redis" if redis_kind == "minute" else anchor
+    release.mkdir(mode=0o700, exist_ok=True)
+    data = release if redis_kind == "minute" else release / "data"
+    data.mkdir(exist_ok=True)
+    binary, config = anchor / "redis-server", release / "redis.conf"
     binary.touch()
     config.write_text(f'dir "{data}"\nrequirepass fixture\n')
     config.chmod(0o600)
@@ -148,7 +151,7 @@ def test_market_redis_definition_requires_stable_private_configuration(tmp_path,
     monkeypatch.setattr(backend, "_command", lambda args: "PID\tStatus\tLabel\n2\t0\t" + label
                         if args[0] == "/bin/launchctl" else "p3\nfcwd\nn/unrelated"
                         if args[0] == "/usr/sbin/lsof" else "3 fixture")
-    monkeypatch.setattr("app.runtime_retention._read_market_target_redis", lambda *a, **k:
+    monkeypatch.setattr("app.runtime_retention._read_standalone_launchd", lambda *a, **k:
                         f"{label} = {{\n\tprogram = {binary}\narguments = {{\n{binary}\n{config}\n}}\nenvironment = {{\n}}\n}}")
     monkeypatch.setattr("app.core.env.PROJECT_ROOT", root)
     assert backend.references_by_root((data,))[str(data)] == [f"plist:{label}", f"loaded:{label}"]
@@ -159,6 +162,117 @@ def test_market_redis_definition_requires_stable_private_configuration(tmp_path,
     (agents / (label + ".plist")).write_bytes(plistlib.dumps(definition))
     with pytest.raises(ValueError, match="CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN"):
         backend.references_by_root((data,))
+
+
+def _observer_fixture(tmp_path, monkeypatch, *, installed=True, loaded=True, damage=None):
+    import plistlib
+    from app.runtime_retention import RetentionBackend, SIMULATION_OBSERVER_LABEL as label
+
+    home = tmp_path.resolve()
+    source = home / "observer-release"
+    alias_target = home / "package-release"
+    alias_target.mkdir()
+    (source / "services/newow-vnpy").mkdir(parents=True)
+    (source / "services/newow-vnpy/simulation_observer.py").touch()
+    (source / "services/quant-api").symlink_to(alias_target, target_is_directory=True)
+    (source / "packages/quant-core").mkdir(parents=True)
+    runtime = home / "Library/Application Support/GuiyiQuant"
+    python = runtime / "simulation-center-sdk/v0.1.0-ctp-6.7.7.2/bin/python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    workdir = runtime / "simulation-center-local"
+    workdir.mkdir(mode=0o700)
+    for name in ("observer.json", "observer-writer.dsn"):
+        (workdir / name).touch(mode=0o600)
+    args = [str(python), "-B", str(source / "services/newow-vnpy/simulation_observer.py"), "--observe",
+            "--account-config", str(workdir / "observer.json"), "--workdir", str(workdir), "--writer-dsn-file",
+            str(workdir / "observer-writer.dsn")]
+    environment = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHON_DOTENV_DISABLED": "1",
+                   "PYTHONPATH": f"{source}/services/quant-api:{source}/packages/quant-core"}
+    payload = {"Label": label, "ProgramArguments": args, "WorkingDirectory": str(source),
+               "EnvironmentVariables": environment, "ProcessType": "Background"}
+    if damage == "installed_program":
+        payload["Program"] = str(home / "wrapper")
+    if installed:
+        agents = home / "Library/LaunchAgents"
+        agents.mkdir()
+        (agents / (label + ".plist")).write_bytes(plistlib.dumps(payload))
+    launchd_program = str(home / "wrapper") if damage == "loaded_program" else str(python)
+    loaded_args = args + ["--unverified"] if damage == "loaded_argument" else args
+    loaded_env = environment | {"PYTHONHOME": str(alias_target)} if damage == "loaded_environment" else environment
+    observed = (f"{label} = {{\n\tprogram = {launchd_program}\n\tstate = not running\n"
+                f"\tworking directory = {source}\n\targuments = {{\n" + "\n".join(loaded_args)
+                + "\n}\n\tenvironment = {\n" + "\n".join(f"{key} => {value}" for key, value in loaded_env.items())
+                + "\n}\n}")
+    backend = RetentionBackend(home=home)
+    monkeypatch.setattr("app.core.env.PROJECT_ROOT", home)
+    observations = 0
+
+    def read_job(*args, **kwargs):
+        nonlocal observations
+        observations += 1
+        if not loaded:
+            return None
+        if damage == "loaded_drift" and observations > 1:
+            return observed.replace("\tworking directory", f"\tstdout path = {workdir / 'changed.log'}\n\tworking directory")
+        return observed
+
+    monkeypatch.setattr("app.runtime_retention._read_standalone_launchd", read_job)
+    monkeypatch.setattr(backend, "_command", lambda args: (
+        "PID\tStatus\tLabel\n" + (f"-\t1\t{label}" if loaded else "") if args[0] == "/bin/launchctl"
+        else "p3\nfcwd\nn/unrelated" if args[0] == "/usr/sbin/lsof" else "3 fixture"))
+    return source, alias_target, backend
+
+
+@pytest.mark.parametrize("installed, loaded", [(True, True), (True, False), (False, True)])
+def test_observer_pins_script_and_pythonpath_alias_even_while_idle(tmp_path, monkeypatch, installed, loaded):
+    from app.runtime_retention import SIMULATION_OBSERVER_LABEL as label
+    source, alias_target, backend = _observer_fixture(tmp_path, monkeypatch, installed=installed, loaded=loaded)
+    expected = [reason for applies, reason in ((installed, f"plist:{label}"), (loaded, f"loaded:{label}")) if applies]
+    assert backend.references_by_root((source, alias_target)) == {
+        str(source): expected, str(alias_target): expected,
+    }
+
+
+@pytest.mark.parametrize("damage", ["installed_program", "loaded_program", "loaded_argument", "loaded_environment"])
+def test_observer_unknown_definition_blocks_cleanup(tmp_path, monkeypatch, damage):
+    source, _, backend = _observer_fixture(tmp_path, monkeypatch, damage=damage)
+    with pytest.raises(ValueError, match="CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"):
+        backend.references_by_root((source,))
+
+
+def test_observer_rejects_loaded_definition_drift(tmp_path, monkeypatch):
+    source, _, backend = _observer_fixture(tmp_path, monkeypatch, damage="loaded_drift")
+    with pytest.raises(ValueError, match="CLEANUP_STANDALONE_DEFINITION_DRIFT"):
+        backend.references_by_root((source,))
+
+
+@pytest.mark.parametrize("parent", ["release-v2.0.72", "release-market-foundation-v0.2.20", "unknown"])
+def test_standard_nested_release_directory_disambiguates_tag(tmp_path, monkeypatch, parent):
+    from app.runtime_retention import RetentionBackend
+
+    project = tmp_path / "guiyi-quant-workstation"
+    root = tmp_path / parent / project.name
+    root.mkdir(parents=True)
+    (root / ".git").touch()
+    commit = "a" * 40
+    tags = "v2.0.72\nmarket-foundation/v0.2.20"
+    outputs = {("rev-parse", "HEAD"): commit, ("tag", "--points-at", "HEAD"): tags,
+               ("worktree", "list", "--porcelain"): f"worktree {root}\nHEAD {commit}\ndetached"}
+    monkeypatch.setattr("app.core.env.PROJECT_ROOT", project)
+    monkeypatch.setattr("app.runtime_repository.repository_common_dir", lambda path: tmp_path)
+    monkeypatch.setattr("app.runtime_retention._git", lambda path, *args: outputs[args])
+    checked = []
+    monkeypatch.setattr("app.runtime_retention.verify_release", lambda *args: checked.append(args))
+    backend = RetentionBackend()
+    if parent == "unknown":
+        with pytest.raises(ValueError, match="CLEANUP_RELEASE_TAG_AMBIGUOUS"):
+            backend.candidate_identity(root)
+        assert not checked
+    else:
+        tag = parent.removeprefix("release-").replace("market-foundation-v", "market-foundation/v")
+        assert backend.candidate_identity(root)["tag"] == tag
+        assert checked == [(root, tag, commit)]
 
 
 def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(tmp_path, monkeypatch):
@@ -754,24 +868,26 @@ def test_tqkq_config_pins_source_even_when_worker_stopped(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize(("result_code", "status"), [(0, "loaded"), (113, "absent"), (1, "unknown")])
-def test_market_target_redis_read_requires_explicit_absence(tmp_path, monkeypatch, result_code, status):
+@pytest.mark.parametrize("service", ["market-target-redis", "market-minute-redis", "simulation-observer"])
+def test_standalone_service_read_requires_explicit_absence(tmp_path, monkeypatch, result_code, status, service):
     import os
     import subprocess
-    from app.runtime_retention import MARKET_TARGET_REDIS_LABEL, RetentionError, _read_market_target_redis
+    from app.runtime_retention import RetentionError, _read_standalone_launchd
 
     uid = os.getuid()
     domain = f"gui/{uid}"
+    label = f"com.guiyi.quant-{service}"
     monkeypatch.setattr("app.runtime_identity.read_command", lambda args, **_: args[-1] == domain)
 
     def command(args, **kwargs):
-        assert args == ["/bin/launchctl", "print", f"{domain}/{MARKET_TARGET_REDIS_LABEL}"]
-        absence = f'Could not find service "{MARKET_TARGET_REDIS_LABEL}" in domain for user gui: {uid}'
+        assert args == ["/bin/launchctl", "print", f"{domain}/{label}"]
+        absence = f'Could not find service "{label}" in domain for user gui: {uid}'
         return subprocess.CompletedProcess(args, result_code, "definition" if result_code == 0 else "",
                                            "" if result_code == 0 else absence)
 
     monkeypatch.setattr("app.runtime_identity.command_result", command)
     if status == "unknown":
-        with pytest.raises(RetentionError, match="CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN"):
-            _read_market_target_redis(tmp_path)
+        with pytest.raises(RetentionError, match="CLEANUP_STANDALONE_DEFINITION_UNPROVEN"):
+            _read_standalone_launchd(label, root=tmp_path)
     else:
-        assert _read_market_target_redis(tmp_path) == ("definition" if status == "loaded" else None)
+        assert _read_standalone_launchd(label, root=tmp_path) == ("definition" if status == "loaded" else None)

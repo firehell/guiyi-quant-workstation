@@ -462,6 +462,12 @@ def test_native_plist_uses_dedicated_market_config(tmp_path):
     assert payload["EnvironmentVariables"]["GUIYI_RUNTIME_ENV"] == str(host.target_config)
     assert "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in payload["EnvironmentVariables"]
     assert payload["WorkingDirectory"] == str(host.home)
+    assert payload["StandardOutPath"] == str(tmp_path / "Library/Logs/GuiyiQuant/api.log")
+    for name in ("market-feed", "live", *direct.CALENDARS):
+        binding = ServiceBinding(name, str(root), app.tag, app.commit, app.generation, True, app.contracts)
+        plist = plistlib.loads(host._plist(binding))
+        assert plist["StandardOutPath"] == plist["StandardErrorPath"] == str(
+            tmp_path / "Library/Logs" / f"guiyi-{name}.launchd.log")
     for name in direct.CALENDARS:
         scheduled = ServiceBinding(name, str(root), app.tag, app.commit, app.generation, True, app.contracts)
         plist = plistlib.loads(host._plist(scheduled))
