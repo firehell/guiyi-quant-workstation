@@ -928,8 +928,9 @@ Feed 在闭市启动也只使用当前 Calendar 证明的交易日；先证明�
 
 ### 正常主力切换的历史准备
 
-`contract_preparation_v1` 在既有 Market Live 进程的独立线程运行，正常日切、启动及消费者缺物理前缀
-只提出需求；权威 Calendar/Session 与正式 rank1 决定 operational 且已启用消费者的实际合约和周期。
+`contract_preparation_v1` 在既有 Market Live 进程的独立线程运行。准备范围使用 Live 已绑定的
+`operational_products.txt` 品种和七种正式行情周期。正常日切与启动时，以权威 Calendar/Session、
+正式 rank1 和物理合约生命周期确认需求；消费者缺物理前缀的请求只用于提示既有准备入口。
 缺历史不阻断来源采集，不用旧合约、连续序列或实时原件替代 Canonical。
 
 准备复用原生 `contract_warmup`：已完成历史截止、生命周期、周期和精确 plan hash 在 maintenance lease
