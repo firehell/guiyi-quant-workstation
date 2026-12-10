@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+from app import workstation_port_release as ports
 from app.api import workstation_settings as config
 from app.backtest_center.store import RunStore
 from app.runtime_bindings import CONTRACTS, BindingRegistry, ServiceBinding, market_start_preimage, registry_path
@@ -163,10 +164,59 @@ def test_failed_preflight_never_drains_old_owner(tmp_path, monkeypatch):
         raise ValueError("PEER_DRIFT")
     backend = WorkstationPortBackend(tmp_path, fail, lambda _: None)
     backend.candidates["web"] = object()
-    monkeypatch.setattr(LaunchdBackend, "drain_owner", lambda *args: seen.append(args))
+    monkeypatch.setattr(LaunchdBackend, "_drain_bound_owner", lambda *args: seen.append(args))
     with pytest.raises(ValueError, match="PEER_DRIFT"):
         backend.drain_owner("web", object(), "request")
     assert seen == []
+
+
+@pytest.mark.parametrize("store_proved", [True, False])
+def test_formal_minute_port_drains_under_one_reservation(tmp_path, monkeypatch, store_proved):
+    root = tmp_path.resolve()
+    path = root / "runs.db"
+    RunStore(path)
+    (root / "previous").mkdir()
+    (root / "candidate").mkdir()
+    binding = service("api", root / "previous")
+    candidate = replace(binding, root=str(root / "candidate"), generation=2)
+    verified = []
+    proved_ports = []
+    drained = []
+    backend = WorkstationPortBackend(path, verified.append, lambda _: None)
+    backend.candidates["api"] = candidate
+
+    def formal_path(port, *, for_bundle_update=False):
+        assert for_bundle_update is True
+        proved_ports.append(port)
+        return path
+
+    def drain(name, port):
+        assert (name, port) == ("api", binding)
+        with sqlite3.connect(path, timeout=0) as other, pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.execute("BEGIN IMMEDIATE")
+        drained.append(port)
+        return True
+
+    state = {
+        "phase": "active", "ready": True, "generation": 1,
+        "proof": {"formal_minute": True, "backtest_store_path_sha256":
+                  ports._backtest_path_fingerprint(path) if store_proved else "incorrect"},
+    }
+    monkeypatch.setattr(ports, "_formal_backtest_path", formal_path)
+    monkeypatch.setattr(ports, "read_service_state", lambda _: state)
+    monkeypatch.setattr(ports, "owner_process_matches", lambda *_: True)
+    monkeypatch.setattr(ports, "owner_lock_available", lambda _: False)
+    monkeypatch.setattr(backend, "_drain_bound_owner", drain)
+    if store_proved:
+        assert backend.drain_owner("api", binding, "request") is True
+        assert drained == [binding]
+        assert proved_ports == [binding, candidate, binding, candidate]
+    else:
+        with pytest.raises(ValueError, match="OWNER_STORE_UNPROVEN"):
+            backend.drain_owner("api", binding, "request")
+        assert drained == []
+        assert proved_ports == [binding, candidate]
+    assert verified == [candidate]
 
 
 def test_candidate_definition_comes_from_canonical_service_template(tmp_path):
@@ -236,6 +286,7 @@ def test_next_release_validates_promoted_port_labels(tmp_path, monkeypatch):
         def ready(self, items):
             inspected.extend(items.values())
 
+    monkeypatch.setattr(release, "_formal_backtest_path", lambda *_args, **_kwargs: None)
     host = Host()
     for item in old_ports.values():
         definitions[host.path(item)] = plistlib.dumps(release.expected_definition(host, item))
