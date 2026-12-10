@@ -311,12 +311,14 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     immediate = SimpleNamespace(revisions=dict.fromkeys(predecessor_51_market_scope(products), "verified"))
     former = SimpleNamespace(revisions=dict.fromkeys(predecessor, "verified"))
     earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
+    pre_index = SimpleNamespace(revisions=dict.fromkeys(set(predecessor) - {"ic", "im"}, "verified"))
     unexpected = SimpleNamespace(revisions={**current.revisions, "hc": "verified"})
 
     assert _current_scope_receipt(current, products) is current
     assert _current_scope_receipt(immediate, products) is None
     assert _current_scope_receipt(former, products) is None
     assert _current_scope_receipt(earlier, products) is None
+    assert _current_scope_receipt(pre_index, products) is None
     with pytest.raises(ValueError, match="MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID"):
         _current_scope_receipt(unexpected, products)
 

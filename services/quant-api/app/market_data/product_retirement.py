@@ -30,7 +30,10 @@ def predecessor_59_market_scope(products: tuple[str, ...] | frozenset[str] | set
 def retained_predecessor_market_scopes(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[frozenset[str], ...]:
     immediate = frozenset(predecessor_51_market_scope(products))
     earlier = frozenset(predecessor_59_market_scope(products))
-    return immediate, earlier, earlier | RS_RETIREMENT_SCOPE_DELTA
+    scopes = (immediate, earlier, earlier | RS_RETIREMENT_SCOPE_DELTA)
+    if len(products) == 44 and INDEX_FUTURES_SCOPE_ADDITIONS <= products:
+        return (*scopes, earlier - INDEX_FUTURES_SCOPE_ADDITIONS)
+    return scopes
 
 
 class ProductRetiredError(ValueError):

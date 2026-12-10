@@ -1,13 +1,17 @@
 from datetime import datetime
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import market_newow
 from app.db.session import get_db
-from app.main import app
 from app.market_data.newow.product_release import INTRADAY_HISTORY_AS_OF, require_open_frequency
 from guiyi_quant.newow.product_contracts import ProductFrequency
+
+
+app = FastAPI()
+app.include_router(market_newow.router)
 
 
 def test_v37_publishes_latest_completed_scope_and_strategy_support():
