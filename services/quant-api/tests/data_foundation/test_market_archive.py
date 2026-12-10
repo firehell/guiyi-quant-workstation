@@ -335,6 +335,9 @@ def test_formal_reference_waits_while_the_latest_receipt_is_the_51_product_prede
     monkeypatch.setattr(market_archive, "formal_archive_root", lambda: tmp_path)
     monkeypatch.setattr(market_archive, "current_retained_receipt", lambda *_args, **_kwargs: receipt)
     assert reference.latest_formal_reference("jm", "trend", "60m", session_factory=None) is None
+    from app.market_data.newow.indicator_archive import admit_indicator_receipt
+
+    assert admit_indicator_receipt(receipt, set(load_operational_products())) is None
 
 def test_formal_reference_waits_for_current_scope_after_ic_im_join():
     from types import SimpleNamespace
