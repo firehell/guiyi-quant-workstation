@@ -31,7 +31,7 @@ def retained_predecessor_market_scopes(products: tuple[str, ...] | frozenset[str
     immediate = frozenset(predecessor_51_market_scope(products))
     earlier = frozenset(predecessor_59_market_scope(products))
     scopes = (immediate, earlier, earlier | RS_RETIREMENT_SCOPE_DELTA)
-    if len(products) == 44 and INDEX_FUTURES_SCOPE_ADDITIONS <= products:
+    if len(products) == 44 and INDEX_FUTURES_SCOPE_ADDITIONS.issubset(products):
         return (*scopes, earlier - INDEX_FUTURES_SCOPE_ADDITIONS)
     return scopes
 
