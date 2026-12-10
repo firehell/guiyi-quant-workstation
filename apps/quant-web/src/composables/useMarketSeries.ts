@@ -235,6 +235,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   const appliedCanonicalRevision = ref<string | null>(null)
   let revisionRefresh: { revision: string; promise: Promise<boolean> } | null = null
   let overlayIdentity: MarketOverlayIdentity | null = null
+  let awaitingCanonicalTail = false
   let loadingBeforePromise: Promise<void> | null = null
   const studyRevisionPending = computed(() => {
     const state = marketState.value
@@ -253,7 +254,30 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       && latest.physicalContract === normalizePhysicalContract(state.live_contract)
   })
 
+  function acceptMarketState(state: MarketReadState): void {
+    marketState.value = state
+    const tail = latestEnd(liveBars)
+    const keepTail = state.phase === 'CLOSED' && overlayIdentity !== null && tail !== null
+      && state.trading_day === overlayIdentity.tradingDay
+      && state.canonical_trading_day === overlayIdentity.tradingDay
+      && normalizePhysicalContract(state.canonical_contract) === overlayIdentity.contract
+      && state.canonical_end !== null && Date.parse(tail) <= Date.parse(state.canonical_end)
+    if (keepTail) {
+      awaitingCanonicalTail = true
+      overlaySource.value = 'post_close'
+      studySocketHasBars.value = false
+    } else if (awaitingCanonicalTail) {
+      clearOverlay()
+      publishMerged({ kind: 'replace' })
+    }
+  }
+
   function clearOverlay(): void {
+    if (awaitingCanonicalTail) {
+      canonicalRefreshToken += 1
+      revisionRefresh = null
+    }
+    awaitingCanonicalTail = false
     studySocketHasBars.value = false
     liveBars = []
     overlaySource.value = 'none'
@@ -263,10 +287,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   function publishMerged(nextMutation: MarketSeriesMutation): void {
     const seam = latestEnd(canonicalBars)
     liveBars = liveBars.filter((bar) => seam === null || Date.parse(bar.time) > Date.parse(seam))
-    if (!liveBars.length && overlaySource.value === 'post_close') {
-      overlaySource.value = 'none'
-      overlayIdentity = null
-    }
+    if (!liveBars.length && overlaySource.value === 'post_close') clearOverlay()
     retainedBars = retainedBars.filter((bar) => seam === null || Date.parse(bar.time) > Date.parse(seam))
     bars.value = normalizeBarSeries([...canonicalBars, ...retainedBars, ...liveBars])
     mutation.value = nextMutation
@@ -327,12 +348,13 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
   ): Promise<boolean> {
     const signal = reads.signal
     const isCurrent = () => isCurrentGeneration(requestGeneration, generation) && refreshToken === canonicalRefreshToken
+    const displayTail = awaitingCanonicalTail ? liveBars.at(-1) : undefined
     try {
       // Let an already requested older page settle; reread the entire loaded
       // window, including that page, before accepting a revised history.
       if (revision && loadingBeforePromise) await loadingBeforePromise.catch(() => undefined)
       if (!isCurrent()) return false
-      const loadedStart = revision ? canonicalBars[0]?.time : undefined
+      const loadedStart = revision ? canonicalBars[0]?.time : displayTail?.time
       const page = await fetchPage(toPageRequest(nextIdentity), signal)
       if (!isCurrent()) return false
       let merged = mergeInitialPage(page)
@@ -357,7 +379,11 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       }
       const fresh = merged.bars
       const freshEnd = latestEnd(fresh)
-      if (freshEnd === null || Date.parse(freshEnd) < Date.parse(expectedCanonicalEnd)) {
+      const verifiedTail = !displayTail || fresh.some(bar =>
+        Date.parse(bar.time) === Date.parse(displayTail.time)
+        && bar.trading_day === displayTail.trading_day
+        && bar.physicalContract === displayTail.physicalContract)
+      if (freshEnd === null || Date.parse(freshEnd) < Date.parse(expectedCanonicalEnd) || !verifiedTail) {
         liveUnavailable.value = true
         if (overlaySource.value !== 'post_close') {
           clearOverlay()
@@ -455,7 +481,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       const state = await fetchState(nextIdentity, reads.signal)
       if (!isCurrentGeneration(requestGeneration, generation)) return
       const recovering = liveUnavailable.value
-      marketState.value = state
+      acceptMarketState(state)
       const canonicalRefresh = recovering || canonicalRevision(state)
         ? reconcileCanonical(requestGeneration, nextIdentity, state) : null
       if (canonicalRefresh) {
@@ -520,6 +546,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
       }
       if (payload.type === 'snapshot') {
         if (payload.source === 'none') {
+          if (awaitingCanonicalTail) return
           const state = marketState.value
           if (state?.live_eligible && !state.live_available && state.phase === 'TRADING') {
             liveUnavailable.value = true
@@ -566,7 +593,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         return
       }
       if (payload.type === 'bar') {
-        if (overlayIdentity === null || payload.bar.trading_day !== overlayIdentity.tradingDay) return
+        if (awaitingCanonicalTail || overlayIdentity === null || payload.bar.trading_day !== overlayIdentity.tradingDay) return
         liveUnavailable.value = false
         const accepted = applyLiveBars([payload.bar], overlayIdentity.contract)
         if (accepted || liveBars.length > 0) {
@@ -576,6 +603,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         return
       }
       if (payload.type === 'reset') {
+        if (awaitingCanonicalTail && payload.trading_day === null && payload.contract === null) return
         clearOverlay()
         const resetContract = normalizePhysicalContract(payload.contract)
         if (payload.trading_day !== null && resetContract !== undefined && !(
@@ -591,7 +619,7 @@ export function useMarketSeries(dependencies: MarketSeriesDependencies = {}) {
         publishMerged({ kind: 'replace' })
         return
       }
-      marketState.value = payload.state
+      acceptMarketState(payload.state)
       liveUnavailable.value = !payload.state.live_available
       const canonicalRefresh = reconcileCanonical(requestGeneration, nextIdentity, payload.state)
       const closeAfterRefresh = payload.state.phase === 'CLOSED' && payload.state.status_stream !== true && canonicalRefresh

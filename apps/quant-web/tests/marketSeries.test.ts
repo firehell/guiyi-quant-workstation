@@ -834,6 +834,83 @@ describe('market Live overlay', () => {
     assert.equal(series.marketState.value?.live_eligible, false)
   })
 
+  for (const scenario of ['post-close', 'reconnect', 'realtime', 'new owner', 'new day', 'different history owner'] as const) {
+    it(`hands off the archived endpoint safely for ${scenario}`, async () => {
+      const previousEnd = '2026-08-10T06:59:00Z'
+      const revisedEnd = '2026-08-10T07:00:00Z'
+      const sockets: FakeSocket[] = []
+      const closed = state({ phase: 'CLOSED', status_stream: true, trading_day: '2026-08-10',
+        live_eligible: false, live_available: false, live_contract: null, canonical_end: previousEnd })
+      const archive = { ...closed, canonical_end: revisedEnd, canonical_trading_day: closed.trading_day,
+        canonical_contract: 'AG2601' }
+      let resolveHistory!: (result: MarketBarsPageResponse) => void
+      const laterHistory = new Promise<MarketBarsPageResponse>((resolve) => { resolveHistory = resolve })
+      let historyReads = 0
+      let reconnect: () => void = () => assert.fail('reconnect not scheduled')
+      const isRealtime = scenario === 'realtime'
+      const series = useMarketSeries({
+        fetchPage: async () => ++historyReads === 1
+          ? page([liveBar(previousEnd, 99)], { has_more_before: false, next_before: null }) : laterHistory,
+        fetchState: async () => isRealtime ? { ...closed, phase: 'TRADING', live_eligible: true,
+          live_available: true, live_contract: 'AG2601' } : closed,
+        scheduleReconnect: callback => { reconnect = callback; return callback },
+        clearReconnect: () => {},
+        createWebSocket: url => {
+          const socket = new FakeSocket(url)
+          sockets.push(socket)
+          return socket
+        },
+      })
+      try {
+        await series.replaceSeries({ seriesKind: 'actual_dominant', symbol: 'ag', frequency: '1m' })
+        const socket = sockets[0]!
+        socket.message({ type: 'snapshot', source: isRealtime ? 'realtime' : 'post_close', trading_day: '2026-08-10',
+          contract: 'AG2601', bars: [liveBar(revisedEnd, 100)] })
+        socket.message({ type: 'state', state: archive })
+        socket.message({ type: 'reset', trading_day: null, contract: null })
+        if (scenario === 'reconnect') {
+          socket.disconnect()
+          reconnect()
+          sockets[1]!.message({ type: 'state', state: archive })
+          sockets[1]!.message({ type: 'snapshot', source: 'none', trading_day: null, contract: null, bars: [] })
+        }
+        if (scenario === 'new owner' || scenario === 'new day') {
+          const changed = scenario === 'new owner' ? { canonical_contract: 'AG2701' }
+            : { trading_day: '2026-08-11', phase: 'UNKNOWN' as const }
+          socket.message({ type: 'state', state: { ...archive, ...changed } })
+          assert.equal(series.bars.value.at(-1)?.close, 99)
+          assert.equal(series.overlaySource.value, 'none')
+          return
+        }
+        assert.equal(series.bars.value.at(-1)?.close, 100)
+        assert.equal(series.overlaySource.value, 'post_close')
+        assert.equal(series.studyCompletedAvailable.value, false)
+
+        const finalPage = page([liveBar(previousEnd, 99), liveBar(revisedEnd, 101)],
+          { has_more_before: false, next_before: null })
+        finalPage.request.series_kind = 'actual_dominant'
+        finalPage.resolved_contract_segments = [{
+          contract: scenario === 'different history owner' ? 'AG2701' : 'AG2601',
+          start_trading_day: '2026-08-10', end_trading_day: '2026-08-10',
+        }]
+        resolveHistory(finalPage)
+        await new Promise<void>(resolve => setImmediate(resolve))
+        if (scenario === 'different history owner') {
+          assert.equal(series.bars.value.at(-1)?.close, 100)
+          assert.equal(series.overlaySource.value, 'post_close')
+          return
+        }
+        assert.deepEqual(series.bars.value.map(bar => [bar.time, bar.close, bar.marketSource]), [
+          [previousEnd, 99, 'canonical'], [revisedEnd, 101, 'canonical'],
+        ])
+        assert.equal(series.overlaySource.value, 'none')
+        assert.equal(series.studyCompletedAvailable.value, false)
+      } finally {
+        series.dispose()
+      }
+    })
+  }
+
   it('opens the post-close handoff for an explicitly requested real contract', async () => {
     const sockets: FakeSocket[] = []
     const series = useMarketSeries({
