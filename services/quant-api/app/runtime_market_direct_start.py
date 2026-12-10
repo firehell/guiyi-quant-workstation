@@ -59,6 +59,7 @@ _RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection"}
 _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
 INDEX_ADMISSION = "ic-im-admission"
+MINUTE_RETIREMENT = "same-minute-51-to-44"
 _PHASES = ("parking", "staging", "installing", "committing", "starting", "switched")
 
 
@@ -70,6 +71,17 @@ def _target_bindings(previous, root, tag, commit, contracts):
         name: ServiceBinding(name, str(root), tag, commit, generation, name in enabled, contracts)
         for name in sorted(REQUIRED_SERVICES | prior.keys())
     })
+
+
+def _retains_scope(authority):
+    return authority.get("scope_change") in {INDEX_ADMISSION, MINUTE_RETIREMENT}
+
+
+def _planned_bindings(host, previous, root, tag, commit, contracts, component):
+    build = getattr(host, "retained_minute_bindings", None)
+    if build is not None:
+        return build(previous, root, tag, commit, contracts, component)
+    return _target_bindings(previous, root, tag, commit, contracts)
 
 
 def _candidate(plan):
@@ -102,7 +114,7 @@ def freeze_market_direct_start(host, *, root, tag, commit, day, active_session=F
     settings, config_hash = host.settings()
     authority = _read_authority(host, settings, root, day, active_session=active_session)
     target_instance = host.target_instance(settings, authority)
-    new = _target_bindings(previous, root, tag, commit, contracts)
+    new = _planned_bindings(host, previous, root, tag, commit, contracts, component)
     plan = {
         "kind": _KIND, "registry_sha256": preimage,
         "new": asdict(new),
@@ -111,7 +123,7 @@ def freeze_market_direct_start(host, *, root, tag, commit, day, active_session=F
         "created_at": host.now().isoformat(),
         "installed": host.installation_preimage(new),
     }
-    if authority.get("scope_change") == INDEX_ADMISSION:
+    if _retains_scope(authority):
         plan["predecessor_installation"] = host.admission_predecessor_installation(previous, new)
     plan["plan_sha256"] = digest(plan)
     return plan
@@ -146,13 +158,15 @@ def apply_market_direct_start(host, plan, *, resume=False):
         candidate = _candidate(plan)
         root, day = Path(candidate.root), date.fromisoformat(plan["day"])
         contracts, component = host.release(root, candidate.tag, candidate.commit, None if bound else old)
-        expected = new if bound else _target_bindings(old, root, candidate.tag, candidate.commit, contracts)
+        expected = (new if bound else _planned_bindings(
+            host, old, root, candidate.tag, candidate.commit, contracts, component,
+        ))
         require(expected == new and all(binding.contracts == contracts for binding in new.services.values())
                 and list(component) == plan["component"], "MARKET_DIRECT_START_RELEASE_DRIFT")
         settings, config_hash = host.settings()
         now = host.now()
         authority = plan["authority"]
-        admission = authority.get("scope_change") == INDEX_ADMISSION
+        admission = _retains_scope(authority)
         active_session = authority.get("mode") == _ACTIVE_SESSION
         limit = authority["window_end"] if active_session else authority["first_session"]
         past_start_window = now + timedelta(seconds=660) >= datetime.fromisoformat(limit)
@@ -189,7 +203,7 @@ def apply_market_direct_start(host, plan, *, resume=False):
                             "MARKET_DIRECT_START_AUTHORITY_DRIFT")
                     if not resume:
                         host.check_predecessor_quiescent(old, plan, settings, attempt)
-                if "retained_tick" in authority:
+                if "retained_tick" in authority or authority.get("scope_change") == MINUTE_RETIREMENT:
                     if admission and not resume:
                         def before_drain():
                             record_attempt()
@@ -227,7 +241,7 @@ def apply_market_direct_start(host, plan, *, resume=False):
         persist("starting")
         proof = host.start_new(plan, verify_running_only=past_start_window)
         if admission:
-            if authority["retained_tick"].get("quiet_window"):
+            if authority.get("retained_tick", {}).get("quiet_window"):
                 require(host.read_target(plan, bound=True) == "bound", "MARKET_DIRECT_START_TARGET_DRIFT")
             _write(attempt / "scope-verified.json", {"plan_sha256": plan["plan_sha256"],
                                                      "generation": candidate.generation})
@@ -256,7 +270,7 @@ def cancel_uncommitted_market_direct_start(host, plan):
     with deployment_lock(runtime_dir=host.directory):
         proof = read_market_direct_start(host, plan)
         pointer = host.directory / "cohort-release.json"
-        if plan["authority"].get("scope_change") == INDEX_ADMISSION:
+        if _retains_scope(plan["authority"]):
             require(proof["registry"] == "previous" and proof["redis"] == "retained"
                     and proof["phase"] in {"parking", "staging", "installing", "committing", "restoring"},
                     "MARKET_DIRECT_START_CANCEL_UNPROVEN")
@@ -563,10 +577,13 @@ class MarketDirectStartHost(MarketCohortHost):
         paths = [self.directory / "run-local-service.sh", *(self.path(item) for item in new.services.values())]
         return {path.name: sha256(self.bytes(path)).hexdigest() if os.path.lexists(path) else None for path in paths}
 
+    def may_relabel_predecessor(self, name):
+        return name in {"api", "web"}
+
     def admission_predecessor_installation(self, old, new):
         require(old is not None and old.services.keys() == new.services.keys()
                 and all(binding.label == new.services[name].label
-                        or name in {"api", "web"} and self.definition_absent(new.services[name])
+                        or self.may_relabel_predecessor(name) and self.definition_absent(new.services[name])
                         for name, binding in old.services.items()),
                 "MARKET_DIRECT_START_PREDECESSOR_LABEL_UNPROVEN")
         installed = self.installed(old)
@@ -631,7 +648,7 @@ class MarketDirectStartHost(MarketCohortHost):
                     "MARKET_DIRECT_START_PREDECESSOR_DRIFT")
             self.verify_plist(binding, plistlib.loads(raw))
             if binding.label != target.label:
-                require(name in {"api", "web"} and self.definition_absent(target),
+                require(self.may_relabel_predecessor(name) and self.definition_absent(target),
                         "MARKET_DIRECT_START_PREDECESSOR_LABEL_UNPROVEN")
                 replaced = self.path(target)
                 present = self.bytes(replaced) if os.path.lexists(replaced) else None
@@ -730,7 +747,7 @@ class MarketDirectStartHost(MarketCohortHost):
         self._install_file(self.directory / "run-local-service.sh", dispatcher, attempt, expected, executable=True)
         for service, name in _MARKERS.items():
             if new.services[service].enabled:
-                path = root / ".run" / name
+                path = Path(new.services[service].root) / ".run" / name
                 if os.path.lexists(path):
                     require(self.bytes(path) == b"enabled\n", "MARKET_DIRECT_START_MARKER_DRIFT")
                 else:
@@ -930,6 +947,7 @@ def main(argv=None):
     plan_parser.add_argument("--trading-day", required=True, type=date.fromisoformat)
     mode = plan_parser.add_mutually_exclusive_group()
     mode.add_argument("--active-session", action="store_true")
+    mode.add_argument("--retire-seven-from-formal-minute", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -942,12 +960,20 @@ def main(argv=None):
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
         if args.mode == "plan":
+            if args.retire_seven_from_formal_minute:
+                from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
+
+                host = RetainedMinuteStartHost()
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
             _, plan = _resolution_source(args.plan)
             _validate_plan(plan)
             require("retained_tick" not in plan["authority"], "TICK_MARKET_SOURCE_RETIRED")
+            if plan["authority"].get("scope_change") == MINUTE_RETIREMENT:
+                from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
+
+                host = RetainedMinuteStartHost(plan=plan)
             if args.mode == "read":
                 result = read_market_direct_start(host, plan)
             elif args.mode == "cancel-uncommitted":

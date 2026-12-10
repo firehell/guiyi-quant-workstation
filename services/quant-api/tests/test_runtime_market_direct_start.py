@@ -159,10 +159,11 @@ def test_journal_preserving_cutover_drains_before_guard_and_does_not_reseed(star
     assert host.redis_writes == 0
 
 
-def _admission_plan(host):
+def _admission_plan(host, scope=direct.INDEX_ADMISSION):
     previous_authority = host.authority({}, host.release_root, _DAY)
-    host.authority = lambda *_: {**previous_authority, "scope_change": direct.INDEX_ADMISSION,
-                                 "retained_tick": {"archive": "confirmed"}}
+    retained = "retained_minute" if scope == direct.MINUTE_RETIREMENT else "retained_tick"
+    host.authority = lambda *_: {**previous_authority, "scope_change": scope,
+                                 retained: {"archive": "confirmed"}}
     host.admission_predecessor_installation = lambda *_: {"exact_previous": True}
     host.check_predecessor_quiescent = lambda *_: host.calls.append("predecessor-quiescent")
 
@@ -181,9 +182,10 @@ def _admission_plan(host):
     )
 
 
-def test_admission_holds_maintenance_guard_before_draining(start):
+@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT])
+def test_admission_holds_maintenance_guard_before_draining(start, scope):
     host, _, _ = start
-    plan = _admission_plan(host)
+    plan = _admission_plan(host, scope)
 
     @contextmanager
     def guard(*_):
@@ -247,9 +249,10 @@ def test_admission_unready_predecessor_can_retry_same_plan(start, check):
     assert "drain-confirmed" in host.calls
 
 
-def test_interrupted_admission_restores_exact_predecessor_before_cancel(start):
+@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT])
+def test_interrupted_admission_restores_exact_predecessor_before_cancel(start, scope):
     host, _, original = start
-    plan = _admission_plan(host)
+    plan = _admission_plan(host, scope)
     host.maintenance_for_direct_start = lambda _: nullcontext()
     host.owner_guards = lambda *_, **__: nullcontext()
     host.fail_install = True
