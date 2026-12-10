@@ -19,11 +19,11 @@ def test_v37_publishes_latest_completed_scope_and_strategy_support():
         response = client.get('/api/v1/market/newow/product-capabilities')
     payload = response.json()
     assert response.status_code == 200
-    assert payload['schema_version'] == 'newow_product_capabilities_v37'
+    assert payload['schema_version'] == 'newow_product_capabilities_v39'
     assert payload['latest_completed_frequencies'] == ['1d', '1w', '60m', '5m', '15m', '30m']
     assert payload['strategy_frequencies']['main_rise'] == payload['open_frequencies']
     assert payload['strategy_frequencies']['dual'] == payload['open_frequencies']
-    assert len(payload['intraday_products']) == 42
+    assert len(payload['intraday_products']) == 41
     require_open_frequency(ProductFrequency.HOURLY)
 
 

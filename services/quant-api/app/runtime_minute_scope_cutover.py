@@ -1,4 +1,4 @@
-"""Cold start the 44-product release over an intact, archived formal minute source."""
+"""Cold start a smaller formal minute scope over an intact, archived formal minute source."""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -18,7 +18,9 @@ from app.market_data.market_archive import current_retained_receipt, formal_arch
 from app.market_data.market_foundation_scope import formal_minute_initial_day, require_formal_minute_binding
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
-from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, predecessor_51_market_scope
+from app.market_data.product_retirement import (
+    load_retired_products, predecessor_44_market_scope, predecessor_51_market_scope,
+)
 from app.runtime_bindings import BindingRegistry
 from app.market_release_identity import MARKET_SERVICES
 from app.runtime_cohort import CALENDARS, continuous_services, registry, require
@@ -87,9 +89,9 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         return result
 
     def _archive_owner(self, bindings):
-        require(bindings is not None and len(load_operational_products()) == 44
-                and _bound_operational_products(bindings) == predecessor_51_market_scope(load_operational_products()),
-                _SCOPE)
+        require(bindings is not None, _SCOPE)
+        products = _bound_operational_products(bindings)
+        require(products in self._allowed_predecessors(), _SCOPE)
         market = bindings.services["after-market"]
         require(market.enabled and all(
             bindings.services[name].enabled and
@@ -98,12 +100,18 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             for name in MARKET_SERVICES),
             _SCOPE)
         self.verify_release(Path(market.root), market.tag, market.commit)
-        return market.commit
+        return market.commit, products
 
-    def _retained(self, settings, day, archive_commit, *, target_day=None):
+    @staticmethod
+    def _allowed_predecessors():
+        products = load_operational_products()
+        require(len(products) == 43, _SCOPE)
+        return predecessor_44_market_scope(products), predecessor_51_market_scope(products)
+
+    def _retained(self, settings, day, archive_commit, products, *, target_day=None):
         database, canonical = self._storage(settings)
         archive_root = formal_archive_root()
-        products = predecessor_51_market_scope(load_operational_products())
+        require(products in self._allowed_predecessors(), _SCOPE)
         with _redis(settings["REDIS_URL"]) as client:
             binding = require_formal_minute_binding(client, database, canonical)
             instance = redis_instance(client)
@@ -122,7 +130,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                        for kind, consumers in (("source", ("live",)), ("completed", ()))}
             require(redis_instance(client) == instance, _JOURNAL)
         return {"instance": instance, "binding": binding, "initial_day": initial.isoformat(),
-                "archive": receipt.identity, "archive_commit": archive_commit, "streams": streams}
+                "archive": receipt.identity, "archive_commit": archive_commit,
+                "products": list(products), "streams": streams}
 
     def authority(self, settings, root, day):
         try:
@@ -138,11 +147,12 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             require(catalog_day_ready(session, products, day), "MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING")
             authority["catalog_sha256"] = catalog_day_fingerprint(session, products, day)
         if self.plan is None:
-            commit = self._archive_owner(self.bindings())
+            commit, products = self._archive_owner(self.bindings())
         else:
-            commit = self.plan["authority"]["retained_minute"]["archive_commit"]
+            retained = self.plan["authority"]["retained_minute"]
+            commit, products = retained["archive_commit"], tuple(retained["products"])
         prior_day = date.fromisoformat(authority["prior_day"])
-        proof = self._retained(settings, prior_day, commit, target_day=day)
+        proof = self._retained(settings, prior_day, commit, products, target_day=day)
         return {**authority, "scope_change": MINUTE_RETIREMENT, "retained_minute": proof}
 
     def target_instance(self, settings, authority):
@@ -152,11 +162,13 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         authority = plan["authority"]
         retained = authority["retained_minute"]
         require(retained == self._retained(settings, date.fromisoformat(authority["prior_day"]),
-                                           retained["archive_commit"], target_day=date.fromisoformat(plan["day"])),
-                _JOURNAL)
+                                           retained["archive_commit"], tuple(retained["products"]),
+                                           target_day=date.fromisoformat(plan["day"])), _JOURNAL)
 
     def check_predecessor_quiescent(self, old, plan, settings, attempt):
-        require(self._archive_owner(old) == plan["authority"]["retained_minute"]["archive_commit"], _SCOPE)
+        commit, products = self._archive_owner(old)
+        retained = plan["authority"]["retained_minute"]
+        require(commit == retained["archive_commit"] and list(products) == retained["products"], _SCOPE)
         self._check_retained(plan, settings)
         api = old.services["api"]
         self._backtest_path(api, read_service_state("api", runtime_dir=self.directory) or {})
@@ -174,13 +186,12 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                     env.get("GUIYI_RUNTIME_ENV") == str(self.target_config)
                     for env in launchd_environments(output)
                 ), _OWNER)
-        self._prove_feed_closed(old.services["market-feed"], settings)
+        self._prove_feed_closed(old.services["market-feed"], settings, products)
         self._prove_staged_warmup(registry(plan["new"]).services["api"], settings,
                                   plan["authority"]["retained_minute"]["binding"], direct=True)
 
-    def _prove_feed_closed(self, feed, settings):
+    def _prove_feed_closed(self, feed, settings, previous):
         now = self.now()
-        previous = predecessor_51_market_scope(load_operational_products())
         with self._catalog_session(settings) as (session, _):
             resolver = MarketPhaseResolver(session)
             require(all(resolver.resolve(product, now).phase is MarketPhase.CLOSED for product in previous),
@@ -204,7 +215,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         return path
 
     def prepare_retained_scope(self, old, plan, settings, attempt, *, before_drain=None):
-        self._archive_owner(old)
+        retained = plan["authority"]["retained_minute"]
+        require(self._archive_owner(old) == (retained["archive_commit"], tuple(retained["products"])), _SCOPE)
         self._check_retained(plan, settings)
         drains_path = attempt / "scope-drains.json"
         exits_path = attempt / "scope-exits.json"
@@ -342,7 +354,9 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             self._check_retained(plan, settings)
         with urlopen("http://127.0.0.1:8000/api/v1/market/product-directory", timeout=5) as response:
             products = [item["product"] for item in json.load(response)["items"]]
-        require(len(products) == 44 and set(products) == set(plan["authority"]["subscriptions"])
-                and not PRODUCT_RETIREMENT_44_DELTA.intersection(products),
+        expected = set(load_operational_products())
+        require(len(products) == len(expected) and set(products) == expected
+                and set(plan["authority"]["subscriptions"]) == expected
+                and load_retired_products().isdisjoint(products),
                 "MINUTE_RETIREMENT_API_SCOPE_DRIFT")
         return {"products": len(products), "same_redis": True}

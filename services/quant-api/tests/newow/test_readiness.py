@@ -122,13 +122,13 @@ def test_budget_preserves_all_open_daily_weekly_hourly_cases():
             max_work=1,
         )
     )
-    assert len(report["cases"]) == 44 * 9
+    assert len(report["cases"]) == 43 * 9
     assert report["complete"] is False
     assert report["budget_exhausted"] is True
     unopened = [item for item in report["cases"] if item["main"]["status"] == "UNOPENED"]
     assert {(item["symbol"], item["frequency"]) for item in unopened} == {("ic", "1w"), ("im", "1w")}
     assert len(unopened) == 6
-    assert sum(item["main"]["status"] == "UNSTARTED" for item in report["cases"]) == 44 * 9 - 6
+    assert sum(item["main"]["status"] == "UNSTARTED" for item in report["cases"]) == 43 * 9 - 6
 
 
 def test_weekly_scope_preserves_complete_planned_matrix_without_deferred_dependencies():

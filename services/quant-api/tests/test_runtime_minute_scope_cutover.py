@@ -67,7 +67,7 @@ def test_minute_retirement_stage_and_verify_use_only_retained_readback(monkeypat
     host = cutover.RetainedMinuteStartHost()
     calls = []
     monkeypatch.setattr(host, "_check_retained", lambda plan, config: calls.append((plan, config)))
-    plan, settings = {"day": NEXT.isoformat()}, {"scope": 44}
+    plan, settings = {"day": NEXT.isoformat()}, {"scope": 43}
     host.stage(plan, settings, may_exist=False)
     host.stage(plan, settings, may_exist=True)
     host.verify_staged(plan, settings)

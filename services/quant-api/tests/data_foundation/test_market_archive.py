@@ -303,12 +303,13 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
     import pytest
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
     from app.market_data.operational_universe import load_operational_products
-    from app.market_data.product_retirement import predecessor_51_market_scope, predecessor_59_market_scope
+    from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
     products = set(load_operational_products())
     predecessor = predecessor_59_market_scope(products)
     current = SimpleNamespace(revisions=dict.fromkeys(products, "verified"))
-    immediate = SimpleNamespace(revisions=dict.fromkeys(predecessor_51_market_scope(products), "verified"))
+    immediate = SimpleNamespace(revisions=dict.fromkeys(predecessor_44_market_scope(products), "verified"))
+    prior = SimpleNamespace(revisions=dict.fromkeys(predecessor_51_market_scope(products), "verified"))
     former = SimpleNamespace(revisions=dict.fromkeys(predecessor, "verified"))
     earlier = SimpleNamespace(revisions={**former.revisions, "rs": "verified"})
     pre_index = SimpleNamespace(revisions=dict.fromkeys(set(predecessor) - {"ic", "im"}, "verified"))
@@ -316,6 +317,7 @@ def test_formal_reference_waits_for_current_scope_after_product_retirement():
 
     assert _current_scope_receipt(current, products) is current
     assert _current_scope_receipt(immediate, products) is None
+    assert _current_scope_receipt(prior, products) is None
     assert _current_scope_receipt(former, products) is None
     assert _current_scope_receipt(earlier, products) is None
     assert _current_scope_receipt(pre_index, products) is None
