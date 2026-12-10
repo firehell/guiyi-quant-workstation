@@ -85,6 +85,22 @@ def quantity_limits(costs, days):
     return bounds
 
 
+def verify_cash_reference(result, initial):
+    report = result["report"]
+    _require(not any((report["attempts"], report["native_fills"], report["terminal_position"],
+                      result["trades"])), "DONCHIAN_CASH_CONTROL_POSITION_OR_ORDER")
+    _require(all(row["outcome"] == "FLAT" for row in report["rollovers"]),
+             "DONCHIAN_CASH_CONTROL_ROLLOVER")
+    _require(bool(report["native_settlements"]), "DONCHIAN_CASH_CONTROL_SETTLEMENT_MISSING")
+    for row in report["native_settlements"]:
+        after = row["after"]
+        _require(Decimal(row["previous_equity"]) == Decimal(row["equity"])
+                 == Decimal(after["native_equity"]["repr"]) == Decimal(after["native_cash"]["repr"]) == initial
+                 and Decimal(row["fees"]) == Decimal(after["native_margin"]["repr"])
+                 == Decimal(after["native_frozen_cash"]["repr"]) == 0 and not row["positions"],
+                 "DONCHIAN_CASH_CONTROL_SETTLEMENT")
+
+
 class ChannelLeg:
     verify_bar = LuyaoLeg.verify_bar
 
@@ -119,7 +135,7 @@ class ChannelLeg:
         return attempt
 
     def accept(self, signal, active, created):
-        if not active or signal.bar.end < self.initial_session:
+        if self.manager.direction == "cash" or not active or signal.bar.end < self.initial_session:
             return
         if self.index:
             flat = self.manager.rollovers[self.index-1]["old_flat_at"]
@@ -131,7 +147,7 @@ class ChannelLeg:
             self.pending = None
         if not self.exit and ((side == 1 and signal.exit_long) or (side == -1 and signal.exit_short)):
             self.exit = self.attempt("CHANNEL_EXIT", signal.bar.end, signal.bar.known, side, created)
-        if signal.entry and (signal.entry == 1 or not self.manager.long_only) and (
+        if signal.entry and (signal.entry == 1 or self.manager.direction == "both") and (
                 not side or (self.exit and signal.entry != side)):
             self.pending = self.attempt("CHANNEL_ENTRY", signal.bar.end, signal.bar.known, signal.entry, created, signal.atr)
 
@@ -240,8 +256,8 @@ class ChannelLeg:
 class ChannelRun(LuyaoRun):
     leg_type = ChannelLeg
 
-    def __init__(self, *args, params, long_only, inputs):
-        self.params, self.long_only, self.inputs = params, long_only, inputs
+    def __init__(self, *args, params, direction, inputs):
+        self.params, self.direction, self.inputs = params, direction, inputs
         super().__init__(*args)
         _require(self.reporting is None, "DONCHIAN_REPORTING_FEE_UNVERIFIED")
 
@@ -290,10 +306,19 @@ class ChannelRun(LuyaoRun):
             raise BacktestError("ROLLOVER_INTERRUPTED")
         super().pre_settlement(event)
 
+    def result(self, native):
+        result = super().result(native)
+        if self.direction == "cash":
+            verify_cash_reference(result, self.config.initial_capital)
+        return result
 
-def simulate(source, input_sha, params, long_only, stress, bundle):
+
+def simulate(source, input_sha, params, direction, stress, bundle):
+    _require(direction in {"both", "long_only", "cash"}, "DONCHIAN_DIRECTION_INVALID")
+    _require(direction != "cash" or (params == VARIANTS[0] and stress == 0),
+             "DONCHIAN_CASH_CONTROL_REQUIRES_BASELINE")
     slip, fee = COSTS[stress]
-    options = dict(params=params, direction="long_only" if long_only else "both", stress=stress)
+    options = dict(params=params, direction=direction, stress=stress)
     specs, terms = [], {}
     for part in source["segments"]:
         config = NativeConfig(part["contract"], date.fromisoformat(part["warmup"]), date.fromisoformat(part["start"]),
@@ -322,7 +347,7 @@ def simulate(source, input_sha, params, long_only, stress, bundle):
     snapshot["input_sha256"] = digest([input_sha, frozen])
     run_id = digest(snapshot)
     run = ChannelRun(config, run_id, specs, terms, source["segments"], source["rank1"], snapshot, lambda _: None,
-                     params=params, long_only=long_only, inputs=source["segments"])
+                     params=params, direction=direction, inputs=source["segments"])
     try:
         result = run_engine(run)
     except BacktestError as exc:
@@ -340,7 +365,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--long-only", action="store_true")
+    directions = parser.add_mutually_exclusive_group()
+    directions.add_argument("--long-only", dest="direction", action="store_const", const="long_only")
+    directions.add_argument("--cash-only", dest="direction", action="store_const", const="cash",
+                            help="run the native account flat at baseline costs and channel parameters")
+    parser.set_defaults(direction="both")
     parser.add_argument("--stress", type=int, choices=range(3), default=0)
     parser.add_argument("--variant", type=int, choices=range(len(VARIANTS)), default=0)
     args = parser.parse_args()
@@ -348,7 +377,7 @@ def main():
     _require(digest(source["payload"]) == source["sha256"], "DONCHIAN_INPUT_DIGEST_MISMATCH")
     bundle = Path(os.environ["GUIYI_BACKTEST_PLUS_BUNDLE"])
     with bundle_access(bundle):
-        output = simulate(source["payload"], source["sha256"], VARIANTS[args.variant], args.long_only, args.stress, bundle)
+        output = simulate(source["payload"], source["sha256"], VARIANTS[args.variant], args.direction, args.stress, bundle)
 
     encoded = gzip.compress(json.dumps(output, separators=(",", ":")).encode(), mtime=0)
     args.destination.mkdir(parents=True, exist_ok=True)

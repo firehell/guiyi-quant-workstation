@@ -6,7 +6,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 from phase1_donchian_model import Bar, Channel, quote, size
-from phase1_donchian_native import ChannelLeg
+from phase1_donchian_native import ChannelLeg, verify_cash_reference
+from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_signal_bars import next_published_open
 
 START = datetime(2025, 1, 1, 9, tzinfo=UTC)
@@ -143,3 +144,44 @@ def test_exchange_tick_tracks_trading_day():
     assert leg.tick == 2
     leg.env.trading_dt = NS(date=lambda: date(2026, 4, 10))
     assert leg.tick == 1
+
+
+def test_cash_control_ignores_both_entry_directions():
+    leg = ChannelLeg.__new__(ChannelLeg)
+    leg.manager = NS(direction="cash")
+    leg.initial_session = START
+    leg.pending = leg.exit = None
+    for close, side in [(111, 1), (89, -1)]:
+        breakout = calc([sample(i) for i in range(20)] + [sample(20, 115, 85, close)])[-1]
+        assert breakout.entry == side
+        leg.accept(breakout, True, breakout.bar.known + MIN)
+        assert leg.pending is None and leg.exit is None
+
+
+def test_cash_control_reconciles_native_zero_exposure_and_cash():
+    settlement = {
+        "previous_equity": "1000000",
+        "equity": "1000000",
+        "fees": "0",
+        "positions": {},
+        "after": {
+            "native_equity": {"repr": "1000000"},
+            "native_cash": {"repr": "1000000"},
+            "native_margin": {"repr": "0"},
+            "native_frozen_cash": {"repr": "0"},
+        },
+    }
+    result = {
+        "report": {
+            "attempts": [],
+            "native_fills": [],
+            "terminal_position": None,
+            "rollovers": [{"outcome": "FLAT"}],
+            "native_settlements": [settlement],
+        },
+        "trades": [],
+    }
+    verify_cash_reference(result, D(1000000))
+    settlement["after"]["native_frozen_cash"]["repr"] = "1"
+    with pytest.raises(BacktestError, match="DONCHIAN_CASH_CONTROL_SETTLEMENT"):
+        verify_cash_reference(result, D(1000000))

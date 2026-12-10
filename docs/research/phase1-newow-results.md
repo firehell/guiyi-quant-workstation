@@ -112,4 +112,4 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=packages/quant-core:services/quant-api \
 
 Run 账务复核使用空 WAL 且在事务外确认元数据不变的原 SQLite。多物理段复用第二批复算，单物理段复算与报告的 Decimal 权益到分比较，原生浮点现金、保证金、权益按原合同 CNY 0.00001 容差核对。脚本需同一台主机上的原 SQLite、H5 和保留的费用源。历史 252 日波动覆盖、独立 12/3/3 滚动重放、统一成本及资金政策仍待证。
 
-相关既有 pytest 为 36 通过、1 跳过、3 失败。三个失败来自 `test_main_rise_minutes.py` 的 5m、15m、30m 固定断言要求能力表 `v36`，基线代码为 `v39`。本文的 60m 原件与隔离复算已单独运行。
+修正前，相关 pytest 为 36 通过、1 跳过、3 失败。三个失败来自 `test_main_rise_minutes.py` 将当前能力表固定为 `v36`，而实际为 `v39`。修正后独立断言冻结的 `v36` 主升浪频率清单，并检验当前 5m、15m、30m 正式路由与冻结分钟预览限制。同一组 `test_engine_causality.py`、`test_main_rise_minutes.py`、`test_newow_native_append_parity.py` 重跑结果为 **40 通过、1 跳过**。跳过项需要 `GUIYI_ISOLATED_MIGRATION_DATABASE_URL`。本文的 60m 原件与隔离复算已单独运行。
