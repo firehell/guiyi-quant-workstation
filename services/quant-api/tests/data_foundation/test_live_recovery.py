@@ -12,6 +12,7 @@ from app.market_data.domain import CanonicalBar, MarketSeriesPageResult, SeriesP
 from app.market_data.live_market import RedisLiveStore
 from app.market_data.market_phase import MarketPhaseResolver
 from app.market_data.market_read_service import MarketReadService
+from app.market_data.observation_stream import ObservationStream
 from app.market_data.session_clock import SHANGHAI, resolved_session_windows_for_trading_day
 from app.models import Contract, Exchange, Instrument, TradingCalendar, TradingSession
 from tests.data_foundation.test_live_market import FakeRedis, _bar
@@ -127,7 +128,11 @@ def _setup():
     store = RedisLiveStore(redis)
     start = datetime(2025, 1, 2, 1, tzinfo=UTC)
     bars = tuple(_bar(m) for m in range(1, 16))
-    store.set_subscriptions(bars[0].trading_day, {"rb": "RB2505"})
+    day = bars[0].trading_day
+    store.set_subscriptions(day, {"rb": "RB2505"})
+    source = ObservationStream(redis, kind="source")
+    redis.set(source.registration_key("live"), day.isoformat())
+    redis.set(source.cursor_key("live", day), "0-0")
     for bar in bars[1:]:
         store.put_bar(bar.trading_day, "rb", "1m", bar, contract="RB2505")
     request = LiveRecoveryRequest(

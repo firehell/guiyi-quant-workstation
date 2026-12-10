@@ -37,9 +37,10 @@ from app.market_data.live_market import (
     _bar_payload,
     _compact_json,
     _epoch_millis,
+    live_bar_channel,
 )
 from app.market_data.live_recovery_scripts import CLAIM_ATTEMPT, COMMIT_RECOVERY
-from app.market_data.observation_stream import ObservationStream, completed_observation_id
+from app.market_data.observation_stream import FORWARD_MAX_DELAY, ObservationStream, completed_observation_id
 
 _FREQUENCIES = (
     BarFrequency.M1,
@@ -80,10 +81,18 @@ class LiveRecoveryRequest:
         return ends
 
 
+def _recoverable_minutes(request, ends, existing, *, minute_gap_fill):
+    missing = set(ends) - existing.keys()
+    if minute_gap_fill:
+        # The deadline is inclusive for normal forward publication. Pin this check to the request cutoff.
+        return {end for end in missing if request.cutoff - end > FORWARD_MAX_DELAY}
+    return missing
+
+
 def _recovery_additions(request, source, existing, *, minute_gap_fill=False):
     """Keep stored facts and derive only complete buckets from the resulting series."""
     ends = request.endpoints()
-    missing = set(ends) - existing[0].keys()
+    missing = _recoverable_minutes(request, ends, existing[0], minute_gap_fill=minute_gap_fill)
     source_ends = tuple(v.bar_end for v in source)
     if minute_gap_fill:
         if tuple(sorted(set(source_ends))) != source_ends or not set(source_ends) <= set(ends):
@@ -221,6 +230,29 @@ def _claim_regular_attempt(redis, budget_key, circuit_key, cutoff):
     ) == 1
 
 
+def _minute_source_frontier(stream: ObservationStream, request: LiveRecoveryRequest,
+                            missing: set[datetime]) -> tuple[str, str]:
+    """Leave already recorded originals to Live before creating display-only bars."""
+    day = request.trading_day
+    try:
+        if stream.registered_day("live") != day:
+            raise RuntimeError("LIVE_RECOVERY_BUSY")
+        cursor = stream.cursor("live", day)
+        tail = stream.tail(day)
+        if cursor == tail:
+            return cursor, tail
+        pending = stream.read("live", day, count=1024, after=cursor, through=tail)
+        if not pending or pending[-1].stream_id != tail:
+            raise RuntimeError("LIVE_RECOVERY_BUSY")
+        channel = live_bar_channel(request.symbol, BarFrequency.M1.value)
+        if any(event.channel == channel and event.data.get("contract") == request.contract
+               and datetime.fromisoformat(event.data["bar_end"]) in missing for event in pending):
+            raise RuntimeError("LIVE_RECOVERY_BUSY")
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("LIVE_RECOVERY_SOURCE_INVALID") from None
+    return cursor, tail
+
+
 def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attempt, minute_gap_fill=False):
     """Shared validation/CAS path; public callers retain the ordinary three claims."""
     ends = request.endpoints()
@@ -229,12 +261,17 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
     redis = store._redis
     subscription_key = store._subscription_key(request.trading_day)
     state_key = store._recovery_key(request.trading_day, request.symbol, request.contract)
+    minute_source = ObservationStream(redis, kind="source") if minute_gap_fill else None
     with commit_guard():
         initial = _read_recovery_snapshot(store, request, ends)
-        missing = set(ends) - initial.existing[0].keys()
+        missing = _recoverable_minutes(request, ends, initial.existing[0], minute_gap_fill=minute_gap_fill)
+        if missing and minute_source is not None:
+            _minute_source_frontier(minute_source, request, missing)
         if not missing:
-            source = tuple(initial.existing[0][end] for end in ends)
-            if not any(_recovery_additions(request, source, initial.existing)):
+            source = tuple(initial.existing[0][end] for end in ends if end in initial.existing[0])
+            if not any(_recovery_additions(request, source, initial.existing, minute_gap_fill=minute_gap_fill)):
+                if len(source) != len(ends):
+                    raise RuntimeError("LIVE_RECOVERY_BUSY")
                 return "NO_GAP"
     if missing:
         # A stale queued request cannot commit; leave its provider budget intact
@@ -272,7 +309,13 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
         # while the provider was outside the lock. Never overwrite their facts.
         additions = _recovery_additions(request, source, current.existing, minute_gap_fill=minute_gap_fill)
         if not any(additions):
+            if len(current.existing[0]) != len(ends):
+                raise RuntimeError("LIVE_RECOVERY_BUSY")
             return "NO_GAP"
+        source_fence = ()
+        if minute_source is not None and additions[0]:
+            cursor, tail = _minute_source_frontier(minute_source, request, {bar.bar_end for bar in additions[0]})
+            source_fence = ("", request.trading_day.isoformat(), cursor, tail)
         state = current.state
         committed_at = _validated_recovery_clock(clock(), request.cutoff)
         through = max(committed_at, state.recovered_through) if state else committed_at
@@ -314,6 +357,9 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
         ]
         if minute_gap_fill:
             keys.append(ObservationStream(redis, kind="completed").identity_key(request.trading_day))
+        if source_fence:
+            keys.extend((minute_source.registration_key("live"), minute_source.cursor_key("live", request.trading_day),
+                         minute_source.key(request.trading_day)))
         try:
             result = redis.eval(
                 COMMIT_RECOVERY,
@@ -325,11 +371,14 @@ def _recover_product(store, request, fetch, *, clock, commit_guard, claim_attemp
                 _epoch_millis(ends[-1]),
                 payload,
                 _LIVE_TTL_SECONDS,
+                *source_fence,
             )
         except RedisError:
             raise RuntimeError("LIVE_RECOVERY_COMMIT_UNKNOWN") from None
         if result == -5:
             raise ValueError("LIVE_RECOVERY_ORIGINAL_EXISTS")
+        if result == -6:
+            raise RuntimeError("LIVE_RECOVERY_BUSY")
         if result != 1:
             raise ValueError("LIVE_RECOVERY_SNAPSHOT_DRIFT")
         return "RECOVERED"
