@@ -30,7 +30,6 @@ pk
 pp
 ps
 rb
-rm
 ru
 sa
 sc

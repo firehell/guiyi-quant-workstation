@@ -10,7 +10,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## Market Web
 
-- 研究和运行名单各含 44 品种。市场搜索、行情区间、自选与现役策略入口排除退役品种，旧书签显示退役状态。历史查询按原策略、行情或账户记录身份保留。见[品种退役合同](openspec/specs/product-retirement/spec.md)。
+- 研究和运行名单各含 43 品种。市场搜索、行情区间、自选与现役策略入口排除退役品种，旧书签显示退役状态。历史查询按原策略、行情或账户记录身份保留。见[品种退役合同](openspec/specs/product-retirement/spec.md)。
 - Market 页面为 `/market` 与 `/market/chart`；苏冰独立量化工作台为 `/research/subing-decision`。
 - Web 隐藏主连入口，仅保留真实主力及已有指定合约。旧 `series_kind=continuous` 链接在请求前迁移为真实主力，保留品种、视图与合法周期，清除旧合约及记录定位，替换地址并提示；旧显示偏好只迁移序列。不匹配当前序列的统计不展示。底层 continuous API、行情与内部研究能力保留。
 - Market 首页分为市场与消息 Tab，以独立 bulk 只读资源展示 Runtime health、active completed D1/W1 generic overview、operational completed 1m 报价与 牛哇 Reference 动作记录；浏览器不按品种请求、不重算指标或策略。人工点击品种或参考动作 后进入 `/market/chart` 复核。
@@ -101,8 +101,8 @@ RB四周期趋势、震荡及独立双策略是早期分阶段验收范围；当
 新版综合评分、公式、参考价格和推送不随日周恢复或 60m 开放自动变更。
 
 实际分阶段开放由 `GET /api/v1/market/newow/product-capabilities` 作为 Web 与 typed API 的共同 authority；
-当前 `newow_product_capabilities_v37` 使用 `daily_weekly_intraday_current`，D1 支持现役 44 品种，
-W1 与四个分钟周期使用各自已核验的 42 品种名单。IC、IM 的 Newow 周线和分钟周期仍待核验。
+当前 `newow_product_capabilities_v39` 使用 `daily_weekly_intraday_current`，D1 支持现役 43 品种，
+W1 与四个分钟周期使用各自已核验的 41 品种名单。IC、IM 的 Newow 周线和分钟周期仍待核验。
 旧 v31/v32 历史截止、v33 与 v34 候选及 v35／v36 发布合同按各自原身份保存。
 1m仅作为聚合输入。完整 `explanation` section仍显式未开放；独立 `decision_v2` 与分析入口
 按各自合同读取已完成输入，不能据此声称所有解释面板均已开放。

@@ -1,6 +1,6 @@
 import { homeProjection } from './fixtures/home-projection.mjs'
 import { expect, test } from '@playwright/test'
-import { mockMarketDetail, installDetailFakeWebSocket } from './market-detail.helpers.mjs'
+import { detailBar, detailResearch, mockMarketDetail, installDetailFakeWebSocket } from './market-detail.helpers.mjs'
 import { lightHomeOverview, lightHomeOverviewWithUnavailablePrice } from './fixtures/market-home-light.mjs'
 
 function overview() {
@@ -411,13 +411,13 @@ test('quote badges and pending strategy icons never invent a target', async ({ p
   expectHomeReads(requests)
 })
 
-test('change header orders 44 products in both directions then restores source order without requests', async ({ page }) => {
+test('change header orders 43 products in both directions then restores source order without requests', async ({ page }) => {
   const requests = []
   const value = lightHomeOverview()
   await mockMarketHomeApi(page, requests, value)
   await page.goto('/market')
   await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
   await expect(page.locator('.strategy-sort')).toHaveCount(0)
   const symbols = () => page.locator('.strategy-list-item .product-name small > span:first-child').allTextContents().then(names => names.map(name => name.toLowerCase()))
   const button = page.getByRole('button', {name:/^涨跌幅排序/})
@@ -437,20 +437,42 @@ test('change header orders 44 products in both directions then restores source o
   expectHomeReads(requests)
 })
 
-test('keeps 44 target-day D1 participants visible when PP2609 price change is unavailable', async ({ page }) => {
+test('keeps 43 target-day D1 participants visible when PP2609 price change is unavailable', async ({ page }) => {
   const requests = []
   const value = lightHomeOverviewWithUnavailablePrice()
   const pp = value.items.find((item) => item.symbol === 'pp')
   await mockMarketHomeApi(page, requests, value, runtime('ready'))
+  await page.route('**/api/v1/market/dominants', route => route.fulfill({ json: {
+    items: value.items.map(item => ({ ...item, product: item.symbol })),
+  } }))
+  const researchReads = []
+  await page.route('**/api/v1/market/research/product?**', async route => {
+    const query = new URL(route.request().url()).searchParams
+    const item = value.items.find(candidate => candidate.symbol === query.get('symbol'))
+    expect(item).toBeDefined()
+    expect(query.get('series_kind')).toBe('contract')
+    expect(query.get('contract')).toBe(item.actual_contract)
+    researchReads.push(item.symbol)
+    await route.fulfill({ json: {
+      ...detailResearch(item.symbol), ...item, series_kind: 'contract', contract: item.actual_contract,
+      metric_contract: item.actual_contract, current_dominant: item.actual_contract, as_of: item.data_as_of,
+      recent_daily: [{ ...detailBar(item.symbol, 0, Number(item.close)), physical_contract: item.actual_contract,
+        trading_day: item.data_as_of, bar_end: item.data_as_of + 'T07:00:00Z' }],
+    } })
+  })
   await page.goto('/market')
-  await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
 
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
-  await expect(page.locator('.strategy-list-item').filter({ hasText: pp.product_name }).locator('.list-change')).toHaveText('—')
+  const table = page.getByRole('table')
+  await expect(table.getByRole('row').filter({ has: page.getByRole('button', { name: '看图 ›' }) })).toHaveCount(43)
+  const ppRow = table.getByRole('row').filter({ has: page.getByRole('button', { name: `${pp.product_name} PP` }) })
+  await expect(ppRow.getByRole('cell').nth(2)).toHaveText('PP2609')
+  await expect(ppRow.getByRole('cell').nth(4)).toHaveText('—')
+  await expect(page.getByText('已加载日线指标', { exact: true }).locator('..').locator('strong')).toHaveText('43 / 43')
   const search = page.getByRole('combobox', { name: '搜索品种' })
   await search.fill('pp')
   await expect(page.getByRole('option', { name: new RegExp(`${pp.product_name}.*PP`) })).toBeVisible()
-  expectHomeReads(requests)
+  expect(new Set(researchReads)).toEqual(new Set(value.items.map(item => item.symbol)))
+  expect(requests.pageErrors).toEqual([])
 })
 
 test('sector counts use authority and filtering toggles locally with keyboard row entry', async ({ page }) => {
@@ -464,7 +486,7 @@ test('sector counts use authority and filtering toggles locally with keyboard ro
   await expect(page.locator('.strategy-list-item')).toHaveCount(2)
   await chooseHomeSort(page)
   await precious.click()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
   expectHomeReads(requests)
   const cardReads = requests.all.filter(item => item.url.pathname.endsWith('/home-projection')).map(item => item.url.pathname)
   expect(cardReads.length).toBeGreaterThan(0)
@@ -504,16 +526,16 @@ test('sort and sector survive refresh and browser back while absent sector recov
     localStorage.setItem(key, JSON.stringify({ ...value, sector: 'removed-sector' }))
   })
   await page.reload()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
-  await expect(page.getByRole('button', { name: /全部\s*44/ }).first()).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
+  await expect(page.getByRole('button', { name: /全部\s*43/ }).first()).toHaveAttribute('aria-pressed', 'true')
   expect(requests.unexpected).toEqual([])
 })
 
-test('restores the actual 44-row layout scroll position immediately after browser back', async ({ page }) => {
+test('restores the actual 43-row layout scroll position immediately after browser back', async ({ page }) => {
   const requests = []
   await mockMarketHomeApi(page, requests, lightHomeOverview())
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
   const last = page.locator('.strategy-list-item').last()
   await last.scrollIntoViewIfNeeded()
   const before = await page.evaluate(() => {
@@ -528,7 +550,7 @@ test('restores the actual 44-row layout scroll position immediately after browse
   const returnRequestStart = requests.all.length
   requests.length = 0
   await page.goBack()
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
   await expect.poll(() => page.evaluate(() => {
     const content = document.querySelector('.content--market-home')
     const nested = content?.querySelector('.n-layout-scroll-container')
@@ -549,7 +571,7 @@ test('legacy menu-only sorting restores as default instead of an invisible activ
     }))
   })
   await page.goto('/market')
-  await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+  await expect(page.locator('.strategy-list-item')).toHaveCount(43)
   await expect(page.getByRole('button',{name:'涨跌幅排序，当前默认',exact:true})).toHaveAttribute('aria-pressed','false')
   const symbols=await page.locator('.strategy-list-item .product-name small > span:first-child').allTextContents()
   expect(symbols.map(value=>value.toLowerCase())).toEqual(value.items.map(row=>row.symbol))
@@ -633,13 +655,13 @@ test('initial unavailable snapshot invents no counts and no target or product ro
 })
 
 for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]) {
-  test(`44-product dark home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
+  test(`43-product dark home fills ${width}px without overflow and supports row focus while scrolling`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     const requests = []
     await mockMarketHomeApi(page, requests, lightHomeOverview())
     await page.goto('/market')
     await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
-    await expect(page.locator('.strategy-list-item')).toHaveCount(44)
+    await expect(page.locator('.strategy-list-item')).toHaveCount(43)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const list = await page.locator('.strategy-list').boundingBox()
     expect(list.width).toBeGreaterThan((await page.locator('.ws-content').boundingBox()).width * .92)

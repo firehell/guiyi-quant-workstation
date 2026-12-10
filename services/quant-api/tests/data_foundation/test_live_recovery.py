@@ -245,7 +245,7 @@ def test_operational_products_recover_afternoon_first_minute_and_all_derived_buc
     from app.market_data.operational_universe import load_operational_products
 
     products = load_operational_products()
-    assert len(products) == 44
+    assert len(products) == 43
     redis = FakeRedis()
     store = RedisLiveStore(redis)
     day = date(2026, 9, 7)
@@ -305,12 +305,12 @@ def test_monday_open_freezes_operational_contracts_and_schedules_remaining_night
             "a", "ag", "al", "ao", "au", "c", "cf", "cu",
             "eb", "eg", "fg", "fu", "i", "j", "jm", "m", "ma",
             "ni", "oi", "p", "pp", "rb",
-            "rm", "ru", "sa", "sc", "sh", "sr", "ta", "v",
+            "ru", "sa", "sc", "sh", "sr", "ta", "v",
             "zn",
         )
     )
-    assert len(products) == 44
-    assert len(night_products) == 31
+    assert len(products) == 43
+    assert len(night_products) == 30
     assert night_products < set(products)
     contracts = {symbol: f"{symbol.upper()}2701" for symbol in products}
     fake_redis = FakeRedis()
@@ -375,12 +375,12 @@ def test_monday_snapshot_recovers_through_real_session_adapter_store_and_read():
             "a", "ag", "al", "ao", "au", "c", "cf", "cu",
             "eb", "eg", "fg", "fu", "i", "j", "jm", "m", "ma",
             "ni", "oi", "p", "pp", "rb",
-            "rm", "ru", "sa", "sc", "sh", "sr", "ta", "v",
+            "ru", "sa", "sc", "sh", "sr", "ta", "v",
             "zn",
         )
     )
-    assert len(products) == 44
-    assert len(night_products) == 31
+    assert len(products) == 43
+    assert len(night_products) == 30
     trading_day = date(2026, 9, 14)
     prior_trading_day = date(2026, 9, 11)
     contracts = {symbol: f"{symbol.upper()}2701" for symbol in products}

@@ -8,17 +8,17 @@ Defines retirement from current market, research and operational entry points wh
 
 ### Requirement: Research and operational universes exclude retired codes
 
-`data/universe/active_products.txt` defines the 44-product research scope and
-`data/universe/operational_products.txt` independently defines the 44-product
+`data/universe/active_products.txt` defines the 43-product research scope and
+`data/universe/operational_products.txt` independently defines the 43-product
 operational scope. Both SHALL contain unique lowercase codes. The exact retired
 codes in `data/universe/retired_products.txt` are `b`, `br`, `bu`, `bz`, `cs`,
 `hc`, `if`, `ih`, `l`, `lu`, `nr`, `pb`, `pd`, `pf`, `pg`, `pl`,
-`pr`, `pt`, `px`, `rs`, `sf`, `sn`, `sp`, `ss`, and `y`. Both scopes and product window starts
+`pr`, `pt`, `px`, `rm`, `rs`, `sf`, `sn`, `sp`, `ss`, and `y`. Both scopes and product window starts
 SHALL omit those codes. `pp` SHALL remain eligible as a separate product.
 
 #### Scenario: Active universe load validates count and exclusion
 - **WHEN** the CLI loads `--universe active`
-- **THEN** it returns exactly 44 unique codes, including `pp` and excluding every retired code
+- **THEN** it returns exactly 43 unique codes, including `pp` and excluding every retired code
 
 #### Scenario: Window starts omit retired products
 - **WHEN** product window starts are loaded for maintenance planning

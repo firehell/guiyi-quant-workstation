@@ -37,7 +37,7 @@ from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_active_products, load_operational_products
 from app.market_data.product_retirement import (
-    MARKET_FOUNDATION_RETIRED_PRODUCTS, predecessor_51_market_scope, predecessor_59_market_scope,
+    MARKET_FOUNDATION_RETIRED_PRODUCTS, predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope,
 )
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import private_dependency_settings, read_only_dependency_environment
@@ -268,7 +268,8 @@ class MarketCohortHost(CohortHost):
         predecessor = frozenset(predecessor_59_market_scope(products))
         source_scope = frozenset(source_products)
         preparation_files = {
-            targets: "market-day-metadata-preparation-minute-44.json",
+            targets: "market-day-metadata-preparation-minute-43.json",
+            frozenset(predecessor_44_market_scope(products)): "market-day-metadata-preparation-minute-44.json",
             previous: "market-day-metadata-preparation-minute-51.json",
             predecessor: "market-day-metadata-preparation-tick-59.json",
             predecessor | MARKET_FOUNDATION_RETIRED_PRODUCTS: "market-day-metadata-preparation.json",

@@ -16,7 +16,7 @@ from app.market_data.contract_preparation import (
 from app.market_data import contract_preparation_retention as retention
 from app.market_data.market_phase import MarketPhase
 from app.market_data.product_retirement import (
-    MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA, assert_not_retired,
+    MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_43_DELTA, PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA, assert_not_retired,
 )
 
 
@@ -79,7 +79,7 @@ def preparation_handoff_digest(path=None, *, candidate_root=None, expected_bindi
 
 def preparation_binding_id(database, canonical_root, products, *, formal_minute):
     host = {"catalog": database.render_as_string(hide_password=True), "canonical_root": str(Path(canonical_root).resolve())}
-    scope = set(products) | PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA
+    scope = set(products) | PRODUCT_RETIREMENT_43_DELTA | PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA
     if formal_minute:
         scope.update(MARKET_FOUNDATION_RETIRED_PRODUCTS)
         # The approved ledger predates IC/IM. Bind only this existing ledger to
@@ -223,7 +223,7 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
     products = tuple(products)
     root = Path(canonical_root).resolve()
     path = Path(state_path) if state_path is not None else contract_preparation_state_path()
-    retired = PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA
+    retired = PRODUCT_RETIREMENT_43_DELTA | PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA
     if formal_minute:
         retired |= MARKET_FOUNDATION_RETIRED_PRODUCTS
     # Keep the original ledger binding and unresolved reservations across the

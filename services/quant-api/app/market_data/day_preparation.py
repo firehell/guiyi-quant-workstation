@@ -33,7 +33,7 @@ def metadata_preparation_binding(session, canonical_root, products):
 def day_metadata_archive_scopes():
     from app.market_data.operational_universe import load_operational_products
     from app.market_data.product_retirement import (
-        MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA, predecessor_51_market_scope, predecessor_59_market_scope,
+        MARKET_FOUNDATION_RETIRED_PRODUCTS, RS_RETIREMENT_SCOPE_DELTA, predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope,
     )
 
     products = load_operational_products()
@@ -47,7 +47,8 @@ def day_metadata_archive_scopes():
         (legacy.with_name("market-day-metadata-preparation-tick-59.json"), predecessor),
         (legacy.with_name("market-day-metadata-preparation-minute.json"), predecessor),
         (legacy.with_name("market-day-metadata-preparation-minute-51.json"), predecessor_51_market_scope(products)),
-        (legacy.with_name("market-day-metadata-preparation-minute-44.json"), products),
+        (legacy.with_name("market-day-metadata-preparation-minute-44.json"), predecessor_44_market_scope(products)),
+        (legacy.with_name("market-day-metadata-preparation-minute-43.json"), products),
     )
 
 

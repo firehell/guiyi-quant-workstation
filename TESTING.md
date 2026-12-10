@@ -241,9 +241,9 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
 对60m测试2和1d测试1重放基线/双费，记录逐笔成交与首次日停机时刻；年度结果须与原JSON完全
 一致（仅排除独立合约诊断），否则不输出trace。该诊断不写账户或改原始结果。
 
-## Newow 当前 v37 六周期能力与文档一致性
+## Newow 当前 v39 六周期能力与文档一致性
 
-当前 `newow_product_capabilities_v37` 的 D1 范围为 44 品种，W1 与四个分钟周期的已核验范围各为 42 品种。
+当前 `newow_product_capabilities_v39` 的 D1 范围为 43 品种，W1 与四个分钟周期的已核验范围各为 41 品种。
 v35 的 60×24=1440 条记录能力矩阵保留原合同。实际记录与 Runtime 以各自登记和读回为准。
 短分钟 `decision_v2`／路径仍关闭，完整解释分区仍按能力合同声明不可用。
 下方带日期或候选名称的验证入口保留历史合同，不作为当前能力声明。
@@ -1676,7 +1676,7 @@ Runtime health/当前事件不伪装成同一历史快照，各自保留响应�
 `PREVIEW_ROUTE_FORBIDDEN`，无 Live subscription。
 停止候选进程即关闭预览；没有数据写入需要回滚，正式 Runtime 与 release Gate 不因预览通过而改变。
 
-Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 44 品种首页、
+Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 43 品种首页、
 真实 AU/JM Newow 与 SuBing reference、周线最近完整区间动作、密集 callout 桌面/移动/全屏边界；不得把
 fixture 结果计作真实数据通过：
 

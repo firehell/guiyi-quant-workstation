@@ -101,7 +101,7 @@ def test_actual_provider_attempt_is_counted_when_commit_clock_becomes_invalid(
 def test_operational_slow_queue_converges_38_gaps_without_spending_stale_request_budget():
     _, _, base, bars = _setup()
     products = load_operational_products()
-    assert len(products) == 44
+    assert len(products) == 43
     complete_prefixes = len(products) - 38
     redis = FakeRedis()
     store = RedisLiveStore(redis)

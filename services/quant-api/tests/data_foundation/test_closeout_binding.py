@@ -25,23 +25,33 @@ def test_literal_config_does_not_execute_or_accept_shell(tmp_path):
 
 
 
-def test_closeout_reads_exact_51_product_predecessor_and_rejects_a_mixed_scope(tmp_path):
+@pytest.mark.parametrize("product_count", [44, 51])
+def test_closeout_reads_exact_predecessor_and_rejects_a_mixed_scope(tmp_path, product_count):
     from app.market_data.closeout_binding import _products
     from app.market_data.operational_universe import OperationalUniverseError, load_active_products, load_operational_products
-    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, load_retired_products, predecessor_51_market_scope
+    from app.market_data.product_retirement import (
+        PRODUCT_RETIREMENT_43_DELTA, PRODUCT_RETIREMENT_44_DELTA, load_retired_products,
+        predecessor_44_market_scope, predecessor_51_market_scope,
+    )
 
     universe = tmp_path / "data/universe"
     universe.mkdir(parents=True)
-    former = predecessor_51_market_scope(load_operational_products())
+    if product_count == 44:
+        predecessor = predecessor_44_market_scope
+        delta = PRODUCT_RETIREMENT_43_DELTA
+    else:
+        predecessor = predecessor_51_market_scope
+        delta = PRODUCT_RETIREMENT_43_DELTA | PRODUCT_RETIREMENT_44_DELTA
+    former = predecessor(load_operational_products())
     for name, values in (
-        ("active_products.txt", predecessor_51_market_scope(load_active_products())),
+        ("active_products.txt", predecessor(load_active_products())),
         ("operational_products.txt", former),
-        ("retired_products.txt", sorted(load_retired_products() - PRODUCT_RETIREMENT_44_DELTA)),
+        ("retired_products.txt", sorted(load_retired_products() - delta)),
     ):
         (universe / name).write_text("".join(product + "\n" for product in values))
-    assert len(former) == 51
+    assert len(former) == product_count
     assert _products(tmp_path) == former
-    (universe / "operational_products.txt").write_text("".join(product + "\n" for product in sorted(set(former) - {"hc"} | {"pr"})))
+    (universe / "operational_products.txt").write_text("".join(product + "\n" for product in sorted(set(former) - {"rm"} | {"pr"})))
     with pytest.raises(OperationalUniverseError):
         _products(tmp_path)
 
