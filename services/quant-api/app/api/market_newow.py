@@ -560,7 +560,6 @@ def workstation_indicators(
     """Read one completed Canonical window and its four display indicators."""
     from app.db.readonly import readonly_transaction
     from app.market_data.newow.workstation_history import indicator_window
-    from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 
     from app.services.newow_reference_mode import after_market_only
 
@@ -569,6 +568,7 @@ def workstation_indicators(
     keys = [key for key, _ in request.query_params.multi_items()]
     if len(keys) != len(set(keys)) or set(keys) - {"product", "frequency", "trading_day"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+    product = _normalize_public_product(product)
     deadline = monotonic() + 90
 
     def cancelled():

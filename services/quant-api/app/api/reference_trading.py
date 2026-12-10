@@ -21,6 +21,7 @@ from app.reference_trading.health import ForwardReferenceHealth, read_completed_
 
 
 router = APIRouter(prefix="/api/v1/reference-trading", tags=["reference-trading"])
+archive_router = APIRouter(prefix="/api/v1/market/newow", tags=["reference-archive"])
 _query = HistoricalReferenceQuery(SessionLocal)
 _health = ForwardReferenceHealth(
     SessionLocal,
@@ -239,6 +240,28 @@ def reference_trade_endpoint(
     _keys(request, frozenset({"stream_id", "trade_id", "leg", "through", "cutoff", "snapshot", "since", "cursor"}))
     return _run(lambda: saved_trade_endpoint(_reader(request), stream_id, snapshot=snapshot,
                 through=through, cutoff=cutoff, trade_id=trade_id, leg=leg, since=since, cursor=cursor))
+
+
+@archive_router.get("/archived-trade-endpoint")
+def retired_trade_endpoint(
+    request: Request, product: str = Query(..., max_length=4),
+    stream_id: str = Query(..., max_length=96), trade_id: str = Query(..., max_length=160),
+    leg: str = Query(..., pattern="^(entry|exit)$"), through: date = Query(...),
+    cutoff: datetime = Query(...), snapshot: str = Query(..., max_length=2048),
+    since: date | None = None, cursor: str | None = Query(None, max_length=2048),
+):
+    """Verify one immutable action in an explicitly selected retired product archive."""
+    from app.market_data.product_retirement import is_retired, normalize_symbol
+    from app.services.reference_trade_endpoint import saved_trade_endpoint
+
+    _keys(request, frozenset({"product", "stream_id", "trade_id", "leg", "through", "cutoff", "snapshot", "since", "cursor"}))
+    product = normalize_symbol(product)
+    if not is_retired(product):
+        raise HTTPException(404, detail={"code": "REFERENCE_TRADE_ENDPOINT_UNAVAILABLE"})
+    return _run(lambda: saved_trade_endpoint(
+        _reader(request), stream_id, snapshot=snapshot, through=through, cutoff=cutoff,
+        trade_id=trade_id, leg=leg, since=since, cursor=cursor, expected_product=product,
+    ))
 
 
 @router.get("/newow/after-close/section")

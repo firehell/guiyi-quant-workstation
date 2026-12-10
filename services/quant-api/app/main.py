@@ -18,6 +18,7 @@ from app.api.statistics_research import router as statistics_research_router
 from app.api.trade_journal import router as trade_journal_router
 from app.api.market import router as market_router
 from app.api.market_newow import indicator_router as market_newow_router
+from app.api.reference_trading import archive_router as market_reference_archive_router
 from app.api.newow_backtests import router as newow_backtests_router
 from app.api.backtest_center import router as backtest_center_router
 from app.api.workstation_settings import api_lifespan
@@ -95,6 +96,7 @@ app.include_router(trade_journal_router)
 app.include_router(statistics_research_router)
 app.include_router(market_router)
 app.include_router(market_newow_router)
+app.include_router(market_reference_archive_router)
 app.include_router(backtest_center_router)
 app.include_router(newow_backtests_router)
 app.include_router(backtest_experiments_router)

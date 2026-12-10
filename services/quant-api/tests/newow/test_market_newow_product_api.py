@@ -202,7 +202,6 @@ def test_newow_active_read_routes_reject_each_retired_product_before_data(monkey
             for product in sorted(PRODUCT_RETIREMENT_51_DELTA):
                 for route, params in (
                     ("strategy-detail", {"frequency": "5m", "strategy": "trend"}),
-                    ("historical-chart", {"frequency": "5m", "strategy": "trend"}),
                     ("historical-snapshot", {"frequency": "1d", "strategy": "trend"}),
                     ("daily-snapshot", {"frequency": "1d", "strategy": "trend"}),
                     ("weekly-snapshot", {"frequency": "1w", "strategy": "trend"}),

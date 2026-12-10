@@ -87,12 +87,66 @@ def test_isolated_reference_mode_disallows_interactive_recompute(monkeypatch):
     assert response.json()["detail"]["code"] == "PREVIEW_ROUTE_FORBIDDEN"
 
 
-def test_workstation_registers_only_indicator_routes():
+def test_workstation_registers_indicator_and_scoped_archive_routes():
     from app.main import app
 
     paths = set(app.openapi()["paths"])
     assert {"/api/v1/market/newow/indicators", "/api/v1/market/newow/archived-indicators"} <= paths
+    assert "/api/v1/market/newow/archived-trade-endpoint" in paths
     assert not any(path.startswith("/api/v1/reference-trading/") for path in paths)
     assert not ({"/api/market/messages", "/api/v1/market/{symbol}/htdy/snapshot",
                  "/api/v1/market/{symbol}/subing/reference", "/api/v1/market/newow/historical-chart",
                  "/api/v1/market/newow/strategy-detail", "/api/v1/market/newow/ai-analysis"} & paths)
+
+
+
+def test_archived_trade_route_requires_a_retired_matching_product(monkeypatch):
+    from app.api import reference_trading
+    from app.main import app
+    from app.services import reference_trade_endpoint
+
+    frame = {"bar_end": CLOSE.isoformat(), "trading_day": DAY.isoformat(), "physical_contract": "PR2701",
+             "product": "pr", "frequency": "60m", "formula_versions": {"trend": "v1"},
+             "calculation_segment_id": "segment", "segment_id": "owner", "source_bar_sha256": "a" * 64,
+             "actions": [{"signal_id": "action", "kind": "BUILD", "reference_price": "6000"}]}
+    stream = {"product": "pr", "frequency": "60m", "formula_versions": frame["formula_versions"],
+              "recording_mode": "historical_replay", "strategy_code": "newow_trend"}
+    trade = {"reference_trade_id": "trade", "status": "OPEN", "entry_bar_end": CLOSE.isoformat(),
+             "entry_trading_day": DAY.isoformat(), "entry_action_id": "action", "entry_reference_price": "6000",
+             "physical_contract": "PR2701", "calculation_segment_id": "segment", "owner_segment_id": "owner"}
+    reader = Mock()
+    reader.trades.return_value = {"stream": stream, "items": [trade], "revision_id": "revision", "seq": 1}
+    archive = Mock(return_value={"frames": [frame]})
+    monkeypatch.setattr(reference_trading, "_reader", lambda _: reader)
+    monkeypatch.setattr(reference_trade_endpoint, "present_saved_chart", archive)
+    client = TestClient(app)
+    url = "/api/v1/market/newow/archived-trade-endpoint"
+    params = {"stream_id": "stream", "trade_id": "trade", "leg": "entry", "through": DAY.isoformat(),
+              "cutoff": CLOSE.isoformat(), "snapshot": "snapshot"}
+
+    assert client.get(url, params={**params, "product": "pp"}).status_code == 404
+    reader.trades.assert_not_called()
+    assert client.get(url, params={**params, "product": "sn"}).status_code == 409
+    archive.assert_not_called()
+    response = client.get(url, params={**params, "product": "PR"})
+    assert response.status_code == 200
+    assert response.json()["action_id"] == "action"
+    assert response.json()["source_bar_sha256"] == "a" * 64
+    assert response.json()["revision_id"] == "revision"
+
+
+@pytest.mark.parametrize(("actual_product", "mode"), [("pp", "historical_replay"), ("pr", "forward_observation")])
+def test_archived_trade_query_checks_stream_scope_before_snapshot(monkeypatch, actual_product, mode):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from app.reference_trading import query
+
+    reader = query.HistoricalReferenceQuery(lambda: nullcontext(object()))
+    monkeypatch.setattr(query, "readonly_transaction", lambda *_args, **_kwargs: nullcontext())
+    monkeypatch.setattr(reader, "_resolve", lambda *_: SimpleNamespace(product=actual_product, recording_mode=mode))
+    snapshot = Mock(side_effect=AssertionError("wrong-scope stream reached snapshot resolution"))
+    monkeypatch.setattr(reader, "_snapshot", snapshot)
+    with pytest.raises(query.QueryConflict, match="REFERENCE_TRADE_ENDPOINT_UNAVAILABLE"):
+        reader.trades("stream", since=DAY, through=DAY, cutoff=CLOSE, expected_product="pr")
+    snapshot.assert_not_called()

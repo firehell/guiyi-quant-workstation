@@ -107,11 +107,14 @@ test('an explicit retired trade archive bookmark shows the receipt without price
     if (url.pathname.startsWith('/api/v1/market/') &&
       (url.pathname.split('/').includes('pr') || url.searchParams.get('symbol') === 'pr')) marketRequests.push(url.pathname)
   })
-  await page.route('**/api/v1/reference-trading/newow/trade-endpoint?**', route => route.fulfill({ json: {
+  await page.route('**/api/v1/market/newow/archived-trade-endpoint?**', route => {
+    expect(new URL(route.request().url()).searchParams.get('product')).toBe('pr')
+    return route.fulfill({ json: {
     product: 'pr', frequency: '60m', contract: 'PR2701', bar_end: barEnd, trading_day: '2026-12-08',
     trade_id: 'archive-trade', action_id: 'archive-action', leg: 'entry', reference_price: '6000.00',
     segment_id: 'archive-segment', revision_id: 'archive-revision', seq: 7, source_bar_sha256: 'a'.repeat(64),
-  } }))
+    } })
+  })
   const query = new URLSearchParams({ view: 'free', symbol: 'pr', series_kind: 'contract', contract: 'PR2701',
     frequency: '60m', focus_bar_end: barEnd, ref_trade: 'archive-trade', ref_stream: 'archive-stream',
     ref_leg: 'entry', ref_through: '2026-12-08', ref_cutoff: barEnd, ref_snapshot: 'archive-snapshot',

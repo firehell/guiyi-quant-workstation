@@ -39,8 +39,8 @@ test('history selection uses the Canonical snapshot and can fall back to ordinar
   assert.match(source, /indicators\.snapshot\.value\?\.bars \?\? fallbackBars\.value/)
   assert.match(source, /getMarketBarsPage\(JSON.parse\(query\)/)
   assert.match(source, /!candidatePreview\.enabled && !pinnedChart\.value/)
-  assert.match(template, /type="date" aria-label="历史交易日"/)
-  assert.match(template, /返回最新图表/)
+  assert.match(source, /newowSource === 'canonical-recompute'/)
+  assert.match(source, /newowTradingDay/)
   assert.match(template, /盘后归档副图/)
 })
 

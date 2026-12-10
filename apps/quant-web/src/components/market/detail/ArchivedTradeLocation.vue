@@ -29,7 +29,7 @@ watch(() => props.query, async (query, _, onCleanup) => {
     }
   }
   try {
-    const value = await readTradeEndpoint(params, controller.signal)
+    const value = await readTradeEndpoint(params, controller.signal, props.receiptOnly ? props.identity.symbol : undefined)
     if (!controller.signal.aborted) proof.value = value
   } catch {
     if (!controller.signal.aborted) issue.value = '无法核验该修订的归档动作与图表记录'
