@@ -355,6 +355,9 @@ def test_real_plist_replacement_calendars_idle_and_no_new_natural_status(tmp_pat
         assert payload["EnvironmentVariables"]["GUIYI_RUNTIME_GENERATION"] == "17"
         if item.service in CALENDARS:
             assert not payload["RunAtLoad"] and not payload["KeepAlive"]
+        if item.service in {"market-feed", "live", *CALENDARS}:
+            log = str(host.home / "Library/Logs" / f"guiyi-{item.service}.launchd.log")
+            assert payload["StandardOutPath"] == payload["StandardErrorPath"] == log
     assert not (backend.new_root / ".run/after-market-status.json").exists()
 
 

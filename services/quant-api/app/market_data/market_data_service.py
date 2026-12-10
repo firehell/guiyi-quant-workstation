@@ -2767,6 +2767,10 @@ class MarketDataService:
         contract_by_day = {row.trade_date: row.contract for row in selected}
         # 按出现过的合约去重读取，避免同一合约分区重复 IO
         for contract in dict.fromkeys(row.contract for row in selected):
+            daily_owner_days = (
+                {day for day, owner in contract_by_day.items() if owner == contract}
+                if request.frequency is BarFrequency.D1 else None
+            )
             key = DatasetKey(
                 DatasetKind.CONTRACT,
                 request.symbol,
@@ -2779,6 +2783,7 @@ class MarketDataService:
                     key,
                     request,
                     require_window_coverage=False,
+                    daily_owner_days=daily_owner_days,
                 )
             except MarketDataError as exc:
                 if exc.code == "DATASET_OR_PARTITION_MISSING":
@@ -3279,6 +3284,7 @@ class MarketDataService:
         request: SeriesQuery,
         *,
         require_window_coverage: bool = True,
+        daily_owner_days: set[date] | None = None,
     ) -> tuple[tuple[CanonicalBar, ...], tuple[CatalogPartition, ...]]:
         """从 Catalog 解析月分区并读取 Parquet，过滤到 ``(start, end]`` 窗口。
 
@@ -3286,12 +3292,15 @@ class MarketDataService:
         - 首尾分区间月份无空洞；
         - 分区 coverage 包络整个查询窗口。
         并校验每分区 ``row_count`` 与文件行数一致、bar_end 严格递增。
+
+        D1 实际主力拼接传入该合约的 rank1 日期。完整核验分区后，
+        只有查询窗口内归该合约的质量事实阻断拼接。
         """
         self._check_cancelled()
         partitions = self.catalog.partitions(key, request.start, request.end)
         if not partitions:
             raise MarketDataError("DATASET_OR_PARTITION_MISSING")
-        if any(partition.source_quality for partition in partitions):
+        if daily_owner_days is None and any(partition.source_quality for partition in partitions):
             raise MarketDataError("PRICE_UNAVAILABLE")
         partition_months = {
             (partition.year, partition.month) for partition in partitions
@@ -3318,7 +3327,16 @@ class MarketDataService:
         for partition in partitions:
             self._check_cancelled()
             try:
-                values = self.store.read_catalog_partition(partition)
+                if daily_owner_days is not None and partition.source_quality:
+                    values, unavailable = self.store.read_catalog_partition_quality(partition)
+                    if any(
+                        fact.trading_day in daily_owner_days
+                        and request.start < fact.bar_end <= request.end
+                        for fact in unavailable
+                    ):
+                        raise MarketDataError("PRICE_UNAVAILABLE")
+                else:
+                    values = self.store.read_catalog_partition(partition)
             except StorageError as exc:
                 raise MarketDataError("PARTITION_INTEGRITY_INVALID") from exc
             self._check_cancelled()

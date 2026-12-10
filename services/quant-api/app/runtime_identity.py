@@ -18,6 +18,8 @@ from app.runtime_contracts import SERVICES
 SUBING_DEVELOPMENT_LABEL = "com.guiyi.quant-subing-development-model"
 SUBING_PAPER_LABEL = "com.guiyi.quant-subing-paper"
 MARKET_TARGET_REDIS_LABEL = "com.guiyi.quant-market-target-redis"
+MARKET_MINUTE_REDIS_LABEL = "com.guiyi.quant-market-minute-redis"
+SIMULATION_OBSERVER_LABEL = "com.guiyi.quant-simulation-observer"
 _RELEASE_LAUNCHD_LABEL = re.compile(
     r"com\.guiyi\.quant-(?:"
     + "|".join(re.escape(service) for service in sorted(SERVICES | {"simnow", "tqkq-simulation"}))
@@ -26,7 +28,10 @@ _RELEASE_LAUNCHD_LABEL = re.compile(
 
 
 def is_known_launchd_label(label: str) -> bool:
-    return label in (SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL) or (
+    return label in (
+        SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL,
+        MARKET_MINUTE_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
+    ) or (
         _RELEASE_LAUNCHD_LABEL.fullmatch(label) is not None
     )
 

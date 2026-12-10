@@ -55,8 +55,10 @@ Physical and actual-dominant interval queries and pages SHALL compare returned B
 
 ### Requirement: Narrow D1 quality-aware read never weakens strict market series
 
-普通 historical series 读取遇到含 `PRICE_UNAVAILABLE` 的月分区 MUST 保持 fail-closed，
+普通 historical series 读取遇到本查询应有端点的 `PRICE_UNAVAILABLE` MUST 保持 fail-closed，
 不得将有来源记录但无合法价格的交易日伪装成零价 Bar、无交易日或完整价格序列。
+D1 `actual_dominant` 范围读取 MUST 完整核验命中的物理分区及质量证据，再按半开查询窗口和逐日 rank1 owner
+判定哪些质量事实阻断本次读数。每个应有的 rank1 端点仍 MUST 有合法价格 Bar。物理范围读取保持整月分区的严格拒绝口径。
 显式的 Newow D1 与 Market Home D1 质量感知路径 MAY 从同一 MarketDataService 读取合法 Bar、
 逐日异常、完整端点覆盖与 rank1 owner，并在各自计算中形成断点。Market Home MUST 以目标日结束的最近至多 300 个权威端点定义窗口（异常也占一个端点），先精确验证合法 Bar 与异常的互斥完整并集，再使用最后缺价之后的连续 Bar。不得按已提交尾部缩短窗口、跳过未知缺口或向前凑足合法 Bar 数。W1、盘中周期及其他
 未适配消费者不得借此绕过原完整性条件；映射、Calendar/Session 或物理身份不足时
@@ -68,6 +70,13 @@ Physical and actual-dominant interval queries and pages SHALL compare returned B
 - **WHEN** an ordinary historical series consumer reads that window
 - **THEN** the read fails closed and does not synthesize a price or silently skip the day
 - **AND** only the explicit Newow / Market Home D1 quality-aware reads may return the verified D1 interruption as a calculation boundary
+
+#### Scenario: A physical D1 partition has a quality fact outside the selected owner window
+
+- **GIVEN** each requested D1 endpoint has a valid price Bar in its rank-1 contract
+- **WHEN** a verified physical month also records a quality fact outside the requested interval or on a date owned by another contract
+- **THEN** the ordinary actual-dominant range returns the valid price Bars selected by rank-1, without returning any quality facts
+- **AND** any missing expected price, invalid partition bytes or invalid quality proof still fails closed
 
 ### Requirement: Candidate Newow W1 quality replay proves the complete D1 source week
 
@@ -166,7 +175,7 @@ D1 owner 推断 W1/60m，也不得把各周期 owner 子集的并集冒充全局
 
 Catalog source quality SHALL 支持有界、版本化的 `PRICE_UNAVAILABLE` 与 `NONPOSITIVE_CLOSE` union；每个
 expected D1 endpoint 必须精确属于有效 Canonical Bar 或一个已证实质量事实。普通 strict reader 继续拒绝
-任何质量事实，既有 Newow reader 继续只接受其既有类型；只有显式 SuBing D1 seam 可读取完整 union。
+其适用范围内的质量事实，既有 Newow reader 继续只接受其既有类型；只有显式 SuBing D1 seam 可读取完整 union。
 未知分类、重复端点、缺端点、额外端点或 evidence identity 冲突 MUST fail closed。
 
 #### Scenario: A partition mixes valid bars and nonpositive source facts

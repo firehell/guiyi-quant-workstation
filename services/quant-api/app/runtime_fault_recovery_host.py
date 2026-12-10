@@ -119,6 +119,10 @@ class FaultRecoveryHost:
             os.close(fd)
 
     def launch(self, *args, missing=False):
+        if args[0] == "bootstrap":
+            from app.runtime_logging import ensure_runtime_log_directory
+
+            ensure_runtime_log_directory(self.home)
         result = subprocess.run(
             ["/bin/launchctl", *args], capture_output=True, timeout=15
         )
@@ -677,6 +681,8 @@ class FaultRecoveryHost:
         }
 
     def install(self, old, new, plan):
+        from app.runtime_logging import bind_launchd_log_paths
+
         payload = plistlib.loads(
             bytes.fromhex(plan["installed"][old.service]["plist_hex"])
         )
@@ -699,6 +705,7 @@ class FaultRecoveryHost:
         )
         if new.service in CALENDARS:
             payload.update(RunAtLoad=False, KeepAlive=False)
+        bind_launchd_log_paths(payload, new.service, self.home)
         self.verify_plist(new, payload)
         # Atomic plist replacement with fsync, same owner-private directory.
         raw = plistlib.dumps(payload)

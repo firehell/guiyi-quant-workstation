@@ -388,6 +388,7 @@ def test_status_authority_rejects_loaded_and_installed_root_disagreement(
 ) -> None:
     import app.market_data.runtime_status_authority as module
 
+    monkeypatch.setattr(module, "_account_home", lambda: tmp_path / "home")
     installed_root = tmp_path / "installed"
     loaded_root = tmp_path / "loaded"
     installed_root.mkdir()
@@ -418,8 +419,7 @@ def test_status_authority_rejects_loaded_and_installed_root_disagreement(
 def test_status_authority_preserves_loaded_owner_and_rechecks(tmp_path: Path, monkeypatch) -> None:
     import app.market_data.runtime_status_authority as module
 
-    monkeypatch.setattr(module, "_account_home", lambda: tmp_path)
-
+    monkeypatch.setattr(module, "_account_home", lambda: tmp_path / "home")
     root = tmp_path / "runtime"
     root.mkdir()
     commit = "a" * 40
@@ -543,3 +543,92 @@ def test_registered_after_market_authority_uses_candidate_label_and_exact_args(t
     path.write_bytes(plistlib.dumps(payload))
     with pytest.raises(ValueError):
         module._installed_identity(tmp_path)
+
+
+def test_loaded_market_authority_uses_bound_tag_on_multi_release_commit(
+    tmp_path, monkeypatch
+):
+    import os
+    import subprocess
+
+    from app.market_data import runtime_status_authority as module
+    from app.market_release_identity import MARKET_VERSION_PATH
+    from app.runtime_bindings import BindingRegistry, ServiceBinding, write_bindings
+
+    home = tmp_path / "home"
+    root = tmp_path / "release"
+    root.mkdir()
+    monkeypatch.setattr(module, "_account_home", lambda: home)
+
+    def git(*args):
+        return subprocess.run(
+            ["/usr/bin/git", "-c", "user.name=Fixture", "-c",
+             "user.email=fixture@example.invalid", *args],
+            cwd=root, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+
+    git("init")
+    version = root / MARKET_VERSION_PATH
+    version.parent.mkdir(parents=True)
+    version.write_text('"""Release version for the Market Foundation component."""\n\n'
+                       'MARKET_RELEASE_VERSION = "0.2.20"\n')
+    (root / ".gitignore").write_text(".run/\n")
+    git("add", ".")
+    git("commit", "-m", "fixture")
+    commit = git("rev-parse", "HEAD")
+    git("checkout", "--detach", commit)
+    tag = "market-foundation/v0.2.20"
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-10T11:00:00Z")
+    git("tag", "-a", "v2.0.72", "-m", "fixture")
+    git("tag", "-a", tag, "-m", "fixture")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-10T12:00:00Z")
+    git("tag", "-a", "market-center/v0.1.19", "-m", "fixture")
+    assert git("describe", "--exact-match", "--tags", "HEAD") == "market-center/v0.1.19"
+    run = root / ".run"
+    run.mkdir()
+    marker = run / "market-runtime-enabled"
+    marker.write_text("enabled\n")
+    os.chmod(marker, 0o600)
+    # Legacy status owners still use the unique annotated application tag.
+    module.verify_runtime_release_identity(root, commit)
+    git("tag", "-a", "v2.0.73", "-m", "fixture")
+    with pytest.raises(ValueError):
+        module.verify_runtime_release_identity(root, commit)
+
+    binding = ServiceBinding(
+        "after-market", str(root), tag, commit, 151, True,
+        {name: "c" * 64 for name in ("db", "live", "input", "formula", "reference", "launcher")},
+    )
+    write_bindings(
+        BindingRegistry(1, {"after-market": binding}), home=home, expected_sha256=None,
+    )
+    plist = _installed_writer(home, root, commit)
+    payload = plistlib.loads(plist.read_bytes())
+    payload["EnvironmentVariables"].update(
+        GUIYI_RUNTIME_TAG=tag, GUIYI_RUNTIME_GENERATION="151",
+    )
+    plist.write_bytes(plistlib.dumps(payload))
+
+    output = _loaded_service_output(home=home, root=root, commit=commit, service="after-market")
+    output = output.replace("state = running\npid = 123", "state = not running")
+    output = output.replace(
+        f"GUIYI_RUNTIME_COMMIT => {commit}\n",
+        f"GUIYI_RUNTIME_COMMIT => {commit}\nGUIYI_RUNTIME_TAG => {tag}\n"
+        "GUIYI_RUNTIME_GENERATION => 151\n",
+    )
+    loaded = [output]
+    authority = module.resolve_market_runtime_status_authority(
+        candidate_root=root, service_reader=lambda *args, **kwargs: loaded[0],
+    )
+    assert authority.path == run / "after-market-status.json"
+    assert authority.mode == "loaded"
+    authority.recheck()
+
+    for field, replacement in (
+        (f"GUIYI_RUNTIME_TAG => {tag}", "GUIYI_RUNTIME_TAG => v2.0.72"),
+        ("GUIYI_RUNTIME_GENERATION => 151", "GUIYI_RUNTIME_GENERATION => 152"),
+        ("\nafter-market\n", "\nlive\n"),
+    ):
+        loaded[0] = output.replace(field, replacement)
+        with pytest.raises(ValueError):
+            authority.recheck()

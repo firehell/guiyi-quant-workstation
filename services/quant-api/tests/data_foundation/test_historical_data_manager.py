@@ -558,8 +558,8 @@ def _single_day_contract_warmup_manager(session: Session, tmp_path):
     listed = date(2025, 1, 2)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 2, 1),
     )
@@ -573,7 +573,7 @@ def _single_day_contract_warmup_manager(session: Session, tmp_path):
         BarFrequency.H1,
     )
     ends = {
-        DatasetKey("contract", "pf", "PF2611", frequency).as_tuple(): (
+        DatasetKey("contract", "ma", "MA2611", frequency).as_tuple(): (
             datetime(2025, 1, 2, 7, index, tzinfo=UTC),
         )
         for index, frequency in enumerate(frequencies)
@@ -599,7 +599,7 @@ def test_pure_warmup_planner_matches_maintenance_without_apply_capabilities(sess
     manager, _coverage, provider = _single_day_contract_warmup_manager(session, tmp_path)
     planner = historical.ContractWarmupPlanner(catalog=manager.catalog, store=manager.store,
                                               coverage=manager.coverage)
-    request = historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency="1d")
+    request = historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency="1d")
     direct = planner.plan(request)
     assert direct == manager.contract_warmup(request).plan
     assert direct.frequencies == ("1d",)
@@ -623,7 +623,7 @@ def test_warmup_scope_diagnostics_preserve_integrity_reason_from_companion(
         return original(key, year, month)
     monkeypatch.setattr(manager, "_existing_partition", read)
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), frequency=frequency)).plan
+        "ma", "MA2611", date(2025, 1, 2), frequency=frequency)).plan
     diagnostics = getattr(plan, "scope_diagnostics", ())
     assert diagnostics
     source = next(row for row in diagnostics if row["dataset"][3] == companion)
@@ -638,7 +638,7 @@ def test_scope_diagnostics_inspect_companion_rows_even_without_missing_endpoints
     session, tmp_path, monkeypatch, frequency, companion, issue, reason,
 ):
     manager, coverage, _provider = _single_day_contract_warmup_manager(session, tmp_path)
-    key = DatasetKey("contract", "pf", "PF2611", companion)
+    key = DatasetKey("contract", "ma", "MA2611", companion)
     expected_end = coverage.ends[key.as_tuple()][0]
     bar = CanonicalBar(expected_end + (timedelta(minutes=1) if issue == "extra" else timedelta()),
                        date(2025, 1, 2), *(Decimal(0 if issue == "zero" else 1) for _ in range(4)),
@@ -647,7 +647,7 @@ def test_scope_diagnostics_inspect_companion_rows_even_without_missing_endpoints
     monkeypatch.setattr(manager, "_existing_partition", lambda k, y, m:
                         ((bar,), None) if k == key else original(k, y, m))
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), frequency=frequency)).plan
+        "ma", "MA2611", date(2025, 1, 2), frequency=frequency)).plan
     row = next(item for item in plan.scope_diagnostics if item["dataset"][3] == companion)
     assert reason in row["reason_codes"]
     if frequency == "60m" and issue == "zero":
@@ -662,8 +662,8 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     through = date(2025, 2, 3)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=expired,
     )
@@ -677,7 +677,7 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
         BarFrequency.H1,
     )
     ends = {
-        DatasetKey("contract", "pf", "PF2611", frequency).as_tuple(): (
+        DatasetKey("contract", "ma", "MA2611", frequency).as_tuple(): (
             datetime(2025, 1, 3, 7, frequency_index, tzinfo=UTC),
             datetime(2025, 2, 3, 7, frequency_index, tzinfo=UTC),
         )
@@ -685,7 +685,7 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     }
     ends.update(
         {
-            DatasetKey("continuous", "pf", "MAIN", BarFrequency.D1).as_tuple(): (
+            DatasetKey("continuous", "ma", "MAIN", BarFrequency.D1).as_tuple(): (
                 datetime(2025, 1, 3, 7, tzinfo=UTC),
             ),
             DatasetKey("contract", "jm", "JM2509", BarFrequency.D1).as_tuple(): (
@@ -699,21 +699,21 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     manager = _manager(session, tmp_path, coverage, provider)
     expected_targets = tuple(
         {
-            "dataset": ("contract", "pf", "PF2611", frequency.value),
+            "dataset": ("contract", "ma", "MA2611", frequency.value),
             "year": month.year,
             "month": month.month,
             "expected_start": ends[
-                ("contract", "pf", "PF2611", frequency.value)
+                ("contract", "ma", "MA2611", frequency.value)
             ][month_index].isoformat(),
             "expected_end": ends[
-                ("contract", "pf", "PF2611", frequency.value)
+                ("contract", "ma", "MA2611", frequency.value)
             ][month_index].isoformat(),
             "expected_bar_count": 1,
             "missing_start": ends[
-                ("contract", "pf", "PF2611", frequency.value)
+                ("contract", "ma", "MA2611", frequency.value)
             ][month_index].isoformat(),
             "missing_end": ends[
-                ("contract", "pf", "PF2611", frequency.value)
+                ("contract", "ma", "MA2611", frequency.value)
             ][month_index].isoformat(),
             "missing_bar_count": 1,
         }
@@ -731,8 +731,8 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     expected_identity = {
         "schema_version": 2,
         "command": "data.contract-warmup",
-        "symbol": "pf",
-        "contract": "PF2611",
+        "symbol": "ma",
+        "contract": "MA2611",
         "provider": "rqdata",
         "listed_date": listed.isoformat(),
         "expired_date": expired.isoformat(),
@@ -758,8 +758,8 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
         ).encode("utf-8")
     ).hexdigest()
     request = historical.ContractWarmupRequest(
-        symbol=" PF ",
-        contract=" pf2611 ",
+        symbol=" MA ",
+        contract=" ma2611 ",
         through=through,
     )
 
@@ -769,8 +769,8 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     assert first == second
     assert first.status == "planned"
     assert first.readonly is True
-    assert first.plan.symbol == "pf"
-    assert first.plan.contract == "PF2611"
+    assert first.plan.symbol == "ma"
+    assert first.plan.contract == "MA2611"
     assert first.plan.provider == "rqdata"
     assert first.plan.listed_date == listed
     assert first.plan.expired_date == expired
@@ -793,7 +793,7 @@ def test_contract_warmup_dry_run_has_exact_month_targets_stable_hash_and_no_writ
     assert {
         target["dataset"] for target in first.plan.target_windows
     } == {
-        ("contract", "pf", "PF2611", frequency.value)
+        ("contract", "ma", "MA2611", frequency.value)
         for frequency in frequencies
     }
 
@@ -813,7 +813,7 @@ def test_contract_warmup_rejects_non_active_symbol_before_planning(
 
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_SYMBOL_INACTIVE$"):
         manager.contract_warmup(
-            historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2))
+            historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2))
         )
 
     assert provider.calls == []
@@ -850,8 +850,8 @@ def test_contract_warmup_apply_rejects_missing_or_invalid_hash_before_lock(
     with pytest.raises(ValueError, match=f"^{reason_code}$"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf",
-                "PF2611",
+                "ma",
+                "MA2611",
                 date(2025, 1, 2),
                 expected_hash,
                 True,
@@ -875,7 +875,7 @@ def test_contract_warmup_rejects_incomplete_requested_through_before_provider(
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_THROUGH_INCOMPLETE$"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf", "PF2611", date(2025, 1, 2)
+                "ma", "MA2611", date(2025, 1, 2)
             )
         )
 
@@ -895,7 +895,7 @@ def test_contract_warmup_rejects_empty_effective_lifecycle_window(
     with pytest.raises(ValueError, match="^CONTRACT_ACTIVE_WINDOW_MISSING$"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf", "PF2611", date(2025, 1, 1)
+                "ma", "MA2611", date(2025, 1, 1)
             )
         )
 
@@ -910,15 +910,15 @@ def test_contract_warmup_apply_blocks_when_maintenance_lock_is_unavailable(
         session, tmp_path
     )
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2))
+        historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2))
     )
     callbacks = []
     monkeypatch.setattr(manager.catalog, "acquire_maintenance_lock", lambda: None)
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf",
-            "PF2611",
+            "ma",
+            "MA2611",
             date(2025, 1, 2),
             dry_run.plan.plan_sha256,
             True,
@@ -945,13 +945,13 @@ def test_contract_warmup_apply_recomputes_plan_under_lock_before_callback(
         session, tmp_path
     )
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2))
+        historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2))
     )
     lease = _TrackingLease()
     callbacks = []
 
     def acquire():
-        daily = DatasetKey("contract", "pf", "PF2611", "1d")
+        daily = DatasetKey("contract", "ma", "MA2611", "1d")
         coverage.ends[daily.as_tuple()] = ()
         return lease
 
@@ -960,8 +960,8 @@ def test_contract_warmup_apply_recomputes_plan_under_lock_before_callback(
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_PLAN_CHANGED$"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf",
-                "PF2611",
+                "ma",
+                "MA2611",
                 date(2025, 1, 2),
                 dry_run.plan.plan_sha256,
                 True,
@@ -983,12 +983,12 @@ def test_contract_warmup_apply_rejects_middle_timestamp_drift_under_lock(
     through = date(2025, 1, 2)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=through,
         expired_date=date(2025, 2, 1),
     )
-    minute = DatasetKey("contract", "pf", "PF2611", "1m")
+    minute = DatasetKey("contract", "ma", "MA2611", "1m")
     original = (
         datetime(2025, 1, 2, 1, 1, tzinfo=UTC),
         datetime(2025, 1, 2, 1, 2, tzinfo=UTC),
@@ -999,7 +999,7 @@ def test_contract_warmup_apply_rejects_middle_timestamp_drift_under_lock(
     provider = FakeProvider({})
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through, frequency=frequency)
+        historical.ContractWarmupRequest("ma", "MA2611", through, frequency=frequency)
     )
     lease = _TrackingLease()
     callbacks = []
@@ -1017,7 +1017,7 @@ def test_contract_warmup_apply_rejects_middle_timestamp_drift_under_lock(
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_PLAN_CHANGED$"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf", "PF2611", through, dry_run.plan.plan_sha256, True, frequency
+                "ma", "MA2611", through, dry_run.plan.plan_sha256, True, frequency
             ),
             before_apply=lambda: callbacks.append("callback"),
         )
@@ -1036,7 +1036,7 @@ def test_contract_warmup_callback_failure_releases_lock_before_provider_or_publi
         session, tmp_path
     )
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2))
+        historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2))
     )
     lease = _TrackingLease()
     monkeypatch.setattr(manager.catalog, "acquire_maintenance_lock", lambda: lease)
@@ -1047,8 +1047,8 @@ def test_contract_warmup_callback_failure_releases_lock_before_provider_or_publi
     with pytest.raises(RuntimeError, match="projection invalidation failed"):
         manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf",
-                "PF2611",
+                "ma",
+                "MA2611",
                 date(2025, 1, 2),
                 dry_run.plan.plan_sha256,
                 True,
@@ -1068,19 +1068,19 @@ def test_contract_warmup_apply_publishes_only_exact_family_and_derives_from_1m(
     through = date(2025, 1, 2)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=through,
         expired_date=date(2025, 2, 1),
     )
-    minute_key = DatasetKey("contract", "pf", "PF2611", "1m")
+    minute_key = DatasetKey("contract", "ma", "MA2611", "1m")
     minute_bars = tuple(
         _minute_at(datetime(2025, 1, 2, 1, minute, tzinfo=UTC), 100 + minute)
         for minute in range(1, 6)
     )
     daily_bar = _daily_on(through, 200, 5)
     keys = {
-        frequency: DatasetKey("contract", "pf", "PF2611", frequency)
+        frequency: DatasetKey("contract", "ma", "MA2611", frequency)
         for frequency in (
             BarFrequency.D1,
             BarFrequency.W1,
@@ -1116,7 +1116,7 @@ def test_contract_warmup_apply_publishes_only_exact_family_and_derives_from_1m(
     )
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
     monkeypatch.setattr(
         manager,
@@ -1128,7 +1128,7 @@ def test_contract_warmup_apply_publishes_only_exact_family_and_derives_from_1m(
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1162,7 +1162,7 @@ def test_contract_warmup_apply_publishes_only_exact_family_and_derives_from_1m(
         )
         for dataset in datasets
     } == {
-        ("contract", "pf", "PF2611", frequency.value)
+        ("contract", "ma", "MA2611", frequency.value)
         for frequency in keys
     }
     for frequency, key in keys.items():
@@ -1185,13 +1185,13 @@ def test_contract_warmup_batches_exact_lifecycle_daily_with_weekly_snapshot(
     through = date(2025, 1, 10)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 2, 1),
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     daily_ends = tuple(_daily(day, 100 + day).bar_end for day in range(6, 11))
     coverage = FakeCoverage(
         {
@@ -1210,7 +1210,7 @@ def test_contract_warmup_batches_exact_lifecycle_daily_with_weekly_snapshot(
         )
 
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     assert tuple(
@@ -1219,7 +1219,7 @@ def test_contract_warmup_batches_exact_lifecycle_daily_with_weekly_snapshot(
     assert dry_run.plan.direct_target_count == 2
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1238,10 +1238,10 @@ def test_contract_warmup_batches_exact_lifecycle_daily_with_weekly_snapshot(
 def test_weekly_plan_excludes_only_fully_proven_price_unavailable_week(
     session, tmp_path, corrupt_weekly_partition,
 ):
-    _add_contract(session, symbol="pf", contract="PF2611",
+    _add_contract(session, symbol="ma", contract="MA2611",
                   listed_date=date(2025, 1, 6), expired_date=date(2025, 2, 1))
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     ends = tuple(_daily(day, 100 + day).bar_end for day in (*range(6, 11), *range(13, 18)))
     coverage = FakeCoverage({daily.as_tuple(): ends, weekly.as_tuple(): (ends[4], ends[-1])})
     coverage.latest_day = date(2025, 1, 17)
@@ -1267,7 +1267,7 @@ def test_weekly_plan_excludes_only_fully_proven_price_unavailable_week(
             b"invalid weekly partition"
         )
 
-    request = historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 17), frequency="1w")
+    request = historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 17), frequency="1w")
     first = manager.contract_warmup(request).plan
     second = manager.contract_warmup(request).plan
     assert first.plan_sha256 == second.plan_sha256
@@ -1286,10 +1286,10 @@ def test_weekly_plan_excludes_only_fully_proven_price_unavailable_week(
 def test_weekly_apply_ignores_unrelated_daily_price_gap(session, tmp_path):
     listed = date(2025, 1, 6)
     through = date(2025, 2, 7)
-    _add_contract(session, symbol="pf", contract="PF2611",
+    _add_contract(session, symbol="ma", contract="MA2611",
                   listed_date=listed, expired_date=date(2025, 3, 1))
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     january = tuple(date(2025, 1, day) for day in range(6, 11))
     february = tuple(date(2025, 2, day) for day in range(3, 8))
     january_ends = tuple(_daily_on(day, 100 + day.day, 1).bar_end for day in january)
@@ -1317,7 +1317,7 @@ def test_weekly_apply_ignores_unrelated_daily_price_gap(session, tmp_path):
     manager.catalog.session.commit()
 
     dry_run = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", through, frequency="1w",
+        "ma", "MA2611", through, frequency="1w",
     ))
     weekly_targets = [
         row for row in dry_run.plan.target_windows
@@ -1337,7 +1337,7 @@ def test_weekly_apply_ignores_unrelated_daily_price_gap(session, tmp_path):
         ))
 
     result = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", through, dry_run.plan.plan_sha256, True, frequency="1w",
+        "ma", "MA2611", through, dry_run.plan.plan_sha256, True, frequency="1w",
     ))
 
     assert result.status == "passed", result.failures
@@ -1420,12 +1420,12 @@ def test_d1_strict_verify_ignores_adjacent_month_price_quality(session, tmp_path
     """
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=date(2025, 1, 30),
         expired_date=date(2025, 3, 1),
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
     january_days = (date(2025, 1, 30), date(2025, 1, 31))
     # Feb 1 makes coverage_start == Jan 31, matching real adjacent-month boundaries.
     february_days = (date(2025, 2, 1), date(2025, 2, 3), date(2025, 2, 4))
@@ -1465,10 +1465,10 @@ def test_d1_strict_verify_ignores_adjacent_month_price_quality(session, tmp_path
 
 
 def test_weekly_plan_does_not_excuse_unexplained_day_in_price_gap_week(session, tmp_path):
-    _add_contract(session, symbol="pf", contract="PF2611",
+    _add_contract(session, symbol="ma", contract="MA2611",
                   listed_date=date(2025, 1, 6), expired_date=date(2025, 2, 1))
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     ends = tuple(_daily(day, 100 + day).bar_end for day in range(6, 11))
     coverage = FakeCoverage({daily.as_tuple(): ends, weekly.as_tuple(): (ends[-1],)})
     coverage.latest_day = date(2025, 1, 10)
@@ -1487,7 +1487,7 @@ def test_weekly_plan_does_not_excuse_unexplained_day_in_price_gap_week(session, 
     manager.catalog.session.commit()
     with pytest.raises(ValueError, match="WEEKLY_SOURCE_ENDPOINTS_MISSING"):
         manager.contract_warmup(historical.ContractWarmupRequest(
-            "pf", "PF2611", date(2025, 1, 10), frequency="1w",
+            "ma", "MA2611", date(2025, 1, 10), frequency="1w",
         ))
 
 
@@ -1498,13 +1498,13 @@ def test_contract_warmup_group_attributes_daily_merge_failure_to_daily_target(
     through = date(2025, 1, 10)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 2, 1),
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     daily_bars = tuple(_daily(day, 100 + day) for day in range(6, 11))
     weekly_bar = _daily(10, 110)
     coverage = FakeCoverage(
@@ -1517,12 +1517,12 @@ def test_contract_warmup_group_attributes_daily_merge_failure_to_daily_target(
     provider = FakeProvider({weekly.as_tuple(): (weekly_bar,)})
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1538,7 +1538,7 @@ def test_contract_warmup_group_attributes_daily_merge_failure_to_daily_target(
     )
     assert tuple(session.scalars(select(MarketPartition))) == ()
     remaining = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
     assert tuple(
         target["dataset"] for target in remaining.plan.target_windows
@@ -1551,12 +1551,12 @@ def test_contract_warmup_merges_existing_valid_bars_and_readback_matches_catalog
     through = date(2025, 1, 2)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=through,
         expired_date=date(2025, 2, 1),
     )
-    key = DatasetKey("contract", "pf", "PF2611", "1m")
+    key = DatasetKey("contract", "ma", "MA2611", "1m")
     bars = tuple(
         _minute_at(datetime(2025, 1, 2, 1, minute, tzinfo=UTC), 100 + minute)
         for minute in range(1, 6)
@@ -1567,12 +1567,12 @@ def test_contract_warmup_merges_existing_valid_bars_and_readback_matches_catalog
     manager = _manager(session, tmp_path, coverage, provider)
     _publish_existing(manager, key, bars[:2])
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1587,7 +1587,7 @@ def test_contract_warmup_merges_existing_valid_bars_and_readback_matches_catalog
     assert partition.row_count == len(bars)
 
     remaining = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
     assert remaining.status == "planned"
     assert remaining.plan.target_windows == ()
@@ -1604,12 +1604,12 @@ def test_contract_warmup_provider_quota_is_partial_without_retry_and_resumes_gap
     through = date(2025, 2, 3)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 3, 1),
     )
-    key = DatasetKey("contract", "pf", "PF2611", "1d")
+    key = DatasetKey("contract", "ma", "MA2611", "1d")
     january = _daily_on(listed, 100, 1)
     february = _daily_on(through, 101, 2)
     coverage = FakeCoverage({key.as_tuple(): (january.bar_end, february.bar_end)})
@@ -1618,12 +1618,12 @@ def test_contract_warmup_provider_quota_is_partial_without_retry_and_resumes_gap
     provider.quota_after = 1
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1641,7 +1641,7 @@ def test_contract_warmup_provider_quota_is_partial_without_retry_and_resumes_gap
     ]
 
     remaining = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
     assert [
         (target["year"], target["month"], target["missing_bar_count"])
@@ -1656,12 +1656,12 @@ def test_contract_warmup_partition_failure_keeps_successful_month_and_reason_cod
     through = date(2025, 2, 3)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 3, 1),
     )
-    key = DatasetKey("contract", "pf", "PF2611", "1d")
+    key = DatasetKey("contract", "ma", "MA2611", "1d")
     january = _daily_on(listed, 100, 1)
     february = _daily_on(through, 101, 2)
     coverage = FakeCoverage({key.as_tuple(): (january.bar_end, february.bar_end)})
@@ -1669,12 +1669,12 @@ def test_contract_warmup_partition_failure_keeps_successful_month_and_reason_cod
     provider = FakeProvider({key.as_tuple(): (february,)})
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1697,7 +1697,7 @@ def test_contract_warmup_partition_failure_keeps_successful_month_and_reason_cod
     ]
 
     remaining = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
     assert [
         (target["year"], target["month"], target["missing_bar_count"])
@@ -1711,24 +1711,24 @@ def test_contract_warmup_partition_failure_with_zero_success_is_failed(
     through = date(2025, 1, 3)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=through,
         expired_date=date(2025, 2, 1),
     )
-    key = DatasetKey("contract", "pf", "PF2611", "1d")
+    key = DatasetKey("contract", "ma", "MA2611", "1d")
     expected = _daily_on(through, 100, 1)
     coverage = FakeCoverage({key.as_tuple(): (expected.bar_end,)})
     coverage.latest_day = through
     provider = FakeProvider({})
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through)
+        historical.ContractWarmupRequest("ma", "MA2611", through)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True
         )
     )
 
@@ -1839,7 +1839,7 @@ def test_contract_warmup_explicit_scope_is_precise_and_dry_run_is_readonly(
     manager, _coverage, provider = _single_day_contract_warmup_manager(session, tmp_path)
 
     result = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency=frequency)
+        historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency=frequency)
     )
 
     assert result.status == "planned"
@@ -1864,20 +1864,20 @@ def test_contract_warmup_explicit_daily_empty_apply_is_noop_without_side_effects
     manager, _coverage, provider = _single_day_contract_warmup_manager(
         session, tmp_path
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
     bar = _daily_on(date(2025, 1, 2), 100, 1)
     _publish_existing(manager, daily, (bar,))
     plan = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", date(2025, 1, 2), frequency="1d"
+            "ma", "MA2611", date(2025, 1, 2), frequency="1d"
         )
     ).plan
     partitions_before = tuple(session.scalars(select(MarketPartition)))
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf",
-            "PF2611",
+            "ma",
+            "MA2611",
             date(2025, 1, 2),
             plan.plan_sha256,
             True,
@@ -1900,12 +1900,12 @@ def test_contract_warmup_explicit_daily_stops_after_first_failed_month_without_r
     through = date(2025, 2, 3)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 3, 1),
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
     january = _daily_on(listed, 100, 1)
     february = _daily_on(through, 101, 2)
     coverage = FakeCoverage(
@@ -1916,13 +1916,13 @@ def test_contract_warmup_explicit_daily_stops_after_first_failed_month_without_r
     manager = _manager(session, tmp_path, coverage, provider)
     plan = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, frequency="1d"
+            "ma", "MA2611", through, frequency="1d"
         )
     ).plan
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, plan.plan_sha256, True, "1d"
+            "ma", "MA2611", through, plan.plan_sha256, True, "1d"
         )
     )
 
@@ -1940,13 +1940,13 @@ def test_contract_warmup_explicit_weekly_groups_cross_month_daily_companions(
     through = date(2025, 4, 4)
     _add_contract(
         session,
-        symbol="pf",
-        contract="PF2611",
+        symbol="ma",
+        contract="MA2611",
         listed_date=listed,
         expired_date=date(2025, 5, 1),
     )
-    daily = DatasetKey("contract", "pf", "PF2611", "1d")
-    weekly = DatasetKey("contract", "pf", "PF2611", "1w")
+    daily = DatasetKey("contract", "ma", "MA2611", "1d")
+    weekly = DatasetKey("contract", "ma", "MA2611", "1w")
     daily_ends = tuple(
         datetime.combine(day, time(7), tzinfo=UTC)
         for day in (
@@ -1965,13 +1965,13 @@ def test_contract_warmup_explicit_weekly_groups_cross_month_daily_companions(
     manager = _manager(session, tmp_path, coverage, provider)
     plan = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, frequency="1w"
+            "ma", "MA2611", through, frequency="1w"
         )
     ).plan
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, plan.plan_sha256, True, "1w"
+            "ma", "MA2611", through, plan.plan_sha256, True, "1w"
         )
     )
 
@@ -1995,7 +1995,7 @@ def test_contract_warmup_explicit_weekly_groups_cross_month_daily_companions(
     assert stored_weekly[0].volume == Decimal("5")
     assert manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, frequency="1w"
+            "ma", "MA2611", through, frequency="1w"
         )
     ).plan.target_windows == ()
 
@@ -2253,7 +2253,7 @@ def test_contract_warmup_empty_plan_hash_isolated_by_every_scope(
     plans = {
         frequency: manager.contract_warmup(
             historical.ContractWarmupRequest(
-                "pf", "PF2611", date(2025, 1, 2), frequency=frequency
+                "ma", "MA2611", date(2025, 1, 2), frequency=frequency
             )
         ).plan
         for frequency in (None, "1m", "1d", "1w", "5m", "15m", "30m", "60m")
@@ -2271,7 +2271,7 @@ def test_contract_warmup_rejects_unsupported_frequency_scope_before_planning(
 
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_FREQUENCY_INVALID$"):
         manager.contract_warmup(
-            historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency=frequency)
+            historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency=frequency)
         )
 
     assert provider.calls == []
@@ -2284,10 +2284,10 @@ def test_contract_warmup_bounded_scope_stops_after_first_failed_minute_partition
     listed = date(2025, 1, 3)
     through = date(2025, 2, 3)
     _add_contract(
-        session, symbol="pf", contract="PF2611", listed_date=listed, expired_date=date(2025, 3, 1)
+        session, symbol="ma", contract="MA2611", listed_date=listed, expired_date=date(2025, 3, 1)
     )
-    minute = DatasetKey("contract", "pf", "PF2611", "1m")
-    fifteen = DatasetKey("contract", "pf", "PF2611", frequency)
+    minute = DatasetKey("contract", "ma", "MA2611", "1m")
+    fifteen = DatasetKey("contract", "ma", "MA2611", frequency)
     january = _minute_at(datetime(2025, 1, 3, 1, 1, tzinfo=UTC), 100)
     february = _minute_at(datetime(2025, 2, 3, 1, 1, tzinfo=UTC), 101)
     coverage = FakeCoverage(
@@ -2297,12 +2297,12 @@ def test_contract_warmup_bounded_scope_stops_after_first_failed_minute_partition
     provider = FakeProvider({minute.as_tuple(): (february,)})
     manager = _manager(session, tmp_path, coverage, provider)
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through, frequency=frequency)
+        historical.ContractWarmupRequest("ma", "MA2611", through, frequency=frequency)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True, frequency
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True, frequency
         )
     )
 
@@ -2318,24 +2318,24 @@ def test_contract_warmup_bounded_scope_quota_partial_never_reports_passed(
     session, tmp_path, frequency
 ) -> None:
     manager, minute, _hour, bars, provider = _hourly_contract_warmup_manager(session, tmp_path)
-    fact = session.scalar(select(Contract).where(Contract.contract_code == "PF2611"))
+    fact = session.scalar(select(Contract).where(Contract.contract_code == "MA2611"))
     assert fact is not None
     fact.expired_date = date(2025, 3, 1)
     session.commit()
     through = date(2025, 2, 3)
     february = _minute_at(datetime(2025, 2, 3, 1, 1, tzinfo=UTC), 200)
-    selected = DatasetKey("contract", "pf", "PF2611", frequency)
+    selected = DatasetKey("contract", "ma", "MA2611", frequency)
     manager.coverage.ends[minute.as_tuple()] += (february.bar_end,)
     manager.coverage.ends[selected.as_tuple()] += (february.bar_end,)
     manager.coverage.latest_day = through
     provider.quota_after = 1
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through, frequency=frequency)
+        historical.ContractWarmupRequest("ma", "MA2611", through, frequency=frequency)
     )
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True, frequency
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True, frequency
         )
     )
 
@@ -2357,10 +2357,10 @@ def test_contract_warmup_bounded_scope_stops_after_existing_minute_derived_failu
     listed = date(2025, 1, 3)
     through = date(2025, 3, 3)
     _add_contract(
-        session, symbol="pf", contract="PF2611", listed_date=listed, expired_date=date(2025, 4, 1)
+        session, symbol="ma", contract="MA2611", listed_date=listed, expired_date=date(2025, 4, 1)
     )
-    minute = DatasetKey("contract", "pf", "PF2611", "1m")
-    fifteen = DatasetKey("contract", "pf", "PF2611", frequency)
+    minute = DatasetKey("contract", "ma", "MA2611", "1m")
+    fifteen = DatasetKey("contract", "ma", "MA2611", frequency)
     january = _minute_at(datetime(2025, 1, 3, 1, 1, tzinfo=UTC), 100)
     february = _minute_at(datetime(2025, 2, 3, 1, 1, tzinfo=UTC), 101)
     march = _minute_at(datetime(2025, 3, 3, 1, 1, tzinfo=UTC), 102)
@@ -2373,7 +2373,7 @@ def test_contract_warmup_bounded_scope_stops_after_existing_minute_derived_failu
     _publish_existing(manager, minute, (february,))
     _publish_existing(manager, minute, (march,))
     dry_run = manager.contract_warmup(
-        historical.ContractWarmupRequest("pf", "PF2611", through, frequency=frequency)
+        historical.ContractWarmupRequest("ma", "MA2611", through, frequency=frequency)
     )
     calls = []
 
@@ -2386,7 +2386,7 @@ def test_contract_warmup_bounded_scope_stops_after_existing_minute_derived_failu
 
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", through, dry_run.plan.plan_sha256, True, frequency
+            "ma", "MA2611", through, dry_run.plan.plan_sha256, True, frequency
         )
     )
 
@@ -2405,7 +2405,7 @@ def test_contract_warmup_60m_publishes_only_its_scope_and_reuses_complete_source
     if source_present:
         _publish_existing(manager, minute, bars)
     original_source = tuple(_read_committed_month(manager, minute, 2025, 1)) if source_present else ()
-    request = historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency="60m")
+    request = historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency="60m")
     plan = manager.contract_warmup(request).plan
 
     assert plan.frequencies == ("1m", "60m")
@@ -2414,7 +2414,7 @@ def test_contract_warmup_60m_publishes_only_its_scope_and_reuses_complete_source
     assert provider.calls == []
     result = manager.contract_warmup(
         historical.ContractWarmupRequest(
-            "pf", "PF2611", request.through, plan.plan_sha256, True, "60m"
+            "ma", "MA2611", request.through, plan.plan_sha256, True, "60m"
         )
     )
 
@@ -2430,8 +2430,8 @@ def test_contract_warmup_60m_publishes_only_its_scope_and_reuses_complete_source
     )
     assert {(d.kind, d.symbol, d.series_or_contract, d.frequency)
             for d in session.scalars(select(MarketDataset))} == {
-                ("contract", "pf", "PF2611", "1m"),
-                ("contract", "pf", "PF2611", "60m"),
+                ("contract", "ma", "MA2611", "1m"),
+                ("contract", "ma", "MA2611", "60m"),
             }
     assert manager.contract_warmup(request).plan.target_windows == ()
 
@@ -2439,10 +2439,10 @@ def test_contract_warmup_60m_publishes_only_its_scope_and_reuses_complete_source
 def _hourly_contract_warmup_manager(session, tmp_path):
     """One real hour; other frequencies and contracts also have expected data."""
     through = date(2025, 1, 2)
-    _add_contract(session, symbol="pf", contract="PF2611", listed_date=through,
+    _add_contract(session, symbol="ma", contract="MA2611", listed_date=through,
                   expired_date=date(2025, 2, 1))
-    minute = DatasetKey("contract", "pf", "PF2611", "1m")
-    hour = DatasetKey("contract", "pf", "PF2611", "60m")
+    minute = DatasetKey("contract", "ma", "MA2611", "1m")
+    hour = DatasetKey("contract", "ma", "MA2611", "60m")
     start = datetime(2025, 1, 2, 1, tzinfo=UTC)
     bars = tuple(_minute_at(start + timedelta(minutes=i), 100 + i) for i in range(1, 61))
 
@@ -2452,11 +2452,11 @@ def _hourly_contract_warmup_manager(session, tmp_path):
 
     coverage = HourCoverage({
         minute.as_tuple(): tuple(b.bar_end for b in bars),
-        **{DatasetKey("contract", "pf", "PF2611", f).as_tuple(): (bars[-1].bar_end,)
+        **{DatasetKey("contract", "ma", "MA2611", f).as_tuple(): (bars[-1].bar_end,)
            for f in ("5m", "15m", "30m", "60m", "1d", "1w")},
-        DatasetKey("contract", "pf", "PF2611", "15m").as_tuple():
+        DatasetKey("contract", "ma", "MA2611", "15m").as_tuple():
             tuple(bars[i - 1].bar_end for i in (15, 30, 45, 60)),
-        DatasetKey("continuous", "pf", "MAIN", "60m").as_tuple(): (bars[-1].bar_end,),
+        DatasetKey("continuous", "ma", "MAIN", "60m").as_tuple(): (bars[-1].bar_end,),
         DatasetKey("contract", "jm", "JM2509", "60m").as_tuple(): (bars[-1].bar_end,),
     })
     provider = FakeProvider({minute.as_tuple(): bars})
@@ -2482,12 +2482,12 @@ def test_contract_warmup_rejects_cross_scope_hash_before_side_effects(
     if empty:
         coverage.ends = {}
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), frequency=approved
+        "ma", "MA2611", date(2025, 1, 2), frequency=approved
     )).plan
     callbacks = []
     with pytest.raises(ValueError, match="^CONTRACT_WARMUP_PLAN_CHANGED$"):
         manager.contract_warmup(historical.ContractWarmupRequest(
-            "pf", "PF2611", date(2025, 1, 2), plan.plan_sha256, True, requested
+            "ma", "MA2611", date(2025, 1, 2), plan.plan_sha256, True, requested
         ), before_apply=lambda: callbacks.append("called"))
     assert callbacks == provider.calls == []
     assert tuple(session.scalars(select(MarketPartition))) == ()
@@ -2500,7 +2500,7 @@ def test_contract_warmup_60m_failure_prevents_later_month_fetch_and_publish(
 ) -> None:
     manager, minute, hour, bars, provider = _hourly_contract_warmup_manager(session, tmp_path)
     # Both months are pending, so continuing after January fails would request February.
-    fact = session.scalar(select(Contract).where(Contract.contract_code == "PF2611"))
+    fact = session.scalar(select(Contract).where(Contract.contract_code == "MA2611"))
     assert fact is not None
     fact.expired_date = date(2025, 3, 1)
     session.commit()
@@ -2510,7 +2510,7 @@ def test_contract_warmup_60m_failure_prevents_later_month_fetch_and_publish(
     manager.coverage.latest_day = date(2025, 2, 3)
     provider.bars[minute.as_tuple()] += (february,)
     if failure_stage == "provider":
-        provider.fail_symbols.add("pf")
+        provider.fail_symbols.add("ma")
     else:
         original_publish = manager.store.publish
 
@@ -2521,10 +2521,10 @@ def test_contract_warmup_60m_failure_prevents_later_month_fetch_and_publish(
 
         monkeypatch.setattr(manager.store, "publish", fail_publish)
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 2, 3), frequency="60m"
+        "ma", "MA2611", date(2025, 2, 3), frequency="60m"
     )).plan
     result = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 2, 3), plan.plan_sha256, True, "60m"
+        "ma", "MA2611", date(2025, 2, 3), plan.plan_sha256, True, "60m"
     ))
     if failure_stage != "provider":
         assert result.failures[0]["reason_code"] == "PARTITION_WRITE_FAILED"
@@ -2555,10 +2555,10 @@ def test_contract_warmup_ready_source_failure_is_not_retried(
 
     monkeypatch.setattr(manager.store, "publish", fail_once)
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), frequency=frequency
+        "ma", "MA2611", date(2025, 1, 2), frequency=frequency
     )).plan
     result = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), plan.plan_sha256, True, frequency
+        "ma", "MA2611", date(2025, 1, 2), plan.plan_sha256, True, frequency
     ))
     assert result.status == "failed"
     assert result.applied == 0 and result.failed == 1
@@ -2582,10 +2582,10 @@ def test_contract_warmup_pending_source_is_not_derived_before_fetch(
 
     monkeypatch.setattr(manager, "_publish_derived", derive)
     plan = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), frequency=frequency
+        "ma", "MA2611", date(2025, 1, 2), frequency=frequency
     )).plan
     result = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", date(2025, 1, 2), plan.plan_sha256, True, frequency
+        "ma", "MA2611", date(2025, 1, 2), plan.plan_sha256, True, frequency
     ))
     assert result.status == "passed"
     assert result.applied == 2
@@ -4523,10 +4523,10 @@ def test_atomic_weekly_unknown_commit_does_not_confirm_candidate_provenance(sess
 
 @pytest.mark.parametrize('case', ['quality_only', 'nonpositive', 'second_week_missing', 'daily_incomplete', 'daily_corrupt'])
 def test_audit_weekly_missing_requires_complete_daily_quality_proof(session, tmp_path, monkeypatch, case):
-    _add_contract(session, symbol='pf', contract='PF2611',
+    _add_contract(session, symbol='ma', contract='MA2611',
                   listed_date=date(2025, 1, 6), expired_date=date(2025, 2, 1))
-    daily = DatasetKey('contract', 'pf', 'PF2611', '1d')
-    weekly = DatasetKey('contract', 'pf', 'PF2611', '1w')
+    daily = DatasetKey('contract', 'ma', 'MA2611', '1d')
+    weekly = DatasetKey('contract', 'ma', 'MA2611', '1w')
     days = (*range(6, 11), *range(13, 18))
     ends = tuple(_daily(day, 100 + day).bar_end for day in days)
     coverage = FakeCoverage({daily.as_tuple(): ends, weekly.as_tuple(): (ends[4], ends[-1])})
@@ -4554,7 +4554,7 @@ def test_audit_weekly_missing_requires_complete_daily_quality_proof(session, tmp
     expected = (ends[4], ends[-1]) if case == 'second_week_missing' else (ends[4],)
     monkeypatch.setattr(manager, '_desired_months', lambda *_: ((weekly, 2025, 1, expected, ()),))
     monkeypatch.setattr(manager.catalog, 'missing_main_map_days', lambda *_: ())
-    result = manager.audit(AuditRequest(('pf',), through=coverage.latest_day))
+    result = manager.audit(AuditRequest(('ma',), through=coverage.latest_day))
     if case in {'quality_only', 'nonpositive'}:
         assert result.status == 'passed'
         assert result.findings == ()
@@ -4566,7 +4566,7 @@ def test_audit_weekly_missing_requires_complete_daily_quality_proof(session, tmp
 
 def test_contract_warmup_admission_deadline_stops_at_safe_boundary_after_source(session, tmp_path, monkeypatch):
     manager, minute, hour, bars, provider = _hourly_contract_warmup_manager(session, tmp_path)
-    request = historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency="60m")
+    request = historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency="60m")
     frozen = manager.contract_warmup(request).plan
     expired = False
     native = manager._fetch_many
@@ -4580,7 +4580,7 @@ def test_contract_warmup_admission_deadline_stops_at_safe_boundary_after_source(
         if expired:
             raise ValueError("CONTRACT_PREPARATION_ADMISSION_TIME_EXCEEDED")
     result = manager.contract_warmup(historical.ContractWarmupRequest(
-        "pf", "PF2611", request.through, frozen.plan_sha256, True, "60m",
+        "ma", "MA2611", request.through, frozen.plan_sha256, True, "60m",
     ), check_budget=check)
     assert result.status == "failed"
     assert result.applied == 0
@@ -4598,17 +4598,17 @@ def test_preparation_accepts_native_no_target_noop_only_after_fresh_mds_readback
     from app.market_data.domain import ContractTradingDayQuery
     manager, minute, hour, bars, provider = _hourly_contract_warmup_manager(session, tmp_path)
     session.add(TradingCalendar(exchange_code="DCE", trade_date=date(2025, 1, 2), is_trading_day=True, has_night_session=False))
-    session.add(TradingSession(exchange_code="DCE", instrument_symbol="pf", session_name="day",
+    session.add(TradingSession(exchange_code="DCE", instrument_symbol="ma", session_name="day",
                                start_time=time(9), end_time=time(10), effective_from=date(2025, 1, 2),
                                crosses_midnight=False, is_active=True))
     session.commit()
     _publish_existing(manager, minute, bars)
-    request = historical.ContractWarmupRequest("pf", "PF2611", date(2025, 1, 2), frequency="60m")
+    request = historical.ContractWarmupRequest("ma", "MA2611", date(2025, 1, 2), frequency="60m")
     initial = manager.contract_warmup(request).plan
     assert manager.contract_warmup(replace(request, apply=True, expected_plan_sha256=initial.plan_sha256)).status == "passed"
     assert manager.contract_warmup(request).plan.target_windows == ()
     provider.calls.clear()
-    selected = PreparationDemand("pf", "PF2611", date(2025, 1, 3), date(2025, 1, 2),
+    selected = PreparationDemand("ma", "MA2611", date(2025, 1, 3), date(2025, 1, 2),
                                   date(2025, 2, 1), date(2025, 1, 2), ("60m",), "scope")
     readbacks = []
     statuses = []
@@ -4625,7 +4625,7 @@ def test_preparation_accepts_native_no_target_noop_only_after_fresh_mds_readback
             fresh_manager = _manager(fresh, tmp_path, manager.coverage, provider)
             assert fresh_manager.contract_warmup(request).plan.target_windows == ()
             result = MarketDataService(fresh_manager.catalog, fresh_manager.store).query_contract_trading_days(
-                ContractTradingDayQuery("pf", "PF2611", BarFrequency.H1, selected.listed_date, selected.through))
+                ContractTradingDayQuery("ma", "MA2611", BarFrequency.H1, selected.listed_date, selected.through))
             readbacks.append(result.bars)
             return result.bars == (_read_committed_month(manager, hour, 2025, 1)[0],)
     preparation = ContractPreparation(state_path=tmp_path / "runtime.json", binding_id="isolated-catalog",

@@ -387,7 +387,7 @@ def test_minute_session_reads_monday_night_from_friday_and_rejects_missing_calen
     from starlette.requests import Request
     from app.api.market import market_minute_session
 
-    request = Request({"type": "http"})
+    request = Request({"type": "http", "query_string": b""})
     monday = date(2025, 1, 6)
     facts = market_minute_session(request, monday, "ag", session)
     assert facts["previous_trading_day"] == date(2025, 1, 3)

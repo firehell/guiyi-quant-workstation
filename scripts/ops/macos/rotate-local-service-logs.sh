@@ -7,11 +7,17 @@ KEEP="${GUIYI_LOG_KEEP:-5}"
 
 [[ "$MAX_BYTES" =~ ^[1-9][0-9]*$ ]] || { printf '[rotate-logs] invalid GUIYI_LOG_MAX_BYTES\n' >&2; exit 2; }
 [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || { printf '[rotate-logs] invalid GUIYI_LOG_KEEP\n' >&2; exit 2; }
-[[ -d "$LOG_DIR" ]] || exit 0
+log_files=("$LOG_DIR"/*.log)
+if [[ -z "${GUIYI_LOG_DIR:-}" ]]; then
+  for service in market-feed live after-market late-provider-recovery weekly-audit log-rotate; do
+    log_files+=("$HOME/Library/Logs/guiyi-$service.launchd.log")
+  done
+fi
 
-for log_file in "$LOG_DIR"/*.log; do
-  [[ -f "$log_file" ]] || continue
-  size="$(stat -f '%z' "$log_file")"
+for log_file in "${log_files[@]}"; do
+  [[ -f "$log_file" && ! -L "$log_file" ]] || continue
+  read -r size links < <(stat -f '%z %l' "$log_file") || continue
+  [[ "$links" == 1 ]] || continue
   (( size >= MAX_BYTES )) || continue
   rm -f "$log_file.$KEEP"
   for ((index=KEEP-1; index>=1; index--)); do

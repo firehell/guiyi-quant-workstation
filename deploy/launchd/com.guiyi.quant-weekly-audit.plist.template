@@ -22,6 +22,6 @@
     <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>22</integer><key>Minute</key><integer>0</integer></dict>
     <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>23</integer><key>Minute</key><integer>0</integer></dict>
   </array>
-  <key>StandardOutPath</key><string>__LOG_DIR__/weekly-audit.log</string>
-  <key>StandardErrorPath</key><string>__LOG_DIR__/weekly-audit.log</string>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/guiyi-weekly-audit.launchd.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/guiyi-weekly-audit.launchd.log</string>
 </dict></plist>

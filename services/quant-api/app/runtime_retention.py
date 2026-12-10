@@ -14,12 +14,76 @@ from typing import Any
 
 from app.market_release_identity import valid_release_tag
 from app.runtime_bindings import _git, read_bindings, verify_release
-from app.runtime_identity import MARKET_TARGET_REDIS_LABEL, file_snapshot, is_known_launchd_label
+from app.runtime_identity import (
+    MARKET_MINUTE_REDIS_LABEL, MARKET_TARGET_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
+    file_snapshot, is_known_launchd_label,
+)
 
 
 class RetentionError(ValueError):
     pass
 
+
+_MARKET_REDIS_LABELS = {MARKET_TARGET_REDIS_LABEL, MARKET_MINUTE_REDIS_LABEL}
+_STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL}
+_LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
+
+
+def _standalone_loaded_paths(output, program, error):
+    keys = ("path", "working directory", "stdout path", "stderr path")
+    paths = {}
+    for key in (*keys, "program", "root directory"):
+        values = re.findall(rf"^\t{key} = (.*)$", output, flags=re.M)
+        if len(values) > 1 or key == "program" and values != [program] or key == "root directory" and values:
+            raise RetentionError(error)
+        if key in keys and values:
+            paths[key] = values[0]
+    return paths
+
+
+def _standalone_loaded_definition(label, output):
+    from app.runtime_identity import launchd_arguments, launchd_environments
+
+    if output is None:
+        return None
+    error = ("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN" if label in _MARKET_REDIS_LABELS
+             else "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN")
+    arguments = launchd_arguments(output)
+    if not arguments:
+        raise RetentionError(error)
+    env = {}
+    for block in launchd_environments(output):
+        if env.keys() & block.keys():
+            raise RetentionError(error)
+        env.update(block)
+    if ("PATH" in env and env["PATH"] != "/usr/bin:/bin:/usr/sbin:/sbin"
+            or "XPC_SERVICE_NAME" in env and env["XPC_SERVICE_NAME"] != label):
+        raise RetentionError(error)
+    environment = {key: value for key, value in env.items() if key not in _LAUNCHD_ENV_KEYS}
+    return arguments, environment, _standalone_loaded_paths(output, arguments[0], error)
+
+
+def _observer_paths(arguments, directory, environment, home):
+    """Prove the installed native observer contract without importing or running it."""
+    error = "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"
+    if (len(arguments) != 10 or arguments[1] != "-B" or arguments[3] != "--observe"
+            or tuple(arguments[4::2]) != ("--account-config", "--workdir", "--writer-dsn-file")
+            or not isinstance(directory, str)):
+        raise RetentionError(error)
+    root = Path(directory)
+    python = Path(arguments[0])
+    sdk_root = home / "Library/Application Support/GuiyiQuant/simulation-center-sdk"
+    if not python.is_relative_to(sdk_root):
+        raise RetentionError(error)
+    sdk = python.relative_to(sdk_root).parts
+    module_paths = (root / "services/quant-api", root / "packages/quant-core")
+    if (len(sdk) != 3 or sdk[1:] != ("bin", "python")
+            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-ctp-[0-9]+(?:\.[0-9]+){2,3}", sdk[0])
+            or Path(arguments[2]) != root / "services/newow-vnpy/simulation_observer.py"
+            or environment != {"PYTHONDONTWRITEBYTECODE": "1", "PYTHON_DOTENV_DISABLED": "1",
+                               "PYTHONPATH": os.pathsep.join(map(str, module_paths))}):
+        raise RetentionError(error)
+    return [arguments[index] for index in (0, 2, 5, 7, 9)] + list(map(str, module_paths))
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -523,7 +587,8 @@ class RetentionBackend:
         commit = _git(root, "rev-parse", "HEAD")
         tags = [tag for tag in _git(root, "tag", "--points-at", "HEAD").splitlines()
                 if valid_release_tag(tag)]
-        named = [tag for tag in tags if root.name == "release-" + tag.replace("/", "-")]
+        release_directory = root.parent.name if root.name == PROJECT_ROOT.name else root.name
+        named = [tag for tag in tags if release_directory == "release-" + tag.replace("/", "-")]
         choices = named or tags
         if len(choices) != 1:
             raise RetentionError("CLEANUP_RELEASE_TAG_AMBIGUOUS")
@@ -557,18 +622,27 @@ class RetentionBackend:
         redis_configs: dict[Path, tuple[bytes, tuple[int, ...]]] = {}
         redis_dependencies = {}
         simnow = _SimNowReferences(roots, result)
+        standalone_plists = {}
+        standalone_loaded = {}
 
-        def redis_paths(arguments: list[str], program: str, paths: list[str]) -> list[str]:
-            paths.extend(_target_redis_paths(arguments, program, redis_configs))
-            resolved = []
+        def standalone_paths(paths, dependencies, error):
+            values = []
             for value in paths:
+                if not isinstance(value, str) or any(ord(char) < 32 for char in value):
+                    raise RetentionError(error)
                 path = Path(value)
-                if path.is_absolute():
-                    snapshot = simnow.dependency_snapshot(path)
-                    if redis_dependencies.setdefault(path, snapshot) != snapshot:
-                        raise RetentionError("CLEANUP_TARGET_REDIS_PATH_DRIFT")
-                    resolved.extend(entry for entry, _ in snapshot[1])
-            return paths + resolved
+                if not path.is_absolute() or ".." in path.parts:
+                    raise RetentionError(error)
+                snapshot = simnow.dependency_snapshot(path)
+                if dependencies.setdefault(path, snapshot) != snapshot:
+                    raise RetentionError(error)
+                values.extend((value, snapshot[0], *(entry for entry, _ in snapshot[1])))
+            return values
+
+        def redis_paths(arguments, program, paths):
+            data_paths = _target_redis_paths(arguments, program, redis_configs)
+            return standalone_paths([*arguments, *paths, *data_paths], redis_dependencies,
+                                    "CLEANUP_TARGET_REDIS_PATH_DRIFT")
 
         registry = read_bindings(home=self.home)
         if registry is not None:
@@ -597,7 +671,7 @@ class RetentionBackend:
             if directory != directory.resolve(strict=True):
                 raise RetentionError("CLEANUP_PLIST_DIRECTORY_INVALID")
             for path in directory.glob("com.guiyi.quant-*.plist"):
-                content, _ = file_snapshot(path)
+                content, identity = file_snapshot(path)
                 try:
                     payload = plistlib.loads(content)
                     label = payload["Label"]
@@ -605,6 +679,8 @@ class RetentionBackend:
                         raise ValueError
                     labels.add(label)
                     environment = payload.get("EnvironmentVariables", {})
+                    if not isinstance(environment, dict):
+                        raise ValueError
                     values = [payload.get("WorkingDirectory", ""), *(environment.get(key, "") for key in ("GUIYI_PROJECT_ROOT", "PYTHONPATH", "VIRTUAL_ENV"))]
                     arguments = payload.get("ProgramArguments", [])
                     if not isinstance(arguments, list) or any(not isinstance(value, str) for value in arguments):
@@ -613,18 +689,27 @@ class RetentionBackend:
                     simnow.arguments(arguments, label, "plist")
                     if any(not isinstance(value, str) for value in values):
                         raise ValueError
-                    if label == MARKET_TARGET_REDIS_LABEL:
-                        if (payload.keys() - _REDIS_PLIST_KEYS or not arguments
-                                or any(type(payload.get(key, False)) is not bool for key in ("KeepAlive", "RunAtLoad"))):
-                            raise ValueError
-                        values = redis_paths(arguments, payload.get("Program", arguments[0]), values + [str(path)] + [
-                            payload.get(key, "") for key in ("StandardOutPath", "StandardErrorPath")
-                        ])
-                    for root in roots:
-                        if any(_references(value, root) for value in values):
-                            result[str(root)].append(f"plist:{label}")
                 except (KeyError, TypeError, ValueError, plistlib.InvalidFileException):
                     raise RetentionError("CLEANUP_PLIST_UNAVAILABLE") from None
+                if label in _STANDALONE_LABELS:
+                    standalone_plists[path] = (content, identity)
+                    paths = [str(path), *(payload[key] for key in
+                             ("WorkingDirectory", "StandardOutPath", "StandardErrorPath") if key in payload)]
+                    if label in _MARKET_REDIS_LABELS:
+                        if (payload.keys() - _REDIS_PLIST_KEYS or not arguments
+                                or any(type(payload.get(key, False)) is not bool for key in ("KeepAlive", "RunAtLoad"))):
+                            raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                        values = redis_paths(arguments, payload.get("Program", arguments[0]), paths)
+                    else:
+                        error = "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"
+                        if (not arguments or payload.keys() - (_REDIS_PLIST_KEYS | {"ProcessType", "EnvironmentVariables"})
+                                or payload.get("Program", arguments[0]) != arguments[0]):
+                            raise RetentionError(error)
+                        paths.extend(_observer_paths(arguments, payload.get("WorkingDirectory"), environment, self.home))
+                        values = standalone_paths(paths, simnow.dependencies, error)
+                for root in roots:
+                    if any(_references(value, root) for value in values):
+                        result[str(root)].append(f"plist:{label}")
         # Inventory loaded labels as well as installed plists; stale candidate jobs are pins.
         lines = self._command(["/bin/launchctl", "list"]).splitlines()
         if not lines or lines[0].split() != ["PID", "Status", "Label"]:
@@ -639,23 +724,28 @@ class RetentionBackend:
             if not is_known_launchd_label(label):
                 raise RetentionError("CLEANUP_LOADED_LABEL_UNSUPPORTED")
             observed = _read_launchd_service(label, root=self.home)
-            if observed is None:
+            if label in _STANDALONE_LABELS:
+                definition = _standalone_loaded_definition(label, observed)
+                standalone_loaded[label] = definition
+                if definition is None:
+                    continue
+                arguments, environment, paths = definition
+                if label in _MARKET_REDIS_LABELS:
+                    if environment:
+                        raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
+                    values = redis_paths(arguments, arguments[0], list(paths.values()))
+                else:
+                    dependencies = _observer_paths(arguments, paths.get("working directory"), environment, self.home)
+                    values = standalone_paths([*dependencies, *paths.values()], simnow.dependencies,
+                                              "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN")
+            elif observed is not None:
+                values = list(_arguments(observed))
+                simnow.arguments(values, label, "loaded")
+                values.extend(environment.get(key, "") for environment in _environments(observed)
+                              for key in ("GUIYI_PROJECT_ROOT", "PYTHONPATH", "VIRTUAL_ENV"))
+                values.extend(re.findall(r"^\s*working directory = (.*)$", observed, flags=re.M))
+            else:
                 continue
-            arguments = list(_arguments(observed))
-            values = arguments.copy()
-            simnow.arguments(arguments, label, "loaded")
-            environments = _environments(observed)
-            values.extend(environment.get(key, "") for environment in environments
-                          for key in ("GUIYI_PROJECT_ROOT", "PYTHONPATH", "VIRTUAL_ENV"))
-            values.extend(re.findall(r"^\s*working directory = (.*)$", observed, flags=re.M))
-            if label == MARKET_TARGET_REDIS_LABEL:
-                programs = re.findall(r"^\s*program = (.*)$", observed, flags=re.M)
-                if (len(programs) != 1 or re.search(r"^\s*root directory =", observed, flags=re.M)
-                        or any(key.startswith(("DYLD_", "LD_")) for env in environments for key in env)):
-                    raise RetentionError("CLEANUP_TARGET_REDIS_CONFIG_UNPROVEN")
-                values = redis_paths(arguments, programs[0], values + re.findall(
-                    r"^\s*(?:path|stdout path|stderr path) = (.*)$", observed, flags=re.M,
-                ))
             for root in roots:
                 if any(_references(value, root) for value in values):
                     result[str(root)].append(f"loaded:{label}")
@@ -707,6 +797,11 @@ class RetentionBackend:
                 raise RetentionError("CLEANUP_CWD_INVENTORY_INVALID")
         from app.core.env import PROJECT_ROOT
         simnow.intents(PROJECT_ROOT, home=self.home)
+        if any(file_snapshot(path) != snapshot for path, snapshot in standalone_plists.items()):
+            raise RetentionError("CLEANUP_STANDALONE_DEFINITION_DRIFT")
+        if any(_standalone_loaded_definition(label, _read_launchd_service(label, root=self.home)) != definition
+               for label, definition in standalone_loaded.items()):
+            raise RetentionError("CLEANUP_STANDALONE_DEFINITION_DRIFT")
         simnow.verify()
         if any(file_snapshot(path) != snapshot for path, snapshot in redis_configs.items()):
             raise RetentionError("CLEANUP_TARGET_REDIS_CONFIG_DRIFT")

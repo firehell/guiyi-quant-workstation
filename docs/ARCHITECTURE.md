@@ -111,7 +111,7 @@ flowchart LR
 - `/market` 的市场/消息 Tab 分别消费 overview、`GET /api/runtime/health`、有界牛哇 Reference 动作历史 与独立 completed 1m 报价。首页成功快照在详情往返间复用，失效后后台刷新；消息不阻塞市场。首页只允许一个 server 固定 operational Scope 的批量 WebSocket，无 per-product HTTP 或写入；详情原有单品种 WebSocket 不作为60品种 fanout 使用。
 - 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复。后端以 Decimal 从同合约昨收计算涨跌幅。报价保留原来源、时间和完成状态，日周概览和历史权威由 Canonical 提供。
 - 消息历史只读取已就绪牛哇 Reference 流，游标绑定查询、快照截止时间和源修订。
-- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
+- `active_products.txt` 定义研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
 - 默认关闭的 Live recovery worker 属于既有 Market Runtime；复用 RQData adapter、Session 与聚合器，
   只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 completed observation window
   传递；同 Runtime root 的 Live 最终提交与新观察读取通过品种级 OS 锁协调。只读 readiness

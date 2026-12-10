@@ -35,6 +35,8 @@ def host(tmp_path, monkeypatch):
     program = /bin/bash
     state = not running
     working directory = {home}
+    stdout path = {payload['StandardOutPath']}
+    stderr path = {payload['StandardErrorPath']}
     arguments = {{
         /bin/bash
         {script}
@@ -107,13 +109,37 @@ def test_log_rotate_launcher_uses_release_script_without_loading_credentials(tmp
     assert result.stdout == 'exact-release-rotation'
 
 
-@pytest.mark.parametrize('change', ['argv', 'cwd', 'identity', 'missing', 'unknown'])
+def test_rotator_keeps_launchd_streams_bounded_without_diagnostic_directory(tmp_path):
+    parent = tmp_path / 'Library/Logs'
+    parent.mkdir(parents=True)
+    log = parent / 'guiyi-market-feed.launchd.log'
+    log.write_text('startup error\n')
+    unrelated = parent / 'other.log'
+    unrelated.write_text('keep\n')
+    (parent / 'guiyi-live.launchd.log').symlink_to(unrelated)
+    os.link(unrelated, parent / 'guiyi-weekly-audit.launchd.log')
+    result = subprocess.run(
+        ['/bin/bash', str(REPO / 'scripts/ops/macos/rotate-local-service-logs.sh')],
+        env={'PATH': '/usr/bin:/bin', 'HOME': str(tmp_path), 'GUIYI_LOG_MAX_BYTES': '3'},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert log.read_text() == ''
+    assert (parent / f'{log.name}.1').read_text() == 'startup error\n'
+    assert unrelated.read_text() == 'keep\n'
+    assert not (parent / 'GuiyiQuant').exists()
+
+
+@pytest.mark.parametrize('change', ['argv', 'cwd', 'stdout', 'identity', 'missing', 'unknown'])
 def test_loaded_legacy_identity_must_match_and_be_observable(tmp_path, monkeypatch, change):
     backend, _path, script, output = host(tmp_path, monkeypatch)
     if change == 'argv':
         output = output.replace(str(script), str(script) + '-other')
     elif change == 'cwd':
         output = output.replace('working directory = ' + str(Path.home()), 'working directory = /private/tmp')
+    elif change == 'stdout':
+        log = Path.home() / 'Library/Logs/guiyi-log-rotate.launchd.log'
+        output = output.replace(f'stdout path = {log}', 'stdout path = /fake.log')
     elif change == 'identity':
         output = output.replace('OSLogRateLimit => 64', 'GUIYI_PROJECT_ROOT => /fake-root')
     elif change == 'missing':

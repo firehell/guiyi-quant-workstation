@@ -55,6 +55,7 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 发布与正式运行源码统一使用扩展盘的linked worktree，默认路径为
 `/Volumes/扩展盘/guiyi-quant-workstation/.worktrees/release-vX.Y.Z`，按版本命名。
 最新发布树兼作正式服务源码根，不另建Application Support中的runtime克隆；安全配置、共享launcher和日志保持Git外既有位置。
+数据服务的 launchd 标准流写入 `~/Library/Logs/guiyi-<service>.launchd.log`，结构化日志仍写入 `~/Library/Logs/GuiyiQuant/`。数据服务重新安装或交接后，即使结构化日志目录此前被移除，launchd 仍可启动任务，服务会在写日志时重建目录。采用新标准流路径时，运行包含此变更的日志轮转版本才能覆盖两处。
 常驻正式服务使用普通Git发布工作树，不把可随聊天归档删除的宿主管理任务树作为运行根；定时任务绑定主项目会话。
 归档聊天前也必须核对其关联工作树的运行引用。聊天归档可能同时移除工作树和heartbeat，源码快照不保证保留被忽略的
 `.run`启用配置或构建依赖；恢复源码不等于恢复服务或定时任务，须分别读回验证。

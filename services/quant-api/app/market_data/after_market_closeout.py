@@ -125,26 +125,32 @@ def _replace(directory: int, original: bytes, payload: dict[str, Any]) -> None:
 
 
 def verify_runtime_release_identity(
-    root: Path, commit: str
+    root: Path, commit: str, *, tag: str | None = None
 ) -> None:
     """Require the exact guarded immutable release without changing service state."""
+    from app.market_release_identity import APPLICATION_TAG
     from app.market_data.captured_recovery_runtime import (
         _read_command, _verify_markers,
     )
+    from app.runtime_bindings import verify_release
 
     if root != root.resolve(strict=True):
         raise ValueError
-    git = ["/usr/bin/git", "-c", "core.fsmonitor=false"]
-    if (_read_command([*git, "rev-parse", "--show-toplevel"], root=root) != str(root)
-            or _read_command([*git, "rev-parse", "--abbrev-ref", "HEAD"], root=root) != "HEAD"
-            or _read_command([*git, "rev-parse", "HEAD"], root=root) != commit
-            or _read_command([*git, "status", "--porcelain=v1", "--untracked-files=all"], root=root)):
-        raise ValueError
-    tag = _read_command([*git, "describe", "--exact-match", "--tags", "HEAD"], root=root)
-    if (re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) is None
-            or _read_command([*git, "cat-file", "-t", f"refs/tags/{tag}"], root=root) != "tag"
-            or _read_command([*git, "rev-parse", f"refs/tags/{tag}^{{commit}}"], root=root) != commit):
-        raise ValueError
+    if tag is None:
+        # Before per-service bindings, an unambiguous annotated application tag
+        # is the only release identity available to the guarded closeout path.
+        refs = _read_command([
+            "/usr/bin/git", "-c", "core.fsmonitor=false", "for-each-ref",
+            "--points-at=HEAD", "--format=%(objecttype) %(refname:strip=2)", "refs/tags",
+        ], root=root)
+        annotated = [
+            match[1] for line in refs.splitlines()
+            if (match := re.fullmatch(rf"tag ({APPLICATION_TAG})", line))
+        ]
+        if len(annotated) != 1:
+            raise ValueError
+        tag = annotated[0]
+    verify_release(root, tag, commit)
     _verify_markers(root)
 
 

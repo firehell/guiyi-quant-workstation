@@ -45,6 +45,7 @@ const diagnosticLabels: Record<string, string> = {
   newow_indicator_archive_partial: '部分品种与周期组合未归档',
   newow_indicator_archive_unavailable: '牛哇指标归档不可用',
   after_market_run_missed: '应执行的盘后归档缺少完成记录',
+  after_market_predecessor_scope_archived: '当日旧范围已归档，现范围暂无完成凭证',
 }
 const services = computed(() => {
   const snapshot = health.value

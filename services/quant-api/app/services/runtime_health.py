@@ -772,7 +772,8 @@ def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str
         products = load_operational_products()
         receipt_products = set(receipt.revisions)
         if receipt_products in retained_predecessor_market_scopes(products):
-            return result
+            return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
+                    "error_type": "after_market_predecessor_scope_archived"}
         if receipt_products != set(products):
             return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
                     "error_type": "after_market_archive_scope_mismatch"}
