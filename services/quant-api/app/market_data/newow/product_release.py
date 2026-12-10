@@ -12,8 +12,8 @@ from app.market_data.operational_universe import load_active_products
 
 from .capability_contracts import capability_response, capability_intraday_scope
 
-CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v36"] = "newow_product_capabilities_v36"
-CANDIDATE_CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v34"] = "newow_product_capabilities_v34"
+CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v37"] = "newow_product_capabilities_v37"
+CANDIDATE_CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v38"] = "newow_product_capabilities_v38"
 _CURRENT_CAPABILITY = capability_response(CAPABILITY_SCHEMA_VERSION)
 _CANDIDATE_CAPABILITY = capability_response(CANDIDATE_CAPABILITY_SCHEMA_VERSION)
 _ACTIVE_PRODUCTS = frozenset(load_active_products())
@@ -62,9 +62,7 @@ OPEN_WEEKLY_PRODUCTS = tuple(_CURRENT_CAPABILITY["weekly_products"])
 REMAINING_WEEKLY_V2_PRODUCTS: tuple[str, ...] = ()
 # Dated weekly publications retain the input policy recorded at publication.
 _REGISTERED_WEEKLY_V2_PRODUCTS = ("b", "bz", "cj", "eb", "eg", "j", "oi", "pf", "pg", "pk", "pl", "pr", "px", "rs", "sf", "sh", "si", "sm", "sr")
-# Preserve the v34 wire payload for the explicit historical preview.
-ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS = tuple(_CANDIDATE_CAPABILITY["weekly_products"])
-CANDIDATE_WEEKLY_PRODUCTS = tuple(product for product in ARCHIVED_CANDIDATE_WEEKLY_PRODUCTS if product in _ACTIVE_PRODUCTS)
+CANDIDATE_WEEKLY_PRODUCTS = tuple(_CANDIDATE_CAPABILITY["weekly_products"])
 if (
     not set(OPEN_WEEKLY_PRODUCTS + OPEN_INTRADAY_PRODUCTS).issubset(_ACTIVE_PRODUCTS)
     or set(CANDIDATE_WEEKLY_PRODUCTS) != set(OPEN_WEEKLY_PRODUCTS)

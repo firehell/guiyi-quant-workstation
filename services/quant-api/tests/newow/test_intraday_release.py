@@ -2,26 +2,31 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import market_newow
 from app.main import app
 
 
-PRODUCTS = sorted('rb hc i j jm ma ur ta sh v sa au ag sf sm cj jd ap c lh m rm pk sr cf oi p y lc ps fg a b eb ec eg l pg si sc ao ru bu cu ni al zn fu pp'.split())
+preview_app = FastAPI()
+preview_app.include_router(market_newow.router)
+
+
+PRODUCTS = sorted('rb i j jm ma ur ta sh v sa au ag sm cj jd ap c lh m rm pk sr cf oi p lc ps fg a eb ec eg si sc ao ru cu ni al zn fu pp'.split())
 
 
 def test_formal_capability_has_exact_historical_scope():
-    with TestClient(app) as client:
+    with TestClient(preview_app) as client:
         response = client.get('/api/v1/market/newow/product-capabilities')
     data = response.json()
     assert response.status_code == 200
-    assert data['schema_version'] == 'newow_product_capabilities_v36'
+    assert data['schema_version'] == 'newow_product_capabilities_v37'
     assert data['intraday_products'] == PRODUCTS
-    assert len(PRODUCTS) == 49
+    assert len(PRODUCTS) == 42
     assert data['intraday_as_of'] is None
     assert data['open_frequencies'] == ['5m', '15m', '30m', '60m', '1d', '1w']
-    assert len(data['weekly_products']) == 49
+    assert len(data['weekly_products']) == 42
 
 
 @pytest.mark.parametrize('product', PRODUCTS)
@@ -53,7 +58,7 @@ def test_one_minute_never_enters_formal_reader():
             response = client.get('/api/v1/market/newow/strategy-detail', params={
                 'product': 'rb', 'frequency': frequency, 'strategy': strategy, 'section': 'chart',
             })
-            assert response.status_code == 409
+            assert response.status_code == 404
 
 
 @pytest.mark.parametrize('product', PRODUCTS)

@@ -98,7 +98,7 @@ def test_retired_products_are_rejected_before_backtest_inputs_and_pp_stays_selec
     from app.api import backtest_center
     from app.api.backtest_experiments import router as experiments_router
     from app.market_data.operational_universe import load_active_products
-    from app.market_data.product_retirement import PRODUCT_RETIREMENT_51_DELTA
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("Retired product reached the Backtest input resolver")
@@ -114,7 +114,7 @@ def test_retired_products_are_rejected_before_backtest_inputs_and_pp_stays_selec
         guided = client.get("/api/v1/backtests/eligibility").json()["guided"]
         assert {choice["product"] for choice in guided} == set(load_active_products())
         assert any(choice["product"] == "pp" for choice in guided)
-        for product in sorted(PRODUCT_RETIREMENT_51_DELTA):
+        for product in sorted(PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA):
             config = {**CONFIG, "product": product.upper(), "contract": f"{product.upper()}2603"}
             selection = {key: config[key] for key in ("product", "start", "end")}
             selection.update(strategy_id="newow_trend", signal_frequency="15m")
@@ -132,11 +132,12 @@ def test_retired_products_are_rejected_before_backtest_inputs_and_pp_stays_selec
                 assert response.json() == {"detail": {"code": "PRODUCT_RETIRED"}}
 
 
-def test_published_retired_run_stays_readable_by_id_and_cannot_create_derivations(store, client, monkeypatch):
+@pytest.mark.parametrize("product", ["pl", "hc"])
+def test_published_retired_run_stays_readable_by_id_and_cannot_create_derivations(store, client, monkeypatch, product):
     from app.backtest_center import store as store_module
 
-    contract = "PL2603"
-    config = {**CONFIG, "product": "pl", "contract": contract}
+    contract = f"{product.upper()}2603"
+    config = {**CONFIG, "product": product, "contract": contract}
     with monkeypatch.context() as archived:
         archived.setattr(store_module, "require_backtest_product", lambda _product: None)
         run_id = store.submit("before-retirement", config)["run_id"]
@@ -146,7 +147,7 @@ def test_published_retired_run_stays_readable_by_id_and_cannot_create_derivation
     trade = {**TRADE, "contract": contract}
     assert store.publish(run_id, {**RESULT, "trades": [trade]})
     path = f"/api/v1/backtests/runs/{run_id}"
-    assert client.get(path).json()["config"]["product"] == "pl"
+    assert client.get(path).json()["config"]["product"] == product
     assert client.get(f"{path}/report").status_code == 200
     assert client.get(f"{path}/trades").json()["items"] == [trade]
     assert client.get(f"{path}/replay/fill_a").status_code == 200

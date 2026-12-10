@@ -1006,13 +1006,13 @@ test('v35 opens current completed short minutes without a historical cutoff', as
   await assert.rejects(getNewowProductCapabilities({ request: async () => ({ ...payload, intraday_as_of: '2026-09-24T07:00:00.000001Z' }) }))
 })
 
-test('v36 closes retired products and retains the qualified periods of active products', async () => {
-  const payload = capabilityContract('newow_product_capabilities_v36')!.response
+test('v37 closes retired products and retains the qualified periods of active products', async () => {
+  const payload = capabilityContract('newow_product_capabilities_v37')!.response
   const accepted = await getNewowProductCapabilities({ request: async () => payload })
   const state = useNewowCapabilities(async () => accepted)
   await state.load()
-  assert.equal(accepted.weekly_products?.length, 49)
-  assert.equal(accepted.intraday_products?.length, 49)
+  assert.equal(accepted.weekly_products?.length, 42)
+  assert.equal(accepted.intraday_products?.length, 42)
   for (const product of RETIRED_PRODUCTS) assert.deepEqual(state.openFrequenciesFor(product), [])
   assert.deepEqual(state.openFrequenciesFor('PP'), ['5m', '15m', '30m', '60m', '1d', '1w'])
   assert.deepEqual(state.openFrequenciesFor('IC'), ['1d'])

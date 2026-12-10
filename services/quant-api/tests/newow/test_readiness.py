@@ -122,11 +122,13 @@ def test_budget_preserves_all_open_daily_weekly_hourly_cases():
             max_work=1,
         )
     )
-    assert len(report["cases"]) == 540
+    assert len(report["cases"]) == 44 * 9
     assert report["complete"] is False
     assert report["budget_exhausted"] is True
-    assert sum(item["main"]["status"] == "UNSTARTED" for item in report["cases"]) == 540
-    assert sum(item["main"]["status"] == "UNOPENED" for item in report["cases"]) == 0
+    unopened = [item for item in report["cases"] if item["main"]["status"] == "UNOPENED"]
+    assert {(item["symbol"], item["frequency"]) for item in unopened} == {("ic", "1w"), ("im", "1w")}
+    assert len(unopened) == 6
+    assert sum(item["main"]["status"] == "UNSTARTED" for item in report["cases"]) == 44 * 9 - 6
 
 
 def test_weekly_scope_preserves_complete_planned_matrix_without_deferred_dependencies():
@@ -163,7 +165,8 @@ def test_weekly_scope_preserves_complete_planned_matrix_without_deferred_depende
     assert sum(item["main"]["status"] == "UNOPENED" for item in report["cases"]) == 0
 
 
-def test_candidate_weekly_scope_opens_the_versioned_60_products_only():
+@pytest.mark.parametrize("unavailable", ["zz", "b"])
+def test_candidate_weekly_scope_opens_only_qualified_current_products(unavailable):
     module = _audit_module()
     from guiyi_quant.newow.product_contracts import ProductFrequency
 
@@ -184,20 +187,20 @@ def test_candidate_weekly_scope_opens_the_versioned_60_products_only():
 
     with pytest.raises(ValueError, match="NEWOW_READINESS_ARGUMENT_INVALID"):
         module.ReadinessRequest(
-            ("zz",),
+            (unavailable,),
             datetime(2026, 9, 4, 8, tzinfo=UTC),
             frequencies=(ProductFrequency.WEEKLY,),
             candidate_weekly=True,
         )
 
 
-def test_remaining19_weekly_matrix_declares_v2_policy_per_combination():
+def test_weekly_matrix_declares_registered_v2_policy_for_retained_product():
     module = _audit_module()
     from guiyi_quant.newow.product_contracts import ProductFrequency
 
     report = module.NewowReadinessAudit(reader=AuditReader()).run(
         module.ReadinessRequest(
-            ("b",),
+            ("eb",),
             datetime(2026, 9, 4, 8, tzinfo=UTC),
             matrix=True,
             frequencies=(ProductFrequency.WEEKLY,),

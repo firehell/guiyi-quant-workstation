@@ -302,7 +302,7 @@ def test_real_daily_composition_does_not_apply_weekly_quality_policy(
         report = readiness_composition.build_newow_readiness(
             session,
             request=ReadinessRequest(
-                ("a", "b"),
+                ("a", "eb"),
                 datetime(2026, 9, 23, 8, tzinfo=UTC),
                 max_work=100,
                 matrix=True,

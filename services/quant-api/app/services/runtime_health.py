@@ -716,6 +716,7 @@ def _collect_after_market_health(
 
 def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str, Any]:
     from app.market_data.market_archive import current_retained_receipt, formal_archive_root
+    from app.market_data.product_retirement import retained_predecessor_market_scopes
     from app.runtime_handover import HandoverError
 
     expected = result.get("expected_trading_day")
@@ -725,7 +726,11 @@ def _with_retained_archive(result: dict[str, Any], *, now: datetime) -> dict[str
         receipt = current_retained_receipt(formal_archive_root(), now=now)
         if receipt is None or receipt.trading_day.isoformat() != expected:
             return result
-        if set(receipt.revisions) != set(load_operational_products()):
+        products = load_operational_products()
+        receipt_products = set(receipt.revisions)
+        if receipt_products in retained_predecessor_market_scopes(products):
+            return result
+        if receipt_products != set(products):
             return {**result, "status": RUNTIME_STATUS_DEGRADED, "run_state": "degraded",
                     "error_type": "after_market_archive_scope_mismatch"}
     except (OSError, ValueError, HandoverError):
@@ -777,22 +782,18 @@ def _collect_current_after_market_health(
     base: dict[str, object] = {**empty, "expected_trading_day": expected_text}
     if expected_day_error:
         base.update(run_state="degraded", error_type="after_market_expected_day_invalid")
-    if not os.path.lexists(status_path):
-        if expected_day_error:
-            return {"status": RUNTIME_STATUS_DEGRADED, **base}
-        if configured_enabled and due_today:
-            return {
-                "status": RUNTIME_STATUS_DEGRADED,
-                **base,
-                "run_state": "missed",
-                "error_type": "after_market_run_missed",
-            }
-        return {
-            "status": RUNTIME_STATUS_PENDING
-            if configured_enabled
-            else RUNTIME_STATUS_DISABLED,
+    no_current_status = {"status": RUNTIME_STATUS_PENDING, **base}
+    if expected_day_error:
+        no_current_status = {"status": RUNTIME_STATUS_DEGRADED, **base}
+    elif due_today:
+        no_current_status = {
+            "status": RUNTIME_STATUS_DEGRADED,
             **base,
+            "run_state": "missed",
+            "error_type": "after_market_run_missed",
         }
+    if not os.path.lexists(status_path):
+        return no_current_status
     try:
         from app.market_data.after_market_history import _bytes
         raw = json.loads(_bytes(status_path))
@@ -909,9 +910,14 @@ def _collect_current_after_market_health(
             "current_run": current_run,
             "error_type": "after_market_run_stuck",
         }
-    if retired_scope("last_run"):
-        return scope_mismatch()
     last_run = public["last_run"]
+    if retired_scope("last_run"):
+        from app.market_data.product_retirement import retained_predecessor_market_scopes
+
+        if (last_run["status"] == "passed" and set(last_run["products"])
+                in retained_predecessor_market_scopes(load_operational_products())):
+            return no_current_status
+        return scope_mismatch()
     last_successful_day = public["last_successful_trading_day"]
     if isinstance(last_run, Mapping) and last_run.get("status") == "interrupted":
         return {"status": RUNTIME_STATUS_DEGRADED, **base, "run_state": "interrupted",

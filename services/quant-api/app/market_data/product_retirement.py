@@ -8,16 +8,32 @@ from __future__ import annotations
 from pathlib import Path
 
 _RETIRED_PATH = Path(__file__).resolve().parents[4] / "data/universe/retired_products.txt"
-_EXPECTED_RETIRED_COUNT = 18
+_EXPECTED_RETIRED_COUNT = 25
 MARKET_FOUNDATION_RETIRED_PRODUCTS = frozenset({"pd", "pt", "rs"})
 RS_RETIREMENT_SCOPE_DELTA = frozenset({"rs"})
 INDEX_FUTURES_SCOPE_ADDITIONS = frozenset({"ic", "im"})
 PRODUCT_RETIREMENT_51_DELTA = frozenset({"bz", "pb", "pf", "pl", "pr", "px", "sn", "ss"})
 
+PRODUCT_RETIREMENT_44_DELTA = frozenset({"b", "bu", "hc", "l", "pg", "sf", "y"})
+
+
+def predecessor_51_market_scope(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[str, ...]:
+    """The exact scope immediately preceding the current 44 products."""
+    return tuple(sorted(set(products) | PRODUCT_RETIREMENT_44_DELTA))
+
 
 def predecessor_59_market_scope(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[str, ...]:
     """Exact predecessor of the 51-product Market scope, for retained proofs."""
-    return tuple(sorted(set(products) | PRODUCT_RETIREMENT_51_DELTA))
+    return tuple(sorted(set(predecessor_51_market_scope(products)) | PRODUCT_RETIREMENT_51_DELTA))
+
+
+def retained_predecessor_market_scopes(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[frozenset[str], ...]:
+    immediate = frozenset(predecessor_51_market_scope(products))
+    earlier = frozenset(predecessor_59_market_scope(products))
+    scopes = (immediate, earlier, earlier | RS_RETIREMENT_SCOPE_DELTA)
+    if len(products) == 44 and INDEX_FUTURES_SCOPE_ADDITIONS.issubset(products):
+        return (*scopes, earlier - INDEX_FUTURES_SCOPE_ADDITIONS)
+    return scopes
 
 
 class ProductRetiredError(ValueError):

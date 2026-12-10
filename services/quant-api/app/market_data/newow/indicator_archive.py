@@ -18,6 +18,7 @@ from app.market_data.market_archive import MarketArchiveReceipt, current_retaine
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.product_retirement import (
     INDEX_FUTURES_SCOPE_ADDITIONS, RS_RETIREMENT_SCOPE_DELTA, assert_not_retired,
+    retained_predecessor_market_scopes,
 )
 from app.market_data.session_clock import SHANGHAI
 
@@ -36,7 +37,7 @@ def admit_indicator_receipt(receipt: MarketArchiveReceipt | None, products: set[
     if scope == products or (len(products) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= products
                              and scope == products - INDEX_FUTURES_SCOPE_ADDITIONS):
         return receipt
-    if scope == products | RS_RETIREMENT_SCOPE_DELTA:
+    if scope == products | RS_RETIREMENT_SCOPE_DELTA or scope in retained_predecessor_market_scopes(products):
         return None
     raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
 

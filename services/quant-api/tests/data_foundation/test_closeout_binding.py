@@ -24,6 +24,27 @@ def test_literal_config_does_not_execute_or_accept_shell(tmp_path):
             literal_settings(content)
 
 
+
+def test_closeout_reads_exact_51_product_predecessor_and_rejects_a_mixed_scope(tmp_path):
+    from app.market_data.closeout_binding import _products
+    from app.market_data.operational_universe import OperationalUniverseError, load_active_products, load_operational_products
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, load_retired_products, predecessor_51_market_scope
+
+    universe = tmp_path / "data/universe"
+    universe.mkdir(parents=True)
+    former = predecessor_51_market_scope(load_operational_products())
+    for name, values in (
+        ("active_products.txt", predecessor_51_market_scope(load_active_products())),
+        ("operational_products.txt", former),
+        ("retired_products.txt", sorted(load_retired_products() - PRODUCT_RETIREMENT_44_DELTA)),
+    ):
+        (universe / name).write_text("".join(product + "\n" for product in values))
+    assert len(former) == 51
+    assert _products(tmp_path) == former
+    (universe / "operational_products.txt").write_text("".join(product + "\n" for product in sorted(set(former) - {"hc"} | {"pr"})))
+    with pytest.raises(OperationalUniverseError):
+        _products(tmp_path)
+
 def test_actual_dependency_mismatch_rejected_without_queries(tmp_path):
     from app.market_data.closeout_binding import assert_dependencies
     settings = {"DATABASE_URL": "postgresql+psycopg://fixture@127.0.0.1:15448/test",
@@ -1418,7 +1439,7 @@ def test_closeout_writer_terminal_sha_rebinds_same_runtime_binding(target):
 
 def test_binding_accepts_known_inert_legacy_settings_without_exposing_them(target):
     inert_names = (
-        "GUIYI_NEWOW_FUTURES_RESULTS_ROOT",
+        "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH", "GUIYI_NEWOW_FUTURES_RESULTS_ROOT",
         "APP_ENV", "APP_PORT", "APP_SECRET_KEY", "BACKTEST_DATA_PATH", "BACKTEST_MAX_WORKERS",
         "BACKTEST_RESULT_PATH", "GUIYI_AFTER_MARKET_ARCHIVE_ENABLED",
         "GUIYI_AFTER_MARKET_AUTOMATION_APPROVAL_HASH", "GUIYI_AFTER_MARKET_AUTOMATION_APPROVAL_PACKET",
@@ -1470,7 +1491,7 @@ def test_binding_rejects_duplicate_ignored_setting(target):
 
 def test_binding_drops_active_settings_that_closeout_does_not_consume(target):
     ignored_names = (
-        "CORS_ORIGINS", "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH", "GUIYI_MARKET_HOME_PROJECTION_ENABLED",
+        "CORS_ORIGINS", "GUIYI_MARKET_HOME_PROJECTION_ENABLED",
         "VITE_API_BASE_URL", "VITE_MARKET_WS_URL", "VITE_PROXY_API_TARGET",
         "VITE_PROXY_WS_TARGET",
     )
