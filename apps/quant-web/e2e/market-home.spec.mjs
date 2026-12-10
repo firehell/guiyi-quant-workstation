@@ -383,7 +383,6 @@ test('change header orders 44 products in both directions then restores source o
   const value = lightHomeOverview()
   await mockMarketHomeApi(page, requests, value)
   await page.goto('/market')
-  await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
   await expect(page.locator('.strategy-list-item')).toHaveCount(44)
   await expect(page.locator('.strategy-sort')).toHaveCount(0)
   const symbols = () => page.locator('.strategy-list-item .product-name small > span:first-child').allTextContents().then(names => names.map(name => name.toLowerCase()))
@@ -428,7 +427,6 @@ test('keeps 44 target-day D1 participants visible when PP2609 price change is un
     } })
   })
   await page.goto('/market')
-  await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
 
   const table = page.getByRole('table')
   await expect(table.getByRole('row').filter({ has: page.getByRole('button', { name: '看图 ›' }) })).toHaveCount(44)
@@ -624,7 +622,6 @@ for (const [width, height] of [[1280, 800], [1440, 900], [1920, 1080], [2560, 14
     const requests = []
     await mockMarketHomeApi(page, requests, lightHomeOverview())
     await page.goto('/market')
-    await page.locator('summary').filter({ hasText: '牛哇盘后策略摘要' }).click()
     await expect(page.locator('.strategy-list-item')).toHaveCount(44)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     const list = await page.locator('.strategy-list').boundingBox()
