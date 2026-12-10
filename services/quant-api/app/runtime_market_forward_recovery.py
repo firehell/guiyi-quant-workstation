@@ -135,6 +135,10 @@ def _verify_original(host, plan, state, new):
     require(set(host._accounts) == _ACCOUNTS.keys()
             and all(digest(row) == intent[f"{name}_sha256"] for name, row in host._accounts.items()),
             "MARKET_SOURCE_FORWARD_ACCOUNT_PREIMAGE_DRIFT")
+    if intent.get("account_policy") == "preserve_inactive":
+        require(host._accounts["tqkq"].get("disposition") == "retired_history"
+                and host._accounts["subing"].get("disposition") == "offline_preserved",
+                "MARKET_SOURCE_FORWARD_ACCOUNT_PREIMAGE_DRIFT")
     raw, host._old_settings = host.retained_market_source_config(plan)
     host._target_config_sha = staged["config_sha256"]
     journals = {k: v for k, v in retained.items() if k != "archive_sha256"}
@@ -161,10 +165,13 @@ def _verify_original(host, plan, state, new):
     return args, staged, windows
 
 
-def recover_market_source_forward(host, supplied, *, prepare_controller=None):
+def recover_market_source_forward(host, supplied, *, prepare_controller=None, require_inactive_policy=False):
     """One separate startup attempt against the current registry. No CAS or config write."""
     with deployment_lock(runtime_dir=host.directory), ExitStack() as resources:
         plan, state = host._evidence(supplied)
+        if require_inactive_policy:
+            require(plan["market_source_handover"].get("account_policy") == "preserve_inactive",
+                    "MARKET_SOURCE_EXPLICIT_INACTIVE_POLICY_REQUIRED")
         new = registry(plan["new"])
         pointer_path = host.directory / "cohort-release.json"
         pointer_raw, pointer = _resolution_source(pointer_path)
@@ -187,17 +194,27 @@ def recover_market_source_forward(host, supplied, *, prepare_controller=None):
             prepare_controller()
         host.check_controller_catalog(settings)
 
+        guards = getattr(host, "market_account_guards", None)
+        if guards is not None:
+            resources.enter_context(guards())
+
         def immutable():
             host._before_deadline()
             require(host.bindings() == new and host.binding_hash() == registry_sha
                     and _private(original_path) == original_raw and _private(pointer_path) == pointer_raw,
                     "MARKET_SOURCE_FORWARD_IDENTITY_DRIFT")
             host._active_target(plan)
+            verify_inactive = getattr(host, "_inactive_accounts_unchanged", None)
+            if verify_inactive is not None:
+                verify_inactive()
 
         with host.guards(plan):
             args, staged, windows = _verify_original(host, plan, state, new)
             for name, (_, folder) in _ACCOUNTS.items():
                 row = host._accounts[name]
+                if "disposition" in row:
+                    host._inactive_account(name)
+                    continue
                 pids = [row["pid"], *([row["helper_pid"]] if name == "tqkq" else [])]
                 require(host._account_absent(name) and all(host._pid_absent(pid) for pid in pids),
                         "MARKET_SOURCE_FORWARD_ACCOUNT_STOP_UNPROVEN")

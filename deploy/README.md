@@ -476,6 +476,8 @@ Market 跨 Redis 交接前，可在候选代码所在 macOS 宿主运行
 `install-local-services.sh --read-market-account-handover --trading-day YYYY-MM-DD --consumer tqkq`
 和 `--consumer subing` 查询一次性迁移的历史水位。
 该入口仅读取服务绑定、私有设置和账本，输出预检证据。已启用账户的 owner 与消费尾部必须逐项读回。
+已退役的快期和已停驻的苏冰旧 Run 使用各自归档证据。控制器重新核对宿主缺席、排他锁和原账本身份，
+在切换、取消及同代恢复期间保持停用。已启用账户继续核对当日消费末端。
 
 ### 既有整组部署的交接与恢复
 

@@ -194,7 +194,9 @@ def _valid_market_intent(value):
         "old_instance", "target_instance", "old_day", "target_day", "catalog_sha256",
         "tqkq_sha256", "subing_sha256",
     }
-    if type(value) is not dict or set(value) not in (fields, fields | {"host_sha256"}):
+    if type(value) is not dict or not (fields <= value.keys() <= fields | {"host_sha256", "account_policy"}):
+        return False
+    if "account_policy" in value and value["account_policy"] != "preserve_inactive":
         return False
     from datetime import date
     try:
@@ -205,7 +207,7 @@ def _valid_market_intent(value):
         old_day.isoformat() == value["old_day"] and target_day.isoformat() == value["target_day"]
         and old_day < target_day and value["old_instance"] != value["target_instance"]
         and all(isinstance(value[field], str) and re.fullmatch(r"[0-9a-f]{64}", value[field])
-                for field in value if field not in {"old_day", "target_day"})
+                for field in value if field not in {"old_day", "target_day", "account_policy"})
     )
 
 
@@ -523,7 +525,9 @@ def apply_cohort(host, plan, *, same_redis_tick=False):
     old, _new = validate_current()
     if market_source:
         _market_host(host)
-    with deployment_lock(runtime_dir=host.directory):
+    from contextlib import nullcontext
+    account_guards = getattr(host, "market_account_guards", nullcontext) if market_source else nullcontext
+    with deployment_lock(runtime_dir=host.directory), account_guards():
         current = _read(host.directory / "cohort-release.json")
         require(
             current is None or terminal_cohort_state(host.directory, current),
@@ -1011,6 +1015,10 @@ def main(argv=None, *, prepare_controller=None):
 
             host = MarketCohortHost()
             if market_source:
+                if args.mode == "apply-market-source":
+                    require(plan["market_source_handover"].get("account_policy") == "preserve_inactive",
+                            "MARKET_SOURCE_EXPLICIT_INACTIVE_POLICY_REQUIRED")
+                host.preserve_inactive_accounts = True
                 host.configure_controller()
                 if prepare_controller is not None:
                     prepare_controller()
@@ -1019,7 +1027,9 @@ def main(argv=None, *, prepare_controller=None):
         if forward:
             from app.runtime_market_forward_recovery import recover_market_source_forward
 
-            result = recover_market_source_forward(host, args.plan, prepare_controller=prepare_controller)
+            result = recover_market_source_forward(
+                host, args.plan, prepare_controller=prepare_controller, require_inactive_policy=True,
+            )
         elif args.mode in {"plan", "plan-market-source"}:
             result = freeze_cohort(
                 host,

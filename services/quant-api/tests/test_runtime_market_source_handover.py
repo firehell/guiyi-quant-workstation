@@ -360,8 +360,12 @@ def test_two_redis_handover_preserves_original_and_never_retries(tmp_path, redis
         validate(plan, host.now())
 
 
-@pytest.mark.parametrize("failure", ["before_replace", "after_replace", "after_commit", "forward_pointer_write", "forward_pointer_sync"])
-def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, redis_pair, monkeypatch, failure):
+@pytest.mark.parametrize(("failure", "inactive"), [
+    ("before_replace", False), ("after_replace", False), ("after_commit", False),
+    ("forward_pointer_write", False), ("forward_pointer_sync", False),
+    ("before_replace", True), ("after_replace", True),
+])
+def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, redis_pair, monkeypatch, failure, inactive):
     from contextlib import contextmanager, ExitStack
     from hashlib import sha256
 
@@ -390,7 +394,19 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
     native._private_original(native.project_config, original)
     native._private_original(native.legacy_source_config, legacy)
     native._target_config_sha = sha256(proposed).hexdigest()
-    accounts = {"tqkq": {"pid": 1234, "helper_pid": 1235}, "subing": {"pid": 1236}}
+    accounts = (
+        {"tqkq": {"disposition": "retired_history"}, "subing": {"disposition": "offline_preserved"}}
+        if inactive else {"tqkq": {"pid": 1234, "helper_pid": 1235}, "subing": {"pid": 1236}}
+    )
+    native._accounts = accounts
+    for folder in ("tqkq-simulation", "subing-paper"):
+        path = native.directory / folder
+        path.mkdir(mode=0o700)
+        native._private_original(path / "owner.lock", b"")
+    if inactive:
+        monkeypatch.setattr("app.runtime_market_cohort_host.inactive_owner", lambda *_: None)
+        monkeypatch.setattr("app.runtime_market_cohort_host.retired_tq", lambda *_: accounts["tqkq"])
+        monkeypatch.setattr("app.runtime_market_cohort_host.offline_subing", lambda *_: accounts["subing"])
     old_end = datetime(2026, 10, 23, 7, tzinfo=UTC)
     old_session = (SessionWindow(old_end - timedelta(minutes=1), old_end),)
 
@@ -417,6 +433,7 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             intent = super().freeze_market_source_handover(old_registry, new, window)
             journals = _snapshot(old, check_budget=lambda: None)
             return {**intent, **{f"{name}_sha256": digest(row) for name, row in accounts.items()},
+                    **({"account_policy": "preserve_inactive"} if inactive else {}),
                     "host_sha256": digest({"old_config": sha256(legacy).hexdigest(),
                                            "target_config": native._target_config_sha, "journals": journals})}
 
@@ -447,6 +464,7 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             assert self.in_guard and self.active_writer is None
             assert json.loads((self.directory / "cohort-release.json").read_text())["phase"] == "committing"
             self.calls.append("commit")
+            native.deadline = self.deadline
             return native.commit(plan)
 
     host = NativeRegistryHost(tmp_path, old, target)
@@ -513,10 +531,6 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             successor._account_guards = locks
             yield
 
-    for name in ("tqkq-simulation", "subing-paper"):
-        folder = successor.directory / name
-        folder.mkdir(mode=0o700)
-        successor._private_original(folder / "owner.lock", b"")
     new = registry(plan["new"])
     calls = []
     loaded = set()
@@ -528,6 +542,11 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
 
     def read_accounts(plan, proof):
         assert "market-feed" not in loaded and successor._accounts == accounts
+        if inactive:
+            assert successor._live_account_names() == ()
+            _, locked = successor._inactive_account_guards
+            assert set(locked) == {"tqkq", "subing"}
+            assert successor._inactive_accounts_unchanged() == accounts
         calls.append("account_readback")
         return {"accounts": "verified"}
 
@@ -1006,6 +1025,7 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     ]}).encode())
     native._replace_plist(private, proposed)
     native.deadline = monotonic() - 1
+    native._accounts = {"tqkq": {}, "subing": {}}  # This case isolates the profile and journal preimages.
     native.verify_market_source_restore(plan, {"market_source_preserve": retained, "market_source_stage": staged})
     assert private.read_bytes() == original
     assert source.read_bytes() == legacy
@@ -1317,12 +1337,14 @@ def test_market_source_cli_dispatch_is_explicit(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "apply_cohort", lambda host, plan: (
         calls.append((type(host), plan["market_source_handover"])) or {"status": "applied"}
     ))
-    monkeypatch.setattr(forward, "recover_market_source_forward", lambda host, plan_path, *, prepare_controller: (
-        calls.append((type(host), plan_path, prepare_controller)) or {"status": "recovered"}
+    monkeypatch.setattr(forward, "recover_market_source_forward",
+                        lambda host, plan_path, *, prepare_controller, require_inactive_policy: (
+        calls.append((type(host), plan_path, prepare_controller, require_inactive_policy)) or {"status": "recovered"}
     ))
     source = tmp_path / "source-plan.json"
+    intent = {"account_policy": "preserve_inactive"}
     monkeypatch.setattr(cli, "read_plan", lambda path: json.dumps(
-        {"market_source_handover": "sealed"} if path == source else {}
+        {"market_source_handover": intent} if path == source else {}
     ))
     assert cli.main(["plan-market-source", "--candidate-root", str(tmp_path),
                      "--tag", "v2.0.67", "--commit", "c" * 40]) == 0
@@ -1331,8 +1353,8 @@ def test_market_source_cli_dispatch_is_explicit(tmp_path, monkeypatch, capsys):
     assert cli.main(["apply-market-source", "--plan", str(tmp_path / "ordinary.json")]) == 1
     assert cli.main(["apply-market-source", "--plan", str(source)]) == 0
     assert cli.main(["recover-market-source-forward", "--plan", str(source)]) == 0
-    assert calls == ["verified-old", (MarketCohortHost, True), "verified-old", (MarketCohortHost, "sealed"),
-                     (MarketCohortHost, source, None)]
+    assert calls == ["verified-old", (MarketCohortHost, True), "verified-old", (MarketCohortHost, intent),
+                     (MarketCohortHost, source, None, True)]
 
 
 def test_market_source_controller_reloads_exact_program_once(monkeypatch):
@@ -1354,3 +1376,72 @@ def test_market_source_controller_reloads_exact_program_once(monkeypatch):
     monkeypatch.setenv("GUIYI_COHORT_CONTROLLER_REEXEC", environment["GUIYI_COHORT_CONTROLLER_REEXEC"])
     cli._reexec_market_source_controller()
     assert len(spawned) == 1 and "GUIYI_COHORT_CONTROLLER_REEXEC" not in os.environ
+
+
+def test_inactive_account_proofs_hold_owner_locks_until_handover_finishes(tmp_path, monkeypatch):
+    import fcntl
+    from app import runtime_market_cohort_host as module
+
+    host = module.MarketCohortHost()
+    host.home = tmp_path
+    host.directory = tmp_path
+    for _, folder in module._ACCOUNTS.values():
+        (tmp_path / folder).mkdir(mode=0o700)
+        (tmp_path / folder / "owner.lock").touch(mode=0o600)
+    monkeypatch.setattr(module, "read_launchd_service", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "inactive_owner", lambda *_: None)
+    monkeypatch.setattr(module, "retired_tq", lambda *_: {"disposition": "retired_history", "original": "tq"})
+    monkeypatch.setattr(module, "offline_subing", lambda *_: {"disposition": "offline_preserved", "sequence": 776})
+    with host.market_account_guards():
+        host._accounts = host._account_frontiers(None, None, OLD_DAY, None)
+        assert host._live_account_names() == ()
+        assert host._inactive_accounts_unchanged() == host._accounts
+        for _, folder in module._ACCOUNTS.values():
+            with (tmp_path / folder / "owner.lock").open("rb") as other:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setattr(module, "offline_subing", lambda *_: {"disposition": "offline_preserved", "sequence": 777})
+        with pytest.raises(CohortError, match="MARKET_SOURCE_INACTIVE_ACCOUNT_DRIFT"):
+            host._inactive_accounts_unchanged()
+    for _, folder in module._ACCOUNTS.values():
+        with (tmp_path / folder / "owner.lock").open("rb") as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_an_active_account_still_requires_a_verified_current_watermark(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from app import runtime_market_cohort_host as module
+
+    host = module.MarketCohortHost()
+    host.home = host.directory = tmp_path
+    def read(label, **_):
+        return "loaded" if label == module.SUBING_PAPER_LABEL else None
+
+    monkeypatch.setattr(module, "read_launchd_service", read)
+    monkeypatch.setattr(module, "_account_lock", lambda *_, **_kw: nullcontext())
+    monkeypatch.setattr(host, "_inactive_account", lambda name: {"disposition": "retired_history", "account": name})
+    monkeypatch.setattr(host, "_terminals", lambda *_: {})
+    monkeypatch.setattr(module, "_paper", lambda *_, **_kw: {"status": "blocked"})
+    monkeypatch.setattr(module, "redis_instance", lambda _: "fixture")
+
+    class RedisWithTail:
+        def xrevrange(self, key, *, count):
+            assert count == 1 and key
+            return []
+
+    with pytest.raises(CohortError, match="MARKET_SOURCE_ACCOUNT_WATERMARK_UNPROVEN"):
+        host._account_frontiers(RedisWithTail(), "redis://fixture", OLD_DAY, None)
+
+
+def test_historical_accounts_are_never_started_by_successor(tmp_path, monkeypatch):
+    from app.runtime_market_cohort_host import MarketCohortHost
+
+    host = MarketCohortHost()
+    host._accounts = {"tqkq": {"disposition": "retired_history"}, "subing": {"disposition": "offline_preserved"}}
+    monkeypatch.setattr(host, "_await_target", lambda *_args, **_kwargs: {"live": "ready"})
+    monkeypatch.setattr(host, "_resumed_accounts", lambda _plan: host._accounts)
+    monkeypatch.setattr(host, "launch", lambda *_: pytest.fail("a detached account must stay off"))
+    host.deadline = float("inf")
+    result = host.market_source_consumers_ready({}, None)
+    assert result["accounts"] == host._accounts
+    assert host._successor_start_requests == []

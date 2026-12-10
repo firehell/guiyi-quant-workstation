@@ -51,9 +51,10 @@ from app.runtime_deployment import owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
     SUBING_PAPER_LABEL, RuntimeIdentityError, command_result, launchd_arguments,
-    launchd_environments, read_command, read_launchd_service, verify_loaded_service,
+    launchd_environments, read_command, read_launchd_service, safe_directory, verify_loaded_service,
 )
 from app.runtime_market_account_readback import tq_watermark
+from app.runtime_market_inactive_accounts import inactive_owner, offline_subing, retired_tq
 from app.runtime_market_macos import _TQ_LABEL, _paper, _paper_identity, _private, _tq
 from app.runtime_market_source_handover import (
     old_observation_snapshot,
@@ -229,7 +230,8 @@ def _pid_has_lock(pid, path):
 
 @contextmanager
 def _account_lock(path, *, stopped):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with safe_directory(path.parent) as directory:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
@@ -240,7 +242,7 @@ def _account_lock(path, *, stopped):
             require(not stopped, "MARKET_SOURCE_ACCOUNT_STILL_OWNED")
         else:
             require(stopped, "MARKET_SOURCE_ACCOUNT_OWNER_UNPROVEN")
-        yield
+        yield fd
     finally:
         os.close(fd)
 
@@ -458,35 +460,103 @@ class MarketCohortHost(CohortHost):
         return {p: (windows[p][0], expected_intraday_ends(windows[p][1], frequency)[-1])
                 for p in products}
 
+    @contextmanager
+    def market_account_guards(self):
+        # Keep detached owners fenced through CAS, startup and failure recovery.
+        with ExitStack() as locks:
+            self._inactive_account_guards = (locks, {})
+            try:
+                yield
+            finally:
+                self._inactive_account_guards = None
+
+    @contextmanager
+    def _inactive_lock(self, name, path):
+        scope = getattr(self, "_inactive_account_guards", None)
+        if scope is None:
+            with _account_lock(path, stopped=True):
+                yield
+            return
+        locks, descriptors = scope
+        if name not in descriptors:
+            descriptors[name] = locks.enter_context(_account_lock(path, stopped=True))
+        def verify_lock():
+            with safe_directory(path.parent) as directory:
+                current = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            held = os.fstat(descriptors[name])
+            require((held.st_dev, held.st_ino) == (current.st_dev, current.st_ino)
+                    and current.st_nlink == 1 and current.st_uid == os.getuid()
+                    and not current.st_mode & 0o077, "MARKET_SOURCE_ACCOUNT_LOCK_INVALID")
+        verify_lock()
+        try:
+            yield
+        finally:
+            verify_lock()
+
+    def _inactive_account(self, name):
+        label, folder = _ACCOUNTS[name]
+        base = self.directory / folder
+        with self._inactive_lock(name, base / "owner.lock"):
+            inactive_owner(self.home, label)
+            if name == "tqkq":
+                if not hasattr(self, "_inactive_ledger_digests"):
+                    self._inactive_ledger_digests = {}
+                evidence = retired_tq(base, label, self._inactive_ledger_digests)
+            else:
+                evidence = offline_subing(base, label)
+            inactive_owner(self.home, label)
+            return evidence
+
+    def _live_account_names(self):
+        return tuple(name for name in _ACCOUNTS if "disposition" not in self._accounts[name])
+
+    def _inactive_accounts_unchanged(self):
+        evidence = {}
+        for name, before in self._accounts.items():
+            if "disposition" in before:
+                actual = self._inactive_account(name)
+                require(actual == before, "MARKET_SOURCE_INACTIVE_ACCOUNT_DRIFT")
+                evidence[name] = actual
+        return evidence
+
     def _account_frontiers(self, old, old_url, day, windows):
         accounts = {}
-        with ExitStack() as locks:
-            for name, (_, folder) in _ACCOUNTS.items():
-                locks.enter_context(_account_lock(self.directory / folder / "owner.lock", stopped=False))
-            accounts["subing"] = _paper(
-                self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
-                day, old_url, [redis_instance(old), ObservationStream(old, kind="completed").tail(day)],
-                generation_prefix=_RETIRED_TICK_GENERATION,
-            )
-            accounts["tqkq"] = _tq(self.home, self.directory,
-                                    self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now())
-        require(all(row.get("status") == "verified" for row in accounts.values()),
-                "MARKET_SOURCE_ACCOUNT_WATERMARK_UNPROVEN")
-        require(all(_pid_has_lock(row["pid"], self.directory / _ACCOUNTS[name][1] / "owner.lock")
-                    for name, row in accounts.items()), "MARKET_SOURCE_ACCOUNT_LOCK_OWNER_UNPROVEN")
-        tq = accounts["tqkq"]
-        tq["helper_pid"] = _tq_market_pid(tq["pid"])
-        require(_connects_to(old, tq["helper_pid"]),
-                "MARKET_SOURCE_TQ_OLD_REDIS_UNPROVEN")
-        # Freshness is verified by the readers on every sample. A moving broker
-        # validity timestamp is not part of the account's frozen watermark.
         stable = {
             "tqkq": ("pid", "helper_pid", "plist_sha256", "config_sha256", "control_sha256",
                      "mode", "root", "commit", "tag", "watermarks"),
             "subing": ("pid", "plist_sha256", "root", "disk_commit", "run_id", "sequence",
                        "tail_hash", "watermarks", "registration_sha256", "database_sha256"),
         }
-        return {name: {key: row[key] for key in stable[name]} for name, row in accounts.items()}
+        sealed = getattr(self, "_accounts", {})
+        for name, (label, folder) in _ACCOUNTS.items():
+            expected_inactive = (
+                "disposition" in sealed[name] if name in sealed
+                else getattr(self, "preserve_inactive_accounts", False)
+                     or read_launchd_service(label, root=self.home) is None
+            )
+            if expected_inactive:
+                accounts[name] = self._inactive_account(name)
+                continue
+            require(not getattr(self, "preserve_inactive_accounts", False),
+                    "MARKET_SOURCE_EXPECTED_INACTIVE_ACCOUNT_LOADED")
+            path = self.directory / folder / "owner.lock"
+            with _account_lock(path, stopped=False):
+                if name == "tqkq":
+                    row = _tq(self.home, self.directory, self._terminals(windows, TRADING_PRODUCTS, "60m"),
+                              self.now())
+                else:
+                    row = _paper(
+                        self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
+                        day, old_url, [redis_instance(old), ObservationStream(old, kind="completed").tail(day)],
+                        generation_prefix=_RETIRED_TICK_GENERATION,
+                    )
+                require(row.get("status") == "verified", "MARKET_SOURCE_ACCOUNT_WATERMARK_UNPROVEN")
+                require(_pid_has_lock(row["pid"], path), "MARKET_SOURCE_ACCOUNT_LOCK_OWNER_UNPROVEN")
+                if name == "tqkq":
+                    row["helper_pid"] = _tq_market_pid(row["pid"])
+                    require(_connects_to(old, row["helper_pid"]), "MARKET_SOURCE_TQ_OLD_REDIS_UNPROVEN")
+                accounts[name] = {key: row[key] for key in stable[name]}
+        return accounts
 
     @staticmethod
     def check_controller_catalog(settings):
@@ -547,6 +617,7 @@ class MarketCohortHost(CohortHost):
             "old_instance": old_id, "target_instance": target_id,
             "old_day": old_day.isoformat(), "target_day": target_day.isoformat(), "catalog_sha256": catalog_sha,
             "tqkq_sha256": digest(accounts["tqkq"]), "subing_sha256": digest(accounts["subing"]),
+            **({"account_policy": "preserve_inactive"} if getattr(self, "preserve_inactive_accounts", False) else {}),
             "host_sha256": digest({
                 "old_config": sha256(old_config).hexdigest(), "target_config": self._target_config_sha,
                 "journals": old_journal,
@@ -554,6 +625,10 @@ class MarketCohortHost(CohortHost):
         }
 
     def check_market_source_plan(self, plan):
+        preserve = plan["market_source_handover"].get("account_policy") == "preserve_inactive"
+        require(not getattr(self, "preserve_inactive_accounts", False) or preserve,
+                "MARKET_SOURCE_EXPLICIT_INACTIVE_POLICY_REQUIRED")
+        self.preserve_inactive_accounts = preserve
         require(
             self.freeze_market_source_handover(registry(plan["old"]), registry(plan["new"]), plan["window"])
             == plan["market_source_handover"],
@@ -572,7 +647,7 @@ class MarketCohortHost(CohortHost):
             yield
 
     def _account_root(self, name):
-        return Path(self._accounts[name]["root"])
+        return Path(self._accounts[name].get("root", self.home))
 
     def _account_absent(self, name):
         return read_launchd_service(_ACCOUNTS[name][0], root=self._account_root(name)) is None
@@ -594,7 +669,8 @@ class MarketCohortHost(CohortHost):
         require(accounts == self._accounts, "MARKET_SOURCE_STOP_ACCOUNT_DRIFT")
         self._stopped_accounts = []
         requests = {}
-        for name, (label, folder) in _ACCOUNTS.items():
+        for name in self._live_account_names():
+            label, folder = _ACCOUNTS[name]
             target = f"gui/{os.getuid()}/{label}"
             row = accounts[name]
             requests[name] = {"label": label, "pid": row["pid"], "helper_pid": row.get("helper_pid")}
@@ -622,19 +698,25 @@ class MarketCohortHost(CohortHost):
         intent = plan["market_source_handover"]
         old_day = date.fromisoformat(intent["old_day"])
         old_url = self._old_settings["REDIS_URL"]
-        with _redis(old_url) as old:
-            paper = _paper(self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
-                           old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
-                           generation_prefix=_RETIRED_TICK_GENERATION, stopped=True)
-        previous = self._accounts["subing"]
-        require(paper["status"] == "verified" and all(paper[k] == v for k, v in previous.items() if k != "pid"),
-                "MARKET_SOURCE_STOPPED_SUBING_DRIFT")
-        account, base = self._check_stopped_account_config("tqkq")
-        previous = self._accounts["tqkq"]
-        tq = tq_watermark(base / "accounts" / account / "account.sqlite", account,
-                          self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now(), stopped=True)
-        require(tq["status"] == "verified" and tq["watermarks"] == previous["watermarks"],
-                "MARKET_SOURCE_STOPPED_TQ_WATERMARK_DRIFT")
+        self._inactive_accounts_unchanged()
+        active = self._live_account_names()
+        if "subing" in active:
+            with _redis(old_url) as old:
+                paper = _paper(
+                    self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
+                    old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
+                    generation_prefix=_RETIRED_TICK_GENERATION, stopped=True,
+                )
+            previous = self._accounts["subing"]
+            require(paper["status"] == "verified" and all(paper[k] == v for k, v in previous.items() if k != "pid"),
+                    "MARKET_SOURCE_STOPPED_SUBING_DRIFT")
+        if "tqkq" in active:
+            account, base = self._check_stopped_account_config("tqkq")
+            previous = self._accounts["tqkq"]
+            tq = tq_watermark(base / "accounts" / account / "account.sqlite", account,
+                              self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now(), stopped=True)
+            require(tq["status"] == "verified" and tq["watermarks"] == previous["watermarks"],
+                    "MARKET_SOURCE_STOPPED_TQ_WATERMARK_DRIFT")
 
     def _check_stopped_account_config(self, name):
         previous = self._accounts[name]
@@ -767,12 +849,19 @@ class MarketCohortHost(CohortHost):
         candidate = Path(registry(plan["new"]).services["api"].root)
         require(_candidate_market_component(candidate) == self._market_component,
                 "MARKET_SOURCE_COMPONENT_TAG_UNPROVEN")
+        self._inactive_accounts_unchanged()
 
     def commit(self, plan):
         from app.runtime_bindings import write_bindings
 
         self._assert_stopped(plan)
         self._active_target(plan)
+        for name, before in self._accounts.items():
+            if "disposition" in before:
+                label, folder = _ACCOUNTS[name]
+                with self._inactive_lock(name, self.directory / folder / "owner.lock"):
+                    inactive_owner(self.home, label)
+        self._before_deadline()
         return write_bindings(registry(plan["new"]), expected_sha256=plan["registry_sha256"])
 
     def _verify_stopped_namespaces(self, plan, retained, staged, target, *, restore_budget=None):
@@ -798,6 +887,7 @@ class MarketCohortHost(CohortHost):
                     "MARKET_SOURCE_STAGED_BASELINE_UNPROVEN")
 
     def verify_market_source_restore(self, plan, effects):
+        self._inactive_accounts_unchanged()
         require(getattr(self, "_pending_account_stop", None) is None, "MARKET_SOURCE_ACCOUNT_STOP_UNKNOWN")
         for name in getattr(self, "_stopped_accounts", ()):
             require(self._account_absent(name), "MARKET_SOURCE_ACCOUNT_STOP_UNKNOWN")
@@ -864,6 +954,7 @@ class MarketCohortHost(CohortHost):
             require(False, "MARKET_SOURCE_OLD_ACCOUNT_RESTORE_UNPROVEN")
 
     def assert_protected(self, plan):
+        self._inactive_accounts_unchanged()
         require(_source_markers(_private(self.project_config)) == (_MINUTE_MARKER,), "MARKET_SOURCE_CONFIG_DRIFT")
         current = self.protected(registry(plan["old"]))
         expected = plan["protected"]
@@ -969,43 +1060,51 @@ class MarketCohortHost(CohortHost):
         settings = self._active_target(plan)
         old_url = self._old_settings["REDIS_URL"]
 
-        tq = _tq(self.home, self.directory, self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now())
-        if tq["status"] != "verified":
-            return None
-        helper = _tq_market_pid(tq["pid"])
+        results = self._inactive_accounts_unchanged()
+        active = self._live_account_names()
+        if not active:
+            return results
         with _redis(settings["REDIS_URL"]) as target, _redis(old_url) as old:
             require(redis_instance(target) == intent["target_instance"] and redis_instance(old) == intent["old_instance"],
                     "MARKET_SOURCE_INSTANCE_DRIFT")
-            if not _connects_to(target, helper):
-                return None
-            paper = _paper(
-                self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
-                old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
-                generation_prefix=_RETIRED_TICK_GENERATION, active_instance=intent["target_instance"],
-            )
-        if paper["status"] != "verified" or paper["heartbeat_status"] != "SESSION_CLOSED":
-            return None
-        for name, row in {"tqkq": tq, "subing": paper}.items():
-            path = self.directory / _ACCOUNTS[name][1] / "owner.lock"
-            if not _pid_has_lock(row["pid"], path):
-                return None
-            with _account_lock(path, stopped=False):
-                pass
-            previous = self._accounts[name]
-            require(row["pid"] != previous["pid"]
-                    and all(row[key] == value for key, value in previous.items() if key not in {"pid", "helper_pid"}),
-                    "MARKET_SOURCE_ACCOUNT_RESUME_IDENTITY_DRIFT")
-        return {
-            "tqkq": {"pid": tq["pid"], "helper_pid": helper, "target_instance": intent["target_instance"],
-                     "native_watermarks": tq["watermarks"]},
-            "subing": {"pid": paper["pid"], "run_id": paper["run_id"],
-                       "prefix_sequence": paper["sequence"], "prefix_tail_hash": paper["tail_hash"],
-                       "target_ledger_acceptance": "pending_natural_minutes"},
-        }
+            if "tqkq" in active:
+                tq = _tq(self.home, self.directory, self._terminals(windows, TRADING_PRODUCTS, "60m"), self.now())
+                if tq["status"] != "verified":
+                    return None
+                helper = _tq_market_pid(tq["pid"])
+                if not _connects_to(target, helper) or not self._resumed_account_matches("tqkq", tq):
+                    return None
+                results["tqkq"] = {"pid": tq["pid"], "helper_pid": helper, "target_instance": intent["target_instance"],
+                                   "native_watermarks": tq["watermarks"]}
+            if "subing" in active:
+                paper = _paper(
+                    self.home, self.directory, self._terminals(windows, EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
+                    old_day, old_url, [intent["old_instance"], ObservationStream(old, kind="completed").tail(old_day)],
+                    generation_prefix=_RETIRED_TICK_GENERATION, active_instance=intent["target_instance"],
+                )
+                if (paper["status"] != "verified" or paper["heartbeat_status"] != "SESSION_CLOSED"
+                        or not self._resumed_account_matches("subing", paper)):
+                    return None
+                results["subing"] = {"pid": paper["pid"], "run_id": paper["run_id"],
+                                     "prefix_sequence": paper["sequence"], "prefix_tail_hash": paper["tail_hash"],
+                                     "target_ledger_acceptance": "pending_natural_minutes"}
+        return results
+
+    def _resumed_account_matches(self, name, row):
+        path = self.directory / _ACCOUNTS[name][1] / "owner.lock"
+        if not _pid_has_lock(row["pid"], path):
+            return False
+        with _account_lock(path, stopped=False):
+            pass
+        previous = self._accounts[name]
+        require(row["pid"] != previous["pid"]
+                and all(row[key] == value for key, value in previous.items() if key not in {"pid", "helper_pid"}),
+                "MARKET_SOURCE_ACCOUNT_RESUME_IDENTITY_DRIFT")
+        return True
 
     def market_source_consumers_ready(self, plan, proof):
         modes = self._await_target(plan, feed=False, seconds=240)
-        self._start_accounts(_ACCOUNTS, track_successor=True)
+        self._start_accounts(self._live_account_names(), track_successor=True)
         deadline = min(self.deadline, monotonic() + 120)
         while monotonic() < deadline:
             try:
@@ -1142,41 +1241,56 @@ class MarketCohortHost(CohortHost):
         require((state["phase"] == "switched" or forward_completed(self, plan, state)) and self.bindings() == new,
                 "MARKET_SOURCE_ACCOUNT_ACCEPTANCE_NOT_RECORDED")
         intent = plan["market_source_handover"]
-        old = state["effects"]["old_exited"]["accounts"]["subing"]
-        old_tq = state["effects"]["old_exited"]["accounts"]["tqkq"]
+        self._accounts = state["effects"]["old_exited"]["accounts"]
+        require(set(self._accounts) == _ACCOUNTS.keys()
+                and all(digest(row) == intent[f"{name}_sha256"] for name, row in self._accounts.items()),
+                "MARKET_SOURCE_ACCOUNT_ACCEPTANCE_NOT_RECORDED")
         day = date.fromisoformat(intent["target_day"])
         staged = state["effects"]["market_source_stage"]
         self._target_config_sha = staged["config_sha256"]
         settings = self._active_target(plan)
-        with self._catalog_session(settings) as (session, canonical):
-            market = MarketDataService(MarketCatalog(session, canonical), CanonicalMonthlyStore(canonical))
-            def expected(products, frequency):
-                result = {}
-                for product in products:
-                    end = expected_intraday_ends(market.session_windows(symbol=product, trading_day=day), frequency)[-1]
-                    require(end <= self.now(), "MARKET_SOURCE_NEW_DAY_NOT_COMPLETE")
-                    result[product] = (market.dominant_segment_for_day(product, day).contract, end)
-                return result
-            with _redis(settings["REDIS_URL"]) as redis:
-                require(redis_instance(redis) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
-                require(require_formal_minute_binding(redis, session.get_bind().url, canonical) == staged["binding"],
-                        "MARKET_SOURCE_FORMAL_BINDING_DRIFT")
-                frontier = [intent["target_instance"], ObservationStream(redis, kind="completed").tail(day)]
-                result = _paper(
-                    self.home, self.directory, expected(EXPANDED_PORTFOLIO_PRODUCTS, "1m"), day, settings["REDIS_URL"], frontier,
-                    generation_prefix="rqdata-minute:", prefix=[old["sequence"], old["tail_hash"]],
-                    active_instance=intent["target_instance"],
-                )
-                tq = _tq(self.home, self.directory, expected(TRADING_PRODUCTS, "60m"), self.now())
-                require(tq["status"] == "verified" and _connects_to(redis, _tq_market_pid(tq["pid"]))
-                        and all(tq[key] == old_tq[key] for key in ("root", "commit", "config_sha256", "control_sha256")),
-                        "MARKET_SOURCE_TQ_TAKEOVER_UNPROVEN")
-        require(result["status"] == "verified" and self.bindings() == new
-                and all(result[key] == old[key] for key in ("root", "disk_commit", "run_id",
-                        "registration_sha256", "database_sha256")),
-                "MARKET_SOURCE_SUBING_TAKEOVER_UNPROVEN")
-        require(self._active_target(plan) == settings, "MARKET_SOURCE_CONFIG_DRIFT")
-        return {"status": "target_ledger_verified", "subing": result, "tqkq": tq, "trading_day": day.isoformat()}
+        with self.market_account_guards():
+            results = self._inactive_accounts_unchanged()
+            active = self._live_account_names()
+            with self._catalog_session(settings) as (session, canonical):
+                market = MarketDataService(MarketCatalog(session, canonical), CanonicalMonthlyStore(canonical))
+
+                def expected(products, frequency):
+                    result = {}
+                    for product in products:
+                        end = expected_intraday_ends(market.session_windows(symbol=product, trading_day=day), frequency)[-1]
+                        require(end <= self.now(), "MARKET_SOURCE_NEW_DAY_NOT_COMPLETE")
+                        result[product] = (market.dominant_segment_for_day(product, day).contract, end)
+                    return result
+
+                with _redis(settings["REDIS_URL"]) as redis:
+                    require(redis_instance(redis) == intent["target_instance"], "MARKET_SOURCE_INSTANCE_DRIFT")
+                    require(require_formal_minute_binding(redis, session.get_bind().url, canonical) == staged["binding"],
+                            "MARKET_SOURCE_FORMAL_BINDING_DRIFT")
+                    if "subing" in active:
+                        old = self._accounts["subing"]
+                        frontier = [intent["target_instance"], ObservationStream(redis, kind="completed").tail(day)]
+                        paper = _paper(
+                            self.home, self.directory, expected(EXPANDED_PORTFOLIO_PRODUCTS, "1m"),
+                            day, settings["REDIS_URL"], frontier, generation_prefix="rqdata-minute:",
+                            prefix=[old["sequence"], old["tail_hash"]], active_instance=intent["target_instance"],
+                        )
+                        require(paper["status"] == "verified"
+                                and all(paper[key] == old[key] for key in ("root", "disk_commit", "run_id",
+                                        "registration_sha256", "database_sha256")),
+                                "MARKET_SOURCE_SUBING_TAKEOVER_UNPROVEN")
+                        results["subing"] = paper
+                    if "tqkq" in active:
+                        old_tq = self._accounts["tqkq"]
+                        tq = _tq(self.home, self.directory, expected(TRADING_PRODUCTS, "60m"), self.now())
+                        require(tq["status"] == "verified" and _connects_to(redis, _tq_market_pid(tq["pid"]))
+                                and all(tq[key] == old_tq[key] for key in ("root", "commit", "config_sha256", "control_sha256")),
+                                "MARKET_SOURCE_TQ_TAKEOVER_UNPROVEN")
+                        results["tqkq"] = tq
+            require(self.bindings() == new and self._active_target(plan) == settings, "MARKET_SOURCE_CONFIG_DRIFT")
+            self._inactive_accounts_unchanged()
+        return {"status": "target_ledger_verified" if active else "historical_accounts_preserved",
+                **results, "trading_day": day.isoformat()}
 
 
 def _account_starting(error):
