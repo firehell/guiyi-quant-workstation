@@ -161,7 +161,7 @@ def test_journal_preserving_cutover_drains_before_guard_and_does_not_reseed(star
 
 def _admission_plan(host, scope=direct.INDEX_ADMISSION):
     previous_authority = host.authority({}, host.release_root, _DAY)
-    retained = "retained_minute" if scope == direct.MINUTE_RETIREMENT else "retained_tick"
+    retained = "retained_tick" if scope == direct.INDEX_ADMISSION else "retained_minute"
     host.authority = lambda *_: {**previous_authority, "scope_change": scope,
                                  retained: {"archive": "confirmed"}}
     host.admission_predecessor_installation = lambda *_: {"exact_previous": True}
@@ -182,7 +182,7 @@ def _admission_plan(host, scope=direct.INDEX_ADMISSION):
     )
 
 
-@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT])
+@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT, direct.MINUTE_SAME_SCOPE_RELEASE])
 def test_admission_holds_maintenance_guard_before_draining(start, scope):
     host, _, _ = start
     plan = _admission_plan(host, scope)
@@ -249,7 +249,7 @@ def test_admission_unready_predecessor_can_retry_same_plan(start, check):
     assert "drain-confirmed" in host.calls
 
 
-@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT])
+@pytest.mark.parametrize("scope", [direct.INDEX_ADMISSION, direct.MINUTE_RETIREMENT, direct.MINUTE_SAME_SCOPE_RELEASE])
 def test_interrupted_admission_restores_exact_predecessor_before_cancel(start, scope):
     host, _, original = start
     plan = _admission_plan(host, scope)
@@ -462,6 +462,12 @@ def test_native_plist_uses_dedicated_market_config(tmp_path):
     assert payload["EnvironmentVariables"]["GUIYI_RUNTIME_ENV"] == str(host.target_config)
     assert "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in payload["EnvironmentVariables"]
     assert payload["WorkingDirectory"] == str(host.home)
+    assert payload["StandardOutPath"] == str(tmp_path / "Library/Logs/GuiyiQuant/api.log")
+    for name in ("market-feed", "live", *direct.CALENDARS):
+        binding = ServiceBinding(name, str(root), app.tag, app.commit, app.generation, True, app.contracts)
+        plist = plistlib.loads(host._plist(binding))
+        assert plist["StandardOutPath"] == plist["StandardErrorPath"] == str(
+            tmp_path / "Library/Logs" / f"guiyi-{name}.launchd.log")
     for name in direct.CALENDARS:
         scheduled = ServiceBinding(name, str(root), app.tag, app.commit, app.generation, True, app.contracts)
         plist = plistlib.loads(host._plist(scheduled))

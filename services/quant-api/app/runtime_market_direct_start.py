@@ -60,6 +60,7 @@ _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
 INDEX_ADMISSION = "ic-im-admission"
 MINUTE_RETIREMENT = "same-minute-product-retirement"
+MINUTE_SAME_SCOPE_RELEASE = "same-minute-scope-release"
 _PHASES = ("parking", "staging", "installing", "committing", "starting", "switched")
 
 
@@ -74,7 +75,7 @@ def _target_bindings(previous, root, tag, commit, contracts):
 
 
 def _retains_scope(authority):
-    return authority.get("scope_change") in {INDEX_ADMISSION, MINUTE_RETIREMENT}
+    return authority.get("scope_change") in {INDEX_ADMISSION, MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE}
 
 
 def _planned_bindings(host, previous, root, tag, commit, contracts, component):
@@ -203,7 +204,9 @@ def apply_market_direct_start(host, plan, *, resume=False):
                             "MARKET_DIRECT_START_AUTHORITY_DRIFT")
                     if not resume:
                         host.check_predecessor_quiescent(old, plan, settings, attempt)
-                if "retained_tick" in authority or authority.get("scope_change") == MINUTE_RETIREMENT:
+                if "retained_tick" in authority or authority.get("scope_change") in {
+                    MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE,
+                }:
                     if admission and not resume:
                         def before_drain():
                             record_attempt()
@@ -556,6 +559,8 @@ class MarketDirectStartHost(MarketCohortHost):
                     raise CohortError("MARKET_DIRECT_START_PORT_BUSY") from None
 
     def _plist(self, binding):
+        from app.runtime_logging import bind_launchd_log_paths
+
         root = Path(binding.root)
         payload = plistlib.loads((root / "deploy/launchd" / f"{binding.label}.plist.template").read_bytes())
         env = payload["EnvironmentVariables"]
@@ -568,6 +573,7 @@ class MarketDirectStartHost(MarketCohortHost):
                        Disabled=not binding.enabled)
         for key in ("StandardOutPath", "StandardErrorPath"):
             payload[key] = str(self.home / "Library/Logs/GuiyiQuant" / Path(payload[key]).name)
+        bind_launchd_log_paths(payload, binding.service, self.home)
         if binding.service in CALENDARS:
             payload.update(RunAtLoad=False, KeepAlive=False)
         self.verify_plist(binding, payload)
@@ -948,6 +954,7 @@ def main(argv=None):
     mode = plan_parser.add_mutually_exclusive_group()
     mode.add_argument("--active-session", action="store_true")
     mode.add_argument("--retire-from-formal-minute", action="store_true")
+    mode.add_argument("--upgrade-formal-minute", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -960,20 +967,21 @@ def main(argv=None):
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
         if args.mode == "plan":
-            if args.retire_from_formal_minute:
+            if args.retire_from_formal_minute or args.upgrade_formal_minute:
                 from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
 
-                host = RetainedMinuteStartHost()
+                host = RetainedMinuteStartHost(same_scope=args.upgrade_formal_minute)
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
             _, plan = _resolution_source(args.plan)
             _validate_plan(plan)
             require("retained_tick" not in plan["authority"], "TICK_MARKET_SOURCE_RETIRED")
-            if plan["authority"].get("scope_change") == MINUTE_RETIREMENT:
+            scope = plan["authority"].get("scope_change")
+            if scope in {MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE}:
                 from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
 
-                host = RetainedMinuteStartHost(plan=plan)
+                host = RetainedMinuteStartHost(plan=plan, same_scope=scope == MINUTE_SAME_SCOPE_RELEASE)
             if args.mode == "read":
                 result = read_market_direct_start(host, plan)
             elif args.mode == "cancel-uncommitted":

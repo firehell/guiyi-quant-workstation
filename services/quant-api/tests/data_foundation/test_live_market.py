@@ -53,7 +53,7 @@ class FakeRedis:
             return 1
         if script.startswith('-- live-recovery-v1'):
             snapshot, state, plan, cutoff, payload, ttl = argv[:6]
-            frozen = json.loads(argv[6]) if len(argv) > 6 else None
+            frozen = json.loads(argv[6]) if len(argv) > 6 and argv[6] else None
             if frozen:
                 for index, key in enumerate(keys):
                     kind = self.type(key)
@@ -84,6 +84,10 @@ class FakeRedis:
 
     def ttl(self, key):
         return self.ttls.get(key, -1) if self.type(key) != 'none' else -2
+
+    def xrevrange(self, key, *, count):
+        assert key.startswith("live:observations:source:") and count == 1
+        return []  # Tests using this fake have an empty initialized source journal.
 
     def zrange(self, key, start, stop, *, withscores=False):
         values = sorted(self.zsets.get(key, {}).items(), key=lambda row: (row[1], row[0]))

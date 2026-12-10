@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 TTL_SECONDS = 259200
 DAILY_LIMIT = 120000
-_FORWARD_MAX_DELAY = timedelta(seconds=30)
+FORWARD_MAX_DELAY = timedelta(seconds=30)
 _ID = re.compile(r'^[0-9]+-[0-9]+$')
 _NAME = re.compile(r'^[a-zA-Z0-9_.:-]{1,128}$')
 
@@ -114,7 +114,7 @@ class ObservationEnvelope:
         # evidence. The existing 30-second observation window still fences
         # fresh strategy/notification admission.
         return self.source_generation is None or (
-            timedelta(0) <= confirmed_at - bar_end <= _FORWARD_MAX_DELAY
+            timedelta(0) <= confirmed_at - bar_end <= FORWARD_MAX_DELAY
         )
 
     def to_json(self) -> str:

@@ -593,6 +593,8 @@ def _state_response(state: MarketReadState) -> MarketReadStateResponse:
         after_market=dict(state.after_market),
         status_stream=state.status_stream,
         canonical_revision=state.canonical_revision,
+        canonical_trading_day=state.canonical_trading_day,
+        canonical_contract=state.canonical_contract,
     )
 
 
@@ -658,8 +660,22 @@ async def _refresh_detail_display(
             next_state = replacement.state
             extras.recovery_revision = replacement.recovery_revision
             gap_filled = True
+    state_sent = False
     if reset:
         extras.recovery_revision = revision
+        # Give the browser the verified Canonical edge before retiring the same closed tail.
+        archive_covers_tail = (
+            next_authority == (None, None)
+            and current_authority[0] is not None and current_authority[1] is not None
+            and current_authority[0] == next_state.trading_day == next_state.canonical_trading_day
+            and current_authority[1] == next_state.canonical_contract
+            and next_state.phase == "CLOSED"
+            and last_sent is not None and next_state.canonical_end is not None
+            and last_sent <= next_state.canonical_end
+        )
+        if archive_covers_tail:
+            await _send_state(websocket, next_state)
+            state_sent = True
         await websocket.send_json(
             {
                 "type": "reset",
@@ -670,7 +686,7 @@ async def _refresh_detail_display(
             }
         )
         last_sent = _later(after, next_state.canonical_end)
-    if force_state or next_state != current_state:
+    if not state_sent and (force_state or next_state != current_state):
         await _send_state(websocket, next_state)
     await extras.send(websocket, refreshed, force=reset and next_state.status_stream)
     refreshed_bars = _newer_bars(

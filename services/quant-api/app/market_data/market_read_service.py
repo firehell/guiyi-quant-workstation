@@ -173,6 +173,8 @@ class MarketReadState:
     after_market: Mapping[str, object]
     status_stream: bool = False
     canonical_revision: str | None = None
+    canonical_trading_day: date | None = None
+    canonical_contract: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1150,7 +1152,17 @@ class MarketReadService:
 
     def state(self, identity: SeriesPageQuery, now: datetime) -> MarketReadState:
         """返回统一展示状态；Redis 任意失败降级为 historical-only。"""
-        canonical_end = self._canonical_end(identity)
+        latest = self.history_page(replace(identity, before=None, limit=1))
+        edge = latest.bars[0] if latest.bars else None
+        canonical_end = edge.bar_end if edge else None
+        canonical_contract = None
+        if edge and identity.series_kind is SeriesKind.CONTRACT:
+            canonical_contract = identity.contract
+        elif edge and identity.series_kind is SeriesKind.ACTUAL_DOMINANT:
+            try:
+                canonical_contract = _resolved_contract_for_bar(identity.symbol, edge, latest.resolved_contract_segments)
+            except MarketReadWindowError:
+                pass  # Without one exact owner, the display cannot defer its reset.
         phase = self._phase_resolver.resolve(identity.symbol, now)
         operational = identity.symbol in self._operational_products
         live_phase = phase.phase in {MarketPhase.TRADING, MarketPhase.BREAK}
@@ -1201,6 +1213,8 @@ class MarketReadService:
             after_market=after_market,
             status_stream=status_stream,
             canonical_revision=canonical_revision,
+            canonical_trading_day=edge.trading_day if edge else None,
+            canonical_contract=canonical_contract,
         )
 
     def live_snapshot(

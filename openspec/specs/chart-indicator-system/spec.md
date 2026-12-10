@@ -184,6 +184,7 @@ The adapter SHALL admit the Free, HTDY, SuBing and after-close Newow chart profi
 
 - **WHEN** the visible Market revision contains new or revised Canonical endpoints
 - **THEN** Canonical owns those endpoints and the Web calculation replaces affected values from the new verified prefix
+- **AND** a same-day post-close tail with the same proven Catalog owner stays display-only until the verified Canonical page covers it, even if the transient cache has been cleared
 - **AND** a result racing the publication cannot attach to a different chart revision.
 
 #### Scenario: A product-specific or business fact layer is displayed

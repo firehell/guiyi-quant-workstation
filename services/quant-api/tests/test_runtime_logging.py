@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import json
+from pathlib import Path
 
 import pytest
 
@@ -249,6 +250,37 @@ def test_runtime_log_refuses_symlink_without_touching_target(tmp_path):
     with pytest.raises(ValueError, match="RUNTIME_LOG_UNSAFE"):
         runtime_diagnostic_handler(path)
     assert target.read_text() == "keep"
+
+
+def test_managed_log_reopens_after_entire_directory_is_removed(tmp_path, monkeypatch):
+    from app.runtime_logging import ensure_runtime_log_directory, runtime_diagnostic_handler
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    parent = tmp_path / "Library/Logs"
+    parent.mkdir(parents=True)
+    path = parent / "GuiyiQuant/live-market.log"
+    ensure_runtime_log_directory(tmp_path)
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    handler = runtime_diagnostic_handler(path)
+    try:
+        path.unlink()
+        path.parent.rmdir()
+        handler.handle(logging.LogRecord("app.test", logging.ERROR, "", 0, "LIVE_RECOVERY_REJECTED", (), None))
+        assert json.loads(path.read_text())["code"] == "LIVE_RECOVERY_REJECTED"
+    finally:
+        handler.close()
+
+
+def test_managed_log_directory_rejects_aliased_parent(tmp_path):
+    from app.runtime_logging import ensure_runtime_log_directory
+
+    (tmp_path / "Library").mkdir()
+    target = tmp_path / "target"
+    target.mkdir()
+    (tmp_path / "Library/Logs").symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match="RUNTIME_LOG_UNSAFE"):
+        ensure_runtime_log_directory(tmp_path)
+    assert not (target / "GuiyiQuant").exists()
 
 
 def test_log_reopen_failure_does_not_dump_original_record(tmp_path, capsys):

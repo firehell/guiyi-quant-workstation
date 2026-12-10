@@ -387,7 +387,7 @@ def test_minute_session_reads_monday_night_from_friday_and_rejects_missing_calen
     from starlette.requests import Request
     from app.api.market import market_minute_session
 
-    request = Request({"type": "http"})
+    request = Request({"type": "http", "query_string": b""})
     monday = date(2025, 1, 6)
     facts = market_minute_session(request, monday, "ag", session)
     assert facts["previous_trading_day"] == date(2025, 1, 3)
@@ -444,13 +444,13 @@ def test_status_preserves_calendar_day_without_dominant_mapping(session):
     assert result["phase"] == "unknown" and result["buyToday"] is None and result["reason"]
 
 
-def test_status_requested_cutoff_cannot_exceed_fixed_preview(session):
+def test_minute_session_rejects_retired_strategy_status_query(session):
     from fastapi import HTTPException
     from starlette.requests import Request
     from app.api.market import market_minute_session
 
-    request = Request({"type": "http"})
-    request.state.candidate_preview_as_of = _now(6, 9)
-    with pytest.raises(HTTPException) as beyond:
-        market_minute_session(request, date(2025, 1, 6), "ag", session, _now(6, 10).isoformat(), "AG2503", "trend")
-    assert beyond.value.detail["code"] == "STATUS_CUTOFF_INVALID"
+    request = Request({"type": "http", "query_string": b"status_contract=AG2503"})
+    with pytest.raises(HTTPException) as retired:
+        market_minute_session(request, date(2025, 1, 6), "ag", session)
+    assert retired.value.status_code == 410
+    assert retired.value.detail["code"] == "REFERENCE_STRATEGY_RETIRED"

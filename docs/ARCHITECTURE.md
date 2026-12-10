@@ -112,7 +112,7 @@ flowchart LR
 - 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
 - `/market` 读取行情概览、运行健康与独立 completed 1m 报价。首页只使用一个固定 operational Scope 的批量 WebSocket。
 - 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，休市、断线和历史收盘分别保留来源与可用状态。
-- V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
+- `active_products.txt` 定义研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
 - 默认关闭的 Live recovery worker 属于既有 Market Runtime；复用 RQData adapter、Session 与聚合器，
   只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 completed observation window
   传递；同 Runtime root 的 Live 最终提交与新观察读取通过品种级 OS 锁协调。只读 readiness

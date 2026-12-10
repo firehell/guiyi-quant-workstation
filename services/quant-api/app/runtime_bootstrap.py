@@ -255,10 +255,15 @@ class BootstrapBackend:
                 if type(payload['Disabled']) is not bool:
                     raise ValueError
                 expected['Disabled'] = payload['Disabled']
-            if payload != expected or path != home / 'Library/LaunchAgents' / f'{label}.plist':
-                raise ValueError
             script_content, _script_stamp = _snapshot(script)
-            if script_content != (candidate_root / 'scripts/ops/macos/rotate-local-service-logs.sh').read_bytes():
+            # The original unversioned rotator only knew the diagnostics directory.
+            legacy_digest = '28b074ffaa2fafb492138dcfe971ddb5fe1d2a807c417749ae481ae3bf47f07c'
+            if hashlib.sha256(script_content).hexdigest() == legacy_digest:
+                legacy_log = str(home / 'Library/Logs/GuiyiQuant/log-rotate.log')
+                expected.update(StandardOutPath=legacy_log, StandardErrorPath=legacy_log)
+            elif script_content != (candidate_root / 'scripts/ops/macos/rotate-local-service-logs.sh').read_bytes():
+                raise ValueError
+            if payload != expected or path != home / 'Library/LaunchAgents' / f'{label}.plist':
                 raise ValueError
             enabled = not payload.get('Disabled', False) and not parse_disabled_states(disabled).get(label, False)
             output = _read_launchd_service(label, root=home)
@@ -284,7 +289,7 @@ class BootstrapBackend:
                             raise ValueError
                         scopes.pop()
                     elif len(scopes) == 1:
-                        match = re.fullmatch(r'(state|pid|working directory|program) = (.*)', line)
+                        match = re.fullmatch(r'(state|pid|working directory|program|stdout path|stderr path) = (.*)', line)
                         if match:
                             if match[1] in fields:
                                 raise ValueError
@@ -303,6 +308,8 @@ class BootstrapBackend:
                 if (scopes or fields.get('state') != 'not running' or 'pid' in fields
                         or fields.get('working directory') != str(home)
                         or fields.get('program') != '/bin/bash'
+                        or fields.get('stdout path') != payload['StandardOutPath']
+                        or fields.get('stderr path') != payload['StandardErrorPath']
                         or _arguments(output) != tuple(payload['ProgramArguments'])
                         or environment != expected_environment):
                     raise ValueError
@@ -403,6 +410,10 @@ class BootstrapBackend:
                 self._writer_guards_held = False
 
     def _launchctl(self, *args, allow_missing=False):
+        if args[0] == 'bootstrap':
+            from app.runtime_logging import ensure_runtime_log_directory
+
+            ensure_runtime_log_directory(Path.home())
         result = subprocess.run(['/bin/launchctl', *args], capture_output=True, timeout=15)
         if result.returncode and not (allow_missing and result.returncode == 113):
             raise BootstrapError('BOOTSTRAP_LAUNCHD_OPERATION_FAILED')
@@ -588,6 +599,8 @@ class BootstrapBackend:
             redis.close()
 
     def install(self, plan):
+        from app.runtime_logging import bind_launchd_log_paths
+
         directory = runtime_directory()
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         root = Path(plan['candidate_root'])
@@ -632,6 +645,7 @@ class BootstrapBackend:
             payload['EnvironmentVariables'] = env
             payload['ProgramArguments'] = list(authorized_program_arguments(binding, Path.home()))
             payload['Disabled'] = not binding.enabled
+            bind_launchd_log_paths(payload, service, Path.home())
             if service == 'market-feed':
                 payload['KeepAlive'] = True
                 payload['RunAtLoad'] = True

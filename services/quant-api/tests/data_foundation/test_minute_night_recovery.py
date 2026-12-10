@@ -80,11 +80,12 @@ def test_minute_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_or
     bar = _bar(1)
     day = bar.trading_day
     contract = "RB2505"
-    now = bar.bar_end + timedelta(seconds=2)
+    now = bar.bar_end + timedelta(seconds=31)
     window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=59))
     store = RedisLiveStore(isolated_redis)
     store.set_subscriptions(day, {"rb": contract})
     completed = ObservationStream(isolated_redis, kind="completed")
+    ObservationStream(isolated_redis, kind="source").initialize("live", day, cursor="0-0")
     request = LiveRecoveryRequest(day, "rb", contract, (("rb", contract),), (window,), now)
     identity = completed_observation_id(day, contract, "1m", bar.bar_end)
     original = ObservationEnvelope(identity, day, bar.bar_end, "live:bar:rb:1m",
@@ -99,6 +100,117 @@ def test_minute_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_or
     assert store.bars_after(day, "rb", "1m", None) == ()
     assert store.recovery_state(day, "rb", contract) is None
     assert completed.read_original(day, identity).data == original.data
+
+
+@pytest.mark.parametrize("when", ["before_fetch", "during_fetch", "before_cas", "unrelated"])
+def test_minute_recovery_preserves_pending_native_source(isolated_redis, monkeypatch, when):
+    bar = _bar(1)
+    day = bar.trading_day
+    contract = "RB2505"
+    now = bar.bar_end + timedelta(seconds=31)
+    window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=59))
+    contracts = {"rb": contract}
+    source = ObservationStream(isolated_redis, kind="source")
+    completed = ObservationStream(isolated_redis, kind="completed")
+    source.initialize("live", day, cursor="0-0")
+    store = RedisLiveStore(isolated_redis)
+    store.set_subscriptions(day, contracts)
+    request = LiveRecoveryRequest(day, "rb", contract, tuple(contracts.items()), (window,), now)
+    received = bar.bar_end + timedelta(seconds=1)
+    event = ObservationEnvelope(
+        "native", day, received, "live:bar:rb:1m",
+        {**_bar_payload(bar, contract=contract), "subscription_snapshot": contracts,
+         "market_source": "rqdata-minute-v1"},
+        True, raw_received_at=received, source_generation=f"rqdata-minute:{'a' * 32}:1",
+    )
+    if when == "before_fetch":
+        source.append(event)
+    elif when == "unrelated":
+        source.append(replace(event, channel="live:bar:cu:1m", data={
+            **event.data, "contract": "CU2505", "subscription_snapshot": {"cu": "CU2505"},
+        }))
+    elif when == "before_cas":
+        original_eval = isolated_redis.eval
+
+        def publish_before_cas(script, count, *args):
+            if script.startswith("-- live-recovery-v1"):
+                source.append(event)
+            return original_eval(script, count, *args)
+
+        monkeypatch.setattr(isolated_redis, "eval", publish_before_cas)
+
+    requests = []
+
+    def fetch(req):
+        requests.append(req)
+        if when == "during_fetch":
+            source.append(event)
+        return (replace(bar, high=bar.high + 1),)
+
+    if when == "unrelated":
+        assert recover_product(store, request, fetch, clock=lambda: now, minute_gap_fill=True) == "RECOVERED"
+        assert len(requests) == 1
+        assert completed.tail(day) == "0-0"
+        return
+
+    with pytest.raises(RuntimeError, match="^LIVE_RECOVERY_BUSY$"):
+        recover_product(store, request, fetch, clock=lambda: now, minute_gap_fill=True)
+    assert len(requests) == (0 if when == "before_fetch" else 1)
+    if when == "before_fetch":
+        assert not list(isolated_redis.scan_iter(match="live:recovery:*"))
+    assert store.bars_after(day, "rb", "1m", None) == ()
+    assert store.recovery_state(day, "rb", contract) is None
+    assert source.cursor("live", day) == completed.tail(day) == "0-0"
+    service = DurableLiveMarketService(
+        source_provider=StreamLiveProvider(source, require_minute=True),
+        dominant_source=FakeDominants({("rb", day): contract}),
+        phase_resolver=FakePhases({"rb": _phase("rb", day, window)}),
+        store=store, operational_products=("rb",), coverage_sessions=lambda *_: (window,),
+    )
+    assert service.poll(now) is None
+    original = completed.read_original(day, completed_observation_id(day, contract, "1m", bar.bar_end))
+    assert not original.notification_eligible
+    assert original.data["high"] == str(bar.high)
+    assert source.cursor("live", day) == source.tail(day)
+
+
+def test_minute_recovery_respects_inclusive_forward_deadline(isolated_redis):
+    bar = _bar(1)
+    day = bar.trading_day
+    contract = "RB2505"
+    window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=59))
+    source = ObservationStream(isolated_redis, kind="source")
+    source.initialize("live", day, cursor="0-0")
+    store = RedisLiveStore(isolated_redis)
+    store.set_subscriptions(day, {"rb": contract})
+    cutoff = bar.bar_end + timedelta(seconds=30)
+    request = LiveRecoveryRequest(day, "rb", contract, (("rb", contract),), (window,), cutoff)
+
+    with pytest.raises(RuntimeError, match="^LIVE_RECOVERY_BUSY$"):
+        recover_product(store, request, lambda _: pytest.fail("inside the forward window"),
+                        clock=lambda: cutoff, minute_gap_fill=True)
+    assert not list(isolated_redis.scan_iter(match="live:recovery:*"))
+    after = cutoff + timedelta(microseconds=1)
+    assert recover_product(store, replace(request, cutoff=after), lambda _: (bar,),
+                           clock=lambda: after, minute_gap_fill=True) == "RECOVERED"
+
+
+def test_minute_recovery_repairs_older_gap_without_filling_protected_minute(isolated_redis):
+    bar, newest = _bar(1), _bar(2)
+    day = bar.trading_day
+    contract = "RB2505"
+    window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=59))
+    source = ObservationStream(isolated_redis, kind="source")
+    source.initialize("live", day, cursor="0-0")
+    store = RedisLiveStore(isolated_redis)
+    store.set_subscriptions(day, {"rb": contract})
+    cutoff = newest.bar_end + timedelta(seconds=3)
+    request = LiveRecoveryRequest(day, "rb", contract, (("rb", contract),), (window,), cutoff)
+
+    assert recover_product(store, request, lambda _: (bar, newest),
+                           clock=lambda: cutoff, minute_gap_fill=True) == "RECOVERED"
+    assert store.bars_after(day, "rb", "1m", None) == (bar,)
+    assert ObservationStream(isolated_redis, kind="completed").tail(day) == "0-0"
 
 
 @pytest.mark.parametrize("order", [
@@ -118,6 +230,9 @@ def test_native_night_minute_and_recovery_share_commit_guards(isolated_redis, mo
     completed.initialize("audit", day, cursor="0-0")
     store = RedisLiveStore(isolated_redis)
     store.set_subscriptions(day, contracts)
+    gap_fill = order in {"recovery_first_conflict", "recovery_first_matching_then_conflict"}
+    if gap_fill:
+        now = bar.bar_end + timedelta(seconds=31)
     request = LiveRecoveryRequest(day, "rb", "RB2705", tuple(contracts.items()), (window,), now)
     after_market = live_recovery_guard.after_market_recovery_guard
     monkeypatch.setattr(live_recovery_guard, "after_market_recovery_guard",
@@ -127,11 +242,12 @@ def test_native_night_minute_and_recovery_share_commit_guards(isolated_redis, mo
         return live_recovery_guard.recovery_guard(symbol, root=tmp_path, legacy_root=True)
 
     data = {**_bar_payload(bar, contract="RB2705"), "subscription_snapshot": contracts, "market_source": "rqdata-minute-v1"}
-    observed = bar.bar_end + timedelta(seconds=1)
-    raw = source.append(ObservationEnvelope(
+    observed = now if gap_fill else bar.bar_end + timedelta(seconds=1)
+    event = ObservationEnvelope(
         "late-native", day, observed, "live:bar:rb:1m", data, True,
         raw_received_at=observed, source_generation=f"rqdata-minute:{'a' * 32}:1",
-    ))
+    )
+    raw = "0-0" if gap_fill else source.append(event)
     service = DurableLiveMarketService(
         source_provider=StreamLiveProvider(source, require_minute=True),
         dominant_source=FakeDominants({("rb", day): "RB2705"}),
@@ -139,8 +255,6 @@ def test_native_night_minute_and_recovery_share_commit_guards(isolated_redis, mo
         store=store, operational_products=("rb",), coverage_sessions=lambda *_: (window,),
         recovery_guard_factory=product_guard,
     )
-    gap_fill = order in {"recovery_first_conflict", "recovery_first_matching_then_conflict"}
-
     def recover():
         recovery_bar = replace(bar, high=bar.high + 1) if order == "recovery_first_conflict" else bar
         return recover_product(store, request, lambda _: (recovery_bar,), clock=lambda: now,
@@ -150,6 +264,8 @@ def test_native_night_minute_and_recovery_share_commit_guards(isolated_redis, mo
         assert recover() == "RECOVERED"
         assert completed.tail(day) == source.cursor("live", day) == "0-0"
         assert source.tail(day) == raw
+        if gap_fill:
+            raw = source.append(event)
     elif order == "minute_first":
         original_eval = isolated_redis.eval
         interleaved = []
@@ -244,7 +360,7 @@ def test_new_derived_bucket_from_recovered_minute_is_display_and_warmup_only(iso
     source.initialize("live", day, cursor="0-0")
     completed = ObservationStream(isolated_redis, kind="completed")
     request = LiveRecoveryRequest(day, "rb", contract, tuple(contracts.items()), (window,),
-                                  bar.bar_end + timedelta(seconds=3))
+                                  bar.bar_end + timedelta(seconds=31))
     assert recover_product(store, request, lambda _: (bar,), clock=lambda: request.cutoff,
                            minute_gap_fill=True) == "RECOVERED"
     service = DurableLiveMarketService(

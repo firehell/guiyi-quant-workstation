@@ -12,7 +12,7 @@ return 1
 """
 
 COMMIT_RECOVERY = r"""-- live-recovery-v1
-local frozen = ARGV[7] and cjson.decode(ARGV[7]) or nil
+local frozen = ARGV[7] and ARGV[7] ~= '' and cjson.decode(ARGV[7]) or nil
 local originals = not frozen and KEYS[8] or nil
 local plan = cjson.decode(ARGV[3])
 local ttl = tonumber(ARGV[6])
@@ -42,6 +42,16 @@ if frozen then
     end
   end
   if redis.call('GET', KEYS[#KEYS]) then return -4 end
+end
+-- Minute repair rechecks the source registration, cursor and tail before the first write.
+if #KEYS == 11 and not frozen then
+  if not ARGV[8] or not ARGV[9] or not ARGV[10] then return -4 end
+  local source_kind = redis.call('TYPE', KEYS[11]).ok
+  if source_kind ~= 'none' and source_kind ~= 'stream' then return -4 end
+  if redis.call('TYPE', KEYS[9]).ok ~= 'string' or redis.call('TYPE', KEYS[10]).ok ~= 'string' then return -6 end
+  if redis.call('GET', KEYS[9]) ~= ARGV[8] or redis.call('GET', KEYS[10]) ~= ARGV[9] then return -6 end
+  local tail = redis.call('XREVRANGE', KEYS[11], '+', '-', 'COUNT', 1)
+  if (#tail == 0 and '0-0' or tail[1][1]) ~= ARGV[10] then return -6 end
 end
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return -1 end
 local expected_state = redis.call('GET', KEYS[2]) or ''

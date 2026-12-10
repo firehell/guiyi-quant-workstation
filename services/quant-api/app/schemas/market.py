@@ -174,6 +174,8 @@ class MarketReadStateResponse(BaseModel):
     after_market: dict[str, object]
     status_stream: bool = False
     canonical_revision: str | None = None
+    canonical_trading_day: date | None = None
+    canonical_contract: str | None = None
 
 
 class DominantContractOut(BaseModel):

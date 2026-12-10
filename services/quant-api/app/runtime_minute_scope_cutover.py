@@ -1,8 +1,8 @@
-"""Cold start a smaller formal minute scope over an intact, archived formal minute source."""
+"""Switch published services over a retained formal minute journal."""
 
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
 import os
@@ -10,9 +10,14 @@ from pathlib import Path
 from time import monotonic, sleep
 from urllib.request import urlopen
 
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+
+from app.market_data.catalog import MarketCatalog
+from app.market_data.contract_preparation_runtime import verify_live_preparation_handoff
 from app.market_data.day_preparation import catalog_day_fingerprint, catalog_day_ready
 from app.market_data.live_market import RedisLiveStore
-from app.market_data.market_data_service import MarketDataError
+from app.market_data.market_data_service import MarketDataError, MarketDataService
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
 from app.market_data.market_archive import current_retained_receipt, formal_archive_root, verified_retained_cleanup
 from app.market_data.market_foundation_scope import formal_minute_initial_day, require_formal_minute_binding
@@ -21,8 +26,10 @@ from app.market_data.operational_universe import load_operational_products
 from app.market_data.product_retirement import (
     load_retired_products, predecessor_44_market_scope, predecessor_51_market_scope,
 )
+from app.market_data.session_clock import SHANGHAI
+from app.market_data.storage import CanonicalMonthlyStore
 from app.runtime_bindings import BindingRegistry
-from app.market_release_identity import MARKET_SERVICES
+from app.market_release_identity import MARKET_SERVICES, market_release_version
 from app.runtime_cohort import CALENDARS, continuous_services, registry, require
 from app.runtime_deployment import (
     _backtest_path_fingerprint, _formal_backtest_path, _quiet_backtest_port, owner_process_matches,
@@ -30,12 +37,16 @@ from app.runtime_deployment import (
 from app.runtime_handover import _read, _write, owner_lock_available, read_service_state, request_drain
 from app.runtime_identity import launchd_environments, read_launchd_service
 from app.runtime_market_cohort_host import _bound_operational_products, _redis
-from app.runtime_market_direct_start import MINUTE_RETIREMENT, MarketDirectStartHost, _target_bindings
+from app.runtime_market_direct_start import (
+    MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE, MarketDirectStartHost, _target_bindings,
+)
 from app.runtime_market_source_handover import _consumers, redis_instance
+from app.reference_trading.recovery_campaign import digest
 
 _JOURNAL = "MINUTE_RETIREMENT_JOURNAL_UNPROVEN"
 _SCOPE = "MINUTE_RETIREMENT_PREDECESSOR_UNPROVEN"
 _OWNER = "MINUTE_RETIREMENT_OWNER_UNPROVEN"
+_WINDOW = "MINUTE_RELEASE_QUIET_WINDOW_UNPROVEN"
 
 
 def _proof(stream, day, consumers):
@@ -63,9 +74,10 @@ def _target_empty(client, day):
 
 
 class RetainedMinuteStartHost(MarketDirectStartHost):
-    def __init__(self, *, plan=None):
+    def __init__(self, *, plan=None, same_scope=False):
         super().__init__()
         self.plan = plan
+        self.same_scope = same_scope
 
     def may_relabel_predecessor(self, name):
         return name in {"market-feed", "live"} or super().may_relabel_predecessor(name)
@@ -76,6 +88,10 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         require({name: row.enabled for name, row in new.services.items()}
                 == {name: row.enabled for name, row in previous.services.items()}, _SCOPE)
         market_tag, market_commit = component
+        if self.same_scope:
+            old_version = market_release_version(previous.services["after-market"].tag)
+            require(old_version is not None and market_release_version(market_tag) > old_version
+                    and market_commit == commit, "MINUTE_RELEASE_COMPONENT_DRIFT")
         market_root = root.parent.parent / f"release-{market_tag.replace('/', '-')}" / root.name
         self.verify_release(market_root, market_tag, market_commit)
         require(self.contracts(market_root) == contracts, "MINUTE_RETIREMENT_COMPONENT_DRIFT")
@@ -102,11 +118,60 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         self.verify_release(Path(market.root), market.tag, market.commit)
         return market.commit, products
 
-    @staticmethod
-    def _allowed_predecessors():
+    def _allowed_predecessors(self):
         products = load_operational_products()
         require(len(products) == 43, _SCOPE)
+        if self.same_scope:
+            return (products,)
         return predecessor_44_market_scope(products), predecessor_51_market_scope(products)
+
+    def _quiet_authority(self, settings, root, day):
+        now = self.now()
+        require(now.astimezone(SHANGHAI).date() == day, _WINDOW)
+        products = load_operational_products()
+        phases, subscriptions, windows, next_starts = {}, {}, {}, []
+        with self._catalog_session(settings) as (session, canonical):
+            installed = session.scalars(text("SELECT version_num FROM alembic_version")).all()
+            heads = ScriptDirectory(str(root / "services/quant-api/alembic")).get_heads()
+            require(len(heads) == 1 and installed == heads, "MARKET_DIRECT_START_SCHEMA_UNPROVEN")
+            require(catalog_day_ready(session, products, day), "MINUTE_RELEASE_RANK1_UNPROVEN")
+            resolver = MarketPhaseResolver(session)
+            market = MarketDataService(MarketCatalog(session, canonical), CanonicalMonthlyStore(canonical))
+            for product in products:
+                phase = resolver.resolve(product, now)
+                sessions = market.session_windows(symbol=product, trading_day=day)
+                require(phase.phase in {MarketPhase.CLOSED, MarketPhase.BREAK} and phase.current_session is None
+                        and phase.trading_day == day and phase.next_session_start in {window.start for window in sessions}
+                        and phase.next_session_start > now + timedelta(seconds=660)
+                        and not any(window.end <= now < window.end + timedelta(seconds=60) for window in sessions),
+                        _WINDOW)
+                phases[product] = {"phase": phase.phase.value}
+                subscriptions[product] = market.dominant_segment_for_day(product, day).contract
+                windows[product] = [[window.start.isoformat(), window.end.isoformat()] for window in sessions]
+                next_starts.append(phase.next_session_start)
+            catalog = catalog_day_fingerprint(session, products, day)
+        next_start = min(next_starts).isoformat()
+        return {"prior_day": day.isoformat(), "subscriptions": subscriptions, "phases": phases,
+                "sessions_sha256": digest(windows), "catalog_sha256": catalog, "mode": "closed_idle",
+                "first_session": next_start, "window_end": next_start}
+
+    def _retained_scope_release(self, settings, day, commit, products, subscriptions):
+        database, canonical = self._storage(settings)
+        with _redis(settings["REDIS_URL"]) as client:
+            binding = require_formal_minute_binding(client, database, canonical)
+            instance = redis_instance(client)
+            initial = formal_minute_initial_day(client)
+            require(initial is not None and initial <= day and set(subscriptions) == set(products)
+                    and RedisLiveStore(client).subscriptions(day) == subscriptions, _JOURNAL)
+            snapshot = client.dump(RedisLiveStore._subscription_key(day))
+            require(isinstance(snapshot, bytes), _JOURNAL)
+            streams = {kind: _proof(ObservationStream(client, kind=kind), day, consumers)
+                       for kind, consumers in (("source", ("live",)), ("completed", ()))}
+            require(redis_instance(client) == instance
+                    and client.dump(RedisLiveStore._subscription_key(day)) == snapshot, _JOURNAL)
+        return {"instance": instance, "binding": binding, "initial_day": initial.isoformat(),
+                "archive_commit": commit, "products": list(products), "streams": streams,
+                "subscriptions_sha256": sha256(snapshot).hexdigest()}
 
     def _retained(self, settings, day, archive_commit, products, *, target_day=None):
         database, canonical = self._storage(settings)
@@ -134,6 +199,17 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 "products": list(products), "streams": streams}
 
     def authority(self, settings, root, day):
+        if self.same_scope:
+            authority = self._quiet_authority(settings, root, day)
+            if self.plan is None:
+                commit, products = self._archive_owner(self.bindings())
+            else:
+                retained = self.plan["authority"]["retained_minute"]
+                commit, products = retained["archive_commit"], tuple(retained["products"])
+            proof = self._retained_scope_release(settings, day, commit, products, authority["subscriptions"])
+            preparation = verify_live_preparation_handoff(root, formal_minute=True)
+            return {**authority, "scope_change": MINUTE_SAME_SCOPE_RELEASE, "retained_minute": proof,
+                    "preparation_sha256": preparation}
         try:
             authority = super().authority(settings, root, day)
         except MarketDataError as error:
@@ -161,6 +237,10 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
     def _check_retained(self, plan, settings):
         authority = plan["authority"]
         retained = authority["retained_minute"]
+        if self.same_scope:
+            require(retained == self._retained_scope_release(settings, date.fromisoformat(plan["day"]),
+                    retained["archive_commit"], tuple(retained["products"]), authority["subscriptions"]), _JOURNAL)
+            return
         require(retained == self._retained(settings, date.fromisoformat(authority["prior_day"]),
                                            retained["archive_commit"], tuple(retained["products"]),
                                            target_day=date.fromisoformat(plan["day"])), _JOURNAL)
@@ -186,17 +266,23 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                     env.get("GUIYI_RUNTIME_ENV") == str(self.target_config)
                     for env in launchd_environments(output)
                 ), _OWNER)
-        self._prove_feed_closed(old.services["market-feed"], settings, products)
-        self._prove_staged_warmup(registry(plan["new"]).services["api"], settings,
+        phases = plan["authority"]["phases"] if self.same_scope else None
+        self._prove_feed_closed(old.services["market-feed"], settings, products, phases=phases)
+        new = registry(plan["new"])
+        if self.same_scope:
+            self._check_admission_restore_window(old, plan)
+        self._prove_staged_warmup(new.services["api"], settings,
                                   plan["authority"]["retained_minute"]["binding"], direct=True)
 
-    def _prove_feed_closed(self, feed, settings, previous):
+    def _prove_feed_closed(self, feed, settings, previous, *, phases=None):
         now = self.now()
+        if phases is None:
+            phases = {product: {"phase": "CLOSED"} for product in previous}
         with self._catalog_session(settings) as (session, _):
             resolver = MarketPhaseResolver(session)
-            require(all(resolver.resolve(product, now).phase is MarketPhase.CLOSED for product in previous),
+            require(all(resolver.resolve(product, now).phase.value == phases[product]["phase"] for product in previous),
                     "MINUTE_RETIREMENT_PREDECESSOR_SESSION_OPEN")
-        window = {"mode": "closed_idle", "phases": {product: {"phase": "CLOSED"} for product in previous}}
+        window = {"mode": "closed_idle", "phases": phases}
         deadline = monotonic() + 5
         with _redis(settings["REDIS_URL"]) as client:
             while monotonic() < deadline:
@@ -274,9 +360,22 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
 
     def stage(self, plan, settings, *, may_exist):
         self._check_retained(plan, settings)
+        if self.same_scope:
+            from app.runtime_scheduled import ScheduledBackend
+
+            old = self.bindings().services["after-market"]
+            new = registry(plan["new"]).services["after-market"]
+            ScheduledBackend().preserve_after_market(old, new)
 
     def verify_staged(self, plan, settings):
         self._check_retained(plan, settings)
+
+    def check_admission_restore(self, old, plan, settings):
+        if self.same_scope:
+            self._check_retained(plan, settings)
+            self._check_admission_restore_window(old, plan)
+            return
+        super().check_admission_restore(old, plan, settings)
 
     def read_target(self, plan, *, bound):
         settings, config_hash = self.settings()
@@ -294,6 +393,21 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         return "bound"
 
     def _await_direct(self, plan, settings, args, *, feed):
+        if self.same_scope:
+            deadline = min(self.deadline, monotonic() + 90)
+            binding = registry(plan["new"]).services["market-feed"]
+            while monotonic() < deadline:
+                if self._active_target_ready(plan, settings, args, feed=feed):
+                    if feed:
+                        state = read_service_state("market-feed", runtime_dir=self.directory) or {}
+                        with _redis(settings["REDIS_URL"]) as client:
+                            if not self._feed_closed_healthy(binding, state, plan["authority"], redis=client):
+                                sleep(0.2)
+                                continue
+                    self._check_retained(plan, settings)
+                    return
+                sleep(0.2)
+            require(False, "MINUTE_RELEASE_OWNERS_NOT_READY")
         bindings = registry(plan["new"])
         names = ("api", "web", "reference-worker", "live") + (("market-feed",) if feed else ())
         window = {**plan["authority"], "registered_trading_day": plan["authority"]["prior_day"]}
@@ -337,6 +451,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         require(False, "MINUTE_RETIREMENT_OWNERS_NOT_READY")
 
     def start_new(self, plan, *, verify_running_only):
+        require(not (self.same_scope and verify_running_only), _WINDOW)
         settings, _ = self.settings()
         if verify_running_only:
             day = date.fromisoformat(plan["day"])

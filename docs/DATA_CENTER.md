@@ -56,8 +56,9 @@ H1 的已验证同身份数值修订通过 `rqdata_live_history_revision_v1` 追
 inspect 区分 old/candidate/mixed，恢复核对旧文件哈希、D1 前像和当前 candidate 身份；结果不明不重试。
 
 苏冰 D1 候选合同新增显式 opt-in 的 source-quality union：正常 Bar、既有 `PRICE_UNAVAILABLE` 与版本化
-`NONPOSITIVE_CLOSE` 必须精确覆盖 expected endpoints。全零行归入后者，不得称为 `NO_TRADE`。普通 strict
-reader 和旧版 Newow reader 的接受范围不变；Newow D1 质量策略 v2 单独接入已验证 union，按新计算与输入版本切断计算；未知、缺失、重复、Session/Map/owner 或证据身份冲突继续
+`NONPOSITIVE_CLOSE` 必须精确覆盖 expected endpoints。全零行归入后者，不得称为 `NO_TRADE`。D1 实际主力的严格范围查询
+校验完整物理月分区，只拒绝请求窗口内由 rank1 合约拥有的质量端点。普通物理合约严格读取和旧版 Newow reader
+的质量政策保持；Newow D1 质量策略 v2 单独接入已验证 union，按新计算与输入版本切断计算；未知、缺失、重复、Session/Map/owner 或证据身份冲突继续
 fail closed。生产发布须使用不可变文件、旧 pointer/hash compare、维护锁、原子 Catalog commit、严格读回和
 可恢复旧 pointer；候选代码与 prepare-only plan 不证明生产写入已完成。
 分区写入、正式数据恢复及 Runtime 切换分别受各自 Gate 约束。
@@ -369,6 +370,9 @@ Redis 故障。恢复仅在本轮正常 ingest/flush 收尾后调度，已有 co
 所有周期实际缺口均已消失时返回 `NO_GAP`，不创建或推进水位；真实派生缺口仍允许无 provider 修复。
 重新核验和聚合后仍检查原 cutoff 的 60 秒提交边界，不刷新 cutoff、不撤销已发生的 provider 尝试。
 
+分钟恢复复用正常前向观察的 30 秒确认窗口。请求截止时仍在窗口内的缺失分钟保留给正常 Live，较早缺口仍可恢复。
+开始请求前及写入新 1m 缓存前，核对同一交易日源流游标到尾部之间的记录。目标端点已有待消费的原生分钟时，
+由 Live 正常完成该记录。原生记录在最终写入窗口内到达，或注册日、游标、源流尾部变化时，原子提交拒绝，交由下一轮处理。
 恢复不发布历史 Bar 消息。已标记补齐的 1m 如果后来收到原生推送分钟，保留 Feed 原始记录，正常推进
 消费游标，同时保留补齐缓存及其派生事实，不补发完成观察或前向通知。有数值差异时记录合约和端点供核对。
 已打开的行情图表在读到同一合约和交易日的恢复代次变化后重读展示快照，使早于最新 K 线的补点也能显示。
@@ -928,8 +932,9 @@ Feed 在闭市启动也只使用当前 Calendar 证明的交易日；先证明�
 
 ### 正常主力切换的历史准备
 
-`contract_preparation_v1` 在既有 Market Live 进程的独立线程运行，正常日切、启动及消费者缺物理前缀
-只提出需求；权威 Calendar/Session 与正式 rank1 决定 operational 且已启用消费者的实际合约和周期。
+`contract_preparation_v1` 在既有 Market Live 进程的独立线程运行。准备范围使用 Live 已绑定的
+`operational_products.txt` 品种和七种正式行情周期。正常日切与启动时，以权威 Calendar/Session、
+正式 rank1 和物理合约生命周期确认需求；消费者缺物理前缀的请求只用于提示既有准备入口。
 缺历史不阻断来源采集，不用旧合约、连续序列或实时原件替代 Canonical。
 
 准备复用原生 `contract_warmup`：已完成历史截止、生命周期、周期和精确 plan hash 在 maintenance lease

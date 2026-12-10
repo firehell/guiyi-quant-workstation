@@ -125,9 +125,9 @@ def test_real_composition_keeps_apply_lease_reservation_and_fresh_readback_sessi
         def query_contract_trading_days(self, request):
             calls.append(("MDS", self.session))
             assert request.contract == selected.contract
-    monkeypatch.setattr(service_module, "MarketDataService", Data)
     fake_catalog_authority(monkeypatch, selected, {"phase": MarketPhase.CLOSED, "owner_day": selected.trading_day} if closed else {})
-    monkeypatch.setattr(module, "enabled_consumer_scopes", lambda session, products: {"rb": (selected.frequencies, "scope")})
+    monkeypatch.setattr(service_module, "MarketDataService", Data)
+    monkeypatch.setattr(module, "operational_preparation_scopes", lambda products: {"rb": (selected.frequencies, "scope")})
     preparation = module.build_contract_preparation(session_factory, canonical_root=tmp_path / "canonical", products=("rb",),
                                                    state_path=tmp_path / "state.json", manager_factory=lambda session, **kwargs: Manager(session), clock=lambda: NOW)
     preparation.discover = lambda now: (selected,)
@@ -170,26 +170,48 @@ def test_live_foreground_loop_starts_and_drains_history_worker():
     assert calls == ["start", "poll", "stop", "close quote"]
 
 
-def test_enabled_scope_union_excludes_disabled_and_nonoperational_consumers():
+def test_discovery_uses_operational_scope_without_reference_tables(tmp_path, monkeypatch):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
-    from app.db.base import Base
-    from app.reference_trading.models import ReferenceStream
-    from app.market_data.contract_preparation_runtime import enabled_consumer_scopes
-    engine = create_engine("sqlite+pysqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine) as session:
-        for identity, product, frequency, enabled in (("a", "rb", "5m", True), ("b", "rb", "1w", False), ("c", "cu", "60m", True)):
-            session.add(ReferenceStream(stream_id=identity, identity_hash=identity * 64, strategy_code="subing_ths",
-                formula_versions=["test"], profile_id="test", reference_model_version="test", futures_adaptation_version="test",
-                product=product, frequency=frequency, series_kind="actual_dominant", recording_mode="forward_observation",
-                observation_policy_version="test", enabled=enabled))
-        session.commit()
-        scopes = enabled_consumer_scopes(session, ("rb",))
-        assert set(scopes) == {"rb"}
-        assert scopes["rb"][0] == ("5m",)
-    engine.dispose()
 
+    from app.market_data import contract_preparation_runtime as module, market_data_service
+    from app.market_data.contract_preparation import FREQUENCIES, PreparationDemand
+
+    selected = PreparationDemand(
+        "rb", "RB2701", DAY, date(2026, 1, 1), date(2027, 1, 16),
+        date(2026, 10, 26), FREQUENCIES, "test",
+    )
+    fake_catalog_authority(monkeypatch, selected)
+
+    class MarketData:
+        def __init__(self, catalog, store):
+            pass
+
+        def dominant_segment_for_day(self, product, day):
+            assert (product, day) == ("rb", DAY)
+            return SimpleNamespace(contract=selected.contract)
+
+    monkeypatch.setattr(market_data_service, "MarketDataService", MarketData)
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        preparation = module.build_contract_preparation(
+            lambda: Session(engine), canonical_root=tmp_path / "canonical",
+            products=("rb",), state_path=tmp_path / "state.json",
+        )
+        # Schema intentionally has no Reference tables. A discovery-only read
+        # must derive its scope from the bound operational universe.
+        demands = preparation.discover(NOW)
+        assert len(demands) == 1
+        demand = demands[0]
+        assert (demand.product, demand.contract, demand.trading_day, demand.through) == (
+            "rb", "RB2701", DAY, selected.through,
+        )
+        assert demand.frequencies == FREQUENCIES
+        assert preparation.discover(NOW) == demands
+        assert preparation.authority_waiting() == ()
+        assert not (tmp_path / "state.json").exists()
+    finally:
+        engine.dispose()
 
 def test_worker_snapshot_is_cached_and_never_reads_durable_state_on_quote_thread():
     import threading
@@ -244,7 +266,7 @@ def test_apply_rechecks_fresh_admission_under_native_lease_before_reserving_or_p
                                   date(2026, 10, 26), ("5m",), "scope")
     state, provider_calls, clocks = {}, [], []
     fake_catalog_authority(monkeypatch, selected, state)
-    monkeypatch.setattr(module, "enabled_consumer_scopes", lambda session, products: {"rb": (selected.frequencies, "scope")})
+    monkeypatch.setattr(module, "operational_preparation_scopes", lambda products: {"rb": (selected.frequencies, "scope")})
     class Data:
         def __init__(self, catalog, store):
             pass
@@ -322,7 +344,7 @@ def test_normal_discovery_waits_only_for_product_missing_authority_and_prepares_
                                   date(2026, 10, 26), ("5m",), "scope")
     available = {"ready": False}
     fake_catalog_authority(monkeypatch, selected)
-    monkeypatch.setattr(module, "enabled_consumer_scopes", lambda session, products:
+    monkeypatch.setattr(module, "operational_preparation_scopes", lambda products:
                         {product: (("5m",), "scope") for product in products})
     if missing == "phase":
         monkeypatch.setattr(market_phase, "MarketPhaseResolver", lambda session: SimpleNamespace(
@@ -412,7 +434,7 @@ def test_unknown_discovery_error_never_exposes_exception_text_or_claims_attempt(
     engine = create_engine("sqlite+pysqlite:///:memory:")
     def unavailable(*args, **kwargs):
         raise RuntimeError("credential-bearing-provider-url")
-    monkeypatch.setattr(module, "enabled_consumer_scopes", unavailable)
+    monkeypatch.setattr(module, "operational_preparation_scopes", unavailable)
     preparation = module.build_contract_preparation(lambda: Session(engine), canonical_root=tmp_path / "canonical",
         products=("rb",), state_path=tmp_path / "state.json", clock=lambda: NOW)
     assert preparation.discover(NOW) == ()

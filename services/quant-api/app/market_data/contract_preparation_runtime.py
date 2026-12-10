@@ -187,24 +187,12 @@ def discover_demands(*, now, products, resolver, scopes, dominant, contract_fact
     return tuple(demands)
 
 
-def enabled_consumer_scopes(session, products):
-    """Read enabled forward Reference scopes for the operational universe."""
-    from sqlalchemy import select
-    from app.reference_trading.models import ReferenceStream
-    facts = {product: [] for product in products}
-    frequencies = {product: set() for product in products}
-    streams = session.scalars(select(ReferenceStream).where(
-        ReferenceStream.enabled.is_(True), ReferenceStream.recording_mode == "forward_observation",
-        ReferenceStream.product.in_(products),
-    )).all()
-    for stream in streams:
-        if stream.frequency not in FREQUENCIES:
-            raise ValueError("CONTRACT_PREPARATION_SCOPE_INVALID")
-        frequencies[stream.product].add(stream.frequency)
-        facts[stream.product].append(("reference", stream.stream_id, stream.frequency,
-                                      stream.activation_generation, stream.identity_hash))
-    return {product: (tuple(freq for freq in FREQUENCIES if freq in selected), _digest(sorted(facts[product])))
-            for product, selected in frequencies.items() if selected}
+def operational_preparation_scopes(products):
+    """Use the bound Market universe and its physical history frequencies."""
+    return {
+        product: (FREQUENCIES, _digest(("operational_products", product, FREQUENCIES)))
+        for product in products
+    }
 
 
 def build_contract_preparation(session_factory, *, canonical_root, products, state_path=None,
@@ -227,7 +215,7 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
     if formal_minute:
         retired |= MARKET_FOUNDATION_RETIRED_PRODUCTS
     # Keep the original ledger binding and unresolved reservations across the
-    # Market cutover. The effective consumer scope below only admits survivors.
+    # Market cutover. New demand is confined to the bound operational universe.
     # Database identity remains private: only its hash is persisted.
     with session_factory() as session:
         binding_id = preparation_binding_id(session.get_bind().url, root, products, formal_minute=formal_minute)
@@ -241,7 +229,7 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
         data = read_service(session)
         return discover_demands(
             now=now, products=selected_products, resolver=MarketPhaseResolver(session),
-            scopes=enabled_consumer_scopes(session, products),
+            scopes=operational_preparation_scopes(products),
             dominant=lambda product, day: data.dominant_segment_for_day(product, day).contract,
             contract_fact=catalog.contract_fact,
             completed_day=lambda product: coverage.latest_complete_day_with_refresh_at((product,), now=now)[0],

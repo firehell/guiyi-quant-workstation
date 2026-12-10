@@ -55,6 +55,7 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 发布与正式运行源码统一使用扩展盘的linked worktree，默认路径为
 `/Volumes/扩展盘/guiyi-quant-workstation/.worktrees/release-vX.Y.Z`，按版本命名。
 最新发布树兼作正式服务源码根，不另建Application Support中的runtime克隆；安全配置、共享launcher和日志保持Git外既有位置。
+数据服务的 launchd 标准流写入 `~/Library/Logs/guiyi-<service>.launchd.log`，结构化日志仍写入 `~/Library/Logs/GuiyiQuant/`。数据服务重新安装或交接后，即使结构化日志目录此前被移除，launchd 仍可启动任务，服务会在写日志时重建目录。采用新标准流路径时，运行包含此变更的日志轮转版本才能覆盖两处。
 常驻正式服务使用普通Git发布工作树，不把可随聊天归档删除的宿主管理任务树作为运行根；定时任务绑定主项目会话。
 归档聊天前也必须核对其关联工作树的运行引用。聊天归档可能同时移除工作树和heartbeat，源码快照不保证保留被忽略的
 `.run`启用配置或构建依赖；恢复源码不等于恢复服务或定时任务，须分别读回验证。
@@ -727,6 +728,15 @@ Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source �
 预案校验原 51 或 44 品种已归档并清理、旧分钟流和索引完整、Live 游标追尾，以及次日 43 个品种的权威主力与时段。目标交易日的 Redis 分区应处于尚未初始化的状态。控制器只读保留原 Redis 实例、流、索引和游标，次日订阅仍由 Feed 在开盘时创建。
 
 将预案保存到权限 0600 的文件后，沿用 `--apply-market-direct-start --plan <private-plan>`。旧服务停稳后才安装并提交新版绑定。提交前中断可在原绑定和 Redis 证据都复核通过时使用 `--cancel-uncommitted-market-direct-start` 恢复旧服务。提交结果不明先运行 `--read-market-direct-start`，按原计划读回后再决定能否恢复启动。
+
+### 同交易日的正式分钟版本交接
+
+43 品种已启用并需同时升级应用和 Market 合同时，从精确应用发布树运行
+`--plan-market-direct-start --upgrade-formal-minute --candidate-root <absolute-release-root> --tag <application-tag> --commit <commit> --trading-day YYYY-MM-DD`。
+要求当日已注册、所有品种处于权威静默窗口、无时段尾部宽限、下一 Session 超过 660 秒。
+原 43 品种订阅须与 Catalog rank1 一致，Live 游标须追到源流末尾。计划固定 Redis 实例、订阅、两个流的原件及索引、Live 游标和合约预热进度。
+两个新 tag 使用同一提交，Market 继续使用独立发布树与锁定环境。沿用上文同一 apply、read 和提交前取消入口。
+新 Feed 和 Live 必须在静默窗口内完成读回，开盘后仍可核查绑定和现场进程。归档继续按原日历自然执行。
 
 ### V2 直接首启
 

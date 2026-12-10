@@ -80,6 +80,10 @@ class ScheduledBackend:
         return Path.home() / 'Library/LaunchAgents' / f'{binding.label}.plist'
 
     def _launchctl(self, *args, allow_missing=False):
+        if args[0] == 'bootstrap':
+            from app.runtime_logging import ensure_runtime_log_directory
+
+            ensure_runtime_log_directory(Path.home())
         result = subprocess.run(['/bin/launchctl', *args], capture_output=True, timeout=15)
         if result.returncode and not (allow_missing and result.returncode == 113):
             raise ScheduledUpdateError('SCHEDULED_LAUNCHD_OPERATION_FAILED')
@@ -193,6 +197,7 @@ class ScheduledBackend:
 
     def install(self, previous, candidate, preimage):
         from app.runtime_bindings import authorized_program_arguments
+        from app.runtime_logging import bind_launchd_log_paths
         path = self._path(previous)
         content = path.read_bytes()
         if hashlib.sha256(content).hexdigest() != preimage['plist_sha256']:
@@ -214,6 +219,7 @@ class ScheduledBackend:
         payload['RunAtLoad'] = False
         payload['KeepAlive'] = False
         payload['Disabled'] = not candidate.enabled
+        bind_launchd_log_paths(payload, candidate.service, Path.home())
         target = self._path(candidate)
         if target.is_symlink():
             raise ScheduledUpdateError('SCHEDULED_PLIST_UNSAFE')

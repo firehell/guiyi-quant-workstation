@@ -66,6 +66,10 @@ def execute_handover(service, previous, candidate, *, backend, commit_binding):
 
 def _launchctl(*args):
     try:
+        if args[0] == 'bootstrap':
+            from app.runtime_logging import ensure_runtime_log_directory
+
+            ensure_runtime_log_directory(Path.home())
         subprocess.run(['/bin/launchctl', *args], check=True, capture_output=True, timeout=15)
     except (OSError, subprocess.SubprocessError):
         raise DeploymentError('LAUNCHD_OPERATION_FAILED') from None
@@ -516,6 +520,8 @@ class LaunchdBackend:
         self.boundaries = {}
 
     def prepare(self, service, binding, request):
+        from app.runtime_logging import bind_launchd_log_paths
+
         if service not in CONTINUOUS:
             raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
         old = resolve_service_binding(service)
@@ -535,6 +541,7 @@ class LaunchdBackend:
             payload['WorkingDirectory'] = str(Path.home()) if service in {'api', 'web'} else candidate.root
             payload['KeepAlive'] = True
             payload['RunAtLoad'] = True
+            bind_launchd_log_paths(payload, service, Path.home())
             environment = dict(payload['EnvironmentVariables'])
             environment.update(GUIYI_PROJECT_ROOT=candidate.root, GUIYI_RUNTIME_COMMIT=candidate.commit,
                 GUIYI_RUNTIME_TAG=candidate.tag, GUIYI_RUNTIME_GENERATION=str(candidate.generation),
