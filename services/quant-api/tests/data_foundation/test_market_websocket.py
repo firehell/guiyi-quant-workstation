@@ -550,6 +550,57 @@ def test_market_websocket_state_event_preserves_proven_post_close_owner(monkeypa
     assert messages[-1]["state"]["phase"] == "CLOSED"
 
 
+@pytest.mark.parametrize("canonical_edge", ("new", "announced", "incomplete", "new_day", "new_owner"))
+def test_market_websocket_keeps_post_close_tail_during_canonical_handoff(monkeypatch, canonical_edge):
+    bar = _bar(2)
+    state = replace(_state(), phase="CLOSED", live_eligible=False,
+                    live_available=False, live_contract=None, status_stream=True)
+    upcoming = replace(state, canonical_end=bar.bar_end, canonical_trading_day=bar.trading_day,
+                       canonical_contract="J2509" if canonical_edge == "new_owner" else "J2505")
+    if canonical_edge == "incomplete":
+        upcoming = state
+    elif canonical_edge == "new_day":
+        upcoming = replace(upcoming, trading_day=date(2025, 1, 3))
+    initial = MarketDisplaySnapshot(state, "post_close", state.trading_day, "J2505", (bar,))
+    service = RecoveringReadService(
+        initial=initial,
+        recovered=MarketDisplaySnapshot(upcoming, "none", None, None, ()),
+    )
+
+    class ArchivePubSub(StateThenClosePubSub):
+        async def subscribe(self, *channels):
+            await super().subscribe(*channels)
+            if canonical_edge == "announced":
+                self.messages.append(self.messages[-1])
+
+    if canonical_edge == "announced":
+        # The browser has already seen the newer edge and may still await its history page.
+        service._snapshots.insert(1, replace(initial, state=upcoming, bars=()))
+    redis = FakeAsyncRedis(ArchivePubSub())
+    _mock_read_scope(monkeypatch, service)
+    monkeypatch.setattr("app.api.market_live.get_async_redis_connection", lambda: redis)
+
+    with TestClient(app).websocket_connect(
+        "/api/v1/market/ws?series_kind=actual_dominant&symbol=j&frequency=1m"
+    ) as websocket:
+        messages = []
+        with pytest.raises(WebSocketDisconnect):
+            while True:
+                messages.append(websocket.receive_json())
+
+    assert len(messages[1]["bars"]) == 1
+    if canonical_edge in {"new", "announced"}:
+        state_messages = ["state", "state"] if canonical_edge == "announced" else ["state"]
+        assert [message["type"] for message in messages] == [
+            "state", "snapshot", *state_messages, "reset", "retained",
+        ]
+        assert messages[-3]["state"]["canonical_end"] == "2025-01-02T01:02:00Z"
+        assert messages[-3]["state"]["canonical_contract"] == "J2505"
+    else:
+        assert [message["type"] for message in messages] == ["state", "snapshot", "reset", "state", "retained"]
+        assert messages[2] == {"type": "reset", "trading_day": None, "contract": None}
+
+
 class DisconnectingWebSocket:
     def __init__(self) -> None:
         self.query_params = {
