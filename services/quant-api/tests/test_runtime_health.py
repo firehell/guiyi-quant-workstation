@@ -1127,6 +1127,31 @@ def test_current_archive_progress_is_visible_with_predecessor_status(monkeypatch
     assert health["last_successful_trading_day"] is None
 
 
+@pytest.mark.parametrize(("due", "expected_state"), [(False, "pending"), (True, "missed")])
+def test_predecessor_archive_status_does_not_hide_current_deadline(monkeypatch, tmp_path, due, expected_state):
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_51_market_scope
+    from app.services import runtime_health
+
+    now = datetime(2026, 8, 24, 11, 0, tzinfo=UTC)
+    monkeypatch.setattr(runtime_health, "_expected_after_market_day", lambda *args, **kwargs: (now.date(), due))
+    path = tmp_path / "after-market-status.json"
+    path.write_text(json.dumps({
+        "schema_version": 3,
+        "current_run": None,
+        "last_run": {"status": "passed", "trading_day": "2026-08-21", "attempts": 1,
+                     "products": list(predecessor_51_market_scope(load_operational_products())),
+                     "started_at": "2026-08-21T10:05:00+00:00",
+                     "finished_at": "2026-08-21T10:09:00+00:00"},
+        "last_successful_trading_day": "2026-08-21",
+    }))
+    with _session_factory()() as session:
+        health = runtime_health._collect_current_after_market_health(session, path, now=now, configured_enabled=True)
+    assert health["run_state"] == expected_state
+    assert health["error_type"] == ("after_market_run_missed" if due else None)
+    assert health["last_successful_trading_day"] is None
+
+
 def test_after_market_valid_current_run_does_not_mask_invalid_last_run(
     monkeypatch, tmp_path
 ) -> None:

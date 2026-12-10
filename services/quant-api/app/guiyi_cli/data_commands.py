@@ -1,7 +1,7 @@
 """``guiyi data`` 子命令请求构建与执行。
 
 将 argparse Namespace 转为 HistoricalDataManager 的 Update/Audit/Refresh 请求对象，
-并委托 manager 同名方法执行。active universe 固定 51 品种，与仓库 data/universe 对齐。
+并委托 manager 同名方法执行。active universe 固定 44 品种，与仓库 data/universe 对齐。
 退役品种由 ``retired_products.txt`` 精确拦截；已完成的生产清退不再提供重复执行入口。
 """
 

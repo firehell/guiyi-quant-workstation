@@ -4,8 +4,6 @@ al
 ao
 ap
 au
-b
-bu
 c
 cf
 cj
@@ -15,14 +13,12 @@ ec
 eg
 fg
 fu
-hc
 i
 ic
 im
 j
 jd
 jm
-l
 lc
 lh
 m
@@ -30,7 +26,6 @@ ma
 ni
 oi
 p
-pg
 pk
 pp
 ps
@@ -39,7 +34,6 @@ rm
 ru
 sa
 sc
-sf
 sh
 si
 sm
@@ -47,5 +41,4 @@ sr
 ta
 ur
 v
-y
 zn

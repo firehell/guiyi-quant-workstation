@@ -29,10 +29,10 @@ const tradingDayPattern = /^\d{4}-\d{2}-\d{2}$/
 const decimalPattern = /^-?\d+(?:\.\d+)?$/
 // These products have verified trend and oscillation Runs for all three periods.
 const registeredProducts: ReadonlySet<string> = new Set([
-  'ag', 'al', 'ao', 'ap', 'au', 'bu', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'hc', 'i', 'ic', 'im', 'j',
-  'jm', 'l', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pg', 'pk', 'pl', 'pp', 'pr',
-  'ps', 'px', 'rb', 'rm', 'ru', 'sa', 'sc', 'sf', 'sh', 'si', 'sm', 'sn', 'sr', 'ss', 'ta', 'ur',
-  'v', 'y', 'zn',
+  'ag', 'al', 'ao', 'ap', 'au', 'c', 'cf', 'cj', 'cu', 'ec', 'fg', 'fu', 'i', 'ic', 'im', 'j',
+  'jm', 'lc', 'lh', 'm', 'ma', 'ni', 'oi', 'p', 'pb', 'pf', 'pk', 'pl', 'pp', 'pr',
+  'ps', 'px', 'rb', 'rm', 'ru', 'sa', 'sc', 'sh', 'si', 'sm', 'sn', 'sr', 'ss', 'ta', 'ur',
+  'v', 'zn',
 ])
 const registeredPeriods: ReadonlySet<MarketFrequency> = new Set(['15m', '30m', '60m'])
 

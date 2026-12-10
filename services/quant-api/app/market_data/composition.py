@@ -482,12 +482,14 @@ def build_closed_cleanup_evidence(store, products, *, formal_minute=False):
                                 and current_retained_receipt(archive_root, now=now) == receipt):
                             evidence = candidate
                 if evidence is None and receipt_only:
-                    from app.market_data.product_retirement import predecessor_59_market_scope
+                    from app.market_data.product_retirement import predecessor_51_market_scope, predecessor_59_market_scope
 
                     # An already-clean predecessor may establish the closed-day
                     # handoff only. It does not publish any survivor's new day.
-                    previous = predecessor_59_market_scope(products)
-                    evidence = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
+                    for previous in (predecessor_51_market_scope(products), predecessor_59_market_scope(products)):
+                        evidence = verified_retained_cleanup(store, archive_root, day=day, products=previous, now=now)
+                        if evidence is not None:
+                            break
                 if evidence is None or evidence["code_commit"] is None or resolve_service_binding('after-market') != binding:
                     return None
                 return dict(trading_day=day.isoformat(), cleanup_verified=True,

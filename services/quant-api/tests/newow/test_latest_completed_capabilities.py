@@ -10,16 +10,16 @@ from app.market_data.newow.product_release import INTRADAY_HISTORY_AS_OF, requir
 from guiyi_quant.newow.product_contracts import ProductFrequency
 
 
-def test_v36_publishes_latest_completed_scope_and_strategy_support():
+def test_v37_publishes_latest_completed_scope_and_strategy_support():
     with TestClient(app) as client:
         response = client.get('/api/v1/market/newow/product-capabilities')
     payload = response.json()
     assert response.status_code == 200
-    assert payload['schema_version'] == 'newow_product_capabilities_v36'
+    assert payload['schema_version'] == 'newow_product_capabilities_v37'
     assert payload['latest_completed_frequencies'] == ['1d', '1w', '60m', '5m', '15m', '30m']
     assert payload['strategy_frequencies']['main_rise'] == payload['open_frequencies']
     assert payload['strategy_frequencies']['dual'] == payload['open_frequencies']
-    assert len(payload['intraday_products']) == 49
+    assert len(payload['intraday_products']) == 42
     require_open_frequency(ProductFrequency.HOURLY)
 
 

@@ -7,7 +7,7 @@ const cutoff = '2026-09-14T11:00:00+00:00'
 const strategies = ['trend', 'oscillation', 'main_rise']
 const homeBudgetMs = 10_000
 
-test('real candidate home keeps 51 products across cold, hard reload and SPA tab return', async ({ page }, testInfo) => {
+test('real candidate home keeps 44 products across cold, hard reload and SPA tab return', async ({ page }, testInfo) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   const coldStarted = Date.now()
@@ -38,7 +38,7 @@ test('real candidate home keeps 51 products across cold, hard reload and SPA tab
   await page.getByRole('link', { name: '消息' }).click()
   await expect(page.getByRole('link', { name: '消息' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('link', { name: '行情总览' }).click()
-  await expect(page.locator('.table-wrap tbody tr')).toHaveCount(51)
+  await expect(page.locator('.table-wrap tbody tr')).toHaveCount(44)
   const search = page.getByRole('combobox', { name: '搜索品种' })
   await search.fill('JM')
   await expect(page.getByRole('option', { name: /焦煤.*JM/ })).toBeVisible()

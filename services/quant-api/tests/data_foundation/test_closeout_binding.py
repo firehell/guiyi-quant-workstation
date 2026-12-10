@@ -24,6 +24,27 @@ def test_literal_config_does_not_execute_or_accept_shell(tmp_path):
             literal_settings(content)
 
 
+
+def test_closeout_reads_exact_51_product_predecessor_and_rejects_a_mixed_scope(tmp_path):
+    from app.market_data.closeout_binding import _products
+    from app.market_data.operational_universe import OperationalUniverseError, load_active_products, load_operational_products
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, load_retired_products, predecessor_51_market_scope
+
+    universe = tmp_path / "data/universe"
+    universe.mkdir(parents=True)
+    former = predecessor_51_market_scope(load_operational_products())
+    for name, values in (
+        ("active_products.txt", predecessor_51_market_scope(load_active_products())),
+        ("operational_products.txt", former),
+        ("retired_products.txt", sorted(load_retired_products() - PRODUCT_RETIREMENT_44_DELTA)),
+    ):
+        (universe / name).write_text("".join(product + "\n" for product in values))
+    assert len(former) == 51
+    assert _products(tmp_path) == former
+    (universe / "operational_products.txt").write_text("".join(product + "\n" for product in sorted(set(former) - {"hc"} | {"pr"})))
+    with pytest.raises(OperationalUniverseError):
+        _products(tmp_path)
+
 def test_actual_dependency_mismatch_rejected_without_queries(tmp_path):
     from app.market_data.closeout_binding import assert_dependencies
     settings = {"DATABASE_URL": "postgresql+psycopg://fixture@127.0.0.1:15448/test",

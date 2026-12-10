@@ -195,9 +195,9 @@ def latest_formal_reference(product: str, strategy: str, frequency: str, *, sess
     receipt = current_retained_receipt(root, now=datetime.now(UTC))
     if receipt is None:
         return None
-    if set(receipt.revisions) != set(load_operational_products()):
-        raise ValueError("MARKET_ARCHIVE_RECEIPT_SCOPE_INVALID")
-    if product not in receipt.revisions:
+    products = set(load_operational_products())
+    receipt = _current_scope_receipt(receipt, products)
+    if receipt is None or product not in products:
         return None
     routes = _acknowledged_routes(root, receipt.identity)
     if not routes:
@@ -263,13 +263,12 @@ def present_saved_chart(
 
 def _current_scope_receipt(receipt, products):
     from app.market_data.product_retirement import (
-        INDEX_FUTURES_SCOPE_ADDITIONS, RS_RETIREMENT_SCOPE_DELTA, predecessor_59_market_scope,
+        INDEX_FUTURES_SCOPE_ADDITIONS, retained_predecessor_market_scopes,
     )
 
     if receipt is None or set(receipt.revisions) == products:
         return receipt
-    predecessor = set(predecessor_59_market_scope(products))
-    if set(receipt.revisions) in (predecessor, predecessor | RS_RETIREMENT_SCOPE_DELTA):
+    if set(receipt.revisions) in retained_predecessor_market_scopes(products):
         return None
     if (len(products) == 59 and INDEX_FUTURES_SCOPE_ADDITIONS <= products
             and set(receipt.revisions) == products - INDEX_FUTURES_SCOPE_ADDITIONS):

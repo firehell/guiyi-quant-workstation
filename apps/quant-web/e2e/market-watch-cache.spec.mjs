@@ -56,11 +56,12 @@ test('retired products stay out of search, saved favorites and the active chart'
   await mockWatch(page)
   await page.route('**/api/v1/subing-portfolio/status', route =>
     route.fulfill({ json: { status: 'NOT_STARTED', products: [], account: {}, auto_order: false } }))
-  const retired = ['bz', 'pb', 'pf', 'pl', 'pr', 'px', 'sn', 'ss']
+  const retired = ['b', 'bu', 'bz', 'hc', 'l', 'pb', 'pf', 'pg', 'pl', 'pr', 'px', 'sf', 'sn', 'ss', 'y']
   await page.addInitScript(symbols => {
     localStorage.setItem('guiyi.workstation.desk.v1.favorites', JSON.stringify([...symbols, 'jm']))
     localStorage.setItem('guiyi.workstation.watchlist.v1', JSON.stringify([
-      { product: 'pr', contract: 'PR2701', name: '瓶片' }, { product: 'jm', contract: 'JM2601', name: '焦煤' },
+      ...symbols.map(product => ({ product, contract: product.toUpperCase() + '2701', name: product })),
+      { product: 'jm', contract: 'JM2601', name: '焦煤' },
     ]))
     localStorage.setItem('guiyi.workstation.chart.v1', JSON.stringify({
       view: 'free', symbol: 'pr', series_kind: 'actual_dominant', frequency: '60m',
@@ -73,7 +74,7 @@ test('retired products stay out of search, saved favorites and the active chart'
   const search = page.getByRole('combobox', { name: '搜索品种' })
   for (const product of retired) {
     await search.fill(product)
-    await expect(page.getByText('没有匹配品种')).toBeVisible()
+    await expect(page.getByRole('option', { name: new RegExp(`^${product}\\b`, 'i') })).toHaveCount(0)
   }
   await search.fill('pp')
   await expect(page.getByRole('option', { name: /聚丙烯.*PP/ })).toBeVisible()
@@ -82,18 +83,22 @@ test('retired products stay out of search, saved favorites and the active chart'
   const retiredRequests = []
   page.on('request', request => {
     const url = new URL(request.url())
-    if (url.pathname.startsWith('/api/') && (url.pathname.split('/').includes('pr') ||
-      url.searchParams.get('symbol') === 'pr' || url.searchParams.get('product') === 'pr')) retiredRequests.push(url.pathname)
+    if (url.pathname.startsWith('/api/') && [...url.pathname.split('/'), url.searchParams.get('symbol'),
+      url.searchParams.get('product')].some(value => retired.includes(value))) retiredRequests.push(url.pathname)
   })
-  await page.goto('/market/chart?view=free&symbol=pr&series_kind=actual_dominant&frequency=60m')
-  await expect(page.getByRole('heading', { name: '品种已退役' })).toBeVisible()
+  for (const product of retired) {
+    await page.goto(`/market/chart?view=free&symbol=${product}&series_kind=actual_dominant&frequency=60m`)
+    await expect(page.getByRole('heading', { name: '品种已退役' })).toBeVisible()
+  }
   expect(retiredRequests).toEqual([])
   await page.goto('/market/chart')
   await expect(page).toHaveURL(/symbol=jm/)
   await page.getByRole('button', { name: '合约列表' }).click()
   await page.getByRole('button', { name: '重点关注', exact: true }).click()
   await expect(page.getByRole('row').filter({ hasText: 'JM2601' })).toBeVisible()
-  await expect(page.getByRole('row').filter({ hasText: 'PR2701' })).toHaveCount(0)
+  for (const product of retired) {
+    await expect(page.getByRole('row').filter({ hasText: product.toUpperCase() + '2701' })).toHaveCount(0)
+  }
 })
 
 test('an explicit retired trade archive bookmark shows the receipt without price reads', async ({ page }) => {

@@ -14,20 +14,22 @@ from app.market_data.product_retirement import (
     load_retired_products,
 )
 
-REMOVED = frozenset({"bz", "pb", "pf", "pl", "pr", "px", "sn", "ss"})
+REMOVED = frozenset({"b", "bu", "bz", "hc", "l", "pb", "pf", "pg", "pl", "pr", "px", "sf", "sn", "ss", "y"})
 
 def test_retired_products_file_is_exact_and_disjoint_from_active() -> None:
     retired = load_retired_products()
     assert retired == REMOVED | {"br", "cs", "if", "ih", "lu", "nr", "pd", "pt", "rs", "sp"}
     active = load_active_products()
-    assert len(active) == 51
+    assert len(active) == 44
     assert load_operational_products() == active
     assert retired.isdisjoint(active)
     for name in ("product_sectors.csv", "product_window_starts.csv"):
         with (PROJECT_ROOT / "data/universe" / name).open(encoding="utf-8") as source:
             assert retired.isdisjoint(row[0] for row in csv.reader(source))
-    assert "pp" in active
-    assert_not_retired(" PP ")
+    retained_neighbors = {"a", "pp", "v", "p", "oi", "sm", "rb"}
+    assert retained_neighbors <= set(active)
+    for neighbor in retained_neighbors:
+        assert_not_retired(f" {neighbor.upper()} ")
 
 
 def test_assert_not_retired_uses_exact_membership() -> None:
