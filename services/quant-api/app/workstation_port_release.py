@@ -24,9 +24,12 @@ from app.runtime_bindings import (
 )
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
-from app.runtime_deployment import LaunchdBackend, assert_no_unknown_deployment, execute_handover
+from app.runtime_deployment import (
+    LaunchdBackend, _backtest_path_fingerprint, _formal_backtest_path, _quiet_backtest_port,
+    assert_no_unknown_deployment, execute_handover, owner_process_matches,
+)
 from app.runtime_formal_home_activation import FormalHomeActivationHost
-from app.runtime_handover import deployment_lock, owner_lock_available
+from app.runtime_handover import deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
     file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
 )
@@ -197,11 +200,39 @@ class WorkstationPortBackend(LaunchdBackend):
         self.ready = ready
 
     def drain_owner(self, service, binding, request):
-        self.check_candidate(self.candidates[service])
-        if service == "api":
-            with quiet_backtest(self.path, reserve=True):
-                return super().drain_owner(service, binding, request)
-        return super().drain_owner(service, binding, request)
+        candidate = self.candidates[service]
+        self.check_candidate(candidate)
+        if service != "api":
+            return self._drain_bound_owner(service, binding)
+
+        peers = (binding, candidate)
+        require(not any(os.path.lexists(Path(peer.root) / ".env") for peer in peers),
+                "WORKSTATION_PORT_ENV_CONFLICT")
+        formal_path = _formal_backtest_path(binding, for_bundle_update=True)
+        require(formal_path in (None, self.path)
+                and _formal_backtest_path(candidate, for_bundle_update=True) == formal_path,
+                "WORKSTATION_BACKTEST_STORE_UNPROVEN")
+        state = read_service_state(service) or {}
+        proof = state.get("proof") or {}
+        if formal_path is None:
+            require(proof.get("formal_minute") is not True, "WORKSTATION_BACKTEST_STORE_DRIFT")
+            reservation = quiet_backtest(self.path, reserve=True)
+        else:
+            require(state.get("phase") == "active" and state.get("ready") is True
+                    and state.get("generation") == binding.generation
+                    and proof.get("formal_minute") is True
+                    and proof.get("backtest_store_path_sha256") == _backtest_path_fingerprint(formal_path)
+                    and owner_process_matches(state, binding) and not owner_lock_available(service),
+                    "WORKSTATION_BACKTEST_OWNER_STORE_UNPROVEN")
+            reservation = _quiet_backtest_port(formal_path)
+
+        # This path holds one reservation across cooperative drain.
+        with reservation:
+            drained = self._drain_bound_owner(service, binding)
+            if drained:
+                require(all(_formal_backtest_path(peer, for_bundle_update=True) == formal_path for peer in peers),
+                        "WORKSTATION_BACKTEST_STORE_DRIFT")
+            return drained
 
 
     def verify(self, service, binding, request):
@@ -301,7 +332,7 @@ def protected(host, registry, root, *, prepared_port=None, reference_drain=None)
     for name in sorted(LIVE_PEERS):
         item = registry.services[name]
         raw = host.bytes(host.path(item))
-        require(item.enabled and item.launchd_label is None and raw == host._plist(item),
+        require(item.enabled and plistlib.loads(raw) == expected_definition(host, item),
                 "WORKSTATION_PEER_PLIST_DRIFT")
         if name == "reference-worker" and reference_drain is not None:
             current_peers[name] = parked_reference(host, item, reference_drain)
@@ -323,8 +354,11 @@ def isolated_port(host, item, root):
     output = read_launchd_service(item.label, root=root)
     require(output, "WORKSTATION_PORT_NOT_LOADED")
     host.verify_loaded(item, output)
+    environments = launchd_environments(output)
     isolated = PLUS | READERS | {"GUIYI_BACKTEST_STORE", "GUIYI_BACKTEST_CODE_REVISION"}
-    require(not any(env.keys() & isolated for env in launchd_environments(output)), "WORKSTATION_PORT_ENV_CONFLICT")
+    require(not any(env.keys() & isolated for env in environments), "WORKSTATION_PORT_ENV_CONFLICT")
+    declared = {env["GUIYI_RUNTIME_ENV"] for env in environments if "GUIYI_RUNTIME_ENV" in env}
+    require(declared == {str(host.target_config)}, "WORKSTATION_PORT_ENV_CONFLICT")
 
 
 def validate(host, root, tag, commit, *, rollback=False, reference_drain=None):
@@ -371,6 +405,8 @@ def validate(host, root, tag, commit, *, rollback=False, reference_drain=None):
         require(not os.path.lexists(Path(item.root) / ".env"), "WORKSTATION_PORT_ENV_CONFLICT")
     path = host.home / ".local/state/guiyi/backtest-center/research.sqlite3"
     if "api" not in completed:
+        require(_formal_backtest_path(previous.services["api"], for_bundle_update=True) in (None, path),
+                "WORKSTATION_BACKTEST_STORE_UNPROVEN")
         with quiet_backtest(path, reserve=False):
             pass
     previous_max = max((item.generation for item in prior.services.values()), default=0)
