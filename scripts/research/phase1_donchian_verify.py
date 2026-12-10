@@ -18,8 +18,9 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify(run_file, input_file, bundle):
-    run = json.loads(gzip.decompress(run_file.read_bytes()))
+def verify(run_file, input_file, bundle, *, trend_actions=None):
+    data = run_file.read_bytes()
+    run = json.loads(gzip.decompress(data) if run_file.suffix == ".gz" else data)
     source = json.loads(input_file.read_bytes())
     require(
         digest(source["payload"]) == source["sha256"] == run["input_manifest_sha256"],
@@ -141,7 +142,13 @@ def verify(run_file, input_file, bundle):
             side, ex_long, ex_short, atr = eligible[
                 f["contract"], datetime.fromisoformat(a["signal_bar_end"])
             ]
-            if f["position_effect"] == "OPEN":
+            opening = f["position_effect"] == "OPEN"
+            if trend_actions is not None:
+                expected = "BUILD" if opening else "CLEAR"
+                require(trend_actions.get((f["contract"], a["signal_bar_end"])) == expected,
+                        "reference Newow action")
+                require(not opening or D(a["atr20"]) == atr, "reference Newow ATR")
+            elif opening:
                 require(
                     side == a["side"] and D(a["atr20"]) == atr,
                     "reference channel entry/ATR",

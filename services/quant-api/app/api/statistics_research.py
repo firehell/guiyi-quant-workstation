@@ -28,7 +28,10 @@ from app.research_center.assistant import assistant_input, check_report, followu
 from app.research_center.inputs import ResearchError, backtest_input, comparison_differences, published_runs
 from app.research_center.journal import fills_input, journal_input
 from app.research_center.market import market_input
-from app.research_center.store import Store, compute, input_digest, worker_python, worker_revision
+from app.research_center.paired import (
+    ARCHIVE_DIRECTORY, DEVELOP_ARCHIVE_ROOT, SHA256, EvidenceKind, PairId, PairSide, PairedArchive, PairedEvidenceError,
+)
+from app.research_center.store import Store, artifact_root, compute, input_digest, worker_python, worker_revision
 from app.trade_journal.store import JournalError
 from guiyi_quant.compute import REGISTRY, FeatureRequest
 
@@ -160,6 +163,28 @@ def fail(exc):
 
 
 EVIDENCE_ERRORS = (ResearchError, BacktestError, JournalError, ContractError, MarketDataError)
+
+
+@router.get("/paired-comparisons")
+def paired_comparisons(request: Request):
+    try:
+        return paired_archive(request).list()
+    except PairedEvidenceError as exc:
+        raise fail(exc) from None
+
+
+@router.get("/paired-comparisons/{pair_id}/{side}/{kind}")
+def paired_comparison_evidence(request: Request, pair_id: PairId, side: PairSide, kind: EvidenceKind, run_id: SHA256,
+                               day: date | None = None, offset: Offset = 0, limit: Limit = 50):
+    try:
+        return paired_archive(request).evidence(pair_id, side, kind, run_id, day, offset, limit)
+    except PairedEvidenceError as exc:
+        raise fail(exc) from None
+
+
+def paired_archive(request: Request) -> PairedArchive:
+    root = DEVELOP_ARCHIVE_ROOT if getattr(request.app.state, "develop_readonly", False) else artifact_root() / ARCHIVE_DIRECTORY
+    return PairedArchive(root)
 
 
 @router.get("/sources")

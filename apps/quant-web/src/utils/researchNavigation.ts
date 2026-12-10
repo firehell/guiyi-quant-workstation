@@ -15,6 +15,7 @@ export const researchSections: readonly ResearchSection[] = [
   { label: '研究总览', views: [{ id: 'workspace', label: '工作台' }, { id: 'history', label: '研究历史' }] },
   { label: '统计分析', views: [
     { id: 'backtest', label: '回测统计', kind: 'backtest' },
+    { id: 'paired', label: '策略配对比较' },
     { id: 'cases', label: '交易案例统计', kind: 'case' },
     { id: 'accounts', label: '账户与参考证据', kind: 'fills' },
   ] },

@@ -10,6 +10,7 @@ import ResearchQuantileChart from '@/components/research/ResearchQuantileChart.v
 import ResearchTaskTable from '@/components/research/ResearchTaskTable.vue'
 import { researchKindLabels, researchSections, researchStatus, resolveResearchView, type ResearchKind } from '@/utils/researchNavigation'
 import ResearchAnalysis from './ResearchAnalysis.vue'
+import ResearchPairedComparison from './ResearchPairedComparison.vue'
 import './researchCenter.css'
 
 type Highlight = {
@@ -139,6 +140,7 @@ const newOptions = [
   ['attribution', '策略归因'], ['environment', '市场环境'], ['oos', 'OOS 研究方案'], ['assistant', 'AI 研究'],
 ]
 function viewLocation(id: string, query: Record<string, string> = {}) {
+  if (id === 'paired') return { name: 'statistics-research', query: { view: id, ...query } }
   return { name: 'research', query: { view: id === 'workspace' ? undefined : id, ...query } }
 }
 function navigate(id: string) { void router.push(viewLocation(id)) }
@@ -210,7 +212,8 @@ const sideNotes = computed(() => {
           :aria-current="view.id === item.id ? 'page' : undefined" @click="navigate(item.id)">{{ item.label }}</button>
       </nav>
 
-      <div class="research-grid">
+      <ResearchPairedComparison v-if="view.id === 'paired'" />
+      <div v-else class="research-grid">
         <div class="research-stack">
           <template v-if="view.id === 'workspace'">
             <section class="research-card research-hero" aria-labelledby="research-highlight">
@@ -336,6 +339,7 @@ const sideNotes = computed(() => {
               <RouterLink :to="{ name: 'subing-decision', query: { mode: 'history' } }">苏冰独立量化回放</RouterLink>
               <button v-if="view.id !== 'accounts'" class="research-text-button" type="button" @click="showReference">牛哇盘后参考</button>
               <RouterLink :to="viewLocation('accounts')">账户与参考证据</RouterLink>
+              <RouterLink :to="viewLocation('paired')">策略配对比较</RouterLink>
               <RouterLink :to="viewLocation('oos')">OOS 研究方案</RouterLink>
               <RouterLink :to="viewLocation('report')">研究报告</RouterLink>
             </div>

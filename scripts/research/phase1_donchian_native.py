@@ -104,10 +104,13 @@ def verify_cash_reference(result, initial):
 class ChannelLeg:
     verify_bar = LuyaoLeg.verify_bar
 
+    def execution_calendar(self, config, packet):
+        return execution_days(config, packet)
+
     def __init__(self, manager, index, config, packet, costs, through):
         self.manager, self.index, self.config = manager, index, config
         self.contract, self.packet, self.costs, self.through = config.contract, packet, costs, through
-        self.execution_days = execution_days(config, packet)
+        self.execution_days = self.execution_calendar(config, packet)
         self.engine_start = self.execution_days[0]
         self.initial_session = next(s.start for s in packet.sessions if s.day >= config.start)
         self.orders, self.fills, self.attempts, self.markers, self.bars = {}, [], [], [], []
@@ -228,12 +231,15 @@ class ChannelLeg:
                 if not order.is_final():
                     self.env.broker.cancel_order(order)
 
-    def drive(self, minute, active, rolling):
-        at = minute.end
+    def advance_signals(self, at, active):
         while self.stream and self.stream[0].known < at:
             signal = self.channel.push(self.stream.popleft())
             if signal is not None:
-                self.accept(signal, active and not rolling, at)
+                self.accept(signal, active, at)
+
+    def drive(self, minute, active, rolling):
+        at = minute.end
+        self.advance_signals(at, active and not rolling)
         if rolling and self.witness.quantity():
             self.pending = None
             if not self.exit or self.exit["role"] != "ROLL_CLOSE_OLD":
