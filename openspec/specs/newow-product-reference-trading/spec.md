@@ -1403,9 +1403,9 @@ strategy/period. Unavailable combinations stay visible and cannot be recommended
 
 ### Requirement: Current completed daily weekly intraday product capability
 
-The active formal capability `newow_product_capabilities_v37` SHALL use release stage
-`daily_weekly_intraday_current`. The current 44 products SHALL be eligible for D1.
-W1 and 5m/15m/30m/60m SHALL use their qualified 42-product lists. IC and IM
+The active formal capability `newow_product_capabilities_v39` SHALL use release stage
+`daily_weekly_intraday_current`. The current 43 products SHALL be eligible for D1.
+W1 and 5m/15m/30m/60m SHALL use their qualified 41-product lists. IC and IM
 remain unqualified for those periods. Trend, oscillation, main-rise and independent
 dual use the capability's per-period product admission. `strategy_frequencies`
 SHALL declare main-rise at 5m/15m/30m/60m/D1/W1; 1m remains
@@ -1418,13 +1418,13 @@ existing Catalog/MainContractMap/MDS reader, with no fixed September 24 cap. Int
 reads SHALL use current public reference assets rather than the frozen pilot schema; missing
 or stale assets SHALL remain unavailable. Unconfirmed Live input SHALL NOT enter Canonical
 page calculations. The existing v31 wire, source evidence and exact historical cutoff remain
-immutable together with v33, the v34 candidate and the v35 and v36 releases. The v37
+immutable together with v33, the v34 candidate and the v35 and v36 releases. The v39
 `intraday_as_of` SHALL be null. Explicit historical requests still bind one
 completed Canonical as-of. Completed Live observation remains separately labelled and
 SHALL NOT be substituted into historical page calculations.
 
-The current D1/W1 candidate preview SHALL use `newow_product_capabilities_v38`.
-Its W1 list SHALL contain the same 42 qualified products as the current formal capability.
+The current D1/W1 candidate preview SHALL use `newow_product_capabilities_v40`.
+Its W1 list SHALL contain the same 41 qualified products as the current formal capability.
 
 Current `decision_v2` requests SHALL use one explicit as-of across D1/W1/60m and retain
 same-owner, segmentation and independent quality-policy checks. Formal AI response

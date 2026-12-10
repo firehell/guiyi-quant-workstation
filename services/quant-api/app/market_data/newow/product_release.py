@@ -12,8 +12,8 @@ from app.market_data.operational_universe import load_active_products
 
 from .capability_contracts import capability_response, capability_intraday_scope
 
-CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v37"] = "newow_product_capabilities_v37"
-CANDIDATE_CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v38"] = "newow_product_capabilities_v38"
+CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v39"] = "newow_product_capabilities_v39"
+CANDIDATE_CAPABILITY_SCHEMA_VERSION: Literal["newow_product_capabilities_v40"] = "newow_product_capabilities_v40"
 _CURRENT_CAPABILITY = capability_response(CAPABILITY_SCHEMA_VERSION)
 _CANDIDATE_CAPABILITY = capability_response(CANDIDATE_CAPABILITY_SCHEMA_VERSION)
 _ACTIVE_PRODUCTS = frozenset(load_active_products())

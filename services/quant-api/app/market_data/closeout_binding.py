@@ -138,24 +138,26 @@ def assert_dependencies(settings, *, root: Path, manager, session, redis, produc
 def _products(root: Path) -> tuple[str, ...]:
     directory = root / "data/universe"
     from app.market_data.operational_universe import OperationalUniverseError, load_active_products
-    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, load_retired_products, predecessor_51_market_scope
+    from app.market_data.product_retirement import (
+        PRODUCT_RETIREMENT_43_DELTA, PRODUCT_RETIREMENT_44_DELTA, load_retired_products,
+        predecessor_44_market_scope, predecessor_51_market_scope,
+    )
 
     try:
         return load_operational_products(directory / "operational_products.txt",
             active_path=directory / "active_products.txt", retired_path=directory / "retired_products.txt")
     except OperationalUniverseError:
-        # A verified 51-product recovery root still owns its original closeout.
-        previous_active = predecessor_51_market_scope(load_active_products())
-        previous_operational = predecessor_51_market_scope(load_operational_products())
-        previous_retired = tuple(sorted(load_retired_products() - PRODUCT_RETIREMENT_44_DELTA))
-        for name, expected in (
-            ("active_products.txt", previous_active), ("operational_products.txt", previous_operational),
-            ("retired_products.txt", previous_retired),
+        actual = tuple(tuple(_snapshot(directory / name)[0].decode("utf-8").splitlines())
+                       for name in ("active_products.txt", "operational_products.txt", "retired_products.txt"))
+        for scope, delta in (
+            (predecessor_44_market_scope, PRODUCT_RETIREMENT_43_DELTA),
+            (predecessor_51_market_scope, PRODUCT_RETIREMENT_43_DELTA | PRODUCT_RETIREMENT_44_DELTA),
         ):
-            content, _ = _snapshot(directory / name)
-            if tuple(content.decode("utf-8").splitlines()) != expected:
-                raise OperationalUniverseError from None
-        return previous_operational
+            expected = (scope(load_active_products()), scope(load_operational_products()),
+                        tuple(sorted(load_retired_products() - delta)))
+            if actual == expected:
+                return expected[1]
+        raise OperationalUniverseError from None
 
 
 def _snapshot(path: Path, *, private: bool = False) -> tuple[bytes, tuple[int, ...]]:

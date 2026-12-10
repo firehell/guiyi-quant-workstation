@@ -59,7 +59,7 @@ _RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection"}
 _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
 INDEX_ADMISSION = "ic-im-admission"
-MINUTE_RETIREMENT = "same-minute-51-to-44"
+MINUTE_RETIREMENT = "same-minute-product-retirement"
 _PHASES = ("parking", "staging", "installing", "committing", "starting", "switched")
 
 
@@ -947,7 +947,7 @@ def main(argv=None):
     plan_parser.add_argument("--trading-day", required=True, type=date.fromisoformat)
     mode = plan_parser.add_mutually_exclusive_group()
     mode.add_argument("--active-session", action="store_true")
-    mode.add_argument("--retire-seven-from-formal-minute", action="store_true")
+    mode.add_argument("--retire-from-formal-minute", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -960,7 +960,7 @@ def main(argv=None):
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
         if args.mode == "plan":
-            if args.retire_seven_from_formal_minute:
+            if args.retire_from_formal_minute:
                 from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
 
                 host = RetainedMinuteStartHost()

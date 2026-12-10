@@ -118,7 +118,7 @@ def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypa
 def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monkeypatch, reference_enabled):
     from app.market_data import composition, market_archive
     from app.market_data.operational_universe import load_operational_products
-    from app.market_data.product_retirement import predecessor_51_market_scope, predecessor_59_market_scope
+    from app.market_data.product_retirement import predecessor_44_market_scope, predecessor_51_market_scope, predecessor_59_market_scope
 
     day = date(2026, 11, 30)
     now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
@@ -143,7 +143,7 @@ def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monk
     evidence = composition.build_closed_cleanup_evidence(object(), products, formal_minute=True)(day, now)
 
     if reference_enabled:
-        assert scopes == [products, predecessor_51_market_scope(products), predecessor]
+        assert scopes == [products, predecessor_44_market_scope(products), predecessor_51_market_scope(products), predecessor]
         assert evidence["completed_receipt_only"] is True
     else:
         assert scopes == [products]

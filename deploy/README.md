@@ -714,17 +714,17 @@ Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source �
 若超时，保留原计划与卸载意图，用现场只读状态查明结果。服务继续使用原计划指定的发布根与版本。
 完成后可用独立控制器的 `--read-switched-market-recovery` 和相同参数只读检查。Feed 与 Live 每轮会暂时清除 ready，控制器在最多 8 秒内核验同一 PID 的新鲜成功状态，并输出 PID 与对应时间。
 
-### 同一分钟源的 51→44 品种切换
+### 同一分钟源的 51 或 44→43 品种切换
 
 从已构建的精确应用发布树运行下列只读预案，品种范围来自正式绑定和发布树。
 
 ```bash
 ./scripts/ops/macos/install-local-services.sh --plan-market-direct-start \
-  --retire-seven-from-formal-minute --candidate-root <absolute-release-root> \
+  --retire-from-formal-minute --candidate-root <absolute-release-root> \
   --tag <application-tag> --commit <commit> --trading-day YYYY-MM-DD
 ```
 
-预案校验原 51 品种已归档并清理、旧分钟流和索引完整、Live 游标追尾，以及次日 44 个品种的权威主力与时段。目标交易日的 Redis 分区应处于尚未初始化的状态。控制器只读保留原 Redis 实例、流、索引和游标，次日订阅仍由 Feed 在开盘时创建。
+预案校验原 51 或 44 品种已归档并清理、旧分钟流和索引完整、Live 游标追尾，以及次日 43 个品种的权威主力与时段。目标交易日的 Redis 分区应处于尚未初始化的状态。控制器只读保留原 Redis 实例、流、索引和游标，次日订阅仍由 Feed 在开盘时创建。
 
 将预案保存到权限 0600 的文件后，沿用 `--apply-market-direct-start --plan <private-plan>`。旧服务停稳后才安装并提交新版绑定。提交前中断可在原绑定和 Redis 证据都复核通过时使用 `--cancel-uncommitted-market-direct-start` 恢复旧服务。提交结果不明先运行 `--read-market-direct-start`，按原计划读回后再决定能否恢复启动。
 

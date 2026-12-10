@@ -56,7 +56,7 @@ test('retired products stay out of search, saved favorites and the active chart'
   await mockWatch(page)
   await page.route('**/api/v1/subing-portfolio/status', route =>
     route.fulfill({ json: { status: 'NOT_STARTED', products: [], account: {}, auto_order: false } }))
-  const retired = ['b', 'bu', 'bz', 'hc', 'l', 'pb', 'pf', 'pg', 'pl', 'pr', 'px', 'sf', 'sn', 'ss', 'y']
+  const retired = ['b', 'bu', 'bz', 'hc', 'l', 'pb', 'pf', 'pg', 'pl', 'pr', 'px', 'rm', 'sf', 'sn', 'ss', 'y']
   await page.addInitScript(symbols => {
     localStorage.setItem('guiyi.workstation.desk.v1.favorites', JSON.stringify([...symbols, 'jm']))
     localStorage.setItem('guiyi.workstation.watchlist.v1', JSON.stringify([

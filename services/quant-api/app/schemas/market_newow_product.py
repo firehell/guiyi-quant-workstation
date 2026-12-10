@@ -1263,6 +1263,7 @@ class NewowProductCapabilitiesResponse(_Out):
         "newow_product_capabilities_v32", "newow_product_capabilities_v33", "newow_product_capabilities_v34", "newow_product_capabilities_v35",
         "newow_product_capabilities_v36",
         "newow_product_capabilities_v37", "newow_product_capabilities_v38",
+        "newow_product_capabilities_v39", "newow_product_capabilities_v40",
     ]
     release_stage: Literal[
         "daily",

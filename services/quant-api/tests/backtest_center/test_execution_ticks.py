@@ -65,7 +65,7 @@ def test_guided_entry_lists_active_products_with_execution_support():
                 if line.strip() and not line.startswith("#")}
     choices = guided_choices()
     assert {choice["product"] for choice in choices} == products
-    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 42 * 4 + 2 * 2
+    assert len({(choice["product"], choice["strategy_id"]) for choice in choices}) == 41 * 4 + 2 * 2
     for choice in choices:
         if choice["product"] in {"ic", "im"}:
             assert choice["strategy_id"] in {"newow_trend", "newow_oscillation"}

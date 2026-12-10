@@ -158,10 +158,10 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
 
     assert response.status_code == 200
     assert response.json() == {
-        "schema_version": "newow_product_capabilities_v37",
+        "schema_version": "newow_product_capabilities_v39",
         "release_stage": "daily_weekly_intraday_current",
         "open_frequencies": ["5m", "15m", "30m", "60m", "1d", "1w"],
-        "intraday_products": sorted("rb i j jm ma ur ta sh v sa au ag sm cj jd ap c lh m rm pk sr cf oi p lc ps fg a eb ec eg si sc ao ru cu ni al zn fu pp".split()),
+        "intraday_products": sorted("rb i j jm ma ur ta sh v sa au ag sm cj jd ap c lh m pk sr cf oi p lc ps fg a eb ec eg si sc ao ru cu ni al zn fu pp".split()),
         "intraday_as_of": None,
         "latest_completed_frequencies": ["1d", "1w", "60m", "5m", "15m", "30m"],
         "strategy_frequencies": {
@@ -174,7 +174,7 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
             "a", "ag", "al", "ao", "ap", "au", "c", "cf", "cj", "cu",
             "eb", "ec", "eg", "fg", "fu", "i", "j", "jd", "jm", "lc",
             "lh", "m", "ma", "ni", "oi", "p", "pk", "pp", "ps", "rb",
-            "rm", "ru", "sa", "sc", "sh", "si", "sm", "sr", "ta", "ur", "v", "zn",
+            "ru", "sa", "sc", "sh", "si", "sm", "sr", "ta", "ur", "v", "zn",
         ],
         "deferred_frequencies": [],
         "open_sections": ["chart", "auxiliary", "reference", "comparator"],
@@ -188,7 +188,7 @@ def test_daily_weekly_release_capabilities_are_public_without_database_access():
 
 
 def test_newow_active_read_routes_reject_each_retired_product_before_data(monkeypatch):
-    from app.market_data.product_retirement import PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA
+    from app.market_data.product_retirement import PRODUCT_RETIREMENT_43_DELTA, PRODUCT_RETIREMENT_44_DELTA, PRODUCT_RETIREMENT_51_DELTA
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("Retired product reached the market data reader")
@@ -199,7 +199,7 @@ def test_newow_active_read_routes_reject_each_retired_product_before_data(monkey
     app.dependency_overrides[get_db] = object
     try:
         with TestClient(app) as client:
-            for product in sorted(PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA):
+            for product in sorted(PRODUCT_RETIREMENT_43_DELTA | PRODUCT_RETIREMENT_44_DELTA | PRODUCT_RETIREMENT_51_DELTA):
                 for route, params in (
                     ("strategy-detail", {"frequency": "5m", "strategy": "trend"}),
                     ("historical-snapshot", {"frequency": "1d", "strategy": "trend"}),

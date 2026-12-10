@@ -12,35 +12,35 @@ ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = ROOT / "services/quant-api/app/market_data/newow/capability_contracts.json"
 
 
-def test_capability_contracts_through_v36_remain_frozen():
+def test_capability_contracts_through_v38_remain_frozen():
     contracts = json.loads(REGISTRY.read_text())
     frozen = {f"newow_product_capabilities_v{number}": contracts[f"newow_product_capabilities_v{number}"]
-              for number in range(3, 37)}
+              for number in range(3, 39)}
     digest = hashlib.sha256(json.dumps(frozen, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    assert digest == "27b1f392d5e61664b24d22e9965e2cce462c1971dd397d2c2c343c7056102187"
+    assert digest == "d18e0e02cb2f9146718767afb2e7586a2d8cacff98bb76326da9655bd21ca3f0"
 
 
-def test_v37_only_narrows_the_formal_capability_to_active_products():
+def test_v39_only_narrows_the_formal_capability_to_active_products():
     from app.market_data.operational_universe import load_active_products
 
     contracts = json.loads(REGISTRY.read_text())
-    previous = contracts["newow_product_capabilities_v36"]["response"]
-    current = contracts["newow_product_capabilities_v37"]["response"]
+    previous = contracts["newow_product_capabilities_v37"]["response"]
+    current = contracts["newow_product_capabilities_v39"]["response"]
     active = frozenset(load_active_products())
-    expected = dict(previous, schema_version="newow_product_capabilities_v37")
+    expected = dict(previous, schema_version="newow_product_capabilities_v39")
     for field in ("weekly_products", "intraday_products"):
         expected[field] = [product for product in previous[field] if product in active]
-        assert len(expected[field]) == 42
+        assert len(expected[field]) == 41
         assert "pp" in expected[field]
     assert current == expected
 
 
-def test_v38_narrows_candidate_weekly_capability_to_the_current_qualified_products():
+def test_v40_narrows_candidate_weekly_capability_to_the_current_qualified_products():
     contracts = json.loads(REGISTRY.read_text())
-    previous = contracts["newow_product_capabilities_v34"]["response"]
-    formal = contracts["newow_product_capabilities_v37"]["response"]
-    current = contracts["newow_product_capabilities_v38"]["response"]
-    expected = dict(previous, schema_version="newow_product_capabilities_v38")
+    previous = contracts["newow_product_capabilities_v38"]["response"]
+    formal = contracts["newow_product_capabilities_v39"]["response"]
+    current = contracts["newow_product_capabilities_v40"]["response"]
+    expected = dict(previous, schema_version="newow_product_capabilities_v40")
     expected["weekly_products"] = [product for product in previous["weekly_products"] if product in formal["weekly_products"]]
     assert current == expected
 

@@ -14,13 +14,13 @@ from app.market_data.product_retirement import (
     load_retired_products,
 )
 
-REMOVED = frozenset({"b", "bu", "bz", "hc", "l", "pb", "pf", "pg", "pl", "pr", "px", "sf", "sn", "ss", "y"})
+REMOVED = frozenset({"b", "bu", "bz", "hc", "l", "pb", "pf", "pg", "pl", "pr", "px", "rm", "sf", "sn", "ss", "y"})
 
 def test_retired_products_file_is_exact_and_disjoint_from_active() -> None:
     retired = load_retired_products()
     assert retired == REMOVED | {"br", "cs", "if", "ih", "lu", "nr", "pd", "pt", "rs", "sp"}
     active = load_active_products()
-    assert len(active) == 44
+    assert len(active) == 43
     assert load_operational_products() == active
     assert retired.isdisjoint(active)
     for name in ("product_sectors.csv", "product_window_starts.csv"):
