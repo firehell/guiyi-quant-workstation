@@ -4,6 +4,7 @@ import MarketContractMonths from '@/components/market/MarketContractMonths.vue'
 import { readMarketWatchOwners } from '@/api/marketWatchOwners'
 import type { DominantContractItem } from '@/types/market'
 import { physicalContract, type WorkstationAccountSource, type WorkstationContractActivity } from '@/utils/workstationAccounts'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const props = defineProps<{ activeContract?: string | null; activeProduct: string; seriesKind?: string; activity: WorkstationContractActivity[]; verifiedSources: Record<WorkstationAccountSource, boolean> }>()
 const emit = defineEmits<{ select: [item: ContractChoice]; dominant: [product: string] }>()
@@ -14,7 +15,8 @@ function readWatched(): ContractChoice[] {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
     if (!Array.isArray(value)) return []
     return value.filter(item => item && typeof item.product === 'string' && typeof item.contract === 'string'
-      && typeof item.name === 'string' && physicalContract(item.product, item.contract) === item.contract)
+      && typeof item.name === 'string' && !isRetiredProduct(item.product)
+      && physicalContract(item.product, item.contract) === item.contract)
   } catch { return [] }
 }
 const monthProduct = ref(props.activeProduct)
@@ -38,7 +40,7 @@ onMounted(async () => {
 })
 onScopeDispose(() => controller.abort())
 const productNames = computed(() => new Map(dominants.value.map(item => [item.product.toLowerCase(), item.product_name])))
-const active = computed(() => props.activity.map(row => ({
+const active = computed(() => props.activity.filter(row => !isRetiredProduct(row.product)).map(row => ({
   product: row.product, contract: row.contract, name: productNames.value.get(row.product) ?? row.product.toUpperCase(),
 })))
 const defaultContracts = computed(() => dominants.value.flatMap(item => {

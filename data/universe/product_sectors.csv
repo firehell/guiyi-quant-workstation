@@ -7,7 +7,6 @@ ap,苹果,agriculture
 au,黄金,precious
 b,豆二,agriculture
 bu,沥青,energy
-bz,纯苯,chemical
 c,玉米,agriculture
 cf,棉花,agriculture
 cj,红枣,agriculture
@@ -32,15 +31,10 @@ ma,甲醇,chemical
 ni,镍,nonferrous
 oi,菜籽油,agriculture
 p,棕榈油,agriculture
-pb,铅,nonferrous
-pf,短纤,chemical
 pg,液化石油气,energy
 pk,花生,agriculture
-pl,丙烯,chemical
 pp,聚丙烯,chemical
-pr,瓶片,chemical
 ps,多晶硅,new_energy
-px,对二甲苯,chemical
 rb,螺纹钢,steel
 rm,菜粕,agriculture
 ru,天然橡胶,chemical
@@ -50,9 +44,7 @@ sf,硅铁,black
 sh,烧碱,chemical
 si,工业硅,new_energy
 sm,锰硅,black
-sn,锡,nonferrous
 sr,白糖,agriculture
-ss,不锈钢,steel
 ta,pta,chemical
 ur,尿素,chemical
 v,pvc,chemical

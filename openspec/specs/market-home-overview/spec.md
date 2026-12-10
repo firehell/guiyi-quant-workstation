@@ -272,9 +272,8 @@ GET 仅轻量 Catalog/发布状态检查，不读取 Parquet 或执行候选回�
 盘后行情发布、核对和清理成功且成功状态已持久化后 SHALL 尝试刷新首页投影；派生失败或中断不改写
 行情维护成功，不触发下载重试、通知、Scope或交易。盘后不再同步执行重型摘要。
 默认关闭的 `home-projection` 可选受监督任务持有唯一工作锁；明确启用后每60秒空闲检查来源，独立恢复派生工作。
-正式 Tick 模式仅计算行情概览，经已归档交易日和当前运行品种范围校验后发布。已登记的 IC/IM 扩容前归档可提供交易日，
-新增品种须与其他品种一样，从 Catalog 和 Canonical 独立验明同日已确认行情。只有当前范围全部覆盖才更新正式概览。
-正式 Tick 模式不启动旧策略摘要回放，也不调用下载、通知或交易链路。
+正式分钟行情模式仅计算行情概览，经当前运行品种范围的归档凭据确认交易日，并从 Catalog 和 Canonical 逐品种验证同日
+已确认行情。只有当前范围全部覆盖才更新正式概览。该任务不启动旧策略摘要回放、下载、通知或交易链路。
 首页概览的恢复任务以当前归档凭据和 Catalog 来源版本共同确定。新凭据到达即使未改变 Catalog 版本也须重新评估；
 计算期间凭据变化须放弃旧结果，等新来源稳定后重算。
 同根 `.work.json` 保留最多61工作项/256KiB，记录目标身份、尝试、诊断及跨重启预算，损坏不得清空重置。
@@ -318,7 +317,7 @@ candidate preview不得读取正式持久投影，也不得通过旧入口回退
 并替换旧 overlay；`unavailable` 提供安全 typed code 并结束故障连接。各 frame 保留 observed_at。
 价格和比率 MUST 以 Decimal string 或 null 传输；phase 为 TRADING/BREAK/CLOSED/UNKNOWN，source 为
 completed_1m/completed_1d/none，availability 为 live/historical/unavailable。availability=live
-只表示该值来自合法 completed Live 数据，不代表 tick 级即时价格或策略已确认。
+只表示该值来自合法 completed Live 数据。该字段不授予策略决策权限。
 
 `reset/AUTHORITY_CHANGED` MUST 仅用于 operational symbol 身份集合、physical contract 或 trading day
 变化。相同身份的定时补读、价格更新及同 Bar 的 phase/source/availability/昨收状态修订 SHALL 使用
@@ -333,7 +332,7 @@ phase，以及最新有效 completed 1m close。未完成 Bar、heartbeat、其�
 不得成为合法 Live 报价的显示 Gate。此时 SHALL 明确显示报价合约，保留原日周字段及其身份，
 涨跌幅只消费该报价自身的同合约昨收结果，不借用旧 overview 基准。
 
-价格 SHALL 显示来源与时间，明确分钟级更新而非 tick 实时。涨跌幅 MUST 由后端用 Decimal 按
+价格 SHALL 显示来源与时间，明确已完成分钟的更新口径。涨跌幅 MUST 由后端用 Decimal 按
 `(price / previous_close - 1)` 计算；previous close MUST 来自当前 physical contract 上一完整交易日
 的权威 D1，不是 actual-dominant 上一项，更不是昨结算。缺失、零基准或合约不匹配 MUST 返回 null
 及可识别原因。日周趋势、量比、增仓率 SHALL 继续按 completed-period authority 展示并标明收盘口径。
@@ -398,7 +397,7 @@ from an empty result. No Alert history route or filter is served.
 
 ### Requirement: Persistent display snapshots revalidate independently
 
-The browser SHALL persist successful directory, completed overview and per-product D1/W1 display cards in IndexedDB, isolated by origin/API environment, app version and schema/display contract. Budgets SHALL be at most 60 product cards, 10 MiB and seven days. Invalid, incompatible or expired entries SHALL be discarded; unavailable or stalled storage SHALL degrade to memory without blocking network reads. Restored facts SHALL show original time and remain stale until a successful current read. Runtime health SHALL NOT be persisted.
+The browser SHALL persist successful directory, completed overview and per-product D1/W1 display cards in IndexedDB, isolated by origin/API environment, app version, schema/display contract and the retired product list. Budgets SHALL be at most 60 product cards, 10 MiB and seven days. Invalid, incompatible or expired entries SHALL be discarded; unavailable or stalled storage SHALL degrade to memory without blocking network reads. Restored facts SHALL show original time and remain stale until a successful current read. Runtime health SHALL NOT be persisted.
 
 Visible resources SHALL reconcile every five minutes and after visibility/authority changes or manual refresh. Reconciliation SHALL preserve accepted rows, expanded state and scrolling, replacing changed product facts. Same-identity completed minute updates SHALL affect only the independent price overlay. Late obsolete responses SHALL NOT replace current ownership. Hidden products SHALL revalidate changed authority on readmission.
 

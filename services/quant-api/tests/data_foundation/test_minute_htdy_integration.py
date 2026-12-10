@@ -1,4 +1,4 @@
-"""HTDY read-only admission of exact Tick-origin minutes and H1 on disposable services."""
+"""HTDY read-only admission of exact provider-native minutes and H1 on disposable services."""
 
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, time, timedelta
@@ -21,19 +21,18 @@ from app.market_data.aggregation import SessionWindow, aggregate_from_1m
 from app.market_data.catalog import MarketCatalog
 from app.market_data.domain import BarFrequency, CanonicalBar, DatasetKey, SeriesPageQuery
 from app.market_data.htdy_input_admission import current_minute_input
-from app.market_data.live_market import RedisLiveStore
+from app.market_data.live_market import RedisLiveStore, RQDataLiveProvider
 from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_feed import DurableLiveMarketService, FeedLiveStore, MarketFeedService, StreamLiveProvider
-from app.market_data.market_foundation_scope import bind_market_redis, bind_tick_source
+from app.market_data.market_foundation_scope import bind_market_redis, bind_minute_source
 from app.market_data.market_phase import MarketPhaseResolver
 from app.market_data.market_read_service import MarketReadService
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.storage import CanonicalMonthlyStore, PublishRequest
-from app.market_data.tick_feed import TickMarketDataProvider, TickPreviewStore
 from app.models import Contract, Exchange, Instrument, MainContractMap, TradingCalendar, TradingSession
 from app.simnow_portfolio_market import PortfolioMarket
 from tests.data_foundation.test_live_market import FakeDominants, FakePhases, _phase
-from tests.data_foundation.test_tick_market import DAY, MINUTE
+from tests.data_foundation.minute_feed_fixture import DAY, MINUTE, MinuteTestClient, raw_minute
 from guiyi_quant.compute import REGISTRY
 
 pytestmark = pytest.mark.isolated_postgresql
@@ -71,7 +70,7 @@ def _disposable_market(pg_target, redis_port, *, formal):
     assert 1024 <= int(redis_port) <= 65535 and int(redis_port) != 6379
 
     engine = create_engine(url)
-    schema = "tick_htdy_test_" + uuid4().hex
+    schema = "minute_htdy_test_" + uuid4().hex
     redis = Redis(host="127.0.0.1", port=int(redis_port), db=0 if formal else 12, decode_responses=True)
     assert redis.dbsize() == 0, "dedicated Redis DB 12 must be empty"
     with engine.begin() as connection:
@@ -159,7 +158,7 @@ def _wait_for_subscriber(redis, topics=(TOPIC,)):
 @pytest.mark.parametrize(("delayed_completion", "owned_live"), (
     (False, False), (True, False), (False, True),
 ), ids=("normal", "late-restart", "isolated-live"))
-def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
+def test_minute_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
     disposable_market, tmp_path, monkeypatch, delayed_completion, owned_live, request,
 ):
     engine, redis = disposable_market
@@ -188,22 +187,11 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
         monkeypatch.setattr("app.simnow_portfolio_market.build_market_read_service", reject_ambient)
     else:
         monkeypatch.setattr("app.simnow_portfolio_market.build_market_read_service", scoped_market_read)
-    class Client:
-        def subscribe(self, channels):
-            assert channels == [f"tick_{CONTRACT}"]
-
-        def listen(self, *, handler):
-            self.handler = handler
-
-        def close(self):
-            pass
-
-    client = Client()
-    preview = TickPreviewStore()
+    client = MinuteTestClient(CONTRACT)
     store = RedisLiveStore(redis)
     store.set_subscriptions(DAY, {PRODUCT: CONTRACT})
     if owned_live:
-        bind_tick_source(redis)
+        bind_minute_source(redis)
     source = ObservationStream(redis, kind="source")
     source.initialize("live", DAY, cursor="0-0")
     completed = ObservationStream(redis, kind="completed")
@@ -216,15 +204,13 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
         authoritative_dominants=True, clock=clock,
     )
     feed = MarketFeedService(
-        source_stream=source, store=FeedLiveStore(redis), tick_source=True,
-        provider_factory=lambda: TickMarketDataProvider(
-            client, connection_identity=lambda: client, preview=preview, clock=clock,
-        ),
+        source_stream=source, store=FeedLiveStore(redis), minute_source=True,
+        provider_factory=lambda: RQDataLiveProvider(client, clock=clock),
         shutdown_guard_factory=nullcontext, **args,
     )
 
     def live():
-        return DurableLiveMarketService(source_provider=StreamLiveProvider(source), store=store, **args)
+        return DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_minute=True), store=store, **args)
 
     def portfolio_market(runtime=None):
         return PortfolioMarket((PRODUCT,), redis=redis, session_factory=lambda: Session(engine),
@@ -242,14 +228,10 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
 
     market_compute = live()
 
-    def tick(minute):
+    def feed_minute(minute):
         seen = OPEN + minute * MINUTE
         clock_now[0] = seen + timedelta(milliseconds=10)
-        client.handler({
-            "channel": f"tick_{CONTRACT}", "action": "feed", "order_book_id": CONTRACT,
-            "datetime": seen, "volume": minute, "last": 101 + minute,
-            "total_turnover": 100 * minute, "open_interest": 51,
-        })
+        client.handler(raw_minute(CONTRACT, seen, DAY, price=100 + minute, turnover=100))
         clock_now[0] = seen + timedelta(seconds=3)
         assert feed.poll(clock()) is None
 
@@ -280,22 +262,22 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
     try:
         _wait_for_subscriber(redis)
         inlet.activate(OPEN)
-        for minute in range(61):
-            tick(minute)
+        for minute in range(1, 61):
+            feed_minute(minute)
             if minute == 35:
                 market_compute = live()
             if not delayed_completion or minute < 59:
                 assert market_compute.poll(clock()) is None
 
         if delayed_completion:
-            # The source journal accepted the last two Tick-derived minutes,
+            # The source journal accepted the last two provider minutes,
             # then the completion process stopped. The HTDY inlet stays active.
             clock_now[0] += timedelta(seconds=31)
             assert live().poll(clock()) is None
         events = completed.read("reference", DAY)
         original = events[-1]
         assert original.channel == TOPIC
-        assert original.source_generation.startswith("rqdata-tick:")
+        assert original.source_generation.startswith("rqdata-minute:")
         assert original.confirmed_at == clock()
         assert original.notification_eligible is not delayed_completion
         with inlet.reader() as (db, read):
@@ -375,7 +357,7 @@ def test_tick_completed_h1_and_m1_admit_to_htdy_without_replay_after_restart(
             assert restarted.poll(clock(), floor) == ()
             assert account_api.LocalStore.inspect_tip(account) == settled
             for minute in range(61, 121):
-                tick(minute)
+                feed_minute(minute)
                 assert market_compute.poll(clock()) is None
             (next_signal,) = restarted.poll(clock(), floor)
             assert next_signal.bar_end == CUTOFF + timedelta(hours=1)
@@ -424,6 +406,7 @@ def _assert_recovery_fence(redis, store, inlet, recovery_key, clock):
 
 
 def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market, tmp_path, monkeypatch):
+    from app.market_data.operational_universe import load_operational_products
     from app.simnow_controlled_market import MarketBridge
     from guiyi_quant import htdy_account_execution as account_api, htdy_execution as execution
     from guiyi_quant.htdy_account_execution.model import TqKqObservedSignalV1
@@ -432,10 +415,10 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
 
     exchange_products = {
         "DCE": ("jm", "v", "i"), "GFEX": ("lc",), "SHFE": ("rb",), "INE": ("ec", "sc"),
-        "CZCE": ("sa", "fg", "ma", "pr", "ta", "ur", "sh", "cj", "oi"),
+        "CZCE": ("sa", "fg", "ma", "ta", "ur", "sh", "cj", "oi"),
     }
     exchanges = {product: exchange for exchange, items in exchange_products.items() for product in items}
-    assert len(TRADING_PRODUCTS) == 16 and set(exchanges) == set(TRADING_PRODUCTS)
+    assert len(TRADING_PRODUCTS) == 15 and set(exchanges) == set(TRADING_PRODUCTS)
     products = tuple(product.upper() for product in TRADING_PRODUCTS)
     contracts = {product: product.upper() + ("2702" if product == "ec" else "2701") for product in TRADING_PRODUCTS}
     scope = tuple((product, contracts[product], exchanges[product]) for product in TRADING_PRODUCTS)
@@ -445,20 +428,24 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     root.mkdir()
     _seed_history(engine, root, scope)
     formal = engine.url.database == "guiyi_quant"
+    market_products = load_operational_products() if formal else TRADING_PRODUCTS
+    market_contracts = {
+        product: contracts.get(product, f"{product.upper()}2701") for product in market_products
+    }
     if formal:
-        from app.market_data.market_foundation_scope import formal_tick_fingerprint
+        from app.market_data.market_foundation_scope import formal_minute_fingerprint
 
-        redis.set("live:market-foundation:formal-binding", formal_tick_fingerprint(redis, engine.url, root))
-        monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+        redis.set("live:market-foundation:formal-binding", formal_minute_fingerprint(redis, engine.url, root))
+        monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
         monkeypatch.setenv("GUIYI_CANONICAL_DATA_ROOT", str(root))
         monkeypatch.setattr("app.market_data.market_archive.formal_after_market_status_path",
                             lambda: tmp_path / "after-market-status.json")
         monkeypatch.setattr("app.redis_connections.get_redis_connection", lambda: redis)
     else:
         bind_market_redis(redis, tmp_path, engine.url)
-    bind_tick_source(redis)
+    bind_minute_source(redis)
     store = RedisLiveStore(redis)
-    store.set_subscriptions(DAY, contracts)
+    store.set_subscriptions(DAY, market_contracts)
     source = ObservationStream(redis, kind="source")
     source.initialize("live", DAY, cursor="0-0")
     completed = ObservationStream(redis, kind="completed")
@@ -467,33 +454,20 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     def clock():
         return clock_now
 
-    class TickClient:
-        def subscribe(self, channels):
-            assert set(channels) == {f"tick_{contract}" for contract in contracts.values()}
-
-        def listen(self, *, handler):
-            self.handler = handler
-
-        def close(self):
-            pass
-
-    client = TickClient()
-    preview = TickPreviewStore()
+    client = MinuteTestClient(*market_contracts.values())
     window = SessionWindow(OPEN, OPEN + timedelta(hours=6))
     market_args = dict(
-        dominant_source=FakeDominants({(product, DAY): contract for product, contract in contracts.items()}),
-        phase_resolver=FakePhases({product: _phase(product, DAY, window) for product in TRADING_PRODUCTS}),
+        dominant_source=FakeDominants({(product, DAY): contract for product, contract in market_contracts.items()}),
+        phase_resolver=FakePhases({product: _phase(product, DAY, window) for product in market_products}),
         coverage_sessions=lambda *_: (window,),
-        operational_products=TRADING_PRODUCTS, authoritative_dominants=True, clock=clock,
+        operational_products=market_products, authoritative_dominants=True, clock=clock,
     )
     feed = MarketFeedService(
-        source_stream=source, store=FeedLiveStore(redis), tick_source=True,
-        provider_factory=lambda: TickMarketDataProvider(
-            client, connection_identity=lambda: client, preview=preview, clock=clock,
-        ),
+        source_stream=source, store=FeedLiveStore(redis), minute_source=True,
+        provider_factory=lambda: RQDataLiveProvider(client, clock=clock),
         shutdown_guard_factory=nullcontext, **market_args,
     )
-    publisher = DurableLiveMarketService(source_provider=StreamLiveProvider(source), store=store, **market_args)
+    publisher = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_minute=True), store=store, **market_args)
 
     def replay_minutes(start, stop, market, watermarks):
         nonlocal clock_now
@@ -501,13 +475,10 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         for minute in range(start, stop):
             seen = OPEN + minute * MINUTE
             clock_now = seen + timedelta(milliseconds=10)
-            for index, contract in enumerate(contracts.values()):
+            for index, contract in enumerate(market_contracts.values()):
                 price = 101 + index + minute
-                client.handler({
-                    "channel": f"tick_{contract}", "action": "feed", "order_book_id": contract,
-                    "datetime": seen, "volume": minute, "last": price,
-                    "total_turnover": price * minute, "open_interest": 51,
-                })
+                if minute:
+                    client.handler(raw_minute(contract, seen, DAY, price=price, turnover=price))
             clock_now = seen + timedelta(seconds=3)
             assert feed.poll(clock()) is None
             assert publisher.poll(clock()) is None
@@ -537,8 +508,8 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         events = tuple(completed.read_original(DAY, f"{DAY}:{contract}:60m:{end.isoformat()}")
                        for contract in contracts.values())
         assert {event.channel for event in events} == set(topics)
-        assert len({event.stream_id for event in events}) == 16
-        assert all(event.notification_eligible and event.source_generation.startswith("rqdata-tick:") for event in events)
+        assert len({event.stream_id for event in events}) == len(products)
+        assert all(event.notification_eligible and event.source_generation.startswith("rqdata-minute:") for event in events)
         return events
 
     observed_triggers = []
@@ -572,7 +543,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
         assert {signal.product: signal.contract for signal in signals} == {
             product.upper(): contract for product, contract in contracts.items()
         }
-        assert len({signal.source_id for signal in signals}) == 16
+        assert len({signal.source_id for signal in signals}) == len(products)
         assert all(signal.bar_end == end for signal in signals)
 
     def floors(state):
@@ -585,6 +556,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
     native_identity = "TQKQ:simnow-test:htdy_tqkq_v1"
     initial = account_api.start("simnow-test", products, OPEN, readback(OPEN))
     assert feed.poll(OPEN) is None and publisher.poll(OPEN) is None
+    assert store.subscriptions(DAY) == market_contracts
     with inlet() as (market, compute_runtime):
         try:
             _wait_for_subscriber(redis, topics)
@@ -620,7 +592,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
             assert ledger.current().phase == "RECOVERY_REQUIRED"
             proofs = market.recovery(ledger.current(), clock())
             assert market.issues == {}
-            assert len(proofs) == 16
+            assert len(proofs) == len(products)
             assert {proof.product: (proof.contract, proof.bar_end) for proof in proofs} == {
                 product.upper(): (contract, CUTOFF) for product, contract in contracts.items()
             }
@@ -651,7 +623,7 @@ def test_isolated_htdy_live_restarts_all_trading_products(disposable_htdy_market
             verify_duplicate_originals(market, next_originals, floors(finished), next_end)
             for signal in following:
                 duplicate = ledger.execute("tq-signal:" + signal.source_id, command(signal))
-                assert duplicate.duplicate and duplicate.sequence == recovered.sequence + 16
+                assert duplicate.duplicate and duplicate.sequence == recovered.sequence + len(products)
             assert ledger.current() == finished and compute_runtime().queue_load()["live"]["peak_pending"] == 1
         finally:
             ledger.close()

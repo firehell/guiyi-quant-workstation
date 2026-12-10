@@ -30,14 +30,14 @@ from app.runtime_handover import (
 from app.runtime_identity import (
     file_snapshot, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
 )
-from app.runtime_market_cohort_host import _TICK_MARKER, _private_configuration
+from app.runtime_market_cohort_host import _MINUTE_MARKER, _private_configuration
 from app.runtime_optional_service import OptionalServiceError, OptionalServiceHost, require
 from app.version import APP_VERSION
 
 
 SERVICE = "home-projection"
-KIND = "formal_tick_home_activation_v1"
-UPGRADE_KIND = "formal_tick_home_upgrade_v1"
+KIND = "formal_minute_home_activation_v1"
+UPGRADE_KIND = "formal_minute_home_upgrade_v1"
 TTL = timedelta(minutes=15)
 UNKNOWN = "FORMAL_HOME_ACTIVATION_OUTCOME_UNKNOWN"
 
@@ -55,7 +55,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
 
     def __init__(self):
         super().__init__()
-        self.target_config = self.directory / "market-tick.env"
+        self.target_config = self.directory / "market-minute.env"
 
     def verify_forward_version(self, tag, registry):
         _require_forward_application_release(tag, registry)
@@ -83,14 +83,14 @@ class FormalHomeActivationHost(OptionalServiceHost):
             loaded = read_launchd_service(peer.label, root=peer_root)
             require(peer.enabled and loaded is not None, "FORMAL_HOME_PEER_IDENTITY_UNPROVEN")
             verify_loaded_service(loaded, root=peer_root, commit=peer.commit, working_directory=self.home)
-            require(self._declares_tick(peer, loaded), "FORMAL_HOME_PEER_IDENTITY_UNPROVEN")
+            require(self._declares_minute(peer, loaded), "FORMAL_HOME_PEER_IDENTITY_UNPROVEN")
         candidate = replace(api, service=self.service, root=str(root), tag=tag, commit=commit,
                             generation=max(item.generation for item in registry.services.values()) + 1,
                             launchd_label=None)
         self.verify(candidate)
         return candidate
 
-    def _declares_tick(self, binding, loaded):
+    def _declares_minute(self, binding, loaded):
         return any(env.get("GUIYI_RUNTIME_ENV") == str(self.target_config)
                    and env.get("GUIYI_RUNTIME_TAG") == binding.tag
                    and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
@@ -100,11 +100,11 @@ class FormalHomeActivationHost(OptionalServiceHost):
         if not super().ready(binding):
             return False
         loaded = read_launchd_service(binding.label, root=Path(binding.root))
-        return loaded is not None and self._declares_tick(binding, loaded)
+        return loaded is not None and self._declares_minute(binding, loaded)
 
     def config_proof(self):
         content, _ = _private_configuration(self.target_config)
-        require(content.splitlines().count(_TICK_MARKER) == 1, "FORMAL_HOME_TICK_CONFIG_UNPROVEN")
+        require(content.splitlines().count(_MINUTE_MARKER) == 1, "FORMAL_HOME_TICK_CONFIG_UNPROVEN")
         return sha256(content).hexdigest()
 
     def _launchd_disabled(self, binding):
@@ -137,7 +137,7 @@ class FormalHomeActivationHost(OptionalServiceHost):
             return None
         fields = verify_loaded_service(loaded, root=Path(binding.root), commit=binding.commit)
         pid = state.get("pid")
-        require(type(pid) is int and pid > 1 and str(pid) == fields.get("pid") and self._declares_tick(binding, loaded),
+        require(type(pid) is int and pid > 1 and str(pid) == fields.get("pid") and self._declares_minute(binding, loaded),
                 "FORMAL_HOME_PREVIOUS_OWNER_UNPROVEN")
         return pid
 

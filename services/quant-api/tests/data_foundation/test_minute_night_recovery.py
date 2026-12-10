@@ -40,7 +40,7 @@ def test_night_prefix_keeps_exchange_trading_day_across_midnight_and_weekend():
 
 
 @pytest.mark.parametrize("night", [True, False])
-def test_tick_worker_checks_the_final_minute_after_market_phase_closes(isolated_redis, night):
+def test_minute_worker_checks_the_final_minute_after_market_phase_closes(isolated_redis, night):
     day = date(2026, 12, 9)
     start = datetime.fromisoformat("2026-12-08T21:00:00+08:00" if night else "2026-12-09T13:30:00+08:00")
     end = start + timedelta(minutes=120 if night else 90)
@@ -53,7 +53,7 @@ def test_tick_worker_checks_the_final_minute_after_market_phase_closes(isolated_
     store = RedisLiveStore(isolated_redis)
     store.set_subscriptions(day, {"rb": "RB2705"})
     service = DurableLiveMarketService(
-        source_provider=StreamLiveProvider(source, require_tick=True),
+        source_provider=StreamLiveProvider(source, require_minute=True),
         dominant_source=FakeDominants({("rb", day): "RB2705"}),
         phase_resolver=phases, store=store, operational_products=("rb",),
         coverage_sessions=lambda *_: windows, recovery_sessions=lambda *_: windows,
@@ -76,7 +76,7 @@ def test_tick_worker_checks_the_final_minute_after_market_phase_closes(isolated_
         worker.close()
 
 
-def test_tick_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_original(isolated_redis):
+def test_minute_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_original(isolated_redis):
     bar = _bar(1)
     day = bar.trading_day
     contract = "RB2505"
@@ -95,7 +95,7 @@ def test_tick_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_orig
         return (replace(bar, high=bar.high + 1),)
 
     with pytest.raises(ValueError, match="^LIVE_RECOVERY_ORIGINAL_EXISTS$"):
-        recover_product(store, request, fetch, clock=lambda: now, tick_gap_fill=True)
+        recover_product(store, request, fetch, clock=lambda: now, minute_gap_fill=True)
     assert store.bars_after(day, "rb", "1m", None) == ()
     assert store.recovery_state(day, "rb", contract) is None
     assert completed.read_original(day, identity).data == original.data
@@ -103,9 +103,9 @@ def test_tick_recovery_cannot_replace_a_missing_cache_entry_with_a_retained_orig
 
 @pytest.mark.parametrize("order", [
     "recovery_first", "recovery_first_conflict", "recovery_first_matching_then_conflict",
-    "tick_first", "recovery_busy",
+    "minute_first", "recovery_busy",
 ])
-def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monkeypatch, tmp_path, order):
+def test_native_night_minute_and_recovery_share_commit_guards(isolated_redis, monkeypatch, tmp_path, order):
     day = date(2026, 12, 7)
     start = datetime.fromisoformat("2026-12-04T21:00:00+08:00")
     window = SessionWindow(start, start + timedelta(hours=2))
@@ -126,14 +126,14 @@ def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monk
     def product_guard(symbol):
         return live_recovery_guard.recovery_guard(symbol, root=tmp_path, legacy_root=True)
 
-    data = {**_bar_payload(bar, contract="RB2705"), "subscription_snapshot": contracts}
+    data = {**_bar_payload(bar, contract="RB2705"), "subscription_snapshot": contracts, "market_source": "rqdata-minute-v1"}
     observed = bar.bar_end + timedelta(seconds=1)
     raw = source.append(ObservationEnvelope(
         "late-native", day, observed, "live:bar:rb:1m", data, True,
-        raw_received_at=observed, source_generation=f"rqdata-tick:{'a' * 32}:1",
+        raw_received_at=observed, source_generation=f"rqdata-minute:{'a' * 32}:1",
     ))
     service = DurableLiveMarketService(
-        source_provider=StreamLiveProvider(source, require_tick=True),
+        source_provider=StreamLiveProvider(source, require_minute=True),
         dominant_source=FakeDominants({("rb", day): "RB2705"}),
         phase_resolver=FakePhases({"rb": _phase("rb", day, window)}),
         store=store, operational_products=("rb",), coverage_sessions=lambda *_: (window,),
@@ -144,13 +144,13 @@ def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monk
     def recover():
         recovery_bar = replace(bar, high=bar.high + 1) if order == "recovery_first_conflict" else bar
         return recover_product(store, request, lambda _: (recovery_bar,), clock=lambda: now,
-                               commit_guard=lambda: service._recovery_commit_guard("rb"), tick_gap_fill=gap_fill)
+                               commit_guard=lambda: service._recovery_commit_guard("rb"), minute_gap_fill=gap_fill)
 
     if order == "recovery_first" or gap_fill:
         assert recover() == "RECOVERED"
         assert completed.tail(day) == source.cursor("live", day) == "0-0"
         assert source.tail(day) == raw
-    elif order == "tick_first":
+    elif order == "minute_first":
         original_eval = isolated_redis.eval
         interleaved = []
 
@@ -161,7 +161,7 @@ def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monk
                     recover()
                 with pytest.raises(RuntimeError, match="^LIVE_RECOVERY_BUSY$"):
                     with product_guard("rb"):
-                        pytest.fail("product guard was released before the Tick commit")
+                        pytest.fail("product guard was released before the minute commit")
             return original_eval(script, key_count, *args)
 
         monkeypatch.setattr(isolated_redis, "eval", interposed_eval)
@@ -185,7 +185,7 @@ def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monk
             revised = {**data, "high": str(bar.high + 2)}
             late = source.append(ObservationEnvelope(
                 "late-native-difference", day, now, "live:bar:rb:1m", revised, True,
-                raw_received_at=now, source_generation=f"rqdata-tick:{'a' * 32}:1",
+                raw_received_at=now, source_generation=f"rqdata-minute:{'a' * 32}:1",
             ))
             assert service.poll(now + timedelta(seconds=1)) is None
             assert source.cursor("live", day) == late
@@ -198,6 +198,76 @@ def test_native_night_tick_and_recovery_share_commit_guards(isolated_redis, monk
     assert event.notification_eligible is (order != "recovery_first")
     assert event.source_observed_at == observed
     assert store.bars_after(day, "rb", "1m", None) == (bar,)
-    if order == "tick_first":
+    if order == "minute_first":
         assert interleaved == [True]
         assert recover() == "NO_GAP"
+
+
+@pytest.mark.parametrize("fault", ("early_receipt", "wrong_symbol", "already_confirmed", "old_generation"))
+def test_minute_stream_rejects_unproved_restored_source_before_ack(isolated_redis, fault):
+    bar = _bar(1)
+    day = bar.trading_day
+    contract = "RB2505"
+    source = ObservationStream(isolated_redis, kind="source")
+    source.initialize("live", day, cursor="0-0")
+    data = {
+        **_bar_payload(bar, contract=contract),
+        "subscription_snapshot": {"rb": contract},
+        "market_source": "rqdata-minute-v1",
+    }
+    received = bar.bar_end + timedelta(seconds=-1 if fault == "early_receipt" else 1)
+    channel = "live:bar:jm:1m" if fault == "wrong_symbol" else "live:bar:rb:1m"
+    transport = "tick" if fault == "old_generation" else "minute"
+    source.append(ObservationEnvelope(
+        "candidate", day, received, channel, data, True, raw_received_at=received,
+        confirmed_at=received if fault == "already_confirmed" else None,
+        source_generation=f"rqdata-{transport}:{'a' * 32}:1",
+    ))
+    reader = StreamLiveProvider(source, require_minute=True)
+    reader.select_day(day)
+
+    with pytest.raises(ValueError, match="^OBSERVATION_SOURCE_IDENTITY_INVALID$"):
+        reader.poll()
+    assert source.cursor("live", day) == "0-0"
+    assert ObservationStream(isolated_redis, kind="completed").tail(day) == "0-0"
+
+
+def test_new_derived_bucket_from_recovered_minute_is_display_and_warmup_only(isolated_redis):
+    bar = _bar(1)
+    day = bar.trading_day
+    contract = "RB2505"
+    window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=59))
+    contracts = {"rb": contract}
+    store = RedisLiveStore(isolated_redis)
+    store.set_subscriptions(day, contracts)
+    source = ObservationStream(isolated_redis, kind="source")
+    source.initialize("live", day, cursor="0-0")
+    completed = ObservationStream(isolated_redis, kind="completed")
+    request = LiveRecoveryRequest(day, "rb", contract, tuple(contracts.items()), (window,),
+                                  bar.bar_end + timedelta(seconds=3))
+    assert recover_product(store, request, lambda _: (bar,), clock=lambda: request.cutoff,
+                           minute_gap_fill=True) == "RECOVERED"
+    service = DurableLiveMarketService(
+        source_provider=StreamLiveProvider(source, require_minute=True),
+        dominant_source=FakeDominants({("rb", day): contract}),
+        phase_resolver=FakePhases({"rb": _phase("rb", day, window)}),
+        store=store, operational_products=("rb",), coverage_sessions=lambda *_: (window,),
+    )
+    for offset in range(1, 10):
+        minute = replace(bar, bar_end=bar.bar_end + timedelta(minutes=offset))
+        received = minute.bar_end + timedelta(seconds=1)
+        source.append(ObservationEnvelope(
+            f"minute-{offset}", day, received, "live:bar:rb:1m",
+            {**_bar_payload(minute, contract=contract), "subscription_snapshot": contracts,
+             "market_source": "rqdata-minute-v1"},
+            True, raw_received_at=received, source_generation=f"rqdata-minute:{'a' * 32}:1",
+        ))
+        assert service.poll(received + timedelta(seconds=2)) is None
+
+    first_end = bar.bar_end + timedelta(minutes=4)
+    next_end = bar.bar_end + timedelta(minutes=9)
+    first = completed.read_original(day, completed_observation_id(day, contract, "5m", first_end))
+    next_original = completed.read_original(day, completed_observation_id(day, contract, "5m", next_end))
+    assert not first.notification_eligible
+    assert next_original.notification_eligible
+    assert len(store.bars_after(day, "rb", "5m", None)) == 2

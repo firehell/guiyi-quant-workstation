@@ -706,10 +706,6 @@ class RQDataClient:
             raise InfrastructureError("RQDATA_DOMINANT_INVALID")
         return normalized[0]
 
-    def live_market_client(self) -> Any:
-        """创建 RQData Live client；仅由显式的前台 live Runtime 使用。"""
-        return self.api.LiveMarketDataClient()
-
     def metadata_snapshot(
         self,
         products: tuple[str, ...],

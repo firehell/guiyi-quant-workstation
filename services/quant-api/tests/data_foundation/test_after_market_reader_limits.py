@@ -27,11 +27,10 @@ def status_bytes(*, publications=0, padding=0):
 
 
 @pytest.mark.parametrize("publications,padding", [(8192, 0), (0, 3 * 1024 * 1024)])
-def test_large_status_crosses_health_authority_closeout_promotion_and_recovery(
+def test_large_status_crosses_health_authority_closeout_and_promotion(
     tmp_path, monkeypatch, publications, padding
 ):
     from app.services import runtime_health
-    from app.guiyi_cli import captured_recovery
     root = tmp_path / "runtime"
     run = root / ".run"
     run.mkdir(parents=True)
@@ -47,8 +46,6 @@ def test_large_status_crosses_health_authority_closeout_promotion_and_recovery(
     assert public_after_market_status(_load_after_market_status(path)) == public
     from app.market_data.market_read_service import _load_after_market_status as market_status
     assert dict(market_status(path)) == public
-    monkeypatch.setattr(captured_recovery, "PROJECT_ROOT", root)
-    captured_recovery._after_market_preflight(date(2026, 10, 9))
     monkeypatch.setattr(runtime_health, "load_operational_products", lambda: ("au",))
     monkeypatch.setattr(runtime_health, "_expected_after_market_day",
                         lambda *a, **kw: (date(2026, 9, 30), False))

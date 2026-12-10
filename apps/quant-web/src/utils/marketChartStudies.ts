@@ -1,6 +1,6 @@
 import type { InjectionKey, Ref } from 'vue'
 import { DISPLAY_CATALOG, type LayerStatus } from '@guiyi/quant-chart'
-import type { BarData, MainIndicatorId, MarketFrequency, MarketStudyActivity, SeriesKind } from '../types/market.ts'
+import type { BarData, MainIndicatorId, MarketFrequency, SeriesKind } from '../types/market.ts'
 import { previewInstant } from './candidatePreviewInstant.ts'
 
 const EMA_STUDIES = { ema_10: 'ema10', ema_21: 'ema21', ema_60: 'ema60' } as const
@@ -122,7 +122,6 @@ export interface MarketChartStudyQuery {
 
 export interface MarketChartStudyContext {
   identity: MarketChartStudyIdentity
-  active: Readonly<Ref<MarketStudyActivity | null>>
   allowCompleted: Readonly<Ref<boolean>>
   revision: Readonly<Ref<string | null>>
   revisionPending: Readonly<Ref<boolean>>
@@ -247,40 +246,31 @@ export type MarketChartStudyDemand = NonNullable<ReturnType<typeof marketChartSt
 export interface MarketChartStudyTailQuery extends Omit<MarketChartStudyQuery, 'first' | 'last' | 'count'> {
   canonical_end: string
   source_revision: string
-  completed_through?: string
-  include_preview: boolean
+  completed_through: string
 }
 
 export function marketChartStudyTailRequest(
   history: MarketChartStudyDemand, display: MarketChartStudyDisplay, bars: readonly BarData[],
-  allowCompleted: boolean, activity: MarketStudyActivity | null,
 ) {
   const { symbol, series_kind, frequency, contract, profile, studies, last } = history.query
   if (profile === 'newow') return null
-  const completed = allowCompleted ? bars.filter(bar => bar.marketSource === 'completed_live') : []
-  const preview = activity?.bar.marketSource === 'active_preview' ? activity : null
-  if (!completed.length && !preview) return null
+  const completed = bars.filter(bar => bar.marketSource === 'completed_live')
+  const lastCompleted = completed.at(-1)
+  if (!lastCompleted) return null
   const query: MarketChartStudyTailQuery = {
     symbol, series_kind, frequency, contract, profile, studies, canonical_end: last, source_revision: display.sourceRevision,
-    completed_through: completed.at(-1)?.time, include_preview: preview !== null,
+    completed_through: lastCompleted.time,
   }
   const baseKey = JSON.stringify([history.query, display.sourceRevision])
   const barKeys = completed.map(bar => JSON.stringify([
     bar.time, bar.trading_day, bar.physicalContract, bar.calculationSegmentId, bar.open, bar.high, bar.low, bar.close, bar.volume,
     bar.turnover, bar.openInterest, bar.sourceBarSha256,
   ]))
-  const completedKey = JSON.stringify([baseKey, barKeys])
-  const key = JSON.stringify([completedKey, preview])
-  return { query, history, display, completed, preview, key, completedKey, baseKey, barKeys }
+  const key = JSON.stringify([baseKey, barKeys])
+  return { query, history, display, completed, key, baseKey, barKeys }
 }
 
 export type MarketChartStudyTailDemand = NonNullable<ReturnType<typeof marketChartStudyTailRequest>>
-export interface MarketChartStudyPreview {
-  bar: BarData
-  generation: string
-  data: MarketChartStudyDisplay
-}
-
 function emptyDisplay(ids: readonly ChartStudyId[], sourceRevision: string): MarketChartStudyDisplay {
   const points: MarketChartStudyPoints = {}
   ids.forEach(id => { points[id] = {} })
@@ -388,7 +378,7 @@ export function projectMarketChartStudyDisplay(payload: unknown, request: Market
 }
 
 export function projectMarketChartStudyTail(payload: unknown, demand: MarketChartStudyTailDemand) {
-  const { query, history: { ids }, display, completed, preview } = demand
+  const { query, history: { ids }, display, completed } = demand
   const { body, segments } = matchingBody(payload, query)
   if (body.source_revision !== query.source_revision || body.unavailable_reason !== null) {
     rejectStudy('MARKET_CHART_STUDY_SOURCE_INVALID')
@@ -400,23 +390,8 @@ export function projectMarketChartStudyTail(payload: unknown, demand: MarketChar
     projectSegments(segments, completed, ids, completedDisplay, 'completed_live', display.features, reason === 'MARKET_CHART_STUDY_LIVE_GAP')
   }
 
-  let previewDisplay: MarketChartStudyPreview | null = null
-  let issue: MarketChartStudyIssue | null = null
-  if (body.preview != null && reason == null && preview) {
-    try {
-      const observation = record(body.preview)
-      if (observation.generation === preview.generation && sameInstant(observation.observed_at, preview.observedAt)
-        && sameInstant(observation.received_at, preview.receivedAt)) {
-        const output = emptyDisplay(ids, query.source_revision)
-        projectSegments([observation.segment], [preview.bar], ids, output, 'active_preview', display.features)
-        previewDisplay = { bar: preview.bar, generation: preview.generation, data: output }
-      }
-    } catch (error) {
-      issue = marketChartStudyIssue(error)
-    }
-  }
   const publicReason = reason === 'MARKET_CHART_STUDY_LIVE_GAP' || reason === 'MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE'
-    || reason === 'MARKET_CHART_STUDY_PREVIEW_UNAVAILABLE' ? reason : 'MARKET_CHART_STUDY_TAIL_UNAVAILABLE'
-  if (!issue && (reason != null || (preview && !previewDisplay))) issue = { status: 'missing_input', reason: publicReason }
-  return { completed: segments.length ? completedDisplay : null, preview: previewDisplay, issue }
+    ? reason : 'MARKET_CHART_STUDY_TAIL_UNAVAILABLE'
+  const issue = reason == null ? null : { status: 'missing_input' as const, reason: publicReason }
+  return { completed: segments.length ? completedDisplay : null, issue }
 }

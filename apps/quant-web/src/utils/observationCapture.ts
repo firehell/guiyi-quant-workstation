@@ -30,17 +30,8 @@ export function captureObservationPane(session: DetailChartSession, identity: Ma
     return { bar, x: point.x }
   })
   const visible = session.inspectDisplayedLayers().filter(d => d.status !== 'hidden')
-  const preview = visible.filter(d => {
-    if (d.status !== 'ready' || (d.indicatorId !== 'price_preview' && d.sourceStage !== 'active_preview')) return false
-    const candidate = candidates.find(b => d.dataCutoff && Date.parse(d.dataCutoff) === Date.parse(b.time))
-    return !candidate || viewport.includesTime(detailChartTime(candidate, identity.frequency))
-  })
-  const first = ordered[0]!.bar, lastCandle = ordered.at(-1)!.bar
-  const lastPreview = candidates.find(bar => preview.some(layer => layer.dataCutoff && Date.parse(layer.dataCutoff) === Date.parse(bar.time)))
-  // A separate preview candle can lead the primary series, including the first bar of a new trading day.
-  const last = lastPreview?.physicalContract && lastPreview.trading_day && Date.parse(lastPreview.time) > Date.parse(lastCandle.time)
-    ? lastPreview : lastCandle
-  const onlyCanonical = !preview.length && !viewport.gaps.length && ordered.every(({ bar }, index) => {
+  const first = ordered[0]!.bar, last = ordered.at(-1)!.bar
+  const onlyCanonical = !viewport.gaps.length && ordered.every(({ bar }, index) => {
     const rendered = viewport.points[index]!
     return bar.marketSource === 'canonical' && rendered.stage === 'canonical' && rendered.confirmed &&
       rendered.contract === bar.physicalContract && rendered.day === bar.trading_day && rendered.segment === bar.calculationSegmentId &&
@@ -54,7 +45,7 @@ export function captureObservationPane(session: DetailChartSession, identity: Ma
     physical_contract: last.physicalContract!, window: { from: first.time, to: last.time },
     source: { view: identity.view, strategy: identity.strategy ?? null, mode: identity.newowMode ?? null,
       ...(newow ? { newow: { ...newow } } : {}), trading_day: last.trading_day, gap_coordinates: viewport.gaps,
-      historical: onlyCanonical, preview_layers: preview.map(d => ({ id: d.indicatorId, cutoff: d.dataCutoff })), stages: [...new Set([...viewport.points.map(p => p.stage ?? 'unknown'), ...(preview.length ? ['active_preview'] : [])])],
+      historical: onlyCanonical, stages: [...new Set(viewport.points.map(p => p.stage ?? 'unknown'))],
       bars: onlyCanonical && ordered.length <= 500 ? ordered.map(({bar,x}) =>
         [bar.time, bar.sourceBarSha256, x, bar.physicalContract]) : [],
       segments: [...new Set(viewport.points.map(p => p.segment).filter(Boolean))] },

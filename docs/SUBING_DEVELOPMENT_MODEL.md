@@ -1,17 +1,17 @@
-# 苏冰16品种共享 Paper 模型
+# 苏冰 15 品种共享 Paper 模型
 
-唯一现役模型是16品种共享资金组合。`/research/subing-decision` 的持续模型、历史回放是同一组合的两种视图。
-独立 JM 开发模型及新建14品种组合的入口已退役；旧run、不可变事件、研究结果和历史身份保留，不把它们合并为新组合的资金或持仓。
+新范围采用 15 品种共享资金组合。`/research/subing-decision` 显示持续模型和按登记结果原范围读取的历史回放。
+独立 JM、旧 14 品种与旧 16 品种的 run、不可变事件、研究结果、资金和持仓保留原归属。旧 16 品种仍在运行时，由原发布副本保留其仓位与退出义务。
 本模型只读取既有 completed ObservationStream，不新增 Market 订阅、Alert Scope、通知或 Broker 订单，始终 `auto_order=false`。
-快期账户仍独立使用 HTDY 60m；两者只共用品种范围，不共用资金、仓位、成交或信号策略。
+快期历史证据按退役前身份保留。苏冰共享 Paper 使用独立账户、资金、仓位、成交与策略记录。
 
 ## 范围、资金与时序
 
-`guiyi_quant.trading_universe.TRADING_PRODUCTS` 是唯一现役范围，顺序为
-JM、LC、RB、SA、FG、MA、EC、V、PR、TA、UR、SH、SC、CJ、OI、I。
-政策身份沿用 `subing_portfolio_one_lot_v2`，100万元共享初始资金、每品种最多一手、单笔预算5000元、
-组合日亏预算20000元、保证金上限70%；同刻先处理退出，再按固定品种顺序分配新增风险。
-14品种旧身份仅供原历史结果读取和重放，不允许新建现役14品种run。
+`guiyi_quant.trading_universe.TRADING_PRODUCTS` 提供现役范围 `shared_fifteen_products_v2`，顺序为
+JM、LC、RB、SA、FG、MA、EC、V、TA、UR、SH、SC、CJ、OI、I。
+现役政策身份为 `subing_portfolio_one_lot_v3`，100 万元共享初始资金、每品种最多一手、单笔预算 5000 元、
+组合日亏预算 20000 元、保证金上限 70%。同刻先处理退出，再按固定品种顺序分配新增风险。
+旧 16 品种政策 `subing_portfolio_one_lot_v2` 与旧 14 品种结果保留原身份。
 
 记录真实启动时刻。启动前历史和完成观察只用于指标预热，不恢复历史持仓或补开旧信号。
 新实时账本 `subing_portfolio_minute_journal_v2` 使用 `strict_after_pending_and_current_facts_capture_v1`：
@@ -30,12 +30,15 @@ JM、LC、RB、SA、FG、MA、EC、V、PR、TA、UR、SH、SC、CJ、OI、I。
 继续使用本机独立 `guiyi_subing_development` 数据库的既有ModelStore，不迁移其他生产业务表。
 run identity、政策、原输入、当时执行事实、真实知识时间、决定、模拟成交、状态及hash链一起保存。
 事件不可UPDATE/DELETE/TRUNCATE，运行identity不可改写；sequence、进程排他锁和单worker advisory lock防止并发写入。
-重启从原run完整重放并逐事件核验投影，不创建替代run。提交结果不明先读回，失败内存对象不能继续消费。
+重启从原 run 完整重放并逐事件核验投影。提交结果不明时先读回，失败的内存对象停止消费。
+运行代码的源码哈希必须与旧 run 身份逐项匹配。策略退役涉及共享源码路径和哈希清单，进行中的 run 继续使用原精确发布副本。
+新源码接管前需单独验证从原事件重放及账目一致性，并按既有账本身份合同处理。旧范围仍被正式绑定时，
+状态为 `SCOPE_HANDOFF_PENDING`，等待核对旧仓、未决意图、退出义务与估值证明。
 
 原始观察无从补证时，空仓且无未决意图、估值缺口或退出义务的已完成日可成为新运行的封存前序。
 先核对现役及保留的原始流和归档，再从旧源码执行 `scripts/ops/macos/prove-subing-paper-restart.py`，显式绑定缺失交易日。
 新 worker 在写入前重新核对旧账本序号、尾哈希和投影，证明缺失交易日紧接旧账本，并用正式完成流检查缺口。
-仅在后续交易日的 16 品种预检通过后建立新 run。`--restart-from-proof` 经 `install-subing-paper.py --restart-proof` 传给 worker。
+仅在后续交易日的 15 品种预检通过后建立新 run。`--restart-from-proof` 经 `install-subing-paper.py --restart-proof` 传给 worker。
 配置文件留在私有目录并保持 0600。旧 run 保留其账本身份、资金、收益和估值时间，新 run 记录前序身份并使用独立资金起点。
 
 私有运行状态独立于发布树：`~/Library/Application Support/GuiyiQuant/subing-paper`。
@@ -44,7 +47,7 @@ run identity、政策、原输入、当时执行事实、真实知识时间、�
 
 ## 当日执行事实
 
-首次创建前，16品种必须全部通过精确rank1、Session、完整物理预热和当前执行事实检查。
+首次创建前，15 品种必须全部通过精确 rank1、Session、完整物理预热和当前执行事实检查。
 其中无夜盘品种在新交易日尚无合法快照时，组合保持NOT_STARTED/等待事实，不能以旧日事实或虚构余额启动。
 启动后缺事实仍保护原run，不因单次采集失败创建新run。
 
@@ -75,8 +78,7 @@ PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin
 
 `GET /api/v1/subing-portfolio/status` 和 `/history` 只读快照，不在HTTP中建表、创建run、捕获行情或驱动模型。
 无 active 且无启动心跳时显示 NOT_STARTED，未知权益显示未知。首次建账前，缺日历、主力映射、正式观察前缀或当日执行事实时，由同一进程在原门槛内等待。正式观察前缀缺失时先等待原件，避免消耗执行事实采集次数。心跳陈旧时显示 STALE_OR_STOPPED，保留最近可读的启动状态码和心跳时间。读取失败返回 503。
-历史回放使用独立登记和原政策身份，不把回顾性执行事实作为持续模型当时可知的事实。
-历史14品种结果可作为原身份审计读取，不作为另一套可启动现役模型。
+历史回放使用独立登记和原政策身份。历史 API 展示经核验的结果、登记时的成员列表和政策，旧 14 或 16 品种结果保留其历史标签。
 
-旧JM和14品种的历史模拟证据不是本次16品种的OOS、自然成交、跨日或长期运行证明。
+15 品种的 OOS、自然成交、跨日与长期运行各需对应的新证据。
 实际启动、自然信号/成交和待验事项只记录在 `STATUS.md`。

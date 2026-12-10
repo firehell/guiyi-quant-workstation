@@ -2,6 +2,7 @@ import { shallowRef } from 'vue'
 import type { MarketHomeLiveItem } from '../types/market.ts'
 import { normalizeMarketHomeLiveFrame } from '../utils/marketHomeLive.ts'
 import { resolveWsURL } from '../utils/network.ts'
+import { isRetiredProduct } from '../utils/retiredProducts.ts'
 
 interface MarketHomeSocket { onmessage: ((event: { data: string }) => void) | null; onclose: (() => void) | null; close: () => void }
 interface Dependencies {
@@ -65,12 +66,13 @@ export function useMarketHomeLive(dependencies: Dependencies = {}) {
         if (frame.type === 'unavailable') { lastObservedAt = frameTime; observedAt.value = frame.observedAt; stale.value = items.value.size > 0; connection.value = 'unavailable'; return }
         if (frame.type === 'snapshot' || frame.type === 'reset') {
           const previous = items.value
-          const changed = previous.size !== frame.items.length || frame.items.some(item => {
+          const active = frame.items.filter(item => !isRetiredProduct(item.symbol))
+          const changed = previous.size !== active.length || active.some(item => {
             const owner = previous.get(item.symbol)
             return !owner || owner.physicalContract !== item.physicalContract || owner.tradingDay !== item.tradingDay
           })
           const notifyOwner = (hasSnapshot || previous.size > 0 || frame.type === 'reset') && changed
-          items.value = new Map(frame.items.map((item) => [item.symbol, item]))
+          items.value = new Map(active.map((item) => [item.symbol, item]))
           hasSnapshot = true
           if (notifyOwner) dependencies.onAuthorityChanged?.()
         } else {

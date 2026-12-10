@@ -891,16 +891,16 @@ def test_after_market_weekend_missing_status_remains_pending(
 
 
 @pytest.mark.parametrize(
-    ("day_offset", "last_status", "known_previous_scope", "expected_state"),
+    ("day_offset", "last_status", "scope_matches", "expected_state"),
     [
         (4, "skipped", True, "retained"),
         (4, "skipped", False, "degraded"),
-        (0, None, True, "degraded"),
+        (0, None, False, "degraded"),
         (4, "failed", True, "failed"),
     ],
 )
 def test_after_market_reads_formal_archive_across_scope_change(
-    monkeypatch, tmp_path, day_offset, last_status, known_previous_scope, expected_state,
+    monkeypatch, tmp_path, day_offset, last_status, scope_matches, expected_state,
 ):
     from types import SimpleNamespace
 
@@ -909,7 +909,7 @@ def test_after_market_reads_formal_archive_across_scope_change(
     from app.services import runtime_health
     from tests.data_foundation.test_market_archive import DAY, FINISHED, _status
 
-    products = ("jm", "im")
+    products = ("jm",) if scope_matches else ("jm", "im")
     status_path = tmp_path / "after-market-status.json"
     archive_root = tmp_path / "formal-archive"
     retain_archive_status(_status(), now=FINISHED, archive_root=archive_root, formal=True)
@@ -919,10 +919,6 @@ def test_after_market_reads_formal_archive_across_scope_change(
         lambda service: SimpleNamespace(root=str(tmp_path), enabled=True) if service == "after-market" else None,
     )
     monkeypatch.setattr(runtime_health, "load_operational_products", lambda: products)
-    monkeypatch.setattr(
-        "app.market_data.day_preparation.day_metadata_archive_scopes",
-        lambda: ((tmp_path, ("jm",)), (tmp_path, products)) if known_previous_scope else ((tmp_path, products),),
-    )
     monkeypatch.setattr("app.market_data.market_archive.formal_archive_root", lambda: archive_root)
     now = FINISHED + timedelta(days=day_offset)
     monkeypatch.setattr(runtime_health, "_expected_after_market_day", lambda *args, **kwargs: (DAY, day_offset == 0))
@@ -1098,6 +1094,37 @@ def test_after_market_current_run_age_is_fail_closed(
             "products": ["jm"],
         }
     )
+
+
+def test_current_archive_progress_is_visible_with_predecessor_status(monkeypatch, tmp_path):
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
+    from app.services import runtime_health
+
+    products = load_operational_products()
+    predecessor = predecessor_59_market_scope(products)
+    now = datetime(2026, 8, 24, 11, 0, tzinfo=UTC)
+    monkeypatch.setattr(runtime_health, "_expected_after_market_day", lambda *args, **kwargs: (now.date(), True))
+    path = tmp_path / "after-market-status.json"
+    path.write_text(json.dumps({
+        "schema_version": 3,
+        "current_run": {"scheduled_date": "2026-08-24", "started_at": "2026-08-24T10:05:00+00:00",
+                        "stage": "provider", "attempt": 1, "elapsed_seconds": 15,
+                        "updated_at": "2026-08-24T10:05:15+00:00",
+                        "stage_started_at": "2026-08-24T10:05:10+00:00", "counters": {},
+                        "stage_durations": {}, "products": list(products)},
+        "last_run": {"status": "passed", "trading_day": "2026-08-21", "attempts": 1,
+                     "products": list(predecessor), "started_at": "2026-08-21T10:05:00+00:00",
+                     "finished_at": "2026-08-21T10:09:00+00:00"},
+        "last_successful_trading_day": "2026-08-21",
+    }))
+    with _session_factory()() as session:
+        health = runtime_health._collect_current_after_market_health(
+            session, path, now=now, configured_enabled=True,
+        )
+    assert health["run_state"] == "running"
+    assert health["current_run"]["products"] == list(products)
+    assert health["last_successful_trading_day"] is None
 
 
 def test_after_market_valid_current_run_does_not_mask_invalid_last_run(
@@ -1481,6 +1508,9 @@ class FakeRedis:
     def get(self, key: str) -> object:
         return self.values.get(key)
 
+    def mget(self, *keys: str) -> list[object]:
+        return [self.values.get(key) for key in keys]
+
 
 def _completed_after_market_status(
     *,
@@ -1651,7 +1681,7 @@ def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, co
     from app.schemas.runtime import RuntimeReferenceWorkerHealth
     from app.services.runtime_health import _collect_reference_owner_health, _reference_owner_health
 
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     now = datetime(2026, 12, 7, 11, tzinfo=UTC)
     binding = SimpleNamespace(generation=132, enabled=True, root="/release", commit="a" * 40)
     identity = {"status": "matched", "loaded_pid": 123}
@@ -1719,7 +1749,7 @@ def test_paused_reference_serializes_as_disabled_without_receipt_progress(monkey
     from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
     from app.services.runtime_health import _reference_owner_health
 
-    monkeypatch.setattr("app.market_data.market_foundation_scope.formal_tick_requested", lambda: True)
+    monkeypatch.setattr("app.market_data.market_foundation_scope.formal_minute_requested", lambda: True)
     at = datetime(2026, 12, 4, 0, tzinfo=UTC)
     reference = _reference_owner_health(
         SimpleNamespace(generation=117),

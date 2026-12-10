@@ -10,7 +10,6 @@ defineProps<{
   dynamicRange?: DynamicRangeDisplay | null
   patternGeometry?: PatternGeometry | null
   bars: BarData[]
-  activeBar?: BarData | null
   mutation: MarketSeriesMutation
   loading: boolean
   error: string | null
@@ -34,7 +33,6 @@ const emit = defineEmits<{
 <template>
   <MarketKlineStage chart-profile="free" :subing-volume-tiers="true" :has-more-before="hasMoreBefore" :loading-before="loadingBefore" :history-error="historyError"
     :bars="bars"
-    :active-bar="activeBar"
     :dynamic-range="dynamicRange"
     :pattern-geometry="patternGeometry"
     :mutation="mutation"

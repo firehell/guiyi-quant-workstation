@@ -20,7 +20,7 @@ test('Home quote board opens daily Newow indicators without a strategy or recomp
     assert.ok(trigger)
     ;(trigger.props.onClick as () => void)()
     assert.deepEqual(pushes, [{ name: 'market-chart', query: {
-      view: 'newow', symbol: 'ag', series_kind: 'actual_dominant',
+      view: 'newow', symbol: 'ag', series_kind: 'actual_dominant', strategy: undefined,
       contract: undefined, frequency: '1d', focus_bar_end: undefined,
     } }])
   } finally {
@@ -119,6 +119,7 @@ async function loadPage(initialSector = '') {
   const transpiled = ts.transpileModule(compiled.content, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   }).outputText
+    .replace(/from ['"]@\/api\/detailPriceCache['"]/g, `from '${moduleUrl('export function invalidateWatchPrices() {}')}'`)
     .replace(/import ['"]@\/styles\/marketHome.css['"];?/g, '')
     .replace(/from ['"]@\/utils\/(newowBacktestReader|marketDisplay|marketHomeBoard)['"]/g,
       (_match, specifier: string) => `from '${new URL(`../src/utils/${specifier}.ts`, import.meta.url).href}'`)
@@ -134,7 +135,7 @@ async function loadPage(initialSector = '') {
     .replace(/from ['"]@\/utils\/marketHomeTypes['"]/g, `from '${new URL('../src/utils/marketHomeTypes.ts', import.meta.url).href}'`)
     .replace(/from ['"]@\/api\/(?:market|runtime)['"]/g, `from '${apiModule}'`)
     .replace(/from ['"]@\/api\/newowMessages['"]/g, `from '${new URL('../src/api/newowMessages.ts', import.meta.url).href}'`)
-    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),running:ref(false),status:ref(''),owners:ref([]),run(){},inspect(){},cancel(){},clearStatus(){}}}")}'`)
+    .replace(/from ['"]@\/composables\/useMarketHomeResearch['"]/g, `from '${moduleUrl("import {ref} from '" + vueUrl + "';export function useMarketHomeResearch(){return {reads:ref(new Map()),scanReads:ref(new Map()),running:ref(false),status:ref(''),owners:ref(new Map()),stale:ref(false),scanStale:ref(false),restore(){},run(){},invalidate(){},cancel(){},clearStatus(){}}}")}'`)
     .replace(/from ['"]@\/composables\/useMarketHome['"]/g, `from '${homeModule}'`)
     .replace(/from ['"]@\/composables\/useMarketHomeLive['"]/g, `from '${liveModule}'`)
     .replace(/from ['"]@\/utils\/marketHomePreferences['"]/g, `from '${preferencesModule}'`)

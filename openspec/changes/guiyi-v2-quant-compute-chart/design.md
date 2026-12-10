@@ -1,5 +1,7 @@
 # Quant Compute Core 与 Quant Chart 设计
 
+> 历史设计记录。盘中行情与泛指标现行输入参见[图表指标合同](../../specs/chart-indicator-system/spec.md)。已完成分钟可用于经验证的盘中展示，旧盘口和当前未完成 K 线预览已退役。
+
 ## 1. 设计原则
 
 1. **计算与显示分离。** Quant Core 输出指标数值、特征、状态和标记；Quant Chart 只负责把有明确来源的结果渲染成图层。

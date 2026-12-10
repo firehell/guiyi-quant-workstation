@@ -23,8 +23,8 @@ class LocalHomeHost(FormalHomeActivationHost):
         fixture = Host(tmp_path)
         self.directory = fixture.directory
         self.home = tmp_path / "home"
-        self.target_config = self.directory / "market-tick.env"
-        self.target_config.write_bytes(b"# guiyi-market-source: rqdata_tick\n")
+        self.target_config = self.directory / "market-minute.env"
+        self.target_config.write_bytes(b"# guiyi-market-source: rqdata_minute\n")
         api = fixture.old.services["api"]
         self.registry = BindingRegistry(1, {
             **fixture.old.services,
@@ -158,7 +158,7 @@ def test_durable_prepared_record_can_be_rolled_back(tmp_path):
     assert _read(journal)["phase"] == "rolled_back"
 
 
-def test_formal_tick_config_drift_is_rejected_before_install(tmp_path):
+def test_formal_minute_config_drift_is_rejected_before_install(tmp_path):
     host = LocalHomeHost(tmp_path)
     reviewed = plan(host)
     before = host.path(host.target).read_bytes()

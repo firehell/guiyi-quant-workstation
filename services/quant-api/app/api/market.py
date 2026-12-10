@@ -13,7 +13,7 @@ from anyio import CapacityLimiter, create_task_group, sleep, to_thread
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from app.api.conditional import conditional_json
-from app.api.market_live import _display_runtime
+from app.api.market_live import _display_runtime, require_market_product
 from app.market_data.newow.home_projection_composition import build_home_overview_projection as build_market_home_projection
 from sqlalchemy.orm import Session
 
@@ -50,7 +50,6 @@ from app.market_data.session_clock import SessionClockError
 from app.market_data.workstation_maintenance import read_contract_maintenance
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
-from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.schemas.market import (
     ContractSegmentOut,
     CoverageOut,
@@ -103,7 +102,7 @@ def market_home_overview(
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
 
 
-@router.get("/contract-hour-coverage")
+@router.get("/contract-hour-coverage", dependencies=[Depends(require_market_product)])
 def contract_hour_coverage(
     request: Request,
     trading_day: date,
@@ -132,7 +131,7 @@ def contract_hour_coverage(
         raise HTTPException(409, detail={"code": exc.code}) from None
 
 
-@router.get("/minute-session")
+@router.get("/minute-session", dependencies=[Depends(require_market_product)])
 def market_minute_session(
     request: Request,
     trading_day: date,
@@ -161,7 +160,7 @@ def market_minute_session(
     }
 
 
-@router.get("/bars/page", response_model=MarketBarsPageResponse)
+@router.get("/bars/page", response_model=MarketBarsPageResponse, dependencies=[Depends(require_market_product)])
 def canonical_market_bars_page(
     http_request: Request,
     series_kind: str = Query(...),
@@ -202,6 +201,7 @@ def canonical_market_bars_page(
         raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
     include_source_hash = (
         getattr(http_request.app.state, "formal_market_data", False)
+        or getattr(http_request.app.state, "market_foundation_reference_sessions", None) is not None
         or getattr(http_request.app.state, "develop_canonical_chart_readonly", False)
     )
     return MarketBarsPageResponse(
@@ -300,7 +300,7 @@ async def _run_chart_study(http_request: Request, calculate) -> MarketChartStudy
         _CHART_STUDY_GATE.release()
 
 
-@router.get("/indicators/chart-window", response_model=MarketChartStudyDisplayOut)
+@router.get("/indicators/chart-window", response_model=MarketChartStudyDisplayOut, dependencies=[Depends(require_market_product)])
 async def market_chart_window_studies(
     http_request: Request, series_kind: SeriesKind, symbol: str, frequency: BarFrequency,
     first: str, last: str, count: int = Query(ge=1, le=2000),
@@ -390,16 +390,16 @@ async def market_chart_window_studies(
     return await _run_chart_study(http_request, calculate)
 
 
-@router.get("/indicators/chart-tail", response_model=MarketChartStudyDisplayOut)
+@router.get("/indicators/chart-tail", response_model=MarketChartStudyDisplayOut, dependencies=[Depends(require_market_product)])
 async def market_chart_tail_studies(
     http_request: Request, series_kind: SeriesKind, symbol: str, frequency: BarFrequency,
     profile: MarketChartStudyProfile, canonical_end: str,
     source_revision: str = Query(pattern=r"^[0-9a-f]{64}$"),
     studies: str = Query(pattern=_CHART_STUDIES_PATTERN),
-    completed_through: str | None = None, include_preview: bool = False,
+    completed_through: str | None = None,
     contract: str | None = None, session: Session = Depends(get_db),
 ) -> MarketChartStudyDisplayOut:
-    """Read a verified completed Live prefix and an optional independent active point."""
+    """Read a verified completed Live prefix."""
     now = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
     try:
         requested = _chart_studies(studies, profile)
@@ -425,7 +425,7 @@ async def market_chart_tail_studies(
             check()
             response = project_chart_study_tail(
                 service, query, display, seed, canonical_end=end, revision=source_revision,
-                studies=requested, through=through, include_preview=include_preview, now=as_of, check_cancelled=check,
+                studies=requested, through=through, now=as_of, check_cancelled=check,
             )
         # If a Canonical publication raced the transient read, suppress the old
         # prefix rather than delivering a momentarily obsolete mixed result.
@@ -458,7 +458,7 @@ def market_dominants(request: Request, session: Session = Depends(get_db)) -> Re
     return conditional_json(request, value.model_dump(mode="json"))
 
 
-@router.get("/contract-directory", response_model=PhysicalContractDirectoryResponse)
+@router.get("/contract-directory", response_model=PhysicalContractDirectoryResponse, dependencies=[Depends(require_market_product)])
 def physical_contract_directory(
     request: Request,
     symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
@@ -476,7 +476,7 @@ def physical_contract_directory(
     return conditional_json(request, result.model_dump(mode="json"))
 
 
-@router.get("/data-system/contracts")
+@router.get("/data-system/contracts", dependencies=[Depends(require_market_product)])
 def data_system_contracts(
     symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
     before: Annotated[str | None, Query(pattern=r"^[A-Z0-9_]{1,64}$")] = None,
@@ -495,14 +495,13 @@ def data_system_contracts(
         raise HTTPException(409, detail={"code": exc.code}) from None
 
 
-@router.get("/data-system/calendar")
+@router.get("/data-system/calendar", dependencies=[Depends(require_market_product)])
 def data_system_calendar(
     symbol: Annotated[str, Query(pattern=r"^[a-z]{1,8}$")],
     trading_day: date,
     session: Session = Depends(get_db),
 ) -> dict:
     try:
-        assert_not_retired(symbol)
         with readonly_transaction(session, timeout_seconds=10):
             service = build_market_data_service(session)
             days = service.catalog.calendar_days(symbol, trading_day, trading_day, provider="rqdata")
@@ -526,7 +525,7 @@ def data_system_calendar(
                     "rank1": rank1,
                     "windows": [{"start": window.start, "end": window.end} for window in windows],
                     "session_issue": issue}
-    except (CatalogError, MarketDataError, ProductRetiredError) as exc:
+    except (CatalogError, MarketDataError) as exc:
         raise HTTPException(409, detail={"code": exc.code}) from None
 
 
@@ -535,7 +534,7 @@ _PhysicalCode = Annotated[str, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")]
 _TradingMonth = Annotated[str, Query(pattern=r"^(19[0-9]{2}|2[01][0-9]{2})-(0[1-9]|1[0-2])$")]
 
 
-@router.get("/data-system/coverage")
+@router.get("/data-system/coverage", dependencies=[Depends(require_market_product)])
 def data_system_coverage(
     request: Request, symbol: _ContractSymbol, contract: _PhysicalCode, month: _TradingMonth,
     catalog_only: bool = False,
@@ -553,7 +552,7 @@ def data_system_coverage(
         raise HTTPException(409, detail={"code": exc.code}) from None
 
 
-@router.get("/data-system/maintenance")
+@router.get("/data-system/maintenance", dependencies=[Depends(require_market_product)])
 def data_system_maintenance(
     request: Request, symbol: _ContractSymbol, contract: _PhysicalCode, month: _TradingMonth,
     session: Session = Depends(get_db),
@@ -561,11 +560,10 @@ def data_system_maintenance(
     if getattr(request.state, "candidate_preview_as_of", None) is not None:
         raise HTTPException(503, detail={"code": "MAINTENANCE_EVIDENCE_PREVIEW_UNAVAILABLE"})
     try:
-        assert_not_retired(symbol)
         with readonly_transaction(session, timeout_seconds=10):
             build_market_data_service(session).catalog.contract_fact(symbol, contract)
         return read_contract_maintenance(symbol, contract, date.fromisoformat(month + "-01"))
-    except (CatalogError, ProductRetiredError) as exc:
+    except CatalogError as exc:
         raise HTTPException(409, detail={"code": exc.code}) from None
     except (OSError, ValueError):
         raise HTTPException(503, detail={"code": "MAINTENANCE_EVIDENCE_UNAVAILABLE"}) from None
@@ -587,7 +585,7 @@ def market_product_directory(request: Request, session: Session = Depends(get_db
     response.headers["Cache-Control"] = "private, max-age=86400"
     return response
 
-@router.get("/research/product", response_model=ProductResearchResponse)
+@router.get("/research/product", response_model=ProductResearchResponse, dependencies=[Depends(require_market_product)])
 def product_research(
     symbol: str = Query(...),
     series_kind: str = Query(...),
@@ -652,7 +650,7 @@ def product_research(
     )
 
 
-@router.get('/indicators/dynamic-range')
+@router.get('/indicators/dynamic-range', dependencies=[Depends(require_market_product)])
 def dynamic_range_indicator(
     symbol: str, contract: str, frequency: str, start: str, end: str,
     session: Session = Depends(get_db),

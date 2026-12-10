@@ -118,9 +118,9 @@ Newow, HTDY and SuBing specialized kernels SHALL retain their existing formula i
 
 Quant Core SHALL support batch calculation and pure state-step calculation. The application Compute Runtime SHALL schedule Batch, post-Canonical Incremental and explicitly scoped Live consumers separately. Newow reference calculation SHALL be triggered only by successful post-close Canonical publication. Live calculation SHALL be limited to explicitly enabled consumers and required product/frequency/feature dependencies.
 
-#### Scenario: A Newow chart receives an intraday Tick
+#### Scenario: A completed intraday market Bar arrives
 
-- **WHEN** market quote or completed intraday observation advances
+- **WHEN** a completed intraday observation advances
 - **THEN** Newow reference computation is not triggered by that event
 - **AND** the chart may update only the permitted market display facts.
 

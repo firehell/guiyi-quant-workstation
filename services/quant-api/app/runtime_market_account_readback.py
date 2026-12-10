@@ -1,7 +1,7 @@
 """Independent read-only account watermarks for a Market source handoff."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -71,17 +71,27 @@ def _paper_observation(stream, day, product, row, *, generation_prefix):
     event = ObservationEnvelope.from_json(raw, stream_id=_text(identifier))
     indexed = stream.redis.hget(stream.identity_key(day), bar.source_identity)
     index = json.loads(indexed) if indexed else {}
-    # The original Paper decoder ignores the new field. Its persisted input
-    # refers to the exact envelope, so verify generation from that envelope.
+    # The pinned Paper decoder predates generation fields. Verify source from
+    # the retained original without changing its decoder or journal digest.
     generation = json.loads(raw).get("source_generation")
     mode_matches = (
         generation is None if generation_prefix is None else
         isinstance(generation, str)
-        and re.fullmatch(r"rqdata-tick:[0-9a-f]{32}:[1-9][0-9]*", generation) is not None
+        and re.fullmatch(r"rqdata-(?:tick|minute):[0-9a-f]{32}:[1-9][0-9]*", generation) is not None
         and generation.startswith(generation_prefix)
     )
+    if mode_matches and generation is not None:
+        is_minute = generation.startswith("rqdata-minute:")
+        mode_matches = (
+            (event.data.get("market_source") == "rqdata-minute-v1" if is_minute
+             else "market_source" not in event.data)
+            and event.raw_received_at is not None and event.confirmed_at is not None
+            and bar.bar_end <= event.source_observed_at <= event.raw_received_at <= event.confirmed_at
+            and timedelta(seconds=2) <= event.confirmed_at - bar.bar_end <= timedelta(seconds=30)
+        )
     if (
         not mode_matches
+        or event.stream_id != stream_id
         or event.trading_day != day or bar.trading_day != day
         or event.channel != f"live:bar:{product}:1m"
         or event.observation_id != bar.source_identity

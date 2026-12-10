@@ -1,5 +1,7 @@
 # 归一量化 V2 · 市场与数据底座
 
+> 历史方案。其 Tick 接入和切换要求已由[已完成 RQData 分钟合同](../../specs/market-series-query/spec.md#requirement-live-market-display-consumes-completed-rqdata-minutes)取代。原架构、数据和验收记录供审计引用。
+
 2026-11-26 · owner 已确认架构方向和隔离实施范围，生产切换另行交办。
 
 ## Why
@@ -27,6 +29,6 @@
 
 ## Impact and precedence
 
-基于 develop `9ad754251fb6c0912834f843ec348a756cad76eb`；现役依据为 [AGENTS](../../../AGENTS.md)、[STATUS](../../../STATUS.md)、[DATA_CENTER](../../../docs/DATA_CENTER.md)、[ARCHITECTURE](../../../docs/ARCHITECTURE.md) 和 [DECISIONS](../../../DECISIONS.md)。[上层 V2 change](../guiyi-v2-rearchitecture/proposal.md) 的盘后/独立模拟隔离目标不变；其旧 MDS→RQAlpha 研究数据耦合不作为本阶段目标。研究独立数据实现另行设计，现有试验与结果保留。
+基于 develop `9ad754251fb6c0912834f843ec348a756cad76eb`；现役依据为 [AGENTS](../../../AGENTS.md)、[STATUS](../../../STATUS.md)、[DATA_CENTER](../../../docs/DATA_CENTER.md)、[ARCHITECTURE](../../../docs/ARCHITECTURE.md) 和 [DECISIONS](../../../DECISIONS.md)。上层 V2 设计的盘后和独立模拟隔离目标保持有效。旧 MDS→RQAlpha 研究数据耦合不在本阶段范围。研究独立数据实现另行设计，现有试验与结果保留。
 
 当前 accepted `canonical-market-storage`、`data-foundation-metadata`、`historical-data-maintenance`、`market-series-query`、`product-retirement` 及现有 Alert/Reference/独立账户合同继续有效。此新增候选规格不直接修改 active 权威。选型完成后，按实际替换内容形成精确 MODIFIED/REMOVED delta（完整 requirement 与 scenarios），同步 AGENTS / DECISIONS / DATA_CENTER / ARCHITECTURE 及上层 V2 Market 条款，Review 后才实施正式切换；不得同时存在冲突的 active authority。生产数据、现役停写、发布 main/tag、Runtime 均另行明确授权。

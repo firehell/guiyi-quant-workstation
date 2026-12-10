@@ -155,8 +155,8 @@ def test_missing_formal_session_never_creates_subscription_or_registers(isolated
 def test_tick_preopening_requires_same_frozen_authority_and_bounded_window(isolated_redis):
     day = _bar(1).trading_day
     feed = build(isolated_redis, day, current_day=day)
-    feed._tick_source = True
-    feed._formal_tick_binding = 'test-binding'
+    feed._minute_source = True
+    feed._formal_minute_binding = 'test-binding'
     feed._trading_day = day
     feed._contracts = {'rb': 'RB2505', 'jm': 'JM2505'}
     feed.source_stream.initialize('live', day, cursor='0-0')
@@ -180,8 +180,8 @@ def test_tick_preopening_requires_same_frozen_authority_and_bounded_window(isola
 def test_tick_feed_keeps_existing_subscription_through_same_day_break(isolated_redis):
     day = _bar(1).trading_day
     feed = build(isolated_redis, day, current_day=day)
-    feed._tick_source = True
-    feed._formal_tick_binding = "test-binding"
+    feed._minute_source = True
+    feed._formal_minute_binding = "test-binding"
     feed._trading_day = day
     feed._contracts = {"rb": "RB2505", "jm": "JM2505"}
     feed._channels = {"bar_RB2505", "bar_JM2505"}
@@ -263,7 +263,9 @@ def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, 
     from datetime import UTC, date, datetime
     from app.market_data.live_market import LIVE_FINALIZATION_DELAY
     from app.market_data.market_feed import DurableLiveMarketService, StreamLiveProvider
-    from app.market_data.tick_feed import TickMarketDataProvider, TickPreviewStore
+    from app.market_data.live_market import RQDataLiveProvider
+    from tests.data_foundation.minute_feed_fixture import raw_minute
+    from types import SimpleNamespace
 
     old, new = date(2026, 12, 2), date(2026, 12, 3)
     start = datetime(2026, 12, 2, 13, tzinfo=UTC)  # 21:00 Beijing
@@ -290,9 +292,10 @@ def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, 
 
     class SocketFixture:
         active = False
+        _client = SimpleNamespace(market_source_generation="rqdata-minute:" + "a" * 32 + ":1")
 
         def subscribe(self, channels):
-            assert now < start and channels == ['tick_RB2705']
+            assert now < start and channels == ['bar_RB2705']
 
         def listen(self, *, handler):
             assert now < start
@@ -310,11 +313,10 @@ def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, 
     authority = dict(dominant_source=FakeDominants({('rb', new): 'RB2705'}),
                      phase_resolver=Phases(), coverage_sessions=lambda *_: (window,),
                      operational_products=('rb',), authoritative_dominants=True)
-    monkeypatch.setattr('app.market_data.market_feed.formal_tick_initial_day', lambda _: old)
+    monkeypatch.setattr('app.market_data.market_feed.formal_minute_initial_day', lambda _: old)
     feed = MarketFeedService(
-        source_stream=source, tick_source=True, formal_tick_binding='test-binding',
-        provider_factory=lambda: TickMarketDataProvider(socket, connection_identity=lambda: socket,
-            preview=TickPreviewStore(), clock=lambda: now),
+        source_stream=source, minute_source=True, formal_minute_binding='test-binding',
+        provider_factory=lambda: RQDataLiveProvider(socket, clock=lambda: now),
         store=FeedLiveStore(isolated_redis), closed_cleanup_evidence=cleanup,
         clock=lambda: now, **authority,
     )
@@ -331,7 +333,7 @@ def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, 
     assert socket.active is (case != "old_backlog")
     if case == "old_backlog":
         return
-    assert any(record.msg == 'TICK_PREOPEN_LISTENING' for record in caplog.records)
+    assert any(record.msg == 'MINUTE_PREOPEN_LISTENING' for record in caplog.records)
     assert not feed.quiescent(now)
     heartbeat = feed._store.feed_heartbeat()
     assert heartbeat['input_pending_count'] is None and heartbeat['closed_cleaned'] is None
@@ -349,23 +351,21 @@ def test_next_night_preopen_captures_the_first_completed_minute(isolated_redis, 
         assert RedisLiveStore(isolated_redis).subscriptions(new) is None
         return
 
-    # The zero cumulative Tick reaches the already running listener before the
-    # first in-session poll. Subsequent Ticks prove the first minute's volume.
-    for second, volume in ((0, 0), (2, 4), (60, 5)):
-        now = start + timedelta(seconds=second, milliseconds=100)
-        socket.handler({'action': 'feed', 'channel': 'tick_RB2705', 'order_book_id': 'RB2705',
-                        'datetime': start + timedelta(seconds=second), 'last': 100, 'volume': volume,
-                        'trading_date': 20261203})
-        with caplog.at_level('INFO'):
-            assert feed.poll(now) is None
+    # No partial or future endpoint can become an accepted source minute.
+    first_minute = start + timedelta(minutes=1)
+    now = start + timedelta(milliseconds=100)
+    assert feed.poll(now) is None
+    now = first_minute + timedelta(milliseconds=100)
+    socket.handler(raw_minute("RB2705", first_minute, new, price=100, volume=4))
+    assert feed.poll(now) is None
     assert source.registered_day('live') == new
     event, = source.read('live', new)
     assert event.source_generation
     assert datetime.fromisoformat(event.data['bar_end']) == start + timedelta(minutes=1)
-    assert any(record.msg == 'TICK_SESSION_FIRST_OBSERVATION' and record.diagnostic_fields['baseline'] == 'proved'
-               for record in caplog.records)
-    live = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_tick=True),
-        formal_tick_binding='test-binding', store=RedisLiveStore(isolated_redis),
+    assert event.raw_received_at == now
+    assert event.data['market_source'] == 'rqdata-minute-v1'
+    live = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_minute=True),
+        formal_minute_binding='test-binding', store=RedisLiveStore(isolated_redis),
         closed_cleanup_evidence=cleanup, **authority)
     first_minute = start + timedelta(minutes=1)
     assert live.poll(first_minute + LIVE_FINALIZATION_DELAY + timedelta(seconds=1)) is None

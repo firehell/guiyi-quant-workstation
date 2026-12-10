@@ -1,6 +1,4 @@
-from app.market_data.market_read_service import MarketDisplaySnapshot, MarketReadState
-from app.market_data.market_display_preview import MarketActivity, MarketPreview
-from app.market_data.market_data_service import DominantContractSegmentSummary
+from concurrent.futures import ThreadPoolExecutor
 from app.market_data.aggregation import SessionWindow
 from types import SimpleNamespace
 from dataclasses import replace
@@ -20,6 +18,8 @@ from app.api import market
 from app.compute_runtime import ComputeRuntime
 from app.market_data import chart_indicators
 from app.market_data.domain import CanonicalBar, MarketSeriesPageResult
+from app.market_data.market_data_service import DominantContractSegmentSummary
+from app.market_data.market_read_service import MarketDisplaySnapshot, MarketReadState
 from guiyi_quant.compute import REGISTRY
 
 
@@ -233,14 +233,14 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
         for index in range(30)
         for close in (Decimal(100 + index),)
     )
-    history, completed, preview_bar = bars[:28], bars[28], bars[29]
+    history, completed, middle = bars[:28], bars[28], bars[29]
     canonical_end = history[-1].bar_end
     now = completed.bar_end + timedelta(seconds=20)
     client.app.state.display_as_of = now
     page = MarketSeriesPageResult({}, history, (start, canonical_end), False, None, ())
     rank = DominantContractSegmentSummary("rb", contract, day, day)
     state = MarketReadState("rb", "contract", "1m", True, "TRADING", day, True, True, contract, canonical_end, {})
-    activity = MarketActivity(contract, "test-generation", preview_bar, now, now)
+    observed = (completed,)
 
     class Historical:
         def __init__(self, session):
@@ -266,7 +266,7 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
 
     class DisplayReader:
         def display_snapshot(self, _query, _end, _as_of):
-            return MarketDisplaySnapshot(state, "realtime", day, contract, (completed,), MarketPreview(activity=activity))
+            return MarketDisplaySnapshot(state, "realtime", day, contract, observed)
 
     monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
     monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
@@ -287,27 +287,40 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     assert bd["points"][-1]["values"]["value"] == pytest.approx((127 / 113.5 - 1) * 100)
 
     params = {**scope, "canonical_end": canonical_end.isoformat(), "source_revision": canonical["source_revision"],
-              "completed_through": completed.bar_end.isoformat(), "include_preview": True}
+              "completed_through": completed.bar_end.isoformat()}
     response = client.get(TAIL_PATH, params=params)
     assert response.status_code == 200, response.json()
     tail = response.json()
     live, = tail["segments"]
-    active = tail["preview"]["segment"]
-    assert live["segment_id"] == active["segment_id"] == segment["segment_id"]
+    assert live["segment_id"] == segment["segment_id"]
     assert live["bars"][0]["source"] == "completed_live"
-    assert active["bars"][0]["source"] == "active_preview"
     assert live["features"][-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(completed.high) * 1.002)
-    assert active["features"][-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(preview_bar.high) * 1.002)
+    assert client.get(TAIL_PATH, params=params).json() == tail
 
-    activity = replace(activity, bar=replace(preview_bar, high=preview_bar.high + 5))
-    changed = client.get(TAIL_PATH, params=params).json()
-    assert changed["segments"] == tail["segments"]
-    revised = changed["preview"]["segment"]["features"]
-    assert revised[-2]["points"][0]["values"]["rsi_marker_price"] == pytest.approx(float(activity.bar.high) * 1.002)
-    assert revised[-1] == active["features"][-1]
+    later = bars[30]
+    now = later.bar_end + timedelta(seconds=20)
+    client.app.state.display_as_of = now
+    params["completed_through"] = later.bar_end.isoformat()
+    observed = (completed, later)
+    gap = client.get(TAIL_PATH, params=params)
+    assert gap.status_code == 200, gap.json()
+    assert gap.json()["segments"] == tail["segments"]
+    assert gap.json()["tail_unavailable_reason"] == "MARKET_CHART_STUDY_LIVE_GAP"
+
+    observed = (later,)
+    opening_gap = client.get(TAIL_PATH, params=params).json()
+    assert opening_gap["tail_unavailable_reason"] == "MARKET_CHART_STUDY_LIVE_GAP"
+    assert opening_gap["segments"] == []
+
+    observed = (completed, middle, later)
+    recovered = client.get(TAIL_PATH, params=params).json()
+    assert recovered["tail_unavailable_reason"] is None
+    assert [bar["bar_end"] for bar in recovered["segments"][0]["bars"]] == [
+        bar.bar_end.isoformat().replace("+00:00", "Z") for bar in observed
+    ]
 
 
-def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview(client, monkeypatch, tmp_path):
+def test_classic_shape_history_and_completed_tail_preserve_confirmation(client, monkeypatch, tmp_path):
     step = timedelta(minutes=1)
     start = END - 120 * step
     day = start.date()
@@ -320,7 +333,7 @@ def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview
         CanonicalBar(start + i * step, day, close, close + 2, close - 2, close, Decimal(200-i), None, None)
         for i, close in enumerate(map(lambda value: Decimal(str(value)), prices))
     )
-    history, completed, preview_bar = bars[:54], bars[54:57], bars[57]
+    history, completed = bars[:54], bars[54:57]
     end = history[-1].bar_end
     now = completed[-1].bar_end + timedelta(seconds=10)
     client.app.state.display_as_of = now
@@ -349,8 +362,7 @@ def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview
 
     class DisplayReader:
         def display_snapshot(self, _query, _end, _as_of):
-            activity = MarketActivity(contract, "test", preview_bar, now, now)
-            return MarketDisplaySnapshot(state, "realtime", day, contract, completed, MarketPreview(activity=activity))
+            return MarketDisplaySnapshot(state, "realtime", day, contract, completed)
 
     monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
     monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(DisplayReader()))
@@ -364,11 +376,10 @@ def test_classic_shape_history_and_tail_preserve_confirmation_and_ignore_preview
     assert confirmed["source"] == "canonical"
     assert confirmed["available_at"] == confirmed["bar_end"]
     params = {**scope, "canonical_end": end.isoformat(), "source_revision": historical["source_revision"],
-              "completed_through": completed[-1].bar_end.isoformat(), "include_preview": True}
+              "completed_through": completed[-1].bar_end.isoformat()}
     response = client.get(TAIL_PATH, params=params)
     assert response.status_code == 200, response.json()
     live = response.json()
-    assert live["preview"] is None
     events = [event for event in live["patterns"]["events"] if event["pattern_id"] == confirmed["pattern_id"]]
     assert [event["state"] for event in events] == ["BREAKOUT", "RETEST"]
     assert {event["source"] for event in events} == {"completed_live"}

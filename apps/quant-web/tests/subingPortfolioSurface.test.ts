@@ -5,7 +5,8 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import { createRenderer, defineComponent, h, nextTick, ref } from 'vue'
 
-const products = ['jm','lc','rb','sa','fg','ma','ec','v','pr','ta','ur','sh','sc','cj','oi','i']
+const products = ['jm','lc','rb','sa','fg','ma','ec','v','ta','ur','sh','sc','cj','oi','i']
+const legacyProducts = [...products.slice(0,8), 'pr', ...products.slice(8)]
 const moduleUrl = (source: string) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 async function loadPage() {
   const vue = import.meta.resolve('vue')
@@ -26,6 +27,7 @@ async function loadPage() {
       './labels': new URL('../src/components/subing/labels.ts', import.meta.url).href,
     }),
     './labels': new URL('../src/components/subing/labels.ts', import.meta.url).href,
+    '@/utils/retiredProducts': new URL('../src/utils/retiredProducts.ts', import.meta.url).href,
   })
   return (await import(compile('pages/research/SubingDecisionPage.vue', {
     '@/components/subing/SubingPortfolioWorkbench.vue': portfolio,
@@ -44,7 +46,7 @@ function click(root: TestNode, title: string) {
   ;(button.props.onClick as () => void)()
 }
 
-test('mount and switching use only shared APIs, show all16 and preserve honest not-started values', async () => {
+test('mount and switching use only shared APIs, show 15 active products and preserve not-started values', async () => {
   const calls: string[] = [], original = globalThis.fetch
   globalThis.fetch = async input => {
     const url = String(input); calls.push(url)
@@ -55,8 +57,9 @@ test('mount and switching use only shared APIs, show all16 and preserve honest n
     app.mount(root); await flush()
     assert.deepEqual(calls, ['/api/v1/subing-portfolio/status'])
     const list = findNode(root, node => node.props['aria-label'] === '品种列表')!
-    assert.equal(list.children.filter(node => node.type === 'button').length, 16)
+    assert.equal(list.children.filter(node => node.type === 'button').length, 15)
     for (const code of products) assert.ok(textOf(list).includes(code.toUpperCase()))
+    assert.ok(!textOf(list).includes('瓶片'))
     const summary = findNode(root, node => node.props['aria-label'] === '共享账户摘要')!
     assert.ok(textOf(summary).includes('组合尚未启动'))
     assert.ok(!textOf(summary).includes('100,000')); assert.ok(textOf(summary).includes('—'))
@@ -85,10 +88,10 @@ test('shared equity, physical positions and historical cursor retain returned fa
   globalThis.fetch = async input => {
     const url = String(input); calls.push(url)
     const history = url.includes('/history')
-    return new Response(JSON.stringify({status:history?'HISTORICAL_RESULT':'RUNNING',run_id:history?'history-hash':'portfolio-run',auto_order:false,
+    return new Response(JSON.stringify({status:history?'HISTORICAL_RESULT':'SCOPE_HANDOFF_PENDING',run_id:history?'history-hash':'portfolio-run',auto_order:false,
       observed_at:'2026-11-19T02:00:00+00:00',day_net:'-23.5',
       account:{equity:'98765',margin:'15000',policy:{daily_loss_budget:'2000'}},
-      products:[{product:'jm',enabled:true,accounts:[{contract:'JM2701',status:'OPEN',summary:{open_quantity:1},open_layers:[{side:'SHORT',price:'1000'}],latest_decision:{demand:'HOLD'}}]}],
+      products:legacyProducts.map(product => ({product,enabled:history,accounts:product === 'jm' ? [{contract:'JM2701',status:'OPEN',summary:{open_quantity:1},open_layers:[{side:'SHORT',price:'1000'}],latest_decision:{demand:'HOLD'}}] : []})),
       ...(history?{index:0,length:2,window:['2026-10-01','2026-11-01']}:{}),
     }))
   }
@@ -98,9 +101,14 @@ test('shared equity, physical positions and historical cursor retain returned fa
     assert.ok(textOf(root).includes('98,765')); assert.ok(textOf(root).includes('15,000'))
     assert.ok(textOf(root).includes('JM2701')); assert.ok(textOf(root).includes('空头持仓'))
     assert.ok(textOf(root).includes('portfolio-run'))
+    assert.ok(textOf(root).includes('等待范围交接'))
+    assert.ok(textOf(root).includes('交接前账户身份'))
+    assert.ok(!textOf(root).includes('瓶片'))
     click(root,'历史回放'); await flush()
     assert.ok(textOf(root).includes('history-hash')); assert.ok(!textOf(root).includes('portfolio-run'))
     assert.ok(textOf(root).includes('当前回放时刻快照'))
+    assert.ok(textOf(root).includes('16 品种历史回放'))
+    assert.ok(textOf(root).includes('瓶片'))
     click(root,'下一步'); await flush()
     assert.equal(calls.at(-1),'/api/v1/subing-portfolio/history?index=1')
     assert.ok(calls.every(url=>url.startsWith('/api/v1/subing-portfolio/')))

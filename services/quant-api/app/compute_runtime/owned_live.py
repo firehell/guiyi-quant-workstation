@@ -11,17 +11,29 @@ if TYPE_CHECKING:
     from app.market_data.observation_stream import ObservationEnvelope
 
 
-def verify_tick_original(
+def verify_minute_original(
     original: "ObservationEnvelope", product: str, contract: str, frequency: str, day: date,
 ) -> datetime:
-    from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
+    from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY, MINUTE_SOURCE_POLICY
 
-    end = datetime.fromisoformat(original.data["bar_end"])
-    if (end.utcoffset() is None or original.channel != f"live:bar:{product}:{frequency}" or original.trading_day != day
-            or original.data["contract"] != contract
-            or original.data["trading_day"] != day.isoformat()
+    try:
+        end = datetime.fromisoformat(original.data["bar_end"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("COMPUTE_OWNED_LIVE_ORIGINAL_INVALID") from exc
+    if (end.utcoffset() is None
+            or fullmatch(r"[a-z]{1,8}", product) is None
+            or fullmatch(product.upper() + r"[0-9]{3,4}", contract) is None
+            or frequency not in ("1m", "5m", "15m", "30m", "60m")
+            or fullmatch(r"[0-9]+-[0-9]+", original.stream_id) is None
+            or original.channel != f"live:bar:{product}:{frequency}"
+            or original.trading_day != day
+            or original.data.get("contract") != contract
+            or original.data.get("trading_day") != day.isoformat()
             or original.observation_id != f"{day}:{contract}:{frequency}:{end.isoformat()}"
-            or original.source_generation is None or original.raw_received_at is None
+            or original.data.get("market_source") != MINUTE_SOURCE_POLICY
+            or not original.source_generation
+            or fullmatch(r"rqdata-minute:[0-9a-f]{32}:[1-9][0-9]*", original.source_generation) is None
+            or original.raw_received_at is None
             or not original.notification_eligible or original.confirmed_at is None
             or not end + LIVE_FINALIZATION_DELAY <= original.confirmed_at
             or not end <= original.source_observed_at <= original.raw_received_at <= original.confirmed_at
@@ -39,12 +51,15 @@ class OwnedLiveScope:
     trading_day: date
 
     def __post_init__(self) -> None:
+        from app.market_data.product_retirement import assert_not_retired
+
         allowed = {"htdy_simulation": ("60m",), "subing_simulation": ("30m", "60m")}
         if (self.frequency not in allowed.get(self.consumer, ())
                 or fullmatch(r"[a-z]{1,8}", self.product) is None
                 or fullmatch(self.product.upper() + r"[0-9]{3,4}", self.contract) is None
                 or type(self.trading_day) is not date):
             raise ValueError("COMPUTE_OWNED_LIVE_SCOPE_INVALID")
+        assert_not_retired(self.product)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,8 +77,7 @@ class OwnedLiveCommit:
         cls, scope: OwnedLiveScope, original: "ObservationEnvelope", *, previous_bar_end: datetime | None,
         input_digest: str | None = None,
     ) -> "OwnedLiveCommit":
-        end = verify_tick_original(original, scope.product, scope.contract, scope.frequency, scope.trading_day)
-        # verify_tick_original has proved the time exists.
+        end = verify_minute_original(original, scope.product, scope.contract, scope.frequency, scope.trading_day)
         assert original.confirmed_at is not None
         digest = sha256(original.to_json().encode()).hexdigest()
         return cls(scope, original.stream_id, end, original.confirmed_at, previous_bar_end,

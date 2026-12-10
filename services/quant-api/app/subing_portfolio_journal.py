@@ -26,6 +26,11 @@ KNOWLEDGE_POLICY = "strict_after_pending_and_current_facts_capture_v1"
 SCHEDULE_FIELDS = ("previous", "first_open", "day_end", "next_open")
 
 
+def require_active_scope(products):
+    if tuple(products) != EXPANDED_PORTFOLIO_PRODUCTS:
+        raise ValueError("PORTFOLIO_SCOPE_HANDOFF_PENDING")
+
+
 def source_hashes():
     core = ROOT / "packages/quant-core/guiyi_quant/subing_one_lot"
     journal = Path(__file__).resolve()
@@ -173,8 +178,10 @@ class PortfolioJournal:
         return PortfolioJournal.restore(store, run_id)
 
     @staticmethod
-    def restore(store, run_id):
+    def restore(store, run_id, *, active=False):
         row, events = store.load(run_id)
+        if active:
+            require_active_scope(row["identity"]["policy"].get("products", PORTFOLIO_PRODUCTS))
         journal = PortfolioJournal(store, run_id, row["identity"])
         for payload in events:
             journal.apply(payload)
@@ -307,6 +314,7 @@ class PortfolioJournal:
 
     def submit(self, day, at, observed_at, prepared, *, contexts=None):
         """Commit only after the whole minute is proven and applied in memory."""
+        require_active_scope(self.products)
         if self.failed:
             raise ValueError("PORTFOLIO_RESTORE_REQUIRED")
         if at.utcoffset() is None or observed_at.utcoffset() is None:

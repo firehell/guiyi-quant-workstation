@@ -23,7 +23,9 @@ from app.market_data.aggregation import expected_intraday_ends
 from app.market_data.catalog import MarketCatalog
 from app.market_data.storage import CanonicalMonthlyStore
 from app.market_data.market_data_service import MarketDataService
-from app.market_data.market_foundation_scope import require_bar_writer_namespace
+from app.market_data.market_foundation_scope import (
+    FormalMarketReadRedis, require_bar_writer_namespace,
+)
 from app.market_data.observation_stream import ObservationStream
 from app.private_settings import (
     load_private_readonly_settings,
@@ -248,7 +250,12 @@ def _read_account(reader):
 
 def read_current(home, day, now, *, consumer="all"):
     runtime = home / "Library/Application Support/GuiyiQuant"
-    settings, identity = load_private_readonly_settings(runtime / "project.env")
+    profile = runtime / "project.env"
+    raw = _private(profile)
+    settings, identity = load_private_readonly_settings(profile)
+    if sha256(raw).hexdigest() != identity["config_sha256"]:
+        raise CohortError("MARKET_HANDOFF_HOST_CHANGED")
+    formal = b"# guiyi-market-source: rqdata_minute" in raw.splitlines()
     values = read_only_dependency_environment(settings)
     bindings = read_bindings(home=home)
     if bindings is None:
@@ -264,7 +271,10 @@ def read_current(home, day, now, *, consumer="all"):
         ):
             if session.get_bind().url.database != "guiyi_quant":
                 raise CohortError("MARKET_HANDOFF_FORMAL_CATALOG_REQUIRED")
-            require_bar_writer_namespace(redis)
+            if formal:
+                redis = FormalMarketReadRedis(redis, session.get_bind().url, root)
+            else:
+                require_bar_writer_namespace(redis)
             source = ObservationStream(redis, kind="source")
             stream = ObservationStream(redis, kind="completed")
             instance = redis_instance(redis)
@@ -276,6 +286,7 @@ def read_current(home, day, now, *, consumer="all"):
                 reports["subing"] = _read_account(lambda: _paper(
                     home, runtime, _account_terminals(session, root, day, EXPANDED_PORTFOLIO_PRODUCTS, "1m", now),
                     day, values["REDIS_URL"], [instance, completed_tail],
+                    generation_prefix="rqdata-minute:" if formal else None,
                 ))
             if consumer in {"all", "tqkq"}:
                 reports["tqkq"] = _read_account(lambda: _tq(
@@ -286,7 +297,7 @@ def read_current(home, day, now, *, consumer="all"):
                 redis_instance(redis) != instance or source.registered_day("live") != day
                 or source.tail(day) != source_tail or stream.tail(day) != completed_tail
                 or read_bindings(home=home) != bindings
-                or sha256(_private(runtime / "project.env")).hexdigest() != identity["config_sha256"]
+                or _private(profile) != raw
             ):
                 raise CohortError("MARKET_HANDOFF_HOST_CHANGED")
     finally:

@@ -39,8 +39,6 @@ import {
   type TickMarkType,
   type Time,
   type UTCTimestamp,
-  type LineSeriesOptions,
-  type DeepPartial,
   type SingleValueData,
   type WhitespaceData,
 } from 'lightweight-charts'
@@ -56,7 +54,7 @@ import type {
   MainIndicatorId,
   SeriesKind,
 } from '@/types/market'
-import { isFreeChartStudy, marketStudyLayerStatus, type ChartStudyId, type EmaIndicatorId, type FreeChartStudy, type MarketChartStudyDisplay, type MarketChartStudyIssue, type MarketChartStudyPoint, type MarketChartStudyPreview } from '@/utils/marketChartStudies'
+import { marketStudyLayerStatus, type ChartStudyId, type EmaIndicatorId, type FreeChartStudy, type MarketChartStudyDisplay, type MarketChartStudyIssue, type MarketChartStudyPoint } from '@/utils/marketChartStudies'
 import { HTDY_WEB_OBSERVATION_METADATA } from '@/utils/mainIndicators'
 import { resolveChartTheme } from '@/styles/chartTheme'
 import {
@@ -108,7 +106,6 @@ const props = withDefaults(defineProps<{
   dynamicRange?: DynamicRangeDisplay | null
   patternGeometry?: PatternGeometry | null
   bars: BarData[]
-  activeBar?: BarData | null
   volumeScoring?: boolean
   subingVolumeTiers?: boolean
   loading?: boolean
@@ -119,7 +116,6 @@ const props = withDefaults(defineProps<{
   studyDisplay?: MarketChartStudyDisplay | null
   studyIssue?: MarketChartStudyIssue | null
   studyCompleted?: MarketChartStudyDisplay | null
-  studyPreview?: MarketChartStudyPreview | null
   studyTailIssue?: MarketChartStudyIssue | null
   talibMacd?: boolean
   freeStudies?: readonly FreeChartStudy[]
@@ -325,7 +321,6 @@ const releaseInspector = detailSession?.attachInspector(() => (host?.diagnostics
 let chart: IChartApi | null = null
 let candles: ISeriesApi<'Candlestick'> | null = null
 let sharedPriceWritten = false
-let activeCandle: ISeriesApi<'Candlestick'> | null = null
 let volume: ISeriesApi<'Histogram'> | null = null
 let volumeLayer: ChartLayer | null = null
 let macdHistogram: ISeriesApi<'Histogram'> | null = null
@@ -337,7 +332,6 @@ const emaLines: Partial<Record<EmaIndicatorId, ISeriesApi<'Line'>>> = {}
 let bollLines: Record<'upper' | 'middle' | 'lower', ISeriesApi<'Line'>> | null = null
 const bollPointCount = ref(0)
 const liveStudyPointCount = ref(0)
-const previewStudyPointCount = ref(0)
 const talibMacdPointCount = ref(0)
 let referenceStudy: ReturnType<typeof referenceIndicatorOverlay> = null
 let talibMacdLayers: { dif: ISeriesApi<'Line'>; dea: ISeriesApi<'Line'>; histogram: ISeriesApi<'Histogram'> } | null = null
@@ -348,12 +342,9 @@ const BD_COLORS = { positive: '#d94b53', negative: '#198b61' } as const
 let bdmaLines: Partial<Record<keyof typeof BDMA_COLORS, ISeriesApi<'Line'>>> = {}
 let bdmaMarkers: ISeriesMarkersPluginApi<Time> | null = null
 let bdHistogram: ISeriesApi<'Histogram'> | null = null
-let bdPreviewHistogram: ISeriesApi<'Histogram'> | null = null
-let bdmaPreviewMarkers: ISeriesMarkersPluginApi<Time> | null = null
 const bdPointCount = ref(0)
 const bdmaPointCount = ref(0)
 const bdmaMarkerCount = ref(0)
-const studyPreviewSeries = new Map<ChartStudyId, Map<string, ISeriesApi<'Line'>>>()
 type NativeStudyPoint = (SingleValueData<Time> & { color?: string }) | WhitespaceData<Time>
 const plottedStudyData = new WeakMap<object, NativeStudyPoint[]>()
 const publicPatternPrimitive = new NewowPublicPatternPrimitive(point => chartTime({ time: point.barEnd, trading_day: point.tradingDay } as BarData))
@@ -557,7 +548,6 @@ watch(() => [...props.visibleMainIndicators], (next, previous) => {
   else {
     const theme = resolveChartTheme(container.value ?? document.documentElement)
     renderStudyData(theme)
-    renderStudyPreview(theme)
     if (next.includes('range_detector') !== previous.includes('range_detector')) renderRangeDetector()
   }
   detailSession?.restoreInspectionCursor()
@@ -566,18 +556,15 @@ watch([() => props.studyDisplay, () => props.studyCompleted, () => props.studyIs
   renderStudyData(resolveChartTheme(container.value ?? document.documentElement))
   detailSession?.restoreInspectionCursor()
 })
-watch(() => props.studyPreview, () => renderStudyPreview(resolveChartTheme(container.value ?? document.documentElement)))
 watch(() => props.freeStudies, () => {
   const theme = resolveChartTheme(container.value ?? document.documentElement)
   renderStudyData(theme)
-  renderStudyPreview(theme)
   detailSession?.restoreInspectionCursor()
 })
 watch(() => props.talibMacd, () => {
   const theme = resolveChartTheme(container.value ?? document.documentElement)
   if (!props.talibMacd && !props.workstationPanes) renderThsMacd(theme)
   renderStudyData(theme)
-  renderStudyPreview(theme)
   if (props.talibMacd) removeThsMacd()
 })
 watch(() => props.dynamicRange, () => { renderDynamicRange(); detailSession?.restoreInspectionCursor() })
@@ -970,35 +957,6 @@ function onClick(param: MouseEventParams<Time>) {
   if (marker) emit('marker-select', marker)
 }
 
-function renderActiveCandle(): void {
-  if (!host) return
-  const active = props.activeBar
-  const tail = renderedBars.at(-1)
-  const leading = active && (!tail || compareChartTimes(chartTime(active), chartTime(tail)) > 0) ? active : null
-  const pending = leading ?? (sharedPriceWritten ? lastMatching(renderedBars, bar => bar.confirmed === false) : undefined)
-  if (!activeCandle && !leading && !pending) {
-    host.removeLayer('price-preview')
-    return
-  }
-  const written = host.renderLayer('price-preview', 'price_preview', 'main', 'candles', layer => {
-    if (leading && !activeCandle) {
-      const color = '#b47820'
-      activeCandle = layer.candles({
-        upColor: 'transparent', downColor: 'transparent',
-        borderUpColor: color, borderDownColor: color, wickUpColor: color, wickDownColor: color,
-        priceLineVisible: false, lastValueVisible: false,
-      })
-    }
-    activeCandle?.setData(leading ? [{
-      time: chartTime(leading), open: leading.open, high: leading.high, low: leading.low, close: leading.close,
-    }] : [])
-    layer.updateDiagnostics({ ...barProvenance(pending), status: pending ? 'ready' : 'hidden' })
-  })
-  if (!written) activeCandle = null
-}
-
-watch(() => props.activeBar, renderActiveCandle)
-
 function renderSavedReferenceLines(): void {
   if (!host) return
   const lines = sharedPriceWritten ? props.savedReferenceLines ?? [] : []
@@ -1062,10 +1020,12 @@ function renderAllSeries(): void {
       candles.applyOptions({ priceLineColor: latestBar.close >= latestBar.open ? palette.candleUp : palette.candleDown })
     }
     sharedPriceWritten = true
-    const confirmed = lastMatching(renderedBars, bar => bar.confirmed !== false)
-    const priceFact = retained ?? { ...barProvenance(confirmed), formulaVersion: null, cacheState: null, physicalContract: confirmed?.physicalContract }
+    const latest = renderedBars.at(-1)
+    const priceFact = retained ?? { ...barProvenance(latest), formulaVersion: null, cacheState: null, physicalContract: latest?.physicalContract }
+    const stage = latest?.marketSource
     price.updateDiagnostics({
-      ...priceFact, status: priceFact.dataCutoff ? 'ready' : props.loading ? 'loading' : 'missing_input', lastError: null,
+      ...priceFact, sourceStage: stage === 'canonical' || stage === 'completed_live' ? stage : null,
+      status: priceFact.dataCutoff ? 'ready' : props.loading ? 'loading' : 'missing_input', lastError: null,
     })
     detailSession?.recordBaseLayer('candles', priceFact)
   } catch {
@@ -1081,7 +1041,6 @@ function renderAllSeries(): void {
     })
   }
   if (sharedPriceWritten !== wasWritten) renderPublicPattern()
-  renderActiveCandle()
   const last = sharedPriceWritten ? renderedBars.at(-1) : undefined
   const retainedPrice = sharedPriceWritten ? retained : undefined
   if (container.value) {
@@ -1259,7 +1218,6 @@ function writeDerivedSeries(): void {
 
   referenceStudy = referenceIndicatorOverlay(renderedBars, props.referenceIndicators)
   renderStudyData(theme)
-  renderStudyPreview(theme)
   writeMarkersAndMacd(theme)
 }
 
@@ -1407,9 +1365,8 @@ function renderBdma(nativeBars: ReadonlyMap<string, BarData>): boolean {
   return written
 }
 
-function bdBarColor(value: number, preview = false) {
-  const color = value >= 0 ? BD_COLORS.positive : BD_COLORS.negative
-  return preview ? `${color}80` : color
+function bdBarColor(value: number) {
+  return value >= 0 ? BD_COLORS.positive : BD_COLORS.negative
 }
 
 const BD_HISTOGRAM_OPTIONS = {
@@ -1423,7 +1380,6 @@ function renderBd(nativeBars: ReadonlyMap<string, BarData>): boolean {
     const wasMounted = bdHistogram !== null
     host.removeAuxiliary(BD_PANE.auxiliary)
     bdHistogram = null
-    bdPreviewHistogram = null
     bdPointCount.value = 0
     bdLabelTop.value = null
     if (wasMounted) requestAnimationFrame(syncMacdLabelTop)
@@ -1520,89 +1476,6 @@ function renderTalibMacd(theme: ReturnType<typeof resolveChartTheme>, nativeBars
     talibMacdPointCount.value = 0
   }
   return written
-}
-
-function renderStudyPreview(theme: ReturnType<typeof resolveChartTheme>) {
-  if (!host) return
-  const preview = props.studyPreview
-  const latestBar = renderedBars.at(-1)
-  let count = 0
-  const colors = {
-    ema_10: { value: theme.ema10 }, ema_21: { value: theme.ema21 }, ema_60: { value: theme.ema60 },
-    boll: { upper: theme.ema60, middle: theme.ema10, lower: theme.ema60 },
-    macd: { dif: '#00bfcf', dea: '#d4b000', histogram: theme.volumeUp },
-    bdma: BDMA_COLORS,
-    bd: {},
-  }
-  for (const id of Object.keys(colors) as ChartStudyId[]) {
-    const layerId = `${id}-active-preview`
-    const selected = isFreeChartStudy(id) ? freeStudySelected(id) : id === 'macd' ? props.talibMacd : props.visibleMainIndicators.includes(id)
-    const point = preview?.data.points[id]?.[preview.bar.time]
-    if (!selected || !preview || !point
-      || (id === 'ema_21' && referenceStudy)
-      || (latestBar && compareChartTimes(chartTime(preview.bar), chartTime(latestBar)) <= 0)) {
-      host.removeLayer(layerId)
-      studyPreviewSeries.delete(id)
-      if (id === 'bdma') bdmaPreviewMarkers = null
-      if (id === 'bd') bdPreviewHistogram = null
-      continue
-    }
-    const pane = id === 'bd' ? BD_PANE : id === 'macd' ? AUXILIARY_PANE : 'main'
-    const written = host.renderLayer(layerId, id, pane, id === 'bd' ? 'histogram' : 'line', layer => {
-      const proof = preview.data.segmentsByTime[preview.bar.time]
-      const preceding = latestBar && studyFact(id, latestBar.time)
-      const precedingProof = latestBar && (props.studyCompleted?.segmentsByTime[latestBar.time] ?? props.studyDisplay?.segmentsByTime[latestBar.time])
-      const bridges = latestBar && preceding?.values && proof && precedingProof
-        && proof.segmentId === precedingProof.segmentId && proof.physicalContract === precedingProof.physicalContract
-      const outputs = studyPreviewSeries.get(id) ?? new Map<string, ISeriesApi<'Line'>>()
-      studyPreviewSeries.set(id, outputs)
-      if (id === 'bd') {
-        bdPreviewHistogram ??= layer.histogram(BD_HISTOGRAM_OPTIONS)
-        const value = point.values?.value
-        writeStudyPoints(bdPreviewHistogram, value === undefined ? [] : [{ time: chartTime(preview.bar), value, color: bdBarColor(value, true) }])
-      }
-      for (const [output, color] of Object.entries(colors[id])) {
-        const options: DeepPartial<LineSeriesOptions> = {
-          color, lineWidth: 1, lineStyle: 2, lastValueVisible: false, priceLineVisible: false,
-          pointMarkersVisible: true, pointMarkersRadius: 2, crosshairMarkerVisible: false,
-        }
-        let line = outputs.get(output)
-        if (!line && point.values?.[output] !== undefined) {
-          line = layer.line(options)
-          outputs.set(output, line)
-        }
-        if (!line) continue
-        line.applyOptions(options)
-        const value = point.values?.[output]
-        const previousValue = bridges ? preceding.values?.[output] : undefined
-        writeStudyPoints(line, value === undefined ? [] : [
-          ...(previousValue === undefined || !latestBar ? [] : [{ time: chartTime(latestBar), value: previousValue }]),
-          { time: chartTime(preview.bar), value },
-        ])
-      }
-      if (id === 'bdma') {
-        const anchor = outputs.get('upper')
-        const marks = rsiMarks(preview.bar, point.values)
-        if (anchor && marks.length && !bdmaPreviewMarkers) {
-          bdmaPreviewMarkers = layer.markers(anchor, undefined, () => { bdmaPreviewMarkers = null })
-        }
-        bdmaPreviewMarkers?.setMarkers(marks)
-      }
-      layer.updateDiagnostics({
-        sourceStage: 'active_preview', calculationAnchor: proof?.calculationAnchor ?? null,
-        frequency: props.period,
-        formulaVersion: preview.data.features[id]?.formulaVersion ?? null,
-        sourceIdentity: preview.generation, dataCutoff: preview.bar.time,
-        status: marketStudyLayerStatus(point), lastError: point.diagnostic,
-      })
-    })
-    if (!written) {
-      studyPreviewSeries.delete(id)
-      if (id === 'bdma') bdmaPreviewMarkers = null
-      if (id === 'bd') bdPreviewHistogram = null
-    } else if (point.status === 'READY') count++
-  }
-  previewStudyPointCount.value = count
 }
 
 function removeThsMacd() {
@@ -1946,7 +1819,6 @@ defineExpose({
     :style="workstationPanes ? { '--extra-pane-height': `${workstationExtraHeight + paneToolbarHeight}px` } : undefined"
     :data-boll-point-count="bollPointCount"
     :data-live-study-point-count="liveStudyPointCount"
-    :data-preview-study-point-count="previewStudyPointCount"
     :data-talib-macd-point-count="talibMacdPointCount"
     :data-bdma-point-count="bdmaPointCount"
     :data-bdma-marker-count="bdmaMarkerCount"

@@ -59,36 +59,40 @@ def test_market_data_service_uses_configured_canonical_root(
 
 
 @pytest.mark.parametrize("recovery_enabled", ["0", "1"])
-def test_formal_tick_build_does_not_initialize_provider(monkeypatch, tmp_path, recovery_enabled):
+def test_formal_minute_build_does_not_initialize_provider(monkeypatch, tmp_path, recovery_enabled):
     from app.market_data import composition, day_preparation, market_foundation_scope, rqdata_adapter
     from app.market_data.operational_universe import load_operational_products
 
     binding = "a" * 64
     calls = []
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     monkeypatch.setenv("GUIYI_OBSERVATION_STREAM_ENABLED", "1")
     monkeypatch.setenv("GUIYI_RUNTIME_HANDOVER_ENABLED", "1")
     monkeypatch.setenv("GUIYI_LIVE_RECOVERY_ENABLED", recovery_enabled)
     monkeypatch.setenv("GUIYI_CANONICAL_DATA_ROOT", str(tmp_path))
     monkeypatch.setattr(composition, "get_redis_connection", lambda: object())
-    monkeypatch.setattr(market_foundation_scope, "require_formal_tick_binding", lambda *_: binding)
+    monkeypatch.setattr(market_foundation_scope, "require_formal_minute_binding", lambda *_: binding)
     monkeypatch.setattr(day_preparation, "build_day_metadata_preparation", lambda *_, **kw: calls.append(kw))
     monkeypatch.setattr(
         rqdata_adapter, "RQDataClient",
-        lambda: pytest.fail("Formal Tick construction must not initialize RQData"),
+        lambda: pytest.fail("Formal minute construction must not initialize RQData"),
     )
     with _session() as session:
         live = composition.build_live_market_service(session)
-        feed = composition.build_market_feed_service(session, tick_dispatch=object())
-    assert live._formal_tick_binding == feed._formal_tick_binding == binding
+        feed = composition.build_market_feed_service(session)
+    assert live._formal_minute_binding == feed._formal_minute_binding == binding
     assert live._recovery_guard_enabled is (recovery_enabled == "1")
     assert feed._recovery_guard_enabled is False
     for call in calls:
-        assert call["state_path"].name == "market-day-metadata-preparation-tick-59.json"
+        from app.market_data.product_retirement import predecessor_59_market_scope
+
+        assert call["state_path"].name == "market-day-metadata-preparation-minute-51.json"
         assert call["products"] == load_operational_products()
-        path, prior_scope = call["previous_scopes"][-1]
-        assert path.name == "market-day-metadata-preparation-tick-57.json"
-        assert prior_scope == set(call["products"]) - {"ic", "im"}
+        prior = {path.name: scope for path, scope in call["previous_scopes"]}
+        expected = predecessor_59_market_scope(call["products"])
+        assert prior["market-day-metadata-preparation-tick-59.json"] == expected
+        assert prior["market-day-metadata-preparation-minute.json"] == expected
+        assert prior["market-day-metadata-preparation-tick-57.json"] == set(expected) - {"ic", "im"}
 
 
 def test_metadata_synchronizer_uses_existing_composition_boundary(

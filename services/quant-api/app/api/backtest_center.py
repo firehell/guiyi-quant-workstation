@@ -35,6 +35,7 @@ from app.backtest_center.contracts import (
 )
 from app.backtest_center.experiments import SELECTION_CUTOFF_LOCAL, SHANGHAI, evaluation_settlements
 from app.backtest_center.incremental import TIMELINE_VERSION
+from app.backtest_center.native_products import require_backtest_product
 from app.backtest_center.native_signal_bars import PUBLISHED_FREQUENCIES
 from app.backtest_center.replay import crosses_main_contracts
 from app.backtest_center.settlement import settlement_day
@@ -167,10 +168,14 @@ def templates(store: Store):
 
 
 @router.put("/templates/{template_id}", dependencies=Writes)
-def save_template(template_id: Key, body: TemplateRequest, store: Store):
-    if body.config.sample_type != "historical":
-        raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
-    return store.save_template(template_id, body.name, body.config)
+def save_template(template_id: Key, body: TemplateRequest, request: Request):
+    try:
+        require_backtest_product(body.config.product)
+        if body.config.sample_type != "historical":
+            raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
+        return get_store(request).save_template(template_id, body.name, body.config)
+    except BacktestError as exc:
+        raise _error(exc) from None
 
 
 @router.get("/runs")
@@ -193,6 +198,7 @@ def runs(
 def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
     try:
         if isinstance(body, SubmitRequest):
+            require_backtest_product(body.config.product)
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
             if body.config.product in {"ic", "im"}:
@@ -200,6 +206,7 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
             if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             return get_store(request).submit(body.request_key, body.config.model_dump(mode="json"))
+        require_backtest_product(body.selection.product)
         key = selection_key(body.selection, body.preflight_id)
         reader = getattr(request.app.state, "backtest_store", None)
         path = Settings.local().path
@@ -244,6 +251,8 @@ def rerun(run_id: Key, body: RetryRequest, store: Store):
 
 
 def _prepare_holdout(store: RunStore, run_id: str, body: HoldoutPreflightRequest):
+    if source_run := store.get(run_id):
+        require_backtest_product(source_run["config"]["product"])
     try:
         source = store.research_publication(run_id)
     except BacktestError as exc:
@@ -323,6 +332,7 @@ def extend(run_id: Key, body: ExtendRequest, store: Store):
         source = store.get(run_id)
         if source is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+        require_backtest_product(source["config"]["product"])
         if source["config"]["product"] in {"ic", "im"}:
             raise BacktestError("BACKTEST_ROLLOVER_EXTENSION_UNAVAILABLE")
         if body.end <= date.fromisoformat(source["config"]["end"]):
@@ -410,6 +420,7 @@ def latest_chart_run(request: Request, product: Annotated[str, Query(pattern=r"^
                      strategy_id: Key, signal_frequency: Frequency):
     latest, seen_paths = None, set()
     try:
+        require_backtest_product(product)
         for source in ("local", "published"):
             store = _chart_store(request, source)
             if store is None or store.path in seen_paths:
@@ -420,6 +431,8 @@ def latest_chart_run(request: Request, product: Annotated[str, Query(pattern=r"^
                 datetime.fromisoformat(result["completed_at"]), result["run_id"],
             ) > (datetime.fromisoformat(latest["completed_at"]), latest["run_id"])):
                 latest = {**result, "source": source}
+    except BacktestError as exc:
+        raise _error(exc) from None
     except (OSError, sqlite3.Error):
         raise HTTPException(503, detail={"code": "BACKTEST_STORE_UNAVAILABLE"}) from None
     return {"result": latest}

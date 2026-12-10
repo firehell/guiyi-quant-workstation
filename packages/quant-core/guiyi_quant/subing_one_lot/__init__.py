@@ -6,11 +6,11 @@ module, an existing model run, or the meaning of historical profiles.
 
 from copy import deepcopy
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal as D
 from types import MappingProxyType
 
-from guiyi_quant.trading_universe import TRADING_PRODUCTS
+from guiyi_quant.trading_universe import LEGACY_TRADING_PRODUCTS, TRADING_PRODUCTS
 from guiyi_quant.indicators.subing_conditions import EntryWindow, observe_entry
 from guiyi_quant.subing_decision import (
     REGIME_PROFILE,
@@ -19,7 +19,6 @@ from guiyi_quant.subing_decision import (
     _wire,
     candidate_side,
     directional_frame,
-    direction_sign,
 )
 from guiyi_quant.subing_demand_account_candidate import build_engine as build_base
 
@@ -40,7 +39,7 @@ POLICY = MappingProxyType(
 
 PORTFOLIO_PRODUCTS = tuple("jm lc rb sa fg ma ec v pr ta ur sh sc cj".split())
 
-# The 14-product identity remains decodeable only for historical research.
+LEGACY_EXPANDED_PORTFOLIO_PRODUCTS = LEGACY_TRADING_PRODUCTS
 EXPANDED_PORTFOLIO_PRODUCTS = TRADING_PRODUCTS
 PORTFOLIO_POLICY = MappingProxyType({
     **POLICY,
@@ -54,8 +53,10 @@ PORTFOLIO_POLICY = MappingProxyType({
 def portfolio_policy(products):
     if products == PORTFOLIO_PRODUCTS:
         return dict(PORTFOLIO_POLICY)
-    if products == EXPANDED_PORTFOLIO_PRODUCTS:
+    if products == LEGACY_EXPANDED_PORTFOLIO_PRODUCTS:
         return {**PORTFOLIO_POLICY, "version": "subing_portfolio_one_lot_v2", "products": list(products)}
+    if products == EXPANDED_PORTFOLIO_PRODUCTS:
+        return {**PORTFOLIO_POLICY, "version": "subing_portfolio_one_lot_v3", "products": list(products)}
     raise ValueError("PORTFOLIO_SCOPE_INVALID")
 
 
@@ -85,7 +86,7 @@ def planned_loss(entry, stop, side, facts, slippage_ticks):
 
 def build_engine(
     executions, schedule, *, structures, execution_model="theoretical_open", portfolio=False,
-    portfolio_products=PORTFOLIO_PRODUCTS,
+    portfolio_products=EXPANDED_PORTFOLIO_PRODUCTS,
 ):
     policy = portfolio_policy(portfolio_products) if portfolio else POLICY
     version = policy["version"]

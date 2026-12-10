@@ -39,10 +39,11 @@ import { buildMarketDetailHeaderModel } from '@/utils/marketDetailViewModel'
 import type { MarketDetailIdentity } from '@/types/marketDetail'
 import { MARKET_FREQUENCIES, type BarData, type KlineBarWindow } from '@/types/market'
 import { productSectorLabel } from '@/utils/productDirectory'
+import ArchivedTradeLocation from '@/components/market/detail/ArchivedTradeLocation.vue'
 import { normalizeProductOptions, type ProductOption } from '@/utils/productSearch'
 import { defaultMarketDetailPreferences, loadMarketDetailPreferences, replaceFreeDetailPreferences,
   saveMarketDetailPreferences, type FreeDetailPreferences } from '@/utils/marketDetailPreferences'
-import { activeMarketDetailRoute, serializeActiveMarketDetailIdentity } from '@/utils/marketDetailRoute'
+import { activeMarketDetailRoute, retiredTradeArchiveIdentity, serializeActiveMarketDetailIdentity } from '@/utils/marketDetailRoute'
 import { NEWOW_PRODUCT_FREQUENCIES } from '@/types/newowProduct'
 import '@/styles/marketDetailUnified.css'
 
@@ -63,6 +64,7 @@ function toggleFavorite(symbol: string) {
 
 const controller = useMarketDetailController({ routeQuery: () => ({ ...route.query }) })
 const routeResult = computed(() => activeMarketDetailRoute({ ...route.query }))
+const retiredTradeReceipt = computed(() => retiredTradeArchiveIdentity(route.query))
 const explicitIdentity = computed(() => routeResult.value.kind === 'valid' ? routeResult.value.identity : null)
 const isNewowView = computed(() => explicitIdentity.value?.view === 'newow')
 const historyMode = computed(() => isNewowView.value && explicitIdentity.value?.newowSource === 'canonical-recompute')
@@ -136,7 +138,6 @@ const chartStudyContext = computed(() => {
         talibMacd: talibMacd ? current.filter(value => value !== 'free') : [...current, 'free'] }
       saveMarketDetailPreferences(preferences.value)
     },
-    active: profile === 'free' ? controller.studyActivity : ref(null),
     allowCompleted: profile === 'free' ? controller.studyCompletedAvailable : ref(false),
     revision: pinnedChart.value ? computed(() => indicators.snapshot.value?.revision ?? null) : controller.studyRevision,
     revisionPending: pinnedChart.value ? indicators.loading : controller.studyRevisionPending,
@@ -338,13 +339,14 @@ onUnmounted(() => chartSession.dispose())
     </MarketNavigation>
     <template v-if="routeResult.kind === 'invalid'">
       <MarketDetailUnavailable
-        title="详情页地址无效"
-        message="当前地址与统一详情页身份合同不一致，已拒绝静默修正。"
+        :title="routeResult.code === 'PRODUCT_RETIRED' ? '品种已退役' : '详情页地址无效'"
+        :message="routeResult.code === 'PRODUCT_RETIRED' ? '该品种已退出当前市场范围。' : '当前地址与统一详情页身份合同不一致，已拒绝静默修正。'"
         :can-recover="routeResult.recovery !== null"
         :can-return-market="true"
         @recover="recover"
         @return-market="goBack"
       />
+      <ArchivedTradeLocation v-if="retiredTradeReceipt" :query="route.query" :identity="retiredTradeReceipt" receipt-only />
     </template>
 
     <template v-else-if="routeResult.kind === 'valid'">
@@ -404,7 +406,7 @@ onUnmounted(() => chartSession.dispose())
         :identity="routeResult.identity" :session="chartSession" :products="productOptions" :status="productSelectorStatus"
         :preferences="{ chart: preferences, workstation: workstationLayers }"
         :free-studies="preferences.free.studies" :newow-evidence="sourceEvidence"
-        :bars="!isNewowView && controller.studyActivity.value?.bar ? [...chartBars, controller.studyActivity.value.bar] : chartBars"
+        :bars="chartBars"
         @single="singleChartVisible = $event" @select="selectProduct" @period="changeFrequency" @toggle-free-study="toggleFreeStudy">
         <template #periods="{ quad }">
           <DetailChartToolbar :identity="routeResult.identity" :disabled="quad" :show-reference-prices="false" @select="changeFrequency" />
@@ -480,8 +482,6 @@ onUnmounted(() => chartSession.dispose())
             :identity="routeResult.identity"
             :header="header"
             :bars="controller.bars.value"
-            :active-bar="routeResult.identity.focusBarEnd ? null : controller.activeBar.value"
-            :quote="routeResult.identity.focusBarEnd ? null : controller.quote.value"
             :mutation="controller.mutation.value"
             :loading="controller.state.value.loading"
             :error="controller.state.value.error"

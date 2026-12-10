@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from datetime import date, datetime, timedelta
 
-from .native_products import physical_contract
+from .native_products import registered_physical_contract
 from .incremental import TIMELINE_VERSION
 from .rollover_identity import product_policy
 
@@ -34,7 +34,7 @@ def physical_scope(config: dict, snapshot: dict) -> tuple[str, ...] | None:
     previous_end, previous_contract = "", None
     for segment in segments:
         contract, start, end = (segment[key] for key in ("contract", "start", "end"))
-        if (not isinstance(contract, str) or not physical_contract(product, contract)
+        if (not isinstance(contract, str) or not registered_physical_contract(product, contract)
                 or contract == previous_contract or not config["start"] <= start <= end <= config["end"]
                 or any(date.fromisoformat(day).isoformat() != day for day in (start, end))
                 or start <= previous_end):

@@ -409,6 +409,7 @@ class HistoricalReferenceQuery:
         cutoff: datetime | None = None, limit: int = 50,
         snapshot_token: str | None = None, cursor: str | None = None,
         entry_since_only: bool = False,
+        expected_product: str | None = None,
         _complete_budget: int | None = None,
     ) -> dict[str, object]:
         self._window(since, through, cutoff)
@@ -419,6 +420,10 @@ class HistoricalReferenceQuery:
             raise QueryConflict("QUERY_INVALID")
         with self._factory() as session, readonly_transaction(session, timeout_seconds=30):
             row = self._resolve(session, stream_id)
+            if expected_product is not None and (
+                row.product != expected_product or row.recording_mode != "historical_replay"
+            ):
+                raise QueryConflict("REFERENCE_TRADE_ENDPOINT_UNAVAILABLE")
             snapshot, token, digest = self._snapshot(
                 session, row, since=since, through=through, cutoff=cutoff,
                 encoded=snapshot_token,

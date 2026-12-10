@@ -159,6 +159,12 @@ class Journal:
             self.db.execute("SELECT native_id,order_id FROM claims WHERE kind='SUBMIT'")
         )
 
+    def has_account_history(self):
+        return bool(self.db.execute(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE kind=?) OR EXISTS(SELECT 1 FROM claims)",
+            ("baseline",),
+        ).fetchone()[0])
+
     def event(self, kind, payload, at, *, identity=None):
         raw = wire(payload)
         key = identity or kind + ":" + digest(payload)

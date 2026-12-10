@@ -12,7 +12,7 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" \
   shift
   umask 077
   if [[ "$#" -eq 1 ]]; then
-   exec "$PWD/services/quant-api/.venv/bin/python" -m app.subing_portfolio_worker --start 16 --refresh-facts --restart-from-proof "$1"
+   exec "$PWD/services/quant-api/.venv/bin/python" -m app.subing_portfolio_worker --start 15 --refresh-facts --restart-from-proof "$1"
   fi
-  exec "$PWD/services/quant-api/.venv/bin/python" -m app.subing_portfolio_worker --start 16 --refresh-facts
+  exec "$PWD/services/quant-api/.venv/bin/python" -m app.subing_portfolio_worker --start 15 --refresh-facts
  ' bash "$paper_root" "$@"

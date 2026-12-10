@@ -11,6 +11,7 @@ import {
   type StrategyDefinition, type StrategyDetail, type StrategyDomain, type StrategyProjection, type VersionReference,
 } from '@/api/strategyCenter'
 import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const domains = [
   { id: 'newow', label: '牛哇', result: '历史回测' },
@@ -102,7 +103,7 @@ const frequency = computed(() => {
   if (typeof requested === 'string' && frequencies.value.includes(requested)) return requested
   return frequencies.value.includes('1d') ? '1d' : frequencies.value[0] ?? ''
 })
-const products = computed(() => detail.value?.capability?.[frequency.value] ?? [])
+const products = computed(() => (detail.value?.capability?.[frequency.value] ?? []).filter(symbol => !isRetiredProduct(symbol)))
 const product = computed(() => {
   const requested = route.query.product
   if (typeof requested === 'string' && products.value.includes(requested)) return requested

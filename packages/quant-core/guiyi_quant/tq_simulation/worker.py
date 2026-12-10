@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from datetime import datetime, UTC, timedelta
+from types import SimpleNamespace
 import contextlib
 import json
 import logging
@@ -20,12 +21,13 @@ from .runtime import (
 )
 from .credentials import CredentialStore
 from .gateway import Gateway
-from .controller import Controller, TERMINAL
+from .controller import Controller, SCOPE_HANDOFF_PENDING, TERMINAL, scope_handoff_pending
 from .market import Market, QuoteStale, bind_symbol, execution_input
-from .monitor import projection, blank
+from .monitor import projection
 from .maintenance import MaintenanceDisconnect, require_settled, resume_after
 from ..htdy_account_execution import codec, model as m
 from ..htdy_account_execution.scheduling import execution_candidates
+from ..htdy_account_execution.store import LocalStore
 
 
 _ACCOUNT_DISPATCH_HEADROOM = timedelta(seconds=1)
@@ -128,7 +130,7 @@ def preflight_ready(controller, snapshot, issues, mappings, products, now):
     if issues or set(mappings) != set(products):
         return False
     if controller.store is None:
-        return not snapshot["positions"] and not any(
+        return not controller.journal.has_account_history() and not snapshot["positions"] and not any(
             o["state"] not in TERMINAL for o in snapshot["orders"]
         )
     state = controller.store.current()
@@ -248,9 +250,6 @@ def run(config_path, *, inspect=False):
     config = read_private(config_path, limit=8192)
     root = verify_config(config)
     verify_launcher(root)
-    credentials = CredentialStore().load()
-    if credentials.account_id != config["account_id"]:
-        raise ValueError("TQ_CREDENTIAL_ACCOUNT_MISMATCH")
     base = private_folder(directory())
     accounts = private_folder(base / "accounts")
     folder = private_folder(accounts / config["account_id"])
@@ -282,12 +281,46 @@ def run(config_path, *, inspect=False):
         maintenance_until = None
         maintenance_days = set()
         try:
+            from ..trading_universe import TRADING_PRODUCTS
+
+            products = tuple(p.upper() for p in TRADING_PRODUCTS)
+            account_path = folder / "account.sqlite"
+            if account_path.exists() or account_path.is_symlink():
+                retained = LocalStore.inspect_tip(account_path)
+                if retained.account_id != config["account_id"]:
+                    raise ValueError("TQ_ACCOUNT_IDENTITY_MISMATCH")
+                if scope_handoff_pending(retained, products):
+                    now = datetime.now(UTC)
+                    report = {
+                        "status": "READ_ONLY_BLOCKED", "code": SCOPE_HANDOFF_PENDING,
+                        "ready_for_start": False, "scope_position_count": len(retained.positions),
+                    }
+                    if inspect:
+                        write_private(preflight_path, {
+                            **report, "config": config, "at": now.isoformat(), "journal_fingerprint": None,
+                        })
+                        print(json.dumps(report), flush=True)
+                    else:
+                        view = SimpleNamespace(account_id=retained.account_id,
+                                               store=SimpleNamespace(current=lambda: retained))
+                        payload = projection(view, None, now, mode="observe", opening=False, code=SCOPE_HANDOFF_PENDING)
+                        payload.update(pid=os.getpid(), runtime_root=str(root),
+                                       runtime_commit=config["commit"], runtime_tag=config["tag"])
+                        write_private(monitor_path, payload)
+                    return 1
+            credentials = CredentialStore().load()
+            if credentials.account_id != config["account_id"]:
+                raise ValueError("TQ_CREDENTIAL_ACCOUNT_MISMATCH")
             helper_environment = dict(os.environ)
             market = Market(root, root / "services/quant-api/.venv/bin/python", helper_environment)
+            if market.products != products:
+                raise ValueError("TQ_MARKET_SCOPE_MISMATCH")
             controller = Controller(
                 folder, config["account_id"], market.products, None,
                 verified_fingerprint=None if inspect else preflight_fingerprint(preflight_path, config),
             )
+            if controller.store is None and controller.journal.has_account_history():
+                raise ValueError("TQ_ACCOUNT_JOURNAL_MISSING")
             with (
                 open(os.devnull, "w") as sink,
                 contextlib.redirect_stdout(sink),

@@ -1,4 +1,4 @@
-"""Start the published Market and Compute services at a fresh Tick boundary."""
+"""Start the published Market and Compute services at a fresh completed-minute boundary."""
 from __future__ import annotations
 
 import argparse
@@ -25,7 +25,7 @@ from app.market_data.live_market import RedisLiveStore
 from app.market_data.live_recovery_guard import after_market_recovery_guard
 from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
-    formal_tick_fingerprint, formal_tick_initial_day, require_formal_tick_binding,
+    formal_minute_fingerprint, formal_minute_initial_day, require_formal_minute_binding,
 )
 from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
@@ -43,7 +43,7 @@ from app.runtime_contracts import REQUIRED_SERVICES
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service, safe_directory
-from app.runtime_market_cohort_host import MarketCohortHost, _TICK_MARKER, _candidate_market_component, _private_configuration, _redis
+from app.runtime_market_cohort_host import MarketCohortHost, _MINUTE_MARKER, _candidate_market_component, _private_configuration, _redis
 from app.runtime_market_source_handover import (
     read_first_completed_minutes, read_staged_observations, redis_instance, stage_new_observations,
 )
@@ -306,7 +306,7 @@ class MarketDirectStartHost(MarketCohortHost):
 
     def settings(self):
         raw, settings = _private_configuration(self.target_config)
-        require(raw.splitlines().count(_TICK_MARKER) == 1, "MARKET_DIRECT_START_CONFIG_INVALID")
+        require(raw.splitlines().count(_MINUTE_MARKER) == 1, "MARKET_DIRECT_START_CONFIG_INVALID")
         if os.path.lexists(self.project_config):
             _, existing = _private_configuration(self.project_config)
             require(self._storage(settings) == self._storage(existing)
@@ -388,7 +388,7 @@ class MarketDirectStartHost(MarketCohortHost):
     def empty_target(self, settings):
         database, canonical = self._storage(settings)
         with _redis(settings["REDIS_URL"]) as client:
-            formal_tick_fingerprint(client, database, canonical)
+            formal_minute_fingerprint(client, database, canonical)
             require(not client.info("keyspace") and len(client.client_list()) == 1,
                     "MARKET_DIRECT_START_TARGET_NOT_EMPTY")
             return redis_instance(client)
@@ -429,8 +429,8 @@ class MarketDirectStartHost(MarketCohortHost):
                 require(not bound, "MARKET_DIRECT_START_BASELINE_MISSING")
                 return "empty"
             if bound:
-                require_formal_tick_binding(client, args["database"], args["canonical"])
-                require(formal_tick_initial_day(client) == args["day"], "MARKET_DIRECT_START_TARGET_DAY_DRIFT")
+                require_formal_minute_binding(client, args["database"], args["canonical"])
+                require(formal_minute_initial_day(client) == args["day"], "MARKET_DIRECT_START_TARGET_DAY_DRIFT")
                 return "bound"
             read_staged_observations(client, **args)
             return "staged"
@@ -874,7 +874,7 @@ class MarketDirectStartHost(MarketCohortHost):
         names = ("api", "web", "reference-worker", "live") + (("market-feed",) if feed else ())
         with _redis(settings["REDIS_URL"]) as client:
             require(redis_instance(client) == args["expected_instance"], "MARKET_DIRECT_START_TARGET_DRIFT")
-            require_formal_tick_binding(client, args["database"], args["canonical"])
+            require_formal_minute_binding(client, args["database"], args["canonical"])
             stream = ObservationStream(client, kind="source")
             require(stream.registered_day("live") == day
                     and RedisLiveStore(client).subscriptions(day) == args["subscriptions"],
@@ -930,10 +930,6 @@ def main(argv=None):
     plan_parser.add_argument("--trading-day", required=True, type=date.fromisoformat)
     mode = plan_parser.add_mutually_exclusive_group()
     mode.add_argument("--active-session", action="store_true")
-    mode.add_argument("--preserve-tick-journal", action="store_true")
-    mode.add_argument("--retire-rs-in-quiet-window", action="store_true")
-    mode.add_argument("--admit-ic-im", action="store_true")
-    mode.add_argument("--admit-ic-im-in-quiet-window", action="store_true")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -946,43 +942,14 @@ def main(argv=None):
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
         if args.mode == "plan":
-            if args.preserve_tick_journal:
-                from app.runtime_market_scope_cutover import JournalPreservingMarketStartHost
-
-                host = JournalPreservingMarketStartHost()
-            if args.retire_rs_in_quiet_window:
-                from app.runtime_market_scope_cutover import QuietWindowMarketStartHost
-
-                host = QuietWindowMarketStartHost()
-            if args.admit_ic_im:
-                from app.runtime_market_scope_cutover import IndexAdmissionMarketStartHost
-
-                host = IndexAdmissionMarketStartHost()
-            if args.admit_ic_im_in_quiet_window:
-                from app.runtime_market_scope_cutover import QuietWindowIndexAdmissionHost
-
-                host = QuietWindowIndexAdmissionHost()
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
             _, plan = _resolution_source(args.plan)
             _validate_plan(plan)
-            retained = plan["authority"].get("retained_tick")
-            if retained is not None:
-                from app.runtime_market_scope_cutover import (
-                    IndexAdmissionMarketStartHost, QuietWindowIndexAdmissionHost,
-                    JournalPreservingMarketStartHost, QuietWindowMarketStartHost,
-                )
-
-                if plan["authority"].get("scope_change") == INDEX_ADMISSION:
-                    host = (QuietWindowIndexAdmissionHost if retained.get("quiet_window")
-                            else IndexAdmissionMarketStartHost)(retained)
-                else:
-                    host = QuietWindowMarketStartHost(retained) if retained.get("quiet_window") else JournalPreservingMarketStartHost(retained)
+            require("retained_tick" not in plan["authority"], "TICK_MARKET_SOURCE_RETIRED")
             if args.mode == "read":
                 result = read_market_direct_start(host, plan)
-                if retained is not None and result["phase"] == "switched":
-                    result.update(host.verify_scope_api(plan))
             elif args.mode == "cancel-uncommitted":
                 result = cancel_uncommitted_market_direct_start(host, plan)
             else:

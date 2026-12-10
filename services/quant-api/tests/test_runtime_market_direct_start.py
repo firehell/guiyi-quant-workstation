@@ -484,7 +484,7 @@ def test_direct_warmup_uses_installed_core_and_explicit_runtime_flags(tmp_path, 
     def run(argv, *, env, **kwargs):
         assert argv[-1] == "market-direct-staged"
         assert env["GUIYI_OBSERVATION_STREAM_ENABLED"] == env["GUIYI_RUNTIME_HANDOVER_ENABLED"] == "1"
-        assert env["GUIYI_MARKET_SOURCE"] == "rqdata_tick"
+        assert env["GUIYI_MARKET_SOURCE"] == "rqdata_minute"
         return SimpleNamespace(returncode=0, stdout=json.dumps({
             "status": "ready", "service": argv[-1], "proof": {"receipt_only": True, "binding": "verified"},
             "source_roots": {"app": str(worker), "core": str(core_entry),

@@ -13,7 +13,7 @@ from app.market_data.live_recovery_guard import after_market_recovery_guard
 from app.market_data.market_archive import (
     current_retained_receipt, formal_after_market_status_path, formal_archive_root,
 )
-from app.market_data.market_foundation_scope import require_formal_tick_binding
+from app.market_data.market_foundation_scope import require_formal_minute_binding
 from app.market_data.newow.market_reference_after_close import REFERENCE_CALCULATION_PAUSED
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
@@ -33,7 +33,7 @@ from app.runtime_repository import repository_common_dir
 class FormalReferenceUpgradeHost(FormalHomeActivationHost):
     service = "reference-worker"
     activation_kind = None
-    upgrade_kind = "formal_tick_reference_archive_upgrade_v1"
+    upgrade_kind = "formal_minute_reference_archive_upgrade_v1"
 
     def verify_forward_version(self, tag, registry):
         # The ports may already be on this release. Advance the archive worker.
@@ -51,8 +51,8 @@ class FormalReferenceUpgradeHost(FormalHomeActivationHost):
         installed, _ = file_snapshot(self.directory / "run-local-service.sh")
         require(dispatcher == installed, "FORMAL_REFERENCE_LAUNCHER_DRIFT")
 
-    def _declares_tick(self, binding, loaded):
-        return super()._declares_tick(binding, loaded) and (
+    def _declares_minute(self, binding, loaded):
+        return super()._declares_minute(binding, loaded) and (
             binding.service != self.service or launchd_arguments(loaded) == authorized_program_arguments(binding, self.home)
         )
 
@@ -94,7 +94,7 @@ class FormalReferenceUpgradeHost(FormalHomeActivationHost):
         database = make_url(normalize_database_url(settings["DATABASE_URL"]))
         canonical = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
         with _redis(settings["REDIS_URL"]) as client:
-            fingerprint = require_formal_tick_binding(client, database, canonical)
+            fingerprint = require_formal_minute_binding(client, database, canonical)
             stream = ObservationStream(client, kind="completed")
             require(client.get(stream.registration_key("reference")) is None,
                     "FORMAL_REFERENCE_LEGACY_CURSOR_REGISTERED")

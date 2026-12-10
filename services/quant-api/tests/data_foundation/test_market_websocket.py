@@ -5,7 +5,7 @@ import json
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -852,13 +852,13 @@ async def test_pubsub_cleanup_failure_still_closes_all_clients(monkeypatch):
     assert pubsub.closed and redis.closed
 
 
-def test_isolated_market_websocket_separates_exact_tick_quote_and_activity(monkeypatch) -> None:
+def test_isolated_market_websocket_sends_completed_and_retained_bars(monkeypatch) -> None:
     from contextlib import nullcontext
 
     from fastapi import FastAPI
 
     from app.api.market_live import MarketDisplayRuntime, router
-    from app.market_data.market_display_preview import MarketActivity, MarketPreview, MarketQuote
+    from app.market_data.market_read_service import MarketRetainedTail
 
     def production_redis_forbidden():
         raise AssertionError("isolated display must not open production Redis")
@@ -867,24 +867,15 @@ def test_isolated_market_websocket_separates_exact_tick_quote_and_activity(monke
     instance = FastAPI()
     instance.include_router(router)
     completed = _bar(2)
-    active = _bar(3)
-    observed = completed.bar_end + timedelta(seconds=10)
-    state = MarketReadState(
-        "j", "actual_dominant", "1m", True, "TRADING", active.trading_day,
-        True, True, "J2505", _bar(1).bar_end, {}, display_preview=True,
-    )
+    prior_day = date(2024, 12, 31)
+    prior = replace(completed, bar_end=completed.bar_end.replace(year=2024, month=12, day=31), trading_day=prior_day)
+    state = replace(_state(), status_stream=True, canonical_revision="a" * 64)
 
     class ReadService(StaticReadService):
         def display_snapshot(self, identity, after, now, *, retained_after=None):
             return MarketDisplaySnapshot(
-                state=state, source="realtime", trading_day=active.trading_day, contract="J2505", bars=(completed,),
-                preview=MarketPreview(
-                    MarketQuote(
-                        active.trading_day, "J2505", "candidate-1", observed, observed, Decimal("100.123456789012345678"),
-                        bids=((Decimal("100"), Decimal("2")),),
-                    ),
-                    MarketActivity("J2505", "candidate-1", active, observed, observed),
-                ),
+                state=state, source="realtime", trading_day=completed.trading_day, contract="J2505",
+                bars=(completed,), retained=MarketRetainedTail(prior_day, "J2501", (prior,)),
             )
 
     redis = FakeAsyncRedis(IdlePubSub())  # type: ignore[arg-type]
@@ -895,13 +886,14 @@ def test_isolated_market_websocket_separates_exact_tick_quote_and_activity(monke
     with TestClient(instance).websocket_connect(
         "/api/v1/market/ws?series_kind=actual_dominant&symbol=j&frequency=1m"
     ) as websocket:
-        assert websocket.receive_json()["state"]["display_preview"] is True
+        state_frame = websocket.receive_json()
+        assert state_frame["state"]["status_stream"] is True
+        assert state_frame["state"]["canonical_revision"] == "a" * 64
         snapshot = websocket.receive_json()
-        preview = websocket.receive_json()
-        assert websocket.receive_json() == {"type": "retained", "trading_day": None, "contract": None, "bars": []}
+        retained = websocket.receive_json()
 
+    assert snapshot["type"] == "snapshot"
     assert [bar["bar_end"] for bar in snapshot["bars"]] == ["2025-01-02T01:02:00Z"]
-    assert preview["type"] == "preview"
-    assert preview["quote"]["last_price"] == "100.123456789012345678"
-    assert preview["quote"]["bids"] == [["100", "2"]]
-    assert preview["activity"]["bar"]["bar_end"] == "2025-01-02T01:03:00Z"
+    assert retained["type"] == "retained"
+    assert retained["contract"] == "J2501"
+    assert [bar["bar_end"] for bar in retained["bars"]] == ["2024-12-31T01:02:00Z"]

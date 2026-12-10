@@ -399,3 +399,29 @@ def test_explicit_null_or_incomplete_receiving_is_not_legacy_readiness(monkeypat
         pass
     assert calls[-1][0] == "not_ready"
     assert calls[-1][1]["reference_runtime"]["ready"] is True
+
+
+def test_direct_reference_forward_worker_refuses_retired_market_before_consuming(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.db import session
+    from app import redis_connections
+
+    closed = []
+
+    class RetiredRedis:
+        def mget(self, *keys):
+            assert keys == ("live:market-foundation:formal-binding", "live:market-foundation:source")
+            return ("f" * 64, "rqdata-tick-v1")
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.delenv("GUIYI_MARKET_SOURCE", raising=False)
+    monkeypatch.setattr(worker_entry, "require_worker_enabled", lambda: None)
+    monkeypatch.setattr(session, "SessionLocal", lambda: nullcontext(object()))
+    monkeypatch.setattr(redis_connections, "get_redis_connection", RetiredRedis)
+    with pytest.raises(ValueError, match="^MARKET_BAR_WRITER_NAMESPACE_CONFLICT$"):
+        with worker_entry._open_forward_worker():
+            pytest.fail("the retired market source cannot enter forward consumption")
+    assert closed == [True]

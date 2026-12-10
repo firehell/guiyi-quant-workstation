@@ -436,7 +436,6 @@ BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-m
 MARKET_ENVIRONMENT_INPUTS = frozenset({
     "services/market-foundation/pyproject.toml",
     "services/market-foundation/uv.lock",
-    "services/market-foundation/headless-requirements.txt",
     "services/market-foundation/core-wheel.sha256",
 })
 OFFLINE_RESEARCH = frozenset({
@@ -523,7 +522,7 @@ MARKET_IDENTITY_PATH = "services/quant-api/app/market_release_identity.py"
 # Unknown runtime changes require a coordinated application release.
 MARKET_PRIVATE_OWNERS = {
     "services/quant-api/app/market_data/feed_buffer.py": "market-feed",
-    "services/quant-api/app/market_data/tick_rqdata_client.py": "market-feed",
+    "services/quant-api/app/market_data/minute_rqdata_client.py": "market-feed",
     "services/quant-api/app/market_data/completed_worker_policy.py": "live",
     "services/quant-api/app/market_data/archive_worker_policy.py": "after-market",
     "services/quant-api/app/market_data/late_worker_policy.py": "late-provider-recovery",
@@ -597,8 +596,34 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
                               "candidate": _digest({key: value for key, value in candidate_files.items() if key in owned})}
         candidates[name] = asdict(ServiceBinding(name, str(candidate_root), tag, commit,
                                 old.generation + 1, old.enabled, candidate_contracts))
-    if affected & {"api", "web"}:
-        affected.update({"api", "web"} & registry.services.keys())
+    ports = {"api", "web"} & registry.services.keys()
+    exact_target = {
+        name for name, binding in registry.services.items()
+        if (binding.root, binding.tag, binding.commit) == (str(candidate_root), tag, commit)
+    }
+    completed_ports = {name for name in ports & exact_target if registry.services[name].enabled}
+    if market_version is None and (affected & ports or completed_ports):
+        if ports != {"api", "web"} or any(not registry.services[name].enabled for name in ports):
+            reasons.append({"code": "WORKSTATION_PORT_SCOPE_INVALID"})
+        unfinished = ports - completed_ports
+        affected.update(unfinished)
+        affected.difference_update(completed_ports)
+        generations = {registry.services[name].generation for name in completed_ports}
+        predecessors = [binding for name, binding in registry.services.items() if name not in exact_target]
+        generation_floor = max((binding.generation for binding in predecessors), default=0)
+        next_generation = max(generations, default=1 + max(
+            binding.generation for binding in registry.services.values()
+        ))
+        if len(generations) > 1 or unfinished and generations and next_generation <= generation_floor:
+            reasons.append({"code": "WORKSTATION_PORT_GENERATION_DRIFT"})
+        version = tuple(map(int, tag[1:].split(".")))
+        if unfinished and any(
+            version <= tuple(map(int, binding.tag[1:].split(".")))
+            for binding in predecessors if market_release_version(binding.tag) is None
+        ):
+            reasons.append({"code": "WORKSTATION_PORT_FORWARD_RELEASE_REQUIRED"})
+        for name in unfinished:
+            candidates[name]["generation"] = next_generation
     # Optional home publishers move under the stopped-world cohort, which
     # carries their activation marker and Disabled lifecycle to the new root.
     if "home-projection" in affected and registry.services["home-projection"].enabled:
@@ -628,7 +653,8 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
     payload = {"schema_version": 1, "readonly": True, "registry_sha256": registry_sha256,
                "candidate": {"root": str(candidate_root), "tag": tag, "commit": commit},
                "previous_bindings": asdict(registry)["services"], "candidate_bindings": candidates,
-               "affected_services": sorted(affected), "fingerprints": fingerprints,
+               "affected_services": sorted(affected), "completed_ports": sorted(completed_ports),
+               "fingerprints": fingerprints,
                "blocked": reasons, "status": "blocked" if reasons else "ready"}
     verify_release(candidate_root, tag, commit)
     for previous_binding in registry.services.values():

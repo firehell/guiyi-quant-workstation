@@ -156,33 +156,7 @@ export function useNewowMinuteMarket(identity: Readonly<Ref<MarketDetailIdentity
   const message = computed(() => error.value || detailError.value || (loading.value || detailsLoading.value
     ? '正在读取分时行情…' : !owner.value ? '暂无对应交易日的分钟行情' : !result.value
     ? '分钟行情与交易时段或合约身份不一致' : !result.value.points.length ? '等待已完成的分钟行情' : ''))
-  const preview = shallowRef<{price: number; time: string} | null>(null)
-  watch(() => [currentState.value, owner.value, grid.value, series.quote.value, series.studyActivity.value,
-    series.liveUnavailable.value, series.bars.value.at(-1)] as const, (_, __, onCleanup) => {
-    preview.value = null
-    const state = currentState.value, current = owner.value, schedule = grid.value
-    if (Number.isFinite(cutoff.value) || !current || !schedule || !state?.display_preview ||
-      state.phase !== 'TRADING' || series.liveUnavailable.value) return
-    const activity = series.studyActivity.value, quote = series.quote.value
-    const candidates = [
-      ...(quote && !quote.stale ? [{day: quote.trading_day, contract: quote.contract, price: Number(quote.last_price),
-        observed: quote.observed_at, received: quote.received_at}] : []),
-      ...(activity ? [{day: activity.bar.trading_day, contract: activity.bar.physicalContract, price: activity.bar.close,
-        observed: activity.observedAt, received: activity.receivedAt}] : []),
-    ]
-    const now = Date.now(), latest = usableBars.value.at(-1)
-    const recent = candidates.filter(item => {
-      const observed = Date.parse(item.observed), received = Date.parse(item.received)
-      return item.day === current.day && item.contract === current.contract && item.price > 0 &&
-        Number.isFinite(item.price) && observed <= received && received <= now && now - observed < 30_000 &&
-        schedule.slots.has(Math.ceil(observed / 60_000) * 60_000) && (!latest || Date.parse(latest.time) < observed)
-    }).sort((a, b) => Date.parse(b.observed) - Date.parse(a.observed))[0]
-    if (!recent) return
-    preview.value = {price: recent.price, time: recent.observed}
-    const expiry = setTimeout(() => { preview.value = null }, Date.parse(recent.observed) + 30_000 - now)
-    onCleanup(() => clearTimeout(expiry))
-  }, {flush: 'sync'})
   onScopeDispose(() => series.dispose())
   return { result, message, loading: computed(() => loading.value || detailsLoading.value),
-    disconnected: series.liveUnavailable, preview, refresh: () => { retry.value++ } }
+    disconnected: series.liveUnavailable, refresh: () => { retry.value++ } }
 }

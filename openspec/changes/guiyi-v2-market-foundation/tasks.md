@@ -1,5 +1,7 @@
 # 市场数据底座剩余事项
 
+> 历史任务记录。Tick 的未完事项随该来源退役，分钟链按[当前合同](../../specs/market-series-query/spec.md#requirement-live-market-display-consumes-completed-rqdata-minutes)验收。
+
 现役版本、运行范围和真实现场结果见 [STATUS](../../../STATUS.md)。业务口径见
 [数据中心](../../../docs/DATA_CENTER.md) 与 [部署入口](../../../deploy/README.md#market-foundation-独立发布)。
 

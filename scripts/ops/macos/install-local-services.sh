@@ -27,6 +27,9 @@ case "$MODE" in
   --cancel-uncommitted-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward cancel-uncommitted "$@" ;;
   --resume-workstation-forward) shift; exec "$PYTHON_BIN" -m app.runtime_workstation_forward resume "$@" ;;
   --read-market-account-handover) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos "$@" ;;
+  --plan-market-source-handover) shift; exec "$PYTHON_BIN" -I -B -m app.runtime_cohort plan-market-source "$@" ;;
+  --apply-market-source-handover) shift; exec "$PYTHON_BIN" -I -B -m app.runtime_cohort apply-market-source "$@" ;;
+  --recover-market-source-forward) shift; exec "$PYTHON_BIN" -I -B -m app.runtime_cohort recover-market-source-forward "$@" ;;
   --read-market-source-recovery) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-recovery "$@" ;;
   --read-market-source-accounts) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-accounts "$@" ;;
   --read-market-source-first-completed) shift; exec "$PYTHON_BIN" -m app.runtime_market_macos cohort-market-first-completed "$@" ;;
@@ -34,23 +37,6 @@ case "$MODE" in
   --apply-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start apply "$@" ;;
   --read-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start read "$@" ;;
   --cancel-uncommitted-market-direct-start) shift; exec "$PYTHON_BIN" -m app.runtime_market_direct_start cancel-uncommitted "$@" ;;
-  --plan-runtime-cutover)
-    shift
-    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
-    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort plan --cold-cutover "$@"
-    ;;
-  --apply-runtime-cutover|--read-runtime-cutover|--resume-runtime-cutover)
-    operation="${MODE#--}"
-    shift
-    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
-    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort "${operation%-runtime-cutover}" "$@"
-    ;;
-  --plan-tick-cohort|--apply-tick-cohort|--read-tick-cohort|--resume-tick-cohort|--restore-tick-cohort)
-    operation="${MODE#--}"
-    shift
-    export GUIYI_RUNTIME_ENV="$RUNTIME_DIR/market-tick.env"
-    exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" tick-cohort "${operation%-tick-cohort}" "$@"
-    ;;
   --plan-cohort) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-plan "$@" ;;
   --apply-cohort-plan) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-apply "$@" ;;
   --resolve-cohort-restored) shift; exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/run-local-service.sh" cohort-resolve "$@" ;;

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.db.readonly import readonly_transaction
 from app.market_data.catalog import MarketCatalog
 from app.market_data.market_data_service import MarketDataService
+from app.market_data.product_retirement import assert_not_retired
 from app.market_data.storage import CanonicalMonthlyStore
 from app.subing_model.worker import atomic, facts_for
 from app.subing_model_service import capture_slot, fsync_directory
@@ -39,6 +40,7 @@ def refresh_facts(registry, day, contexts, now):
     product/day. Assets and intents survive checkout switches and restarts.
     """
     from app.subing_portfolio_journal import stamp
+    assert_not_retired(*contexts)
     registry.mkdir(mode=0o700, parents=True, exist_ok=True)
     for product in TRADING_PRODUCTS:
         index = registry / f'{product}.json'

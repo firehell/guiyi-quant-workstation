@@ -6,6 +6,7 @@ Uncertain post-activation results are terminal and are never automatically retri
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 import hashlib
 import json
@@ -13,6 +14,8 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import sqlite3
+import stat
 import subprocess
 import sys
 import signal
@@ -22,6 +25,7 @@ from uuid import uuid4
 from app.runtime_optional_service import OptionalServiceError
 from app.runtime_bindings import (BindingRegistry, ServiceBinding,
     bindings_sha256, build_release_plan, read_bindings, resolve_service_binding, write_bindings)
+from app.runtime_market_environment import uses_market_environment, verify_market_environments
 from app.runtime_handover import (_read, _write, runtime_directory,
     request_drain, cancel_drain, read_service_state, owner_lock_available, deployment_lock)
 
@@ -164,7 +168,7 @@ def prove_feed_quiescent(binding):
     from app.db.session import SessionLocal
     from app.market_data.composition import build_market_data_service
     from app.market_data.market_foundation_scope import (
-        formal_tick_requested, require_bar_writer_namespace, require_formal_tick_binding,
+        formal_minute_requested, require_bar_writer_namespace, require_formal_minute_binding,
     )
     from app.market_data.market_phase import MarketPhase, MarketPhaseResolver
     from app.market_data.operational_universe import load_operational_products
@@ -191,8 +195,8 @@ def prove_feed_quiescent(binding):
                 raise DeploymentError('MARKET_FEED_SESSION_BREAK_REQUIRED')
         redis = get_redis_connection()
         try:
-            if formal_tick_requested():
-                require_formal_tick_binding(redis, session.get_bind().url, market.catalog.canonical_root)
+            if formal_minute_requested():
+                require_formal_minute_binding(redis, session.get_bind().url, market.catalog.canonical_root)
             else:
                 require_bar_writer_namespace(redis)
             raw = redis.get('live:feed:heartbeat')
@@ -275,14 +279,67 @@ def warmup_service(service):
     raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
 
 
-def port_is_ready(service):
-    from urllib.request import urlopen
-    url = 'http://127.0.0.1:8000/api/health' if service == 'api' else 'http://127.0.0.1:5173/'
-    try:
-        with urlopen(url, timeout=1) as response:
-            return response.status == 200
-    except Exception:
+def port_is_ready(binding: ServiceBinding | str, owner_pid: int | None = None) -> bool:
+    """Bind the default port and its response to the active service's child."""
+    from http.client import HTTPConnection, HTTPException
+
+    from app.runtime_identity import command_result, file_snapshot
+
+    if isinstance(binding, str):
+        service = binding
+        binding = resolve_service_binding(service)
+        state = read_service_state(service)
+        if (binding is None or not state or state.get('phase') != 'active'
+                or not owner_process_matches(state, binding)):
+            return False
+        owner_pid = state.get('pid')
+    if binding.service not in {'api', 'web'} or type(owner_pid) is not int or owner_pid <= 0:
         return False
+    is_api = binding.service == 'api'
+    root = Path(binding.root)
+    port = 8000 if is_api else 5173
+    limit = 1024 * 1024
+    def owned_listener() -> str | None:
+        listener = command_result(['/usr/sbin/lsof', '-nP', '-t', f'-iTCP:{port}', '-sTCP:LISTEN'], root=root)
+        child = listener.stdout.strip()
+        if listener.returncode or not re.fullmatch(r'[1-9][0-9]*', child):
+            return None
+        parent = command_result(['/bin/ps', '-p', child, '-o', 'ppid='], root=root)
+        if parent.returncode or parent.stdout.strip() != str(owner_pid):
+            return None
+        return child
+
+    client = HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        child = owned_listener()
+        if child is None:
+            return False
+        client.request('GET', '/api/health' if is_api else '/')
+        response = client.getresponse()
+        if response.status != 200:
+            return False
+        body = response.read(limit + 1)
+        if len(body) > limit:
+            return False
+        if is_api:
+            data = json.loads(body)
+            matched = (isinstance(data, dict) and data.get('status') == 'ok'
+                       and data.get('service') == 'guiyi-quant-api' and data.get('version') == binding.tag[1:])
+        else:
+            matched = body == file_snapshot(root / 'apps/quant-web/dist/index.html', limit=limit)[0]
+        return matched and owned_listener() == child
+    except (OSError, ValueError, HTTPException):
+        return False
+    finally:
+        client.close()
+
+
+def _backtest_path_fingerprint(path: Path) -> str:
+    return hashlib.sha256(os.fsencode(path)).hexdigest()
+
+
+def _default_backtest_path(home: Path) -> Path:
+    return home / '.local/state/guiyi/backtest-center/research.sqlite3'
 
 
 def _run_port_service(service):
@@ -302,12 +359,26 @@ def _run_port_service(service):
                    'preview', str(PROJECT_ROOT / 'apps/quant-web'), '--host', '127.0.0.1', '--port', '5173', '--strictPort']
     def run(owner):
         owner.assert_owned()
+        proof = {'http_ready': True}
+        if service == 'api':
+            from app.market_data.market_foundation_scope import formal_minute_requested
+
+            proof['formal_minute'] = formal_minute_requested()
+            if not os.path.lexists(PROJECT_ROOT / '.env') and 'GUIYI_BACKTEST_STORE' not in os.environ:
+                proof['backtest_store_path_sha256'] = _backtest_path_fingerprint(_default_backtest_path(Path.home()))
         child = subprocess.Popen(command, cwd=PROJECT_ROOT)
+        binding = None
+        next_probe = 0.0
         try:
             while child.poll() is None and not stopped and not owner.should_drain():
                 owner.assert_owned()
-                if port_is_ready(service):
-                    owner.mark_ready({'http_ready': True})
+                if monotonic() >= next_probe:
+                    binding = binding or resolve_service_binding(service)
+                    if binding is not None and port_is_ready(binding, os.getpid()):
+                        owner.mark_ready(proof)
+                    else:
+                        owner.mark_not_ready({'http_ready': False})
+                    next_probe = monotonic() + 3
                 sleep(0.1)
             if child.poll() is not None and not stopped:
                 raise DeploymentError('PORT_SERVICE_EXITED')
@@ -345,6 +416,96 @@ def run_candidate(service, request, generation):
         from app.runtime_entry import entrypoint
         sys.argv = [sys.argv[0], service]
         entrypoint()
+
+
+@contextmanager
+def _quiet_backtest_port(path: Path):
+    """Reserve the Run and experiment writers through cooperative API drain."""
+    from app.backtest_center.experiments import _path as experiment_path
+    from app.backtest_center.store import RunStore
+
+    reader = RunStore.open_reader(path)
+    if reader.path != path:
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    experiments = experiment_path(reader)
+    tables = [(path, "SELECT 1 FROM bt_runs WHERE status NOT IN ('SUCCEEDED','FAILED','CANCELED') LIMIT 1")]
+    had_experiments = os.path.lexists(experiments)
+    if had_experiments:
+        tables.append((experiments, "SELECT 1 FROM experiments WHERE status NOT IN ('SUCCEEDED','INSUFFICIENT') LIMIT 1"))
+    with ExitStack() as handles:
+        identities = {}
+        for location, query in tables:
+            before = location.lstat()
+            if (location.resolve(strict=True) != location or not stat.S_ISREG(before.st_mode)
+                    or before.st_uid != os.getuid() or before.st_nlink != 1 or before.st_mode & 0o022):
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+            db = handles.enter_context(closing(sqlite3.connect(
+                location.as_uri() + '?mode=rw', uri=True, isolation_level=None, timeout=3,
+            )))
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute(query).fetchone() is not None:
+                raise DeploymentError('WORKSTATION_BACKTEST_BUSY')
+            if not os.path.samestat(before, location.lstat()):
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+            identities[location] = before
+        yield
+        if had_experiments != os.path.lexists(experiments) or any(
+            not os.path.lexists(location) or not os.path.samestat(before, location.lstat())
+            for location, before in identities.items()
+        ):
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+
+
+def _formal_backtest_path(binding: ServiceBinding, *, for_bundle_update: bool = False) -> Path | None:
+    from app.private_settings import literal_settings, read_private_settings_content
+    from app.runtime_identity import launchd_environments, read_command, read_launchd_service, verify_loaded_service
+
+    root, home, directory = Path(binding.root), Path.home(), runtime_directory()
+    output = read_launchd_service(binding.label, root=root)
+    if output is None:
+        raise DeploymentError('PREVIOUS_SERVICE_IDENTITY_UNPROVEN')
+    environments = launchd_environments(output)
+    project_env = directory / 'project.env'
+    if for_bundle_update:
+        try:
+            verify_loaded_service(output, root=root, commit=binding.commit, working_directory=home)
+            loaded = [env for env in environments if env.get('GUIYI_PROJECT_ROOT') == binding.root
+                      and env.get('GUIYI_RUNTIME_COMMIT') == binding.commit]
+            if (len(loaded) != 1 or loaded[0].get('GUIYI_RUNTIME_TAG') != binding.tag
+                    or loaded[0].get('GUIYI_RUNTIME_GENERATION') != str(binding.generation)
+                    or read_command(['/bin/launchctl', 'getenv', 'GUIYI_BACKTEST_STORE'], root=root)):
+                raise ValueError
+        except (ValueError, OSError, RuntimeError):
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN') from None
+        declared = {env['GUIYI_RUNTIME_ENV'] for env in environments if 'GUIYI_RUNTIME_ENV' in env}
+        if len(declared) > 1 or not declared <= {str(project_env), str(directory / 'market-minute.env')}:
+            raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+        if declared:
+            project_env = Path(declared.pop())
+    permitted = {'HOME': str(home), 'GUIYI_RUNTIME_DIR': str(directory),
+                 'GUIYI_RUNTIME_ENV': str(project_env)}
+    if any(env.get(key, expected) != expected for env in environments for key, expected in permitted.items()):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    dotenv = root / '.env'
+    content = read_private_settings_content(project_env) if os.path.lexists(project_env) else b''
+    fallback = read_private_settings_content(dotenv) if os.path.lexists(dotenv) else b''
+    settings = literal_settings(content)
+    fallback_settings = literal_settings(fallback)
+    if for_bundle_update and any(
+        values.get('GUIYI_RUNTIME_DIR', str(directory)) != str(directory)
+        for values in (settings, fallback_settings)
+    ):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    marked = b'# guiyi-market-source: rqdata_minute' in (content if content else fallback).splitlines()
+    declared = any(env.get('GUIYI_MARKET_SOURCE') == 'rqdata_minute' for env in environments)
+    if (not marked and not declared
+            and settings.get('GUIYI_MARKET_SOURCE', fallback_settings.get('GUIYI_MARKET_SOURCE')) != 'rqdata_minute'):
+        return None
+    if ((os.path.lexists(dotenv) and not for_bundle_update)
+            or any(values.get('HOME', str(home)) != str(home) or 'GUIYI_BACKTEST_STORE' in values
+                   for values in (settings, fallback_settings, *environments))):
+        raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+    return _default_backtest_path(home)
 
 
 class LaunchdBackend:
@@ -402,6 +563,29 @@ class LaunchdBackend:
             return False
 
     def drain_owner(self, service, binding, request):
+        if service == 'api':
+            path = _formal_backtest_path(binding)
+            state = read_service_state(service)
+            proof = (state or {}).get('proof') or {}
+            if path is None and proof.get('formal_minute') is True:
+                raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+            if path is not None:
+                if not (state and state.get('phase') == 'active' and state.get('ready') is True
+                        and state.get('generation') == binding.generation and owner_process_matches(state, binding)
+                        and not owner_lock_available(service)
+                        and proof.get('backtest_store_path_sha256') == _backtest_path_fingerprint(path)):
+                    raise DeploymentError('WORKSTATION_BACKTEST_OWNER_STORE_UNPROVEN')
+                candidate = self.candidates[service]
+                if _formal_backtest_path(candidate) != path:
+                    raise DeploymentError('WORKSTATION_BACKTEST_STORE_UNPROVEN')
+                with _quiet_backtest_port(path):
+                    drained = self._drain_bound_owner(service, binding)
+                    if drained and any(_formal_backtest_path(port) != path for port in (binding, candidate)):
+                        raise DeploymentError('WORKSTATION_BACKTEST_STORE_DRIFT')
+                    return drained
+        return self._drain_bound_owner(service, binding)
+
+    def _drain_bound_owner(self, service, binding):
         self.boundaries[service] = observation_progress(service)
         self.drains[service] = request_drain(service, generation=binding.generation)
         deadline = monotonic() + 10
@@ -444,7 +628,7 @@ class LaunchdBackend:
                         and owner_process_matches(state, candidate)
                         and progress_reached(observation_progress(service), self.boundaries[service],
                                              service=service, proof=state.get('proof'))
-                        and (service not in {'api', 'web'} or port_is_ready(service))):
+                        and (service not in {'api', 'web'} or port_is_ready(candidate, state.get('pid')))):
                     if operational_mode is None or monotonic() < deadline:
                         return True
             sleep(0.1)
@@ -523,14 +707,20 @@ def apply_plan(payload):
                                commit=identity['commit'], registry_sha256=bindings_sha256())
     if fresh != payload or fresh['status'] != 'ready':
         raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
-    from app.runtime_market_environment import verify_market_environments
-
     try:
         verify_market_environments(ServiceBinding(**data) for data in fresh["candidate_bindings"].values())
     except ValueError as exc:
         raise DeploymentError(str(exc)) from None
+    for service in fresh['completed_ports']:
+        binding = registry.services[service]
+        state = read_service_state(service)
+        if not (state and state.get('phase') == 'active' and state.get('ready') is True
+                and state.get('generation') == binding.generation
+                and owner_process_matches(state, binding) and not owner_lock_available(service)
+                and port_is_ready(binding, state.get('pid'))):
+            raise DeploymentError('WORKSTATION_COMPLETED_PORT_UNPROVEN')
     backend = LaunchdBackend()
-    results = {}
+    results = {service: 'already_switched' for service in fresh['completed_ports']}
     # Preflight all services before changing any owner, including unimplemented job transitions.
     affected = [s for s in payload['affected_services']
                 if registry.services[s].enabled or s in {'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'}]
@@ -538,16 +728,16 @@ def apply_plan(payload):
     if set(affected) - (CONTINUOUS | SCHEDULED):
         raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
     live_candidate = fresh["candidate_bindings"].get("live")
-    if live_candidate and live_candidate["enabled"]:
+    check_preparation = live_candidate and live_candidate["enabled"] and uses_market_environment(
+        Path(live_candidate["root"]), "live",
+    )
+    if check_preparation:
         from app.market_data.contract_preparation_runtime import (
-            loaded_live_uses_formal_tick,
-            verify_live_preparation_handoff,
+            loaded_live_uses_formal_minute, verify_live_preparation_handoff,
         )
-
-        live_target = Path(live_candidate["root"])
-        formal_tick = loaded_live_uses_formal_tick(registry.services["live"])
         try:
-            verify_live_preparation_handoff(live_target, formal_tick=formal_tick)
+            formal_minute = loaded_live_uses_formal_minute(registry.services["live"])
+            verify_live_preparation_handoff(Path(live_candidate["root"]), formal_minute=formal_minute)
         except ValueError as exc:
             raise DeploymentError(str(exc)) from None
     from app.services.deployment_identity import deployment_identity_health
@@ -556,7 +746,7 @@ def apply_plan(payload):
     names = {'live': 'live_market', 'reference-worker': 'reference_worker', 'after-market': 'after_market',
              'late-provider-recovery': 'late_provider_recovery', 'weekly-audit': 'weekly_audit'}
     if any(registry.services[s].enabled and identity_rows.get(names.get(s, s), {}).get('status') != 'matched'
-           for s in affected):
+           for s in (*affected, *fresh['completed_ports'])):
         raise DeploymentError('PREVIOUS_SERVICE_IDENTITY_UNPROVEN')
     for service in affected:
         previous = registry.services[service]
@@ -570,8 +760,8 @@ def apply_plan(payload):
             latest = read_bindings()
             if latest is None or latest != registry or latest.services[service] != expected:
                 raise DeploymentError('RELEASE_PLAN_DRIFT_OR_BLOCKED')
-            if service == "live":
-                verify_live_preparation_handoff(live_target, formal_tick=formal_tick)
+            if service == "live" and check_preparation:
+                verify_live_preparation_handoff(Path(live_candidate["root"]), formal_minute=formal_minute)
             next_binding = backend.candidates[service] if service in CONTINUOUS else proposed
             registry = BindingRegistry(1, {**registry.services, service: next_binding})
             write_bindings(registry, expected_sha256=current)
@@ -664,7 +854,7 @@ def main(argv=None):
                 if raw is None:
                     raise DeploymentError('RELEASE_PLAN_MISSING')
                 outcomes = apply_plan(json.loads(raw))
-                result = {'status': 'switched' if all(v == 'switched' for v in outcomes.values()) else 'cancelled',
+                result = {'status': 'switched' if all(v in {'switched', 'already_switched'} for v in outcomes.values()) else 'cancelled',
                           'services': outcomes}
         else:
             run_candidate(args.service, args.request, args.generation)

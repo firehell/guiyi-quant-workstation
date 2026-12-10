@@ -1,6 +1,7 @@
 import { computed, readonly, shallowRef, getCurrentScope, onScopeDispose } from 'vue'
 
 import { NEWOW_FREQUENCIES } from '../types/marketDetail.ts'
+import { isRetiredProduct } from '../utils/retiredProducts.ts'
 
 import { getNewowProductCapabilities } from '../api/newowProduct.ts'
 import type {
@@ -44,7 +45,8 @@ export function useNewowCapabilities(fetchCapabilities: FetchCapabilities = getN
   const openFrequenciesFor = (symbol: string): readonly NewowProductFrequency[] => {
     const current = capabilities.value
     const normalized = symbol.toLowerCase()
-    if (current?.schema_version === 'newow_product_capabilities_v28' || current?.schema_version === 'newow_product_capabilities_v29' || current?.schema_version === 'newow_product_capabilities_v30' || current?.schema_version === 'newow_product_capabilities_v31' || current?.schema_version === 'newow_product_capabilities_v32' || current?.schema_version === 'newow_product_capabilities_v33' || current?.schema_version === 'newow_product_capabilities_v35') {
+    if (current?.schema_version === 'newow_product_capabilities_v36' && isRetiredProduct(normalized)) return []
+    if (current?.schema_version === 'newow_product_capabilities_v28' || current?.schema_version === 'newow_product_capabilities_v29' || current?.schema_version === 'newow_product_capabilities_v30' || current?.schema_version === 'newow_product_capabilities_v31' || current?.schema_version === 'newow_product_capabilities_v32' || current?.schema_version === 'newow_product_capabilities_v33' || current?.schema_version === 'newow_product_capabilities_v35' || current?.schema_version === 'newow_product_capabilities_v36') {
       return supportedFrequencies(current.open_frequencies).filter(item =>
         item === '1d' || (item === '1w' ? current.weekly_products?.includes(normalized)
           : current.intraday_products?.includes(normalized)))

@@ -14,10 +14,10 @@ from typing import BinaryIO
 from app.market_data.aggregation import expected_intraday_ends
 from app.market_data.market_foundation_scope import (
     LIVE_FINALIZATION_DELAY,
-    check_empty_formal_tick_baseline,
-    require_bar_writer_namespace,
-    require_formal_tick_binding,
-    stage_empty_formal_tick_namespace,
+    MINUTE_SOURCE_POLICY,
+    check_empty_formal_minute_baseline,
+    require_formal_minute_binding,
+    stage_empty_formal_minute_namespace,
 )
 from app.market_data.live_market import RedisLiveStore, _bar_observation_from_payload, live_bar_channel
 from app.market_data.observation_stream import (
@@ -30,6 +30,35 @@ _MAX_DAYS = 8
 _PAGE_SIZE = 256
 _MAX_RETAINED_BYTES = 768 * 1024 * 1024
 _ORIGINALS_NAME = "old-observation-originals.jsonl"
+_OLD_GENERATION = re.compile(r"rqdata-tick:[0-9a-f]{32}:[1-9][0-9]*")
+_MINUTE_GENERATION = re.compile(r"rqdata-minute:[0-9a-f]{32}:[1-9][0-9]*")
+
+
+def _stopped_tick_binding(redis, database, canonical: Path) -> str:
+    """Read the retired source identity solely to preserve its audit records."""
+    endpoint = redis.connection_pool.connection_kwargs
+    if (
+        endpoint.get("host") not in {"127.0.0.1", "::1"}
+        or type(endpoint.get("port")) is not int or endpoint["port"] == 6379
+        or endpoint.get("db", 0) != 0
+        or database.get_backend_name() != "postgresql" or database.database != "guiyi_quant"
+        or database.host not in {"127.0.0.1", "localhost", "::1"}
+        or not canonical.is_absolute() or canonical.resolve() != canonical
+    ):
+        raise CohortError("MARKET_SOURCE_OLD_BINDING_UNPROVEN")
+    identity = (
+        "formal-rqdata-tick-v1", str(canonical), database.host,
+        str(database.port or 5432), database.database, endpoint["host"], str(endpoint["port"]),
+    )
+    fingerprint = sha256("\0".join(identity).encode()).hexdigest()
+    formal, isolated, source = redis.mget(
+        "live:market-foundation:formal-binding", "live:market-foundation:binding",
+        "live:market-foundation:source",
+    )
+    if (formal not in {fingerprint, fingerprint.encode()}
+            or isolated is not None or source not in {"rqdata-tick-v1", b"rqdata-tick-v1"}):
+        raise CohortError("MARKET_SOURCE_OLD_BINDING_UNPROVEN")
+    return fingerprint
 
 
 def _redis_run_id(redis) -> str:
@@ -150,9 +179,21 @@ def _journal_snapshot(
     return result
 
 
-def old_observation_snapshot(redis, cutoff: date, *, check_budget,
+def _validate_retired_tick_event(kind, event):
+    if (
+        not event.source_generation
+        or _OLD_GENERATION.fullmatch(event.source_generation) is None
+        or "market_source" in event.data
+        or event.raw_received_at is None
+        or event.data.get("trading_day") != event.trading_day.isoformat()
+        or (kind == "completed") != (event.confirmed_at is not None)
+    ):
+        raise CohortError("MARKET_SOURCE_OLD_IDENTITY_UNPROVEN")
+
+
+def old_observation_snapshot(redis, cutoff: date, *, database, canonical: Path, check_budget,
                              original: BinaryIO | None = None, terminals=None) -> dict:
-    require_bar_writer_namespace(redis)
+    binding = _stopped_tick_binding(redis, database, canonical)
     instance = redis_instance(redis)
     size = 0
 
@@ -165,28 +206,31 @@ def old_observation_snapshot(redis, cutoff: date, *, check_budget,
             original.write(record)
 
     result = {
-        "instance": instance,
+        "instance": instance, "binding": binding,
         "source": _journal_snapshot(ObservationStream(redis, kind="source"), cutoff, ("live",),
-                                    retain=retain, check_budget=check_budget, terminals=terminals),
+                                    retain=retain, check_budget=check_budget, terminals=terminals,
+                                    validate_event=_validate_retired_tick_event),
         "completed": _journal_snapshot(
             ObservationStream(redis, kind="completed"), cutoff,
-            ("reference",),
+            (),
             retain=retain, check_budget=check_budget, terminals=terminals,
+            validate_event=_validate_retired_tick_event,
         ),
     }
     if redis_instance(redis) != instance:
         raise CohortError("MARKET_SOURCE_INSTANCE_DRIFT")
+    _stopped_tick_binding(redis, database, canonical)
     return result
 
 
-def preserve_stopped_observations(redis, cutoff: date, *, attempt: Path,
+def preserve_stopped_observations(redis, cutoff: date, *, database, canonical: Path, attempt: Path,
                                   check_budget, terminals=None) -> dict:
     """Persist the old exact envelopes and indices once under the existing attempt."""
     marker = attempt / _ORIGINALS_NAME
     fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "wb") as original:
         result = old_observation_snapshot(
-            redis, cutoff, original=original, check_budget=check_budget,
+            redis, cutoff, database=database, canonical=canonical, original=original, check_budget=check_budget,
             terminals=terminals,
         )
         original.flush()
@@ -196,8 +240,8 @@ def preserve_stopped_observations(redis, cutoff: date, *, attempt: Path,
         os.fsync(directory)
     finally:
         os.close(directory)
-    if old_observation_snapshot(redis, cutoff, check_budget=check_budget,
-                                terminals=terminals) != result:
+    if old_observation_snapshot(redis, cutoff, database=database, canonical=canonical,
+                                check_budget=check_budget, terminals=terminals) != result:
         raise CohortError("MARKET_SOURCE_STOPPED_FRONTIER_DRIFT")
     check_budget()
     with marker.open("rb") as retained:
@@ -226,7 +270,7 @@ def stage_new_observations(redis, database, canonical, *, expected_instance, old
     run_id = _redis_run_id(redis)
     if old_instance == expected_instance or sha256(run_id.encode("ascii")).hexdigest() != expected_instance:
         raise CohortError("MARKET_SOURCE_INSTANCE_CONFLICT")
-    staged = stage_empty_formal_tick_namespace(
+    staged = stage_empty_formal_minute_namespace(
         redis, database, canonical, day=day, subscriptions=subscriptions,
         expected_run_id=run_id,
     )
@@ -244,8 +288,8 @@ def read_staged_observations(redis, database, canonical, *, expected_instance,
     run_id = _redis_run_id(redis)
     if sha256(run_id.encode("ascii")).hexdigest() != expected_instance:
         raise CohortError("MARKET_SOURCE_INSTANCE_DRIFT")
-    binding = require_formal_tick_binding(redis, database, canonical)
-    if not check_empty_formal_tick_baseline(
+    binding = require_formal_minute_binding(redis, database, canonical)
+    if not check_empty_formal_minute_baseline(
         redis, binding, day=day, subscriptions=subscriptions, run_id=run_id,
     ):
         raise CohortError("MARKET_SOURCE_STAGED_BASELINE_UNPROVEN")
@@ -303,10 +347,13 @@ def read_first_completed_minutes(redis, day: date, *, sessions, now: datetime) -
                     ).bar
                     end, confirmed = bar.bar_end, event.confirmed_at
                     if (
-                        bar.trading_day != day or end not in endpoints or event.source_generation is None
+                        bar.trading_day != day or end not in endpoints or not event.source_generation
+                        or _MINUTE_GENERATION.fullmatch(event.source_generation) is None
+                        or event.data.get("market_source") != MINUTE_SOURCE_POLICY
                         or event.observation_id != completed_observation_id(day, contract, "1m", end)
                         or confirmed is None or not end + LIVE_FINALIZATION_DELAY <= confirmed <= now
-                        or not end <= event.source_observed_at
+                        or event.raw_received_at is None
+                        or not end <= event.source_observed_at <= event.raw_received_at <= confirmed
                         or event.notification_eligible != event.timely_for_forward(end, confirmed)
                         or stream.read_original(day, event.observation_id) != event
                     ):

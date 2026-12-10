@@ -20,6 +20,7 @@ from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
 from .incremental import TIMELINE_VERSION
+from .native_products import backtest_product_retired, require_backtest_product
 from .plus_bundle_access import bundle_access
 from .plus_costs import MINIMUM_SIZE_EXECUTION_POLICY
 from .replay import chart_window, fill_roles, physical_scope, scoped_chart
@@ -295,7 +296,8 @@ def _run(row):
     for name in ("config", "submission_identity", "snapshot", "summary", "incremental", "interruption"):
         data[name] = json.loads(data[name]) if data[name] is not None else None
     data["can_extend"] = (bool(data.pop("has_checkpoint")) and data["status"] == "SUCCEEDED"
-                          and data["config"]["sample_type"] == "historical")
+                          and data["config"]["sample_type"] == "historical"
+                          and not backtest_product_retired(data["config"]["product"]))
     data["qualification"] = (data["snapshot"] or {}).get("qualification", "UNVERIFIED")
     for name in ("seq", "request_key", "request_digest", "report"):
         data.pop(name)
@@ -441,9 +443,13 @@ class RunStore:
 
     def templates(self) -> list[dict]:
         with self.connection() as db:
-            return [_template(row) for row in db.execute("SELECT * FROM bt_templates ORDER BY updated_at DESC")]
+            return [
+                template for row in db.execute("SELECT * FROM bt_templates ORDER BY updated_at DESC")
+                if not backtest_product_retired((template := _template(row))["config"]["product"])
+            ]
 
     def save_template(self, template_id: str, name: str, config: RunConfig) -> dict:
+        require_backtest_product(config.product)
         now = _now()
         with self.connection(write=True) as db:
             row = db.execute("""
@@ -477,6 +483,8 @@ class RunStore:
     def holdout_retry(self, run_id: str, start: date, end: date, request_key: str, previously_reviewed: bool) -> dict | None:
         expected = self._holdout_request(run_id, start.isoformat(), end.isoformat(), previously_reviewed)
         with self.connection() as db:
+            if source := db.execute("SELECT config FROM bt_runs WHERE run_id=?", (run_id,)).fetchone():
+                require_backtest_product(json.loads(source["config"])["product"])
             return self._retry(db, request_key, digest(expected))
 
     @staticmethod
@@ -485,6 +493,7 @@ class RunStore:
                 "previously_reviewed": previously_reviewed, "action": "holdout"}
 
     def submit_holdout(self, run_id: str, request_key: str, config: RunConfig, proof: dict) -> dict:
+        require_backtest_product(config.product)
         effective = config.model_dump(mode="json")
         with bundle_access(self.bundle), self.connection(write=True) as db:
             prior = db.execute("""
@@ -514,6 +523,7 @@ class RunStore:
         raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
 
     def _submit(self, request_key, config, source_run_id, *, selection_proof=None):
+        require_backtest_product(config["product"])
         with bundle_access(self.bundle), self.connection(write=True) as db:
             return self._queue(db, request_key, config, source_run_id, selection_proof=selection_proof)
 
@@ -579,6 +589,7 @@ class RunStore:
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             config = json.loads(source["config"])
+            require_backtest_product(config["product"])
             if config["sample_type"] == "oos":
                 raise BacktestError("BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE")
             if config["strategy_id"] == BD_STRATEGY:
@@ -603,6 +614,7 @@ class RunStore:
         run = self.get(run_id)
         if run is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+        require_backtest_product(run["config"]["product"])
         if run["status"] not in ("SUCCEEDED", "FAILED", "CANCELED"):
             raise BacktestError("BACKTEST_RERUN_REQUIRES_TERMINAL")
         if run["incremental"] is not None:

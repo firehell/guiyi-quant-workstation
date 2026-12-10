@@ -2,6 +2,7 @@ import type {
   MarketHomeOverviewResponse,
   MarketHomeTrend,
 } from '../types/market.ts'
+import { isRetiredProduct } from './retiredProducts.ts'
 
 const MARKET_TRENDS = new Set<MarketHomeTrend>(['up', 'down', 'neutral', 'unavailable'])
 
@@ -11,6 +12,7 @@ export function normalizeMarketHomeOverviewResponse(payload: unknown): MarketHom
   const projectionStatus = literal(value.projection_status ?? 'ready', ['ready', 'updating', 'stale', 'failed', 'missing'], 'projection_status')
   const freshness = literal(value.freshness, ['fresh', 'stale', 'unavailable'], 'freshness')
   const items = array(value.items, 'items').map((item, index) => normalizeItem(item, index))
+  if (items.some(item => isRetiredProduct(item.symbol))) throw new Error('market home includes a retired product')
   const participantCount = count(value.participant_count, 'participant_count')
   const activeCount = count(value.active_count, 'active_count')
   const staleCount = count(value.stale_count, 'stale_count')

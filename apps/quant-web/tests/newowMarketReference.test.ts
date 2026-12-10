@@ -187,7 +187,7 @@ test('all four workstation strategies project stars and MACD from the same verif
   assert.ok(marks.some(mark => mark.kind === 'dull'))
   assert.deepEqual(marks.filter(mark => mark.time === bars[164]!.time && mark.kind === 'star').map(mark => mark.text), ['★S逃命','★S逃'])
   for (const mode of ['oscillation','main_rise','dual_fusion'] as const) assert.deepEqual(read(bars, mode), marks)
-  for (const changed of [{ confirmed: false }, { sourceBarSha256: 'b'.repeat(64) }, { calculationSegmentId: 'conflicting' }, { marketSource: 'active_preview' as const }]) {
+  for (const changed of [{ confirmed: false }, { sourceBarSha256: 'b'.repeat(64) }, { calculationSegmentId: 'conflicting' }, { marketSource: 'completed_live' as const }]) {
     assert.deepEqual(read(bars.map((b,i) => i === 100 ? { ...b, ...changed } : b)),
       [...read(bars.slice(0,100)), ...read(bars.slice(101))])
   }
@@ -206,7 +206,7 @@ test('workstation geometric caution uses matched canonical closes in each strate
       defaultChartAnnotations, defaultVisualOverlays, hash, mode).main.cautions.map(mark => mark.bar_end)
   for (const mode of ['trend', 'oscillation', 'main_rise', 'dual_fusion'] as const) assert.deepEqual(project(bars, true, mode), [bars[0]!.time])
   assert.deepEqual(project(bars, false), [])
-  for (const mismatch of [{ confirmed: false }, { marketSource: 'active_preview' as const }, { sourceBarSha256: 'x'.repeat(64) },
+  for (const mismatch of [{ confirmed: false }, { marketSource: 'completed_live' as const }, { sourceBarSha256: 'x'.repeat(64) },
     { calculationSegmentId: 'other-segment' }]) {
     assert.deepEqual(project(bars.map((b, i) => i === 19 ? { ...b, ...mismatch } : b)), [])
   }

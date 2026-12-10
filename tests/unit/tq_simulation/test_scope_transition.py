@@ -2,16 +2,25 @@
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+
+import pytest
 from guiyi_quant.htdy_execution import OrderReport
 from guiyi_quant.htdy_account_execution import model as m, codec
 from guiyi_quant.htdy_account_execution.reducer import start
 from guiyi_quant.htdy_account_execution.scope import scope_status, trading_scope
 from guiyi_quant.htdy_account_execution.store import LocalStore
-from guiyi_quant.trading_universe import TRADING_PRODUCTS, TRADING_SCOPE_VERSION
+from guiyi_quant.trading_universe import (
+    LEGACY_TRADING_PRODUCTS, LEGACY_TRADING_SCOPE_VERSION, TRADING_PRODUCTS, TRADING_SCOPE_VERSION,
+)
 from test_execution import A, T, rb, fact
 
-ALLOWED = tuple(p.upper() for p in TRADING_PRODUCTS)
-BASELINE = tuple(p.upper() for p in (Path(__file__).parents[3] / 'data/universe/operational_products.txt').read_text().split())
+ALLOWED = tuple(p.upper() for p in LEGACY_TRADING_PRODUCTS)
+CURRENT = tuple(p.upper() for p in TRADING_PRODUCTS)
+# Original account universe from v1.16.139:data/universe/operational_products.txt.
+BASELINE = tuple((
+    'A AG AL AO AP AU B BU BZ C CF CJ CU EB EC EG FG FU HC I J JD JM L LC LH M MA NI OI '
+    'P PB PD PF PG PK PL PP PR PS PT PX RB RM RS RU SA SC SF SH SI SM SN SR SS TA UR V Y ZN'
+).split())
 
 
 def input_for(product, at, *, can_trade=True):
@@ -57,7 +66,7 @@ def old_account(tmp_path):
 
 
 def transition(store, at):
-    cmd = m.TqKqTradingScopeV1(at, ALLOWED, TRADING_SCOPE_VERSION)
+    cmd = m.TqKqTradingScopeV1(at, ALLOWED, LEGACY_TRADING_SCOPE_VERSION)
     return store.execute('scope', cmd)
 
 
@@ -191,123 +200,96 @@ def test_scope_command_during_restart_does_not_grant_native_recovery(tmp_path):
     store.close()
 
 
-def test_worker_inspect_reopens_old_sixty_account_with_outside_native_positions(monkeypatch, tmp_path, capsys):
-    """Full inspect/recover accepts partial 16 authority and retains old mappings."""
-    from datetime import datetime, UTC
+@pytest.mark.parametrize("legacy_scope", [False, True])
+def test_worker_stops_before_connecting_on_legacy_scope(monkeypatch, tmp_path, capsys, legacy_scope):
+    import json
+
     from test_worker import host
-    from test_execution import snapshot, Transport
     from guiyi_quant import trading_universe
     from guiyi_quant.tq_simulation import worker
-    from guiyi_quant.tq_simulation.journal import Journal
     from guiyi_quant.tq_simulation.runtime import read_private
 
-    base, _ = host(monkeypatch, tmp_path, mode='observe')
-    monkeypatch.setattr(trading_universe, 'TRADING_PRODUCTS', tuple(p.lower() for p in ALLOWED))
+    base, _ = host(monkeypatch, tmp_path)
+    monkeypatch.setattr(trading_universe, 'TRADING_PRODUCTS', tuple(p.lower() for p in CURRENT))
     folder = base / 'accounts' / A
     folder.mkdir(parents=True, mode=0o700)
     folder.parent.chmod(0o700)
     store, at = old_account(folder)
+    if legacy_scope:
+        transition(store, at + timedelta(seconds=1))
     original = store.current()
     store.close()
-    journal = Journal(folder / 'dispatch.sqlite', A)
-    native_orders, native_trades, native_positions = [], [], []
+    original_bytes = (folder / 'account.sqlite').read_bytes()
+    monkeypatch.setattr(worker, 'CredentialStore', lambda: pytest.fail('scope gate opened credentials'))
+    monkeypatch.setattr(worker, 'Gateway', lambda *_: pytest.fail('scope gate reached gateway'))
+    monkeypatch.setattr(worker, 'Market', lambda *_: pytest.fail('scope gate subscribed to market'))
 
-    def symbol_for(product, contract):
-        exchange = 'SHFE' if product in {'NI', 'SS', 'RB'} else 'CZCE' if product in {'AP', 'OI'} else 'DCE'
-        return exchange + '.' + contract.lower()
+    assert worker.run(base / 'config.json', inspect=True) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report['code'] == 'TQ_SCOPE_HANDOFF_PENDING'
+    assert not report['ready_for_start'] and report['scope_position_count'] == 5
+    assert worker.run(base / 'config.json') == 1
+    observed = read_private(base / 'monitor.json')['overview']
+    assert observed['trading_scope']['status'] == 'SCOPE_HANDOFF_PENDING'
+    assert observed['observer']['opening_enabled'] is False
+    assert {p['contract'] for p in observed['positions']} == {p.contract for p in original.positions}
+    assert all(p['status'] == 'UNVERIFIED' for p in observed['positions'])
+    assert LocalStore.inspect(folder / 'account.sqlite') == original
+    assert (folder / 'account.sqlite').read_bytes() == original_bytes
+    assert not (folder / 'dispatch.sqlite').exists()
+    assert not (base / 'hold.json').exists()
 
-    for order in original.orders:
-        symbol = symbol_for(order.product, order.contract)
-        exchange, instrument = symbol.split('.')
-        journal.event('symbol', dict(symbol=symbol, product=order.product, contract=order.contract), at)
-        native_id = journal.claim('SUBMIT', order.order_id,
-            dict(symbol=symbol, side=order.side, offset='OPEN', volume=1, price=str(order.price), profile='htdy_tqkq_v1'), at)
-        native_orders.append(dict(order_id=native_id, exchange_id=exchange, instrument_id=instrument,
-            state='FILLED', volume_orign=1, volume_left=0, direction=order.side, offset='OPEN',
-            price_type='LIMIT', limit_price=str(order.price)))
-        fill = next(f for f in original.fills if f.order_id == order.order_id)
-        native_trades.append(dict(order_id=native_id, trade_id=order.order_id,
-            exchange_id=exchange, instrument_id=instrument, direction=order.side, offset='OPEN',
-            volume=1, price=str(fill.price), trade_date_time=int(fill.filled_at.timestamp()) * 1_000_000_000))
-        native_positions.append(dict(symbol=symbol, pos_long_today=0, pos_long_his=1,
-            pos_short_today=0, pos_short_his=0))
-    journal.close()
 
-    class Gateway(Transport):
-        reconnection_required = False
-        def __init__(self, *_):
-            super().__init__()
-        def update(self, *_):
-            pass
-        def snapshot(self, now):
-            s = snapshot(now, orders=native_orders, trades=native_trades, positions=native_positions)
-            s['account']['margin'] = '1000'
-            return s
-        def close(self):
-            assert self.calls == []
-
-    class Market:
-        products = ALLOWED
-        def __init__(self, *_):
-            pass
-        def close(self):
-            pass
-        def poll(self, state, contracts, *, inspect):
-            assert inspect
-            now = datetime.now(UTC)
-            requested = dict((p, p+'2701') for p in ALLOWED)
-            requested.update(contracts)
-            return dict(issues={}, signals=[], facts=[dict(product=p, contract=contract,
-                trading_day='2026-11-19', source_id='authority:'+p,
-                session=codec.encode(replace(input_for(p, now).session, can_trade=False))) for p, contract in requested.items()],
-                recovery=[codec.encode(m.RecoveryInput('OI', 'OI2701', 1, at, 'oi-proof'))])
-
-    monkeypatch.setattr(worker, 'Gateway', Gateway)
-    monkeypatch.setattr(worker, 'Market', Market)
-    monkeypatch.setattr(worker, 'bind_symbol', lambda g,c,f: c.bind_symbol(symbol_for(f['product'], f['contract']), f['product'], f['contract']))
-    assert worker.run(base / 'config.json', inspect=True) == 0
-    report = __import__('json').loads(capsys.readouterr().out)
-    assert report['ready_for_start'] is True and report['position_count'] == 5
-    assert report['products'] == 16
-    assert read_private(base/'preflight.json')['ready_for_start'] is True
-    # A persisted hold must never turn an inspect invocation into a scope write.
-    from guiyi_quant.tq_simulation.runtime import write_private
-    write_private(base/'hold.json', {'code': 'TQ_POSITION_MISMATCH'})
-    assert worker.run(base/'config.json', inspect=True) == 0
-    held_report = __import__('json').loads(capsys.readouterr().out)
-    assert held_report['ready_for_start'] is False
-    assert type(LocalStore.inspect(folder/'account.sqlite')) is m.State
-    (base/'hold.json').unlink()
-    inspected = LocalStore.inspect(folder / 'account.sqlite')
-    assert type(inspected) is m.State  # inspect never applies the scope mutation.
-    assert inspected.positions == original.positions
-    assert inspected.orders == original.orders and inspected.fills == original.fills
-    assert inspected.phase == 'READY'
-    assert {'AP', 'PG', 'NI', 'SS'} <= set(inspected.blocked_products)
-    assert inspected.audit[:len(original.audit)] == original.audit
+def test_legacy_identity_bytes_preserved_and_current_scope_is_exact(tmp_path):
     from guiyi_quant.tq_simulation.controller import Controller
-    resumed = Controller(folder, A, ALLOWED, None)
-    resumed.apply_trading_scope(datetime.now(UTC))
-    migrated = resumed.store.current()
-    assert type(migrated) is m.TqKqScopedStateV1
-    assert {p.product for p in migrated.products if p.must_close} == {'AP', 'PG', 'NI', 'SS'}
-    assert migrated.positions == original.positions
-    assert all(symbol in resumed.symbols for symbol in (p['symbol'] for p in native_positions))
-    assert migrated.audit[:len(inspected.audit)] == inspected.audit
-    assert resumed.store.replay() == migrated
-    resumed.close()
-    # A later release/restart must also pass preflight while original outside
-    # positions are waiting for their Session. Their extra close mappings do not
-    # widen the sixteen-product opening coverage or disqualify that coverage.
-    assert worker.run(base / 'config.json', inspect=True) == 0
-    again = __import__('json').loads(capsys.readouterr().out)
-    assert again['ready_for_start'] is True
-    assert again['mapped_contracts'] == again['products'] == 16
-    assert again['position_count'] == 5 and not again['issues']
-    reopened = LocalStore.inspect(folder / 'account.sqlite')
-    assert reopened.scope_command == migrated.scope_command
-    assert reopened.positions == original.positions
-    assert reopened.audit[:len(migrated.audit)] == migrated.audit
+    from test_execution import snapshot
+
+    old = LocalStore(tmp_path / 'old.sqlite', start(A, ALLOWED, T, rb()),
+                     execution_identity='TQKQ:' + A + ':htdy_tqkq_v1')
+    legacy = m.TqKqTradingScopeV1(T, ALLOWED, LEGACY_TRADING_SCOPE_VERSION)
+    assert codec.decode(codec.encode(legacy)) == legacy
+    assert codec.digest(legacy) == '3fc0776c1a896a7f7e59d6d6e2831185c185de4e86f281548a9b35f697121d20'
+    assert codec.digest(old.execute('old-scope', legacy).state) == (
+        '9ec7e28453ec32de823d47ea12f51a45e05cd31ee127a40feac275059a3e9c8d'
+    )
+    assert old.replay() == old.current()
+    old.close()
+
+    unbound = LocalStore(tmp_path / 'unbound.sqlite', start(A, ALLOWED, T, rb()),
+                         execution_identity='TQKQ:' + A + ':htdy_tqkq_v1')
+    cmd = m.TqKqTradingScopeV1(T, CURRENT, TRADING_SCOPE_VERSION, m.TQ_EXACT_SCOPE_POLICY)
+    with pytest.raises(ValueError, match='TQ_SCOPE_HANDOFF_PENDING'):
+        unbound.execute('would-activate', cmd)
+    assert not unbound.current().audit and unbound.receipt('would-activate') is None
+    assert unbound.replay() == unbound.current()
+    unbound.close()
+
+    c = Controller(tmp_path, A, CURRENT, None)
+    c.bootstrap(snapshot(T), T)
+    c.apply_trading_scope(T)
+    state = c.store.current()
+    assert [p.product for p in state.products] == list(CURRENT)
+    assert len(CURRENT) == 15 and 'PR' not in CURRENT
+    assert state.scope_command == cmd
+    assert state.audit[-1].reason == 'TQ_SCOPE_BOUND'
+    assert not state.positions and not state.orders
+    c.apply_trading_scope(T)
+    assert c.store.current() == c.store.replay() == state
+    c.close()
+
+
+def test_missing_account_ledger_does_not_reset_saved_baseline(tmp_path):
+    from guiyi_quant.tq_simulation.controller import Controller
+    from test_execution import snapshot
+
+    c = Controller(tmp_path, A, CURRENT, None)
+    c.journal.event("baseline", snapshot(T), T)
+    later = T + timedelta(days=1)
+    with pytest.raises(ValueError, match="TQ_ACCOUNT_JOURNAL_MISSING"):
+        c.bootstrap(snapshot(later), later)
+    assert c.store is None and not (tmp_path / "account.sqlite").exists()
+    assert c.journal.events("baseline") == [snapshot(T)]
+    c.close()
 
 
 def test_next_trading_day_close_needs_session_quote_not_a_new_h1_signal(tmp_path):

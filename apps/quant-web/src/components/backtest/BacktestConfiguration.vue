@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { diagnosticCode, readEligibility, readTemplates, saveTemplate, submitRun, type Eligibility, type RunConfig, type Template } from '@/api/backtestCenter'
 import { diagnosticLabel, safeLocalLink, statusLabel } from './backtestDisplay'
 import { pendingRunRequest } from './backtestSubmission'
+import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,7 +33,7 @@ const versionMismatch = computed(() => Boolean(
   selected.value?.formula_version && fields.formula_version && selected.value.formula_version !== fields.formula_version
   || selected.value?.profile_id && fields.profile_id && selected.value.profile_id !== fields.profile_id,
 ))
-const permitted = computed(() => !versionMismatch.value && selected.value !== undefined && ['TRIAL', 'QUALIFIED', 'READY', 'ELIGIBLE', 'AVAILABLE'].includes(selected.value.status))
+const permitted = computed(() => !isRetiredProduct(fields.product) && !versionMismatch.value && selected.value !== undefined && ['TRIAL', 'QUALIFIED', 'READY', 'ELIGIBLE', 'AVAILABLE'].includes(selected.value.status))
 const linkLabels: Record<string, string> = { history: '独立历史回放', paper: '共享 Paper' }
 const strategyOptions = computed(() => [...new Map(items.value.map(item => [item.strategy_id, item.label]))])
 
@@ -60,7 +61,7 @@ const controller = new AbortController()
 onMounted(async () => {
   const eligibility = readEligibility(controller.signal).then((value) => {
     if (controller.signal.aborted) return
-    items.value = value.items
+    items.value = value.items.filter(item => !item.product || !isRetiredProduct(item.product))
     if (!items.value.some(item => item.strategy_id === fields.strategy_id)) fields.strategy_id = items.value[0]?.strategy_id ?? fields.strategy_id
     selectStrategy(fields.strategy_id)
     if (items.value.some(item => item.strategy_id === route.query.strategy)) applyRouteChoice()
@@ -68,7 +69,7 @@ onMounted(async () => {
     if (!controller.signal.aborted) eligibilityError.value = diagnosticCode(reason) ?? '接入资格读取失败'
   }).finally(() => { if (!controller.signal.aborted) loading.value = false })
   const saved = readTemplates(controller.signal).then((value) => {
-    if (!controller.signal.aborted) templates.value = value.items
+    if (!controller.signal.aborted) templates.value = value.items.filter(item => !isRetiredProduct(item.config.product))
   }, (reason) => {
     if (!controller.signal.aborted) templateError.value = diagnosticCode(reason) ?? '模板读取失败'
   })
@@ -97,6 +98,10 @@ function effectiveConfiguration(): RunConfig | undefined {
   error.value = ''
   const contract = fields.contract.trim().toUpperCase()
   const product = fields.product.trim().toUpperCase()
+  if (isRetiredProduct(product)) {
+    error.value = diagnosticLabel('PRODUCT_RETIRED')
+    return
+  }
   if (!/^[A-Z]{1,8}$/.test(product) || !new RegExp('^' + product + '[0-9]{3,4}$').test(contract)) {
     error.value = '物理合约代码须与所填品种一致。'
     return

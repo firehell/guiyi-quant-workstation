@@ -112,3 +112,39 @@ def test_closed_cleaned_empty_completed_consumers_requires_receipt_only(monkeypa
     phases = {"rb": ProductMarketPhase("rb", MarketPhase.CLOSED, day, None, now + timedelta(hours=2))}
     proof = feed._closed_cleaned_idle_proof(service, stream(redis, kind="source"), now, phases)
     assert (proof is not None) == receipt_only
+
+
+@pytest.mark.parametrize("reference_enabled", [False, True])
+def test_formal_cleanup_reads_exact_predecessor_scope_for_enabled_reference(monkeypatch, reference_enabled):
+    from app.market_data import composition, market_archive
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
+
+    day = date(2026, 11, 30)
+    now = datetime(2026, 11, 30, 10, 15, tzinfo=UTC)
+    after_market = SimpleNamespace(enabled=True, generation=8)
+    reference = SimpleNamespace(enabled=reference_enabled)
+    bindings = {"after-market": after_market, "reference-worker": reference}
+    monkeypatch.setattr("app.runtime_bindings.resolve_service_binding", bindings.get)
+    archive_root = object()
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: archive_root)
+    scopes = []
+    products = load_operational_products()
+    predecessor = predecessor_59_market_scope(products)
+
+    def retained_cleanup(store, root, *, day, products, now):
+        assert root is archive_root
+        scopes.append(products)
+        if products == predecessor:
+            return {"code_commit": "a" * 40, "cleanup_checked_at": now.isoformat()}
+        return None
+
+    monkeypatch.setattr(market_archive, "verified_retained_cleanup", retained_cleanup)
+    evidence = composition.build_closed_cleanup_evidence(object(), products, formal_minute=True)(day, now)
+
+    if reference_enabled:
+        assert scopes == [products, predecessor]
+        assert evidence["completed_receipt_only"] is True
+    else:
+        assert scopes == [products]
+        assert evidence is None

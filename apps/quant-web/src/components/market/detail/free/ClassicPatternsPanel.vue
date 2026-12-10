@@ -59,7 +59,7 @@ watch([history, liveKey], async (_, __, cleanup) => {
   try {
     const result = await getMarketChartStudyTail({
       ...scope.value, canonical_end: end, source_revision: history.value.source_revision,
-      completed_through: through, include_preview: false,
+      completed_through: through,
     }, controller.signal) as ClassicPatternRead
     if (!controller.signal.aborted) tail.value = result
   } catch {

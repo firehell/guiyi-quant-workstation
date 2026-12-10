@@ -1431,12 +1431,12 @@ describe('volume display page ownership',()=>{
  })
 })
 
-it('keeps Tick activity out of completed bars and retains the prior trading day during a roll', async () => {
+it('ignores obsolete preview frames and retains completed bars from the prior trading day during a roll', async () => {
   const sockets: FakeSocket[] = []
   const currentDay = '2026-08-10'
   const series = useMarketSeries({
     fetchPage: async () => page([liveBar('2026-08-07T06:30:00Z', 99)], { has_more_before: false, next_before: null }),
-    fetchState: async () => state({ trading_day: currentDay, live_contract: 'AG2605', canonical_end: '2026-08-07T06:30:00Z', display_preview: true }),
+    fetchState: async () => state({ trading_day: currentDay, live_contract: 'AG2605', canonical_end: '2026-08-07T06:30:00Z', status_stream: true }),
     createWebSocket: url => {
       const socket = new FakeSocket(url)
       sockets.push(socket)
@@ -1446,37 +1446,35 @@ it('keeps Tick activity out of completed bars and retains the prior trading day 
   await series.replaceSeries({ seriesKind: 'actual_dominant', symbol: 'ag', frequency: '15m' })
   const socket = sockets[0]!
   const night = { ...liveBar('2026-08-07T13:15:00Z', 101), trading_day: currentDay }
-  const preview = { ...liveBar('2026-08-07T13:30:00Z', 102), trading_day: currentDay }
+  const next = { ...liveBar('2026-08-07T13:30:00Z', 102), trading_day: currentDay }
   const prior = liveBar('2026-08-07T07:00:00Z', 100)
   socket.message({ type: 'snapshot', source: 'realtime', trading_day: currentDay, contract: 'AG2605', bars: [night] })
   socket.message({ type: 'retained', trading_day: '2026-08-07', contract: 'AG2601', bars: [prior] })
   socket.message({ type: 'preview', quote: null, activity: {
     contract: 'AG2605', generation: 'candidate-1', observed_at: '2026-08-07T13:19:00Z',
-    received_at: '2026-08-07T13:19:00Z', bar: preview,
+    received_at: '2026-08-07T13:19:00Z', bar: next,
   } })
   assert.deepEqual(series.bars.value.map(bar => bar.close), [99, 100, 101])
   assert.equal(series.bars.value[1]?.physicalContract, 'AG2601')
   assert.deepEqual(series.bars.value.map(bar => bar.marketSource), ['canonical', 'retained', 'completed_live'])
-  assert.equal(series.activeBar.value?.close, 102)
-  assert.equal(series.studyActivity.value?.generation, 'candidate-1')
   assert.equal(series.studyCompletedAvailable.value, true)
-  socket.message({ type: 'bar', bar: preview })
+  socket.message({ type: 'bar', bar: next })
   assert.equal(series.bars.value.at(-1)?.close, 102)
-  assert.equal(series.activeBar.value, null)
   socket.message({ type: 'retained', trading_day: null, contract: null, bars: [] })
   assert.deepEqual(series.bars.value.map(bar => bar.close), [99, 101, 102])
   socket.message({ type: 'state', state: state({ trading_day: currentDay, live_contract: 'AG2701',
-    canonical_end: '2026-08-07T06:30:00Z', display_preview: true }) })
+    canonical_end: '2026-08-07T06:30:00Z', status_stream: true }) })
   assert.equal(series.studyCompletedAvailable.value, false)
   assert.equal(series.bars.value.at(-1)?.physicalContract, 'AG2605')
   series.dispose()
 })
 
-it('coalesces a same-end Canonical revision and rereads the loaded older pages', async () => {
+it('coalesces a same-end daily archive revision and rereads loaded older pages over the status stream', async () => {
   const first = '2026-08-07T06:30:00Z', last = '2026-08-07T07:00:00Z'
   const requests: Array<string | undefined> = []
   const sockets: FakeSocket[] = []
-  const start = state({ canonical_end: last, display_preview: true })
+  const start = state({ frequency: '1d', phase: 'CLOSED', live_eligible: false, live_available: false, live_contract: null,
+    canonical_end: last, status_stream: true })
   let currentState: MarketReadState = start
   let revision = 0
   const series = useMarketSeries({
@@ -1492,7 +1490,7 @@ it('coalesces a same-end Canonical revision and rereads the loaded older pages',
       return socket
     },
   })
-  await series.replaceSeries({ seriesKind: 'actual_dominant', symbol: 'ag', frequency: '15m' })
+  await series.replaceSeries({ seriesKind: 'actual_dominant', symbol: 'ag', frequency: '1d' })
   await series.loadMoreBefore()
   assert.deepEqual(series.bars.value.map(bar => bar.close), [99, 100])
 

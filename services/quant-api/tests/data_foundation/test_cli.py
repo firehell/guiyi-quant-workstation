@@ -45,8 +45,8 @@ class FakeManager:
             status="planned",
             readonly=True,
             plan=ContractWarmupPlan(
-                symbol="pf",
-                contract="PF2611",
+                symbol="pp",
+                contract="PP2611",
                 provider="rqdata",
                 listed_date=date(2025, 11, 17),
                 expired_date=date(2026, 11, 13),
@@ -54,7 +54,7 @@ class FakeManager:
                 effective_through=date(2026, 9, 3),
                 target_windows=(
                     {
-                        "dataset": ("contract", "pf", "PF2611", "1m"),
+                        "dataset": ("contract", "pp", "PP2611", "1m"),
                         "year": 2026,
                         "month": 9,
                         "expected_bar_count": 7,
@@ -559,9 +559,9 @@ def test_contract_warmup_parser_requires_apply_hash_and_rejects_abbreviations() 
         "data",
         "contract-warmup",
         "--symbol",
-        "pf",
+        "pp",
         "--contract",
-        "PF2611",
+        "PP2611",
         "--through",
         "2026-09-03",
     ]
@@ -581,9 +581,9 @@ def test_contract_warmup_parser_requires_apply_hash_and_rejects_abbreviations() 
             "data",
             "contract-warmup",
             "--sym",
-            "pf",
+            "pp",
             "--contract",
-            "PF2611",
+            "PP2611",
             "--through",
             "2026-09-03",
         ])
@@ -599,7 +599,7 @@ def test_contract_warmup_parser_requires_apply_hash_and_rejects_abbreviations() 
 def test_contract_warmup_parser_accepts_bounded_scope(frequency) -> None:
     parser = build_parser()
     common = [
-        "data", "contract-warmup", "--symbol", "pf", "--contract", "PF2611",
+        "data", "contract-warmup", "--symbol", "pp", "--contract", "PP2611",
         "--through", "2026-09-03",
     ]
 
@@ -620,9 +620,9 @@ def test_contract_warmup_dry_run_builds_active_request_and_fixed_public_payload(
             "data",
             "contract-warmup",
             "--symbol",
-            " PF ",
+            " PP ",
             "--contract",
-            " pf2611 ",
+            " pp2611 ",
             "--through",
             "2026-09-03",
         ],
@@ -638,8 +638,8 @@ def test_contract_warmup_dry_run_builds_active_request_and_fixed_public_payload(
         "command": "data.contract-warmup",
         "status": "planned",
         "readonly": True,
-        "symbol": "pf",
-        "contract": "PF2611",
+        "symbol": "pp",
+        "contract": "PP2611",
         "provider": "rqdata",
         "listed_date": "2025-11-17",
         "expired_date": "2026-11-13",
@@ -660,7 +660,7 @@ def test_contract_warmup_dry_run_builds_active_request_and_fixed_public_payload(
         "failed": 0,
         "targets": [
             {
-                "dataset": ["contract", "pf", "PF2611", "1m"],
+                "dataset": ["contract", "pp", "PP2611", "1m"],
                 "year": 2026,
                 "month": 9,
                 "expected_bar_count": 7,
@@ -672,8 +672,8 @@ def test_contract_warmup_dry_run_builds_active_request_and_fixed_public_payload(
     assert stderr.getvalue() == ""
     assert manager.calls[0][0] == "contract_warmup"
     request = manager.calls[0][1]
-    assert request.symbol == "pf"
-    assert request.contract == "PF2611"
+    assert request.symbol == "pp"
+    assert request.contract == "PP2611"
     assert request.through == date(2026, 9, 3)
     assert request.expected_plan_sha256 is None
     assert request.apply is False
@@ -688,8 +688,8 @@ def test_contract_warmup_rejects_symbols_outside_active_authority(
     monkeypatch.setattr(data_commands, "load_active_products", lambda: ("jm",))
     args = SimpleNamespace(
         data_command="contract-warmup",
-        symbol="pf",
-        contract=" PF-2611 ",
+        symbol="pp",
+        contract=" PP-2611 ",
         through="2026-09-03",
         expected_plan_sha256=None,
         apply=False,
@@ -704,8 +704,8 @@ def test_contract_warmup_payload_exposes_requested_and_effective_windows() -> No
         status="planned",
         readonly=True,
         plan=ContractWarmupPlan(
-            symbol="pf",
-            contract="PF2611",
+            symbol="pp",
+            contract="PP2611",
             provider="rqdata",
             listed_date=date(2025, 11, 17),
             expired_date=date(2026, 11, 13),
@@ -765,7 +765,7 @@ def test_contract_warmup_payload_binds_explicit_scope_and_dependencies(
         status="planned",
         readonly=True,
         plan=ContractWarmupPlan(
-            symbol="pf", contract="PF2611", provider="rqdata",
+            symbol="pp", contract="PP2611", provider="rqdata",
             listed_date=date(2025, 11, 17), expired_date=date(2026, 11, 13),
             requested_through=date(2026, 9, 3), effective_through=date(2026, 9, 3),
             target_windows=(), direct_target_count=0, derived_target_count=0,
@@ -807,9 +807,9 @@ def test_contract_warmup_apply_failure_is_non_readonly_and_does_not_leak_details
             "data",
             "contract-warmup",
             "--symbol",
-            "pf",
+            "pp",
             "--contract",
-            "PF2611",
+            "PP2611",
             "--through",
             "2026-09-03",
             "--apply",
@@ -1196,7 +1196,7 @@ def test_audit_keeps_active_universe_selector() -> None:
     code, payload = _run(["data", "audit", "--universe", "active"], manager)
 
     assert code == 0 and payload["status"] == "passed"
-    assert len(manager.calls[0][1].products) == 59
+    assert len(manager.calls[0][1].products) == 51
 
 
 @pytest.mark.parametrize(
@@ -1273,7 +1273,6 @@ def test_runtime_parser_exposes_active_runtime_commands() -> None:
     assert set(command_action.choices) == {
         "status",
         "live",
-        "recover-live-captured",
     }
 
 

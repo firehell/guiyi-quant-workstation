@@ -303,7 +303,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
                 yield session
 
         with monkeypatch.context() as formal:
-            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
             formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
             client = TestClient(workstation)
             legacy = client.get("/api/v1/market/newow/historical-snapshot")
@@ -410,7 +410,7 @@ def test_first_isolated_archive_builds_committed_reference_in_empty_postgresql(
             connection.exec_driver_sql(f"TRUNCATE {tables} RESTRICT")
 
         with monkeypatch.context() as formal:
-            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+            formal.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
             formal.setitem(workstation.dependency_overrides, market_newow.get_db, test_session)
             formal.setattr(indicator_archive, "current_retained_receipt", lambda *_a, **_k: receipt)
             formal.setattr(indicator_archive, "load_operational_products", lambda: ("jm",))

@@ -11,7 +11,7 @@ import re
 from zlib import error as ZlibError
 
 from .errors import BacktestError
-from .native_products import GUIDED_PRODUCTS
+from .native_products import registered_product
 
 COST_INDEX_SCHEMA = "newow_historical_settlement_terms_candidate_v1"
 COST_INDEX_SHA256 = "0d6f76f0b052a457873994ebb7027a1fc96d0e296e6c9613a3e046db297ec043"
@@ -62,7 +62,7 @@ def read_cost_slice(
 ) -> HistoricalCostSlice:
     match = _PHYSICAL_CONTRACT.fullmatch(contract)
     product = match[1].lower() if match else ""
-    spec = GUIDED_PRODUCTS.get(product)
+    spec = registered_product(product)
     if spec is None or index.name != "index.json":
         raise BacktestError("PLUS_COST_PROFILE_NOT_VERIFIED")
     try:

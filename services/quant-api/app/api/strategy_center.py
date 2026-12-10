@@ -7,6 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.services.strategy_center import bd, htdy, subing
 from app.services.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
 from app.services.strategy_center.reads import DomainReads, projection
@@ -72,6 +73,11 @@ async def runtime(strategy_id: str):
 
 
 def _selection(strategy: Strategy, product, frequency):
+    if product is not None:
+        try:
+            assert_not_retired(product)
+        except ProductRetiredError as exc:
+            raise HTTPException(410, detail={"code": exc.code}) from None
     if (product is None) != (frequency is None) or strategy.domain != "newow" and product is not None:
         raise HTTPException(422, detail={"code": "STRATEGY_SELECTION_INVALID"})
 

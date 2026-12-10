@@ -8,7 +8,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import subing_portfolio as api
-from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
+from guiyi_quant.subing_one_lot import (
+    EXPANDED_PORTFOLIO_PRODUCTS, LEGACY_EXPANDED_PORTFOLIO_PRODUCTS, PORTFOLIO_PRODUCTS, portfolio_policy,
+)
 
 
 def test_cursor_keeps_equity_and_fills_at_same_observation(tmp_path, monkeypatch):
@@ -63,10 +65,9 @@ def test_prestart_status_keeps_last_wait_reason(monkeypatch, age, expected):
     assert result["auto_order"] is False
 
 
-def test_history_exposes_only_current_scope(tmp_path, monkeypatch):
-    from guiyi_quant.subing_one_lot import PORTFOLIO_PRODUCTS
-
-    data = json.dumps({"result": {"policy": portfolio_policy(PORTFOLIO_PRODUCTS),
+@pytest.mark.parametrize("products", [PORTFOLIO_PRODUCTS, LEGACY_EXPANDED_PORTFOLIO_PRODUCTS])
+def test_history_retains_legacy_scope_for_read_only_audit(tmp_path, monkeypatch, products):
+    data = json.dumps({"result": {"policy": portfolio_policy(products),
                                   "accounts": {}}, "requested": [], "coverage": []}).encode()
     path = tmp_path / "history.json"
     path.write_bytes(data)
@@ -77,12 +78,40 @@ def test_history_exposes_only_current_scope(tmp_path, monkeypatch):
     with TestClient(app) as client:
         response = client.get("/api/v1/subing-portfolio/history")
         assert response.status_code == 200
-        assert response.json()["status"] == "NOT_REGISTERED"
-        assert response.json()["run_id"] is None
-        assert not any(item["enabled"] for item in response.json()["products"])
+        assert response.json()["status"] == "HISTORICAL_RESULT"
+        assert response.json()["run_id"] == registration["sha256"]
+        assert [r["product"] for r in response.json()["products"] if r["enabled"]] == list(products)
+        assert response.json()["account"]["policy"] == portfolio_policy(products)
         registration["sha256"] = "0" * 64
         assert client.get("/api/v1/subing-portfolio/history").status_code == 503
     assert path.read_bytes() == data
+
+
+def test_old_active_binding_only_exposes_audit_snapshot(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from app.subing_model.store import ModelStore, metadata
+
+    store = object.__new__(ModelStore)
+    store.engine = create_engine(f"sqlite:///{tmp_path / 'journal.db'}")
+    metadata.create_all(store.engine)
+    products = LEGACY_EXPANDED_PORTFOLIO_PRODUCTS
+    policy = portfolio_policy(products)
+    store.create("legacy-run", {"kind": api.KIND, "policy": policy}, {
+        "kind": api.KIND, "sequence": 0, "result": {"policy": policy, "accounts": {}},
+    })
+    binding = {"run_id": "legacy-run"}
+    heartbeat = {**binding, "at": datetime.now(UTC).isoformat(), "status": "RUNNING"}
+    monkeypatch.setattr(api, "ModelStore", lambda _: store)
+    monkeypatch.setattr(api, "read_private_settings_content", lambda _: b"private")
+    monkeypatch.setattr(api, "read_registration",
+                        lambda path: binding if path == api.ACTIVE_PORTFOLIO else heartbeat)
+    data = api.read_status()
+    assert data["status"] == "SCOPE_HANDOFF_PENDING"
+    assert data["worker_code"] == "PORTFOLIO_SCOPE_HANDOFF_PENDING"
+    assert data["worker_status"] == "RUNNING"
+    assert not any(row["enabled"] for row in data["products"])
+    assert data["account"]["policy"] == policy
+    assert [row["product"] for row in data["products"]] == list(products)
 
 
 def test_historical_commit_requires_contiguous_anchored_journal(tmp_path, monkeypatch):

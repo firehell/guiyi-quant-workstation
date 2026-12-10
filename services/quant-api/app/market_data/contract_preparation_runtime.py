@@ -15,7 +15,9 @@ from app.market_data.contract_preparation import (
 )
 from app.market_data import contract_preparation_retention as retention
 from app.market_data.market_phase import MarketPhase
-from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, assert_not_retired
+from app.market_data.product_retirement import (
+    MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_51_DELTA, assert_not_retired,
+)
 
 
 def contract_preparation_state_path():
@@ -75,10 +77,10 @@ def preparation_handoff_digest(path=None, *, candidate_root=None, expected_bindi
     return hashlib.sha256(raw).hexdigest()
 
 
-def preparation_binding_id(database, canonical_root, products, *, formal_tick):
+def preparation_binding_id(database, canonical_root, products, *, formal_minute):
     host = {"catalog": database.render_as_string(hide_password=True), "canonical_root": str(Path(canonical_root).resolve())}
-    scope = set(products)
-    if formal_tick:
+    scope = set(products) | PRODUCT_RETIREMENT_51_DELTA
+    if formal_minute:
         scope.update(MARKET_FOUNDATION_RETIRED_PRODUCTS)
         # The approved ledger predates IC/IM. Bind only this existing ledger to
         # the extended formal scope and keep every original request key.
@@ -89,7 +91,7 @@ def preparation_binding_id(database, canonical_root, products, *, formal_tick):
     return _digest({**host, "products": sorted(scope)})
 
 
-def loaded_live_uses_formal_tick(binding):
+def loaded_live_uses_formal_minute(binding):
     from app.runtime_identity import launchd_environments, read_launchd_service
 
     if not binding.enabled:
@@ -98,30 +100,30 @@ def loaded_live_uses_formal_tick(binding):
     if output is None:
         return False
     return any(
-        Path(env.get("GUIYI_RUNTIME_ENV", "")).name == "market-tick.env"
-        or env.get("GUIYI_MARKET_SOURCE") == "rqdata_tick"
+        Path(env.get("GUIYI_RUNTIME_ENV", "")).name == "market-minute.env"
+        or env.get("GUIYI_MARKET_SOURCE") == "rqdata_minute"
         for env in launchd_environments(output)
     )
 
 
-def verify_live_preparation_handoff(candidate_root, *, formal_tick=False):
-    """Resolve the target preparation identity using the stable formal Tick settings."""
+def verify_live_preparation_handoff(candidate_root, *, formal_minute=False):
+    """Resolve the target preparation identity using the stable formal minute settings."""
     from app.db.url import normalize_database_url
     from app.market_data.operational_universe import load_operational_products
     from app.private_settings import private_dependency_settings
     from sqlalchemy.engine import make_url
 
     path = contract_preparation_state_path()
-    settings_path = path.with_name("market-tick.env")
+    settings_path = path.with_name("market-minute.env")
     expected = None
-    if formal_tick or os.path.lexists(settings_path):
+    if formal_minute or os.path.lexists(settings_path):
         try:
             values, _ = private_dependency_settings(settings_path)
             universe = Path(candidate_root) / "data/universe"
             products = load_operational_products(universe / "operational_products.txt",
                 active_path=universe / "active_products.txt", retired_path=universe / "retired_products.txt")
             expected = preparation_binding_id(make_url(normalize_database_url(values["DATABASE_URL"])),
-                values["GUIYI_CANONICAL_DATA_ROOT"], products, formal_tick=True)
+                values["GUIYI_CANONICAL_DATA_ROOT"], products, formal_minute=True)
         except (KeyError, OSError, ValueError):
             raise PreparationError("CONTRACT_PREPARATION_HANDOFF_UNPROVEN") from None
     # A reviewed state must never enter a different candidate namespace. An
@@ -206,7 +208,7 @@ def enabled_consumer_scopes(session, products):
 
 
 def build_contract_preparation(session_factory, *, canonical_root, products, state_path=None,
-                               manager_factory=None, clock=None, formal_tick=False):
+                               manager_factory=None, clock=None, formal_minute=False):
     """Native plan/apply composition, using independent sessions for MDS readback."""
     from app.market_data.catalog import MarketCatalog
     from app.market_data.composition import build_historical_data_manager, build_database_coverage_source
@@ -221,12 +223,13 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
     products = tuple(products)
     root = Path(canonical_root).resolve()
     path = Path(state_path) if state_path is not None else contract_preparation_state_path()
-    retired = MARKET_FOUNDATION_RETIRED_PRODUCTS if formal_tick else frozenset()
+    retired = (MARKET_FOUNDATION_RETIRED_PRODUCTS | PRODUCT_RETIREMENT_51_DELTA
+               if formal_minute else PRODUCT_RETIREMENT_51_DELTA)
     # Keep the original ledger binding and unresolved reservations across the
     # Market cutover. The effective consumer scope below only admits survivors.
     # Database identity remains private: only its hash is persisted.
     with session_factory() as session:
-        binding_id = preparation_binding_id(session.get_bind().url, root, products, formal_tick=formal_tick)
+        binding_id = preparation_binding_id(session.get_bind().url, root, products, formal_minute=formal_minute)
 
     def read_service(session):
         return MarketDataService(MarketCatalog(session, root), CanonicalMonthlyStore(root))
@@ -375,8 +378,11 @@ class ContractPreparationWorker:
     def _cache_state(self, state):
         """Background-only in-memory summary; durable publication calls this per unit."""
         counts, active = {}, []
+        retained_products = getattr(self.preparation, "retained_products", frozenset())
         for request in state["requests"].values():
             identity = request.get("identity", {})
+            if identity.get("product") in retained_products:
+                continue
             for frequency, unit in request["units"].items():
                 status = unit["status"]
                 counts[status] = counts.get(status, 0) + 1

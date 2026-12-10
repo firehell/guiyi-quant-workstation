@@ -20,6 +20,7 @@ from app.market_data.aggregation import expected_intraday_ends
 from app.market_data.catalog import MarketCatalog
 from app.market_data.domain import BarFrequency, ContractTradingDayQuery
 from app.market_data.market_data_service import MarketDataService
+from app.market_data.product_retirement import assert_products_not_retired
 from app.market_data.research_inputs import validate_series
 from app.market_data.observation_stream import DAILY_LIMIT, ObservationEnvelope, ObservationStream, _text
 from app.market_data.storage import CanonicalMonthlyStore
@@ -33,10 +34,11 @@ from app.subing_portfolio_restart import require_new_day, validate_predecessor
 from app.subing_portfolio_supervision import trading_day, refresh_facts
 from app.subing_portfolio_journal import KIND, LEGACY_KIND, PortfolioJournal, PreparedObservation, stamp, encode_minute
 from guiyi_quant.subing_decision import _wire, _digest
-from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS
+from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, LEGACY_EXPANDED_PORTFOLIO_PRODUCTS
 
 
 def prepare_day(settings, sql, day, products, *, warmup=True):
+    assert_products_not_retired(products)
     root = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
     contexts, factors = {}, {}
     with Session(sql, autoflush=False) as db, readonly_transaction(db, timeout_seconds=180):
@@ -103,7 +105,7 @@ def prepare_day(settings, sql, day, products, *, warmup=True):
 
 
 def read_completed(stream, day, contexts, after):
-    from app.compute_runtime.owned_live import verify_tick_original
+    from app.compute_runtime.owned_live import verify_minute_original
     from app.market_data.market_foundation_scope import FormalMarketReadRedis
 
     result = {}
@@ -135,7 +137,7 @@ def read_completed(stream, day, contexts, after):
         ):
             raise ValueError("PORTFOLIO_OBSERVATION_INVALID")
         if isinstance(stream.redis, FormalMarketReadRedis):
-            verify_tick_original(event, product, contexts[product]["contract"], freq, day)
+            verify_minute_original(event, product, contexts[product]["contract"], freq, day)
         key = (minute.bar_end, product, freq)
         if key in result:
             raise ValueError("PORTFOLIO_OBSERVATION_DUPLICATE")
@@ -306,19 +308,15 @@ def consume_day(journal, day, contexts, factors, stream, registry, *, once=False
         time.sleep(5)
 
 
-def require_active_scope(products):
-    if tuple(products) != EXPANDED_PORTFOLIO_PRODUCTS:
-        raise ValueError("PORTFOLIO_ACTIVE_SCOPE_RETIRED")
-
-
 def recover_registration(store):
     """A crash between DB commit and private binding must never create new equity."""
     with store.engine.connect() as connection:
         rows = connection.execute(select(runs.c.run_id, runs.c.identity).where(
             runs.c.identity["kind"].as_string().in_((KIND, LEGACY_KIND))
         )).all()
+    shared_scopes = (LEGACY_EXPANDED_PORTFOLIO_PRODUCTS, EXPANDED_PORTFOLIO_PRODUCTS)
     shared = {run_id: identity for run_id, identity in rows
-              if tuple(identity["policy"].get("products", ())) == EXPANDED_PORTFOLIO_PRODUCTS}
+              if tuple(identity["policy"].get("products", ())) in shared_scopes}
     if not shared:
         return None
     predecessors = {run_id: identity["predecessor"]["run_id"] for run_id, identity in shared.items()
@@ -351,13 +349,15 @@ def startup_wait_status(code):
 
 
 def completed_stream(settings, redis, database):
-    from app.market_data.market_foundation_scope import FormalMarketReadRedis
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_bar_writer_namespace
 
     raw_settings = read_private_settings_content(STATE_ROOT.parent / "project.env")
     if runtime_dependency_settings(raw_settings) != settings:
         raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
-    if b"# guiyi-market-source: rqdata_tick" in raw_settings.splitlines():
+    if b"# guiyi-market-source: rqdata_minute" in raw_settings.splitlines():
         redis = FormalMarketReadRedis(redis, make_url(database), Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
+    else:
+        require_bar_writer_namespace(redis)
     return ObservationStream(redis, kind="completed")
 
 
@@ -378,8 +378,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--day", type=date.fromisoformat)
     parser.add_argument("--facts-registry", type=Path, default=FACTS_REGISTRY)
-    parser.add_argument("--start", choices=("16",))
-    parser.add_argument("--check", choices=("16",))
+    scope_size = str(len(EXPANDED_PORTFOLIO_PRODUCTS))
+    parser.add_argument("--start", choices=(scope_size,))
+    parser.add_argument("--check", choices=(scope_size,))
     parser.add_argument("--refresh-facts", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--restart-from-proof", type=Path)
@@ -387,7 +388,7 @@ def main():
     if args.check and args.start:
         parser.error("choose --check or --start")
     if args.restart_from_proof and not args.start:
-        parser.error("--restart-from-proof requires --start 16")
+        parser.error(f"--restart-from-proof requires --start {scope_size}")
     settings, redis = settings_and_redis()
     database = normalize_database_url(settings["DATABASE_URL"])
     sql = create_engine(database, connect_args={"connect_timeout": 5})
@@ -420,12 +421,16 @@ def main():
             if not owner.scalar(text("SELECT pg_try_advisory_lock(183047232)")):
                 raise ValueError("PORTFOLIO_WORKER_ALREADY_RUNNING")
             owns_lock = True
-            stream = completed_stream(settings, redis, database)
-            atomic(HEARTBEAT, dict(run_id=None, at=datetime.now(UTC), status="WARMING_UP"))
             active = read_registration(ACTIVE_PORTFOLIO)
             recovered = active is None
             if recovered:
                 active = recover_registration(store)
+            journal = None
+            if active:
+                run_id = active["run_id"]
+                journal = PortfolioJournal.restore(store, run_id, active=True)
+            stream = completed_stream(settings, redis, database)
+            atomic(HEARTBEAT, dict(run_id=run_id, at=datetime.now(UTC), status="WARMING_UP"))
             predecessor = None
             if args.restart_from_proof:
                 proof = read_registration(args.restart_from_proof)
@@ -448,8 +453,8 @@ def main():
                     raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
             if active:
                 run_id = active['run_id']
-                journal = PortfolioJournal.restore(store, run_id)
-                require_active_scope(journal.products)
+                if journal is None or journal.run_id != run_id:
+                    journal = PortfolioJournal.restore(store, run_id, active=True)
                 if recovered:
                     atomic(ACTIVE_PORTFOLIO, active)
             elif args.start:
@@ -519,7 +524,7 @@ def main():
                 ):
                     raise ValueError("PORTFOLIO_START_OUTSIDE_TRADING_DAY")
                 initial_prepared = (day, contexts, factors)
-                run_id = f"subing-portfolio-16-{now:%Y%m%dT%H%M%S%f}"
+                run_id = f"subing-portfolio-{scope_size}-{now:%Y%m%dT%H%M%S%f}"
                 create_options = {"predecessor": predecessor} if predecessor else {}
                 journal = PortfolioJournal.create(store, run_id, now, products=EXPANDED_PORTFOLIO_PRODUCTS, **create_options)
                 atomic(ACTIVE_PORTFOLIO, dict(run_id=run_id))
@@ -568,8 +573,11 @@ def main():
         code = str(exc)
         if not code.startswith("PORTFOLIO_") or not code.isidentifier():
             code = "PORTFOLIO_INPUT_OR_STORAGE_UNAVAILABLE"
-        if owns_lock and STATE_ROOT.is_dir() and (not run_id or read_registration(ACTIVE_PORTFOLIO) == {"run_id": run_id}):
-            atomic(HEARTBEAT, dict(run_id=run_id, at=datetime.now(UTC), status="BLOCKED", code=code,
+        if owns_lock and STATE_ROOT.is_dir() and (
+            not run_id or read_registration(ACTIVE_PORTFOLIO) in (None, {"run_id": run_id})
+        ):
+            status = "SCOPE_HANDOFF_PENDING" if code == "PORTFOLIO_SCOPE_HANDOFF_PENDING" else "BLOCKED"
+            atomic(HEARTBEAT, dict(run_id=run_id, at=datetime.now(UTC), status=status, code=code,
                 missing=exc.missing if isinstance(exc, ObservationGap) else []))
         raise SystemExit(code) from None
     finally:

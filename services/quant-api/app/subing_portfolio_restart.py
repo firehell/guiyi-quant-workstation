@@ -11,7 +11,7 @@ RESTART_PROOF = "subing_paper_flat_restart_v1"
 
 def validate_predecessor(store, proof, run_id):
     if (proof.get("schema") != RESTART_PROOF or proof.get("run_id") != run_id
-            or not isinstance(run_id, str) or not re.fullmatch(r"subing-portfolio-16-[0-9T]+", run_id)):
+            or not isinstance(run_id, str) or not re.fullmatch(r"subing-portfolio-(15|16)-[0-9T]+", run_id)):
         raise ValueError("PORTFOLIO_RESTART_PROOF_INVALID")
     row, events = store.load(run_id)
     result = row["state"]["result"]

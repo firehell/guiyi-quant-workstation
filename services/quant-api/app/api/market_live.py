@@ -34,7 +34,6 @@ from app.market_data.domain import (
     parse_rfc3339_instant,
 )
 from app.market_data.live_market import LIVE_STATE_CHANNEL, LiveBarObservation, live_bar_channel
-from app.market_data.market_display_preview import MarketPreview
 from app.market_data.market_home_live import MarketHomeLiveItem, MarketHomeLiveService, MarketHomeLiveSnapshot
 from app.market_data.market_read_service import (
     MarketDisplaySnapshot,
@@ -43,6 +42,7 @@ from app.market_data.market_read_service import (
     MarketRetainedTail,
 )
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.redis_connections import get_async_redis_connection
 from redis.asyncio import Redis as AsyncRedis
 from app.schemas.market import MarketProgressResponse, MarketReadStateResponse
@@ -87,7 +87,14 @@ def _request_reader(request: Request, session: Session) -> AbstractContextManage
     return runtime.open_reader() if runtime is not None else nullcontext(build_market_read_service(session))
 
 
-@router.get("/state", response_model=MarketReadStateResponse)
+def require_market_product(symbol: str) -> None:
+    try:
+        assert_not_retired(symbol)
+    except ProductRetiredError as exc:
+        raise HTTPException(status_code=410, detail={"code": exc.code}) from None
+
+
+@router.get("/state", response_model=MarketReadStateResponse, dependencies=[Depends(require_market_product)])
 def market_state(
     request: Request,
     series_kind: str = Query(...),
@@ -106,7 +113,7 @@ def market_state(
     return _state_response(state)
 
 
-@router.get("/chart-progress", response_model=MarketProgressResponse)
+@router.get("/chart-progress", response_model=MarketProgressResponse, dependencies=[Depends(require_market_product)])
 def market_chart_progress(
     request: Request,
     series_kind: str = Query(...),
@@ -135,6 +142,9 @@ async def market_websocket(websocket: WebSocket) -> None:
             websocket.query_params.get("contract"),
         )
         after = _after(websocket.query_params.get("after"))
+    except ProductRetiredError as exc:
+        await websocket.close(code=1008, reason=exc.code)
+        return
     except ContractError:
         await websocket.close(code=1008, reason="MARKET_DATA_CONTRACT_INVALID")
         return
@@ -172,7 +182,7 @@ async def market_websocket(websocket: WebSocket) -> None:
             }
         )
         extras = _DisplayExtras(recovery_revision=display.recovery_revision)
-        await extras.send(websocket, display, force=display.state.display_preview)
+        await extras.send(websocket, display)
         last_sent = snapshot[-1].bar_end if snapshot else cutoff
         current_state = initial_state
         current_authority = _detail_display_authority(display)
@@ -557,13 +567,15 @@ def _identity(
     frequency: str,
     contract: str | None,
 ) -> SeriesPageQuery:
-    return SeriesPageQuery(
+    identity = SeriesPageQuery(
         series_kind=cast(SeriesKind, series_kind),
         symbol=symbol,
         contract=contract,
         frequency=cast(BarFrequency, frequency),
         limit=1,
     )
+    assert_not_retired(identity.symbol)
+    return identity
 
 
 def _state_response(state: MarketReadState) -> MarketReadStateResponse:
@@ -579,7 +591,7 @@ def _state_response(state: MarketReadState) -> MarketReadStateResponse:
         live_contract=state.live_contract,
         canonical_end=state.canonical_end,
         after_market=dict(state.after_market),
-        display_preview=state.display_preview,
+        status_stream=state.status_stream,
         canonical_revision=state.canonical_revision,
     )
 
@@ -602,17 +614,12 @@ async def _read_detail_display(
 
 @dataclass(slots=True)
 class _DisplayExtras:
-    preview: MarketPreview | None = None
     retained: MarketRetainedTail | None = None
     recovery_revision: int | None = None
 
     async def send(
         self, websocket: WebSocket, snapshot: MarketDisplaySnapshot, *, force: bool = False,
     ) -> None:
-        preview = snapshot.preview
-        if force or preview != self.preview:
-            await websocket.send_json(_preview_response(preview))
-            self.preview = preview
         retained = snapshot.retained
         if force or retained != self.retained:
             await websocket.send_json({
@@ -622,32 +629,6 @@ class _DisplayExtras:
                 "bars": [_bar_response(bar) for bar in retained.bars] if retained else [],
             })
             self.retained = retained
-
-
-def _preview_response(preview: MarketPreview | None) -> dict[str, object]:
-    quote = preview.quote if preview is not None else None
-    activity = preview.activity if preview is not None else None
-    return {
-        "type": "preview",
-        "quote": {
-            "trading_day": quote.trading_day.isoformat(),
-            "contract": quote.contract,
-            "generation": quote.generation,
-            "observed_at": _instant(quote.observed_at),
-            "received_at": _instant(quote.received_at),
-            "last_price": str(quote.last_price),
-            "stale": quote.stale,
-            "bids": [[str(price), str(size)] for price, size in quote.bids],
-            "asks": [[str(price), str(size)] for price, size in quote.asks],
-        } if quote is not None else None,
-        "activity": {
-            "contract": activity.contract,
-            "generation": activity.generation,
-            "observed_at": _instant(activity.observed_at),
-            "received_at": _instant(activity.received_at),
-            "bar": _bar_response(activity.bar),
-        } if activity is not None else None,
-    }
 
 
 async def _refresh_detail_display(
@@ -691,7 +672,7 @@ async def _refresh_detail_display(
         last_sent = _later(after, next_state.canonical_end)
     if force_state or next_state != current_state:
         await _send_state(websocket, next_state)
-    await extras.send(websocket, refreshed, force=reset and next_state.display_preview)
+    await extras.send(websocket, refreshed, force=reset and next_state.status_stream)
     refreshed_bars = _newer_bars(
         refreshed.bars,
         canonical_end=next_state.canonical_end,

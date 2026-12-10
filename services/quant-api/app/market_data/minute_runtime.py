@@ -1,4 +1,4 @@
-"""Explicitly isolated Tick composition using the existing source and completed journals."""
+"""Explicitly isolated Minute composition using the existing source and completed journals."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
@@ -15,18 +15,16 @@ from sqlalchemy.orm import Session
 
 from app.db.readonly import readonly_transaction
 from app.market_data.catalog import MarketCatalog
-from app.market_data.live_market import RedisLiveStore
+from app.market_data.live_market import RedisLiveStore, RQDataLiveProvider
 from app.market_data.live_recovery_guard import _file_guard, after_market_recovery_guard
 from app.market_data.market_archive import require_isolated_archive
 from app.market_data.market_data_service import MarketDataService
-from app.market_data.market_foundation_scope import bind_market_redis, bind_tick_source
+from app.market_data.market_foundation_scope import bind_market_redis, bind_minute_source
 from app.market_data.market_feed import DurableLiveMarketService, FeedLiveStore, MarketFeedService, StreamLiveProvider
 from app.market_data.market_phase import MarketPhaseResolver
 from app.market_data.observation_stream import ObservationStream
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.storage import CanonicalMonthlyStore
-from app.market_data.tick_feed import TickMarketDataProvider, TickPreviewStore
-from app.market_data.tick_veighna import VeighNaTickDispatch
 from app.services.newow_reference_mode import market_foundation_isolated
 
 
@@ -48,8 +46,7 @@ class _CatalogAuthority:
 
 
 @dataclass
-class IsolatedTickMarket:
-    preview: TickPreviewStore
+class IsolatedMinuteMarket:
     feed: MarketFeedService
     completed: DurableLiveMarketService
     session: Session
@@ -63,7 +60,7 @@ class IsolatedTickMarket:
     def bind_day(self, day: date) -> None:
         """Bootstrap an empty isolated namespace or verify its existing day."""
         if not self._active:
-            raise ValueError("TICK_RUNTIME_CLOSED")
+            raise ValueError("MINUTE_RUNTIME_CLOSED")
         with readonly_transaction(self.session, timeout_seconds=15):
             owners = {symbol: self._authority.dominant_for_day(symbol, day)
                       for symbol in self._products}
@@ -83,14 +80,14 @@ class IsolatedTickMarket:
                 or cursor != stream.tail(registered)
                 or not self.feed.closed_cleanup_evidence(registered, self.feed._clock())
             ):
-                raise ValueError("TICK_RUNTIME_BASELINE_CONFLICT")
+                raise ValueError("MINUTE_RUNTIME_BASELINE_CONFLICT")
             completed = self.completed.completed_stream
             for consumer in completed.registered_consumers():
                 if (
                     completed.registered_day(consumer) != registered
                     or completed.cursor(consumer, registered) != completed.tail(registered)
                 ):
-                    raise ValueError("TICK_RUNTIME_BASELINE_CONFLICT")
+                    raise ValueError("MINUTE_RUNTIME_BASELINE_CONFLICT")
             # Preserve the closed day's originals. The existing Feed day
             # handoff, rather than startup, creates the next authority.
             self._bound = True
@@ -98,7 +95,7 @@ class IsolatedTickMarket:
         if (stream.redis.exists(stream.key(day), stream.identity_key(day),
                                self.completed.completed_stream.key(day))
                 or self._store.subscriptions(day) not in (None, owners)):
-            raise ValueError("TICK_RUNTIME_BASELINE_CONFLICT")
+            raise ValueError("MINUTE_RUNTIME_BASELINE_CONFLICT")
         if self._store.subscriptions(day) is None:
             self._store.set_subscriptions(day, owners)
         stream.initialize("live", day, cursor="0-0")
@@ -106,9 +103,9 @@ class IsolatedTickMarket:
 
     def poll(self, now: datetime) -> tuple[str | None, str | None]:
         if not self._active:
-            raise ValueError("TICK_RUNTIME_CLOSED")
+            raise ValueError("MINUTE_RUNTIME_CLOSED")
         if not self._bound:
-            raise ValueError("TICK_RUNTIME_BASELINE_REQUIRED")
+            raise ValueError("MINUTE_RUNTIME_BASELINE_REQUIRED")
         with readonly_transaction(self.session, timeout_seconds=15):
             feed_result = self.feed.poll(now)
             # Committed minute facts remain drainable after a transient intake failure.
@@ -128,19 +125,19 @@ def _isolated_cleanup_evidence(store, sandbox: Path, products):
 
 
 @contextmanager
-def open_isolated_tick_market(
+def open_isolated_minute_market(
     *, session: Session, database_url: URL, redis_url: str, canonical_root: Path,
     products: tuple[str, ...], client_factory: Callable,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     closed_cleanup_evidence=None,
-) -> Iterator[IsolatedTickMarket]:
+) -> Iterator[IsolatedMinuteMarket]:
     if not market_foundation_isolated() or session.get_bind().url != database_url:
         raise ValueError("MARKET_FOUNDATION_ISOLATION_REQUIRED")
     sandbox = require_isolated_archive(database_url, redis_url, canonical_root)
     if len(set(products)) != len(products) or not 1 <= len(products) <= 60 or not set(products) <= set(
         load_operational_products()
     ):
-        raise ValueError("TICK_RUNTIME_SCOPE_INVALID")
+        raise ValueError("MINUTE_RUNTIME_SCOPE_INVALID")
 
     redis = Redis.from_url(redis_url, socket_timeout=3, socket_connect_timeout=3, decode_responses=True)
     options = redis.connection_pool.connection_kwargs
@@ -148,24 +145,19 @@ def open_isolated_tick_market(
     # Redis Pub/Sub channels are shared by every database on a server.
     with _file_guard(f"redis-{options['port']}.lock",
                      root=lock_root, wait=False, legacy_root=True):
-        dispatch = None
         market = None
         try:
             redis.ping()
             bind_market_redis(redis, sandbox, database_url)
-            bind_tick_source(redis)
-            dispatch = VeighNaTickDispatch()
-            preview = TickPreviewStore()
+            bind_minute_source(redis)
             source = ObservationStream(redis, kind="source")
             store = RedisLiveStore(redis)
             market_data = MarketDataService(MarketCatalog(session, canonical_root),
                                             CanonicalMonthlyStore(canonical_root))
             authority = _CatalogAuthority(market_data, MarketPhaseResolver(session))
 
-            def provider() -> TickMarketDataProvider:
-                client = client_factory()
-                return TickMarketDataProvider(client, connection_identity=lambda: client._client,
-                                              preview=preview, clock=clock, dispatch=dispatch)
+            def provider() -> RQDataLiveProvider:
+                return RQDataLiveProvider(client_factory(), clock=clock)
 
             args = dict(dominant_source=authority, phase_resolver=authority, coverage_sessions=authority.sessions,
                         operational_products=products, authoritative_dominants=True, clock=clock,
@@ -173,11 +165,11 @@ def open_isolated_tick_market(
                             store, sandbox, products,
                         )))
             feed = MarketFeedService(
-                provider_factory=provider, source_stream=source, store=FeedLiveStore(redis), tick_source=True,
+                provider_factory=provider, source_stream=source, store=FeedLiveStore(redis), minute_source=True,
                 shutdown_guard_factory=lambda: after_market_recovery_guard(wait=False), **args,
             )
-            completed = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_tick=True), store=store, **args)
-            market = IsolatedTickMarket(preview, feed, completed, session, authority, store, products, redis_url)
+            completed = DurableLiveMarketService(source_provider=StreamLiveProvider(source, require_minute=True), store=store, **args)
+            market = IsolatedMinuteMarket(feed, completed, session, authority, store, products, redis_url)
             yield market
         finally:
             try:
@@ -186,16 +178,14 @@ def open_isolated_tick_market(
                     with readonly_transaction(session, timeout_seconds=15):
                         market.feed._discard_provider()
             finally:
-                if dispatch is not None:
-                    dispatch.close()
                 redis.close()
 
 
-def build_isolated_tick_display(
-    market: IsolatedTickMarket, *, redis_url: str, canonical_root: Path,
+def build_isolated_minute_display(
+    market: IsolatedMinuteMarket, *, redis_url: str, canonical_root: Path,
     after_market_status_path: Path,
 ):
-    """Compose only Market read routes around this owned Tick feed and Catalog."""
+    """Compose only Market read routes around this owned Minute feed and Catalog."""
     from fastapi import FastAPI
     from redis.asyncio import Redis as AsyncRedis
 
@@ -239,7 +229,7 @@ def build_isolated_tick_display(
             yield MarketReadService(
                 market_data=historical(session), phase_resolver=MarketPhaseResolver(session),
                 operational_products=market._products, live_store=market._store,
-                preview_reader=market.preview, after_market_status_path=after_market_status_path,
+                after_market_status_path=after_market_status_path,
             )
 
     @contextmanager
@@ -272,49 +262,3 @@ def build_isolated_tick_display(
     app.add_api_route("/api/v1/reference-trading/streams/{stream_id}/summary", summary, methods=["GET"])
     app.add_api_route("/api/v1/reference-trading/streams/{stream_id}/trades", trades, methods=["GET"])
     return app
-
-
-
-def build_formal_tick_feed(redis, *, client_factory, dispatch, **kwargs) -> MarketFeedService:
-    """Use the supervised Feed role and its existing durable publication guard."""
-    from app.market_data.tick_preview_redis import RedisTickPreviewPublisher
-    from app.market_data.tick_rqdata_client import create_tick_client
-
-    if dispatch is None:
-        raise ValueError("MARKET_TICK_DISPATCH_REQUIRED")
-    client = None
-
-    def assert_owned():
-        check = getattr(feed, "assert_owned", None)
-        if check is None:
-            raise ValueError("MARKET_TICK_SUPERVISOR_REQUIRED")
-        check()
-
-    def provider():
-        nonlocal client
-        preview = RedisTickPreviewPublisher(redis, assert_owned=assert_owned)
-        # Invalidate any previous process generation before opening this reader.
-        preview.clear_activity(None)
-        preview.flush()
-        if client is None:
-            client = client_factory()
-        tick_client = create_tick_client(client)
-        return TickMarketDataProvider(
-            tick_client, connection_identity=lambda: tick_client._client,
-            preview=preview, dispatch=dispatch, flush_preview=preview.flush,
-        )
-
-    feed = MarketFeedService(
-        provider_factory=provider, source_stream=ObservationStream(redis, kind="source"),
-        tick_source=True, **kwargs,
-    )
-    return feed
-
-
-@contextmanager
-def open_formal_tick_dispatch():
-    dispatch = VeighNaTickDispatch()
-    try:
-        yield dispatch
-    finally:
-        dispatch.close()

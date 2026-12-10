@@ -719,11 +719,17 @@ test('Free BOLL rejects an incompatible result schema and recovers on a fresh se
   expect(calls).toBe(2)
 })
 
-test('Free charts verified completed BOLL and only the current tick preview, then clears the disconnected tail', async ({ page }) => {
+test('Free updates BOLL on completed bars and clears the disconnected study tail', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('guiyi.market.detail.preferences.v2', JSON.stringify({
+      version: 2, free: { frequency: '15m', optionalEmaIndicators: [] },
+    }))
+  })
   await installDetailFakeWebSocket(page)
   await mockMarketDetail(page, { live: true })
   const history = [detailBar('jm', 0, 100), detailBar('jm', 1, 101)]
   const completed = detailBar('jm', 2, 102)
+  const next = detailBar('jm', 3, 103)
   const day = completed.trading_day
   const contract = completed.physical_contract
   const point = bar => ({ status: 'READY', values: { upper: bar.close + 10, middle: bar.close, lower: bar.close - 10 }, diagnostic: null })
@@ -731,7 +737,7 @@ test('Free charts verified completed BOLL and only the current tick preview, the
   const browserState = {
     symbol: 'jm', series_kind: 'actual_dominant', frequency: '15m', operational: true, phase: 'TRADING',
     trading_day: day, live_eligible: true, live_available: true, live_contract: contract,
-    canonical_end: history.at(-1).bar_end, display_preview: true, after_market: {},
+    canonical_end: history.at(-1).bar_end, status_stream: true, after_market: {},
   }
   await page.route('**/api/v1/market/state?**', route => route.fulfill({ json: browserState }))
   let windowReads = 0
@@ -739,73 +745,48 @@ test('Free charts verified completed BOLL and only the current tick preview, the
     windowReads++
     return route.fulfill({ json: base })
   })
-  function segment(bar, source) {
+  function segment(bars) {
     return {
-      ...base.segments[0], bars: [studyBar(bar, source)],
-      features: [{ ...base.segments[0].features[0], points: [point(bar)] }],
+      ...base.segments[0], bars: bars.map(bar => studyBar(bar, 'completed_live')),
+      features: [{ ...base.segments[0].features[0], points: bars.map(point) }],
     }
   }
   const tailReads = []
-  let seenActivity
   await page.route('**/api/v1/market/indicators/chart-tail?**', async route => {
     const params = new URL(route.request().url()).searchParams
     const query = Object.fromEntries(params)
-    const activity = params.get('include_preview') === 'true' ? seenActivity : null
-    const response = { ...base, segments: [segment(completed, 'completed_live')], tail_unavailable_reason: null,
-      preview: activity ? { generation: activity.generation, observed_at: activity.observed_at,
-        received_at: activity.received_at, segment: segment(activity.bar, 'active_preview') } : null }
-    if (activity) {
-      await new Promise(resolve => tailReads.push({ query, resume: resolve }))
-    } else {
-      tailReads.push({ query })
-    }
-    await route.fulfill({ json: response }).catch(() => {})
+    const bars = [completed, next].filter(bar => bar.bar_end <= query.completed_through)
+    tailReads.push(query)
+    await route.fulfill({ json: { ...base, segments: [segment(bars)], tail_unavailable_reason: null } })
   })
   const send = data => page.evaluate(payload => {
     const socket = window.__marketDetailSockets.find(socket => socket.url.includes('/market/ws') && !socket.closed)
     socket.onmessage?.({ data: JSON.stringify(payload) })
   }, data)
-  const activity = tick => ({
-    contract, generation: 'generation-1',
-    observed_at: `2026-09-03T03:01:0${tick}Z`, received_at: `2026-09-03T03:01:0${tick}Z`,
-    bar: detailBar('jm', 3, 102 + tick),
-  })
   const shell = page.getByTestId('kline-shell')
   await page.goto(freeJm)
   await expect.poll(() => page.evaluate(() => window.__marketDetailSockets.some(socket => socket.url.includes('/market/ws')))).toBe(true)
-  await page.getByRole('button', { name: 'BOLL', exact: true }).click()
+  const boll = page.getByRole('button', { name: 'BOLL', exact: true })
+  await boll.click()
+  await expect(boll).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(() => windowReads).toBe(1)
   await expect(shell).toHaveAttribute('data-boll-point-count', '2')
   await shell.evaluate(node => { window.__studyCanvas = node.querySelector('canvas') })
   await send({ type: 'snapshot', source: 'realtime', trading_day: day, contract, bars: [completed] })
   await expect(shell).toHaveAttribute('data-live-study-point-count', '1')
   await expect(shell).toHaveAttribute('data-boll-point-count', '3')
-  expect(tailReads[0].query).toEqual({
+  expect(tailReads[0]).toEqual({
     symbol: 'jm', series_kind: 'actual_dominant', frequency: '15m', profile: 'free', studies: 'boll',
     canonical_end: history.at(-1).bar_end, source_revision: base.source_revision,
-    completed_through: completed.bar_end, include_preview: 'false',
+    completed_through: completed.bar_end,
   })
 
-  seenActivity = activity(1)
-  await send({ type: 'preview', quote: null, activity: seenActivity })
-  await expect.poll(() => tailReads.length).toBe(2)
-  for (const tick of [2, 3, 4]) {
-    seenActivity = activity(tick)
-    await send({ type: 'preview', quote: null, activity: seenActivity })
-  }
+  await send({ type: 'bar', bar: next })
+  await expect(shell).toHaveAttribute('data-live-study-point-count', '2')
+  await expect(shell).toHaveAttribute('data-boll-point-count', '4')
   expect(tailReads).toHaveLength(2)
-  tailReads[1].resume()
-  await expect.poll(() => tailReads.length).toBe(3)
-  await expect(shell).toHaveAttribute('data-preview-study-point-count', '0')
-  tailReads[2].resume()
-  await expect(shell).toHaveAttribute('data-preview-study-point-count', '1')
-  await expect(shell).toHaveAttribute('data-boll-point-count', '3')
-
-  seenActivity = activity(5)
-  await send({ type: 'preview', quote: null, activity: seenActivity })
-  await expect.poll(() => tailReads.length).toBe(4)
+  expect(tailReads[1].completed_through).toBe(next.bar_end)
   await shell.evaluate(() => window.__marketDetailSockets.find(socket => socket.url.includes('/market/ws') && !socket.closed).close())
-  tailReads[3].resume()
-  await expect(shell).toHaveAttribute('data-preview-study-point-count', '0')
   await expect(shell).toHaveAttribute('data-live-study-point-count', '0')
   await expect(shell).toHaveAttribute('data-boll-point-count', '2')
   expect(await shell.evaluate(node => node.querySelector('canvas') === window.__studyCanvas)).toBe(true)
@@ -909,7 +890,7 @@ test('Free clears a contract when the product changes and keeps HTDY preferences
   await mockMarketDetail(page)
   await page.goto('/market/chart?symbol=jm&view=free&series_kind=contract&contract=JM2605&frequency=15m')
 
-  const productSearch = page.getByRole('combobox', { name: '搜索60品种' })
+  const productSearch = page.getByRole('combobox', { name: '搜索品种' })
   await productSearch.fill('rb')
   await expect(page.getByRole('option', { name: /\bRB\b/ })).toBeVisible()
   await productSearch.press('Enter')
@@ -965,8 +946,8 @@ test('HTDY focus resolves and keyboard product selection stays in the unified id
   await mockMarketDetail(page)
   await page.goto('/market/chart?symbol=jm&overlay=htdy&series_kind=actual_dominant&frequency=30m&focus_bar_end=2026-09-03T02%3A30%3A00Z')
   await expect.poll(() => new URL(page.url()).searchParams.has('focus_bar_end')).toBe(false)
-  await page.getByRole('combobox', { name: '搜索60品种' }).focus()
-  const symbol = page.getByRole('combobox', { name: '搜索60品种' })
+  await page.getByRole('combobox', { name: '搜索品种' }).focus()
+  const symbol = page.getByRole('combobox', { name: '搜索品种' })
   await expect(symbol).toBeFocused()
   await symbol.fill('rb')
   await symbol.press('Enter')
@@ -1107,9 +1088,9 @@ for (const width of [1440, 390]) {
     await page.goto('/market/chart?symbol=jm&series_kind=contract&contract=JM2601&frequency=60m')
     await expect(page.locator('[data-detail-ready="true"]')).toBeVisible()
     expect(new URL(page.url()).searchParams.get('contract')).toBe('JM2601')
-    await page.getByRole('combobox', { name: '搜索60品种' }).focus()
+    await page.getByRole('combobox', { name: '搜索品种' }).focus()
     await page.keyboard.press('ArrowDown')
-    await expect(page.getByRole('combobox', { name: '搜索60品种' })).toBeFocused()
+    await expect(page.getByRole('combobox', { name: '搜索品种' })).toBeFocused()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await expect(page.getByTestId('kline-shell')).toHaveAttribute('data-chart-viewport-ready', 'true')
     await page.locator('[data-detail-section="topbar"]').scrollIntoViewIfNeeded()
@@ -1126,8 +1107,8 @@ test('unavailable bars still permit keyboard product recovery inside the unified
   })
   await page.goto(freeJm)
   await expect(page.getByText('行情事实不可用', { exact: true })).toBeVisible()
-  await page.getByRole('combobox', { name: '搜索60品种' }).focus()
-  const symbol = page.getByRole('combobox', { name: '搜索60品种' })
+  await page.getByRole('combobox', { name: '搜索品种' }).focus()
+  const symbol = page.getByRole('combobox', { name: '搜索品种' })
   await expect(symbol).toBeFocused()
   await symbol.fill('rb')
   await symbol.press('Enter')
@@ -1138,16 +1119,16 @@ test('unavailable bars still permit keyboard product recovery inside the unified
 test('product selection closes once, keeps focus, and reopens only after a fresh user focus', async ({ page }) => {
   await mockMarketDetail(page)
   await page.goto(freeJm)
-  await page.getByRole('combobox', { name: '搜索60品种' }).focus()
-  const productSearch = page.getByRole('combobox', { name: '搜索60品种' })
+  await page.getByRole('combobox', { name: '搜索品种' }).focus()
+  const productSearch = page.getByRole('combobox', { name: '搜索品种' })
   await productSearch.fill('rb')
   await page.getByRole('option', { name: /螺纹钢 RB/ }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('symbol')).toBe('rb')
   await expect(productSearch).toBeFocused()
-  await expect(page.getByRole('listbox', { name: '搜索60品种' })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: '搜索品种' })).toHaveCount(0)
   await productSearch.blur()
   await productSearch.focus()
-  await expect(page.getByRole('listbox', { name: '搜索60品种' })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: '搜索品种' })).toBeVisible()
 })
 
 test('cancelled older migration cannot activate its identity after a newer route', async ({ page }) => {
@@ -1371,7 +1352,7 @@ test('chart toolbar survives price failures, market failures, product changes an
   await toolbar.getByRole('button',{name:'5分钟',exact:true}).click()
   await expect.poll(()=>new URL(page.url()).searchParams.get('frequency')).toBe('5m')
   await expect(toolbar).toBeVisible()
-  const search = page.getByRole('combobox',{name:'搜索60品种'})
+  const search = page.getByRole('combobox',{name:'搜索品种'})
   await search.fill('rb'); await search.press('Enter')
   await expect.poll(()=>new URL(page.url()).searchParams.get('symbol')).toBe('rb')
   await expect(toolbar).toContainText('不可用')

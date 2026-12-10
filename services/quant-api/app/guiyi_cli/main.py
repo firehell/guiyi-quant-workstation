@@ -29,7 +29,6 @@ from app.guiyi_cli.data_parser import (
     JsonArgumentParser,
     add_data_commands,
 )
-from app.guiyi_cli.captured_recovery import run_captured_recovery, validate_captured_arguments
 from app.guiyi_cli.output import (
     argument_error_payload,
     exception_error_payload,
@@ -57,8 +56,6 @@ def _execution_is_readonly(args: argparse.Namespace) -> bool:
     if args.domain == "runtime":
         if args.runtime_command == "status":
             return True
-        if args.runtime_command == "recover-live-captured":
-            return not args.apply
         return False
     if args.data_command == "after-market":
         return False
@@ -67,8 +64,6 @@ def _execution_is_readonly(args: argparse.Namespace) -> bool:
 
 def _parse_error_is_readonly(raw: Sequence[str]) -> bool:
     if len(raw) >= 2 and raw[0] == "runtime":
-        if raw[1] == "recover-live-captured":
-            return "--apply" not in raw[2:]
         if raw[1] == "live":
             return False
     return True
@@ -84,15 +79,6 @@ def build_parser() -> argparse.ArgumentParser:
     runtime = domains.add_parser("runtime")
     runtime_commands = runtime.add_subparsers(dest="runtime_command", required=True)
     runtime_commands.add_parser("status")
-    captured = runtime_commands.add_parser("recover-live-captured", allow_abbrev=False)
-    captured.add_argument("--trading-day", type=date.fromisoformat, required=True)
-    captured.add_argument("--symbol", required=True)
-    captured.add_argument("--contract", required=True)
-    captured.add_argument("--source", required=True)
-    captured.add_argument("--source-sha256", required=True)
-    captured.add_argument("--apply", action="store_true")
-    captured.add_argument("--plan")
-    captured.add_argument("--plan-sha256")
     runtime_commands.add_parser("live")
     home = domains.add_parser('home', allow_abbrev=False)
     home_commands = home.add_subparsers(dest='home_command', required=True)
@@ -112,7 +98,6 @@ def main(
     session_anchor_repair_factory: SessionAnchorRepairFactory | None = None,
     runtime_health_builder=build_runtime_health,
     newow_readiness_builder=None,
-    captured_recovery_runner=run_captured_recovery,
     daily_recovery_runner=None,
     current_day_metadata_recovery_runner=None,
     compatible_recovery_proof_runner=None,
@@ -126,8 +111,6 @@ def main(
         args = build_parser().parse_args(raw)
         if args.domain == "data" and args.data_command != "update-plus-bundle":
             build_request(args)
-        elif args.domain == "runtime" and args.runtime_command == "recover-live-captured":
-            validate_captured_arguments(args)
     except (CliUsageError, ValueError):
         # 参数/用法错误：固定 CLI_ARGUMENT_INVALID，不写 stack trace
         payload = argument_error_payload(command)
@@ -184,8 +167,6 @@ def main(
                     session_anchor_repair_factory,
                     newow_readiness_builder,
                 )
-        elif args.runtime_command == "recover-live-captured":
-            payload = captured_recovery_runner(args, session_factory=session_factory)
         elif args.runtime_command == "status":
             # runtime status：只读聚合健康，与 HTTP /api/runtime/health 同源
             with session_factory() as session:

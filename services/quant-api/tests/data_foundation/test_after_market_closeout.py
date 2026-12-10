@@ -295,14 +295,6 @@ def test_closeout_requires_loaded_recovery_guard_declaration():
         _verify_loaded_service(output, root=Path("/fixture"), commit="a" * 40, require_guard=True)
 
 
-def test_closed_interrupted_schema_is_readable_but_cannot_authorize_same_day_live_repair(monkeypatch):
-    from app.guiyi_cli import captured_recovery
-    monkeypatch.setattr(captured_recovery, "read_captured_file", lambda *args, **kwargs: json.dumps(interrupted_status()).encode())
-    with pytest.raises(captured_recovery.CapturedRecoveryCliError):
-        captured_recovery._after_market_preflight(datetime(2026, 9, 9).date())
-    captured_recovery._after_market_preflight(datetime(2026, 9, 10).date())
-
-
 def test_status_drift_after_audit_never_overwrites_new_run(closeout_case):
     case = closeout_case
     audit = case["manager"].audit
@@ -446,14 +438,6 @@ def test_v5_reader_and_health_expose_missing_evidence(tmp_path, monkeypatch):
     from app.market_data.runtime_promotion import _after_market_status_decision
     assert _after_market_status_decision(raw, trading_day=datetime(2026, 9, 9).date(), products=("au",),
         now=datetime.fromisoformat("2026-09-10T09:00:00+08:00")) == "missing"
-
-
-def test_v5_captured_reader_retains_same_day_repair_block(monkeypatch):
-    from app.guiyi_cli import captured_recovery
-    monkeypatch.setattr(captured_recovery, "read_captured_file", lambda *args, **kwargs: json.dumps(missing_interrupted_status()).encode())
-    with pytest.raises(captured_recovery.CapturedRecoveryCliError):
-        captured_recovery._after_market_preflight(datetime(2026, 9, 9).date())
-    captured_recovery._after_market_preflight(datetime(2026, 9, 10).date())
 
 
 def test_v5_missing_evidence_stays_visible_when_expected_calendar_is_unavailable(tmp_path, monkeypatch):

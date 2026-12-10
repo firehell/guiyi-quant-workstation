@@ -1,6 +1,7 @@
 """Resume a committed Market source generation before its first target session."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import date
 from hashlib import sha256
 import json
@@ -9,7 +10,7 @@ from pathlib import Path
 import re
 from time import monotonic
 
-from app.market_data.market_foundation_scope import require_formal_tick_binding, verify_formal_tick_preopen
+from app.market_data.market_foundation_scope import require_formal_minute_binding, verify_formal_minute_preopen
 from app.market_data.observation_stream import ObservationStream
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_cohort import (
@@ -24,7 +25,9 @@ from app.runtime_cohort import (
 from app.runtime_cohort_errors import CohortError
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import HandoverError, _read, _write, cancel_drain, deployment_lock, read_service_state
-from app.runtime_market_cohort_host import _ACCOUNTS, _account_lock, _bound_operational_products, _private, _redis
+from app.runtime_market_cohort_host import (
+    _ACCOUNTS, _account_lock, _bound_operational_products, _observation_catalog, _private, _redis,
+)
 from app.runtime_market_source_handover import old_observation_snapshot, redis_instance, verify_preserved_observations
 
 
@@ -109,12 +112,12 @@ def _check_zero_target(host, plan, args, staged):
     day = args["day"]
     with _redis(settings["REDIS_URL"]) as target:
         require(redis_instance(target) == args["expected_instance"]
-                and require_formal_tick_binding(target, args["database"], args["canonical"]) == staged["binding"],
+                and require_formal_minute_binding(target, args["database"], args["canonical"]) == staged["binding"],
                 "MARKET_SOURCE_FORWARD_TARGET_DRIFT")
         source = ObservationStream(target, kind="source")
         completed = ObservationStream(target, kind="completed")
         require(source.days() == (day,) and not completed.days()
-                and verify_formal_tick_preopen(target, staged["binding"], day=day,
+                and verify_formal_minute_preopen(target, staged["binding"], day=day,
                                                prior_day=date.fromisoformat(plan["market_source_handover"]["old_day"]),
                                                subscriptions=args["subscriptions"]),
                 "MARKET_SOURCE_FORWARD_TARGET_NOT_PRISTINE")
@@ -132,7 +135,11 @@ def _verify_original(host, plan, state, new):
     require(set(host._accounts) == _ACCOUNTS.keys()
             and all(digest(row) == intent[f"{name}_sha256"] for name, row in host._accounts.items()),
             "MARKET_SOURCE_FORWARD_ACCOUNT_PREIMAGE_DRIFT")
-    raw, host._old_settings = host.retained_project_config(plan)
+    if intent.get("account_policy") == "preserve_inactive":
+        require(host._accounts["tqkq"].get("disposition") == "retired_history"
+                and host._accounts["subing"].get("disposition") == "offline_preserved",
+                "MARKET_SOURCE_FORWARD_ACCOUNT_PREIMAGE_DRIFT")
+    raw, host._old_settings = host.retained_market_source_config(plan)
     host._target_config_sha = staged["config_sha256"]
     journals = {k: v for k, v in retained.items() if k != "archive_sha256"}
     require(digest({"old_config": sha256(raw).hexdigest(), "target_config": host._target_config_sha,
@@ -151,16 +158,20 @@ def _verify_original(host, plan, state, new):
     verify_preserved_observations(host._attempt(plan), retained["archive_sha256"], check_budget=host._before_deadline)
     with _redis(host._old_settings["REDIS_URL"]) as old:
         require(old_observation_snapshot(old, old_day,
-                                         check_budget=host._before_deadline, terminals=terminals) == journals,
+                                         check_budget=host._before_deadline, terminals=terminals,
+                                         **_observation_catalog(host._old_settings)) == journals,
                 "MARKET_SOURCE_FORWARD_OLD_FRONTIER_DRIFT")
     _check_zero_target(host, plan, args, staged)
     return args, staged, windows
 
 
-def recover_market_source_forward(host, supplied):
+def recover_market_source_forward(host, supplied, *, prepare_controller=None, require_inactive_policy=False):
     """One separate startup attempt against the current registry. No CAS or config write."""
-    with deployment_lock(runtime_dir=host.directory):
+    with deployment_lock(runtime_dir=host.directory), ExitStack() as resources:
         plan, state = host._evidence(supplied)
+        if require_inactive_policy:
+            require(plan["market_source_handover"].get("account_policy") == "preserve_inactive",
+                    "MARKET_SOURCE_EXPLICIT_INACTIVE_POLICY_REQUIRED")
         new = registry(plan["new"])
         pointer_path = host.directory / "cohort-release.json"
         pointer_raw, pointer = _resolution_source(pointer_path)
@@ -177,7 +188,15 @@ def recover_market_source_forward(host, supplied):
         registry_sha = host.binding_hash()
         host.deadline = monotonic() + plan["downtime_seconds"]
         host._target_config_sha = state["effects"]["market_source_stage"]["config_sha256"]
-        host.check_controller_catalog(host._active_target(plan))
+        settings = host._active_target(plan)
+        resources.enter_context(host.forward_controller(settings))
+        if prepare_controller is not None:
+            prepare_controller()
+        host.check_controller_catalog(settings)
+
+        guards = getattr(host, "market_account_guards", None)
+        if guards is not None:
+            resources.enter_context(guards())
 
         def immutable():
             host._before_deadline()
@@ -185,11 +204,17 @@ def recover_market_source_forward(host, supplied):
                     and _private(original_path) == original_raw and _private(pointer_path) == pointer_raw,
                     "MARKET_SOURCE_FORWARD_IDENTITY_DRIFT")
             host._active_target(plan)
+            verify_inactive = getattr(host, "_inactive_accounts_unchanged", None)
+            if verify_inactive is not None:
+                verify_inactive()
 
         with host.guards(plan):
             args, staged, windows = _verify_original(host, plan, state, new)
             for name, (_, folder) in _ACCOUNTS.items():
                 row = host._accounts[name]
+                if "disposition" in row:
+                    host._inactive_account(name)
+                    continue
                 pids = [row["pid"], *([row["helper_pid"]] if name == "tqkq" else [])]
                 require(host._account_absent(name) and all(host._pid_absent(pid) for pid in pids),
                         "MARKET_SOURCE_FORWARD_ACCOUNT_STOP_UNPROVEN")

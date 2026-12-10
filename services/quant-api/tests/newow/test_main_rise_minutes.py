@@ -10,7 +10,7 @@ from app.reference_trading.recording_scope import strategies_for
 
 @pytest.mark.parametrize('frequency', ['5m', '15m', '30m'])
 def test_formal_main_rise_minutes_are_supported(frequency):
-    assert CAPABILITY_SCHEMA_VERSION == 'newow_product_capabilities_v35'
+    assert CAPABILITY_SCHEMA_VERSION == 'newow_product_capabilities_v36'
     assert frequency in capability_response(CAPABILITY_SCHEMA_VERSION)['strategy_frequencies']['main_rise']
     _require_strategy_frequency(Request({'type': 'http', 'state': {}}), 'main_rise', frequency)
     assert ProductServiceQuery('rb', 'main_rise', frequency).frequency.value == frequency

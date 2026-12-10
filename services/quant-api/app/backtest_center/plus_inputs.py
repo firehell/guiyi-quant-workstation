@@ -13,7 +13,7 @@ from .errors import BacktestError
 from . import ec_transition, sc_weekly_warmup
 from .execution_ticks import CHANGES, execution_tick
 from .plus_costs import RESEARCH_PROFILE, uses_minimum_size
-from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, physical_contract, supported_history_window
+from .native_products import GUIDED_SIGNAL_PERIODS, physical_contract, registered_product, require_backtest_product, supported_history_window
 from .native_strategy import strategy_for
 from .verified_physical_close import (
     CARRY_SHA256, DELIVERY_SHA256, POST_SESSION_SHA256, confirmed_delivery_settlement, confirmed_physical_close,
@@ -74,12 +74,14 @@ class NativeConfig:
     @classmethod
     def from_effective(cls, raw: dict, *, logical: bool = False) -> NativeConfig:
         contract = raw["contract"]
+        product = raw.get("product", contract[:-4].lower())
+        require_backtest_product(product)
         dates = tuple(date.fromisoformat(raw[name]) for name in ("warmup_start", "start", "end"))
         parameters = raw["parameters"]
         delay = finite(parameters.get("execution_delay_minutes", 0))
         minimum_order_size = parameters.get("minimum_order_size")
         if (
-            not physical_contract(raw.get("product", contract[:-4].lower()), contract)
+            not physical_contract(product, contract)
             or not dates[0] < dates[1] <= dates[2]
             or (not logical and not supported_history_window(*dates, raw["signal_frequency"]))
             or raw["contract_selection"] != "physical" or raw["signal_frequency"] not in GUIDED_SIGNAL_PERIODS
@@ -218,7 +220,7 @@ def _calendar_days(path: Path, start: date, end: date, np) -> tuple[tuple[date, 
 
 def session_windows(contract: str) -> tuple[tuple[time, time], ...]:
     product = contract.rstrip("0123456789")
-    if spec := GUIDED_PRODUCTS.get(product.lower()):
+    if spec := registered_product(product.lower()):
         if spec.exchange == "CFFEX":
             return ((time(9, 30), time(11, 30)), (time(13), time(15)))
         return DAY_SESSIONS if spec.night_close is None else ((time(21), spec.night_close), *DAY_SESSIONS)

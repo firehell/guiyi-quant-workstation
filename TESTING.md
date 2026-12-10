@@ -251,12 +251,15 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core \
 对60m测试2和1d测试1重放基线/双费，记录逐笔成交与首次日停机时刻；年度结果须与原JSON完全
 一致（仅排除独立合约诊断），否则不输出trace。该诊断不写账户或改原始结果。
 
-## Newow 当前 v35 六周期能力与文档一致性
+## Newow 当前 v36 六周期能力与文档一致性
 
-当前能力为 `newow_product_capabilities_v35`：三主策略与独立融合支持5m/15m/30m/60m/1d/1w，
-记录支持矩阵为60×24=1440组合；不代表正式Scope或Runtime已扩展。v33与v34候选合同保持冻结。
+当前 `newow_product_capabilities_v36` 的 D1 范围为 51 品种，W1 与四个分钟周期的已核验范围各为 49 品种。
+v35 的 60×24=1440 条记录能力矩阵保留原合同。实际记录与 Runtime 以各自登记和读回为准。
 短分钟 `decision_v2`／路径仍关闭，完整解释分区仍按能力合同声明不可用。
 下方带日期或候选名称的验证入口保留历史合同，不作为当前能力声明。
+
+退役范围定向浏览器回归覆盖搜索、自选和指定合约恢复、旧图表书签及归档端点。通过
+`pnpm -C apps/quant-web exec playwright test -c playwright.config.mjs e2e/market-watch-cache.spec.mjs --workers=1` 运行。
 
 ```bash
 node tools/generate_newow_capabilities.mjs --check
@@ -1201,8 +1204,11 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/test_captured_recovery_runtime.py
 ```
 
-真实锁和只读事务另用下文同一防误连变量、精确隔离库执行
-`services/quant-api/tests/data_foundation/test_after_market_closeout_postgresql.py`；未配置时 skip 不算通过。
+`services/quant-api/tests/data_foundation/test_after_market_closeout_postgresql.py` 使用两个一次性 PostgreSQL 库。
+锁与提交读回用 `GUIYI_ISOLATED_PUBLICATION_DATABASE_URL` 指向 `guiyi_canonical_isolated_test`，
+无 Web/API 的 Feed/Live 冷启、续接、归档和跨进程 MDS 读回用 `GUIYI_MARKET_FOUNDATION_TEST_DATABASE_URL`
+指向 `guiyi_market_foundation`。两个 URL 都使用本机回环和非默认端口。Redis 测试用 `GUIYI_TEST_REDIS_PORT`
+指定专用实例的回环端口，分钟回放使用该实例中空的 DB 12。缺少任一用例所需配置时，skip 不计入通过。
 测试包括旧次数未知、中断 health、默认只读、部分完成、窗口外损坏、额外端点、锁冲突、危险文件类型、
 CAS 漂移、时钟倒退和替换后 fsync 不确定；还覆盖目标配置/实际依赖一致性、源替换、PID 变化、
 shell/libpq 覆盖、第二 dotenv 来源和私有文件权限；所有 apply 只写临时状态文件。
@@ -1225,7 +1231,6 @@ PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quan
   services/quant-api/tests/test_runtime_entry.py \
   services/quant-api/tests/test_runtime_logging.py \
   services/quant-api/tests/test_runtime_health.py \
-  services/quant-api/tests/test_captured_recovery_cli.py \
   tests/engineering/test_market_runtime_launchd.py
 
 pnpm_config_verify_deps_before_run=false pnpm -C apps/quant-web exec node --test \
@@ -1681,7 +1686,7 @@ Runtime health/当前事件不伪装成同一历史快照，各自保留响应�
 `PREVIEW_ROUTE_FORBIDDEN`，无 Live subscription。
 停止候选进程即关闭预览；没有数据写入需要回滚，正式 Runtime 与 release Gate 不因预览通过而改变。
 
-Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 60 品种首页、
+Market Web 发布前真实只读候选验收在 API 8010 与 Web 5174 身份核对通过后运行。它覆盖 51 品种首页、
 真实 AU/JM Newow 与 SuBing reference、周线最近完整区间动作、密集 callout 桌面/移动/全屏边界；不得把
 fixture 结果计作真实数据通过：
 
@@ -1851,38 +1856,31 @@ codex execpolicy check --pretty --rules .codex/rules/workflow.rules -- git push 
 Runtime health 与 data audit 提供只读证据。Runtime 切换与自然证据另按部署合同核验。
 
 
-## 捕获源文件的有界 Live 恢复
+## 完成分钟行情与指标
 
-代码验证在独立 worktree 的 `services/quant-api` 执行。测试使用合成 fixture、临时目录及内存 SQLite，
-不读取生产配置、不调用 RQData、不写生产数据；实际 Lua 测试须显式设置 `GUIYI_TEST_REDIS_PORT`
-指向本次创建、无持久卷且非 6379 的一次性 Redis，不得使用生产连接。
+用固定源消息、隔离 DB 和专用 Redis 验证 Feed/Live。覆盖 `bar_<contract>` 订阅、物理合约及交易日身份、
+夜盘跨自然日、开盘首根、收盘尾根、重连与重启、迟到降级、去重与冲突、同 Session 的完整分钟聚合，
+以及恢复数据只供展示与预热。已有完成流及消费者水位应保持可审计，生产 Redis 和账户不参与测试。
+
+图表验收覆盖 Free、HTDY、Newow 的已完成分钟更新，同合约昨收，D1/W1 的 Canonical 来源，
+以及 Newow 所有启用主图与副图。旧未完成 K 线、逐笔报价和五档盘口入口应缺席。
 
 ```bash
-.venv/bin/python -m pytest tests/data_foundation/test_captured_live_recovery.py tests/data_foundation/test_live_recovery.py tests/test_live_recovery_guard.py tests/test_captured_recovery_cli.py tests/test_captured_recovery_runtime.py tests/test_subing_ths_kernel.py -q
+PYTHONPATH=services/quant-api:packages/quant-core uv run --project services/quant-api pytest -q \
+  services/quant-api/tests/data_foundation/test_minute_runtime.py \
+  services/quant-api/tests/data_foundation/test_minute_night_recovery.py \
+  services/quant-api/tests/data_foundation/test_minute_completed_integration.py \
+  services/quant-api/tests/data_foundation/test_minute_htdy_integration.py \
+  services/quant-api/tests/data_foundation/test_market_foundation_closeout.py \
+  services/quant-api/tests/data_foundation/test_observation_stream.py \
+  services/quant-api/tests/data_foundation/test_live_market.py \
+  services/quant-api/tests/data_foundation/test_live_recovery.py \
+  services/quant-api/tests/data_foundation/test_market_home_live_websocket.py
+node --test apps/quant-web/tests/marketDisplay.test.ts \
+  apps/quant-web/tests/newowAdditionalPanes.test.ts apps/quant-web/tests/newowDualChartDisplay.test.ts
 ```
 
-以下为人工操作语法，普通测试不得执行。CLI 默认只读，但连接生产前仍须明确只读范围。
-须先部署通过审查的新 exact tag，证明 Live/After-market 同根同 commit、共享锁已启用、Live 心跳新鲜；开发 worktree
-和 v1.10.3 的旧心跳不满足该 Gate。`test_captured_recovery_runtime.py` 包含 launchd 定时触发
-`=> {` 与 `= {` 混合嵌套回归，验证 idle/waiting/running、字段层级、重复身份和括号不平衡拒绝。
-源文件必须来自已授权查询，不能为了运行此命令临时下载。
-
-```text
-guiyi runtime recover-live-captured --trading-day YYYY-MM-DD --symbol rs --contract RS2609 --source /absolute/captured-source.json --source-sha256 SOURCE_SHA256
-```
-
-将上述完整 JSON 输出保存为计划文件后，重新核对五根目标及水位/TTL 副作用，并取得一次明确 apply
-授权；下列命令不构成授权，也不会部署/切换 Runtime：
-
-```text
-guiyi runtime recover-live-captured --trading-day YYYY-MM-DD --symbol rs --contract RS2609 --source /absolute/captured-source.json --source-sha256 SOURCE_SHA256 --apply --plan /absolute/plan.json --plan-sha256 PLAN_SHA256
-```
-
-日期、两种哈希和路径均须替换为当前仍有效的精确计划值，不允许沿用已过期的 2026-09-08 候选。
-源和计划读取均有 512 KiB 上限；每次至多 225 行源数据，必须恰好五根增量。
-成功返回 `passed`，证明已修复的重复调用仅只读 `noop`；错误非零退出，禁止自动重试。
-验收核对五根/原值、恢复水位、provider 请求为零、预算/circuit 未变，再走独立只读 readiness；
-不调用历史 evaluator、不重置错误或游标、不发送测试通知，不能由恢复成功宣称 RUNTIME_READY。
+自然盘中首根分钟和后续消费者水位通过绑定实际发布的只读入口单独验收。
 
 
 ## 首页慢请求、目录独立与恢复回归
@@ -2034,7 +2032,7 @@ pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/mark
 真实构建仅执行显式 `guiyi home build --output <开发派生文件>`，默认operational全集，可指定
 `--products a,ag`。只读现有源，写派生文件，不下载/修复。开发API使用同一
 `GUIYI_HOME_PROJECTION_PATH`，与正式默认 `.derived/newow-home.json` 隔离。
-性能分开测量首次读取、批量读取P95、浏览器生产首屏与板块切换；fixture不代替真实60品种读回。
+性能分开测量首次读取、批量读取 P95、浏览器生产首屏与板块切换。真实验收读回现役 51 品种。
 
 真实生产构建浏览器性能验收（先构建并在5185启动本轮生产预览）：
 
@@ -2042,7 +2040,7 @@ pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/mark
 HOME_PROJECTION_REAL=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:5185 pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/home-projection-readonly.spec.mjs
 ```
 
-该测试使用实际60品种、空浏览器存储及二次reload，分别记录首屏、浏览器缓存恢复、本地板块切换、
+该测试使用实际 51 品种、空浏览器存储及二次 reload，分别记录首屏、浏览器缓存恢复、本地板块切换、
 API请求时间与JS错误；不把API耗时当作首屏。截图/JSON保存在Playwright测试结果目录。
 
 
@@ -2347,7 +2345,7 @@ pnpm -C apps/quant-web build
 
 真实历史复算入口 `scripts/research/subing_unified_replay.py --contract CONTRACT --since YYYY-MM-DD --through YYYY-MM-DD --output EXPLICIT_NEW_DIRECTORY`；使用现有MDS只读加载与既有JM执行事实，不下载或写行情。只读API需显式 `GUIYI_SUBING_DECISION_RESULTS_ROOT`，目录内index.json逐项登记SHA文件；损坏/缺失失败，不扫描其他研究目录。开发浏览器验收需真实登记四窗口，检查导航、切窗、时间游标、历史分页及游标前成交；fixture不代替真实回放。
 
-## 苏冰开发持续模型
+## 原苏冰开发持续模型
 
 合同与运行入口见[开发模型](docs/SUBING_DEVELOPMENT_MODEL.md)。直接测试：
 
@@ -2359,6 +2357,9 @@ GUIYI_SUBING_MODEL_PG_TEST=1 PYTHONPATH=.:services/quant-api:services/quant-api/
 ```
 
 真实PG测试保留隔离标识的不可变测试事件，不删除生产记录。四个固定历史窗口用既有统一回放入口复算，比较全部结果字段，不能仅比总收益。浏览器须检查持续/历史模式切换、真实14品种状态、初始空仓和未成交、错误恢复及停止/过期状态；自然新Bar、JM意图、Fill分别凭实际日志读回，测试fixture不能替代自然事件。
+
+15 品种范围交接需核对旧 14 和 16 品种回放的原身份、哈希错误、回放游标、范围交接状态与账本重放。
+隔离测试验证代码和固定输入。自然新 Bar、意图与模型成交分别依据正式原件读回。
 
 
 2026-11-05 RS/UR恢复使用独立 `htdy_conflict_recovery_20261105_v1`，仅冻结两路旧revision、capture、checkpoint和activation generation（RS1、UR2），OPEN集合必须为空。复用既有权威MDS来源、完整原件/Inbox及历史retirement证明、真实停驻锁、两路同事务与单次attempt；旧历史不重算，从未来FLAT继续。正常HTDY窗口比较、公式和schema均不变。定向验证 `test_htdy_two_conflict_scope.py`，并回归既有来源、retirement、PostgreSQL和CLI测试。

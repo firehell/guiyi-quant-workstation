@@ -35,7 +35,7 @@ def verified_scope(policy):
     return products
 
 
-def project(result, *, products, status, **metadata):
+def project(result, *, products, status, display_products=None, **metadata):
     day = result.get("daily", {}).get(metadata.get("trading_day"))
     day_net = str(Decimal(day["equity"]) - Decimal(day["day_start"])) if day else None
     charts = metadata.pop("charts", {})
@@ -51,7 +51,7 @@ def project(result, *, products, status, **metadata):
     rows = []
     fields = ("contract", "valuation_at", "status", "summary", "open_layers", "pending",
               "latest_decision", "decision_state")
-    for product in EXPANDED_PORTFOLIO_PRODUCTS:
+    for product in EXPANDED_PORTFOLIO_PRODUCTS if display_products is None else display_products:
         contracts = [
             {**{key: row.get(key) for key in fields},
              **{key: row.get(key, [])[-100:] for key in ("fills", "decisions_with_actions")}}
@@ -148,6 +148,9 @@ def read_status(*, include_charts=True, simulation_days=None):
         active = read_registration(ACTIVE_PORTFOLIO)
         if active is None:
             heartbeat = read_registration(HEARTBEAT) or {}
+            if heartbeat.get("status") == "SCOPE_HANDOFF_PENDING":
+                return project({"accounts": {}}, products=(), status="SCOPE_HANDOFF_PENDING",
+                    worker_code=heartbeat.get("code"), run_id=heartbeat.get("run_id"))
             if heartbeat.get("run_id") is None and heartbeat.get("at"):
                 seen_at = datetime.fromisoformat(heartbeat["at"])
                 fresh = 0 <= (datetime.now(UTC) - seen_at).total_seconds() < 90
@@ -172,23 +175,23 @@ def read_status(*, include_charts=True, simulation_days=None):
         if identity["kind"] not in (KIND, LEGACY_KIND) or state["kind"] != identity["kind"] or state["sequence"] != sequence:
             raise ValueError("PORTFOLIO_SNAPSHOT_INVALID")
         products = verified_scope(identity["policy"])
-        if products != EXPANDED_PORTFOLIO_PRODUCTS:
-            raise ValueError("PORTFOLIO_ACTIVE_SCOPE_RETIRED")
         if state["result"]["policy"] != identity["policy"]:
             raise ValueError("PORTFOLIO_SNAPSHOT_POLICY_MISMATCH")
+        handoff_pending = products != EXPANDED_PORTFOLIO_PRODUCTS
         heartbeat = read_registration(HEARTBEAT) or {}
         same_run = heartbeat.get("run_id") == run_id
         worker_at = datetime.fromisoformat(heartbeat["at"]) if same_run and heartbeat.get("at") else None
         fresh = worker_at is not None and 0 <= (datetime.now(UTC) - worker_at).total_seconds() < 30
         return project(
-            state["result"], products=products,
-            status=heartbeat["status"] if fresh else "STALE_OR_STOPPED",
+            state["result"], products=() if handoff_pending else products, display_products=products,
+            status="SCOPE_HANDOFF_PENDING" if handoff_pending else heartbeat["status"] if fresh else "STALE_OR_STOPPED",
             run_id=run_id, sequence=sequence, observed_at=last["observed_at"] if last else None,
             predecessor=identity.get("predecessor"),
             trading_day=last["day"] if last else None,
             worker_at=worker_at, worker_status=heartbeat.get("status") if same_run else None,
-            worker_code=heartbeat.get("code") if same_run else None,
-            missing_observations=heartbeat.get("missing", []) if fresh else [],
+            worker_code=("PORTFOLIO_SCOPE_HANDOFF_PENDING" if handoff_pending
+                         else heartbeat.get("code") if same_run else None),
+            missing_observations=heartbeat.get("missing", []) if fresh and not handoff_pending else [],
             charts=state.get("charts", {}) if include_charts else {},
             **({"simulation": simulation_projection(state["result"], simulation_days, last["day"] if last else None)}
                if simulation_days is not None else {}),
@@ -214,8 +217,6 @@ def history(index: int | None = Query(default=None, ge=0)):
         asset = json.loads(raw)
         result = asset["result"]
         products = verified_scope(result["policy"])
-        if products != EXPANDED_PORTFOLIO_PRODUCTS:
-            return project({"accounts": {}}, products=(), status="NOT_REGISTERED", run_id=None)
         timeline = asset.get("timeline", [])
         if index is not None and index >= len(timeline):
             raise HTTPException(404, detail={"code": "PORTFOLIO_CURSOR_UNAVAILABLE"})
@@ -256,7 +257,7 @@ def history(index: int | None = Query(default=None, ge=0)):
             charts = {contract: points[-128:] for contract, points in charts.items()}
             metadata = dict(index=position, length=len(timeline), observed_at=frame["at"], trading_day=frame["day"])
         return project(
-            result, products=products, status="HISTORICAL_RESULT", run_id=entry["sha256"],
+            result, products=products, display_products=products, status="HISTORICAL_RESULT", run_id=entry["sha256"],
             window=asset["requested"], coverage=asset["coverage"], charts=charts, **metadata,
         )
     except HTTPException:
@@ -284,9 +285,9 @@ def _read_committed_execution(run_id, *columns):
             raise LookupError("PORTFOLIO_RUN_NOT_FOUND")
         identity, sequence, kind, state_sequence, policy, *values = row
         if (identity["kind"] not in (KIND, LEGACY_KIND) or kind != identity["kind"]
-                or sequence != state_sequence or policy != identity["policy"]
-                or verified_scope(policy) != EXPANDED_PORTFOLIO_PRODUCTS):
+                or sequence != state_sequence or policy != identity["policy"]):
             raise ValueError("PORTFOLIO_SNAPSHOT_INVALID")
+        verified_scope(policy)
         return run_id, values
     finally:
         store.engine.dispose()

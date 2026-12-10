@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 import os
 import subprocess
@@ -15,6 +15,7 @@ from sqlalchemy.engine import make_url
 
 from app.market_data.observation_stream import ObservationEnvelope, ObservationStream
 from app.market_data.operational_universe import load_operational_products
+from app.market_data.product_retirement import MARKET_FOUNDATION_RETIRED_PRODUCTS, PRODUCT_RETIREMENT_51_DELTA
 from app.runtime_cohort import CohortError, apply_cohort, freeze_cohort, market_source_recovery_direction, validate
 from app.runtime_market_source_handover import (
     old_observation_snapshot,
@@ -24,15 +25,38 @@ from app.runtime_market_source_handover import (
     stage_new_observations,
     verify_preserved_observations,
 )
-from tests.data_foundation.test_tick_htdy_integration import disposable_market  # noqa: F401
 from tests.test_runtime_cohort import Host
 
 OLD_DAY = date(2026, 10, 23)
 NEW_DAY = date(2026, 10, 26)
+OLD_SOURCE = "rqdata-tick:" + "a" * 32 + ":1"
+AUDIT_DATABASE = make_url("postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant")
+JOURNALS = (("source", ("live",)), ("completed", ()))
+
+
+def _tick_event(kind, identity, product, contract, end):
+    return ObservationEnvelope(
+        identity, OLD_DAY, end, f"live:bar:{product}:1m",
+        {"contract": contract, "bar_end": end.isoformat(), "trading_day": OLD_DAY.isoformat()}, True,
+        raw_received_at=end, confirmed_at=end + timedelta(seconds=2) if kind == "completed" else None,
+        source_generation=OLD_SOURCE,
+    )
+
+
+def _old_scope(redis):
+    return {"database": AUDIT_DATABASE, "canonical": redis.fixture_canonical}
+
+
+def _snapshot(redis, day=OLD_DAY, **kwargs):
+    return old_observation_snapshot(redis, day, **_old_scope(redis), **kwargs)
+
+
+def _preserve(redis, day, **kwargs):
+    return preserve_stopped_observations(redis, day, **_old_scope(redis), **kwargs)
 
 
 @pytest.fixture
-def redis_pair():
+def redis_pair(tmp_path):
     ports = [os.environ.get(name) for name in ("GUIYI_TEST_REDIS_PORT", "GUIYI_MARKET_TARGET_REDIS_PORT")]
     if None in ports:
         pytest.skip("requires two dedicated Redis instances")
@@ -42,6 +66,11 @@ def redis_pair():
         host="127.0.0.1", port=target_port, decode_responses=True, retry=Retry(NoBackoff(), 0),
     ) as target:
         assert old.dbsize() == target.dbsize() == 0 and redis_instance(old) != redis_instance(target)
+        old.fixture_canonical = tmp_path
+        fingerprint = sha256("\0".join(("formal-rqdata-tick-v1", str(tmp_path), "127.0.0.1", "5432",
+                                        "guiyi_quant", "127.0.0.1", str(old_port))).encode()).hexdigest()
+        old.mset({"live:market-foundation:formal-binding": fingerprint,
+                  "live:market-foundation:source": "rqdata-tick-v1"})
         try:
             yield old, target
         finally:
@@ -50,9 +79,45 @@ def redis_pair():
                     redis.delete(key)
 
 
+@pytest.fixture
+def disposable_market():
+    from uuid import uuid4
+
+    from sqlalchemy import create_engine, text
+
+    from app.db.base import Base
+
+    dsn = os.environ.get("GUIYI_MARKET_FOUNDATION_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("requires explicit disposable Market Foundation PostgreSQL")
+    url = make_url(dsn)
+    assert url.get_backend_name() == "postgresql" and not url.query and url.database == "guiyi_market_foundation"
+    assert url.host in {"127.0.0.1", "localhost", "::1"} and url.port and url.port != 5432
+    engine = create_engine(url)
+    schema = "market_source_test_" + uuid4().hex
+    try:
+        with engine.begin() as connection:
+            assert connection.scalar(text("SELECT current_database()")) == url.database
+            connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+        bound = engine.execution_options(schema_translate_map={None: schema})
+        try:
+            Base.metadata.create_all(bound)
+            yield bound
+        finally:
+            with engine.begin() as connection:
+                connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.isolated_postgresql
-def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
-    tmp_path, redis_pair, disposable_market, monkeypatch,  # noqa: F811
+@pytest.mark.parametrize(("retired_products", "preparation_file"), [
+    (frozenset(), "market-day-metadata-preparation-minute-51.json"),
+    (PRODUCT_RETIREMENT_51_DELTA, "market-day-metadata-preparation-tick-59.json"),
+    (PRODUCT_RETIREMENT_51_DELTA | MARKET_FOUNDATION_RETIRED_PRODUCTS, "market-day-metadata-preparation.json"),
+])
+def test_source_handover_preserves_old_terminals_and_stages_current_products(
+    tmp_path, redis_pair, disposable_market, monkeypatch, retired_products, preparation_file,  # noqa: F811
 ):
     from contextlib import contextmanager
 
@@ -64,10 +129,10 @@ def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
     from app.models import Contract, Exchange, Instrument, MainContractMap, TradingCalendar, TradingSession
     from app.runtime_market_cohort_host import MarketCohortHost
 
-    engine, _ = disposable_market
+    engine = disposable_market
     old, target = redis_pair
     products = load_operational_products()
-    old_products = tuple(sorted((*products, "pd", "pt", "rs")))
+    old_products = tuple(sorted((*products, *retired_products)))
     contracts = {product: f"{product.upper()}2701" for product in old_products}
     with Session(engine) as session:
         session.add(Exchange(code="GFEX", name="test"))
@@ -105,12 +170,12 @@ def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
     monkeypatch.setattr(host, "_catalog_session", catalog_session)
     monkeypatch.setattr(host, "now", lambda: datetime.combine(OLD_DAY, time(7, 5), tzinfo=UTC))
     window, day, subscribed, windows, _, _ = host._authority({}, OLD_DAY, old_products)
-    assert window["products"] == 60
+    assert window["products"] == len(products) + len(retired_products)
     assert day == NEW_DAY
-    assert tuple(subscribed) == products and len(subscribed) == 57
-    assert all(windows[product][2:] == (None, ()) for product in ("pd", "pt", "rs"))
+    assert tuple(subscribed) == products
+    assert all(windows[product][2:] == (None, ()) for product in retired_products)
     host.directory.mkdir(parents=True)
-    previous = host.directory / "market-day-metadata-preparation.json"
+    previous = host.directory / preparation_file
     with Session(engine) as session:
         previous.write_text(json.dumps({
             "version": VERSION,
@@ -122,19 +187,16 @@ def test_source_retirement_preserves_60_old_terminals_and_stages_57_products(
     assert previous.exists()
     terminals = host._terminals(windows, old_products, "1m")
     assert set(terminals) == set(old_products)
-    for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
+    for kind, consumers in JOURNALS:
         stream = ObservationStream(old, kind=kind)
         for product, (contract, end) in terminals.items():
-            tail = stream.append(ObservationEnvelope(
-                f"{product}-terminal", OLD_DAY, end, f"live:bar:{product}:1m",
-                {"contract": contract, "bar_end": end.isoformat()}, True,
-            ))
+            tail = stream.append(_tick_event(kind, f"{product}-terminal", product, contract, end))
         for consumer in consumers:
             stream.initialize(consumer, OLD_DAY, cursor=tail)
-    proof = preserve_stopped_observations(
+    proof = _preserve(
         old, OLD_DAY, attempt=tmp_path, check_budget=lambda: None, terminals=terminals,
     )
-    assert all(proof[kind][str(OLD_DAY)]["count"] == 60 for kind in ("source", "completed"))
+    assert all(proof[kind][str(OLD_DAY)]["count"] == len(old_products) for kind in ("source", "completed"))
     verify_preserved_observations(tmp_path, proof["archive_sha256"], check_budget=lambda: None)
     database = make_url("postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant")
     stage_new_observations(
@@ -157,13 +219,11 @@ class IsolatedHost(Host):
         self.seed_old()
 
     def seed_old(self):
-        event = ObservationEnvelope("old", OLD_DAY, self.now(), "live:bar:rb:1m", {"source": "bar"}, True)
-        old_source = ObservationStream(self.old_redis, kind="source")
-        old_completed = ObservationStream(self.old_redis, kind="completed")
-        old_source.initialize("live", OLD_DAY, cursor=old_source.append(event))
-        tail = old_completed.append(event)
-        for consumer in ("reference",):
-            old_completed.initialize(consumer, OLD_DAY, cursor=tail)
+        for kind, consumers in JOURNALS:
+            stream = ObservationStream(self.old_redis, kind=kind)
+            tail = stream.append(_tick_event(kind, "old", "rb", "RB2701", self.now()))
+            for consumer in consumers:
+                stream.initialize(consumer, OLD_DAY, cursor=tail)
 
     def freeze_market_source_handover(self, old, new, window):
         return {
@@ -186,7 +246,7 @@ class IsolatedHost(Host):
 
     def preserve_market_source(self, plan, proof, attempt):
         assert self.in_guard and self.active_writer is None
-        return preserve_stopped_observations(
+        return _preserve(
             self.old_redis, OLD_DAY, attempt=attempt, check_budget=lambda: None,
         )
 
@@ -213,7 +273,7 @@ class IsolatedHost(Host):
             )
 
     def check_staged_market_source(self, plan, proof, retained, staged):
-        old = old_observation_snapshot(self.old_redis, OLD_DAY, check_budget=lambda: None)
+        old = _snapshot(self.old_redis, check_budget=lambda: None)
         assert old == {k: v for k, v in retained.items() if k != "archive_sha256"}
         assert read_staged_observations(
             self.target, self.database, self.canonical, **self.target_arguments(plan),
@@ -300,8 +360,12 @@ def test_two_redis_handover_preserves_original_and_never_retries(tmp_path, redis
         validate(plan, host.now())
 
 
-@pytest.mark.parametrize("failure", ["before_replace", "after_replace", "after_commit", "forward_pointer_write", "forward_pointer_sync"])
-def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, redis_pair, monkeypatch, failure):
+@pytest.mark.parametrize(("failure", "inactive"), [
+    ("before_replace", False), ("after_replace", False), ("after_commit", False),
+    ("forward_pointer_write", False), ("forward_pointer_sync", False),
+    ("before_replace", True), ("after_replace", True),
+])
+def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, redis_pair, monkeypatch, failure, inactive):
     from contextlib import contextmanager, ExitStack
     from hashlib import sha256
 
@@ -324,23 +388,34 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
                   for client in (old, target)]
     stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
               'DATABASE_URL=postgresql+psycopg://operator@127.0.0.1:5432/guiyi_quant\n').encode()
-    original = stable + f"REDIS_URL={redis_urls[0]}\n".encode()
-    proposed = stable + f"REDIS_URL={redis_urls[1]}\n# guiyi-market-source: rqdata_tick\n".encode()
+    original = stable + b"REDIS_URL=redis://127.0.0.1:6379/0\n"
+    legacy = stable + f"REDIS_URL={redis_urls[0]}\n# guiyi-market-source: rqdata_tick\n".encode()
+    proposed = stable + f"REDIS_URL={redis_urls[1]}\n# guiyi-market-source: rqdata_minute\n".encode()
     native._private_original(native.project_config, original)
+    native._private_original(native.legacy_source_config, legacy)
     native._target_config_sha = sha256(proposed).hexdigest()
-    accounts = {"tqkq": {"pid": 1234, "helper_pid": 1235}, "subing": {"pid": 1236}}
+    accounts = (
+        {"tqkq": {"disposition": "retired_history"}, "subing": {"disposition": "offline_preserved"}}
+        if inactive else {"tqkq": {"pid": 1234, "helper_pid": 1235}, "subing": {"pid": 1236}}
+    )
+    native._accounts = accounts
+    for folder in ("tqkq-simulation", "subing-paper"):
+        path = native.directory / folder
+        path.mkdir(mode=0o700)
+        native._private_original(path / "owner.lock", b"")
+    if inactive:
+        monkeypatch.setattr("app.runtime_market_cohort_host.inactive_owner", lambda *_: None)
+        monkeypatch.setattr("app.runtime_market_cohort_host.retired_tq", lambda *_: accounts["tqkq"])
+        monkeypatch.setattr("app.runtime_market_cohort_host.offline_subing", lambda *_: accounts["subing"])
     old_end = datetime(2026, 10, 23, 7, tzinfo=UTC)
     old_session = (SessionWindow(old_end - timedelta(minutes=1), old_end),)
 
     class NativeRegistryHost(IsolatedHost):
         def seed_old(self):
-            for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
+            for kind, consumers in JOURNALS:
                 stream = ObservationStream(old, kind=kind)
                 for product, contract in self.subscriptions.items():
-                    tail = stream.append(ObservationEnvelope(
-                        product, OLD_DAY, old_end, f"live:bar:{product}:1m",
-                        {"contract": contract, "bar_end": old_end.isoformat()}, True,
-                    ))
+                    tail = stream.append(_tick_event(kind, product, product, contract, old_end))
                 for consumer in consumers:
                     stream.initialize(consumer, OLD_DAY, cursor=tail)
 
@@ -351,13 +426,15 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             return bindings.bindings_sha256(home=home)
 
         def protected(self, old):
-            return {"files": {str(native.project_config): sha256(original).hexdigest()}}
+            return {"files": {str(native.project_config): sha256(original).hexdigest(),
+                              str(native.legacy_source_config): sha256(legacy).hexdigest()}}
 
         def freeze_market_source_handover(self, old_registry, new, window):
             intent = super().freeze_market_source_handover(old_registry, new, window)
-            journals = old_observation_snapshot(old, OLD_DAY, check_budget=lambda: None)
+            journals = _snapshot(old, check_budget=lambda: None)
             return {**intent, **{f"{name}_sha256": digest(row) for name, row in accounts.items()},
-                    "host_sha256": digest({"old_config": sha256(original).hexdigest(),
+                    **({"account_policy": "preserve_inactive"} if inactive else {}),
+                    "host_sha256": digest({"old_config": sha256(legacy).hexdigest(),
                                            "target_config": native._target_config_sha, "journals": journals})}
 
         def stop_old(self, plan, proof):
@@ -369,8 +446,10 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             copies = attempt / "originals"
             copies.mkdir(mode=0o700)
             native._private_original(copies / "000.bin", original)
+            native._private_original(copies / "001.bin", legacy)
             native._private_original(copies / "index.json", json.dumps({"files": [
                 {"source": str(native.project_config), "file": "000.bin"},
+                {"source": str(native.legacy_source_config), "file": "001.bin"},
             ]}).encode())
             native._replace_plist(native.project_config, proposed)
 
@@ -385,6 +464,7 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             assert self.in_guard and self.active_writer is None
             assert json.loads((self.directory / "cohort-release.json").read_text())["phase"] == "committing"
             self.calls.append("commit")
+            native.deadline = self.deadline
             return native.commit(plan)
 
     host = NativeRegistryHost(tmp_path, old, target)
@@ -451,10 +531,6 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
             successor._account_guards = locks
             yield
 
-    for name in ("tqkq-simulation", "subing-paper"):
-        folder = successor.directory / name
-        folder.mkdir(mode=0o700)
-        successor._private_original(folder / "owner.lock", b"")
     new = registry(plan["new"])
     calls = []
     loaded = set()
@@ -466,6 +542,11 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
 
     def read_accounts(plan, proof):
         assert "market-feed" not in loaded and successor._accounts == accounts
+        if inactive:
+            assert successor._live_account_names() == ()
+            _, locked = successor._inactive_account_guards
+            assert set(locked) == {"tqkq", "subing"}
+            assert successor._inactive_accounts_unchanged() == accounts
         calls.append("account_readback")
         return {"accounts": "verified"}
 
@@ -476,10 +557,15 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
         calls.append("verify")
         return {"continuous_identity": "matched"}
 
+    def check_controller(settings):
+        assert settings["REDIS_URL"] == os.environ["REDIS_URL"] == redis_urls[1]
+        assert os.environ["GUIYI_MARKET_SOURCE"] == "rqdata_minute"
+
+    monkeypatch.setenv("REDIS_URL", "unset-before-forward")
     for name, replacement in {
         "guards": guards, "assert_new_installed": lambda _new: None,
         "verify_release": lambda *args: None, "check_schema_compatibility": lambda _plan: None,
-        "check_controller_catalog": lambda _settings: None,
+        "check_controller_catalog": check_controller,
         "assert_protected": lambda _plan: None, "_pid_absent": lambda _pid: True,
         "_verify_stopped_accounts": lambda _plan, _windows: None,
         "_account_absent": lambda _name: True, "definition_absent": lambda binding: binding.service not in loaded,
@@ -542,10 +628,10 @@ def test_macos_recovery_reads_actual_registry_after_interrupted_cas(tmp_path, re
     assert registry_path.read_bytes() == registry_image
 
 
-def test_legacy_backlog_blocks_before_target_stage(tmp_path, redis_pair):
+def test_predecessor_backlog_blocks_before_target_stage(tmp_path, redis_pair):
     host = IsolatedHost(tmp_path, *redis_pair)
-    event = ObservationEnvelope("unconsumed", OLD_DAY, datetime.now(UTC), "live:bar:rb:1m", {}, True)
-    ObservationStream(host.old_redis, kind="completed").append(event)
+    event = _tick_event("source", "unconsumed", "rb", "RB2701", datetime.now(UTC))
+    ObservationStream(host.old_redis, kind="source").append(event)
     with pytest.raises(CohortError, match="COHORT_PRECONDITION_CANCELLED"):
         apply_cohort(host, _plan(host))
     assert host.stage_count == 0 and host.target.dbsize() == 0
@@ -555,48 +641,41 @@ def test_legacy_backlog_blocks_before_target_stage(tmp_path, redis_pair):
 def test_old_market_terminal_proof_ignores_neither_missing_route_nor_wrong_contract(redis_pair):
     old, _ = redis_pair
     end = datetime(2026, 10, 23, 7, tzinfo=UTC)
-    for kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
+    for kind, consumers in JOURNALS:
         stream = ObservationStream(old, kind=kind)
-        tail = stream.append(ObservationEnvelope(
-            "known", OLD_DAY, end, "live:bar:rb:1m", {"contract": "RB2701", "bar_end": end.isoformat()}, True,
-        ))
+        tail = stream.append(_tick_event(kind, "known", "rb", "RB2701", end))
         for consumer in consumers:
             stream.initialize(consumer, OLD_DAY, cursor=tail)
     options = {"check_budget": lambda: None}
-    assert old_observation_snapshot(old, OLD_DAY, terminals={"rb": ("RB2701", end)}, **options)["source"]
+    assert _snapshot(old, terminals={"rb": ("RB2701", end)}, **options)["source"]
     for terminals in ({"rb": ("RB2705", end)}, {"rb": ("RB2701", end), "jm": ("JM2701", end)}):
         with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_TERMINAL_UNPROVEN"):
-            old_observation_snapshot(old, OLD_DAY, terminals=terminals, **options)
+            _snapshot(old, terminals=terminals, **options)
 
 
 @pytest.mark.parametrize(("kind", "contract"), [("source", "RB2705"), ("completed", "RB2701")])
 def test_old_market_terminal_proof_rejects_two_distinct_originals_at_frozen_end(redis_pair, kind, contract):
     old, _ = redis_pair
     end = datetime(2026, 10, 23, 7, tzinfo=UTC)
-    for stream_kind, consumers in (("source", ("live",)), ("completed", ("reference",))):
+    for stream_kind, consumers in JOURNALS:
         stream = ObservationStream(old, kind=stream_kind)
-        tail = stream.append(ObservationEnvelope(
-            "expected", OLD_DAY, end, "live:bar:rb:1m", {"contract": "RB2701", "bar_end": end.isoformat()}, True,
-        ))
+        tail = stream.append(_tick_event(stream_kind, "expected", "rb", "RB2701", end))
         if stream_kind == kind:
-            tail = stream.append(ObservationEnvelope(
-                "duplicate", OLD_DAY, end, "live:bar:rb:1m", {"contract": contract, "bar_end": end.isoformat()}, True,
-            ))
+            tail = stream.append(_tick_event(stream_kind, "duplicate", "rb", contract, end))
         for consumer in consumers:
             stream.initialize(consumer, OLD_DAY, cursor=tail)
 
     with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_TERMINAL_UNPROVEN"):
-        old_observation_snapshot(old, OLD_DAY, check_budget=lambda: None,
-                                 terminals={"rb": ("RB2701", end)})
+        _snapshot(old, check_budget=lambda: None, terminals={"rb": ("RB2701", end)})
 
 
 def test_old_market_retention_byte_budget_is_combined_and_enforced_before_stop(tmp_path, redis_pair, monkeypatch):
     old, _ = redis_pair
     IsolatedHost(tmp_path, *redis_pair)
     options = dict(check_budget=lambda: None)
-    snapshot = preserve_stopped_observations(old, OLD_DAY, attempt=tmp_path, **options)
+    snapshot = _preserve(old, OLD_DAY, attempt=tmp_path, **options)
     original = tmp_path / "old-observation-originals.jsonl"
-    assert old_observation_snapshot(old, OLD_DAY, **options) == {
+    assert _snapshot(old, **options) == {
         key: value for key, value in snapshot.items() if key != "archive_sha256"
     }
     rows = original.read_bytes().splitlines(keepends=True)
@@ -605,23 +684,92 @@ def test_old_market_retention_byte_budget_is_combined_and_enforced_before_stop(t
     assert max(map(len, rows)) <= limit
     monkeypatch.setattr("app.runtime_market_source_handover._MAX_RETAINED_BYTES", limit)
     with pytest.raises(CohortError, match="MARKET_SOURCE_RETENTION_LIMIT"):
-        old_observation_snapshot(old, OLD_DAY, **options)
+        _snapshot(old, **options)
+
+
+def test_old_audit_requires_the_retired_binding_and_rejects_successor_originals(tmp_path, redis_pair):
+    from dataclasses import replace
+
+    old, target = redis_pair
+    host = IsolatedHost(tmp_path, old, target)
+    original = _snapshot(old, check_budget=lambda: None)
+    assert original["source"][str(OLD_DAY)]["cursors"] == {"live": original["source"][str(OLD_DAY)]["tail"]}
+    assert original["completed"][str(OLD_DAY)]["cursors"] == {}
+    with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_BINDING_UNPROVEN"):
+        old_observation_snapshot(old, OLD_DAY, database=AUDIT_DATABASE, canonical=tmp_path / "other",
+                                 check_budget=lambda: None)
+    stream = ObservationStream(old, kind="completed")
+    event = _tick_event("completed", "successor", "rb", "RB2701", host.now())
+    stream.append(replace(event, source_generation="rqdata-minute:" + "e" * 32 + ":1",
+                          data={**event.data, "market_source": "rqdata-minute-v1"}))
+    with pytest.raises(CohortError, match="MARKET_SOURCE_OLD_IDENTITY_UNPROVEN"):
+        _snapshot(old, check_budget=lambda: None)
+    assert target.dbsize() == 0
 
 
 def test_macos_market_configuration_preserves_pinned_account_parser_and_other_settings(tmp_path):
     from app.runtime_market_cohort_host import _market_config_pair
 
-    old, target = (tmp_path / name for name in ("project.env", "market-tick.env"))
+    old, target = (tmp_path / name for name in ("project.env", "market-minute.env"))
     stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
               'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:25491/guiyi_quant\n').encode()
-    old.write_bytes(stable + b"REDIS_URL=redis://127.0.0.1:26391/0\n")
-    target.write_bytes(stable + b"REDIS_URL=redis://127.0.0.1:26392/0\n# guiyi-market-source: rqdata_tick\n")
+    old.write_bytes(stable + b"REDIS_URL=redis://127.0.0.1:26391/0\n# guiyi-market-source: rqdata_tick\n")
+    target.write_bytes(stable + b"REDIS_URL=redis://127.0.0.1:26392/0\n# guiyi-market-source: rqdata_minute\n")
     for path in (old, target):
         path.chmod(0o600)
     assert _market_config_pair(old, target)[3]["REDIS_URL"] == "redis://127.0.0.1:26392/0"
     target.write_bytes(target.read_bytes() + b"# unrelated change\n")
     with pytest.raises(CohortError, match="MARKET_SOURCE_CONFIG_TRANSITION_INVALID"):
         _market_config_pair(old, target)
+
+
+def test_macos_current_preflight_pins_the_formal_minute_account_source(tmp_path, redis_pair, monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from app import runtime_market_macos as module
+
+    old, target = redis_pair
+    port = target.connection_pool.connection_kwargs["port"]
+    url = f"redis://127.0.0.1:{port}/0"
+    day = NEW_DAY
+    end = datetime(2026, 10, 26, 7, tzinfo=UTC)
+    subscriptions = {product: f"{product.upper()}2701" for product in load_operational_products()}
+    stage_new_observations(target, AUDIT_DATABASE, tmp_path,
+                           expected_instance=redis_instance(target), old_instance=redis_instance(old),
+                           day=day, subscriptions=subscriptions)
+    for kind, _consumers in JOURNALS:
+        stream = ObservationStream(target, kind=kind)
+        stream.append(ObservationEnvelope(
+            kind, day, end, "live:bar:rb:1m", {"market_source": "rqdata-minute-v1"}, True,
+            raw_received_at=end, confirmed_at=end + timedelta(seconds=2) if kind == "completed" else None,
+            source_generation="rqdata-minute:" + "e" * 32 + ":1",
+        ))
+    binding = SimpleNamespace(services={name: SimpleNamespace(commit="a" * 40)
+                                        for name in ("market-feed", "live")})
+    monkeypatch.setattr(module, "read_bindings", lambda **_: binding)
+    monkeypatch.setattr(module, "Session", lambda _: nullcontext(
+        SimpleNamespace(get_bind=lambda: SimpleNamespace(url=AUDIT_DATABASE)),
+    ))
+    monkeypatch.setattr(module, "readonly_transaction", lambda *_, **__: nullcontext())
+    monkeypatch.setattr(module, "_account_terminals", lambda *args: {})
+    requested = []
+    def paper(*_args, **kwargs):
+        requested.append(kwargs["generation_prefix"])
+        return {"status": "verified"}
+    monkeypatch.setattr(module, "_paper", paper)
+    directory = tmp_path / "Library/Application Support/GuiyiQuant"
+    directory.mkdir(parents=True, mode=0o700)
+    config = directory / "project.env"
+    body = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\nDATABASE_URL={AUDIT_DATABASE}\nREDIS_URL={url}\n')
+    config.write_text(body + "# guiyi-market-source: rqdata_minute\n")
+    config.chmod(0o600)
+    assert module.read_current(tmp_path, day, end + timedelta(seconds=3), consumer="subing")["status"] == "watermarks_verified"
+    assert requested == ["rqdata-minute:"]
+    config.write_text(body)
+    with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):
+        module.read_current(tmp_path, day, end + timedelta(seconds=3), consumer="subing")
+    assert requested == ["rqdata-minute:"]
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS process socket readback")
@@ -659,7 +807,9 @@ def test_macos_uses_target_redis_socket_and_native_account_watermark(redis_pair,
     checking_old = old_end + timedelta(seconds=3)
     checking_new = new_end + timedelta(seconds=3)
     try:
-        store.execute("scope", model.TqKqTradingScopeV1(activated, products, TRADING_SCOPE_VERSION))
+        store.execute("scope", model.TqKqTradingScopeV1(
+            activated, products, TRADING_SCOPE_VERSION, model.TQ_EXACT_SCOPE_POLICY,
+        ))
         for product in products:
             store.execute("owner:" + product, model.Owner(product, product + "2701", activated, "owner:" + product))
         record(old_end, None)
@@ -695,10 +845,11 @@ with Redis(host='127.0.0.1', port=int(sys.argv[1])) as client, client.pubsub() a
 
 
 @pytest.mark.parametrize(("subscribers", "verified"), [
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], True),
-    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": 16}], False),
-    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": 16}], False),
-    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": 16}], False),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": None}], True),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 6, "sub": None}], False),
+    ([{"addr": "127.0.0.1:30101", "laddr": "127.0.0.1:16400", "db": 0, "sub": None}], False),
+    ([{"addr": "192.168.0.2:30100", "laddr": "192.168.0.3:6379", "db": 0, "sub": None}], False),
+    ([{"addr": "127.0.0.1:30100", "laddr": "127.0.0.1:16400", "db": 0, "sub": "extra"}], False),
 ])
 def test_macos_redis_socket_requires_same_pid_tcp_tuple_and_database(monkeypatch, subscribers, verified):
     from types import SimpleNamespace
@@ -708,9 +859,11 @@ def test_macos_redis_socket_requires_same_pid_tcp_tuple_and_database(monkeypatch
     monkeypatch.setattr(host, "command_result", lambda *_args, **_kwargs: SimpleNamespace(
         returncode=0, stdout="n127.0.0.1:30100->127.0.0.1:16400\n",
     ))
+    expected = len(host.TRADING_PRODUCTS)
+    rows = [{**row, "sub": expected if row["sub"] is None else expected + 1} for row in subscribers]
     redis = SimpleNamespace(
         connection_pool=SimpleNamespace(connection_kwargs={"host": "127.0.0.1", "port": 16400}),
-        client_list=lambda: subscribers,
+        client_list=lambda: rows,
         pubsub_numsub=lambda *channels: [(channel, 1) for channel in channels],
     )
     assert host._connects_to(redis, 123) is verified
@@ -739,7 +892,7 @@ def test_target_first_completed_minutes_use_exact_session_and_indexed_original(t
     sessions = {product: (contract, (SessionWindow(end - timedelta(minutes=1), end + timedelta(hours=1)),))
                 for product, (contract, end) in expected.items()}
     stream = ObservationStream(target, kind="completed")
-    generation = "rqdata-tick:" + "a" * 32 + ":1"
+    generation = "rqdata-minute:" + "a" * 32 + ":1"
 
     def append(product, contract, end, *, delay=2):
         identity = completed_observation_id(NEW_DAY, contract, "1m", end)
@@ -747,7 +900,8 @@ def test_target_first_completed_minutes_use_exact_session_and_indexed_original(t
         price = Decimal("10")
         bar = CanonicalBar(end, NEW_DAY, price, price, price, price, Decimal("2"), None, None)
         stream_id = stream.append(ObservationEnvelope(
-            identity, NEW_DAY, end, f"live:bar:{product}:1m", _bar_payload(bar, contract=contract), delay <= 30,
+            identity, NEW_DAY, end, f"live:bar:{product}:1m",
+            {**_bar_payload(bar, contract=contract), "market_source": "rqdata-minute-v1"}, delay <= 30,
             raw_received_at=end, confirmed_at=confirmed, source_generation=generation,
         ))
         return identity, stream_id
@@ -781,7 +935,7 @@ def test_target_first_completed_minutes_use_exact_session_and_indexed_original(t
         read_first_completed_minutes(target, NEW_DAY, sessions=sessions, now=now)
 
 
-@pytest.mark.parametrize("invalid", ["payload", "confirmation", "index"])
+@pytest.mark.parametrize("invalid", ["payload", "confirmation", "index", "old_generation", "unmarked"])
 def test_target_first_completed_rejects_unproved_payload_confirmation_or_identity(redis_pair, invalid):
     from decimal import Decimal
 
@@ -798,6 +952,8 @@ def test_target_first_completed_rejects_unproved_payload_confirmation_or_identit
     price = Decimal("10")
     bar = CanonicalBar(end, NEW_DAY, price, price, price, price, Decimal("2"), None, None)
     data = _bar_payload(bar, contract="RB2701")
+    if invalid != "unmarked":
+        data["market_source"] = "rqdata-minute-v1"
     if invalid == "payload":
         del data["volume"]
     stream = ObservationStream(target, kind="completed")
@@ -805,7 +961,7 @@ def test_target_first_completed_rejects_unproved_payload_confirmation_or_identit
     stream.append(ObservationEnvelope(
         identity, NEW_DAY, end, "live:bar:rb:1m", data, True,
         raw_received_at=end, confirmed_at=end + timedelta(seconds=1 if invalid == "confirmation" else 2),
-        source_generation="rqdata-tick:" + "a" * 32 + ":1",
+        source_generation=OLD_SOURCE if invalid == "old_generation" else "rqdata-minute:" + "a" * 32 + ":1",
     ))
     if invalid == "index":
         target.hdel(stream.identity_key(NEW_DAY), identity)
@@ -825,17 +981,22 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     native = MarketCohortHost()
     native.directory = fixture.directory
     private = native.project_config
+    source = native.legacy_source_config
     candidate = native.target_config
     old_redis_url, target_redis_url = [f"redis://127.0.0.1:{r.connection_pool.connection_kwargs['port']}/0"
                                       for r in redis_pair]
     stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
-              'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:25491/guiyi_quant\n').encode()
+              'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:5432/guiyi_quant\n').encode()
     original = stable + f"REDIS_URL={old_redis_url}\n".encode()
-    proposed = stable + f"REDIS_URL={target_redis_url}\n# guiyi-market-source: rqdata_tick\n".encode()
+    legacy = original + b"# guiyi-market-source: rqdata_tick\n"
+    proposed = stable + f"REDIS_URL={target_redis_url}\n# guiyi-market-source: rqdata_minute\n".encode()
     native._private_original(private, original)
+    native._private_original(source, legacy)
     native._private_original(candidate, proposed)
-    plan["protected"] = {"files": {str(private): sha256(original).hexdigest()}}
-    _, native._old_settings, _, _ = _market_config_pair(private, candidate)
+    plan["protected"] = {"files": {
+        str(private): sha256(original).hexdigest(), str(source): sha256(legacy).hexdigest(),
+    }}
+    _, native._old_settings, _, _ = _market_config_pair(source, candidate)
     native._target_config_sha = sha256(proposed).hexdigest()
     native._old_terminals = None
     start = datetime(2026, 10, 26, 1, tzinfo=UTC)
@@ -846,7 +1007,7 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     native.deadline = monotonic() + 30
     attempt = native._attempt(plan)
     attempt.mkdir(mode=0o700, parents=True)
-    native._old_journal = old_observation_snapshot(fixture.old_redis, OLD_DAY, check_budget=lambda: None)
+    native._old_journal = _snapshot(fixture.old_redis, check_budget=lambda: None)
     monkeypatch.setattr(native, "_assert_stopped", lambda _plan: None)
     monkeypatch.setattr(native, "_target_arguments", lambda *_: {
         **fixture.target_arguments(plan), "database": fixture.database, "canonical": fixture.canonical,
@@ -857,13 +1018,19 @@ def test_macos_restores_exact_config_after_known_pre_cas_failure_with_expired_ap
     originals = attempt / "originals"
     originals.mkdir(mode=0o700)
     native._private_original(originals / "000.bin", original)
+    native._private_original(originals / "001.bin", legacy)
     native._private_original(originals / "index.json", json.dumps({"files": [
         {"source": str(private), "file": "000.bin"},
+        {"source": str(source), "file": "001.bin"},
     ]}).encode())
     native._replace_plist(private, proposed)
     native.deadline = monotonic() - 1
+    native._accounts = {"tqkq": {}, "subing": {}}  # This case isolates the profile and journal preimages.
     native.verify_market_source_restore(plan, {"market_source_preserve": retained, "market_source_stage": staged})
     assert private.read_bytes() == original
+    assert source.read_bytes() == legacy
+    kept, settings = native.retained_market_source_config(plan)
+    assert kept == legacy and settings["REDIS_URL"] == old_redis_url
     assert fixture.target.dbsize() > 0
 
 
@@ -906,11 +1073,11 @@ def test_staged_readback_rejects_any_extra_key(tmp_path, redis_pair, key, db):
 
 
 def test_lua_checks_target_identity_in_same_operation_as_write(tmp_path, redis_pair):
-    from app.market_data.market_foundation_scope import stage_empty_formal_tick_namespace
+    from app.market_data.market_foundation_scope import stage_empty_formal_minute_namespace
 
     host = IsolatedHost(tmp_path, *redis_pair)
-    with pytest.raises(ValueError, match="MARKET_TICK_INITIAL_INSTANCE_DRIFT"):
-        stage_empty_formal_tick_namespace(
+    with pytest.raises(ValueError, match="MARKET_MINUTE_INITIAL_INSTANCE_DRIFT"):
+        stage_empty_formal_minute_namespace(
             host.target, host.database, host.canonical, day=NEW_DAY, subscriptions=host.subscriptions,
             expected_run_id=host.old_redis.info("server")["run_id"],
         )
@@ -921,14 +1088,12 @@ def test_missing_middle_row_and_index_are_still_detected(tmp_path, redis_pair):
     host = IsolatedHost(tmp_path, *redis_pair)
     source = ObservationStream(host.old_redis, kind="source")
     original = source.tail(OLD_DAY)
-    successor = source.append(ObservationEnvelope(
-        "next", OLD_DAY, host.now(), "live:bar:rb:1m", {}, True,
-    ))
+    successor = source.append(_tick_event("source", "next", "rb", "RB2701", host.now()))
     source.ack("live", OLD_DAY, expected_cursor=original, next_id=successor)
     host.old_redis.xdel(source.key(OLD_DAY), original)
     host.old_redis.hdel(source.identity_key(OLD_DAY), "old")
     with pytest.raises(CohortError, match="MARKET_SOURCE_RETENTION_GAP"):
-        old_observation_snapshot(host.old_redis, OLD_DAY, check_budget=lambda: None)
+        _snapshot(host.old_redis, check_budget=lambda: None)
 
 
 
@@ -936,7 +1101,7 @@ def test_staging_refuses_redis_client_with_transparent_retries(tmp_path, redis_p
     host = IsolatedHost(tmp_path, *redis_pair)
     port = host.target.connection_pool.connection_kwargs["port"]
     with Redis(host="127.0.0.1", port=port) as retrying:
-        with pytest.raises(ValueError, match="MARKET_TICK_INITIAL_RETRY_FORBIDDEN"):
+        with pytest.raises(ValueError, match="MARKET_MINUTE_INITIAL_RETRY_FORBIDDEN"):
             stage_new_observations(
                 retrying, host.database, host.canonical, old_instance=redis_instance(host.old_redis),
                 **host.target_arguments(_plan(host)),
@@ -1072,6 +1237,7 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
     host.check_commit = lambda _plan: None
     host._assert_stopped = lambda _plan: None
     host._verify_stopped_namespaces = lambda *_args: None
+    host.assert_protected = lambda _plan: None
     monkeypatch.setattr(module, "_private_configuration", lambda _path: (b"candidate", {}))
     monkeypatch.setattr(module, "_private", lambda _path: b"candidate")
     monkeypatch.setattr(module, "registry", lambda _raw: SimpleNamespace(
@@ -1083,3 +1249,199 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
         host.check_staged_market_source(
             {"new": {}}, {}, {}, {"config_sha256": sha256(b"candidate").hexdigest()},
         )
+
+
+@pytest.mark.parametrize("mismatch", [None, "installed", "loaded", "ambient", "settings"])
+def test_controller_uses_profile_proven_by_all_bound_market_owners(tmp_path, monkeypatch, mismatch):
+    import plistlib
+    from types import SimpleNamespace
+
+    from app import runtime_market_cohort_host as module
+    from app.runtime_bindings import CONTRACTS, ServiceBinding, authorized_program_arguments
+
+    host = module.MarketCohortHost()
+    host.home = tmp_path
+    host.directory = tmp_path / "runtime"
+    host.directory.mkdir(mode=0o700)
+    stable = (f'GUIYI_CANONICAL_DATA_ROOT="{tmp_path}"\n'
+              'DATABASE_URL=postgresql+psycopg://test@127.0.0.1:5432/guiyi_quant\n').encode()
+    host._private_original(host.project_config, stable + b"REDIS_URL=redis://127.0.0.1:6395/0\n")
+    host._private_original(host.legacy_source_config, stable + b"REDIS_URL=redis://127.0.0.1:6396/0\n"
+                           + module._TICK_MARKER + b"\n")
+    target = stable + b"REDIS_URL=redis://127.0.0.1:6397/0\n" + module._MINUTE_MARKER + b"\n"
+    if mismatch == "settings":
+        target += b"CORS_ORIGINS=changed\n"
+    host._private_original(host.target_config, target)
+
+    contracts = {key: "a" * 64 for key in CONTRACTS}
+    services = {name: ServiceBinding(name, str(tmp_path), "v2.0.66", "c" * 40, 130, True, contracts)
+                for name in module._SOURCE_OWNERS}
+    installed, loaded = {}, {}
+    for name, binding in services.items():
+        profile = {
+            "GUIYI_PROJECT_ROOT": binding.root, "GUIYI_RUNTIME_COMMIT": binding.commit,
+            "GUIYI_RUNTIME_TAG": binding.tag, "GUIYI_RUNTIME_GENERATION": str(binding.generation),
+            "GUIYI_OBSERVATION_STREAM_ENABLED": "1", "GUIYI_RUNTIME_HANDOVER_ENABLED": "1",
+            "GUIYI_RUNTIME_ENV": str(host.legacy_source_config),
+        }
+        arguments = authorized_program_arguments(binding, host.home)
+        installed_environment = dict(profile)
+        if name == "market-feed" and mismatch == "installed":
+            installed_environment.pop("GUIYI_RUNTIME_ENV")
+        installed[host.path(binding)] = plistlib.dumps({
+            "Label": binding.label, "ProgramArguments": list(arguments),
+            "WorkingDirectory": binding.root, "EnvironmentVariables": installed_environment,
+            "RunAtLoad": False, "KeepAlive": False, "StartCalendarInterval": {"Hour": 18},
+        })
+        if name == "live" and mismatch == "loaded":
+            profile["GUIYI_RUNTIME_TAG"] = "v2.0.65"
+        state = "state = not running" if name == "after-market" else "state = running\npid = 42"
+        ambient = []
+        if name == "live" and mismatch == "ambient":
+            ambient = ["inherited environment = {", f"GUIYI_RUNTIME_ENV => {host.project_config}", "}"]
+        loaded[binding.label] = "\n".join([
+            f"gui/501/{binding.label} = {{", state, f"working directory = {binding.root}",
+            "arguments = {", *arguments, "}", "environment = {",
+            *(f"{key} => {value}" for key, value in profile.items()), "}", *ambient, "}",
+        ])
+
+    monkeypatch.setattr(host, "bindings", lambda: SimpleNamespace(services=services))
+    monkeypatch.setattr(host, "bytes", installed.__getitem__)
+    monkeypatch.setattr(module, "read_launchd_service", lambda label, *, root: loaded[label])
+    for key in (*module._CONTROLLER_DEPENDENCIES, "GUIYI_MARKET_SOURCE",
+                "GUIYI_RUNTIME_HANDOVER_ENABLED", "GUIYI_OBSERVATION_STREAM_ENABLED"):
+        monkeypatch.setenv(key, "caller-value")
+
+    if mismatch is not None:
+        code = "MARKET_SOURCE_CONFIG_TRANSITION_INVALID" if mismatch == "settings" else "MARKET_SOURCE_LEGACY_BINDINGS_UNPROVEN"
+        with pytest.raises(CohortError, match=code):
+            host.configure_controller()
+        assert os.environ["REDIS_URL"] == "caller-value"
+    else:
+        host.configure_controller()
+        assert os.environ["REDIS_URL"] == "redis://127.0.0.1:6396/0"
+        assert os.environ["DATABASE_URL"].startswith("postgresql+psycopg://test")
+        assert "REDIS_PASSWORD" not in os.environ
+        assert os.environ["GUIYI_MARKET_SOURCE"] == "rqdata_tick"
+
+
+def test_market_source_cli_dispatch_is_explicit(tmp_path, monkeypatch, capsys):
+    from app import runtime_cohort as cli, runtime_market_forward_recovery as forward
+    from app.runtime_market_cohort_host import MarketCohortHost
+
+    calls = []
+    monkeypatch.setattr(MarketCohortHost, "configure_controller", lambda self: calls.append("verified-old"))
+    monkeypatch.setattr(cli, "freeze_cohort", lambda host, **kwargs: (
+        calls.append((type(host), kwargs["market_source"])) or {"status": "plan"}
+    ))
+    monkeypatch.setattr(cli, "apply_cohort", lambda host, plan: (
+        calls.append((type(host), plan["market_source_handover"])) or {"status": "applied"}
+    ))
+    monkeypatch.setattr(forward, "recover_market_source_forward",
+                        lambda host, plan_path, *, prepare_controller, require_inactive_policy: (
+        calls.append((type(host), plan_path, prepare_controller, require_inactive_policy)) or {"status": "recovered"}
+    ))
+    source = tmp_path / "source-plan.json"
+    intent = {"account_policy": "preserve_inactive"}
+    monkeypatch.setattr(cli, "read_plan", lambda path: json.dumps(
+        {"market_source_handover": intent} if path == source else {}
+    ))
+    assert cli.main(["plan-market-source", "--candidate-root", str(tmp_path),
+                     "--tag", "v2.0.67", "--commit", "c" * 40]) == 0
+    assert cli.main(["apply-plan", "--plan", str(source)]) == 1
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["code"] == "COHORT_MARKET_SOURCE_HANDOVER_REQUIRED"
+    assert cli.main(["apply-market-source", "--plan", str(tmp_path / "ordinary.json")]) == 1
+    assert cli.main(["apply-market-source", "--plan", str(source)]) == 0
+    assert cli.main(["recover-market-source-forward", "--plan", str(source)]) == 0
+    assert calls == ["verified-old", (MarketCohortHost, True), "verified-old", (MarketCohortHost, intent),
+                     (MarketCohortHost, source, None, True)]
+
+
+def test_market_source_controller_reloads_exact_program_once(monkeypatch):
+    from app import runtime_cohort as cli
+
+    forwarded = ["plan-market-source", "--tag", "v2.0.67"]
+    monkeypatch.setattr(sys, "argv", ["runtime_cohort.py", *forwarded])
+    monkeypatch.delenv("GUIYI_COHORT_CONTROLLER_REEXEC", raising=False)
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6396/0")
+    spawned = []
+    monkeypatch.setattr(os, "execve", lambda executable, argv, env: spawned.append((executable, argv, env)))
+
+    cli._reexec_market_source_controller()
+    assert len(spawned) == 1
+    executable, command, environment = spawned[0]
+    assert executable == sys.executable
+    assert command == [sys.executable, "-I", "-B", "-m", "app.runtime_cohort", *forwarded]
+    assert environment["REDIS_URL"] == "redis://127.0.0.1:6396/0"
+    monkeypatch.setenv("GUIYI_COHORT_CONTROLLER_REEXEC", environment["GUIYI_COHORT_CONTROLLER_REEXEC"])
+    cli._reexec_market_source_controller()
+    assert len(spawned) == 1 and "GUIYI_COHORT_CONTROLLER_REEXEC" not in os.environ
+
+
+def test_inactive_account_proofs_hold_owner_locks_until_handover_finishes(tmp_path, monkeypatch):
+    import fcntl
+    from app import runtime_market_cohort_host as module
+
+    host = module.MarketCohortHost()
+    host.home = tmp_path
+    host.directory = tmp_path
+    for _, folder in module._ACCOUNTS.values():
+        (tmp_path / folder).mkdir(mode=0o700)
+        (tmp_path / folder / "owner.lock").touch(mode=0o600)
+    monkeypatch.setattr(module, "read_launchd_service", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(module, "inactive_owner", lambda *_: None)
+    monkeypatch.setattr(module, "retired_tq", lambda *_: {"disposition": "retired_history", "original": "tq"})
+    monkeypatch.setattr(module, "offline_subing", lambda *_: {"disposition": "offline_preserved", "sequence": 776})
+    with host.market_account_guards():
+        host._accounts = host._account_frontiers(None, None, OLD_DAY, None)
+        assert host._live_account_names() == ()
+        assert host._inactive_accounts_unchanged() == host._accounts
+        for _, folder in module._ACCOUNTS.values():
+            with (tmp_path / folder / "owner.lock").open("rb") as other:
+                with pytest.raises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setattr(module, "offline_subing", lambda *_: {"disposition": "offline_preserved", "sequence": 777})
+        with pytest.raises(CohortError, match="MARKET_SOURCE_INACTIVE_ACCOUNT_DRIFT"):
+            host._inactive_accounts_unchanged()
+    for _, folder in module._ACCOUNTS.values():
+        with (tmp_path / folder / "owner.lock").open("rb") as other:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_an_active_account_still_requires_a_verified_current_watermark(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from app import runtime_market_cohort_host as module
+
+    host = module.MarketCohortHost()
+    host.home = host.directory = tmp_path
+    def read(label, **_):
+        return "loaded" if label == module.SUBING_PAPER_LABEL else None
+
+    monkeypatch.setattr(module, "read_launchd_service", read)
+    monkeypatch.setattr(module, "_account_lock", lambda *_, **_kw: nullcontext())
+    monkeypatch.setattr(host, "_inactive_account", lambda name: {"disposition": "retired_history", "account": name})
+    monkeypatch.setattr(host, "_terminals", lambda *_: {})
+    monkeypatch.setattr(module, "_paper", lambda *_, **_kw: {"status": "blocked"})
+    monkeypatch.setattr(module, "redis_instance", lambda _: "fixture")
+
+    class RedisWithTail:
+        def xrevrange(self, key, *, count):
+            assert count == 1 and key
+            return []
+
+    with pytest.raises(CohortError, match="MARKET_SOURCE_ACCOUNT_WATERMARK_UNPROVEN"):
+        host._account_frontiers(RedisWithTail(), "redis://fixture", OLD_DAY, None)
+
+
+def test_historical_accounts_are_never_started_by_successor(tmp_path, monkeypatch):
+    from app.runtime_market_cohort_host import MarketCohortHost
+
+    host = MarketCohortHost()
+    host._accounts = {"tqkq": {"disposition": "retired_history"}, "subing": {"disposition": "offline_preserved"}}
+    monkeypatch.setattr(host, "_await_target", lambda *_args, **_kwargs: {"live": "ready"})
+    monkeypatch.setattr(host, "_resumed_accounts", lambda _plan: host._accounts)
+    monkeypatch.setattr(host, "launch", lambda *_: pytest.fail("a detached account must stay off"))
+    host.deadline = float("inf")
+    result = host.market_source_consumers_ready({}, None)
+    assert result["accounts"] == host._accounts
+    assert host._successor_start_requests == []

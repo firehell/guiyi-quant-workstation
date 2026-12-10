@@ -19,9 +19,19 @@ test('mounts ordinary and Newow indicator charts in the shared workspace', () =>
   assert.match(template, /<MarketKlineStage/)
   assert.match(template, /<FreeChartWorkspace/)
   assert.match(template, /:workstation-panes="supportedPanes \? workstationPanes : \[\]"/)
-  assert.doesNotMatch(source, /NewowProductWorkspace|HtdyDetailWorkspace|ArchivedTradeLocation|NewowMarketReferencePanel/)
+  assert.doesNotMatch(source, /NewowProductWorkspace|HtdyDetailWorkspace|NewowMarketReferencePanel/)
   assert.doesNotMatch(source, /useNewowHistoricalChart|useHistoricalStatus|referenceTrading/)
   assert.equal((template.match(/data-detail-section="workspace-slot"/g) ?? []).length, 1)
+})
+
+test('a retired trade receipt stays outside the live detail chart', () => {
+  const { source, template } = page()
+  assert.match(source, /retiredTradeArchiveIdentity\(route\.query\)/)
+  const [invalid, valid] = template.split(`<template v-else-if="routeResult.kind === 'valid'">`)
+  assert.ok(invalid && valid)
+  assert.match(invalid, /routeResult\.code === 'PRODUCT_RETIRED'/)
+  assert.match(invalid, /<ArchivedTradeLocation v-if="retiredTradeReceipt"[^>]+receipt-only/)
+  assert.doesNotMatch(valid, /ArchivedTradeLocation/)
 })
 
 test('history selection uses the Canonical snapshot and can fall back to ordinary dated candles', () => {
@@ -29,8 +39,8 @@ test('history selection uses the Canonical snapshot and can fall back to ordinar
   assert.match(source, /indicators\.snapshot\.value\?\.bars \?\? fallbackBars\.value/)
   assert.match(source, /getMarketBarsPage\(JSON.parse\(query\)/)
   assert.match(source, /!candidatePreview\.enabled && !pinnedChart\.value/)
-  assert.match(template, /type="date" aria-label="历史交易日"/)
-  assert.match(template, /返回最新图表/)
+  assert.match(source, /newowSource === 'canonical-recompute'/)
+  assert.match(source, /newowTradingDay/)
   assert.match(template, /盘后归档副图/)
 })
 

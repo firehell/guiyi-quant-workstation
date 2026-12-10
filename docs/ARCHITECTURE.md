@@ -98,9 +98,10 @@ flowchart LR
 - `MarketDataService` 是唯一 Historical Bar reader；普通区间和分页用 Calendar/Session/lifecycle/rank1 证明所承诺窗口的每个端点，`actual_dominant` 只通过 `MainContractMap rank=1` 解析，identity、coverage 或物理可读性异常 fail-closed。维护 strict-read 用冻结目标端点精确读回，避免同一事务内第二次解析 Calendar。
 - 默认关闭的 `app.preview` 只组合行情只读入口，使用固定 code SHA 与截止时间，不启动 Runtime、盘后任务或行情供应商。
 - 看盘只消费 typed Market 和四副图 API。Marker 和交易状态由各自的独立回测、账户或复盘业务读取。
-- Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 不冒充 tick 实时。Pub/Sub 与发送继续在事件循环执行。
+- Market WebSocket 先订阅再读快照；快照、state 更新和单连接定时恢复读取在同一有界后台入口执行，每次在 worker 内新建、使用并关闭 Session 与同步 Redis。每进程最多四项读取，满额立即失败，无无界队列；调用取消后仍待实际 worker 结束才释放额度。内部 Bar Pub/Sub 携带物理合约，详情连接只转发与当前交易日/owner 一致的 Bar，并在 owner 变化后先 reset；定时恢复保留 `realtime/post_close` 来源，盘后延迟完成 Bar 保留原来源。Pub/Sub 与发送继续在事件循环执行。
 - `chart.vue` 挂载 `MarketDetailPage`，统一承载普通 K 线、四副图与历史日期回看。旧策略地址迁移到行情或副图视图，保留可用的合约、周期和时间定位。
 - `GET /api/v1/market/newow/indicators` 在同一只读事务中读取 Canonical K 线和四副图，提供物理合约、行情指纹和固定截止时间。Web 在行情与副图读数精确对齐后显示，盘后归档用同一份行情身份核对。
+
 - `au-calendar-correction` 只组合已捕获来源文件、共享 Session 规范化与 Catalog 事务；默认只读规划，显式 apply 仅更正一个已确认 Calendar 字段并独立读回。不依赖维护执行器、provider、Canonical writer 或 Runtime；固定身份与失败边界见 `DATA_CENTER.md`。
 - `ReferenceTradeProjector` 是无网络、无 DB、无 Redis 的纯 Decimal 投影，只按同策略、周期、物理合约、区段及版本精确配对主动作。它输出 OPEN/CLOSED/ROLLOVER_INTERRUPTED、明确统计窗口和乐观摘要，不创建或代表 Position、Order、Account、Execution、Fill、AlertEvent、PnL 或 Ledger。
 - Newow 解释层显式携带各输入周期 `bar_end`、请求 `as_of`、规则身份和证据状态；解释与 Hint 不得反向改变主动作。照妖镜重绘图层、五窗口页面比较器及其样本末理论平仓与 ReferenceTrade authority 隔离。
@@ -110,7 +111,7 @@ flowchart LR
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
 - 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
 - `/market` 读取行情概览、运行健康与独立 completed 1m 报价。首页只使用一个固定 operational Scope 的批量 WebSocket。
-- 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，也不把休市、断线或历史收盘标成 tick 实时。
+- 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，休市、断线和历史收盘分别保留来源与可用状态。
 - V2 的 `active_products.txt` 定义 57 个研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
 - 默认关闭的 Live recovery worker 属于既有 Market Runtime；复用 RQData adapter、Session 与聚合器，
   只向 Redis Live 原子提交缺失 observation 和恢复水位。MarketReadService 将水位随 completed observation window
@@ -179,8 +180,11 @@ Canonical/Catalog、`DatasetKey`、Trading Calendar/Session、`MainContractMap`�
 
 ### 连续交接 Runtime
 
-`market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
-是实时行情的 observation 链。独立盘后副图从已验证的 Canonical 行情归档计算。稳定 service-bindings 按服务固定发布根、commit、tag 与代次。
+`RQData bar_<contract> -> market-feed -> Redis source observation Stream -> Live confirmation/aggregation -> Redis completed observation Stream`
+是盘中已完成分钟观察链。正常来源使用 `rqdata-minute-v1`；同一物理合约、交易日和 Session 内的完整 1m
+生成 5m、15m、30m、60m。历史补取使用独立恢复来源，只供展示和预热。D1/W1、归档和牛哇参考策略使用
+Canonical/MDS。既有盘中消费者按原范围和权限使用带确认时刻、接收时间和来源代次的完成流；Reference
+使用持久 cursor 处理其获准输入。稳定 service-bindings 按服务固定发布根/commit/tag/代次。
 候选只读预热、旧版收尾、OS 独占锁、新代次核对、进度现场读回组成单机交接 seam，避免引入消息平台或第二正式 API。
 部署与首次迁移见 `deploy/README.md`。旧一根模式仅在 registry 不存在时兼容，corrupt registry 不回退。
 
@@ -224,6 +228,6 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 
 快期仿真执行已退役。交易复盘通过 `TQKQ_HISTORY` 查询已保存的原始成交。
 
-## 苏冰16品种共享 Paper 模型
+## 苏冰 15 品种共享 Paper 模型
 
-`app.subing_portfolio_worker` 从 MDS 取得物理合约与预热输入，消费既有 completed ObservationStream。`PortfolioJournal` 按分钟提交不可变事实与共享账户状态。16 品种共享资金，每品种最多一手；事实中断时保留保护义务，换月需显式处理。历史14品种和单JM账户按原身份重放。工作台的持续模式读取已提交快照，历史模式读取登记回放，本地研究对照可直接导入。详细合同与启动恢复入口见[苏冰共享模型](SUBING_DEVELOPMENT_MODEL.md)。
+`app.subing_portfolio_worker` 从 MDS 取得物理合约与预热输入，消费既有 completed ObservationStream。`PortfolioJournal` 按分钟提交不可变事实与共享账户状态。15 品种共享资金，每品种最多一手。事实中断时保留保护义务，换月需显式处理。工作台持续模式读取已提交快照，历史模式按登记结果的原范围读取，旧 16 品种、14 品种和单 JM 账目保留原身份。详细合同与启动恢复入口见[苏冰共享模型](SUBING_DEVELOPMENT_MODEL.md)。
