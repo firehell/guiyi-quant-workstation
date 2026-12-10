@@ -1,6 +1,6 @@
 [project]
 name = "guiyi-market-runtime"
-version = "0.2.20"
+version = "0.2.21"
 description = "Locked environment for the Guiyi Market Foundation services"
 requires-python = ">=3.13,<3.14"
 dependencies = [

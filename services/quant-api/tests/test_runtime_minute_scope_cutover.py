@@ -1,4 +1,5 @@
-from datetime import date
+from contextlib import nullcontext
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -72,3 +73,39 @@ def test_minute_retirement_stage_and_verify_use_only_retained_readback(monkeypat
     host.stage(plan, settings, may_exist=True)
     host.verify_staged(plan, settings)
     assert calls == [(plan, settings)] * 3
+
+
+@pytest.mark.parametrize(("minutes_until_open", "seconds_since_close", "ready"), [
+    (60, 3600, True),
+    (60, 59, False),
+    (11, 3600, False),
+])
+def test_same_scope_release_requires_authoritative_quiet_window(monkeypatch, tmp_path,
+                                                               minutes_until_open, seconds_since_close, ready):
+    now = datetime(2026, 12, 11, 8, tzinfo=cutover.SHANGHAI)
+    opening = now + timedelta(minutes=minutes_until_open)
+    closing = now - timedelta(seconds=seconds_since_close)
+    windows = (SimpleNamespace(start=closing - timedelta(hours=2), end=closing),
+               SimpleNamespace(start=opening, end=opening + timedelta(hours=1)))
+    host = cutover.RetainedMinuteStartHost(same_scope=True)
+    session = SimpleNamespace(scalars=lambda _: SimpleNamespace(all=lambda: ["schema"]))
+    monkeypatch.setattr(host, "now", lambda: now)
+    monkeypatch.setattr(host, "_catalog_session", lambda _: nullcontext((session, tmp_path)))
+    monkeypatch.setattr(cutover, "load_operational_products", lambda: ("rb",))
+    monkeypatch.setattr(cutover, "ScriptDirectory", lambda _: SimpleNamespace(get_heads=lambda: ["schema"]))
+    monkeypatch.setattr(cutover, "catalog_day_ready", lambda *_: True)
+    monkeypatch.setattr(cutover, "catalog_day_fingerprint", lambda *_: "catalog")
+    monkeypatch.setattr(cutover, "MarketPhaseResolver", lambda _: SimpleNamespace(
+        resolve=lambda *_: SimpleNamespace(phase=cutover.MarketPhase.CLOSED, current_session=None,
+                                           next_session_start=opening, trading_day=NEXT)))
+    monkeypatch.setattr(cutover, "MarketDataService", lambda *_: SimpleNamespace(
+        session_windows=lambda **_: windows,
+        dominant_segment_for_day=lambda *_: SimpleNamespace(contract="RB2701")))
+
+    if ready:
+        proof = host._quiet_authority({}, tmp_path, NEXT)
+        assert proof["subscriptions"] == {"rb": "RB2701"}
+        assert proof["first_session"] == opening.isoformat()
+    else:
+        with pytest.raises(CohortError, match="MINUTE_RELEASE_QUIET_WINDOW_UNPROVEN"):
+            host._quiet_authority({}, tmp_path, NEXT)
