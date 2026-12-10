@@ -214,6 +214,8 @@ export interface MarketReadState {
   after_market: Record<string, unknown>
   status_stream?: boolean
   canonical_revision?: string | null
+  canonical_trading_day?: string | null
+  canonical_contract?: string | null
 }
 
 export type MarketOverlaySource = 'none' | 'realtime' | 'post_close'
