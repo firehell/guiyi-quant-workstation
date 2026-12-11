@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  readNativeFillSample, readNativeSample, readSimulationWorkspace,
+  readNativeFillSample, readNativeSample, readSimulationWorkspace, simulationFailureLabel,
   type Fill, type Order, type SimulationDays, type SimulationWorkspace,
 } from '@/api/simulationCenter'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
@@ -279,7 +279,15 @@ onScopeDispose(() => evidenceRequest?.abort())
     <p v-else-if="loading && !workspace" role="status">正在读取账户证据…</p>
     <p v-else-if="workspace?.status === 'NOT_CONFIGURED'" class="sim-warning" role="status">尚未配置 SimNow 账户读回。</p>
     <p v-else-if="workspace && !selected" class="sim-panel" role="status">暂无已登记的 SimNow 账户。</p>
-    <p v-if="selected?.status === 'READBACK_FAILED'" class="sim-warning" role="status">
+    <p v-if="selected?.last_readback_failure" class="sim-warning" role="status">
+      最近失败读回 {{ formatBeijingInstant(selected.last_readback_failure.failed_at) }}
+      · 代次 {{ selected.last_readback_failure.generation }}
+      <span v-if="selected.last_readback_failure.missing_sections.length">
+        · 缺少成功终包 {{ selected.last_readback_failure.missing_sections.map(section => sections[section] ?? section).join('、') }}
+      </span>
+      · {{ simulationFailureLabel(selected.last_readback_failure.reason) }}
+    </p>
+    <p v-if="!selected?.last_readback_failure && selected?.status === 'READBACK_FAILED'" class="sim-warning" role="status">
       柜台对账失败。{{ snapshot ? '当前显示最近一次完整采样。' : '暂无完整柜台采样。' }}
     </p>
     <template v-if="selected">
