@@ -19,6 +19,20 @@ JM15-01 和 JM15-03 的量比接近，双线距离和日线背景不同，能分
 
 O5/O6 的焦煤 15 分钟研究选择为金叉完成根 DIF 与 DEA 各自在含端点 ±10、同周期成交量至少前根的 2.5 倍、前一交易日完成 D1 收盘位于 EMA21 上方。四手及不加仓属于 O6 简化。旧条款可用于限定场景重放。上述图例的人工回答仍按证据来源、原始适用条件与当前可能选择分别保留。[O5/O6 原件](subing-phase1-cases-20261021.md)
 
+## 12 月 11 日答复与限定场景回放
+
+Owner 对 JM15-01 原量回答「会开多」。其他条件相同、当根量等于前根时回答「我也会开多」。问题以近零为前提，独立的近零判断及数值边界仍待标。初版图与未答记录保留，答复和回放另存新版。[初版未答原件](../../output/subing-original-jm-entry-calibration/cases.json) · [答复和复放原件](../../output/subing-original-jm-entry-calibration/owner-review-v2.json)
+
+程序接收带来源、适用合约周期和确认时点的近零技术判断，以及完成根金叉、前日 D1 和本周期收盘均在各自 EMA21 之上的事实，限定为这次核准的 JM 15m 首次开多情境。量达到前根即可复放该情境，低于前根仍待确认。收盘相对两条 EMA 的位置用于约束此次情境，是否普遍必需待证。回放把问题中的近零前提登记为事后假设，开仓答复仅供对照。这里没有可用 OHLCV 自动判断近零的 Original 规则。[入场实现](../../packages/quant-core/guiyi_quant/subing_original/entry.py)
+
+| 给定前提的同场景复放 | Original | O5 |
+| --- | --- | --- |
+| 真实量 103,087，前量 25,269 | 开多 | 开多 |
+| 仅将本根量改为 25,269 | 开多 | 不开 |
+| 仅将本根量改为 25,268，人工未答 | 待确认 | 不开 |
+
+九例纯行情重放仍全部等待 Original 规则证据。O5 两例开多、四例不开，三例 30m 超出适用范围。当前限定类别只有原量和等量两项人工答复，尚未逐点核准其他放大量。要外推需独立回答近零临界图例，并确认低量、其他品种和不同价格背景的适用范围。
+
 ## 30 分钟对照
 
 | 图例 | 完成时刻 | 相邻两线交点高度 | 当根量比 | 观察用途 |
@@ -43,4 +57,7 @@ O5/O6 的焦煤 15 分钟研究选择为金叉完成根 DIF 与 DEA 各自在含
 PYTHONDONTWRITEBYTECODE=1 MPLBACKEND=Agg MPLCONFIGDIR=/private/tmp/subing-original-mpl \
   PYTHONPATH=.:packages/quant-core python3 -B -m scripts.research.subing_original_jm_calibration \
   --output output/subing-original-jm-entry-calibration-replay
+
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:packages/quant-core python3 -B -m scripts.research.subing_original_jm_calibration \
+  --owner-review-output output/subing-original-jm-entry-calibration/owner-review-v2-replay.json
 ```

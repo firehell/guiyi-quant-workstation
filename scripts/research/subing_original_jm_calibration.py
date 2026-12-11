@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict, replace
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
@@ -10,7 +11,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from guiyi_quant.indicators.subing_macd import cross_point
-from guiyi_quant.subing_original.entry import DailyBackground, EntryObservation
+from guiyi_quant.subing_original.entry import (
+    O5_JM_15M_LONG, ORIGINAL_JM_15M_NEAR_ZERO, ORIGINAL_REVIEWED, DailyBackground, EntryNearZero, EntryObservation,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +22,17 @@ MAPPING = ROOT/'output/subing-phase2-first-batch/coverage-historical-final.json'
 MAPPING_SHA = '40c777cd5897b64bededc2d67429de35f30a9651a42ead723e3c4b07d6ab9b54'
 TZ = ZoneInfo('Asia/Shanghai')
 CONTRACT = 'JM2605'
+OWNER_REVIEW = {
+    'case_id': 'JM15-01',
+    'recorded_on': '2026-12-11',
+    'source': '本轮苏冰 Original 校准对话的 owner 答复',
+    'question_assumption': '焦煤15分钟金叉在零轴附近',
+    'independent_near_zero_answer': None,
+    'actual_volume_answer': '会开多',
+    'equal_volume_answer': '我也会开多',
+    'equal_volume_changes_entry': False,
+    'lower_volume_answer': None,
+}
 # Existing fact samples, boundary contrasts and the paired higher-period
 # view. Selection is by geometry, volume or an archived question only.
 GROUPS = {
@@ -173,8 +187,50 @@ def run(output: Path):
     print(f'{len(cases)} cutoff-only cases written')
 
 
+def write_owner_review(output: Path):
+    from guiyi_quant.subing_original.decision import DecisionFrame, DecisionState, advance
+
+    def evaluate(observation, policy):
+        step = advance(DecisionState(observation.product, observation.contract),
+                       DecisionFrame(observation.confirmed_at, entry=observation, entry_policy=policy))
+        return asdict(step.entry)
+
+    observations = dict(calibrated_entry_observations())
+    baseline = {key: {policy: evaluate(observation, policy) for policy in (ORIGINAL_REVIEWED, O5_JM_15M_LONG)}
+                for key, observation in observations.items()}
+    raw = observations[OWNER_REVIEW['case_id']]
+    reviewed_context = EntryNearZero(
+        raw.contract, raw.frequency, raw.bar_end, raw.confirmed_at, ORIGINAL_JM_15M_NEAR_ZERO,
+        'owner-question-scenario:2026-12-11:JM15-01:near-zero-premise', 'POST_HOC_CONTEXT_ASSUMPTION',
+    )
+    observed = replace(raw, near_zero=reviewed_context)
+    variations = {
+        'as_recorded': observed,
+        'equal_to_previous': replace(observed, volume=raw.previous_volume),
+        'one_lot_below_previous_unanswered': replace(observed, volume=raw.previous_volume-1),
+    }
+    scenarios = {name: dict(volume=value.volume, previous_volume=value.previous_volume,
+                            decisions={policy: evaluate(value, policy)
+                                       for policy in (ORIGINAL_REVIEWED, O5_JM_15M_LONG)})
+                 for name, value in variations.items()}
+    previous = ROOT/'output/subing-original-jm-entry-calibration/cases.json'
+    report = dict(version='jm_original_calibration_review_v2',
+                  prior_unanswered_export_sha256=digest(previous) if previous.exists() else None,
+                  comparison_only_human_response=OWNER_REVIEW, pure_market_observations=baseline,
+                  replay_with_independent_near_zero_premise=scenarios)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('x', encoding='utf-8') as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2, allow_nan=False, default=str)
+        stream.write('\n')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, required=True)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument('--output', type=Path)
+    modes.add_argument('--owner-review-output', type=Path)
     args = parser.parse_args()
-    run(args.output)
+    if args.output:
+        run(args.output)
+    else:
+        write_owner_review(args.owner_review_output)
