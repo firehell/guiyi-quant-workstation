@@ -43,3 +43,7 @@
 入场组准备两张历史校准图，分别询问交点位置及单改成交量后的开仓判断。持仓组三张图分别给定初始多仓，逐题询问依据、动作、手数和剩余持仓。各图的初始仓位独立设定。校准图限于 2026-02-05 及以前。[入场图原件](../../output/subing-original-batch6/entry/facts.json) · [持仓题面](../../output/subing-original-batch6/holding/questions.md)
 
 独立盲题先于上述校准题呈现。首题截至 2026-02-12 10:00（北京时间），题面 SHA-256 为 `2e67df024384dde59456f2ad1d8e5fa2e9a33583f1c4deb7ab037a606260a67e`。冻结模型的实际量及等量两项输出于 2026-12-11 23:14:36（北京时间）共同封存，SHA-256 为 `d3fa9c8d728829ae8514db18c7a34b2f78371d634fb8a312368528f94eeea091`。人工答复后用该摘要核对模型原件。[登记协议](subing-original-batch6-protocol.md) · [第一题](../../output/subing-original-batch6/blind/case-01.png)
+
+首题人工答复为“算0轴，会先观察，成交量一样我会直接开多”。金叉交点 −0.7184，实际量 24,675 手，前根 37,711 手。实际量下的人工动作是观察且不开仓，等量反事实下是直接开多。答前封存的 Original 在两种情境均为 `WAIT_CONFIRMATION / ORIGINAL_ENTRY_RULE_UNCONFIRMED`，缺少独立近零分类。模型两次均弃权，实际量下同为空仓不计为动作命中。首题未进入持仓跟踪。此例保留为盲验记录，未将 65.4% 写成固定量比门槛。[人工答复](../../output/subing-original-batch6/blind/case-01-owner-seal.json) · [答前模型原件](../../output/subing-original-batch6/blind/model-locks/case-01.json)
+
+第二题扫描 2026-02-13 日盘前三根 15m 完成线，09:45 首次金叉入题。题面 SHA-256 为 `3d1d02bd8eef114d37faae57c8ed116edf8683f80e80a7029383750f65e9c34c`。答前锁存的实际量及等量模型输出 SHA-256 为 `34841224dfe7735e003ae3f5b496ebec981494b03227716784ba459283acfcb3`。[第二题](../../output/subing-original-batch6/blind/case-02.png)
