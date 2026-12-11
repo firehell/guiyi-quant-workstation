@@ -95,12 +95,15 @@ def read_history(path: Path, *, products: tuple[str, ...], now: datetime) -> dic
     return value
 
 
-def publish_history(path: Path, value: dict, *, replace_existing: bool = False) -> str:
+def publish_history(
+    path: Path, value: dict, *, replace_existing: bool = False, compact: bool = False,
+) -> str:
     """Publish durable evidence, replacing only a caller-owned latest slot when requested."""
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.parent.resolve(strict=True) != path.parent.absolute():
         raise ValueError("AFTER_MARKET_HISTORY_INVALID")
-    content = (json.dumps(value, indent=2) + "\n").encode()
+    serialized = json.dumps(value, separators=(",", ":")) if compact else json.dumps(value, indent=2)
+    content = (serialized + "\n").encode()
     if len(content) > MAX_HISTORY_BYTES:
         raise ValueError("AFTER_MARKET_HISTORY_INVALID")
     # One file is the entire proof; no partially committed sidecar pair.
