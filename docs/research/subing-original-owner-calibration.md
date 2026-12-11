@@ -37,3 +37,9 @@
 | 2026-02-11 | 按三个正式日盘时段逐项核对 09:15 至 15:00 共 15 个完成端点，无金叉。 | 按登记协议保留“无机会”，没有替换样本。[原窗扫描](../../output/subing-original-blind-v1/case-02.json) |
 
 用冻结版本 `f269a8473` 的 `original_reviewed_v3` 默认入口，在答后只输入第一题截至 10:00 的行情复算。实际量及等量两种情境均返回 `WAIT_CONFIRMATION / ORIGINAL_ENTRY_RULE_UNCONFIRMED`，交点可算，自动近零分类缺证。没有答前封存的模型行动预测；该结果不计为人机命中，也未据此推导通用量比阈值。本轮两窗共一题，实际情境没有开仓，持仓交接与退出尚无盲验样本。
+
+## 第六批焦煤图题
+
+入场组准备两张历史校准图，分别询问交点位置及单改成交量后的开仓判断。持仓组三张图分别给定初始多仓，逐题询问依据、动作、手数和剩余持仓。各图的初始仓位独立设定。校准图限于 2026-02-05 及以前。[入场图原件](../../output/subing-original-batch6/entry/facts.json) · [持仓题面](../../output/subing-original-batch6/holding/questions.md)
+
+独立盲题先于上述校准题呈现。首题截至 2026-02-12 10:00（北京时间），题面 SHA-256 为 `2e67df024384dde59456f2ad1d8e5fa2e9a33583f1c4deb7ab037a606260a67e`。冻结模型的实际量及等量两项输出于 2026-12-11 23:14:36（北京时间）共同封存，SHA-256 为 `d3fa9c8d728829ae8514db18c7a34b2f78371d634fb8a312368528f94eeea091`。人工答复后用该摘要核对模型原件。[登记协议](subing-original-batch6-protocol.md) · [第一题](../../output/subing-original-batch6/blind/case-01.png)

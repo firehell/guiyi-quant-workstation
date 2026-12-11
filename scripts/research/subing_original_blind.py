@@ -22,10 +22,12 @@ CONTRACT = "JM2605"
 CONTEXT = 28
 
 
-def metadata(market, day):
+def metadata(market, day, *, recognize_closed=False):
     from app.market_data.research_inputs import ResearchInputError, payload_hash
 
     calendar = market.calendar_day_facts(symbol=PRODUCT, since=day, through=day)
+    if recognize_closed and calendar == ((day, False),):
+        raise ResearchInputError("BLIND_TRADING_DAY_CLOSED")
     if calendar != ((day, True),):
         raise ResearchInputError("BLIND_TRADING_DAY_UNPROVEN")
     mapping = market.main_contracts(symbol=PRODUCT, since=day, through=day)
@@ -85,7 +87,7 @@ def factors_row(bar, factor):
     }
 
 
-def select(market, case):
+def select(market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False):
     from itertools import chain
 
     from app.market_data.aggregation import bucket_window_for_bar
@@ -93,8 +95,8 @@ def select(market, case):
     from app.market_data.research_inputs import ResearchInputError, payload_hash, validate_series
     from guiyi_quant.indicators.subing_macd import cross_point
 
-    day = CASES[case]
-    windows, daytime, metadata_evidence = metadata(market, day)
+    day = cases[case]
+    windows, daytime, metadata_evidence = metadata(market, day, recognize_closed=recognize_closed)
     prior_day = market.previous_trading_day(PRODUCT, day)
     prior_close = market.session_windows(symbol=PRODUCT, trading_day=prior_day)[-1].end
     contract_fact = market.catalog.contract_fact(PRODUCT, CONTRACT)
@@ -158,7 +160,7 @@ def select(market, case):
         "case": case,
         "status": "FIRST_COMPLETED_GOLDEN_CROSS" if selected else "NO_COMPLETED_GOLDEN_CROSS",
         "contract": CONTRACT, "exchange": "DCE", "frequency": m15.value, "trading_day": day,
-        "protocol_sha256": PROTOCOL_HASH, "day_scan": day_endpoints,
+        "protocol_sha256": protocol_hash, "day_scan": day_endpoints,
         "provenance": {
             "provider": "RQData Canonical via MarketDataService",
             "time_basis": "historical_completed_endpoint_availability_not_observed",
@@ -187,7 +189,7 @@ def select(market, case):
     return result
 
 
-def capture(case, output):
+def read_case(case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False):
     from sqlalchemy import create_engine
     from sqlalchemy.exc import OperationalError
     from sqlalchemy.orm import Session
@@ -209,23 +211,31 @@ def capture(case, output):
     try:
         with Session(engine, autoflush=False) as db, readonly_transaction(db, timeout_seconds=120):
             market = MarketDataService(MarketCatalog(db, canonical), CanonicalMonthlyStore(canonical))
-            result = select(market, case)
+            result = select(
+                market, case, cases=cases, protocol_hash=protocol_hash, recognize_closed=recognize_closed,
+            )
     except OperationalError:
         raise SystemExit("BLIND_CATALOG_UNREACHABLE") from None
     except (ResearchInputError, MarketDataError, InfrastructureError, CatalogError) as exc:
-        result = dict(case=case, status="DATA_INSUFFICIENT", trading_day=CASES[case],
-                      protocol_sha256=PROTOCOL_HASH,
+        status = "NO_TRADING_DAY" if exc.code == "BLIND_TRADING_DAY_CLOSED" else "DATA_INSUFFICIENT"
+        result = dict(case=case, status=status, trading_day=cases[case],
+                      protocol_sha256=protocol_hash,
                       diagnostic=safe_diagnostic(exc, product=PRODUCT, stage="blind_selection"))
     finally:
         engine.dispose()
+    return _wire(result)
+
+
+def capture(case, output):
+    result = read_case(case)
     output.mkdir(parents=True, exist_ok=True)
     with (output / f"case-{case}.json").open("x", encoding="utf-8") as stream:
-        json.dump(_wire(result), stream, ensure_ascii=False, indent=2, allow_nan=False)
+        json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
         stream.write("\n")
     print(f"case-{case} {result['status']}")
 
 
-def render(case, output):
+def render(case, output, *, title="盲呈现"):
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import font_manager, pyplot as plt
@@ -245,7 +255,7 @@ def render(case, output):
     )
     at = datetime.fromisoformat(body["cutoff"]).astimezone(TZ)
     price.set_title(
-        f"盲呈现第 {int(case)} 题   焦煤 JM2605 · 15 分钟\n"
+        f"{title}第 {int(case)} 题   焦煤 JM2605 · 15 分钟\n"
         f"北京时间 {at:%Y-%m-%d %H:%M}   截至本根完成 K 线",
         loc="left", fontproperties=font, fontsize=17, pad=12,
     )
@@ -294,22 +304,24 @@ def render(case, output):
     print(target)
 
 
-def require_first_case_sealed(output):
+def require_first_case_sealed(output, *, cases=CASES, protocol_hash=PROTOCOL_HASH):
     """Prevent Case 02 warmup from exposing the unreviewed rest of Case 01."""
     try:
         original = (output / "case-01.json").read_bytes()
         first = json.loads(original)
-        if (first["case"] != "01" or first["trading_day"] != CASES["01"].isoformat()
-                or first["protocol_sha256"] != PROTOCOL_HASH):
+        if (first["case"] != "01" or first["trading_day"] != cases["01"].isoformat()
+                or first["protocol_sha256"] != protocol_hash):
             raise ValueError
         if first["status"] == "NO_COMPLETED_GOLDEN_CROSS" and first["day_scan"]:
             return
         if first["status"] == "DATA_INSUFFICIENT" and first["diagnostic"]["code"]:
             return
+        if first["status"] == "NO_TRADING_DAY" and first["diagnostic"]["code"] == "BLIND_TRADING_DAY_CLOSED":
+            return
         if first["status"] != "FIRST_COMPLETED_GOLDEN_CROSS":
             raise ValueError
         seal = json.loads((output / "case-01-owner-seal.json").read_bytes())
-        if (seal["protocol_sha256"] != PROTOCOL_HASH
+        if (seal["protocol_sha256"] != protocol_hash
                 or seal["case_sha256"] != sha256(original).hexdigest()):
             raise ValueError
         recorded = datetime.fromisoformat(seal["recorded_at"])
