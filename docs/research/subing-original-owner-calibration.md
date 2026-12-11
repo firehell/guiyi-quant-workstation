@@ -47,3 +47,7 @@
 首题人工答复为“算0轴，会先观察，成交量一样我会直接开多”。金叉交点 −0.7184，实际量 24,675 手，前根 37,711 手。实际量下的人工动作是观察且不开仓，等量反事实下是直接开多。答前封存的 Original 在两种情境均为 `WAIT_CONFIRMATION / ORIGINAL_ENTRY_RULE_UNCONFIRMED`，缺少独立近零分类。模型两次均弃权，实际量下同为空仓不计为动作命中。首题未进入持仓跟踪。此例保留为盲验记录，未将 65.4% 写成固定量比门槛。[人工答复](../../output/subing-original-batch6/blind/case-01-owner-seal.json) · [答前模型原件](../../output/subing-original-batch6/blind/model-locks/case-01.json)
 
 第二题扫描 2026-02-13 日盘前三根 15m 完成线，09:45 首次金叉入题。题面 SHA-256 为 `3d1d02bd8eef114d37faae57c8ed116edf8683f80e80a7029383750f65e9c34c`。答前锁存的实际量及等量模型输出 SHA-256 为 `34841224dfe7735e003ae3f5b496ebec981494b03227716784ba459283acfcb3`。[第二题](../../output/subing-original-batch6/blind/case-02.png)
+
+第二题人工答复为“算0轴，会观察，因为位置在均线下面，均线斜率也不是向上，我也不会开多”。交点 −1.9141，实际量 17,847 手、等前根量 12,151 手时均不开多，实际场景保持空仓。答前模型在两种情境均为 `WAIT_CONFIRMATION / ORIGINAL_ENTRY_RULE_UNCONFIRMED`。两题合计两个实际场景与两个等量反事实，模型四次均弃权；实际持仓盲例为零。[人工原话](../../output/subing-original-batch6/blind/case-02-owner-seal.json) · [答前模型原件](../../output/subing-original-batch6/blind/model-locks/case-02.json)
+
+均线理由暂按原话保留。09:45 的 15m 收盘 1121.0，EMA21 为 1120.662825（09:30 为 1120.629108）；上一完成日线收 1120.0，日线 EMA21 从 02-11 的 1148.924038 降至 02-12 的 1146.294580。用户所指的周期、观察区间和“位置”的参照仍待确认。
