@@ -22,6 +22,7 @@ const statuses: Record<string, string> = {
   DISCONNECTED: '连接中断', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止',
   STALE: '状态过期',
 }
+const sections: Record<string, string> = { account: '资金', positions: '持仓', orders: '委托', fills: '成交' }
 const orderStatuses: Record<string, string> = {
   '0': '全部成交', '1': '部分成交 · 排队', '2': '部分成交 · 已结束',
   '3': '未成交 · 排队', '4': '未成交 · 已结束', '5': '已撤销', a: '未知', b: '尚未触发', c: '已触发',
