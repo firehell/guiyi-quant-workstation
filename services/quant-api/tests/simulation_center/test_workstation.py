@@ -208,7 +208,7 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
     app.include_router(router)
     with TestClient(app) as client:
         result = client.get("/api/v1/simulations?account=case-a").json()
-        assert result["version"] == "0.1.4"
+        assert result["version"] == "0.1.7"
         assert result["source"] == "SIMNOW_CTP"
         url = "/api/v1/simulations/samples/"
         params = {"observed_at": original["observed_at"]}
