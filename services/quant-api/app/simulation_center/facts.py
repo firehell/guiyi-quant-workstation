@@ -135,12 +135,15 @@ def _normalize(sections, investor, day):
         _identity(row, investor, day)
         instrument = _instrument(row)
         exchange = instrument["exchange"]
-        order_id = system_orders[exchange, _native_id(row["OrderSysID"])]
+        order_id = system_orders.get((exchange, _native_id(row["OrderSysID"])))
+        if order_id is None:
+            raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
         order = order_by_id[order_id]
         quantity = _lots(row["Volume"])
         direction, offset = DIRECTIONS[row["Direction"]], OFFSETS[row["OffsetFlag"]]
-        _require(quantity > 0 and (order["contract"], order["direction"], order["offset"])
-                 == (instrument["contract"], direction, offset))
+        if quantity <= 0 or (order["contract"], order["direction"], order["offset"]) != (
+                instrument["contract"], direction, offset):
+            raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
         quantities[order_id] += quantity
         _require(re.fullmatch(r"[0-9]{8}", row["TradeDate"]))
         _require(re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}", row["TradeTime"]))
@@ -151,7 +154,8 @@ def _normalize(sections, investor, day):
             "occurred_at": time.isoformat(), "fee": None,
         })
 
-    _require(all(order["filled"] == quantities[order["id"]] for order in orders))
+    if any(order["filled"] != quantities[order["id"]] for order in orders):
+        raise ReadbackError("SIMULATION_FILL_LINK_UNVERIFIED")
     return {
         "trading_day": trading_day, "account": {**balances, "currency": "CNY"},
         "positions": _unique(positions), "orders": orders, "fills": _unique(fills),

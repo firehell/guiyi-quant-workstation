@@ -4,7 +4,7 @@ import { useRoute, type RouteLocationRaw } from 'vue-router'
 import UiIcon from '@/components/common/UiIcon.vue'
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies, readStrategyRuntime, type StrategyDomain } from '@/api/strategyCenter'
-import { readSimulationWorkspace, simulationAccountLabel } from '@/api/simulationCenter'
+import { readSimulationWorkspace, simulationAccountLabel, simulationFailureLabel } from '@/api/simulationCenter'
 import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
@@ -197,9 +197,15 @@ const issues = computed<Issue[]>(() => {
     if (state === 'error') result.push({ id, title, detail: '读取失败', to, fields: [] })
   }
   for (const account of simAccounts.value.filter(account => account.status !== 'OBSERVING')) {
+    const observedAt = account.observed_at ?? (account.alias === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined)
+    const failure = account.last_readback_failure
+    const currentFailure = failure && (!observedAt || Date.parse(failure.failed_at) >= Date.parse(observedAt))
     result.push({ id: 'sim-' + account.alias, title: `SimNow · ${account.alias}`,
       detail: simulationAccountLabel(account.status), to: simLink(account.alias), fields: [
-        ['状态时间', time(account.status_at)], ['最近读回', time(account.alias === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined)],
+        ['状态时间', time(account.status_at)], ['最近读回', time(observedAt)],
+        ...(currentFailure ? [
+          ['失败原因', simulationFailureLabel(failure.reason)], ['失败时间', time(failure.failed_at)],
+        ] as [string, string][] : []),
       ] })
   }
   for (const row of strategyRows.value) {
