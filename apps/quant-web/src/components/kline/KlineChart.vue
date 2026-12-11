@@ -327,7 +327,7 @@ let macdDif: ISeriesApi<'Line'> | null = null
 let macdDea: ISeriesApi<'Line'> | null = null
 let macdCrossMarkers: ISeriesMarkersPluginApi<Time> | null = null
 let htdyMarkers: ISeriesMarkersPluginApi<Time> | null = null
-const emaLines: Partial<Record<EmaIndicatorId, ISeriesApi<'Line'>>> = {}
+const emaLines: Partial<Record<EmaIndicatorId, ISeriesApi<'Line'>[]>> = {}
 let bollLines: Record<'upper' | 'middle' | 'lower', ISeriesApi<'Line'>> | null = null
 const bollPointCount = ref(0)
 const liveStudyPointCount = ref(0)
@@ -1246,6 +1246,29 @@ function writeStudyPoints(series: ISeriesApi<'Line'> | ISeriesApi<'Histogram'>, 
   plottedStudyData.set(series, data)
 }
 
+// Native lines skip whitespace rows and still connect the values on either side.
+function emaLineSegments(points: readonly KlineValuePoint[]): SingleValueData<Time>[][] {
+  if (!points.length) return []
+  const byTime = new Map(points.map(point => [point.time, point.value]))
+  const segments: SingleValueData<Time>[][] = []
+  let segment: SingleValueData<Time>[] | undefined
+  let previousContract: BarData['physicalContract']
+  for (const bar of renderedBars) {
+    const value = byTime.get(bar.time)
+    if (value == null || !Number.isFinite(value)) {
+      segment = undefined
+      continue
+    }
+    if (!segment || previousContract !== bar.physicalContract) {
+      segment = []
+      segments.push(segment)
+    }
+    segment.push({ time: chartTime(bar), value })
+    previousContract = bar.physicalContract
+  }
+  return segments
+}
+
 function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
   if (!host) return
   const nativeBars = new Map(renderedBars.map(bar => [bar.time, bar]))
@@ -1266,11 +1289,16 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
     const facts = derivedData.emaFacts[indicator]
     const last = latestStudyPoint(points, facts)
     const written = host.renderLayer(indicator, indicator, 'main', 'line', layer => {
-      const series = emaLines[indicator] ??= layer.line({
-        color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 : 1, lastValueVisible: false, priceLineVisible: false,
+      const segments = emaLineSegments(points)
+      const lines = emaLines[indicator] ??= []
+      for (const series of lines.splice(segments.length)) layer.remove(series)
+      const style = { color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 as const : 1 as const,
+        ...props.workstationStyles?.[indicator] }
+      segments.forEach((data, index) => {
+        const series = lines[index] ??= layer.line({ lastValueVisible: false, priceLineVisible: false, ...style })
+        series.applyOptions(style)
+        writeStudyPoints(series, data)
       })
-      series.applyOptions({ color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 : 1, ...props.workstationStyles?.[indicator] })
-      writeStudyPoints(series, chartValues(points, nativeBars))
       layer.updateDiagnostics(referenceSeries ? { frequency: props.period,
         dataCutoff: last?.time ?? null, status: last?.value != null ? 'ready' : 'missing_input', lastError: null,
       } : studyDiagnostics(indicator, last))
