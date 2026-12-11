@@ -51,6 +51,8 @@ Web API 通过只读事务查询数据库，连接柜台由宿主负责。
 `alias`、`environment`（`SIMNOW_FIRST`）、`account_id`（已登记的钥匙串账户指纹），以及可选的
 `deployment`（策略 ID、公式版本、参数 Profile、风险政策与物理合约）。宿主沿用已有 SimNow 第一套前置、
 钥匙串凭据加载器和跨宿主账户锁。首次现场验收使用 `--verify`，要求同一连接内两轮四段读回一致，完成或失败后退出。
+持续观察模式收到柜台认证错误 `NOT_INITED`（CTP 7）时，保留账户锁和最后完整样本，关闭旧连接后依次等待
+1 分钟、5 分钟，再以至少 15 分钟的间隔尝试原前置。取得新的完整读回后重置退避。其他认证或登录拒绝保持停止。
 数据库由操作员显式应用 [simulation_schema.sql](simulation_schema.sql)。写进程使用
 `GUIYI_SIMULATION_WRITER_DSN`，API 使用 `GUIYI_SIMULATION_READER_DSN`。两者按相应 schema 使用独立角色权限。
 

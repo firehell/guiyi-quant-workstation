@@ -1,6 +1,7 @@
 """Headless, read-only SimNow account observer using the pinned VeighNa runtime."""
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import fcntl
@@ -33,6 +34,19 @@ QUERY_TIMEOUT = 8
 SAMPLE_INTERVAL = 30
 VERIFY_TIMEOUT = 45
 VERIFY_INTERVAL = 2.2
+AUTH_NOT_INITED = 7
+AUTH_RETRY_DELAYS = (60, 300, 900)
+
+
+class _ConnectionRejected(ReadbackError):
+    def __init__(self, stage: str, code: int):
+        self.stage = stage
+        self.code = code if type(code) is int else 0
+        super().__init__(f"{stage} code={self.code}")
+
+    @property
+    def not_ready(self) -> bool:
+        return self.stage == "NATIVE_AUTH_REJECTED" and self.code == AUTH_NOT_INITED
 
 
 class PilotUnsent(ReadbackError):
@@ -333,11 +347,49 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
 
 
 def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool = False, query_diagnostics: bool = False):
+    state = Readback()
+    retry_index = 0
+    verified = False
+
+    def readback_published():
+        nonlocal retry_index
+        retry_index = 0
+
+    try:
+        while not stop.is_set():
+            try:
+                verified = _observe_connection(config, writer, stop, state, readback_published,
+                                               verify=verify, query_diagnostics=query_diagnostics)
+                break
+            except _ConnectionRejected as exc:
+                if verify:
+                    raise
+                # A rejected login cannot support any part of an account snapshot.
+                state.disconnect()
+                reason = "NATIVE_AUTH_NOT_READY" if exc.not_ready else exc.stage
+                writer.failed_readback(state.failure(reason, datetime.now(UTC)))
+                if not exc.not_ready:
+                    raise
+                delay = AUTH_RETRY_DELAYS[retry_index]
+                retry_index = min(retry_index + 1, len(AUTH_RETRY_DELAYS) - 1)
+                print(f"SIMULATION_OBSERVER_RETRY reason={reason} code={exc.code} delay_seconds={delay}",
+                      file=sys.stderr, flush=True)
+                if stop.wait(delay):
+                    break
+    except (ReadbackError, ValueError):
+        writer.status("OBSERVER_FAILED")
+        raise
+    writer.status("STOPPED")
+    if verify and not verified:
+        raise ReadbackError("VERIFICATION_INTERRUPTED")
+
+
+def _observe_connection(config: ObserverConfig, writer: Writer, stop: Flag, state: Readback,
+                        readback_published: Callable[[], None], *, verify: bool, query_diagnostics: bool) -> bool:
     messages = Queue(maxsize=8192)
     overflow = Flag()
     gateway_options = {"query_diagnostics": True} if query_diagnostics else {}
     engine, gateway = build_gateway(messages, overflow, single_connection=verify, **gateway_options)
-    state = Readback()
     next_action = monotonic()
     last_query = float("-inf")
     up_to_date = False
@@ -373,7 +425,7 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                     up_to_date = False
                     next_action = monotonic()
                 case ("login_failed", stage, code):
-                    raise ReadbackError(f"{stage} code={code if type(code) is int else 0}")
+                    raise _ConnectionRejected(stage, code)
                 case ("disconnected", reason):
                     if state.started is not None:
                         writer.failed_readback(state.failure("NATIVE_DISCONNECTED", datetime.now(UTC)))
@@ -423,13 +475,14 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                                         raise ReadbackError("NATIVE_ROUNDS_DIFFER")
                                     if not gateway.publish(writer, (first_snapshot, snapshot), fence):
                                         raise ReadbackError("NATIVE_FENCE_CHANGED")
-                                    writer.status("STOPPED")
-                                    return
+                                    return True
                                 first_round = round_facts
                                 first_snapshot = snapshot
                             else:
                                 up_to_date = gateway.publish(writer, (snapshot,), fence)
-                                if not up_to_date:
+                                if up_to_date:
+                                    readback_published()
+                                else:
                                     writer.status("RECONCILING")
                             state.discard()
                             next_action = monotonic() + (VERIFY_INTERVAL if verify else SAMPLE_INTERVAL)
@@ -476,15 +529,9 @@ def observe(config: ObserverConfig, writer: Writer, stop: Flag, *, verify: bool 
                 up_to_date = False
                 state.discard()
                 next_action = monotonic() + SAMPLE_INTERVAL
-    except (ReadbackError, ValueError):
-        writer.status("OBSERVER_FAILED")
-        raise
-    else:
-        writer.status("STOPPED")
-        if verify:
-            raise ReadbackError("VERIFICATION_INTERRUPTED")
     finally:
         engine.close()
+    return False
 
 
 def _private_directory(path: Path):

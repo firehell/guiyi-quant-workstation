@@ -59,7 +59,7 @@ export interface SimulationWorkspace {
   source: 'SIMNOW_CTP'
   status: 'AVAILABLE' | 'NOT_CONFIGURED'
   selected: string | null
-  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string
+  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string; observed_at?: string | null
     last_readback_failure?: { generation: number; failed_at: string; missing_sections: string[]; reason: string } | null }>
   readback: {
     observed_at: string
@@ -91,6 +91,17 @@ const accountStatuses: Record<string, string> = {
 
 export function simulationAccountLabel(status: string) {
   return accountStatuses[status] ?? status
+}
+
+const readbackFailureLabels: Record<string, string> = {
+  NATIVE_AUTH_NOT_READY: '柜台尚未初始化（CTP 7）',
+  NATIVE_AUTH_REJECTED: '柜台认证被拒绝',
+  NATIVE_LOGIN_REJECTED: '柜台登录被拒绝',
+  SIMULATION_FILL_LINK_UNVERIFIED: '委托与成交关联未通过核对',
+}
+
+export function simulationFailureLabel(reason: string) {
+  return readbackFailureLabels[reason] ?? reason
 }
 
 export interface NativeSample {

@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  readNativeFillSample, readNativeSample, readSimulationWorkspace,
+  readNativeFillSample, readNativeSample, readSimulationWorkspace, simulationFailureLabel,
   type Fill, type Order, type SimulationDays, type SimulationWorkspace,
 } from '@/api/simulationCenter'
 import ReturnCurveSvg from '@/components/charts/ReturnCurveSvg.vue'
@@ -286,8 +286,7 @@ onScopeDispose(() => evidenceRequest?.abort())
       <span v-if="selected.last_readback_failure.missing_sections.length">
         · 缺少成功终包 {{ selected.last_readback_failure.missing_sections.map(section => sections[section] ?? section).join('、') }}
       </span>
-      · {{ selected.last_readback_failure.reason === 'SIMULATION_FILL_LINK_UNVERIFIED'
-        ? '委托与成交关联未通过核对' : selected.last_readback_failure.reason }}
+      · {{ simulationFailureLabel(selected.last_readback_failure.reason) }}
     </p>
     <template v-if="selected">
       <section v-if="view === 'overview'" aria-label="账户摘要">
