@@ -19,7 +19,7 @@ from guiyi_quant.subing_original.decision import (
 )
 from guiyi_quant.subing_original.entry import O5_JM_15M_LONG, ORIGINAL_REVIEWED, DailyBackground, EntryObservation
 from guiyi_quant.subing_original.exits import ExitObservation
-from guiyi_quant.subing_original.holding import ContinuationBar, HoldingObservation
+from guiyi_quant.subing_original.holding import HoldingObservation
 from scripts.research import subing_original_jm_calibration as calibration
 
 D = Decimal
@@ -77,6 +77,15 @@ def _entry(previous, row, daily, source):
         prior_trading_day=dday, daily=DailyBackground(CONTRACT, dday, d_at, d_at,
                           D(daily["close"]), D(str(daily["ema"])), source["1d.json"]),
         close=D(row["close"]), ema21=D(str(row["ema"])),
+        previous_dif=D(str(previous["dif"])), previous_dea=D(str(previous["dea"])),
+    )
+
+
+def _exit(previous, row, frequency):
+    at = _at(row)
+    return ExitObservation(
+        PRODUCT, CONTRACT, frequency, at, at, D(row["close"]), _at(previous), D(previous["low"]),
+        D(previous["high"]), D(str(row["ema"])), raw_macd_cross=_cross(previous, row) == "DEATH",
     )
 
 
@@ -101,6 +110,7 @@ def run_case(rows, source, policy, execution_minutes=None):
                          if _at(row) < START and row["trading_day"] < owned[START][1]["trading_day"])
     higher = {frequency: rows[frequency] for frequency in ("30m", "60m", "1d")}
     ends = {frequency: tuple(map(_at, raw)) for frequency, raw in higher.items()}
+    thirty_minute = {_at(row): (previous, row) for previous, row in zip(higher["30m"], higher["30m"][1:])}
     if any(any(a >= b for a, b in zip(t, t[1:])) for t in ends.values()):
         raise ValueError("ORIGINAL_HANDOVER_TAPE_ORDER")
     minutes = execution_minutes or {}
@@ -133,14 +143,12 @@ def run_case(rows, source, policy, execution_minutes=None):
         entry = _entry(previous, row, earlier_daily, source) if at == START else None
         observed = None
         candidate = None
-        continuation = None
         gross = None
         if state.quantity:
-            observed = ExitObservation(
-                PRODUCT, CONTRACT, "15m", at, at, D(row["close"]), _at(previous), D(previous["low"]),
-                D(previous["high"]), D(str(row["ema"])), raw_macd_cross=_cross(previous, row) == "DEATH",
-            )
-            continuation = ContinuationBar(at, _at(previous), None, None)
+            if state.period.active_frequency == "15m":
+                observed = _exit(previous, row, "15m")
+            elif state.period.active_frequency == "30m" and at in thirty_minute:
+                observed = _exit(*thirty_minute[at], "30m")
             if "30m" in upper:
                 target = upper["30m"]
                 # Price/EMA facts are displayed above. Required holding admissibility remains unconfirmed.
@@ -150,8 +158,7 @@ def run_case(rows, source, policy, execution_minutes=None):
                              * account.marks[CONTRACT].execution.facts.multiplier
                              for lot in account.positions[CONTRACT].lots), D(0))
         decision = advance(state, DecisionFrame(at, entry=entry, entry_policy=policy, exit=observed,
-                           upper=candidate, gross_floating=gross, mark_at=at if gross is not None else None,
-                           continuation=continuation))
+                           upper=candidate, gross_floating=gross, mark_at=at if gross is not None else None))
         state = decision.state
         submitted = None
         if account is not None and decision.entry and decision.entry.intent:

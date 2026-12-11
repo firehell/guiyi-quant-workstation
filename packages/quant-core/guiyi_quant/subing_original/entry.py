@@ -7,11 +7,14 @@ from decimal import Decimal
 import re
 from typing import Literal
 
+from guiyi_quant.indicators.subing_macd import cross_point
 
-ORIGINAL_REVIEWED = 'original_reviewed_v2'
+
+ORIGINAL_REVIEWED = 'original_reviewed_v3'
 O5_JM_15M_LONG = 'o5_jm_15m_long_research_v1'
 ORIGINAL_CONFIRMED_RANGE = 'original_confirmed_range_v1'
 ORIGINAL_JM_15M_NEAR_ZERO = 'original_jm_15m_near_zero_review_v1'
+ORIGINAL_JM_15M_CROSS_NEAR_ZERO = 'original_jm_15m_cross_near_zero_review_v2'
 FREQUENCIES = frozenset({'5m', '15m', '30m', '60m', '1d'})
 Outcome = Literal['OPEN', 'DO_NOT_OPEN', 'WAIT_CONFIRMATION']
 
@@ -51,6 +54,7 @@ class EntryNearZero:
     rule_version: str
     source_identity: str
     mode: Literal['CONTEMPORANEOUS', 'POST_HOC_CONTEXT_ASSUMPTION']
+    cross_height: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +81,8 @@ class EntryObservation:
     completed: bool = True
     environment: EntryEnvironment | None = None
     near_zero: EntryNearZero | None = None
+    previous_dif: Decimal | None = None
+    previous_dea: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +108,8 @@ class EntryEvidence:
     current_above_ema: bool | None
     original_confirmed_range: bool | None
     original_near_zero: EntryNearZero | None
+    original_golden_cross_height: Decimal | None = None
+    original_golden_cross_distance: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,7 +143,7 @@ def _check_observation(observation):
         raise ValueError('ORIGINAL_ENTRY_OBSERVATION_IDENTITY_INVALID')
     if o.cross not in (None, 'UNKNOWN', 'NONE', 'GOLDEN', 'DEATH'):
         raise ValueError('ORIGINAL_ENTRY_CROSS_INVALID')
-    signed = (o.dif, o.dea)
+    signed = (o.dif, o.dea, o.previous_dif, o.previous_dea, o.near_zero.cross_height if o.near_zero else None)
     quantities = (o.volume, o.previous_volume)
     prices = (o.close, o.ema21, *((o.daily.close, o.daily.ema21) if o.daily else ()))
     for value in (*signed, *quantities, *prices):
@@ -158,6 +166,13 @@ def _evidence(observation: EntryObservation) -> EntryEvidence:
     near = (abs(o.dif) <= 10 and abs(o.dea) <= 10) if in_scope and o.dif is not None and o.dea is not None else None
     previous_known = (_source(o.previous_source_identity) and _aware(o.previous_bar_end) and o.previous_bar_end < o.bar_end
                       and _between_clock(o.previous_confirmed_at, o.previous_bar_end, o.confirmed_at))
+    height = None
+    if in_scope and previous_known and all(value is not None for value in (o.previous_dif, o.previous_dea, o.dif, o.dea)):
+        point = cross_point((o.previous_dif, o.previous_dea), o.dif, o.dea)
+        if point.cross != 'UNKNOWN' and o.cross not in (None, 'UNKNOWN', point.cross):
+            raise ValueError('ORIGINAL_ENTRY_CROSS_PREFIX_CONFLICT')
+        if point.cross == 'GOLDEN':
+            height = Decimal(str(point.height))
     volume_known = previous_known and o.previous_volume is not None and o.previous_volume > 0 and o.volume is not None
     ratio = o.volume/o.previous_volume if volume_known else None
     volume_satisfies = o.volume >= Decimal('2.5')*o.previous_volume if in_scope and volume_known else None
@@ -181,10 +196,13 @@ def _evidence(observation: EntryObservation) -> EntryEvidence:
                   and reviewed.frequency == o.frequency and reviewed.bar_end == o.bar_end
                   and _aware(reviewed.bar_end) and _aware(reviewed.confirmed_at)
                   and reviewed.bar_end <= reviewed.confirmed_at <= o.confirmed_at
-                  and reviewed.rule_version == ORIGINAL_JM_15M_NEAR_ZERO and _source(reviewed.source_identity)
-                  and reviewed.mode in ('CONTEMPORANEOUS', 'POST_HOC_CONTEXT_ASSUMPTION'))
+                  and _source(reviewed.source_identity)
+                  and (reviewed.rule_version == ORIGINAL_JM_15M_CROSS_NEAR_ZERO
+                       and reviewed.mode == 'CONTEMPORANEOUS' and height is not None and reviewed.cross_height == height
+                       or reviewed.rule_version == ORIGINAL_JM_15M_NEAR_ZERO
+                       and reviewed.mode == 'POST_HOC_CONTEXT_ASSUMPTION' and reviewed.cross_height is None))
     return EntryEvidence(True, o.cross, near, ratio, volume_satisfies, background, local, ranging,
-                         reviewed if near_known else None)
+                         reviewed if near_known else None, height, abs(height) if height is not None else None)
 
 
 def _long_intent(o: EntryObservation, policy: str, evidence: EntryEvidence, reason: str) -> EntryDecision:
@@ -197,7 +215,7 @@ def evaluate_entry(observation: EntryObservation, policy: str = ORIGINAL_REVIEWE
     """Evaluate a certified observation without ingesting any case's human answer.
 
     Original excludes a range confirmed on the decision's own physical basis.
-    Its reviewed JM 15m context uses an independent near-zero classification.
+    Its reviewed JM 15m context uses an independent intersection classification.
     The explicit O5 option is a historical rule comparison for JM 15m long only.
     It produces an intent; sizing, pending order and fill remain separate.
     """

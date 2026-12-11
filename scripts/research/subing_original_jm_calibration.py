@@ -120,6 +120,7 @@ def calibrated_entry_observations():
         daily = DailyBackground(CONTRACT, date.fromisoformat(day['trading_day']), daily_at, daily_at, Decimal(day['close']),
                                 Decimal(str(day['ema'])), f"{source['1d.json']}:{day['bar_end']}")
         source_id = source[f"{case['frequency']}.json"]
+        previous = case['context'][-2]
         yield case_id, EntryObservation(
             product='jm', contract=CONTRACT, frequency=case['frequency'],
             trading_day=date.fromisoformat(case['trading_day']), bar_end=current_at, confirmed_at=current_at,
@@ -128,6 +129,7 @@ def calibrated_entry_observations():
             previous_volume=Decimal(case['previous_volume']), previous_bar_end=previous_at,
             previous_confirmed_at=previous_at, previous_source_identity=f'{source_id}:{previous_at.isoformat()}',
             prior_trading_day=daily.trading_day, daily=daily, close=Decimal(case['close']), ema21=Decimal(str(case['ema21'])),
+            previous_dif=Decimal(str(previous['dif'])), previous_dea=Decimal(str(previous['dea'])),
         )
 
 

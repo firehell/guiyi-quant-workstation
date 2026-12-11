@@ -5,7 +5,7 @@ from decimal import Decimal as D
 import pytest
 
 from guiyi_quant.subing_original.entry import (
-    O5_JM_15M_LONG, ORIGINAL_CONFIRMED_RANGE, ORIGINAL_JM_15M_NEAR_ZERO,
+    O5_JM_15M_LONG, ORIGINAL_CONFIRMED_RANGE, ORIGINAL_JM_15M_CROSS_NEAR_ZERO,
     ORIGINAL_REVIEWED, DailyBackground, EntryEnvironment, EntryNearZero, EntryObservation, evaluate_entry,
 )
 
@@ -116,9 +116,10 @@ def test_original_confirmed_range_is_an_enforceable_negative_on_its_own_basis():
 
 def test_original_reviewed_jm15_technical_context_allows_equal_volume_without_o5_gate():
     at = AT + timedelta(days=1)
-    frame = observation(bar_end=at, confirmed_at=at, trading_day=at.date(), dif=D('7.8'), dea=D('7.1'))
-    assessment = EntryNearZero(frame.contract, frame.frequency, at, at, ORIGINAL_JM_15M_NEAR_ZERO,
-                               'independent-current-bar-technical-facts', 'CONTEMPORANEOUS')
+    frame = observation(bar_end=at, confirmed_at=at, trading_day=at.date(), dif=D('7.8'), dea=D('7.1'),
+                        previous_dif=D('6.9'), previous_dea=D('7'))
+    assessment = EntryNearZero(frame.contract, frame.frequency, at, at, ORIGINAL_JM_15M_CROSS_NEAR_ZERO,
+                               'independent-current-bar-technical-facts', 'CONTEMPORANEOUS', D('7.0125'))
     for volume in (D(408), frame.previous_volume):
         candidate = replace(frame, volume=volume, near_zero=assessment)
         decision = evaluate_entry(candidate)
@@ -130,12 +131,26 @@ def test_original_reviewed_jm15_technical_context_allows_equal_volume_without_o5
     )
     assert evaluate_entry(replace(candidate, volume=D('99'))).status == 'WAIT_CONFIRMATION'
     assert evaluate_entry(replace(candidate, near_zero=None)).status == 'WAIT_CONFIRMATION'
-    assert evaluate_entry(replace(candidate, cross='NONE')).status == 'WAIT_CONFIRMATION'
+    assert evaluate_entry(replace(candidate, previous_dif=None)).status == 'WAIT_CONFIRMATION'
     assert evaluate_entry(replace(candidate, close=D(1200))).status == 'WAIT_CONFIRMATION'
     conclusive_range = EntryEnvironment(frame.contract, frame.frequency, at, at, 'CONFIRMED_RANGE',
                                          ORIGINAL_CONFIRMED_RANGE, 'independent-confirmed-range')
     assert evaluate_entry(replace(candidate, environment=conclusive_range)).status == 'DO_NOT_OPEN'
     for ineligible in (replace(assessment, source_identity=''), replace(assessment, frequency='30m'),
                        replace(assessment, contract='JM2609'), replace(assessment, rule_version='o5'),
+                       replace(assessment, cross_height=D('7.0124')),
                        replace(assessment, bar_end=PREV), replace(assessment, confirmed_at=at+timedelta(seconds=1))):
         assert evaluate_entry(replace(candidate, near_zero=ineligible)).status == 'WAIT_CONFIRMATION'
+
+
+def test_intersection_uses_completed_predecessor_and_keeps_sign_separate_from_distance():
+    sample = observation(dif=D(-8), dea=D(-10), previous_dif=D(-14), previous_dea=D(-12))
+    decision = evaluate_entry(sample)
+    assert decision.evidence.original_golden_cross_height == D(-11)
+    assert decision.evidence.original_golden_cross_distance == D(11)
+    assert decision.status == 'WAIT_CONFIRMATION'
+    for incomplete in (replace(sample, previous_confirmed_at=AT), replace(sample, previous_source_identity=None),
+                       replace(sample, frequency='30m'), replace(sample, completed=False)):
+        assert evaluate_entry(incomplete).evidence.original_golden_cross_height is None
+    with pytest.raises(ValueError, match='ORIGINAL_ENTRY_CROSS_PREFIX_CONFLICT'):
+        evaluate_entry(replace(sample, previous_dif=D(-11)))

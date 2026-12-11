@@ -5,7 +5,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
+from .exits import ExitObservation, ExitResult
+
 PERIODS = ("5m", "15m", "30m", "60m", "1d")
+JM_LONG_15M_HANDOVER = "OWNER_ORIGINAL_20261211_JM_LONG_PREVIOUS_LOW_SIX_BAR_V2"
 
 
 @dataclass(frozen=True)
@@ -65,21 +68,17 @@ class HandoverResult:
 
 @dataclass(frozen=True)
 class ContinuationBar:
-    """Reviewed 15m direction and action inputs, distinct from raw price breaches."""
+    """Optional momentum observations; the price and action gates use the exit input."""
 
     bar_end: datetime
     previous_bar_end: datetime
-    direction_qualifies: bool | None
-    effective_exit_triggered: bool | None
     volume_continues: bool | None = None
     macd_histogram_continues: bool | None = None
-    effective_exit_evidence_id: str | None = None
 
     def __post_init__(self):
         if (self.bar_end.utcoffset() is None or self.previous_bar_end.utcoffset() is None
                 or self.previous_bar_end >= self.bar_end or any(value is not None and type(value) is not bool
-                    for value in (self.direction_qualifies, self.effective_exit_triggered,
-                                  self.volume_continues, self.macd_histogram_continues))):
+                    for value in (self.volume_continues, self.macd_histogram_continues))):
             raise ValueError("ORIGINAL_CONTINUATION_BAR_IDENTITY")
 
 
@@ -88,37 +87,55 @@ class ContinuationProgress:
     last_bar_end: datetime | None = None
     qualified_run: int = 0
     momentum_run: int = 0
+    protection_failed_at: datetime | None = None
+    opening_sequence_unproven_at: datetime | None = None
+    effective_exit_at: datetime | None = None
 
 
 def evaluate_15m_continuation(
-    period: HoldingPeriod, progress: ContinuationProgress, bar: ContinuationBar,
-    *, confirmed_at: datetime, earlier_exit_due: bool,
+    period: HoldingPeriod, progress: ContinuationProgress, bar: ExitObservation, exit_result: ExitResult,
+    *, momentum: ContinuationBar | None,
 ) -> tuple[ContinuationProgress, HandoverResult]:
-    """Count only reviewed observations under the owner-confirmed six-Bar path."""
-    if (confirmed_at.utcoffset() is None or confirmed_at < bar.bar_end
-            or progress.last_bar_end is not None and progress.last_bar_end >= bar.bar_end):
+    """Check the six completed bars immediately following the JM long signal."""
+    if progress.last_bar_end is not None and progress.last_bar_end >= bar.bar_end:
         raise ValueError("ORIGINAL_CONTINUATION_CLOCK")
-    if period.active_frequency != "15m" or bar.bar_end <= period.active_since:
+    if (period.entry_frequency, period.active_frequency, bar.frequency, bar.product, exit_result.state.side) != (
+        "15m", "15m", "15m", "jm", "LONG",
+    ) or bar.bar_end <= period.active_since:
         return progress, HandoverResult(period, "OBSERVATION", ("OUTSIDE_ACTIVE_15M_EPISODE",))
-    continuous = progress.last_bar_end == bar.previous_bar_end
-    qualifies = bar.direction_qualifies is True and bar.effective_exit_triggered is False and not earlier_exit_due
-    qualified_run = (progress.qualified_run if continuous else 0) + 1 if qualifies else 0
-    momentum = bar.volume_continues is True or bar.macd_histogram_continues is True
-    momentum_run = (progress.momentum_run if continuous else 0) + 1 if momentum else 0
-    next_progress = ContinuationProgress(bar.bar_end, qualified_run, momentum_run)
-    if earlier_exit_due or bar.effective_exit_triggered is True:
+    previous_known = bar.previous_bar_end is not None and bar.previous_low is not None
+    continuous = previous_known and progress.last_bar_end == bar.previous_bar_end
+    pending = exit_result.state.pending
+    effective_exit_at = progress.effective_exit_at or (pending.confirmed_at if pending else None)
+    breach = progress.protection_failed_at
+    if previous_known and bar.close < bar.previous_low:
+        breach = breach or bar.bar_end
+    unproven = progress.opening_sequence_unproven_at
+    if not continuous or (exit_result.status != "NO_ACTION" and not pending and breach is None):
+        unproven = unproven or bar.bar_end
+    qualified_run = progress.qualified_run + 1 if not (breach or unproven or effective_exit_at) else 0
+    momentum_continues = momentum is not None and (
+        momentum.volume_continues is True or momentum.macd_histogram_continues is True
+    )
+    momentum_run = (progress.momentum_run if continuous else 0) + 1 if momentum_continues else 0
+    next_progress = ContinuationProgress(bar.bar_end, qualified_run, momentum_run, breach, unproven, effective_exit_at)
+    if pending:
         return next_progress, HandoverResult(period, "NOT_ELIGIBLE", ("EFFECTIVE_EXIT_OR_PENDING",))
-    if bar.direction_qualifies is None or bar.effective_exit_triggered is None:
-        return next_progress, HandoverResult(period, "INPUT_INSUFFICIENT", ("DIRECTION_OR_EFFECTIVE_EXIT_UNPROVEN",))
+    if breach is not None:
+        return next_progress, HandoverResult(period, "NOT_ELIGIBLE", ("OPENING_15M_PREVIOUS_LOW_BREACHED",))
+    if effective_exit_at is not None:
+        return next_progress, HandoverResult(period, "NOT_ELIGIBLE", ("OPENING_15M_EFFECTIVE_EXIT",))
+    if unproven is not None:
+        return next_progress, HandoverResult(period, "INPUT_INSUFFICIENT", ("OPENING_15M_SEQUENCE_OR_EXIT_UNPROVEN",))
     if qualified_run < 6:
         reasons = ("CONTINUING_15M_OBSERVATION",)
         if momentum_run < 3:
             reasons += ("THREE_BAR_MOMENTUM_CONTINUATION_UNPROVEN",)
         return next_progress, HandoverResult(period, "OBSERVATION", reasons)
     return next_progress, HandoverResult(
-        replace(period, active_frequency="30m", active_since=confirmed_at,
-                handover_evidence_id="OWNER_ORIGINAL_20261211_SIX_BAR_15M"),
-        "HANDOVER", ("SIX_REVIEWED_15M_BARS_WITHOUT_EFFECTIVE_EXIT",),
+        replace(period, active_frequency="30m", active_since=bar.confirmed_at,
+                handover_evidence_id=JM_LONG_15M_HANDOVER),
+        "HANDOVER", ("SIX_COMPLETED_15M_BARS_PROTECTED_PREVIOUS_LOW",),
     )
 
 

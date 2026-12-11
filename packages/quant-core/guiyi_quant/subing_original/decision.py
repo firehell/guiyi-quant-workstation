@@ -136,20 +136,21 @@ def advance(state: DecisionState, frame: DecisionFrame) -> DecisionStep:
         state = replace(state, exit_state=result.state)
     pending = state.exit_state.pending
     handover = None
-    if frame.continuation is not None and state.period.active_frequency == "15m":
-        if (frame.exit is None or frame.exit.frequency != "15m"
-                or (frame.continuation.bar_end, frame.continuation.previous_bar_end) !=
-                   (frame.exit.bar_end, frame.exit.previous_bar_end)):
+    opening_handover = (
+        (state.product, state.exit_state.side, state.period.entry_frequency, state.period.active_frequency)
+        == ("jm", "LONG", "15m", "15m")
+    )
+    if opening_handover and frame.continuation is not None:
+        if (frame.exit is None or frame.exit.frequency != "15m" or
+                (frame.continuation.bar_end, frame.continuation.previous_bar_end) !=
+                (frame.exit.bar_end, frame.exit.previous_bar_end)):
             raise ValueError("ORIGINAL_DECISION_CONTINUATION_IDENTITY")
+    if opening_handover and frame.exit is not None and frame.exit.frequency == "15m":
         if result.status == "IGNORED":
             handover = HandoverResult(state.period, "INPUT_INSUFFICIENT", ("EXIT_OBSERVATION_NOT_ACCEPTED",))
         else:
-            bar = frame.continuation
-            if result.status == "WAIT_EVIDENCE" and not bar.effective_exit_evidence_id:
-                bar = replace(bar, effective_exit_triggered=None)
             progress, handover = evaluate_15m_continuation(
-                state.period, state.continuation, bar, confirmed_at=frame.at,
-                earlier_exit_due=pending is not None,
+                state.period, state.continuation, frame.exit, result, momentum=frame.continuation,
             )
             state = replace(state, continuation=progress)
     if frame.upper is not None and handover is None:
@@ -195,7 +196,8 @@ def apply_fill(
         exit_state = exits.ExitState(intent.decision_id, intent.product, fill.contract, intent.side,
                                      intent.frequency, fill.fill_at, episode_evidence_id)
         return replace(state, as_of=fill.fill_at, pending_entry=None, quantity=fill.quantity,
-                       period=period, exit_state=exit_state, fill_ids=fill_ids, continuation=ContinuationProgress())
+                       period=period, exit_state=exit_state, fill_ids=fill_ids,
+                       continuation=ContinuationProgress(last_bar_end=intent.bar_end))
     pending = state.exit_state.pending if state.exit_state else None
     if (pending is None or fill.action != pending.action or fill.bar_end <= pending.confirmed_at
             or fill.side != state.exit_state.side or fill.quantity > state.quantity):

@@ -1,5 +1,7 @@
 # 苏冰 Original · 焦煤入场校准
 
+2026-12-11 四图答复已补入[人工校准记录](subing-original-owner-calibration.md#四张图的追加答复)。下表的 JM15-02 和 JM15-03 已获人工近零正例标注；以下保留提问时的原始记录。复刻依据为金叉交点到零轴的距离，通用数值边界待证。
+
 以 JM2605 的真实 15 分钟完成 K 线为主，30 分钟仅作跨口径对照。九张图例均取同一物理合约的已审 MDS 归档。每个图窗为 28 根，最右栏是问题所指的完成根。夜盘按交易日归属，日线使用该交易日前已完成的同合约日线。2025-12-05 至 2026-04-16 的 JM2605 rank1 归属另有资格原件。这里的最后可见时间是历史 K 线端点，原始观测到达时点未取得。[归档校核](../../output/subing-phase1-20261021/phase-a-closeout-20261022/facts-audit.json) · [物理范围](subing-phase2-market-qualification.md) · [Original 基线](subing-original-baseline-inventory.md)
 
 ## 15 分钟原例和临界对照

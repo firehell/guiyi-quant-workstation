@@ -9,7 +9,7 @@ from guiyi_quant.subing_original.decision import (
 )
 from guiyi_quant.subing_original.entry import O5_JM_15M_LONG, DailyBackground, EntryObservation
 from guiyi_quant.subing_original.exits import ExitObligation, ExitObservation
-from guiyi_quant.subing_original.holding import ContinuationBar, HoldingObservation
+from guiyi_quant.subing_original.holding import ContinuationBar, HandoverApproval, HoldingObservation
 
 
 D = Decimal
@@ -67,14 +67,14 @@ def opened(*, episode=None):
                       episode_evidence_id=episode)
 
 
-def observe(state, index, *, direction=True, effective=False, close="1200", previous_low="1190",
-            ema="1180", reduce_evidence=None, prior_index=None):
+def observe(state, index, *, close="1200", previous_low="1190", ema="1180", reduce_evidence=None,
+            prior_index=None, range_broken=None):
     now = AT+STEP*index
     prev = AT+STEP*(index-1 if prior_index is None else prior_index)
-    candle = ExitObservation("jm", "JM2605", "15m", now, now, D(close), prev, D(previous_low),
-                             ema21=D(ema), case_reduce_evidence_id=reduce_evidence)
-    continuation = ContinuationBar(now, prev, direction, effective)
-    return advance(state, DecisionFrame(now, exit=candle, continuation=continuation))
+    candle = ExitObservation("jm", "JM2605", "15m", now, now, D(close), prev,
+                             D(previous_low) if previous_low is not None else None,
+                             ema21=D(ema), case_reduce_evidence_id=reduce_evidence, range_broken=range_broken)
+    return advance(state, DecisionFrame(now, exit=candle))
 
 
 def test_original_waits_comparator_only_creates_intent():
@@ -121,7 +121,7 @@ def test_six_confirmed_bars_handover_no_extra_high_period_or_pnl_gate():
         assert step.state.continuation.qualified_run == index
         assert step.state.period.active_frequency == "15m"
         state = step.state
-    step = observe(state, 6)
+    step = observe(state, 6, close="1190", previous_low="1190")
     assert step.status == "HANDOVER"
     assert step.state.period.active_frequency == step.state.exit_state.basis_frequency == "30m"
     assert step.state.period.active_since == AT+6*STEP
@@ -130,15 +130,16 @@ def test_six_confirmed_bars_handover_no_extra_high_period_or_pnl_gate():
     assert later.status == "HOLD" and later.state.period.active_frequency == "30m"
 
 
-@pytest.mark.parametrize(("direction", "effective"), [(None, False), (True, None), (False, False), (True, True)])
-def test_six_run_breaks_on_unknown_opposing_or_effective_exit(direction, effective):
+@pytest.mark.parametrize("missing", [{"previous_low": None}, {"range_broken": True}])
+def test_opening_sequence_with_incomplete_technical_evidence_cannot_be_restarted(missing):
     state = opened()
     for index in range(1, 6):
         state = observe(state, index).state
-    step = observe(state, 6, direction=direction, effective=effective)
+    step = observe(state, 6, **missing)
     assert step.state.period.active_frequency == "15m"
+    assert step.handover.status == "INPUT_INSUFFICIENT"
     assert step.state.continuation.qualified_run == 0
-    assert observe(step.state, 7).state.continuation.qualified_run == 1
+    assert observe(step.state, 7).state.continuation.opening_sequence_unproven_at == AT+STEP*6
 
 
 def test_gap_cannot_extend_previous_run():
@@ -146,7 +147,8 @@ def test_gap_cannot_extend_previous_run():
     for index in range(1, 6):
         state = observe(state, index).state
     step = observe(state, 7)
-    assert step.state.continuation.qualified_run == 1
+    assert step.state.continuation.qualified_run == 0
+    assert step.handover.status == "INPUT_INSUFFICIENT"
     assert step.state.period.active_frequency == "15m"
 
 
@@ -156,9 +158,40 @@ def test_sixth_raw_breach_without_reviewed_action_cannot_handover():
         state = observe(state, index).state
     step = observe(state, 6, close="1185", previous_low="1190")
     assert step.status == "WAIT_EVIDENCE"
-    assert step.handover.status == "INPUT_INSUFFICIENT"
+    assert step.handover.status == "NOT_ELIGIBLE"
     assert step.state.continuation.qualified_run == 0
     assert step.state.period.active_frequency == "15m"
+    assert step.exit is None
+
+
+def test_opening_gap_and_breach_cannot_be_bypassed_by_later_bars_or_upper_approval():
+    started = opened()
+    gap = observe(started, 2)
+    assert gap.handover.status == "INPUT_INSUFFICIENT"
+    assert gap.state.continuation.opening_sequence_unproven_at == AT+STEP*2
+    failed = observe(started, 1, close="1185", previous_low="1190")
+    state = failed.state
+    for index in range(2, 7):
+        state = observe(state, index).state
+    now, target_at = AT+STEP*7, AT+STEP*6
+    candle = ExitObservation("jm", "JM2605", "15m", now, now, D(1200), target_at, D(1190), ema21=D(1180))
+    target = HoldingObservation("jm", "JM2605", "30m", target_at, target_at, True)
+    approval = HandoverApproval("training-case", state.exit_state.position_id, "jm", "JM2605", "15m", "30m",
+                                target_at, target_at)
+    step = advance(state, DecisionFrame(now, exit=candle, upper=target, gross_floating=D(100), mark_at=now,
+                                        approval=approval))
+    assert step.handover.status == "NOT_ELIGIBLE"
+    assert step.state.continuation.protection_failed_at == AT+STEP
+    assert step.state.period.active_frequency == "15m" and step.exit is None
+
+
+def test_six_bar_rule_is_not_mirrored_to_short_or_other_entry_period():
+    state = opened()
+    short = replace(state, exit_state=replace(state.exit_state, side="SHORT"))
+    via_five = replace(state, period=replace(state.period, entry_frequency="5m"))
+    for scoped_out in (short, via_five):
+        step = observe(scoped_out, 1)
+        assert step.handover is None and step.state.continuation == scoped_out.continuation
 
 
 def test_later_received_duplicate_old_bar_does_not_extend_a_run():
@@ -168,7 +201,7 @@ def test_later_received_duplicate_old_bar_does_not_extend_a_run():
     now, bar_end = AT+7*STEP, AT+5*STEP
     prev = bar_end-STEP
     candle = ExitObservation("jm", "JM2605", "15m", bar_end, now, D(1200), prev, D(1190), ema21=D(1180))
-    step = advance(state, DecisionFrame(now, exit=candle, continuation=ContinuationBar(bar_end, prev, True, False)))
+    step = advance(state, DecisionFrame(now, exit=candle, continuation=ContinuationBar(bar_end, prev)))
     assert step.handover.reasons == ("EXIT_OBSERVATION_NOT_ACCEPTED",)
     assert step.state.continuation == state.continuation
 
@@ -217,6 +250,26 @@ def test_account_hard_obligation_preempts_technical_observation():
     second = observe(state, 1)
     assert second.status == "EXIT_PENDING" and second.exit == obligation
     assert second.state.continuation.qualified_run == 0
+
+
+def test_filled_reduction_blocks_opening_handover_on_remaining_lots_without_price_breach():
+    state = opened()
+    when = AT+STEP-timedelta(minutes=1)
+    obligation = ExitObligation("confirmed-reduction", state.exit_state.position_id, "JM2605", "REDUCE", 1, 1,
+                                when, ("CONFIRMED_REDUCTION",), ("reviewed-scenario",))
+    state = replace(state, exit_state=replace(state.exit_state, pending=obligation))
+    step = observe(state, 1)
+    assert step.status == "EXIT_PENDING" and step.handover.status == "NOT_ELIGIBLE"
+    remaining = apply_fill(step.state, fill(obligation.intent_id, at=AT+STEP+timedelta(minutes=1),
+                                           action="REDUCE", quantity=1, fill_id="reduction"))
+    assert remaining.quantity == 3 and remaining.exit_state.pending is None
+    for index in range(2, 8):
+        step = observe(remaining, index)
+        remaining = step.state
+    assert remaining.continuation.effective_exit_at == when
+    assert remaining.continuation.protection_failed_at is None
+    assert step.handover.reasons == ("OPENING_15M_EFFECTIVE_EXIT",)
+    assert remaining.period.active_frequency == "15m"
 
 
 def test_future_wrong_physical_and_late_current_facts_fail():
