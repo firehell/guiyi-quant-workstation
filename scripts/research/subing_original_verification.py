@@ -72,5 +72,82 @@ def report():
                 historical_assessment=tally(criteria, assessment), new_blind_agreement=None)
 
 
+def first_fold_scope_check():
+    """Check necessary conditions for entry, without consuming old A-H decisions or simulating an account."""
+    from scripts.research import subing_original_feature_profiles as profiles
+
+    directory = ROOT / 'output/subing-phase2-s03-fold01-training'
+    training, _ = profiles.read_training(directory)
+    if training['training_hash'] != '41d19c6b395b5a4bab084e9d1b5516d81c3f9c09291104e2896f2d5ba84f1178':
+        raise ValueError('FIRST_FOLD_TRAINING_DRIFT')
+    frozen = study.learned.load_entry_model(json.loads(chain.chain.MODEL.read_bytes()),
+                                            expected_sha256=chain.chain.MODEL_SHA)
+    models = {p.scope: p for p in frozen.profiles}
+    cells, unmatched, unsupported = set(), 0, Counter()
+    for product in profiles.TRADING_PRODUCTS:
+        for event in profiles.read_events(directory, product, training['event_hashes'][product],
+                                          training['training_source'][product]):
+            scope = study.ChartScope(product, event['frequency'], event['side'])
+            cells.add(scope)
+            if scope not in models:
+                unmatched += 1
+                continue
+            model = models[scope]
+            geometry = model.geometry
+            height = profiles.decimal(event['factor_frame']['crossing_height'])
+            if (not height or not height.is_finite() or not geometry or model.volume_rules
+                    or any(g.near_through is not None or g.far_from is not None for g in geometry)):
+                raise ValueError('FIRST_FOLD_NEEDS_EVENT_LEVEL_REVIEW')
+            unsupported[f'{product}/{scope.frequency}/{scope.side}'] += 1
+    return dict(observed_scopes=len(cells), events=unmatched + sum(unsupported.values()),
+                events_outside_model=unmatched, events_without_bounds=unsupported)
+
+
+def batch08():
+    """Reproduce batch 7 before checking the two new rows. No new market requests."""
+    from scripts.research import subing_original_casebook as cases
+    from scripts.research import subing_original_clock_inputs as inputs
+    from scripts.research import subing_original_period_review as periods
+    from scripts.research import subing_original_roll_check as rolls
+
+    base = report()
+    book_path = cases.OUTPUT / 'casebook.json'
+    chain.read(book_path, '6e4d58dadde8a77bcb5fcd46df44167c9b58c26ccb9f9231a209d50311a6902e')
+    book = cases.read_published(book_path, cases.build())
+    if book['independently_scoreable'] or any(row['independent_score'] is not None for row in book['cases'].values()):
+        raise ValueError('BATCH08_RETROSPECTIVE_IS_NOT_BLIND')
+    subprocess.run([sys.executable, '-B', '-m', 'scripts.research.subing_original_clock_check', '--verify'],
+                   cwd=ROOT, stdout=subprocess.PIPE, check=True)
+    checks = {}
+    for key, digest in {
+        'training-base': '38088912b2dd711a61d2913e887655aff06f50e4cce4d56cccc772de4f43000f',
+        'development-base': '838004c3e6b8f3b13a26d9f6748aca685aafb383483f3179f2d870189e687960',
+        'development-trade_cap': '76a3063a9a671f870f3ab03d53e5b21248d6287e1f73933c7525d083f805d0eb',
+        'development-daily_cap': '9290ac52b673edd682f395a5c5c5985a10bfe6d6e8cda8b9860df0e33e786f71',
+    }.items():
+        actual = json.loads(chain.read(inputs.OUT / 'verified-v2' / (key + '.json'), digest))
+        checks[key] = dict(restarts=actual['verified_restarts'], unresolved=len(actual['technical_unknown']),
+                           minutes=actual['report']['minute_count'], fills=len(actual['report']['fills']))
+    roll = rolls.checked_json(rolls.OUT / 'subing-original-roll-check/verified-2023.json',
+                              '69a39ba46c8f78de0754c6a5fa8cb365621a054b057b1bad7078cec8fc8d3c23')
+    offline = rolls._wire(rolls.report(offline=True))
+    for row, snapshot in zip(offline['rows'], roll['rows'], strict=True):
+        live_fields = {'new_1m', 'old_1m', 'rank1_mapping', 'sessions', 'archive_current_first_minute_match'}
+        if (any(row[field] != snapshot[field] for field in row.keys() - live_fields)
+                or snapshot['archive_current_first_minute_match'] != (
+                    snapshot['new_1m']['first'] == snapshot['archived_first_minute'])):
+            raise ValueError('BATCH08_ARCHIVED_ROLL_CHANGED')
+    reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                     (DOCS / 'subing-original-verification-08.md').read_text())
+    if reviewed['pending'] != [k for k in base['historical_assessment']['pending'] if k not in {'E7', 'R7'}]:
+        raise ValueError('BATCH08_REVIEW_SCOPE')
+    return dict(reviewed=reviewed, rubric_sha256=EXPECTED, casebook=book['summary'], clock=checks,
+                period_review={k: v['judgment']['status'] for k, v in periods.replay().items() if isinstance(v, dict)},
+                historical_roll_snapshot=roll['summary'], first_fold=first_fold_scope_check(),
+                new_blind_agreement=None)
+
+
 if __name__ == '__main__':
-    print(json.dumps(report(), ensure_ascii=False, indent=2))
+    if sys.argv[1:] not in ([], ['--batch08']):
+        raise SystemExit('expected --batch08 or no arguments')
+    print(json.dumps(batch08() if sys.argv[1:] else report(), ensure_ascii=False, indent=2))
