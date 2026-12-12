@@ -419,10 +419,68 @@ def classroom_checks():
                 independent_score=None, additional_accepted_items=['R3'])
 
 
+def risk_lesson_checks():
+    """Verify classroom anchors, per-day discipline, execution receipts and seed sensitivity."""
+    import gzip
+    from decimal import Decimal
+    from guiyi_quant.subing_original_position_v2 import size_from_stop_risk
+    from scripts.research import subing_original_entry15 as entry
+    from scripts.research import subing_original_short15 as short
+    from scripts.research import subing_original_seed15 as seed
+    from scripts.research import subing_original_stop15 as stop
+
+    index = stop.OUTPUT.parent / 'course-index'
+    sources = ROOT.parent / '期货学习资料/苏冰一二三期合集/1.第一期训练营课程（27集）'
+    for key, duration, expected in (
+        ('011', 2816, 'ce74f9cacdf688ee6ca8119fd87a5e808657835fe715847604a7bf692fe22f4b'),
+        ('012', 2014, 'f0d0f0593d0bb9cb2eea4fefa715a98adb9b39237cae5554b02560a41ccab9da'),
+        ('015', 2638, '9490b69b22f8e61ed29788a5ff8a5bb856e2bd11944eaffc295f6b641b0c8153'),
+        ('021', 2761, 'c92dee45229b2b2176f8026810a94294f3d8aa2361474f4a50b0c2188bacff4d'),
+    ):
+        names = sorted(index / f'{key}-{t}.json' for t in range(0, duration, 300))
+        raw = [path.read_bytes() for path in names]
+        if sha256(b''.join(raw)).hexdigest() != expected:
+            raise ValueError('LESSON15_INDEX_CHANGED')
+        identity, = {(r['video'], r['source']) for r in map(json.loads, raw)}
+        chain.read(sources / identity[0], identity[1])
+    chain.read(stop.source.ARCHIVE / 'research/user-confirmations-20261108/CONFIRMATIONS.md',
+               'a7b17dfcc6ec14cefcb4bae9c1924d07fa3d7ea1f6040933d200a5b6f7da9cbd')
+    # Magnitudes only. No direction is inferred from the contradictory 1700-to-1450 example.
+    ceilings = [size_from_stop_risk(risk_budget=Decimal(b), stop_distance=Decimal(d),
+                                    multiplier=Decimal(m)).quantity
+                for b, d, m in ((5000, 250, 20), (5000, 25, 20), (10000, 100, 100),
+                                (10000, 10, 100), (5000, 8883 - 8833, 10))]
+    if ceilings != [1, 10, 1, 10, 10]:
+        raise ValueError('LESSON15_SIZING')
+    base = json.loads(chain.read(stop.OUTPUT, '200f0ccefed36f9148a34b85bb3483e5d1a0595e7c292cbc8e4bfa7102bd78f3'))
+    runs = (base['legacy'], base['base']['rounds'], base['hypothetical']['rounds'])
+    cutoffs = [[row['day'] for row in run if row['loss_run'] == 3] for run in runs]
+    if (base != stop.replay() or list(map(len, runs)) != [12, 9, 9]
+            or cutoffs != [['2025-01-23', '2025-05-14'], ['2026-01-09'], ['2026-01-09']]
+            or any(max(r[mode] for r in run) != 1 for run in runs for mode in ('day_net', 'day_gross'))
+            or max(r['explicit_stop_run'] for r in runs[2]) != 2 or sum(r['price_stop'] for r in runs[2]) != 4):
+        raise ValueError('LESSON15_LEDGER_DRIFT')
+    raw = chain.read(entry.OUTPUT / 'market.json.gz', '8ecce8df4cd07cc0ca829c219438b40e6b1180ad03bb76874ce48425d7725e12')
+    a = chain.read(entry.OUTPUT / 'report.json', '720424bb11aaeedd2131e0822ad3085dc11b1a2ebcffd5b9795186c107962454')
+    if entry._encode(entry.replay(gzip.decompress(raw))) != a or json.loads(a)['intent'] is not None:
+        raise ValueError('LESSON15_MARKET_DRIFT')
+    b, tape = short.replay()
+    if (short.encoded(b) != chain.read(short.OUT / 'report-v2.json', '12f4d8e465400064e5c8921d6daee2c8e985fa3d2bd2fe87f3277394195eba34')
+            or tape != chain.read(short.OUT / 'account-tape-v2.jsonl.gz', b['account_tape_sha256'])
+            or b['minute_count'] != 183 or b['autonomous_openings']):
+        raise ValueError('LESSON15_SHORT_DRIFT')
+    c = json.loads(chain.read(seed.REPORT, 'a11c275a777d3b0b416e2658ff5f42b79d95821fc856fea4aeb2b327428dee1e'))
+    if (c != json.loads(json.dumps(seed.replay(), allow_nan=False)) or c['block_count'] != 183
+            or c['orders'] or c['evidence_gaps'] or c['original_labels_reassigned'] or c['trade_rules_refit']):
+        raise ValueError('LESSON15_SEED_DRIFT')
+    return dict(cross_day_thirds=cutoffs, same_day_thirds=[], nominal_classroom_sizes=ceilings,
+                independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 15)}
+    options = {f'--batch{n:02d}': n for n in range(8, 16)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch14 or no arguments')
+        raise SystemExit('expected --batch08 through --batch15 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -448,4 +506,11 @@ if __name__ == '__main__':
                                    if i not in supplement['additional_accepted_items']]:
             raise ValueError('CLASSROOM14_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, classroom=supplement)
+    if batch >= 15:
+        lessons = risk_lesson_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-15.md').read_text())
+        if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
+            raise ValueError('LESSON15_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, risk_lessons=lessons)
     print(json.dumps(result, ensure_ascii=False, indent=2))
