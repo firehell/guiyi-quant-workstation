@@ -4,6 +4,8 @@
 
 离线回放可在开仓回报时通过 `apply_fill(..., exit_rule_version=JM_15M_LONG_EXIT_V2)` 绑定本批退出规则，原先运行的默认版本仍为 v1。复核 H1–H3 时，从各题事前给定的持仓和前低计数开始，只输入截至该根的行情；另用条件序列验证成交回报后按实际余量全平。[三张原图的回归测试](../../tests/unit/subing_original/test_batch6_holding_archive.py)
 
+已确认从 15m 交接到 30m 管理的焦煤多仓，现另有管理周期 EMA21 的全平答复。真实双破、单破反事实和冻结模型原结论见[交接到 30m 后收破 EMA21](subing-original-owner-calibration.md#交接到-30m-后收破-ema21)。
+
 截至 2026-12-11，可以定稿的是已确认持有依据之下的日线均线退出、5m/15m 多头第二次收破紧邻前低，以及 O6 的焦煤四手余仓数量约定。分钟 EMA 确认细节、区间与背离动作、30m/60m 同刻冲突和层位仍需能定位的原始案例。教学、用户事后图例和工作站委托分别留身份。 [复刻底稿](subing-original-baseline-inventory.md) · [原人工访谈](subing-phase1-cases-20261021.md)
 
 | 规则与来源 | 已确认 | 实现边界 |

@@ -79,3 +79,19 @@
 窗口及选题顺序事前登记于 `06035a93f`。第一题为 2026-03-02 日盘首个完成金叉，截至北京时间 11:30。模型实际量与等量两份答前判断，分别以题面 SHA-256 `5fedc93fb5ce682bc3e86a680eb28fc7cca77654853662962adcea68c1d44787` 绑定；公开承诺文件 SHA-256 `a26d5e77caa6fa262dda2f17d97137f059d285728c22d2635bb0eb5080de365c`。[预登记协议](subing-original-full-blind-protocol.md) · [首题](../../output/subing-original-full-blind/case-2026-03-02.png) · [答前摘要](../../output/subing-original-full-blind/case-2026-03-02-model.sha256.json)
 
 首题答复“算，开多，我也会开多”。人工确认交点 −3.5680 近零，实际量 54,934 手与等前根量 38,205 手均开多。用真实量判断进入离线持仓跟踪，等量仅保存为反事实。首个可执行分钟的只读研究复算为北京时间 13:31 模拟买开 4 手、成交价 1088.0、开仓费用 26.112 元。后续沿用同一物理腿、仓位和答题链。[封存的入场答复](../../output/subing-original-full-blind/case-2026-03-02-owner-seal.json)
+
+### 交接到 30m 后收破 EMA21
+
+2026-03-02 15:00，用户在日盘整图回看中确认将 JM2605 的 4 手多仓由 15m 交给 30m 管理。夜盘 21:30 与 22:00 均答继续持有。22:30 的 30m 完成根属于 2026-03-03 交易日，收盘 1078.0，同时低于本根 30m EMA21 1084.791474 和紧邻前一根 30m 最低价 1086.5。用户当时回答「全部清仓」。这笔决定为一次平掉余仓 4 手，成交后的目标余仓为零。[交接答复](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/owner-handover.json) · [22:30 行情](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/public.json) · [22:30 答卷](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/owner-answer.json)
+
+案例答完后，单独追问了只收破均线的情境。
+
+> 如果只收破 30 分钟 EMA21，收盘仍在前一根最低价之上，你也会把剩余仓位一次全平吗？
+
+用户原话如下。
+
+> 是的，均线都破了趋势不在
+
+用户以当前管理周期的均线是否守住作为继续顺势持仓的依据。本次确认范围为从 15m 开多、同一物理合约且已证交接至 30m 管理的焦煤多仓。交接后，完成 30m K 线的收盘严格低于当根 30m EMA21 时，一次提出全平届时的实际余仓，前一根最低价是否失守不改变这一决定。22:30 的真实 K 线同时跌破两项。该根的前低本就高于 EMA21，保持这两个阈值时，只改变收盘无法形成追问所说的单破。单破答复属于人工反事实，可单列做答后回归。30m 单独收破前低且均线仍守住时的处理、空头镜像、其他品种与管理周期仍需各自确认。证据身份为 `OWNER_ORIGINAL_20261212_JM_LONG_HANDED_30M_EMA21_V1`。[追问与原话封存](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/postcase-owner-ema21.json)
+
+冻结提交 `20f578887` 在 22:30 对给定的 4 手多仓返回 `WAIT_EVIDENCE`，理由为 `EMA_ACTION_FOR_BASIS_UNCONFIRMED` 和 `PREVIOUS_LOW_ACTION_FOR_BASIS_UNCONFIRMED`，未提出退出意图。答后确认只支持新的校准与复算，原答前弃权保留。13:45、14:00 属逐根盲答，14:15 至 15:00 属整图回看，夜盘对照承接了回看的人工交接仓位。自主模型在 11:30 的真实量和等量情境均等待确认，独立账户保持空仓。人工清仓决定、随后研究执行与给定人工仓位的模型结果各有独立身份。[22:30 答前模型锁](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/model-lock.json)
