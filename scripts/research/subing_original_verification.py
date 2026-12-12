@@ -524,10 +524,58 @@ def period_lesson_checks():
                 independent_score=None, additional_accepted_items=[])
 
 
+def transfer_checks():
+    from scripts.research import subing_original_owner17 as owner
+    from scripts.research import subing_original_transfer17 as study
+    from scripts.research import subing_original_transfer17_review as review
+    from scripts.research import subing_original_short17 as short
+    from scripts.research import subing_original_holding17 as holding
+    from scripts.research import subing_original_risk17 as risk
+
+    data = study.replay()
+    if (study.encoded(data) != chain.read(study.LOCK, review.SHA)
+            or review.build() != chain.read(review.PAGE, owner.CALIBRATION)
+            or owner.build() != chain.read(owner.PAGE, '613e51b16c053c28d70ed6d44cd0185d85155a28bf4a5fbc80967779e81e4d75')
+            or data['blind_score'] is not None or data['executable'] or len(data['visible']) != 3):
+        raise ValueError('TRANSFER17_SEAL_DRIFT')
+    # Also remove earlier intraday donors. No owner label is asserted to have been available in real time.
+    cases = {k: v for k, v in study.old.prior.training_cases().items() if v.factors.cross.scope == study.t.b.SCOPE}
+    for name, example in cases.items():
+        f = example.factors
+        earlier = tuple(row for row in cases.values() if row.factors.trading_day < f.trading_day)
+        result = study.project(f, earlier, True)
+        prior = data['earlier']['detail'][name]
+        if (result['geometry'], result['scenarios']) != (prior['geometry'], prior['scenarios']):
+            raise ValueError('TRANSFER17_SAME_DAY_SENSITIVITY')
+        for label in example.actions:
+            ratio = study.Fraction(label.evaluated_volume) / study.Fraction(f.previous_volume)
+            if study.t.conditional(result, ratio) != study.t.conditional(prior, ratio):
+                raise ValueError('TRANSFER17_SAME_DAY_ACTION')
+    chain.read(short.LOCK, 'e15a06f8ddee90fcf5591bad2b21209026fbae6fb63a47c26a4a25212755f4a5')
+    payload = chain.read(short.REPORT, 'c9aeda56e9800d8e567a528eeeeb9956e26c9851ddf4575f0758c90da5caad36')
+    a = short.replay()
+    if (short.lesson.encode(a) != payload or a['orders'] or a['score'] is not None
+            or sum(v['eligible_death_rows'] for v in a['cohorts'].values()) != 107):
+        raise ValueError('TRANSFER17_SHORT_DRIFT')
+    payload = chain.read(holding.REPORT, 'cd00540e9a54b7959a1d5cdb46ba2d2cea2623bd0526bdfc56167dc13129d3d0')
+    b = holding.replay()
+    if (holding.encoded(b) != payload or b['autonomous_entries'] or len(b['episodes']) != 129
+            or b['independent_blind_score'] is not None or len(b['holdings']) != 1158):
+        raise ValueError('TRANSFER17_HOLDING_DRIFT')
+    payload = chain.read(risk.OUTPUT / 'report.json', 'a7a55cbefa6c469107f11a571ec6dad9fb7d13be3d47477d6073d887a8d947d1')
+    c = risk.replay(verify_process=True)
+    if (risk.encoded(c) != payload or c['original']['authorized_openings']
+            or c['checkpoints']['count'] != 14728 or len(c['settled_rounds']) != 9):
+        raise ValueError('TRANSFER17_RISK_DRIFT')
+    return dict(held_out=data['held_out']['counts'], earlier=data['earlier']['counts'],
+                short_crosses=107, given_short_episodes=129, reviewed_rounds=9,
+                independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 17)}
+    options = {f'--batch{n:02d}': n for n in range(8, 18)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch16 or no arguments')
+        raise SystemExit('expected --batch08 through --batch17 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -567,4 +615,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
             raise ValueError('LESSON16_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, period_lessons=lessons)
+    if batch >= 17:
+        probes = transfer_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-17.md').read_text())
+        if reviewed != result['reviewed'] or probes['additional_accepted_items']:
+            raise ValueError('TRANSFER17_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, transfer=probes)
     print(json.dumps(result, ensure_ascii=False, indent=2))
