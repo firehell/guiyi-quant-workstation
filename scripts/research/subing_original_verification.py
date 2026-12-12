@@ -601,10 +601,36 @@ def independent_intake_checks():
                 additional_accepted_items=[])
 
 
+def close_lesson_checks():
+    from scripts.research import subing_original_card19 as card
+    from scripts.research import subing_original_class19 as examples
+    from scripts.research import subing_original_close19 as close
+    from scripts.research import subing_original_stop19 as stops
+
+    reports = (
+        (card.OUTPUT / 'report.json', card.replay(), 'dd2118592d21a0410d2ba5f2fb185a0b8bc558ddc0c64fa691c74e9b9a0e119e'),
+        (examples.REPORT, examples.replay(), '0c172f41fe508048d50764b0e1bdec71247c070ecb800c5357653549081c5709'),
+        (stops.REPORT, stops.replay(), 'c3d3a071a8ecd2ec533ce60285f56d5a9614911574fc7d4b75a4aa8801dc7a8b'),
+        (close.REPORT, close.audit(), 'c0bca72a83e600ebc50c9ddf058124458e548e6fc83e40e591f432ee0411c141'),
+    )
+    for path, replayed, pin in reports:
+        if json.loads(chain.read(path, pin)) != replayed:
+            raise ValueError('LESSON19_REPLAY_DRIFT')
+    study = reports[-1][1]
+    experiments = [r for r in study['rows'] if r['branch']]
+    if (study['scored'] or study['active'] or len(study['rows']) != 516 or len(experiments) != 1
+            or (experiments[0]['day'], experiments[0]['clock'], experiments[0]['scope']) != ('2026-01-22', '14:58', '60m')
+            or experiments[0]['branch']['quantity_left'] or reports[1][1]['order_intent'] is not None
+            or reports[2][1]['admissible_quantity'] is not None):
+        raise ValueError('LESSON19_SCOPE')
+    return dict(days=study['day_count'], observations=len(study['rows']), diagnostic_branches=len(experiments),
+                independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 19)}
+    options = {f'--batch{n:02d}': n for n in range(8, 20)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch18 or no arguments')
+        raise SystemExit('expected --batch08 through --batch19 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -658,4 +684,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or intake['additional_accepted_items']:
             raise ValueError('INTAKE18_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, intake=intake)
+    if batch >= 19:
+        lessons = close_lesson_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-19.md').read_text())
+        if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
+            raise ValueError('LESSON19_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, close=lessons)
     print(json.dumps(result, ensure_ascii=False, indent=2))
