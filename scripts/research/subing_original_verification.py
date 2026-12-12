@@ -572,10 +572,39 @@ def transfer_checks():
                 independent_score=None, additional_accepted_items=[])
 
 
+def independent_intake_checks():
+    from scripts.research import subing_original_calibration18 as calibration
+    from scripts.research import subing_original_owner18 as intake
+
+    audit = calibration.audit()
+    if (audit['verified_market_coverage'] != {'training': 35, 'development': 19}
+            or audit['verified_frozen_probe_pairs'] != 108 or audit['intent'] is not None
+            or audit['rule_updated'] or audit['blind_score'] is not None
+            or audit['without_quantity_threshold']['can_replace_shrinkage_rule']):
+        raise ValueError('INTAKE18_CALIBRATION_DRIFT')
+    # Replay the originally empty response set even when real answers later arrive.
+    pending = intake._evaluate({})
+    if (pending['next_step'] != 'WAIT_FOR_INDEPENDENT_N2' or pending['new_orders']
+            or pending['rule_updates'] or pending['further_market_read']
+            or pending['calibration_only']['answered'] or pending['calibration_only']['comparisons']
+            or pending['calibration_only']['unanswered'] != 18):
+        raise ValueError('INTAKE18_PREANSWER_EFFECT')
+    for key, count in (('first', 3), ('short', 8)):
+        paper = pending[key]
+        if (paper['state'] != 'PENDING' or len(paper['pending']) != count
+                or any(v != {'status': 'PENDING'} for row in paper['items'].values() for v in row.values())
+                or any(any(counts.values()) for column in paper['metrics'].values() for counts in column.values())):
+            raise ValueError('INTAKE18_PREANSWER_DISCLOSURE')
+    return dict(original_window_answer_count=0, original_independent_score=None,
+                archived_probes=audit['verified_frozen_probe_pairs'],
+                a9_a15_integer_gap=audit['A9_A15_original']['integer_gap_in_original_chart'],
+                additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 18)}
+    options = {f'--batch{n:02d}': n for n in range(8, 19)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch17 or no arguments')
+        raise SystemExit('expected --batch08 through --batch18 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -622,4 +651,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or probes['additional_accepted_items']:
             raise ValueError('TRANSFER17_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, transfer=probes)
+    if batch >= 18:
+        intake = independent_intake_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-18.md').read_text())
+        if reviewed != result['reviewed'] or intake['additional_accepted_items']:
+            raise ValueError('INTAKE18_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, intake=intake)
     print(json.dumps(result, ensure_ascii=False, indent=2))
