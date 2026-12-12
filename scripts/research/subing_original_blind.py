@@ -22,7 +22,7 @@ CONTRACT = "JM2605"
 CONTEXT = 28
 
 
-def metadata(market, day, *, recognize_closed=False):
+def metadata(market, day, *, recognize_closed=False, recognize_other_rank1=False):
     from app.market_data.research_inputs import ResearchInputError, payload_hash
 
     calendar = market.calendar_day_facts(symbol=PRODUCT, since=day, through=day)
@@ -32,6 +32,8 @@ def metadata(market, day, *, recognize_closed=False):
         raise ResearchInputError("BLIND_TRADING_DAY_UNPROVEN")
     mapping = market.main_contracts(symbol=PRODUCT, since=day, through=day)
     owners = tuple(row for row in mapping if row.trade_date == day)
+    if recognize_other_rank1 and len(owners) == 1 and owners[0].contract != CONTRACT:
+        raise ResearchInputError("BLIND_OTHER_RANK1_CONTRACT", diagnostic={"contract": owners[0].contract})
     if len(owners) != 1 or owners[0].contract != CONTRACT:
         raise ResearchInputError("BLIND_RANK1_UNPROVEN")
     windows = market.session_windows(symbol=PRODUCT, trading_day=day)
@@ -87,7 +89,10 @@ def factors_row(bar, factor):
     }
 
 
-def select(market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False):
+def select(
+    market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False,
+    recognize_other_rank1=False, daily_context_size=0,
+):
     from itertools import chain
 
     from app.market_data.aggregation import bucket_window_for_bar
@@ -96,7 +101,9 @@ def select(market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_
     from guiyi_quant.indicators.subing_macd import cross_point
 
     day = cases[case]
-    windows, daytime, metadata_evidence = metadata(market, day, recognize_closed=recognize_closed)
+    windows, daytime, metadata_evidence = metadata(
+        market, day, recognize_closed=recognize_closed, recognize_other_rank1=recognize_other_rank1,
+    )
     prior_day = market.previous_trading_day(PRODUCT, day)
     prior_close = market.session_windows(symbol=PRODUCT, trading_day=prior_day)[-1].end
     contract_fact = market.catalog.contract_fact(PRODUCT, CONTRACT)
@@ -107,7 +114,8 @@ def select(market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_
     d1 = BarFrequency.D1
     warm = history(market, m15, listed, prior_day, prior_close)
     daily = history(market, d1, listed, prior_day, prior_close)
-    daily_bar, daily_factor = list(run_factors(d1, daily))[-1]
+    derived_daily = list(run_factors(d1, daily))
+    daily_bar, daily_factor = derived_daily[-1]
     if not daily_factor.ready or not daily_factor.valid:
         raise ResearchInputError("BLIND_DAILY_WARMUP_UNPROVEN")
     expected = market.expected_contract_replay_endpoints(
@@ -186,10 +194,21 @@ def select(market, case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_
             "volume_ratio": current["volume"] / previous["volume"] if previous["volume"] else None,
             "prior_daily": factors_row(daily_bar, daily_factor),
         })
+        if daily_context_size:
+            recent_daily = derived_daily[-daily_context_size:]
+            if len(recent_daily) != daily_context_size or any(
+                not daily_factor.ready or not daily_factor.valid or daily_bar.bar_end >= bar.bar_end
+                for daily_bar, daily_factor in recent_daily
+            ):
+                raise ResearchInputError("BLIND_DAILY_CONTEXT_UNPROVEN")
+            result["daily_context"] = [factors_row(item, derived) for item, derived in recent_daily]
     return result
 
 
-def read_case(case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False):
+def read_case(
+    case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_closed=False,
+    recognize_other_rank1=False, daily_context_size=0,
+):
     from sqlalchemy import create_engine
     from sqlalchemy.exc import OperationalError
     from sqlalchemy.orm import Session
@@ -213,11 +232,15 @@ def read_case(case, *, cases=CASES, protocol_hash=PROTOCOL_HASH, recognize_close
             market = MarketDataService(MarketCatalog(db, canonical), CanonicalMonthlyStore(canonical))
             result = select(
                 market, case, cases=cases, protocol_hash=protocol_hash, recognize_closed=recognize_closed,
+                recognize_other_rank1=recognize_other_rank1, daily_context_size=daily_context_size,
             )
     except OperationalError:
         raise SystemExit("BLIND_CATALOG_UNREACHABLE") from None
     except (ResearchInputError, MarketDataError, InfrastructureError, CatalogError) as exc:
-        status = "NO_TRADING_DAY" if exc.code == "BLIND_TRADING_DAY_CLOSED" else "DATA_INSUFFICIENT"
+        status = {
+            "BLIND_TRADING_DAY_CLOSED": "NO_TRADING_DAY",
+            "BLIND_OTHER_RANK1_CONTRACT": "INELIGIBLE_OTHER_RANK1",
+        }.get(exc.code, "DATA_INSUFFICIENT")
         result = dict(case=case, status=status, trading_day=cases[case],
                       protocol_sha256=protocol_hash,
                       diagnostic=safe_diagnostic(exc, product=PRODUCT, stage="blind_selection"))
@@ -235,7 +258,7 @@ def capture(case, output):
     print(f"case-{case} {result['status']}")
 
 
-def render(case, output, *, title="盲呈现"):
+def render(case, output, *, title="盲呈现", number=None):
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib import font_manager, pyplot as plt
@@ -255,15 +278,20 @@ def render(case, output, *, title="盲呈现"):
     )
     at = datetime.fromisoformat(body["cutoff"]).astimezone(TZ)
     price.set_title(
-        f"{title}第 {int(case)} 题   焦煤 JM2605 · 15 分钟\n"
+        f"{title}第 {int(case) if number is None else number} 题   焦煤 JM2605 · 15 分钟\n"
         f"北京时间 {at:%Y-%m-%d %H:%M}   截至本根完成 K 线",
         loc="left", fontproperties=font, fontsize=17, pad=12,
     )
-    price.set_title(
-        f"上一已完成日线 {daily['trading_day']}\n"
-        f"收盘 {Decimal(daily['close']):.1f}   EMA21 {daily['ema21']:.2f}",
-        loc="right", fontproperties=font, fontsize=11, pad=12,
-    )
+    recent_daily = body.get("daily_context")
+    if recent_daily:
+        daily_title = "此前已完成日线\n" + "\n".join(
+            f"{row['trading_day']}   收 {Decimal(row['close']):.1f}   EMA21 {row['ema21']:.2f}"
+            for row in recent_daily
+        )
+    else:
+        daily_title = (f"上一已完成日线 {daily['trading_day']}\n"
+                       f"收盘 {Decimal(daily['close']):.1f}   EMA21 {daily['ema21']:.2f}")
+    price.set_title(daily_title, loc="right", fontproperties=font, fontsize=11, pad=12)
     for i, row in enumerate(rows):
         opening, high, low, close, lots = (float(row[k]) for k in ("open", "high", "low", "close", "volume"))
         color = red if close >= opening else green

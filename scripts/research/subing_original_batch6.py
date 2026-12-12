@@ -46,7 +46,7 @@ def publish(path, data):
             staging.unlink()
 
 
-def verified_model():
+def verified_model(*, model_commit=MODEL_COMMIT):
     import guiyi_quant
 
     repo = blind.ROOT
@@ -62,7 +62,7 @@ def verified_model():
     command = ["git", "-c", "core.fsmonitor=false"]
     actual_source = Path(guiyi_quant.__file__).resolve().parent
     diff = subprocess.run(
-        [*command, "diff", "--quiet", MODEL_COMMIT, "--",
+        [*command, "diff", "--quiet", model_commit, "--",
          *(f"{MODEL_ROOT}/{name}" for name in (*sources, *dependencies))],
         cwd=repo, check=False, capture_output=True,
     )
