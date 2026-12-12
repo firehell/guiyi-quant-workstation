@@ -134,3 +134,11 @@ B1 题面和答前复算使用与 `90baf4759` 字节一致的研究入口，冻�
 - [焦煤持仓 v3](../../packages/quant-core/guiyi_quant/subing_original_jm_research_v3.py) 逐根记录管理周期、连续计数、前低触发与待成交退出。区间下沿和顶背离两高点需另有同合约、同周期的确认依据。B2、B3 的新证据适用于 30m，不能直接推到 60m。B1 原题按新版复算给出减 1 手，未执行。
 - [3 月 2 日重放](../../scripts/research/subing_original_review01_replay.py) 使用原题 4 手与 10 点风险探针，未启用自动价格止损。核对信号后 181 根分钟线与 9 根管理周期线。严格分支在 11:30 缺少当时的近零判断，保持空仓。开启近零及站稳假设后，13:31 模拟开多，15:00 交给 30m，夜盘两根持有，22:30 触发一次清仓，22:31 模拟成交。旧题参与过规则校准，本次不计入盲验。[两种口径的逐根记录](../../output/subing-original-owner-review/jm-replay-v3.json)
 - [选图与资金证据核对](../../scripts/research/subing_original_feature_review_audit.py) 仅使用 2023 年首折训练数据。15 品种 × 3 周期 × 2 方向共 90 组，87 组能选出远近不同的交点。EC 日线空向和 SH 日线双向各只有一个交点。1,232 个多品种同时交叉时刻不代表同时可开仓。缺逐笔风险预算、止损距离、资金占用与同优先级排序，暂不推断历史分配结果。[选图索引](../../output/subing-original-feature-review-audit-v2.json)
+
+## 2026-12-12 批注 02 · 待人工校准
+
+[批注表](../../output/subing-original-owner-review/review-02.html) 共 16 项。每项预填的文字都是待审草案，未审或待定的条目保持未确认。所有图例均用于规则校准，不计入独立盲验。批注 01 和既有答前记录保留原身份。
+
+- [A7–A11](../../scripts/research/subing_original_review02_entry.py) 取已开放的 JM2605 15m 金叉。−7.902、−11.178 两例用于缩小负侧待判范围。已有正侧交点最高约 +12.836，尚不能确定正侧外沿。A9 只改本根成交量，约 99% 时开多是草案，现有可选研究分支给出观察。
+- [B8–B12](../../scripts/research/subing_original_review02_holding.py) 用真实完成线和题设仓位比较退出。区间复用 30m、60m 既有因子。15m、30m、60m 顶背离候选使用高点左右各两根完成线，最早在右侧第二根完成后识别，之后的管理周期死叉才参与核对。[识别方法](../../packages/quant-core/guiyi_quant/subing_original_structure_review.py) 仍待人工判断。B9 与 B11 共用同一死叉，先前是否减仓不同。
+- [C3–C5、P3–P5](../../scripts/research/subing_original_review02_portfolio.py) 取 2023 年首折的焦煤 30m、60m 和纯碱 30m 死叉，按同一实月内的交点远近配对。三道资金题使用假设金额和仓位，对比首减取整、同向机会排序及资金不足时的取舍，不代表账户操作。
