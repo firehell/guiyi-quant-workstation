@@ -350,10 +350,79 @@ def allocation_checks():
                 independent_score=None, additional_accepted_items=['H1', 'E8'])
 
 
+def classroom_checks():
+    """Cross-check scope, report bytes, manual chart readings and source clocks."""
+    import gzip
+    from scripts.research import subing_original_course14 as lesson
+    from scripts.research import subing_original_priority14 as order
+    from scripts.research import subing_original_risk14 as risk
+    from scripts.research import subing_original_seed14 as seed
+    from scripts.research import subing_original_short14 as protection
+
+    def regenerate(module, digest):
+        raw = chain.read(module.OUTPUT, digest)
+        result = json.loads(json.dumps(module.replay(), default=str, allow_nan=False))
+        if json.loads(raw) != result:
+            raise ValueError(f'CLASSROOM14_REPLAY_CHANGED {module.OUTPUT.name}')
+        return result
+
+    audio = lesson.OUT / 'course-index'
+    chunks = {f'{course}-{t}.json': sha256((audio / f'{course}-{t}.json').read_bytes()).hexdigest()
+              for course, seconds in [('001', 4217), ('005', 2821), ('009', 3437)] for t in range(0, seconds, 300)}
+    if lesson.source.payload_hash(chunks) != 'c15141e8f536debb6a59cc98c95b6fed53dd0f35f2ef7625b89bd9abf48528e5':
+        raise ValueError('CLASSROOM14_TRANSCRIPT_INDEX')
+    chain.read(ROOT.parent / '期货学习资料/苏冰一二三期合集/1.第一期训练营课程（27集）/001.2023年7月29日课程2核心交易逻辑 .mp4',
+               'dad86276365643e59446a643bd6e207eac693ecbe50023d85c754b742f8c3541')
+    a = regenerate(order, '7789a3b4cf1ddc3b162dd08ce5cea5c5e713a9127f296288561a724cc048ae24')
+    b = regenerate(protection, 'b24a543ed80589733b21ed6ffe60b618dd00033ed3e245f8855e6e8b2cc4b4b2')
+    c = regenerate(risk, '9d53525bda560a08a7c9c4cc3f95b1a23f8ca5b743dc5f8d1db36817c6528dd5')
+    seen = regenerate(lesson, 'c71208ea0eacd871eae78781eaa477029e1b47978febf0f9b5d0bfa4766f88bd')
+    macd = regenerate(seed, '8386807c2b131a2b8105813aa70674094073fd97f07435937f829f55a2a3e1c3')
+    if (a['statuses'] != {'EXIT_FIRST': 13, 'RECHECK_ENTRY': 4, 'WAIT_EVIDENCE': 150}
+            or a['rejected_incomplete_deliveries'] != len(a['trace']) or a['duplicate_observations'] != 528
+            or a['restart_checkpoints'] != 3 or a['verified_endpoint_batches'] != 981
+            or b['simulated_fills'] or b['h6'] != 'PARTIAL' or not b['unknown']
+            or sum(len(r['rounds']) for r in c['tapes'].values()) != 12 or not c['missing']
+            or any(r['day_limit_observed'] for r in c['tapes'].values())
+            or seen['intent'] is not None or macd['orders'] or macd['independent_score'] is not None):
+        raise ValueError('CLASSROOM14_REVIEW_SCOPE')
+    iron = seen['snapshots']['I2309/5m']['facts']
+    early, later = iron['0728 09:45'], iron['0728 09:50']
+    if (not early['fresh_below'] or early['cross'] != 'NONE' or later['fresh_below']
+            or not later['below_sma'] or later['cross'] != 'DEATH' or later['facts'] != 'ALIGNED_AND_VOLUME_GREW'):
+        raise ValueError('CLASSROOM14_FRESH_VS_STATE')
+
+    # Apply the same arithmetic probe to two other timeframes and contract months.
+    records = json.loads(gzip.decompress(lesson.INPUT.read_bytes()))
+    readings = {}
+    for series in records:
+        contract, freq = series['contract'], series['frequency']
+        key = f'{contract}/{freq}'
+        if contract == 'LC2407':
+            screen = [(v['dif'], v['dea']) for v in b['lc2407'][freq]['transcribed_rows']]
+        elif key == 'I2309/5m':
+            screen = [('-0.48', '-0.25')]
+        elif key == 'SA2309/15m':
+            screen = [('2.37', '2.32')]
+        else:
+            continue
+        computed = list(seed._screen_lines(float(r[5]) for r in series['rows']))[-len(screen):]
+        values = [(f'{x:.2f}', f'{y:.2f}') for x, y, _ in computed]
+        readings[key] = dict(display=screen, computed=values, match=values == screen)
+        if (values == screen) != (contract != 'SA2309'):
+            raise ValueError('CLASSROOM14_SCREEN_CHANGE')
+    shifts = {group: sum(len(r['changed']) for r in macd[group].values())
+              for group in ('jm_full', 'jm_from_rank1', 'shared')}
+    if shifts != {'jm_full': 11, 'jm_from_rank1': 0, 'shared': 0}:
+        raise ValueError('CLASSROOM14_CLOCK_DRIFT')
+    return dict(readings=readings, cross_clock_changes=shifts, statuses=a['statuses'],
+                independent_score=None, additional_accepted_items=['R3'])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 14)}
+    options = {f'--batch{n:02d}': n for n in range(8, 15)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch13 or no arguments')
+        raise SystemExit('expected --batch08 through --batch14 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -371,4 +440,12 @@ if __name__ == '__main__':
         if reviewed['pending'] != [i for i in result['reviewed']['pending'] if i not in current['additional_accepted_items']]:
             raise ValueError('ALLOCATION_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, allocation=current)
+    if batch >= 14:
+        supplement = classroom_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-14.md').read_text())
+        if reviewed['pending'] != [i for i in result['reviewed']['pending']
+                                   if i not in supplement['additional_accepted_items']]:
+            raise ValueError('CLASSROOM14_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, classroom=supplement)
     print(json.dumps(result, ensure_ascii=False, indent=2))
