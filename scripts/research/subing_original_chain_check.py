@@ -1,7 +1,7 @@
 """Rebuild JM2605 decisions from archived minutes, including cutoffs before and after handover."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 import gzip
 from hashlib import sha256
@@ -29,7 +29,8 @@ def _check_prefix(model, rows, since, source, tape, full, day, sessions=None):
     cutoff = datetime.fromisoformat(days[-1]['sessions'][-1]['end'])
     short_tape = tuple(m for m in tape if m.execution.bar.bar_end <= cutoff)
     limited = {k: [r for r in data if chain.end(r) <= cutoff] for k, data in rows.items()}
-    _, prefix = chain.replay(model, limited, since, source, short_tape, days)
+    _, prefix = chain.replay(model, limited, since, source, short_tape, days, through=date.fromisoformat(day),
+                             partial_day=sessions is not None)
     for group, clock in (('fills', 'fill_at'), ('holding_trace', 'bar_end'), ('candidates', 'bar_end')):
         expected = [r for r in full[group] if datetime.fromisoformat(r[clock]) <= cutoff]
         if chain._wire(prefix[group]) != expected:

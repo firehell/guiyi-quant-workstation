@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from app.market_data.aggregation import SessionWindow, expected_intraday_ends
+from guiyi_quant.indicators.subing_macd import cross_point
 from guiyi_quant import subing_original_learned_entry as entry
 from guiyi_quant import subing_original_position_v3 as holding
 from guiyi_quant.subing_original.account import MinuteBatch, OpenRequest, OriginalAccount, ResearchPolicy, replay_account
@@ -57,11 +58,13 @@ def _date_range(since, through):
     return tuple(since + timedelta(days=n) for n in range((through - since).days + 1))
 
 
-def collect_minutes(source, since, rows):
+def collect_minutes(source, since, rows, *, through=THROUGH):
     """Capture verified MDS 1m and archived execution terms within the approved dates."""
+    if (since, through) not in ((date(2025, 12, 5), THROUGH), (date(2026, 3, 4), date(2026, 4, 10))):
+        raise ValueError('TRAINING_MINUTE_UNREGISTERED_WINDOW')
     canonical = source.market
-    calendar = canonical.calendar_day_facts(symbol=blind.PRODUCT, since=since, through=THROUGH)
-    if tuple(day for day, _ in calendar) != _date_range(since, THROUGH):
+    calendar = canonical.calendar_day_facts(symbol=blind.PRODUCT, since=since, through=through)
+    if tuple(day for day, _ in calendar) != _date_range(since, through):
         raise ValueError('TRAINING_CALENDAR_SCOPE_UNPROVEN')
     days = tuple(day for day, opened in calendar if opened)
     archive_days = {date.fromisoformat(row['trading_day']) for row in rows['15m'] if row['trading_day'] >= since.isoformat()}
@@ -90,6 +93,12 @@ def collect_minutes(source, since, rows):
     return tape, day_proofs, params
 
 
+def golden(previous, current):
+    # Use completed DIF and DEA directly. Structure confirmation is a later management event.
+    a, b = ((structures.dec(row, 'dif'), structures.dec(row, 'dea')) for row in (previous, current))
+    return cross_point(a, *b).cross == 'GOLDEN'
+
+
 def _decision_rows(rows, since, source):
     events, selections, structures_at = defaultdict(dict), {}, {}
     for freq in FREQS:
@@ -102,7 +111,7 @@ def _decision_rows(rows, since, source):
             at = end(current)
             events[at][freq] = (previous, current)
             structures_at[(freq, at)] = points[i]
-            if freq != '15m' or points[i].cross != 'GOLDEN':
+            if freq != '15m' or not golden(previous, current):
                 continue
             daily = [row for row in rows['1d'] if row['trading_day'] < current['trading_day'] and end(row) < at][-3:]
             chart = {'context': tape[i - 27:i + 1], 'daily_context': daily, 'cutoff': current['bar_end']}
@@ -206,15 +215,34 @@ def _open(account, state, intent, close):
     return replace(state, as_of=intent.confirmed_at, pending_entry=intent), 'OPEN_ORDER_PENDING_AFTER_SIGNAL'
 
 
-def _offline_intent(forecast, facts):
+def _offline_intent(forecast, facts, *, run_id=RUN_ID):
     if forecast.status != 'OPEN' or forecast.counterfactual:
         return None
     f = facts.cross
     if f.scope != (entry.ChartScope(blind.PRODUCT, '15m', 'LONG')) or f.contract != blind.CONTRACT:
         raise ValueError('TRAINING_RESEARCH_ENTRY_SCOPE')
-    identity = f'{RUN_ID}:SIMULATION_ONLY:{f.bar_end.astimezone(UTC).isoformat()}'
+    identity = f'{run_id}:SIMULATION_ONLY:{f.bar_end.astimezone(UTC).isoformat()}'
     return EntryIntent(identity, f.scope.product, f.contract, f.scope.side, f.confirmed_at,
                        f.scope.frequency, f.bar_end, date.fromisoformat(facts.trading_day))
+
+
+def apply_signal(account, state, model, facts, at, day):
+    if (facts.cross.bar_end != at or facts.cross.confirmed_at > at or str(day) != facts.trading_day
+            or account.last_at != at or account.day != day):
+        raise ValueError('RESEARCH_SIGNAL_CLOCK')
+    forecast = entry.evaluate_learned_entry(model, facts, as_of=at)
+    intent = _offline_intent(forecast, facts, run_id=account.run_id)
+    row = {'bar_end': at, 'day': day, 'signal': asdict(forecast), 'quantity_before': state.quantity}
+    if state.quantity or state.pending_entry:
+        row['applied'] = 'EXISTING_POSITION_OR_ORDER'
+    elif intent is None:
+        row['applied'] = forecast.status
+    elif state.as_of is not None and state.as_of >= intent.confirmed_at:
+        row['applied'] = 'ACCOUNT_EVENT_AT_SIGNAL_CLOCK'
+    else:
+        state, row['applied'] = _open(account, state, intent, facts.cross.close)
+        row['simulation_only_intent_id'] = intent.decision_id
+    return state, row
 
 
 def _account_check(account, checkpoint):
@@ -260,16 +288,47 @@ def trade_chains(fills):
     return chains
 
 
-def replay(model, rows, since, source, tape, day_proofs):
-    events, signals, structures_at = _decision_rows(rows, since, source)
+def _scope(rows, since, through, day_proofs, partial_day=False):
     by_day = {date.fromisoformat(str(row['day'])): row for row in day_proofs}
     if len(by_day) != len(day_proofs):
         raise ValueError('TRAINING_MINUTE_DAY_DUPLICATE')
+    if not by_day or (min(by_day), max(by_day)) != (since, through):
+        raise ValueError('TRAINING_MINUTE_WINDOW')
     good_days = {day for day, row in by_day.items() if row['status'] == 'VERIFIED'}
     sessions = {day: tuple(SessionWindow(datetime.fromisoformat(str(row['start'])), datetime.fromisoformat(str(row['end'])))
                            for row in by_day[day]['sessions']) for day in good_days}
+    if any(not windows or by_day[day]['rank1'] is not True or by_day[day]['contract'] != blind.CONTRACT
+           or by_day[day]['product'] != blind.PRODUCT for day, windows in sessions.items()):
+        raise ValueError('TRAINING_SESSION_IDENTITY')
+    for freq in (*FREQS, '1d'):
+        seen = set()
+        last = None
+        for row in rows[freq]:
+            day, at = date.fromisoformat(row['trading_day']), end(row)
+            if at.utcoffset() is None or (last is not None and (at <= last[1] or day < last[0])):
+                raise ValueError('TRAINING_BAR_ORDER')
+            last = day, at
+            if day < since:
+                if since in sessions and at > sessions[since][0].start:
+                    raise ValueError('TRAINING_WARMUP_OVERLAP')
+                continue
+            if day not in by_day or (day in sessions and not sessions[day][0].start < at <= sessions[day][-1].end):
+                raise ValueError('TRAINING_BAR_OUT_OF_SCOPE')
+            if freq == '1d' and day in sessions and (day in seen or at != sessions[day][-1].end):
+                raise ValueError('TRAINING_DAILY_ENDPOINT')
+            seen.add(day)
+        expected = set(by_day) - ({through} if freq == '1d' and partial_day else set())
+        if seen != expected:
+            raise ValueError('TRAINING_MISSING_TRADING_DAY')
+    return by_day, good_days, sessions
+
+
+def replay(model, rows, since, source, tape, day_proofs, *, run_id=RUN_ID, policy=None, through=THROUGH,
+           partial_day=False):
+    by_day, good_days, sessions = _scope(rows, since, through, day_proofs, partial_day)
+    events, signals, structures_at = _decision_rows(rows, since, source)
     verified = _validate_overlapping_bars(events, tape, sessions)
-    account = OriginalAccount(RUN_ID, ResearchPolicy((blind.PRODUCT,)))
+    account = OriginalAccount(run_id, policy or ResearchPolicy((blind.PRODUCT,)))
     state = DecisionState(blind.PRODUCT, blind.CONTRACT)
     minutes_by_day = defaultdict(list)
     for item in tape:
@@ -289,22 +348,9 @@ def replay(model, rows, since, source, tape, day_proofs):
             at = minute.execution.bar.bar_end
             active = state.period.active_frequency if state.period else None
             if at in signals:
-                facts = signals[at]
-                forecast = entry.evaluate_learned_entry(model, facts, as_of=at)
-                intent = _offline_intent(forecast, facts)
-                row = {'bar_end': at, 'day': day, 'signal': asdict(forecast), 'quantity_before': state.quantity}
-                if state.quantity or state.pending_entry:
-                    row['applied'] = 'EXISTING_POSITION_OR_ORDER'
-                elif intent is None:
-                    row['applied'] = forecast.status
-                elif state.as_of is not None and state.as_of >= intent.confirmed_at:
-                    row['applied'] = 'ACCOUNT_EVENT_AT_SIGNAL_CLOCK'
-                else:
-                    state, row['applied'] = _open(account, state, intent, facts.cross.close)
-                    row['simulation_only_intent_id'] = intent.decision_id
-                    if checkpoint is None and state.pending_entry:
-                        checkpoint = len(account.tape)
-                candidates[at] = row
+                state, candidates[at] = apply_signal(account, state, model, signals[at], at, day)
+                if checkpoint is None and state.pending_entry:
+                    checkpoint = len(account.tape)
             if active and active in events.get(at, {}):
                 if (active, at) not in verified:
                     raise ValueError('TRAINING_ACTIVE_BASIS_WITHOUT_PHYSICAL_MINUTES')
@@ -322,13 +368,13 @@ def replay(model, rows, since, source, tape, day_proofs):
     if account.cash != account.policy.initial_cash + sum((row.gross - row.fee for row in account.fills), D(0)):
         raise ValueError('TRAINING_ACCOUNT_CASH_MISMATCH')
     report = {
-        'run_id': RUN_ID, 'mode': 'OPENED_TRAINING_REPLAY_ONLY', 'original_blind_scoring': False,
-        'contract': blind.CONTRACT, 'since': since, 'through': THROUGH,
+        'run_id': run_id, 'mode': ('OPENED_TRAINING_REPLAY_ONLY' if run_id == RUN_ID else 'OFFLINE_CLOCK_CHECK'),
+        'original_blind_scoring': False, 'contract': blind.CONTRACT, 'since': since, 'through': through,
         'model_sha256': model.model_sha256, 'source_sha256': source,
         'research_position_quantity': blind.OPEN_LOTS, 'risk_budget_probe_points': blind.RISK_PROBE,
         'automatic_price_stop': False, 'research_account_policy': asdict(account.policy),
         'minute_count': len(tape), 'execution_minutes_applied': sum(isinstance(item, MinuteBatch) for item in account.tape),
-        'verified_ohlcv_count': Counter(freq for freq, _ in verified), 'minute_days': day_proofs,
+        'verified_ohlcv_count': Counter(sorted(freq for freq, _ in verified)), 'minute_days': day_proofs,
         'derived_endpoint_check': 'EXACT_BIDIRECTIONAL_AGAINST_VERIFIED_MINUTE_SESSIONS',
         'signal_counts': Counter(row['signal']['status'] for row in actual_rows),
         'application_counts': Counter(row['applied'] for row in actual_rows), 'candidates': actual_rows,
