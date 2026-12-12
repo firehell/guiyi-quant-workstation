@@ -177,3 +177,9 @@ B1 题面和答前复算使用与 `90baf4759` 字节一致的研究入口，冻�
 | [持仓 v4](../../scripts/research/subing_original_review02_holding_replay.py) | [B8–B12 及四个旧例](../../output/subing-original-owner-review/holding-v4.json)。五项给定仓位的动作均与批注一致。B11 旧版等待证据，新版在首减已成交的前提下再减 1 手。若此笔也已成交，下一根 11:30 收破 EMA21 则全平余 2 手。H1、H2、H3、B1 仍分别全平 4 手、减 1 手、持有 3 手、减 1 手。 |
 | [3 月 2 日完整回放](../../scripts/research/subing_original_review02_replay.py) | [逐根记录](../../output/subing-original-owner-review/02/replay/jm-replay-v4.json)。复核原 181 根执行分钟与 6 根 15m、3 根 30m 线。严格口径因缺当时近零判断保持空仓。启用近零及站稳假设后，13:31 模拟开 4 手，15:00 交给 30m，22:30 触发清仓，22:31 模拟平 4 手。逐根动作、模拟成交、费用和零余仓均与 v3 一致。 |
 | [品种与资金](../../scripts/research/subing_original_review02_scope.py) | [复查结果](../../output/subing-original-owner-review/scope-02.json)。重算 2023 年首折 90 组，87 组有对照，3 组样本不足。未审六项只校验原图和题设，未用于分配资金或生成交易意图。 |
+
+## 2026-12-12 批注 03 · 待人工校准
+
+[本地批注页](../../output/subing-original-owner-review/review-03.html) `052f17b41678` 共 10 项、12 张图。C3–C5 和 P3–P5 原题沿用批注 02，仍未审。A12 并列 2 月 10、12、13 日三图，保留原答，单独核对 10 日等量开多的依据。低点抬高只是草案解释。A13、A14 在已开放的 JM2605 校准档中取 −8.188、−9.567、−11.994 三个金叉，与旧例对照。A15 仅把 A9 本根成交量假设为 85,899 手，约为前根的 97%。
+
+[生成脚本](../../scripts/research/subing_original_review03.py) 按 `lock`、`render`、`page` 顺序运行。先记录[原题与模型判断](../../output/subing-original-owner-review/03/question-lock.json)，再生成[待审草案和图像摘要](../../output/subing-original-owner-review/03/items.json)。复看旧例和单改量假设均不计入盲验，不改变已封存的答复、策略或账户。
