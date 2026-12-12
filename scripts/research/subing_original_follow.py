@@ -1,0 +1,415 @@
+"""One closed-bar question per reviewed answer. No live strategy or account access."""
+from collections import Counter
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from html import escape
+import json
+from pathlib import Path
+import re
+
+from scripts.research import subing_original_continue18 as start
+from scripts.research import subing_original_short_review as charts
+
+h = start.h
+bridge = start.bridge
+ROOT = start.w.ROOT
+OUTPUT = start.OUT / "management"
+TRANSCRIPTS = ROOT / "output/subing-original-owner-review"
+
+
+@dataclass(frozen=True)
+class Answer:
+    # Reviewed against the actual message. No ingestion from form drafts, filenames or model output.
+    seal: str
+    rendered: str
+    transcript: str
+    recorded_at: datetime
+    action: str
+    quantity: int | None = None
+    handover_to: str | None = None
+    previous_low_confirmed: bool = False
+    seen: bool = False
+
+
+ANSWERS: dict[str, tuple[Answer, ...]] = {}  # keyed by the verified entry_owner_sha256
+
+
+def _time(stamp):
+    value = datetime.fromisoformat(stamp) if isinstance(stamp, str) else stamp
+    if not isinstance(value, datetime) or value.utcoffset() is None or value > datetime.now(UTC):
+        raise ValueError("FOLLOW_INVALID_RECEIPT_TIME")
+    return value
+
+
+def _version():
+    from scripts.research import subing_original_holding_path as path
+    from scripts.research import subing_original_pending_open as pending
+    from guiyi_quant import subing_original_jm_research_v3 as policy
+
+    h.verify_core()
+    return dict(original=h.MODEL, first_question=path.FIRST_POLICY, subsequent_questions=path.POLICY,
+                sources={module.__name__: h.digest(Path(module.__file__).read_bytes())
+                         for module in (h, bridge, path, pending, policy)})
+
+
+def _sealed(file, expected, earliest, packet=None, *, write):
+    if not file.exists():
+        if not write or packet is None:
+            raise ValueError("FOLLOW_UNSEALED")
+        raw = h.encoded(dict(**expected, locked_at=datetime.now(UTC).isoformat(), packet=packet))
+        start._once(file, raw)
+    raw = file.read_bytes()
+    record = json.loads(raw, object_pairs_hook=bridge._unique_keys)
+    saved, locked = record.pop("packet"), _time(record.pop("locked_at"))
+    if (record != expected or locked <= earliest or packet is not None and saved != packet):
+        raise ValueError("FOLLOW_QUESTION_DRIFT")
+    return saved, h.digest(raw), locked
+
+
+def _chart(number, seal, packet):
+    """Pass only the owner's active chart and observable account state to the public view."""
+    state = packet["forecast"]["owner_position"]
+    basis = state["basis"]
+    if basis not in ("15m", "30m", "60m") or packet["status"] != "AWAITING_ANSWER":
+        raise ValueError("FOLLOW_NO_ACTIVE_CHART")
+    rows = packet["contexts"][basis]
+    if (len(rows) < 2 or _time(rows[-1]["bar_end"]) != _time(packet["cutoff"])
+            or any(_time(a["bar_end"]) >= _time(b["bar_end"]) for a, b in zip(rows, rows[1:]))):
+        raise ValueError("FOLLOW_CHART_CUTOFF")
+    chart = charts.svg_chart([dict(row, histogram=row["macd"]) for row in rows])
+    pending = state["pending"]
+    note = "无待成交退出"
+    if pending:
+        action = "全平" if pending["action"] == "CLEAR" else "减仓"
+        note = f"{action}待成交 {int(pending['remaining'])} 手"
+    low = state["confirmed_previous_low_count"]
+    count = "待核" if low is None else str(int(low))
+    return f"""<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>焦煤持仓 · 第 {number} 根</title>
+<style>body{{font:16px/1.65 system-ui;color:#18314b;background:#f2f6f8;margin:0 auto;max-width:1040px;padding:20px}}
+main{{background:white;border:1px solid #d8e1e7;padding:14px 22px;border-radius:12px}}
+img{{display:block;width:100%}}h1{{font-size:22px;margin:0}}p{{margin:8px 0}}small{{color:#48677b}}</style>
+<main><small>苏冰 Original · 历史研究 · 第 {number} 根 · {escape(seal[:12])}</small>
+<h1>焦煤 JM2605　{charts.time_text(rows[-1])} 北京时间</h1>
+<p>多仓 {int(state['quantity'])} 手　{basis} 管理　{note}　已确认收破前低次数 {count}</p>
+<img src="{chart}" alt="管理周期完成线、EMA21、MACD 和成交量">
+<p>这根完成后，你会怎样处理？减仓请注明手数，换周期请注明接给哪个周期。</p>
+<small>可以直接在对话里回复。如果依据是收破前低，请一并说明。拿不准可保留待核。</small></main></html>""".encode()
+
+
+def _publish(directory, number, seal, locked, packet, *, write):
+    target = directory / "public" / f"{number:04d}.html"
+    sha = start._once(target, _chart(number, seal, packet), replay_only=not write)
+    receipt = target.with_suffix(".receipt.json")
+    if write and not receipt.exists():
+        h.publish(receipt, h.encoded(dict(page=sha, seal=seal, rendered_at=datetime.now(UTC).isoformat())))
+    proof, digest = h.read_json(receipt)
+    if (proof["page"] != sha or proof["seal"] != seal or _time(proof["rendered_at"]) <= locked):
+        raise ValueError("FOLLOW_PUBLIC_RECEIPT")
+    return target, digest, _time(proof["rendered_at"])
+
+
+def _review(receipt, seal, rendered, shown, packet):
+    if (not re.fullmatch("[0-9a-f]{64}", receipt.transcript) or receipt.seal != seal or receipt.rendered != rendered
+            or _time(receipt.recorded_at) <= shown or type(receipt.seen) is not bool
+            or type(receipt.previous_low_confirmed) is not bool):
+        raise ValueError("FOLLOW_ANSWER_IDENTITY")
+    source = (TRANSCRIPTS / (receipt.transcript + ".txt")).read_bytes()
+    if h.digest(source) != receipt.transcript or not source.decode().strip():
+        raise ValueError("FOLLOW_ANSWER_TRANSCRIPT")
+    before = packet["forecast"]["owner_position"]
+    if receipt.previous_low_confirmed:
+        previous, current = packet["contexts"][before["basis"]][-2:]
+        if Decimal(current["close"]) >= Decimal(previous["low"]):
+            raise ValueError("FOLLOW_PREVIOUS_LOW_UNPROVEN")
+    if (receipt.action not in ("HOLD", "REDUCE", "CLEAR", "UNSURE")
+            or receipt.action == "REDUCE" and not (type(receipt.quantity) is int and 0 < receipt.quantity < before["quantity"])
+            or receipt.action != "REDUCE" and receipt.quantity is not None
+            or receipt.handover_to is not None and (receipt.action != "HOLD" or
+                (before["basis"], receipt.handover_to) not in (("15m", "30m"), ("30m", "60m")))):
+        raise ValueError("FOLLOW_ACTION")
+    value = asdict(receipt)
+    value.update(recorded_at=receipt.recorded_at.isoformat(), step_sha256=seal)
+    return value
+
+
+def _compare(prediction, response):
+    if prediction is None:
+        return "NO_MODEL_DECISION"
+    status = prediction["status"]
+    if status == "EXIT_INTENT":
+        obligation = prediction["exit"]
+        choice = (obligation["action"], obligation["quantity"] if obligation["action"] == "REDUCE" else None, None)
+    elif status == "HANDOVER":
+        choice = ("HOLD", None, prediction["handover"]["period"]["active_frequency"])
+    elif status == "HOLD":
+        choice = ("HOLD", None, None)
+    elif status == "EXIT_PENDING":
+        return "UNFILLED"
+    else:
+        return "ABSTAIN"
+    actual = (response["action"], response["quantity"], response["handover_to"])
+    return "MATCH" if choice == actual else "DIFFERENCE"
+
+
+def _comparison(packet, response, *, diverged=False):
+    forecast = packet["forecast"]
+    own = forecast["owner_position"]
+    auto = forecast["autonomous_model_position"]
+    same = all(own[k] == auto[k] for k in ("basis", "quantity", "confirmed_previous_low_count"))
+    model = forecast["autonomous_model_decision"]
+    # Always show disagreements and interrupted trajectories, even after their positions diverged.
+    status = ("NO_MODEL_POSITION" if not auto["quantity"] else
+              "DIVERGED_HISTORY" if diverged else
+              "DIFFERENT_POSITION" if not same or own["pending"] or auto["pending"] else _compare(model, response))
+    return dict(cutoff=packet["cutoff"], owner=own, action=response["action"], quantity=response["quantity"],
+                handover_to=response["handover_to"], autonomous_position=auto, independent=status,
+                conditional=_compare(forecast["given_owner_position"], response))
+
+
+def _first(directory, opening, source_factory, policy, *, write):
+    from scripts.research import subing_original_pending_open as pending
+
+    case, model, identity, forecast = opening
+    earliest = _time(identity["entry_recorded_at"])
+    # Preserve first-packet conventions for an existing pre-migration continuation.
+    old_identity = {k: v for k, v in identity.items() if k not in ("entry_recorded_at", "question_number")}
+    first = directory / "opening.json"
+    packet = None
+    if write and not first.exists():
+        previous = start.OUT / identity["owner_source_sha256"] / "holding"
+        if identity["question_number"] == 1 and (previous / "first.json").is_file():
+            start._holding(previous, replay_only=True)
+            if (previous / "step-0001.png").exists():
+                raise ValueError("FOLLOW_PREVIOUSLY_PRESENTED_REVIEW_REQUIRED")
+            packet, _ = h.read_json(previous / "first.json")
+        else:
+            packet = bridge._first_point(case, model, old_identity, forecast, source_factory)
+    params = dict(identity=identity, policy=policy)
+    saved, digest, locked = _sealed(first, params, earliest, packet, write=write)
+    if saved["status"] == "OPEN_STILL_PENDING":
+        resolved = directory / "resolved.json"
+        amended = None
+        if write and not resolved.exists():
+            with source_factory() as source:
+                amended = pending.resolve(case, model, saved, source)
+        initial = saved
+        saved, digest, locked = _sealed(resolved, dict(params, prior=digest), locked, amended, write=write)
+        length = len(initial["opening"]["minutes"])
+        if (saved["opening"]["anchor"] != initial["opening"]["anchor"]
+                or saved["opening"]["minutes"][:length] != initial["opening"]["minutes"]):
+            raise ValueError("FOLLOW_PENDING_ORDER_REPLACED")
+    if (saved["identity"] != old_identity or saved["model_commit"] != h.MODEL
+            or saved["risk_probe_points"] != str(h.RISK_PROBE) or saved["scenario"] != "GIVEN_OWNER_ACTUAL_VOLUME_LONG"
+            or saved["clock_basis"] != "HISTORICAL_COMPLETED_ENDPOINT_PROXY"
+            or saved["sealed_entry_forecast"] != forecast or saved["execution_version"] != h.EXECUTION_VERSION
+            or saved["automatic_price_stop"] is not False or saved["quantity_requested"] != h.OPEN_LOTS):
+        raise ValueError("FOLLOW_FIRST_DRIFT")
+    return saved, digest, locked
+
+
+def _unfilled_until(case, model, packet):
+    """Only a proven terminal order with no exposure in either ledger can release the window."""
+    from scripts.research import subing_original_holding_path as path
+
+    study = h.Study(case, model, packet["identity"])
+    opened = packet["opening"]
+    anchor = h.recorded_minute(opened["anchor"])
+    previous = anchor.execution.bar
+    if (anchor.received_at != study.signal or previous.bar_end != study.signal or not anchor.active_rank1
+            or anchor.facts_known_at > study.signal or previous.trading_day != study.signal_day
+            or (previous.product, previous.physical_contract, previous.frequency) != (h.PRODUCT, h.CONTRACT, "1m")
+            or packet["first_management"] != {"minutes": [], "status": "NO_MANAGEMENT_QUESTION"}):
+        raise ValueError("FOLLOW_NO_FILL_ANCHOR")
+    study.open_requests(anchor)
+    for record in opened["minutes"]:
+        if h.opening_status(study) != "OPEN_STILL_PENDING":
+            raise ValueError("FOLLOW_AFTER_ORDER_TERMINATION")
+        row = h.recorded_minute(record)
+        bar = row.execution.bar
+        path._same_minute(row, bar.bar_end, bar.trading_day, previous)
+        study.apply_minute(row)
+        previous = bar
+    if (h.opening_status(study) != "OPEN_TERMINATED_NO_FILL" or opened["status"] != h.opening_status(study)
+            or study.projection() != opened["projection"]
+            or any(p["fills"] or p["pending_open"] or p["position"]["quantity"] or p["position"]["pending"]
+                   for p in study.projection().values())):
+        raise ValueError("FOLLOW_UNPROVEN_ZERO_EXPOSURE")
+    return previous.bar_end.isoformat()
+
+
+def _walk(directory, opening, receipts, source_factory, *, write=False, publish_seal=None):
+    """Return only the current question identity and answers already locked by the owner."""
+    from scripts.research import subing_original_holding_path as path
+
+    case, model, identity, _ = opening
+    if receipts and (not (directory / "opening.json").is_file()
+                     or not (directory / f"step-{len(receipts):04d}.json").is_file()):
+        raise ValueError("FOLLOW_SEAL_REQUIRED_BEFORE_ANSWER")
+    if (directory / f"answer-{len(receipts)+1:04d}.json").exists():
+        raise ValueError("FOLLOW_MISSING_REGISTERED_ANSWER")
+    policy = _version()
+    first, parent, earliest = _first(directory, opening, source_factory, policy, write=write)
+    history, decisions = [], []
+    result = dict(case_sha256=identity["case_sha256"], reviewed=decisions, independent={}, conditional={},
+                  resolved_entry=first["opening"]["status"], complete_chain=False, independent_chain=False)
+    if first["status"] != "AWAITING_ANSWER":
+        if receipts or publish_seal:
+            raise ValueError("FOLLOW_NO_MANAGEMENT_QUESTION")
+        stop = first["first_management"]
+        if first["status"] == "OPEN_TERMINATED_NO_FILL":
+            result.update(unfilled_until=_unfilled_until(case, model, first), locked_at=earliest.isoformat())
+        return dict(result, status=first["status"], sha256=parent, interruption=stop.get("reason"),
+                    final=stop.get("projection", first["opening"]["projection"]))
+    for number in range(1, len(receipts) + 2):
+        record = directory / f"step-{number:04d}.json"
+        packet = first["first_management"] if number == 1 else None
+        if number > 1 and write and not record.exists():
+            with source_factory() as source:
+                packet = path.advance_path(case, model, first, tuple(history), source)
+        data, seal, locked = _sealed(record, dict(number=number, parent=parent, policy=policy),
+                                     earliest, packet, write=write)
+        projection = path.validate_path(case, model, first, tuple(history), last_packet=data)
+        result.update(sha256=seal, status=data["status"], number=number, locked_at=locked.isoformat())
+        if data["status"] != "AWAITING_ANSWER":
+            if publish_seal or number <= len(receipts):
+                raise ValueError("FOLLOW_TERMINAL_HAS_NO_QUESTION")
+            owner, auto = (projection[f"{case['case']}-holding-{role}"] for role in ("owner", "independent"))
+            result["complete_chain"] = bool(data["status"] == "FLAT" and owner["fills"]
+                                            and not owner["position"]["quantity"] and not owner["position"]["pending"])
+            result["independent_chain"] = bool(result["complete_chain"] and auto["fills"]
+                                               and not auto["position"]["quantity"] and not auto["position"]["pending"])
+            result["includes_reduction_or_handover"] = result["complete_chain"] and (any(
+                row["handover_to"] for row in decisions
+            ) or any(fill["action"] == "REDUCE" for fill in owner["fills"]))
+            result.update(final=projection, interruption=data.get("reason"))
+            return result
+        if number > len(receipts):
+            if publish_seal is not None:
+                if seal != publish_seal:
+                    raise ValueError("FOLLOW_RENDER_SEAL")
+                page, receipt, _ = _publish(directory, number, seal, locked, data, write=True)
+                result.update(page=str(page), rendered=receipt)
+            return result
+        _, rendered, shown = _publish(directory, number, seal, locked, data, write=False)
+        response = _review(receipts[number-1], seal, rendered, shown, data)
+        parent = start._once(directory / f"answer-{number:04d}.json", h.encoded(response), replay_only=not write)
+        if response["seen"] or response["action"] == "UNSURE":
+            if number != len(receipts) or publish_seal:
+                raise ValueError("FOLLOW_UNRESOLVED_TRAJECTORY")
+            return dict(result, status="SEEN" if response["seen"] else "UNSURE")
+        comparison = _comparison(data, response, diverged=any(row["independent"] != "MATCH" for row in decisions))
+        comparison["autonomous_decision"] = data["forecast"]["autonomous_model_decision"]
+        comparison["conditional_decision"] = data["forecast"]["given_owner_position"]
+        decisions.append(comparison)
+        for lane in ("independent", "conditional"):
+            result[lane] = dict(Counter(row[lane] for row in decisions))
+        history.append(path.PathStep(data, seal, response, parent))
+        earliest = _time(response["recorded_at"])
+    raise AssertionError("FOLLOW_UNREACHABLE")
+
+
+def _resume_entry(state, terminal, recorded_at):
+    """An already visible signal cannot become the next independent entry."""
+    if terminal["status"] != "FLAT" or not terminal["complete_chain"]:
+        raise ValueError("FOLLOW_EXIT_NOT_FILLED")
+    previous = state.questions[-1]
+    projection = terminal["final"][previous["day"] + "-holding-owner"]
+    fill = projection["fills"][-1]
+    if (projection["position"]["quantity"] or projection["position"]["pending"] or projection["pending_open"]
+            or fill["action"] not in ("REDUCE", "CLEAR") or fill["contract"] != h.CONTRACT):
+        raise ValueError("FOLLOW_EXIT_NOT_FILLED")
+    return _after_position(state, terminal, recorded_at, fill["fill_at"])
+
+
+def _after_position(state, terminal, recorded_at, through):
+    from dataclasses import replace
+    from datetime import date
+    from scripts.research import subing_original_entry_path as entries
+
+    previous = state.questions[-1]
+    end = _time(through)
+    completed = _time(terminal["locked_at"])
+    if completed <= recorded_at:
+        raise ValueError("FOLLOW_TERMINAL_CLOCK")
+    leg = entries._leg(previous["number"] + 1, date.fromisoformat(previous["day"]), terminal["sha256"],
+                       completed, dict(terminal=terminal["sha256"], previous=previous["case_sha256"],
+                                         skip_signals_through=through, original=start.owner.LONG))
+    if leg:
+        leg = replace(leg, skip_through=end)
+    return entries._State("NEXT_ENTRY" if leg else "WINDOW_EXHAUSTED", state.questions, leg)
+
+
+def _run(*, capture=False, render=None):
+    from scripts.research import subing_original_entry_path as entries
+
+    state = entries._first()
+    remaining = list(entries.RECEIPTS)
+    replies = dict(ANSWERS)
+    finished = []
+    unfilled = []
+    while True:
+        if state.route == "NEXT_ENTRY" and remaining:
+            state = entries._advance(state, remaining.pop(0))
+            continue
+        if state.route != "PREPARE_FOUR_LOT_REPLAY":
+            if replies or remaining:
+                raise ValueError("FOLLOW_NO_REGISTERED_OPENING")
+            result = dict(status=state.route, sha256=None, reviewed=[], independent={}, conditional={},
+                          complete_chain=False, independent_chain=False)
+            if render is not None:
+                if not state.next_leg:
+                    raise ValueError("FOLLOW_NO_REGISTERED_OPENING")
+                result.update(page=str(entries._render(state, render)), sha256=render, status="ENTRY")
+            elif capture and state.next_leg:
+                result.update(entries._capture(state))
+            break
+        opening = entries.opening_for(state)
+        key = opening[2]["entry_owner_sha256"]
+        receipts = replies.pop(key, ())
+        directory = OUTPUT / key
+        if (not capture and render is None and not receipts and not remaining and not replies
+                and not directory.exists()):
+            result = dict(status=state.route, sha256=None, reviewed=[], independent={}, conditional={},
+                          complete_chain=False, independent_chain=False)
+            break
+        # Close a previous leg before attempting to render its successor. Rendering itself cannot fetch prices.
+        def market():
+            return h.readonly_source(h.ARCHIVE)
+        result = _walk(directory, opening, receipts, market, write=capture)
+        if result["status"] == "OPEN_TERMINATED_NO_FILL":
+            unfilled.append(result)
+            state = _after_position(state, result, _time(opening[2]["entry_recorded_at"]), result["unfilled_until"])
+            continue
+        if result["status"] == "FLAT" and result["complete_chain"] and receipts:
+            finished.append(result)
+            state = _resume_entry(state, result, _time(receipts[-1].recorded_at))
+            continue
+        if remaining or replies:
+            raise ValueError("FOLLOW_ENTRY_BEFORE_SETTLED_EXIT")
+        if render is not None:
+            result = _walk(directory, opening, receipts, market, publish_seal=render)
+        break
+    return dict(result, entries=entries._report(state), completed=finished, unfilled=unfilled)
+
+
+def capture():
+    """Verify the original receipt chain before any market lookup. Never render in the same operation."""
+    return _run(capture=True)
+
+
+def render(expected):
+    if not isinstance(expected, str) or not re.fullmatch("[a-f0-9]{64}", expected):
+        raise ValueError("FOLLOW_RENDER_SEAL")
+    return _run(render=expected)
+
+
+def report():
+    return _run()
+
+
+if __name__ == "__main__":
+    print(json.dumps(report(), ensure_ascii=False, indent=2))

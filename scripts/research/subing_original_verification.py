@@ -627,10 +627,27 @@ def close_lesson_checks():
                 independent_score=None, additional_accepted_items=[])
 
 
+def holding_path_checks():
+    from scripts.research import subing_original_follow_check as march
+    from scripts.research import subing_original_iron19 as iron
+    from scripts.research import subing_original_probe19 as probe
+
+    for module, pin in ((iron, '642806674cf0d919b93a1873328de6bb23d64e513091db66cd05c850112d5159'),
+                        (probe, '2242bff50fe767f37abdfbf660f63f8c3754ccf0d896fefa8400fc7ae80add10')):
+        if json.loads(chain.read(module.REPORT, pin)) != module.replay():
+            raise ValueError('HOLDING_PATH_PRIOR_EVIDENCE')
+    result = march.replay()
+    if (march.h.digest(march.h.encoded(result)) != 'e79ccf9d7ae11132ec4047275a246cbadf650d075685528f954a9dc0b2e4d6e5'
+            or result['independent_score'] is not None or result['model_fills']):
+        raise ValueError('HOLDING_PATH_MARCH_REPLAY')
+    return dict(opened_march_regression=len(result['comparisons']), model_fills=0,
+                independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 20)}
+    options = {f'--batch{n:02d}': n for n in range(8, 21)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch19 or no arguments')
+        raise SystemExit('expected --batch08 through --batch20 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -691,4 +708,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
             raise ValueError('LESSON19_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, close=lessons)
+    if batch >= 20:
+        path = holding_path_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-20.md').read_text())
+        if reviewed != result['reviewed'] or path['additional_accepted_items']:
+            raise ValueError('HOLDING_PATH_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, holding_path=path)
     print(json.dumps(result, ensure_ascii=False, indent=2))
