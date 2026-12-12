@@ -226,12 +226,69 @@ def discipline_checks():
     )
 
 
+def joint_checks():
+    """Rebuild both period interpretations and the three separate lane checks."""
+    import gzip
+    from scripts.research import subing_original_boundary as boundary
+    from scripts.research import subing_original_break_sequence as breaks
+    from scripts.research import subing_original_integrated as joint
+    from scripts.research import subing_original_portfolio_signals as portfolio
+
+    def check(path, digest, build):
+        archived = chain.read(path, digest)
+        if archived != build():
+            raise ValueError(f'INTEGRATED11_ARCHIVE_DRIFT {path.name}')
+
+    a = boundary.replay()
+    check(boundary.OUTPUT / 'report-v2.json',
+          '59672934efcae8dbb58f64ea16a7234e734ecec432dcd5775fc2160bbce304e3',
+          lambda: (json.dumps(a, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + '\n').encode())
+    c = portfolio.replay()
+    check(portfolio.OUTPUT / portfolio.REPORT_FILE,
+          '8fd0fd9c0980c232d9985e6b8551a3f5bf342ee4d1e0b90f265508dc9c0b63db',
+          lambda: gzip.compress(portfolio._encoded(c), mtime=0))
+    b = breaks.replay()
+    check(breaks.OUT, 'd71f044506f79a0b543992ebd7a8931da67e6b3f345d3854722e18fdd7383638',
+          lambda: (json.dumps(b, indent=2, ensure_ascii=False, allow_nan=False) + '\n').encode())
+    if (a['executable'] or a['eligible_for_independent_scoring'] or a['independent_score'] is not None
+            or b['blind_score'] is not None or c['blind_score'] is not None or c['summary']['account_orders']):
+        raise ValueError('INTEGRATED11_SCORE_OR_ORDER_BOUNDARY')
+    digests = {
+        'contrast-development-base': 'f3ef1352206c1b41e13a81c56da2d6ad179a1de70cd0375929282376a7a08928',
+        'contrast-development-daily_cap': '30d74833bf9db0ab102b19edd0e798f139909cefabb0ba44d978d92abffa5dfa',
+        'contrast-development-trade_cap': '19641dd1bee086fecf978358c17c23b32e3b488bafe41716a0c417f2639ad993',
+        'contrast-training-base': '559a8e2fba467c6d843509df4a3b4d40281554cfe856beb08b737db3982c6c62',
+        'development-base': 'ec45dd63389f4ab3ea6ad4bc931c1c7b5023da32fed41087c5370286e48e4ccb',
+        'development-daily_cap': '61c58e3e5c3854fc5966e8b906a52337a95b29a6396e461acfa3c9c89c8d43fe',
+        'development-trade_cap': '95e271bf57f0675f2517e910f6383f97d8fa06a6ca33e158e2448f7914a8c843',
+        'training-base': 'd52788afe0130a16fc7af3cd1dc0d327f3382a7bd4c30b579fce216015dc8aaf',
+    }
+    runs = joint.replay()
+    if set(runs) != set(digests):
+        raise ValueError('INTEGRATED11_JOINT_SCOPE')
+    for key, record in runs.items():
+        check(joint.OUTPUT / (key + '.json'), digests[key], lambda: joint.c.blind.encoded(record))
+        if (record['independent_score'] is not None or not record['verified_prefixes']
+                or record['original_authorized_orders'] or not record['owner_risk_missing']):
+            raise ValueError('INTEGRATED11_OWNER_SCOPE')
+    return dict(
+        boundary=a['diagnostics'], portfolio=c['summary'], unproved=b['unproved'],
+        joint={k: dict(prefixes=r['verified_prefixes'], actions=r['actions'], fills=len(r['fills']),
+                       remaining=r['remaining'], first_fill_divergence=r['comparison']['first_fill_divergence'])
+               for k, r in runs.items()},
+        independent_action_agreement=None, additional_accepted_items=[],
+    )
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10']):
-        raise SystemExit('expected --batch08, --batch09, --batch10 or no arguments')
+    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10'], ['--batch11']):
+        raise SystemExit('expected --batch08, --batch09, --batch10, --batch11 or no arguments')
+    joint_result = joint_checks() if sys.argv[1:] == ['--batch11'] else None
     result = batch08() if sys.argv[1:] else report()
-    if sys.argv[1:] in (['--batch09'], ['--batch10']):
+    if sys.argv[1:] in (['--batch09'], ['--batch10'], ['--batch11']):
         result['short_research'] = short_checks()
-    if sys.argv[1:] == ['--batch10']:
+    if sys.argv[1:] in (['--batch10'], ['--batch11']):
         result['discipline'] = discipline_checks()
+    if joint_result:
+        result['combined'] = joint_result
     print(json.dumps(result, ensure_ascii=False, indent=2))
