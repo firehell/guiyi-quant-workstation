@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime
+from datetime import datetime
 from decimal import Decimal
 from hashlib import sha256
 import json
 import re
 from typing import Literal
 
-from guiyi_quant.subing_original.entry import DailyBackground, EntryIntent, EntryObservation
+from guiyi_quant.subing_original.entry import DailyBackground, EntryObservation
 from guiyi_quant.subing_original_entry_v5 import Ema21ShapeObservation
 from guiyi_quant.subing_original_entry_v7 import ChartPrefix, evaluate_jm_15m_long_v7
 from guiyi_quant.subing_original_feature_review_v2 import ChartScope, CrossChartFacts, cross_chart_facts
 
 POLICY = 'subing_original_learned_entry_v1'
+OUTPUT_CONTRACT = 'retrospective_classification_only_v2'
 MIN_CHARTS = 2
 Action = Literal['OPEN', 'OBSERVE']
 NearLabel = Literal['NEAR', 'FAR']
@@ -99,7 +100,7 @@ class LearnedEntryDecision:
     volume_ratio: Decimal | None = None
     counterfactual: bool = False
     matched_rule: VolumeRule | None = None
-    intent: EntryIntent | None = None
+    intent: None = None
     daily_background: str = 'UNCONFIRMED'
     local_shape: str = 'UNCONFIRMED'
 
@@ -275,14 +276,14 @@ def evaluate_learned_entry(
     model: FrozenEntryModel, factors: EntryFactors | None, *, as_of: datetime,
     counterfactual_volume: Decimal | None = None,
 ) -> LearnedEntryDecision:
-    """A research decision from frozen aggregate features; counterfactuals never carry intents."""
+    """Classify only. A historical bar clock never implies the model was available then."""
     hypothetical = counterfactual_volume is not None
     if (model.policy != POLICY or re.fullmatch(r'[0-9a-f]{64}', model.training_sha256) is None
             or _digest(_artifact(model.profiles, model.training_sha256)) != model.model_sha256):
         raise ValueError('ORIGINAL_LEARNED_ENTRY_MODEL_IDENTITY')
 
-    def decision(status, *reasons, near='UNCONFIRMED', ratio=None, matched_rule=None, intent=None):
-        return LearnedEntryDecision(status, reasons, model.model_sha256, near, ratio, hypothetical, matched_rule, intent,
+    def decision(status, *reasons, near='UNCONFIRMED', ratio=None, matched_rule=None):
+        return LearnedEntryDecision(status, reasons, model.model_sha256, near, ratio, hypothetical, matched_rule, None,
                                     factors.daily_background if factors else 'UNCONFIRMED',
                                     factors.local_shape if factors else 'UNCONFIRMED')
 
@@ -320,10 +321,5 @@ def evaluate_learned_entry(
     if len(rules) != 1:
         return decision('WAIT_EVIDENCE', 'SUPPORTED_VOLUME_AND_CONTEXT_COMBINATION_UNPROVEN', near='NEAR', ratio=ratio)
     rule = rules[0]
-    intent = None
-    if rule.action == 'OPEN' and not hypothetical:
-        key = f'{POLICY}:{model.model_sha256}:{f.contract}:{f.scope.frequency}:{f.bar_end.astimezone(UTC).isoformat()}:{f.scope.side}'
-        intent = EntryIntent(key, f.scope.product, f.contract, f.scope.side, f.confirmed_at, f.scope.frequency,
-                             f.bar_end, date.fromisoformat(factors.trading_day))
     return decision(rule.action, 'FROZEN_SIGNED_NEAR_SUPPORT', factors.regime, 'MULTI_CHART_VOLUME_SUPPORT',
-                    near='NEAR', ratio=ratio, matched_rule=rule, intent=intent)
+                    near='NEAR', ratio=ratio, matched_rule=rule)

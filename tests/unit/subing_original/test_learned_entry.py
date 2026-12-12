@@ -35,15 +35,15 @@ def frozen():
                                   _example(D(8), 45, near='FAR', action=None)))
 
 
-def test_known_shape_and_multi_chart_buy_only_create_an_intent_in_market_volume(frozen):
+def test_research_classification_never_issues_an_intent_even_in_market_volume(frozen):
     f = _factors(D('2.25'), 60)
     actual = rules.evaluate_learned_entry(frozen, f, as_of=f.cross.confirmed_at)
     counterfactual = rules.evaluate_learned_entry(frozen, f, as_of=f.cross.confirmed_at, counterfactual_volume=f.actual_volume)
-    assert actual.status == 'OPEN' and actual.intent is not None
+    assert actual.status == 'OPEN' and actual.intent is None
     assert counterfactual.status == 'OPEN' and counterfactual.counterfactual and counterfactual.intent is None
     changed = replace(f, cross=replace(f.cross, contract='JM2609', signal_source='independent-archive'))
     remapped = rules.evaluate_learned_entry(frozen, changed, as_of=f.cross.confirmed_at)
-    assert remapped.status == actual.status and remapped.intent.contract == 'JM2609'
+    assert remapped.status == actual.status and remapped.intent is None
 
 
 def test_geometry_gap_and_beyond_observed_boundary_abstain(frozen):
@@ -109,5 +109,4 @@ def test_actual_chart_report_keeps_blind_and_hypothetical_evidence_separate():
     for case in report['cases'].values():
         for mode in case['runs'].values():
             for decision in mode['decisions']:
-                if decision['review']['counterfactual']:
-                    assert decision['inference']['intent'] is None
+                assert decision['inference']['intent'] is None

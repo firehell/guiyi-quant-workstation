@@ -22,7 +22,7 @@ from scripts.research.subing_original_review03_answers import ANSWERS_SHA256 as 
 
 ROOT = archive.ROOT
 OWNER = ROOT / 'output/subing-original-owner-review'
-DEFAULT_OUTPUT = ROOT / 'output/subing-original-entry-study'
+DEFAULT_OUTPUT = ROOT / 'output/subing-original-entry-study-v2'
 V6_REPLAY_SHA = '3d763ded292c292b958236ee85ff0cd9cb574627041d582eb8141391c283c936'
 REVIEW03_REPLAY_SHA = '9b7a060b44b9ea04d075284b8768b570a427fb16a852c5e70a8fdb0b7fb4b93b'
 EARLIER_OWNER_PREFIX_SHA = 'b36033db896d9750d4b83900c39197f582445d9997638a3985cf9fdccdeb6c2c'
@@ -189,6 +189,7 @@ def study(cases):
         'policy': learned.POLICY, 'model_sha256': model.model_sha256, 'training_sha256': model.training_sha256,
         'classification': 'TRAINING_REPLAY_AND_LEAVE_ONE_OPENED_CHART_OUT', 'original_blind_scoring': False,
         'inference_contract': {
+            'output': learned.OUTPUT_CONTRACT, 'executable': False,
             'scope': 'SEPARATE_PRODUCT_FREQUENCY_AND_SIDE',
             'geometry': 'SIGNED_INNER_NEAR_AND_OBSERVED_FAR_SPAN; AT_LEAST_TWO_CHARTS_PER_LABEL_AND_SIGN',
             'entry': 'SIGNED_CROSS_THEN_DAILY_CONTEXT_THEN_ADJACENT_VOLUME_AND_LOCAL_STRUCTURE',
