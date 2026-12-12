@@ -95,3 +95,13 @@
 用户以当前管理周期的均线是否守住作为继续顺势持仓的依据。本次确认范围为从 15m 开多、同一物理合约且已证交接至 30m 管理的焦煤多仓。交接后，完成 30m K 线的收盘严格低于当根 30m EMA21 时，一次提出全平届时的实际余仓，前一根最低价是否失守不改变这一决定。22:30 的真实 K 线同时跌破两项。该根的前低本就高于 EMA21，保持这两个阈值时，只改变收盘无法形成追问所说的单破。单破答复属于人工反事实，可单列做答后回归。30m 单独收破前低且均线仍守住时的处理、空头镜像、其他品种与管理周期仍需各自确认。证据身份为 `OWNER_ORIGINAL_20261212_JM_LONG_HANDED_30M_EMA21_V1`。[追问与原话封存](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/postcase-owner-ema21.json)
 
 冻结提交 `20f578887` 在 22:30 对给定的 4 手多仓返回 `WAIT_EVIDENCE`，理由为 `EMA_ACTION_FOR_BASIS_UNCONFIRMED` 和 `PREVIOUS_LOW_ACTION_FOR_BASIS_UNCONFIRMED`，未提出退出意图。答后确认只支持新的校准与复算，原答前弃权保留。13:45、14:00 属逐根盲答，14:15 至 15:00 属整图回看，夜盘对照承接了回看的人工交接仓位。自主模型在 11:30 的真实量和等量情境均等待确认，独立账户保持空仓。人工清仓决定、随后研究执行与给定人工仓位的模型结果各有独立身份。[22:30 答前模型锁](../../output/subing-original-full-blind/holding/2026-03-02/chart-review-through-1500/next-30m-0003/model-lock.json)
+
+### B1 · 交接到 30m 后首次收破前低
+
+题图使用 JM2605 的真实 30m 完成 K 线，截点为北京时间 2026-01-07 23:00，归属 2026-01-08 交易日。当根收盘 1215.0，低于紧邻前根最低价 1220.5，仍高于当根 EMA21 1157.508507。题设从 15m 开多后已交由 30m 管理，余仓 4 手，此前有效前低退出计数为零，无待成交退出。 [B1 原图](../../output/subing-original-jm-30m-previous-low/final/question.png)
+
+> 减仓一手
+
+人工对首次有效收破前低、EMA21 仍守住的场景决定减 1 手，目标余仓 3 手。此次为给定持仓的图题判断，无实际执行和成交。证据对应 B1 所示的已交接至 30m 的焦煤多仓首次触发。同根也收破 30m EMA21 时，按上一例已确认的处理优先一次全平余仓。第二次收破前低、与区间失守或背离等其余条件重叠，以及空头和其他品种或周期的处理仍待取证。 [B1 人工答复](../../output/subing-original-jm-30m-previous-low/final/owner-answer.json)
+
+B1 题面和答前复算使用与 `90baf4759` 字节一致的研究入口，冻结内核为 `20f578887`。答前模型返回 `WAIT_EVIDENCE / PREVIOUS_LOW_ACTION_FOR_BASIS_UNCONFIRMED`，未提出退出意图。这次答复作为后续校准的依据，原预测记为弃权。 [B1 题面与答前锁](../../output/subing-original-jm-30m-previous-low/final/question-lock.json)

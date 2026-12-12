@@ -10,7 +10,8 @@ from guiyi_quant.subing_original.entry import EntryIntent, EntryObservation
 from guiyi_quant.subing_original.exits import ExitObservation, JM_15M_LONG_EXIT_V2
 from guiyi_quant.subing_original.holding import HoldingObservation, JM_LONG_15M_HANDOVER
 from guiyi_quant.subing_original_jm_research import (
-    JM_HANDED_30M_EMA21, RecordedOpening, advance_jm_research, apply_jm_research_fill,
+    JM_HANDED_30M_EMA21, JM_HANDED_30M_EXIT_V2, JM_HANDED_30M_FIRST_PREVIOUS_LOW,
+    RecordedOpening, advance_jm_research, apply_jm_research_fill,
 )
 from guiyi_quant.subing_original_entry_v4 import NearZeroReview
 
@@ -41,8 +42,10 @@ def observation(minute, previous_minute, *, frequency="15m", close="103", low="1
     )
 
 
-def step(state, fact):
-    return advance_jm_research(state, DecisionFrame(fact.confirmed_at, exit=fact)).decision
+def step(state, fact, *, holding_policy=None):
+    return advance_jm_research(
+        state, DecisionFrame(fact.confirmed_at, exit=fact), holding_policy=holding_policy,
+    ).decision
 
 
 def after_handover():
@@ -176,3 +179,87 @@ def test_recorded_opening_requires_matched_actual_volume_and_completed_cross_evi
         advance_jm_research(initial, frame, recorded_opening=approval, near_zero=replace(review, source_identity="other"))
     with pytest.raises(ValueError, match="RECORDED_OPENING_SCOPE"):
         advance_jm_research(initial, frame, recorded_opening=approval, near_zero=review, volume_scenario="EQUAL_PREVIOUS")
+
+
+def test_30m_v2_first_previous_low_reduces_once_and_ema_clears_filled_remainder():
+    state = after_handover()
+    first = observation(120, 90, frequency="30m", close="105", low="106", ema="104")
+    old = step(state, first)
+    assert old.status == "WAIT_EVIDENCE" and old.reasons == ("PREVIOUS_LOW_ACTION_FOR_BASIS_UNCONFIRMED",)
+    reduced = step(state, first, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert reduced.status == "EXIT_INTENT"
+    assert (reduced.exit.action, reduced.exit.quantity, reduced.state.quantity) == ("REDUCE", 1, 4)
+    assert JM_HANDED_30M_FIRST_PREVIOUS_LOW in reduced.exit.evidence_ids
+    assert reduced.state.exit_state.pending == reduced.exit
+    same_bar = replace(first, confirmed_at=first.confirmed_at + TICK)
+    repeated = step(reduced.state, same_bar, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert repeated.status == "EXIT_PENDING" and repeated.exit == reduced.exit and repeated.state.quantity == 4
+    after_fill = apply_jm_research_fill(
+        repeated.state, fill(reduced.exit.intent_id, first.bar_end + timedelta(minutes=1), "REDUCE", 1),
+    )
+    assert after_fill.quantity == 3 and after_fill.exit_state.pending is None and after_fill.exit_state.reduced_once
+    second = observation(150, 120, frequency="30m", close="105", low="106", ema="104")
+    following = step(after_fill, second, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert following.status == "WAIT_EVIDENCE" and following.exit is None
+    assert following.reasons == ("JM_HANDED_30M_SUBSEQUENT_PREVIOUS_LOW_UNCONFIRMED",)
+    ema_only = observation(180, 150, frequency="30m", close="104", low="103", ema="105")
+    clear = step(following.state, ema_only, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert (clear.exit.action, clear.exit.quantity, clear.state.quantity) == ("CLEAR", 3, 3)
+    assert JM_HANDED_30M_EMA21 in clear.exit.evidence_ids
+    assert JM_HANDED_30M_EXIT_V2 in clear.exit.evidence_ids
+    flat = apply_jm_research_fill(
+        clear.state, fill(clear.exit.intent_id, ema_only.bar_end + timedelta(minutes=1), "CLEAR", 3),
+    )
+    assert flat.quantity == 0 and flat.exit_state is None
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        observation(120, 90, frequency="30m", close="105", low="106", ema="105"),
+        observation(120, 90, frequency="30m", close="105", low="106", ema=None),
+        observation(120, 90, frequency="30m", close="105", low=None, ema="104"),
+        observation(120, 90, frequency="30m", close="105", low="106", ema="104", raw_macd_cross=True),
+        observation(120, 90, frequency="30m", close="105", low="106", ema="104", divergence=True),
+        observation(120, 90, frequency="30m", close="105", low="106", ema="104", range_broken=True),
+    ],
+)
+def test_30m_v2_cannot_restart_first_break_after_uncertain_prior_evidence(first):
+    prior = step(after_handover(), first, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert prior.status == "WAIT_EVIDENCE" and prior.exit is None
+    later = observation(150, 120, frequency="30m", close="105", low="106", ema="104")
+    subsequent = step(prior.state, later, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert subsequent.status == "WAIT_EVIDENCE" and subsequent.exit is None
+    assert subsequent.reasons == ("JM_HANDED_30M_FIRST_PREVIOUS_LOW_UNPROVEN",)
+
+
+def test_30m_v2_holds_exact_previous_low_and_prior_clean_bars_keep_eligibility():
+    first = observation(120, 90, frequency="30m", close="106", low="106", ema="104")
+    prior = step(after_handover(), first, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert prior.status == "HOLD" and prior.exit is None
+    later = observation(150, 120, frequency="30m", close="105", low="106", ema="104")
+    with pytest.raises(ValueError, match="DECISION_SCOPE"):
+        step(prior.state, later)
+    reduced = step(prior.state, later, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert (reduced.exit.action, reduced.exit.quantity) == ("REDUCE", 1)
+
+
+def test_30m_v2_does_not_assume_first_after_untracked_history_or_a_prior_reduction():
+    state = after_handover()
+    first = observation(120, 90, frequency="30m", close="105", low="106", ema="104")
+    old = step(state, first)
+    later = observation(150, 120, frequency="30m", close="105", low="106", ema="104")
+    new = step(old.state, later, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert new.status == "WAIT_EVIDENCE" and new.exit is None
+    for unavailable in (replace(state, quantity=3), replace(state, exit_state=replace(state.exit_state, reduced_once=True))):
+        result = step(unavailable, first, holding_policy=JM_HANDED_30M_EXIT_V2)
+        assert result.status == "WAIT_EVIDENCE" and result.exit is None
+
+
+def test_30m_v2_ema_and_previous_low_same_bar_create_one_clear():
+    state = after_handover()
+    first = observation(120, 90, frequency="30m", close="104", low="107", ema="106")
+    result = step(state, first, holding_policy=JM_HANDED_30M_EXIT_V2)
+    assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("CLEAR", 4, 4)
+    assert JM_HANDED_30M_FIRST_PREVIOUS_LOW not in result.exit.evidence_ids
+    assert result.state.exit_state.first_break_at is None
