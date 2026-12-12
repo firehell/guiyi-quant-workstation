@@ -66,9 +66,12 @@ def _day_focus(observations):
         row.fact.role == 'EMA_SIDE' and row.fact.frequency in ('30m', '60m')))
 
 
-def _record_fills(account, state, minute):
+def _record_fills(account, state, batch):
+    """Apply one complete market clock, then reconcile the JM strategy cursor."""
     start, prior = len(account.fills), len(account.order_events)
-    account.apply(c.MinuteBatch((minute,)))
+    if not isinstance(batch, c.MinuteBatch):
+        raise ValueError('JOINT_REQUIRES_MARKET_BATCH')
+    account.apply(batch)
     for event in account.order_events[prior:]:
         if (state.pending_entry and event.decision_id == state.pending_entry.decision_id
                 and event.status in ('REJECTED', 'EXPIRED', 'CANCELLED')):
@@ -264,7 +267,7 @@ class JointStream(clock.ResearchStream):
             raise ValueError('JOINT_SOURCE_TIMING')
         self.last = at
         order_count = len(self.account.order_events)
-        self.state = _record_fills(self.account, self.state, minute)
+        self.state = _record_fills(self.account, self.state, c.MinuteBatch((minute,)))
         selection = self._review(released, minute) if released else None
         control = ledger._event(self.account, self.windows, self.budget, at + TICK, f'{self.account.run_id}:{timestamp}')
         review = discipline.advance(self.discipline, control)

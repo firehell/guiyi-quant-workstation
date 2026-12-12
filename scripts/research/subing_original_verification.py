@@ -280,15 +280,51 @@ def joint_checks():
     )
 
 
+def shared_checks():
+    """Recompute the full same-clock run and independently restore its archived journal."""
+    from scripts.research import subing_original_shared_replay as shared
+
+    folder = shared.OUTPUT
+    original = chain.read(folder / 'report.json', 'ac53a14f90b3f02e91084113e6270bfe2196045faf610e1d8ca4bce9aa910e4d')
+    signals = json.loads(chain.read(folder.parent / 'signals/report.json',
+                                    'f8ee2d303d92629fc276522a2862000236143ffd59b3ae1248340698d40f7967'))
+    audit = json.loads(chain.read(folder.parent / 'reconcile/report-v4.json',
+                                  'c0591982ade16d77e575359fdf329bbc99a5c8cc021d3de5565cbf14a7c59e4d'))
+    for name, checksum in audit.pop('code_sha256').items():
+        chain.read(ROOT / name, checksum)
+    record = shared.replay()
+    if (original != shared.c.blind.encoded(record)
+            or shared.payload_hash(signals) != record['classifications_sha256']
+            or audit.pop('sealed_market_sha256') != record['market_sha256']
+            or audit != record['independent_reconciliation']):
+        raise ValueError('SHARED12_ARCHIVE_DRIFT')
+    ledger = folder / 'ledger'
+    if (ledger / 'journal.json').read_bytes() != shared.c.blind.encoded(record['ledger']):
+        raise ValueError('SHARED12_JOURNAL_CHANGED')
+    restored = shared.c.journal.restore(record['ledger'], ledger)
+    if (record['blind_score'] is not None or record['executable_owner_orders'] or not record['owner_risk_unproved']
+            or record['gaps'] or record['product_count'] != 15 or audit['minute_rows'] != 9810
+            or restored['positions'] or restored['fills'] != 3 or restored['cash'] != audit['cash']
+            or record['signal_summary']['statuses'] != {'WAIT_EVIDENCE': 82, 'OPEN': 1}):
+        raise ValueError('SHARED12_EVIDENCE_SCOPE')
+    return dict(products=record['product_count'], minute_batches=record['clock_count'], minutes=audit['minute_rows'],
+                statuses=record['signal_summary']['statuses'], fills=record['fills_by_contract'],
+                cash=audit['cash'], prefixes=len(record['verified_prefixes']), restarts=list(audit['restart_checkpoints']),
+                independent_action_agreement=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10'], ['--batch11']):
-        raise SystemExit('expected --batch08, --batch09, --batch10, --batch11 or no arguments')
-    joint_result = joint_checks() if sys.argv[1:] == ['--batch11'] else None
+    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10'], ['--batch11'], ['--batch12']):
+        raise SystemExit('expected --batch08, --batch09, --batch10, --batch11, --batch12 or no arguments')
+    shared_result = shared_checks() if sys.argv[1:] == ['--batch12'] else None
+    joint_result = joint_checks() if sys.argv[1:] in (['--batch11'], ['--batch12']) else None
     result = batch08() if sys.argv[1:] else report()
-    if sys.argv[1:] in (['--batch09'], ['--batch10'], ['--batch11']):
+    if sys.argv[1:] in (['--batch09'], ['--batch10'], ['--batch11'], ['--batch12']):
         result['short_research'] = short_checks()
-    if sys.argv[1:] in (['--batch10'], ['--batch11']):
+    if sys.argv[1:] in (['--batch10'], ['--batch11'], ['--batch12']):
         result['discipline'] = discipline_checks()
     if joint_result:
         result['combined'] = joint_result
+    if shared_result:
+        result['shared'] = shared_result
     print(json.dumps(result, ensure_ascii=False, indent=2))
