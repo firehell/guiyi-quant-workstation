@@ -34,10 +34,23 @@ def open_given(engine):
     for n in range(1, 6):
         engine.apply_minute(minute(n))
     request = engine.request_given_short(quantity=4, risk_stop=D(110))
+    assert engine.state.pending_entry.bar_end == minute(5).execution.bar.bar_end
+    assert engine.state.pending_entry.confirmed_at == request.confirmed_at == minute(5).received_at + short.TICK
     assert request.evidence_id == "GIVEN_RESEARCH_SHORT" and engine.state.quantity == 0
     assert not engine.account.fills
     engine.apply_minute(minute(6, close="99"))
     assert engine.state.quantity == 4 and engine.account.fills[0].bar_end > request.confirmed_at
+
+
+def test_intent_tracks_a_delayed_minute_receipt_separately_from_its_bar_end():
+    engine = bridge()
+    for n in range(1, 6):
+        engine.apply_minute(minute(n, lag=3))
+    request = engine.request_given_short(quantity=4, risk_stop=D(110))
+    pending = engine.state.pending_entry
+    assert pending.bar_end == START + 5 * short.MINUTE
+    assert pending.confirmed_at == request.confirmed_at == pending.bar_end + timedelta(seconds=3) + short.TICK
+    assert not engine.account.fills
 
 
 def completed(row, previous, high, low):

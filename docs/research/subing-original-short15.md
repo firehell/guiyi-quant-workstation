@@ -14,7 +14,7 @@
 | 01-06 10:00 | 完成 15m 收 1,082.5，严格超过冻结的 1,082。提出唯一的全平义务，账户仍持 4 手。 |
 | 01-06 10:01 | 下一可执行完成分钟模拟买平 4 手，价格 1,080.5，平今费用 25.932。两个成交属于同一交易日。 |
 
-开户价和退出价分别含一跳不利滑点。毛损 2,160 元，费用 51.648 元，期末权益 997,788.352 元、余仓 0。将账本截断在全平待成交的时点可重建 4 手及对应义务，续跑与完整账本的成交、费用、持仓和权益一致。零量、部分成交、账户风险义务优先的反例另用测试场景验证。 [新版报告](../../output/subing-original-evidence-15/short/report-v2.json) · [新版命令账本](../../output/subing-original-evidence-15/short/account-tape-v2.jsonl.gz) · [复算脚本](../../scripts/research/subing_original_short15.py)
+开仓价和退出价分别含一跳不利滑点。毛损 2,160 元，费用 51.648 元，期末权益 997,788.352 元、余仓 0。将账本截断在全平待成交的时点可重建 4 手及对应义务，续跑与完整账本的成交、费用、持仓和权益一致。零量、部分成交、账户风险义务优先的反例另用测试场景验证。 [新版报告](../../output/subing-original-evidence-15/short/report-v3.json) · [新版命令账本](../../output/subing-original-evidence-15/short/account-tape-v2.jsonl.gz) · [复算脚本](../../scripts/research/subing_original_short15.py)
 
 桥接仅供校验过的训练归档调用。加载时绑定源摘要、交易日、实月及权威会话，从首个应有分钟顺序消费，再检查当前与前一管理桶分钟齐全，前高、前低和确认时点逐项回算。普通分钟重新贴成 15m、错用旧前根或临时改日盘开始时间，均不能触发退出。 [初版报告](../../output/subing-original-evidence-15/short/report.json) · [反例测试](../../tests/unit/subing_original/test_original_short15.py)
 

@@ -12,7 +12,7 @@ from .subing_original.holding import PERIODS
 from .subing_original_short_holding import OpeningDayHigh, ShortHoldingFrame, ShortPosition, apply_short_fill
 
 
-POLICY = "subing_original_short_receipt_bridge_v15_2"
+POLICY = "subing_original_short_receipt_bridge_v15_3"
 GIVEN = "GIVEN_RESEARCH_SHORT"
 TICK = timedelta(microseconds=1)
 MINUTE = timedelta(minutes=1)
@@ -89,7 +89,8 @@ class GivenShortReplay:
         account.apply(SubmitOpenings(cutoff, (opening,)))
         self.opening, self.anchor = opening, anchor
         if state.contract in account.pending_opens:
-            intent = EntryIntent(identity, state.product, state.contract, "SHORT", end, self.frequency, cutoff, trading_day)
+            intent = EntryIntent(identity, state.product, state.contract, "SHORT", confirmed_at=cutoff,
+                                 frequency=self.frequency, bar_end=end, trading_day=trading_day)
             self.state = replace(state, as_of=cutoff, pending_entry=intent)
         return opening
 

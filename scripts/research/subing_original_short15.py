@@ -130,5 +130,5 @@ if __name__ == "__main__":
     report, tape = replay()
     OUT.mkdir(parents=True, exist_ok=True)
     _seal(OUT / "account-tape-v2.jsonl.gz", tape)
-    _seal(OUT / "report-v2.json", encoded(report))
-    print(OUT / "report-v2.json")
+    _seal(OUT / "report-v3.json", encoded(report))
+    print(OUT / "report-v3.json")

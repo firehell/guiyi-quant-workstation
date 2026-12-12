@@ -465,7 +465,7 @@ def risk_lesson_checks():
     if entry._encode(entry.replay(gzip.decompress(raw))) != a or json.loads(a)['intent'] is not None:
         raise ValueError('LESSON15_MARKET_DRIFT')
     b, tape = short.replay()
-    if (short.encoded(b) != chain.read(short.OUT / 'report-v2.json', '12f4d8e465400064e5c8921d6daee2c8e985fa3d2bd2fe87f3277394195eba34')
+    if (short.encoded(b) != chain.read(short.OUT / 'report-v3.json', '8feaf0abf4ab77d50c98874faf1a8ce1e4259d90ff7bb77a4d0bd186da67f46e')
             or tape != chain.read(short.OUT / 'account-tape-v2.jsonl.gz', b['account_tape_sha256'])
             or b['minute_count'] != 183 or b['autonomous_openings']):
         raise ValueError('LESSON15_SHORT_DRIFT')
@@ -477,10 +477,57 @@ def risk_lesson_checks():
                 independent_score=None, additional_accepted_items=[])
 
 
+def period_lesson_checks():
+    """Recompute four offline studies. Their conditional branches grant no acceptance credit."""
+    from scripts.research import subing_original_avoid16 as opening
+    from scripts.research import subing_original_period16 as period
+    from scripts.research import subing_original_protection16 as short
+    from scripts.research import subing_original_capital16 as capital
+    from scripts.research import subing_original_sizing as source
+
+    index = opening.inputs.OUT.parent / 'course-index'
+    for key, duration, expected in (
+        ('019', 2945, 'b070c3484acbc1f9fa0e0c6e60f16ae7bdaa138b5023db0706c5fe12d061bf66'),
+        ('020', 3723, 'a8f5825e6e699b7ec05ea0ab76e76b96705acac81fff3caa6bc626fb247a5672'),
+        ('010', 3825, '6814dbbf077c97c24ecdc1809776b9caaaee595a71f5a27a3fe30ba38666ac6e'),
+        ('026', 2139, '94a58e22ee97f3b06607a70fb2fa18d4906883a9d9a213ef692aa9872e8b762e'),
+    ):
+        names = sorted(index / f'{key}-{t}.json' for t in range(0, duration, 300))
+        raw = [path.read_bytes() for path in names]
+        if sha256(b''.join(raw)).hexdigest() != expected:
+            raise ValueError('LESSON16_INDEX_DRIFT')
+        (video, identity), = {(r['video'], r['source']) for r in map(json.loads, raw)}
+        chain.read(period.COURSE_ROOT / video, identity)
+    chain.read(source.ARCHIVE / 'rules/c008_r05.md', '45fe0a1a106b31b514cd8b2d5bf79a49e226f63b600b681ec85702580e512aae')
+    payload = chain.read(opening.REPORT, '99782e3995976794ed99db88a180aa44130638b84334fec1d5cabdfbe94bf32a')
+    data = opening.replay()
+    if (opening.encoded(data) != payload or len(data['differences']) != 4
+            or any(data[scope]['orders'] or len(data[scope]['invalid']) != 2
+                   or len(data[scope]['first_15m_hits']) != number
+                   for scope, number in [('by_day', 180), ('by_session', 12)])):
+        raise ValueError('LESSON16_OPENING_DRIFT')
+    payload = chain.read(period.OUTPUT / 'report.json', '5f774653ac2448ba47d8af5071c66096c90dd086747ff0bfbfb32caff86d7840')
+    a = period.replay()
+    if (period.encoded(a) != payload or a['independent_action_conflicts_verified'] or a['executable']
+            or a['first_fold']['counts']['OPPOSITE_SIDES'] != 8):
+        raise ValueError('LESSON16_PERIOD_DRIFT')
+    payload = chain.read(short.OUT / 'report-v4.json', 'c97d026701b297dc486e8e9638e185ef8b2134ac607b1d186b7a8d11e128ea03')
+    b, tape = short.replay()
+    if (short.encoded(b) != payload or b['autonomous_openings'] or b['controlled_quantity'] != 4
+            or tape != chain.read(short.OUT / 'account-tape-v2.jsonl.gz', b['account_tape_sha256'])):
+        raise ValueError('LESSON16_PROTECTION_DRIFT')
+    payload = chain.read(capital.REPORT, 'f761b2a401417f02dbf0dada1c5c620778903125c8f3c02371ebe39f6a8c7063')
+    c = capital.replay()
+    if capital.source.encode(c) != payload or c['orders'] or c['original_risk_rule_verified_for_all_scopes']:
+        raise ValueError('LESSON16_CAPITAL_DRIFT')
+    return dict(opening_differences=data['differences'], opposite_crossings=8, verified_opposite_entries=0,
+                independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 16)}
+    options = {f'--batch{n:02d}': n for n in range(8, 17)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch15 or no arguments')
+        raise SystemExit('expected --batch08 through --batch16 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -513,4 +560,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
             raise ValueError('LESSON15_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, risk_lessons=lessons)
+    if batch >= 16:
+        lessons = period_lesson_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-16.md').read_text())
+        if reviewed != result['reviewed'] or lessons['additional_accepted_items']:
+            raise ValueError('LESSON16_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, period_lessons=lessons)
     print(json.dumps(result, ensure_ascii=False, indent=2))
