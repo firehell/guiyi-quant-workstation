@@ -172,10 +172,66 @@ def short_checks():
                 additional_accepted_items=[], independent_action_agreement=None)
 
 
+def discipline_checks():
+    """Replay opened evidence only. Never let a hypothetical position enter the tally."""
+    from scripts.research import subing_original_discipline as discipline
+    from scripts.research import subing_original_episode_check as episodes
+    from scripts.research import subing_original_period_sequence as periods
+    from scripts.research import subing_original_sizing as sizing
+
+    def verify(path, digest, build, *, encode=None, **kwargs):
+        reference = chain.read(path, digest)
+        data = build()
+        raw = encode(data) if encode else (json.dumps(
+            data, ensure_ascii=False, indent=2, allow_nan=False, **kwargs) + '\n').encode()
+        if raw != reference:
+            raise ValueError(f'DISCIPLINE10_REPORT_CHANGED {path.name}')
+        return json.loads(reference)
+
+    a = verify(periods.OUTPUT / 'report-v2.json',
+               'b64409bcbcfa1b3fd35ffacd9095c3a2a4da78eddc48756ea263683eb4f59325', periods.replay,
+               sort_keys=True, default=str)
+    b = verify(discipline.OUT,
+               '5e4ae6f5c42a7bc3706c4ba5d0ee68a8a9ca836c136c3d93a18d5591cda14a14', discipline.replay)
+    c = verify(sizing.OUTPUT / 'audit.json',
+               'fe4cf6d6fba63ecfe8d91db8360046775225d970ebf39795110befeeb37b3f8d', sizing.audit)
+    contrasts = verify(episodes.OUTPUT,
+                       'ca5e8335f72c859ee0d4c92e8d759e17e679763ca5182f564adb339445586b6e', episodes.report,
+                       encode=episodes.c.blind.encoded)
+    # The original clock archive predated canonical sorting of the fill-id set.
+    # Preserve its provenance and require the exact verified-v2 terminal state.
+    pressure = b['pressure']
+    original = json.loads(chain.read(discipline.CLOCK_REPORTS / 'development-daily_cap.json',
+                                     pressure['pressure_sha256']))
+    stable = json.loads(chain.read(discipline.CLOCK_REPORTS / 'verified-v2/development-daily_cap.json',
+                                   '9290ac52b673edd682f395a5c5c5985a10bfe6d6e8cda8b9860df0e33e786f71'))
+    if (stable['final_hash'] != pressure['current_internal_state_sha256']
+            or original['final_hash'] != pressure['archived_internal_state_sha256']
+            or original['report'] != stable['report']
+            or not original['minute_path'] == stable['minute_path'] == pressure['minute_projection_sha256']):
+        raise ValueError('DISCIPLINE10_CLOCK_TERMINAL_STATE_CHANGED')
+    if (b['real_fills'] or b['new_simulated_orders'] or c['executable_general_original_default']
+            or contrasts['verified_original_reentry'] or contrasts['independent_score'] is not None
+            or contrasts['B10']['owner_entry_proven'] or contrasts['B10']['independent_score'] is not None):
+        raise ValueError('DISCIPLINE10_CONDITIONAL_SCOPE_CHANGED')
+    return dict(
+        periods=a['covered_bars'], crosses=sum(a['raw_cross_counts'].values()),
+        management=a['management_counts'], conflicts=a['conflict_group_counts'],
+        pressure=[row['status'] for row in b['checkpoints']['actual_pressure_checkpoints']],
+        sizing=c['summary'], compatible=[label for label, path in contrasts['paths'].items()
+                                        if path['comparison']['consistent_with_1345_first']],
+        prefixes=sum(len(path['verified_through']) for path in (
+            *contrasts['paths'].values(), contrasts['B10']['path'])),
+        independent_action_agreement=None,
+    )
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09']):
-        raise SystemExit('expected --batch08, --batch09 or no arguments')
+    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10']):
+        raise SystemExit('expected --batch08, --batch09, --batch10 or no arguments')
     result = batch08() if sys.argv[1:] else report()
-    if sys.argv[1:] == ['--batch09']:
+    if sys.argv[1:] in (['--batch09'], ['--batch10']):
         result['short_research'] = short_checks()
+    if sys.argv[1:] == ['--batch10']:
+        result['discipline'] = discipline_checks()
     print(json.dumps(result, ensure_ascii=False, indent=2))
