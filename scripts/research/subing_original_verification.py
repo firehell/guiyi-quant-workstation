@@ -147,7 +147,35 @@ def batch08():
                 new_blind_agreement=None)
 
 
+def short_checks():
+    from scripts.research import subing_original_short_comparison as short_run
+    from scripts.research import subing_original_short_review as review05
+    from scripts.research import subing_original_short_structure as structure
+
+    lock, stamp, selected = short_run.verify()
+    if lock != '112b1bbe1ba246b8120354adcfecef7d4f6139f0bec0788e951243286ca584ec':
+        raise ValueError('SHORT09_COMMITMENT_CHANGED')
+    page = chain.read(review05.PAGE, 'bc43824d7f32c4a4578ea9c5c87304c18a9717455776aa82d22eb99661e55b1b')
+    receipt = json.loads(review05.RECEIPT.read_bytes())
+    if (receipt['lock'] != lock or short_run.DT(receipt['sealed_at']) != stamp
+            or short_run.DT(receipt['rendered_at']) <= stamp or receipt['count'] != len(selected)
+            or receipt['page'] != sha256(page).hexdigest() or review05.build(lock, selected) != page):
+        raise ValueError('SHORT09_PRESENTATION_CHANGED')
+    original = chain.read(structure.OUTPUT, '9ed0c77963686b09cc758f6ad586682403f414a1c881d15cd9c42f0297da4e21')
+    report = structure.replay()
+    if structure.holding.blind.encoded(report) != original or report['simulated_fills'] or report['model_or_account_scoring']:
+        raise ValueError('SHORT09_STRUCTURE_CHANGED')
+    periods = report['periods']
+    return dict(sealed_event_count=sum(short_run.COHORTS.values()), public_charts=len(selected), lock=lock,
+                structure_observations={k: v['counts'] for k, v in periods.items()},
+                prefix_checks=sum(len(v['prefix_and_resume']) for v in periods.values()),
+                additional_accepted_items=[], independent_action_agreement=None)
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] not in ([], ['--batch08']):
-        raise SystemExit('expected --batch08 or no arguments')
-    print(json.dumps(batch08() if sys.argv[1:] else report(), ensure_ascii=False, indent=2))
+    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09']):
+        raise SystemExit('expected --batch08, --batch09 or no arguments')
+    result = batch08() if sys.argv[1:] else report()
+    if sys.argv[1:] == ['--batch09']:
+        result['short_research'] = short_checks()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
