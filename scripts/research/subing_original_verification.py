@@ -313,18 +313,62 @@ def shared_checks():
                 independent_action_agreement=None, additional_accepted_items=[])
 
 
+def allocation_checks():
+    """Review continuous ranked execution and the scoped, receipt-backed low counts."""
+    from scripts.research import subing_original_allocation as route
+    from scripts.research import subing_original_break_ledger as counts
+
+    original = chain.read(route.OUTPUT / 'report.json',
+                          'c2e568509617cb46a40a12515baf74c3424444df85ed63e95974c6beb93d71a0')
+    ledger = chain.read(route.OUTPUT / 'holding.json',
+                        'c4ba4a1101a4536fe69785cb470f4771695e60f5bd5734a4d604a9cbb315c780')
+    record = route.replay()
+    if route.c.blind.encoded(record) != original:
+        raise ValueError('ALLOCATION_REPORT_DRIFT')
+    restored = route.restore(record['journal'], route.OUTPUT / 'ledger')
+    if (record['independent_score'] is not None or not record['owner_risk_missing']
+            or route.journal.projection(restored) != record['account'] or len(record['products']) != 15
+            or record['series'] != 60 or record['clocks'] != 1110 or not record['reverse_matched']
+            or record['counts'] != {'WAIT_EVIDENCE': 82, 'OPEN_ORDER_PENDING_AFTER_SIGNAL': 1}
+            or record['comparison']['management'] != 8 or len(restored.fills) != 3):
+        raise ValueError('ALLOCATION_REPLAY_SCOPE')
+    h = counts.replay()
+    if (json.dumps(h, ensure_ascii=False, indent=2, allow_nan=False) + '\n').encode() != ledger:
+        raise ValueError('ALLOCATION_RECEIPTS_DRIFT')
+    for case in ('training', 'development', 'shared'):
+        if not all(h[case][key] for key in ('decisions_unchanged', 'tape_unchanged', 'projection_unchanged')):
+            raise ValueError('ALLOCATION_HOLDING_REGRESSION')
+    given = h['b10_given_position']
+    intervals = [(x['observed']['frequency'], x['observed']['intervening_before_second'])
+                 for x in h['training']['breaks'] if x['observed']['observed_breaks'] == 2]
+    if (given['owner_entry_proven'] or given['breaks'][1]['reasons'] != ['JM_HANDED_30M_SECOND_PREVIOUS_LOW']
+            or [f['quantity_after'] for f in given['fills']] != [4, 3, 0]
+            or not {('15m', 0), ('15m', 3), ('30m', 2)} <= set(intervals)):
+        raise ValueError('ALLOCATION_LOW_COUNT_WITNESSES')
+    return dict(products=record['products'], clocks=record['clocks'], dispositions=record['counts'],
+                comparison=record['comparison'], intervals=intervals, unknown=h['unknown'],
+                independent_score=None, additional_accepted_items=['H1', 'E8'])
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] not in ([], ['--batch08'], ['--batch09'], ['--batch10'], ['--batch11'], ['--batch12']):
-        raise SystemExit('expected --batch08, --batch09, --batch10, --batch11, --batch12 or no arguments')
-    shared_result = shared_checks() if sys.argv[1:] == ['--batch12'] else None
-    joint_result = joint_checks() if sys.argv[1:] in (['--batch11'], ['--batch12']) else None
-    result = batch08() if sys.argv[1:] else report()
-    if sys.argv[1:] in (['--batch09'], ['--batch10'], ['--batch11'], ['--batch12']):
+    options = {f'--batch{n:02d}': n for n in range(8, 14)}
+    if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
+        raise SystemExit('expected --batch08 through --batch13 or no arguments')
+    batch = options[sys.argv[1]] if sys.argv[1:] else 7
+    current = allocation_checks() if batch >= 13 else None
+    result = batch08() if batch >= 8 else report()
+    if batch >= 9:
         result['short_research'] = short_checks()
-    if sys.argv[1:] in (['--batch10'], ['--batch11'], ['--batch12']):
+    if batch >= 10:
         result['discipline'] = discipline_checks()
-    if joint_result:
-        result['combined'] = joint_result
-    if shared_result:
-        result['shared'] = shared_result
+    if batch >= 11:
+        result['combined'] = joint_checks()
+    if batch >= 12:
+        result['shared'] = shared_checks()
+    if current:
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-13.md').read_text())
+        if reviewed['pending'] != [i for i in result['reviewed']['pending'] if i not in current['additional_accepted_items']]:
+            raise ValueError('ALLOCATION_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, allocation=current)
     print(json.dumps(result, ensure_ascii=False, indent=2))
