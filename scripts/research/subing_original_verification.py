@@ -644,10 +644,29 @@ def holding_path_checks():
                 independent_score=None, additional_accepted_items=[])
 
 
+def short_history_checks():
+    from scripts.research import subing_original_five21 as five
+    from scripts.research import subing_original_thirty21 as thirty
+    from scripts.research import subing_original_lesson21 as lesson
+    from scripts.research import subing_original_protection21 as protection
+
+    for module, pin in (
+        (five, '3e7da2afc8fdc2529a81a83c465c8669533380c7ed876055a1aa83dd7d679529'),
+        (thirty, 'd123a0b136e02be54e4ab76fafcbc1f1e09911aec7380992cf91d3674e075d44'),
+        (lesson, 'ba44a62c65469f09bc44f48a9b573bcb39e9a1fd5b29d823541be20d304277b9'),
+        (protection, '5b441b77c101f9a0851dbca6d7e7a1d84314420fb185a0047d19b5b573955d94'),
+    ):
+        report = module.replay()
+        if json.loads(chain.read(module.REPORT, pin)) != json.loads(thirty.capture.encode(report)):
+            raise ValueError('SHORT21_HISTORY_DRIFT_' + module.__name__)
+    return dict(trading_days=report['days'], eligible_deaths=report['counts'],
+                research_hits=len(report['paths']), independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 21)}
+    options = {f'--batch{n:02d}': n for n in range(8, 22)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch20 or no arguments')
+        raise SystemExit('expected --batch08 through --batch21 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -715,4 +734,11 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or path['additional_accepted_items']:
             raise ValueError('HOLDING_PATH_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, holding_path=path)
+    if batch >= 21:
+        history = short_history_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-21.md').read_text())
+        if reviewed != result['reviewed'] or history['additional_accepted_items']:
+            raise ValueError('SHORT21_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, short_history=history)
     print(json.dumps(result, ensure_ascii=False, indent=2))
