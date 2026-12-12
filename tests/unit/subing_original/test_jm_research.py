@@ -14,6 +14,7 @@ from guiyi_quant.subing_original_jm_research import (
     RecordedOpening, advance_jm_research, apply_jm_research_fill,
 )
 from guiyi_quant.subing_original_entry_v4 import NearZeroReview
+from guiyi_quant import subing_original_jm_research_v3 as owner_review
 
 
 START = datetime.fromisoformat("2026-03-02T13:00:00+08:00")
@@ -263,3 +264,223 @@ def test_30m_v2_ema_and_previous_low_same_bar_create_one_clear():
     assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("CLEAR", 4, 4)
     assert JM_HANDED_30M_FIRST_PREVIOUS_LOW not in result.exit.evidence_ids
     assert result.state.exit_state.first_break_at is None
+
+
+def revised_opened(quantity=4):
+    intent = EntryIntent("review-01-open", "jm", CONTRACT, "LONG", START, "15m", START, START.date())
+    state = DecisionState("jm", CONTRACT, START, intent)
+    return owner_review.apply_jm_research_fill(
+        state, fill(intent.decision_id, START + timedelta(minutes=1), quantity=quantity),
+    )
+
+
+def revised(state, fact, *, mark=False, **kwargs):
+    frame = DecisionFrame(
+        fact.confirmed_at, exit=fact, gross_floating=Decimal("150") if mark else None,
+        mark_at=fact.bar_end if mark else None,
+    )
+    return owner_review.advance_jm_research(state, frame, **kwargs).decision
+
+
+def revised_fill(decision, fact):
+    return owner_review.apply_jm_research_fill(
+        decision.state, fill(decision.exit.intent_id, fact.bar_end + timedelta(minutes=1),
+                             decision.exit.action, decision.exit.quantity),
+    )
+
+
+def revised_30m():
+    state = revised_opened()
+    for minute in range(15, 91, 15):
+        result = revised(state, observation(minute, minute - 15))
+        state = result.state
+    assert result.status == "HANDOVER" and state.period.active_frequency == "30m"
+    assert state.period.handover_evidence_id == JM_LONG_15M_HANDOVER
+    return state
+
+
+@pytest.mark.parametrize("intervening", [0, 3])
+def test_review_b2_b3_second_30m_previous_low_clears_after_b1_fill(intervening):
+    state = revised_30m()
+    first = observation(120, 90, frequency="30m", close="105", low="106", ema="104")
+    reduction = revised(state, first)
+    assert (reduction.exit.action, reduction.exit.quantity, reduction.state.quantity) == ("REDUCE", 1, 4)
+    same = replace(first, confirmed_at=first.confirmed_at + TICK)
+    assert revised(reduction.state, same).status == "EXIT_PENDING"
+    state = revised_fill(reduction, first)
+    assert state.quantity == 3
+    for minute in range(150, 150 + intervening * 30, 30):
+        clean = revised(state, observation(minute, minute - 30, frequency="30m"))
+        assert clean.exit is None
+        state = clean.state
+    later = 150 + intervening * 30
+    second = observation(later, later - 30, frequency="30m", close="105", low="106", ema="104")
+    clear = revised(state, second)
+    assert (clear.exit.action, clear.exit.quantity, clear.state.quantity) == ("CLEAR", 3, 3)
+    assert clear.exit.reasons == ("JM_HANDED_30M_SECOND_PREVIOUS_LOW",)
+    assert f"{owner_review.EVIDENCE}:{'B3' if intervening else 'B2'}" in clear.exit.evidence_ids
+    assert revised_fill(clear, second).quantity == 0
+
+
+def test_review_30m_does_not_bypass_pending_first_reduction_with_second_low():
+    state = revised_30m()
+    first = observation(120, 90, frequency="30m", close="105", low="106", ema="104")
+    reduction = revised(state, first)
+    second = observation(150, 120, frequency="30m", close="105", low="106", ema="104")
+    waiting = revised(reduction.state, second)
+    assert (waiting.status, waiting.exit, waiting.state.quantity) == ("EXIT_PENDING", reduction.exit, 4)
+
+
+def test_review_b4_clears_15m_ema_only_and_b7_clears_when_both_break():
+    for previous_low in ("102", "105"):
+        fact = observation(15, 0, close="103", low=previous_low, ema="104")
+        result = revised(revised_opened(), fact)
+        assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("CLEAR", 4, 4)
+        assert result.exit.reasons[0] == "ACTIVE_BASIS_EMA21"
+        assert len(result.exit.reasons) == (1 if previous_low == "102" else 2)
+
+
+@pytest.mark.parametrize("quantity,expected", [(4, 1), (8, 2), (5, None)])
+def test_review_15m_initial_previous_low_uses_quarter_and_raw_death_does_not_veto(quantity, expected):
+    fact = observation(15, 0, close="103", low="105", ema="102", raw_macd_cross=True)
+    result = revised(revised_opened(quantity), fact)
+    if expected is None:
+        assert result.exit is None and "FIRST_REDUCTION_ROUNDING_UNCONFIRMED" in result.reasons
+    else:
+        assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("REDUCE", expected, quantity)
+
+
+def test_review_preserves_confirmed_15m_second_previous_low_case():
+    first = observation(15, 0, close="103", low="105", ema="102")
+    state = revised_fill(revised(revised_opened(), first), first)
+    second = observation(30, 15, close="103", low="105", ema="102")
+    result = revised(state, second)
+    assert (result.exit.action, result.exit.quantity, result.exit.reasons) == ("CLEAR", 3, ("O3_SECOND_PREVIOUS_LOW",))
+
+
+def range_proof():
+    return owner_review.ConfirmedRangeLower("jm", CONTRACT, "15m", "case-range", START, START, Decimal("104"))
+
+
+def divergence_proof():
+    confirm = START + timedelta(minutes=15)
+    return owner_review.ConfirmedTopDivergence(
+        "jm", CONTRACT, "15m", "case-divergence", confirm, confirm + TICK,
+        START - timedelta(minutes=15), START, Decimal("115"), Decimal("116"), Decimal("2"), Decimal("1"),
+    )
+
+
+def test_review_b5_confirms_range_cross_on_a_completed_bar():
+    first = observation(15, 0, close="106", low="102")
+    prior = revised(revised_opened(), first, range_lower=range_proof())
+    fact = observation(30, 15, close="103", low="102", ema="101")
+    result = revised(prior.state, fact)
+    assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("REDUCE", 1, 4)
+    assert result.exit.reasons == ("ACTIVE_BASIS_CONFIRMED_RANGE_LOWER",)
+    assert revised_fill(result, fact).quantity == 3
+    with pytest.raises(ValueError, match="STRUCTURE_SCOPE_OR_CLOCK"):
+        revised(revised_opened(), first, range_lower=replace(range_proof(), confirmed_at=first.confirmed_at + TICK))
+
+
+def test_review_b6_needs_later_managed_death_cross_and_uses_same_divergence_once():
+    proof = divergence_proof()
+    first = observation(15, 0, close="106", low="102", raw_macd_cross=True)
+    observed = revised(revised_opened(), first, top_divergence=proof)
+    assert observed.status == "HOLD" and observed.exit is None
+    second = observation(30, 15, close="106", low="102", raw_macd_cross=True)
+    reduction = revised(observed.state, second)
+    assert (reduction.exit.action, reduction.exit.quantity) == ("REDUCE", 1)
+    assert reduction.exit.reasons == ("ACTIVE_BASIS_TOP_DIVERGENCE_DEATH_CROSS",)
+    state = revised_fill(reduction, second)
+    third = observation(45, 30, close="106", low="102", raw_macd_cross=True)
+    repeated = revised(state, third)
+    assert repeated.exit is None and repeated.state.quantity == 3
+
+
+def test_review_b7_keeps_all_reduction_evidence_without_stacking_quantity():
+    proof = divergence_proof()
+    first = observation(15, 0, close="106", low="102")
+    prior = revised(revised_opened(), first, range_lower=range_proof(), top_divergence=proof)
+    fact = observation(30, 15, close="103", low="105", ema="101", raw_macd_cross=True)
+    result = revised(prior.state, fact)
+    assert (result.exit.action, result.exit.quantity, result.state.quantity) == ("REDUCE", 1, 4)
+    assert set(result.exit.reasons) == {
+        "ACTIVE_BASIS_CONFIRMED_RANGE_LOWER", "ACTIVE_BASIS_TOP_DIVERGENCE_DEATH_CROSS", "JM_15M_FIRST_PREVIOUS_LOW",
+    }
+
+
+def test_review_t1_restarts_from_next_completed_15m_bar_after_reduction():
+    state = revised(revised_opened(), observation(15, 0)).state
+    fact = observation(30, 15, close="103", low="105", ema="102")
+    reduction = revised(state, fact)
+    assert reduction.status == "EXIT_INTENT"
+    state = revised_fill(reduction, fact)
+    for minute in range(45, 121, 15):
+        decision = revised(state, observation(minute, minute - 15))
+        state = decision.state
+        assert decision.status == ("HANDOVER" if minute == 120 else "HOLD")
+    assert state.period.active_frequency == "30m"
+    assert state.period.handover_evidence_id == owner_review.HANDOVER_30M
+
+
+def test_review_t2_t3_t4_only_full_30m_bars_then_positive_float_and_60m_ema():
+    state = revised_30m()
+    low_time = observation(105, 90, frequency="15m", close="100", ema="110")
+    lower = revised(state, low_time)
+    assert lower.exit is None and lower.state.period.active_frequency == "30m"
+    assert lower.reasons == ("INACTIVE_PERIOD_OBSERVATION_ONLY",)
+    state = lower.state
+    for minute in range(120, 271, 30):
+        started_at = START + timedelta(minutes=minute - 30) + TICK
+        decision = revised(state, observation(minute, minute - 30, frequency="30m"), active_bar_started_at=started_at)
+        state = decision.state
+    assert decision.status == "WAIT_EVIDENCE" and state.period.active_frequency == "30m"
+    assert decision.reasons == ("HANDOVER_60M_POSITIVE_FLOATING_UNPROVEN",)
+    endorsed = revised(
+        state, observation(300, 270, frequency="30m"), mark=True,
+        active_bar_started_at=START + timedelta(minutes=270),
+    )
+    assert endorsed.status == "HANDOVER" and endorsed.state.period.active_frequency == "60m"
+    clear = revised(endorsed.state, observation(360, 300, frequency="60m", close="100", low="99", ema="110"))
+    assert (clear.exit.action, clear.exit.quantity, clear.state.quantity) == ("CLEAR", 4, 4)
+    assert f"{owner_review.EVIDENCE}:T4" in clear.exit.evidence_ids
+
+
+def test_review_t2_does_not_count_30m_bar_that_already_opened_before_handover():
+    state = revised_30m()
+    for minute in range(120, 301, 30):
+        fact = observation(minute, minute - 30, frequency="30m")
+        decision = revised(state, fact, mark=True, active_bar_started_at=fact.previous_bar_end)
+        state = decision.state
+        assert decision.status == ("HANDOVER" if minute == 300 else "HOLD")
+
+
+def test_review_first_holding_bar_uses_completed_predecessor_of_delayed_open_fill():
+    intent = EntryIntent("review-01-delayed", "jm", CONTRACT, "LONG", START, "15m", START, START.date())
+    state = DecisionState("jm", CONTRACT, START, intent)
+    state = owner_review.apply_jm_research_fill(state, fill(intent.decision_id, START + timedelta(minutes=31)))
+    future = observation(60, 45)
+    with pytest.raises(ValueError, match="ACTIVE_SEQUENCE_UNPROVEN"):
+        revised(state, future)
+    first = revised(state, observation(45, 30))
+    assert first.status == "HOLD" and first.state.holding_progress.qualified_run == 1
+
+
+def test_review_ema_clear_supersedes_partial_first_reduction_and_uses_actual_remaining_quantity():
+    held = revised_opened(8)
+    low = observation(15, 0, close="103", low="105", ema="102")
+    intent = revised(held, low).exit
+    reduced = revised(held, low).state
+    partially = owner_review.apply_jm_research_fill(
+        reduced, fill(intent.intent_id, low.bar_end + timedelta(minutes=1), "REDUCE", 1),
+    )
+    assert partially.quantity == 7 and partially.exit_state.pending.remaining == 1
+    assert not partially.exit_state.reduced_once
+    ema = observation(30, 15, close="103", low="102", ema="104")
+    clear = revised(partially, ema)
+    assert (clear.exit.action, clear.exit.quantity, clear.state.quantity) == ("CLEAR", 7, 7)
+    with pytest.raises(ValueError, match="EXIT_FILL_MISMATCH"):
+        owner_review.apply_jm_research_fill(
+            clear.state, fill(intent.intent_id, ema.bar_end + timedelta(minutes=1), "REDUCE", 1),
+        )
+    assert revised_fill(clear, ema).quantity == 0
