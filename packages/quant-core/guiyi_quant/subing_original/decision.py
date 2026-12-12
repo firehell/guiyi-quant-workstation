@@ -179,6 +179,7 @@ def advance(state: DecisionState, frame: DecisionFrame) -> DecisionStep:
 
 def apply_fill(
     state: DecisionState, fill: FillReceipt, *, episode_evidence_id: str | None = None,
+    exit_rule_version: str | None = None,
 ) -> DecisionState:
     """Consume a fill from the account. An opening is atomic and a close can fill partially."""
     _check_clock(state, fill.fill_at, advancing=False)
@@ -192,12 +193,20 @@ def apply_fill(
         if (state.quantity or intent is None or (intent.decision_id, intent.side) != (fill.decision_id, fill.side)
                 or fill.bar_end <= intent.confirmed_at):
             raise ValueError("ORIGINAL_DECISION_ENTRY_FILL_MISMATCH")
+        selected = exit_rule_version if exit_rule_version is not None else exits.EXIT_VERSION
+        scoped_exit = selected == exits.JM_15M_LONG_EXIT_V2
+        if scoped_exit and (intent.product, intent.frequency, intent.side) != ("jm", "15m", "LONG"):
+            raise ValueError("ORIGINAL_EXIT_RULE_SCOPE")
         period = HoldingPeriod(intent.frequency, intent.frequency, fill.fill_at)
-        exit_state = exits.ExitState(intent.decision_id, intent.product, fill.contract, intent.side,
-                                     intent.frequency, fill.fill_at, episode_evidence_id)
+        exit_state = exits.ExitState(
+            intent.decision_id, intent.product, fill.contract, intent.side, intent.frequency, fill.fill_at,
+            episode_evidence_id, last_bar_end=intent.bar_end if scoped_exit else None, rule_version=selected,
+        )
         return replace(state, as_of=fill.fill_at, pending_entry=None, quantity=fill.quantity,
                        period=period, exit_state=exit_state, fill_ids=fill_ids,
                        continuation=ContinuationProgress(last_bar_end=intent.bar_end))
+    if exit_rule_version is not None:
+        raise ValueError("ORIGINAL_EXIT_RULE_BOUND_AT_OPEN")
     pending = state.exit_state.pending if state.exit_state else None
     if (pending is None or fill.action != pending.action or fill.bar_end <= pending.confirmed_at
             or fill.side != state.exit_state.side or fill.quantity > state.quantity):

@@ -8,7 +8,7 @@ from guiyi_quant.subing_original.decision import (
     DecisionFrame, DecisionState, advance, apply_account_protection, apply_entry_cancellation, apply_fill,
 )
 from guiyi_quant.subing_original.entry import O5_JM_15M_LONG, DailyBackground, EntryObservation
-from guiyi_quant.subing_original.exits import ExitObligation, ExitObservation
+from guiyi_quant.subing_original.exits import EXIT_VERSION, JM_15M_LONG_EXIT_V2, ExitObligation, ExitObservation
 from guiyi_quant.subing_original.holding import ContinuationBar, HandoverApproval, HoldingObservation
 
 
@@ -103,6 +103,30 @@ def test_open_ack_must_match_physically_and_be_strictly_later():
     assert state.period.active_frequency == "15m"
     with pytest.raises(ValueError, match="FILL_IDENTITY"):
         apply_fill(state, later)
+
+
+def test_opt_in_exit_rule_is_bound_on_open_fill_and_remains_bound_on_reduction():
+    entry = enter()
+    opening = fill(entry.entry.intent.decision_id, at=AT+timedelta(minutes=1))
+    legacy = apply_fill(entry.state, opening, episode_evidence_id="confirmed-episode")
+    assert legacy.exit_state.rule_version == EXIT_VERSION
+    assert observe(legacy, 1, close="1185").exit is None
+    v2 = apply_fill(entry.state, opening, episode_evidence_id="confirmed-episode",
+                    exit_rule_version=JM_15M_LONG_EXIT_V2)
+    assert v2.exit_state.rule_version == JM_15M_LONG_EXIT_V2
+    first = observe(v2, 1, close="1185")
+    assert first.exit.action == "REDUCE" and first.state.quantity == 4
+    assert JM_15M_LONG_EXIT_V2 in first.exit.intent_id
+    reduction = fill(first.exit.intent_id, at=AT+STEP+timedelta(minutes=1),
+                     action="REDUCE", quantity=1, fill_id="reduce-v2")
+    with pytest.raises(ValueError, match="RULE_BOUND_AT_OPEN"):
+        apply_fill(first.state, reduction, exit_rule_version=EXIT_VERSION)
+    remaining = apply_fill(first.state, reduction)
+    assert remaining.quantity == 3 and remaining.exit_state.rule_version == JM_15M_LONG_EXIT_V2
+    assert remaining.exit_state.reduced_once is True
+    assert remaining.exit_state.reduced_again_on_previous_low is False
+    clear = observe(remaining, 2, close="1185", ema="1195", previous_low="1170")
+    assert clear.exit.action == "CLEAR" and clear.exit.quantity == 3
 
 
 def test_cancelled_entry_remains_flat():

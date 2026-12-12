@@ -1,10 +1,11 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal as D
 
 import pytest
 
 from guiyi_quant.subing_original.exits import (
-    ExitObservation, ExitState, change_basis, evaluate_exit, record_exit_fill,
+    JM_15M_LONG_EXIT_V2, ExitObservation, ExitState, change_basis, evaluate_exit, record_exit_fill,
 )
 
 START = datetime(2026, 2, 4, 1, tzinfo=UTC)
@@ -73,3 +74,49 @@ def test_o6_first_confirmed_reduction_can_clear_last_lot_without_reversal():
     first = evaluate_exit(position(), observe(1, case_reduce_evidence_id="C01-context"), quantity=1)
     assert first.intent.quantity == 1
     assert evaluate_exit(first.state, observe(1), quantity=1).status == "IGNORED"
+
+
+@pytest.mark.parametrize("intervening", [0, 3])
+@pytest.mark.parametrize("first_filled", [False, True])
+def test_jm_15m_v2_preserves_established_o3_after_first_low_reduction(intervening, first_filled):
+    state = replace(position(), rule_version=JM_15M_LONG_EXIT_V2)
+    first = evaluate_exit(state, observe(1, ema21=D(98)), quantity=4)
+    assert first.intent.action == "REDUCE" and first.intent.quantity == 1
+    state = first.state
+    quantity = 4
+    if first_filled:
+        state = record_exit_fill(state, first.intent.intent_id, 1, observe(1).bar_end+timedelta(minutes=1))
+        quantity = 3
+    for n in range(2, 2 + intervening):
+        state = evaluate_exit(state, observe(n, "101", ema21=D(98)), quantity=quantity).state
+    second = evaluate_exit(state, observe(2 + intervening, ema21=D(98)), quantity=quantity)
+    assert second.intent.action == "CLEAR" and second.intent.quantity == quantity
+    assert second.intent.reasons == ("O3_SECOND_PREVIOUS_LOW",)
+    assert JM_15M_LONG_EXIT_V2 in second.intent.evidence_ids
+
+
+def test_jm_15m_v2_does_not_assume_unknown_episode_lot_history_or_gap():
+    v2 = replace(position(), rule_version=JM_15M_LONG_EXIT_V2)
+    for state, quantity, observed in (
+        (replace(v2, episode_evidence_id=None), 4, observe(1, ema21=D(98))),
+        (v2, 3, observe(1, "101", ema21=D(102))),
+        (replace(v2, reduced_once=True), 2, observe(1, "101", ema21=D(102))),
+        (v2, 4, observe(2, ema21=D(98))),
+        (v2, 4, observe(1, ema21=D(99))),
+        (v2, 4, observe(1, "101", ema21=D(102))),
+    ):
+        result = evaluate_exit(state, observed, quantity=quantity)
+        assert result.status == "WAIT_EVIDENCE"
+        assert result.intent is None and result.state.first_break_at is None
+
+
+def test_jm_15m_v2_keeps_unconfirmed_second_break_and_strict_completed_close():
+    v2 = replace(position(), rule_version=JM_15M_LONG_EXIT_V2)
+    equal = evaluate_exit(v2, observe(1, "100", ema21=D(100)), quantity=4)
+    assert equal.status == "NO_ACTION" and equal.intent is None
+    first = evaluate_exit(v2, observe(1, ema21=D(98)), quantity=4)
+    reduced = record_exit_fill(first.state, first.intent.intent_id, 1, observe(2).bar_end)
+    next_state = evaluate_exit(reduced, observe(2, "101", ema21=D(98)), quantity=3).state
+    too_soon = evaluate_exit(next_state, observe(3, ema21=D(98)), quantity=3)
+    assert too_soon.reasons == ("JM_15M_SUBSEQUENT_PREVIOUS_LOW_UNCONFIRMED",)
+    assert too_soon.intent is None
