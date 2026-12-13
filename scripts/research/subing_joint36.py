@@ -61,7 +61,7 @@ class _Joint:
             raise ValueError('JOINT36_PHYSICAL_ARCHIVE_OR_POLICY')
         self._initialize(prepared, data, rows, key, longs._signal_tape(prepared), OpeningDisciplineReplay(data=data), POLICY)
 
-    def _initialize(self, prepared, data, rows, key, signals, gate, policy):
+    def _initialize(self, prepared, data, rows, key, signals, gate, policy, *, long_factory=longs._ConfirmedReplay):
         self.key = key
         self.rows = {row['at']: row for row in rows}
         self.digest = payload_hash(rows)
@@ -73,8 +73,7 @@ class _Joint:
                        for at, row in self.rows.items())):
             raise ValueError('JOINT36_COMPLETED_SIGNAL_SCOPE')
         identity = f'{policy}:{key}:{self.digest}'
-        self.long = longs._ConfirmedReplay(prepared, {row['at']: row['action'] for row in rows},
-                                           self.signals, identity)
+        self.long = long_factory(prepared, {row['at']: row['action'] for row in rows}, self.signals, identity)
         self.short = shorts.ShortReplay(data, (), label=key, opening_range=gate.work)
         if (data[-1] != prepared[1] or self.short.minutes != self.long.minutes
                 or self.short.calendar != self.long.calendar or self.short.account.policy != self.long.account.policy):
@@ -214,7 +213,7 @@ def _report(run):
                            input_hash=SIGNAL_HASH, applied_hash=ALIGNED_HASH if run.key == 'aligned' else SIGNAL_HASH)
 
 
-def _account_report(run, *, policy, scope, input_hash, applied_hash):
+def _account_report(run, *, policy, scope, input_hash, applied_hash, entry_policy=None, long_policy=None):
     book = run.account
     commands = tuple(ledger.record(command) for command in book.tape)
     projection = ledger.projection(book)
@@ -265,9 +264,9 @@ def _account_report(run, *, policy, scope, input_hash, applied_hash):
     return _wire(dict(
         policy=policy, input_signal_sha256=input_hash, listing_archive_sha256=LISTING_ARCHIVE,
         applied_signal_sha256=applied_hash,
-        source_policies=dict(long=longs.POLICY+'_confirmed_recovery34', short=shorts.POLICY,
+        source_policies=dict(long=long_policy or longs.POLICY+'_confirmed_recovery34', short=shorts.POLICY,
                              execution=ledger.account.VERSION,
-                             entry=ENTRY_POLICIES[run.key]),
+                             entry=entry_policy or ENTRY_POLICIES[run.key]),
         key=run.key, scope=scope, market_sha256=run.market_identity,
         action_sha256=run.digest, run_id=book.run_id, study_only=True, independent_score=None,
         restart_reconciled=True, account=projection, journal_sha256=payload_hash(commands),
