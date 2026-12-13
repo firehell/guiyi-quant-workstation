@@ -19,12 +19,19 @@ def report():
                 calibration_only=['13'], intent=None)
 
 
-def independent(*, capture=False, render=None):
-    if capture and render is not None or render is not None and not previous.entries._digest(render):
-        raise ValueError('OWNER29_INVALID_OPERATION')
+def verified_first():
     source = previous.intake.read(follow.TRANSCRIPTS / (FIRST.transcript + '.txt'), FIRST.transcript)
     if source.decode().splitlines() != [f'苏冰 Original · 独立图 02 · 持仓 01 · {page.SEAL[:12]}', '[10:15] 继续持有']:
         raise ValueError('OWNER29_ANSWER')
+    return FIRST
+
+
+def independent(*, capture=False, render=None):
+    if capture and render is not None or render is not None and not previous.entries._digest(render):
+        raise ValueError('OWNER29_INVALID_OPERATION')
+    # Reproduce the second sealed question without consuming its later answer.
+    snapshot = None if capture or render is not None else (
+        previous.OPENING.digest, 'e0f29c1d5968fde41c0beb7c212d9d733e2265c2abe41b323a3541c04ce4643f')
     return follow._run(continuation_receipts=(previous.OPENING,),
-                       continuation_answers=((previous.OPENING.digest, (FIRST,)),),
-                       capture=capture, render=render)
+                       continuation_answers=((previous.OPENING.digest, (verified_first(),)),),
+                       capture=capture, render=render, snapshot=snapshot)

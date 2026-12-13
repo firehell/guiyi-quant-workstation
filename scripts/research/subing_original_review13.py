@@ -72,12 +72,13 @@ def build():
                    rule_title='七项规则 · 减仓、周期与盘尾纪律')
 
 
-def compose(*, batch, step, name, clock, seal, receipt, form, cross, fields, chart_title, rule_title):
+def compose(*, batch, step, name, clock, seal, receipt, form, cross, fields, chart_title, rule_title, extra=''):
     css = owner.review.TEMPLATE.split('<style>')[1].split('</style>')[0]
-    tag = sha256((receipt + form + cross + fields).encode()).hexdigest()[:12]
+    tag = sha256((receipt + form + cross + fields + extra).encode()).hexdigest()[:12]
     values = dict(BATCH=batch, STEP=step, NAME=name, CLOCK=clock, SEAL=seal[:12], BLIND=form, CROSS=cross,
                   FIELDS=fields, CHART_TITLE=chart_title, RULE_TITLE=rule_title, CSS=css, TAG=tag,
-                  COUNT=str((cross + fields).count('<article ')))
+                  COUNT=str((cross + fields + extra).count('<article ')))
+    values['EXTRA'] = f'<details><summary>04　近零判断 · 两张焦煤 15 分钟金叉图</summary>{extra}</details>' if extra else ''
     return re.sub(r'@([A-Z_]+)@', lambda m: values[m.group(1)], TEMPLATE).encode()
 
 
@@ -96,7 +97,7 @@ small{font-weight:bold}#first{border-top:5px solid #008675}select{max-width:100%
 <section id="main">
 <details><summary>02　@CHART_TITLE@</summary>
 <p>以下是已开放的历史校准图。请按每张图的管理周期判断，交点由紫圈标出。</p>@CROSS@</details>
-<details><summary>03　@RULE_TITLE@</summary><div class="grid">@FIELDS@</div></details></section>
+<details><summary>03　@RULE_TITLE@</summary><div class="grid">@FIELDS@</div></details>@EXTRA@</section>
 <section id="summary"><h2>回传内容</h2><p>下方仅列出已填项。草稿保留在本机浏览器。</p><textarea id="out" readonly rows="7" aria-label="回传预览"></textarea></section>
 <div id="export"><a href="#summary" id="count"></a><button disabled id="copy">复制本批</button><span id="msg"></span></div>
 <script>
