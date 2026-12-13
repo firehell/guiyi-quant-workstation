@@ -47,7 +47,7 @@ def frame_for(cross, a, b):
     ratio = volume / previous if previous > 0 else None
     relation = 'UNKNOWN' if ratio is None else 'HIGHER' if ratio > 1 else 'LOWER' if ratio < 1 else 'EQUAL'
     height, close = D(cross['height']), D(b['close'])
-    return CrossChartFacts(ChartScope('jm', '15m', side), contract, entry.AT(b['bar_end']), entry.AT(b['confirmed_at']),
+    return CrossChartFacts(ChartScope('jm', cross['frequency'], side), contract, entry.AT(b['bar_end']), entry.AT(b['confirmed_at']),
                            b['source'], a['source'], height, close, height/close, ratio, relation, close-D(b['ema']))
 
 
@@ -130,12 +130,19 @@ class Replay:
         self.daily, self.attempts, self.managed, self.switches = [], [], [], []
         self.peak, self.dd = self.book.policy.initial_cash, D(0)
 
+    def opening_cross(self, at):
+        return self.crosses[at]
+
     def attempt(self, minute, row, changed):
         key = row['contract']
         b, m = self.book, self.managers[key]
         bar = minute.execution.bar
         at, day, stamp, side = bar.bar_end, bar.trading_day, row['confirmed_at'], row['side']
-        a, candle = self.segments[key][0].pair('15m', at)
+        cross = self.opening_cross(at)
+        frequency = cross['frequency']
+        a, candle = self.segments[key][0].pair(frequency, at)
+        check((cross['physical_contract'],cross['direction'],cross['source'],entry.AT(cross['confirmed_at'])) ==
+              (key,side,candle['source'],stamp), 'ENTRY_CROSS')
         check(D(candle['close']) == bar.close and entry.DAY(candle['trading_day']) == day and
               stamp == at+p9.TICK and row['action'] == 'OPEN_'+side, 'SIGNAL_MARK')
         record = dict(contract=key, at=at, known_at=stamp, side=side, evidence=row['evidence'])
@@ -144,13 +151,13 @@ class Replay:
             record['status'] = 'SAME_CLOCK_CHANGE_OR_OCCUPIED'
             return
         source = payload_hash((entry.POLICY, row, bar.source_identity))
-        basis = p9.Basis(key, side, '15m', at, D(candle['ema']), source)
+        basis = p9.Basis(key, side, frequency, at, D(candle['ema']), source)
         plan = b.estimate(basis)
         if plan.status != 'P6_RISK_ESTIMATED':
             record['status'] = plan.status
             return
-        stop = TechnicalStop(key, '15m', side, plan.formula_price, at, stamp, source)
-        frame = frame_for(self.crosses[at], a, candle)
+        stop = TechnicalStop(key, frequency, side, plan.formula_price, at, stamp, source)
+        frame = frame_for(cross, a, candle)
         result = sizing.size(b, minute, frame, stop, method=sizing.METHODS[0], eligible=True, entry_evidence=source)
         record.update(sizing=result.reason, cost_per_lot=result.per_lot_risk, planned=plan.target_lots,
                       stop=plan.formula_price, budget=result.budget)
@@ -160,7 +167,7 @@ class Replay:
         halted = dict(b.risk.halted_products).get('jm')
         session = b._active_session(bar)
         if halted is not None and halted < day and stamp <= session.end and b._gate('jm') == p7.STREAK:
-            clock = recovery.Completion(key, '15m', at, stamp, session)
+            clock = recovery.Completion(key, frequency, at, stamp, session)
             b.apply(p7.ReviewOpportunity(recovery.Opportunity(key, day, at, stamp, source, True, clock)))
         if gate := b._gate('jm'):
             record['status'] = gate
@@ -175,7 +182,7 @@ class Replay:
             record['status'] = b.order_events[-1].reason
             return
         record['status'] = 'QUEUED'
-        m.queue(EntryIntent(request.decision_id, 'jm', key, side, stamp, '15m', at, day))
+        m.queue(EntryIntent(request.decision_id, 'jm', key, side, stamp, frequency, at, day))
 
     def sync_exit(self, key):
         pending = self.book.pending_exits.get(key)

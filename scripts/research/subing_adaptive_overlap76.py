@@ -175,19 +175,13 @@ def context_at(archive, at, known, day, indexes):
     return result
 
 
-def study(prepared=None):
-    protocol = (ROOT/'docs/research/subing-adaptive-overlap76.md').read_bytes().split('\n## 结果\n'.encode(), 1)[0]
-    require(sha256(protocol).hexdigest() == PLAN, 'PROTOCOL')
-    if prepared is None:
-        prepared = chain.h.prepare(market_only=True)
+def market_overlap(prepared,signals):
     execution, physical, _ = prepared
     expected = scope._coverage(prepared)
     require(payload_hash({k:p.identity for k,p in physical.items()}) == scope.PHYSICAL, 'PHYSICAL')
-    pins = [chain.PINS[chain.PROBE, ticks] for ticks in (1, 2)]
-    reports = [chain.read(chain.OUTPUT/'accounts', pin) for pin in pins]
     market = chain.grid.retry.Market(execution)
-    books = books_for(reports, market)
-    frozen = {(r['contract'], AT(r['at'])):r for r in reports[0]['signal_decisions']}
+    frozen = {(r['contract'], AT(r['at'])):r for r in signals}
+    require(len(frozen)==len(signals), 'UNIQUE_15M_SIGNALS')
     sessions = session_groups(execution)
     opening = defaultdict(list)
     for contract in physical:
@@ -224,20 +218,34 @@ def study(prepared=None):
             base30 = entry30(tape,rank30,right,opening[contract,day])
             base30.update(side=right['direction'], source=right['source'], first_box_break=at in breaks)
             extras = context_at(archive,at,known,day,indexes)
-            accounts = [requests_at(book, contract, left['direction'], at,
-                                    open_action=base15['action']=='OPEN_'+left['direction'], market=market)
-                        for book in books]
             rows.append({'contract':contract, 'at':at, 'confirmed_at':known, 'day':day,
                          'minutes_in_30m':width30, '15m':base15, '30m':base30, 'other_crosses':extras,
-                         'category':category(base15,base30,extras),
-                         'accounts':accounts})
+                         'category':category(base15,base30,extras)})
     require(seen15 == frozen.keys() and len(seen15) == 1379 and left30 == 725, 'WHOLE_SCOPE')
     rows.sort(key=lambda row:row['at'])
+    return rows, len(seen15), left30
+
+
+def study(prepared=None):
+    protocol = (ROOT/'docs/research/subing-adaptive-overlap76.md').read_bytes().split('\n## 结果\n'.encode(), 1)[0]
+    require(sha256(protocol).hexdigest() == PLAN, 'PROTOCOL')
+    if prepared is None:
+        prepared = chain.h.prepare(market_only=True)
+    execution = prepared[0]
+    pins = [chain.PINS[chain.PROBE, ticks] for ticks in (1, 2)]
+    reports = [chain.read(chain.OUTPUT/'accounts', pin) for pin in pins]
+    market = chain.grid.retry.Market(execution)
+    books = books_for(reports, market)
+    rows, count15, left30 = market_overlap(prepared,reports[0]['signal_decisions'])
+    for row in rows:
+        side = row['15m']['side']
+        row['accounts'] = [requests_at(book, row['contract'], side, row['at'],
+                           open_action=row['15m']['action']=='OPEN_'+side, market=market) for book in books]
     attach_account_state(rows, books)
     return _wire(dict(protocol=PLAN, market=scope.PHYSICAL, account_pins=pins, a26=answer.ANSWER26,
                       a27=answer.ANSWER27, answer_source=answer.RULE_SHA, rank59=short30.rank.POLICY,
                       evaluated_frequencies=['15m','30m'], observed_context=['60m','1d'], unobserved=['5m'],
-                      days=len(execution.rank1_by_day), crosses15=len(seen15), crosses30=left30,
+                      days=len(execution.rank1_by_day), crosses15=count15, crosses30=left30,
                       counts=Counter(r['category'] for r in rows), rows=rows))
 
 

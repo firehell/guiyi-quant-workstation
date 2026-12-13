@@ -165,7 +165,8 @@ def audited_report(run):
     r = base.audit(run)
     for a in r['attempts']:
         if 'stop' in a:
-            _, candle = run.segments[a['contract']][0].pair('15m',a['at'])
+            freq = run.opening_cross(a['at'])['frequency']
+            _, candle = run.segments[a['contract']][0].pair(freq,a['at'])
             check(a['stop']==D(candle['ema'])+(15 if a['side']=='SHORT' else -15), 'P6')
     book = run.book
     r.update(protocol=PLAN,arm=run.arm,mode=run.mode,scale=run.scale_hash,withheld=run.withheld,
