@@ -1,6 +1,6 @@
 """Adaptive shared-capital sizing and admission preflight, with no production side effects."""
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -214,6 +214,48 @@ def preflight(m15=None):
                 independent_score=None)
 
 
+def lc_market_order_evidence():
+    """Supplement only the 2023 LC2401 rank1 segment. Keep the old generic column untouched."""
+    from app.backtest_center import plus_costs
+
+    contract = 'LC2401'
+    catalog, shared, _, _ = coverage._source(ROOT, '2023')
+    product, = [r for r in catalog['products'] if r['product'] == 'lc']
+    period, = [r for r in product['frequencies']['30m'] if r['contract'] == contract]
+    segment, = [r for r in shared['minute_evidence']['lc'] if r['contract'] == contract and r['rank1']]
+    _, digest, version = plus_costs._reviewed_terms(contract, True)
+    bundle = coverage._checked(plus_costs.reviewed_cost_path(contract, minimum_order_size=True), digest)
+    order = bundle['evidence']['gfex_market_order_quantity']
+    daily = bundle['evidence']['gfex_daily_opening_limit']
+    if daily['physical_contract'] != contract or (period['selected_since'], period['selected_through']) != (
+            segment['since'], segment['through']):
+        raise ValueError('LC44_SCOPE')
+    result = {}
+    for row in bundle['rows']:
+        day = row['trading_date']
+        if not segment['since'] <= day <= segment['through']:
+            continue
+        if row['contract'] != contract or day in result:
+            raise ValueError('LC44_IDENTITY')
+        lower, _, upper = plus_costs._minimum_order_bounds(row, order, contract, date.fromisoformat(day))
+        facts = daily['trading_days'][day]
+        cap = facts['gross_daily_client_open_cap']
+        generic = row['max_order_quantity']
+        if (facts['maximum_market_lots'] != upper or facts['minimum_open_lots'] != lower
+                or (cap is None) != (day < daily['first_cap_trading_date'])
+                or (cap is not None and (type(cap) is not int or cap <= 0))
+                or (generic is not None and D(generic) < upper)):
+            raise ValueError('LC44_QUANTITY')
+        result[day] = dict(minimum_open=lower, maximum_per_market_order=upper,
+                           daily_opening_cap=cap, original_generic=generic)
+    supplement = [d for d, r in result.items() if r['original_generic'] is None]
+    if (payload_hash(list(result)) != period['trading_days_sha256']
+            or supplement != segment['order_upper_days_unproven']):
+        raise ValueError('LC44_CALENDAR')
+    return dict(source=digest, version=version, contract=contract, market_only=True,
+                supplemented_days=len(supplement), rows=result)
+
+
 def prior_volatility(rows, frame, source):
     """Compute the frozen 81-line ATR20 and preceding 60-value median for the known JM signal."""
     clock = tuple(datetime.fromisoformat(row['bar_end']) for row in rows)
@@ -289,9 +331,12 @@ if __name__ == '__main__':
     parser.add_argument('--jm-probe', action='store_true')
     parser.add_argument('--volatility-probe', action='store_true')
     parser.add_argument('--coverage-15m', type=Path)
+    parser.add_argument('--lc-market-bounds', action='store_true')
     options = parser.parse_args()
     m15 = json.loads(options.coverage_15m.read_bytes())['coverage_15m'] if options.coverage_15m else None
     result = preflight(m15)
+    if options.lc_market_bounds:
+        result['supplementary_market_bounds'] = lc_market_order_evidence()
     if options.jm_probe or options.volatility_probe:
         result['single_signal_sizing_probe'] = probe_jm(with_volatility=options.volatility_probe)
     print(json.dumps(_wire(result), ensure_ascii=False, sort_keys=True, indent=2))

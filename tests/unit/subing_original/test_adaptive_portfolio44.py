@@ -89,3 +89,17 @@ def test_atr_probe_preserves_strict_prior_window_and_exact_reference():
     rows[-1].update(close='10000', high='10001')
     assert portfolio.prior_volatility(rows, frame, 'm15_source') == first
     assert portfolio.prior_volatility(rows[1:], frame, 'm15_source') is None
+
+
+def test_lc2401_approved_market_order_supplement_keeps_daily_limits_distinct():
+    from scripts.research import subing_adaptive_portfolio44 as portfolio
+
+    evidence = portfolio.lc_market_order_evidence()
+    assert evidence['supplemented_days'] == 86 and evidence['market_only']
+    rows = evidence['rows']
+    assert len(rows) == 94 and list(rows)[-1] == '2023-12-07'
+    assert {(r['minimum_open'],r['maximum_per_market_order']) for r in rows.values()} == {(1,1000)}
+    assert rows['2023-11-27']['original_generic'] is None and rows['2023-11-27']['daily_opening_cap'] is None
+    assert rows['2023-11-28']['daily_opening_cap'] == 10000
+    assert rows['2023-12-06']['daily_opening_cap'] == 2000
+    assert portfolio.payload_hash(evidence) == '8e2f7e78b1f984e332fefd662d14ac962f6fb7dd40ecd5786330b26bd150d43d'
