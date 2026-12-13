@@ -256,7 +256,10 @@ class ManagementReplay:
         if cross is not None:
             state = replace(state, holding_progress=replace(state.holding_progress, qualified_run=0))
         if suppress_handover:
-            state = replace(state, holding_progress=replace(state.holding_progress, handover_blocked=True))
+            # A blocked run cannot increment, but a prior count >= 6 would still
+            # transfer. Mask it for this projection only. completed() keeps the real run.
+            state = replace(state, holding_progress=replace(state.holding_progress,
+                                                           qualified_run=0, handover_blocked=True))
         step = original_long.advance_jm_research(state, frame, **options).decision
         if cross is None or step.handover is not None and step.handover.status == 'HANDOVER':
             return step
@@ -522,14 +525,17 @@ class PhysicalEvidence:
         item = universe.load_segment(path)
         _require(item['window'] == relative.parts[0] and item['product'] == relative.parts[1],
                  'SEGMENT_PATH_IDENTITY')
-        self.identity = receipt['sha256']
+        self._index(item, receipt['sha256'], receipt['coverage'])
+
+    def _index(self, item, identity, coverage):
+        self.identity = identity
         self.item = item
         self.product, self.contract = item['product'], item['physical_contract']
         self.data, self.ends, self.missing = {}, {}, {}
         for frequency in FREQUENCIES:
             stream = item['frequencies'][frequency]
-            if receipt['coverage'][frequency]['owned_status'] != 'VERIFIED':
-                self.missing[frequency] = receipt['coverage'][frequency]
+            if coverage[frequency]['owned_status'] != 'VERIFIED':
+                self.missing[frequency] = coverage[frequency]
                 continue
             source = stream['bars']
             ends = [AT(row['bar_end']) for row in source]

@@ -158,7 +158,8 @@ def test_long_handover_binds_straddling_predecessor_before_ema_clear():
     assert clear.quantity == 4 and management.rules.B19 in clear.reasons
 
 
-def test_opt_in_p9_handover_keeps_the_old_manager_until_new_positive_evidence():
+@pytest.mark.parametrize('delays', [0, 1, 3])
+def test_opt_in_p9_handover_keeps_the_old_manager_until_new_positive_evidence(delays):
     from guiyi_quant.subing_original.holding import HoldingObservation
 
     session = _session(DAY, START, START+180*ONE)
@@ -178,7 +179,17 @@ def test_opt_in_p9_handover_keeps_the_old_manager_until_new_positive_evidence():
     assert result['status'] == 'WAIT_EVIDENCE' and result['reasons'] == ('P9_HANDOVER_NONPOSITIVE_FLOATING',)
     assert result['handover'] is None and engine.state.period.active_frequency == '15m'
     assert engine.state.exit_state.last_bar_end == current.end and engine.state.holding_progress.qualified_run == 6
+    for offset in range(delays):
+        following = _bar(current.end+15*ONE, '106', ema='100', low='100')
+        result = engine.completed(current, following, gross_floating=D(0))
+        assert result['handover'] is None and result['exit'] is None
+        assert engine.state.period.active_frequency == '15m'
+        assert engine.state.holding_progress.qualified_run == 7 + offset
+        assert engine.state.exit_state.last_bar_end == following.end
+        current = following
     following = _bar(current.end+15*ONE, '106', ema='100', low='100')
+    prior = max(t for t in engine.endpoints['30m'] if t < following.end)
+    target = HoldingObservation('jm', CONTRACT, '30m', prior, prior+TICK, True)
     result = engine.completed(current, following, gross_floating=D(300), upper=target)
     assert result['handover'].active_frequency == '30m'
     assert result['handover'].active_since == following.known_at

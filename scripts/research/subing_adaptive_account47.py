@@ -70,9 +70,15 @@ def costed(minutes, factor):
 
 
 class Replay:
+    def _inputs(self, window):
+        return ARCHIVES[window]
+
+    def _physical(self, window, path):
+        return management.PhysicalEvidence(entry.universe.OUTPUT / window / 'jm' / path / 'receipt.json')
+
     def __init__(self, segment, execution, profile, lane, *, require_p9_handover=False):
         window = segment['window']
-        terms, archives = ARCHIVES[window]
+        self.archives = terms, archives = self._inputs(window)
         check(execution.sources['snapshot'] == terms and lane in LANES, 'SCOPE')
         factor, ticks = costs.PROFILES[profile]
         self.lane, self.profile, self.window = lane, profile, window
@@ -80,7 +86,7 @@ class Replay:
         self.settlements = execution.settlement
         self.segments, self.managers, self.rows, self.crosses = {}, {}, {}, {}
         for path, identity in archives.items():
-            physical = management.PhysicalEvidence(entry.universe.OUTPUT / window / 'jm' / path / 'receipt.json')
+            physical = self._physical(window, path)
             key = physical.contract
             check(physical.identity == identity and key not in self.segments and
                   sha256(entry.universe._bytes(physical.item)).hexdigest() == identity, 'HELD_TAPE')
@@ -337,8 +343,8 @@ def audit(run):
     check(count == len(fills) and balance == b.cash and len(completed) == len(b.closed_rounds)
           and all(tuple(r['legs']) == c.fill_ids and r['net'] == c.gross-c.fees
                   for r, c in zip(completed, b.closed_rounds, strict=True)), 'ROUND_RECONCILIATION')
-    report = dict(version=run.policy, run_id=b.run_id, window=run.window, terms=ARCHIVES[run.window][0],
-                factors=ARCHIVES[run.window][1], signals=run.signal_hash, switches=run.switches,
+    report = dict(version=run.policy, run_id=b.run_id, window=run.window, terms=run.archives[0],
+                factors=run.archives[1], signals=run.signal_hash, switches=run.switches,
                 lane=run.lane, costs=run.profile, minute_count=seen, fees=sum(x.fee for x in b.fills),
                 gross=sum(x.gross for x in b.fills), settled_net=run.daily[-1]['equity']-b.policy.initial_cash,
                 minute_drawdown=run.dd, closed=completed, pending_orders=len(b.pending_opens)+len(b.pending_exits),
