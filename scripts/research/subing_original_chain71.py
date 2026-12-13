@@ -84,6 +84,10 @@ class Chain(base.Replay):
     _physical = h.c.Replay._physical
     runs = RUNS
     probes = {PROBE:h.rank.POLICY}
+    # Forward Original routes are separate from candidate-only installers.
+    original_routes = {}
+    origin = original.SEALED
+    market_window = '2023_2026Q1_JM15'
     directory = OUTPUT
     protocol = PLAN
     version = VERSION
@@ -92,18 +96,20 @@ class Chain(base.Replay):
         return self.by_contract[physical.contract]
 
     def __init__(self, prepared, arm, ticks, bundle):
-        require((arm,ticks) in self.runs and (arm==STRICT or arm in self.probes), 'GROUP')
+        routes = self.probes | self.original_routes
+        require((arm,ticks) in self.runs and (arm==STRICT or arm in routes)
+                and STRICT not in routes and not self.probes.keys() & self.original_routes.keys(), 'GROUP')
         ex, self.physical, _ = prepared
         self.source = ex.sources['snapshot']
         rows, self.scale_hash, self.proof = bundle
         frozen = read(self.directory/'signals', self.proof)
-        require(frozen == dict(protocol=self.protocol,arm=arm,original=original.SEALED,
-                geometry=self.probes.get(arm),scale=self.scale_hash,
+        require(frozen == dict(protocol=self.protocol,arm=arm,original=self.origin,
+                geometry=routes.get(arm),scale=self.scale_hash,
                 rows=wire(list(rows.values()))) and (arm==STRICT)==(self.scale_hash is None), 'SEAL')
         self.by_contract = {k:[] for k in self.physical}
         for row in rows.values():
             self.by_contract[row['contract']].append(row)
-        super().__init__(dict(window='2023_2026Q1_JM15'), ex, 'base', 'timed', require_p9_handover=True)
+        super().__init__(dict(window=self.market_window), ex, 'base', 'timed', require_p9_handover=True)
         require(list(self.rows.items())==list(rows.items()) and not self.book.tape and not self.attempts, 'ORDER')
         self.managers = {k:management.ManagementReplay('jm', k, m.sessions, require_p9_handover=True)
                          for k,m in self.managers.items()}
@@ -116,8 +122,15 @@ class Chain(base.Replay):
         self.book = type(b)(uid, replace(b.policy, slippage_ticks=ticks), calendar=b.calendar)
 
     def attempt(self, minute, row, changed):
-        require(self.arm!=STRICT and self.arm in self.probes, 'STRICT_ORDER')
+        require(self.arm!=STRICT, 'STRICT_ORDER')
+        if self.arm in self.original_routes:
+            require(self.confirm_original(minute, row) is True, 'ORIGINAL_QUALIFICATION')
+        else:
+            require(self.arm in self.probes, 'STRICT_ORDER')
         return super().attempt(minute, row, changed)
+
+    def confirm_original(self, minute, row):
+        return False
 
 
 def build(prepared, arm, ticks, bundle):

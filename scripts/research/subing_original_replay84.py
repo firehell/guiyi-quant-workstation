@@ -82,7 +82,7 @@ class Replay(chain.Chain):
         original = self.book
         self.book = type(original)(digest((original.run_id,self.policy)),original.policy,calendar=original.calendar)
 
-    def attempt(self,minute,row,changed):
+    def _preflight(self,minute,row,changed):
         b = self.book
         key,at,known = row['contract'],row['at'],row['confirmed_at']
         tape = self.segments[key][0]
@@ -90,14 +90,22 @@ class Replay(chain.Chain):
         bar = minute.execution.bar
         source = digest((chain.base.entry.POLICY,row,bar.source_identity))
         occupied = bool(changed or b.positions or b.pending_opens or b.pending_exits)
-        sized = False
+        plan = None
         if not occupied:
             _,current = tape.pair('15m',at)
             basis = chain.base.p9.Basis(key,row['side'],'15m',at,D(current['ema']),source)
-            sized = b.estimate(basis).status=='P6_RISK_ESTIMATED'
+            plan = b.estimate(basis)
         review = discipline.review_opening(tape,cross,self.managers[key].days[bar.trading_day],
                 b.risk,b._frame(known),technical_action=row['action'],qualification_source=source,
-                sized=sized,same_clock_change=bool(changed))
+                sized=plan is not None and plan.status=='P6_RISK_ESTIMATED',same_clock_change=bool(changed))
+        return source,plan,review
+
+    def attempt(self,minute,row,changed):
+        source,_,review = self._preflight(minute,row,changed)
+        self._reviewed_attempt(minute,row,changed,source,review)
+
+    def _reviewed_attempt(self,minute,row,changed,source,review):
+        b, key, at = self.book, row['contract'], row['at']
         check(review['verdict'] in ('OCCUPIED_OR_SAME_CLOCK','P7_SAME_TRADING_DAY',
             'P7_PAUSE_CURRENT_COMPLETION_REQUIRED','RECHECK_ORDER_PRECONDITIONS',
             'P7_REVIEW_RECOVERY_OPPORTUNITY'),'PREFLIGHT_'+review['verdict'])
