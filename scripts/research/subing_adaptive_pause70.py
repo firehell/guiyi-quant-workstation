@@ -230,7 +230,7 @@ def audit(report, market, *, opening_check=None, coords=None):
                                 projection['opening_plans'],ledger)
                 fact['receipt'] = proof
                 actual.append(fact)
-                state = s57.Streak(touched=True)
+                state = state.recovered(report)
             rows.append(fact)
         else:
             check(not predicted,'NOT_HALTED')

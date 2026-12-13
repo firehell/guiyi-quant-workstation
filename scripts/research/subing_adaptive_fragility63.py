@@ -98,7 +98,7 @@ def recognize_risk(report, rounds):
             model = new
         elif event['allowed']:
             check(model.qualifies_day(date.fromisoformat(event['evidence']['day'])),'P7_RECOVERY_DAY')
-            model = streak.Streak(touched=True)
+            model = model.recovered(report)
         track.append((at,model))
     check(report['projections']['counters']==([['jm',len(model.losses)]] if model.touched else []) and
           report['projections']['halted_products']==([['jm',str(model.halted)]] if model.halted else []),'P7_TERMINAL')

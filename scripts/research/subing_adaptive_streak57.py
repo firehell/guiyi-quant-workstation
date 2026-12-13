@@ -22,6 +22,7 @@ ZERO, CAPITAL = D(0), D(1_000_000)
 PLAN = 'f84642e07275fa09bd5b889dc100a755437b5a7aa6a2b674c14df803397c848b'
 SOURCE = '212cd7ca537afd5a74a10f9118878b61334d280c8b5c68b20270438988d44fb4'
 LAST = date(2026, 3, 31)
+ROLLING_RECOVERY = 'research_jm73_rolling_last_two_settled_losses_v1'
 
 
 def check(ok, reason):
@@ -206,6 +207,13 @@ class Streak:
 
     def qualifies_day(self, day):
         return self.halted is not None and self.halted < day
+
+    def recovered(self, report):
+        """Validate the explicit research alternative without changing legacy reset semantics."""
+        check(self.halted is not None and len(self.losses)==3,'NOT_SUSPENDED')
+        model = report.get('research_recovery')
+        check(model is None or model==ROLLING_RECOVERY,'RECOVERY_PROFILE')
+        return Streak(self.losses[-2:] if model else (),touched=True)
 
 
 def commands(account):
