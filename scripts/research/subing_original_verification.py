@@ -724,10 +724,56 @@ def owner22_checks():
                 prior_requests=joint['old_requests'], additional_accepted_items=['R6'])
 
 
+def independent_short23_checks():
+    from scripts.research import subing_original_entry23 as entry
+    from scripts.research import subing_original_holding23 as holding
+    from scripts.research import subing_original_protection23 as protection
+    from scripts.research import subing_original_review10 as review10
+    from scripts.research import subing_original_risk23 as risk
+
+    identity, paper = review10.run()
+    empty = review10._evaluate(paper)
+    if (identity['seal'] != '5926b413df313632b2c8e2cba939dcbb63f14fe942b9f30486b2d395151fbde7'
+            or identity['receipt'] != '419117047243480372649a66bbb171220cc08f06e319c4deb080ea734d5d959a'
+            or empty['cell_status_counts'] != {'PENDING': 18} or 'prediction' in json.dumps(empty)):
+        raise ValueError('SHORT23_PUBLICATION')
+    replay = entry.replay()
+    if (len(replay['cases']) != 14 or replay['independent_score'] is not None or replay['intent'] is not None
+            or replay['model_sha256'] != '667c1fa7da54c18b21be058e8b8e3ca573492fe0807e5e172fe43c769785a33b'
+            or replay['counts']['strict_actual_abstain'] != 8 or replay['counts']['research_actual_abstain'] != 8):
+        raise ValueError('SHORT23_LEAVE_DAY_OUT')
+    paths = holding.replay()
+    if (paths['box_status_counts'] != {'POSITION_CLEARED_BEFORE_TARGET': 4}
+            or paths['bottom_status_counts'] != {'POSITION_CLEARED_BEFORE_TARGET': 2}
+            or paths['autonomous_entries'] or paths['independent_score'] is not None
+            or set(paths['handover']) != {'15m', '30m'}
+            or any(item['owner_approved'] for item in paths['handover'].values())):
+        raise ValueError('SHORT23_PRIOR_PROTECTION')
+    ledger = risk.replay()
+    days = ledger['daily'].values()
+    if (len(ledger['products']) != 15 or sum(day['clocks'] for day in days) != 1110
+            or sum(day['minute_rows'] for day in days) != 9810 or ledger['original_fills'] != 3
+            or ledger['p7_fills'] != 3 or ledger['natural_p7_daily_or_product_halt']
+            or ledger['restart_commands'] != [16, 47, 348] or ledger['independent_score'] is not None):
+        raise ValueError('SHORT23_SHARED_JOURNAL')
+    cases = paths['box_cases'] + paths['bottom_cases']
+    origins = {(item['path']['plan']['frequency'], item['path']['plan']['entry_at']) for item in cases}
+    probe = protection.replay()
+    if (len(origins) != 4 or len(probe['groups']) != 7 or probe['autonomous_entries']
+            or probe['independent_score'] is not None or any(
+                row['fills'] or row['events'][-1]['reason'] != 'RESEARCH_PLANNED_RISK_LIMIT'
+                or len(row['p6_only']['fills']) != 1 or row['p6_only']['fills'][0]['quantity'] != 4
+                for row in probe['groups'])):
+        raise ValueError('SHORT23_P6_GIVEN_SCENARIOS')
+    return dict(held_out_charts=len(replay['cases']), new_questions=identity['count'],
+                already_flat_scenarios=len(cases), distinct_origins=len(origins), given_p6_probes=len(probe['groups']),
+                verified_restarts=ledger['restart_commands'], independent_score=None, additional_accepted_items=[])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 23)}
+    options = {f'--batch{n:02d}': n for n in range(8, 24)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch22 or no arguments')
+        raise SystemExit('expected --batch08 through --batch23 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -810,4 +856,11 @@ if __name__ == '__main__':
         if reviewed['pending'] != [item for item in previous if item not in owner['additional_accepted_items']]:
             raise ValueError('OWNER22_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, owner22=owner)
+    if batch >= 23:
+        historical = independent_short23_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-23.md').read_text())
+        if reviewed != result['reviewed'] or historical['additional_accepted_items']:
+            raise ValueError('SHORT23_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, historical23=historical)
     print(json.dumps(result, ensure_ascii=False, indent=2))

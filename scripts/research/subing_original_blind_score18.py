@@ -149,8 +149,15 @@ def _validate_clock(paper, lock_prefix, received_at, rows):
         raise ValueError('BLIND_SCORE_ANSWER_ORDER')
 
 
-def _answers(paper_id, rows):
-    keys = tuple(N_FIELDS) if paper_id == '04' else K_IDS
+def _answers(paper_id, rows, *, count=0):
+    if paper_id == '10':
+        if not 1 <= count <= 9:
+            raise ValueError('BLIND_SCORE_PAPER_SCOPE')
+        keys = tuple(f'U{i:02d}' for i in range(1, count + 1))
+    elif paper_id in ('04', '05'):
+        keys = tuple(N_FIELDS) if paper_id == '04' else K_IDS
+    else:
+        raise ValueError('BLIND_SCORE_PAPER_SCOPE')
     submitted = {}
     for row in rows:
         if not isinstance(row, Mapping):
@@ -158,7 +165,7 @@ def _answers(paper_id, rows):
         item = row.get('id')
         fields = (('choice',) if paper_id == '04' else DIMENSIONS)
         if (not isinstance(item, str) or item not in keys or item in submitted
-                or paper_id == '05' and item != keys[len(submitted)]
+                or paper_id != '04' and item != keys[len(submitted)]
                 or row.keys() - {'id', 'seen', 'skipped', *fields}
                 or any(type(row.get(flag, False)) is not bool for flag in ('seen', 'skipped'))
                 or row.get('skipped') and any(row.get(field) not in ('', None) for field in fields)):
@@ -180,9 +187,9 @@ def _human(raw, allowed):
 
 
 def _score(paper_id, paper, rows, lock_prefix, received_at):
-    submitted, keys = _answers(paper_id, rows)
+    submitted, keys = _answers(paper_id, rows, count=len(paper.predictions))
     _validate_clock(paper, lock_prefix, received_at, submitted)
-    columns = COLUMNS04 if paper_id == '04' else COLUMNS05
+    columns = {'04': COLUMNS04, '05': COLUMNS05, '10': ('strict', 'research')}[paper_id]
     if tuple(paper.predictions) != keys:
         raise ValueError('BLIND_SCORE_PAPER_SCOPE')
     totals = {column: {field: dict(eligible=0, agree=0, disagree=0, abstain=0) for field in DIMENSIONS}
