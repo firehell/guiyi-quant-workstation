@@ -323,7 +323,9 @@ def audit(run):
             count += 1
             sign = 1 if leg.side == 'LONG' else -1
             buy = (leg.action == 'OPEN') == (sign == 1)
-            quote = bar.close + (1 if buy else -1) * f.tick_size * b.policy.slippage_ticks
+            ticks = (b.policy.slippage_ticks if leg.action == 'OPEN'
+                     else getattr(b.policy, 'exit_ticks', b.policy.slippage_ticks))
+            quote = bar.close + (1 if buy else -1) * f.tick_size * ticks
             check(leg.contract == key and leg.bar_source == bar.source_identity and leg.execution_source == f.source_id
                   and leg.fee_source == f.fees.source_id and leg.trading_day == bar.trading_day
                   and leg.fill_at == at > max(events[leg.decision_id], minute.facts_known_at)

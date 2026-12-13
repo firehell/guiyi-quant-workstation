@@ -1,5 +1,5 @@
 """Independently audit the JM opening-box reentry controls and their native books."""
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from dataclasses import asdict
 from decimal import Decimal as D
@@ -163,6 +163,19 @@ def candidate_audit(control, targets, candidate, arm, policy):
 def restore_native(report, execution, ticks):
     """Replay frozen offsets into the original P9 account, without regeneration of signals."""
     native = chain.base.p9.Account(report['run_id'],ResearchPolicy(('jm',),slippage_ticks=ticks),calendar=execution.calendar)
+    return restore_account(report,execution,native,expected_ticks=(ticks,ticks))
+
+
+def restore_account(report, execution, native, *, expected_ticks=None):
+    """Read journal records into a fresh research account with its exact execution policy."""
+    require(native.run_id==report['run_id'] and not native.tape,'FRESH_ACCOUNT')
+    policy = native.policy
+    entry = report.get('entry_ticks',report.get('slippage_ticks'))
+    declared = (entry,report.get('exit_ticks',entry)) if entry is not None else expected_ticks
+    actual = policy.slippage_ticks,getattr(policy,'exit_ticks',policy.slippage_ticks)
+    require(declared==actual and (expected_ticks is None or expected_ticks==actual) and
+            report.get('slippage_ticks',entry)==entry and
+            D(report.get('fee_factor',1))==policy.fee_factor==1,'RESTORE_COST')
     journal = chain.base.journal
     records = iter(report['ledger_commands'])
     command = next(records,None)
@@ -179,8 +192,21 @@ def restore_native(report, execution, ticks):
             journal.projection(native)==report['projections'] and
             _wire([asdict(x) for x in native.fills])==report['fills'] and
             _wire([asdict(x) for x in native.order_events])==report['order_events'],'RESTORED_ACCOUNT')
+    last = next(m.execution for m in reversed(execution.minutes) if m.active_rank1)
+    bar = last.bar
+    close = report['daily'][-1]
+    settlement = execution.settlement[bar.trading_day]
+    require(set(native.positions)<={bar.physical_contract} and D(close['settlement'])==settlement and
+            close['day']==str(bar.trading_day) and AT(close['at'])==bar.bar_end,'RESTORE_MARK')
+    quantity = sum(p.quantity for p in native.positions.values())
+    pending = len(native.pending_opens)+len(native.pending_exits)
+    equity = native.cash+sum(chain.base.current_gross(p,settlement,last.facts.multiplier)
+                             for p in native.positions.values())
+    require(native.cash==D(close['cash']) and D(close['equity'])==equity and
+            quantity==close['open_quantity']==report['ending_lots'] and pending==report['pending_orders'],
+            'RESTORE_TERMINAL')
     return dict(minutes=cursor,commands=len(report['ledger_commands']),fills=len(native.fills),
-                equity=D(report['daily'][-1]['equity']),quantity=report['ending_lots'],pending=report['pending_orders'])
+                equity=equity,quantity=quantity,pending=pending)
 
 
 def book_for(report, prepared, ticks, market, risk_market):
