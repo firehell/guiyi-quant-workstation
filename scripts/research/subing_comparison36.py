@@ -14,6 +14,10 @@ AUDIT = 'd7ca0c23334900f21056abbc8d67c5e31e71117b80a944a0d065cfcd9709daf7'
 
 
 def attribute(run):
+    return _attribute_closed(run, 71)
+
+
+def _attribute_closed(run, expected_signals):
     totals = run['summary']
     if any(totals[k] for k in ('terminal_quantity', 'terminal_pending_open', 'terminal_pending_exit')):
         raise ValueError('COMPARISON36_NOT_FLAT')
@@ -37,7 +41,7 @@ def attribute(run):
         if key in rows:
             raise ValueError('COMPARISON36_DUPLICATE')
         rows[key] = dict(action=c['action'], outcome=state, net=amount)
-    if (rounds or len(rows) != 71 or sum(r['net'] for r in rows.values()) != D(totals['final_equity_change'])
+    if (rounds or len(rows) != expected_signals or sum(r['net'] for r in rows.values()) != D(totals['final_equity_change'])
             or sum(r['outcome'] == 'FILLED' for r in rows.values()) != len(run['rounds'])):
         raise ValueError('COMPARISON36_INCOMPLETE')
     return rows

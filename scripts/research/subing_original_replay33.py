@@ -19,6 +19,13 @@ ledger = discipline.ledger
 
 
 def _signal_tape(prepared):
+    signals = _physical_crosses(prepared)
+    if len(signals) != 71 or len(prepared[-1]) != 35:
+        raise ValueError('REPLAY33_OPENED_SIGNAL_TAPE')
+    return signals
+
+
+def _physical_crosses(prepared):
     _, _, _, market, _, verified, _, original = prepared
     signals = {}
     for at, periods in sorted(market.items()):
@@ -28,8 +35,7 @@ def _signal_tape(prepared):
         cross = cross_point((previous['dif'], previous['dea']), current['dif'], current['dea'])
         if cross.cross in ('GOLDEN', 'DEATH'):
             signals[at] = cross.cross
-    if (len(signals) != 71 or len(original) != 35
-            or {at for at, side in signals.items() if side == 'GOLDEN'} != set(original)):
+    if {at for at, side in signals.items() if side == 'GOLDEN'} != set(original):
         raise ValueError('REPLAY33_OPENED_SIGNAL_TAPE')
     return signals
 

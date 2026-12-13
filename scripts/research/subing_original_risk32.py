@@ -46,8 +46,11 @@ class OpeningDisciplineReplay:
         raw = intraday.prior.DEST.read_bytes()
         if sha256(raw).hexdigest() != intraday.prior.IDENTITY:
             raise ValueError("RISK32_TURNOVER_SOURCE_DRIFT")
+        self._load_turnover(json.loads(raw))
+
+    def _load_turnover(self, sources):
         self.vwap = {}
-        for day, source in zip(self.work.openings, json.loads(raw), strict=True):
+        for day, source in zip(self.work.openings, sources, strict=True):
             opening = self.work.openings[day]
             limits = opening.expected_15m
             totals, points, previous = turnover.Turnover(), [], None

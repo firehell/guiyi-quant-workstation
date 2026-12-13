@@ -28,7 +28,11 @@ def _clock(value):
 
 
 def _witnesses(market):
-    tape, clocks, _, frames, sources = archived_market._archive()
+    return _physical_witnesses(market, archived_market._archive())
+
+
+def _physical_witnesses(market, archive):
+    tape, clocks, _, frames, sources = archive
     if market["source"] != sources or len(market["minutes"]) != len(tape):
         raise ValueError("AUDIT36_MARKET_SCOPE")
     minutes = {}
@@ -185,6 +189,10 @@ def _rejections(events, request_sides, minutes, tick):
 def reconcile(run, market):
     """Reprice every leg and rebuild positions, realized rounds and daily risk from the verified tape."""
     witness, clocks, frame = _witnesses(market)
+    return _reconcile(run, market, witness, clocks, frame)
+
+
+def _reconcile(run, market, witness, clocks, frame):
     projection, summary = run["account"], run["summary"]
     account = projection["account"]
     valuations = account["valuation_days"]

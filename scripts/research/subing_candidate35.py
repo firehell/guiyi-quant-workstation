@@ -15,11 +15,15 @@ def signals():
     archive = warm.prior.study._checked(warm.OUTPUT / (warm.ARCHIVE + '.json'), warm.ARCHIVE)
     # Exclude even the warmed document's development section before calculating signals.
     bars = [b for b in archive['bars'] if b['trading_day'] <= candidate.center.END.isoformat()]
+    market = candidate.original.risk.OpeningDisciplineReplay()
+    return _signal_rows(bars, market, candidate.original.prior._inputs(market.work))
+
+
+def _signal_rows(bars, market, frames):
     points = tuple(warm.entry._crosses(bars, 'JM2605', warm.ARCHIVE))
     ends = [point.market.bar_end for point in points]
-    market = candidate.original.risk.OpeningDisciplineReplay()
     rows = []
-    for facts, adjacent in candidate.original.prior._inputs(market.work):
+    for facts, adjacent in frames:
         m = facts.market
         prefix = warm.prefix_for(facts, points, ends)
         evidence, finding = candidate.evaluate_background_prefix(facts, prefix, as_of=m.confirmed_at, adjacent=adjacent)

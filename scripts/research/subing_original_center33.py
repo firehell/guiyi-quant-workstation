@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / 'output/subing-original-evidence-33'
@@ -69,7 +70,7 @@ def capture_reference():
     return store(dict(reference_run=REFERENCE, result_digest=RESULT, source=hashes, days=days))
 
 
-def _native():
+def _native(*, previous=date(2025, 12, 4), since=START, through=END):
     from app.backtest_center.plus_inputs import NativeConfig, preflight
     from app.backtest_center.plus_bundle_access import bundle_access
     from app.backtest_center.plus_costs import DatedCosts, reviewed_cost_path
@@ -77,12 +78,12 @@ def _native():
     from app.backtest_center.plus_reconcile import candidate_quote, trade_amounts
 
     # Only read the input slice and settlement terms. No strategy is submitted to the native engine.
-    config = NativeConfig(CONTRACT, date(2025, 12, 4), START, END, D(1000000), D(1), 1, 'research',
+    config = NativeConfig(CONTRACT, previous, since, through, D(1000000), D(1), 1, 'research',
                           signal_frequency='15m', strategy_id='subing_original_input_check_only')
     bundle = Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE'])
     with bundle_access(bundle):
         packet = preflight(config, bundle)
-        dates = sorted(d for d in packet.days if START <= d <= END)
+        dates = sorted(d for d in packet.days if since <= d <= through)
         costs = DatedCosts.load(reviewed_cost_path(CONTRACT), CONTRACT, dates, signal_frequency='15m',
                                 verified_sessions=packet.sessions)
         spec = registered_product('jm')
@@ -114,6 +115,10 @@ def _native():
 
 
 def capture_native():
+    return store(_read_native())
+
+
+def _read_native(*, development37=False):
     from app.api.workstation_settings import PROFILE, profile
     from app.runtime_handover import runtime_directory
 
@@ -121,11 +126,14 @@ def capture_native():
     paths = [ROOT, ROOT / 'services/quant-api', ROOT / 'packages/quant-core']
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, paths)), PYTHONDONTWRITEBYTECODE='1',
                GUIYI_BACKTEST_PLUS_BUNDLE=values['GUIYI_BACKTEST_PLUS_BUNDLE'])
-    proc = subprocess.run([values['GUIYI_BACKTEST_PLUS_PYTHON'], '-B', str(Path(__file__).resolve())],
+    args = [values['GUIYI_BACKTEST_PLUS_PYTHON'], '-B', str(Path(__file__).resolve())]
+    if development37:
+        args.append('--development37')
+    proc = subprocess.run(args,
                           cwd=ROOT, env=env, capture_output=True, check=False, timeout=180)
     if proc.returncode:
         raise ValueError('CENTER33_PLUS_READER:' + proc.stdout.decode().strip()[:100])
-    return store(json.loads(proc.stdout))
+    return json.loads(proc.stdout)
 
 
 REFERENCE_SHA = '456ca93045a894b1a2e91e8d85339636aa516e769724fa5847d95fb038313ef8'
@@ -158,6 +166,10 @@ def checked_market():
             seen.add(at)
     if seen != set(frames['15m']) or len(seen) != 981:
         raise ValueError('CENTER33_MISSING_INTERVAL')
+    return _verify_minutes(native, tape, sources)
+
+
+def _verify_minutes(native, tape, sources):
     minutes = {}
     for minute, row in zip(tape, native['prices'], strict=True):
         at, day = datetime.fromisoformat(row[0]), row[1]
@@ -269,7 +281,13 @@ def reconcile(run, market):
 if __name__ == '__main__':
     from app.backtest_center.errors import BacktestError
     try:
-        print(json.dumps(_native(), allow_nan=False))
+        if sys.argv[1:] == ['--development37']:
+            snapshot = _native(previous=END, since=date(2026, 2, 6), through=date(2026, 3, 16))
+        elif not sys.argv[1:]:
+            snapshot = _native()
+        else:
+            raise ValueError('CENTER33_UNKNOWN_SCOPE')
+        print(json.dumps(snapshot, allow_nan=False))
     except Exception as exc:
         print(exc.code if isinstance(exc, BacktestError) else type(exc).__name__)
         raise SystemExit(1) from None

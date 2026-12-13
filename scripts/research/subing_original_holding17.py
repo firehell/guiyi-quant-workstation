@@ -33,6 +33,10 @@ REPORT = OUT / "report-v3.json"
 
 def _archive():
     _, raw, since, through, hashes, tape, days = data("training")
+    return _physical_archive(raw, since, through, hashes, tape, days)
+
+
+def _physical_archive(raw, since, through, hashes, tape, days):
     minutes = tuple(c.blind.recorded_minute(record) for record in tape)
     windows = {date.fromisoformat(day["day"]): tuple(c.SessionWindow(datetime.fromisoformat(window["start"]),
                datetime.fromisoformat(window["end"])) for window in day["sessions"]) for day in days}

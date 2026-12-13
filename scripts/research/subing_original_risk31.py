@@ -37,10 +37,14 @@ class OpeningRangeReplay:
             raise ValueError("RISK31_OWNER_SCOPE")
         if data is None:
             data = archive._archive()
+        if (len(data[1]), len(data[0])) != (43, 14715):
+            raise ValueError("RISK31_OPENED_SCOPE")
+        self._load_market(data)
+        self.anchors = tuple(self._anchor(at, number) for number, at in enumerate(risk30.P18_CLOCKS, 1))
+
+    def _load_market(self, data):
         self.data = data
         minutes, clocks, _, frames, sources = data
-        if (len(clocks), len(minutes)) != (43, 14715):
-            raise ValueError("RISK31_OPENED_SCOPE")
         self.index, by_day = {}, defaultdict(list)
         for row in minutes:
             bar = row.execution.bar
@@ -71,7 +75,6 @@ class OpeningRangeReplay:
                 market.append(rules.RangeClose(item.contract, day, "15m", at, row.received_at + TICK,
                                                bar.close, source))
             self.closes[day] = tuple(market)
-        self.anchors = tuple(self._anchor(at, number) for number, at in enumerate(risk30.P18_CLOCKS, 1))
 
     def _prefix(self, at):
         row = self.index[at]

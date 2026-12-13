@@ -22,8 +22,12 @@ def _schedule(clocks, frames, frequency):
 
 def _inputs(work):
     """Use session endpoints for selection and the archived confirmation clock for visibility."""
-    _, clocks, warm, frames, sources = work.data
     _, raw, since, _, hashes, _, _ = facts.jm2605.data('training')
+    yield from _market_inputs(work, raw, since, hashes)
+
+
+def _market_inputs(work, raw, since, hashes):
+    _, clocks, warm, frames, sources = work.data
     if hashes != sources:
         raise ValueError('COMBINED31_TAPE_IDENTITY')
     ends, rows, known = {}, {}, {}

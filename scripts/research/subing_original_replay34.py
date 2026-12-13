@@ -34,14 +34,16 @@ OUTPUT = Path(__file__).resolve().parents[2] / 'output/subing-original-evidence-
 class ShortReplay(archive.Study):
     """Run every physical minute through one continuous research account per policy."""
 
-    def __init__(self, data, actions, *, label):
+    def __init__(self, data, actions, *, label, opening_range=None):
         self.actions = {row['at']: row for row in actions}
         first = min(data[3]['15m'])
         super().__init__(data, archive.old.Scenario('15m', first, None, ()), label)
         identity = f'{POLICY}:{label}:{payload_hash(actions)}'
         self.engine.account = p9.Account(identity, self.account.policy, calendar=self.calendar)
         self.by_day = {day.sessions[0].trading_day: day.sessions for day in self.calendar}
-        self.opening_range = OpeningRangeReplay(data=data)
+        self.opening_range = OpeningRangeReplay(data=data) if opening_range is None else opening_range
+        if self.opening_range.data is not data:
+            raise ValueError('REPLAY34_OPENING_MARKET_IDENTITY')
         self.candidates = []
         self.timing = []
         self.hours = 0

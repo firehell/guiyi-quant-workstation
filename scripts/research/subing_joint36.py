@@ -57,27 +57,31 @@ def _choices(rows, key):
 
 class _Joint:
     def __init__(self, prepared, data, rows, key):
+        if (len(rows), len(prepared[2]), len(prepared[6])) != (71, 14715, 43):
+            raise ValueError('JOINT36_PHYSICAL_ARCHIVE_OR_POLICY')
+        self._initialize(prepared, data, rows, key, longs._signal_tape(prepared), OpeningDisciplineReplay(data=data), POLICY)
+
+    def _initialize(self, prepared, data, rows, key, signals, gate, policy):
         self.key = key
         self.rows = {row['at']: row for row in rows}
         self.digest = payload_hash(rows)
-        self.signals = longs._signal_tape(prepared)
-        if (len(self.rows) != 71 or set(self.rows) != set(self.signals)
+        self.signals = signals
+        if (len(self.rows) != len(rows) or set(self.rows) != set(self.signals)
                 or any((self.signals[at] == 'GOLDEN') != (row['side'] == 'LONG')
                        or row['side'] not in OPEN or row['action'] not in NO_OPEN | {OPEN[row['side']]}
                        or row['at'].utcoffset() is None or not row['last_reference'] < at or not row['source']
                        for at, row in self.rows.items())):
             raise ValueError('JOINT36_COMPLETED_SIGNAL_SCOPE')
-        identity = f'{POLICY}:{key}:{self.digest}'
+        identity = f'{policy}:{key}:{self.digest}'
         self.long = longs._ConfirmedReplay(prepared, {row['at']: row['action'] for row in rows},
                                            self.signals, identity)
-        self.short = shorts.ShortReplay(data, (), label=key)
+        self.short = shorts.ShortReplay(data, (), label=key, opening_range=gate.work)
         if (data[-1] != prepared[1] or self.short.minutes != self.long.minutes
-                or self.short.calendar != self.long.calendar or self.short.account.policy != self.long.account.policy
-                or len(self.long.minutes) != 14715 or len(self.long.calendar) != 43):
+                or self.short.calendar != self.long.calendar or self.short.account.policy != self.long.account.policy):
             raise ValueError('JOINT36_PHYSICAL_ARCHIVE_OR_POLICY')
         self.short.engine.account = self.long.account
         self.account = self.long.account
-        self.opening_gate = OpeningDisciplineReplay(data=data)
+        self.opening_gate = gate
         self.market_identity = prepared[1]
         self.candidates, self.pauses, self.market_minutes = [], [], 0
         self.peak = self.account.policy.initial_cash
@@ -206,6 +210,11 @@ class _Joint:
 
 
 def _report(run):
+    return _account_report(run, policy=POLICY, scope='JM2605_OPENED_43_DAY_ONE_ACCOUNT',
+                           input_hash=SIGNAL_HASH, applied_hash=ALIGNED_HASH if run.key == 'aligned' else SIGNAL_HASH)
+
+
+def _account_report(run, *, policy, scope, input_hash, applied_hash):
     book = run.account
     commands = tuple(ledger.record(command) for command in book.tape)
     projection = ledger.projection(book)
@@ -254,12 +263,12 @@ def _report(run):
     rounds = [dict(asdict(item), side=side_by_round[item.round_id]) for item in book.closed_rounds]
     pos, opening, exit_ = run._owned()
     return _wire(dict(
-        policy=POLICY, input_signal_sha256=SIGNAL_HASH, listing_archive_sha256=LISTING_ARCHIVE,
-        applied_signal_sha256=ALIGNED_HASH if run.key == 'aligned' else SIGNAL_HASH,
+        policy=policy, input_signal_sha256=input_hash, listing_archive_sha256=LISTING_ARCHIVE,
+        applied_signal_sha256=applied_hash,
         source_policies=dict(long=longs.POLICY+'_confirmed_recovery34', short=shorts.POLICY,
                              execution=ledger.account.VERSION,
                              entry=ENTRY_POLICIES[run.key]),
-        key=run.key, scope='JM2605_OPENED_43_DAY_ONE_ACCOUNT', market_sha256=run.market_identity,
+        key=run.key, scope=scope, market_sha256=run.market_identity,
         action_sha256=run.digest, run_id=book.run_id, study_only=True, independent_score=None,
         restart_reconciled=True, account=projection, journal_sha256=payload_hash(commands),
         candidates=run.candidates, management={'LONG': run.long.management, 'SHORT': run.short.trace},
