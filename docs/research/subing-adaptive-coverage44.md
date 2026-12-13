@@ -39,7 +39,7 @@
 | 2023 | 12 / 31 | 34 / 9 | 6 / 3 |
 | 2024Q1 | 35 / 8 | 43 / 0 | 9 / 0 |
 
-本次 15m 逐段内容身份 `aa94ab474e1d4d54024a0b321dcfc46d7cfb273bfd0ee07a37cbc50a2c90dfec`。按本次原件与旧共享账户读回的组合身份为 `9d2225841c3ccd99c324021e2bec750d1b897a34748148de96edce07d09fed4a`。复核命令直接输出 JSON；省略 `--check-existing-15m` 时仅读既有离线归档。
+本次 15m 逐段内容身份 `aa94ab474e1d4d54024a0b321dcfc46d7cfb273bfd0ee07a37cbc50a2c90dfec`。按本次原件与旧共享账户读回的组合身份为 `9d2225841c3ccd99c324021e2bec750d1b897a34748148de96edce07d09fed4a`。复核命令直接输出 JSON。省略 `--check-existing-15m` 时仅读既有离线归档。 [15m 只读认证与完整预检原件](../../output/subing-adaptive-44/coverage/5f9f8ba0a49ae2a0f4ca1253b233237e62f14f53ce3425f710fd053dd19e4538.json)
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core \

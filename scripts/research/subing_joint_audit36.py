@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime, timedelta
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -192,6 +192,22 @@ def reconcile(run, market):
     return _reconcile(run, market, witness, clocks, frame)
 
 
+def _terminal_lot_matches(lots, inventory):
+    # Plus quotes and the ledger serialize the same Decimal at different scales.
+    if not isinstance(lots, list) or len(lots) != 1 or not isinstance(lots[0], dict):
+        return False
+    lot = lots[0]
+    if (set(lot) != {"price", "quantity", "trading_day"} or type(lot["quantity"]) is not int
+            or not isinstance(lot["price"], str)):
+        return False
+    try:
+        price = D(lot["price"])
+    except InvalidOperation:
+        return False
+    return (price.is_finite() and price == inventory["price"] and lot["quantity"] == inventory["quantity"]
+            and lot["trading_day"] == inventory["day"])
+
+
 def _reconcile(run, market, witness, clocks, frame):
     projection, summary = run["account"], run["summary"]
     account = projection["account"]
@@ -361,9 +377,9 @@ def _reconcile(run, market, witness, clocks, frame):
             or (cash, fees) != (D(account["cash"]), D(account["fees"]))):
         raise ValueError("AUDIT36_TERMINAL")
     if position:
-        lots = _wire([dict(quantity=inventory["quantity"], price=inventory["price"], trading_day=inventory["day"])])
-        if (position["position_id"], position["side"], position["lots"], summary["terminal_quantity"]) != (
-                inventory["id"], inventory["side"], lots, inventory["quantity"]):
+        if (not _terminal_lot_matches(position["lots"], inventory)
+                or (position["position_id"], position["side"], summary["terminal_quantity"]) != (
+                    inventory["id"], inventory["side"], inventory["quantity"])):
             raise ValueError("AUDIT36_TERMINAL_POSITION")
     elif summary["terminal_quantity"]:
         raise ValueError("AUDIT36_TERMINAL_POSITION")

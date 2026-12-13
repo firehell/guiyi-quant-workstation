@@ -66,3 +66,14 @@ def test_unowned_receipts_double_opens_and_premature_recovery_fail_closed(market
     recovery["known_at"] = recovery["bar_end"]
     with pytest.raises(ValueError, match="P7_RECOVERY_CLOCK"):
         audit.reconcile(changed, market)
+
+
+def test_terminal_open_lot_uses_exact_decimal_without_relaxing_identity():
+    actual = dict(quantity=3, trading_day="2026-04-09", price="1107.000000000000000000")
+    inventory = dict(quantity=3, day="2026-04-09", price=D("1107.0"))
+    assert audit._terminal_lot_matches([actual], inventory)
+    for changes in (dict(price="1107.000000000000000001"), dict(price="NaN"), dict(price="invalid"),
+                    dict(price=1107.0), dict(quantity=2), dict(trading_day="2026-04-10"), dict(extra="field")):
+        assert not audit._terminal_lot_matches([dict(actual, **changes)], inventory)
+    assert not audit._terminal_lot_matches([actual, actual], inventory)
+    assert not audit._terminal_lot_matches([], inventory)
