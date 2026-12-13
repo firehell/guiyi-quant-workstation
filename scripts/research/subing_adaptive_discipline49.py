@@ -163,6 +163,12 @@ def decisions(window, execution):
     check_plan()
     if window not in SNAPSHOTS or execution.sources['snapshot'] != SNAPSHOTS[window]:
         raise ValueError('DISCIPLINE49_EXECUTION_SCOPE')
+    segments = entry.universe.iter_segments(window=window, product='jm')
+    return checked_opinions(execution, segments, SEGMENTS[window])
+
+
+def checked_opinions(execution, segments, identities):
+    """Join verified per-day minutes to authenticated owned 15m tapes."""
     rank1 = execution.rank1_by_day
     calendar = {(item.contract, item.sessions[0].trading_day): item.sessions for item in execution.calendar}
     packets = {date.fromisoformat(item['day']): item for item in execution.turnover_packets}
@@ -176,9 +182,9 @@ def decisions(window, execution):
     if not set(grouped) == set(packets) == set(rank1) or len(packets) != len(execution.turnover_packets):
         raise ValueError('DISCIPLINE49_DAYS')
     days, rows, seen = {}, {}, set()
-    for segment in entry.universe.iter_segments(window=window, product='jm'):
+    for segment in segments:
         contract = segment['physical_contract']
-        if (contract in seen or sha256(entry.universe._bytes(segment)).hexdigest() != SEGMENTS[window].get(contract)):
+        if (contract in seen or sha256(entry.universe._bytes(segment)).hexdigest() != identities.get(contract)):
             raise ValueError('DISCIPLINE49_SIGNAL_TAPE_IDENTITY')
         seen.add(contract)
         tape = entry.Tape(segment)
@@ -192,7 +198,7 @@ def decisions(window, execution):
             rows[at] = _decision(days[entry.DAY(cross['trading_day'])], cross, tape.judge(cross))
     expected_gaps = [(contract, day, at) for contract, day, at in execution.turnover_gaps if rank1.get(day) == contract]
     actual_gaps = [(rank1[day], day, at) for day, result in sorted(days.items()) for at in result.gaps]
-    if set(days) != set(rank1) or seen != set(SEGMENTS[window]) or actual_gaps != expected_gaps:
+    if set(days) != set(rank1) or seen != set(identities) or actual_gaps != expected_gaps:
         raise ValueError('DISCIPLINE49_PHYSICAL_INPUT_SCOPE')
     return dict(sorted(rows.items()))
 
