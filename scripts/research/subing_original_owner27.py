@@ -19,7 +19,12 @@ read = review10.board.score._pinned
 
 def _calibration(number):
     key, batch, page_sha, digest, expected = SHEETS[number]
-    page = read(ROOT / f'subing-original-evidence-{batch}/public/review-{number}.html', page_sha).decode()
+    path = ROOT / f'subing-original-evidence-{batch}/public/review-{number}.html'
+    return read_calibration(number, key, path, page_sha, digest, expected)
+
+
+def read_calibration(number, key, path, page_sha, digest, expected):
+    page = read(path, page_sha).decode()
     header, text = read(ANSWERS / (digest + '.txt'), digest).decode().split('\n', 1)
     if key not in page or header != f'苏冰 Original · 批注 {number} · 历史校准 · {key}':
         raise ValueError('ORIGINAL27_SHEET')

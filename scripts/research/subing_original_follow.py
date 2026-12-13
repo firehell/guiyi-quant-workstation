@@ -207,6 +207,15 @@ def _comparison(packet, response, *, diverged=False):
                 conditional=_compare(forecast["given_owner_position"], response))
 
 
+def _check_opening(saved, old_identity, forecast):
+    if (saved["identity"] != old_identity or saved["model_commit"] != h.MODEL
+            or saved["risk_probe_points"] != str(h.RISK_PROBE) or saved["scenario"] != "GIVEN_OWNER_ACTUAL_VOLUME_LONG"
+            or saved["clock_basis"] != "HISTORICAL_COMPLETED_ENDPOINT_PROXY"
+            or saved["sealed_entry_forecast"] != forecast or saved["execution_version"] != h.EXECUTION_VERSION
+            or saved["automatic_price_stop"] is not False or saved["quantity_requested"] != h.OPEN_LOTS):
+        raise ValueError("FOLLOW_FIRST_DRIFT")
+
+
 def _first(directory, opening, source_factory, policy, *, write):
     from scripts.research import subing_original_pending_open as pending
 
@@ -227,6 +236,23 @@ def _first(directory, opening, source_factory, policy, *, write):
             packet = bridge._first_point(case, model, old_identity, forecast, source_factory)
     params = dict(identity=identity, policy=policy)
     saved, digest, locked = _sealed(first, params, earliest, packet, write=write)
+    _check_opening(saved, old_identity, forecast)
+    # A connection failure before the first market observation contains no
+    # decision. Retain that attempt and bind a new capture to its exact hash.
+    if (saved["status"] == "DATA_INSUFFICIENT"
+            and saved["first_management"].get("reason") == "FULL_BLIND_HOLDING_CATALOG_UNREACHABLE"
+            and saved["opening"]["status"] == "OPEN_NOT_PROVEN"
+            and saved["opening"]["anchor"] is None and not saved["opening"]["minutes"]
+            and not saved["first_management"]["minutes"]):
+        retry = directory / "opening-reconnected.json"
+        if retry.exists() or (write and packet is None):
+            fresh = None
+            if write and not retry.exists():
+                fresh = bridge._first_point(case, model, old_identity, forecast, source_factory)
+                if fresh["first_management"].get("reason") == "FULL_BLIND_HOLDING_CATALOG_UNREACHABLE":
+                    raise ValueError("FOLLOW_CATALOG_STILL_UNREACHABLE")
+            saved, digest, locked = _sealed(retry, dict(params, prior=digest), locked, fresh, write=write)
+            _check_opening(saved, old_identity, forecast)
     if saved["status"] == "OPEN_STILL_PENDING":
         resolved = directory / "resolved.json"
         amended = None
@@ -235,16 +261,11 @@ def _first(directory, opening, source_factory, policy, *, write):
                 amended = pending.resolve(case, model, saved, source)
         initial = saved
         saved, digest, locked = _sealed(resolved, dict(params, prior=digest), locked, amended, write=write)
+        _check_opening(saved, old_identity, forecast)
         length = len(initial["opening"]["minutes"])
         if (saved["opening"]["anchor"] != initial["opening"]["anchor"]
                 or saved["opening"]["minutes"][:length] != initial["opening"]["minutes"]):
             raise ValueError("FOLLOW_PENDING_ORDER_REPLACED")
-    if (saved["identity"] != old_identity or saved["model_commit"] != h.MODEL
-            or saved["risk_probe_points"] != str(h.RISK_PROBE) or saved["scenario"] != "GIVEN_OWNER_ACTUAL_VOLUME_LONG"
-            or saved["clock_basis"] != "HISTORICAL_COMPLETED_ENDPOINT_PROXY"
-            or saved["sealed_entry_forecast"] != forecast or saved["execution_version"] != h.EXECUTION_VERSION
-            or saved["automatic_price_stop"] is not False or saved["quantity_requested"] != h.OPEN_LOTS):
-        raise ValueError("FOLLOW_FIRST_DRIFT")
     return saved, digest, locked
 
 
@@ -394,11 +415,13 @@ def _after_position(state, terminal, recorded_at, through):
     return entries._State("NEXT_ENTRY" if leg else "WINDOW_EXHAUSTED", state.questions, leg)
 
 
-def _run(*, capture=False, render=None):
+def _run(*, capture=False, render=None, continuation_receipts=()):
     from scripts.research import subing_original_entry_path as entries
 
     state = entries._first()
-    remaining = list(entries.RECEIPTS)
+    # A later entry after a settled exit belongs to this path, not the
+    # stand-alone entry questionnaire which stops at the first human opening.
+    remaining = [*entries.RECEIPTS, *continuation_receipts]
     replies = dict(ANSWERS)
     finished = []
     unfilled = []
