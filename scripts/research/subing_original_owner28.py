@@ -34,7 +34,10 @@ def independent(*, capture=False, render=None):
         raise ValueError('OWNER28_CAPTURE_BEFORE_RENDER')
     if render is not None and not entries._digest(render):
         raise ValueError('OWNER28_SEAL')
-    result = follow._run(continuation_receipts=(OPENING,), capture=capture, render=render)
+    # A later answer must not change the read-only report from review 12.
+    snapshot = None if capture or render is not None else (
+        OPENING.digest, '0b799539a0e96fd4d9d6169ebf170301f5c8d5fe20fe762431bb711c64d9d8a4')
+    result = follow._run(continuation_receipts=(OPENING,), capture=capture, render=render, snapshot=snapshot)
     if result['completed'][0]['sha256'] != review.PARENT:
         raise ValueError('OWNER28_PARENT')
     return result

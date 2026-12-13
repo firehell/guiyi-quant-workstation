@@ -299,7 +299,8 @@ def _unfilled_until(case, model, packet):
     return previous.bar_end.isoformat()
 
 
-def _walk(directory, opening, receipts, source_factory, *, write=False, publish_seal=None, reviewed_prefix=None):
+def _walk(directory, opening, receipts, source_factory, *, write=False, publish_seal=None, reviewed_prefix=None,
+          snapshot_seal=None):
     """Return only the current question identity and answers already locked by the owner."""
     from scripts.research import subing_original_holding_path as path
 
@@ -310,7 +311,9 @@ def _walk(directory, opening, receipts, source_factory, *, write=False, publish_
     if receipts and (not (directory / "opening.json").is_file()
                      or not (directory / f"step-{len(receipts):04d}.json").is_file()):
         raise ValueError("FOLLOW_SEAL_REQUIRED_BEFORE_ANSWER")
-    if (directory / f"answer-{len(receipts)+1:04d}.json").exists():
+    if snapshot_seal is not None and (write or publish_seal is not None or reviewed_prefix is not None):
+        raise ValueError("FOLLOW_SNAPSHOT_READ_ONLY")
+    if snapshot_seal is None and (directory / f"answer-{len(receipts)+1:04d}.json").exists():
         raise ValueError("FOLLOW_MISSING_REGISTERED_ANSWER")
     policy = _version()
     first, parent, earliest = _first(directory, opening, source_factory, policy, write=write)
@@ -334,6 +337,9 @@ def _walk(directory, opening, receipts, source_factory, *, write=False, publish_
         data, seal, locked = _sealed(record, dict(number=number, parent=parent, policy=policy),
                                      earliest, packet, write=write)
         projection = path.validate_path(case, model, first, tuple(history), last_packet=data)
+        if snapshot_seal is not None and number == len(receipts) + 1 and (
+                data["status"] != "AWAITING_ANSWER" or seal != snapshot_seal):
+            raise ValueError("FOLLOW_WRONG_SNAPSHOT")
         result.update(sha256=seal, status=data["status"], number=number, locked_at=locked.isoformat())
         if data["status"] != "AWAITING_ANSWER":
             if publish_seal or number <= len(receipts):
@@ -415,7 +421,7 @@ def _after_position(state, terminal, recorded_at, through):
     return entries._State("NEXT_ENTRY" if leg else "WINDOW_EXHAUSTED", state.questions, leg)
 
 
-def _run(*, capture=False, render=None, continuation_receipts=()):
+def _run(*, capture=False, render=None, continuation_receipts=(), continuation_answers=(), snapshot=None):
     from scripts.research import subing_original_entry_path as entries
 
     state = entries._first()
@@ -423,6 +429,14 @@ def _run(*, capture=False, render=None, continuation_receipts=()):
     # stand-alone entry questionnaire which stops at the first human opening.
     remaining = [*entries.RECEIPTS, *continuation_receipts]
     replies = dict(ANSWERS)
+    for key, batch in continuation_answers:
+        if key in replies or not batch or not any(key == x.digest for x in continuation_receipts):
+            raise ValueError("FOLLOW_CONTINUATION_ANSWER_IDENTITY")
+        replies[key] = batch
+    if snapshot is not None and (capture or render is not None or not continuation_receipts
+                                 or snapshot[0] != continuation_receipts[-1].digest
+                                 or not entries._digest(snapshot[1])):
+        raise ValueError("FOLLOW_INVALID_SNAPSHOT")
     finished = []
     unfilled = []
     while True:
@@ -453,7 +467,8 @@ def _run(*, capture=False, render=None, continuation_receipts=()):
         # Close a previous leg before attempting to render its successor. Rendering itself cannot fetch prices.
         def market():
             return h.readonly_source(h.ARCHIVE)
-        result = _walk(directory, opening, receipts, market, write=capture)
+        snap = snapshot[1] if snapshot is not None and snapshot[0] == key else None
+        result = _walk(directory, opening, receipts, market, write=capture, snapshot_seal=snap)
         if result["status"] == "OPEN_TERMINATED_NO_FILL":
             unfilled.append(result)
             state = _after_position(state, result, _time(opening[2]["entry_recorded_at"]), result["unfilled_until"])

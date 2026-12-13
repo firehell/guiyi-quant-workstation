@@ -44,18 +44,17 @@ def _question(code, title, detail, options, image=None):
             + f'<textarea rows="2" aria-label="{code} 补充" placeholder="其他判断或补充，可只写文字"></textarea></article>')
 
 
-def _blind():
+def _blind(number=1, seal=SEAL, receipt_hash=RECEIPT):
     folder = owner.follow.OUTPUT / owner.OPENING.digest / 'public'
-    receipt = json.loads(owner.intake.read(folder / '0001.receipt.json', RECEIPT))
-    if receipt['seal'] != SEAL:
+    receipt = json.loads(owner.intake.read(folder / f'{number:04d}.receipt.json', receipt_hash))
+    if receipt['seal'] != seal:
         raise ValueError('REVIEW13_SEAL')
-    public = owner.intake.read(folder / '0001.html', receipt['page']).decode()
+    public = owner.intake.read(folder / f'{number:04d}.html', receipt['page']).decode()
     body, = re.findall(r'(<h1>.*?</h1>\s*<p>.*?</p>\s*<img [^>]+>)', public)
     return body
 
 
 def build():
-    css = owner.review.TEMPLATE.split('<style>')[1].split('</style>')[0]
     cards = holding.cross_cards()
     if tuple(card['code'] for card in cards) != ('S8', 'S9'):
         raise ValueError('REVIEW13_CARDS')
@@ -68,42 +67,50 @@ def build():
                         + owner.review._select('持仓操作', ('继续持有', '减 1 手', '减 2 手', '全部清仓', '其他，见备注'))
                         + '<textarea aria-label="持仓原因" rows="2" placeholder="写判断或原因，可以只填这里"></textarea>'
                         '<label><input id="seen" type="checkbox"> 我已看过这根之后的走势或模型答案</label>')
-    tag = sha256((RECEIPT + form + cross + fields).encode()).hexdigest()[:12]
-    return (TEMPLATE.replace('@CSS@', css).replace('@BLIND@', form).replace('@CROSS@', cross)
-            .replace('@FIELDS@', fields).replace('@TAG@', tag).replace('@SEAL@', SEAL[:12])
-            .replace('@COUNT@', str(len(cards) + len(RULES)))).encode()
+    return compose(batch='13', step='01', name='首根持仓', clock='10:15', seal=SEAL, receipt=RECEIPT,
+                   form=form, cross=cross, fields=fields, chart_title='两张历史图 · 空单遇到低位金叉',
+                   rule_title='七项规则 · 减仓、周期与盘尾纪律')
+
+
+def compose(*, batch, step, name, clock, seal, receipt, form, cross, fields, chart_title, rule_title):
+    css = owner.review.TEMPLATE.split('<style>')[1].split('</style>')[0]
+    tag = sha256((receipt + form + cross + fields).encode()).hexdigest()[:12]
+    values = dict(BATCH=batch, STEP=step, NAME=name, CLOCK=clock, SEAL=seal[:12], BLIND=form, CROSS=cross,
+                  FIELDS=fields, CHART_TITLE=chart_title, RULE_TITLE=rule_title, CSS=css, TAG=tag,
+                  COUNT=str((cross + fields).count('<article ')))
+    return re.sub(r'@([A-Z_]+)@', lambda m: values[m.group(1)], TEMPLATE).encode()
 
 
 TEMPLATE = r"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>苏冰 Original · 批注 13</title><style>@CSS@
+<title>苏冰 Original · 批注 @BATCH@</title><style>@CSS@
 small{font-weight:bold}#first{border-top:5px solid #008675}select{max-width:100%}
 #main{padding:0;background:transparent}details{margin-top:22px}summary{padding:6px}
 #main article{margin-top:8px;border:1px solid #d8e3e5}#main .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 #out{font-size:15px;line-height:1.6;background:#f6f9fa}#first img{margin:18px 0}
 @media(max-width:700px){body{padding:0 9px 110px}h1{font-size:20px}summary{padding:0}details{padding:10px}}
 </style>
-<header><h1>苏冰 Original · 批注 13</h1><p>先独立判断持仓，再看历史图和规则。未定项可留空，最后复制一次贴回对话。</p></header>
-<section id="first"><small>01　独立图 02 · 首根持仓 · 已封存 @SEAL@</small>@BLIND@</section>
+<header><h1>苏冰 Original · 批注 @BATCH@</h1><p>先独立判断持仓，再看历史图和规则。未定项可留空，最后复制一次贴回对话。</p></header>
+<section id="first"><small>01　独立图 02 · @NAME@ · 已封存 @SEAL@</small>@BLIND@</section>
 <section id="main">
-<details><summary>02　两张历史图 · 空单遇到低位金叉</summary>
+<details><summary>02　@CHART_TITLE@</summary>
 <p>以下是已开放的历史校准图。请按每张图的管理周期判断，交点由紫圈标出。</p>@CROSS@</details>
-<details><summary>03　七项规则 · 减仓、周期与盘尾纪律</summary><div class="grid">@FIELDS@</div></details></section>
+<details><summary>03　@RULE_TITLE@</summary><div class="grid">@FIELDS@</div></details></section>
 <section id="summary"><h2>回传内容</h2><p>下方仅列出已填项。草稿保留在本机浏览器。</p><textarea id="out" readonly rows="7" aria-label="回传预览"></textarea></section>
 <div id="export"><a href="#summary" id="count"></a><button disabled id="copy">复制本批</button><span id="msg"></span></div>
 <script>
 const el=id=>document.getElementById(id), all=[...document.querySelectorAll('select,textarea:not([readonly]),input')];
-const key='subing-13-@TAG@', value=n=>n.type==='checkbox'?n.checked:n.value.trim();
+const key='subing-@BATCH@-@TAG@', value=n=>n.type==='checkbox'?n.checked:n.value.trim();
 try{const draft=JSON.parse(localStorage.getItem(key));if(draft?.length===all.length)
 all.forEach((f,i)=>{if(f.type==='checkbox')f.checked=draft[i]===true;else f.value=draft[i]})}catch{}
 const answer=n=>[...n.querySelectorAll('select,textarea')].map(value).filter(Boolean).join(' ｜');
 function update(){
  const sections=[], rules=[], a=answer(el('first')),seen=el('seen').checked;
- if(a||seen)sections.push('苏冰 Original · 独立图 02 · 持仓 01 · @SEAL@\n[10:15] '+(a||'未审')+(seen?'\n[已见] 是':''));
+ if(a||seen)sections.push('苏冰 Original · 独立图 02 · 持仓 @STEP@ · @SEAL@\n[@CLOCK@] '+(a||'未审')+(seen?'\n[已见] 是':''));
  for(const card of el('main').querySelectorAll('article')){
  const s=answer(card);if(s)rules.push('['+card.dataset.id+'] '+s)}
- if(rules.length)sections.push(['苏冰 Original · 批注 13 · 历史校准 · @TAG@',...rules].join('\n'));
+ if(rules.length)sections.push(['苏冰 Original · 批注 @BATCH@ · 历史校准 · @TAG@',...rules].join('\n'));
  el('out').value=sections.join('\n\n');el('copy').disabled=!sections.length;
  el('count').textContent='持仓 '+(a?1:0)+'/1 · 校准 '+rules.length+'/@COUNT@';el('msg').textContent='';
  try{localStorage.setItem(key,JSON.stringify(all.map(value)))}catch{el('msg').textContent='仅本页保留'}
