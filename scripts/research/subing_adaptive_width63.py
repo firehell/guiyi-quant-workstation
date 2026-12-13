@@ -1,8 +1,9 @@
 """Paired 13-quarter replay of one predeclared geometry change under two execution contexts."""
 from collections import Counter, defaultdict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import Decimal as D
 from hashlib import sha256
+from pathlib import Path
 
 from scripts.research import subing_adaptive_joint62 as joint
 from scripts.research import subing_original_separation62 as original
@@ -16,6 +17,19 @@ MARKET = '4e7948f9582bd9029d697a20443226c77123ab6a1733fec99fd3366fcbe7169c'
 OUTPUT = grid.ROOT/'output/subing-adaptive-63/width'
 MODES = ('plain','joint')
 COSTS = (1,2)
+
+
+@dataclass(frozen=True)
+class Trial:
+    root: Path
+    plan: str
+    label: str
+    policy: str
+    model: str
+    column: str
+
+
+WIDTH = Trial(OUTPUT, PLAN, 'percentile63', width.POLICY, width.PLAN, 'percentile')
 
 
 def require(ok, reason):
@@ -66,7 +80,7 @@ def freeze(run, waits):
     return decisions,digest,proof
 
 
-def setup():
+def setup(freeze_signals=freeze):
     source = protocol()
     prepared = h.prepare(market_only=True)
     market = grid.retry.Market(prepared[0])
@@ -78,7 +92,7 @@ def setup():
     run = h.Replay(prepared,'rank59','base',late)
     require(not run.book.tape and run.book.run_id==refs[1][1]['run_id'] and
             wire(list(run.rows.values()))==refs[1][1]['signal_decisions'],'BASE')
-    decisions,scale,proof = freeze(run,waits)
+    decisions,scale,proof = freeze_signals(run,waits)
     previous = {}
     for ticks in COSTS:
         base, old = refs[ticks]
@@ -93,30 +107,30 @@ def setup():
     return prepared,market,late,previous,decisions,scale,proof
 
 
-def replay(prepared, late, mode, ticks, parent, rows, scale, proof):
+def replay(prepared, late, mode, ticks, parent, rows, scale, proof, *, trial=WIDTH):
     require(mode in MODES and ticks in COSTS,'COST')
     run = h.Replay(prepared,'rank59','base',late)
     run.rows,run.scale_hash = dict(rows),scale
     run.signal_hash = w.payload_hash(list(rows.values()))
     run.profile = grid.key(D(1),ticks)
-    run.arm = 'percentile63_'+mode
-    run.policy = ':'.join((PLAN,width.POLICY,width.PLAN,run.arm,h.c.short.PLAN,joint.PLAN))
+    run.arm = trial.label+'_'+mode
+    run.policy = ':'.join((trial.plan,trial.policy,trial.model,run.arm,h.c.short.PLAN,joint.PLAN))
     old = run.book
     uid = w.payload_hash((old.run_id,run.policy,parent,run.profile,run.signal_hash,scale,proof))
     factory = joint.boundary.Account if mode=='joint' else type(old)
     run.book = factory(uid,replace(old.policy,slippage_ticks=ticks),calendar=old.calendar)
     body = h.c.audited_report(run.drive())
-    body.update(protocol=PLAN,parent=parent,proof=proof,fee_factor=D(1),slippage_ticks=ticks)
-    return store(OUTPUT/'accounts',body).stem
+    body.update(protocol=trial.plan,parent=parent,proof=proof,fee_factor=D(1),slippage_ticks=ticks)
+    return store(trial.root/'accounts',body).stem
 
 
-def run_accounts(context):
+def run_accounts(context, *, trial=WIDTH):
     prepared,_,late,previous,decisions,scale,proof = context
     ids = {}
     print('signal seal',proof,flush=True)
     for mode in MODES:
         for ticks in COSTS:
-            ids[mode,ticks] = replay(prepared,late,mode,ticks,previous[mode,ticks][0],decisions[mode],scale,proof)
+            ids[mode,ticks] = replay(prepared,late,mode,ticks,previous[mode,ticks][0],decisions[mode],scale,proof,trial=trial)
             print(mode,ticks,ids[mode,ticks],flush=True)
     return ids
 
@@ -188,16 +202,24 @@ def audit(context,ids):
     require(independent['protocol']==width.PLAN and independent['snapshot']==prepared[0].sources and
             independent['scale_hash']==scale and independent['signal_hash']==w.payload_hash(sealed['rows']['plain'])
             and [x['technical'] for x in independent['rows']]==sealed['rows']['plain'],'MARKET_PARITY')
-    require(sealed['protocol']==PLAN and sealed['scale']==scale and
+    results = audit_pairs(context,ids,WIDTH)
+    return store(OUTPUT,dict(protocol=PLAN,signals=proof,source=PARENT,geometry=width.PLAN,market=MARKET,
+                 terms=prepared[0].sources,results=results,original_score=None))
+
+
+def audit_pairs(context,ids,trial):
+    prepared,market,_,previous,decisions,scale,proof = context
+    sealed = read(trial.root,proof)
+    require(sealed['protocol']==trial.plan and sealed['scale']==scale and
             sealed['rows']==wire({k:list(r.values()) for k,r in decisions.items()}),'SEAL')
     require(set(ids)==set(previous) and len(set(ids.values()))==4,'MATRIX')
     source = protocol()
     results, books = {}, set()
     for (mode,ticks),(parent_id,old) in previous.items():
         digest = ids[mode,ticks]
-        new = read(OUTPUT/'accounts',digest)
+        new = read(trial.root/'accounts',digest)
         require((new['protocol'],new['parent'],new['arm'],new['proof'],new['scale'],new['slippage_ticks'],
-                 D(new['fee_factor']))==(PLAN,parent_id,'percentile63_'+mode,proof,scale,ticks,1),'ACCOUNT')
+                 D(new['fee_factor']))==(trial.plan,parent_id,trial.label+'_'+mode,proof,scale,ticks,1),'ACCOUNT')
         reports = old,new
         states, rounds = [], []
         for i,report in enumerate(reports):
@@ -220,9 +242,8 @@ def audit(context,ids):
         changes = paired(reports,rounds,market,ticks)
         quarters = quarter_deltas(*(r['quarters'] for r in states))
         require(changes['delta']==sum(quarters['deltas']),'QUARTER_BRIDGE')
-        results[f'{mode}_{ticks}'] = dict(median=states[0],percentile=states[1],changes=changes,quarters=quarters)
-    return store(OUTPUT,dict(protocol=PLAN,signals=proof,source=PARENT,geometry=width.PLAN,market=MARKET,
-                 terms=prepared[0].sources,results=results,original_score=None))
+        results[f'{mode}_{ticks}'] = {'median':states[0],trial.column:states[1],'changes':changes,'quarters':quarters}
+    return results
 
 
 def study(ids=None):
