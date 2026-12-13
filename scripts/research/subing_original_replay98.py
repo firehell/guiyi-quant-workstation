@@ -115,16 +115,21 @@ def inputs(q):
 
 
 def build(q,t,bundle):
-    run = Replay(q,ARM,t,bundle)
-    run.mode = VERSION
-    run.policy = ':'.join((VERSION,PLAN,quarter.POLICY,ref.prior.VERSION,ref.prior.PLAN,run.policy))
-    ref.manager.install(run,candidate=ARM)
-    quarter.install(run,candidate=ARM)
+    return build_candidate(Replay,ARM,q,t,bundle)
+
+
+def build_candidate(cls,arm,q,t,bundle):
+    """Share the frozen account path across separately identified geometry experiments."""
+    run = cls(q,arm,t,bundle)
+    run.mode = cls.version
+    run.policy = ':'.join((cls.version,cls.protocol,quarter.POLICY,ref.prior.VERSION,ref.prior.PLAN,run.policy))
+    ref.manager.install(run,candidate=arm)
+    quarter.install(run,candidate=arm)
     report = chain.h.c.audited_report(run.drive())
-    report.update(protocol=PLAN,proof=run.proof,management_policy=quarter.POLICY,
+    report.update(protocol=cls.protocol,proof=run.proof,management_policy=quarter.POLICY,
                   discipline=base.discipline.PLAN,preflight=run.reviews,fee_factor=D(1),slippage_ticks=t,
                   dif_overrides=run.dif_overrides,quarter_reviews=run.quarter_reviews)
-    return ref.store(OUTPUT/'accounts',report).stem
+    return ref.store(cls.directory/'accounts',report).stem
 
 
 PINS = {1:'292d804f2e7c9b2cb2f7ca9a6bf3a7dd6e5e509826777e7b9882e2866c71b237',
@@ -157,8 +162,8 @@ def compare(old,new):
                 differing=totals,records=rows)
 
 
-def check_inputs(book,votes,method,baseline,t):
-    check(book['mode']==(DIRS[method].VERSION if method in DIRS else VERSION)
+def check_inputs(book,votes,method,baseline,t,*,version=VERSION):
+    check(book['mode']==(DIRS[method].VERSION if method in DIRS else version)
           and book['slippage_ticks']==t and D(book['fee_factor'])==1 and not book['withheld']
           and all(book[k]==baseline[k] for k in ('costs','terms','factors','discipline','management_policy','window'))
           and [(d['at'],d['day'],d['settlement']) for d in book['daily']]==
