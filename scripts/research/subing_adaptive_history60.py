@@ -88,7 +88,7 @@ def merge(parts):
         mapping('physical_settlement'), mapping('physical_turnover'), days, concat('turnover_gaps'))
 
 
-def prepare():
+def prepare(*, market_only=False):
     parts, tapes = [], defaultdict(list)
     for window in ('2023','2024q1'):
         terms, archives = base.ARCHIVES[window]
@@ -97,7 +97,18 @@ def prepare():
             t = base.management.PhysicalEvidence(base.entry.universe.OUTPUT / window / 'jm' / key / 'receipt.json')
             check(t.identity == pin, 'SOURCE')
             tapes[t.contract].append(t)
-    late, physical, _, _ = c.prepare()
+    if market_only:
+        # No training verdicts or historical account decisions before an Original seal.
+        executions, markets = [], defaultdict(list)
+        for number in c.FOLDS:
+            execution, group = w.prepare(number)
+            executions.append(execution)
+            for key, tape in group.items():
+                markets[key].append(tape)
+        late = c.merge_execution(executions)
+        physical = {k: c.join_contract(v) for k, v in markets.items()}
+    else:
+        late, physical, _, _ = c.prepare()
     for name, t in physical.items():
         tapes[name].append(t)
     check({k:len(v) for k,v in tapes.items() if len(v)>1} == {'JM2405':3}, 'SEAMS')
