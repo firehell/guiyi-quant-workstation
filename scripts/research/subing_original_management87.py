@@ -113,9 +113,10 @@ class UpperView:
         return self.review.target
 
 
-def install(run):
+def install(run, *, candidate=replay.chain.PROBE):
     """Install exactly once on an empty 84 Replay and preserve its ordinary manage pipeline."""
-    require(isinstance(run, replay.Replay) and run.arm == replay.chain.PROBE
+    require(isinstance(run, replay.Replay) and run.arm == candidate
+            and candidate != replay.chain.STRICT and candidate in run.probes
             and not hasattr(run, 'dif_overrides') and not run.book.tape
             and not run.book.fills and not run.book.positions and not run.book.pending_opens
             and not run.book.pending_exits and not run.attempts and not run.managed and not run.reviews

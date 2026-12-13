@@ -80,9 +80,10 @@ class ManagementReplay(prior.ManagementReplay):
         return step | dict(status='EXIT_INTENT' if order else 'HOLD',reasons=(reason,),exit=order)
 
 
-def install(run):
+def install(run, *, candidate=prior.replay.chain.PROBE):
     """Attach to an empty 84 run after 87 has been installed. The caller owns account identity."""
-    require(isinstance(run,prior.replay.Replay) and run.arm == prior.replay.chain.PROBE
+    require(isinstance(run,prior.replay.Replay) and run.arm == candidate
+            and candidate != prior.replay.chain.STRICT and candidate in run.probes
             and hasattr(run,'dif_overrides') and not hasattr(run,'quarter_reviews') and not run.book.tape
             and not run.book.fills and not run.book.positions and not run.book.pending_opens and not run.book.pending_exits
             and not run.attempts and not run.managed and not run.reviews
