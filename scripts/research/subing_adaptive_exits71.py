@@ -4,6 +4,8 @@ from decimal import Decimal as D
 from hashlib import sha256
 
 from app.market_data.research_inputs import _wire, payload_hash
+from guiyi_quant import subing_original_risk28 as duration
+from guiyi_quant import subing_original_risk29 as timing
 from guiyi_quant.subing_original.account import _quote
 from scripts.research import subing_adaptive_continuous56 as continuous
 from scripts.research import subing_adaptive_cost52 as costs
@@ -54,6 +56,29 @@ def matching_value(before,after,market):
     return result,len(a)==len(b)==len(result)
 
 
+def manager_stamps(rows,ledger):
+    """A completed technical decision can be followed by a duration clear on the same close."""
+    stamped = {}
+    for row in rows:
+        key = row['contract'],AT(row['at'])
+        timed = row['status']=='TIME_CLEAR'
+        if (*key,False) in stamped or (*key,True) in stamped:
+            technical = stamped.get((*key,False))
+            allowed = {'60m':(duration.SIXTY_REASON,timing.HANDOVER_REASON),'1d':(duration.DAILY_REASON,)}
+            check(timed and (*key,True) not in stamped and technical is not None
+                  and technical['frequency']==row['frequency'] and len(row['reasons'])==1
+                  and row['reasons'][0] in allowed.get(row['frequency'],()),'MANAGER_STAMP')
+            close = ledger.closes.get(key)
+            check(close is not None and close['frequency']==row['frequency']
+                  and AT(close['confirmed_at'])==key[1]+t.base.p9.TICK,'DURATION_CLOSE')
+            orders = [o for o in ledger.exits.values() if o['position_id']==close['position_id']
+                      and o['contract']==key[0] and o['confirmed_at']==close['confirmed_at'] and o['action']=='CLEAR']
+            check(len(orders)==1 and orders[0]['reasons']==row['reasons']
+                  and orders[0]['quantity']==technical['quantity'],'DURATION_ORDER')
+        stamped[(*key,timed)] = row
+    return stamped
+
+
 def group_book(report, market, cfg):
     factor,entry,exit_ = cfg
     if entry==exit_:
@@ -62,8 +87,7 @@ def group_book(report, market, cfg):
         check(factor==1,'MIXED_FEE_PROFILE')
         rounds = legs.audit_rounds(report,market,(entry,exit_))
     ledger = f.holding.Ledger(report)
-    stamped = {(x['contract'],AT(x['at'])):x for x in report['management']}
-    check(len(stamped)==len(report['management']),'MANAGER_STAMP')
+    stamped = manager_stamps(report['management'],ledger)
     auto = {x['obligation']['intent_id']:x['command'] for x in report['projections']['management_closes']
             if x['obligation'] is not None}
     return dict(report=report,rounds=rounds,ledger=ledger,snapshot=f.snapshot(report),
@@ -126,7 +150,7 @@ def management(book,path):
     contract, ledger = path.path.contract,book['ledger']
     result = defaultdict(list)
     end = AT(path.legs[-1]['fill_at']) if path.path.closed else None
-    for (physical,at),r in book['manager'].items():
+    for (physical,at,_),r in book['manager'].items():
         if physical!=contract or at<path.path.entered or (end is not None and at>=end):
             continue
         mark = ledger.closes.get((contract,at))

@@ -90,9 +90,11 @@ class Replay(chain.Chain):
     directory = OUTPUT
     protocol = PLAN
     version = VERSION
+    arm_name = ARM
+    source_bundle = staticmethod(bundle)
 
     def __init__(self,prepared,ticks):
-        super().__init__(prepared,ARM,ticks,bundle())
+        super().__init__(prepared,self.arm_name,ticks,self.source_bundle())
         self.dual = {}
         selected_rows = overlap.qualified_pairs(dict(rows=read(OUTPUT/'market',MARKET)['opportunities']))
         for (contract,at,side),r in selected_rows.items():
@@ -158,9 +160,9 @@ def describe(book,key,market):
                 management=list(previous.exits.management(book,path).items()) if path else [])
 
 
-def decompose(left,right,market,ticks,targets):
+def decompose(left,right,market,ticks,targets,*,expected=6):
     a,b = left['report'],right['report']
-    check(len(targets)==6 and targets<=left['snapshot'][0].keys()==right['snapshot'][0].keys()
+    check(len(targets)==expected and targets<=left['snapshot'][0].keys()==right['snapshot'][0].keys()
           and len(a['attempts'])==len(b['attempts'])==341,'COHORT')
     # Compare all attempts. A changed supervisor must never count as a new opportunity.
     bridge = previous.paired.attribute((a,left['rounds']),(b,right['rounds']),market,ticks)
@@ -179,7 +181,7 @@ def decompose(left,right,market,ticks,targets):
                      trace=common,net=change['net'],kind=change['kind']))
     direct = sum((r['net'] for r in affected),D(0))
     spill = sum((r['net'] for r in other),D(0))
-    check(len(affected)==6 and direct+spill==bridge['net'],'BRIDGE')
+    check(len(affected)==expected and direct+spill==bridge['net'],'BRIDGE')
     return dict(targets=affected,indirect=other,target_net=direct,other_net=spill,
                 net=bridge['net'],cash=bridge['cash'],floating=bridge['settlement_mark'],
                 categories=bridge['groups'],p7=bridge['p7'],all_attempts=bridge['rows'])
