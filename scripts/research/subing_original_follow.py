@@ -32,7 +32,28 @@ class Answer:
     seen: bool = False
 
 
-ANSWERS: dict[str, tuple[Answer, ...]] = {}  # keyed by the verified entry_owner_sha256
+ANSWERS: dict[str, tuple[Answer, ...]] = {
+    '73a73203712beac155f0be966a84c187f8e4699bf1ddab894360fb5e25cdf7c0': (
+        Answer('f81096aebf36856b88380a9dad861ad58701a3c87ac6c46a249d9fe350d9ec3d',
+               'f5c518c7cc9289c834b534c3a1e6960e977a770024d856b173e3c84e377eeb6f',
+               '0921ad9728ef77a22dc91099bddead5ade9be165bd4f72613cdf7dd6857fd62f',
+               datetime.fromisoformat('2026-12-13T02:21:55.501698+00:00'), 'HOLD'),
+        # 09:45 original 82328abe239f, followed by the separate first-break clarification.
+        Answer('e8c20b8ec4bf46d3c2225b55bf0e9c270004aa71a1e15fddad65f49c4cac412c',
+               '5b9aeca191e3cc16707d1f42ac2f373a8ee44f5abe1ca204aec48cce73f612c3',
+               '8db64c170abe297c9910c9e05ece14b28be78a38ff9fce205e627e585447033a',
+               datetime.fromisoformat('2026-12-13T02:26:56.466753+00:00'), 'REDUCE', 1, previous_low_confirmed=True),
+        Answer('ef824b6badde15681b3d4baec64399f04d9fa967b911be51846d2b84d4aeb7fb',
+               'd34bcd097eb61d5100d67e9eca30e8c5a7860504d88c2f61bb57264746b9ff3c',
+               '8d396bf810dd10d88e5b5734d662da860b9ddce8a6271c8c66604e7d6c675754',
+               datetime.fromisoformat('2026-12-13T02:28:17.967306+00:00'), 'HOLD'),
+        # 10:15 original a75b2d3ac49d. Subsequent explanation does not change the first action.
+        Answer('ff9a1937f6f14cd8a5edbf4aa913264b46335f814a82fd6f9e2e036341ccc57a',
+               '69c4cd6c9abeb9bf2f4a782a01b2daf59f39f69eb5f16276eef4f27cdd992809',
+               '71e7fd2da997ceaabba43c1cf9c2ced802b03e1711de5996ad8a3af98f3aea31',
+               datetime.fromisoformat('2026-12-13T02:30:21.559620+00:00'), 'REDUCE', 1, previous_low_confirmed=True),
+    ),
+}
 
 
 def _time(stamp):
@@ -67,6 +88,13 @@ def _sealed(file, expected, earliest, packet=None, *, write):
     return saved, h.digest(raw), locked
 
 
+def _owner_low_count(forecast):
+    # No established counter in the new basis cannot be inferred from the path's numeric default.
+    if forecast["owner_position"]["confirmed_previous_low_count"] is None:
+        return None
+    return forecast["owner_confirmed_previous_low_count"]
+
+
 def _chart(number, seal, packet):
     """Pass only the owner's active chart and observable account state to the public view."""
     state = packet["forecast"]["owner_position"]
@@ -83,7 +111,7 @@ def _chart(number, seal, packet):
     if pending:
         action = "全平" if pending["action"] == "CLEAR" else "减仓"
         note = f"{action}待成交 {int(pending['remaining'])} 手"
-    low = state["confirmed_previous_low_count"]
+    low = _owner_low_count(packet["forecast"])
     count = "待核" if low is None else str(int(low))
     return f"""<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -101,7 +129,10 @@ img{{display:block;width:100%}}h1{{font-size:22px;margin:0}}p{{margin:8px 0}}sma
 
 
 def _publish(directory, number, seal, locked, packet, *, write):
-    target = directory / "public" / f"{number:04d}.html"
+    forecast = packet["forecast"]
+    # The frozen position flag saturates at one. Preserve the original chart and receipt.
+    corrected = _owner_low_count(forecast) != forecast["owner_position"]["confirmed_previous_low_count"]
+    target = directory / "public" / (f"{number:04d}-count-v2.html" if corrected else f"{number:04d}.html")
     sha = start._once(target, _chart(number, seal, packet), replay_only=not write)
     receipt = target.with_suffix(".receipt.json")
     if write and not receipt.exists():
@@ -157,9 +188,11 @@ def _compare(prediction, response):
 
 def _comparison(packet, response, *, diverged=False):
     forecast = packet["forecast"]
-    own = forecast["owner_position"]
+    frozen = forecast["owner_position"]
+    own = dict(frozen, confirmed_previous_low_count=_owner_low_count(forecast))
     auto = forecast["autonomous_model_position"]
-    same = all(own[k] == auto[k] for k in ("basis", "quantity", "confirmed_previous_low_count"))
+    # Compare the two frozen flags on the same scale. Only the owner has a separate exact tally.
+    same = all(frozen[k] == auto[k] for k in ("basis", "quantity", "confirmed_previous_low_count"))
     model = forecast["autonomous_model_decision"]
     # Always show disagreements and interrupted trajectories, even after their positions diverged.
     status = ("NO_MODEL_POSITION" if not auto["quantity"] else
@@ -241,11 +274,14 @@ def _unfilled_until(case, model, packet):
     return previous.bar_end.isoformat()
 
 
-def _walk(directory, opening, receipts, source_factory, *, write=False, publish_seal=None):
+def _walk(directory, opening, receipts, source_factory, *, write=False, publish_seal=None, reviewed_prefix=None):
     """Return only the current question identity and answers already locked by the owner."""
     from scripts.research import subing_original_holding_path as path
 
     case, model, identity, _ = opening
+    if reviewed_prefix is not None and (write or publish_seal is not None
+                                        or type(reviewed_prefix) is not int or not 1 <= reviewed_prefix <= len(receipts)):
+        raise ValueError("FOLLOW_INVALID_REVIEW_PREFIX")
     if receipts and (not (directory / "opening.json").is_file()
                      or not (directory / f"step-{len(receipts):04d}.json").is_file()):
         raise ValueError("FOLLOW_SEAL_REQUIRED_BEFORE_ANSWER")
@@ -307,9 +343,20 @@ def _walk(directory, opening, receipts, source_factory, *, write=False, publish_
         decisions.append(comparison)
         for lane in ("independent", "conditional"):
             result[lane] = dict(Counter(row[lane] for row in decisions))
+        if number == reviewed_prefix:
+            return dict(result, status="REVIEWED_PREFIX")
         history.append(path.PathStep(data, seal, response, parent))
         earliest = _time(response["recorded_at"])
     raise AssertionError("FOLLOW_UNREACHABLE")
+
+
+def first_reviewed_prefix(count):
+    """Read only the requested answers from the first trade, even after subsequent reviews."""
+    from scripts.research import subing_original_entry_path as entries
+
+    opening = entries.opening_for(entries._first())
+    key = opening[2]["entry_owner_sha256"]
+    return _walk(OUTPUT / key, opening, ANSWERS.get(key, ()), None, reviewed_prefix=count)
 
 
 def _resume_entry(state, terminal, recorded_at):

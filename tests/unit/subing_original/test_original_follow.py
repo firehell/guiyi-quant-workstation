@@ -181,13 +181,22 @@ def test_synthetic_clear_stops_at_fill_and_replays_without_market_access(old):
 def test_equal_quantity_cannot_erase_a_previous_divergence():
     position = dict(basis="15m", quantity=4, confirmed_previous_low_count=0, pending=None)
     decision = dict(status="HOLD")
-    forecasts = dict(owner_position=position, autonomous_model_position=position,
+    forecasts = dict(owner_position=position, autonomous_model_position=position, owner_confirmed_previous_low_count=0,
                      given_owner_position=decision, autonomous_model_decision=decision)
     packet = dict(cutoff="2026-03-02T13:45:00+08:00", forecast=forecasts)
     reply = dict(action="HOLD", quantity=None, handover_to=None)
     assert follow._comparison(packet, reply)["independent"] == "MATCH"
     compared = follow._comparison(packet, reply, diverged=True)
     assert compared["independent"] == "DIVERGED_HISTORY" and compared["conditional"] == "MATCH"
+    position["confirmed_previous_low_count"] = 1
+    forecasts["owner_confirmed_previous_low_count"] = 2
+    compared = follow._comparison(packet, reply)
+    assert compared["independent"] == "MATCH"
+    assert compared["owner"]["confirmed_previous_low_count"] == 2
+    assert position["confirmed_previous_low_count"] == 1
+    position["confirmed_previous_low_count"] = None
+    forecasts["owner_confirmed_previous_low_count"] = 0
+    assert follow._comparison(packet, reply)["owner"]["confirmed_previous_low_count"] is None
 
 
 def test_registered_long_reports_preparation_without_advancing_market(old, monkeypatch):

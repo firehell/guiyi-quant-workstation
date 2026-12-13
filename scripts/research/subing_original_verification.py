@@ -663,10 +663,71 @@ def short_history_checks():
                 research_hits=len(report['paths']), independent_score=None, additional_accepted_items=[])
 
 
+def owner22_checks():
+    """Replay the signed-off inputs. No market capture, answer writes or prediction disclosure."""
+    from scripts.research import subing_original_combined22 as combined
+    from scripts.research import subing_original_duration22 as duration
+    from scripts.research import subing_original_entry22 as entry
+    from scripts.research import subing_original_follow as follow
+    from scripts.research import subing_original_holding22 as holding
+    from scripts.research import subing_original_risk22 as risk
+    from scripts.research import subing_original_short22 as probe
+    from scripts.research import subing_original_transfer22 as transfer
+
+    inbox = probe.inbox.report()
+    sources = inbox['answer_sources']
+    actual = inbox['first']['items']['N2']['actual']
+    short_actual = inbox['short']['metrics']['confirmed']['actual']
+    if (len(sources) != 39 or set(sources.values()) != {probe.OWNER} or inbox['notes_for_review']
+            or inbox['new_orders'] or inbox['calibration_only']['blind_score'] is not None
+            or actual != dict(status='SCORED', human='OPEN_LONG',
+                              columns={'primary': dict(prediction='OBSERVE', outcome='DISAGREE')})
+            or short_actual != dict(eligible=8, agree=0, disagree=0, abstain=8)):
+        raise ValueError('OWNER22_INTAKE')
+    for digest, text in (
+        ('82328abe239f5e2e2c07ab22c9bc73a7dd1d13ed3f41e7b6fffea7e57ece0f4d', '减仓1手'),
+        ('a75b2d3ac49deeff5cebbcdd85305db2bda8ad117c63a6216e3065edc21d2d72', '继续减1手'),
+    ):
+        if chain.read(follow.TRANSCRIPTS / (digest + '.txt'), digest).decode() != text:
+            raise ValueError('OWNER22_FIRST_ACTION')
+    first = follow.first_reviewed_prefix(4)
+    rows = first['reviewed']
+    if ([r['conditional'] for r in rows[:4]] != ['MATCH'] * 3 + ['DIFFERENCE']
+            or any(r['independent'] != 'NO_MODEL_POSITION' for r in rows)
+            or rows[3]['conditional_decision']['exit']['quantity'] != 3
+            or (rows[3]['action'], rows[3]['quantity']) != ('REDUCE', 1)):
+        raise ValueError('OWNER22_CONDITIONAL_PATH')
+    for path, pin, replay in (
+        (probe.OUT / 'entry/report.json', transfer.ENTRY_SHA, entry.replay),
+        (risk.OUT, combined.P6_REPORT_SHA, risk.replay),
+    ):
+        if json.loads(chain.read(path, pin)) != replay():
+            raise ValueError('OWNER22_REPLAY_' + path.name)
+    if (probe.mds.encode(probe.replay()) != chain.read(probe.REPORT, duration.SHA)
+            or probe.mds.encode(duration.replay()) != chain.read(
+                probe.OUT / 'duration-negative.json', '34d81b65bd71e5fae028fb0498ab013dabc129132bf4e0a20338ef346a71dd71')):
+        raise ValueError('OWNER22_SHORT_DURATION')
+    b = (json.dumps(holding.replay(), ensure_ascii=False, sort_keys=True) + '\n').encode()
+    if sha256(b).hexdigest() != '7b73e8761363561bc68771d77e79cb72c8764c3742abd1ddc6d95d373c9c860f':
+        raise ValueError('OWNER22_HOLDING')
+    cross_check = transfer.replay()['without_vetoed_volume']
+    if (cross_check['geometry'] != dict(AGREE=18, ABSTAIN=3)
+            or cross_check['volume'] != dict(AGREE=18, ABSTAIN=11, DISAGREE=2)):
+        raise ValueError('OWNER22_TRANSFER')
+    joint = combined.replay()
+    if (len(joint['rows']) != 35 or joint['new_intents'] or joint['new_fills']
+            or joint['old_requests'] != dict(BLOCKED_BY_NEW_ENTRY_SCREEN=2, BLOCKED_BY_P7_ON_OLD_ACCOUNT_PREFIX=6,
+                                             COMPATIBLE_NECESSARY_CONDITIONS_ONLY=3)):
+        raise ValueError('OWNER22_COMBINED')
+    return dict(answers=len(sources), first_actual=actual, historical_short=short_actual,
+                conditional=first['conditional'], independent=first['independent'], reviewed_prefix=len(rows),
+                prior_requests=joint['old_requests'], additional_accepted_items=['R6'])
+
+
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 22)}
+    options = {f'--batch{n:02d}': n for n in range(8, 23)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch21 or no arguments')
+        raise SystemExit('expected --batch08 through --batch22 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -741,4 +802,12 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or history['additional_accepted_items']:
             raise ValueError('SHORT21_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, short_history=history)
+    if batch >= 22:
+        owner = owner22_checks()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-22.md').read_text())
+        previous = result['reviewed']['pending']
+        if reviewed['pending'] != [item for item in previous if item not in owner['additional_accepted_items']]:
+            raise ValueError('OWNER22_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, owner22=owner)
     print(json.dumps(result, ensure_ascii=False, indent=2))
