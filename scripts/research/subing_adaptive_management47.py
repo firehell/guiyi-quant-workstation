@@ -290,6 +290,9 @@ class ManagementReplay:
             return 'P9_HANDOVER_UPPER_ENDPOINT_UNPROVEN'
         return None
 
+    def _short(self, frame, adverse):
+        return rules.advance_short(self.cursor, frame, adverse_macd=adverse)
+
     def completed(self, previous, current, *, gross_floating=None, upper=None, structure=None):
         """Consume a verified active close and optional strictly-prior upper-period support."""
         session = self._active(current, previous)
@@ -325,7 +328,7 @@ class ManagementReplay:
                         reasons=exit_.reasons if exit_ else ('DAILY_ADDITIONAL_STRUCTURE_UNPROVEN',))
         if side == 'SHORT':
             frame = ShortHoldingFrame(bar, current.trading_day, True, previous.known_at)
-            step = rules.advance_short(self.cursor, frame, adverse_macd=adverse)
+            step = self._short(frame, adverse)
             candidate = step.state
             if upper is not None and gross_floating is not None:
                 candidate, _, _ = short_policy.record_short_handover(
