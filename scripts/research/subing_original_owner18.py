@@ -37,7 +37,10 @@ class Receipt:
 
 
 # No browser draft, directory scan, arbitrary command-line input, or example can register a response.
-RECEIPTS: tuple[Receipt, ...] = ()
+RECEIPTS: tuple[Receipt, ...] = (
+    Receipt('f4bc24c2df950004dd9d2b33da0a5d0c25a4f9c5021b34578a8b7787d9a7d071',
+            datetime.fromisoformat('2026-12-13T02:14:08.182393+00:00')),
+)
 
 
 def _sections(text):
