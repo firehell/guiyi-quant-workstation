@@ -135,6 +135,8 @@ class ManagementReplay:
     def cancel(self, receipt):
         self.state = apply_entry_cancellation(self.state, receipt)
 
+    _apply_long_fill = staticmethod(original_long.apply_jm_research_fill)
+
     def receive(self, fill):
         _require(self.interrupted is None and fill.contract == self.contract and fill.bar_source and
                  fill.execution_source and fill.fee_source and fill.price.is_finite() and fill.price > 0 and
@@ -149,7 +151,7 @@ class ManagementReplay:
                 self.state = apply_fill(self.state, fill)
                 self.cursor = short_policy.start_short(ShortPosition(self.state, fill.fill_at, fill.trading_day), fill)
             else:
-                self.state = original_long.apply_jm_research_fill(self.state, fill)
+                self.state = self._apply_long_fill(self.state, fill)
             self.opening_fill = fill
             self.last_endpoint = self.managed = None
             self.completed_count = 0
@@ -161,7 +163,7 @@ class ManagementReplay:
         elif self.state.period is not None and self.state.period.entry_frequency == '1d':
             self.state = apply_fill(self.state, fill)
         else:
-            self.state = original_long.apply_jm_research_fill(self.state, fill)
+            self.state = self._apply_long_fill(self.state, fill)
 
     def protect(self, obligation):
         self.state = apply_account_protection(self.state, obligation)
@@ -234,7 +236,7 @@ class ManagementReplay:
             _require(not management_clock._eligible_endpoint(self.state.period, day_windows, end), 'MISSING_ACTIVE_BAR')
         return next(s for s in windows if s.start < current.end <= s.end)
 
-    def _long(self, frame, cross, previous, session, structure, *, suppress_handover=False):
+    def _long(self, frame, cross, previous, current, session, structure, *, suppress_handover=False):
         bar = frame.exit
         options = dict(previous_close=previous.close, structure_point=structure)
         if bar.frequency == '30m':
@@ -249,6 +251,10 @@ class ManagementReplay:
                        if (sequence := getattr(state, name, None)) is not None and sequence.frequency == bar.frequency}
             state = replace(state, exit_state=replace(held, last_bar_end=previous.end,
                                                       last_confirmed_at=previous.known_at), **tracked)
+        return self._decide_long(state, frame, cross, previous, current, options, suppress_handover)
+
+    def _decide_long(self, state, frame, cross, previous, current, options, suppress_handover):
+        bar = frame.exit
         if rules.strict_ema_breach('LONG', bar):
             return rules.advance_jm_research(state, replace(frame, gross_floating=None, mark_at=None),
                                             previous_confirmed_at=previous.known_at,
@@ -343,12 +349,12 @@ class ManagementReplay:
         else:
             frame = DecisionFrame(current.known_at, exit=bar, gross_floating=gross_floating,
                                   mark_at=current.end if gross_floating is not None else None)
-            step = self._long(frame, adverse, previous, session, structure)
+            step = self._long(frame, adverse, previous, current, session, structure)
             if step.state.period != before:
                 why = self._p9_wait(current, step.state.period.active_frequency, upper, gross_floating) if (
                     self.require_p9_handover) else None
                 if why is not None:
-                    waiting = self._long(frame, adverse, previous, session, structure, suppress_handover=True)
+                    waiting = self._long(frame, adverse, previous, current, session, structure, suppress_handover=True)
                     _require(waiting.state.period == before and waiting.exit is None and
                              waiting.state.exit_state.last_bar_end == current.end, 'P9_SUPPRESSED_HANDOVER')
                     progress = replace(waiting.state.holding_progress,
