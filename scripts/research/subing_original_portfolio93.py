@@ -212,6 +212,10 @@ class _Route:
             row['result']='RESEARCH_OPEN_QUEUED'
         return row
 
+    def _rollover(self, prior_rank, batch):
+        if prior_rank in self.book.positions:
+            require(self.book.rank1.get('jm')==prior_rank,'OUTGOING_LEG_MANAGEMENT_UNPROVEN')
+
     def advance(self,batch):
         book=self.book
         fills,events=len(book.fills),len(book.order_events)
@@ -228,8 +232,7 @@ class _Route:
         for fill in book.fills[fills:]:
             require(fill.contract in self.managers,'UNAUTHORIZED_FILL')
             self.managers[fill.contract].receive(fill)
-        if prior_rank in book.positions:
-            require(book.rank1.get('jm')==prior_rank,'OUTGOING_LEG_MANAGEMENT_UNPROVEN')
+        self._rollover(prior_rank,batch)
         for minute in batch.rows:
             key=minute.execution.bar.physical_contract
             if key in book.positions:
