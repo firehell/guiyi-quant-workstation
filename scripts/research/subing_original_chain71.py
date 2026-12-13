@@ -82,18 +82,23 @@ def signals(prepared, arm):
 class Chain(base.Replay):
     _inputs = h.c.Replay._inputs
     _physical = h.c.Replay._physical
+    runs = RUNS
+    probes = {PROBE:h.rank.POLICY}
+    directory = OUTPUT
+    protocol = PLAN
+    version = VERSION
 
     def _segment_decisions(self, physical, tape):
         return self.by_contract[physical.contract]
 
     def __init__(self, prepared, arm, ticks, bundle):
-        require((arm,ticks) in RUNS, 'GROUP')
+        require((arm,ticks) in self.runs and (arm==STRICT or arm in self.probes), 'GROUP')
         ex, self.physical, _ = prepared
         self.source = ex.sources['snapshot']
         rows, self.scale_hash, self.proof = bundle
-        frozen = read(OUTPUT/'signals', self.proof)
-        require(frozen == dict(protocol=PLAN,arm=arm,original=original.SEALED,
-                geometry=h.rank.POLICY if arm==PROBE else None,scale=self.scale_hash,
+        frozen = read(self.directory/'signals', self.proof)
+        require(frozen == dict(protocol=self.protocol,arm=arm,original=original.SEALED,
+                geometry=self.probes.get(arm),scale=self.scale_hash,
                 rows=wire(list(rows.values()))) and (arm==STRICT)==(self.scale_hash is None), 'SEAL')
         self.by_contract = {k:[] for k in self.physical}
         for row in rows.values():
@@ -104,14 +109,14 @@ class Chain(base.Replay):
                          for k,m in self.managers.items()}
         self.profile = grid.key(D(1),ticks)
         self.arm, self.mode, self.withheld = arm, 'confirmed71', []
-        self.policy = ':'.join((VERSION, PLAN, original.e.entry.POLICY, original.e.opening.POLICY,
+        self.policy = ':'.join((self.version, self.protocol, original.e.entry.POLICY, original.e.opening.POLICY,
                                management.POLICY, base.p9.VERSION, arm, self.policy))
         b = self.book
         uid = digest((b.run_id,self.policy,self.proof,self.archives,self.signal_hash,self.profile,self.scale_hash))
         self.book = type(b)(uid, replace(b.policy, slippage_ticks=ticks), calendar=b.calendar)
 
     def attempt(self, minute, row, changed):
-        require(self.arm==PROBE, 'STRICT_ORDER')
+        require(self.arm!=STRICT and self.arm in self.probes, 'STRICT_ORDER')
         return super().attempt(minute, row, changed)
 
 
