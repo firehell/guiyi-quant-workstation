@@ -1,11 +1,9 @@
 """Freeze official JM execution inputs for the eight already opened event folds."""
-from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 from hashlib import sha256
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 from app.market_data.aggregation import expected_intraday_ends
@@ -73,16 +71,17 @@ def _scope():
     return days, switches, factors
 
 
-def _terms(days, switches):
+def _terms(days, switches, *, root=None):
+    root = roll.ARCHIVE if root is None else root
     outgoing = tuple((contract, day) for day, contract in switches.items())
-    owners, archive, hashes = archive_days(roll.ARCHIVE, ('jm',), tuple(days), outgoing=outgoing)
+    owners, archive, hashes = archive_days(root, ('jm',), tuple(days), outgoing=outgoing)
     if {day: contract for (product, day), contract in owners.items() if product == 'jm'} != days:
         raise ValueError('EXEC50_ARCHIVE_RANK1')
     keys = {(contract, day) for day, contract in days.items()} | set(outgoing)
     daily_files = {}
     table = {}
     for contract, token, low, high, settlement, previous, _ in document(
-            roll.ARCHIVE / 'native-daily-limits-settlement.json.gz', daily_files):
+            root / 'native-daily-limits-settlement.json.gz', daily_files):
         key = contract, DAY(str(token))
         if key not in keys or key not in archive:
             continue

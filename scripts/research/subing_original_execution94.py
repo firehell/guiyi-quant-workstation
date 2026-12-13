@@ -220,10 +220,11 @@ def _capture(market, reference):
                   snapshot=payload_hash((reference.sources['snapshot'],witnesses)),witnesses=witnesses))
 
 
-def build(market,rank1_by_day):
+def build(market,rank1_by_day,*,center=False):
     """Use Canonical MDS minutes and exact-day terms. Full windows only, with typed gaps on failure."""
     rank1=_rank1(rank1_by_day)
     _validate_closed(market,rank1,_now())
-    if next(iter(rank1))>=FORWARD[0]:
-        raise _forward_term_gaps(rank1)
+    if center or next(iter(rank1))>=FORWARD[0]:
+        from scripts.research import subing_original_terms99
+        return subing_original_terms99.capture(market,rank1)
     return _capture(market,archived(rank1))

@@ -25,6 +25,8 @@ CLOSE = datetime.combine(calendar.FORWARD[-1],time(15),calendar.SHANGHAI)
 FIELDS = ('open','high','low','close','volume')
 REHEARSAL = '26566917c045f07a9cf5ebc2d0ee37d97bdd80ac111908baf114f4fa234b59ed'
 REHEARSED_ACCOUNT = '533b654ff44ddd8bc4ed5b5f22ce1763752e38ee1f652d36db21e0af1be5637f'
+CENTER_INPUT = '82a11f25a91465be0e5fd559e018c15332dc05144e0e1407060722de76ecef3b'
+CENTER_ACCOUNT = 'f74f8c262cd0af6bf5ab0424e87cea515edd4f1e410582b682447c778a36e5e9'
 
 
 class Replay(route.Replay):
@@ -61,7 +63,7 @@ def supported_rank(rank):
 
 def capture(mode):
     protocol()
-    check(mode in ('archive','rehearse','forward'),'MODE')
+    check(mode in ('archive','rehearse','center','forward'),'MODE')
     if mode=='archive':
         rank = archive_rank()
         return execution.archived(rank),factors.archived(rank),None
@@ -73,7 +75,7 @@ def capture(mode):
         supported_rank(rank)
         check(forward or rank==archive_rank(),'HISTORICAL_RANK')
         check(days[-1].sessions[-1].end < datetime.now(calendar.SHANGHAI),'UNFINISHED_SESSION')
-        ex = execution.build(market,rank)
+        ex = execution.build(market,rank,center=True) if mode=='center' else execution.build(market,rank)
         check(ex.rank1_by_day==rank,'EXECUTION_RANK')
         expected = {d.trading_day:d.sessions for d in days}
         check(all(tuple(SessionWindow(s.start,s.end) for s in w.sessions)==expected[w.sessions[0].trading_day]
@@ -180,6 +182,10 @@ def _load(pin,mode):
 
 def run(mode):
     protocol()
+    if mode=='verify-center':
+        result = _replay('center',CENTER_INPUT)
+        check(chain.read(OUTPUT,result.stem)['account']==CENTER_ACCOUNT,'CENTER_REPLAY')
+        return result
     if mode=='verify':
         result = _replay('rehearse',REHEARSAL)
         check(chain.read(OUTPUT,result.stem)['account']==REHEARSED_ACCOUNT,'OFFLINE_REPLAY')
@@ -222,6 +228,9 @@ def _replay(mode,inputs):
     marker = live.checkpoint()
     live.drive()
     report = chain.h.c.audited_report(live)
+    if mode in ('center','forward'):
+        from scripts.research.subing_original_terms99 import audit_settlement
+        report['dated_settlement'] = audit_settlement(ex, report)
     report.update(protocol=PLAN,original_protocol=route.PLAN,proof=live.proof,inputs=inputs,
                   management_policy=holding.POLICY,discipline=route.old.base.discipline.PLAN,
                   preflight=live.reviews,fee_factor=D(1),slippage_ticks=1,b17=live.b17_reclassifications)
@@ -248,7 +257,7 @@ def _replay(mode,inputs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    for mode in ('archive','rehearse','forward','verify'):
+    for mode in ('archive','rehearse','center','forward','verify','verify-center'):
         group.add_argument('--'+mode,dest='mode',action='store_const',const=mode)
     try:
         print(run(parser.parse_args().mode))
