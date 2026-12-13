@@ -124,6 +124,11 @@ class Replay(base.Replay):
 
 def replay(number, ex, physical, cost, arm, scales, policy):
     runner = Replay(number, ex, physical, cost, arm, scales, policy).drive()
+    return base.entry.store(OUTPUT/'accounts', audited_report(runner, arm)).stem
+
+
+def audited_report(runner, arm):
+    number = runner.number
     report = base.audit(runner)
     book = runner.book
     for r in report['attempts']:
@@ -134,7 +139,7 @@ def replay(number, ex, physical, cost, arm, scales, policy):
                   withheld=runner.withheld, signal_decisions=list(runner.rows.values()),
                   positions=[asdict(x) for x in book.positions.values()],
                   pending=[asdict(x) for x in (*book.pending_opens.values(), *book.pending_exits.values())])
-    return base.entry.store(OUTPUT/'accounts', report).stem
+    return report
 
 
 def study(number):

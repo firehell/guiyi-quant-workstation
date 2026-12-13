@@ -70,6 +70,8 @@ def costed(minutes, factor):
 
 
 class Replay:
+    cost_profiles = costs.PROFILES
+
     def _inputs(self, window):
         return ARCHIVES[window]
 
@@ -80,7 +82,7 @@ class Replay:
         window = segment['window']
         self.archives = terms, archives = self._inputs(window)
         check(execution.sources['snapshot'] == terms and lane in LANES, 'SCOPE')
-        factor, ticks = costs.PROFILES[profile]
+        factor, ticks = self.cost_profiles[profile]
         self.lane, self.profile, self.window = lane, profile, window
         self.minutes = tuple(costed(execution.minutes, factor))
         self.settlements = execution.settlement
