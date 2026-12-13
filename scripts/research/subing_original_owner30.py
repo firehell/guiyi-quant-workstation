@@ -31,5 +31,7 @@ def verified_answers():
 def independent(*, capture=False, render=None):
     if render is not None and (capture or not previous.previous.entries._digest(render)):
         raise ValueError('OWNER30_INVALID_OPERATION')
+    snapshot = None if capture or render is not None else (
+        opening.digest, 'f513ba906be6044348edf31cf0385534d5f549b16eb93d2777c99dff65fa2091')
     return follow._run(continuation_receipts=(opening,), continuation_answers=((opening.digest, verified_answers()),),
-                       capture=capture, render=render)
+                       capture=capture, render=render, snapshot=snapshot)
