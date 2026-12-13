@@ -771,9 +771,9 @@ def independent_short23_checks():
 
 
 if __name__ == '__main__':
-    options = {f'--batch{n:02d}': n for n in range(8, 25)}
+    options = {f'--batch{n:02d}': n for n in range(8, 26)}
     if sys.argv[1:] and (len(sys.argv) != 2 or sys.argv[1] not in options):
-        raise SystemExit('expected --batch08 through --batch24 or no arguments')
+        raise SystemExit('expected --batch08 through --batch25 or no arguments')
     batch = options[sys.argv[1]] if sys.argv[1:] else 7
     current = allocation_checks() if batch >= 13 else None
     result = batch08() if batch >= 8 else report()
@@ -872,4 +872,13 @@ if __name__ == '__main__':
         if reviewed != result['reviewed'] or combined['additional_accepted_items']:
             raise ValueError('COMBINED24_UNSUPPORTED_RECLASSIFICATION')
         result.update(reviewed=reviewed, combined24=combined)
+    if batch >= 25:
+        from scripts.research.subing_original_combined25 import verify as verify_shared
+
+        shared25 = verify_shared()
+        reviewed = tally(chain.read(DOCS / 'subing-original-acceptance.md', EXPECTED).decode(),
+                         (DOCS / 'subing-original-verification-25.md').read_text())
+        if reviewed != result['reviewed'] or shared25['additional_accepted_items']:
+            raise ValueError('SHARED25_UNSUPPORTED_RECLASSIFICATION')
+        result.update(reviewed=reviewed, shared25=shared25)
     print(json.dumps(result, ensure_ascii=False, indent=2))
