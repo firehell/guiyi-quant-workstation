@@ -60,22 +60,22 @@ def validate_row(old, new, rule):
                 new['range_reason']=='P17_RANGE_EXIT_CONFIRMED','OPENING')
 
 
-def freeze(run, waits):
+def freeze(run, waits, *, model=width.PercentileTape, trial=WIDTH):
     strict = read(original.OUTPUT,original.SEALED)['rows']
-    models = {k:width.PercentileTape(t.rows['15m'],contract=k,frequency='15m') for k,(t,_) in run.segments.items()}
+    models = {k:model(t.rows['15m'],contract=k,frequency='15m') for k,(t,_) in run.segments.items()}
     signals, scales = {}, {}
     for (at, old), rule in zip(run.rows.items(),strict,strict=True):
         k, cross = old['contract'],run.crosses[at]
         raw = run.segments[k][0].judge(cross)
         scale = models[k].evaluate(cross)
-        require(scale['policy']==width.POLICY and scale['verdict'] in ('NEAR','FAR'),'SCALE')
+        require(scale['policy']==trial.policy and scale['verdict'] in ('NEAR','FAR'),'SCALE')
         new = w.f.apply_rules(raw,cross,scale=scale)
         validate_row(old,new,rule)
         signals[at] = new
         scales[k,'15m',at] = scale
     decisions = dict(plain=signals,joint=joint.filt.filtered(signals,waits))
     digest = w.payload_hash([scales[k] for k in sorted(scales)])
-    proof = store(OUTPUT,dict(protocol=PLAN,market=original.SEALED,model=width.PLAN,scale=digest,
+    proof = store(trial.root,dict(protocol=trial.plan,market=original.SEALED,model=trial.model,scale=digest,
                               rows={k:list(rows.values()) for k,rows in decisions.items()})).stem
     return decisions,digest,proof
 
