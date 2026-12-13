@@ -1,4 +1,5 @@
 """Physical JM development replay on fixed contract facts. No runtime dependencies or writes."""
+from bisect import bisect_left
 from itertools import groupby
 from dataclasses import asdict, replace
 from decimal import Decimal as D
@@ -7,7 +8,7 @@ from hashlib import sha256
 from app.market_data.research_inputs import payload_hash
 from guiyi_quant import subing_original_risk22 as recovery, subing_original_risk23 as p7
 from guiyi_quant import subing_original_risk27 as p9
-from guiyi_quant.subing_original.account import MinuteBatch, OpenRequest, ResearchPolicy, SubmitExit, SubmitOpenings
+from guiyi_quant.subing_original.account import MinuteBatch, OpenRequest, ResearchPolicy, SubmitExit, SubmitOpenings, _direction
 from guiyi_quant.subing_original.entry import EntryIntent
 from guiyi_quant.subing_original.exits import ExitObligation
 from guiyi_quant.subing_original.holding import HandoverApproval
@@ -54,6 +55,24 @@ def frame_for(cross, a, b):
 def current_gross(position, mark, multiplier):
     sign = 1 if position.side == 'LONG' else -1
     return sum(sign * (mark - lot.price) * lot.quantity * multiplier for lot in position.lots)
+
+
+def frozen_management_close(tape, bar, frequency, position):
+    """Use a proven completed physical close for P9 without requiring strategy indicators."""
+    if position.protective_stop is None or _direction(position.side) * (bar.close-position.protective_stop)>0:
+        return None
+    at, key = bar.bar_end, bar.physical_contract
+    ends = tape.ends.get(frequency, ())
+    index = bisect_left(ends, at)
+    check((tape.product,tape.contract)==(bar.product,key)==('jm',key) and index<len(ends) and ends[index]==at,
+          'P9_PHYSICAL_CLOSE')
+    row = tape.rows[frequency][index]
+    known = entry.AT(row['confirmed_at'])
+    check(row['phase']=='OWNED' and row['quality']=='VERIFIED' and row['completed'] is True and
+          known==at+p9.TICK and entry.AT(row['bar_end'])==at and row['trading_day']==str(bar.trading_day) and
+          row['close'] is not None and D(str(row['close']))==bar.close and
+          isinstance(row['source'],str) and row['source'].strip(), 'P9_PHYSICAL_CLOSE')
+    return p9.ManagementClose(position.position_id,key,frequency,at,known,bar.close,row['source'])
 
 
 def costed(minutes, factor):
@@ -193,20 +212,26 @@ class Replay:
     def manage(self, minute):
         key = minute.execution.bar.physical_contract
         b, m = self.book, self.managers[key]
-        physical = self.segments[key][1]
+        tape, physical = self.segments[key]
         bar = minute.execution.bar
         pos = b.positions[key]
         at, freq = bar.bar_end, m.state.period.active_frequency
         check(freq == b.management_period(key).active_frequency, 'MANAGER')
-        pair = physical.pair(freq, at)
-        check(pair is not None, 'MANAGEMENT_PREFIX')
-        prev, now = pair
-        check(now.close == bar.close and now.trading_day == bar.trading_day, 'MANAGEMENT_MARK')
-        b.apply(p9.ManagementClose(pos.position_id, key, freq, at, now.known_at, now.close, now.source))
+        frozen = frozen_management_close(tape,bar,freq,pos)
+        if frozen is None:
+            pair = physical.pair(freq, at)
+            check(pair is not None, 'MANAGEMENT_PREFIX')
+            prev, now = pair
+            check(now.close == bar.close and now.trading_day == bar.trading_day, 'MANAGEMENT_MARK')
+            command = p9.ManagementClose(pos.position_id,key,freq,at,now.known_at,now.close,now.source)
+        else:
+            command = frozen
+        b.apply(command)
         self.sync_exit(key)
         if m.pending and m.pending.action == 'CLEAR':
             self.managed.append(dict(contract=key, at=at, frequency=freq, reasons=m.pending.reasons, status='ACCOUNT_CLEAR'))
             return
+        check(frozen is None, 'P9_FROZEN_CLEAR_RECEIPT')
         target = physical.upper(freq, at, pos.side)
         gross = current_gross(pos, bar.close, minute.execution.facts.multiplier)
         step = m.completed(prev, now, gross_floating=gross, upper=target)

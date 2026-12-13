@@ -12,6 +12,7 @@ from guiyi_quant.indicators.subing_macd import cross_point
 from guiyi_quant.subing_original.account import OpenRequest, SubmitExit, SubmitOpenings
 from guiyi_quant.subing_original.entry import EntryIntent
 from guiyi_quant.subing_original.holding import HandoverApproval, HoldingObservation
+from scripts.research.subing_adaptive_account47 import frozen_management_close
 from scripts.research import subing_adaptive_management47 as physical
 from scripts.research import subing_original_admission87 as admission
 from scripts.research import subing_original_basis25 as basis25
@@ -86,6 +87,7 @@ class _Route:
             require_p9_handover=True) for contract in tapes}
         self.reads=[]
         self.management=[]
+        self.b17_reclassifications=[]
 
     def _align(self, key):
         owner,book=self.managers[key],self.book
@@ -101,17 +103,27 @@ class _Route:
         frequency=owner.state.period.active_frequency
         require(owner.state.period==book.management_period(key),'MANAGER_STATE')
         if book.expects_management_close(key):
-            pair=tape.pair(frequency,at)
-            require(pair is not None and pair[1]['phase']=='OWNED','MANAGEMENT_PREFIX')
-            before,now=(physical.CompletedBar.read('jm',key,frequency,row) for row in pair)
-            require(now.known_at==at+TICK and now.close==bar.close and now.trading_day==bar.trading_day,'MANAGEMENT_MARK')
-            book.apply(p9.ManagementClose(position.position_id,key,frequency,at,now.known_at,now.close,now.source))
+            frozen=frozen_management_close(tape,bar,frequency,position)
+            if frozen is None:
+                pair=tape.pair(frequency,at)
+                require(pair is not None and pair[1]['phase']=='OWNED' and
+                        all(row['factor_ready'] for row in pair),'MANAGEMENT_PREFIX')
+                before,now=(physical.CompletedBar.read('jm',key,frequency,row) for row in pair)
+                require(now.known_at==at+TICK and now.close==bar.close and now.trading_day==bar.trading_day,'MANAGEMENT_MARK')
+                command=p9.ManagementClose(position.position_id,key,frequency,at,now.known_at,now.close,now.source)
+            else:
+                command=frozen
+            book.apply(command)
             self._align(key)
-            if not (owner.pending and owner.pending.action=='CLEAR'):
+            if owner.pending and owner.pending.action=='CLEAR':
+                self.management.append(dict(contract=key,at=at,frequency=frequency,status='ACCOUNT_CLEAR',
+                                            reasons=owner.pending.reasons))
+            else:
+                require(frozen is None,'P9_FROZEN_CLEAR_RECEIPT')
                 target=physical.short_policy.short27.HIGHER.get(frequency)
                 upper=tape.pair(target,at,earlier=True) if target and target in tape.rows else None
                 support=None
-                if upper:
+                if upper and all(row['factor_ready'] for row in upper):
                     old,current=(physical.CompletedBar.read('jm',key,target,row) for row in upper)
                     good=current.close>current.ema if position.side=='LONG' else current.close<current.ema<old.ema and current.dif<current.dea
                     support=HoldingObservation('jm',key,target,current.end,current.known_at,good)
@@ -121,15 +133,24 @@ class _Route:
                 step=owner.completed(before,now,gross_floating=gross,upper=support)
                 if step['exit'] and step['exit']!=book.pending_exits.get(key):
                     book.apply(SubmitExit(step['exit']))
-                if period:=step['handover']:
+                period=step['handover']
+                if period:
                     require(support is not None,'HANDOVER_WITHOUT_UPPER')
                     approve=HandoverApproval(period.handover_evidence_id,position.position_id,'jm',key,frequency,
                                              period.active_frequency,support.bar_end,now.known_at)
                     book.apply(p9.ManagementHandover(approve,support))
-                self.management.append(dict(contract=key,at=at,frequency=frequency,status=step['status'],reasons=step['reasons']))
+                    require(book.management_period(key)==period,'P9_HANDOVER_RECEIPT')
+                if review:=owner.b17_reclassification:
+                    pending=book.pending_exits.get(key)
+                    require(pending is not None and asdict(pending)==review['order'],'B17_BOOK_RECEIPT')
+                    self.b17_reclassifications.append(review)
+                    owner.b17_reclassification=None
+                self.management.append(dict(contract=key,at=at,frequency=frequency,status=step['status'],
+                    reasons=step['reasons'],handover=asdict(period) if period else None,quantity=position.quantity))
         if order:=owner.minute_mark(minute):
             book.apply(SubmitExit(order))
-            self.management.append(dict(contract=key,at=at,frequency=frequency,status='TIME_CLEAR',reasons=order.reasons))
+            self.management.append(dict(contract=key,at=at,frequency=owner.state.period.active_frequency,
+                                        status='TIME_CLEAR',reasons=order.reasons))
 
     def _evaluate(self, minute, changed):
         from scripts.research import subing_original_forward93 as forward
