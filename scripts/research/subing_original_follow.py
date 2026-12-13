@@ -99,7 +99,7 @@ def _owner_low_count(forecast):
     return forecast["owner_confirmed_previous_low_count"]
 
 
-def _chart(number, seal, packet):
+def _chart(number, seal, packet, *, first_full=False):
     """Pass only the owner's active chart and observable account state to the public view."""
     state = packet["forecast"]["owner_position"]
     basis = state["basis"]
@@ -116,6 +116,9 @@ def _chart(number, seal, packet):
         action = "全平" if pending["action"] == "CLEAR" else "减仓"
         note = f"{action}待成交 {int(pending['remaining'])} 手"
     low = _owner_low_count(packet["forecast"])
+    if first_full:
+        low = packet["forecast"]["owner_confirmed_previous_low_count"]
+        note += "　交接后首根完整 30m"
     count = "待核" if low is None else str(int(low))
     return f"""<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -137,7 +140,11 @@ def _publish(directory, number, seal, locked, packet, *, write):
     # The frozen position flag saturates at one. Preserve the original chart and receipt.
     corrected = _owner_low_count(forecast) != forecast["owner_position"]["confirmed_previous_low_count"]
     target = directory / "public" / (f"{number:04d}-count-v2.html" if corrected else f"{number:04d}.html")
-    sha = start._once(target, _chart(number, seal, packet), replay_only=not write)
+    first_full = number == 7 and (directory / "step-0007-t5.json").is_file() and (
+            h.digest((directory / "step-0007-t5.json").read_bytes()) == seal)
+    if first_full:
+        target = directory / "public" / "0007-t5.html"
+    sha = start._once(target, _chart(number, seal, packet, first_full=first_full), replay_only=not write)
     receipt = target.with_suffix(".receipt.json")
     if write and not receipt.exists():
         h.publish(receipt, h.encoded(dict(page=sha, seal=seal, rendered_at=datetime.now(UTC).isoformat())))
@@ -328,15 +335,28 @@ def _walk(directory, opening, receipts, source_factory, *, write=False, publish_
             result.update(unfilled_until=_unfilled_until(case, model, first), locked_at=earliest.isoformat())
         return dict(result, status=first["status"], sha256=parent, interruption=stop.get("reason"),
                     final=stop.get("projection", first["opening"]["projection"]))
+    from scripts.research import subing_original_full_bar34 as t5
+
+    overlap = None
     for number in range(1, len(receipts) + 2):
         record = directory / f"step-{number:04d}.json"
+        if number == 7 and t5.applies(history):
+            overlap, digest, earliest = _sealed(record, dict(number=number, parent=parent, policy=policy),
+                                               earliest, write=False)
+            if digest != t5.OVERLAP:
+                raise ValueError("FOLLOW_T5_OVERLAP_IDENTITY")
+            path.validate_path(case, model, first, tuple(history), last_packet=overlap)
+            policy = dict(policy, t5_source=h.digest(Path(t5.__file__).read_bytes()), predecessor_only=digest)
+            record = directory / "step-0007-t5.json"
         packet = first["first_management"] if number == 1 else None
         if number > 1 and write and not record.exists():
             with source_factory() as source:
-                packet = path.advance_path(case, model, first, tuple(history), source)
+                packet = (path.advance_path(case, model, first, tuple(history), source) if overlap is None else
+                          t5.advance(case, model, first, history, overlap, source))
         data, seal, locked = _sealed(record, dict(number=number, parent=parent, policy=policy),
                                      earliest, packet, write=write)
-        projection = path.validate_path(case, model, first, tuple(history), last_packet=data)
+        projection = (path.validate_path(case, model, first, tuple(history), last_packet=data) if overlap is None
+                      else t5.validate(case, model, first, history, overlap, data))
         if snapshot_seal is not None and number == len(receipts) + 1 and (
                 data["status"] != "AWAITING_ANSWER" or seal != snapshot_seal):
             raise ValueError("FOLLOW_WRONG_SNAPSHOT")

@@ -137,7 +137,27 @@ class _Replay(discipline.ReviewedLongReplay):
         self.state = replace(state, pending_entry=intent, as_of=stamp)
 
 
-def run(actions: Mapping[datetime, str], *, run_label: str = 'comparison'):
+class _ConfirmedReplay(_Replay):
+    """Keep historical batch 33 immutable. From batch 34, P7 consumes the confirmed signal clock."""
+
+    def _recover(self, at, day, evidence):
+        stopped = dict(self.account.risk.halted_products).get('jm')
+        if stopped is None or day <= stopped:
+            return False
+        session, = [s for s in self.sessions[day] if s.start < at <= s.end]
+        stamp = at + TICK
+        if stamp > session.end:
+            return False
+        rules = ledger.longs.discipline
+        completed = rules.Completion(CONTRACT, '15m', at, stamp, session)
+        opportunity = rules.Opportunity(CONTRACT, day, at, stamp, evidence, True, completed)
+        self.account.apply(discipline.p7.ReviewOpportunity(opportunity))
+        if self.account.last_command_at != stamp or self.account.pending_opens:
+            raise ValueError('REPLAY34_LONG_P7_CLOCK')
+        return 'jm' not in dict(self.account.risk.halted_products)
+
+
+def run(actions: Mapping[datetime, str], *, run_label: str = 'comparison', confirmed_recovery=False):
     """Use only supplied OPEN_LONG decisions and account-owned simulated execution."""
     if not isinstance(actions, Mapping) or not isinstance(run_label, str) or not run_label.strip():
         raise ValueError('REPLAY33_RUN_INPUT')
@@ -152,8 +172,10 @@ def run(actions: Mapping[datetime, str], *, run_label: str = 'comparison'):
         raise ValueError('REPLAY33_OUTSIDE_OPENED_LONG_SIGNAL')
     action_rows = tuple((at, given[at]) for at in signals if at in given)
     action_hash = payload_hash(action_rows)
-    run_id = f'{POLICY}:{run_label}:{action_hash}'
-    replayed = _Replay(prepared, given, signals, run_id).drive()
+    policy = POLICY + '_confirmed_recovery34' if confirmed_recovery else POLICY
+    run_id = f'{policy}:{run_label}:{action_hash}'
+    engine = _ConfirmedReplay if confirmed_recovery else _Replay
+    replayed = engine(prepared, given, signals, run_id).drive()
     book = replayed.account
     expected = [at for at in signals if at in given]
     if [row['at'] for row in replayed.candidates] != expected or book.last_at != replayed.minutes[-1].received_at:
@@ -180,7 +202,7 @@ def run(actions: Mapping[datetime, str], *, run_label: str = 'comparison'):
     if book.cash != start + sum((fill.gross for fill in book.fills), D(0)) - all_fees:
         raise ValueError('REPLAY33_CASH_RECONCILIATION')
     return _wire(dict(
-        policy=POLICY, scope='OPENED_JM2605_43_DAY_GIVEN_15M_ACTUAL_VOLUME_LONG_ONLY',
+        policy=policy, scope='OPENED_JM2605_43_DAY_GIVEN_15M_ACTUAL_VOLUME_LONG_ONLY',
         market_sha256=prepared[1], inputs_sha256=action_hash, run_id=run_id, run_label=run_label,
         summary=dict(trading_days=len(replayed.calendar), physical_minutes=len(replayed.minutes),
                      eligible_golden_crosses=35, input_actions=len(given),
