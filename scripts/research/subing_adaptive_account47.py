@@ -78,6 +78,9 @@ class Replay:
     def _physical(self, window, path):
         return management.PhysicalEvidence(entry.universe.OUTPUT / window / 'jm' / path / 'receipt.json')
 
+    def _segment_decisions(self, physical, tape):
+        return entry.decisions(physical.item, relative=self.lane == 'relative04')
+
     def __init__(self, segment, execution, profile, lane, *, require_p9_handover=False):
         window = segment['window']
         self.archives = terms, archives = self._inputs(window)
@@ -94,7 +97,7 @@ class Replay:
                   sha256(entry.universe._bytes(physical.item)).hexdigest() == identity, 'HELD_TAPE')
             tape = entry.Tape(physical.item)
             self.segments[key] = tape, physical
-            for row in entry.decisions(physical.item, relative=lane == 'relative04'):
+            for row in self._segment_decisions(physical, tape):
                 if row['frequency'] == '15m':
                     check(row['at'] not in self.rows, 'DUPLICATE')
                     self.rows[row['at']] = row
