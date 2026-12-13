@@ -1,5 +1,6 @@
 """Review 15 entry replay and the separate market-only D3 benchmark."""
 
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import asdict, replace
 from datetime import date
@@ -71,27 +72,64 @@ def market_cross_history():
     return tuple(history)
 
 
+class A32History:
+    """One verified physical prefix, indexed by the archive's trading sessions."""
+
+    def __init__(self, block, calendar):
+        rank, sessions = calendar
+        self.contract = block['contract']
+        self.fast, self.slow = block['series']
+        if (self.fast['frequency'], self.slow['frequency']) != ('5m', '15m') or any(
+                x['status'] != 'VERIFIED' for x in block['series']):
+            raise ValueError('ENTRY31_PHYSICAL_SERIES')
+        if any(rank.get(day) != self.contract or day not in sessions for day in block['days']):
+            raise ValueError('ENTRY31_RANK1')
+        self.owned = {at: day for day in block['days'] for at in expected_intraday_ends(sessions[day], '5m')}
+        if tuple(self.owned.items()) != tuple((DT(row[0]), row[1]) for row in self.fast['rows']
+                                              if row[1] >= block['since']):
+            raise ValueError('ENTRY31_5M_OWNER_CLOCK')
+        # Calendar determines the expected clocks, never the contract to use for warm-up.
+        self.days = {end: day for day in sorted(sessions) if day <= block['through']
+                     for end in expected_intraday_ends(sessions[day], '15m')}
+        self.expected = tuple(self.days)
+        self.ends = tuple(DT(row[0]) for row in self.slow['rows'])
+        self.kernel = tape.old.SubingThs15mKernel(frequency='15m')
+        self.state = self.kernel.initial_state()
+        self.points = []
+
+    def prior(self, local):
+        if (local.product, local.contract, local.frequency) != ('jm', self.contract, '5m'):
+            raise ValueError('ENTRY31_5M_IDENTITY')
+        return self.for_end(local.bar_end, local.trading_day)
+
+    def for_end(self, at, trading_day):
+        if self.owned.get(at) != str(trading_day):
+            raise ValueError('ENTRY31_5M_IDENTITY')
+        n = bisect_left(self.expected, at)
+        count = bisect_left(self.ends, at)
+        if (n < 2 or count < 2 or self.ends[count-2:count] != self.expected[n-2:n]
+                or any(self.slow['rows'][i][1] != self.days[self.ends[i]] for i in (count-2, count-1))):
+            raise ValueError(f'ENTRY31_15M_EMA_ADJACENCY:{at}')
+        while len(self.points) < count:
+            raw = self.slow['rows'][len(self.points)]
+            self.state, point = self.kernel.step(self.state, float(raw[5]), bar_end=raw[0])
+            self.points.append(D(str(point.ema21)) if point.ready and point.valid else None)
+        previous, ema = self.points[count-2:count]
+        if previous is None or ema is None:
+            raise ValueError('ENTRY31_15M_EMA_NOT_READY')
+        end = self.ends[count-1]
+        close = D(self.slow['rows'][count-1][5])
+        source = self.slow['rows_sha256']
+        bar = PeriodFact('jm', self.contract, '15m', end, end,
+                         f'{source}:{end.isoformat()}', None, 'EMA_SIDE')
+        witness = AdjacentAverage(self.expected[n-1], PriorAverage(bar, ema-previous, close-ema))
+        return FiveMinuteUpper(witness), dict(source_sha256=source, close=close, ema21=ema)
+
+
 def _upper15(data, calendar, local):
-    rank, sessions = calendar
-    block, slow = page.examples._series(data, local.contract, '15m', local.bar_end.astimezone(page.examples.charts.TZ))
-    expected = tuple(end for day in sorted(m for m in sessions if m <= str(local.trading_day))
-                     if rank[day] == local.contract for end in expected_intraday_ends(sessions[day], '15m')
-                     if end < local.bar_end)
-    kernel = tape.old.SubingThs15mKernel(frequency='15m')
-    state, verified = kernel.initial_state(), []
-    for raw in slow['rows']:
-        if DT(raw[0]) >= local.bar_end:
-            break
-        state, point = kernel.step(state, float(raw[5]), bar_end=raw[0])
-        if point.ready and point.valid:
-            verified.append((DT(raw[0]), D(raw[5]), D(str(point.ema21))))
-    if len(expected) < 2 or len(verified) < 2 or tuple(row[0] for row in verified[-2:]) != expected[-2:]:
-        raise ValueError(f'ENTRY31_15M_EMA_ADJACENCY:{local.bar_end}')
-    (_, _, previous_ema), (at, close, ema) = verified[-2:]
-    bar = PeriodFact(local.product, local.contract, '15m', at, at,
-                     f'{slow["rows_sha256"]}:{at.isoformat()}', None, 'EMA_SIDE')
-    upper = FiveMinuteUpper(AdjacentAverage(expected[-1], PriorAverage(bar, ema - previous_ema, close - ema)))
-    return upper, dict(source_sha256=slow['rows_sha256'], close=close, ema21=ema)
+    block, = (b for b in data['segments'] if b['contract'] == local.contract
+              and str(local.trading_day) in b['days'])
+    return A32History(block, calendar).prior(local)
 
 
 def _five_rows(data, calendar, charts):
@@ -104,7 +142,9 @@ def _five_rows(data, calendar, charts):
     diagnostics = {}
     for index, sample in enumerate(page.five_comparison(), 1):
         at = sample['end']
-        block, series = page.examples._series(data, 'JM2505', '5m', at)
+        block, = (b for b in data['segments'] if b['contract'] == 'JM2505'
+                  and any(at in expected_intraday_ends(calendar[1][day], '5m') for day in b['days']))
+        series = block['series'][0]
         (a, _), (b, in_scope) = tuple(tape._frames(block, series, through=at))[-2:]
         cross = cross_point((a.dif, a.dea), b.dif, b.dea)
         if not in_scope or cross.cross != 'DEATH' or cross.height != sample['cross'] or b.end != at:
