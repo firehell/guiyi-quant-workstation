@@ -1,5 +1,9 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
+from hashlib import sha256
+import json
+from subprocess import run
+import sys
 
 import pytest
 
@@ -22,6 +26,8 @@ def full(captured):
 
 
 def test_two_day_strict_and_frozen_decisions_remain_separate(full):
+    data = (json.dumps(full, ensure_ascii=False, indent=2, sort_keys=True) + '\n').encode()
+    assert sha256(data).hexdigest() == 'b46041003304f4f76c0fe3b897e917b4e7a1622e804814485ecf7ccd5dbcb0f3'
     summary = full['summary']
     assert (summary['products'], summary['minutes'], summary['cross_clocks'], summary['crosses']) == (15, 1110, 29, 83)
     assert summary['current_strict_statuses'] == {'WAIT_EVIDENCE': 83}
@@ -63,3 +69,67 @@ def test_current_condition_fails_when_recomputed_old_model_disagrees(captured, m
     monkeypatch.setattr(signals.old.c.entry, 'evaluate_learned_entry', drift)
     with pytest.raises(ValueError, match='JM_FROZEN_MODEL_REPLAY_DRIFT'):
         signals.replay(captured, until=AT)
+
+
+def test_stream_rejects_missing_minutes_rows_and_future_data_before_advancing(captured):
+    view = signals.old.prefix(captured, AT)
+    _, timeline, grouped, _, _ = signals.old._market(view, AT)
+    stream = signals.SignalStream(captured, until=AT)
+    first = timeline[0]
+    with pytest.raises(ValueError, match='STREAM_CLOCK_MISMATCH'):
+        stream.step(timeline[1], grouped.get(timeline[1], ()))
+    with pytest.raises(ValueError, match='MISSING_COMPLETED_ENDPOINT_OR_CROSS'):
+        stream.finish()
+    with pytest.raises(ValueError, match='STREAM_COMPLETED_ROWS_MISMATCH'):
+        stream.step(first, grouped[AT])
+    for at in timeline[:-1]:
+        stream.step(at, grouped.get(at, ()))
+
+    rows = grouped[AT]
+    product, freq, raw = rows[-1]
+    for altered in (rows[:-1], (*rows, rows[0]),
+                    (*rows[:-1], (product, freq, dict(raw, volume='0')))):
+        with pytest.raises(ValueError, match='STREAM_COMPLETED_ROWS_MISMATCH'):
+            stream.step(AT, altered)
+    volume = raw['volume']
+    try:
+        raw['volume'] = '0'
+        with pytest.raises(ValueError, match='STREAM_COMPLETED_ROWS_MISMATCH'):
+            stream.step(AT, rows)
+    finally:
+        raw['volume'] = volume
+    events = stream.step(AT, reversed(rows))
+    assert events and any(row['frozen']['status'] == 'OPEN' for row in events)
+    events[0]['ema21']['value'] = 'tampered-return-value'
+    report = stream.finish()
+    assert report['batches'][-1]['events'][0]['ema21']['value'] != 'tampered-return-value'
+    with pytest.raises(ValueError, match='STREAM_CLOCK_MISMATCH'):
+        stream.step(AT, rows)
+
+
+def test_fresh_process_rebuilds_from_raw_prefix_then_handles_later_market(captured, full):
+    _, timeline, groups, _, _ = signals.old._market(captured, until=None)
+    cutoff = AT + timedelta(minutes=31)
+    prefix = [(at.isoformat(), groups.get(at, ())) for at in timeline if at <= cutoff]
+    suffix = [(at.isoformat(), groups.get(at, ())) for at in timeline if at > cutoff]
+    worker = '''
+import json
+import sys
+from datetime import datetime
+from scripts.research import subing_original_signals25 as api
+
+source = api.inputs.load(expected_sha256=api.inputs.MARKET_SHA)
+stream = api.SignalStream(source)
+prefix_events = [event for at, rows in json.loads(sys.stdin.readline())
+                 for event in stream.step(datetime.fromisoformat(at), rows)]
+suffix_events = [event for at, rows in json.loads(sys.stdin.readline())
+                 for event in stream.step(datetime.fromisoformat(at), rows)]
+print(json.dumps(dict(prefix=prefix_events, suffix=suffix_events, full=stream.finish())))
+'''
+    actual = json.loads(run((sys.executable, '-B', '-c', worker), check=True, capture_output=True, text=True,
+                            input='\n'.join((json.dumps(prefix), json.dumps(suffix))) + '\n').stdout)
+    assert actual['prefix'] == [row for batch in full['batches'] if datetime.fromisoformat(batch['at']) <= cutoff
+                                for row in batch['events']]
+    assert actual['suffix'] == [row for batch in full['batches'] if datetime.fromisoformat(batch['at']) > cutoff
+                                for row in batch['events']]
+    assert actual['full'] == full

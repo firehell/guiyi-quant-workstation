@@ -364,42 +364,118 @@ def _check_events(events, at, expected, released):
         raise ValueError('PORTFOLIO25_OMITTED_CROSS')
 
 
-def _drive(data, forecasts, *, until, reverse, verify_restart):
-    _, clocks, rows, _, tapes = scans._market(data, until)
-    times = [(at, expected) for at, expected in shared._calendar(data['days']) if until is None or at <= until]
-    groups = {DT(batch['at']): batch for batch in forecasts['batches']}
-    if tuple(at for at, _ in times) != clocks or len(groups) != len(forecasts['batches']):
-        raise ValueError('PORTFOLIO25_MARKET_CLOCK')
-    calendar = _calendar(data)
-    lanes = {lane: Replay(lane, data, calendar) for lane in LANES}
-    for index, ((at, expected), raw) in enumerate(zip(times, data['minutes'], strict=True), 1):
-        minute = shared._market(raw, at, expected)
-        batch = groups.pop(at, None)
-        events = tuple(batch['events']) if batch is not None else ()
-        if batch is not None and (not events or any(e['trading_day'] != batch['trading_day'] for e in events)):
-            raise ValueError('PORTFOLIO25_SIGNAL_BATCH')
-        released, available, priors = _release(rows.pop(at, ()), expected, tapes)
+class _ClockReplay:
+    """Verify and consume one physical clock from the chosen market view."""
+
+    def __init__(self, data, classifier, *, until, reverse, verify_restart):
+        _, clocks, self._rows, _, self.tapes = scans._market(data, until)
+        self._times = [(at, expected) for at, expected in shared._calendar(data['days'])
+                       if until is None or at <= until]
+        if tuple(at for at, _ in self._times) != clocks or len(self._times) != len(data['minutes']):
+            raise ValueError('PORTFOLIO25_MARKET_CLOCK')
+        self.market = data
+        self._classifier = classifier
+        self._reverse = reverse
+        self._verify_restart = verify_restart
+        self._next = 0
+        self._failed = False
+        self.last_at = None
+        self.signal_report = None
+        calendar = _calendar(data)
+        self.lanes = {lane: Replay(lane, data, calendar) for lane in LANES}
+
+    def advance(self) -> datetime | None:
+        """Consume a single shared clock, or return None when no clock remains."""
+        if self._failed:
+            raise ValueError('PORTFOLIO25_STREAM_FAILED')
+        if self._next == len(self._times):
+            return None
+        at, expected = self._times[self._next]
+        minute = shared._market(self.market['minutes'][self._next], at, expected)
+        self._failed = True
+        rows = tuple(self._rows.pop(at, ()))
+        events = tuple(self._classifier.step(at, rows))
+        released, available, priors = _release(rows, expected, self.tapes)
         _check_events(events, at, expected, released)
-        if reverse:
+        if self._reverse:
             minute = MinuteBatch(tuple(reversed(minute.rows)))
             events = tuple(reversed(events))
-        for lane in lanes.values():
+        for lane in self.lanes.values():
             lane.step(minute, events, released, available, priors)
-            if verify_restart and (at in lane.checkpoints.values() or index == len(times)):
+            if self._verify_restart and (at in lane.checkpoints.values() or self._next + 1 == len(self._times)):
                 lane.restart()
-    if rows or groups or any(len(lane.candidates) != forecasts['summary']['crosses'] for lane in lanes.values()):
-        raise ValueError('PORTFOLIO25_UNCONSUMED_DATA')
-    return lanes
+        self._next += 1
+        self.last_at = at
+        self._failed = False
+        return at
+
+    def finish(self):
+        """Return the reconciled accounts after every clock and crossing was consumed."""
+        if self._failed or self._next != len(self._times) or self._rows:
+            raise ValueError('PORTFOLIO25_UNCONSUMED_DATA')
+        if self.signal_report is None:
+            report = self._classifier.finish()
+            if any(len(lane.candidates) != report['summary']['crosses'] for lane in self.lanes.values()):
+                raise ValueError('PORTFOLIO25_UNCONSUMED_DATA')
+            self.signal_report = report
+        return self.lanes
+
+
+class ReplayStream(_ClockReplay):
+    """Resume in a fresh process by replaying the full source up to the checkpoint.
+
+    An inclusive cutoff creates a prefix-only instance whose clock cannot advance past it.
+    """
+
+    def __init__(self, source, *, until=None, reverse=False, verify_restart=False):
+        if payload_hash(source) != shared.SEALED_MARKET:
+            raise ValueError('PORTFOLIO25_MARKET_IDENTITY')
+        scans._check_until(until)
+        data = scans.prefix(source, until) if until is not None else source
+        super().__init__(data, signals25.SignalStream(source, until=until),
+                         until=until, reverse=reverse, verify_restart=verify_restart)
+
+
+class _PrecomputedSignals:
+    """Supply an explicit forecast comparison to the same clock and provenance checks."""
+
+    def __init__(self, forecasts):
+        self.report = forecasts
+        self._groups = {DT(batch['at']): batch for batch in forecasts['batches']}
+        if len(self._groups) != len(forecasts['batches']):
+            raise ValueError('PORTFOLIO25_MARKET_CLOCK')
+
+    def step(self, at, rows):
+        batch = self._groups.pop(at, None)
+        if batch is None:
+            return ()
+        events = tuple(batch['events'])
+        if not events or any(e['trading_day'] != batch['trading_day'] for e in events):
+            raise ValueError('PORTFOLIO25_SIGNAL_BATCH')
+        return events
+
+    def finish(self):
+        if self._groups:
+            raise ValueError('PORTFOLIO25_UNCONSUMED_DATA')
+        return self.report
+
+
+def _consume(stream):
+    while stream.advance() is not None:
+        pass
+    return stream.finish()
+
+
+def _drive(data, forecasts, *, until, reverse, verify_restart):
+    return _consume(_ClockReplay(data, _PrecomputedSignals(forecasts),
+                                 until=until, reverse=reverse, verify_restart=verify_restart))
 
 
 def replay(*, until=None, reverse=False, verify_restart=True):
     source = inputs.load(expected_sha256=inputs.MARKET_SHA)
-    if payload_hash(source) != shared.SEALED_MARKET:
-        raise ValueError('PORTFOLIO25_MARKET_IDENTITY')
-    scans._check_until(until)
-    data = scans.prefix(source, until) if until is not None else source
-    forecasts = signals25.replay(source, until=until)
-    results = _drive(data, forecasts, until=until, reverse=reverse, verify_restart=verify_restart)
+    stream = ReplayStream(source, until=until, reverse=reverse, verify_restart=verify_restart)
+    results = _consume(stream)
+    data, forecasts = stream.market, stream.signal_report
     old = None
     if until is None:
         archive = previous.joint.clock.inputs.old.read(previous.OUTPUT / 'report.json', old_p7.ALLOCATION_SHA)

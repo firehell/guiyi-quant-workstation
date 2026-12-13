@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -9,6 +9,11 @@ from scripts.research import subing_original_portfolio25 as study
 @pytest.fixture(scope='module')
 def report():
     return study.replay()
+
+
+@pytest.fixture(scope='module')
+def market():
+    return study.inputs.load(expected_sha256=study.inputs.MARKET_SHA)
 
 
 def test_strict_and_conditional_start_flat_and_use_only_new_simulated_orders(report):
@@ -47,7 +52,7 @@ def test_strict_and_conditional_start_flat_and_use_only_new_simulated_orders(rep
     assert not final['positions'] and not final['pending_opens'] and not final['pending_exits']
 
 
-def test_cold_prefix_rebuild_matches_live_checkpoint_with_position_and_exit_pending(report):
+def test_cold_prefix_rebuild_matches_live_checkpoint_with_position_and_exit_pending(report, market):
     conditional = report['conditional']
     assert set(conditional['checkpoints']) == {'open_pending', 'exit_pending'}
     until = conditional['checkpoints']['exit_pending']
@@ -60,6 +65,41 @@ def test_cold_prefix_rebuild_matches_live_checkpoint_with_position_and_exit_pend
     assert at['account']['account']['pending_exits']
     existing, = [r for r in conditional['restarts'] if r['at'] == until]
     assert at['restarts'][-1] == existing
+
+    stream = study.ReplayStream(market)
+    assert stream.last_at is None
+    assert len(stream.tapes) == 60
+    with pytest.raises(ValueError, match='PORTFOLIO25_UNCONSUMED_DATA'):
+        stream.finish()
+    cutoff = datetime.fromisoformat(until)
+    while stream.last_at is None or stream.last_at < cutoff:
+        assert stream.advance() is not None
+    assert stream.last_at == cutoff
+    active = stream.lanes['conditional'].report()
+    assert active['account'] == at['account'] and active['holding_sha256'] == at['holding_sha256']
+    assert stream.advance() == cutoff + timedelta(minutes=1)
+    assert stream.lanes['conditional'].book.fills[-1].action == 'REDUCE'
+    while stream.advance() is not None:
+        pass
+    assert stream.finish() is stream.lanes
+    assert stream.finish() is stream.lanes
+    assert stream.signal_report['summary'] == report['signal_summary']
+    assert study.payload_hash(stream.signal_report) == report['signal_classifier_sha256']
+    for name, lane in stream.lanes.items():
+        assert study._wire(lane.report()) | {'restarts': report[name]['restarts']} == report[name]
+
+
+def test_precomputed_driver_rejects_signal_with_replaced_completed_ema_source(market):
+    until = datetime.fromisoformat('2026-02-03T13:15:00+00:00')
+    prefix = study.scans.prefix(market, until)
+    forecasts = study.signals25.replay(market, until=until)
+    lane = study._drive(prefix, forecasts, until=until, reverse=False, verify_restart=False)['conditional']
+    assert lane.book.pending_opens['JM2605'].quantity == 4
+    signal = next(event for batch in forecasts['batches'] for event in batch['events']
+                  if event['product'] == 'jm' and event['bar_end'] == until.isoformat())
+    signal['ema21']['source_identity'] = '0' * 64
+    with pytest.raises(ValueError, match='PORTFOLIO25_SIGNAL_PROVENANCE'):
+        study._drive(prefix, forecasts, until=until, reverse=False, verify_restart=False)
 
 
 def test_unproven_same_clock_priority_waits_under_either_input_order():

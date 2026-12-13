@@ -142,22 +142,75 @@ def _classify(model, saved, event, series, daily, daily_source, upper):
                 condition_support=condition, ema21=evidence, intent=None)
 
 
-def replay(data=None, *, until=None):
-    """Replay a full verified view or its exact, physically truncated inclusive prefix."""
-    view = _input(data, until)
-    pending = _frozen(until)
-    model = old.c.entry.load_entry_model(json.loads(old.c.MODEL.read_bytes()), expected_sha256=old.c.MODEL_SHA)
-    proofs, timeline, grouped, coverage, states = old._market(view, until)
-    batches = []
-    for at in timeline:
-        current = grouped.pop(at, ())
-        if not current:
-            continue
+def _row_order(cell):
+    return cell[0], old.FREQUENCIES.index(cell[1])
+
+
+class SignalStream:
+    """Consume a verified market clock in order, including minutes with no completed period.
+
+    Start an unbounded instance and replay the market prefix to resume the
+    same sealed window in a fresh process. ``until`` limits prefix-only runs.
+    """
+
+    def __init__(self, source, *, until=None):
+        view = _input(source, until)
+        proofs, self._timeline, grouped, self._coverage, self._states = old._market(view, until)
+        self._expected_rows = {at: tuple(sorted(((p, f, dict(row)) for p, f, row in rows), key=_row_order))
+                               for at, rows in grouped.items()}
+        self._prior_days = {(product, day): date.fromisoformat(proof['prior_trading_day'])
+                            for product, days in proofs.items() for day, (proof, sessions) in days.items() if sessions}
+        self._pending = _frozen(until)
+        self._cross_counts = Counter(old.DT(row['confirmed_at']) for row in self._pending.values())
+        self._model = old.c.entry.load_entry_model(json.loads(old.c.MODEL.read_bytes()), expected_sha256=old.c.MODEL_SHA)
+        self._input_sha256 = old.clock.DIGEST(view)
+        self._until = until
+        self._index = 0
+        self._batches = []
+        self._failed = False
+
+    @property
+    def timeline(self):
+        return self._timeline
+
+    def step(self, at, rows):
+        """Return this minute's serialized signal events after checking its raw period rows."""
+        if self._failed:
+            raise ValueError('SIGNALS25_STREAM_FAILED')
+        old._check_until(at)
+        if self._index >= len(self.timeline) or at != self.timeline[self._index]:
+            raise ValueError('SIGNALS25_STREAM_CLOCK_MISMATCH')
+        expected = self._expected_rows.get(at, ())
+        incoming = tuple(rows)
+        if (len(incoming) != len(expected) or any(
+            not isinstance(cell, (tuple, list)) or len(cell) != 3 or cell[1] not in old.FREQUENCIES
+            or not isinstance(cell[0], str) or not isinstance(cell[2], dict) for cell in incoming
+        ) or tuple(sorted((tuple(cell) for cell in incoming), key=_row_order)) != expected):
+            raise ValueError('SIGNALS25_STREAM_COMPLETED_ROWS_MISMATCH')
+
+        # A bad caller batch can be corrected before any indicators advance.
+        # A failed calculation instead requires rebuilding from the market prefix.
+        self._failed = True
+        events = self._classify_clock(at, expected) if expected else []
+        if len(events) != self._cross_counts[at]:
+            raise ValueError('SIGNALS25_MISSING_COMPLETED_ENDPOINT_OR_CROSS')
+        if events:
+            days = {event['trading_day'] for event in events}
+            if len(days) != 1:
+                raise ValueError('SIGNALS25_MIXED_TRADING_DAY')
+            self._batches.append(dict(at=old._iso(at), trading_day=days.pop(), events=events))
+        self._expected_rows.pop(at, None)
+        self._index += 1
+        self._failed = False
+        return tuple(old.c._wire(events))
+
+    def _classify_clock(self, at, current):
+        states = self._states
         owners = {(product, row['contract']) for product, _, row in current}
         daily = {(p, k): (tuple(states[p, k, '1d'].bars), states[p, k, '1d'].source) for p, k in owners}
         upper = _upper(states, 'jm', 'JM2605') if ('jm', 'JM2605') in owners else ()
         events = []
-        for product, freq, raw in sorted(current, key=lambda cell: (cell[0], old.FREQUENCIES.index(cell[1]))):
+        for product, freq, raw in current:
             contract, day = raw['contract'], date.fromisoformat(raw['trading_day'])
             series = states[product, contract, freq]
             series.step(old.clock._raw(raw))
@@ -168,36 +221,42 @@ def replay(data=None, *, until=None):
             if point is None:
                 continue
             ident = old._ref(product, contract, freq, local)
-            saved = pending.pop(ident, None)
+            saved = self._pending.pop(ident, None)
             if saved is None:
                 raise ValueError('SIGNALS25_UNREGISTERED_COMPLETED_CROSS')
-            prior_day = date.fromisoformat(proofs[product][day][0]['prior_trading_day'])
+            prior_day = self._prior_days[product, day]
             prior, digest = daily[product, contract]
             prior = tuple(row for row in prior if old.c.end(row) < at and row['trading_day'] < str(day))
             if freq == '1d' or not prior or prior[-1]['trading_day'] != str(prior_day):
                 prior = ()
             event = old._market_event(product, contract, freq, day, local, previous, point, prior[-1] if prior else None, prior_day)
-            events.append(_classify(model, saved, event, series, prior, digest, upper))
-        if events:
-            days = {event['trading_day'] for event in events}
-            if len(days) != 1:
-                raise ValueError('SIGNALS25_MIXED_TRADING_DAY')
-            batches.append(dict(at=old._iso(at), trading_day=days.pop(), events=events))
-    if pending or grouped:
-        raise ValueError('SIGNALS25_MISSING_COMPLETED_ENDPOINT_OR_CROSS')
-    rows = tuple(row for batch in batches for row in batch['events'])
-    summary = dict(products=len(old.PRODUCTS), minutes=len(timeline), cross_clocks=len(batches), crosses=len(rows),
-                   current_strict_statuses=Counter(r['current_strict']['status'] for r in rows),
-                   frozen_statuses=Counter(r['frozen']['status'] for r in rows),
-                   condition_support=Counter(r['condition_support']['status'] for r in rows),
-                   unsupported_scopes=Counter(f"{r['product']}:{r['frequency']}:{r['side']}" for r in rows
-                                              if r['current_strict']['reasons'] == ('STRICT_ORIGINAL_SCOPE_UNSUPPORTED',)),
-                   conditionally_supported_frozen_open=sum(r['condition_support']['frozen_open_conditionally_supported'] for r in rows))
-    return old.c._wire(dict(policy=POLICY, source=dict(market_sha256=inputs.MARKET_SHA, model_sha256=old.c.MODEL_SHA,
-                                                      frozen_signals_sha256=FROZEN_REPORT_PAYLOAD, allocation_sha256=ALLOCATION_SHA),
-                            market_prefix_payload_sha256=old.clock.DIGEST(view), clock='HISTORICAL_COMPLETED_ENDPOINT_PROXY',
-                            through_inclusive=old._iso(until) if until is not None else None,
-                            batches=batches, coverage=coverage, summary=summary, executable=False, independent_score=None))
+            events.append(_classify(self._model, saved, event, series, prior, digest, upper))
+        return events
+
+    def finish(self):
+        if self._failed or self._index != len(self.timeline) or self._pending or self._expected_rows:
+            raise ValueError('SIGNALS25_MISSING_COMPLETED_ENDPOINT_OR_CROSS')
+        rows = tuple(row for batch in self._batches for row in batch['events'])
+        summary = dict(products=len(old.PRODUCTS), minutes=len(self.timeline), cross_clocks=len(self._batches), crosses=len(rows),
+                       current_strict_statuses=Counter(r['current_strict']['status'] for r in rows),
+                       frozen_statuses=Counter(r['frozen']['status'] for r in rows),
+                       condition_support=Counter(r['condition_support']['status'] for r in rows),
+                       unsupported_scopes=Counter(f"{r['product']}:{r['frequency']}:{r['side']}" for r in rows
+                                                  if r['current_strict']['reasons'] == ('STRICT_ORIGINAL_SCOPE_UNSUPPORTED',)),
+                       conditionally_supported_frozen_open=sum(r['condition_support']['frozen_open_conditionally_supported'] for r in rows))
+        return old.c._wire(dict(policy=POLICY, source=dict(market_sha256=inputs.MARKET_SHA, model_sha256=old.c.MODEL_SHA,
+                                                          frozen_signals_sha256=FROZEN_REPORT_PAYLOAD, allocation_sha256=ALLOCATION_SHA),
+                                market_prefix_payload_sha256=self._input_sha256, clock='HISTORICAL_COMPLETED_ENDPOINT_PROXY',
+                                through_inclusive=old._iso(self._until) if self._until is not None else None,
+                                batches=self._batches, coverage=self._coverage, summary=summary, executable=False, independent_score=None))
+
+
+def replay(data=None, *, until=None):
+    """Replay a full verified view or its exact, physically truncated inclusive prefix."""
+    stream = SignalStream(data, until=until)
+    for at in stream.timeline:
+        stream.step(at, stream._expected_rows.get(at, ()))
+    return stream.finish()
 
 
 if __name__ == '__main__':
