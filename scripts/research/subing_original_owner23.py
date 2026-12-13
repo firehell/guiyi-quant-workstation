@@ -17,7 +17,10 @@ class Receipt:
     received_at: datetime
 
 
-RECEIPTS: tuple[Receipt, ...] = ()
+RECEIPTS: tuple[Receipt, ...] = (
+    Receipt('ef25ede081dac896f43ae0b27be71865c049da3b52725b83f8d99fb8c47376ea',
+            datetime.fromisoformat('2026-12-13T05:47:05.797066+00:00')),
+)
 
 
 def _reconcile(paper, directory, receipts):

@@ -196,7 +196,7 @@ class Replay:
             row['result'] = p7.STREAK
             return
         stamp = at + TICK
-        identity = f'{RUN}:CONDITIONAL:{at.isoformat()}'
+        identity = f'{book.run_id}:CONDITIONAL:{at.isoformat()}'
         request = OpenRequest(identity, 'jm', CONTRACT, 'LONG', plan.target_lots, stamp, plan.formula_price,
                               prefix, protective_stop=True)
         book.apply(basis)

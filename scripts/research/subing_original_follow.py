@@ -52,6 +52,10 @@ ANSWERS: dict[str, tuple[Answer, ...]] = {
                '69c4cd6c9abeb9bf2f4a782a01b2daf59f39f69eb5f16276eef4f27cdd992809',
                '71e7fd2da997ceaabba43c1cf9c2ced802b03e1711de5996ad8a3af98f3aea31',
                datetime.fromisoformat('2026-12-13T02:30:21.559620+00:00'), 'REDUCE', 1, previous_low_confirmed=True),
+        Answer('37185aa4a5bd8ec852d2d69dd131153d1cbf3dee1ec1ff6a7d9b885f894265e3',
+               'c35dd0a08ea33472a4d67356713dfa681b017f5187fb1a748f50dd728184230e',
+               '54e08073f8db6a1ff1fc04be5cc11ca32e9e0fe15fa6eb223f75ab4d364f30a6',
+               datetime.fromisoformat('2026-12-13T05:47:59.207271+00:00'), 'CLEAR'),
     ),
 }
 
