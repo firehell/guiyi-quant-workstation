@@ -151,6 +151,7 @@ The Web adapter SHALL evaluate each whitelisted chart study in a deterministic b
 - **WHEN** a Free actual-dominant chart requests EMA10, EMA21 or EMA60
 - **THEN** each new owner uses its own verified physical history for the month and preceding 256-Bar seed, including pre-ownership Bars as hidden inputs only
 - **AND** the source revision identifies this policy and hidden Canonical inputs. Other studies retain their own anchors, reported per feature when mixed
+- **AND** the Free EMA line connects adjacent displayed Bars with valid samples across a contract change. Missing or warming samples break the line. The connector creates no sample and shares no calculation state.
 - **AND** only rank-1 Bars are displayed. The cutoff includes verified completed Live points shared by all selected studies and excludes retained prices and previews.
 
 #### Scenario: Pagination extends the current chart
