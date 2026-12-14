@@ -135,7 +135,7 @@ def publish_history(
         Path(temporary).unlink(missing_ok=True)
 
 
-def select_terminal_history(source: Path, *, commit: str, products: tuple[str, ...], now: datetime,
+def select_terminal_history(source: Path, *, commit: str | None, products: tuple[str, ...], now: datetime,
                             recheck=lambda: None) -> dict | None:
     """Read terminal history while holding the existing after-market guard."""
     from app.market_data.after_market import public_after_market_status
@@ -153,6 +153,11 @@ def select_terminal_history(source: Path, *, commit: str, products: tuple[str, .
                  and datetime.fromisoformat(last_run["finished_at"])
                      >= datetime.fromisoformat(history["status"]["last_run"]["finished_at"]))
     if content is not None and (negative or recovered or (day is not None and (retained_day is None or day > retained_day))):
+        # Retained receipts carry their own commit. Resolve HEAD only for a new terminal result.
+        if commit is None:
+            commit = subprocess.check_output(
+                ["git", "-C", str(source.parent.parent), "rev-parse", "HEAD"], text=True,
+            ).strip()
         history = make_history(content, commit=commit, products=products, now=now)
     recheck()
     if (_bytes(source) if os.path.lexists(source) else None) != content:
@@ -175,9 +180,7 @@ def retain_from_supervised(target_root: Path, *, apply: bool = False) -> str:
     if target_root.resolve(strict=True) == source_root.resolve(strict=True):
         return "same_runtime"
     history = select_terminal_history(
-        authority.path,
-        commit=subprocess.check_output(["git", "-C", str(source_root), "rev-parse", "HEAD"], text=True).strip(),
-        products=products, now=now, recheck=authority.recheck,
+        authority.path, commit=None, products=products, now=now, recheck=authority.recheck,
     )
     if history is None:
         return "no_previous_success"

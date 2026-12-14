@@ -12,7 +12,7 @@ import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
 import LuyaoSpaceReview from './LuyaoSpaceReview.vue'
 import { pendingRunRequest } from './backtestSubmission'
-import { diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
+import { previewOnly, diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
@@ -281,10 +281,10 @@ onScopeDispose(() => {
       </div>
       <div class="bt-actions">
         <button class="bt-button" @click="update += 1">刷新状态</button>
-        <button v-if="canExtend" class="bt-button" type="button" :disabled="busy" :aria-expanded="extensionOpen"
+        <button v-if="canExtend" class="bt-button" type="button" :disabled="previewOnly || busy" :aria-expanded="extensionOpen"
           @click="extensionOpen = !extensionOpen; actionError = ''">延长回测</button>
-        <button v-if="run.status === 'QUEUED' || run.status === 'RUNNING'" class="bt-button" :disabled="busy" @click="act('cancel')">取消任务</button>
-        <button v-if="!run.incremental && !runInProgress(run.status) && !showRerunCheck" class="bt-button" :disabled="busy" @click="act('rerun')">按原配置重跑</button>
+        <button v-if="run.status === 'QUEUED' || run.status === 'RUNNING'" class="bt-button" :disabled="previewOnly || busy" @click="act('cancel')">取消任务</button>
+        <button v-if="!run.incremental && !runInProgress(run.status) && !showRerunCheck" class="bt-button" :disabled="previewOnly || busy" @click="act('rerun')">按原配置重跑</button>
       </div>
     </div>
     <div class="bt-run-meta">

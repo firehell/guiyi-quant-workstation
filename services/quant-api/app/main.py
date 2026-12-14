@@ -119,7 +119,9 @@ app.include_router(market_messages_router)
 app.include_router(market_subing_reference_router)
 app.include_router(market_live_router)
 app.include_router(runtime_router)
-app.include_router(reference_trading_router)
+# Formal observation uses Canonical charts and independent indicator archives only.
+if not formal_minute_requested():
+    app.include_router(reference_trading_router)
 app.include_router(archive_router)
 app.include_router(subing_model_router)
 app.include_router(subing_portfolio_router)

@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.market_data.newow.market_reference_after_close import (
-    latest_formal_reference, latest_reference, present_saved_chart,
+    REFERENCE_CALCULATION_PAUSED, latest_formal_reference, latest_reference, present_saved_chart,
 )
 from app.market_data.newow.product_release import CAPABILITY_SCHEMA_VERSION, OPEN_INTRADAY_PRODUCTS, OPEN_WEEKLY_PRODUCTS
 from app.market_data.newow.capability_contracts import capability_response
@@ -31,7 +31,17 @@ class Newow:
         self.formal = formal
         self.develop = develop
 
+    @property
+    def observation_only(self):
+        return self.formal or self.develop
+
     def capability(self, strategy):
+        if self.observation_only:
+            products = load_operational_products()
+            intraday = [p for p in products if p in OPEN_INTRADAY_PRODUCTS]
+            weekly = [p for p in products if p in OPEN_WEEKLY_PRODUCTS]
+            inventory = {"1d": products, "1w": weekly}
+            return {frequency: inventory.get(frequency, intraday) for frequency in FREQUENCIES}
         if self.receipt_only:
             products = load_operational_products()
             return {frequency: products for frequency in FREQUENCIES}
@@ -43,6 +53,15 @@ class Newow:
                 for frequency in periods}
 
     def overview(self, strategy):
+        if self.observation_only:
+            return {
+                "source": "Canonical / MarketDataService",
+                "capability": self.capability(strategy),
+                "capability_version": "canonical_recompute",
+                "input_requirements": ["completed", "actual_dominant", "Canonical / MarketDataService"],
+                "allowed_uses": ["historical_observation", "backtest_preflight"],
+                "result_owner": "Market / Backtest Center",
+            }
         return {
             "source": CAPABILITY,
             "capability": self.capability(strategy),
@@ -65,6 +84,9 @@ class Newow:
             status = "UNKNOWN"
         elif worker_status == "unverified":
             status = "UNVERIFIED"
+        elif receipt_status == REFERENCE_CALCULATION_PAUSED:
+            status = ("BLOCKED" if worker_status == "not_ready" or data.get("indicator_archive") == "unavailable"
+                      else "OBSERVATION_ONLY")
         elif receipt_status is not None or self.formal and auth == "ENABLED":
             status = {"waiting_archive": "WAITING", "calculating": "WAITING",
                       "pending": "WAITING", "current": "AVAILABLE",
@@ -73,13 +95,15 @@ class Newow:
             status = {"disabled": "DISABLED", "not_ready": "BLOCKED",
                       "ready": "AVAILABLE"}.get(worker_status, "UNKNOWN")
         return projection(
-            RUNTIME, status, source_as_of=data.get("observed_at"),
+            "独立指标归档" if receipt_status == REFERENCE_CALCULATION_PAUSED else RUNTIME,
+            status, source_as_of=data.get("observed_at"),
             heartbeat_at=data.get("observed_at"), domain_status=receipt_status or worker_status,
             diagnostic=data.get("failure_code") or data.get("stage"),
             generation=data.get("generation"), deployment=data.get("deployment"), commit=data.get("commit"),
             authorization={"status": auth}, worker_status=worker_status,
             watermark=data.get("last_success"),
-            diagnostics={key: data[key] for key in ("blocked_count", "blocked_counts", "pending_keys", "canonical_compute")
+            diagnostics={key: data[key] for key in ("blocked_count", "blocked_counts", "pending_keys", "canonical_compute",
+                                                        "indicator_archive", "indicator_archive_unavailable")
                          if key in data},
         )
 

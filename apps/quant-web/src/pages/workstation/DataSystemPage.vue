@@ -15,7 +15,7 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 
 const { value: health, state: healthState, refresh: refreshHealth } = useWorkstationRead(readWorkstationHealth)
 const { value: api, state: apiState, refresh: refreshApi } = useWorkstationRead(signal =>
-  request.get<unknown, { version: string; status: string; preview?: boolean }>('/api/health', { signal }))
+  request.get<unknown, { version: string; status: string; preview?: boolean; checkout_commit?: string }>('/api/health', { signal }))
 const { value: strategies, state: strategyState, refresh: refreshStrategies } = useWorkstationRead(readStrategies)
 const dependencies = computed(() => componentRows(health.value).filter(row => row.key === 'db' || row.key === 'redis'))
 const live = computed(() => health.value?.components.live_market)
@@ -212,6 +212,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         <h2>当前连接的 API</h2>
         <table><thead><tr><th>来源</th><th>版本</th><th>读回位置</th></tr></thead><tbody>
           <tr><th scope="row">Quant API</th><td><code>{{ api?.version || sourceState(apiState) }}</code></td><td>{{ api?.preview ? '隔离预览 API 存活探针' : 'API 存活探针' }}</td></tr>
+          <tr v-if="api?.preview && api.checkout_commit"><th scope="row">开发工作区</th><td><code :title="api.checkout_commit">{{ api.checkout_commit.slice(0, 12) }}</code></td><td>预览 API 启动时的 Git 提交，工作区可能另有未提交修改</td></tr>
           <tr><th scope="row">策略中心</th><td><code>{{ strategies?.version || sourceState(strategyState) }}</code></td><td><RouterLink to="/strategies">策略目录</RouterLink></td></tr>
         </tbody></table>
       </section>

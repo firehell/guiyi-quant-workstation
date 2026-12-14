@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { previewOnly } from './backtestDisplay'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createPair, listPairs, lockPair, openClose, readPair, type PairStudy, type PairSummary, type PairLabel,
@@ -112,8 +113,8 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
     <p v-if="error" role="alert" class="bt-alert">{{ error }}</p>
     <template v-if="!id">
       <p>每个机会先在触发 K 线完成时判断。两份判断锁定后，再看同一交易日的收盘行情。</p>
-      <button type="button" class="bt-button" :disabled="busy" @click="act('create')">{{ busy ? '正在准备机会窗口…' : '创建或打开预定机会批次' }}</button>
-      <button type="button" class="bt-button" :disabled="busy" @click="act('create','anchor_pressure')">创建或打开有锚线压力位批次</button>
+      <button type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('create')">{{ busy ? '正在准备机会窗口…' : '创建或打开预定机会批次' }}</button>
+      <button type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('create','anchor_pressure')">创建或打开有锚线压力位批次</button>
       <p v-if="!list.length && !loading && !error">暂无归档批次。</p>
       <table v-if="list.length" class="bt-table"><thead><tr><th>批次</th><th>创建时间（北京）</th><th>窗口</th><th>阶段</th></tr></thead>
         <tbody><tr v-for="s in list" :key="s.study_id"><td><RouterLink :to="link(s.study_id)">{{ s.study_id }}</RouterLink></td>
@@ -121,7 +122,7 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
     </template>
     <template v-if="study">
       <p>{{ states[study.status] }} · {{ study.case_count }} 个机会 · 触发已锁 {{ locked('trigger') }} · 收盘已锁 {{ locked('close') }}</p>
-      <button v-if="study.status==='CLOSE_PENDING'" type="button" class="bt-button" :disabled="busy" @click="act('close')">载入收盘前缀</button>
+      <button v-if="study.status==='CLOSE_PENDING'" type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('close')">载入收盘前缀</button>
       <div v-if="revealed && study.result" class="bt-table-scroll">
         <table class="bt-table"><caption>触发至收盘的判断变化</caption><thead><tr><th>路线</th><th>机会</th><th>评者</th><th v-for="name in transitions" :key="name">{{ name }}</th><th>两人均做转放弃</th></tr></thead>
           <tbody v-for="(group,key) in study.result.routes" :key="key"><tr v-for="r in reviewers" :key="r"><th>{{ routes[key] }}</th><td>{{ group.cases }}</td><td>{{ r }}</td>
@@ -154,7 +155,7 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
             <label v-for="k in (['structure_ok','trigger_valid'] as const)" :key="k">{{ k==='structure_ok'?'结构有效':'触发有效' }}
               <select v-model="draft[k]" :aria-label="k==='structure_ok' ? '结构有效' : '触发有效'"><option value="">待判断</option><option value="yes">是</option><option value="no">否</option><option value="unknown">未知</option></select></label>
             <label>判断依据<textarea placeholder="记录标线对应的周期、K 线序号和价格依据" v-model.trim="draft.reason" maxlength="500" /></label>
-            <button type="button" class="bt-button bt-primary" :disabled="filled!==packets.length" @click="act('lock')">锁定 {{ who }} 全部判断（{{ filled }}/{{ packets.length }}）</button>
+            <button type="button" class="bt-button bt-primary" :disabled="previewOnly || filled!==packets.length" @click="act('lock')">锁定 {{ who }} 全部判断（{{ filled }}/{{ packets.length }}）</button>
           </fieldset>
         </template>
         <section v-if="revealed && selected" aria-label="逐例条件变化">

@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { diagnosticCode } from '@/api/backtestCenter'
-import { diagnosticLabel } from './backtestDisplay'
+import { previewOnly, diagnosticLabel } from './backtestDisplay'
 import {
   readBlindStudies, readBlindStudy, revealBlindStudy, submitBlindLabels,
   submitManagement, readManagementHistory, type ReviewerHistory, type EntryRoute, type ManagementAction, type Rate, type BlindLabel, type BlindStudy, type BlindSummary, type Direction, type Reviewer,
@@ -192,7 +192,7 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
     </div>
     <template v-if="!batchId">
       <p class="bt-note">两位评审分别标注同一批窗口。两份判断全部锁定后，可揭示后续走势。</p>
-      <LuyaoBlindCreate @created="id => { offset = 0; refresh++; router.push(link(id)) }" />
+      <LuyaoBlindCreate v-if="!previewOnly" @created="id => { offset = 0; refresh++; router.push(link(id)) }" />
       <p v-if="listFailure" class="bt-alert" role="alert">{{ diagnosticLabel(listFailure) }}</p>
       <p v-else-if="!summary.length" class="bt-note">{{ listLoading ? '正在读取批次' : '尚无盲标批次' }}</p>
       <div v-else class="bt-table-scroll">
@@ -219,7 +219,7 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
         <p v-if="study.status === 'REVEALED'">{{ study.protocol.criteria }}</p>
       </details>
       <p v-if="study.status === 'READY_TO_REVEAL'" class="bt-actions">
-        <button type="button" class="bt-button bt-primary" :disabled="busy" @click="lockOrReveal('reveal')">{{ busy ? '正在揭盲…' : '揭示后续走势' }}</button>
+        <button type="button" class="bt-button bt-primary" :disabled="previewOnly || busy" @click="lockOrReveal('reveal')">{{ busy ? '正在揭盲…' : '揭示后续走势' }}</button>
       </p>
       <div v-if="study.result?.conclusions.length" class="bt-evidence">
         <h3>本批验证结论</h3><ul><li v-for="line in study.result.conclusions" :key="line">{{ line }}</li></ul>
@@ -264,7 +264,7 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
             <label class="bt-form-wide">判断理由<textarea v-model.trim="draft.reason" rows="2" maxlength="500"></textarea></label>
           </div>
           <p class="bt-note">已标 {{ filled }} / {{ study.case_count }} 个窗口。切换评审或离开批次会清空未锁定草稿。</p>
-          <button type="button" class="bt-button bt-primary" :disabled="busy || filled !== study.case_count" @click="lockOrReveal('lock')">锁定评审 {{ reviewer }} 的全部判断</button>
+          <button type="button" class="bt-button bt-primary" :disabled="previewOnly || busy || filled !== study.case_count" @click="lockOrReveal('lock')">锁定评审 {{ reviewer }} 的全部判断</button>
         </fieldset>
       </template>
       <section v-if="progression" aria-label="逐根持仓复核" class="bt-evidence">
@@ -279,7 +279,7 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
           <p v-for="d in ownHistory?.decisions ?? []" :key="d.step">第 {{ d.step }} 步 · {{ actions[d.action] }} · {{ d.reason }}</p>
           <label>当前动作<select v-model="manageAction"><option value="">请选择</option><option v-for="(name,key) in actions" :key="key" :value="key">{{ name }}</option></select></label>
           <label>动作依据<input v-model.trim="manageReason" maxlength="500" /></label>
-          <button class="bt-button" type="button" :disabled="busy || !ownHistory || !manager || !manageAction || !manageReason" @click="lockStep">锁定本步观察</button>
+          <button class="bt-button" type="button" :disabled="previewOnly || busy || !ownHistory || !manager || !manageAction || !manageReason" @click="lockStep">锁定本步观察</button>
         </template>
         <p v-for="d in progression.decisions ?? []" :key="d.reviewer + d.step">评审 {{ d.reviewer }} · 已看 {{ d.step }} 根 · {{ actions[d.action] }} · {{ d.reason }}</p>
       </section>

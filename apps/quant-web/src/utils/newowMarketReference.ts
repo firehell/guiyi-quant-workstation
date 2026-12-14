@@ -71,6 +71,7 @@ export function projectMarketReferenceChart(
     const at = Date.parse(bar.time)
     const frame = byTime.get(at)
     if (!frame || ambiguous.has(at) || bar.confirmed === false ||
+        (bar.marketSource !== undefined && bar.marketSource !== 'canonical') ||
         !bar.sourceBarSha256 || bar.sourceBarSha256 !== frame.source_bar_sha256 ||
         bar.trading_day !== frame.trading_day || bar.physicalContract !== frame.physical_contract) {
       active = new Map()

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { previewOnly } from '@/components/backtest/backtestDisplay'
 import BacktestWorkbench from '@/components/backtest/BacktestWorkbench.vue'
 import BacktestConfiguration from '@/components/backtest/BacktestConfiguration.vue'
 import BacktestSelectionForm from '@/components/backtest/BacktestSelectionForm.vue'
@@ -46,6 +47,7 @@ const runExperiment = computed(() => view.value === 'validation' ? !advancedVali
           :to="{ name: 'backtests', query: key === 'workbench' ? {} : { view: key } }"
           :aria-current="selected === key && !runId ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
+      <p v-if="previewOnly" class="bt-note">开发预览只读，可查看资格、回放和历史记录。提交核验、保存和执行操作未开放。</p>
       <BacktestRunDetails v-if="runId" :key="runId" :run-id="runId" />
       <BacktestWorkbench v-else-if="view === 'workbench'" />
       <BacktestSelectionForm v-else-if="view === 'new'" />

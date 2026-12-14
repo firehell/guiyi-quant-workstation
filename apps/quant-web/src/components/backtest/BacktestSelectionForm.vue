@@ -5,7 +5,7 @@ import {
   backtestDiagnostic, diagnosticCode, readBacktestPreflight, readEligibility, readRun, submitSelection,
   type BacktestPreflight, type BacktestSelection, type GuidedBacktestChoice,
 } from '@/api/backtestCenter'
-import { diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
+import { previewOnly, diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
 import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
@@ -22,9 +22,9 @@ const submitting = ref(false)
 const loadingSource = ref(false)
 const error = ref('')
 const lifetime = new AbortController()
-const choices = ref<GuidedBacktestChoice[]>([{
-  product: 'fu', product_label: '燃料油 · FU', strategy_id: 'newow_trend', strategy_label: '牛哇趋势', frequencies: ['5m'],
-}])
+const choices = ref<GuidedBacktestChoice[]>([])
+const loadingChoices = ref(true)
+const selectionIssue = ref('')
 const products = computed(() => new Map(choices.value.map(row => [row.product, row.product_label])))
 const strategies = computed(() => new Map(choices.value.filter(row => row.product === draft.product)
   .map(row => [row.strategy_id, row.strategy_label])))
@@ -35,19 +35,25 @@ const frequencyLabel = (frequency: string) => frequency === '1d' ? '日线' : fr
 onMounted(async () => {
   try {
     const { guided } = await readEligibility(lifetime.signal)
-    if (guided?.length) choices.value = guided.filter(row => !isRetiredProduct(row.product))
-  } catch { /* The original FU option still validates against the backend on submit. */ }
+    if (!lifetime.signal.aborted) choices.value = (guided ?? []).filter(row => !isRetiredProduct(row.product))
+  } catch {
+    choices.value = []
+  } finally {
+    loadingChoices.value = false
+  }
 })
 function updateChoice() {
+  selectionIssue.value = ''
   if (!strategies.value.has(draft.strategy_id)) draft.strategy_id = strategies.value.keys().next().value ?? ''
   if (!frequencies.value.includes(draft.signal_frequency)) draft.signal_frequency = frequencies.value[0] ?? ''
 }
 let checkingRequest: AbortController | undefined
 const sourceRun = computed(() => typeof route.query.source_run === 'string' ? route.query.source_run : '')
 const ready = computed(() => preview.value?.status === 'READY' ? preview.value : undefined)
-const complete = computed(() => Boolean(draft.product && draft.strategy_id && draft.signal_frequency
+const complete = computed(() => Boolean(!previewOnly && draft.product && draft.strategy_id && draft.signal_frequency
   && draft.start && draft.end && draft.start <= draft.end
-  && (unresolved.value || !isRetiredProduct(draft.product))))
+  && (unresolved.value || (!selectionIssue.value && !isRetiredProduct(draft.product)
+    && frequencies.value.includes(draft.signal_frequency)))))
 
 watch(draft, () => {
   checkingRequest?.abort()
@@ -84,6 +90,24 @@ watch(sourceRun, async (id, previousId, onCleanup) => {
     if (!controller.signal.aborted) loadingSource.value = false
   }
 }, { immediate: true })
+watch([choices, sourceRun, () => route.query.strategy, () => route.query.product, () => route.query.frequency],
+  ([available, source, strategy, product, frequency]) => {
+    selectionIssue.value = ''
+    if (source || unresolved.value || !available.length) return
+    if (!strategy && !product && !frequency) {
+      if (!products.value.has(draft.product)) draft.product = available[0]!.product
+      updateChoice()
+      return
+    }
+    const row = available.find(item => item.strategy_id === strategy && item.product === product)
+    if (!row || typeof frequency !== 'string' || !row.frequencies.includes(frequency)) {
+      selectionIssue.value = '所选品种、策略与周期未开放通用回测。请查看接入资格，或重新选择组合。'
+      Object.assign(draft, { product: '', strategy_id: '', signal_frequency: '' })
+      return
+    }
+    Object.assign(draft, { product: row.product, strategy_id: row.strategy_id, signal_frequency: frequency })
+  }, { immediate: true })
+
 onBeforeUnmount(() => {
   lifetime.abort()
   checkingRequest?.abort()
@@ -144,24 +168,27 @@ async function advance() {
     <section aria-labelledby="bt-selection-heading">
       <h2 id="bt-selection-heading">新建回测</h2>
       <p class="bt-note">选择品种、策略、周期和日期，系统自动选约、预热并处理换月。</p>
+      <p v-if="!loadingChoices && !choices.length && !unresolved" class="bt-alert" role="alert">未读到回测资格，暂停新建。</p>
+      <p v-else-if="selectionIssue" class="bt-alert" role="alert">{{ selectionIssue }}</p>
+      <RouterLink :to="{ name: 'backtests', query: { view: 'config' } }">查看全部策略资格与独立回放入口</RouterLink>
       <form class="bt-form" @submit.prevent="advance">
-        <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="submitting || loadingSource || !!unresolved">
+        <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="loadingChoices || submitting || loadingSource || !!unresolved">
           <legend class="bt-visually-hidden">回测范围</legend>
           <label>品种
             <select v-model="draft.product" required @change="updateChoice">
-              <option v-if="!products.has(draft.product) && !isRetiredProduct(draft.product)" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
+              <option v-if="(sourceRun || unresolved) && !products.has(draft.product) && !isRetiredProduct(draft.product)" :value="draft.product">{{ draft.product.toUpperCase() }}</option>
               <option v-for="[product, label] in products" :key="product" :value="product">{{ label }}</option>
             </select>
           </label>
           <label>策略
             <select v-model="draft.strategy_id" required @change="updateChoice">
-              <option v-if="!strategies.has(draft.strategy_id)" :value="draft.strategy_id">{{ draft.strategy_id }}</option>
+              <option v-if="(sourceRun || unresolved) && !strategies.has(draft.strategy_id)" :value="draft.strategy_id">{{ draft.strategy_id }}</option>
               <option v-for="[strategy, label] in strategies" :key="strategy" :value="strategy">{{ label }}</option>
             </select>
           </label>
           <label class="bt-form-wide">信号周期
             <select v-model="draft.signal_frequency" required>
-              <option v-if="!frequencies.includes(draft.signal_frequency)" :value="draft.signal_frequency">{{ frequencyLabel(draft.signal_frequency) }}</option>
+              <option v-if="(sourceRun || unresolved) && !frequencies.includes(draft.signal_frequency)" :value="draft.signal_frequency">{{ frequencyLabel(draft.signal_frequency) }}</option>
               <option v-for="frequency in frequencies" :key="frequency" :value="frequency">{{ frequencyLabel(frequency) }}</option>
             </select>
           </label>

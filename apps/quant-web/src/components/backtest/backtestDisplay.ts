@@ -1,5 +1,7 @@
 import type { BacktestDiagnostic, Metric, ReplayMarker, Run } from '@/api/backtestCenter'
 
+export const previewOnly = import.meta.env?.MODE === 'develop'
+
 export const statusLabels: Record<string, string> = {
   QUEUED: '排队', RUNNING: '运行中', CANCELING: '取消中', SUCCEEDED: '成功', FAILED: '失败',
   CANCELED: '已取消', TRIAL: '试验', QUALIFIED: '正式研究资格', UNVERIFIED: '未核验', UNAVAILABLE: '暂不可用',
@@ -45,12 +47,12 @@ export const diagnosticLabels: Record<string, string> = {
   BACKTEST_STORE_UNAVAILABLE: '配置的回测结果库无法读取。',
   BD_NATIVE_COVERAGE_REQUIRED: '提交时核验所选物理合约的分钟、交易时段、历史成本与 Plus 授权。',
   BD_INCREMENTAL_UNSUPPORTED: 'BD 策略目前支持独立历史回测。',
-  PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED: 'FU 试验须先验证 Plus 授权、原生分钟覆盖和成交资格。',
+  PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED: '须先验证所选组合的 Plus 授权、原生分钟覆盖和成交资格。',
   OSCILLATION_SAME_BAR_POLICY_UNVERIFIED: '震荡同 Bar 执行政策待核验。',
   MAIN_RISE_REDUCTION_POLICY_UNVERIFIED: '主升浪减仓政策待核验。',
   FUSION_INPUT_AND_EXECUTION_POLICY_UNVERIFIED: '双策略输入版本与融合执行政策待核验。',
-  HTDY_LOOKBACK_REPAINTS: '原公式含回看重绘。',
-  SUBING_DOMAIN_REPLAY_AND_PAPER: '沿用苏冰独立历史回放与共享 Paper。',
+  HTDY_LOOKBACK_REPAINTS: '原公式含回看重绘，仅供历史观察，不能用于因果回测。',
+  SUBING_DOMAIN_REPLAY_AND_PAPER: '当前 15 品种走独立历史回放与共享 Paper，历史 16 品种记录保留原身份。',
   PLUS_LICENSE_NOT_CONFIGURED: '本机 Plus 授权未配置。',
   PLUS_LICENSE_UNVERIFIED: '本机 Plus 授权未通过验证。',
   PLUS_LICENSE_SERVICE_UNREACHABLE: '本机无法连接 Plus 授权服务。',

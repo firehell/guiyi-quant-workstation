@@ -434,3 +434,51 @@ def test_research_records_keep_candidate_decisions_and_shadow_identity(client, t
     records["reviews"][0]["member_id"] = "unrelated"
     path.write_text(json.dumps(records))
     assert client.get(url).status_code == 503
+
+
+@pytest.mark.parametrize("develop", [True, False])
+def test_workstation_catalog_is_consistent_with_backtest_admission(client, monkeypatch, develop):
+    monkeypatch.setattr(app.state, "develop_readonly", develop, raising=False)
+    monkeypatch.setattr(api, "formal_minute_requested", lambda: not develop)
+    monkeypatch.setattr(newow.Newow, "bindings", lambda *_: pytest.fail("retired stream lookup"))
+    monkeypatch.setattr(newow.Newow, "evidence", lambda *_: pytest.fail("retired reference result"))
+    strategies = {row["strategy_id"] for row in client.get(PREFIX).json()["items"]}
+    eligibility = client.get("/api/v1/backtests/eligibility").json()
+    assert {row["strategy_id"] for row in eligibility["items"]} == strategies == set(CATALOG)
+    choices = eligibility["guided"]
+    assert len({(row["strategy_id"], row["product"]) for row in choices}) == len(choices)
+    assert {row["strategy_id"] for row in choices} == {
+        "newow_trend", "newow_main_rise", "newow_dual_fusion", "newow_oscillation", "luyao_mechanical",
+    }
+    for key in strategies:
+        if not key.startswith("newow_"):
+            continue
+        detail = client.get(f"{PREFIX}/{key}").json()
+        assert detail["allowed_uses"] == ["historical_observation", "backtest_preflight"]
+        assert {"ic", "im"} <= set(detail["capability"]["1d"])
+        for period in ("1w", "5m", "15m", "30m", "60m"):
+            assert not {"ic", "im"}.intersection(detail["capability"][period])
+        assert client.get(f"{PREFIX}/{key}/evidence?product=ic&frequency=60m").json()["status"] == "UNSUPPORTED"
+        for resource in ("bindings", "evidence"):
+            projection = client.get(f"{PREFIX}/{key}/{resource}?product=jm&frequency=60m").json()
+            assert projection["status"] == "OBSERVATION_ONLY" and projection["executable"] is False
+            assert "reference_trades" not in projection and "accounts" not in projection
+    rows = {row["strategy_id"]: row for row in eligibility["items"]}
+    assert rows["htdy_60m"]["reason"] == "HTDY_LOOKBACK_REPAINTS"
+    assert rows["subing_portfolio_16"]["reason"] == "SUBING_DOMAIN_REPLAY_AND_PAPER"
+    assert set(rows["luyao_price_action"]["links"].values()) == {
+        "/backtests?view=luyao-blind", "/backtests?view=luyao-pair",
+    }
+
+
+@pytest.mark.parametrize(("worker", "archive", "expected"), [
+    ("ready", "partial", "OBSERVATION_ONLY"), ("not_ready", "unavailable", "BLOCKED"),
+])
+def test_indicator_worker_does_not_imply_strategy_execution(monkeypatch, worker, archive, expected):
+    monkeypatch.setattr(newow, "read_worker_health_summary", lambda **kw: {
+        "status": worker, "binding_status": "ENABLED", "reference_receipts": "calculation_paused",
+        "indicator_archive": archive, "indicator_archive_unavailable": 3,
+    })
+    read = newow.Newow(lambda: None, receipt_only=True, formal=True).runtime()
+    assert read["status"] == expected
+    assert read["diagnostics"] == {"indicator_archive": archive, "indicator_archive_unavailable": 3}

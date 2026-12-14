@@ -104,6 +104,11 @@ def _selected(reader, strategy, product, frequency, resource):
     source = newow.BINDINGS if resource == "bindings" else newow.EVIDENCE
     if product and product not in reader.capability(strategy).get(frequency, ()):
         return projection(source, "UNSUPPORTED", diagnostic="STRATEGY_CAPABILITY_UNAVAILABLE")
+    if reader.observation_only:
+        # The formal worker owns indicators only. Never create or query a trading stream here.
+        return projection("Canonical / MarketDataService", "OBSERVATION_ONLY" if product else "SELECTION_REQUIRED",
+                          product=product, frequency=frequency, strategy_id=strategy.strategy_id,
+                          dependencies=strategy.dependencies, executable=False)
     return getattr(reader, resource)(strategy, product, frequency)
 
 

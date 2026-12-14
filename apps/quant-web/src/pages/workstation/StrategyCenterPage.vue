@@ -10,7 +10,7 @@ import { NModal } from 'naive-ui'
 import StrategyReferencePreview from '@/components/workstation/StrategyReferencePreview.vue'
 import { NEWOW_FREQUENCIES, NEWOW_STRATEGIES } from '@/types/marketDetail'
 import type { MarketAfterCloseFrame, MarketAfterCloseReference } from '@/types/referenceTrading'
-import { workstationChartLink } from '@/utils/workstationRoutes'
+import { lastWorkstationChartIdentity, workstationChartLink } from '@/utils/workstationRoutes'
 import {
   readStrategies, readStrategyDetail, readStrategyProjection, readStrategyRuntime,
   type StrategyDefinition, type StrategyDetail, type StrategyDomain, type StrategyProjection, type VersionReference,
@@ -20,15 +20,15 @@ import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const domains = [
-  { id: 'newow', label: '牛哇', result: '参考交易', scope: '按品种与周期' },
-  { id: 'htdy', label: '火天大有', result: 'SimNow 验证', scope: '60m' },
-  { id: 'bd', label: 'BD', result: '历史回测', scope: '30m' },
+  { id: 'newow', label: '牛哇', result: '主图观察与历史回测', scope: '按品种与周期' },
+  { id: 'htdy', label: '火天大有', result: '重绘回看 · 禁用因果回测', scope: '60m' },
+  { id: 'bd', label: 'BD', result: '限定合约回测', scope: 'RB / I / UR · 30m' },
   { id: 'subing', label: '苏冰', result: '共享 Paper', scope: '15 品种共享' },
-  { id: 'luyao', label: '路遥', result: '形态研究', scope: '30m' },
+  { id: 'luyao', label: '路遥', result: '盲标与配对回放', scope: '30m' },
 ] as const
 
 const statuses: Record<string, string> = {
-  RESEARCH_SAMPLE: '历史形态样本',
+  OBSERVATION_ONLY: '仅历史观察', NOT_CONFIGURED: '未配置', RESEARCH_SAMPLE: '历史形态样本',
   RESEARCH_ONLY: '仅历史研究', AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
   UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
   REGISTERED: '已有登记', NOT_REGISTERED: '暂无登记', NOT_OBSERVED: '暂无观察',
@@ -70,6 +70,9 @@ function nameOf(item: StrategyDefinition) {
   return item.name
 }
 function domainOf(item: StrategyDefinition) { return domains.find(domain => domain.id === item.domain)! }
+function resultOf(item: StrategyDefinition) {
+  return item.strategy_id === 'luyao_mechanical' ? '原生历史回测' : domainOf(item).result
+}
 function kindOf(item: StrategyDefinition) { return item.lifecycle === 'RESEARCH' ? '历史研究' : kinds[item.kind] ?? item.kind }
 
 const items = shallowRef<StrategyDefinition[]>([])
@@ -112,13 +115,15 @@ const evidence = shallowRef<StrategyProjection>()
 const frequencies = computed(() => Object.keys(detail.value?.capability ?? {}))
 const frequency = computed(() => {
   const requested = route.query.frequency
-  if (typeof requested === 'string' && frequencies.value.includes(requested)) return requested
+  if (selected.value?.domain === 'newow' && requested !== undefined)
+    return typeof requested === 'string' && frequencies.value.includes(requested) ? requested : ''
   return frequencies.value.includes('1d') ? '1d' : frequencies.value[0] ?? ''
 })
 const products = computed(() => (detail.value?.capability?.[frequency.value] ?? []).filter(symbol => !isRetiredProduct(symbol)))
 const product = computed(() => {
   const requested = route.query.product
-  if (typeof requested === 'string' && products.value.includes(requested)) return requested
+  if (selected.value?.domain === 'newow' && requested !== undefined)
+    return typeof requested === 'string' && products.value.includes(requested) ? requested : ''
   return products.value.includes('jm') ? 'jm' : products.value[0] ?? ''
 })
 const currentRuntime = computed(() => selected.value && runtime.value[selected.value.domain])
@@ -131,6 +136,12 @@ const backtestQuery = computed(() => {
     const versions = new Set(references.value.filter(item => item.kind === kind).map(item => item.value))
     return versions.size === 1 ? versions.values().next().value : undefined
   }
+  const item = selected.value
+  if (item?.domain === 'newow' || item?.strategy_id === 'luyao_mechanical') {
+    const mechanical = item.strategy_id === 'luyao_mechanical'
+    return { view: 'new', strategy: item.strategy_id, product: mechanical ? 'jm' : product.value,
+      frequency: mechanical ? '30m' : frequency.value }
+  }
   return {
     view: 'config', strategy: selected.value?.strategy_id,
     formula_version: uniqueReference('formula'), profile_id: uniqueReference('profile'),
@@ -138,8 +149,15 @@ const backtestQuery = computed(() => {
 })
 const selection = computed(() => selected.value?.domain === 'newow' && product.value && frequency.value
   ? { product: product.value, frequency: frequency.value } : undefined)
+const htdyProduct = computed(() => {
+  const symbol = lastWorkstationChartIdentity()?.symbol
+  return symbol && !isRetiredProduct(symbol) ? symbol : 'jm'
+})
+const observationOnly = computed(() => detail.value?.capability_version === 'canonical_recompute')
 const selectedChart = computed(() => {
   const item = selected.value
+  if (item?.domain === 'htdy') return workstationChartLink({ view: 'htdy', symbol: htdyProduct.value,
+    frequency: '60m', seriesKind: 'actual_dominant' })
   const period = NEWOW_FREQUENCIES.find(value => value === frequency.value)
   if (item?.domain !== 'newow' || !period || !product.value) return null
   const dual = item.owner_key === 'dual_fusion'
@@ -148,7 +166,7 @@ const selectedChart = computed(() => {
   return workstationChartLink({ view: 'newow', seriesKind: 'actual_dominant', symbol: product.value, frequency: period,
     strategy, newowMode: dual ? 'dual' : undefined, newowSource: 'after-market' })
 })
-const lifecycleLabels: Record<string, string> = { ACTIVE: '现役目录', RESEARCH: '研究策略' }
+const lifecycleLabels: Record<string, string> = { ACTIVE: '已收录', RESEARCH: '研究策略' }
 const lifecycle = computed(() => selected.value && (lifecycleLabels[selected.value.lifecycle] ?? selected.value.lifecycle))
 
 const refreshEpoch = ref(0)
@@ -265,6 +283,8 @@ const runtimeFacts = computed(() => [
   ['领域状态', currentRuntime.value?.domain_status],
   ['部署版本', currentRuntime.value?.deployment],
   ['绑定授权', asFacts(currentRuntime.value?.authorization).status],
+  ['独立副图归档', asFacts(currentRuntime.value?.diagnostics).indicator_archive],
+  ['未归档窗口数', asFacts(currentRuntime.value?.diagnostics).indicator_archive_unavailable],
   ['Canonical 计算', asFacts(currentRuntime.value?.diagnostics).canonical_compute],
   ['心跳原始状态', currentRuntime.value?.heartbeat_status],
   ['最近心跳', currentRuntime.value?.heartbeat_at ? at(currentRuntime.value.heartbeat_at) : null],
@@ -303,7 +323,7 @@ function referenceReturn(value: unknown) {
   return (typeof value === 'string' && value.trim() || typeof value === 'number') && Number.isFinite(Number(value))
     ? returnFormatter.format(Number(value) / 100) : '—'
 }
-const evidenceTitle = computed(() => selected.value ? domainOf(selected.value).result : '')
+const evidenceTitle = computed(() => selected.value ? resultOf(selected.value) : '')
 const resultSource = computed(() => asFacts(evidence.value?.result))
 const historySource = computed(() => {
   const source = resultSource.value
@@ -337,7 +357,7 @@ const dependencies = shallowRef<{ key: string; evidence?: StrategyProjection }[]
 watch([() => selected.value?.strategy_id, selection, view, refreshEpoch], ([id, params, panel], _, onCleanup) => {
   const keys = selected.value?.dependencies ?? []
   dependencies.value = []
-  if (!id || detail.value?.strategy.strategy_id !== id || !keys.length || !params
+  if (observationOnly.value || !id || detail.value?.strategy.strategy_id !== id || !keys.length || !params
       || !['summary', 'logic'].includes(panel)) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -375,8 +395,9 @@ function latestAction(value?: StrategyProjection) {
         <button type="button" :disabled="refreshing" @click="refresh">{{ refreshing ? '正在读取' : '刷新' }}</button>
       </header>
       <p v-if="error" role="alert">策略目录读取失败</p>
+      <p v-if="detail?.capability && selected?.domain === 'newow' && !selection" role="alert">该品种与周期未开放观察，请重新选择。回测资格独立核验。</p>
       <nav class="center-tabs" aria-label="策略中心页面">
-        <RouterLink v-for="(label, tab) in tabs" :key="tab" :to="locationFor(tab)" :aria-current="activeTab === tab ? 'page' : undefined">{{ label }}</RouterLink>
+        <RouterLink v-for="(label, tab) in tabs" v-show="tab !== 'trades' || !observationOnly" :key="tab" :to="locationFor(tab)" :aria-current="activeTab === tab ? 'page' : undefined">{{ label }}</RouterLink>
       </nav>
       <div v-if="activeTab === 'overview'" class="overview">
         <section class="directory strategy-panel" aria-label="策略目录">
@@ -394,8 +415,8 @@ function latestAction(value?: StrategyProjection) {
               <tbody>
                 <tr v-for="item in filtered" :key="item.strategy_id" :class="{ chosen: selected === item }">
                   <th scope="row"><RouterLink :to="locationFor('overview', item)" :aria-current="selected === item ? 'true' : undefined">{{ nameOf(item) }}</RouterLink><small>{{ kindOf(item) }}</small></th>
-                  <td>{{ domainOf(item).scope }}</td>
-                  <td>{{ domainOf(item).result }}</td>
+                  <td>{{ item.strategy_id === 'luyao_mechanical' ? 'JM · 30m' : domainOf(item).scope }}</td>
+                  <td>{{ resultOf(item) }}</td>
                   <td><span class="status">{{ statusOf(runtime[item.domain]) }}</span><small v-if="runtime[item.domain]?.source_as_of">{{ at(runtime[item.domain]?.source_as_of) }}</small></td>
                 </tr>
               </tbody>
@@ -418,13 +439,20 @@ function latestAction(value?: StrategyProjection) {
               <dt>最近结果</dt><dd>{{ evidence ? statusOf(evidence) : detailError ? '详情读取失败' : selection || selected.domain !== 'newow' ? '读取中' : '请选择品种和周期' }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></dd>
             </dl>
             <div v-if="selected.domain === 'newow' && frequencies.length" class="selection">
-              <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
-              <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
+              <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-if="!frequency" value="" disabled>请选择周期</option><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
+              <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-if="!product" value="" disabled>请选择品种</option><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
             </div>
+            <RouterLink v-if="selectedChart" :to="selectedChart">打开观察主图</RouterLink>
             <RouterLink class="primary-link" :to="locationFor('detail')">查看策略详情 →</RouterLink>
           </div>
         </section>
         <section v-if="selected" class="strategy-panel recent">
+          <template v-if="observationOnly">
+            <h2>策略动作</h2>
+            <p>按品种和周期打开主图查看复算标记。盘后仅归档独立指标。</p>
+            <RouterLink v-if="selectedChart" :to="selectedChart">查看 {{ product.toUpperCase() }} · {{ frequency }} 历史观察</RouterLink>
+          </template>
+          <template v-else>
           <header class="panel-heading"><h2>最近信号</h2><RouterLink :to="locationFor('signals')">查看信号记录 →</RouterLink></header>
           <ul v-if="signals.length" class="event-list">
             <li v-for="(signal, index) in signals.slice(0, 2)" :key="index">
@@ -433,14 +461,15 @@ function latestAction(value?: StrategyProjection) {
             </li>
           </ul>
           <p v-else class="placeholder">{{ evidence ? (evidence.presentation_status === 'saved' ? '当前窗口暂无信号' : statusOf(evidence)) : '暂无信号读回' }}</p>
+          </template>
         </section>
       </div>
       <article v-else-if="selected" aria-label="策略详情">
         <div class="selection strategy-selection">
           <label>策略 <select :value="selected.strategy_id" @change="changeStrategy"><option v-for="item in items" :key="item.strategy_id" :value="item.strategy_id">{{ nameOf(item) }}</option></select></label>
           <template v-if="selected.domain === 'newow' && frequencies.length">
-            <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
-            <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
+            <label>周期 <select :value="frequency" @change="changeScope('frequency', $event)"><option v-if="!frequency" value="" disabled>请选择周期</option><option v-for="period in frequencies" :key="period">{{ period }}</option></select></label>
+            <label>品种 <select :value="product" @change="changeScope('product', $event)"><option v-if="!product" value="" disabled>请选择品种</option><option v-for="symbol in products" :key="symbol" :value="symbol">{{ symbol.toUpperCase() }}</option></select></label>
           </template>
         </div>
         <nav v-if="activeTab === 'detail'" class="detail-tabs segmented" aria-label="策略详情分区">
@@ -450,12 +479,18 @@ function latestAction(value?: StrategyProjection) {
             <div><h2>{{ nameOf(selected) }}</h2><p>{{ selected.description }}</p><code>{{ selected.strategy_id }}</code></div>
             <div class="strategy-links">
               <span>{{ lifecycle }}</span>
-              <RouterLink v-if="selectedChart" :to="selectedChart">在看盘中查看 {{ product.toUpperCase() }} · {{ frequency }}</RouterLink>
-              <RouterLink v-if="selected.strategy_id !== 'luyao_price_action'" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
-              <template v-else>
-                <RouterLink :to="{ name: 'backtests', query: { view: 'luyao-blind' } }">进入回测中心盲标回放</RouterLink>
+              <RouterLink v-if="selectedChart" :to="selectedChart">查看 {{ (selected.domain === 'htdy' ? htdyProduct : product).toUpperCase() }} · {{ frequency }} 主图</RouterLink>
+              <template v-if="selected.strategy_id === 'luyao_price_action'">
+                <RouterLink :to="{ name: 'backtests', query: { view: 'luyao-blind' } }">路遥盲标回放</RouterLink>
+                <RouterLink :to="{ name: 'backtests', query: { view: 'luyao-pair' } }">触发与收盘配对盲评</RouterLink>
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
               </template>
+              <template v-else-if="selected.domain === 'subing'">
+                <RouterLink to="/research/subing-decision?mode=history">独立历史回放</RouterLink>
+                <RouterLink to="/research/subing-decision">共享 Paper</RouterLink>
+              </template>
+              <RouterLink v-else-if="selected.domain === 'htdy'" :to="locationFor('detail', selected, 'runtime')">查看模拟绑定证据</RouterLink>
+              <RouterLink v-else-if="selected.domain !== 'newow' || selectedChart" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
             </div>
           </header>
           <p v-if="detailError" role="alert">策略详情读取失败</p>
@@ -467,13 +502,13 @@ function latestAction(value?: StrategyProjection) {
             <ul v-if="view === 'logic' && detail.research_notes?.length">
               <li v-for="note in detail.research_notes" :key="note">{{ note }}</li>
             </ul>
-            <StrategyLogicEvidence v-if="view === 'logic' && selected.domain === 'newow'" :frames="archiveFrames(evidence)"
+            <StrategyLogicEvidence v-if="view === 'logic' && selected.domain === 'newow' && !observationOnly" :frames="archiveFrames(evidence)"
               :inputs="dependencyFrames" @action="record => activeDialog = { kind: 'action', record }" />
             <p class="source">{{ detail.source }} <code v-if="detail.capability_version">{{ detail.capability_version }}</code></p>
             <p v-if="detail.status">{{ statusOf(detail as StrategyProjection) }} · {{ detail.diagnostic }}</p>
             <p v-else>{{ frequencies.join(' / ') }}</p>
-            <p v-if="view === 'logic' && selected.dependencies.length"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
-            <p v-if="selected.domain === 'htdy'">60m 完成信号 · 1m 执行准入 · 原始公式有重绘，历史信号用于回看观察</p>
+            <p v-if="view === 'logic' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
+            <p v-if="selected.domain === 'htdy'">60m 完成线历史观察 · 原公式含重绘，1m 执行仅限离线验证</p>
             <p v-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="view === 'scope' && selected.strategy_id === 'luyao_price_action'">品种资格尚待逐项验证。</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
@@ -525,7 +560,7 @@ function latestAction(value?: StrategyProjection) {
             </ul>
           </section>
 
-          <section v-if="detail?.capability && selected.lifecycle !== 'RESEARCH' && view === 'runtime'">
+          <section v-if="!observationOnly && detail?.capability && selected.lifecycle !== 'RESEARCH' && view === 'runtime'">
             <h3>已登记绑定</h3>
             <p>{{ statusOf(bindings) }} <code v-if="bindings?.diagnostic">{{ bindings.diagnostic }}</code></p>
             <p v-if="bindings" class="source">{{ bindings.source }} · {{ at(bindings.source_as_of ?? bindings.read_at) }}</p>
@@ -538,7 +573,12 @@ function latestAction(value?: StrategyProjection) {
             <p v-if="selected.domain === 'subing' && bindings?.run_id">共享成员 · {{ text(bindings.products) }}</p>
           </section>
 
-          <section v-if="detail && (view === 'summary' || view === 'signals' || view === 'trades' || view === 'performance')">
+          <section v-if="observationOnly && ['summary', 'signals', 'trades', 'performance'].includes(view)">
+            <h3>历史观察</h3>
+            <p>主图按已完成行情复算，原参考交易已停用。成交与收益请核对对应回测记录。</p>
+            <RouterLink v-if="selectedChart" :to="selectedChart">查看 {{ product.toUpperCase() }} · {{ frequency }} 策略状态与动作</RouterLink>
+          </section>
+          <section v-else-if="detail && (view === 'summary' || view === 'signals' || view === 'trades' || view === 'performance')">
             <h3>{{ view === 'signals' ? '信号记录' : view === 'trades' ? '参考交易' : evidenceTitle }}</h3>
             <p>{{ statusOf(evidence) }} <code v-if="evidence?.diagnostic">{{ evidence.diagnostic }}</code></p>
             <p v-if="evidence" class="source">{{ evidence.source }} · {{ at(evidence.source_as_of) }}</p>

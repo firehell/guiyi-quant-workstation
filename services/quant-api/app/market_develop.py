@@ -89,7 +89,8 @@ def main():
                 response = JSONResponse({'code': 'DEVELOP_NIGHT_REPAIR_INVALID'}, status_code=422)
         elif path in {'/api/health', '/healthz'}:
             response = JSONResponse({'version': app.version, 'status': 'ok', 'service': 'guiyi-quant-api',
-                                     'readonly': True, 'preview': True})
+                                     'readonly': True, 'preview': True,
+                                     'checkout_commit': os.getenv('GUIYI_DEVELOP_CHECKOUT_COMMIT')})
         elif path.startswith('/api/'):
             await app(scope, receive, send_local)
             return

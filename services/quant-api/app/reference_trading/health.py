@@ -47,7 +47,8 @@ def read_worker_health_summary(*, include_receipts=False):
     proof = state.get("proof", {})
     summary = {**binding_summary, "observed_at": observed_at.isoformat()}
     if include_receipts:
-        summary.update({key: proof[key] for key in ("reference_receipts", "canonical_compute", "failure_code")
+        summary.update({key: proof[key] for key in ("reference_receipts", "canonical_compute", "failure_code",
+                                                       "indicator_archive", "indicator_archive_unavailable")
                         if key in proof})
     if state.get("phase") != "active" or not 0 <= age_seconds <= 60:
         if include_receipts:

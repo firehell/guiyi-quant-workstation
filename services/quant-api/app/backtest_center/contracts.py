@@ -202,7 +202,9 @@ def eligibility() -> list[dict]:
         if key == "subing_portfolio_16":
             links = {"history": "/research/subing-decision?mode=history", "paper": "/research/subing-decision"}
         elif key == "luyao_price_action":
-            links = {"进入路遥盲标回放": "/backtests?view=luyao-blind"}
+            links = {"进入路遥盲标回放": "/backtests?view=luyao-blind", "触发与收盘配对盲评": "/backtests?view=luyao-pair"}
+        elif key == "htdy_60m":
+            links = {"查看焦煤 60m 历史观察": "/market/chart?view=htdy&symbol=jm&frequency=60m&series_kind=actual_dominant"}
         trend = key == "newow_trend"
         mechanical = key == luyao_mechanical.STRATEGY_ID
         native = strategy_for(key) if key.startswith("newow_") or mechanical else None

@@ -222,5 +222,6 @@ test('only aligned observation actions reach the chart, including reductions', (
     { kind: 'BUILD', signal_id: 'wrong-day', trading_day: '2026-11-24' },
   ] })], [bar(first)])
   assert.deepEqual(result.markers.map(m => [m.label, m.fact?.layer]), [['减仓观察', 'research_actions']])
-  assert.equal(project([frame(first)], [bar(first, { confirmed: false })]).markers.length, 0)
+  for (const override of [{ confirmed: false }, { marketSource: 'completed_live' as const }, { marketSource: 'retained' as const }])
+    assert.equal(project([frame(first)], [bar(first, override)]).markers.length, 0)
 })

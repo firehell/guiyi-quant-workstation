@@ -25,15 +25,15 @@ class Strategy:
 CATALOG = MappingProxyType({
     item.strategy_id: item
     for item in (
-        Strategy("newow_trend", "newow", "趋势", "BASE", "trend", "趋势参考动作与参考交易"),
-        Strategy("newow_oscillation", "newow", "震荡", "BASE", "oscillation", "震荡参考动作与参考交易"),
-        Strategy("newow_main_rise", "newow", "主升浪", "BASE", "main_rise", "主升浪参考动作与参考交易"),
+        Strategy("newow_trend", "newow", "趋势", "BASE", "trend", "趋势历史复算与观察标记，回测单独核验成交"),
+        Strategy("newow_oscillation", "newow", "震荡", "BASE", "oscillation", "震荡历史复算与观察标记，回测单独核验成交"),
+        Strategy("newow_main_rise", "newow", "主升浪", "BASE", "main_rise", "主升浪历史复算与观察标记，回测单独核验成交"),
         Strategy("newow_dual_fusion", "newow", "双策略融合", "COMPOSITE", "dual_fusion",
-                 "组合趋势与震荡的领域结果", ("newow_trend", "newow_oscillation")),
+                 "主图并列展示趋势和震荡，融合规则只用于独立回测", ("newow_trend", "newow_oscillation")),
         Strategy("htdy_60m", "htdy", "火天大有 60m", "DOMAIN_STRATEGY", "htdy",
-                 "60m 原始观察与 SimNow 验证"),
+                 "60m 完成线回看，原公式会重绘，未开放因果回测或自动下单"),
         Strategy("subing_portfolio_16", "subing", "苏冰共享 Paper 组合", "PORTFOLIO", "portfolio",
-                 "15 品种共享一个组合资金与账本"),
+                 "当前 15 品种共享组合资金与账本，历史 16 品种记录保留原身份"),
         Strategy(BD_STRATEGY, "bd", "BD 双仓趋势", "DOMAIN_STRATEGY", "bd",
                  "30 分钟 BDMA 突破与 BD 翻色加仓", lifecycle="RESEARCH"),
         Strategy(LUYAO_STRATEGY, "luyao", "路遥形态策略", "DOMAIN_STRATEGY", "luyao",

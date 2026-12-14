@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { join, delimiter } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Plugin } from 'vite'
@@ -18,6 +18,7 @@ export function marketDevelop(root: string): Plugin {
           env: {
             ...process.env,
             GUIYI_DEVELOP_MARKET_PORT: String(requestedPort),
+            GUIYI_DEVELOP_CHECKOUT_COMMIT: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
             PYTHONPATH: [api, join(root, 'packages/quant-core')].join(delimiter),
           },
           stdio: ['ignore', 'pipe', 'inherit'],
