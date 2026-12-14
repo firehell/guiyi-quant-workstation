@@ -82,7 +82,10 @@ def test_window_progress_reports_unreachable_journal_without_attributing_provide
     coverage = dict(trading_day=endpoint.date(), symbol="ag", contract="AG2702",
                     partition_available=True, verified=[endpoint])
     monkeypatch.setattr(window_progress, "formal_archive_root", lambda: None)
-    monkeypatch.setattr(window_progress, "retained_cleanup_receipt", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        window_progress, "retained_cleanup_receipt",
+        lambda *_args, **_kwargs: {"canonical_readback": {"ag": "revision"}, "cleanup_checked_at": endpoint},
+    )
     with socket() as reserved:
         reserved.bind(("127.0.0.1", 0))
         monkeypatch.setattr(window_progress, "REDIS_URL", f"redis://127.0.0.1:{reserved.getsockname()[1]}/0")
@@ -94,3 +97,4 @@ def test_window_progress_reports_unreachable_journal_without_attributing_provide
         assert result[stage] == {"status": "unknown", "at": None, "reason": "OBSERVATION_JOURNAL_UNREACHABLE"}
     assert result["consumers"] is None
     assert result["canonical"]["status"] == "verified"
+    assert result["archive"] == {"status": "scope_verified", "at": endpoint, "reason": None}

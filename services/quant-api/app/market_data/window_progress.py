@@ -107,31 +107,32 @@ def contract_window_progress(
             try:
                 require_formal_minute_binding(redis, database, canonical_root)
             except (RedisConnectionError, RedisTimeoutError):
-                return {**output, **{stage: _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
-                                     for stage in ("source", "received", "completed")}}
+                output.update({stage: _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                               for stage in ("source", "received", "completed")})
             except ValueError:
                 return {**output, **{stage: _progress("unknown", reason="MARKET_FORMAL_BINDING_UNPROVEN")
                                      for stage in ("source", "received", "completed")}}
-            source = ObservationStream(redis, kind="source")
-            completed = ObservationStream(redis, kind="completed")
-            try:
-                event = _source_record(source, day, channel, contract, endpoint, now)
-                if event and event.raw_received_at and event.raw_received_at <= now:
-                    output["received"] = _progress("verified", at=event.raw_received_at)
-                    output["source"] = _progress("verified", at=event.source_observed_at)
-            except (RedisConnectionError, RedisTimeoutError):
-                output["source"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
-                output["received"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
-            except failure:
-                pass
-            try:
-                event = _completed_record(completed, day, channel, contract, endpoint, now)
-            except (RedisConnectionError, RedisTimeoutError):
-                output["completed"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
             else:
-                if event:
-                    output["completed"] = _progress("verified", at=event.confirmed_at)
-                    output["consumers"] = _consumer_state(completed, day, completed.registered_consumers(), event)
+                source = ObservationStream(redis, kind="source")
+                completed = ObservationStream(redis, kind="completed")
+                try:
+                    event = _source_record(source, day, channel, contract, endpoint, now)
+                    if event and event.raw_received_at and event.raw_received_at <= now:
+                        output["received"] = _progress("verified", at=event.raw_received_at)
+                        output["source"] = _progress("verified", at=event.source_observed_at)
+                except (RedisConnectionError, RedisTimeoutError):
+                    output["source"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                    output["received"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                except failure:
+                    pass
+                try:
+                    event = _completed_record(completed, day, channel, contract, endpoint, now)
+                except (RedisConnectionError, RedisTimeoutError):
+                    output["completed"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                else:
+                    if event:
+                        output["completed"] = _progress("verified", at=event.confirmed_at)
+                        output["consumers"] = _consumer_state(completed, day, completed.registered_consumers(), event)
     except failure:
         pass
 
