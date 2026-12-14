@@ -10,7 +10,7 @@ from scripts.research import subing_original_concentration94 as audit
 from scripts.research import subing_original_replay89 as reference
 from scripts.research import subing_original_replay98 as bridge
 from scripts.research import subing_candidate_trend102 as trend
-from scripts.research import subing_candidate_opposite102 as opposite
+from scripts.research import subing_candidate_replay102 as archive
 
 ROOT = reference.chain.ROOT / 'output/subing-candidate-102'
 LOCAL = ZoneInfo('Asia/Shanghai')
@@ -70,7 +70,22 @@ def expected_requests(events, base):
     return result
 
 
+def check_fill_events(book):
+    """Reconcile the archived order events without submitting or matching orders."""
+    events = Counter((e['decision_id'], e['contract'], AT(e['at']), e['reason'])
+                     for e in book['order_events'] if e['status'] == 'FILLED')
+    fills = book['fills']
+    check(len({f['fill_id'] for f in fills}) == len(fills), 'DUPLICATE_FILL')
+    for fill in fills:
+        key = (fill['decision_id'], fill['contract'], AT(fill['fill_at']), fill['action'])
+        check(events.pop(key, 0) == 1 and key[2] == AT(fill['bar_end'])
+              and fill['bar_source'] and fill['execution_source']
+              and type(fill['quantity']) is int and fill['quantity'] > 0, 'FILL_EVENT')
+    check(not events, 'UNPAIRED_FILLED_EVENT')
+
+
 def check_account(book, base, restoration, requests, ticks):
+    check_fill_events(book)
     check(book['slippage_ticks'] == int(ticks) and D(book['fee_factor']) == 1
           and all(book[k] == base[k] for k in ('terms','window','factors','costs','management_policy','discipline'))
           and [(r['day'],r['at'],r['settlement']) for r in book['daily']] ==
@@ -84,18 +99,19 @@ def check_account(book, base, restoration, requests, ticks):
           and restoration['commands'] == len(book['ledger_commands']), 'RESTORED')
 
 
-def verify_stream(version, events, base, book, record, engine):
+def verify_stream(version, events, base, book, record):
     rows = []
     for prior, event in zip(base['signal_decisions'], events, strict=True):
         if prior['action'].startswith('OPEN_') and not event['allow'][version]:
-            digest = reference.digest((prior['evidence'], engine.PLAN, version, event))
-            prior = dict(prior, action='DO_NOT_OPEN', reason=engine.VETO, evidence=digest)
+            digest = reference.digest((prior['evidence'], archive.PLAN, version, event))
+            prior = dict(prior, action='DO_NOT_OPEN', reason=archive.VETO, evidence=digest)
         rows.append(prior)
     check(book['signal_decisions'] == rows and book['signals'] == record['signal'] == reference.digest(rows)
           and record['proof'] == book['proof'], 'SIGNAL_DRIFT')
+    archive.check_applications(book, {r['at']: r for r in rows})
     if version != 'V0':
         seal = audit.read(ROOT/'signals',book['proof'])
-        check(seal == dict(protocol=engine.PLAN, arm=reference.chain.PROBE, original=reference.chain.original.SEALED,
+        check(seal == dict(protocol=archive.PLAN, arm=reference.chain.PROBE, original=reference.chain.original.SEALED,
                            geometry=reference.chain.h.rank.POLICY, scale=base['scale'], rows=rows), 'SEAL')
 
 
@@ -156,15 +172,15 @@ def summarize(book, terms):
 
 
 def analyze(pin):
-    from scripts.research import subing_candidate_replay102 as engine
-    engine.protocol()
+    check(pin == archive.ARCHIVE, 'ARCHIVE_ONLY')
+    archive.protocol()
     run = audit.read(ROOT,pin)
     gate = audit.read(ROOT/'trend',run['trend'])
-    check(run['protocol'] == gate['protocol'] == engine.PLAN and gate['policy'] == trend.POLICY
+    check(run['protocol'] == gate['protocol'] == archive.PLAN and gate['policy'] == trend.POLICY
           and set(run['accounts']) == set(VERSIONS)
           and all(set(a) == set(TICKS) for a in run['accounts'].values())
           and run['baseline'] == {str(k):v for k,v in reference.PINS.items()}
-          and run['market'] == gate['market'] and run['version'] == engine.VERSION, 'PLAN_OR_CONTROL')
+          and run['market'] == gate['market'] and run['version'] == archive.VERSION, 'PLAN_OR_CONTROL')
     books = {(v,t):audit.read(ROOT/'accounts',run['accounts'][v][t]) for v in VERSIONS for t in TICKS}
     check(len({b['run_id'] for b in books.values()}) == 10, 'RUN_COLLISION')
     wanted = expected_requests(gate['rows'],books['V0','1'])
@@ -172,21 +188,16 @@ def analyze(pin):
     scores, details, panels = {}, {}, {}
     for (v,t), book in books.items():
         check(book['entry_gate'] == run['trend'] and book['candidate_version'] == v
-              and book['candidate_protocol'] == engine.PLAN and book['baseline'] == run['baseline'][t]
+              and book['candidate_protocol'] == archive.PLAN and book['baseline'] == run['baseline'][t]
               and book['run_id'] == run['execution'][v][t]['run'], 'IDENTITY')
         if v == 'V0':
             metadata = ('candidate_protocol','candidate_version','entry_gate','baseline')
             check(reference.digest({k:r for k,r in book.items() if k not in metadata}) == book['baseline'],
                   'CONTROL_DRIFT')
         check_account(book,books['V0',t],run['restoration'][v][t],wanted[v],t)
-        verify_stream(v,gate['rows'],books['V0',t],book,run['execution'][v][t],engine)
+        verify_stream(v,gate['rows'],books['V0',t],book,run['execution'][v][t])
         check(book['signal_decisions'] == books[v,'1']['signal_decisions'], 'COST_CHANGED_SIGNALS')
         stats,panel,rows = summarize(book,terms)
-        coverage = opposite._audit_account(book,int(t),int(t))
-        check(coverage['paired_to_native_order_status'] == stats['fill_count'], 'EXECUTION_COVERAGE')
-        stats['opposite_evidence'] = {k:coverage[k] for k in (
-            'archived_submission_l1_covered','archived_later_l1_with_depth_covered',
-            'order_and_counterparty_comparable','measured_broker_fills')}
         panels[v,t] = panel
         stats['account'] = run['accounts'][v][t]
         stats['difference'] = bridge.compare(panels['V0',t],panel)['differing']
@@ -195,7 +206,8 @@ def analyze(pin):
         details[v,t] = rows
     friction_report = {v:friction(panels[v,'1'],panels[v,'2'],[books[v,t] for t in TICKS]) for v in VERSIONS}
     marginal = {t:bridge.compare(panels['V2',t],panels['V4',t]) for t in TICKS}
-    return dict(run=pin, results=scores, days=[d['day'] for d in books['V0','1']['daily']],
+    return dict(run=pin, source='ARCHIVED_SUBING_RESEARCH_ACCOUNT', backtest_center_run=False,
+                results=scores, days=[d['day'] for d in books['V0','1']['daily']],
                 friction=friction_report, box_vs_confirmed=marginal), details
 
 
@@ -308,7 +320,7 @@ def section(result, details, tick):
 def render(result, details):
     body = ''.join(section(result,details,t) for t in TICKS)
     return """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>焦煤 · 趋势过滤回测</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>焦煤 · 趋势过滤历史研究档案</title>
 <style>
 body{max-width:1150px;margin:0 auto;padding:32px 3%;background:#f5f7fa;color:#172a40;font:15px/1.6 system-ui;
 font-variant-numeric:tabular-nums}h1{font-size:clamp(24px,4vw,35px);margin:.25em 0}
@@ -323,11 +335,12 @@ label{display:inline-block;padding:9px 17px;border:1px solid #cad3db;border-radi
 input:checked+label{background:#154974;color:white}input:focus-visible+label{outline:3px solid #228ae8}
 section{display:none}#one:checked~#t1,#two:checked~#t2{display:block}@media print{section{display:block}label{display:none}}
 </style><body><small>归一量化　 /　 苏冰 Candidate　 /　 焦煤 JM 15m</small>
-<h1>趋势过滤改变了哪些交易？</h1>
+<h1>焦煤趋势过滤 · 历史研究档案</h1>
+<p><strong>仅供核查旧账。以下结果来自苏冰独立研究账户，未通过回测中心撮合，不纳入回测中心绩效比较。</strong></p>
 <p>2023-01-03 — 2026-03-31　 ·　 783 个交易日　 ·　 每账初始权益 100 万元　 ·　 10 个实月</p>
 <p>V0 为第 89 批中位数候选。V1、V2 要求 30 或 60 分钟至少一个支持且另一个不反对，分别使用原始角度和确认趋势。
 V3 在 V2 基础上要求 60 分钟支持，V4 在 V2 基础上排除 60 分钟有效箱内信号。</p>
-<p>单边滑点相对下一可执行分钟收盘。已开放开发样本的独立账户回放，未模拟对手价盘口，不代表原版或实盘结果。</p>
+<p>旧账按下一可执行分钟收盘加减滑点，报价超出该分钟高低区间会被拒绝。未模拟对手价盘口。</p>
 <input id="one" type="radio" name="cost" checked><label for="one">一跳 · 主基准</label>
 <input id="two" type="radio" name="cost"><label for="two">两跳 · 压力测试</label>""" + body + '</body></html>'
 

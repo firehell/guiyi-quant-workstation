@@ -16,7 +16,11 @@
 
 ## 结果
 
-[切换两档查看曲线、季度和逐笔交易](../../output/subing-candidate-102/index.html) · [最终十账索引](../../output/subing-candidate-102/3ab9edcab1693afb3bcc713adb22e4fa127d9f11d1687994f3bde45780b71ccf.json) · [成交与结算复核](../../output/subing-candidate-102/analysis/13b587b8ad4acad723a87d6223e9249c18187e033dc592477c0d80a5fe258bbe.json) · [对手价证据与原型](subing-candidate-opposite102.md)
+> **历史档案，仅供核账。** 以上为原始研究方案，保留文本以核对已封存的方案摘要。下列十账使用[苏冰独立研究账户](../../packages/quant-core/guiyi_quant/subing_original/account.py)按后续分钟收盘加减滑点，并拒绝超出分钟高低区间的报价。旧结果不作为回测中心收益或候选排序依据。独立对手价原型未参与这十账，现已移除，本批独立回放入口已关闭。
+>
+> 后续 V0–V4 仅采用[回测中心准入](../../services/quant-api/app/backtest_center/contracts.py)的[原生撮合](../../services/quant-api/app/backtest_center/native_plus.py)。当前中心使用下一根分钟线开盘和按跳滑点，苏冰尚未获准运行。保留单边一跳基准、两跳压力的比较设计，待原生支持后重新生成 Run。中心没有开放的成交方式不在研究脚本中补算。
+
+[切换两档查看曲线、季度和逐笔交易](../../output/subing-candidate-102/index.html) · [最终十账索引](../../output/subing-candidate-102/3ab9edcab1693afb3bcc713adb22e4fa127d9f11d1687994f3bde45780b71ccf.json) · [成交与结算复核](../../output/subing-candidate-102/analysis/7f8f566d89b31ddef440c76d4d33a234df718430cafa7e635b824b3a910308cb.json)
 
 每个账户回放 783 个交易日、270,720 条主力分钟和 9 次主力切换。10 个实月的 1,379 个交叉均按信号当时的上级完成线核验。两档使用相同的入场信号，实际模拟成交、风险暂停和后续可用仓位各自演进。V0 两档各有 3 手余仓，单边一跳计入浮盈 6,300 元、两跳计入 6,210 元。其余账户均空仓，十账期末均无待单。
 
@@ -34,11 +38,10 @@ V4 一跳净额相对 V2 增加 6,549.91 元，全部来自跳过 3 个亏损信
 
 两跳五组都亏损。V4 两跳减一跳共 −136,976.04 元。共同的 68 轮净差 −17,880.06 元，仅一跳成交的 22 轮在一跳账净赚 107,935.40 元，仅两跳成交的 5 轮净亏 11,160.58 元。22 轮中 19 轮在两跳账因报价超出首分钟高低范围被拒，原一跳账净赚 120,192.71 元。该现象对成交假设非常敏感，不能推定改为对手价就能成交。十本新账 3,043 条模拟成交均逐腿核对，提交前和提交后可配对的盘口深度记录为 0。
 
-## 复算
+## 历史核验
 
-在仓库根目录使用本地封存数据。第二条命令接收第一条输出的最终索引。首次调试版曾将整窗摘要纳入逐行否决证据身份，最终版改为只引用当时的交叉和上级证据。十账户实际金额、成交及逐日权益复跑一致。V0 去掉本批四个外层字段后，规范序列化摘要与第 89 批原件相同。独立复算各信号许可、逐腿价格与费率、全程账本恢复、季度结算和终值。未使用未答题或独立留出。V0 的原始执行条款和分钟时钟假设继续适用，非逐日真实盘口或实盘结论。
+以下命令只读回最终索引及对应封存数据，重新生成核对报告，不发起撮合。首次调试版曾将整窗摘要纳入逐行否决证据身份，最终版改为只引用当时的交叉和上级证据。十账户实际金额、成交及逐日权益复跑一致。V0 去掉本批四个外层字段后，规范序列化摘要与第 89 批原件相同。独立复算各信号许可、逐腿价格与费率、全程账本恢复、季度结算和终值。未使用未答题或独立留出。V0 的原始执行条款和分钟时钟假设继续适用，非逐日真实盘口或实盘结论。
 
 ```sh
-PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -B -m scripts.research.subing_candidate_replay102 --workers 4
 PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -B -m scripts.research.subing_candidate_analysis102 3ab9edcab1693afb3bcc713adb22e4fa127d9f11d1687994f3bde45780b71ccf
 ```
