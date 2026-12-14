@@ -1241,7 +1241,7 @@ function studyDiagnostics(id: ChartStudyId, latest: KlineValuePoint | undefined)
     sourceIdentity: display?.features[id] ? display.sourceRevision : null,
     dataCutoff: time,
     sourceStage: proof ? usingLive ? 'completed_live' as const : 'canonical' as const : null,
-    calculationAnchor: proof?.calculationAnchor ?? null,
+    calculationAnchor: proof?.featureAnchors?.[id] ?? proof?.calculationAnchor ?? null,
     lastError: props.studyIssue?.reason ?? fact?.diagnostic ?? props.studyTailIssue?.reason ?? null,
   }
 }

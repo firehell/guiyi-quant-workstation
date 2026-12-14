@@ -14,7 +14,7 @@ import { DETAIL_CHART_SESSION } from '@/utils/detailChartSession'
 import type { ChartReferenceLevel, SavedReferenceLine } from '@/utils/newowMarketReference'
 import type { WorkstationNewowMain } from '@/utils/newowWorkstationOverlays'
 import type { MarketSeriesMutation } from '@/composables/useMarketSeries'
-import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT, marketChartStudyCutoff } from '@/utils/marketChartStudies'
+import { MARKET_CHART_STUDY_BAR_LIMIT, MARKET_CHART_STUDY_CONTEXT, chartStudySource, marketChartStudyCutoff } from '@/utils/marketChartStudies'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { candidatePreview } from '@/utils/candidatePreview'
 import { useMarketChartStudies } from '@/composables/useMarketChartStudies'
@@ -83,6 +83,17 @@ const { demand: studyRequest, canonical: studyDisplay, canonicalIssue: studyIssu
   () => [...props.visibleMainIndicators, ...freeStudies.value, ...(showTalibMacd.value ? ['macd' as const] : [])],
 )
 const indicatorCutoff = computed(() => marketChartStudyCutoff(props.bars, studyRequest.value?.ids ?? [], studyDisplay.value, studyCompleted.value))
+const warmingEma = computed(() => {
+  if (!studyRequest.value) return ''
+  for (let index = props.bars.length - 1; index >= 0; index--) {
+    const bar = props.bars[index]!
+    const source = chartStudySource(bar, studyDisplay.value, studyCompleted.value)
+    if (!source) continue
+    return studyRequest.value.ids.filter(id => id.startsWith('ema_') && source.points[id]?.[bar.time]?.status === 'WARMING')
+      .map(id => id.replace('ema_', 'EMA')).join('、')
+  }
+  return ''
+})
 const followLatest = ref(true)
 const fullscreen = ref(false)
 let resolvedFocusKey: string | null = null
@@ -151,6 +162,7 @@ defineExpose({ inspectLayers: () => chart.value?.inspectLayers() ?? [] })
       <span v-else-if="studyUnavailable">当前行情窗口的所选指标暂不可用。</span>
       <span v-else-if="studyTailIssue?.reason === 'MARKET_CHART_STUDY_LIVE_GAP'">实时行情缺少已完成的 K 线，EMA 等指标保留到缺口之前。</span>
       <span v-else-if="studyTailIssue">当前窗口的实时指标更新失败。</span>
+      <span v-else-if="warmingEma">{{ warmingEma }} 预热中，当前合约的有效 K 线不足。</span>
       <button v-if="studyIssue || studyTailIssue" :disabled="studyLoading" type="button" @click="retryStudy">重试当前指标</button>
     </div>
     <p v-if="studyDisplay && studyRequest?.truncatedBefore" class="market-kline-stage__history" role="status">

@@ -202,3 +202,29 @@ def test_completed_minute_tail_is_repeatable_and_reseeds_after_canonical_revisio
             })
             assert missing.status_code == 409
             assert missing.json()["detail"]["code"] == "MARKET_CHART_STUDY_ANCHOR_UNAVAILABLE"
+
+
+def test_physical_warmup_shrinks_only_overread_and_keeps_month_anchor():
+    from app.market_data.chart_ema import physical_prefix
+    from app.market_data.chart_indicators import OwnedChartBar, calculation_blocks
+    from types import SimpleNamespace
+
+    start = datetime(2026, 9, 1, 1, 1, tzinfo=UTC)
+    bars = tuple(_bar(start - i * MINUTE, 100, trading_day=date(2026, 8, 31)) for i in range(300, 0, -1))
+    visible = (OwnedChartBar(_bar(start, 120), CONTRACT, "rank"),)
+    query = SeriesPageQuery("actual_dominant", PRODUCT, "1m", limit=1)
+    reads = []
+
+    def read(q):
+        reads.append(q.limit)
+        prior = tuple(b for b in bars if b.bar_end < q.before)
+        if q.limit > len(prior):
+            raise MarketDataError("PRICE_UNAVAILABLE")
+        return SimpleNamespace(bars=prior[-q.limit:], has_more_before=True)
+
+    service = SimpleNamespace(query_page=read)
+    prefix = physical_prefix(service, query, visible, start, lambda: None)
+    assert reads == [2000, 1000, 500, 250, 6]
+    block, = calculation_blocks(visible, {"rank": prefix})
+    assert block.output_start == 256 and block.anchor == bars[-256].bar_end
+    assert block.rows[block.output_start:] == visible

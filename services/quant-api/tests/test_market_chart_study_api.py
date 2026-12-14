@@ -1,7 +1,5 @@
-from concurrent.futures import ThreadPoolExecutor
 from app.market_data.aggregation import SessionWindow
 from types import SimpleNamespace
-from dataclasses import replace
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -385,3 +383,94 @@ def test_classic_shape_history_and_completed_tail_preserve_confirmation(client, 
     assert all(datetime.fromisoformat(event["available_at"]) == now for event in events)
     client.app.state.display_as_of = now + timedelta(seconds=5)
     assert client.get(TAIL_PATH, params=params).json() == live
+
+
+def test_free_roll_uses_only_incoming_contract_history_and_refreshes_on_revision(client, monkeypatch, tmp_path):
+    from app.market_data.domain import ResolvedContractSegment
+
+    step = timedelta(minutes=1)
+    day = END.date()
+    tomorrow = day + timedelta(days=1)
+    owner = ResolvedContractSegment("RB2605", day, day)
+    rank = DominantContractSegmentSummary("rb", "RB2610", tomorrow, tomorrow)
+
+    def bar(at, price, trading_day=day):
+        p = Decimal(price)
+        return CanonicalBar(at, trading_day, p, p, p, p, Decimal(1), None, None)
+
+    def page(rows, owners=()):
+        return MarketSeriesPageResult({}, rows, (rows[0].bar_end, rows[-1].bar_end), False, None, owners)
+
+    old = bar(END, 100)
+    live = bar(END + timedelta(hours=6, minutes=1), 200, tomorrow)
+    current_price = 200
+    missing = False
+    client.app.state.display_as_of = live.bar_end + step
+
+    class Historical:
+        def __init__(self, session):
+            self.catalog = SimpleNamespace(canonical_root=tmp_path, session=session, partitions=lambda *_: ("v1",))
+
+        def query_page(self, q, **kwargs):
+            if q.series_kind == "actual_dominant":
+                return page((old,), (owner,))
+            assert q.contract == owner.contract and q.before == END
+            return page(tuple(bar(END - i * step, 100) for i in range(60, 0, -1)))
+
+        def query_page_inclusive(self, q):
+            assert q.contract == rank.contract and q.before == END
+            return page(tuple(bar(END - i * step, current_price) for i in range(60, -1, -1)))
+
+        def actual_dominant_segments(self, *_args):
+            return (owner,)
+
+        def historical_metadata_evidence(self, **kwargs):
+            return 'v1'
+
+        def dominant_segment_for_day(self, symbol, date):
+            return rank if date == tomorrow else owner
+
+        def expected_contract_replay_endpoints(self, *, cutoff, since, **kwargs):
+            if cutoff == END:
+                return ((END, day),)
+            prior = ((END + step, day),) if missing and since == day else ()
+            return prior + ((live.bar_end, tomorrow),)
+
+    state = MarketReadState("rb", "actual_dominant", "1m", True, "TRADING", tomorrow, True, True, rank.contract, END, {})
+    display = MarketDisplaySnapshot(state, "realtime", tomorrow, rank.contract, (live,))
+    monkeypatch.setattr(market, "build_market_data_service", lambda session, **_: Historical(session))
+    monkeypatch.setattr(market, "open_market_read_service", lambda: nullcontext(
+        SimpleNamespace(display_snapshot=lambda *_: display)))
+    scope = dict(symbol="rb", frequency="1m", series_kind="actual_dominant", profile="free")
+    params = dict(first=END.isoformat(), last=END.isoformat(), count=1)
+
+    def history(studies):
+        return client.get(PATH, params={**scope, **params, "studies": studies}).json()
+
+    combined = history("boll,ema21")
+    segment, = combined["segments"]
+    assert len(segment["bars"]) == 1
+    boll, ema = segment["features"]
+    assert boll["points"] == history("boll")["segments"][0]["features"][0]["points"]
+    assert boll["points"][0]["status"] == "WARMING"
+    assert boll["calculation_anchor"] == segment["bars"][0]["bar_end"]
+    assert ema["points"][0]["values"] == {"value": 100}
+    base = history("ema21")
+    tail = dict(**scope, studies="ema21", canonical_end=END.isoformat(),
+                source_revision=base["source_revision"], completed_through=live.bar_end.isoformat())
+    missing = True
+    gap = client.get(TAIL_PATH, params=tail).json()
+    assert gap["segments"] == [] and gap["tail_unavailable_reason"] == "MARKET_CHART_STUDY_LIVE_GAP"
+    mixed = client.get(TAIL_PATH, params={**tail, "studies": "boll,ema21",
+                                           "source_revision": combined["source_revision"]}).json()
+    assert mixed["segments"] == [] and mixed["tail_unavailable_reason"] == gap["tail_unavailable_reason"]
+    missing = False
+
+    def value():
+        return client.get(TAIL_PATH, params=tail).json()["segments"][0]["features"][0]["points"][0]["values"]["value"]
+
+    assert value() == value() == 200
+    current_price = 211
+    assert client.get(TAIL_PATH, params=tail).status_code == 409
+    assert history("ema21")["source_revision"] == tail["source_revision"]
+    assert value() == 210

@@ -19,6 +19,7 @@ from app.market_data.chart_indicators import (
     ANCHOR_POLICY, ChartStudyBlock, OwnedChartBar, WARM_PREFIX, bar_output, block_segment_id, block_series,
     calculation_blocks, chart_scope, point_output, source_revision, study_bar,
 )
+from app.market_data.chart_ema import physical_prefix
 from app.market_data.chart_patterns import ChartPatternStream, pattern_display
 from app.market_data.domain import (
     DatasetKey, DatasetKind, SeriesKind, SeriesPageQuery,
@@ -58,6 +59,8 @@ class ChartStudySeed:
     block: ChartStudyBlock
     recent: tuple[OwnedChartBar, ...]
     evidence: str
+    physical_ema: bool = False
+    roll_prefix: tuple[OwnedChartBar, ...] | None = None
     base: _StudyState | None = None
     live: _StudyState | None = None
     live_rows: tuple[_ComputedRow, ...] = ()
@@ -94,12 +97,12 @@ def _evidence(market: MarketDataService, identity: SeriesPageQuery,
 
 def retain_chart_study_seed(
     market: MarketDataService, identity: SeriesPageQuery, rows: tuple[OwnedChartBar, ...], revision: str,
-    studies: tuple[MarketChartStudyId, ...],
+    studies: tuple[MarketChartStudyId, ...], *, prefixes=None,
 ) -> None:
-    block = calculation_blocks(rows)[-1]
+    block = calculation_blocks(rows, prefixes)[-1]
     last = rows[-1]
     recent = []
-    for row in reversed(rows[-WARM_PREFIX:]):
+    for row in reversed(block.rows[-WARM_PREFIX:]):
         if row.owner_segment != last.owner_segment or not row.quality_ok:
             break
         recent.append(row)
@@ -109,7 +112,7 @@ def retain_chart_study_seed(
     with _LOCK:
         existing = _CACHE.get(key)
         if existing is None or existing.evidence != evidence:
-            _CACHE[key] = ChartStudySeed(block, prefix, evidence)
+            _CACHE[key] = ChartStudySeed(block, prefix, evidence, physical_ema=prefixes is not None)
         _CACHE.move_to_end(key)
         while len(_CACHE) > _MAX_SEEDS:
             _CACHE.popitem(last=False)
@@ -146,6 +149,7 @@ def _open(
 
 def _step(
     scope: SeriesPageQuery, current: _StudyState, row: OwnedChartBar, requests: tuple[FeatureRequest, ...],
+    roll_prefix: tuple[OwnedChartBar, ...] = (),
 ) -> tuple[_StudyState, _ComputedRow]:
     previous = current.recent[-1]
     if (row.owner_segment != previous.owner_segment or _month(row) != current.month
@@ -153,7 +157,7 @@ def _step(
         warm = (
             current.recent
             if row.owner_segment == previous.owner_segment and previous.quality_ok and row.quality_ok
-            else ()
+            else roll_prefix if row.quality_ok and row.owner_segment != previous.owner_segment else ()
         )
         first = warm[0] if warm else row
         segment = block_segment_id(first, row.bar.trading_day)
@@ -251,7 +255,9 @@ def _verified_tail(
         raise MarketDataError("MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE")
     owner = _owner_segment(scope, rank)
     rolled = owner != last.owner_segment
-    since = rank.start_trading_day if rolled else last.bar.trading_day
+    # A newly dominant contract still needs all intervening physical closes
+    # between the prior Canonical cutoff and its first observed completion.
+    since = rank.start_trading_day if rolled and not seed.physical_ema else last.bar.trading_day
     # A retained price-only tail cannot be used to bridge an unproven day.
     if day < since or day - since > timedelta(days=32):
         raise MarketDataError("MARKET_CHART_STUDY_LIVE_IDENTITY_UNAVAILABLE")
@@ -268,7 +274,7 @@ def _verified_tail(
     # cannot supply the missing input for EMA or any other anchored study.
     prefix_length = 0
     for scheduled, observed in zip(expected, completed_endpoints):
-        if scheduled != observed:
+        if scheduled != observed or observed[1] < rank.start_trading_day:
             break
         prefix_length += 1
     prefix = tuple(OwnedChartBar(bar, contract, owner) for bar in bars[:prefix_length])
@@ -317,6 +323,18 @@ def _project_classic_pattern_tail(
     )
 
 
+def check_roll_prefix(seed: ChartStudySeed, current: tuple[OwnedChartBar, ...]) -> None:
+    with _LOCK:
+        if seed.roll_prefix is not None and seed.roll_prefix != current:
+            # The old dominant partition may be unchanged. Expire this exact
+            # seed so refreshing the window cannot inherit its stale live state.
+            for key, saved in tuple(_CACHE.items()):
+                if saved is seed:
+                    del _CACHE[key]
+            raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
+        seed.roll_prefix = current
+
+
 def project_chart_study_tail(
     market: MarketDataService, scope: SeriesPageQuery, display: MarketDisplaySnapshot, seed: ChartStudySeed,
     *, canonical_end: datetime, revision: str, studies: tuple[MarketChartStudyId, ...],
@@ -340,6 +358,12 @@ def project_chart_study_tail(
         return MarketChartStudyDisplayOut(**response, segments=[], tail_unavailable_reason=reason)
 
     requests = tuple(FeatureRequest(study) for study in studies)
+    rolled = seed.physical_ema and rows[0].owner_segment != seed.block.rows[-1].owner_segment
+    roll_prefix = ()
+    if rolled:
+        roll_prefix = physical_prefix(market, scope, rows, rows[0].bar.bar_end, check_cancelled,
+                                      live_boundary=canonical_end)
+        check_roll_prefix(seed, roll_prefix)
     with _LOCK:
         if seed.base is None:
             series = block_series(scope, seed.block)
@@ -359,7 +383,7 @@ def project_chart_study_tail(
             computed = []
         for row in rows[len(computed):]:
             check_cancelled()
-            current, result = _step(scope, current, row, requests)
+            current, result = _step(scope, current, row, requests, roll_prefix)
             computed.append(result)
         finished = tuple(computed)
         if len(finished) > len(seed.live_rows):
