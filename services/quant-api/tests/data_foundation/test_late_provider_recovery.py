@@ -345,7 +345,7 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     registry = SimpleNamespace(services=bindings)
     def scoped_registry(*, services):
         expected = {"api", "live", "after-market", "late-provider-recovery"}
-        assert set(services) == expected | ({"market-feed"} if formal_tick else set())
+        assert set(services) == expected | ({"market-feed"} if formal_minute else set())
         return registry
     monkeypatch.setattr(runtime_bindings, "read_bindings", scoped_registry)
     monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
@@ -353,7 +353,7 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_, **__: "\tprogram = /bin/bash\n")
     monkeypatch.setattr(runtime_identity, "launchd_arguments", lambda *_: ["/bin/bash"])
     launchd_environment = dict(tags)
-    if formal_tick:
+    if formal_minute:
         from app.runtime_handover import runtime_directory
         launchd_environment["GUIYI_RUNTIME_ENV"] = str(runtime_directory() / "market-tick.env")
     monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [launchd_environment])
