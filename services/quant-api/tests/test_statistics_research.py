@@ -137,3 +137,27 @@ def test_alignment_experiment_preserves_the_strategy_and_requires_a_separate_hol
     groups.pop("alignment_long")
     with pytest.raises(ResearchError, match="COHORTS_INSUFFICIENT"):
         alignment_request(task, native, *holdout, "invalid")
+
+
+def test_trade_archive_requires_exact_contract_leg_and_unique_owner():
+    from app.research_center.inputs import archive_evidence, ResearchError
+    trade = dict(contract="JM2701", trade_id="round", direction="LONG", status="CLOSED",
+                 native_entry_id="A", native_exit_ids=["B", "C"], net_pnl="10.05")
+    fills = [dict(contract="JM2701", native_trade_id=key, trading_day="2026-12-01",
+                  position_effect="OPEN" if key == "A" else "CLOSE") for key in "ABC"]
+    pub = dict(run_id="archive", result_digest="original", trades=[trade],
+               config=dict(contract_selection="physical", contract="JM2701", strategy_id="luyao_mechanical",
+                           formula_version="example"), snapshot={},
+               report=dict(native_analysis_source="rqalpha-plus/sys_analyser", native_fills=fills))
+    result = archive_evidence(pub, 0, 1)
+    assert result["groups"][0]["net_closed_pnl"] == "10.05"
+    assert result["items"][0]["complete"]
+    assert [leg["native_id"] for leg in result["items"][0]["legs"]] == list("ABC")
+    assert not archive_evidence(pub, 1, 1)["items"]
+    fills[0]["contract"] = "JM2705"
+    assert not archive_evidence(pub, 0, 1)["items"][0]["complete"]
+    pub["trades"].append({**trade, "trade_id": "other"})
+    assert not archive_evidence(pub, 0, 1)["items"][0]["legs"]
+    trade["contract"] = "JM2705"
+    with pytest.raises(ResearchError, match="TRADE_CONTRACT_MISMATCH"):
+        archive_evidence(pub, 0, 1)

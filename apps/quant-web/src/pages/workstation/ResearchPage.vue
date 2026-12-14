@@ -9,6 +9,7 @@ import ResearchNewowReference from '@/components/research/ResearchNewowReference
 import ResearchQuantileChart from '@/components/research/ResearchQuantileChart.vue'
 import ResearchTaskTable from '@/components/research/ResearchTaskTable.vue'
 import { researchKindLabels, researchSections, researchStatus, resolveResearchView, type ResearchKind } from '@/utils/researchNavigation'
+import ResearchRunArchive from '@/components/research/ResearchRunArchive.vue'
 import ResearchAnalysis from './ResearchAnalysis.vue'
 import ResearchPairedComparison from './ResearchPairedComparison.vue'
 import './researchCenter.css'
@@ -213,6 +214,8 @@ const sideNotes = computed(() => {
       </nav>
 
       <ResearchPairedComparison v-if="view.id === 'paired'" />
+      <ResearchRunArchive v-else-if="view.id === 'backtest' && !route.params.taskId && typeof route.query.archive === 'string'"
+        :key="route.fullPath" :run-id="route.query.archive" :digest="typeof route.query.digest === 'string' ? route.query.digest : undefined" />
       <div v-else class="research-grid">
         <div class="research-stack">
           <template v-if="view.id === 'workspace'">

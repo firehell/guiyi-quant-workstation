@@ -25,7 +25,7 @@ from app.research_center.advanced import (
     alignment_member_origin, alignment_request, owner_path, run_binding, create_request, event_input, panel_input, search_input, verified_search_owner, verified_task,
 )
 from app.research_center.assistant import assistant_input, check_report, followup_origin, local_model_config
-from app.research_center.inputs import ResearchError, backtest_input, comparison_differences, published_runs
+from app.research_center.inputs import ResearchError, archive_evidence, backtest_input, comparison_differences, published_runs
 from app.research_center.journal import fills_input, journal_input
 from app.research_center.market import market_input
 from app.research_center.paired import (
@@ -224,15 +224,26 @@ def definitions():
 
 
 @router.get("/backtests")
-def backtests(offset: Offset = 0, limit: Limit = 30, product: str | None = None, strategy_id: Key | None = None,
+def backtests(request: Request, offset: Offset = 0, limit: Limit = 30, product: str | None = None, strategy_id: Key | None = None,
               frequency: Literal["5m", "15m", "30m", "60m", "1d", "1w"] | None = None):
     try:
-        return published_runs(offset, limit, product=product.lower() if product else None,
+        return published_runs(get_backtest_store(request), offset, limit, product=product.lower() if product else None,
                               strategy_id=strategy_id, signal_frequency=frequency)
     except FileNotFoundError:
         raise HTTPException(503, detail={"code": "BACKTEST_STORE_NOT_CONFIGURED"}) from None
     except (sqlite3.Error, OSError) as exc:
         raise fail(exc) from None
+
+
+@router.get("/backtests/{run_id}/archive")
+def run_archive(request: Request, run_id: Key, offset: Offset = 0, limit: Limit = 30):
+    try:
+        store = get_backtest_store(request)
+        return archive_evidence(store.research_publication(run_id), offset, limit)
+    except (BacktestError, ResearchError, OSError, sqlite3.Error) as exc:
+        raise fail(exc) from None
+    except (ArithmeticError, KeyError, TypeError, ValueError):
+        raise HTTPException(409, detail={"code": "RESEARCH_EVIDENCE_INVALID"}) from None
 
 
 @router.get("/comparison")

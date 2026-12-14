@@ -688,6 +688,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             </template>
             <template v-else-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">
               <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
+              <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'statistics-research', query: { view: 'backtest', archive: evidence.run_id } }">研究该 Run 的成交与结算</RouterLink>
               <StrategyResearchRecords v-if="view === 'performance'" :strategy="selected.strategy_id" view="performance" />
             </template>
             <template v-else-if="selected.domain === 'luyao'">

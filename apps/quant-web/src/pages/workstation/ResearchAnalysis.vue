@@ -12,7 +12,7 @@ import ResearchTaskTable from '@/components/research/ResearchTaskTable.vue'
 import { researchKindLabels, researchStatus, type ResearchKind as Kind } from '@/utils/researchNavigation'
 import { researchAmount, researchReason, researchSampleDisplay } from '@/utils/researchPresentation'
 
-type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
+type Run = { run_id: string; rollover?: boolean; product: string; contract: string; strategy_id: string; frequency: string;
   qualification: string; formula_version: string; start: string; end: string }
 type Task = ResearchTaskSummary & { request: { source: { kind: Kind; grouping?: string; quantiles?: 4 | 5; hac_lag?: number; folds?: FoldConfig[] }; followup?: Followup }; result?: Analysis;
   rerun_of?: string; input_digest?: string; result_digest?: string }
@@ -523,6 +523,14 @@ async function chooseReason(event: Event) {
   sampleRows.value = []
   if (active.value?.status === 'SUCCEEDED') await loadSamples(active.value)
 }
+watch([() => props.kind, () => route.query.simnow, () => route.query.contract, () => route.query.day],
+  ([kind, alias, instrument, day]) => {
+    if (kind !== 'fills' || route.params.taskId || typeof alias !== 'string') return
+    book.value = 'SIMNOW'
+    scope.value = alias
+    contract.value = typeof instrument === 'string' ? instrument : ''
+    evidenceDay.value = typeof day === 'string' ? day : ''
+  }, { immediate: true })
 watch([() => props.kind, () => props.view, () => route.query.run, () => route.query.case, () => route.query.evidence, () => route.query.holdout], ([kind, , run, caseKey, evidence, holdout]) => {
   mode.value = kind
   followup.value = undefined
@@ -646,8 +654,9 @@ async function cancel() {
             <thead><tr><th>合约</th><th>策略 / 周期</th><th>窗口</th><th>资格</th><th>原始 Run</th><th>选择</th></tr></thead>
             <tbody><tr v-for="run in runs" :key="run.run_id">
               <td>{{ run.contract }}</td><td>{{ run.strategy_id }} · {{ run.frequency }}<br><small>{{ run.formula_version }}</small></td><td>{{ run.start }} 至 {{ run.end }}</td>
-              <td>{{ run.qualification }}</td><td><RouterLink :to="{ name: 'backtests', params: { runId: run.run_id } }">查看 Run</RouterLink></td>
-              <td><button :aria-pressed="runId === run.run_id" @click="runId = run.run_id">选取</button></td>
+              <td>{{ run.qualification }}</td><td><RouterLink :to="{ name: 'backtests', params: { runId: run.run_id } }">查看 Run</RouterLink> ·
+                <RouterLink :to="{ name: 'statistics-research', query: { view: 'backtest', archive: run.run_id } }">成交与结算</RouterLink></td>
+              <td><span v-if="run.rollover && mode === 'backtest'">换月归档</span><button v-else :aria-pressed="runId === run.run_id" @click="runId = run.run_id">选取</button></td>
             </tr></tbody>
           </table>
           <div v-if="runTotal > 20" class="controls">
@@ -785,6 +794,7 @@ async function cancel() {
           <div class="controls">
             <span v-if="result.source.contract || result.source.qualification || result.source.frequency">{{ result.source.contract }} {{ result.source.qualification }} {{ result.source.frequency }}</span>
             <RouterLink v-if="result.source.run_id" :to="{ name: 'backtests', params: { runId: result.source.run_id } }">原始 Run 与逐笔回放</RouterLink>
+            <RouterLink v-if="result.source.kind === 'backtest' && result.source.run_id && result.source.digest" :to="{ name: 'statistics-research', query: { view: 'backtest', archive: result.source.run_id, digest: result.source.digest } }">按实月查看成交与结算</RouterLink>
             <RouterLink v-if="result.source.case_id" :to="{ name: 'trade-journal', params: { caseId: result.source.case_id } }">原始案例、计划版本与成交</RouterLink>
             <RouterLink v-if="['factor', 'panel', 'correlation', 'event', 'event_test'].includes(result.source.kind)"
               :to="{ name: 'research', query: { view: 'oos', evidence: active.id } }">以此证据配置 OOS →</RouterLink>
@@ -1098,6 +1108,9 @@ async function cancel() {
                 <tbody><tr v-for="(row, index) in sampleRows" :key="index"><td><button type="button" @click="showRow(row)">详情</button></td><td v-for="[key] in columns" :key="key">
                   <RouterLink v-if="key === 'trade_id' && typeof row.trade_id === 'string' && result.source.run_id"
                     :to="{ name: 'backtests', params: { runId: result.source.run_id }, query: { trade: row.trade_id } }">{{ row.trade_id }}</RouterLink>
+                  <RouterLink v-else-if="key === 'native_id' && typeof row.native_id === 'string' && result.source.book === 'SIMNOW' && result.source.scope && result.source.day"
+                    :to="{ name: 'trade-journal', query: { day: result.source.day, tab: 'cases', caseMode: 'fills',
+                      fillSource: 'SIMNOW', fillScope: result.source.scope, fillId: row.native_id } }">{{ row.native_id }}</RouterLink>
                   <template v-else>{{ sampleValue(row, key) }}</template>
                 </td></tr></tbody>
               </table>

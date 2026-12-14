@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
+import { readComparisons } from '@/api/tradeJournal'
 import { diagnosticCode, readReplay, type Replay, type Run, type Trade } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestChart from './BacktestChart.vue'
@@ -9,6 +10,29 @@ const props = defineProps<{ run: Run; trade?: Trade; tradeId?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const replay = shallowRef<Replay>()
 const error = ref('')
+const comparisons = shallowRef<Awaited<ReturnType<typeof readComparisons>>['items']>()
+const comparisonError = ref('')
+watch(replay, async (value, _, cleanup) => {
+  comparisons.value = undefined
+  comparisonError.value = ''
+  if (!value?.trade) return
+  const item = value.trade
+  const entry = value.native_fills?.find(f => f.native_trade_id === item.native_entry_id
+    && f.contract === item.contract && f.position_effect === 'OPEN')
+  if (!entry?.trading_day) {
+    comparisonError.value = '缺少原始开仓交易日，无法核对关联复盘。'
+    return
+  }
+  const abort = new AbortController()
+  cleanup(() => abort.abort())
+  try {
+    const response = await readComparisons({ run_id: value.run_id, trade_id: value.trade.trade_id,
+      contract: value.trade.contract, trading_day: entry.trading_day }, abort.signal)
+    if (!abort.signal.aborted) comparisons.value = response.items
+  } catch {
+    if (!abort.signal.aborted) comparisonError.value = '复盘关联暂不可读。'
+  }
+})
 const trade = computed(() => replay.value?.trade ?? props.trade)
 const markedAt = computed(() => trade.value?.marked_at ?? trade.value?.valuation_at)
 const legs = computed(() => (replay.value?.native_fills ?? []).map(fill => ({
@@ -70,6 +94,13 @@ watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], as
     <p v-if="error" class="bt-alert" role="alert">{{ diagnosticLabel(error) }}</p>
     <p v-else-if="!replay" class="bt-note" role="status">正在读取同 Run 图窗</p>
     <template v-else>
+      <p class="bt-note">研究对照 ·
+        <span v-if="comparisonError">{{ comparisonError }}</span>
+        <span v-else-if="!comparisons">核对复盘关联中…</span>
+        <span v-else-if="!comparisons.length">尚未关联复盘案例</span>
+        <RouterLink v-for="item in comparisons" :key="item.id" :to="{ name: 'trade-journal', params: { caseId: item.id },
+          query: { day: item.trading_day, caseView: 'research' } }">{{ item.trading_day }} · {{ item.title }}</RouterLink>
+      </p>
       <p v-if="replay.revision" class="bt-note">{{ replay.contract }} · {{ replay.frequency }} · 数据修订 <code>{{ replay.revision }}</code></p>
       <p v-if="replay.input_sha256" class="bt-note bt-id">输入 SHA-256 <code>{{ replay.input_sha256 }}</code></p>
       <template v-if="replay.available && replay.bars?.length">

@@ -294,7 +294,8 @@ onScopeDispose(() => {
       <span v-if="run.phase">阶段 {{ run.phase }}</span>
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
       <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
-      <RouterLink v-if="run.status === 'SUCCEEDED' && !crossedMainContracts" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
+      <RouterLink v-if="run.status === 'SUCCEEDED' && !crossedMainContracts && !run.snapshot?.rollover_policy" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
+      <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { view: 'backtest', archive: run.run_id, digest: run.result_digest ?? undefined } }">按实月研究成交与结算</RouterLink>
       <RouterLink v-if="guidedRun" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
       <RouterLink v-else :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>

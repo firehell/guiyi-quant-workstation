@@ -441,7 +441,12 @@ onScopeDispose(() => evidenceRequest?.abort())
           <tbody><tr v-for="row in fills" :key="row.id"><td>{{ row.id }}</td>
             <td><button class="sim-link" type="button" @click="showOrder(row.order_id, row)">{{ row.order_id }}</button></td>
             <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td><td>{{ row.quantity }}</td>
-            <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td><td>{{ traceLabel(row.attribution) }}</td>
+            <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td><td>{{ traceLabel(row.attribution) }}
+              <RouterLink v-if="selected" :to="{ name: 'trade-journal', query: { day: row.id.split(':')[0], tab: 'cases',
+                caseMode: 'fills', fillSource: 'SIMNOW', fillScope: selected.alias, fillId: row.id } }">逐笔复盘</RouterLink>
+              <RouterLink v-if="selected" :to="{ name: 'research', query: { view: 'accounts', simnow: selected.alias,
+                day: row.id.split(':')[0], contract: row.contract } }">成交研究</RouterLink>
+            </td>
           </tr></tbody>
         </table></div>
         <p v-if="pageError" class="sim-warning" role="alert">更早成交读取失败。</p>

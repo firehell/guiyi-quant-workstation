@@ -133,8 +133,9 @@ def _newow(request, day, scope, native_id, contract):
     return result
 
 
-def _backtest(day, scope, native_id, contract):
-    path = Settings.local().path
+def _backtest(request, day, scope, native_id, contract):
+    attached = getattr(request.app.state, "backtest_store", None)
+    path = attached.path if attached is not None else Settings.local().path
     if not path.is_file():
         return _result(scope, status="NOT_CONFIGURED")
     if scope is None:
@@ -218,7 +219,7 @@ def read_evidence(request: Request, source: str, day: date, scope: str | None, *
             return _tq_archive(day, scope, native_id)
         if source == "NEWOW_REFERENCE":
             return _newow(request, day, scope, native_id, contract)
-        return _backtest(day, scope, native_id, contract)
+        return _backtest(request, day, scope, native_id, contract)
     except LookupError as exc:
         return _result(scope, status="NO_EVIDENCE" if type(exc) is LookupError else "UNAVAILABLE")
     except QueryConflict as exc:

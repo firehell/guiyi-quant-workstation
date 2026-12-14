@@ -1044,6 +1044,8 @@ onScopeDispose(() => {
                 <p v-if="row.source === 'SIMNOW' && row.evidence">{{ traceLabel(row.evidence.attribution) }}
                   <small v-if="row.evidence.attribution">{{ row.evidence.attribution.strategy_version }} · {{ row.evidence.attribution.decision_id }} · 信号首次可知 {{ formatBeijingInstant(row.evidence.attribution.signal_known_at) }}</small>
                 </p>
+                <RouterLink v-if="row.source === 'SIMNOW' && row.scope && row.evidence && !scopedReplay"
+                  :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: row.scope, fill: row.native_id } }">核对该笔柜台成交</RouterLink>
                 <p v-if="row.evidence" class="quiet">{{ row.scope }} · {{ row.native_id }}</p>
                 <p v-if="row.evidence">成交价 {{ row.evidence.price ?? '未提供' }} · {{ row.evidence.quantity ?? '—' }} 手 · 手续费 {{ row.evidence.fee ?? '未提供' }}<template v-if="!scopedReplay && row.evidence.gross_realized != null"> · 毛实现盈亏 {{ row.evidence.gross_realized }}</template></p>
                 <p v-else-if="row.evidence_status" class="quiet">{{ sourceStatuses[row.evidence_status] ?? row.evidence_status }} · {{ row.native_id }}</p>
@@ -1075,6 +1077,10 @@ onScopeDispose(() => {
           <article v-for="row in comparisons" :id="correctionId(row)" :key="row.id" class="plan-row" :class="{ revoked: row.removed_at }" tabindex="-1">
             <strong>{{ row.source ? sources[row.source] : '' }}</strong>
             <p class="quiet">{{ row.scope }} · {{ row.native_id }}</p>
+            <p v-if="row.source === 'RQALPHA_BACKTEST' && row.evidence && row.scope && !row.removed_at">
+              <RouterLink :to="{ name: 'backtests', params: { runId: row.scope }, query: { trade: row.native_id } }">回看原始交易</RouterLink> ·
+              <RouterLink :to="{ name: 'statistics-research', query: { view: 'backtest', archive: row.scope } }">成交与结算研究</RouterLink>
+            </p>
             <p v-if="row.evidence">{{ row.evidence.contract }} · 入场价 {{ row.evidence.price ?? '未提供' }} · 退出价 {{ row.evidence.exit_price ?? '未提供' }}
               <template v-if="row.source === 'NEWOW_REFERENCE'"> · 页面参考收益 {{ row.evidence.reference_return ?? '未提供' }}</template>
               <template v-else> · 回测净盈亏 {{ row.evidence.net_pnl ?? '未提供' }}</template>

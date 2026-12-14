@@ -107,6 +107,8 @@ export type EvidenceList = Version & {
 const root = '/trade-journal'
 export const readJournal = (params: Record<string, string | number | undefined>, signal: AbortSignal) =>
   request.get<unknown, Workspace>(root, { params, signal })
+export const readComparisons = (params: { run_id: string; trade_id: string; contract: string; trading_day: string }, signal: AbortSignal) =>
+  request.get<unknown, { items: Array<{ id: string; title: string; trading_day: string }> }>(root + '/comparisons', { params, signal })
 export const readCase = (id: string, signal: AbortSignal) =>
   request.get<unknown, Detail>(root + '/cases/' + encodeURIComponent(id), { signal })
 export const readEvidence = (params: Record<string, string | undefined>, signal: AbortSignal) =>

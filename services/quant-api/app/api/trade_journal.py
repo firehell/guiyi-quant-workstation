@@ -169,6 +169,23 @@ def remove_event(case_id: UUID, event_id: UUID, data: EventRemoval, db: Database
                                     lambda: store.remove_event(case_id, event_id, data)))
 
 
+@router.get("/comparisons")
+def comparisons(db: Database, run_id: Identity, trade_id: Identity, contract: Contract, trading_day: date):
+    """Reverse links only for explicitly saved comparisons, never inferred trades."""
+    def read():
+        with readonly_transaction(db, timeout_seconds=5):
+            items = JournalStore(db).many("""
+                SELECT DISTINCT c.id, c.title, c.trading_day FROM trade_journal_events e
+                JOIN trade_journal_cases c ON c.id=e.case_id
+                WHERE e.kind='COMPARISON' AND e.source='RQALPHA_BACKTEST'
+                  AND e.removed_at IS NULL AND e.scope=:run_id AND e.native_id=:trade_id
+                  AND c.contract=:contract AND e.trading_day=:day
+                ORDER BY c.trading_day DESC, c.id
+            """, run_id=run_id, trade_id=trade_id, contract=contract, day=trading_day)
+        return {"items": items}
+    return run(read)
+
+
 @router.get("/evidence")
 def evidence(request: Request, source: Source, trading_day: date, scope: Identity | None = None,
              contract: Contract | None = None, native_id: Identity | None = None):
