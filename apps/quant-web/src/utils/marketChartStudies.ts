@@ -38,7 +38,7 @@ export type MarketChartStudyPoints = Partial<Record<ChartStudyId, Record<string,
 export interface MarketChartStudyDisplay {
   points: MarketChartStudyPoints
   sourceRevision: string
-  segmentsByTime: Record<string, { calculationAnchor: string; segmentId: string; physicalContract: string }>
+  segmentsByTime: Record<string, { calculationAnchor: string; featureAnchors?: Partial<Record<ChartStudyId, string>>; segmentId: string; physicalContract: string }>
   features: Partial<Record<ChartStudyId, {
     formulaVersion: string
     backendVersion: string
@@ -52,6 +52,14 @@ export interface MarketChartStudyPoint {
   diagnostic: string | null
 }
 
+// A verified Live completion is deliberately not a published Canonical bar.
+export function chartStudySource(
+  bar: BarData, canonical: MarketChartStudyDisplay | null, completed: MarketChartStudyDisplay | null,
+) {
+  if (bar.marketSource === 'completed_live') return completed
+  return bar.confirmed === false || bar.marketSource === 'retained' ? null : canonical
+}
+
 /** Only completed points shared by every requested study establish the displayed cutoff. */
 export function marketChartStudyCutoff(
   bars: readonly BarData[], ids: readonly ChartStudyId[],
@@ -60,9 +68,8 @@ export function marketChartStudyCutoff(
   if (!ids.length || (!canonical && !completed)) return null
   for (let index = bars.length - 1; index >= 0; index--) {
     const bar = bars[index]!
-    if (bar.confirmed !== false && ids.every(id => (
-      completed?.points[id]?.[bar.time] ?? canonical?.points[id]?.[bar.time]
-    )?.status === 'READY')) return bar.time
+    const display = chartStudySource(bar, canonical, completed)
+    if (ids.every(id => display?.points[id]?.[bar.time]?.status === 'READY')) return bar.time
   }
   return null
 }
@@ -362,6 +369,17 @@ function projectSegments(
       }
       if (typeof feature.parameters_hash !== 'string' || !/^[0-9a-f]{16}$/.test(feature.parameters_hash)
         || !Array.isArray(feature.points) || feature.points.length !== times.length) rejectStudy('MARKET_CHART_STUDY_FEATURE_INVALID')
+      if (feature.calculation_anchor !== undefined) {
+        const at = feature.calculation_anchor
+        if (typeof at !== 'string' || previewInstant(at) === null || previewInstant(at)! > first) {
+          rejectStudy('MARKET_CHART_STUDY_SEGMENT_INVALID')
+        }
+        for (const time of times) {
+          const proof = output.segmentsByTime[time]!
+          const anchors = proof.featureAnchors ??= {}
+          anchors[id] = at
+        }
+      }
       const previous = expectedFeatures[id]
       if (previous && (previous.backendVersion !== feature.backend_version || previous.parametersHash !== feature.parameters_hash)) {
         rejectStudy('MARKET_CHART_STUDY_FEATURE_IDENTITY_MISMATCH')
