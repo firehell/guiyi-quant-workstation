@@ -349,6 +349,7 @@ def run_session(
                 "day_end", {"day": str(market.day)}, key=f"day-end:{market.day}"
             )
             return
+        pilot.checkpoint(sample)
         if market.active(now):
             action = pilot.prepare(sample, now)
             if action:

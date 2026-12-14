@@ -79,6 +79,11 @@ test('opens the strategy directory and preserves domain evidence during partial 
     return route.fulfill({ json: status('NOT_REGISTERED', source) })
   })
 
+  await page.route('**/api/v1/simulations', route => route.fulfill({ json: {
+    accounts: [{ alias: 'shared', status: 'OBSERVING', deployment: null, pilot: {
+      strategies: ['htdy_60m', 'subing_portfolio_16'], status: 'STOPPED', contract: 'JM2701', observed_at: '2026-11-27T07:00:00+00:00',
+    } }],
+  } }))
   await page.goto('/workstation')
   await page.getByRole('link', { name: '策略中心', exact: true }).click()
   const directory = page.getByLabel('策略目录')
@@ -104,6 +109,7 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await expect(detail.getByText(/原始公式有重绘/)).toBeVisible()
   await detail.getByRole('link', { name: '运行状态' }).click()
   await expect(detail.getByText('原生读回', { exact: true })).toBeVisible()
+  await expect(detail.getByText(/SimNow · shared.*已停止.*JM2701/)).toBeVisible()
   await detail.getByRole('link', { name: '策略概览' }).click()
   await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('bd_dual_tranche')
   await expect(detail.getByText('研究策略')).toBeVisible()

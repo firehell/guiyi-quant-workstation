@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { readSimulationWorkspace, type SimulationWorkspace } from '@/api/simulationCenter'
+import { pilotLabel } from '@/utils/simulationAttribution'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import StrategyArchiveHistory from '@/components/workstation/strategy/StrategyArchiveHistory.vue'
@@ -69,6 +71,8 @@ function nameOf(item: StrategyDefinition) {
   if (item.domain === 'subing') return '苏冰独立量化'
   return item.name
 }
+const simAccounts = shallowRef<SimulationWorkspace['accounts']>()
+const simUnavailable = ref(false)
 function domainOf(item: StrategyDefinition) { return domains.find(domain => domain.id === item.domain)! }
 function resultOf(item: StrategyDefinition) {
   return item.strategy_id === 'luyao_mechanical' ? '原生历史回测' : domainOf(item).result
@@ -106,7 +110,9 @@ function changeStrategy(event: Event) {
 }
 function changeScope(key: 'product' | 'frequency', event: Event) {
   const value = (event.target as HTMLSelectElement).value
-  void router.push({ query: { ...route.query, [key]: value, ...(key === 'frequency' ? { product: product.value || undefined } : {}) } })
+  // Only a deliberate period change may reset an incompatible symbol. Invalid URLs stay unselected.
+  const keep = detail.value?.capability?.[value]?.includes(product.value)
+  void router.push({ query: { ...route.query, [key]: value, ...(key === 'frequency' ? { product: keep ? product.value : undefined } : {}) } })
 }
 const detail = shallowRef<StrategyDetail>()
 const detailError = ref(false)
@@ -140,7 +146,8 @@ const backtestQuery = computed(() => {
   if (item?.domain === 'newow' || item?.strategy_id === 'luyao_mechanical') {
     const mechanical = item.strategy_id === 'luyao_mechanical'
     return { view: 'new', strategy: item.strategy_id, product: mechanical ? 'jm' : product.value,
-      frequency: mechanical ? '30m' : frequency.value }
+      frequency: mechanical ? '30m' : frequency.value,
+      ...(mechanical ? { formula_version: uniqueReference('formula'), profile_id: uniqueReference('profile') } : {}) }
   }
   return {
     view: 'config', strategy: selected.value?.strategy_id,
@@ -385,6 +392,19 @@ function latestAction(value?: StrategyProjection) {
   const action = rows(value?.actions).at(-1)
   return action ? `${signalName(action)} · ${at(action.bar_end)}` : value ? '该窗口无动作记录' : '正在读取'
 }
+watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) => {
+  simAccounts.value = undefined
+  simUnavailable.value = false
+  if (view.value !== 'runtime' || !['htdy', 'subing'].includes(selected.value?.domain ?? '')) return
+  const ctl = new AbortController()
+  cleanup(() => ctl.abort())
+  try {
+    const info = await readSimulationWorkspace(ctl.signal)
+    if (!ctl.signal.aborted) simAccounts.value = info.accounts
+  } catch {
+    if (!ctl.signal.aborted) simUnavailable.value = true
+  }
+}, { immediate: true })
 </script>
 
 <template>
@@ -508,7 +528,7 @@ function latestAction(value?: StrategyProjection) {
             <p v-if="detail.status">{{ statusOf(detail as StrategyProjection) }} · {{ detail.diagnostic }}</p>
             <p v-else>{{ frequencies.join(' / ') }}</p>
             <p v-if="view === 'logic' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
-            <p v-if="selected.domain === 'htdy'">60m 完成线历史观察 · 原公式含重绘，1m 执行仅限离线验证</p>
+            <p v-if="selected.domain === 'htdy'">原始公式有重绘风险。60m 主图仅供回看，模拟决策保留当时首次确认的信号。</p>
             <p v-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="view === 'scope' && selected.strategy_id === 'luyao_price_action'">品种资格尚待逐项验证。</p>
             <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
@@ -569,7 +589,15 @@ function latestAction(value?: StrategyProjection) {
                 {{ stream.recording_mode }} · {{ stream.health }} · <code>{{ stream.stream_id }}</code>
               </p>
             </template>
-            <p v-if="selected.domain === 'htdy' && bindings?.accounts">SimNow 已绑定账户 {{ Array.isArray(bindings.accounts) ? bindings.accounts.length : 0 }}</p>
+            <template v-if="['htdy', 'subing'].includes(selected.domain)">
+              <p v-if="simUnavailable">SimNow 执行证据暂不可用</p>
+              <p v-else-if="simAccounts?.length === 0">尚无 SimNow 账户证据</p>
+              <p v-for="account in simAccounts" :key="account.alias">
+                <RouterLink :to="{ name: 'simulations', query: { view: 'deployments', account: account.alias } }">SimNow · {{ account.alias }}</RouterLink>
+                · {{ pilotLabel(account.pilot?.strategies.includes(selected.strategy_id) ? account.pilot.status : account.status) }}
+                <template v-if="account.pilot?.strategies.includes(selected.strategy_id)"> · {{ account.pilot.contract }} · {{ at(account.pilot.observed_at) }}</template>
+              </p>
+            </template>
             <p v-if="selected.domain === 'subing' && bindings?.run_id">共享成员 · {{ text(bindings.products) }}</p>
           </section>
 

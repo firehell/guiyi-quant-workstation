@@ -155,6 +155,9 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, qu
             and pilot.model.layers == []
         )
         action["native_id"] = f"{day}:DCE:1:2:3"
+        assert action["attribution"]["reasons"] == ["ENTRY_MET"]
+        assert action["attribution"]["signal_known_at"] == action["signal_known_at"]
+        assert action["attribution"]["strategy_version"] == pilot.model.version
         pilot.record("claim", action, key=f"claim:{action['decision_id']}")
     with Ledger(path) as ledger:
         pilot = Pilot(ledger, identity)
@@ -414,6 +417,8 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
         )
         action["native_id"] = f"{day}:DCE:1:2:31"
         pilot.claim_order(action, now)
+        assert action["attribution"]["reasons"] == ["HTDY_SELL"]
+        assert action["attribution"]["input_hash"] == "a" * 64
         assert pilot.model.pending is None
         assert pilot.prepare(flat, now) is None
         assert not pilot.cabinet(
@@ -463,6 +468,11 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
         }
         assert pilot.cabinet(held)
         assert pilot.position_owner == HTDY and pilot.position_side == "SHORT"
+        pilot.checkpoint(held)
+        import json
+        state = json.loads(ledger.db.execute("SELECT payload FROM pilot_checkpoint").fetchone()[0])
+        assert state["opening_order"] == action["native_id"]
+        assert state["owner"] == HTDY and state["quantity"] == 4
         assert pilot.position_quantity == 4
         assert pilot.known_fills == {f"{day}:DCE:fill-31", f"{day}:DCE:fill-32"}
         assert pilot.model.side is None
@@ -471,6 +481,15 @@ def test_shared_lot_only_owner_can_close_and_inflight_blocks_both(tmp_path):
         pilot.observe(payload, held, now)
         closing = pilot.prepare(held, now)
         assert closing["quantity"] == 4
+        trace = closing["attribution"]
+        assert trace["opening_order"] == action["native_id"]
+        assert trace["reasons"] == ["HTDY_REVERSAL"]
+        assert trace["signal_id"] == "htdy-1"
+        assert trace["trigger"] == "STRATEGY"
+        stressed = {**held, "account": {**held["account"], "equity": "1"}}
+        locked = pilot.prepare(stressed, now)["attribution"]
+        assert locked["trigger"] == "RISK" and locked["strategy"] == HTDY
+        assert locked["reasons"] == ["HTDY_REVERSAL", "DAY_LOSS"]
         assert (closing["strategy"], closing["kind"], closing["side"]) == (
             HTDY,
             "CLOSE",

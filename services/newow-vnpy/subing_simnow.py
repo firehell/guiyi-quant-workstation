@@ -11,8 +11,10 @@ import stat
 
 from app.simulation_center.store import check_order_prefix
 from app.subing_model.account import decode_execution
+from guiyi_quant.htdy_execution import FORMULA_VERSION as HTDY_FORMULA
 from guiyi_quant.subing_decision import (
     REGIME_PROFILE,
+    REGIME_RESEARCH_VERSION,
     _wire,
     candidate_side,
     direction_sign,
@@ -88,6 +90,9 @@ class Ledger:
         )""")
         self.db.execute("""CREATE TABLE IF NOT EXISTS account_binding (
             slot INTEGER PRIMARY KEY CHECK(slot=1), account_key TEXT NOT NULL
+        )""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS pilot_checkpoint (
+            slot INTEGER PRIMARY KEY CHECK(slot=1), payload TEXT NOT NULL
         )""")
         if account_key is not None:
             try:
@@ -274,6 +279,9 @@ class Pilot:
         ) = None
         self.execution_started = False
         self.position_quantity = 0
+        self.opening_order = None
+        self.pending_signal = None
+        self.last_rejection = None
         self.volume = None
         self.volume_day = None
         self.activation_after = None
@@ -382,6 +390,7 @@ class Pilot:
             self.activation_after = resumed_at
             self.day_equity[day] = D(sample["account"]["equity"])
             self.model = self.latest = self.knowledge_floor = None
+            self.last_rejection = self.pending_signal = None
             self.htdy_side = self.htdy_target = self.htdy_signal = None
             self.htdy_attempt_bar = self.htdy_exit_signal = None
             self.bars, self.schedule, self.structures = {}, {}, {}
@@ -428,9 +437,23 @@ class Pilot:
                     self.model.regime_since = datetime.fromisoformat(
                         payload["schedule"]["first_open"]
                     )
-            self.model.apply(payload["technical"])
+            result = self.model.apply(payload["technical"])
+            for action in result["actions"]:
+                if action["kind"] in {"OPEN", "CLOSE"}:
+                    self.pending_signal = {
+                        "signal_id": payload["technical"]["event_id"],
+                        "signal_known_at": payload.get("signal_known_at", bar.confirmed_at.isoformat()),
+                        "processed_at": payload["known_at"],
+                    }
+                elif action["kind"] == "REJECT":
+                    self.last_rejection = dict(
+                        strategy=SUBING, reasons=action["reasons"],
+                        observed_at=payload["known_at"],
+                    )
             self.latest = payload
             self.update_htdy(payload.get("htdy"), bar.bar_end)
+        elif kind == "denial":
+            self.last_rejection = payload
         elif kind == "claim":
             strategy = payload.get("strategy", SUBING)
             holding = payload["kind"] == "CLOSE"
@@ -492,6 +515,7 @@ class Pilot:
                     raise PilotError("SIMNOW_SHARED_FILL_WITHOUT_CLAIM")
                 self.position_owner = strategy if self.claim["kind"] == "OPEN" else None
                 self.position_quantity = fill["quantity"] if self.position_owner else 0
+                self.opening_order = self.claim["native_id"] if self.position_owner else None
                 self.known_fills.update(
                     row["id"] for row in fill.get("native_fills", [fill])
                 )
@@ -857,6 +881,44 @@ class Pilot:
             )
         return subing or htdy
 
+    def checkpoint(self, sample):
+        """Only a reconciled execution cycle can attest to position ownership."""
+        state = dict(
+            observed_at=sample["observed_at"], contract=self.identity["contract"],
+            run_id=self.identity["run_id"], strategies=[SUBING, HTDY],
+            opening_order=self.opening_order, owner=self.position_owner,
+            side=self.position_side, quantity=self.position_quantity,
+            risk_policy_version=POLICY["version"], rejection=self.last_rejection,
+            day_locked=sample["trading_day"] in self.halted_days,
+        )
+        with self.ledger.db:
+            self.ledger.db.execute(
+                "INSERT INTO pilot_checkpoint VALUES(1, ?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",
+                (json.dumps(state, sort_keys=True),),
+            )
+
+    def deny(self, strategy, signal_id, reasons, now):
+        if not reasons:
+            return
+        previous = self.last_rejection or {}
+        if previous.get("signal_id") == signal_id and previous["reasons"] == reasons:
+            return
+        self.record("denial", dict(strategy=strategy, signal_id=signal_id,
+                                  reasons=reasons, observed_at=now.isoformat()))
+
+    def attribution(self, strategy, reasons, signal):
+        risk = {"DAY_LOSS", "ROUND_LOSS", "FIXED_STOP", "DAY_END_NONPOSITIVE"}
+        return dict(
+            schema=1, strategy=strategy, run_id=self.identity["run_id"],
+            strategy_version=HTDY_FORMULA if strategy == HTDY else self.model.version,
+            formula_version=HTDY_FORMULA if strategy == HTDY else REGIME_RESEARCH_VERSION,
+            profile=VERSION, risk_policy_version=POLICY["version"],
+            execution_profile=self.identity.get("execution_profile"),
+            opening_order=self.opening_order,
+            trigger="RISK" if risk.intersection(reasons) else "STRATEGY",
+            reasons=list(reasons), **signal,
+        )
+
     def claim_order(self, action, now):
         if (
             action["strategy"] == HTDY
@@ -919,18 +981,25 @@ class Pilot:
                 required_margin(price, facts, side)
                 + facts.fees.amount("open", price, facts.multiplier)
             )
-            if (
-                risk is None
-                or risk * quantity > D(POLICY["trade_loss_budget"])
-                or free < reserve
-                or margin + reserve > equity * D(POLICY["margin_fraction"])
-                or self.day_equity[str(bar.trading_day)] - equity + risk * quantity
+            denied = []
+            if risk is None or risk * quantity > D(POLICY["trade_loss_budget"]):
+                denied.append("ROUND_LOSS_BUDGET")
+            if free < reserve:
+                denied.append("INSUFFICIENT_FUNDS")
+            if margin + reserve > equity * D(POLICY["margin_fraction"]):
+                denied.append("MARGIN_LIMIT")
+            if risk is not None and (
+                self.day_equity[str(bar.trading_day)] - equity + risk * quantity
                 > D(POLICY["daily_loss_budget"])
             ):
+                denied.append("DAY_LOSS_BUDGET")
+            if denied:
+                self.deny(SUBING, pending["decision_id"], denied, now)
                 self.resolve(now)
                 return None
         return dict(
             strategy=SUBING,
+            attribution=self.attribution(SUBING, pending["reasons"], self.pending_signal),
             signal_known_at=self.latest.get(
                 "signal_known_at", bar.confirmed_at.isoformat()
             ),
@@ -983,6 +1052,9 @@ class Pilot:
                 return None
             side, kind = self.htdy_side, "CLOSE"
         else:
+            if (day_loss and self.htdy_target and self.position_owner is None
+                    and now - known <= MAX_AGE):
+                self.deny(HTDY, signal["source_id"], ["DAY_LOSS"], now)
             if (
                 self.position_owner is not None
                 or not self.htdy_target
@@ -1002,12 +1074,26 @@ class Pilot:
                 required_margin(price, facts, side)
                 + facts.fees.amount("open", price, facts.multiplier)
             )
-            if available < reserve or margin + reserve > equity * D(
-                POLICY["margin_fraction"]
-            ):
+            denied = []
+            if available < reserve:
+                denied.append("INSUFFICIENT_FUNDS")
+            if margin + reserve > equity * D(POLICY["margin_fraction"]):
+                denied.append("MARGIN_LIMIT")
+            if denied:
+                self.deny(HTDY, signal["source_id"], denied, now)
                 return None
+        reasons = ["HTDY_BUY" if side == "LONG" else "HTDY_SELL"] if kind == "OPEN" else []
+        if kind == "CLOSE" and self.htdy_exit_signal is not None:
+            reasons.append("HTDY_REVERSAL")
+        if day_loss:
+            reasons.append("DAY_LOSS")
         return dict(
             strategy=HTDY,
+            attribution=self.attribution(HTDY, reasons, dict(
+                signal_id=signal["source_id"], signal_known_at=known.isoformat(),
+                input_hash=signal["input_hash"], signal_bar_end=signal["bar_end"],
+                risk_observed_at=sample["observed_at"] if day_loss else None,
+            )),
             signal_known_at=known.isoformat(),
             decision_id=f"htdy:{signal['source_id']}:{at}:{kind}",
             contract=self.identity["contract"],

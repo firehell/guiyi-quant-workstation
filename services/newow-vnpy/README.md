@@ -132,3 +132,8 @@ export PYTHONPATH="$PWD/services/newow-vnpy:$PWD/services/quant-api:$PWD/package
 
 `simnow_pilot_projection.py --writer-dsn-file /absolute/private/writer.dsn` 只读接续账本，把尚未发布的柜台快照追加到工作站模拟中心。
 正式工作站读库与写入角色经原生权限预检后才运行。单次同步保留停用状态。前台同步可加 `--follow` 随账本发布新快照。
+
+共享试点投影需要在专用模拟库执行一次 `simulation_pilot_evidence.sql`，沿用现有 writer_role 与只读 reader_role。
+该增量脚本可重复应用，不改柜台原件。未升级时 API 继续读取原始柜台记录，试点投影在领取写入权前核验表与授权。
+部署时确认账户独占、原账本、执行代码摘要和同步水位。观察器已写入更新快照且历史交接点无法精确匹配时停止同步，
+保留现有快照并核实交接，不能清空证据或强制重播。执行宿主与普通观察器不得并行接管。

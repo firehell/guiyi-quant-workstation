@@ -6,6 +6,7 @@ const periodQueries = new Map<string, JournalPeriodQuery>()
 </script>
 
 <script setup lang="ts">
+import { traceLabel } from '@/utils/simulationAttribution'
 import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import {
@@ -1040,6 +1041,9 @@ onScopeDispose(() => {
                 <p v-if="row.manual?.note && (!scopedReplay || Date.parse(row.recorded_at) <= Date.parse(replayAt))">{{ row.manual.note }}</p>
                 <p v-if="detailTab === 'timeline' && replacement(row)" class="quiet">成交见关联的来源记录。</p>
                 <p v-else-if="row.manual && (row.manual.price || row.manual.quantity)">记录价 {{ row.manual.price ?? '未填写' }} · {{ row.manual.quantity ?? '—' }} 手</p>
+                <p v-if="row.source === 'SIMNOW' && row.evidence">{{ traceLabel(row.evidence.attribution) }}
+                  <small v-if="row.evidence.attribution">{{ row.evidence.attribution.strategy_version }} · {{ row.evidence.attribution.decision_id }} · 信号首次可知 {{ formatBeijingInstant(row.evidence.attribution.signal_known_at) }}</small>
+                </p>
                 <p v-if="row.evidence" class="quiet">{{ row.scope }} · {{ row.native_id }}</p>
                 <p v-if="row.evidence">成交价 {{ row.evidence.price ?? '未提供' }} · {{ row.evidence.quantity ?? '—' }} 手 · 手续费 {{ row.evidence.fee ?? '未提供' }}<template v-if="!scopedReplay && row.evidence.gross_realized != null"> · 毛实现盈亏 {{ row.evidence.gross_realized }}</template></p>
                 <p v-else-if="row.evidence_status" class="quiet">{{ sourceStatuses[row.evidence_status] ?? row.evidence_status }} · {{ row.native_id }}</p>

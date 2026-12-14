@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { traceLabel } from '@/utils/simulationAttribution'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readFillInbox, type CalendarSource, type FillInbox } from '@/api/tradeJournal'
@@ -58,6 +59,7 @@ function archive(fill: FillInbox['items'][number]) {
     <article v-for="fill in response?.items" :key="fill.native_id">
       <div><strong>{{ fill.contract }}</strong> · {{ fill.direction === 'LONG' ? '多' : '空' }} · {{ fill.quantity }} 手 · {{ fill.price ?? '价格未提供' }}
         <small>{{ formatBeijingInstant(fill.occurred_at) }} · {{ fill.action }}</small>
+        <small v-if="source === 'SIMNOW'">{{ traceLabel(fill.attribution) }} · {{ fill.native_id }}</small>
       </div>
       <RouterLink v-if="fill.case_id" :to="{ name: 'trade-journal', params: { caseId: fill.case_id }, query: route.query }">查看归档案例</RouterLink>
       <button v-else @click="archive(fill)">建案例并归案</button>

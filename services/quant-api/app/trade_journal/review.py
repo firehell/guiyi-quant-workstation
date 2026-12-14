@@ -159,7 +159,8 @@ def fill_inbox(store, day, source, scope):
         else:
             item = _row(fill["id"], fill["contract"], fill["occurred_at"],
                         _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
-                        price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"])
+                        price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
+                        **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
         if item:
             items.append({**item, "case_id": by_id.get(item["native_id"])})
     items.sort(key=lambda item: (datetime.fromisoformat(item["occurred_at"]), item["native_id"]))

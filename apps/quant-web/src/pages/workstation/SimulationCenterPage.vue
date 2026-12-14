@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pilotLabel, strategyLabel, reasonLabel, traceLabel } from '@/utils/simulationAttribution'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -229,7 +230,7 @@ async function showOrder(id: string, relatedFill?: Fill) {
       : Date.parse(result.sample.observed_at) === Date.parse(at!)
     if (result.source !== 'SIMNOW_CTP' || result.alias !== owner || !sampleOrder || !matchingSample) throw Error()
     orderIdentity.value = { alias: owner, id, at: result.sample.observed_at, generation: result.sample.generation }
-    order.value = sampleOrder
+    order.value = { ...sampleOrder, attribution: relatedFill?.attribution ?? order.value?.attribution }
     orderFills.value = linked
   } catch {
     if (!request.signal.aborted) detailError.value = true
@@ -377,7 +378,15 @@ onScopeDispose(() => evidenceRequest?.abort())
 
       <section v-if="view === 'deployments'" class="sim-panel">
         <h2>策略与账户绑定</h2>
-        <dl v-if="selected?.deployment" class="sim-kv">
+        <template v-if="selected?.pilot">
+          <p>共享账户 {{ selected.alias }} · {{ selected.pilot.contract }} · {{ pilotLabel(selected.pilot.status) }}</p>
+          <p v-for="id in selected.pilot.strategies" :key="id">
+            <RouterLink :to="{ name: 'strategies', params: { strategyId: id }, query: { tab: 'detail', section: 'runtime' } }">{{ strategyLabel(id) }}</RouterLink>
+            · {{ selected.pilot.current && selected.pilot.owner === id ? '持仓归属' : '共享资金' }}
+          </p>
+          <small>执行对账 {{ formatBeijingInstant(selected.pilot.observed_at) }} · {{ selected.pilot.risk_policy_version }}</small>
+        </template>
+        <dl v-else-if="selected?.deployment" class="sim-kv">
           <dt>策略</dt><dd><RouterLink :to="{ name: 'strategies', params: { strategyId: selected.deployment.strategy_id } }">
             {{ strategies[selected.deployment.strategy_id] ?? selected.deployment.strategy_id }}
           </RouterLink></dd>
@@ -388,16 +397,17 @@ onScopeDispose(() => evidenceRequest?.abort())
           <dt>物理合约</dt><dd>{{ selected.deployment.instruments.join('、') }}</dd>
           <dt>执行证据</dt><dd><RouterLink v-if="evidence" :to="evidence">核对该账户原生读回</RouterLink><span v-else>待读回</span></dd>
         </dl>
-        <p v-else>此账户暂无已登记的策略部署。</p>
+        <p v-else>此账户暂无已登记的策略部署。{{ selected?.status === 'OBSERVING' ? '仅账户观察，未见策略执行证据。' : '' }}</p>
       </section>
 
       <section v-if="view === 'positions'" class="sim-panel">
         <h2>持仓明细</h2>
         <p v-if="!positions.length">{{ emptyPositionLabel }} <small v-if="positionsKnown">快照 {{ snapshotStamp }}</small></p>
         <div v-else class="sim-table" tabindex="0" role="region" aria-label="持仓数据表"><table>
-          <thead><tr><th>物理合约</th><th>多空</th><th>手数</th><th>均价</th><th>今仓</th><th>昨仓</th><th>冻结</th><th>可平</th><th>浮动盈亏</th></tr></thead>
+          <thead><tr><th>物理合约</th><th>归属策略</th><th>多空</th><th>手数</th><th>均价</th><th>今仓</th><th>昨仓</th><th>冻结</th><th>可平</th><th>浮动盈亏</th></tr></thead>
           <tbody><tr v-for="row in positions" :key="row.id">
             <td><RouterLink v-if="chartLink(row.contract)" :to="chartLink(row.contract)!">{{ row.contract }}</RouterLink><span v-else>{{ row.contract }}</span><small v-if="row.exchange"> · {{ row.exchange }}</small></td>
+            <td>{{ strategyLabel(selected?.pilot?.current && selected.pilot.contract === row.contract && selected.pilot.side === row.direction && selected.pilot.quantity === row.quantity ? selected.pilot.owner : undefined) }}</td>
             <td>{{ direction(row.direction) }}</td><td>{{ row.quantity }}</td><td>{{ row.average ?? '未提供' }}</td>
             <td>{{ row.today ?? '—' }}</td><td>{{ row.yesterday ?? '—' }}</td><td>{{ row.frozen ?? '—' }}</td>
             <td>{{ row.available_to_close ?? '未提供' }}</td><td :class="color(row.pnl)">{{ amount(row.pnl) }}</td>
@@ -412,11 +422,11 @@ onScopeDispose(() => evidenceRequest?.abort())
         <p v-if="!orders.length">{{ observedAt ? (workingOrdersOnly ? '该读回无明确仍在排队的委托。' : '该交易日截至读回无柜台委托。') : '委托待提供。' }}
           <small v-if="observedAt">快照 {{ snapshotStamp }}</small></p>
         <div v-else class="sim-table" tabindex="0" role="region" aria-label="委托数据表"><table>
-          <thead><tr><th>原生委托</th><th>合约</th><th>方向 · 开平</th><th>委托价</th><th>成交 / 委托</th><th>未成交</th><th>状态</th><th>报单时间</th></tr></thead>
+          <thead><tr><th>原生委托</th><th>合约</th><th>方向 · 开平</th><th>委托价</th><th>成交 / 委托</th><th>未成交</th><th>状态</th><th>报单时间</th><th>归属与原因</th></tr></thead>
           <tbody><tr v-for="row in orders" :key="row.id"><td><button class="sim-link" type="button" @click="showOrder(row.id)">{{ row.id }}</button></td>
             <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td>
             <td>{{ row.filled }} / {{ row.quantity }} 手</td><td>{{ row.quantity - row.filled }} 手</td>
-            <td><span class="sim-badge">{{ orderStatuses[row.status] ?? row.status }}</span></td><td>{{ row.occurred_at ? formatBeijingInstant(row.occurred_at) : '未提供' }}</td>
+            <td><span class="sim-badge">{{ orderStatuses[row.status] ?? row.status }}</span></td><td>{{ row.occurred_at ? formatBeijingInstant(row.occurred_at) : '未提供' }}</td><td>{{ traceLabel(row.attribution) }}</td>
           </tr></tbody>
         </table></div>
       </section>
@@ -427,11 +437,11 @@ onScopeDispose(() => evidenceRequest?.abort())
         </div>
         <p v-if="!fills.length">{{ snapshot ? '暂无已归档柜台成交。' : '成交待提供。' }}</p>
         <div v-else class="sim-table" tabindex="0" role="region" aria-label="成交数据表"><table>
-          <thead><tr><th>原生成交</th><th>委托</th><th>合约</th><th>方向 · 开平</th><th>价</th><th>手数</th><th>柜台时间</th><th>手续费</th></tr></thead>
+          <thead><tr><th>原生成交</th><th>委托</th><th>合约</th><th>方向 · 开平</th><th>价</th><th>手数</th><th>柜台时间</th><th>手续费</th><th>归属与原因</th></tr></thead>
           <tbody><tr v-for="row in fills" :key="row.id"><td>{{ row.id }}</td>
             <td><button class="sim-link" type="button" @click="showOrder(row.order_id, row)">{{ row.order_id }}</button></td>
             <td>{{ row.contract }}</td><td>{{ direction(row.direction) }} · {{ actions[row.offset] ?? row.offset }}</td><td>{{ row.price }}</td><td>{{ row.quantity }}</td>
-            <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td>
+            <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td><td>{{ traceLabel(row.attribution) }}</td>
           </tr></tbody>
         </table></div>
         <p v-if="pageError" class="sim-warning" role="alert">更早成交读取失败。</p>
@@ -446,12 +456,14 @@ onScopeDispose(() => evidenceRequest?.abort())
             <dt>保证金占权益</dt><dd>{{ marginRatio === null ? '未提供' : marginRatio.toFixed(2) + '%' }}</dd>
             <dt>可用资金</dt><dd>{{ amount(nativeAccount?.available) }}</dd>
             <dt>单品种保证金集中度</dt><dd>未提供</dd>
-            <dt>风险政策</dt><dd>{{ selected?.deployment?.risk_policy_version ?? '未提供' }}</dd>
+            <dt>风险政策</dt><dd>{{ selected?.pilot?.risk_policy_version ?? selected?.deployment?.risk_policy_version ?? '未提供' }}</dd>
           </dl>
         </section>
         <section class="sim-panel">
           <h2>风控记录</h2>
-          <p>当前未提供独立风险记录。柜台委托状态可在「委托」页核查。</p>
+          <p v-if="selected?.pilot?.day_locked">{{ formatBeijingInstant(selected.pilot.observed_at) }} 对账时已触发日亏限制，两策略当时禁止新增风险。</p>
+          <p v-if="selected?.pilot?.rejection">最近拒绝 · {{ formatBeijingInstant(selected.pilot.rejection.observed_at) }} · {{ strategyLabel(selected.pilot.rejection.strategy) }} · {{ reasonLabel(selected.pilot.rejection.reasons) }}</p>
+          <p v-else-if="!selected?.pilot?.day_locked">当前未提供独立风险记录。柜台委托状态可在「委托」页核查。</p>
         </section>
       </div>
 
@@ -475,6 +487,14 @@ onScopeDispose(() => evidenceRequest?.abort())
         · 代次 {{ orderIdentity.generation }} · {{ formatBeijingInstant(orderIdentity.at, true) }}
       </p>
       <dl v-if="order" class="sim-kv">
+        <dt>归属与原因</dt><dd>{{ traceLabel(order.attribution) }}</dd>
+        <template v-if="order.attribution">
+          <dt>策略与风控版本</dt><dd>{{ order.attribution.strategy_version }} · {{ order.attribution.risk_policy_version }}</dd>
+          <dt>首次可知</dt><dd>{{ formatBeijingInstant(order.attribution.signal_known_at, true) }} · {{ order.attribution.signal_id }}</dd>
+          <dt v-if="order.attribution.risk_observed_at">风控读回</dt><dd v-if="order.attribution.risk_observed_at">{{ formatBeijingInstant(order.attribution.risk_observed_at, true) }}</dd>
+          <dt>决策编号</dt><dd>{{ order.attribution.decision_id }}</dd>
+          <dt>开仓委托</dt><dd>{{ order.attribution.opening_order ?? order.attribution.order_id }}</dd>
+        </template>
         <dt>合约</dt><dd>{{ order.contract }}</dd>
         <dt>方向与开平</dt><dd>{{ direction(order.direction) }} · {{ actions[order.offset] ?? order.offset }}</dd>
         <dt>委托价</dt><dd>{{ order.price }}</dd><dt>成交 / 委托</dt><dd>{{ order.filled }} / {{ order.quantity }} 手</dd>

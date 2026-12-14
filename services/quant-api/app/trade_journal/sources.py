@@ -75,7 +75,8 @@ def _simnow(day, scope, native_id):
     return _result(scope, [
         _row(fill["id"], fill["contract"], fill["occurred_at"],
              _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
-             price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"])
+             price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
+             **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
         for fill in rows
     ], scopes=scopes)
 

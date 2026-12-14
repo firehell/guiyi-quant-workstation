@@ -52,6 +52,7 @@ export type SummaryFields = {
   case_ids: string[]
 }
 export type Evidence = {
+  attribution?: import('./simulationCenter').Attribution
   native_id: string
   occurred_at: string
   contract: string
