@@ -76,6 +76,7 @@ export interface ReferencePoint {
 
 export interface MarketAfterCloseReference extends ReferenceWindow {
   receipt?: string
+  source_kind?: 'develop_saved_reference'
   cutoff: string
   stream_id: string
   revision_id: string
@@ -91,12 +92,14 @@ export interface MarketAfterCloseFrame {
   bar_end: string
   physical_contract: string
   calculation_segment_id: string
+  segment_id?: string
   source_bar_sha256: string
   formula_versions: string[]
   main_state: string
   main_values: Record<string, string | null>
   availability?: { status?: string; reason_code?: string }
   actions: { kind: string; signal_id?: string; source_signal_id?: string; trade_eligibility?: string;
+    physical_contract?: string; bar_end?: string; trading_day?: string; segment_id?: string
     reference_price?: string; related_build_id?: string | null; calculation_segment_id?: string }[]
   hints: { kind?: string; hint_id?: string }[]
 }

@@ -2,7 +2,7 @@
 import { ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { isAxiosError } from 'axios'
-import { readNativeSample, readPortfolioCommit, type NativeSample, type PortfolioCommit } from '@/api/simulationCenter'
+import { readNativeFillSample, readNativeSample, readPortfolioCommit, type NativeSample, type PortfolioCommit } from '@/api/simulationCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import './simulationWorkspace.css'
 
@@ -17,7 +17,11 @@ watch(() => route.query, async (q, _, onCleanup) => {
   paper.value = undefined
   error.value = ''
   try {
-    if (q.source === 'simnow' && typeof q.account === 'string' && typeof q.at === 'string') {
+    if (q.source === 'simnow' && typeof q.account === 'string' && typeof q.fill === 'string' && q.at === undefined) {
+      const result = await readNativeFillSample(q.account, q.fill, pending.signal)
+      if (result.source !== 'SIMNOW_CTP' || result.alias !== q.account || !result.sample.fills.some(f => f.id === q.fill)) throw Error()
+      if (!pending.signal.aborted) native.value = result
+    } else if (q.source === 'simnow' && typeof q.account === 'string' && typeof q.at === 'string' && q.fill === undefined) {
       const result = await readNativeSample(q.account, q.at, pending.signal)
       if (result.source !== 'SIMNOW_CTP' || result.alias !== q.account || Date.parse(result.sample.observed_at) !== Date.parse(q.at)) throw Error()
       if (!pending.signal.aborted) native.value = result
@@ -50,7 +54,7 @@ watch(() => route.query, async (q, _, onCleanup) => {
       <h3>委托（{{ native.sample.orders.length }}）</h3>
       <p v-for="o in native.sample.orders" :key="o.id">{{ o.id }} · {{ o.contract }} · 已成交 {{ o.filled }} / {{ o.quantity }}</p>
       <h3>成交（{{ native.sample.fills.length }}）</h3>
-      <p v-for="f in native.sample.fills" :key="f.id">{{ f.id }} · 原生委托 {{ f.order_id }} · {{ f.contract }} · {{ f.quantity }} 手 × {{ f.price }}</p>
+      <p v-for="f in native.sample.fills" :key="f.id"><strong v-if="route.query.fill === f.id">所选成交 · </strong>{{ f.id }} · 原生委托 {{ f.order_id }} · {{ f.contract }} · {{ f.quantity }} 手 × {{ f.price }}</p>
     </section>
     <section v-else-if="paper" class="sim-panel">
       <h2>苏冰共享 Paper 组合</h2>

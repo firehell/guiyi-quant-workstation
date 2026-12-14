@@ -25,6 +25,12 @@ export function isNewowStrategySwitch(previous: MarketDetailIdentity | null, nex
     && previous.seriesKind === next.seriesKind && previous.contract === next.contract
 }
 
+export function isMarketDetailPeriodSwitch(previous: MarketDetailIdentity, next: MarketDetailIdentity): boolean {
+  if (previous.frequency === next.frequency) return false
+  return JSON.stringify({ ...serializeMarketDetailIdentity(previous), frequency: undefined })
+    === JSON.stringify({ ...serializeMarketDetailIdentity(next), frequency: undefined })
+}
+
 const SERIES_KINDS = new Set<DetailSeriesKind>(['actual_dominant', 'contract'])
 const FREQUENCIES = new Set<MarketFrequency>(MARKET_FREQUENCIES)
 const NEWOW_FREQUENCY_SET = new Set<MarketFrequency>(NEWOW_FREQUENCIES)
@@ -76,6 +82,7 @@ function parseChartIdentity(query: Record<string, unknown>): MarketDetailRouteRe
   const recompute = query.newow_source === 'canonical-recompute'
   if ((query.newow_source !== undefined && (!isNewow || (!recompute && query.newow_source !== 'after-market')
       || query.newow_test !== undefined || query.home_context !== undefined))
+    || (recompute && query.series_kind !== undefined && query.series_kind !== 'actual_dominant')
     || (query.trading_day !== undefined && (!recompute || !isRecordingTradingDay(query.trading_day)
       || query.trading_day > newowRecordingWindow().through))
     || (query.source_revision !== undefined && (!recompute || !query.trading_day
@@ -128,8 +135,7 @@ function parseChartIdentity(query: Record<string, unknown>): MarketDetailRouteRe
 export function retiredMarketChartQuery<T extends Record<string, unknown>>(query: T): T {
   const next = { ...query } as Record<string, unknown>
   if (next.view === 'trend') next.view = 'newow'
-  if (next.view === 'htdy' || next.view === 'subing') next.view = 'free'
-  if (next.overlay === 'htdy') delete next.overlay
+  if (next.view === 'subing') next.view = 'free'
   for (const name of Object.keys(next)) {
     if (name.startsWith('ref_') || ['newow_test', 'home_context', 'subing_alerts'].includes(name)
       || (next.view !== 'newow' && ['strategy', 'newow_mode'].includes(name))) delete next[name]

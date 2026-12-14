@@ -202,10 +202,9 @@ def test_live_study_keeps_only_the_verified_prefix_before_a_missing_bar(monkeypa
             source="live", trading_day=trading_day, contract=rank.contract,
             bars=tuple(SimpleNamespace(bar_end=at, trading_day=trading_day) for at in observed), preview=None,
         )
-        rows, preview, reason = chart_study_live._verified_tail(market_data, scope, display, seed, ends[-1], False, ends[-1])
+        rows, reason = chart_study_live._verified_tail(market_data, scope, display, seed, ends[-1])
         assert tuple(row.bar.bar_end for row in rows) == ends[:2]
         assert all(row.contract == "RB2605" for row in rows)
-        assert preview is None
         assert reason == "MARKET_CHART_STUDY_LIVE_GAP"
 
 
@@ -230,7 +229,7 @@ def test_free_chart_studies_share_canonical_and_intraday_tail_inputs(client, mon
     contract = "RB2605"
     bars = tuple(
         CanonicalBar(start + index * minute, day, close, close + 4, close - 3, close, Decimal(1), None, None)
-        for index in range(30)
+        for index in range(32)
         for close in (Decimal(100 + index),)
     )
     history, completed, middle = bars[:28], bars[28], bars[29]

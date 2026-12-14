@@ -44,6 +44,20 @@ const folds = ref<FoldConfig[]>([newFold()])
 const selectedRuns = computed(() => chosen.value.flatMap(id => templates.value.filter(item => item.template_id === id)))
 const rows = computed(() => list.value.filter(item => props.validation ? item.kind !== 'comparison' : item.kind === 'comparison'))
 const inProgress = computed(() => runInProgress(current.value?.status) || current.value?.status === 'PENDING')
+const researchOrigin = computed(() => {
+  const value = current.value?.definition?.research_delay_origin ?? current.value?.definition?.research_origin
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const origin = value as Record<string, unknown>
+  if (typeof origin.task_id !== 'string') return undefined
+  const upstream = origin.upstream_research
+  return {
+    task: origin.task_id,
+    upstream: upstream && typeof upstream === 'object' && 'task_id' in upstream &&
+      typeof upstream.task_id === 'string' ? upstream.task_id : undefined,
+    delay: origin.purpose === 'execution_delay_sensitivity_v1',
+  }
+})
+
 const alive = new AbortController()
 
 watch(validationKind, (value) => {
@@ -217,6 +231,14 @@ function json(value: unknown) {
       <h2 id="experiment-details-heading">{{ experimentKinds[current.kind] }}结果</h2><span class="bt-status" :data-status="current.status">{{ statusLabel(current.status) }}</span>
     </div>
     <p class="bt-id">{{ current.experiment_id }}</p>
+    <p v-if="researchOrigin" class="bt-note">
+      {{ researchOrigin.delay ? '执行延迟敏感性' : '策略归因复查' }}
+      · <RouterLink :to="{ name: 'statistics-research', params: { taskId: researchOrigin.task } }">返回研究方案</RouterLink>
+      <template v-if="researchOrigin.upstream"> ·
+        <RouterLink :to="{ name: 'statistics-research', params: { taskId: researchOrigin.upstream } }">回查上游证据</RouterLink>
+      </template>
+    </p>
+
     <p v-if="typeof current.definition?.baseline_run_id === 'string'" class="bt-note">
       基线 Run
       <RouterLink :to="{ name: 'backtests', params: { runId: current.definition.baseline_run_id } }">{{ current.definition.baseline_run_id }}</RouterLink>

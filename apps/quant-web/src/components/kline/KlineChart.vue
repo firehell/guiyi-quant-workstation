@@ -353,7 +353,7 @@ watch(() => props.patternGeometry, () => {
   detailSession?.restoreInspectionCursor()
 })
 const rangeDetectorPrimitive = new RangeDetectorPrimitive()
-let htdyLines: Record<'zk1' | 'zd1' | 'zd2', ISeriesApi<'Line'>> | null = null
+let htdyLines: Record<'zk1' | 'zd1' | 'zd2', ISeriesApi<'Line'>[]> | null = null
 const dynamicRangePrimitive = new DynamicRangePrimitive()
 let drawnRangePoints: readonly VerifiedRangePoint[] = []
 let renderedBars: BarData[] = []
@@ -1269,24 +1269,27 @@ function writeStudyPoints(series: ISeriesApi<'Line'> | ISeriesApi<'Histogram'>, 
 }
 
 // Native lines skip whitespace rows and still connect the values on either side.
-function emaLineSegments(points: readonly KlineValuePoint[]): SingleValueData<Time>[][] {
+function studyLineSegments(points: readonly KlineValuePoint[], splitCalculation = false): SingleValueData<Time>[][] {
   if (!points.length) return []
   const byTime = new Map(points.map(point => [point.time, point.value]))
   const segments: SingleValueData<Time>[][] = []
   let segment: SingleValueData<Time>[] | undefined
   let previousContract: BarData['physicalContract']
+  let previousCalculation: BarData['calculationSegmentId']
   for (const bar of renderedBars) {
     const value = byTime.get(bar.time)
     if (value == null || !Number.isFinite(value)) {
       segment = undefined
       continue
     }
-    if (!segment || previousContract !== bar.physicalContract) {
+    if (!segment || previousContract !== bar.physicalContract
+      || (splitCalculation && previousCalculation !== bar.calculationSegmentId)) {
       segment = []
       segments.push(segment)
     }
     segment.push({ time: chartTime(bar), value })
     previousContract = bar.physicalContract
+    previousCalculation = bar.calculationSegmentId
   }
   return segments
 }
@@ -1311,7 +1314,7 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
     const facts = derivedData.emaFacts[indicator]
     const last = latestStudyPoint(points, facts)
     const written = host.renderLayer(indicator, indicator, 'main', 'line', layer => {
-      const segments = emaLineSegments(points)
+      const segments = studyLineSegments(points)
       const lines = emaLines[indicator] ??= []
       for (const series of lines.splice(segments.length)) layer.remove(series)
       const style = { color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 as const : 1 as const,
@@ -1595,16 +1598,21 @@ function writeMarkersAndMacd(theme: ReturnType<typeof resolveChartTheme>): void 
   else renderThsMacd(theme)
   if (props.visibleMainIndicators.includes('htdy')) {
     const written = host.renderLayer('htdy', 'htdy', 'main', 'line', layer => {
-      htdyLines ??= {
-        zk1: layer.line({ color: theme.htdyZk1, lineWidth: 2, lineStyle: 0, lastValueVisible: false }),
-        zd1: layer.line({ color: theme.htdyZd1, lineWidth: 2, lineStyle: 2, lastValueVisible: false }),
-        zd2: layer.line({ color: theme.htdyZd2, lineWidth: 2, lineStyle: 0, lastValueVisible: false }),
-      }
+      htdyLines ??= { zk1: [], zd1: [], zd2: [] }
+      const colors = { zk1: theme.htdyZk1, zd1: theme.htdyZd1, zd2: theme.htdyZd2 }
       const barsByTime = new Map(renderedBars.map(bar => [bar.time, bar]))
       let cutoff: string | null = null
       for (const key of ['zk1', 'zd1', 'zd2'] as const) {
         const points = derivedData.htdy?.[key] ?? []
-        htdyLines[key].setData(chartValues(points, barsByTime))
+        const segments = studyLineSegments(points, true)
+        const lines = htdyLines[key]
+        for (const series of lines.splice(segments.length)) layer.remove(series)
+        segments.forEach((data, index) => {
+          const series = lines[index] ??= layer.line({ color: colors[key], lineWidth: 2,
+            lineStyle: key === 'zd1' ? 2 : 0, lastValueVisible: false })
+          series.applyOptions({ color: colors[key] })
+          writeStudyPoints(series, data)
+        })
         const last = lastMatching(points, point => Number.isFinite(point.value) && barsByTime.has(point.time))
         if (last && (cutoff === null || Date.parse(last.time) > Date.parse(cutoff))) cutoff = last.time
       }

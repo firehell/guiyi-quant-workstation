@@ -74,7 +74,8 @@ def _simnow(day, scope, native_id):
     return _result(scope, [
         _row(fill["id"], fill["contract"], fill["occurred_at"],
              _direction(fill["direction"], fill["offset"] == "OPEN"), fill["offset"],
-             price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"])
+             price=fill["price"], fee=fill.get("fee"), quantity=fill["quantity"],
+             **({"attribution": fill["attribution"]} if "attribution" in fill else {}))
         for fill in rows
     ], scopes=scopes)
 
@@ -93,8 +94,9 @@ def _paper(day, scope, native_id, contract):
     ])
 
 
-def _backtest(day, scope, native_id, contract):
-    path = Settings.local().path
+def _backtest(request, day, scope, native_id, contract):
+    attached = getattr(request.app.state, "backtest_store", None)
+    path = attached.path if attached is not None else Settings.local().path
     if not path.is_file():
         return _result(scope, status="NOT_CONFIGURED")
     if scope is None:
@@ -178,7 +180,7 @@ def read_evidence(request: Request, source: str, day: date, scope: str | None, *
             return _tq_archive(day, scope, native_id)
         if source == "NEWOW_REFERENCE":
             return _result(scope, status="REFERENCE_STRATEGY_RETIRED")
-        return _backtest(day, scope, native_id, contract)
+        return _backtest(request, day, scope, native_id, contract)
     except LookupError as exc:
         return _result(scope, status="NO_EVIDENCE" if type(exc) is LookupError else "UNAVAILABLE")
     except (OSError, RuntimeError, ValueError, TypeError, InvalidOperation, SQLAlchemyError,

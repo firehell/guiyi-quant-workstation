@@ -32,6 +32,7 @@ export interface MarketDetailControllerState {
 
 interface MarketDetailSeriesController {
   bars: Ref<BarData[]>
+  cachedPriceBars?: Readonly<Ref<BarData[]>>
   studyCompletedAvailable?: Readonly<Ref<boolean>>
   studyRevisionPending?: Readonly<Ref<boolean>>
   studyRevision?: Readonly<Ref<string | null>>
@@ -88,6 +89,7 @@ export function useMarketDetailController(
   productCatalog: Readonly<Ref<readonly MarketProductDirectoryItem[]>>
   canonicalCoverage: Readonly<Ref<{ readonly start: string; readonly end: string } | null>>
   bars: Readonly<Ref<BarData[]>>
+  cachedPriceBars: Readonly<Ref<BarData[]>>
   studyCompletedAvailable: Readonly<Ref<boolean>>
   studyRevisionPending: Readonly<Ref<boolean>>
   studyRevision: Readonly<Ref<string | null>>
@@ -101,7 +103,7 @@ export function useMarketDetailController(
   loadMoreBefore(): Promise<void>
   dispose(): void
 } {
-  const createSeries = dependencies.createSeries ?? (() => useMarketSeries())
+  const createSeries = dependencies.createSeries ?? (() => useMarketSeries({ cachePricePreview: true }))
   const series = createSeries()
   const fetchDirectory = dependencies.fetchDirectory ?? dependencies.fetchDominants ?? defaultFetchDirectory
   const fetchResearch = dependencies.fetchResearch ?? defaultFetchResearch
@@ -323,6 +325,7 @@ export function useMarketDetailController(
     state: readonly(state),
     productCatalog: readonly(productCatalog),
     bars: publicBars,
+    cachedPriceBars: series.cachedPriceBars ?? ref([]),
     studyCompletedAvailable: series.studyCompletedAvailable ?? ref(false),
     studyRevisionPending: series.studyRevisionPending ?? ref(false),
     studyRevision: series.studyRevision ?? ref(null),

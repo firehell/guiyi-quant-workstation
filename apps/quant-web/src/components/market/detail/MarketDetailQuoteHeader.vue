@@ -10,6 +10,7 @@ import {
   marketQuoteBasisLabel,
   quoteAvailabilityLabel,
 } from '@/utils/marketDisplay'
+import type { MarketDetailQuote } from '@/composables/useMarketDetailQuote'
 import type { MarketDetailHeaderModel } from '@/types/marketDetail'
 import MarketDetailIcon from './MarketDetailIcon.vue'
 import MarketFactsDisclosure from './MarketFactsDisclosure.vue'
@@ -21,6 +22,7 @@ const props = defineProps<{
   hideExtendedFacts?: boolean
   identityKey: string
   sourceNote?: string
+  quote?: MarketDetailQuote | null
 }>()
 
 const direction = computed(() => priceDirection(props.header.change))
@@ -29,6 +31,9 @@ const displayFrequency = computed(() => props.newow ? '1d' as const : props.head
 const quoteBasis = computed(() => marketQuoteBasisLabel(displayFrequency.value, Boolean(props.newow)))
 const changeBasis = computed(() => marketChangeBasisLabel(displayFrequency.value, Boolean(props.newow)))
 const asOfText = computed(() => formatMarketTime(props.header.asOf, displayFrequency.value, props.header.tradingDay))
+const observationPrice = computed(() => props.quote?.source === 'completed_1m')
+const priceLabel = computed(() => observationPrice.value ? '最新观察价' : props.quote ? '最近日线收盘价' : quoteBasis.value)
+const daily = computed(() => props.quote?.daily)
 
 function number(value: number | null, digits = 2): string {
   return formatMarketNumber(value, digits)
@@ -47,6 +52,7 @@ function integer(value: number | null): string {
   <section class="quote-header" :class="{ 'quote-header--unified': unified, 'quote-header--newow': newow }" data-detail-section="quote">
     <div class="quote-header__primary">
       <div class="quote-header__price" :class="`quote-header__price--${direction}`">
+        <span v-if="quote" class="quote-header__price-label">{{ priceLabel }}</span>
         <strong>{{ price(header.close) }}</strong>
         <span :title="newow ? changeBasis : undefined">{{ newow ? (header.change === null ? '—' : `${header.change >= 0 ? '+' : ''}${price(header.change)}`) : header.change === null ? `${changeBasis} —` : `${changeBasis} ${header.change >= 0 ? '+' : ''}${price(header.change)}` }}</span>
         <span>{{ header.pct === null ? '比例 —' : `${header.pct >= 0 ? '+' : ''}${number(header.pct)}%` }}</span>
@@ -59,6 +65,11 @@ function integer(value: number | null): string {
     <div class="quote-header__meta" :title="header.displaySource">
       <p class="quote-header__asof" :title="header.displaySource">{{ sourceNote || `${quoteBasis} · 截至 ${asOfText}` }}</p>
       <div class="quote-header__facts-row">
+        <p v-if="quote && !observationPrice" class="quote-header__facts-label">最新观察价暂未读到</p>
+        <p v-if="daily" class="quote-header__facts-label">
+          {{ observationPrice ? `日线收盘价 ${price(daily.close)}` : '日线行情' }} · {{ daily.physicalContract }} · {{ daily.tradingDay }}
+        </p>
+        <p v-else-if="observationPrice" class="quote-header__facts-label">日线收盘价暂不可用</p>
         <p v-if="!newow" class="quote-header__facts-label">OHLCV · {{ quoteBasis }}</p>
         <div v-if="newow" class="quote-header__newow-facts">
           <dl class="quote-header__facts quote-header__facts--prices">
@@ -104,6 +115,7 @@ function integer(value: number | null): string {
 .quote-header__price--up span { color: var(--gy-up); }
 .quote-header__price--down span { color: var(--gy-down); }
 .quote-header__price--neutral span { color: var(--gy-text-muted); }
+.quote-header__price .quote-header__price-label { color: var(--gy-text-muted); font-size: var(--gy-font-size-sm); }
 .quote-header__asof { margin: var(--gy-space-1) 0 var(--gy-space-2); color: var(--gy-text-muted); font-size: var(--gy-font-size-sm); }
 .quote-header__facts-label { margin: 0 0 var(--gy-space-1); color: var(--gy-text-muted); font-size: var(--gy-font-size-xs); }
 .quote-header__meta { display: grid; gap: var(--gy-space-2); }

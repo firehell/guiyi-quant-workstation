@@ -589,6 +589,45 @@ def workstation_indicators(
         raise HTTPException(status, detail=detail) from None
 
 
+@indicator_router.get("/historical-chart")
+def workstation_historical_chart(
+    request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
+    trading_day: date | None = None, section: Literal["chart", "status"] = "chart", session: Session = Depends(get_db),
+):
+    """User-selected historical study with a single completed Canonical input for every pane."""
+    from app.db.readonly import readonly_transaction
+    from app.market_data.market_foundation_scope import formal_minute_requested
+    from app.services.newow_historical_chart import historical_chart
+    from app.services.newow_reference_mode import after_market_only
+
+    if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
+        raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
+    product = _normalize_public_product(product)
+    if not formal_minute_requested() and not getattr(request.app.state, "develop_canonical_chart_readonly", False):
+        raise HTTPException(409, detail={"code": "MARKET_REFERENCE_NOT_ENABLED"})
+    keys = [key for key, _ in request.query_params.multi_items()]
+    if len(keys) != len(set(keys)) or set(keys) - {"product", "strategy", "frequency", "trading_day", "section"}:
+        raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+    deadline = monotonic() + 90
+
+    def cancelled():
+        return monotonic() >= deadline or from_thread.run(request.is_disconnected)
+
+    try:
+        _enforce_product_frequency(request, product, frequency.value)
+        _require_strategy_frequency(request, strategy.value, frequency.value)
+        with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
+            return historical_chart(session, product, strategy, frequency, trading_day,
+                                    now=datetime.now(UTC), cancelled=cancelled, status_only=section == "status")
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        raise HTTPException(503, detail={"code": "NEWOW_DATA_UNAVAILABLE"}) from None
+    except Exception as exc:
+        status, detail = public_product_error(exc, context={"symbol": product, "frequency": frequency.value})
+        raise HTTPException(status, detail=detail) from None
+
+
 @router.get("/historical-snapshot", response_model=NewowHistoricalSnapshotResponse)
 def newow_historical_snapshot(
     request: Request,

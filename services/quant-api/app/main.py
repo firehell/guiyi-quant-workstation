@@ -21,6 +21,8 @@ from app.api.market_newow import indicator_router as market_newow_router
 from app.api.reference_trading import archive_router as market_reference_archive_router
 from app.api.newow_backtests import router as newow_backtests_router
 from app.api.backtest_center import router as backtest_center_router
+from app.api.backtest_luyao_pair import router as backtest_luyao_pair_router
+from app.api.backtest_luyao_blind import router as backtest_luyao_blind_router
 from app.api.workstation_settings import api_lifespan
 from app.api.backtest_experiments import router as backtest_experiments_router
 from app.api.market_live import router as market_live_router
@@ -97,6 +99,8 @@ app.include_router(statistics_research_router)
 app.include_router(market_router)
 app.include_router(market_newow_router)
 app.include_router(market_reference_archive_router)
+app.include_router(backtest_luyao_pair_router)
+app.include_router(backtest_luyao_blind_router)
 app.include_router(backtest_center_router)
 app.include_router(newow_backtests_router)
 app.include_router(backtest_experiments_router)

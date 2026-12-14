@@ -71,6 +71,7 @@ export function projectMarketReferenceChart(
     const at = Date.parse(bar.time)
     const frame = byTime.get(at)
     if (!frame || ambiguous.has(at) || bar.confirmed === false ||
+        (bar.marketSource !== undefined && bar.marketSource !== 'canonical') ||
         !bar.sourceBarSha256 || bar.sourceBarSha256 !== frame.source_bar_sha256 ||
         bar.trading_day !== frame.trading_day || bar.physicalContract !== frame.physical_contract) {
       active = new Map()
@@ -98,15 +99,22 @@ export function projectMarketReferenceChart(
       line.points.push({ time: bar.time, value })
     }
     for (const action of frame.actions) {
+      if ((action.calculation_segment_id && action.calculation_segment_id !== frame.calculation_segment_id)
+        || (action.segment_id && action.segment_id !== frame.segment_id)
+        || (action.physical_contract && action.physical_contract !== frame.physical_contract)
+        || (action.bar_end && Date.parse(action.bar_end) !== at)
+        || (action.trading_day && action.trading_day !== frame.trading_day)) continue
       if (action.trade_eligibility === 'WARMUP_ONLY' || action.trade_eligibility === 'NO_ELIGIBLE_ENTRY') continue
       const build = action.kind === 'BUILD' || action.kind === 'OPEN_LONG'
-      if (!build && action.kind !== 'CLEAR' && action.kind !== 'CLOSE') continue
+      if (!build && action.kind !== 'REDUCE' && action.kind !== 'CLEAR' && action.kind !== 'CLOSE') continue
       const id = action.signal_id ?? action.source_signal_id
       if (typeof id !== 'string' || !id) continue
       markers.push({
         id, time: bar.time,
         fact: { layer: 'research_actions', sourceIdentity: sourceRevision ?? id, formulaVersion, physicalContract: frame.physical_contract, frequency: frame.frequency },
-        label: build ? '盘后参考建仓' : action.trade_eligibility === 'INITIAL_CLEAR_NO_ENTRY' ? '盘后参考清仓（无入场）' : '盘后参考清仓',
+        label: build ? '建仓观察' : action.kind === 'REDUCE' ? '减仓观察'
+          : action.trade_eligibility === 'INITIAL_CLEAR_NO_ENTRY' ? '清仓观察（无入场）' : '清仓观察',
+        tooltip: '牛哇历史复算 · 策略动作，仅供观察',
         shape: build ? 'arrowUp' : 'arrowDown',
         position: build ? 'belowBar' : 'aboveBar', tone: build ? 'up' : 'down',
       })

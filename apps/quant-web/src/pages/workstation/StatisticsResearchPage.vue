@@ -6,7 +6,8 @@ import { readResearchTasks, type ResearchTaskSummary } from '@/api/statisticsRes
 import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
-type Run = { run_id: string; product: string; contract: string; strategy_id: string; frequency: string;
+import ResearchRunArchive from '@/components/research/ResearchRunArchive.vue'
+type Run = { run_id: string; rollover?: boolean; product: string; contract: string; strategy_id: string; frequency: string;
   qualification: string; formula_version: string; start: string; end: string }
 type Task = ResearchTaskSummary & { request: { source: { kind: Kind; run_id?: string; grouping?: string }; followup?: Followup }; result?: Analysis }
 type Analysis = {
@@ -288,6 +289,14 @@ async function chooseGroup(group: string) {
   sampleRows.value = []
   if (active.value?.status === 'SUCCEEDED') await loadSamples(active.value)
 }
+watch([() => mode.value, () => route.query.simnow, () => route.query.contract, () => route.query.day],
+  ([kind, alias, instrument, day]) => {
+    if (kind !== 'fills' || route.params.taskId || typeof alias !== 'string') return
+    book.value = 'SIMNOW'
+    scope.value = alias
+    contract.value = typeof instrument === 'string' ? instrument : ''
+    evidenceDay.value = typeof day === 'string' ? day : ''
+  }, { immediate: true })
 watch(() => [route.query.mode, route.query.run, route.query.case, route.params.taskId], ([kind, run, caseKey, taskId]) => {
   if (taskId && !kind) return
   mode.value = modes.find(([value]) => value === kind)?.[0] ?? 'backtest'
@@ -363,7 +372,11 @@ async function cancel() {
 
 <template>
   <div class="research">
-    <main>
+    <main v-if="!route.params.taskId && typeof route.query.archive === 'string'">
+      <ResearchRunArchive :key="route.fullPath" :run-id="route.query.archive"
+        :digest="typeof route.query.digest === 'string' ? route.query.digest : undefined" />
+    </main>
+    <main v-else>
       <header>
         <div><RouterLink to="/research">研究</RouterLink><h1>统计与研究中心</h1></div>
         <span v-if="version">v{{ version }}</span>
@@ -390,8 +403,9 @@ async function cancel() {
             <thead><tr><th>合约</th><th>策略 / 周期</th><th>窗口</th><th>资格</th><th>原始 Run</th><th>选择</th></tr></thead>
             <tbody><tr v-for="run in runs" :key="run.run_id">
               <td>{{ run.contract }}</td><td>{{ run.strategy_id }} · {{ run.frequency }}<br><small>{{ run.formula_version }}</small></td><td>{{ run.start }} 至 {{ run.end }}</td>
-              <td>{{ run.qualification }}</td><td><RouterLink :to="{ name: 'backtests', params: { runId: run.run_id } }">查看 Run</RouterLink></td>
-              <td><button :aria-pressed="runId === run.run_id" @click="runId = run.run_id">选取</button></td>
+              <td>{{ run.qualification }}</td><td><RouterLink :to="{ name: 'backtests', params: { runId: run.run_id } }">查看 Run</RouterLink>
+                <RouterLink :to="{ name: 'statistics-research', query: { mode: 'backtest', archive: run.run_id } }">成交与结算</RouterLink></td>
+              <td><span v-if="run.rollover">换月归档</span><button v-else :aria-pressed="runId === run.run_id" @click="runId = run.run_id">选取</button></td>
             </tr></tbody>
           </table>
           <div v-if="runTotal > 20" class="controls">
@@ -474,6 +488,8 @@ async function cancel() {
           <div class="controls">
             <span>{{ result.source.contract }} {{ result.source.qualification }} {{ result.source.frequency }}</span>
             <RouterLink v-if="result.source.run_id" :to="{ name: 'backtests', params: { runId: result.source.run_id } }">原始 Run 与逐笔回放</RouterLink>
+            <RouterLink v-if="result.source.kind === 'backtest' && result.source.run_id && result.source.digest"
+              :to="{ name: 'statistics-research', query: { archive: result.source.run_id, digest: result.source.digest } }">按实月查看成交与结算</RouterLink>
             <RouterLink v-if="result.source.case_id" :to="{ name: 'trade-journal', params: { caseId: result.source.case_id } }">原始案例、计划版本与成交</RouterLink>
             <button :disabled="!!pending" @click="submit(true)">按同一配置重跑</button>
           </div>

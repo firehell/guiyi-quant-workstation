@@ -528,7 +528,8 @@ def test_publication_is_all_or_nothing_and_no_redispatch_after_unknown(store, mo
 
 def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store):
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
-    assert len({item["strategy_id"] for item in items}) == 7
+    from app.services.strategy_center.catalog import CATALOG
+    assert {item["strategy_id"] for item in items} == set(CATALOG)
     assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
             if x["strategy_id"] == "bd_dual_tranche"] == [
                 ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),

@@ -45,19 +45,32 @@ async function readSection<T>(params: Record<string, string | undefined>, signal
 async function readHistoricalChart(selected: MarketDetailIdentity, signal: AbortSignal) {
   const product = selected.symbol, strategy = selected.strategy ?? 'trend'
   const frequency = NEWOW_PRODUCT_FREQUENCIES.find(f => f === selected.frequency)
-  if (selected.newowMode === 'dual' || selected.seriesKind !== 'actual_dominant' || !frequency)
+  if (selected.seriesKind !== 'actual_dominant' || !frequency)
     throw new Error('当前组合没有可核验的历史复算主体。')
   const identity = { product, strategy, frequency, seriesKind: 'actual_dominant' as const }
   const result = await readSection<HistoricalResponse>({ product, strategy, frequency, trading_day: selected.newowTradingDay }, signal)
-  const { cutoff, revision, frames } = result
+  const { cutoff, revision, frames: rawFrames } = result
   const fail = () => new Error('牛哇复算与行情输入身份不一致。')
   if (result.source !== 'canonical_recompute' || !isRecordingTradingDay(result.trading_day)
     || (selected.newowTradingDay && result.trading_day !== selected.newowTradingDay)
-    || !/^[0-9a-f]{64}$/.test(revision) || !Number.isFinite(Date.parse(cutoff)) || !Array.isArray(frames)) throw fail()
+    || !/^[0-9a-f]{64}$/.test(revision) || !Number.isFinite(Date.parse(cutoff)) || !Array.isArray(rawFrames)) throw fail()
   if (selected.newowRevision && selected.newowRevision !== revision) throw new Error('原观察的复算版本已改变，请回到复盘查看冻结原图。')
   const normalized = normalizeNewowProductResponse(result.chart, { identity, asOf: cutoff, section: 'chart' })
   if (normalized.section !== 'chart' || !normalized.meta.snapshot_token || revision !== normalized.meta.shared_input_proof?.market_input_sha256 || !normalized.value?.bars.length) throw fail()
   const rows = normalized.value.bars
+  // Only use actions from the normalized chart, which proves frame IDs and ownership.
+  const verified = normalized.value
+  const byTime = new Map(rows.map((bar, i) => [Date.parse(bar.bar_end), i]))
+  const actions = new Map(verified.actions.map(action => [action.signal_id, action]))
+  const frames = rawFrames.map(frame => {
+    const i = byTime.get(Date.parse(frame.bar_end))
+    if (i === undefined) throw fail()
+    const bar = rows[i]!, state = verified.frames[i]!
+    if (bar.trading_day !== frame.trading_day || bar.physical_contract !== frame.physical_contract
+      || bar.calculation_segment_id !== frame.calculation_segment_id || bar.segment_id !== frame.segment_id
+      || state.main_state !== frame.main_state) throw fail()
+    return { ...frame, actions: state.action_ids.map(id => actions.get(id)!) }
+  })
   if (rows.at(-1)?.trading_day !== result.trading_day || Date.parse(rows.at(-1)!.bar_end) !== Date.parse(cutoff)) throw fail()
   const auxiliaries = {} as Record<Component, NewowProductSectionResponse<'auxiliary'>>
   for (const component of NEWOW_AUXILIARY_COMPONENTS) {
@@ -90,8 +103,8 @@ export function useNewowHistoricalChart(selected: Readonly<Ref<MarketDetailIdent
   const error = shallowRef<string | null>(null)
   const loading = shallowRef(false)
   const enabled = computed(() => selected.value?.view === 'newow' && selected.value.newowSource === 'canonical-recompute')
-  watch([() => enabled.value ? selected.value : null, () => enabled.value ? refresh?.() : null], async ([identity], [previous], cleanup) => {
-    if (identity !== previous) window.value = null
+  watch([() => enabled.value ? selected.value : null, () => enabled.value ? refresh?.() : null], async ([identity], _, cleanup) => {
+    window.value = null
     loading.value = !!identity
     error.value = null
     if (!identity) return

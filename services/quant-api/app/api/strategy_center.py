@@ -5,15 +5,18 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
-from app.services.strategy_center import bd, htdy, subing
+from app.services.strategy_center import bd, htdy, luyao, newow, subing
 from app.services.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
 from app.services.strategy_center.reads import DomainReads, projection
 
 router = APIRouter(prefix="/api/v1/strategies", tags=["strategy-center"])
 _reads = DomainReads()
+# Exact committed trades and chart frames need multiple read-only queries.
+# Their latency must not take the source slot used by runtime and bindings.
+_newow_evidence_reads = DomainReads(timeout=8.0, domains=("newow",))
 
 Product = Annotated[str | None, Query(pattern=r"^[a-z]{1,8}$")]
 Frequency = Annotated[str | None, Query(pattern=r"^(5m|15m|30m|60m|1d|1w)$")]
@@ -26,14 +29,14 @@ def definition(strategy_id):
     return strategy
 
 
-def _retired_reference():
-    return projection("Newow", "DISABLED", diagnostic="REFERENCE_STRATEGY_RETIRED")
+_newow = newow.Newow()
 
 
 def _runtime_readers() -> dict[str, tuple[str, Callable]]:
     return {
-        "newow": ("Newow", _retired_reference),
+        "newow": (newow.RUNTIME, _newow.runtime),
         "bd": (bd.SOURCE, bd.research_only),
+        "luyao": (luyao.SOURCE, luyao.research_only),
         "htdy": (htdy.SOURCE, htdy.runtime),
         "subing": (subing.SOURCE, subing.runtime),
     }
@@ -41,33 +44,38 @@ def _runtime_readers() -> dict[str, tuple[str, Callable]]:
 
 @router.get("")
 async def catalog():
-    return {"version": VERSION, "items": tuple(item for item in CATALOG.values() if item.lifecycle != "RETIRED")}
+    return {"version": VERSION, "items": tuple(CATALOG.values())}
 
 
 @router.get("/runtime")
-async def runtime_overview():
+async def runtime_overview(request: Request):
     readers = _runtime_readers()
     values = await gather(*(_reads.run(domain, *readers[domain]) for domain in DOMAINS))
     return {"version": VERSION, "read_at": datetime.now(UTC), "domains": dict(zip(DOMAINS, values, strict=True))}
 
 
 @router.get("/{strategy_id}")
-def detail(strategy_id: str):
+def detail(request: Request, strategy_id: str):
     strategy = definition(strategy_id)
     match strategy.domain:
         case "newow":
-            value = _retired_reference()
+            try:
+                value = _newow.overview(strategy)
+            except (OSError, ValueError):
+                value = projection(newow.CAPABILITY, "UNAVAILABLE", diagnostic="NEWOW_CAPABILITY_UNAVAILABLE")
         case "htdy":
             value = htdy.overview()
         case "bd":
             value = bd.overview()
+        case "luyao":
+            value = luyao.mechanical_overview() if strategy.strategy_id == luyao.mechanical.STRATEGY_ID else luyao.overview()
         case "subing":
             value = subing.overview()
     return {"version": VERSION, "strategy": strategy, **value}
 
 
 @router.get("/{strategy_id}/runtime")
-async def runtime(strategy_id: str):
+async def runtime(request: Request, strategy_id: str):
     strategy = definition(strategy_id)
     return await _reads.run(strategy.domain, *_runtime_readers()[strategy.domain])
 
@@ -82,25 +90,48 @@ def _selection(strategy: Strategy, product, frequency):
         raise HTTPException(422, detail={"code": "STRATEGY_SELECTION_INVALID"})
 
 
-async def _resource(strategy, product, frequency, resource):
+def _selected(reader, strategy, product, frequency, resource):
+    source = newow.BINDINGS if resource == "bindings" else newow.EVIDENCE
+    if product and product not in reader.capability(strategy).get(frequency, ()):
+        return projection(source, "UNSUPPORTED", diagnostic="STRATEGY_CAPABILITY_UNAVAILABLE")
+    return projection("Canonical / MarketDataService", "OBSERVATION_ONLY" if product else "SELECTION_REQUIRED",
+                          product=product, frequency=frequency, strategy_id=strategy.strategy_id,
+                          dependencies=strategy.dependencies, executable=False)
+
+
+async def _resource(request, strategy, product, frequency, resource):
     _selection(strategy, product, frequency)
     if strategy.domain == "newow":
-        return _retired_reference()
+        source = newow.BINDINGS if resource == "bindings" else newow.EVIDENCE
+        reads = _newow_evidence_reads if resource == "evidence" else _reads
+        return await reads.run(strategy.domain, source, _selected, _newow,
+                               strategy, product, frequency, resource)
     if strategy.domain == "bd":
         read = bd.evidence if resource == "evidence" else bd.research_only
         return await _reads.run("bd", bd.SOURCE, read)
+    if strategy.domain == "luyao":
+        if resource == "evidence":
+            from app.backtest_center.worker import Settings, default_store_path
+            attached = getattr(request.app.state, "backtest_store", None)
+            path = attached.path if attached is not None else Settings.local().path
+            if strategy.strategy_id == luyao.mechanical.STRATEGY_ID:
+                return await _reads.run("luyao", luyao.MECHANICAL_SOURCE, luyao.mechanical_evidence, path)
+            if getattr(request.app.state, "develop_readonly", False):
+                path = default_store_path()
+            return await _reads.run("luyao", luyao.SAMPLE_SOURCE, luyao.evidence, path)
+        return luyao.research_only()
     adapter = htdy if strategy.domain == "htdy" else subing
     return await _reads.run(strategy.domain, adapter.SOURCE, getattr(adapter, resource))
 
 
 @router.get("/{strategy_id}/bindings")
-async def bindings(strategy_id: str, product: Product = None, frequency: Frequency = None):
-    return await _resource(definition(strategy_id), product, frequency, "bindings")
+async def bindings(request: Request, strategy_id: str, product: Product = None, frequency: Frequency = None):
+    return await _resource(request, definition(strategy_id), product, frequency, "bindings")
 
 
 @router.get("/{strategy_id}/evidence")
-async def evidence(strategy_id: str, product: Product = None, frequency: Frequency = None):
-    return await _resource(definition(strategy_id), product, frequency, "evidence")
+async def evidence(request: Request, strategy_id: str, product: Product = None, frequency: Frequency = None):
+    return await _resource(request, definition(strategy_id), product, frequency, "evidence")
 
 
 @router.get("/{strategy_id}/research-records")

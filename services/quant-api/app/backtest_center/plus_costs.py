@@ -824,8 +824,19 @@ class DatedCosts:
     order_terms_sha256: str | None = None
     order_policy: str | None = None
     order_policy_evidence_sha256: str | None = None
+    quantity_limits: dict[date, tuple[int, int, int]] | None = None
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None
     opening_budget: OpeningBudget | None = None
+
+    def order_quantity_admitted(self, day: date, quantity: int, *, opening: bool, opened_today: int) -> bool:
+        """Check one physical order and the gross, two-sided daily opening total."""
+        if type(quantity) is not int or type(opened_today) is not int or opened_today < 0:
+            return False
+        bounds = (self.quantity_limits or {}).get(day)
+        if bounds is None:
+            return False
+        minimum, maximum, daily_open_limit = bounds
+        return minimum <= quantity <= maximum and (not opening or opened_today + quantity <= daily_open_limit)
 
     @classmethod
     def read_historical_costs(cls, index: Path, contract: str, days, *, supplement=None) -> "DatedCosts":
@@ -1066,6 +1077,21 @@ class DatedCosts:
                 # Older reviewed packages cover the existing one-lot execution only.
                 if reporting is None and any(bounds[0] != 1 for bounds in minimum_market_bounds.values()):
                     raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+            quantity_limits = None
+            if contract.startswith("JM") and market_order and "daily_opening_limit_evidence" in market_order:
+                quantity_limits = {}
+                for day, row in requested_rows.items():
+                    day_key = day.isoformat()
+                    phases = [phase for phase in market_order["daily_opening_limit_evidence"]
+                              if phase["effective"] <= phase["start"] <= day_key <= phase["end"]]
+                    if len(phases) != 1 or not phases[0]["notice"]:
+                        raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
+                    lower = max(Decimal(row["min_order_quantity"]), Decimal(row["exchange_market_order_min_quantity"]))
+                    upper = min(Decimal(row["max_order_quantity"]), Decimal(row["exchange_market_order_max_quantity"]))
+                    cap = min(Decimal(phases[0]["separate_limit"]), Decimal(row["max_order_quantity"]))
+                    if not (0 < lower <= upper and cap > 0 and all(v == int(v) for v in (lower, upper, cap))):
+                        raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+                    quantity_limits[day] = (int(lower), int(upper), int(cap))
             if (historical or reporting is not None) and (market_order is None or reporting is None):
                 raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             opening_budget = None
@@ -1115,13 +1141,13 @@ class DatedCosts:
                 identity.update(opening_budget.identity())
             return replace(
                 historical, path=path, order_terms_sha256=artifact_sha256,
-                minimum_market_bounds=minimum_market_bounds,
+                quantity_limits=quantity_limits, minimum_market_bounds=minimum_market_bounds,
                 rows_sha256=digest(identity), evidence=historical.evidence + evidence, opening_budget=opening_budget,
             )
         return cls(
             path, artifact_sha256, rows_sha256, requested_rows, settlement,
             contract, profile, evidence, {day: successor for day, successor in effective.items() if day in required},
-            minimum_market_bounds=minimum_market_bounds, opening_budget=opening_budget,
+            quantity_limits=quantity_limits, minimum_market_bounds=minimum_market_bounds, opening_budget=opening_budget,
         )
 
     def settlement_long_margin(self, day: date) -> Decimal:

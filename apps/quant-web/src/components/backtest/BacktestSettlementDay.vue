@@ -5,7 +5,7 @@ import BacktestChart from './BacktestChart.vue'
 import { diagnosticLabel } from './backtestDisplay'
 
 const emit = defineEmits<{ replay: [trade: Trade] }>()
-const props = defineProps<{ runId: string; contract: string; contracts?: string[]; day: string }>()
+const props = defineProps<{ runId: string; contract: string; contracts?: string[]; day: string; digest?: string }>()
 const result = shallowRef<SettlementDay>()
 const error = ref('')
 const chartContract = ref('')
@@ -19,7 +19,7 @@ watch(() => [props.runId, props.contracts ?? [props.contract], props.day] as con
   try {
     const value = await readSettlementDay(id, day, request.signal)
     if (request.signal.aborted) return
-    if (value.run_id !== id || value.trading_day !== day || !contracts.includes(value.contract)
+    if (value.run_id !== id || (props.digest && value.result_digest !== props.digest) || value.trading_day !== day || !contracts.includes(value.contract)
       || Object.keys(value.bars_by_contract ?? {}).some(contract => !contracts.includes(contract))) {
       error.value = '结算证据身份不一致'
       return
