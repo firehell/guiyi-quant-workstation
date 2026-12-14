@@ -328,7 +328,7 @@ def _resume_formal_archive(
 
 
 def _has_archive_checkpoint(row: dict) -> bool:
-    return (row.get("archive_mode") == "rqdata_minute" and row["state"] == "claimed"
+    return (row.get("archive_mode") in {"rqdata_tick", "rqdata_minute"} and row["state"] == "claimed"
             and row.get("stage") in {"readback", "live_cleanup", "receipt"})
 
 
