@@ -69,3 +69,18 @@ test('workstation uses a historical-only Quant Core request, verifies fixed sett
   feature.parameters_hash = 'b'.repeat(16)
   assert.throws(() => projectMarketChartStudyDisplay(body,request), /FEATURE_IDENTITY_MISMATCH/)
 })
+
+test('open chart receives a completed independent archive after an initial pending reply', async () => {
+  const { readNewowIndicatorArchive } = await import('../src/api/newowIndicatorArchive.ts')
+  const archive = { status: 'ready', receipt: hash, revision: hash, cutoff: time,
+    trading_day: '2025-05-20', pane_data: {} } as const
+  let requests = 0
+  const delays: number[] = []
+  const result = await readNewowIndicatorArchive('rb', '1d', new AbortController().signal, {
+    request: async () => ++requests === 1 ? { status: 'pending', receipt: null } : archive,
+    wait: async delay => { delays.push(delay) },
+  })
+  assert.deepEqual(result, archive)
+  assert.equal(requests, 2)
+  assert.deepEqual(delays, [5000])
+})

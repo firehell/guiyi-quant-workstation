@@ -11,6 +11,7 @@ import {
 } from '../types/newowProduct.ts'
 import type {
   NewowAuxiliaryValue,
+  NewowLegacyAuxiliaryValue,
   NewowMacdValue,
   NewowMacdPoint,
   NewowChartValue,
@@ -686,11 +687,35 @@ function normalizeTrade(payload: unknown, index: number, meta: NewowProductMeta,
   }
 }
 
+export function readArchivedNewowIndicator(payload: unknown, component: NewowAuxiliaryValue['component'],
+  current: NewowProductSectionResponse<'auxiliary'>): NewowProductSectionResponse<'auxiliary'> {
+  const archived = exactRecord(payload, 'archived indicator', ['availability', 'formula_version', 'value'])
+  const status = normalizeStatus(archived.availability, 'archived indicator availability')
+  if (!current.value || archived.formula_version !== current.value.formula_version || archived.value === null) {
+    throw new Error('REFERENCE_SNAPSHOT_CHANGED')
+  }
+  const value = normalizeAuxiliary(archived.value, current.meta, component)
+  requireExact(value.formula_version, current.value.formula_version, 'archived indicator formula')
+  return { ...current, value, status }
+}
+
+export function readNewowIndicatorPane(payload: unknown, component: Exclude<NewowAuxiliaryValue['component'], 'macd' | 'cup_handle'>) {
+  const pane = exactRecord(payload, 'indicator pane', ['availability', 'formula_version', 'value'])
+  const status = normalizeStatus(pane.availability, 'indicator pane availability')
+  const value = normalizeStandaloneAuxiliary(pane.value, component)
+  requireExact(value.formula_version, pane.formula_version, 'indicator pane formula')
+  return { status, value }
+}
+
 function normalizeAuxiliary(payload: unknown, meta: NewowProductMeta, expectedComponent?: NewowAuxiliaryValue['component']): NewowAuxiliaryValue {
   if (record(payload, 'auxiliary.value').component === 'macd') {
     if (expectedComponent !== undefined) requireExact(expectedComponent, 'macd', 'auxiliary.component')
     return normalizeMacd(payload, meta)
   }
+  return normalizeStandaloneAuxiliary(payload, expectedComponent)
+}
+
+function normalizeStandaloneAuxiliary(payload: unknown, expectedComponent?: NewowAuxiliaryValue['component']): NewowLegacyAuxiliaryValue {
   const value = exactRecord(payload, 'auxiliary.value', ['component', 'formula_version', 'segments', 'repainting', 'formal_signal_eligible', 'page_parity', 'source_category', 'allowed_uses'])
   requireExact(value.source_category, 'guiyi_product_auxiliary_adapter', 'auxiliary.source_category')
   const component = literal(value.component, ['main_force_control', 'up_down_energy', 'trend_reversal', 'zhaoyao_mirror', 'cup_handle'], 'auxiliary.component')

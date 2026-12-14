@@ -1208,3 +1208,34 @@ def test_component_drift_blocks_staged_handover_before_cas(tmp_path, monkeypatch
         host.check_staged_market_source(
             {"new": {}}, {}, {}, {"config_sha256": sha256(b"candidate").hexdigest()},
         )
+
+
+@pytest.mark.parametrize("mode, accepted", [("calculation_paused", True), ("unavailable", False)])
+def test_indicator_only_worker_handover_keeps_owner_checks(monkeypatch, tmp_path, mode, accepted):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from app import runtime_market_cohort_host as host
+
+    now = datetime.now(UTC)
+    state = {"phase": "active", "ready": True, "generation": 2, "at": now.isoformat(),
+             "proof": {"reference_retired": True, "reference_receipts": mode}}
+    owner = SimpleNamespace(now=lambda: now, directory=tmp_path)
+    new = SimpleNamespace(services={"reference-worker": SimpleNamespace(enabled=True, generation=2)})
+    monkeypatch.setattr(host, "registry", lambda _: new)
+    monkeypatch.setattr(host, "continuous_services", lambda _: list(new.services))
+    monkeypatch.setattr(host, "_redis", lambda _: nullcontext(object()))
+    monkeypatch.setattr(host, "redis_instance", lambda _: "target")
+    monkeypatch.setattr(host, "require_formal_minute_binding", lambda *_: object())
+    monkeypatch.setattr(host, "verify_formal_minute_preopen", lambda *a, **kw: True)
+    monkeypatch.setattr(host, "owner_process_matches", lambda *_: True)
+    monkeypatch.setattr(host, "owner_lock_available", lambda *a, **kw: False)
+    monkeypatch.setattr(host, "read_service_state", lambda _: state)
+    plan = {"new": {}, "market_source_handover": {"target_instance": "target", "old_day": OLD_DAY.isoformat()}}
+    args = {"day": NEW_DAY, "database": None, "canonical": None, "subscriptions": []}
+
+    def check():
+        return host.MarketCohortHost._ready_on_target(owner, plan, {"REDIS_URL": ""}, args, feed=False)
+
+    assert check() == ({"reference-worker": mode} if accepted else None)
+    state["generation"] = 1
+    assert check() is None

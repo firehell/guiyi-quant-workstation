@@ -158,7 +158,12 @@ export interface ArchivedTradeEndpoint {
   segment_id: string; revision_id: string; seq: number; source_bar_sha256: string
 }
 
-export async function readTradeEndpoint(params: Record<string, string>, signal: AbortSignal) {
+export async function readTradeEndpoint(params: Record<string, string>, signal: AbortSignal, retiredProduct?: string) {
   const { default: request } = await import('./request.ts')
+  if (retiredProduct) {
+    return request.get<unknown, ArchivedTradeEndpoint>('/market/newow/archived-trade-endpoint', {
+      params: { ...params, product: retiredProduct }, signal,
+    })
+  }
   return request.get<unknown, ArchivedTradeEndpoint>('/reference-trading/newow/trade-endpoint', { params, signal })
 }

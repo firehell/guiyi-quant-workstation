@@ -10,7 +10,7 @@ import MarketChartDesk from '@/components/workstation/MarketChartDesk.vue'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { subingChartExecutions, locateChartExecutions } from '@/utils/workstationChartActivity'
 import { rememberWorkstationChart, rememberWorkstationNewowMode } from '@/utils/workstationRoutes'
-import { archiveReadError, matchedArchiveChart, paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
+import { matchedArchiveChart, paneOptions, selectPrimaryPane, type PaneId } from '@/utils/workstationChartPanes'
 import { MAX_AUXILIARY_PANES } from '@guiyi/quant-chart'
 import WorkstationChartSettings from '@/components/market/detail/newow/WorkstationChartSettings.vue'
 import NewowChartSettings from '@/components/market/detail/newow/NewowChartSettings.vue'
@@ -52,10 +52,8 @@ import DetailChartToolbar from '@/components/market/detail/DetailChartToolbar.vu
 import MarketDetailViewNav from '@/components/market/detail/MarketDetailViewNav.vue'
 import FreeChartWorkspace from '@/components/market/detail/free/FreeChartWorkspace.vue'
 import HtdyDetailWorkspace from '@/components/market/detail/htdy/HtdyDetailWorkspace.vue'
-import { getMarketAfterClosePresentation, type ArchivedTradeEndpoint } from '@/api/referenceTrading'
-import { archiveCoversRecomputeBars, archiveMatchesRecompute, projectMarketReferenceChart } from '@/utils/newowMarketReference'
-import type { MarketAfterClosePresentation, MarketAfterCloseReference } from '@/types/referenceTrading'
-import NewowMarketReferencePanel from '@/components/market/detail/newow/NewowMarketReferencePanel.vue'
+import type { ArchivedTradeEndpoint } from '@/api/referenceTrading'
+import { projectMarketReferenceChart } from '@/utils/newowMarketReference'
 import { backtestFrequencies } from '@/utils/newowBacktestReader'
 import NewowMinuteWorkspace from '@/components/market/detail/newow/NewowMinuteWorkspace.vue'
 import NewowProductWorkspace from '@/components/market/detail/newow/NewowProductWorkspace.vue'
@@ -271,59 +269,7 @@ const newowWeeklyQuoteContext = ref<{ asOf: string | null; physicalContract: str
 const newowCapabilities = useNewowCapabilities()
 const newowOpenFrequencies = computed(() => newowAfterMarketOnly.value
   ? [...backtestFrequencies] : newowCapabilities.openFrequenciesFor(explicitIdentity.value?.symbol ?? ''))
-const archiveNotice = ref<string | null>('正在读取盘后归档')
-const savedReference = ref<{ source: MarketAfterCloseReference; snapshot: string } | null>(null)
-const savedPresentation = ref<(MarketAfterClosePresentation & { sourceRevision: string }) | null>(null)
-const savedChartStatus = ref<'waiting' | 'loading' | 'ready' | 'unavailable'>('waiting')
-const savedChartError = ref<string | null>(null)
-const savedVisibleFrom = ref<string | null>(null)
 const savedStrategy = computed(() => explicitIdentity.value?.newowMode === 'dual' ? 'dual_fusion' : explicitIdentity.value?.strategy ?? 'trend')
-const savedChartSpan = computed(() => {
-  const source = savedReference.value?.source
-  if (!source || !marketFoundation || explicitIdentity.value?.view !== 'newow') return ''
-  const cutoff = Date.parse(source.cutoff)
-  const bars = controller.bars.value.filter(bar => bar.sourceBarSha256 && bar.trading_day
-    && source.since <= bar.trading_day && bar.trading_day <= source.through && Date.parse(bar.time) <= cutoff)
-  if (!bars.length) return ''
-  const anchor = savedVisibleFrom.value ? bars.findIndex(bar => Date.parse(bar.time) >= Date.parse(savedVisibleFrom.value!)) : -1
-  const start = anchor < 0 ? Math.max(0, bars.length - 1200) : Math.max(0, Math.floor((anchor - 180) / 400) * 400)
-  const first = bars[start]!
-  const last = bars[Math.min(start + 1199, bars.length - 1)]!
-  return JSON.stringify({ since: first.trading_day, through: last.trading_day, from: first.time, to: last.time })
-})
-watch([savedReference, savedChartSpan], async ([selection, span], _, onCleanup) => {
-  savedPresentation.value = null
-  savedChartStatus.value = 'waiting'
-  savedChartError.value = null
-  if (!selection || !span) return
-  const signal = new AbortController()
-  onCleanup(() => signal.abort())
-  savedChartStatus.value = 'loading'
-  try {
-    const presentation = await getMarketAfterClosePresentation(selection.source, selection.snapshot, JSON.parse(span), { signal: signal.signal })
-    if (signal.signal.aborted) return
-    savedPresentation.value = { ...presentation, sourceRevision: selection.source.revision_id }
-    savedChartStatus.value = presentation.main_status === 'saved' ? 'ready' : 'unavailable'
-  } catch (failure) {
-    if (!signal.signal.aborted) {
-      savedChartStatus.value = 'unavailable'
-      savedChartError.value = archiveReadError(failure)
-    }
-  }
-})
-watch(() => {
-  const id = explicitIdentity.value
-  return id ? [id.view, id.symbol, id.frequency, id.contract, id.newowSource, savedStrategy.value].join(':') : ''
-}, () => {
-  savedVisibleFrom.value = null
-  savedReference.value = null
-  savedPresentation.value = null
-}, { flush: 'sync' })
-const savedChart = computed(() => projectMarketReferenceChart(
-  savedPresentation.value?.frames ?? [], controller.bars.value,
-  explicitIdentity.value?.symbol ?? '', savedStrategy.value, explicitIdentity.value?.frequency ?? '',
-  savedPresentation.value?.sourceRevision ?? null,
-))
 const singleChartVisible = ref(true)
 const automaticIdentity = computed<MarketDetailIdentity | null>((previous) => {
   const id = explicitIdentity.value
@@ -348,29 +294,14 @@ const automaticWindow = computed(() => {
   if (!chart || Date.parse(chart.value.bars.at(-1)!.bar_end) !== Date.parse(window.evidence.cutoff)) return null
   return { ...window, chart, projection }
 })
-const archiveChartNotice = computed(() => {
-  if (!marketFoundation) return '当前预览未启用牛哇盘后归档'
-  if (archiveNotice.value || savedChartError.value) return archiveNotice.value ?? savedChartError.value
-  if (!savedReference.value) return null
-  if (savedChartStatus.value === 'loading') return '正在读取已保存的牛哇主图'
-  if (savedChartStatus.value === 'unavailable') return '本次归档尚未保存主图'
-  if (!savedChartSpan.value) return '当前行情窗口与归档日期没有交集'
-  if (savedPresentation.value?.frames.length && !savedChart.value.matched.length) return '归档主图与行情的 Bar 哈希或物理合约不一致'
-  return null
-})
 const workstationChartScope = computed(() => {
   const identity = explicitIdentity.value
   return singleChartVisible.value && newowAfterMarketOnly.value && identity?.view === 'newow'
     ? { product: identity.symbol, strategy: savedStrategy.value, frequency: identity.frequency } : null
 })
-const { layers: workstationLayers, panes: workstationPanes, archivePanes, useCanonical: usingCanonicalChart } = useWorkstationChartPanes(
-  () => workstationChartScope.value, () => savedReference.value?.source ?? null,
-  chartBars, () => savedChart.value.matched, historical, () => archiveChartNotice.value,
-  { window: () => automaticWindow.value, archiveMatches: () => {
-    if (!savedReference.value?.source.receipt) return false
-    const covers = savedStrategy.value === 'dual_fusion' ? archiveCoversRecomputeBars : archiveMatchesRecompute
-    return covers(savedChart.value.matched, automaticWindow.value?.projection.matched ?? [])
-  } },
+const usingCanonicalChart = computed(() => !!automaticWindow.value)
+const { layers: workstationLayers, panes: workstationPanes, paneSource } = useWorkstationChartPanes(
+  () => workstationChartScope.value, () => automaticWindow.value, historical,
 )
 const fillViewport = ref<KlineBarWindow | null>(null)
 const fillSelection = computed<NewowFillSelection | null>(() => {
@@ -388,7 +319,7 @@ const chartFillRun = chartFills.run
 const showChartFillLink = computed(() => chartFillRun.value?.source === 'local' || import.meta.env.MODE !== 'develop')
 watch([marketAxisKey, isNewowView, newowAfterMarketOnly, singleChartVisible, minuteView], () => { fillViewport.value = null }, { flush: 'sync' })
 const newowProjection = computed(() => historyMode.value ? historical.window.value?.projection
-  : usingCanonicalChart.value ? automaticWindow.value?.projection : savedChart.value)
+  : automaticWindow.value?.projection)
 const mainRiseState = computed(() => {
   const frame = newowProjection.value?.matched.at(-1)
   if (savedStrategy.value !== 'main_rise' || frame?.strategy !== 'main_rise' || !frame.availability?.status) return null
@@ -396,22 +327,22 @@ const mainRiseState = computed(() => {
     cutoff: formatBeijingInstant(frame.bar_end) }
 })
 const displayChart = computed(() => historyMode.value ? historical.window.value?.chart
-  : usingCanonicalChart.value ? automaticWindow.value?.chart
-    : archivePanes.value.find(pane => pane.chart)?.chart)
+  : automaticWindow.value?.chart)
 const displayChartModel = computed(() => displayChart.value ? buildNewowProductChartModel(displayChart.value) : null)
 const chartPriceSummary = computed(() => projectNewowDetail(displayChart.value ?? null, displayChart.value ? 'ready' : 'not_requested',
   null, 'not_requested', false, null, 'not_requested', false, !historyMode.value, historyMode.value))
 const dualComparisonIdentity = computed<MarketDetailIdentity | null>((previous) => {
-  const id = automaticIdentity.value, window = automaticHistory.window.value
+  const id = historyMode.value ? explicitIdentity.value : automaticIdentity.value
+  const window = historyMode.value ? historical.window.value : automaticHistory.window.value
   if (savedStrategy.value !== 'dual_fusion' || !id || !window) return null
   if (previous?.symbol === id.symbol && previous.frequency === id.frequency && previous.newowTradingDay === window.evidence.trading_day) return previous
-  return { ...id, strategy: 'oscillation', newowTradingDay: window.evidence.trading_day }
+  return { ...id, strategy: 'oscillation', newowMode: undefined, newowTradingDay: window.evidence.trading_day }
 })
 const dualComparison = useNewowHistoricalChart(dualComparisonIdentity, () =>
-  JSON.stringify([comparisonRetry.value, automaticHistory.window.value?.evidence.revision]))
+  JSON.stringify([comparisonRetry.value, (historyMode.value ? historical : automaticHistory).window.value?.evidence.revision]))
 const dualComparisonWindow = computed(() => {
-  const id = dualComparisonIdentity.value, current = automaticWindow.value, peer = dualComparison.window.value
-  if (!id || !current || !peer || peer.evidence.cutoff !== current.evidence.cutoff) return null
+  const id = dualComparisonIdentity.value, current = historyMode.value ? historical.window.value : automaticWindow.value, peer = dualComparison.window.value
+  if (!id || !current || !peer || peer.evidence.cutoff !== current.evidence.cutoff || peer.evidence.revision !== current.evidence.revision) return null
   const projection = projectMarketReferenceChart(peer.projection.matched, chartBars.value,
     id.symbol, 'oscillation', id.frequency, peer.evidence.revision)
   const chart = matchedArchiveChart({ status: 'ready', chart: peer.chart }, projection.matched, chartBars.value)
@@ -426,15 +357,26 @@ const comparisonNotice = computed(() => {
 const publicStatusChart = computed(() => {
   if (!workstationChartScope.value || explicitIdentity.value?.newowTest) return null
   if (historyMode.value) return historical.window.value?.chart ?? null
-  const window = automaticWindow.value
-  if (!window) return null
-  if (usingCanonicalChart.value) return window.chart
-  const source = savedReference.value?.source
-  if (!source?.receipt || Date.parse(source.cutoff ?? '') !== Date.parse(window.evidence.cutoff)) return null
-  const matches = savedStrategy.value === 'dual_fusion' ? archiveCoversRecomputeBars : archiveMatchesRecompute
-  return matches(savedChart.value.matched, window.projection.matched) ? window.chart : null
+  return automaticWindow.value?.chart ?? null
 })
-// Resolve the second verified track before scheduling the optional cross-period status read.
+const strategyMarkers = computed(() => {
+  const layers = newowLayers.value
+  if (pureNewow.value || !layers.actions) return []
+  const primary = newowProjection.value?.markers ?? []
+  if (savedStrategy.value !== 'dual_fusion') return primary
+  const track = (markers: typeof primary, name: string) =>
+    markers.map(marker => ({ ...marker, id: name + ':' + marker.id, label: name + marker.label }))
+  return [...(layers.trendTrack ? track(primary, '趋势') : []),
+    ...(layers.oscillationTrack ? track(dualComparisonWindow.value?.projection.markers ?? [], '震荡') : [])]
+})
+const strategyState = computed(() => {
+  const frame = newowProjection.value?.matched.at(-1)
+  if (!frame) return ''
+  const label = (f: typeof frame) => recordingStateLabel({ main_state: f.main_state, availability: f.availability?.status ?? 'unknown' })
+  if (savedStrategy.value !== 'dual_fusion') return newowDisplayLabel(savedStrategy.value) + ' · ' + label(frame)
+  const peer = dualComparisonWindow.value?.projection.matched.at(-1)
+  return '趋势 · ' + label(frame) + (peer ? ' / 震荡 · ' + label(peer) : '')
+})
 const publicStatus = useHistoricalStatus(() => savedStrategy.value === 'dual_fusion' && !dualComparisonWindow.value
   ? null : publicStatusChart.value)
 // Ask the exchange calendar about the observation instant even when the latest quote is stale.
@@ -466,7 +408,7 @@ const newowChartDisplay = computed(() => {
   const layers = newowLayers.value
   const comparison = dualComparisonWindow.value
   const isDual = savedStrategy.value === 'dual_fusion'
-  const dual = isDual && usingCanonicalChart.value
+  const dual = isDual
   const revision = sourceEvidence.value?.revision ?? null
   const display = workstationReferenceDecorations(primary.matched, chartBars.value,
     displayChart.value?.value ?? null, layers, chartAnnotations.value, chartOverlays.value, revision, mode)
@@ -519,15 +461,7 @@ const newowChartDisplay = computed(() => {
     },
   }
 })
-const sourceEvidence = computed(() => {
-  if (historyMode.value) return historical.window.value?.evidence
-  if (usingCanonicalChart.value) return automaticWindow.value?.evidence
-  const source = savedReference.value?.source
-  if (!isNewowView.value || !newowAfterMarketOnly.value || !source || !savedChart.value.matched.length) return undefined
-  return { kind: source.source_kind ?? 'formal_archive' as const, trading_day: source.through, cutoff: source.cutoff,
-    revision: source.revision_id, receipt: source.receipt ?? null }
-})
-const savedLatest = computed(() => savedChart.value.matched.at(-1))
+const sourceEvidence = computed(() => historyMode.value ? historical.window.value?.evidence : automaticWindow.value?.evidence)
 const newowFrequencyOpen = computed(() => explicitIdentity.value?.view !== 'newow'
   || ((newowAfterMarketOnly.value || explicitIdentity.value.seriesKind === 'actual_dominant') && explicitIdentity.value.frequency !== '1m'
     && (newowAfterMarketOnly.value || originalNewowCombinationSupported(explicitIdentity.value) && newowCapabilities.isFrequencyOpen(explicitIdentity.value.frequency as '1w' | '1d' | '5m' | '15m' | '30m' | '60m', explicitIdentity.value.symbol))))
@@ -842,7 +776,7 @@ onUnmounted(() => chartSession.dispose())
         :context-label="[selectedProductName, header?.displayContract, marketFrequencyLabel(routeResult.identity.frequency), savedStrategy === 'dual_fusion' ? '双策略' : newowDisplayLabel(savedStrategy)].filter(Boolean).join(' · ')"
         :identity-key="identityKey" v-model:annotations="chartAnnotations" v-model:overlays="chartOverlays" v-model:layers="newowLayers"
         :dual="savedStrategy === 'dual_fusion'" :oscillation="savedStrategy === 'oscillation' || savedStrategy === 'dual_fusion'"
-        :track-controls="usingCanonicalChart"
+        :track-controls="!!displayChart"
         @close="settingsOpen = false" @reset="resetNewowSettings" />
       <NewowDetailDialog v-if="settingsOpen && flexibleView && chartStudyContext" :open="settingsOpen" :identity-key="identityKey" title="图表设置" wide @close="settingsOpen = false">
         <p class="dialog-context">{{ selectedProductName }} · {{ marketFrequencyLabel(routeResult.identity.frequency) }} · {{ flexibleView === 'free' ? '自由看盘' : '火天大有' }}</p>
@@ -936,7 +870,7 @@ onUnmounted(() => chartSession.dispose())
                 <small v-else>当前快照暂无已核验参考价格</small>
               </section>
             </div>
-            <div v-if="!historyMode && (automaticHistory.error.value || comparisonNotice || publicStatus.unavailable.value)" class="chart-recovery" role="status">
+            <div v-if="automaticHistory.error.value || comparisonNotice || publicStatus.unavailable.value" class="chart-recovery" role="status">
               <template v-if="automaticHistory.error.value">{{ automaticHistory.error.value }} <button type="button" @click="automaticRetry++">重读策略主图</button></template>
               <template v-else-if="comparisonNotice">震荡对照 · {{ comparisonNotice }} <button type="button" @click="comparisonRetry++">重读震荡对照</button></template>
               <template v-else>跨周期状态暂不可用 <button type="button" @click="publicStatus.refresh()">重读跨周期状态</button></template>
@@ -955,10 +889,9 @@ onUnmounted(() => chartSession.dispose())
               :period="routeResult.identity.frequency" :series-kind="routeResult.identity.seriesKind"
               :visible-main-indicators="pureNewow ? [] : workstationLayers.overlays" range-detector-source-identity="" :range-detector-anchor-time="null"
               :volume-scoring="false" :show-derived-markers="false" :marker-selection-enabled="false"
-              :research-markers="chartFills.markers.value"
+              :research-markers="[...strategyMarkers, ...chartFills.markers.value]"
               :saved-reference-lines="newowChartDisplay.lines" :reference-levels="newowChartDisplay.levels"
               :newow-main="newowChartDisplay.main" :newow-identity="identityKey"
-              @visible-from-change="!historyMode && (savedVisibleFrom = $event)"
               @visible-window-change="fillViewport = $event"
               :focus-bar-end="routeResult.identity.focusBarEnd"
               :has-more-before="!historyMode && controller.hasMoreBefore.value" :loading-before="controller.loadingBefore.value"
@@ -968,7 +901,7 @@ onUnmounted(() => chartSession.dispose())
               <template #pane-toolbar>
                 <div v-if="!pureNewow" class="workstation-chart-controls">
                   <div class="workstation-quick-pane" role="group" aria-label="切换首个副图">
-                    <button v-for="option in paneOptions.filter(item => item.id !== 'macd')" :key="option.id"
+                    <button v-for="option in paneOptions" :key="option.id"
                       type="button" :aria-pressed="workstationLayers.panes[0]?.id === option.id"
                       @click="workstationLayers = selectPrimaryPane(workstationLayers, option.id)">{{ option.label }}</button>
                     <select aria-label="添加副图对照" value="" :disabled="workstationLayers.panes.length >= MAX_AUXILIARY_PANES"
@@ -979,8 +912,6 @@ onUnmounted(() => chartSession.dispose())
                   </div>
                   <p v-if="usingCanonicalChart && automaticWindow" class="workstation-chart-source" role="status"
                     data-testid="newow-auto-source">Canonical 历史复算 · 截至 {{ formatBeijingInstant(automaticWindow.evidence.cutoff) }}<template v-if="savedStrategy === 'dual_fusion' && !dualComparisonWindow"> · {{ comparisonNotice ? '震荡对照暂不可用' : '正在读取震荡对照' }}</template></p>
-                  <p v-else-if="!historyMode && savedChart.matched.length" class="workstation-chart-source" role="status"
-                    data-testid="newow-auto-source">{{ newowObservationSourceLabels[savedReference?.source.source_kind ?? 'formal_archive'] }} · 截至 {{ formatBeijingInstant(savedReference?.source.cutoff) }}</p>
                   <p v-else-if="automaticHistory.loading.value" class="workstation-chart-source" role="status">正在读取 Canonical 历史复算…</p>
                 </div>
               </template>
@@ -993,25 +924,10 @@ onUnmounted(() => chartSession.dispose())
             </div>
             <p v-if="!historyMode && routeResult.identity.newowTest" role="status">此历史策略入口不属于盘后系列。</p>
             <p v-else-if="!newowFrequencyOpen" role="status">当前周期没有牛哇盘后结果，保留行情底图。</p>
-            <div v-if="newowFrequencyOpen && !historyMode && (!usingCanonicalChart || marketFoundation)" class="market-detail-page__reference-note">
-              <p role="status" :data-saved-newow-chart-status="marketFoundation ? savedChartStatus : 'unavailable'">
-                <template v-if="archiveChartNotice">{{ archiveChartNotice }}。</template>
-                <template v-else-if="savedChart.matched.length">盘后指标已与 {{ savedChart.matched.length }} 根权威行情对齐。</template>
-                <template v-else>当前图表范围没有与权威行情版本匹配的盘后主图事实。</template>
-                <template v-if="usingCanonicalChart"> · 主图和副图继续显示复算结果</template>
-                <template v-else-if="automaticHistory.error.value"> · {{ automaticHistory.error.value }}</template>
-              </p>
-              <details v-if="savedLatest">
-                <summary>盘后主图事实与版本</summary>
-                <p>{{ formatBeijingInstant(savedLatest.bar_end) }} · {{ savedLatest.physical_contract }} · {{ savedLatest.main_state }}</p>
-                <p>{{ savedLatest.formula_versions.join(' · ') }} · {{ savedLatest.availability?.status ?? '状态未保存' }}</p>
-                <p v-if="savedLatest.hints.length">提示 {{ savedLatest.hints.map(item => item.kind).join('、') }}</p>
-              </details>
-            </div>
-            <NewowMarketReferencePanel v-if="marketFoundation && !historyMode && newowFrequencyOpen && !routeResult.identity.newowTest" indicators-only
-              :product="routeResult.identity.symbol" :frequency="routeResult.identity.frequency"
-              :strategy="savedStrategy" :require-receipt="marketFoundation" :refresh-key="canonicalEnd()"
-              @notice="archiveNotice = $event" @selected="savedReference = $event" />
+            <p v-if="strategyState && !pureNewow" class="market-detail-page__reference-note" role="status" data-testid="newow-strategy-state">
+              {{ strategyState }} · 策略观察 {{ strategyMarkers.length }} 处<template v-if="paneSource"> · {{ paneSource }}</template>
+            </p>
+            <p v-else-if="automaticIdentity && automaticHistory.window.value && !automaticWindow" role="status">复算窗口与当前行情未对齐，暂不显示策略图层。</p>
           </template>
           <NewowProductWorkspace
             v-else-if="routeResult.identity.view === 'newow' && newowCapabilities.capabilities.value && newowFrequencyOpen"

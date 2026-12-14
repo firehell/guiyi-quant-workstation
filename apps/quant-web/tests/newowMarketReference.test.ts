@@ -211,3 +211,16 @@ test('workstation geometric caution uses matched canonical closes in each strate
     assert.deepEqual(project(bars.map((b, i) => i === 19 ? { ...b, ...mismatch } : b)), [])
   }
 })
+
+test('only aligned observation actions reach the chart, including reductions', () => {
+  const result = project([frame(first, { actions: [
+    { kind: 'REDUCE', signal_id: 'reduce', trade_eligibility: 'ELIGIBLE' },
+    { kind: 'CLEAR', signal_id: 'unrelated', calculation_segment_id: 'other' },
+    { kind: 'BUILD', signal_id: 'warmup', trade_eligibility: 'WARMUP_ONLY' },
+    { kind: 'BUILD', signal_id: 'wrong-contract', physical_contract: 'JM2705' },
+    { kind: 'BUILD', signal_id: 'wrong-time', bar_end: second },
+    { kind: 'BUILD', signal_id: 'wrong-day', trading_day: '2026-11-24' },
+  ] })], [bar(first)])
+  assert.deepEqual(result.markers.map(m => [m.label, m.fact?.layer]), [['减仓观察', 'research_actions']])
+  assert.equal(project([frame(first)], [bar(first, { confirmed: false })]).markers.length, 0)
+})

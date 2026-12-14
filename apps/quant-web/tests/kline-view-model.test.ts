@@ -285,3 +285,15 @@ test('rebasing the external anchor includes earlier loaded history without fabri
   assert.equal(full.points.length, input.length)
   assert.equal(full.points[0].time, input[0].time)
 })
+
+test('HTDY excludes preview and restarts all lines and actions at owner changes', () => {
+  const bars = makeDeterministicHtdyBars(2, 201)
+  const derive = (rows: BarData[]) => buildKlineDerivedData(rows, ['htdy']).htdy!
+  for (const change of [{ physicalContract: 'JM2705' }, { calculationSegmentId: 'b' }]) {
+    const left = bars.slice(0, 100).map(b => ({ ...b, physicalContract: 'JM2701', calculationSegmentId: 'a' }))
+    const right = bars.slice(100, 200).map(b => ({ ...b, physicalContract: 'JM2701', calculationSegmentId: 'a', ...change }))
+    const result = derive([...left, ...right, { ...bars[200]!, confirmed: false }])
+    for (const key of ['zk1', 'zd1', 'zd2', 'markers'] as const)
+      assert.deepEqual(result[key], [...derive(left)[key], ...derive(right)[key]])
+  }
+})
