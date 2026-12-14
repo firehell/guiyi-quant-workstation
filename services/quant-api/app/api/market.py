@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from math import ceil
 from time import monotonic
 from typing import Annotated, Literal, cast, get_args
@@ -20,11 +21,12 @@ from sqlalchemy.orm import Session
 from app.compute_runtime import ComputeBusy
 from app.db.session import get_db
 from app.db.readonly import readonly_transaction
+from app.market_data.chart_ema import EMA_POLICY, combine_studies, ema_prefixes, physical_prefix, study_groups
 from app.market_data.chart_indicators import (
-    OwnedChartBar, load_chart_study_rows, project_chart_study_display, source_revision,
+    OwnedChartBar, load_chart_study_rows, project_chart_study_display, read_prefix_page, source_revision,
 )
 from app.market_data.chart_study_live import (
-    project_chart_study_tail, read_chart_study_seed, retain_chart_study_seed, verify_tail_reconciliation,
+    check_roll_prefix, project_chart_study_tail, read_chart_study_seed, retain_chart_study_seed, verify_tail_reconciliation,
 )
 from app.market_data.composition import (
     build_database_coverage_source,
@@ -384,6 +386,8 @@ async def market_chart_window_studies(
     if query.series_kind is SeriesKind.CONTINUOUS:
         return project_chart_study_display(query, None, first=start, last=end, studies=requested)
 
+    groups = study_groups(profile, query, requested)
+
     def calculate(check) -> MarketChartStudyDisplayOut:
         def read_rows(*, retain: bool = False):
             with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=ceil(check())):
@@ -391,24 +395,10 @@ async def market_chart_window_studies(
                 mapping_cache = {}
 
                 def read_previous(cursor: datetime, required: int, need_month_head: bool) -> MarketSeriesPageResult:
-                    if need_month_head:
-                        limit = 320 if frequency in (BarFrequency.D1, BarFrequency.W1) else 2000
-                    else:
-                        limit = required
-                    while True:
+                    def read(limit):
                         older = SeriesPageQuery(series_kind, symbol, frequency, cursor, limit, contract)
-                        try:
-                            return service.query_page(older, mapping_cache=mapping_cache)
-                        except MarketDataError as exc:
-                            if limit == 1 or exc.code not in {
-                                "PRICE_UNAVAILABLE", "SOURCE_QUALITY_CLASSIFICATION_UNSUPPORTED",
-                                "DATASET_OR_PARTITION_MISSING", "MAPPED_CONTRACT_DATASET_MISSING",
-                            }:
-                                raise
-                            # A quality fact can lie beyond the required anchor.
-                            # Shrink the read, never the verified calculation prefix.
-                            check()
-                            limit = max(1, limit // 2)
+                        return service.query_page(older, mapping_cache=mapping_cache)
+                    return read_prefix_page(frequency, required, need_month_head, read, check)
 
                 def prove_coverage_start(first: OwnedChartBar, since: date) -> None:
                     # A successful historical page can lack an entire older month.
@@ -433,20 +423,36 @@ async def market_chart_window_studies(
                     ),
                     prove_coverage_start=prove_coverage_start,
                 )
+                prefixes = ema_prefixes(service, query, rows, start, check) if groups[0][1] else None
+                revision = source_revision(rows)
+                if prefixes is not None:
+                    digest = sha256((EMA_POLICY + revision).encode())
+                    for prefix in prefixes.values():
+                        digest.update(source_revision(prefix).encode())
+                    revision = digest.hexdigest()
                 if retain:
-                    # Keep the latest verified prefix available to the optional
-                    # tail request. Unusable evidence must not remove history.
-                    try:
-                        retain_chart_study_seed(service, query, rows, source_revision(rows), requested)
-                    except MarketDataError:
-                        pass
+                    for ids, physical in groups:
+                        try:
+                            retain_chart_study_seed(service, query, rows, revision, ids,
+                                                    prefixes=prefixes if physical else None)
+                        except MarketDataError:
+                            # A failed optional Live seed must not erase verified history.
+                            pass
             check()
-            return rows
+            return rows, prefixes, revision
 
-        return project_chart_study_display(
-            query, None, first=start, last=end, studies=requested, check_cancelled=check,
-            rows=read_rows(retain=profile is not None and profile != "newow"), read_current_rows=read_rows,
-        )
+        rows, prefixes, revision = read_rows(retain=profile is not None and profile != "newow")
+        results = []
+        for ids, physical in groups:
+            result = project_chart_study_display(
+                query, None, first=start, last=end, studies=ids, check_cancelled=check, rows=rows,
+                prefixes=prefixes if physical else None, read_current_rows=None if prefixes is not None else lambda: read_rows()[0],
+            )
+            result.source_revision = revision
+            results.append(result)
+        if prefixes is not None and read_rows()[2] != revision:
+            raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
+        return combine_studies(results, requested)
 
     return await _run_chart_study(http_request, calculate)
 
@@ -479,20 +485,32 @@ async def market_chart_tail_studies(
         opener = runtime.open_reader if runtime is not None else open_market_read_service
         with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=ceil(check())):
             service = build_market_data_service(snapshot, check_cancelled=check)
-            seed = read_chart_study_seed(service, query, end, source_revision, requested)
+            groups = study_groups(profile, query, requested)
+            seeds = [read_chart_study_seed(service, query, end, source_revision, ids) for ids, _ in groups]
             as_of = getattr(http_request.state, "candidate_preview_as_of", None) or datetime.now(UTC)
             with opener() as reader:
                 display = reader.display_snapshot(query, end, as_of)
             check()
-            response = project_chart_study_tail(
-                service, query, display, seed, canonical_end=end, revision=source_revision,
-                studies=requested, through=through, now=as_of, check_cancelled=check,
-            )
+            results = []
+            for seed, (ids, physical) in zip(seeds, groups, strict=True):
+                if seed.physical_ema != physical:
+                    raise MarketDataError("MARKET_CHART_STUDY_WINDOW_MISMATCH")
+                results.append(project_chart_study_tail(
+                    service, query, display, seed, canonical_end=end, revision=source_revision,
+                    studies=ids, through=through, now=as_of, check_cancelled=check,
+                ))
+            response = combine_studies(results, requested)
         # If a Canonical publication raced the transient read, suppress the old
         # prefix rather than delivering a momentarily obsolete mixed result.
         with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=ceil(check())):
             service = build_market_data_service(snapshot, check_cancelled=check)
-            read_chart_study_seed(service, query, end, source_revision, requested)
+            for ids, _ in groups:
+                seed = read_chart_study_seed(service, query, end, source_revision, ids)
+                if seed.roll_prefix is not None and response.segments:
+                    first_row = seed.live_rows[0].row
+                    current = physical_prefix(service, query, (first_row,), first_row.bar.bar_end, check,
+                                              live_boundary=end)
+                    check_roll_prefix(seed, current)
             verify_tail_reconciliation(service, query, display, response)
         return response
 

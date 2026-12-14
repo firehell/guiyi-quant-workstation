@@ -575,6 +575,7 @@ test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page
   await page.goto(freeJm)
   const ema21 = page.getByRole('group', { name: '主图指标' }).getByRole('button', { name: /EMA21/ })
   await expect(ema21).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('kline-shell')).toHaveCSS('background-color', 'rgb(16, 23, 32)')
   // Each painted path contains one edge. A single path across the gap has three.
   await expect.poll(() => page.evaluate(() => [...window.ema21Strokes.values()])).toEqual([1, 1])
 })
@@ -637,6 +638,7 @@ test('Free recovers the newest EMA selection when a superseded load still occupi
   await indicators.getByRole('button', { name: /EMA60/ }).click()
   await recovered
   expect(requests).toEqual(['ema10', 'ema10,ema60', 'ema10,ema60'])
+  await expect(page.getByText('EMA10、EMA60 预热中，当前合约的有效 K 线不足。')).toBeVisible()
   await expect(page.getByText('当前行情窗口的所选指标暂不可用。')).toHaveCount(0)
 })
 

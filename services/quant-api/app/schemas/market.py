@@ -59,6 +59,7 @@ class MarketChartStudyPointOut(BaseModel):
 
 
 class MarketChartStudyFeatureOut(BaseModel):
+    calculation_anchor: datetime | None = Field(None, exclude_if=lambda value: value is None)
     study: MarketChartStudyId
     formula_version: str
     backend_version: str

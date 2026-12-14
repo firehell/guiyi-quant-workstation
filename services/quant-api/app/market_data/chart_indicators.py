@@ -12,6 +12,7 @@ from guiyi_quant.compute import REGISTRY, BarSeries, CompletedBar, FeaturePoint,
 from app.compute_runtime import ComputeRuntime, ComputeWindow
 from app.market_data.chart_patterns import pattern_display, pattern_frames
 from app.market_data.domain import (
+    BarFrequency,
     CanonicalBar,
     MarketSeriesPageResult,
     ResolvedContractSegment,
@@ -147,6 +148,24 @@ def _month(day: date) -> tuple[int, int]:
     return day.year, day.month
 
 
+def read_prefix_page(frequency, required, need_month_head, read, check):
+    limit = required
+    if need_month_head:
+        limit = 320 if frequency in (BarFrequency.D1, BarFrequency.W1) else 2000
+    while True:
+        try:
+            return read(limit)
+        except MarketDataError as exc:
+            if limit == 1 or exc.code not in {
+                "PRICE_UNAVAILABLE", "SOURCE_QUALITY_CLASSIFICATION_UNSUPPORTED",
+                "DATASET_OR_PARTITION_MISSING", "MAPPED_CONTRACT_DATASET_MISSING",
+            }:
+                raise
+            # Shrink over-read, never the required verified calculation prefix.
+            check()
+            limit = max(1, limit // 2)
+
+
 def load_chart_study_rows(
     request: SeriesPageQuery, page: MarketSeriesPageResult | None, *, first: datetime, last: datetime,
     read_previous: Callable[[datetime, int, bool], MarketSeriesPageResult] | None = None,
@@ -190,17 +209,29 @@ def load_chart_study_rows(
     return rows
 
 
-def calculation_blocks(rows: tuple[OwnedChartBar, ...]) -> tuple[ChartStudyBlock, ...]:
+def calculation_blocks(
+    rows: tuple[OwnedChartBar, ...], prefixes: dict[str, tuple[OwnedChartBar, ...]] | None = None,
+) -> tuple[ChartStudyBlock, ...]:
     blocks: list[ChartStudyBlock] = []
-    for (_, quality_ok), group in groupby(rows, key=lambda row: (row.owner_segment, row.quality_ok)):
+    previous_owner = None
+    for (owner, quality_ok), group in groupby(rows, key=lambda row: (row.owner_segment, row.quality_ok)):
         segment = tuple(group)
+        prefix = (prefixes or {}).get(owner, ()) if owner != previous_owner else ()
+        previous_owner = owner
         if not quality_ok:
             blocks.extend(ChartStudyBlock((row,), 0) for row in segment)
             continue
-        offset = 0
-        for _, group_in_month in groupby(segment, key=lambda row: _month(row.bar.trading_day)):
+        offset = len(prefix)
+        visible = segment
+        segment = prefix + visible
+        for _, group_in_month in groupby(visible, key=lambda row: _month(row.bar.trading_day)):
             month_length = len(tuple(group_in_month))
-            start = max(0, offset - WARM_PREFIX)
+            month_head = offset
+            if offset == len(prefix) and prefix:
+                month = _month(visible[0].bar.trading_day)
+                while month_head and _month(segment[month_head - 1].bar.trading_day) == month:
+                    month_head -= 1
+            start = max(0, month_head - WARM_PREFIX)
             blocks.append(ChartStudyBlock(segment[start:offset + month_length], offset - start))
             offset += month_length
     return tuple(blocks)
@@ -220,6 +251,7 @@ def project_chart_study_display(
     check_cancelled: Callable[[], float | None] | None = None,
     read_current: Callable[[], MarketSeriesPageResult] | None = None,
     rows: tuple[OwnedChartBar, ...] | None = None,
+    prefixes: dict[str, tuple[OwnedChartBar, ...]] | None = None,
     read_current_rows: Callable[[], tuple[OwnedChartBar, ...]] | None = None,
 ) -> MarketChartStudyDisplayOut:
     scope = chart_scope(request, last)
@@ -235,7 +267,7 @@ def project_chart_study_display(
     pattern_results = []
     calculated_uncached = False
     calculated_inputs: list[BarSeries] = []
-    for block in calculation_blocks(rows):
+    for block in calculation_blocks(rows, prefixes):
         if block.rows[-1].bar.bar_end < first:
             continue
         if check_cancelled is not None:

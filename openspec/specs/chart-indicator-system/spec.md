@@ -146,6 +146,13 @@ Each layer SHALL expose indicator ID, package/formula version, source identity, 
 
 The Web adapter SHALL evaluate each whitelisted chart study in a deterministic block based on the Market trading-day month, including the next trading-day assignment of a night session. Each block SHALL process all expected input through the target, seeded with exactly 256 preceding valid Bars or all contiguous preceding Bars back to a proven owner, explicit quality or verified coverage boundary if earlier. A page edge, ambiguous gap or read-budget limit MUST NOT act as a seed. This policy deliberately re-seeds at month boundaries and does not promise equality to a single calculation over unlimited history. The block policy, exact first input and source identity SHALL identify the calculation anchor. The policy applies only to generic Web display and preserves the Core formula, lookback and parameter contract. Reads and retained calculation state SHALL be bounded. If required endpoint, owner or quality evidence is missing, the affected result SHALL be unavailable. A verified segment with too few inputs for the registered lookback SHALL report WARMING.
 
+#### Scenario: A Free chart switches physical contracts
+
+- **WHEN** a Free actual-dominant chart requests EMA10, EMA21 or EMA60
+- **THEN** each new owner uses its own verified physical history for the month and preceding 256-Bar seed, including pre-ownership Bars as hidden inputs only
+- **AND** the source revision identifies this policy and hidden Canonical inputs. Other studies retain their own anchors, reported per feature when mixed
+- **AND** only rank-1 Bars are displayed. The cutoff includes verified completed Live points shared by all selected studies and excludes retained prices and previews.
+
 #### Scenario: Pagination extends the current chart
 
 - **WHEN** two visible windows contain the same Bar with the same calculation anchor, physical owner, source input and feature parameters

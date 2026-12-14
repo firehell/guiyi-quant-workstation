@@ -69,6 +69,16 @@ test('EMA request explicitly identifies omitted chart history and proves its bou
   assert.equal(request.query.last, history.at(-1)!.time)
 })
 
+test('mixed features retain their own anchor without changing the segment anchor', () => {
+  const { request, wire } = fixtures()
+  const segment = wire.segments[0]!
+  const anchor = '2026-11-18T07:00:00Z'
+  Object.assign(segment.features[0]!, { calculation_anchor: anchor })
+  const proof = projectMarketChartStudyDisplay(wire, request)!.segmentsByTime[bars[1]!.time]!
+  assert.equal(proof.featureAnchors?.ema_21, anchor)
+  assert.equal(proof.calculationAnchor, segment.calculation_anchor)
+})
+
 test('EMA projection retains server point states and rejects mismatched evidence', () => {
   const { request, wire } = fixtures()
   const result = projectMarketChartStudyDisplay(wire, request)
@@ -238,6 +248,13 @@ test('tail proof verifies completed Live ownership, revision and the prefix befo
   const payload = { ...wire, segments: [segment(completed)], tail_unavailable_reason: null }
   const result = projectMarketChartStudyTail(payload, demand)
   assert.equal(result.completed?.points.ema_21?.[completed.time]?.values?.value, 0)
+  const visible = [...request.bars, completed]
+  assert.equal(marketChartStudyCutoff(visible, ['ema_21'], history, result.completed), completed.time)
+  assert.equal(marketChartStudyCutoff(visible, ['ema_21', 'ema_60'], history, result.completed), null)
+  for (const marketSource of ['retained', undefined, 'canonical'] as const) {
+    assert.equal(marketChartStudyCutoff([...request.bars, { ...completed, marketSource }], ['ema_21'], history, result.completed),
+      request.bars.at(-1)!.time)
+  }
   const wrongSource = structuredClone(payload)
   wrongSource.segments[0]!.bars[0]!.source = 'retained'
   assert.throws(() => projectMarketChartStudyTail(wrongSource, demand), /MARKET_CHART_STUDY_BAR_MISMATCH/)
@@ -250,6 +267,7 @@ test('tail proof verifies completed Live ownership, revision and the prefix befo
   const beforeGap = projectMarketChartStudyTail(partial, withGap)
   assert.equal(beforeGap.completed?.points.ema_21?.[completed.time]?.status, 'READY')
   assert.equal(beforeGap.completed?.points.ema_21?.[afterGap.time], undefined)
+  assert.equal(marketChartStudyCutoff([...visible, afterGap], ['ema_21'], history, beforeGap.completed), completed.time)
   assert.equal(beforeGap.issue?.reason, 'MARKET_CHART_STUDY_LIVE_GAP')
   assert.throws(() => projectMarketChartStudyTail({ ...partial, segments: [segment(afterGap)] }, withGap), /MARKET_CHART_STUDY_BAR_MISMATCH/)
 })
