@@ -69,14 +69,15 @@ test('quote header names the comparison basis and limits status to quote availab
   assert.doesNotMatch(template, />\s*数据正常\s*</)
 })
 
-test('view navigation exposes ordinary candles and Newow indicators with a shared period toolbar', () => {
+test('view navigation exposes ordinary candles, HTDY and historical Newow with a shared period toolbar', () => {
   const { source, template } = parsedComponent('MarketDetailViewNav')
   assert.match(source, /自由看盘/)
-  assert.match(source, /牛哇指标/)
+  assert.match(source, /牛哇参考/)
   assert.match(source, /select:\s*\[identity:\s*MarketDetailIdentity\]/)
-  assert.match(template, /role="tablist" aria-label="看盘视图"/)
-  assert.match(template, /:disabled="!singleChart"/)
-  assert.doesNotMatch(source, /牛哇策略|双策略|火天大有|页面比较/)
+  assert.match(template, /role="tablist" aria-label="分析选项"/)
+  assert.match(template, /:disabled="minuteView \|\| !singleChart"/)
+  assert.match(source, /火天大有/)
+  assert.match(source, /牛哇策略/)
   const toolbar = parsedComponent('DetailChartToolbar')
   assert.match(toolbar.template, /role="group" aria-label="周期"/)
 })

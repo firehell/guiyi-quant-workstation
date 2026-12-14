@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
+from app.backtest_center import luyao_mechanical
 from guiyi_quant.newow.decision_adapter import (
     CompletedMarketPayload,
     Decision,
@@ -111,6 +112,8 @@ class NativeStrategy:
         return f"{self.strategy_id}_{product}_{frequency}_rqalpha_plus_dated_costs_trial_v1"
 
     def seed(self) -> DecisionState | MainRisePrefix:
+        if self.strategy_id == luyao_mechanical.STRATEGY_ID:
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         return seed_decision_state() if self.mode is not None else MainRisePrefix(seed_replay_state())
 
     def advance(
@@ -187,6 +190,8 @@ class NativeStrategy:
 
 _TREND = NEWOW_TREND_D1_PAGE_V2
 _STRATEGIES = {rule.strategy_id: rule for rule in (
+    NativeStrategy(luyao_mechanical.STRATEGY_ID, luyao_mechanical.FORMULA_VERSION, luyao_mechanical.PROFILE_ID,
+                   "luyao_fixed_bracket_v1", luyao_mechanical.WARMUP_BARS, frozenset({"30m"}), None),
     NativeStrategy("newow_trend", _TREND.trend_band_formula, _TREND.profile_id,
                    "newow_trend_completed_one_lot_v1", _TREND.ma120_period,
                    ALL_SIGNAL_FREQUENCIES, V2Strategy.TREND, incremental_supported=True),

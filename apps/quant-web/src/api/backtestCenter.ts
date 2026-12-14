@@ -135,6 +135,7 @@ export interface RunInterruption {
 
 export interface Run {
   run_id: string
+  result_digest?: string | null
   status: RunStatus
   config: RunConfig & EvidenceFields
   created_at: string
@@ -147,7 +148,7 @@ export interface Run {
   interruption?: RunInterruption | null
   qualification?: string | null
   summary?: Summary | null
-  snapshot?: (EvidenceFields & { physical_contracts?: string[]; contract_segments?: ContractSegment[] }) | null
+  snapshot?: (EvidenceFields & { rollover_policy?: string; physical_contracts?: string[]; contract_segments?: ContractSegment[] }) | null
   submission_identity?: { selection_proof?: SelectionProof } | null
 }
 
@@ -261,6 +262,7 @@ export interface ReplayMarker {
 }
 
 export interface NativeFill extends EvidenceFields {
+  trading_day?: string
   native_trade_id: string
   native_order_id?: string | null
   signal_id?: string | null
@@ -458,6 +460,7 @@ export const readEquity = (id: string, offset: number, limit: number, signal: Ab
   request.get<unknown, RunRows<Equity>>(`${runPath(id)}/equity`, { signal, params: { offset, limit } })
 
 export interface SettlementDay {
+  result_digest?: string
   run_id: string
   contract: string
   trading_day: string

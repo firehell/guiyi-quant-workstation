@@ -91,6 +91,9 @@ class ExperimentRequest(BaseModel):
 
     @model_validator(mode="after")
     def budget_and_order(self):
+        if any(c.strategy_id == "luyao_mechanical" for c in self.configs):
+            # Experiments do not carry the per-leg guided selection proof.
+            raise ValueError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if self.baseline_run_id is not None and (
             self.kind != "comparison" or self.axes not in (["parameters"], ["slippage"]) or len(self.configs) != 2
         ):

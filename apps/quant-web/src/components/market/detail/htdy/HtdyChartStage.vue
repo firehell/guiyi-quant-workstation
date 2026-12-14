@@ -31,7 +31,7 @@ const emit = defineEmits<{
 <template>
   <MarketKlineStage chart-profile="htdy"
     :subing-volume-tiers="true"
-    :show-derived-markers="false" :reference-callouts="referenceCallouts"
+    :show-derived-markers="true" :reference-callouts="referenceCallouts"
     :bars="bars" :mutation="mutation" :loading="loading" :error="error" :period="period" :series-kind="seriesKind"
     :visible-main-indicators="visibleMainIndicators" :range-detector-source-identity="rangeDetectorSourceIdentity"
     :range-detector-anchor-time="rangeDetectorAnchorTime" :identity-key="identityKey" :focus-bar-end="focusBarEnd"

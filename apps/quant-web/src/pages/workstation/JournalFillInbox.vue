@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { traceLabel } from '@/utils/simulationAttribution'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { readFillInbox, type CalendarSource, type FillInbox } from '@/api/tradeJournal'
@@ -10,6 +11,8 @@ const router = useRouter()
 const source = computed<CalendarSource>(() => route.query.fillSource === 'SIMNOW' ? 'SIMNOW' : 'SUBING_PAPER')
 const scope = computed(() => typeof route.query.fillScope === 'string' ? route.query.fillScope : '')
 const response = shallowRef<FillInbox>()
+const focus = computed(() => typeof route.query.fillId === 'string' ? route.query.fillId : '')
+const shown = computed(() => (response.value?.items ?? []).filter(row => !focus.value || row.native_id === focus.value))
 const loading = ref(false)
 const message = ref('')
 const retry = ref(0)
@@ -36,7 +39,7 @@ watch([() => props.day, source, scope, retry], async (_, __, cleanup) => {
   }
 }, { immediate: true })
 function selectSource(value: CalendarSource, account?: string) {
-  void router.push({ query: { ...route.query, fillSource: value === 'SIMNOW' ? value : undefined, fillScope: account } })
+  void router.push({ query: { ...route.query, fillSource: value === 'SIMNOW' ? value : undefined, fillScope: account, fillId: undefined } })
 }
 function archive(fill: FillInbox['items'][number]) {
   void router.push({ query: { ...route.query, archiveSource: source.value, archiveScope: response.value?.scope,
@@ -55,9 +58,17 @@ function archive(fill: FillInbox['items'][number]) {
     </div>
     <p v-if="loading" role="status">正在读取原生成交…</p>
     <p v-else-if="message">{{ message }} <button @click="retry++">刷新</button></p>
-    <article v-for="fill in response?.items" :key="fill.native_id">
+    <p v-if="focus">指定成交 {{ focus }} ·
+      <RouterLink :to="{ query: { ...route.query, fillId: undefined } }">查看当日全部成交</RouterLink>
+      <span v-if="!loading && !message && !shown.length">未找到该账户和交易日下的指定成交。</span>
+    </p>
+    <article v-for="fill in shown" :key="fill.native_id">
       <div><strong>{{ fill.contract }}</strong> · {{ fill.direction === 'LONG' ? '多' : '空' }} · {{ fill.quantity }} 手 · {{ fill.price ?? '价格未提供' }}
         <small>{{ formatBeijingInstant(fill.occurred_at) }} · {{ fill.action }}</small>
+        <small v-if="source === 'SIMNOW'">{{ traceLabel(fill.attribution) }} · {{ fill.native_id }}
+          <RouterLink :to="{ name: 'simulation-evidence', query: { source: 'simnow', account: response?.scope, fill: fill.native_id } }">核对柜台原件</RouterLink> ·
+          <RouterLink v-if="response?.scope" :to="{ name: 'research', query: { view: 'accounts', simnow: response.scope, day, contract: fill.contract } }">研究当日该合约成交</RouterLink>
+        </small>
       </div>
       <RouterLink v-if="fill.case_id" :to="{ name: 'trade-journal', params: { caseId: fill.case_id }, query: route.query }">查看归档案例</RouterLink>
       <button v-else @click="archive(fill)">建案例并归案</button>

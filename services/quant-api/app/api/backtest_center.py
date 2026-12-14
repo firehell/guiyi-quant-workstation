@@ -201,7 +201,7 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
             require_backtest_product(body.config.product)
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
-            if body.config.product in {"ic", "im"}:
+            if body.config.product in {"ic", "im"} or body.config.strategy_id == "luyao_mechanical":
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
@@ -481,6 +481,24 @@ def fills(run_id: Key, store: Annotated[RunStore, Depends(get_fill_store)],
         raise _error(exc) from None
     except sqlite3.Error:
         raise HTTPException(503, detail={"code": "BACKTEST_STORE_UNAVAILABLE"}) from None
+
+
+@router.get("/runs/{run_id}/luyao-space-review")
+def luyao_space_review(run_id: Key, store: Store):
+    from app.backtest_center.luyao_space_review import read_review
+    try:
+        return read_review(store, run_id)
+    except BacktestError as exc:
+        raise _error(exc) from None
+
+
+@router.post("/runs/{run_id}/luyao-space-review", dependencies=Writes)
+def create_luyao_space_review(run_id: Key, store: Store):
+    from app.backtest_center.luyao_space_review import run_review
+    try:
+        return run_review(store, run_id)
+    except BacktestError as exc:
+        raise _error(exc) from None
 
 
 @router.get("/runs/{run_id}/{kind}")

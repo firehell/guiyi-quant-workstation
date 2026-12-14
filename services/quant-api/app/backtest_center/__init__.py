@@ -1,3 +1,3 @@
 """Isolated, local historical research."""
 
-BACKTEST_CENTER_VERSION = "0.1.16"
+BACKTEST_CENTER_VERSION = "0.1.21"

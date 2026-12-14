@@ -46,7 +46,7 @@ def main(scratch: Path, bundle: Path) -> None:
             sleep(0.05)
 
     def verify_code():
-        if (code_digest() != request["identity"]["code_sha256"]
+        if (code_digest(request["config"]["strategy_id"]) != request["identity"]["code_sha256"]
                 or rollover_code_digest() != request["rollover"]["code_sha256"]):
             raise BacktestError("BACKTEST_ENGINE_CODE_IDENTITY_MISMATCH")
 

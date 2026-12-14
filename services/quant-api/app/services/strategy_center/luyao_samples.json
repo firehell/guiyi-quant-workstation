@@ -1,0 +1,244 @@
+[
+  {
+    "strategy": "luyao_price_action",
+    "formula_version": "luyao_confirmed_structure_v1",
+    "profile_id": "luyao_30m_course_right_side_v1",
+    "pattern_version": "guiyi_classic_patterns_v1",
+    "source": "MarketDataService, RQData historical Canonical, MainContractMap rank=1",
+    "clock_policy": "historical bar_end models availability, not feed arrival; decision strictly after available_at",
+    "since": "2026-11-02",
+    "through": "2026-11-30",
+    "segments": [
+      {
+        "source": {
+          "product": "ap",
+          "physical_contract": "AP2701",
+          "segment_id": "AP2701:2026-09-03",
+          "frequency": "30m",
+          "source_revision": "548ffce64f8bcd61556711d3aebea117bd79bb83d2ace7af5319d57d259e6d61"
+        },
+        "first_bar_end": "2026-09-03T01:30:00+00:00",
+        "last_bar_end": "2026-11-30T07:00:00+00:00",
+        "bars": 456,
+        "sample_bars": 168,
+        "sample_low": "5543.000000000000000000",
+        "sample_high": "6328.000000000000000000",
+        "final_close": "6139.000000000000000000",
+        "counts_by_pattern": {
+          "double_bottom": 2
+        },
+        "counts_by_trigger": {
+          "BREAKOUT": 1,
+          "RETEST": 1
+        },
+        "setups": [
+          {
+            "kind": "double_bottom",
+            "trigger": "BREAKOUT",
+            "side": "LONG",
+            "pattern_id": "b903ad1541241e02dda6bae0c8b1c380395f9ffb5cd3ebd7b97662fc1e8d2719",
+            "bar_end": "2026-11-12T02:00:00+00:00",
+            "confirmed_at": "2026-11-12T02:00:00+00:00",
+            "available_at": "2026-11-12T02:00:00+00:00",
+            "input_prefix_digest": "0800d839f01330fe53f699cbb2129dea20d98476b69a370d0b01e38bd70e3b79",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "6000.0",
+            "boundary_price": "5975.0",
+            "trading_day": "2026-11-12",
+            "open_interest": "143979.000000000000000000"
+          },
+          {
+            "kind": "double_bottom",
+            "trigger": "RETEST",
+            "side": "LONG",
+            "pattern_id": "b903ad1541241e02dda6bae0c8b1c380395f9ffb5cd3ebd7b97662fc1e8d2719",
+            "bar_end": "2026-11-12T02:15:00+00:00",
+            "confirmed_at": "2026-11-12T02:15:00+00:00",
+            "available_at": "2026-11-12T02:15:00+00:00",
+            "input_prefix_digest": "3b24bae1a848b3875aa27142367d417ddb2f2a66217f6ff04943925eed9a5192",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "6010.0",
+            "boundary_price": "5975.0",
+            "trading_day": "2026-11-12",
+            "open_interest": "143660.000000000000000000"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "strategy": "luyao_price_action",
+    "formula_version": "luyao_confirmed_structure_v1",
+    "profile_id": "luyao_30m_course_right_side_v1",
+    "pattern_version": "guiyi_classic_patterns_v1",
+    "source": "MarketDataService, RQData historical Canonical, MainContractMap rank=1",
+    "clock_policy": "historical bar_end models availability, not feed arrival; decision strictly after available_at",
+    "since": "2026-11-02",
+    "through": "2026-11-30",
+    "segments": [
+      {
+        "source": {
+          "product": "sa",
+          "physical_contract": "SA2701",
+          "segment_id": "SA2701:2026-08-19",
+          "frequency": "30m",
+          "source_revision": "fadecc1cf684f5707619dc039c37fcf65fa7d19c671ab927e38a4fd2a06bbd13"
+        },
+        "first_bar_end": "2026-08-18T13:30:00+00:00",
+        "last_bar_end": "2026-11-30T07:00:00+00:00",
+        "bars": 808,
+        "sample_bars": 252,
+        "sample_low": "935.000000000000000000",
+        "sample_high": "1004.000000000000000000",
+        "final_close": "980.000000000000000000",
+        "counts_by_pattern": {
+          "double_top": 2,
+          "rectangle": 3
+        },
+        "counts_by_trigger": {
+          "BREAKOUT": 4,
+          "RETEST": 1
+        },
+        "setups": [
+          {
+            "kind": "double_top",
+            "trigger": "BREAKOUT",
+            "side": "SHORT",
+            "pattern_id": "004c1160d75a62a030b7ff81d0f93abbfe5f7b80dfbf39c1ccdcaed971019896",
+            "bar_end": "2026-11-06T06:30:00+00:00",
+            "confirmed_at": "2026-11-06T06:30:00+00:00",
+            "available_at": "2026-11-06T06:30:00+00:00",
+            "input_prefix_digest": "ffd22064ebf246a733e926f88ca62e3f279d274c0832b28a57891c08ceb8e16d",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "963.0",
+            "boundary_price": "965.0",
+            "trading_day": "2026-11-06",
+            "open_interest": "1222332.000000000000000000"
+          },
+          {
+            "kind": "double_top",
+            "trigger": "RETEST",
+            "side": "SHORT",
+            "pattern_id": "004c1160d75a62a030b7ff81d0f93abbfe5f7b80dfbf39c1ccdcaed971019896",
+            "bar_end": "2026-11-06T07:00:00+00:00",
+            "confirmed_at": "2026-11-06T07:00:00+00:00",
+            "available_at": "2026-11-06T07:00:00+00:00",
+            "input_prefix_digest": "9283754448aa02a453906cd6611324d2dee99be7536c0e7ba2f35e54e2ba7f1f",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "961.0",
+            "boundary_price": "965.0",
+            "trading_day": "2026-11-06",
+            "open_interest": "1209679.000000000000000000"
+          },
+          {
+            "kind": "rectangle",
+            "trigger": "BREAKOUT",
+            "side": "LONG",
+            "pattern_id": "894a4db12f51f269951b6090425a53e466d3e9e6bd64b75b414f508e8d1f7208",
+            "bar_end": "2026-11-06T14:30:00+00:00",
+            "confirmed_at": "2026-11-06T14:30:00+00:00",
+            "available_at": "2026-11-06T14:30:00+00:00",
+            "input_prefix_digest": "10707fdb07f71c4bfb5f6fc8abb96ad4858caf3e89138263aa1103c08d00e3dc",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "996.0",
+            "boundary_price": "993.0",
+            "trading_day": "2026-11-09",
+            "open_interest": "1189010.000000000000000000"
+          },
+          {
+            "kind": "rectangle",
+            "trigger": "BREAKOUT",
+            "side": "LONG",
+            "pattern_id": "d665eb1ade29c28d23fcba51da0e34c0186556ff0b01d01fc946d5d0b8cc544d",
+            "bar_end": "2026-11-06T14:30:00+00:00",
+            "confirmed_at": "2026-11-06T14:30:00+00:00",
+            "available_at": "2026-11-06T14:30:00+00:00",
+            "input_prefix_digest": "10707fdb07f71c4bfb5f6fc8abb96ad4858caf3e89138263aa1103c08d00e3dc",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "996.0",
+            "boundary_price": "995.0",
+            "trading_day": "2026-11-09",
+            "open_interest": "1189010.000000000000000000"
+          },
+          {
+            "kind": "rectangle",
+            "trigger": "BREAKOUT",
+            "side": "LONG",
+            "pattern_id": "04573500831808e9786183d0b977add4110248a9e882a711d7bbddb545461559",
+            "bar_end": "2026-11-12T14:30:00+00:00",
+            "confirmed_at": "2026-11-12T14:30:00+00:00",
+            "available_at": "2026-11-12T14:30:00+00:00",
+            "input_prefix_digest": "d9a8473065954f89ad64bc2e7180a70ae36f885ac297e3a144343cbd46e563f6",
+            "pattern_parameters_hash": "42fe00cfba5d38d0",
+            "reference_price": "997.0",
+            "boundary_price": "995.0",
+            "trading_day": "2026-11-13",
+            "open_interest": "1175472.000000000000000000"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "strategy": "luyao_price_action",
+    "formula_version": "luyao_confirmed_structure_v1",
+    "profile_id": "luyao_30m_course_right_side_v1",
+    "pattern_version": "guiyi_classic_patterns_v1",
+    "source": "MarketDataService, RQData historical Canonical, MainContractMap rank=1",
+    "clock_policy": "historical bar_end models availability, not feed arrival; decision strictly after available_at",
+    "since": "2025-12-04",
+    "through": "2025-12-05",
+    "segments": [
+      {
+        "source": {
+          "product": "ap",
+          "physical_contract": "AP2605",
+          "segment_id": "AP2605:2025-12-03",
+          "frequency": "30m",
+          "source_revision": "e46bc7d1932f9fd326ad9833282f0ffbb27e4869a807b72ef0866a35ce1030bd"
+        },
+        "first_bar_end": "2025-12-03T01:30:00+00:00",
+        "last_bar_end": "2025-12-05T07:00:00+00:00",
+        "bars": 24,
+        "sample_bars": 16,
+        "sample_low": "9472.000000000000000000",
+        "sample_high": "9715.000000000000000000",
+        "final_close": "9639.000000000000000000",
+        "counts_by_pattern": {},
+        "counts_by_trigger": {},
+        "setups": []
+      }
+    ]
+  },
+  {
+    "strategy": "luyao_price_action",
+    "formula_version": "luyao_confirmed_structure_v1",
+    "profile_id": "luyao_30m_course_right_side_v1",
+    "pattern_version": "guiyi_classic_patterns_v1",
+    "source": "MarketDataService, RQData historical Canonical, MainContractMap rank=1",
+    "clock_policy": "historical bar_end models availability, not feed arrival; decision strictly after available_at",
+    "since": "2025-12-04",
+    "through": "2025-12-05",
+    "segments": [
+      {
+        "source": {
+          "product": "fu",
+          "physical_contract": "FU2601",
+          "segment_id": "FU2601:2025-09-02",
+          "frequency": "30m",
+          "source_revision": "6bfcece762824d052fd80d577e53643034910812ceb8e31ef38776f8e5510c32"
+        },
+        "first_bar_end": "2025-09-01T13:30:00+00:00",
+        "last_bar_end": "2025-12-05T07:00:00+00:00",
+        "bars": 752,
+        "sample_bars": 24,
+        "sample_low": "2422.000000000000000000",
+        "sample_high": "2478.000000000000000000",
+        "final_close": "2455.000000000000000000",
+        "counts_by_pattern": {},
+        "counts_by_trigger": {},
+        "setups": []
+      }
+    ]
+  }
+]

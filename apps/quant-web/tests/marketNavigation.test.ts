@@ -21,14 +21,14 @@ test('home and detail share one global market navigation and one product selecto
   assert.doesNotMatch(homeHeader, /market-home-view-products/)
 })
 
-test('detail keeps a shared toolbar and removes strategy and Reference controls', () => {
+test('detail groups the Newow options behind the reference view', () => {
   const source = read('../src/components/market/detail/MarketDetailViewNav.vue')
   const page = read('../src/pages/market/MarketDetailPage.vue')
-  assert.match(source, /aria-label="看盘视图"/)
-  assert.match(source, /牛哇指标/)
-  assert.doesNotMatch(source, /牛哇参考|牛哇策略|页面比较/)
+  assert.match(source, /aria-label="分析选项"/)
+  assert.match(source, />牛哇参考<\/button>/)
+  for (const label of ['趋势', '震荡', '双策略', '主升浪']) assert.match(source, new RegExp(`label: '${label}'`))
   assert.match(page, /<ContractStrip/)
-  assert.equal((page.match(/<DetailChartToolbar/g) ?? []).length, 1)
+  assert.equal((source.match(/<DetailChartToolbar/g) ?? []).length, 1)
   const toolbar = read('../src/components/market/detail/DetailChartToolbar.vue')
   assert.equal((toolbar.match(/aria-label="周期"/g) ?? []).length, 1)
 })

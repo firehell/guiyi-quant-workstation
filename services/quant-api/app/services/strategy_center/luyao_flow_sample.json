@@ -1,0 +1,41 @@
+{
+  "profile_id": "luyao_intraday_reversal_proxy_v1",
+  "source": "MarketDataService · RQData 历史物理合约 1m",
+  "physical_contract": "AP2605",
+  "frequency": "1m",
+  "since": "2025-12-04",
+  "through": "2025-12-05",
+  "source_revision": "be824abc1cba58864fc327f8a898cb565654d23c343b69eb810857423199d1a3",
+  "bars": 450,
+  "observed_sessions": 6,
+  "count": 2,
+  "counts_by_side": {
+    "LONG": 1,
+    "SHORT": 1
+  },
+  "clock_policy": "historical bar_end models availability; decisions strictly later",
+  "examples": [
+    {
+      "contract": "AP2605",
+      "session": "2025-12-05T05:30:00+00:00",
+      "bar_end": "2025-12-05T06:03:00+00:00",
+      "available_at": "2025-12-05T06:03:00+00:00",
+      "side": "LONG",
+      "close": "9596.000000000000000000",
+      "volume": "157.000000000000000000",
+      "open_interest_change": "-39.000000000000000000",
+      "profile_id": "luyao_intraday_reversal_proxy_v1"
+    },
+    {
+      "contract": "AP2605",
+      "session": "2025-12-05T05:30:00+00:00",
+      "bar_end": "2025-12-05T06:31:00+00:00",
+      "available_at": "2025-12-05T06:31:00+00:00",
+      "side": "SHORT",
+      "close": "9606.000000000000000000",
+      "volume": "297.000000000000000000",
+      "open_interest_change": "-106.000000000000000000",
+      "profile_id": "luyao_intraday_reversal_proxy_v1"
+    }
+  ]
+}

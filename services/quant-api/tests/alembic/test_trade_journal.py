@@ -120,7 +120,7 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
                "direction": "LONG", "entry": "等待回抽到区间上沿"}
     key = uuid4()
     saved = put(client, f"/plans/{plan}", initial, key)
-    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.2"
+    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.4"
     id = create(client, plan_id=plan, plan_version=1)
     revision = initial | {"expected_version": 1, "entry": "次日版本"}
     assert put(client, f"/plans/{plan}", revision).json()["version"] == 2
@@ -190,6 +190,14 @@ def test_concurrent_claim_correction_and_source_failure(client, monkeypatch):
     assert link(client, winner, "same", scope="different").json()["detail"]["code"] == "JOURNAL_FILL_ACCOUNT_CONFLICT"
     assert link(client, winner, "same", source="SUBING_PAPER").status_code == 409
     assert link(client, winner, "same", source="RQALPHA_BACKTEST").status_code == 200
+    params = dict(run_id="demo", trade_id="same", contract="RB2701", trading_day=DAY)
+    linked = client.get(BASE + "/comparisons", params=params)
+    assert linked.status_code == 200 and [item["id"] for item in linked.json()["items"]] == [winner]
+    for other in ({"run_id": "different"}, {"trade_id": "shared"}, {"contract": "JM2701"}, {"trading_day": "2026-12-01"}):
+        assert client.get(BASE + "/comparisons", params=params | other).json()["items"] == []
+    comparison = next(row for row in case(client, winner)["timeline"] if row["kind"] == "COMPARISON")
+    assert put(client, f"/cases/{winner}/events/{comparison['id']}/removal", {"reason": "撤销对照"}).status_code == 200
+    assert client.get(BASE + "/comparisons", params=params).json()["items"] == []
     assert put(client, f"/cases/{winner}/events/{fill['id']}/removal", {"reason": "误关联"}).status_code == 200
     assert case(client, winner)["timeline"][0]["removal_reason"] == "误关联"
     assert link(client, next_case, "shared").status_code == 200

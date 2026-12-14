@@ -11,7 +11,41 @@ interface Deployment {
   instruments: string[]
 }
 
+export interface Attribution {
+  strategy: string
+  strategy_version: string
+  profile: string
+  run_id: string
+  risk_policy_version: string
+  trigger: 'STRATEGY' | 'RISK'
+  reasons: string[]
+  order_id: string
+  opening_order: string | null
+  decision_id: string
+  signal_id: string
+  signal_known_at: string
+  input_hash?: string
+  risk_observed_at?: string
+  claimed_at: string
+}
+
+interface PilotState {
+  strategies: string[]
+  status: string
+  observed_at: string
+  contract: string
+  risk_policy_version: string
+  current: boolean
+  owner?: string
+  opening_order?: string
+  side?: string
+  quantity: number
+  day_locked: boolean
+  rejection?: { strategy: string; reasons: string[]; observed_at: string }
+}
+
 interface CabinetInstrument {
+  attribution?: Attribution
   id: string
   exchange: string
   contract: string
@@ -59,7 +93,7 @@ export interface SimulationWorkspace {
   source: 'SIMNOW_CTP'
   status: 'AVAILABLE' | 'NOT_CONFIGURED'
   selected: string | null
-  accounts: Array<{ alias: string; deployment: Deployment | null; status: string; status_at: string; observed_at?: string | null
+  accounts: Array<{ alias: string; pilot?: PilotState; deployment: Deployment | null; status: string; status_at: string; observed_at?: string | null
     last_readback_failure?: { generation: number; failed_at: string; missing_sections: string[]; reason: string } | null }>
   readback: {
     observed_at: string

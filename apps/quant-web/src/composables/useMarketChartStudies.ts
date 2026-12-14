@@ -59,6 +59,7 @@ export function useMarketChartStudies(
       if (!isCurrent()) return
       const display = projectMarketChartStudyDisplay(payload, current)
       history.value = display ? { demand: current, display } : null
+      if (!display) canonicalIssue.value = { status: 'missing_input', reason: 'MARKET_CHART_STUDY_WINDOW_UNAVAILABLE' }
     } catch (error) {
       if (isCurrent()) {
         canonicalIssue.value = marketChartStudyIssue(error)
@@ -151,6 +152,17 @@ export function useMarketChartStudies(
     clearTimeout(timer)
   })
 
+  function retry() {
+    if (canonicalIssue.value && demand.value && !baseLoading.value) {
+      recoveredBase = null
+      baseRefresh.value++
+    } else if (tailIssue.value && wanted.value) {
+      tailIssue.value = null
+      sentKey = null
+      readLatest()
+    }
+  }
+
   const historyUnavailable = computed(() => demand.value?.query.series_kind === 'continuous' || (canonical.value === null && canonicalIssue.value !== null))
-  return { demand, canonical, canonicalIssue, historyUnavailable, completed, tailIssue }
+  return { demand, canonical, canonicalIssue, historyUnavailable, baseLoading, completed, tailIssue, retry }
 }

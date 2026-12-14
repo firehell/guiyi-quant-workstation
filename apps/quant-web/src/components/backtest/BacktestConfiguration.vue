@@ -2,7 +2,7 @@
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { diagnosticCode, readEligibility, readTemplates, saveTemplate, submitRun, type Eligibility, type RunConfig, type Template } from '@/api/backtestCenter'
-import { diagnosticLabel, safeLocalLink, statusLabel } from './backtestDisplay'
+import { previewOnly, diagnosticLabel, safeLocalLink, statusLabel } from './backtestDisplay'
 import { pendingRunRequest } from './backtestSubmission'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
@@ -123,6 +123,7 @@ function effectiveConfiguration(): RunConfig | undefined {
 }
 
 async function save() {
+  if (previewOnly) return
   const config = effectiveConfiguration()
   if (!config || !templateName.value.trim()) {
     if (config) error.value = '请填写模板名称。'
@@ -144,6 +145,7 @@ async function save() {
 }
 
 async function submit() {
+  if (previewOnly) return
   if (!permitted.value || submitting.value) return
   const config = effectiveConfiguration()
   if (!config) return
@@ -201,9 +203,9 @@ async function submit() {
           <p v-if="error" class="bt-alert" role="alert">{{ diagnosticLabel(error) }}</p>
           <p v-if="message" class="bt-note" role="status">{{ message }}</p>
           <div class="bt-actions">
-            <button class="bt-button bt-primary" type="submit" :disabled="submitting || !permitted">{{ submitting ? '正在提交' : '提交回测' }}</button>
+            <button class="bt-button bt-primary" type="submit" :disabled="previewOnly || submitting || !permitted">{{ submitting ? '正在提交' : '提交回测' }}</button>
             <label>模板名称 <input v-model="templateName" maxlength="80" /></label>
-            <button class="bt-button" type="button" :disabled="saving" @click="save">{{ activeTemplate ? '更新模板' : '保存模板' }}</button>
+            <button class="bt-button" type="button" :disabled="previewOnly || saving" @click="save">{{ activeTemplate ? '更新模板' : '保存模板' }}</button>
           </div>
         </div>
       </form>
@@ -214,12 +216,14 @@ async function submit() {
       <p v-else-if="loading" class="bt-note">正在读取策略目录与组合资格</p>
       <div v-else class="bt-table-scroll">
         <table class="bt-table" aria-labelledby="eligibility-heading">
-          <thead><tr><th>策略</th><th>资格与原因</th><th>已声明组合</th></tr></thead>
+          <thead><tr><th>策略</th><th>资格与原因</th><th>配置示例或限定组合</th></tr></thead>
           <tbody><tr v-for="item in items" :key="[item.strategy_id, item.product, item.signal_frequency, item.profile_id].join('/')">
-            <th scope="row">{{ item.label }}</th>
+            <th scope="row"><RouterLink :to="{ name: 'strategies', params: { strategyId: item.strategy_id } }">{{ item.label }}</RouterLink></th>
             <td>
               <span class="bt-status" :data-status="item.status">{{ statusLabel(item.status) }}</span>
               <p>{{ diagnosticLabel(item.reason) }}</p>
+              <RouterLink v-if="item.strategy_id.startsWith('newow_') || item.strategy_id === 'luyao_mechanical'"
+                :to="{ name: 'backtests', query: { view: 'new', strategy: item.strategy_id, product: item.product, frequency: item.signal_frequency } }">选择品种与日期</RouterLink>
               <template v-for="(link, label) in item.links" :key="label">
                 <RouterLink v-if="safeLocalLink(link)" :to="link">{{ linkLabels[label] ?? label }}</RouterLink>
               </template>

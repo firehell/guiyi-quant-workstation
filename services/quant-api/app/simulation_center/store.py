@@ -204,6 +204,47 @@ def check_order_prefix(previous: dict, current: dict):
             raise ReadbackError("RETAINED_ORDER_REGRESSION")
 
 
+def _has_pilot(conn):
+    return conn.execute(
+        "SELECT to_regclass('guiyi_simulation.pilot_evidence') IS NOT NULL AS present"
+    ).fetchone()["present"]
+
+
+def _annotate(conn, alias, kind, records):
+    if not records:
+        return
+    traces = conn.execute(
+        """SELECT identity, facts FROM guiyi_simulation.pilot_evidence
+           WHERE alias=%s AND kind=%s AND identity=ANY(%s)""",
+        (alias, kind, [row["id"] for row in records]),
+    ).fetchall()
+    by_id = {row["identity"]: row["facts"] for row in traces}
+    for row in records:
+        trace = by_id.get(row["id"])
+        if (trace and trace["contract"] == row["contract"]
+                and trace["order_id"] == (row["id"] if kind == "order" else row["order_id"])):
+            row["attribution"] = trace
+
+
+def _shared_accounts(conn, accounts, now):
+    states = conn.execute(
+        """SELECT DISTINCT ON (alias) alias, facts, observed_at
+           FROM guiyi_simulation.pilot_evidence WHERE kind='checkpoint'
+           ORDER BY alias, observed_at DESC"""
+    ).fetchall()
+    by_alias = {row["alias"]: row for row in states}
+    for account in accounts:
+        state = by_alias.get(account["alias"])
+        if not state or account["deployment"]:
+            continue
+        status = account["status"]
+        current = state["observed_at"] == account["observed_at"]
+        if status == "OBSERVING":
+            status = "RUNNING" if current and timedelta(0) <= now - state["observed_at"] <= MAX_READ_AGE else (
+                "STALE" if current else "OBSERVING")
+        account["pilot"] = {**state["facts"], "status": status, "current": current}
+
+
 def _accounts(conn, now):
     diagnostic = conn.execute("""SELECT EXISTS (
         SELECT 1 FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
@@ -227,7 +268,11 @@ def read_workstation(dsn: str, alias: str | None, before: str | None, *,
                      now: datetime | None = None, days: int | None = None):
     with connect(dsn) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        accounts = _accounts(conn, now or datetime.now(UTC))
+        now = now or datetime.now(UTC)
+        accounts = _accounts(conn, now)
+        pilot = _has_pilot(conn)
+        if pilot:
+            _shared_accounts(conn, accounts, now)
         if alias is not None and not any(account["alias"] == alias for account in accounts):
             raise LookupError("SIMULATION_ACCOUNT_NOT_FOUND")
         selected = alias if alias is not None else (accounts[0]["alias"] if accounts else None)
@@ -275,6 +320,10 @@ def read_workstation(dsn: str, alias: str | None, before: str | None, *,
                        (SELECT occurred_at, native_id FROM guiyi_simulation.fills WHERE alias = %s AND native_id = %s)
                    ORDER BY occurred_at DESC, native_id DESC LIMIT 101""", (selected, selected, before)).fetchall()
         result["fills"] = [row["facts"] for row in fills[:100]]
+        if pilot:
+            _annotate(conn, selected, "fill", result["fills"])
+            if result["readback"]:
+                _annotate(conn, selected, "order", result["readback"]["orders"])
         result["next_fill"] = fills[99]["native_id"] if len(fills) > 100 else None
         return result
 
@@ -298,7 +347,10 @@ def read_committed_fills(dsn: str, trading_day: str, alias: str | None, native_i
                 AND (%s::text IS NULL OR native_id=%s)
             ORDER BY occurred_at, native_id LIMIT 201
         """, (alias, trading_day + ":", trading_day + ";", native_id, native_id)).fetchall()
-        return accounts, sampled is not None, [fill["facts"] for fill in fills]
+        records = [fill["facts"] for fill in fills]
+        if _has_pilot(conn):
+            _annotate(conn, alias, "fill", records)
+        return accounts, sampled is not None, records
 
 
 def read_execution_days(dsn: str, start: str, end: str, alias: str | None):
@@ -317,4 +369,6 @@ def read_execution_days(dsn: str, start: str, end: str, alias: str | None):
         """, (alias, start + ":", end + ";")):
             if row["day"] in days:
                 days[row["day"]].append(row["facts"])
+        if start == end and start in days and _has_pilot(conn):
+            _annotate(conn, alias, "fill", days[start])
         return accounts, days

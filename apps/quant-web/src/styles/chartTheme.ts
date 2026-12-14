@@ -1,5 +1,7 @@
 /** Lightweight Charts / ECharts 共用的 K 线配色主题 */
 export interface ChartTheme {
+  lastPrice: string
+  fontFamily: string
   background: string
   grid: string
   axis: string
@@ -29,6 +31,8 @@ export interface ChartTheme {
 
 /** SSR 或无 CSS 变量时的默认配色（与亮色 tokens.css 对齐） */
 const FALLBACK: ChartTheme = {
+  lastPrice: '#5e738d',
+  fontFamily: "'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
   background: '#FFFFFF',
   grid: '#EDF1F7',
   axis: '#98A2B3',
@@ -65,6 +69,8 @@ export function resolveChartTheme(root: Element = document.documentElement): Cha
   if (typeof window === 'undefined') return FALLBACK
   const style = window.getComputedStyle(root)
   return {
+    lastPrice: cssValue(style, '--gy-chart-last-price', FALLBACK.lastPrice),
+    fontFamily: cssValue(style, '--gy-font-sans', FALLBACK.fontFamily),
     background: cssValue(style, '--gy-chart-bg', FALLBACK.background),
     grid: cssValue(style, '--gy-chart-grid', FALLBACK.grid),
     axis: cssValue(style, '--gy-chart-axis', FALLBACK.axis),

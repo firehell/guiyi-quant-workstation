@@ -61,8 +61,10 @@ test('legacy reference endpoints are retired while the chart keeps its backtest 
   assert.deepEqual(result, { kind: 'valid', identity: { view: 'newow', symbol: 'rb', strategy: 'trend', newowMode: 'dual', seriesKind: 'actual_dominant', frequency: '1d' } })
   const dated = activeMarketDetailRoute({ view: 'newow', symbol: 'rb', frequency: '1m', newow_source: 'canonical-recompute',
     trading_day: '2026-11-06', contract: 'RB2701', series_kind: 'contract' })
-  assert.equal(dated.kind, 'valid')
-  if (dated.kind === 'valid') assert.deepEqual(activeMarketDetailRoute(serializeActiveMarketDetailIdentity(dated.identity)), dated)
+  assert.equal(dated.kind, 'invalid')
+  const valid = activeMarketDetailRoute({ view: 'newow', symbol: 'rb', frequency: '1d', newow_source: 'canonical-recompute', trading_day: '2026-11-06' })
+  assert.equal(valid.kind, 'valid')
+  if (valid.kind === 'valid') assert.deepEqual(activeMarketDetailRoute(serializeActiveMarketDetailIdentity(valid.identity)), valid)
 })
 
 test('roundtrips a completed Newow focus through the unified route', () => {

@@ -461,7 +461,7 @@ test('extends an eligible Run and keeps the same request key after a lost acknow
   await expect(page.getByRole('link', { name: '来源 Run ' + sourceId })).toBeVisible()
   await expect(scope.getByText(config.end, { exact: true })).toBeVisible()
   await expect(scope.getByText(/2026-02-04.*2026-02-05.*2026-02-06/)).toBeVisible()
-  await expect(scope.getByText('721 分钟', { exact: true })).toBeVisible()
+  await expect(scope.getByText('721 合约分钟', { exact: true })).toBeVisible()
   expect(accepted).toHaveLength(2)
   expect(accepted[0].end).toBe(newEnd)
   expect(accepted[0]).toEqual(accepted[1])
@@ -505,6 +505,12 @@ test('shows the old-contract mark only for a failed rollover Run', async ({ page
   await expect(mark).toHaveCount(0)
 })
 
+async function provideGuidedChoices(page) {
+  await page.route('**/api/v1/backtests/eligibility', route => route.fulfill({ json: { items: [], guided: [
+    { product: 'fu', product_label: '燃料油', strategy_id: 'newow_trend', strategy_label: '趋势', frequencies: ['5m'] },
+  ] } }))
+}
+
 test('new backtest shows missing rank1 days and submits verified rollover with the same five fields', async ({ page }, testInfo) => {
   let blocked = true
   let revision = 'a'
@@ -540,6 +546,7 @@ test('new backtest shows missing rank1 days and submits verified rollover with t
     return route.fulfill({ json: { items: [], total: 0, counts: {} } })
   })
 
+  await provideGuidedChoices(page)
   await page.goto('/backtests?view=new')
   const form = page.getByRole('group', { name: '回测范围' })
   const fields = form.locator('input, select')
@@ -599,6 +606,7 @@ test('keeps the same request key when a rejected proof must be replaced', async 
     if (pathname.endsWith('/confirmed-run/events')) return route.fulfill({ json: { run_id: 'confirmed-run', items: [] } })
     return route.fulfill({ json: { items: [] } })
   })
+  await provideGuidedChoices(page)
   await page.goto('/backtests?view=new')
   await page.getByLabel('开始日期').fill('2026-02-02')
   await page.getByLabel('结束日期').fill('2026-02-02')
@@ -628,6 +636,7 @@ test('can return to a blank new backtest while loading a source Run', async ({ p
     return route.fulfill({ json: { items: [] } })
   })
   try {
+    await provideGuidedChoices(page)
     await page.goto('/backtests?view=new&source_run=source')
     await expect(page.getByRole('button', { name: '读取回测' })).toBeDisabled()
     await page.getByRole('link', { name: '新建回测', exact: true }).click()

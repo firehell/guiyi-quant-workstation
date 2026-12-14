@@ -26,11 +26,12 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.5"
+    assert result["version"] == "0.1.7"
     assert [row["strategy_id"] for row in result["items"]] == [
-        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche",
+        "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
+        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE", "ACTIVE", "RESEARCH"]
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"] * 3
     assert client.get(f"{PREFIX}/not-active").status_code == 404
     assert client.post(f"{PREFIX}/newow_trend").status_code == 405
 
@@ -75,13 +76,13 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         return projection("verified source", "AVAILABLE")
 
     monkeypatch.setattr(htdy, "runtime", stall)
-    monkeypatch.setattr(api, "_retired_reference", read_other)
+    monkeypatch.setattr(api.newow.Newow, "runtime", staticmethod(read_other))
     monkeypatch.setattr(subing, "runtime", read_other)
     with ThreadPoolExecutor(max_workers=1) as executor:
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 3
+            assert len(client.get(PREFIX).json()["items"]) == 9
             assert "60m" in client.get(f"{PREFIX}/htdy_60m").json()["capability"]
             value = first.result(timeout=2).json()["domains"]
             assert value["htdy"]["diagnostic"] == "SOURCE_TIMEOUT"

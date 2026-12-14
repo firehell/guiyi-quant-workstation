@@ -7,12 +7,19 @@ import { detailChartTime, type DetailChartSession, type ManualChartLevel } from 
 import { freeChartStudyPeriod, isFreeChartStudy } from './marketChartStudies.ts'
 
 export interface NewowObservationSource {
-  kind: 'canonical_recompute' | 'canonical_indicators' | 'formal_archive'
+  kind: 'canonical_recompute' | 'canonical_indicators' | 'formal_archive' | 'develop_saved_reference'
   trading_day: string
   cutoff: string
   revision: string
   receipt?: string | null
   market_input_sha256?: string
+}
+
+export const newowObservationSourceLabels: Record<NewowObservationSource['kind'], string> = {
+  canonical_recompute: 'Canonical 历史复算',
+  canonical_indicators: 'Canonical 指标',
+  formal_archive: '盘后归档',
+  develop_saved_reference: 'Develop 已保存历史参考',
 }
 
 export function captureObservationPane(session: DetailChartSession, identity: MarketDetailIdentity,
@@ -38,8 +45,8 @@ export function captureObservationPane(session: DetailChartSession, identity: Ma
       rendered.volume === bar.volume && rendered.drawnVolume === bar.volume && !!bar.sourceBarSha256 &&
       rendered.hash === bar.sourceBarSha256
   })
-  if (identity.newowSource === 'canonical-recompute' && (!onlyCanonical
-    || (newow && Date.parse(last.time) > Date.parse(newow.cutoff)))) throw new Error('历史图表输入尚未核验完成。')
+  if (identity.newowSource === 'canonical-recompute' && (!onlyCanonical || newow?.kind !== 'canonical_recompute'
+    || Date.parse(last.time) > Date.parse(newow.cutoff))) throw new Error('复算图表输入尚未核验完成。')
   const pane: ObservationPane = {
     id: identity.frequency, frequency: identity.frequency, series_kind: identity.seriesKind,
     physical_contract: last.physicalContract!, window: { from: first.time, to: last.time },
@@ -95,7 +102,7 @@ export async function freezeObservation(product: string, captured: PaneCapture[]
     const x = (i % cols) * width, y = Math.floor(i / cols) * height
     ctx.fillStyle = '#dee8f5'; ctx.font = '16px sans-serif'
     const source = pane.source.newow as NewowObservationSource | undefined
-    const sourceLabel = source ? [source.kind === 'formal_archive' ? '盘后归档副图' : source.kind === 'canonical_recompute' ? 'Canonical 历史复算' : 'Canonical 指标',
+    const sourceLabel = source ? [newowObservationSourceLabels[source.kind],
       source.trading_day, source.revision.slice(0, 12)].join(' · ') : ''
     ctx.fillText([product.toUpperCase(), pane.physical_contract, pane.frequency, pane.source.view, pane.source.strategy, sourceLabel].filter(Boolean).join(' · '), x + 8, y + 18)
     ctx.font = '12px sans-serif'

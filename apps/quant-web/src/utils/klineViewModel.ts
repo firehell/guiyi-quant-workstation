@@ -115,20 +115,28 @@ export function buildKlineRangeDetector(bars: readonly BarData[], sourceIdentity
 }
 
 function buildHtdyDerivedData(bars: BarData[]): HtdyDerivedData {
-  const observation = calculateHuoTianDaYou(bars)
+  const segments: BarData[][] = []
+  let previous: BarData | undefined
+  for (const bar of bars) {
+    if (bar.confirmed === false) {
+      previous = undefined
+      continue
+    }
+    if (!previous || previous.physicalContract !== bar.physicalContract
+      || previous.calculationSegmentId !== bar.calculationSegmentId) segments.push([])
+    segments.at(-1)!.push(bar)
+    previous = bar
+  }
+  // Keep null warm-up points as whitespace when ownership changes.
+  const points = segments.flatMap(segment => calculateHuoTianDaYou(segment).points)
+  const line = (key: 'zk1' | 'zd1' | 'zd2') => points.map(point => ({ time: String(point.time), value: point[key] }))
   return {
-    zk1: observation.points.flatMap((point) => htdyValuePoint(point.time, point.zk1)),
-    zd1: observation.points.flatMap((point) => htdyValuePoint(point.time, point.zd1)),
-    zd2: observation.points.flatMap((point) => htdyValuePoint(point.time, point.zd2)),
-    markers: observation.points.flatMap((point) => [
+    zk1: line('zk1'), zd1: line('zd1'), zd2: line('zd2'),
+    markers: points.flatMap((point) => [
       point.buyObservation ? observationMarker(point.time, '买观察', 'belowBar', 'arrowUp', 'up') : null,
       point.sellObservation ? observationMarker(point.time, '卖观察', 'aboveBar', 'arrowDown', 'down') : null,
     ].filter((marker): marker is KlineMarker => marker !== null)),
   }
-}
-
-function htdyValuePoint(time: unknown, value: number | null): KlineValuePoint[] {
-  return value === null ? [] : [{ time: String(time), value }]
 }
 
 function observationMarker(

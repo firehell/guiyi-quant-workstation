@@ -52,6 +52,21 @@ export interface MarketChartStudyPoint {
   diagnostic: string | null
 }
 
+/** Only completed points shared by every requested study establish the displayed cutoff. */
+export function marketChartStudyCutoff(
+  bars: readonly BarData[], ids: readonly ChartStudyId[],
+  canonical: MarketChartStudyDisplay | null, completed: MarketChartStudyDisplay | null,
+): string | null {
+  if (!ids.length || (!canonical && !completed)) return null
+  for (let index = bars.length - 1; index >= 0; index--) {
+    const bar = bars[index]!
+    if (bar.confirmed !== false && ids.every(id => (
+      completed?.points[id]?.[bar.time] ?? canonical?.points[id]?.[bar.time]
+    )?.status === 'READY')) return bar.time
+  }
+  return null
+}
+
 export interface MarketChartStudyIssue {
   status: Extract<LayerStatus, 'catalog_mismatch' | 'invalid_source' | 'compute_error' | 'missing_input'>
   reason: string

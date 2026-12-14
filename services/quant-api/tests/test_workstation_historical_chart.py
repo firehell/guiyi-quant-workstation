@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from guiyi_quant.newow.product_contracts import ProductFrequency
 
-from app.api.market_newow import workstation_indicators
+from app.api.market_newow import workstation_historical_chart, workstation_indicators
 from app.api.reference_trading import _run
 from app.market_data.newow.workstation_history import selected_close
 from app.runtime_bindings import ServiceBindingRootUnavailable
@@ -92,10 +92,11 @@ def test_workstation_registers_indicator_and_scoped_archive_routes():
 
     paths = set(app.openapi()["paths"])
     assert {"/api/v1/market/newow/indicators", "/api/v1/market/newow/archived-indicators"} <= paths
+    assert "/api/v1/market/newow/historical-chart" in paths
     assert "/api/v1/market/newow/archived-trade-endpoint" in paths
     assert not any(path.startswith("/api/v1/reference-trading/") for path in paths)
     assert not ({"/api/market/messages", "/api/v1/market/{symbol}/htdy/snapshot",
-                 "/api/v1/market/{symbol}/subing/reference", "/api/v1/market/newow/historical-chart",
+                 "/api/v1/market/{symbol}/subing/reference",
                  "/api/v1/market/newow/strategy-detail", "/api/v1/market/newow/ai-analysis"} & paths)
 
 
@@ -150,3 +151,38 @@ def test_archived_trade_query_checks_stream_scope_before_snapshot(monkeypatch, a
     with pytest.raises(query.QueryConflict, match="REFERENCE_TRADE_ENDPOINT_UNAVAILABLE"):
         reader.trades("stream", since=DAY, through=DAY, cutoff=CLOSE, expected_product="pr")
     snapshot.assert_not_called()
+
+@pytest.mark.parametrize(("query", "code"), [
+    ("product=PD&strategy=trend&frequency=1d", "PRODUCT_RETIRED"),
+    ("product=rb&strategy=trend&frequency=1d&product=cu", "NEWOW_INVALID_QUERY"),
+    ("product=rb&strategy=trend&frequency=1d&receipt=wrong", "NEWOW_INVALID_QUERY"),
+])
+def test_invalid_or_retired_queries_do_not_compute(query, code, monkeypatch):
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
+    app = FastAPI()
+    app.add_api_route("/historical-chart", workstation_historical_chart)
+    response = TestClient(app).get("/historical-chart?" + query)
+    assert response.status_code in (409, 422)
+    assert response.json()["detail"]["code"] == code
+
+
+
+def test_isolated_mode_disallows_historical_chart(monkeypatch):
+    monkeypatch.setenv("GUIYI_NEWOW_REFERENCE_MODE", "market_foundation_isolated")
+    app = FastAPI()
+    app.add_api_route("/historical-chart", workstation_historical_chart)
+    response = TestClient(app).get("/historical-chart?product=rb&strategy=trend&frequency=1d")
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "PREVIEW_ROUTE_FORBIDDEN"
+
+
+def test_develop_app_binding_allows_validation_without_enabling_formal_mode(monkeypatch):
+    monkeypatch.delenv("GUIYI_NEWOW_REFERENCE_MODE", raising=False)
+    monkeypatch.delenv("GUIYI_MARKET_SOURCE", raising=False)
+    app = FastAPI()
+    app.add_api_route("/historical-chart", workstation_historical_chart)
+    client = TestClient(app)
+    query = "/historical-chart?product=rb&strategy=trend&frequency=1d&receipt=wrong"
+    assert client.get(query).json()["detail"]["code"] == "MARKET_REFERENCE_NOT_ENABLED"
+    app.state.develop_canonical_chart_readonly = True
+    assert client.get(query).json()["detail"]["code"] == "NEWOW_INVALID_QUERY"

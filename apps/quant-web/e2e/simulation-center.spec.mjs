@@ -153,3 +153,36 @@ test('Paper commit evidence remains readable by exact run and sequence', async (
   await expect(page.getByText(/组合权益 待核验.*估值待核验 JM2701/)).toBeVisible()
   await expect(page.getByRole('link', { name: '返回苏冰历史回放' })).toHaveAttribute('href', '/research/subing-decision?mode=history')
 })
+
+test('shared account keeps the opening owner when portfolio risk closes a position', async ({ page }) => {
+  const pilot = { strategies: ['htdy_60m', 'subing_portfolio_16'], status: 'RUNNING', current: true,
+    contract: 'JM2701', observed_at: now, risk_policy_version: 'policy-test', day_locked: true }
+  const order = { id: '2026-11-30:DCE:1:1:2', contract: 'JM2701', exchange: 'DCE', status: '0',
+    direction: 'LONG', offset: 'CLOSE', price: '101', filled: 1, quantity: 1 }
+  const fill = { ...order, id: '2026-11-30:DCE:2', order_id: order.id, occurred_at: now, fee: null }
+  const attribution = { strategy: 'htdy_60m', strategy_version: 'htdy-test', risk_policy_version: 'policy-test',
+    signal_id: 'confirmed-hour', decision_id: 'risk-exit', signal_known_at: now,
+    trigger: 'RISK', reasons: ['DAY_LOSS'], opening_order: '2026-11-30:DCE:1:1:1' }
+  const sample = { observed_at: now, trading_day: '2026-11-30', generation: 3, orders: [order],
+    positions: [], account: { equity: '100', available: '100', margin: '0', currency: 'CNY' }, fills: [fill] }
+  await page.route('**/api/v1/simulations**', route => route.fulfill({ json:
+    route.request().url().includes('/sample?') ? { source: 'SIMNOW_CTP', alias: 'shared', sample } : {
+      source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'shared',
+      accounts: [{ alias: 'shared', deployment: null, status: 'OBSERVING', status_at: now, pilot }],
+      readback: sample, equity: [], fills: [{ ...fill, attribution }], next_fill: null,
+    } }))
+  await page.goto('/simulations?view=deployments')
+  await expect(page.getByText(/共享账户 shared.*模拟执行中/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '苏冰', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '成交', exact: true }).click()
+  await expect(page.getByText('火天大有 60m · 风控 · 账户日亏限制')).toBeVisible()
+  await page.getByRole('button', { name: order.id }).click()
+  await expect(page.getByRole('dialog')).toContainText('risk-exit')
+  await expect(page.getByRole('dialog')).toContainText(attribution.opening_order)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('link', { name: '逐笔复盘' })).toHaveAttribute('href', /fillScope=shared.*fillId=2026-11-30/)
+  await page.getByRole('link', { name: '成交研究' }).click()
+  await expect(page.getByLabel('来源范围')).toHaveValue('shared')
+  await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2701')
+  await expect(page.getByLabel('交易日', { exact: true })).toHaveValue('2026-11-30')
+})

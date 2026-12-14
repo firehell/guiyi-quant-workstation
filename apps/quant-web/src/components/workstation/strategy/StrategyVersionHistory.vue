@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { readRuns } from '@/api/backtestCenter'
+import { getReferenceStreams } from '@/api/referenceTrading'
 import type { VersionReference } from '@/api/strategyCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 
@@ -8,9 +9,10 @@ const props = defineProps<{
   strategy: string
   references: VersionReference[]
   kinds: Record<string, string>
+  stream?: { code: string; product: string; frequency: string }
 }>()
 
-type Snapshot = { id: string; kind: 'current' | 'run'; name: string; values: Record<string, string[]> }
+type Snapshot = { id: string; kind: 'current' | 'archive' | 'run'; name: string; values: Record<string, string[]> }
 const snapshots = shallowRef<Snapshot[]>([])
 const left = ref('')
 const right = ref('current')
@@ -40,8 +42,8 @@ const rows = computed(() => {
   })
 })
 
-watch(() => [props.strategy, open.value] as const,
-  async ([strategy, visible], _, onCleanup) => {
+watch(() => [props.strategy, props.stream?.code, props.stream?.product, props.stream?.frequency, open.value] as const,
+  async ([strategy, code, product, frequency, visible], _, onCleanup) => {
     snapshots.value = []
     left.value = ''
     right.value = 'current'
@@ -51,10 +53,17 @@ watch(() => [props.strategy, open.value] as const,
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     busy.value = true
-    const [runs] = await Promise.allSettled([
+    const results = await Promise.allSettled([
+      code && product && frequency ? getReferenceStreams({ strategy: code, product, frequency }, { signal: controller.signal }) : Promise.resolve([]),
       readRuns({ strategy_id: strategy, status: 'SUCCEEDED', product: '', signal_frequency: '', start: '', end: '' }, 0, 15, controller.signal),
-    ])
+    ] as const)
     if (controller.signal.aborted) return
+    const [archives, runs] = results
+    if (archives.status === 'rejected') errors.value.push('参考归档版本')
+    else for (const stream of archives.value) snapshots.value = [...snapshots.value, {
+      id: stream.stream_id, kind: 'archive', name: `归档 ${stream.profile_id} · 修订 ${stream.active_revision_id ?? '—'}`,
+      values: { formula: [...stream.formula_versions].sort(), profile: [stream.profile_id], reference_model: [stream.reference_model_version] },
+    }]
     if (runs.status === 'rejected') errors.value.push('回测 Run 版本')
     else for (const run of runs.value.items) {
       const version = run.config

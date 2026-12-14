@@ -422,3 +422,29 @@ def test_run_comparison_uses_the_archived_member_and_pins_the_variant(tmp_path, 
                          request_key="no-extra-axis")
     with pytest.raises(BacktestError, match="EXPERIMENT_BASELINE_COMPARISON_INVALID"):
         create_experiment(store, mismatched)
+
+
+def test_mechanical_strategy_requires_guided_selection_before_submission():
+    from app.backtest_center import native_plus
+    from app.backtest_center.native_strategy import strategy_for
+    mechanical = dict(BASE, strategy_id="luyao_mechanical", product="jm", contract="JM2601",
+                      signal_frequency="30m", slippage_ticks=1)
+    with pytest.raises(ValueError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
+        request(configs=[BASE, mechanical])
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
+        native_plus.execute(mechanical, "unselected", None, None, None)
+    with pytest.raises(BacktestError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
+        strategy_for("luyao_mechanical").seed()
+
+
+def test_mechanical_review_preserves_only_verified_leg_sessions():
+    from types import SimpleNamespace
+    from app.backtest_center.codec import digest
+    from app.backtest_center.luyao_veto_replay import _review_sessions
+    sessions = {"2025-11-03": [["09:00", "10:15"]], "2025-11-04": [["09:00", "10:15"]]}
+    proof = {"sessions_sha256": digest(sessions)}
+    leg = SimpleNamespace(warmup_start=date(2025, 11, 3), end=date(2025, 11, 3))
+    assert _review_sessions({"selection_sessions": sessions}, proof, leg) == {"2025-11-03": sessions["2025-11-03"]}
+    sessions["2025-11-04"] = []
+    with pytest.raises(BacktestError, match="LUYAO_VETO_INPUT_CHANGED"):
+        _review_sessions({"selection_sessions": sessions}, proof, leg)

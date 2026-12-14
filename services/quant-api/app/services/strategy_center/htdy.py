@@ -33,11 +33,14 @@ def _account_evidence():
     accounts = [
         row for row in view["accounts"]
         if (row["deployment"] or {}).get("strategy_id") == _STRATEGY_ID
+        or _STRATEGY_ID in row.get("pilot", {}).get("strategies", [])
     ]
     if not accounts:
-        return projection(SOURCE, "NOT_OBSERVED", diagnostic="HTDY_SIMNOW_BINDING_MISSING")
+        return projection(SOURCE, "NOT_OBSERVED", diagnostic="HTDY_SIMNOW_BINDING_MISSING",
+                          observers=[{"alias": a["alias"], "status": a["status"]} for a in view["accounts"]])
     observed = [row["observed_at"] for row in accounts
-                if row["status"] == "OBSERVING" and row["observed_at"] is not None]
+                if row["status"] == "OBSERVING" and row["observed_at"] is not None
+                and (not row.get("pilot") or row["pilot"]["status"] == "RUNNING")]
     status = "AVAILABLE" if observed else "STALE" if all(row["status"] == "STALE" for row in accounts) else "UNVERIFIED"
     return projection(SOURCE, status, source_as_of=max(observed, default=None), accounts=accounts)
 
