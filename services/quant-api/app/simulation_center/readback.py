@@ -73,6 +73,12 @@ class Readback:
             self.pending = None
         return last
 
+    def failure(self, reason: str, now: datetime) -> dict:
+        completed = [section for section in self.rows if not self.pending or section != self.pending[0]]
+        return {"generation": self.generation, "trading_day": self.day,
+                "started_at": self.started.isoformat() if self.started else None, "failed_at": now.isoformat(),
+                "reason": reason, "missing_sections": [s for s in SECTIONS if s not in completed]}
+
     def complete(self, investor: str, now: datetime) -> dict:
         from app.simulation_center.facts import normalize
 

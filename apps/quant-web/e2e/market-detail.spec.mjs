@@ -513,7 +513,56 @@ function chartStudyWire(bars, requestedStudies, point = () => ({ status: 'WARMIN
   }
 }
 
+async function seedFreeEmaPreferences(page, optionalEmaIndicators = []) {
+  await page.addInitScript(indicators => {
+    const key = 'guiyi.market.detail.preferences.v2'
+    if (localStorage.getItem(key) === null) {
+      localStorage.setItem(key, JSON.stringify({ version: 2, free: { optionalEmaIndicators: indicators } }))
+    }
+  }, optionalEmaIndicators)
+}
+
+test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page }) => {
+  await seedFreeEmaPreferences(page, ['ema_21'])
+  const bars = freeHistory(6)
+  await mockMarketDetail(page, { barsPage: ({ url }) => url.searchParams.get('frequency') === '15m' ? { bars } : undefined })
+  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
+    const { searchParams } = new URL(route.request().url())
+    return route.fulfill({ json: chartStudyWire(bars, searchParams.get('studies'), (bar, index) =>
+      index === 2 || index === 3
+        ? { status: 'WARMING', values: null, diagnostic: 'LOOKBACK_REQUIRED' }
+        : { status: 'READY', values: { value: bar.close }, diagnostic: null }) })
+  })
+  await page.addInitScript(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const { beginPath, lineTo, stroke } = proto
+    const paths = new WeakMap()
+    window.ema21Strokes = new Map()
+    proto.beginPath = function () {
+      paths.set(this, [])
+      return beginPath.call(this)
+    }
+    proto.lineTo = function (x, y) {
+      paths.get(this)?.push(x)
+      return lineTo.call(this, x, y)
+    }
+    proto.stroke = function (...args) {
+      const path = paths.get(this)
+      if (this.strokeStyle === '#e6b963' && path?.length) {
+        window.ema21Strokes.set(path[0], path.length)
+      }
+      return stroke.apply(this, args)
+    }
+  })
+  await page.goto(freeJm)
+  const ema21 = page.getByRole('group', { name: '主图指标' }).getByRole('button', { name: /EMA21/ })
+  await expect(ema21).toHaveAttribute('aria-pressed', 'true')
+  // Each painted path contains one edge. A single path across the gap has three.
+  await expect.poll(() => page.evaluate(() => [...window.ema21Strokes.values()])).toEqual([1, 1])
+})
+
 test('Free restores enabled EMA preferences after reload', async ({ page }) => {
+  await seedFreeEmaPreferences(page)
   await mockMarketDetail(page)
   const requests = []
   const bars = [detailBar('jm', 0, 100), detailBar('jm', 1, 101)]
@@ -541,6 +590,7 @@ test('Free restores enabled EMA preferences after reload', async ({ page }) => {
 })
 
 test('Free recovers the newest EMA selection when a superseded load still occupies the worker', async ({ page }) => {
+  await seedFreeEmaPreferences(page)
   await mockMarketDetail(page)
   const requests = []
   const bars = [detailBar('jm', 0, 100), detailBar('jm', 1, 101)]
@@ -573,6 +623,7 @@ test('Free recovers the newest EMA selection when a superseded load still occupi
 })
 
 test('Free BOLL restores on reload, requests only its bounded study and disposes when hidden', async ({ page }) => {
+  await seedFreeEmaPreferences(page)
   const bars = freeHistory(20)
   await mockMarketDetail(page, { barsPage({ url }) {
     return url.searchParams.get('frequency') === '15m' ? { bars } : undefined

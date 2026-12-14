@@ -130,5 +130,5 @@ def publish_indicator_window(root: Path, receipt: MarketArchiveReceipt, product:
     body = {"schema": _SCHEMA, "receipt": receipt.identity, "catalog_revision": catalog_revision,
             "product": product, "frequency": frequency.value, **window}
     publish_history(_path(root, receipt, product, frequency), {"body": body, "sha256": _digest(body)},
-                    replace_existing=True)
+                    replace_existing=True, compact=True)
     return _read(root, receipt, product, frequency) is not None

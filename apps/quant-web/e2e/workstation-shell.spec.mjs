@@ -466,3 +466,27 @@ test('operations reports partial Newow indicator archives with the affected coun
   await expect(detail).toContainText('牛哇副图归档')
   await expect(detail.getByRole('link', { name: /查看原始诊断/ })).toHaveAttribute('href', '/system#runtime')
 })
+
+test('SimNow exception shows the cabinet error and retains the last successful read time', async ({ page }) => {
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-07T11:30:00Z', components: {},
+  } }))
+  await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
+    source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'trial-a',
+    accounts: [{
+      alias: 'trial-a', status: 'STALE', status_at: '2026-12-07T11:25:00Z',
+      observed_at: '2026-12-07T08:01:00Z',
+      last_readback_failure: { reason: 'NATIVE_AUTH_NOT_READY', failed_at: '2026-12-07T11:25:00Z' },
+    }], readback: null, equity: [], fills: [],
+  } }))
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  const simnow = page.getByRole('button', { name: /SimNow · trial-a/ })
+  await expect(simnow).toContainText('读回已过期')
+  await simnow.click()
+  const detail = page.getByRole('dialog')
+  await expect(detail).toContainText('柜台尚未初始化（CTP 7）')
+  await expect(detail).toContainText('失败时间')
+  await expect(detail).toContainText('19:25')
+  await expect(detail).toContainText('最近读回')
+  await expect(detail).toContainText('16:01')
+})

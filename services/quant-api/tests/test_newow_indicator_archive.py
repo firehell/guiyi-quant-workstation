@@ -9,7 +9,7 @@ import pytest
 from guiyi_quant.compute.owned import owned_indicator
 from guiyi_quant.newow.product_contracts import ProductFrequency
 from app.api.market_newow import archived_indicators
-from app.market_data import market_archive
+from app.market_data import after_market_history, market_archive
 from app.market_data.newow import indicator_archive
 
 
@@ -51,10 +51,11 @@ def publish(root):
 
 
 def test_prior_scope_archive_remains_readable_during_index_admission(archive, monkeypatch):
-    from app.market_data.operational_universe import load_active_products
+    from app.market_data.operational_universe import load_operational_products
+    from app.market_data.product_retirement import predecessor_59_market_scope
     from app.market_data.newow.market_reference_after_close import _current_scope_receipt
 
-    products = set(load_active_products())
+    products = set(predecessor_59_market_scope(load_operational_products()))
     previous = products - {"ic", "im"}
     receipt = market_archive.MarketArchiveReceipt(RECEIPT.identity, DAY, FINISHED,
                                                   dict.fromkeys(previous, "b" * 64))
@@ -84,6 +85,25 @@ def test_archive_is_independent_and_idempotent(archive, monkeypatch):
     artifact = next(archive.rglob("*.json"))
     assert set(json.loads(artifact.read_text())["body"]) == {"schema", "receipt", "catalog_revision",
         "product", "frequency", "cutoff", "trading_day", "revision", "pane_data"}
+
+
+def test_archive_uses_compact_json_within_existing_size_limit(archive, monkeypatch):
+    result = window()
+    result["pane_data"]["main_force_control"]["value"]["segments"] = [
+        {"points": [{"index": i, "value": i / 10} for i in range(200)]},
+    ]
+    limit = 12_000
+    monkeypatch.setattr(indicator_archive, "MAX_HISTORY_BYTES", limit)
+    monkeypatch.setattr(after_market_history, "MAX_HISTORY_BYTES", limit)
+    monkeypatch.setattr(indicator_archive, "indicator_window", lambda *_args, **_kwargs: result)
+
+    assert publish(archive)
+    artifact = next(archive.rglob("*.json"))
+    parsed = json.loads(artifact.read_bytes())
+    assert artifact.stat().st_size < limit < len(json.dumps(parsed, indent=2).encode())
+    assert indicator_archive.read_indicator_archive(archive, "rb", ProductFrequency.DAILY, now=NOW) == {
+        "status": "ready", "receipt": RECEIPT.identity, **result,
+    }
 
 
 def test_archive_corruption_and_new_receipt_fail_closed(archive, monkeypatch):
@@ -122,7 +142,7 @@ def test_archive_endpoint_requires_formal_mode_and_exact_keys(archive, monkeypat
     path = "/archived-indicators?product=rb&frequency=1d"
     monkeypatch.setenv("GUIYI_MARKET_SOURCE", "bar_1m")
     assert client.get(path).json()["detail"] == {"code": "MARKET_INDICATOR_ARCHIVE_NOT_ENABLED"}
-    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_tick")
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     assert client.get(path + "&strategy=trend").status_code == 422
     assert client.get(path).json() == {"status": "pending", "receipt": None}
     monkeypatch.setattr(indicator_archive, "indicator_window", lambda *_a, **_k: window())
