@@ -157,7 +157,7 @@ export function getMinuteSession(symbol: string, tradingDay: string, signal: Abo
 }
 
 export function getNewowStatusObservation(query: import('../composables/useNewowPublicTradeFacts').StatusQuery, signal: AbortSignal) {
-  return request.get<never, import('../composables/useNewowPublicTradeFacts').StatusObservation>('/market/minute-session', {
+  return request.get<never, import('../composables/useNewowPublicTradeFacts').StatusObservation>('/market/newow/status-observation', {
     params: query, signal, readPriority: READ_PRIORITY.visibleDetail,
   })
 }

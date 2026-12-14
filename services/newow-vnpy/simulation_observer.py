@@ -13,7 +13,7 @@ from queue import Empty, Full, Queue
 import signal
 import stat
 import sys
-from threading import Event as Flag, Lock
+from threading import Event as Flag, RLock
 from time import monotonic
 
 import psycopg
@@ -49,11 +49,16 @@ class _ConnectionRejected(ReadbackError):
         return self.stage == "NATIVE_AUTH_REJECTED" and self.code == AUTH_NOT_INITED
 
 
+class PilotUnsent(ReadbackError):
+    """The guarded native submit did not reach reqOrderInsert."""
+
+
 def _query_diagnostic(event, **fields):
     print("SIMNOW_QUERY " + json.dumps({"event": event, **fields}, separators=(",", ":")), file=sys.stderr, flush=True)
 
 
-def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = False, query_diagnostics: bool = False):
+def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = False, query_diagnostics: bool = False,
+                  subing_contract: str | None = None):
     from vnpy.event import Event, EventEngine
     from vnpy.trader.engine import MainEngine
     from vnpy.trader.setting import SETTINGS
@@ -101,9 +106,40 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 self.login_failed = True
                 self.gateway.emit("login_failed", "NATIVE_LOGIN_REJECTED", error.get("ErrorID", 0))
                 return
+            if subing_contract:
+                try:
+                    front, session = data["FrontID"], data["SessionID"]
+                    reference = int(data["MaxOrderRef"].strip() or "0")
+                    datetime.strptime(data["TradingDay"], "%Y%m%d")
+                    if len(data["TradingDay"]) != 8 or type(front) is not int or front <= 0 or type(session) is not int or session == 0 or not 0 <= reference < 10**12:
+                        raise ValueError
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    self.gateway.emit("login_failed", "NATIVE_ORDER_SESSION_UNPROVEN", 0)
+                    return
+                self.frontid, self.sessionid, self.order_ref = front, session, reference
             self.login_status = True
             self.gateway.emit("login", data["TradingDay"])
             # The stock login callback would send reqSettlementInfoConfirm here.
+
+        def onRspQryInstrument(self, data, error, reqid, last):
+            if subing_contract:
+                self.gateway.emit("instrument", reqid, data, error.get("ErrorID", 0), last)
+
+        def onRspQrySettlementInfoConfirm(self, data, error, reqid, last):
+            if subing_contract:
+                self.gateway.emit("settlement", reqid, data, error.get("ErrorID", 0), last)
+
+        def onRspSettlementInfoConfirm(self, data, error, reqid, last):
+            if subing_contract:
+                self.gateway.emit("settlement", reqid, data, error.get("ErrorID", 0), last)
+
+        def onRspOrderInsert(self, data, error, reqid, last):
+            if subing_contract and last:
+                self.gateway.pilot_rejection(data, error, reqid)
+
+        def onErrRtnOrderInsert(self, data, error):
+            if subing_contract:
+                self.gateway.pilot_rejection(data, error, None)
 
         def onRtnOrder(self, data):
             self.gateway.emit("changed")
@@ -139,12 +175,20 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             super().__init__(event_engine, gateway_name)
             self.td_api = ObservationTd(self)
             self.fence = 0
-            self.fence_lock = Lock()
+            self.fence_lock = RLock()
+            self.settled = False
+            self.pilot_request = None
+            self.pilot_volume = None
 
         def emit(self, *message):
             with self.fence_lock:
-                if message[0] in {"login", "disconnected", "login_failed", "changed"}:
+                if message[0] in {"login", "disconnected", "login_failed", "changed", "order_rejected"}:
                     self.fence += 1
+                if message[0] in {"login", "disconnected", "login_failed"}:
+                    self.settled = False
+                    self.pilot_volume = None
+                if message[0] == "login":
+                    self.pilot_day = datetime.strptime(message[1], "%Y%m%d").date().isoformat() if subing_contract else None
                 if message[0] == "reply":
                     message = (*message, self.fence, datetime.now(UTC))
                 self.event_engine.put(Event(EVENT, message))
@@ -178,6 +222,106 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 _query_diagnostic("submitted", section=section, request_id=request_id, return_code=code)
             if code != 0:
                 raise ReadbackError("NATIVE_QUERY_REJECTED")
+
+        def pilot_settlement(self, *, confirm=False):
+            self._require_pilot()
+            td = self.td_api
+            td.reqid += 1
+            send = td.reqSettlementInfoConfirm if confirm else td.reqQrySettlementInfoConfirm
+            code = send({"BrokerID": td.brokerid, "InvestorID": td.userid}, td.reqid)
+            if code != 0:
+                raise ReadbackError("SUBING_SIMNOW_SETTLEMENT_REQUEST_REJECTED")
+            return td.reqid
+
+        def pilot_instrument(self):
+            self._require_pilot()
+            td = self.td_api
+            td.reqid += 1
+            code = td.reqQryInstrument({"InstrumentID": subing_contract.lower(), "ExchangeID": "DCE"}, td.reqid)
+            if code != 0:
+                raise ReadbackError("SUBING_SIMNOW_INSTRUMENT_REQUEST_REJECTED")
+            return td.reqid
+
+        def bind_pilot_volume(self, day, volume):
+            with self.fence_lock:
+                self._require_pilot()
+                if self.pilot_day != day:
+                    raise ReadbackError("SUBING_SIMNOW_CABINET_DAY_MISMATCH")
+                self.pilot_volume = volume
+
+        def pilot_identity(self, day, excluded=()):
+            self._require_pilot()
+            td = self.td_api
+            if not self.settled or self.pilot_day != day or td.order_ref >= 10**12 - 1:
+                raise ReadbackError("SUBING_SIMNOW_EXECUTION_NOT_READY")
+            prefix = f"{day}:DCE:{td.frontid}:{td.sessionid}:"
+            reference = td.order_ref + 1
+            while prefix + str(reference) in excluded:
+                reference += 1
+            if reference >= 10**12:
+                raise ReadbackError("SUBING_SIMNOW_ORDER_REF_EXHAUSTED")
+            return prefix + str(reference)
+
+        def pilot_rejection(self, data, error, reqid):
+            td = self.td_api
+            request = self.pilot_request
+            code = error.get("ErrorID")
+            if (request is not None and type(code) is int and code != 0
+                    and (reqid is None or reqid == request[0])
+                    and data.get("InvestorID") == td.userid and data.get("BrokerID") == td.brokerid
+                    and data.get("InstrumentID", "").upper() == subing_contract
+                    and data.get("OrderRef", "").strip() == request[1].split(":")[-1]):
+                self.emit("order_rejected", request[1], code)
+
+        def submit_pilot(self, action, day, fence, excluded=(), *, stop=None):
+            from decimal import Decimal
+            from vnpy.trader.constant import Direction, Offset, OrderType
+            from vnpy_ctp.gateway.ctp_gateway import (
+                DIRECTION_VT2CTP, OFFSET_VT2CTP, ORDERTYPE_VT2CTP,
+                THOST_FTDC_CC_Immediately, THOST_FTDC_FCC_NotForceClose, THOST_FTDC_HF_Speculation,
+            )
+            from subing_simnow import order_direction
+
+            with self.fence_lock:
+                td = self.td_api
+                if self.fence != fence or not td.front_open or not td.login_status or not self.settled:
+                    raise PilotUnsent("SUBING_SIMNOW_EXECUTION_FENCE_CHANGED")
+                if action["native_id"] != self.pilot_identity(day, excluded) or action["contract"] != subing_contract:
+                    raise PilotUnsent("SUBING_SIMNOW_EXECUTION_IDENTITY_CHANGED")
+                price = Decimal(action["price"])
+                if not price.is_finite() or price <= 0 or Decimal(str(float(price))) != price:
+                    raise PilotUnsent("SUBING_SIMNOW_LIMIT_PRICE_INVALID")
+                quantity = action.get("quantity")
+                volume = self.pilot_volume
+                if (volume is None or type(quantity) is not int
+                        or not volume.minimum <= quantity <= volume.maximum
+                        or (action["kind"] == "OPEN" and quantity != volume.minimum)):
+                    raise PilotUnsent("SIMNOW_NATIVE_ORDER_SIZE_UNPROVEN")
+                direction = Direction.LONG if order_direction(action) == "LONG" else Direction.SHORT
+                offset = {"OPEN": Offset.OPEN, "CLOSE": Offset.CLOSE}[action["offset"]]
+                order_type = OrderType.FAK if quantity == 1 else OrderType.FOK
+                price_type, time_condition, volume_condition = ORDERTYPE_VT2CTP[order_type]
+                reference = int(action["native_id"].split(":")[-1])
+                request = {
+                    "InstrumentID": subing_contract.lower(), "ExchangeID": "DCE", "LimitPrice": float(price),
+                    "VolumeTotalOriginal": quantity, "OrderPriceType": price_type, "Direction": DIRECTION_VT2CTP[direction],
+                    "CombOffsetFlag": OFFSET_VT2CTP[offset], "OrderRef": str(reference), "InvestorID": td.userid,
+                    "UserID": td.userid, "BrokerID": td.brokerid, "CombHedgeFlag": THOST_FTDC_HF_Speculation,
+                    "ContingentCondition": THOST_FTDC_CC_Immediately, "ForceCloseReason": THOST_FTDC_FCC_NotForceClose,
+                    "IsAutoSuspend": 0, "TimeCondition": time_condition, "VolumeCondition": volume_condition,
+                    "MinVolume": 1,
+                }
+                if stop is not None and stop.is_set():
+                    raise PilotUnsent("SUBING_SIMNOW_STOPPED_UNSENT")
+                td.order_ref = reference
+                td.reqid += 1
+                self.pilot_request = (td.reqid, action["native_id"])
+                if td.reqOrderInsert(request, td.reqid) != 0:
+                    raise ReadbackError("SUBING_SIMNOW_SUBMISSION_UNPROVEN")
+
+        def _require_pilot(self):
+            if not subing_contract or not self.td_api.front_open or not self.td_api.login_status:
+                raise ReadbackError("SUBING_SIMNOW_EXECUTION_NOT_READY")
 
         def write_log(self, msg):
             pass

@@ -141,3 +141,15 @@ function makeDeterministicHtdyBars(seed: number, length = 100): BarData[] {
     volume: 1000,
   }))
 }
+
+test('HTDY preserves body-only signals and never invents a wick from a missing extreme', () => {
+  for (const value of [null, undefined, NaN, Infinity]) {
+    const bar = { open: 10, close: 11, high: value, low: value } as BarData
+    const body = resolveHuoTianDaYouCandleObservation(bar, 10, 10.5)
+    assert.ok(body.whiteCandle && body.yellowCandle)
+    assert.deepEqual(body.candleSegments.map(s => s.kind), ['body', 'body'])
+    assert.equal(resolveHuoTianDaYouCandleObservation(bar, 20, 13).yellowCandle, false)
+    const partial = resolveHuoTianDaYouCandleObservation({ ...bar, high: 12 }, 20, 13)
+    assert.deepEqual(partial.candleSegments.map(s => s.kind), ['body'])
+  }
+})

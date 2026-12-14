@@ -1018,3 +1018,47 @@ def newow_experiments(
     except Exception as exc:
         status, detail = public_product_error(exc, context={"symbol": product, "frequency": frequency})
         raise HTTPException(status_code=status, detail=detail) from exc
+
+
+@indicator_router.get("/status-observation")
+def workstation_status_observation(
+    request: Request, trading_day: date, status_at: str, status_kind: Literal["trend", "osc"],
+    status_period: Literal["1w", "1d", "60m", "30m", "15m", "5m"],
+    symbol: str = Query(..., pattern=r"^[a-z]{1,8}$"),
+    status_contract: str = Query(..., pattern=r"^[A-Z]{1,8}[0-9]{3,4}$"),
+    status_source: Literal["canonical", "latest_completed"] = "canonical", session: Session = Depends(get_db),
+):
+    """Read a chart-bound status without consuming retired reference trades."""
+    from app.api.market_live import require_market_product
+    from app.db.readonly import readonly_transaction
+    from app.market_data.aggregation import AggregationError
+    from app.market_data.catalog import CatalogError
+    from app.market_data.domain import ContractError, parse_rfc3339_instant
+    from app.market_data.market_data_service import MarketDataError
+    from app.market_data.newow.status_observation import status_observation
+    from app.market_data.session_clock import SessionClockError
+    from app.services.newow_reference_mode import after_market_only
+
+    require_market_product(symbol)
+    if after_market_only():
+        raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
+    keys = [k for k, _ in request.query_params.multi_items()]
+    if len(keys) != len(set(keys)) or set(keys) - {
+        "symbol", "trading_day", "status_at", "status_contract", "status_kind", "status_period", "status_source",
+    }:
+        raise HTTPException(422, detail={"code": "STATUS_QUERY_INVALID"})
+    try:
+        at = parse_rfc3339_instant(status_at, field="status_at")
+        cutoff = getattr(request.state, "candidate_preview_as_of", None)
+        if at > (cutoff or datetime.now(UTC)):
+            raise HTTPException(422, detail={"code": "STATUS_CUTOFF_INVALID"})
+        with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=15):
+            return status_observation(
+                snapshot, build_market_data_service(snapshot), symbol=symbol, contract=status_contract,
+                chart_day=trading_day, at=at, trend=status_kind == "trend", weekly=status_period == "1w",
+                allow_live=status_source == "latest_completed" and cutoff is None,
+            )
+    except ContractError:
+        raise HTTPException(422, detail={"code": "STATUS_QUERY_INVALID"}) from None
+    except (MarketDataError, CatalogError, AggregationError, SessionClockError) as exc:
+        raise HTTPException(409, detail={"code": exc.code}) from None
