@@ -273,7 +273,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                     and data.get("OrderRef", "").strip() == request[1].split(":")[-1]):
                 self.emit("order_rejected", request[1], code)
 
-        def submit_pilot(self, action, day, fence, excluded=()):
+        def submit_pilot(self, action, day, fence, excluded=(), *, stop=None):
             from decimal import Decimal
             from vnpy.trader.constant import Direction, Offset, OrderType
             from vnpy_ctp.gateway.ctp_gateway import (
@@ -301,17 +301,20 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 offset = {"OPEN": Offset.OPEN, "CLOSE": Offset.CLOSE}[action["offset"]]
                 order_type = OrderType.FAK if quantity == 1 else OrderType.FOK
                 price_type, time_condition, volume_condition = ORDERTYPE_VT2CTP[order_type]
-                td.order_ref = int(action["native_id"].split(":")[-1])
-                td.reqid += 1
+                reference = int(action["native_id"].split(":")[-1])
                 request = {
                     "InstrumentID": subing_contract.lower(), "ExchangeID": "DCE", "LimitPrice": float(price),
                     "VolumeTotalOriginal": quantity, "OrderPriceType": price_type, "Direction": DIRECTION_VT2CTP[direction],
-                    "CombOffsetFlag": OFFSET_VT2CTP[offset], "OrderRef": str(td.order_ref), "InvestorID": td.userid,
+                    "CombOffsetFlag": OFFSET_VT2CTP[offset], "OrderRef": str(reference), "InvestorID": td.userid,
                     "UserID": td.userid, "BrokerID": td.brokerid, "CombHedgeFlag": THOST_FTDC_HF_Speculation,
                     "ContingentCondition": THOST_FTDC_CC_Immediately, "ForceCloseReason": THOST_FTDC_FCC_NotForceClose,
                     "IsAutoSuspend": 0, "TimeCondition": time_condition, "VolumeCondition": volume_condition,
                     "MinVolume": 1,
                 }
+                if stop is not None and stop.is_set():
+                    raise PilotUnsent("SUBING_SIMNOW_STOPPED_UNSENT")
+                td.order_ref = reference
+                td.reqid += 1
                 self.pilot_request = (td.reqid, action["native_id"])
                 if td.reqOrderInsert(request, td.reqid) != 0:
                     raise ReadbackError("SUBING_SIMNOW_SUBMISSION_UNPROVEN")

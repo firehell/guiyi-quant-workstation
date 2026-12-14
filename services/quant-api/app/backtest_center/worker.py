@@ -403,6 +403,8 @@ class Worker:
         code = admission_code(config)
         if code:
             raise BacktestError(code)
+        if config.strategy_id == "luyao_mechanical" and (not rollover or not proof.get("selection") or holdout):
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         python, bundle = self.settings.python, self.settings.bundle_path()
         if not python or not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
             raise BacktestError("PLUS_PYTHON_UNAVAILABLE")

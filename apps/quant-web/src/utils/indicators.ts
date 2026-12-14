@@ -103,12 +103,16 @@ export function resolveHuoTianDaYouCandleObservation(
   upper: number | undefined,
   lower: number | undefined,
 ): HuoTianDaYouCandleObservation {
+  if (!isFiniteNumber(bar.open) || !isFiniteNumber(bar.close)) {
+    return { yellowCandle: false, whiteCandle: false, candleSegments: [] }
+  }
   const bodyHigh = Math.max(bar.open, bar.close)
   const bodyLow = Math.min(bar.open, bar.close)
   const overLow = isFiniteNumber(upper) ? Math.max(bodyLow, upper) : undefined
-  const yellowAcrossRange = isFiniteNumber(lower) && lower > bar.low && lower < bar.high
+  const yellowAcrossRange = isFiniteNumber(lower) && isFiniteNumber(bar.low) && isFiniteNumber(bar.high)
+    && lower > bar.low && lower < bar.high
   const yellowInsideBody = isFiniteNumber(lower) && lower > bodyLow && lower < bodyHigh
-  const yellowAboveHigh = isFiniteNumber(lower) && lower > bar.high
+  const yellowAboveHigh = isFiniteNumber(lower) && isFiniteNumber(bar.high) && lower > bar.high
   const yellowCandle = yellowAcrossRange || yellowInsideBody || yellowAboveHigh
   const whiteCandle = isFiniteNumber(upper) && isFiniteNumber(overLow) && bodyHigh > upper && bodyHigh > overLow
   const candleSegments: HuoTianDaYouCandleSegment[] = []
@@ -126,8 +130,10 @@ export function resolveHuoTianDaYouCandleObservation(
   if (yellowAboveHigh) {
     candleSegments.push(
       { kind: 'body', colorRole: 'yellow', from: round(bar.open), to: round(bar.close) },
-      { kind: 'wick', colorRole: 'yellow', from: round(bar.high), to: round(bar.low) },
     )
+    if (isFiniteNumber(bar.low)) {
+      candleSegments.push({ kind: 'wick', colorRole: 'yellow', from: round(bar.high), to: round(bar.low) })
+    }
   }
 
   return { yellowCandle, whiteCandle, candleSegments }

@@ -1,7 +1,7 @@
 """Project the existing SimNow pilot's native snapshots into the workstation."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 import json
 import os
@@ -213,6 +213,137 @@ def main():
         parser.exit(1, f"{exc}\n")
     except (KeyError, OSError, ValueError, psycopg.Error, sqlite3.Error):
         parser.exit(1, "SIMNOW_PILOT_PROJECTION_UNAVAILABLE\n")
+
+
+def flat_interval(samples, rows, balance):
+    """Prove a separate observer interval. Its narrower account fields stay in PG."""
+    from decimal import Decimal
+    from app.simulation_center.store import check_order_prefix
+
+    if (not samples or not rows or rows[0]["facts"] != samples[-1][1]
+            or rows[0]["observed_at"] != samples[-1][0]):
+        raise ReadbackError("SIMNOW_HANDOVER_COMMON_SAMPLE_MISSING")
+    prior = rows[0]["facts"]
+    for index, row in enumerate(rows):
+        body = row["facts"]
+        funds = body["account"]
+        if (datetime.fromisoformat(body["observed_at"]) != row["observed_at"]
+                or any(body[k] != [] for k in ("orders", "positions", "fills"))
+                or any(Decimal(funds[k]) != balance for k in ("equity", "available"))
+                or any(Decimal(funds[k]) for k in ("margin", "deposits", "withdrawals"))
+                or funds["currency"] != prior["account"]["currency"]
+                or any(Decimal(funds[k]) for k in ("frozen_fee", "frozen_margin") if k in funds)):
+            raise ReadbackError("SIMNOW_HANDOVER_ACCOUNT_CHANGED")
+        if index:
+            check_order_prefix(prior, body)
+        prior = body
+    return dict(common=rows[0]["facts"]["observed_at"], through=prior["observed_at"],
+                count=len(rows), digest=_digest([row["facts"] for row in rows]))
+
+
+def observer_interval(writer, samples, balance, through=None):
+    with writer.connection.transaction():
+        rows = writer.connection.execute(
+            """SELECT observed_at, facts FROM guiyi_simulation.readbacks
+               WHERE alias=%s AND observed_at >= %s AND observed_at <= COALESCE(%s::timestamptz, 'infinity')
+               ORDER BY observed_at""",
+            (writer.alias, samples[-1][0], through),
+        ).fetchall()
+        if writer.connection.execute(
+            "SELECT 1 FROM guiyi_simulation.fills WHERE alias=%s LIMIT 1", (writer.alias,)
+        ).fetchone():
+            raise ReadbackError("SIMNOW_HANDOVER_EXISTING_FILL")
+        return flat_interval(samples, rows, balance), rows[-1]
+
+
+class PilotProjection:
+    """One holder of the PG writer lock and the native account lock."""
+
+    def __init__(self, writer, ledger, book, key, pilot, balance):
+        self.writer, self.book, self.key = writer, book, key
+        self.anchor = None
+        samples, evidence = local_book(book, key)
+        if pilot.resume_flat_from:
+            from subing_simnow import verify_baseline
+            binding = dict(account=key, previous_code=pilot.resume_flat_from, code=pilot.target_identity["code"])
+            if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observer_handover'").fetchone():
+                last = ledger.db.execute("SELECT proof FROM observer_handover ORDER BY rowid DESC LIMIT 1").fetchone()
+                if last:
+                    prior = json.loads(last[0])
+                    newer = [(at, row) for at, row in samples if at > datetime.fromisoformat(prior["through"])]
+                    if newer and prior["previous_code"] == pilot.resume_flat_from:
+                        # The SQLite pair may have committed before PG or before flat_resume.
+                        prefix = samples[:-len(newer)]
+                        if not prefix or len(newer) != 2:
+                            raise ReadbackError("SIMNOW_HANDOVER_TWO_ROUNDS_REQUIRED")
+                        proof, tail = observer_interval(writer, prefix, balance, prior["through"])
+                        if dict(proof, **binding) != prior:
+                            raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
+                        for _, sample in newer:
+                            verify_baseline(sample, newer[0][1]["trading_day"], balance)
+                        with writer.connection.transaction():
+                            saved = writer.connection.execute(
+                                """SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s
+                                   AND observed_at > %s ORDER BY observed_at""",
+                                (writer.alias, tail["observed_at"]),
+                            ).fetchall()
+                            if not saved:
+                                self.anchor = tail
+                                self.flush()
+                            elif [r["facts"] for r in saved] != [s for _, s in newer]:
+                                raise ReadbackError("SIMNOW_PROJECTION_DESTINATION_DIVERGED")
+                        # Anchor the next pair at the recovered full round.
+            proof, tail = observer_interval(writer, samples, balance)
+            proof.update(binding)
+            # A durable handoff checkpoint, never a fabricated execution sample.
+            with ledger.db:
+                ledger.db.execute("""CREATE TABLE IF NOT EXISTS observer_handover
+                    (through TEXT PRIMARY KEY, proof TEXT NOT NULL)""")
+                payload = json.dumps(proof, sort_keys=True)
+                ledger.db.execute("INSERT OR IGNORE INTO observer_handover VALUES (?,?)", (proof["through"], payload))
+                if ledger.db.execute("SELECT proof FROM observer_handover WHERE through=?",
+                                     (proof["through"],)).fetchone() != (payload,):
+                    raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
+            self.anchor = tail
+        else:
+            sync(writer, samples, evidence=evidence, follow=True, first=True, now=datetime.now(UTC))
+
+    def flush(self):
+        samples, evidence = local_book(self.book, self.key)
+        if self.anchor:
+            # The locked destination must still have exactly the verified observer tail.
+            newer = [item for item in samples if item[0] > self.anchor["observed_at"]]
+            if len(newer) != 2:
+                raise ReadbackError("SIMNOW_HANDOVER_TWO_ROUNDS_REQUIRED")
+            with self.writer.connection.transaction():
+                previous = self.writer.connection.execute(
+                    """SELECT observed_at, facts FROM guiyi_simulation.readbacks
+                       WHERE alias=%s ORDER BY observed_at DESC LIMIT 1""", (self.writer.alias,)
+                ).fetchone()
+                if previous != self.anchor:
+                    raise ReadbackError("SIMNOW_PROJECTION_DESTINATION_DIVERGED")
+                self.writer.publish(*(row for _, row in newer))
+            self.anchor = None
+        else:
+            sync(self.writer, samples, evidence=evidence, follow=True, first=False, now=datetime.now(UTC))
+
+
+
+
+@contextmanager
+def execution_projection(config, workdir, ledger, pilot, balance):
+    if not pilot:
+        yield None
+        return
+    root = runtime_directory()
+    dsn = read_private_settings_content(root / "simulation-center-local" / "simnow-shared-pilot-writer.dsn").decode().strip()
+    preflight_writer(dsn, profile(root / PROFILE)[0][READER], config, pilot=True)
+    with Writer.claim(dsn, config, registered_only=True) as writer:
+        try:
+            yield PilotProjection(writer, ledger, workdir / "jm-shared-simnow.sqlite3",
+                                  _digest(config.account_id), pilot, balance)
+        finally:
+            writer.status("STOPPED")
 
 
 if __name__ == "__main__":

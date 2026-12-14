@@ -112,6 +112,8 @@ class NativeStrategy:
         return f"{self.strategy_id}_{product}_{frequency}_rqalpha_plus_dated_costs_trial_v1"
 
     def seed(self) -> DecisionState | MainRisePrefix:
+        if self.strategy_id == luyao_mechanical.STRATEGY_ID:
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         return seed_decision_state() if self.mode is not None else MainRisePrefix(seed_replay_state())
 
     def advance(

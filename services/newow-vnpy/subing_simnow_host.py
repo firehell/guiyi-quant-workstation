@@ -46,6 +46,7 @@ from subing_simnow import (
     verify_baseline,
 )
 from subing_simnow_market import MarketDay
+from simnow_pilot_projection import execution_projection
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ALIAS = "simnow-first"
@@ -128,6 +129,8 @@ class Cabinet:
             raise PilotError("SUBING_SIMNOW_SETTLEMENT_QUERY_INVALID")
         while monotonic() < self.query_after:
             self.receive(0.05)
+        if self.stop.is_set():
+            raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
         request = self.gateway.pilot_settlement(confirm=kind == "confirm")
         self.query_after = monotonic() + QUERY_INTERVAL
         deadline = monotonic() + QUERY_TIMEOUT
@@ -158,6 +161,10 @@ class Cabinet:
                 raise PilotError("SUBING_SIMNOW_SETTLEMENT_RESULT_UNKNOWN")
             self.pilot.record("settlement_claim", {"day": day}, key=f"settlement:{day}")
             proof.confirm()
+            # Audit only. A later login must still pass its own settlement query.
+            self.pilot.record("settlement_confirmed", {
+                "day": day, "source_id": proof.source_id, "proof": proof.diagnostic,
+            }, key=f"confirmed:{day}")
         self.gateway.settled = True
 
     def instrument(self):
@@ -257,13 +264,18 @@ class Cabinet:
 
 
 def run_session(
-    cabinet, writer, pilot, market, registry, expected_balance, *, capture=False
+    cabinet, writer, pilot, market, registry, expected_balance, *, capture=False, projection=None
 ):
     cabinet.login()
     first, second = cabinet.stable_sample()
     if pilot is None or pilot.baseline is None:
         verify_baseline(second, market.day, expected_balance)
+    if pilot and pilot.resume_flat_from:
+        for snapshot in (first, second):
+            verify_baseline(snapshot, market.day, expected_balance)
     writer.publish(first, second)
+    if projection:
+        projection.flush()
     if pilot is None:
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
         return
@@ -277,6 +289,8 @@ def run_session(
     instrument, volume = cabinet.instrument()
     cabinet.gateway.bind_pilot_volume(str(market.day), volume)
     pilot.bind_volume(market.day, volume)
+    if cabinet.stop.is_set():
+        return
     cabinet.settle()
     after = pilot.activation_after
     if pilot.latest:
@@ -299,49 +313,57 @@ def run_session(
                 raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER") from None
             raise
         writer.publish(sample)
-        claimed = pilot.claim
-        if not pilot.cabinet(sample):
-            if (
-                datetime.now(UTC) - datetime.fromisoformat(pilot.claim["claimed_at"])
-                > UNKNOWN_ORDER_TIMEOUT
-            ):
-                raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
-            continue
-        if claimed:
-            fills = [
-                fill
-                for fill in sample["fills"]
-                if fill["order_id"] == claimed["native_id"]
-            ]
-            order = next(
-                (row for row in sample["orders"] if row["id"] == claimed["native_id"]),
-                None,
-            )
-            print(
-                json.dumps(
-                    {
-                        "event": "SIMNOW_ORDER_RECONCILED",
-                        "strategy": claimed.get("strategy"),
-                        "decision_id": claimed["decision_id"],
-                        "native_order_id": claimed["native_id"],
-                        "order": order,
-                        "fills": fills,
-                        "positions": sample["positions"],
-                        "observed_at": sample["observed_at"],
-                    },
-                    ensure_ascii=False,
-                ),
-                flush=True,
-            )
-        now = datetime.now(UTC)
-        for body in market.poll(now, after, registry, capture=capture):
-            terms = body["execution"]["facts"]
-            if Decimal(terms["tick_size"]) != Decimal(
-                str(instrument["PriceTick"])
-            ) or Decimal(terms["multiplier"]) != Decimal(instrument["VolumeMultiple"]):
-                raise PilotError("SUBING_SIMNOW_INSTRUMENT_CONFLICT")
-            pilot.observe(body, sample, datetime.now(UTC))
-        now = datetime.now(UTC)
+        try:
+            claimed = pilot.claim
+            if not pilot.cabinet(sample):
+                if (
+                    datetime.now(UTC) - datetime.fromisoformat(pilot.claim["claimed_at"])
+                    > UNKNOWN_ORDER_TIMEOUT
+                ):
+                    raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
+                continue
+            if claimed:
+                fills = [
+                    fill
+                    for fill in sample["fills"]
+                    if fill["order_id"] == claimed["native_id"]
+                ]
+                order = next(
+                    (row for row in sample["orders"] if row["id"] == claimed["native_id"]),
+                    None,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "event": "SIMNOW_ORDER_RECONCILED",
+                            "strategy": claimed.get("strategy"),
+                            "decision_id": claimed["decision_id"],
+                            "native_order_id": claimed["native_id"],
+                            "order": order,
+                            "fills": fills,
+                            "positions": sample["positions"],
+                            "observed_at": sample["observed_at"],
+                        },
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+            now = datetime.now(UTC)
+            for body in market.poll(now, after, registry, capture=capture):
+                terms = body["execution"]["facts"]
+                if Decimal(terms["tick_size"]) != Decimal(
+                    str(instrument["PriceTick"])
+                ) or Decimal(terms["multiplier"]) != Decimal(instrument["VolumeMultiple"]):
+                    raise PilotError("SUBING_SIMNOW_INSTRUMENT_CONFLICT")
+                pilot.observe(body, sample, datetime.now(UTC))
+            now = datetime.now(UTC)
+            pilot.checkpoint(sample)
+        finally:
+            # Even a conflict must leave the last native round visible. No retry on PG failure.
+            if projection:
+                projection.flush()
+        if cabinet.stop.is_set():
+            return
         if now >= datetime.fromisoformat(
             market.context["day_end"]
         ) and market.index == len(market.minutes):
@@ -349,8 +371,11 @@ def run_session(
                 "day_end", {"day": str(market.day)}, key=f"day-end:{market.day}"
             )
             return
-        pilot.checkpoint(sample)
-        if market.active(now):
+        if overnight_break(market, now):
+            print("SIMNOW_SHARED_SESSION_COMPLETE", flush=True)
+            return
+        now = datetime.now(UTC)
+        if market.active(now) and not cabinet.stop.is_set():
             action = pilot.prepare(sample, now)
             if action:
                 action["native_id"] = cabinet.gateway.pilot_identity(
@@ -360,14 +385,15 @@ def run_session(
                 sent_at = datetime.now(UTC)
                 try:
                     if (
-                        not market.active(sent_at)
+                        cabinet.stop.is_set()
+                        or not market.active(sent_at)
                         or sent_at - datetime.fromisoformat(action["bar_end"]) > MAX_AGE
                         or sent_at - datetime.fromisoformat(sample["observed_at"])
                         > MAX_AGE
                     ):
                         raise PilotUnsent("SUBING_SIMNOW_CLAIM_EXPIRED_UNSENT")
                     cabinet.gateway.submit_pilot(
-                        action, str(market.day), fence, pilot.unsent_orders
+                        action, str(market.day), fence, pilot.unsent_orders, stop=cabinet.stop
                     )
                 except PilotUnsent as exc:
                     pilot.resolve(datetime.now(UTC), unsent=str(exc))
@@ -376,6 +402,16 @@ def run_session(
         while datetime.now(UTC) < until and not cabinet.stop.is_set():
             if cabinet.receive(0.25):
                 break
+
+
+def overnight_break(market, now):
+    """Exit between night and day only after processing the last due endpoint."""
+    windows = market.context["sessions"]
+    for (_, end), (start, _) in zip(windows, windows[1:]):
+        close, reopen = datetime.fromisoformat(end), datetime.fromisoformat(start)
+        if close <= now < reopen and reopen - close > timedelta(hours=3):
+            return market.index > 0 and market.minutes[market.index - 1] == close
+    return False
 
 
 def verify_live_prefix(market):
@@ -568,6 +604,8 @@ def main():
             "subing_simnow_host.py",
             "subing_simnow_market.py",
             "simulation_observer.py",
+            "simnow_pilot_projection.py",
+            "simnow_continuous.py",
         ):
             code[name] = sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
         identity = dict(
@@ -598,28 +636,29 @@ def main():
                 if args.run
                 else None
             )
-            print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
-            engine, gateway = build_gateway(
-                messages,
-                overflow,
-                single_connection=True,
-                subing_contract=market.contract,
-            )
-            try:
-                cabinet = Cabinet(
-                    gateway, messages, overflow, stop, args.day, config, pilot
+            with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance) as projection:
+                print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
+                engine, gateway = build_gateway(
+                    messages,
+                    overflow,
+                    single_connection=True,
+                    subing_contract=market.contract,
                 )
-                run_session(
-                    cabinet,
-                    ledger,
-                    pilot,
-                    market,
-                    args.facts_registry,
-                    args.expected_balance,
-                    capture=args.capture_facts,
-                )
-            finally:
-                engine.close()
+                try:
+                    cabinet = Cabinet(
+                        gateway, messages, overflow, stop, args.day, config, pilot
+                    )
+                    run_session(
+                        cabinet,
+                        ledger,
+                        pilot,
+                        market,
+                        args.facts_registry,
+                        args.expected_balance,
+                        capture=args.capture_facts, projection=projection,
+                    )
+                finally:
+                    engine.close()
     except (PilotError, ReadbackError, CredentialError) as exc:
         parser.exit(1, str(exc) + "\n")
     except ValueError as exc:

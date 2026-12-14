@@ -106,3 +106,64 @@ def test_isolated_pilot_to_workstation_and_journal(monkeypatch, tmp_path):
         with pytest.raises(ReadbackError, match="EVIDENCE_CONFLICT"):
             sync(writer, [(at + timedelta(milliseconds=1), dict(sample, observed_at=(at + timedelta(milliseconds=1)).isoformat()))],
                  follow=True, first=False, now=at, evidence=[("checkpoint", at.isoformat(), sample, {})])
+
+
+def _flat(at, *, full):
+    account = dict(equity="1000", available="1000", margin="0", deposits="0", withdrawals="0", currency="CNY")
+    if full:
+        account.update(frozen_margin="0", frozen_fee="0", previous_balance="1000")
+    return dict(observed_at=at.isoformat(), trading_day=str(at.date()), account=account, orders=[], positions=[], fills=[])
+
+
+def test_handover_missing_common_sample_and_nonflat_evidence_fail_closed():
+    from simnow_pilot_projection import flat_interval
+    at = datetime.now(UTC)
+    common = _flat(at, full=True)
+    tail = at + timedelta(seconds=1)
+    rows = [dict(observed_at=at, facts=common), dict(observed_at=tail, facts=_flat(tail, full=False))]
+    assert flat_interval([(at, common)], rows, 1000)["count"] == 2
+    with pytest.raises(ReadbackError, match="COMMON_SAMPLE_MISSING"):
+        flat_interval([(at, common)], rows[1:], 1000)
+    for change in (dict(orders=[{}]), dict(fills=[{}]), dict(positions=[{}]),
+                   dict(account=dict(rows[1]["facts"]["account"], withdrawals="20"))):
+        with pytest.raises(ReadbackError, match="ACCOUNT_CHANGED"):
+            flat_interval([(at, common)], [rows[0], dict(observed_at=tail, facts=dict(rows[1]["facts"], **change))], 1000)
+
+
+@pytest.mark.parametrize("crash", ["local", "published", None])
+def test_exact_observer_transfer_keeps_legacy_facts_out_of_book(tmp_path, crash):
+    from decimal import Decimal
+    import os
+    from uuid import uuid4
+    from types import SimpleNamespace
+    from subing_simnow import Ledger
+    from simnow_pilot_projection import PilotProjection
+    from app.simulation_center.store import Writer, connect, register_account
+    dsn = os.getenv("GUIYI_SIMULATION_ISOLATED_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires disposable simulation schema")
+    key = uuid4().hex * 2
+    alias = "handoff-" + uuid4().hex[:8]
+    at = datetime.now(UTC).replace(hour=8, minute=0, second=0)
+    samples = [_flat(at + timedelta(seconds=i), full=i != 1) for i in range(4)]
+    pilot = SimpleNamespace(resume_flat_from="old", target_identity={"code": "new"})
+    book = tmp_path / "book.db"
+    with Ledger(book, account_key=key) as ledger, connect(dsn) as conn:
+        register_account(conn, alias, key)
+        writer = Writer(conn, alias)
+        writer.publish(*samples[:2])
+        ledger.publish(samples[0])
+        projection = PilotProjection(writer, ledger, book, key, pilot, 1000)
+        ledger.publish(*samples[2:])
+        if crash != "local":
+            projection.flush()
+        if crash:
+            for start in (4, 6):
+                projection = PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+                samples.extend(_flat(at + timedelta(seconds=i), full=True) for i in (start, start + 1))
+                ledger.publish(*samples[-2:])
+        projection.flush()
+        assert list(ledger.samples()) == [samples[0], *samples[2:]]
+        assert [r["facts"] for r in conn.execute(
+            "SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s ORDER BY observed_at", (alias,)
+        )] == samples

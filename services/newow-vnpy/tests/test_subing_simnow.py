@@ -289,6 +289,12 @@ def test_pinned_veighna_uses_native_session_identity_and_minimum(tmp_path, quant
                     str(DAY),
                     gateway.fence,
                 )
+            stopped = Event()
+            stopped.set()
+            with pytest.raises(PilotUnsent, match="STOPPED_UNSENT"):
+                gateway.submit_pilot(
+                    claim(native_id=native_id, quantity=quantity), str(DAY), gateway.fence, stop=stopped
+                )
             assert not sent
             gateway.submit_pilot(
                 claim(native_id=native_id, quantity=quantity), str(DAY), gateway.fence
@@ -780,3 +786,23 @@ def test_adopt_empty_existing_book_preserves_baseline_and_settlement(
         assert handoff_day in pilot.day_equity
         assert pilot.activation_after == datetime.fromisoformat(last["observed_at"])
         assert list(ledger.samples()) == [baseline, previous, last]
+
+
+def test_sessions_require_a_complete_night_and_continuation_consumes_old_code_once(tmp_path):
+    from types import SimpleNamespace
+    from simnow_continuous import continuation
+    from subing_simnow_host import overnight_break
+    path = tmp_path.resolve() / "book.db"
+    with Ledger(path, account_key="a" * 64) as ledger:
+        ledger.append("baseline", dict(identity=dict(code="old", balance="100")))
+        assert continuation(path, "old") == ("100", ["--resume-flat-run-from", "old"])
+        with pytest.raises(ValueError, match="UNEXPECTED_EXECUTION_VERSION"):
+            continuation(path, "other")
+        ledger.append("flat_resume", dict(identity=dict(code="current", balance="100")))
+        assert continuation(path, "old") == ("100", [])
+    sessions = [[NOW.isoformat(), (NOW + timedelta(hours=1)).isoformat()],
+                [(NOW + timedelta(hours=9)).isoformat(), (NOW + timedelta(hours=10)).isoformat()]]
+    market = SimpleNamespace(context={"sessions": sessions}, minutes=[NOW + timedelta(hours=1)], index=0)
+    assert not overnight_break(market, NOW + timedelta(hours=2))
+    market.index = 1
+    assert overnight_break(market, NOW + timedelta(hours=2))

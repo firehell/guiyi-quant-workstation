@@ -27,6 +27,7 @@ PREVIEW_PATHS = frozenset(
         "/api/preview/identity",
         "/api/v1/market/bars/page",
         "/api/v1/market/minute-session",
+        "/api/v1/market/newow/status-observation",
         "/api/v1/market/dominants",
         "/api/v1/market/product-directory",
         "/api/v1/market/research/home-overview",
@@ -175,7 +176,7 @@ def create_preview_app(
             au_period_preview = (
                 os.getenv("GUIYI_AU_PERIOD_PREVIEW") == "1" and hourly_products is None
             )
-            if raw_path == "/api/v1/market/minute-session":
+            if raw_path in {"/api/v1/market/minute-session", "/api/v1/market/newow/status-observation"}:
                 products = intraday_products or hourly_products or ({"au"} if au_period_preview else None)
                 if products and values.get("symbol", "") not in products:
                     return JSONResponse(status_code=403, content={"detail": {"code": "PREVIEW_PRODUCT_OUT_OF_SCOPE"}})

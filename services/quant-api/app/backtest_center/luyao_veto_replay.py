@@ -165,6 +165,14 @@ def _case(attempt, obs, leg, series, minutes, stamps, fills, overlap, identity, 
     }
 
 
+def _review_sessions(snapshot, proof, native):
+    sessions = snapshot.get("selection_sessions")
+    _require(isinstance(sessions, dict) and bool(sessions) and digest(sessions) == proof.get("sessions_sha256"),
+             "LUYAO_VETO_INPUT_CHANGED")
+    return {day: windows for day, windows in sessions.items()
+            if native.warmup_start.isoformat() <= day <= native.end.isoformat()}
+
+
 def build_review(run_id, store, bundle, cost_profile=None):
     config, snapshot, submission, report, result_digest = _source(Path(store), run_id)
     _require((config["strategy_id"], config["formula_version"], config["profile_id"], config["product"],
@@ -186,9 +194,9 @@ def build_review(run_id, store, bundle, cost_profile=None):
     cases = {}
     for index, (segment, expected) in enumerate(zip(roll["segments"], roll["legs"], strict=True)):
         native = NativeConfig.from_effective(expected["config"])
-        packet = preflight(native, Path(bundle))
+        packet = preflight(native, Path(bundle), sessions=_review_sessions(snapshot, proof, native))
         costs = DatedCosts.load(Path(cost_profile) if cost_profile else None, native.contract, execution_days(native, packet),
-                                signal_frequency=native.signal_frequency)
+                                signal_frequency=native.signal_frequency, verified_sessions=packet.sessions)
         _require(_input_identity(packet, costs) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"] == snapshot["data_revision"]
                  and all(snapshot["data_files"].get(k) == v for k, v in packet.snapshot()["data_files"].items())

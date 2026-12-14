@@ -402,6 +402,12 @@ class Pilot:
             self.volume = InstrumentVolume(payload["minimum"], payload["maximum"])
         elif kind == "settlement_claim":
             self.settlement_attempts.add(payload["day"])
+        elif kind == "settlement_confirmed":
+            if (payload["day"] not in self.settlement_attempts
+                    or payload["proof"]["status"] != "CONFIRMED"
+                    or payload["proof"]["trading_day"] != payload["day"].replace("-", "")
+                    or not payload["source_id"]):
+                raise PilotError("SUBING_SIMNOW_SETTLEMENT_UNPROVEN")
         elif kind == "day_start":
             self.day_equity[payload["day"]] = D(payload["previous_balance"])
         elif kind == "day_end":

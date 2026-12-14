@@ -586,6 +586,9 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         from .luyao_native import LuyaoRun
         _require(run_config.product == "jm" and run_config.signal_frequency == "30m" and not checkpointed
                  and source is None, "LUYAO_NATIVE_SCOPE_MISMATCH")
+        _require(bool(sessions), "PLUS_SIGNAL_SELECTION_REQUIRED")
+        snapshot.update(execution_policy_version="luyao_jm_long_short_next_executable_minute_v1",
+                        selection_sessions=sessions)
         run_type = LuyaoRun
     else:
         run_type = NativeRollover
