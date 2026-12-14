@@ -540,17 +540,7 @@ async function seedFreeEmaPreferences(page, optionalEmaIndicators = []) {
   }, optionalEmaIndicators)
 }
 
-test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page }) => {
-  await seedFreeEmaPreferences(page, ['ema_21'])
-  const bars = freeHistory(6)
-  await mockMarketDetail(page, { barsPage: ({ url }) => url.searchParams.get('frequency') === '15m' ? { bars } : undefined })
-  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
-    const { searchParams } = new URL(route.request().url())
-    return route.fulfill({ json: chartStudyWire(bars, searchParams.get('studies'), (bar, index) =>
-      index === 2 || index === 3
-        ? { status: 'WARMING', values: null, diagnostic: 'LOOKBACK_REQUIRED' }
-        : { status: 'READY', values: { value: bar.close }, diagnostic: null }) })
-  })
+async function trackEma21Paths(page) {
   await page.addInitScript(() => {
     const proto = CanvasRenderingContext2D.prototype
     const { beginPath, lineTo, stroke } = proto
@@ -572,6 +562,53 @@ test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page
       return stroke.apply(this, args)
     }
   })
+}
+
+test('Free EMA21 joins adjacent valid points across a contract price gap', async ({ page }) => {
+  await seedFreeEmaPreferences(page, ['ema_21'])
+  const groups = ['JM2601', 'JM2605'].map((contract, i) => {
+    const day = i ? '2026-09-03' : '2026-09-02'
+    return [0, 1, 2].map(j => {
+      const bar = detailBar('jm', j, 100 + 30 * i + j)
+      return { ...bar, trading_day: day, physical_contract: contract, bar_end: day + bar.bar_end.slice(10) }
+    })
+  })
+  const bars = groups.flat()
+  const resolvedContractSegments = groups.map(([first]) => ({
+    contract: first.physical_contract, start_trading_day: first.trading_day, end_trading_day: first.trading_day,
+  }))
+  await mockMarketDetail(page, { barsPage: ({ url }) => url.searchParams.get('frequency') === '15m'
+    ? { bars, resolvedContractSegments } : undefined })
+  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
+    const studies = new URL(route.request().url()).searchParams.get('studies')
+    const wire = chartStudyWire(bars, studies)
+    wire.segments = groups.map(group => {
+      const segment = chartStudyWire(group, studies, bar => ({
+        status: 'READY', values: { value: bar.close }, diagnostic: null,
+      })).segments[0]
+      const { physical_contract, trading_day } = group[0]
+      return { ...segment, physical_contract, segment_id: physical_contract + ':' + trading_day }
+    })
+    return route.fulfill({ json: wire })
+  })
+  await trackEma21Paths(page)
+  await page.goto(freeJm)
+  // Six points on one path need five edges, including one across the roll.
+  await expect.poll(() => page.evaluate(() => [...window.ema21Strokes.values()])).toEqual([5])
+})
+
+test('EMA21 draws the valid runs separately across a warm-up gap', async ({ page }) => {
+  await seedFreeEmaPreferences(page, ['ema_21'])
+  const bars = freeHistory(6)
+  await mockMarketDetail(page, { barsPage: ({ url }) => url.searchParams.get('frequency') === '15m' ? { bars } : undefined })
+  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
+    const { searchParams } = new URL(route.request().url())
+    return route.fulfill({ json: chartStudyWire(bars, searchParams.get('studies'), (bar, index) =>
+      index === 2 || index === 3
+        ? { status: 'WARMING', values: null, diagnostic: 'LOOKBACK_REQUIRED' }
+        : { status: 'READY', values: { value: bar.close }, diagnostic: null }) })
+  })
+  await trackEma21Paths(page)
   await page.goto(freeJm)
   const ema21 = page.getByRole('group', { name: '主图指标' }).getByRole('button', { name: /EMA21/ })
   await expect(ema21).toHaveAttribute('aria-pressed', 'true')

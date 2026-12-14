@@ -1247,7 +1247,9 @@ function writeStudyPoints(series: ISeriesApi<'Line'> | ISeriesApi<'Histogram'>, 
 }
 
 // Native lines skip whitespace rows and still connect the values on either side.
-function studyLineSegments(points: readonly KlineValuePoint[], splitCalculation = false): SingleValueData<Time>[][] {
+function studyLineSegments(
+  points: readonly KlineValuePoint[], boundary: 'missing' | 'contract' | 'calculation',
+): SingleValueData<Time>[][] {
   if (!points.length) return []
   const byTime = new Map(points.map(point => [point.time, point.value]))
   const segments: SingleValueData<Time>[][] = []
@@ -1260,8 +1262,8 @@ function studyLineSegments(points: readonly KlineValuePoint[], splitCalculation 
       segment = undefined
       continue
     }
-    if (!segment || previousContract !== bar.physicalContract
-      || (splitCalculation && previousCalculation !== bar.calculationSegmentId)) {
+    if (!segment || (boundary !== 'missing' && previousContract !== bar.physicalContract)
+      || (boundary === 'calculation' && previousCalculation !== bar.calculationSegmentId)) {
       segment = []
       segments.push(segment)
     }
@@ -1292,7 +1294,9 @@ function renderStudyData(theme: ReturnType<typeof resolveChartTheme>) {
     const facts = derivedData.emaFacts[indicator]
     const last = latestStudyPoint(points, facts)
     const written = host.renderLayer(indicator, indicator, 'main', 'line', layer => {
-      const segments = studyLineSegments(points)
+      // Connect adjacent Free EMA samples visually. Each value keeps its own contract's calculation.
+      const joinRoll = props.chartProfile === 'free' && props.seriesKind === 'actual_dominant' && !referenceSeries
+      const segments = studyLineSegments(points, joinRoll ? 'missing' : 'contract')
       const lines = emaLines[indicator] ??= []
       for (const series of lines.splice(segments.length)) layer.remove(series)
       const style = { color: emaColors[indicator], lineWidth: indicator === 'ema_21' ? 2 as const : 1 as const,
@@ -1582,7 +1586,7 @@ function writeMarkersAndMacd(theme: ReturnType<typeof resolveChartTheme>): void 
       let cutoff: string | null = null
       for (const key of ['zk1', 'zd1', 'zd2'] as const) {
         const points = derivedData.htdy?.[key] ?? []
-        const segments = studyLineSegments(points, true)
+        const segments = studyLineSegments(points, 'calculation')
         const lines = htdyLines[key]
         for (const series of lines.splice(segments.length)) layer.remove(series)
         segments.forEach((data, index) => {
