@@ -319,8 +319,12 @@ def test_formal_late_resumes_only_proved_cleanup_after_process_exit(formal_late,
     assert row["state"] == "passed" and row["checks"] == 1 and "historical_publications" not in row
 
 
-@pytest.mark.parametrize("formal_minute", [False, True])
-def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeypatch, formal_minute):
+@pytest.mark.parametrize(("formal_minute", "profile_name"), [
+    (False, None), (True, "market-minute.env"), (True, "market-tick.env"),
+])
+def test_scheduled_runtime_keeps_source_and_status_owner_bound(
+    tmp_path, monkeypatch, formal_minute, profile_name,
+):
     from app import redis_connections, runtime_bindings, runtime_identity
     from app.core import env
     from app.market_data import after_market, captured_recovery_runtime, late_provider_recovery as late
@@ -353,9 +357,9 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
     monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_, **__: "\tprogram = /bin/bash\n")
     monkeypatch.setattr(runtime_identity, "launchd_arguments", lambda *_: ["/bin/bash"])
     launchd_environment = dict(tags)
-    if formal_minute:
+    if profile_name is not None:
         from app.runtime_handover import runtime_directory
-        launchd_environment["GUIYI_RUNTIME_ENV"] = str(runtime_directory() / "market-tick.env")
+        launchd_environment["GUIYI_RUNTIME_ENV"] = str(runtime_directory() / profile_name)
     monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [launchd_environment])
     monkeypatch.setattr(captured_recovery_runtime, "_verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(live_recovery_guard, "after_market_recovery_guard", lambda **_: nullcontext())
@@ -383,10 +387,11 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
 
     monkeypatch.setattr(after_market, "build_after_market_updater", build)
     monkeypatch.setattr(late, "run_scheduled", run)
-    if formal_minute:
+    if profile_name == "market-minute.env":
         assert late.run_runtime_scheduled(manager)["status"] == "not_due"
     else:
-        with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):
+        expected = "LATE_RECOVERY_RUNTIME_CHANGED" if formal_minute else "MARKET_BAR_WRITER_NAMESPACE_CONFLICT"
+        with pytest.raises(ValueError, match=expected):
             late.run_runtime_scheduled(manager)
 
 
