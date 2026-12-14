@@ -48,6 +48,7 @@ from app.market_data.catalog import CatalogError
 from app.market_data.market_home_overview import MarketHomeOverviewError
 from app.market_data.session_clock import SessionClockError
 from app.market_data.workstation_maintenance import read_contract_maintenance
+from app.market_data.window_progress import contract_window_progress
 from app.market_data.market_research_service import ResearchSeriesIdentity
 from app.market_data.product_taxonomy import ProductTaxonomyError
 from app.schemas.market import (
@@ -111,6 +112,7 @@ def contract_hour_coverage(
     contract: Annotated[str, Query(pattern=r"^[A-Z]{1,8}[0-9]{3,4}$")],
     endpoint_kind: Literal["hour", "minute"] = "hour",
     observed_at: str | None = None,
+    include_progress: bool = False,
     session: Session = Depends(get_db),
 ) -> dict:
     try:
@@ -120,11 +122,19 @@ def contract_hour_coverage(
         if at > cutoff or (observed is not None and observed > cutoff):
             raise HTTPException(422, detail={"code": "ENDPOINT_AFTER_CUTOFF"})
         with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=15):
-            result = build_market_data_service(snapshot).contract_hour_coverage(
+            market = build_market_data_service(snapshot)
+            result = market.contract_hour_coverage(
                 symbol=symbol, contract=contract, trading_day=trading_day, endpoint=at,
                 minute_input=endpoint_kind == "minute", as_of=cutoff,
             )
-            return result
+            if include_progress and getattr(request.state, "candidate_preview_as_of", None) is None:
+                database, canonical = snapshot.get_bind().url, market.catalog.canonical_root
+            else:
+                return result
+        result["progress"] = contract_window_progress(
+            result, endpoint=at, now=cutoff, database=database, canonical_root=canonical,
+        )
+        return result
     except ContractError as exc:
         raise HTTPException(422, detail={"code": exc.code}) from None
     except (MarketDataError, CatalogError, AggregationError, SessionClockError) as exc:
