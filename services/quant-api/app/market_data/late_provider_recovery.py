@@ -328,7 +328,7 @@ def _resume_formal_archive(
 
 
 def _has_archive_checkpoint(row: dict) -> bool:
-    return (row.get("archive_mode") in {"rqdata_tick", "rqdata_minute"} and row["state"] == "claimed"
+    return (row.get("archive_mode") == "rqdata_minute" and row["state"] == "claimed"
             and row.get("stage") in {"readback", "live_cleanup", "receipt"})
 
 
@@ -585,7 +585,7 @@ def run_runtime_scheduled(manager) -> dict:
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
             if not _runtime_environment_matches(launchd_environments(output), binding,
                                                 formal_minute=formal_minute,
-                                                profile=runtime_directory() / "market-tick.env"):
+                                                profile=runtime_directory() / "market-minute.env"):
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
             _verify_loaded_service(
                 output, root=root, commit=binding.commit,
