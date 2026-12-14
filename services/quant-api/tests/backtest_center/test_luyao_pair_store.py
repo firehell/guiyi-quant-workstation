@@ -221,7 +221,7 @@ def test_anchor_design_is_opt_in_and_idempotent(env):
 
     def expanded(store):
         _, packets, audit = source.select_pairs(store)
-        return [{**window, "product": "rm"}], packets, audit
+        return [{**window, "product": "rb"}], packets, audit
 
     source.select_anchors = expanded
     new = client.post(BASE, params={"design": "anchor_pressure"}).json()

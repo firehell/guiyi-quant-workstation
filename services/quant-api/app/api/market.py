@@ -128,11 +128,13 @@ def contract_hour_coverage(
         if at > cutoff or (observed is not None and observed > cutoff):
             raise HTTPException(422, detail={"code": "ENDPOINT_AFTER_CUTOFF"})
         with Session(bind=session.get_bind()) as snapshot, readonly_transaction(snapshot, timeout_seconds=15):
-            result = build_market_data_service(snapshot).contract_hour_coverage(
+            market = build_market_data_service(snapshot)
+            result = market.contract_hour_coverage(
                 symbol=symbol, contract=contract, trading_day=trading_day, endpoint=at,
                 minute_input=endpoint_kind == "minute", as_of=cutoff,
             )
-            if getattr(request.state, "candidate_preview_as_of", None) is None:
+            if (getattr(request.state, "candidate_preview_as_of", None) is None
+                    and getattr(request.app.state, "market_foundation_reference_sessions", None) is None):
                 from app.reference_trading.repository import RepositoryConflict
                 from app.reference_trading.source_revisions import hour_revision_history
                 try:
@@ -142,8 +144,13 @@ def contract_hour_coverage(
                     )
                 except RepositoryConflict:
                     result["observation_issue"] = "SOURCE_REVISION_PROOF_UNVERIFIED"
-        if include_progress and getattr(request.state, "candidate_preview_as_of", None) is None:
-            result["progress"] = contract_window_progress(result, endpoint=at, now=cutoff)
+            if include_progress and getattr(request.state, "candidate_preview_as_of", None) is None:
+                database, canonical = snapshot.get_bind().url, market.catalog.canonical_root
+            else:
+                return result
+        result["progress"] = contract_window_progress(
+            result, endpoint=at, now=cutoff, database=database, canonical_root=canonical,
+        )
         return result
     except ContractError as exc:
         raise HTTPException(422, detail={"code": exc.code}) from None

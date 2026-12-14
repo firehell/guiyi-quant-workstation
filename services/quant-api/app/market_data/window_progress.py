@@ -1,14 +1,18 @@
 """Read evidence for one minute in an existing physical-contract coverage window."""
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from redis import Redis
 from redis.backoff import NoBackoff
-from redis.exceptions import RedisError
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError, TimeoutError as RedisTimeoutError
 from redis.retry import Retry
+from sqlalchemy.engine import URL
 
 from app.market_data.live_market import live_bar_channel
 from app.market_data.market_archive import formal_archive_root, retained_cleanup_receipt
+from app.market_data.market_foundation_scope import MINUTE_SOURCE_POLICY, require_formal_minute_binding
 from app.market_data.observation_stream import ObservationEnvelope, ObservationStream, completed_observation_id
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.session_clock import SHANGHAI
@@ -23,6 +27,8 @@ def _matching(event, day, channel, contract, endpoint):
     return (
         event.channel == channel
         and event.trading_day == day
+        and event.data.get("market_source") == MINUTE_SOURCE_POLICY
+        and (event.source_generation or "").startswith("rqdata-minute:")
         and event.data.get("contract") == contract
         and event.data.get("trading_day") == day.isoformat()
         and datetime.fromisoformat(event.data["bar_end"]) == endpoint
@@ -78,7 +84,9 @@ def _consumer_state(stream, day, names, completed):
     return rows
 
 
-def contract_window_progress(coverage: dict, *, endpoint: datetime, now: datetime) -> dict:
+def contract_window_progress(
+    coverage: dict, *, endpoint: datetime, now: datetime, database: URL, canonical_root: Path,
+) -> dict:
     day, symbol, contract = (coverage[field] for field in ("trading_day", "symbol", "contract"))
     channel = live_bar_channel(symbol, "1m")
     output = {
@@ -96,20 +104,35 @@ def contract_window_progress(coverage: dict, *, endpoint: datetime, now: datetim
     failure = (RedisError, ValueError, TypeError, KeyError, ArithmeticError)
     try:
         with Redis.from_url(REDIS_URL, socket_timeout=1, socket_connect_timeout=1, retry=Retry(NoBackoff(), 0)) as redis:
-            source = ObservationStream(redis, kind="source")
-            completed = ObservationStream(redis, kind="completed")
             try:
-                event = _source_record(source, day, channel, contract, endpoint, now)
-                if event and event.raw_received_at and event.raw_received_at <= now:
-                    output["received"] = _progress("verified", at=event.raw_received_at)
-                    if event.source_generation:
+                require_formal_minute_binding(redis, database, canonical_root)
+            except (RedisConnectionError, RedisTimeoutError):
+                output.update({stage: _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                               for stage in ("source", "received", "completed")})
+            except ValueError:
+                return {**output, **{stage: _progress("unknown", reason="MARKET_FORMAL_BINDING_UNPROVEN")
+                                     for stage in ("source", "received", "completed")}}
+            else:
+                source = ObservationStream(redis, kind="source")
+                completed = ObservationStream(redis, kind="completed")
+                try:
+                    event = _source_record(source, day, channel, contract, endpoint, now)
+                    if event and event.raw_received_at and event.raw_received_at <= now:
+                        output["received"] = _progress("verified", at=event.raw_received_at)
                         output["source"] = _progress("verified", at=event.source_observed_at)
-            except failure:
-                pass
-            event = _completed_record(completed, day, channel, contract, endpoint, now)
-            if event:
-                output["completed"] = _progress("verified", at=event.confirmed_at)
-                output["consumers"] = _consumer_state(completed, day, completed.registered_consumers(), event)
+                except (RedisConnectionError, RedisTimeoutError):
+                    output["source"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                    output["received"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                except failure:
+                    pass
+                try:
+                    event = _completed_record(completed, day, channel, contract, endpoint, now)
+                except (RedisConnectionError, RedisTimeoutError):
+                    output["completed"] = _progress("unknown", reason="OBSERVATION_JOURNAL_UNREACHABLE")
+                else:
+                    if event:
+                        output["completed"] = _progress("verified", at=event.confirmed_at)
+                        output["consumers"] = _consumer_state(completed, day, completed.registered_consumers(), event)
     except failure:
         pass
 

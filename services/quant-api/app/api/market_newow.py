@@ -524,6 +524,70 @@ def _build_weekly_resolver(
     )
 
 
+@router.get("/archived-indicators")
+def archived_indicators(request: Request, product: str, frequency: ProductFrequency):
+    """Read only the four indicator panes archived from a verified Market receipt."""
+    from app.market_data.market_archive import formal_archive_root
+    from app.market_data.market_foundation_scope import formal_minute_requested
+    from app.market_data.newow.indicator_archive import read_indicator_archive
+    from app.market_data.product_retirement import ProductRetiredError
+    from app.services.newow_reference_mode import after_market_only
+
+    if (not formal_minute_requested() or after_market_only()
+            or getattr(request.state, "candidate_preview_as_of", None) is not None):
+        raise HTTPException(409, detail={"code": "MARKET_INDICATOR_ARCHIVE_NOT_ENABLED"})
+    keys = [key for key, _ in request.query_params.multi_items()]
+    if len(keys) != 2 or set(keys) != {"product", "frequency"}:
+        raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+    product = _normalize_public_product(product)
+    try:
+        _enforce_product_frequency(request, product, frequency.value)
+        return read_indicator_archive(formal_archive_root(), product, frequency, now=datetime.now(UTC))
+    except ProductRetiredError:
+        raise HTTPException(409, detail={"code": "PRODUCT_RETIRED"}) from None
+    except (OSError, ValueError) as error:
+        code = str(error)
+        if isinstance(error, ValueError) and code == "NEWOW_FREQUENCY_NOT_OPEN":
+            raise HTTPException(409, detail={"code": code}) from None
+        raise HTTPException(503, detail={"code": "NEWOW_INDICATOR_ARCHIVE_UNAVAILABLE"}) from None
+
+
+@router.get("/indicators")
+def workstation_indicators(
+    request: Request, product: str, frequency: ProductFrequency,
+    trading_day: date | None = None, session: Session = Depends(get_db),
+):
+    """Read one completed Canonical window and its four display indicators."""
+    from app.db.readonly import readonly_transaction
+    from app.market_data.newow.workstation_history import indicator_window
+
+    from app.services.newow_reference_mode import after_market_only
+
+    if after_market_only() or getattr(request.state, "candidate_preview_as_of", None) is not None:
+        raise HTTPException(403, detail={"code": "PREVIEW_ROUTE_FORBIDDEN"})
+    keys = [key for key, _ in request.query_params.multi_items()]
+    if len(keys) != len(set(keys)) or set(keys) - {"product", "frequency", "trading_day"}:
+        raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
+    product = _normalize_public_product(product)
+    deadline = monotonic() + 90
+
+    def cancelled():
+        return monotonic() >= deadline or from_thread.run(request.is_disconnected)
+
+    try:
+        _enforce_product_frequency(request, product, frequency.value)
+        with _PRODUCT_GATE.acquire(cancelled), readonly_transaction(session, timeout_seconds=90):
+            return indicator_window(session, product, frequency, trading_day,
+                                    now=datetime.now(UTC), cancelled=cancelled, include_bars=True)
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        raise HTTPException(503, detail={"code": "NEWOW_DATA_UNAVAILABLE"}) from None
+    except Exception as exc:
+        status, detail = public_product_error(exc, context={"symbol": product, "frequency": frequency.value})
+        raise HTTPException(status, detail=detail) from None
+
+
 @router.get("/historical-chart")
 def workstation_historical_chart(
     request: Request, product: str, strategy: ProductStrategy, frequency: ProductFrequency,

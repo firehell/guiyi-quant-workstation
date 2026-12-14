@@ -128,6 +128,41 @@ def _trade(item, entry_sequence: int) -> dict[str, object]:
     return payload
 
 
+def auxiliary_layer_value(value) -> dict[str, object]:
+    return {
+        "component": value.name,
+        **(
+            {
+                "display_adapter_version": value.display_adapter_version,
+                "parameters": value.parameters,
+                "parameters_hash": value.parameters_hash,
+            }
+            if value.name == "macd"
+            else {}
+        ),
+        "formula_version": value.formula_version,
+        "segments": [
+            {
+                "physical_contract": segment.physical_contract,
+                "segment_id": segment.segment_id,
+                "bar_ends": list(segment.bar_ends),
+                "status": _status(segment.status),
+                "data": _auxiliary_data_value(value.name, segment.value),
+            }
+            for segment in value.segments
+        ],
+        "repainting": value.repainting,
+        "formal_signal_eligible": value.formal_signal_eligible,
+        "page_parity": value.page_parity,
+        "source_category": "guiyi_product_auxiliary_adapter",
+        "allowed_uses": ["research_display"]
+        if value.name == "macd"
+        else ["retrospective_display"]
+        if value.repainting
+        else ["product_display"],
+    }
+
+
 def _delivery(value, serializer) -> dict[str, object]:
     return {
         "delivery": value.delivery,
@@ -352,41 +387,7 @@ def _product_response(
             as_of=result.meta.as_of.isoformat(),
             calculation_version=result.meta.reference_model_version,
         )
-    auxiliary = _delivery(
-        result.auxiliary,
-        lambda value: {
-            "component": value.name,
-            **(
-                {
-                    "display_adapter_version": value.display_adapter_version,
-                    "parameters": value.parameters,
-                    "parameters_hash": value.parameters_hash,
-                }
-                if value.name == "macd"
-                else {}
-            ),
-            "formula_version": value.formula_version,
-            "segments": [
-                {
-                    "physical_contract": segment.physical_contract,
-                    "segment_id": segment.segment_id,
-                    "bar_ends": list(segment.bar_ends),
-                    "status": _status(segment.status),
-                    "data": _auxiliary_data_value(value.name, segment.value),
-                }
-                for segment in value.segments
-            ],
-            "repainting": value.repainting,
-            "formal_signal_eligible": value.formal_signal_eligible,
-            "page_parity": value.page_parity,
-            "source_category": "guiyi_product_auxiliary_adapter",
-            "allowed_uses": ["research_display"]
-            if value.name == "macd"
-            else ["retrospective_display"]
-            if value.repainting
-            else ["product_display"],
-        },
-    )
+    auxiliary = _delivery(result.auxiliary, auxiliary_layer_value)
     explanation = _delivery(
         result.explanation,
         lambda value: {

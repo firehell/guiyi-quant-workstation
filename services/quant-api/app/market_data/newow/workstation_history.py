@@ -4,7 +4,12 @@ from zoneinfo import ZoneInfo
 
 from guiyi_quant.newow.product_contracts import LEGACY_PRODUCT_FREQUENCIES, ProductFrequency, ProductStrategy
 
-from app.api.newow_presentation import _product_response
+from app.api.newow_presentation import _product_response, _bar, _json_value, _status, auxiliary_layer_value
+from guiyi_quant.newow.product_adapters import build_product_identity, label_calculation_segments
+from .auxiliary_dispatch import calculate_auxiliary_component
+from .product_query import NewowProductQuery
+from .product_reader import NewowProductReadCancelled
+from .product_service import _shared_input_proof
 from app.market_data.composition import build_database_coverage_source, build_market_data_service
 from app.market_data.operational_universe import load_active_products
 from app.reference_trading.presentation import newow_state_point
@@ -14,7 +19,7 @@ from .product_release import FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY, candidate
 from .product_service import AuxiliaryComponent, ProductSection, ProductServiceQuery
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-_COMPONENTS = (
+INDICATOR_COMPONENTS = (
     AuxiliaryComponent.ZHAOYAO_MIRROR, AuxiliaryComponent.UP_DOWN_ENERGY,
     AuxiliaryComponent.MAIN_FORCE_CONTROL, AuxiliaryComponent.TREND_REVERSAL,
 )
@@ -34,15 +39,67 @@ def selected_close(reader, product, frequency, requested_day, now, cancelled):
     return candidates[0]
 
 
-def historical_chart(session, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
-                     trading_day: date | None, *, now, cancelled, status_only: bool = False):
-    composition = NewowComposition(
+def _composition(session, product, frequency, now, cancelled):
+    return NewowComposition(
         build_market_data_service(session, check_cancelled=cancelled),
         build_database_coverage_source(session), load_active_products(),
         candidate_input_quality_policy(product, frequency, candidate_weekly=False), now=lambda: now,
         context_quality_policy=lambda symbol, period: candidate_input_quality_policy(symbol, period, candidate_weekly=False),
         reference_price_policy=FORMAL_HISTORICAL_REFERENCE_PRICE_POLICY,
     )
+
+
+INDICATOR_BAR_LIMIT = 500
+
+
+def indicator_window(session, product: str, frequency: ProductFrequency, trading_day: date | None, *,
+                     now, cancelled, include_bars: bool = False) -> dict:
+    """Project the four display layers from one read, without running a strategy."""
+    composition = _composition(session, product, frequency, now, cancelled)
+    reader = composition.reader(cancelled=cancelled)
+    day, cutoff = selected_close(reader, product, frequency, trading_day, now, cancelled)
+    window = reader.resolve_chart_window(product, frequency, INDICATOR_BAR_LIMIT, cutoff)
+    query = NewowProductQuery(product, ProductStrategy.TREND, frequency, window.since, window.through,
+                              window.since, window.through, cutoff)
+    read = reader.load(query, cutoff)
+    try:
+        if read.as_of != cutoff or read.input_quality_policy != composition.quality_policy:
+            raise ValueError("NEWOW_SNAPSHOT_GENERATION_CONFLICT")
+        # Quant Core's display kernels accept the shared product identity. The
+        # indicator's input proof and the four kernels are strategy independent.
+        identity = build_product_identity(product, ProductStrategy.TREND, frequency,
+                                          input_quality_policy=read.input_quality_policy,
+                                          reference_price_policy=composition.reference_price_policy)
+        revision = _shared_input_proof(read, identity).market_input_sha256
+        bars = label_calculation_segments(identity, read.replay_bars, read.data_interruptions)
+        visible = [item for item in bars if item.bar.observation_eligible
+                   and window.since <= item.bar.trading_day <= window.through][-INDICATOR_BAR_LIMIT:]
+        if not visible or visible[-1].bar.trading_day != day or visible[-1].bar.bar_end > cutoff:
+            raise ValueError("NEWOW_HISTORICAL_SNAPSHOT_UNAVAILABLE")
+
+        panes = {}
+        for component in INDICATOR_COMPONENTS:
+            if cancelled():
+                raise NewowProductReadCancelled("NEWOW_READ_CANCELLED")
+            layer = calculate_auxiliary_component(identity, bars, component.value, as_of=cutoff)
+            panes[component.value] = {"availability": _status(layer.availability),
+                                      "formula_version": layer.formula_version,
+                                      "value": _json_value(auxiliary_layer_value(layer))}
+        result = {"trading_day": day.isoformat(), "cutoff": cutoff.isoformat(),
+                  "revision": revision, "pane_data": panes}
+        if include_bars:
+            result["bars"] = [
+                _json_value({**_bar(item), "source_bar_sha256": item.source_bar_sha256, "turnover": None})
+                for item in visible
+            ]
+        return result
+    finally:
+        read.close()
+
+
+def historical_chart(session, product: str, strategy: ProductStrategy, frequency: ProductFrequency,
+                     trading_day: date | None, *, now, cancelled, status_only: bool = False):
+    composition = _composition(session, product, frequency, now, cancelled)
     day, cutoff = selected_close(composition.reader(cancelled=cancelled), product, frequency,
                                  trading_day, now, cancelled)
     service = composition.service(cancelled=cancelled, reuse_read_inputs=True)
@@ -83,7 +140,7 @@ def historical_chart(session, product: str, strategy: ProductStrategy, frequency
             "hints": [hints[h.hint_id] for h in frame.hints],
         })
     auxiliaries = {}
-    for component in _COMPONENTS:
+    for component in INDICATOR_COMPONENTS:
         result = service.query(ProductServiceQuery(
             **base, section=ProductSection.AUXILIARY, component=component,
             snapshot_token=chart.meta.snapshot_token,

@@ -11,6 +11,7 @@ _RETIRED_PATH = Path(__file__).resolve().parents[4] / "data/universe/retired_pro
 _EXPECTED_RETIRED_COUNT = 26
 MARKET_FOUNDATION_RETIRED_PRODUCTS = frozenset({"pd", "pt", "rs"})
 RS_RETIREMENT_SCOPE_DELTA = frozenset({"rs"})
+INDEX_FUTURES_SCOPE_ADDITIONS = frozenset({"ic", "im"})
 PRODUCT_RETIREMENT_51_DELTA = frozenset({"bz", "pb", "pf", "pl", "pr", "px", "sn", "ss"})
 
 PRODUCT_RETIREMENT_43_DELTA = frozenset({"rm"})
@@ -33,9 +34,11 @@ def predecessor_59_market_scope(products: tuple[str, ...] | frozenset[str] | set
 
 def retained_predecessor_market_scopes(products: tuple[str, ...] | frozenset[str] | set[str]) -> tuple[frozenset[str], ...]:
     earlier = frozenset(predecessor_59_market_scope(products))
-    return (frozenset(predecessor_44_market_scope(products)),
-            frozenset(predecessor_51_market_scope(products)), earlier,
-            earlier | RS_RETIREMENT_SCOPE_DELTA)
+    scopes = (frozenset(predecessor_44_market_scope(products)),
+              frozenset(predecessor_51_market_scope(products)), earlier, earlier | RS_RETIREMENT_SCOPE_DELTA)
+    if len(products) == 43 and INDEX_FUTURES_SCOPE_ADDITIONS.issubset(products):
+        return (*scopes, earlier - INDEX_FUTURES_SCOPE_ADDITIONS)
+    return scopes
 
 
 class ProductRetiredError(ValueError):

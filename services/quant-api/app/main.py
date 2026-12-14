@@ -27,7 +27,7 @@ from app.api.market_messages import router as market_messages_router
 from app.api.market_subing_reference import router as market_subing_reference_router
 from app.api.market_live import router as market_live_router
 from app.api.runtime import router as runtime_router
-from app.api.reference_trading import router as reference_trading_router
+from app.api.reference_trading import router as reference_trading_router, archive_router
 from app.api.subing_model import router as subing_model_router
 from app.api.strategy_center import router as strategy_center_router
 from app.api.subing_portfolio import router as subing_portfolio_router
@@ -97,7 +97,8 @@ async def isolate_legacy_newow_calculation(request, call_next):
     if market_reference_receipts_only() and path.startswith(prefix):
         allowed = {prefix + "product-capabilities", prefix + "home-projection"}
         if not after_market_only():
-            allowed.update({prefix + "historical-chart", prefix + "ai-analysis"})
+            allowed.update({prefix + "historical-chart", prefix + "ai-analysis", prefix + "indicators",
+                            prefix + "archived-indicators", prefix + "archived-trade-endpoint"})
         if path not in allowed:
             return JSONResponse({"detail": {"code": "NEWOW_AFTER_MARKET_ONLY"}}, status_code=409)
     return await call_next(request)
@@ -119,6 +120,7 @@ app.include_router(market_subing_reference_router)
 app.include_router(market_live_router)
 app.include_router(runtime_router)
 app.include_router(reference_trading_router)
+app.include_router(archive_router)
 app.include_router(subing_model_router)
 app.include_router(subing_portfolio_router)
 app.include_router(strategy_center_router)

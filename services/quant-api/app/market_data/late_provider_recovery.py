@@ -203,7 +203,10 @@ def _unresolved_archive_commit(payload: dict) -> bool:
     return any(
         row.get("recovery_error") == "COMMIT_OUTCOME_UNKNOWN"
         or row.get("archive_mode") in {"rqdata_tick", "rqdata_minute"}
-        and row["state"] == "claimed" and row.get("stage") in {"metadata_apply", "apply"}
+        and row["state"] == "claimed" and (
+            row.get("stage") in {"metadata_apply", "apply"}
+            or row.get("stage") == "readback" and "historical_publications" not in row
+        )
         for row in payload["runs"].values()
     )
 
@@ -297,14 +300,21 @@ def _finish_formal_archive(
     row.pop("historical_publications", None)
 
 
-def _resume_formal_cleanup(
+def _resume_formal_archive(
     archive: AfterMarketUpdater, day: date, row: dict, *,
     verify_identity: Callable[[], None], persist: Callable[[], None],
 ) -> None:
     publications = _public_historical_publications(row.get("historical_publications"), row["products"])
+    if row.get("checks") != 1 or publications is None:
+        raise ValueError("CANONICAL_READBACK_UNVERIFIED")
+    if row["stage"] == "readback":
+        _finish_formal_archive(
+            archive, day, row, publications=publications, verify_identity=verify_identity, persist=persist,
+        )
+        return
     evidence = _public_live_evidence(row.get("live_evidence"), day.isoformat(), row.get("claimed_at"),
                                      row["products"], 1)
-    if (row.get("checks") != 1 or publications is None or evidence is None
+    if (evidence is None
             or "canonical_readback" not in evidence
             or evidence["cleanup_verified"] != (row["stage"] == "receipt")
             or evidence["canonical_live_exclusion"] != (
@@ -317,21 +327,22 @@ def _resume_formal_cleanup(
     )
 
 
-def _has_cleanup_checkpoint(row: dict) -> bool:
+def _has_archive_checkpoint(row: dict) -> bool:
     return (row.get("archive_mode") == "rqdata_minute" and row["state"] == "claimed"
-            and row.get("stage") in {"live_cleanup", "receipt"})
+            and row.get("stage") in {"readback", "live_cleanup", "receipt"})
 
 
-def _finish_cleanup_claim(archive: AfterMarketUpdater, day: date, row: dict, *, verify_identity, persist) -> str:
+def _finish_archive_claim(archive: AfterMarketUpdater, day: date, row: dict, *, verify_identity, persist) -> str:
     if tuple(row["products"]) != load_operational_products():
         raise ValueError("LATE_RECOVERY_STATE_INVALID")
     verify_identity()
     try:
-        _resume_formal_cleanup(archive, day, row, verify_identity=verify_identity, persist=persist)
-        row.update(state="passed", recovery_error=None)
+        _resume_formal_archive(archive, day, row, verify_identity=verify_identity, persist=persist)
     except Exception as exc:
-        row.update(state="failed", recovery_error=_recovery_error(exc))
-    row["finished_at"] = _local_timestamp(archive.now()).isoformat()
+        row["recovery_error"] = _recovery_error(exc)
+        persist()
+        return "failed"
+    row.update(state="passed", recovery_error=None, finished_at=_local_timestamp(archive.now()).isoformat())
     persist()
     return row["state"]
 
@@ -343,15 +354,13 @@ def prepare_natural_archive(archive: AfterMarketUpdater) -> str | None:
     if _unresolved_archive_commit(payload):
         return "COMMIT_OUTCOME_UNKNOWN"
     for day, row in sorted(payload["runs"].items()):
-        if _has_cleanup_checkpoint(row):
-            if tuple(row["products"]) != load_operational_products():
-                return "CANONICAL_READBACK_UNVERIFIED"
+        if _has_archive_checkpoint(row):
             blocker = _formal_archive_blocker(archive.status_path, payload)
             if blocker == "commit_outcome_unknown":
                 return "COMMIT_OUTCOME_UNKNOWN"
             if blocker is not None or archive.archive_binding is None:
                 return "CANONICAL_READBACK_UNVERIFIED"
-            if _finish_cleanup_claim(archive, date.fromisoformat(day), row,
+            if _finish_archive_claim(archive, date.fromisoformat(day), row,
                                      verify_identity=archive.archive_binding,
                                      persist=lambda: _write(path, payload)) != "passed":
                 return "CANONICAL_READBACK_UNVERIFIED"
@@ -383,14 +392,13 @@ def run_scheduled(
         _write(path, payload)
 
     for day, row in sorted(payload["runs"].items()):
-        if formal_archive is not None and _has_cleanup_checkpoint(row):
-            if tuple(row["products"]) != products_now:
-                return {"schema_version": 1, "command": "data.late-provider-recovery",
-                        "status": "archive_scope_changed"}
-            # Continue the existing claim only from a durable pre-delete proof.
+        if formal_archive is not None and _has_archive_checkpoint(row):
+            # Continue the existing claim using its durable publication or cleanup proof.
             # This path cannot call the provider or write the historical Catalog.
-            outcome = _finish_cleanup_claim(formal_archive, date.fromisoformat(day), row,
+            outcome = _finish_archive_claim(formal_archive, date.fromisoformat(day), row,
                                             verify_identity=verify_identity, persist=persist)
+            if outcome != "passed":
+                break
             continue
         due = datetime.fromisoformat(row["due_at"])
         if row["state"] != "pending" or current < due:
@@ -421,7 +429,6 @@ def run_scheduled(
         persist()
         # Any exception after the claim consumes the sole check, including unknown
         # commit/readback outcomes. Keep original natural task status untouched.
-        publications = None
         products = tuple(row["products"])
         target_day = date.fromisoformat(day)
 
@@ -482,10 +489,10 @@ def run_scheduled(
                     raise ValueError(getattr(applied.maintenance, "stop_reason", None) or "RECOVERY_FAILED")
                 if formal_archive is not None:
                     publications = _public_historical_publications(manager.publication_evidence, row["products"])
-                    if (publications is None or formal_archive is not None
-                            and len(publications) != applied.maintenance.applied):
+                    if publications is None or len(publications) != applied.maintenance.applied:
+                        stage("readback")
                         raise ValueError("LATE_RECOVERY_PUBLICATION_EVIDENCE_INVALID")
-                if formal_archive is not None:
+                    row["historical_publications"] = publications
                     stage("readback")
                     _finish_formal_archive(
                         formal_archive, target_day, row, publications=publications,
@@ -501,7 +508,12 @@ def run_scheduled(
                     live_store.cleanup_trading_day(target_day)
                 row.update(state="passed", recovery_error=None)
         except Exception as exc:
-            row.update(state="failed", recovery_error=_recovery_error(exc))
+            row["recovery_error"] = _recovery_error(exc)
+            if _has_archive_checkpoint(row):
+                persist()
+                outcome = "failed"
+                break
+            row["state"] = "failed"
         row["finished_at"] = _local_timestamp(now()).isoformat()
         persist()
         outcome = row["state"]
@@ -513,6 +525,17 @@ def run_scheduled(
         "command": "data.late-provider-recovery",
         "status": outcome,
     }
+
+
+def _runtime_environment_matches(environments, binding, *, formal_minute, profile):
+    overrides = {"GUIYI_RUNTIME_DIR", "DATABASE_URL", "REDIS_URL",
+                 "GUIYI_CANONICAL_DATA_ROOT", "GUIYI_MARKET_SOURCE"}
+    expected = str(profile) if formal_minute else None
+    if any(env.keys() & overrides or env.get("GUIYI_RUNTIME_ENV", expected) != expected for env in environments):
+        return False
+    return any(env.get("GUIYI_RUNTIME_TAG") == binding.tag
+               and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
+               and env.get("GUIYI_RUNTIME_ENV") == expected for env in environments)
 
 
 def run_runtime_scheduled(manager) -> dict:
@@ -530,12 +553,13 @@ def run_runtime_scheduled(manager) -> dict:
         require_formal_minute_binding,
     )
     from app.redis_connections import get_redis_connection
+    from app.runtime_handover import runtime_directory
 
     formal_minute = formal_minute_requested()
     updater = build_after_market_updater(manager, late_recovery=formal_minute)
 
     def verify() -> None:
-        from app.runtime_bindings import authorized_program_arguments, read_bindings, verify_release
+        from app.runtime_bindings import authorized_program_arguments, verify_release
         from app.runtime_identity import launchd_arguments, launchd_environments, read_launchd_service
 
         if read_bindings() != registry or registry is None:
@@ -559,13 +583,9 @@ def run_runtime_scheduled(manager) -> dict:
             if (output is None or launchd_arguments(output) != authorized_program_arguments(binding, Path.home())
                     or re.findall(r"^\tprogram = (.+)$", output, re.MULTILINE) != ["/bin/bash"]):
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
-            environments = launchd_environments(output)
-            overrides = {"GUIYI_RUNTIME_ENV", "GUIYI_RUNTIME_DIR", "DATABASE_URL", "REDIS_URL",
-                         "GUIYI_CANONICAL_DATA_ROOT", "GUIYI_MARKET_SOURCE"}
-            if (any(env.keys() & overrides for env in environments)
-                    or not any(env.get("GUIYI_RUNTIME_TAG") == binding.tag
-                               and env.get("GUIYI_RUNTIME_GENERATION") == str(binding.generation)
-                               for env in environments)):
+            if not _runtime_environment_matches(launchd_environments(output), binding,
+                                                formal_minute=formal_minute,
+                                                profile=runtime_directory() / "market-minute.env"):
                 raise ValueError("LATE_RECOVERY_RUNTIME_CHANGED")
             _verify_loaded_service(
                 output, root=root, commit=binding.commit,

@@ -185,8 +185,13 @@ def test_formal_late_preserves_live_when_archive_cannot_be_verified(formal_late,
     assert DAY in live and "invalidation" not in events and not updater.archive_root.exists()
     if reason == "scope":
         assert events == []
+    else:
+        row = json.loads(path.read_bytes())["runs"][DAY.isoformat()]
+        assert row["state"] == "claimed" and row["stage"] == "readback" and row["checks"] == 1
     assert runner(path, clock(2), manager=updater.manager, formal_archive=updater,
-                  ready=lambda _: pytest.fail("claim consumed"))["status"] == "not_due"
+                  ready=lambda _: pytest.fail("claim consumed"))["status"] == {
+                      "scope": "not_due", "readback": "failed", "count": "commit_outcome_unknown",
+                  }[reason]
 
 
 @pytest.mark.parametrize("edge", ["metadata_commit", "apply_commit", "process_exit"])
@@ -314,8 +319,12 @@ def test_formal_late_resumes_only_proved_cleanup_after_process_exit(formal_late,
     assert row["state"] == "passed" and row["checks"] == 1 and "historical_publications" not in row
 
 
-@pytest.mark.parametrize("formal_minute", [False, True])
-def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeypatch, formal_minute):
+@pytest.mark.parametrize(("formal_minute", "profile_name"), [
+    (False, None), (True, "market-minute.env"), (True, "market-tick.env"),
+])
+def test_scheduled_runtime_keeps_source_and_status_owner_bound(
+    tmp_path, monkeypatch, formal_minute, profile_name,
+):
     from app import redis_connections, runtime_bindings, runtime_identity
     from app.core import env
     from app.market_data import after_market, captured_recovery_runtime, late_provider_recovery as late
@@ -338,12 +347,17 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
         for service in ("api", "live", "after-market", "late-provider-recovery", "market-feed")
     }
     registry = SimpleNamespace(services=bindings)
-    monkeypatch.setattr(runtime_bindings, "read_bindings", lambda: registry)
+    from unittest.mock import create_autospec
+    monkeypatch.setattr(runtime_bindings, "read_bindings", create_autospec(runtime_bindings.read_bindings, return_value=registry))
     monkeypatch.setattr(runtime_bindings, "verify_release", lambda *_: None)
     monkeypatch.setattr(runtime_bindings, "authorized_program_arguments", lambda *_: ["/bin/bash"])
     monkeypatch.setattr(runtime_identity, "read_launchd_service", lambda *_, **__: "\tprogram = /bin/bash\n")
     monkeypatch.setattr(runtime_identity, "launchd_arguments", lambda *_: ["/bin/bash"])
-    monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [tags])
+    launchd_environment = dict(tags)
+    if profile_name is not None:
+        from app.runtime_handover import runtime_directory
+        launchd_environment["GUIYI_RUNTIME_ENV"] = str(runtime_directory() / profile_name)
+    monkeypatch.setattr(runtime_identity, "launchd_environments", lambda *_: [launchd_environment])
     monkeypatch.setattr(captured_recovery_runtime, "_verify_loaded_service", lambda *_, **__: None)
     monkeypatch.setattr(live_recovery_guard, "after_market_recovery_guard", lambda **_: nullcontext())
     connection = SimpleNamespace(mget=lambda *_: [b"formal-minute-marker", None])
@@ -370,10 +384,11 @@ def test_scheduled_runtime_keeps_source_and_status_owner_bound(tmp_path, monkeyp
 
     monkeypatch.setattr(after_market, "build_after_market_updater", build)
     monkeypatch.setattr(late, "run_scheduled", run)
-    if formal_minute:
+    if profile_name == "market-minute.env":
         assert late.run_runtime_scheduled(manager)["status"] == "not_due"
     else:
-        with pytest.raises(ValueError, match="MARKET_BAR_WRITER_NAMESPACE_CONFLICT"):
+        expected = "LATE_RECOVERY_RUNTIME_CHANGED" if formal_minute else "MARKET_BAR_WRITER_NAMESPACE_CONFLICT"
+        with pytest.raises(ValueError, match=expected):
             late.run_runtime_scheduled(manager)
 
 
@@ -572,3 +587,38 @@ def test_claim_directory_fsync_failure_blocks_provider(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "fsync", fail_directory)
     with pytest.raises(OSError):
         runner(path, clock(2), ready=lambda day: pytest.fail("non durable claim"))
+
+
+@pytest.mark.parametrize("has_proof", [True, False])
+def test_formal_late_readback_claim_survives_interruption(formal_late, has_proof):
+    from app.market_data.late_provider_recovery import prepare_natural_archive
+
+    path, updater, events, live = formal_late
+    finish = updater.finish_late_archive
+
+    def stop_before_readback(*_args, **_options):
+        raise KeyboardInterrupt
+
+    updater.finish_late_archive = stop_before_readback
+    with pytest.raises(KeyboardInterrupt):
+        runner(path, clock(2), manager=updater.manager, formal_archive=updater, ready=lambda _: True)
+
+    payload = json.loads(path.read_text())
+    row = payload["runs"][DAY.isoformat()]
+    assert row["stage"] == "readback" and row["historical_publications"] == []
+    updater.finish_late_archive = finish
+    updater.manager.daily_recovery = lambda *_args, **_options: pytest.fail("repeated provider or Catalog write")
+    if not has_proof:
+        del row["historical_publications"]
+        path.write_text(json.dumps(payload))
+        assert prepare_natural_archive(updater) == "COMMIT_OUTCOME_UNKNOWN"
+        assert runner(path, clock(2), manager=updater.manager, formal_archive=updater,
+                      ready=lambda _: pytest.fail("repeated provider"))["status"] == "commit_outcome_unknown"
+        assert DAY in live
+    else:
+        assert prepare_natural_archive(updater) is None
+        verified = json.loads(path.read_text())["runs"][DAY.isoformat()]
+        assert verified["state"] == "passed" and verified["checks"] == 1
+        assert verified["market_archive_receipt_sha256"]
+        assert DAY not in live
+    assert events.count("apply") == 1

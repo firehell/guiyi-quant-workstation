@@ -41,7 +41,7 @@ def test_select_stops_on_first_eligible_clock_and_does_not_share_products(monkey
     monkeypatch.setattr(pm, "build_market_data_service", lambda db: m)
     monkeypatch.setattr(pm, "_preview_reader", lambda store: nullcontext(None))
     monkeypatch.setattr(pm, "_check_unseen", lambda _db, windows, _preview: require_backtest_product(windows[0]["product"]))
-    monkeypatch.setattr(pm, "PRODUCTS", ["sn", "ss", "c", "rm"])
+    monkeypatch.setattr(pm, "PRODUCTS", ["sn", "ss", "c", "rb"])
     monkeypatch.setattr(pm, "QUOTA", 1)
     calls = {}
 
@@ -66,7 +66,7 @@ def test_select_stops_on_first_eligible_clock_and_does_not_share_products(monkey
     monkeypatch.setattr(pm, "_at", at)
     windows, _, audit = pm.select_pairs(NS(connection=lambda: nullcontext(None)))
     assert len(windows) == 2 and all(len(c) == 2 for c in calls.values())
-    assert {w["product"] for w in windows} == {"c", "rm"}
+    assert {w["product"] for w in windows} == {"c", "rb"}
     for w in windows:
         assert (
             datetime.fromisoformat(w["trigger_at"])

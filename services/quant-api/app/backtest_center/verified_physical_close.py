@@ -1,5 +1,6 @@
 """Frozen evidence for physical minute closes that differ from D1 settlement."""
 
+from datetime import datetime
 from decimal import Decimal
 from functools import lru_cache
 from hashlib import sha256
@@ -76,12 +77,31 @@ def confirmed_delivery_settlement(contract, day, daily_row, minute_rows):
 
 
 def confirmed_post_session_report(contract, day, daily_row, minute_rows):
+    """Verify that the last native minute consists solely of post-session reports."""
     proof = _proofs(POST_SESSION_ARTIFACT, POST_SESSION_SHA256, "reviewed_post_session_reported_volume_v1").get(
         (contract, day.isoformat())
     )
     if proof is None:
         return None
-    if (sha256(daily_row.tobytes()).hexdigest() != proof["native_daily_row_sha256"]
-            or sha256(minute_rows.tobytes()).hexdigest() != proof["physical_minutes_sha256"]):
-        raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID")
+    try:
+        last = minute_rows[-1]
+        session_close = datetime.fromisoformat(proof["session_close_at"])
+        reported_at = datetime.fromisoformat(proof["observed_after_session_at"])
+        if (sha256(daily_row.tobytes()).hexdigest() != proof["native_daily_row_sha256"]
+                or sha256(minute_rows.tobytes()).hexdigest() != proof["physical_minutes_sha256"]
+                or session_close.utcoffset() is None or reported_at.utcoffset() is None
+                or not session_close < reported_at or session_close.date() != day
+                or int(session_close.strftime("%Y%m%d%H%M%S")) != proof["last_minute"]
+                or last["datetime"] != proof["last_minute"]):
+            raise ValueError
+        for field, amount in (("volume", "volume"), ("total_turnover", "turnover")):
+            session = Decimal(proof[f"session_{amount}"])
+            reported = Decimal(proof[f"reported_{amount}"])
+            if (not session.is_finite() or not reported.is_finite() or session < 0 or reported <= 0
+                    or sum(Decimal(str(row[field])) for row in minute_rows[:-1]) != session
+                    or Decimal(str(last[field])) != reported
+                    or Decimal(str(daily_row[field])) != session + reported):
+                raise ValueError
+    except (KeyError, IndexError, ValueError, TypeError, ArithmeticError):
+        raise BacktestError("PLUS_PHYSICAL_CLOSE_EVIDENCE_INVALID") from None
     return proof

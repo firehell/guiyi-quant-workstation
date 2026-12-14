@@ -71,3 +71,60 @@ def test_develop_app_binding_allows_validation_without_enabling_formal_mode(monk
     assert client.get(query).json()["detail"]["code"] == "MARKET_REFERENCE_NOT_ENABLED"
     app.state.develop_canonical_chart_readonly = True
     assert client.get(query).json()["detail"]["code"] == "NEWOW_INVALID_QUERY"
+
+
+def test_archived_trade_route_requires_a_retired_matching_product(monkeypatch):
+    from app.api import reference_trading
+    from app.main import app
+    from app.market_data.newow import market_reference_after_close as reference_trade_endpoint
+
+    frame = {"bar_end": CLOSE.isoformat(), "trading_day": DAY.isoformat(), "physical_contract": "PR2701",
+             "product": "pr", "frequency": "60m", "formula_versions": {"trend": "v1"},
+             "calculation_segment_id": "segment", "segment_id": "owner", "source_bar_sha256": "a" * 64,
+             "actions": [{"signal_id": "action", "kind": "BUILD", "reference_price": "6000"}]}
+    stream = {"product": "pr", "frequency": "60m", "formula_versions": frame["formula_versions"],
+              "recording_mode": "historical_replay", "strategy_code": "newow_trend"}
+    trade = {"reference_trade_id": "trade", "status": "OPEN", "entry_bar_end": CLOSE.isoformat(),
+             "entry_trading_day": DAY.isoformat(), "entry_action_id": "action", "entry_reference_price": "6000",
+             "physical_contract": "PR2701", "calculation_segment_id": "segment", "owner_segment_id": "owner"}
+    reader = Mock()
+    reader.trades.return_value = {"stream": stream, "items": [trade], "revision_id": "revision", "seq": 1}
+    archive = Mock(return_value={"frames": [frame]})
+    factory = Mock()
+    monkeypatch.setattr(app.state, "market_foundation_reference_sessions", factory, raising=False)
+    def trades(query, *args, **kwargs):
+        assert query._factory is factory and not query._market_scope
+        return reader.trades(*args, **kwargs)
+    monkeypatch.setattr(reference_trading.HistoricalReferenceQuery, "trades", trades)
+    monkeypatch.setattr(reference_trade_endpoint, "present_saved_chart", archive)
+    client = TestClient(app)
+    url = "/api/v1/market/newow/archived-trade-endpoint"
+    params = {"stream_id": "stream", "trade_id": "trade", "leg": "entry", "through": DAY.isoformat(),
+              "cutoff": CLOSE.isoformat(), "snapshot": "snapshot"}
+
+    assert client.get(url, params={**params, "product": "pp"}).status_code == 404
+    reader.trades.assert_not_called()
+    assert client.get(url, params={**params, "product": "sn"}).status_code == 409
+    archive.assert_not_called()
+    response = client.get(url, params={**params, "product": "PR"})
+    assert response.status_code == 200
+    assert response.json()["action_id"] == "action"
+    assert response.json()["source_bar_sha256"] == "a" * 64
+    assert response.json()["revision_id"] == "revision"
+
+
+@pytest.mark.parametrize(("actual_product", "mode"), [("pp", "historical_replay"), ("pr", "forward_observation")])
+def test_archived_trade_query_checks_stream_scope_before_snapshot(monkeypatch, actual_product, mode):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from app.reference_trading import query
+
+    reader = query.HistoricalReferenceQuery(lambda: nullcontext(object()))
+    monkeypatch.setattr(query, "readonly_transaction", lambda *_args, **_kwargs: nullcontext())
+    monkeypatch.setattr(reader, "_resolve", lambda *_: SimpleNamespace(product=actual_product, recording_mode=mode))
+    snapshot = Mock(side_effect=AssertionError("wrong-scope stream reached snapshot resolution"))
+    monkeypatch.setattr(reader, "_snapshot", snapshot)
+    with pytest.raises(query.QueryConflict, match="REFERENCE_TRADE_ENDPOINT_UNAVAILABLE"):
+        reader.trades("stream", since=DAY, through=DAY, cutoff=CLOSE, expected_product="pr")
+    snapshot.assert_not_called()
