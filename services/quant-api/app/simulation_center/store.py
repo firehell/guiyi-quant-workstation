@@ -47,7 +47,7 @@ def _local_database(dsn):
     return settings
 
 
-def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
+def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig, *, pilot=False):
     """Check an existing registration and least-privilege local writer without claiming it."""
     writer_settings = _local_database(dsn)
     reader_settings = _local_database(reader_dsn)
@@ -60,10 +60,14 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
     with connect(reader_dsn) as reader:
         reader.read_only = True
         reader_identity = reader.execute(identity_sql).fetchone()
-        for table in ("accounts", "readbacks", "fills"):
+        tables = ["accounts", "readbacks", "fills"]
+        if pilot:
+            tables.append("pilot_evidence")
+        for table in tables:
             columns = {"accounts": ("alias", "deployment", "status", "status_at", "last_readback_failure"),
                        "readbacks": ("alias", "observed_at", "facts"),
-                       "fills": ("alias", "native_id", "occurred_at", "facts")}[table]
+                       "fills": ("alias", "native_id", "occurred_at", "facts"),
+                       "pilot_evidence": ("alias", "kind", "identity", "observed_at", "facts")}[table]
             qualified = f"guiyi_simulation.{table}"
             allowed = reader.execute("""SELECT bool_and(COALESCE(has_column_privilege(%s, attribute.attnum, 'SELECT'), false)) AS readable,
                 NOT (has_any_column_privilege(%s, 'INSERT, UPDATE') OR
@@ -89,6 +93,8 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
             "readbacks": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
             "fills": ({"SELECT", "INSERT"}, {"UPDATE", "DELETE", "TRUNCATE", "TRIGGER"}),
         }
+        if pilot:
+            permissions["pilot_evidence"] = permissions["fills"]
         for table, (required, forbidden) in permissions.items():
             privileges = conn.execute("""SELECT perm, has_table_privilege(%s, perm) AS allowed
                                          FROM unnest(%s::text[]) AS perm""",
@@ -104,7 +110,7 @@ def preflight_writer(dsn: str, reader_dsn: str, config: ObserverConfig):
                 or any(item["can_insert"] for item in account_columns)
                 or any(conn.execute("SELECT has_any_column_privilege(%s, 'UPDATE') AS allowed",
                                     (f"guiyi_simulation.{table}",)).fetchone()["allowed"]
-                       for table in ("readbacks", "fills"))):
+                       for table in tables[1:])):
             raise ReadbackError("SIMULATION_WRITER_GRANTS_UNPROVEN")
         account = conn.execute("SELECT native_key FROM guiyi_simulation.accounts WHERE alias = %s",
                                (config.alias,)).fetchone()

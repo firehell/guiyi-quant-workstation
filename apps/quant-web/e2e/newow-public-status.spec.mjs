@@ -31,7 +31,7 @@ async function setup(page, missing = false) {
   await installNewowProductFixtures(page, { weeklyCandidate: true, visualRich: true, transformEnvelope(raw, { section }) {
     if (section === 'explanation') raw.explanation.value.decision_v2 = structuredClone(cd)
   } })
-  await page.route('**/api/v1/market/minute-session?**', route => {
+  await page.route('**/api/v1/market/newow/status-observation?**', route => {
     const q = new URL(route.request().url()).searchParams
     if (!q.has('status_at')) return route.fallback()
     if (missing) return route.fulfill({ status: 404, json: { detail: { code: 'MARKET_SESSION_UNAVAILABLE' } } })
