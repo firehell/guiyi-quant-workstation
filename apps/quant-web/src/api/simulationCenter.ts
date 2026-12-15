@@ -29,7 +29,27 @@ export interface Attribution {
   claimed_at: string
 }
 
+type Evaluations = Record<string, { at: string; actions: string[]; reconciled: boolean }>
+
+interface ReadbackFailure {
+  generation: number
+  failed_at: string
+  missing_sections: string[]
+  reason: string
+  section?: string
+  request_id?: number
+  elapsed_ms?: number
+  native_code?: number
+  retries?: number
+  reconnects?: number
+  retry_at?: string
+  recovered_at?: string
+  unresolved_order?: boolean
+  evaluations?: Evaluations
+}
+
 interface PilotState {
+  evaluations?: Evaluations
   strategies: string[]
   status: string
   observed_at: string
@@ -94,7 +114,7 @@ export interface SimulationWorkspace {
   status: 'AVAILABLE' | 'NOT_CONFIGURED'
   selected: string | null
   accounts: Array<{ alias: string; pilot?: PilotState; deployment: Deployment | null; status: string; status_at: string; observed_at?: string | null
-    last_readback_failure?: { generation: number; failed_at: string; missing_sections: string[]; reason: string } | null }>
+    last_readback_failure?: ReadbackFailure | null }>
   readback: {
     observed_at: string
     trading_day: string
@@ -115,6 +135,8 @@ export function readSimulationWorkspace(signal: AbortSignal, account?: string, b
 }
 
 const accountStatuses: Record<string, string> = {
+  QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
+  WAITING_SESSION: '休市等待', RECONCILING: '重新对账',
   REGISTERED: '已登记，等待读回',
   CONNECTING: '正在连接',
   OBSERVING: '已读回',
@@ -128,6 +150,13 @@ export function simulationAccountLabel(status: string) {
 }
 
 const readbackFailureLabels: Record<string, string> = {
+  SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT: '柜台查询超时',
+  SUBING_SIMNOW_CABINET_DISCONNECTED: '柜台连接断开',
+  SUBING_SIMNOW_UNKNOWN_ORDER: '委托结果未知，禁止报单',
+  SUBING_SIMNOW_LOGIN_TIMEOUT: '柜台登录超时',
+  SIMNOW_SHARED_CONTRACT_CHANGED: '焦煤主力已变更，等待确认',
+  NATIVE_QUERY_REJECTED: '柜台查询提交被拒',
+  NATIVE_QUERY_FAILED: '柜台查询失败',
   NATIVE_AUTH_NOT_READY: '柜台尚未初始化（CTP 7）',
   NATIVE_AUTH_REJECTED: '柜台认证被拒绝',
   NATIVE_LOGIN_REJECTED: '柜台登录被拒绝',

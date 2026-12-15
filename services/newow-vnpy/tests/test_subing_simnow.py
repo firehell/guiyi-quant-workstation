@@ -107,7 +107,8 @@ def test_only_correlated_cabinet_fill_changes_strategy_position():
 
 
 @pytest.mark.parametrize("quantity", [1, 4])
-def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, quantity):
+@pytest.mark.parametrize("outage", ["none", "before_fill", "after_fill"])
+def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, quantity, outage):
     from app.subing_model.account import encode_execution
     from subing_simnow import Pilot, VERSION
     from tests.unit.subing_one_lot.test_policy import fixture
@@ -207,7 +208,15 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, qu
             "positions": [position],
             "observed_at": (second.bar_end + timedelta(seconds=2)).isoformat(),
         }
+        if outage != "none":
+            pilot.observe_offline(observation(executions[1]), second.bar_end + timedelta(seconds=1))
+            assert pilot.deferred and pilot.claim
+            pilot = Pilot(ledger, identity)
+            if outage == "before_fill":
+                for row in fills:
+                    row["occurred_at"] = (second.bar_end + timedelta(seconds=1)).isoformat()
         assert pilot.cabinet(fact)
+        assert not pilot.deferred
         assert pilot.model.layers[0]["price"] == (
             Decimal("100") if quantity == 1 else Decimal("99.875")
         )
@@ -215,7 +224,11 @@ def test_cabinet_fill_is_replayed_and_next_completed_minute_is_kept(tmp_path, qu
         pilot.observe(
             observation(executions[1]), fact, second.bar_end + timedelta(seconds=3)
         )
-        assert pilot.model.last_observation == second.bar_end
+        if outage == "before_fill":
+            assert pilot.audit_through == second.bar_end
+            assert pilot.model.last_observation == first.bar_end
+        else:
+            assert pilot.model.last_observation == second.bar_end
         third = executions[2].bar.bar_end
         pilot.observe(observation(executions[2]), fact, third + timedelta(seconds=50))
         assert pilot.model.pending["kind"] == "CLOSE"

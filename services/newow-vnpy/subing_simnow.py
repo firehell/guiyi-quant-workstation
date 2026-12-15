@@ -295,6 +295,11 @@ class Pilot:
         )
         self.htdy_attempt_bar = self.htdy_exit_signal = None
         self.halted_days = set()
+        self.recovery = {}
+        self.evaluations = {}
+        self.deferred = {}
+        self.audit_through = None
+        self.resume_after = None
         for kind, payload in ledger.events():
             if kind == "baseline" and self.baseline is None:
                 self.identity = payload["identity"]
@@ -335,6 +340,24 @@ class Pilot:
         )
 
     def _apply(self, kind, payload):
+        if kind == "connection":
+            self.recovery = payload
+            if payload.get("resume_after"):
+                self.resume_after = datetime.fromisoformat(payload["resume_after"])
+            return
+        if kind == "before_fill":
+            saved = self.deferred.pop(payload["event_id"])
+            self.audit_through = datetime.fromisoformat(saved["technical"]["at"])
+            return
+        if kind in {"deferred", "watch"}:
+            if kind == "deferred":
+                self.deferred[payload["technical"]["event_id"]] = payload
+            self.evaluations[SUBING] = dict(at=payload["technical"]["at"],
+                                           actions=["AWAITING_ACCOUNT"], reconciled=False)
+            if signal := payload.get("htdy"):
+                self.evaluations[HTDY] = dict(at=signal["bar_end"],
+                                              actions=signal["directions"], reconciled=False)
+            return
         if kind not in {"baseline", "settlement_claim", "execution_revision"}:
             self.execution_started = True
         if kind == "baseline":
@@ -390,6 +413,8 @@ class Pilot:
             self.activation_after = resumed_at
             self.day_equity[day] = D(sample["account"]["equity"])
             self.model = self.latest = self.knowledge_floor = None
+            self.evaluations.clear()
+            self.deferred.clear()
             self.last_rejection = self.pending_signal = None
             self.htdy_side = self.htdy_target = self.htdy_signal = None
             self.htdy_attempt_bar = self.htdy_exit_signal = None
@@ -443,7 +468,19 @@ class Pilot:
                     self.model.regime_since = datetime.fromisoformat(
                         payload["schedule"]["first_open"]
                     )
-            result = self.model.apply(payload["technical"])
+            technical = payload["technical"]
+            self.deferred.pop(technical["event_id"], None)
+            result = self.model.apply(technical)
+            self.evaluations[SUBING] = {
+                "at": technical["at"],
+                "actions": [action["kind"] for action in result["actions"]],
+                "reconciled": technical["reconciled"],
+            }
+            if signal := payload.get("htdy"):
+                self.evaluations[HTDY] = {
+                    "at": signal["bar_end"], "actions": signal["directions"],
+                    "reconciled": technical["reconciled"],
+                }
             for action in result["actions"]:
                 if action["kind"] in {"OPEN", "CLOSE"}:
                     self.pending_signal = {
@@ -726,7 +763,14 @@ class Pilot:
                 sample, expected, opening_quantity
             ):
                 return False
-            self.resolve(datetime.fromisoformat(sample["observed_at"]), outcome or None)
+            observed_at = datetime.fromisoformat(sample["observed_at"])
+            if outcome and self.claim.get("strategy") == HTDY:
+                filled_at = datetime.fromisoformat(outcome["occurred_at"])
+                for event_id, body in list(self.deferred.items()):
+                    if datetime.fromisoformat(body["technical"]["at"]) <= filled_at:
+                        self.record("before_fill", {"event_id": event_id}, key=f"before-fill:{event_id}")
+            self.resolve(observed_at, outcome or None)
+            self.drain_deferred(observed_at)
         elif not self.position_matches(sample, side):
             raise PilotError("SUBING_SIMNOW_POSITION_MISMATCH")
         return True
@@ -792,10 +836,58 @@ class Pilot:
             key=f"resolution:{pending['decision_id']}",
         )
 
+    def watch(self, body):
+        event_id = body["technical"]["event_id"]
+        self.record("watch", body, key=f"watch:{event_id}")
+
+    def observe_offline(self, body, now):
+        """Advance only technical facts. Pending fills must precede later model events."""
+        technical = body["technical"]
+        event_id = technical["event_id"]
+        must_defer = self.claim or str(technical["trading_day"]) not in self.day_equity
+        if not must_defer and self.deferred and event_id not in self.deferred:
+            self.drain_deferred(now)
+        if must_defer:
+            if event_id not in self.deferred:
+                self.record("deferred", body, key=f"deferred:{event_id}")
+            elif self.deferred[event_id] != body:
+                raise PilotError("SIMNOW_SHARED_DEFERRED_CONFLICT")
+            return
+        event = dict(technical, reconciled=False, admission=False,
+                     remaining_net=None, base_net=None, layer_nets={},
+                     round_loss=None, day_loss=None)
+        self.record("observe", {**body, "technical": event, "known_at": now.isoformat()},
+                    key=event_id)
+
+    def drain_deferred(self, now):
+        if self.claim:
+            raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
+        for event_id, body in list(self.deferred.items()):
+            if str(body["technical"]["trading_day"]) not in self.day_equity:
+                raise PilotError("SUBING_SIMNOW_PREVIOUS_DAY_UNRESOLVED")
+            end = datetime.fromisoformat(body["technical"]["at"])
+            if self.model and self.model.last_at >= end:
+                # Earlier observations cannot be applied to the post-fill position.
+                self.record("before_fill", {"event_id": event_id}, key=f"before-fill:{event_id}")
+            else:
+                self.observe_offline(body, now)
+
+    def resume_execution(self, now):
+        self.drain_deferred(now)
+        # Only an unclaimed entry intent can be discarded. Exits remain obligations.
+        if self.model and self.model.pending and self.model.pending["kind"] == "OPEN":
+            self.resolve(now)
+        self.resume_after = now
+
     def observe(self, body, sample, now):
         execution = decode_execution(body["execution"])
         bar = execution.bar
-        if self.model and self.model.last_at >= bar.bar_end:
+        if (self.model and self.model.last_at >= bar.bar_end) or (
+            self.audit_through and bar.bar_end <= self.audit_through
+        ):
+            return
+        if self.resume_after and bar.bar_end <= self.resume_after:
+            self.observe_offline(body, now)
             return
         funds = sample["account"]
         side = self.model.side if self.model else None
@@ -869,6 +961,8 @@ class Pilot:
     def prepare(self, sample, now):
         if self.claim or not self.latest:
             return None
+        if self.resume_after and datetime.fromisoformat(self.latest["technical"]["at"]) <= self.resume_after:
+            return None
         if self.position_owner == HTDY:
             return self.prepare_htdy(sample, now)
         subing = self.prepare_subing(sample, now)
@@ -895,6 +989,8 @@ class Pilot:
             opening_order=self.opening_order, owner=self.position_owner,
             side=self.position_side, quantity=self.position_quantity,
             risk_policy_version=POLICY["version"], rejection=self.last_rejection,
+            evaluations=self.evaluations, recovery_version="simnow_recovery_v1",
+            resume_after=self.resume_after.isoformat() if self.resume_after else None,
             day_locked=sample["trading_day"] in self.halted_days,
         )
         with self.ledger.db:
@@ -1066,6 +1162,7 @@ class Pilot:
                 or not self.htdy_target
                 or day_loss
                 or now - known > MAX_AGE
+                or (self.resume_after and datetime.fromisoformat(signal["bar_end"]) <= self.resume_after)
                 or self.latest["technical"]["day_end_window"]
                 or (self.knowledge_floor is not None and known <= self.knowledge_floor)
             ):
