@@ -26,7 +26,7 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.7"
+    assert result["version"] == "0.1.8"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
         "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
@@ -190,3 +190,20 @@ def test_research_records_keep_candidate_decisions_and_shadow_identity(client, t
     records["reviews"][0]["member_id"] = "unrelated"
     path.write_text(json.dumps(records))
     assert client.get(url).status_code == 503
+
+
+@pytest.mark.parametrize(("status", "current", "expected"), [
+    ("WAITING_SESSION", True, "WAITING_SESSION"), ("WAITING_SESSION", False, "UNVERIFIED"),
+    ("MANUAL_REQUIRED", True, "UNVERIFIED"), ("STALE", True, "STALE"),
+    ("RECONNECTING", True, "UNVERIFIED"), ("OBSERVING", True, "AVAILABLE"),
+])
+def test_htdy_simnow_break_is_not_running(monkeypatch, status, current, expected):
+    at = datetime.now(UTC)
+    account = dict(status=status, observed_at=at, deployment=None,
+                   pilot=dict(strategies=["htdy_60m"], current=current,
+                              status="RUNNING" if status == "OBSERVING" else status))
+    monkeypatch.setenv("GUIYI_SIMULATION_READER_DSN", "fixture")
+    monkeypatch.setattr(htdy, "read_workstation", lambda *_: {"accounts": [account]})
+    result = htdy.runtime()
+    assert result["status"] == expected
+    assert result["source_as_of"] == (at if expected in {"AVAILABLE", "WAITING_SESSION"} else None)

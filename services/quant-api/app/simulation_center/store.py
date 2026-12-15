@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from decimal import Decimal, InvalidOperation
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import re
 
 import psycopg
@@ -251,6 +251,44 @@ def _shared_accounts(conn, accounts, now):
         account["pilot"] = {**state["facts"], "status": status, "current": current}
 
 
+def _verified_wait(conn, account, now):
+    # Keep the execution writer independent of the workstation's market DB.
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.db.readonly import readonly_transaction
+    from app.db.session import SessionLocal
+    from app.market_data.market_phase import MarketPhaseResolver
+
+    pilot = account.get("pilot") or {}
+    observed = account["observed_at"]
+    minute = (pilot.get("evaluations") or {}).get("subing_portfolio_16") or {}
+    if (not pilot.get("current") or not observed or not minute.get("reconciled")
+            or not re.fullmatch(r"JM[0-9]{4}", pilot.get("contract") or "")
+            or not observed <= account["status_at"] <= now):
+        return False
+    try:
+        closed = datetime.fromisoformat(minute["at"])
+        failure = account.get("last_readback_failure")
+        if (not closed <= observed or datetime.fromisoformat(pilot["observed_at"]) != observed
+                or (failure and not failure.get("recovered_at")
+                    and datetime.fromisoformat(failure["failed_at"]) >= observed)):
+            return False
+        row = conn.execute(
+            """SELECT facts->>'trading_day' AS day FROM guiyi_simulation.readbacks
+               WHERE alias=%s AND observed_at=%s""", (account["alias"], observed)
+        ).fetchone()
+        if not row:
+            return False
+        with SessionLocal() as session, readonly_transaction(session, timeout_seconds=1):
+            # Resolve the minute ending at close, not a new interval at that endpoint.
+            phase = MarketPhaseResolver(session).resolve("jm", closed - timedelta(microseconds=1))
+            return (phase.trading_day == date.fromisoformat(row["day"])
+                    and phase.current_session is not None and phase.current_session.end == closed
+                    and phase.next_session_start is not None and now < phase.next_session_start)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, SQLAlchemyError):
+        return False
+
+
 def _accounts(conn, now):
     diagnostic = conn.execute("""SELECT EXISTS (
         SELECT 1 FROM pg_attribute WHERE attrelid = 'guiyi_simulation.accounts'::regclass
@@ -280,6 +318,11 @@ def read_workstation(dsn: str, alias: str | None, before: str | None, *,
         pilot = _has_pilot(conn)
         if pilot:
             _shared_accounts(conn, accounts, now)
+        for account in accounts:
+            if account["status"] == "WAITING_SESSION" and not _verified_wait(conn, account, now):
+                account["status"] = "STALE"
+                if "pilot" in account:
+                    account["pilot"]["status"] = "STALE"
         if alias is not None and not any(account["alias"] == alias for account in accounts):
             raise LookupError("SIMULATION_ACCOUNT_NOT_FOUND")
         selected = alias if alias is not None else (accounts[0]["alias"] if accounts else None)
