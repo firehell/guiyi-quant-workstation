@@ -64,3 +64,27 @@ def test_roll_handoff_cancels_exact_old_open_before_clearing_native_queue():
     assert attempt['reason'] == 'ROLLOVER' and run.legs[1].witness.realized_cash == 900
     event, = cancellations
     assert (event.decision_id, event.at, event.reason) == ('original', at, 'ROLLOVER')
+
+
+def test_directional_v5_partitions_before_applications_and_keeps_yellow_longs():
+    from scripts.research.subing_v5_transfer import entry_schedule
+    from app.backtest_center.errors import BacktestError
+
+    candidates = {1: dict(side='LONG', color='LONG'), 2: dict(side='LONG', color='SHORT'),
+                  3: dict(side='SHORT', color='LONG'), 4: dict(side='SHORT', color='SHORT')}
+    assert entry_schedule(candidates, 'V2') == candidates
+    assert list(entry_schedule(candidates, 'V5')) == [1, 2, 4]
+    assert list(entry_schedule(candidates, 'V5_LONG')) == [1, 2]
+    assert list(entry_schedule(candidates, 'V5_SHORT')) == [4]
+    with pytest.raises(BacktestError, match='ENTRY_VARIANT'):
+        entry_schedule(candidates, 'unknown')
+
+
+def test_one_sided_audit_rejects_other_direction_before_accounting():
+    from scripts.research.subing_v5_audit import reconcile
+
+    signal = dict(at='2024-03-01T02:15:00+00:00', known60='2024-03-01T02:00:02+00:00',
+                  side='SHORT', color='SHORT', wait=0)
+    report = dict(filters=[signal], applications=[dict(signal, status='QUEUED')])
+    with pytest.raises(ValueError, match='V5_POLICY'):
+        reconcile(dict(report=report), 'V5_LONG')

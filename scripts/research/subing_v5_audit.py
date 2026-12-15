@@ -67,10 +67,16 @@ def marker_check(db, uid, signals):
     return count
 
 
-def reconcile(result, variant):
+def reconcile(result, variant, *, jm_full=False):
     report = result['report']
     signals, apps = report['filters'], report['applications']
+    if jm_full:
+        check(len(signals) == 121 and all(len(trace['checks']) == 1 for trace in signals), 'JM_V5_TRACE')
+        signals = [trace['checks'][0] for trace in signals]
+    check(variant in ('V2', 'V5', 'V5_LONG', 'V5_SHORT'), 'UNKNOWN_POLICY')
     expected = [s for s in signals if variant == 'V2' or s['side'] == 'LONG' or s['color'] == 'SHORT']
+    if variant in ('V5_LONG', 'V5_SHORT'):
+        expected = [s for s in expected if s['side'] == variant.removeprefix('V5_')]
     check(len({s['at'] for s in signals}) == len(signals) and
           all(AT(s['known60']) < AT(s['at']) and s['wait'] == 0 and s['color'] in ('LONG', 'SHORT')
               for s in signals), 'SIGNAL_CLOCK')
@@ -109,7 +115,7 @@ def reconcile(result, variant):
         check(at not in rounds and a['status'] == 'QUEUED' and a['contract'] == f['contract']
               and a['side'] == f['direction'] and qty[uid] == f['quantity'], 'ENTRY')
         rounds[at] = (pnl[uid], uid not in unclosed, f['direction'])
-    check(len(daily) == len({d['trading_day'] for d in daily}) == 300, 'CALENDAR')
+    check(len(daily) == len({d['trading_day'] for d in daily}) == (783 if jm_full else 300), 'CALENDAR')
     equity = peak = INITIAL
     dd = D(0)
     for d, e in zip(daily, result['equity'], strict=True):

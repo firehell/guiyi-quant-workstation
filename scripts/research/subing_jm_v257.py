@@ -153,7 +153,11 @@ def dispatch(args, specs, terms, segments, rank, snapshot, q, signals, minutes):
     ref.manager.install(policy)
     quarter.install(policy)
     del policy.minutes
-    events, filters = schedule(policy, specs, variant)
+    if variant in ('V5_LONG', 'V5_SHORT'):
+        both, filters = schedule(policy, specs, 'V5')
+        events = {at: signal for at, signal in both.items() if signal['side'] == variant.removeprefix('V5_')}
+    else:
+        events, filters = schedule(policy, specs, variant)
     print(variant, ticks, 'applications', len(events), flush=True)
     cash = policy.book.policy.initial_cash
     specs = [(replace(cfg, initial_capital=cash, strategy_id='subing_jm15_' + variant,
@@ -213,6 +217,6 @@ if __name__ == '__main__':
     sys.path.append(os.environ['JM_API_LIB'])
     parser = argparse.ArgumentParser()
     parser.add_argument('--native', action='store_true')
-    parser.add_argument('variant', choices=['V2', 'V5', 'V7'])
+    parser.add_argument('variant', choices=['V2', 'V5', 'V7', 'V5_LONG', 'V5_SHORT'])
     parser.add_argument('ticks', nargs='+', type=int, choices=[1, 2])
     main(parser.parse_args())

@@ -310,6 +310,15 @@ def decisions(uid, product, ticks, calendar, physical, schedule, quarter, manage
     return policy
 
 
+def entry_schedule(candidates, variant):
+    """Select technical applications before the account sees them. Never gate an exit."""
+    _require(variant in ('V2', 'V5', 'V5_LONG', 'V5_SHORT'), 'ENTRY_VARIANT')
+    allowed = {'V5_LONG': 'LONG', 'V5_SHORT': 'SHORT'}.get(variant)
+    return {at: x for at, x in candidates.items()
+            if (allowed is None or x['side'] == allowed)
+            and (variant == 'V2' or x['side'] == 'LONG' or x['color'] == 'SHORT')}
+
+
 def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
     # Load the policy modules before computing the first input identity.
     from scripts.research import subing_original_quarter89 as quarter, subing_original_management84 as management
@@ -330,9 +339,10 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
                   adapter=sha256(Path(native.__file__).read_bytes()).hexdigest(),
                   files=[(c.contract,p.slice_hash,t.artifact_sha256,t.rows_sha256) for c,p,t in specs])
     frozen['input_sha256'] = digest(frozen)
-    for variant in ('V2', 'V5'):
-        schedule = {at:x for at,x in candidates.items()
-                    if variant == 'V2' or x['side'] == 'LONG' or x['color'] == 'SHORT'}
+    variants = ('V5', 'V5_LONG', 'V5_SHORT') if args.directions else ('V2', 'V5')
+    output = OUT / 'directions' if args.directions else OUT
+    for variant in variants:
+        schedule = entry_schedule(candidates, variant)
         print(product, variant, 'technical', len(schedule), flush=True)
         for ticks in (1, 2):
             if args.check:
@@ -341,7 +351,7 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
                             money_policy=dict(initial='1000000', commission='dated', slippage_ticks=ticks),
                             availability_policy='completed_strict_before_plus_2s_native_next_bar_open')
             uid = digest(snapshot)
-            dest = OUT / (uid+'.json')
+            dest = output / (uid+'.json')
             if dest.exists():
                 saved = json.loads(dest.read_bytes())
                 _require(saved['run_id'] == uid == digest(saved['snapshot']) and
@@ -357,7 +367,7 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
                     run.schedule, run.filters, run.minutes, run.applications = schedule, list(candidates.values()), minutes, []
                     result = run_engine(run)
                 saved = dict(run_id=uid, snapshot=snapshot, result=result, result_sha256=digest(result))
-                OUT.mkdir(parents=True, exist_ok=True)
+                output.mkdir(parents=True, exist_ok=True)
                 with dest.open('x') as f:
                     f.write(encode(saved))
             print(product, variant, ticks, uid, 'fills', len(saved['result']['report']['native_fills']), flush=True)
@@ -396,5 +406,6 @@ if __name__ == '__main__':
     parser.add_argument('--native', action='store_true')
     parser.add_argument('--debug', action='store_true')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--directions', action='store_true', help='V5 both / long-only / short-only')
     parser.add_argument('products', nargs='+', choices=SOURCES)
     main(parser.parse_args())
