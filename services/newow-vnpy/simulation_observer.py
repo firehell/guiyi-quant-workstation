@@ -209,6 +209,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                                 "9999", config.auth_code, config.app_id)
 
         def query(self, section, collect):
+            self.query_code = None
             if not self.td_api.login_status:
                 raise ReadbackError("NOT_LOGGED_IN")
             self.td_api.reqid += 1
@@ -218,6 +219,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             if section == "account":
                 arguments["CurrencyID"] = "CNY"
             code = getattr(self.td_api, QUERY_METHODS[section])(arguments, request_id)
+            self.query_code = code
             if query_diagnostics:
                 _query_diagnostic("submitted", section=section, request_id=request_id, return_code=code)
             if code != 0:

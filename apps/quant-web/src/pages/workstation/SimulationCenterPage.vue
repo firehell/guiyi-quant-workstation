@@ -19,6 +19,8 @@ const tabs = [
   ['risk', '风控'], ['evidence', '账户证据'],
 ] as const
 const statuses: Record<string, string> = {
+  QUERY_RETRY: '查询重试', RECONNECTING: '重新连接', MANUAL_REQUIRED: '等待人工处理',
+  WAITING_SESSION: '休市等待',
   REGISTERED: '已登记', CONNECTING: '连接中', RECONCILING: '对账中', OBSERVING: '账户观察',
   DISCONNECTED: '连接中断', READBACK_FAILED: '对账失败', OBSERVER_FAILED: '进程故障', STOPPED: '已停止',
   STALE: '状态过期',
@@ -52,6 +54,18 @@ const workingOrdersOnly = ref(false)
 const dialog = ref<HTMLDialogElement>()
 let pageRequest: AbortController | undefined
 const selected = computed(() => workspace.value?.accounts.find(row => row.alias === workspace.value?.selected))
+const failure = computed(() => selected.value?.last_readback_failure)
+const failureActive = computed(() => {
+  const item = failure.value
+  if (!item || item.recovered_at) return false
+  return !selected.value?.observed_at || Date.parse(item.failed_at) >= Date.parse(selected.value.observed_at)
+    || (item.retries != null && ['MANUAL_REQUIRED', 'QUERY_RETRY', 'RECONNECTING', 'RECONCILING'].includes(selected.value.status))
+})
+const evaluations = computed(() => failureActive.value && failure.value?.evaluations
+  ? failure.value.evaluations : selected.value?.pilot?.evaluations)
+const actionNames: Record<string, string> = {
+  AWAITING_ACCOUNT: '待账户核验', OPEN: '开仓信号', CLOSE: '平仓信号', REJECT: '未通过准入', CANCEL: '取消意图', buy: '买入信号', sell: '卖出信号',
+}
 const snapshot = computed(() => workspace.value?.readback)
 const tradingDay = computed(() => snapshot.value?.trading_day)
 const observedAt = computed(() => {
@@ -281,14 +295,36 @@ onScopeDispose(() => evidenceRequest?.abort())
     <p v-else-if="loading && !workspace" role="status">正在读取账户证据…</p>
     <p v-else-if="workspace?.status === 'NOT_CONFIGURED'" class="sim-warning" role="status">尚未配置 SimNow 账户读回。</p>
     <p v-else-if="workspace && !selected" class="sim-panel" role="status">暂无已登记的 SimNow 账户。</p>
-    <p v-if="selected?.last_readback_failure" class="sim-warning" role="status">
-      最近失败读回 {{ formatBeijingInstant(selected.last_readback_failure.failed_at) }}
-      · 代次 {{ selected.last_readback_failure.generation }}
-      <span v-if="selected.last_readback_failure.missing_sections.length">
-        · 缺少成功终包 {{ selected.last_readback_failure.missing_sections.map(section => sections[section] ?? section).join('、') }}
-      </span>
-      · {{ simulationFailureLabel(selected.last_readback_failure.reason) }}
+    <p v-if="failure" :class="failureActive ? 'sim-warning' : 'sim-line'" role="status">
+      {{ failureActive ? '当前故障' : '历史故障' }} {{ formatBeijingInstant(failure.failed_at, true) }}
+      · {{ simulationFailureLabel(failure.reason) }} · 连接代次 {{ failure.generation }}
+      <span v-if="failure.section"> · {{ sections[failure.section] ?? failure.section }}</span>
+      <span v-else-if="failure.missing_sections?.length"> · 缺少成功终包 {{ failure.missing_sections.map(section => sections[section] ?? section).join('、') }}</span>
+      <span v-if="failure.request_id != null"> · 请求 {{ failure.request_id }}</span>
+      <span v-if="failure.native_code != null"> · CTP {{ failure.native_code }}</span>
+      <span v-if="failure.elapsed_ms != null"> · {{ failure.elapsed_ms }} 毫秒</span>
+      <span v-if="failureActive && failure.retries != null"> · 查询重试 {{ failure.retries }}/2 · 重连 {{ failure.reconnects }}/3</span>
+      <span v-if="failureActive && failure.retry_at"> · 下次尝试 {{ formatBeijingInstant(failure.retry_at, true) }}</span>
+      <span v-if="failureActive && failure.unresolved_order"> · 委托待核对，暂停报单</span>
+      <span v-if="failure.recovered_at"> · 已恢复 {{ formatBeijingInstant(failure.recovered_at, true) }}</span>
     </p>
+    <section v-if="selected?.pilot && (view === 'overview' || view === 'deployments')" class="sim-panel" aria-label="共享仿真进度">
+      <div class="sim-line">
+        <strong>{{ selected.pilot.contract }} · {{ pilotLabel(selected.pilot.status) }}</strong>
+        <span v-if="selected.pilot.owner">仓位归属 {{ strategyLabel(selected.pilot.owner) }}</span>
+        <span v-if="selected.pilot.status !== 'RUNNING' || !selected.pilot.current">暂停报单</span>
+        <span v-else-if="selected.pilot.day_locked">日亏限制，暂停开仓</span>
+      </div>
+      <div v-for="key in selected.pilot.strategies" :key="key" class="sim-line">
+        {{ strategyLabel(key) }}
+        <template v-if="evaluations?.[key]">
+          · {{ formatBeijingInstant(evaluations[key].at, true) }}
+          · {{ evaluations[key].actions.map(a => actionNames[a] ?? a).join('、') || '无新动作' }}
+          <span v-if="!evaluations[key].reconciled">仅行情观察</span>
+        </template>
+        <span v-else>等待已完成行情评估</span>
+      </div>
+    </section>
     <p v-if="!selected?.last_readback_failure && selected?.status === 'READBACK_FAILED'" class="sim-warning" role="status">
       柜台对账失败。{{ snapshot ? '当前显示最近一次完整采样。' : '暂无完整柜台采样。' }}
     </p>

@@ -47,12 +47,12 @@ from subing_simnow import (
 )
 from subing_simnow_market import MarketDay
 from simnow_pilot_projection import execution_projection
+from simnow_recovery import Recovery, diagnostic
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ALIAS = "simnow-first"
 EFFECTIVE_DAY = date(2026, 12, 8)
 SAMPLE_INTERVAL = timedelta(seconds=10)
-UNKNOWN_ORDER_TIMEOUT = timedelta(seconds=35)
 
 
 class Cabinet:
@@ -61,16 +61,30 @@ class Cabinet:
         self.stop, self.day, self.config, self.pilot = stop, day, config, pilot
         self.query_after = monotonic()
         self.state = Readback()
+        self.generation = 1
+        self.sent_at = monotonic()
+        self.native_code = None
+        self.recovery = None
 
     def receive(self, timeout):
         if self.stop.is_set() or self.overflow.is_set():
             raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
+        if self.recovery:
+            self.recovery.check_claim()
+            if self.recovery.recovering:
+                self.recovery.observe()
         try:
             message = self.messages.get(timeout=timeout)
         except Empty:
             return ()
         match message:
-            case ("disconnected", _) | ("login_failed", _, _):
+            case ("login_failed", stage, code):
+                self.native_code = code
+                if stage == "NATIVE_AUTH_REJECTED" and code == 7:
+                    raise PilotError("NATIVE_AUTH_NOT_READY")
+                raise PilotError(stage)
+            case ("disconnected", code):
+                self.native_code = code
                 raise PilotError("SUBING_SIMNOW_CABINET_DISCONNECTED")
             case ("order_rejected", identity, code):
                 if (
@@ -100,7 +114,7 @@ class Cabinet:
             if message and message[0] == "login":
                 if message[1] != self.day.strftime("%Y%m%d"):
                     raise PilotError("SUBING_SIMNOW_CABINET_DAY_MISMATCH")
-                self.state.login(1, message[1])
+                self.state.login(self.generation, message[1])
                 return
         raise PilotError("SUBING_SIMNOW_LOGIN_TIMEOUT")
 
@@ -206,7 +220,13 @@ class Cabinet:
         for section in SECTIONS:
             while monotonic() < self.query_after:
                 self.receive(0.05)
-            self.gateway.query(section, self.state)
+            self.sent_at = monotonic()
+            self.native_code = None
+            try:
+                self.gateway.query(section, self.state)
+            except ReadbackError:
+                self.native_code = self.gateway.query_code
+                raise
             self.query_after = monotonic() + QUERY_INTERVAL
             deadline = monotonic() + QUERY_TIMEOUT
             while monotonic() < deadline:
@@ -222,12 +242,18 @@ class Cabinet:
                         fence,
                         observed_at,
                     ):
+                        if self.state.pending != (kind, request):
+                            diagnostic("LATE_REPLY", generation=self.generation, section=kind,
+                                       request_id=request, last=last)
+                            continue
+                        self.native_code = error
                         if self.state.reply(kind, request, data, error, last):
                             break
-                    case ("response_error", request, _, _) if self.state.pending == (
+                    case ("response_error", request, code, _) if self.state.pending == (
                         section,
                         request,
                     ):
+                        self.native_code = code
                         raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_FAILED")
             else:
                 raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
@@ -246,8 +272,23 @@ class Cabinet:
         return snapshot, fence
 
     def stable_sample(self):
+        for attempt in range(3):
+            try:
+                pair = self.sample_pair()
+                self.gateway.check_fence(self.sample_fence)
+                return pair
+            except (PilotError, ReadbackError) as error:
+                if not self.recovery or attempt == 2 or str(error) not in {
+                    "READBACK_CHANGED", "NATIVE_FENCE_CHANGED", "SUBING_SIMNOW_START_READBACK_CHANGED",
+                }:
+                    raise
+                self.recovery.check_claim()
+                diagnostic("PAIR_CHANGED", generation=self.generation, attempt=attempt + 1)
+
+    def sample_pair(self):
         first, first_fence = self.sample()
         second, fence = self.sample()
+        self.sample_fence = fence
 
         def facts(snapshot):
             return (
@@ -266,7 +307,12 @@ class Cabinet:
 def run_session(
     cabinet, writer, pilot, market, registry, expected_balance, *, capture=False, projection=None
 ):
-    cabinet.login()
+    if pilot and cabinet.recovery.recovering:
+        market.verify_session()
+    if not pilot or cabinet.state.day is None:
+        cabinet.login()
+    if pilot:
+        cabinet.recovery.report("RECONCILING")
     first, second = cabinet.stable_sample()
     if pilot is None or pilot.baseline is None:
         verify_baseline(second, market.day, expected_balance)
@@ -275,15 +321,19 @@ def run_session(
             verify_baseline(snapshot, market.day, expected_balance)
     writer.publish(first, second)
     if projection:
-        projection.flush()
+        projection.flush("RECONCILING")
     if pilot is None:
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
         return
+    cabinet.gateway.check_fence(cabinet.sample_fence)
     pilot.start(second)
     market.require_recovery_before(pilot.activation_after)
     pilot.begin_market_day(market, second)
-    if not pilot.cabinet(second):
-        raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
+    while not pilot.cabinet(second):
+        cabinet.recovery.check_claim()
+        first, second = cabinet.stable_sample()
+        writer.publish(first, second)
+        projection.flush("RECONCILING")
     if pilot.finished_day == str(market.day):
         raise PilotError("SUBING_SIMNOW_TRADING_DAY_ALREADY_CLOSED")
     instrument, volume = cabinet.instrument()
@@ -297,32 +347,33 @@ def run_session(
         after = max(after, datetime.fromisoformat(pilot.latest["technical"]["at"]))
     else:
         after = max(after, datetime.now(UTC))
+    if cabinet.recovery.recovering:
+        wait_recovery_prefix(market, cabinet.recovery)
+        market.verify_session()
+        market.require_recovery_before(pilot.activation_after)
+    cabinet.gateway.check_fence(cabinet.sample_fence)
+    cabinet.recovery.ready(after)
     print(f"SUBING_SIMNOW_EXECUTION_STARTED {market.contract}", flush=True)
     while not cabinet.stop.is_set():
         try:
             sample, fence = cabinet.sample()
         except ReadbackError as exc:
             if str(exc) in {"READBACK_CHANGED", "NATIVE_FENCE_CHANGED"}:
-                if (
-                    not pilot.claim
-                    or datetime.now(UTC)
-                    - datetime.fromisoformat(pilot.claim["claimed_at"])
-                    <= UNKNOWN_ORDER_TIMEOUT
-                ):
-                    continue
-                raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER") from None
+                if cabinet.failed:
+                    raise PilotError("SUBING_SIMNOW_CABINET_DISCONNECTED") from None
+                cabinet.recovery.check_claim()
+                continue
             raise
         writer.publish(sample)
+        reconciled = False
         try:
             claimed = pilot.claim
             if not pilot.cabinet(sample):
-                if (
-                    datetime.now(UTC) - datetime.fromisoformat(pilot.claim["claimed_at"])
-                    > UNKNOWN_ORDER_TIMEOUT
-                ):
-                    raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
+                cabinet.recovery.check_claim()
                 continue
             if claimed:
+                if cabinet.recovery.recovering:
+                    cabinet.recovery.ready(after)
                 fills = [
                     fill
                     for fill in sample["fills"]
@@ -357,11 +408,16 @@ def run_session(
                     raise PilotError("SUBING_SIMNOW_INSTRUMENT_CONFLICT")
                 pilot.observe(body, sample, datetime.now(UTC))
             now = datetime.now(UTC)
+            cabinet.gateway.check_fence(fence)
             pilot.checkpoint(sample)
+            reconciled = True
         finally:
             # Even a conflict must leave the last native round visible. No retry on PG failure.
             if projection:
-                projection.flush()
+                status = None if reconciled and market.active(now) else (
+                    "WAITING_SESSION" if reconciled else "RECONCILING"
+                )
+                projection.flush(status)
         if cabinet.stop.is_set():
             return
         if now >= datetime.fromisoformat(
@@ -381,6 +437,7 @@ def run_session(
                 action["native_id"] = cabinet.gateway.pilot_identity(
                     str(market.day), pilot.unsent_orders
                 )
+                projection.status("RECONCILING", None)
                 pilot.claim_order(action, now)
                 sent_at = datetime.now(UTC)
                 try:
@@ -397,6 +454,12 @@ def run_session(
                     )
                 except PilotUnsent as exc:
                     pilot.resolve(datetime.now(UTC), unsent=str(exc))
+                except ReadbackError as exc:
+                    if str(exc) != "SUBING_SIMNOW_SUBMISSION_UNPROVEN":
+                        raise
+                    # Keep the claim and query its original native identity. Never resend.
+                    cabinet.recovery.failed(cabinet, str(exc))
+                    cabinet.recovery.transition("RECONCILING")
                 continue
         until = datetime.fromisoformat(sample["observed_at"]) + SAMPLE_INTERVAL
         while datetime.now(UTC) < until and not cabinet.stop.is_set():
@@ -452,6 +515,23 @@ def verify_live_prefix(market):
             flush=True,
         )
     print(f"SIMNOW_SHARED_COMPLETED_MINUTE {last.isoformat()}", flush=True)
+
+
+def wait_recovery_prefix(market, recovery):
+    deadline = monotonic() + 480
+    while not recovery.stop.is_set():
+        try:
+            verify_live_prefix(market)
+            return
+        except PilotError as exc:
+            if monotonic() >= deadline or str(exc) not in {
+                "SIMNOW_SHARED_COMPLETED_MINUTE_STALE",
+                "SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE",
+                "SIMNOW_SHARED_COMPLETED_PREFIX_PENDING",
+            }:
+                raise
+            recovery.wait("RECONCILING", 3)
+    raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
 
 
 def wait_for_market(day, deadline):
@@ -526,6 +606,7 @@ def main():
         default=runtime_directory() / "subing-paper" / "facts",
     )
     parser.add_argument("--capture-facts", action="store_true")
+    parser.add_argument("--acknowledge-hold", help="exact operator-reviewed incident id")
     parser.add_argument(
         "--wait-market-until",
         type=datetime.fromisoformat,
@@ -582,7 +663,7 @@ def main():
             raise PilotError("SUBING_SIMNOW_NATIVE_SDK_UNPROVEN")
         if config is None:
             config = read_dedicated_account(args.account_config, args.workdir)
-        stop, overflow, messages = Event(), Event(), Queue(maxsize=8192)
+        stop = Event()
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         code = source_hashes() if args.run else {}
@@ -606,6 +687,7 @@ def main():
             "simulation_observer.py",
             "simnow_pilot_projection.py",
             "simnow_continuous.py",
+            "simnow_recovery.py",
         ):
             code[name] = sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
         identity = dict(
@@ -613,7 +695,7 @@ def main():
             run_id=f"{VERSION}:{EFFECTIVE_DAY}",
             day=str(EFFECTIVE_DAY),
             account_key=_digest(config.account_id),
-            contract=market.contract,
+            contract="JM2701" if args.run else market.contract,
             code=_digest(code),
             balance=format(args.expected_balance.normalize(), "f"),
             execution_profile=EXECUTION_PROFILE,
@@ -638,27 +720,31 @@ def main():
             )
             with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance) as projection:
                 print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
-                engine, gateway = build_gateway(
-                    messages,
-                    overflow,
-                    single_connection=True,
-                    subing_contract=market.contract,
-                )
-                try:
-                    cabinet = Cabinet(
-                        gateway, messages, overflow, stop, args.day, config, pilot
+                def factory(generation):
+                    messages, overflow = Queue(maxsize=8192), Event()
+                    engine, gateway = build_gateway(
+                        messages, overflow, single_connection=True, subing_contract=market.contract,
                     )
-                    run_session(
-                        cabinet,
-                        ledger,
-                        pilot,
-                        market,
-                        args.facts_registry,
-                        args.expected_balance,
-                        capture=args.capture_facts, projection=projection,
-                    )
-                finally:
-                    engine.close()
+                    cabinet = Cabinet(gateway, messages, overflow, stop, args.day, config, pilot)
+                    cabinet.generation = generation
+                    return engine, cabinet
+
+                if pilot is None:
+                    engine, cabinet = factory(1)
+                    try:
+                        run_session(cabinet, ledger, None, market, args.facts_registry, args.expected_balance)
+                    finally:
+                        engine.close()
+                    return
+
+                recovery = Recovery(pilot, market, projection, stop, args.facts_registry, args.capture_facts)
+
+                def session(cabinet):
+                    cabinet.recovery = recovery
+                    run_session(cabinet, ledger, pilot, market, args.facts_registry,
+                                args.expected_balance, capture=args.capture_facts, projection=projection)
+
+                recovery.run(factory, session, args.acknowledge_hold)
     except (PilotError, ReadbackError, CredentialError) as exc:
         parser.exit(1, str(exc) + "\n")
     except ValueError as exc:
