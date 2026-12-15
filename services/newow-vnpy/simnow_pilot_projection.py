@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -217,7 +218,6 @@ def main():
 
 def flat_interval(samples, rows, balance):
     """Prove a separate observer interval. Its narrower account fields stay in PG."""
-    from decimal import Decimal
     from app.simulation_center.store import check_order_prefix
 
     if (not samples or not rows or rows[0]["facts"] != samples[-1][1]
@@ -290,26 +290,34 @@ class PilotProjection:
                     if not newer:
                         interrupted = prior
                     if newer and prior["previous_code"] == pilot.resume_flat_from:
-                        # The SQLite pair may have committed before PG or before flat_resume.
+                        # Prefix waits can require multiple complete pairs before
+                        # flat_resume or contract_roll commits. Never splice a pair.
                         prefix = samples[:-len(newer)]
-                        if not prefix or len(newer) != 2:
+                        if not prefix or len(newer) % 2:
                             raise ReadbackError("SIMNOW_HANDOVER_TWO_ROUNDS_REQUIRED")
                         proof, tail = observer_interval(writer, prefix, balance, prior["through"])
                         if dict(proof, **binding) != prior:
                             raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
-                        for _, sample in newer:
-                            verify_baseline(sample, newer[0][1]["trading_day"], balance)
+                        for (_, first), (_, second) in zip(newer[::2], newer[1::2], strict=True):
+                            if any(first.get(k) != second.get(k) for k in
+                                   ("account", "generation", "watermark", "positions")):
+                                raise ReadbackError("SIMNOW_HANDOVER_ACCOUNT_CHANGED")
+                            for sample in (first, second):
+                                verify_baseline(sample, newer[0][1]["trading_day"], balance)
+                                if any(Decimal(sample["account"][k]) for k in ("deposits", "withdrawals")):
+                                    raise ReadbackError("SIMNOW_HANDOVER_ACCOUNT_CHANGED")
                         with writer.connection.transaction():
                             saved = writer.connection.execute(
-                                """SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s
+                                """SELECT observed_at, facts FROM guiyi_simulation.readbacks WHERE alias=%s
                                    AND observed_at > %s ORDER BY observed_at""",
                                 (writer.alias, tail["observed_at"]),
                             ).fetchall()
-                            if not saved:
-                                self.anchor = tail
-                                self.flush()
-                            elif [r["facts"] for r in saved] != [s for _, s in newer]:
+                            if (len(saved) % 2 or
+                                    [(r["observed_at"], r["facts"]) for r in saved] != newer[:len(saved)]):
                                 raise ReadbackError("SIMNOW_PROJECTION_DESTINATION_DIVERGED")
+                            if len(saved) < len(newer):
+                                writer.publish(*(row for _, row in newer[len(saved):]))
+                                writer.status("RECONCILING")
                         # Anchor the next pair at the recovered full round.
             proof, tail = observer_interval(writer, samples, balance)
             proof.update(binding)

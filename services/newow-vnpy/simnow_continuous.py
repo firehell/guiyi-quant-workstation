@@ -47,11 +47,12 @@ def continuation(book, approved_previous):
     db = sqlite3.connect(book.as_uri() + "?mode=ro", uri=True)
     try:
         events = db.execute("""SELECT kind,payload FROM events
-            WHERE kind IN ('baseline','execution_revision','flat_resume') ORDER BY sequence""").fetchall()
+            WHERE kind IN ('baseline','execution_revision','flat_resume','contract_roll','delayed_warmup')
+            ORDER BY sequence""").fetchall()
         if not events or events[0][0] != "baseline":
             raise ValueError("BASELINE_REQUIRED")
         before = json.loads(events[-1][1])["identity"]
-        if events[-1][0] == "flat_resume" and before["code"] != approved_previous:
+        if events[-1][0] in {"flat_resume", "contract_roll", "delayed_warmup"} and before["code"] != approved_previous:
             return before["balance"], []
         if before["code"] != approved_previous:
             raise ValueError("UNEXPECTED_EXECUTION_VERSION")

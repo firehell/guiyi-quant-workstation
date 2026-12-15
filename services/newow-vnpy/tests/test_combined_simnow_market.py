@@ -77,8 +77,12 @@ class MinuteRedis:
     def mget(self, *_):
         return [self.bound, None, "rqdata-minute-v1", None]
 
-    def xrange(self, key, min, count):
+    def xrange(self, key, min, count, max=None):
         assert key == f"live:observations:completed:{DAY}"
+        if max is not None:
+            assert min == max and count == 1
+            return [(min, {"envelope": event.to_json()}) for event in self.originals
+                    if event.stream_id == min]
         return [
             (event.stream_id, {"envelope": event.to_json()})
             for event in self.originals
@@ -382,3 +386,37 @@ def test_due_h1_input_failure_never_advances_or_appears_as_no_signal(
         list(day.poll(END + timedelta(seconds=4), START, None))
     assert day.index == 0
     assert stepped == []
+
+
+def test_delayed_indexed_minutes_prime_only_before_activation(scenario, h1_reader):
+    from app.compute_runtime.owned_live import verify_minute_original
+
+    day, redis, stepped = scenario
+    confirmed = END + timedelta(seconds=45)
+    redis.originals[:3] = [
+        replace(event, notification_eligible=False, confirmed_at=confirmed)
+        for event in redis.originals[:3]
+    ]
+    with pytest.raises(ValueError, match="COMPUTE_OWNED_LIVE_ORIGINAL_INVALID"):
+        verify_minute_original(redis.originals[0], "jm", "JM2701", "1m", DAY)
+    (fresh,) = day.poll(NEXT + timedelta(seconds=5), confirmed, None)
+    assert fresh["originals"] == {"1m": redis.originals[3].observation_id}
+    assert fresh["htdy"] is None and not h1_reader.reads
+    assert stepped == [("60m", END), ("30m", END)]
+
+
+@pytest.mark.parametrize("fault", ["after_activation", "ineligible", "source", "index"])
+def test_warmup_does_not_admit_unproven_or_newly_late_input(scenario, fault):
+    day, redis, stepped = scenario
+    changes = dict(notification_eligible=False, confirmed_at=END + timedelta(seconds=42))
+    if fault == "ineligible":
+        changes["confirmed_at"] = END + timedelta(seconds=3)
+    if fault == "source":
+        changes["source_generation"] = None
+    if fault == "index":
+        redis.hget = lambda *_: None
+    redis.originals[0] = replace(redis.originals[0], **changes)
+    after = END if fault == "after_activation" else END + timedelta(seconds=50)
+    with pytest.raises(ValueError, match="DELAYED_AFTER_ACTIVATION|OBSERVATION_INVALID|ORIGINAL_INVALID|ORIGINAL_UNPROVEN"):
+        list(day.poll(NEXT + timedelta(seconds=4), after, None))
+    assert stepped == [] and day.index == 0
