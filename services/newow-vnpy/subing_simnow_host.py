@@ -21,7 +21,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
 from app.runtime_handover import runtime_directory
 from app.subing_portfolio_journal import source_hashes
-from app.subing_portfolio_worker import read_completed
 from app.simulation_center.config import read_config
 from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
 from guiyi_quant.simnow_execution.credentials import CredentialError
@@ -45,7 +44,7 @@ from subing_simnow import (
     VERSION,
     verify_baseline,
 )
-from subing_simnow_market import MarketDay
+from subing_simnow_market import MarketDay, read_completed
 from simnow_pilot_projection import execution_projection
 from simnow_recovery import Recovery, diagnostic
 
@@ -201,7 +200,7 @@ class Cabinet:
                         row = rows[0]
                         if (
                             row["InstrumentID"].upper()
-                            == self.pilot.identity["contract"]
+                            == self.pilot.target_identity["contract"]
                             and row["ExchangeID"] == "DCE"
                             and row["IsTrading"] == 1
                             and row["VolumeMultiple"] > 0
@@ -316,7 +315,7 @@ class Cabinet:
 def run_session(
     cabinet, writer, pilot, market, registry, expected_balance, *, capture=False, projection=None
 ):
-    if pilot and cabinet.recovery.recovering:
+    if pilot and (cabinet.recovery.recovering or pilot.needs_flat_day(market)):
         market.verify_session()
     if not pilot or cabinet.state.day is None:
         cabinet.login()
@@ -335,7 +334,31 @@ def run_session(
         print("SUBING_SIMNOW_RESET_VERIFIED", flush=True)
         return
     cabinet.gateway.check_fence(cabinet.sample_fence)
-    pilot.start(second)
+    instrument = None
+    if pilot.needs_flat_day(market):
+        proof = pilot.flat_day_proof(market, first, second)
+        instrument, volume = cabinet.instrument()
+        waited = wait_recovery_prefix(market, cabinet.recovery)
+        if waited or datetime.now(UTC) - datetime.fromisoformat(second["observed_at"]) > MAX_AGE:
+            first, second = cabinet.stable_sample()
+            writer.publish(first, second)
+            projection.flush("RECONCILING")
+            proof = pilot.flat_day_proof(market, first, second)
+        market.verify_session()
+        now = datetime.now(UTC)
+        activation = datetime.fromisoformat(second["observed_at"])
+        if (not market.active(now) or cabinet.stop.is_set()
+                or not timedelta(0) <= now - activation <= MAX_AGE
+                or market.delayed_through and market.delayed_through > activation):
+            raise PilotError("SIMNOW_ROLL_SESSION_ENDED")
+        market.require_recovery_before(activation)
+        cabinet.gateway.check_fence(cabinet.sample_fence)
+        rolling = pilot.rolling
+        pilot.resume_flat_day(proof)
+        diagnostic("CONTRACT_ROLLED" if rolling else "DELAYED_PREFIX_WARMED",
+                   contract=market.contract, day=str(market.day))
+    else:
+        pilot.start(second)
     market.require_recovery_before(pilot.activation_after)
     pilot.begin_market_day(market, second)
     while not pilot.cabinet(second):
@@ -345,7 +368,8 @@ def run_session(
         projection.flush("RECONCILING")
     if pilot.finished_day == str(market.day):
         raise PilotError("SUBING_SIMNOW_TRADING_DAY_ALREADY_CLOSED")
-    instrument, volume = cabinet.instrument()
+    if instrument is None:
+        instrument, volume = cabinet.instrument()
     cabinet.gateway.bind_pilot_volume(str(market.day), volume)
     pilot.bind_volume(market.day, volume)
     if cabinet.stop.is_set():
@@ -502,16 +526,23 @@ def verify_live_prefix(market):
         raise PilotError("PORTFOLIO_OBSERVATION_FROM_FUTURE")
     missing = expected - rows.keys()
     market.load_recovered_warmup(missing, now)
+    market.delayed_through = max(
+        (event.confirmed_at for event in rows.values() if not event.notification_eligible),
+        default=None,
+    )
     last = max(
         (
             at
             for (at, _, frequency), event in rows.items()
-            if frequency == "1m" and event.confirmed_at <= now
+            if frequency == "1m" and event.notification_eligible and event.confirmed_at <= now
         ),
         default=None,
     )
     if last is None:
         raise PilotError("SIMNOW_SHARED_AWAITING_FIRST_COMPLETED_MINUTE")
+    if any(at >= last and not event.notification_eligible
+           for (at, _, _), event in rows.items()):
+        raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
     if market.active(now) and now - last > timedelta(minutes=2):
         raise PilotError("SIMNOW_SHARED_COMPLETED_MINUTE_STALE")
     if missing:
@@ -528,10 +559,11 @@ def verify_live_prefix(market):
 
 def wait_recovery_prefix(market, recovery):
     deadline = monotonic() + 480
+    waited = False
     while not recovery.stop.is_set():
         try:
             verify_live_prefix(market)
-            return
+            return waited
         except PilotError as exc:
             if monotonic() >= deadline or str(exc) not in {
                 "SIMNOW_SHARED_COMPLETED_MINUTE_STALE",
@@ -539,6 +571,7 @@ def wait_recovery_prefix(market, recovery):
                 "SIMNOW_SHARED_COMPLETED_PREFIX_PENDING",
             }:
                 raise
+            waited = True
             recovery.wait("RECONCILING", 3)
     raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
 
@@ -679,6 +712,7 @@ def main():
         if args.run:
             root = Path(__file__).resolve().parents[2]
             for dependency in (
+                "services/quant-api/app/compute_runtime/owned_live.py",
                 "services/quant-api/app/htdy_execution.py",
                 "services/quant-api/app/market_data/htdy_observation.py",
                 "services/quant-api/app/market_data/market_read_service.py",
@@ -704,7 +738,7 @@ def main():
             run_id=f"{VERSION}:{EFFECTIVE_DAY}",
             day=str(EFFECTIVE_DAY),
             account_key=_digest(config.account_id),
-            contract="JM2701" if args.run else market.contract,
+            contract=market.contract,
             code=_digest(code),
             balance=format(args.expected_balance.normalize(), "f"),
             execution_profile=EXECUTION_PROFILE,

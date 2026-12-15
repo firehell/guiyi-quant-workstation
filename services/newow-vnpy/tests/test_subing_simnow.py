@@ -618,7 +618,7 @@ def test_startup_rejects_hole_inside_completed_grace_even_with_later_bar(monkeyp
     now = datetime.now(UTC)
     first = now - timedelta(seconds=85)
     second = now - timedelta(seconds=25)
-    event = SimpleNamespace(confirmed_at=second + timedelta(seconds=3))
+    event = SimpleNamespace(confirmed_at=second + timedelta(seconds=3), notification_eligible=True)
     market = SimpleNamespace(
         day=DAY,
         contexts={},
@@ -637,7 +637,7 @@ def test_startup_rejects_hole_inside_completed_grace_even_with_later_bar(monkeyp
     monkeypatch.setattr(host, "read_completed", lambda *args: (rows, "0-0"))
     with pytest.raises(PilotError, match="SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"):
         host.verify_live_prefix(market)
-    rows[first, "jm", "1m"] = SimpleNamespace(confirmed_at=first + timedelta(seconds=3))
+    rows[first, "jm", "1m"] = SimpleNamespace(confirmed_at=first + timedelta(seconds=3), notification_eligible=True)
     host.verify_live_prefix(market)
 
 
@@ -819,3 +819,310 @@ def test_sessions_require_a_complete_night_and_continuation_consumes_old_code_on
     assert not overnight_break(market, NOW + timedelta(hours=2))
     market.index = 1
     assert overnight_break(market, NOW + timedelta(hours=2))
+
+
+def closed_book(ledger, contract="JM2705", *, update=False):
+    from types import SimpleNamespace
+    from subing_simnow import Pilot, VERSION
+
+    identity = dict(version=VERSION, run_id="shared", account_key="a" * 64,
+                    contract="JM2701", day=str(DAY), balance="100000", code="a" * 64,
+                    execution_profile=EXECUTION_PROFILE)
+    pilot = Pilot(ledger, identity)
+    close = sample(watermark=3)
+    close["account"].update(currency="CNY", previous_balance="100000", deposits="0", withdrawals="0")
+    ledger.publish(close)
+    pilot.start(close)
+    pilot.bind_volume(DAY, InstrumentVolume(1, 100))
+    pilot.checkpoint(close)
+    pilot.record("day_end", dict(day=str(DAY)))
+    tomorrow = DAY + timedelta(days=1)
+    market = SimpleNamespace(day=tomorrow, contract=contract, delayed_through=NOW,
+                             context=dict(previous=str(DAY), metadata_hash="d" * 64))
+    pair = [dict(close, trading_day=str(tomorrow), observed_at=(NOW + timedelta(days=1, seconds=i)).isoformat(),
+                 account=dict(close["account"])) for i in (1, 2)]
+    target = dict(identity, contract=contract, code="b" * 64 if update else identity["code"])
+    return Pilot(ledger, target, resume_flat_from=identity["code"] if update else None), market, pair
+
+
+@pytest.mark.parametrize("contract,update", [("JM2705", False), ("JM2709", True), ("JM2701", False)])
+def test_flat_day_replay_preserves_book_and_drops_old_intents(tmp_path, contract, update):
+    from subing_simnow import Pilot
+    from simnow_continuous import continuation
+
+    path = tmp_path.resolve() / "roll.db"
+    with Ledger(path, account_key="a" * 64) as ledger:
+        pilot, market, pair = closed_book(ledger, contract, update=update)
+        target = pilot.target_identity
+        pilot.htdy_target = "LONG"
+        pilot.pending_signal = {"signal_id": "old"}
+        ledger.publish(*pair)
+        proof = pilot.flat_day_proof(market, *pair)
+        assert pilot.identity["contract"] == "JM2701"
+        pilot.resume_flat_day(proof)
+        assert pilot.identity == target and not pilot.rolling
+        assert pilot.pending_signal is pilot.htdy_target is pilot.volume is None
+        assert pilot.prepare(pair[-1], NOW + timedelta(days=1, seconds=3)) is None
+        assert pilot.baseline["trading_day"] == str(DAY)
+        assert pilot.activation_after == datetime.fromisoformat(pair[-1]["observed_at"])
+        assert [kind for kind, _ in ledger.events()][-1] == (
+            "delayed_warmup" if contract == "JM2701" else "contract_roll"
+        )
+        assert continuation(path, "previous") == ("100000", [])
+    with Ledger(path, account_key="a" * 64) as ledger:
+        restored = Pilot(ledger, target)
+        assert restored.identity == target and restored.day_equity == pilot.day_equity
+        assert restored.activation_after == pilot.activation_after and not restored.rolling
+        assert restored.cabinet(pair[-1])
+        with pytest.raises(PilotError, match="LEDGER_CONFLICT"):
+            restored.resume_flat_day(proof)
+        assert len(list(ledger.events())) == 4 and len(list(ledger.samples())) == 3
+
+
+@pytest.mark.parametrize("fault", ["holding", "frozen", "working", "fill", "watermark", "changed_funds",
+                                   "previous", "stale_pair", "interrupted", "missing_close", "wrong_account",
+                                   "close_frozen"])
+def test_flat_roll_rejects_unproved_account_history(tmp_path, fault):
+    from subing_simnow import Pilot
+
+    with Ledger(tmp_path / "book") as ledger:
+        pilot, market, pair = closed_book(ledger)
+        if fault == "holding":
+            for item in pair:
+                item["positions"] = [dict(quantity=1, frozen=0)]
+        if fault == "frozen":
+            for item in pair:
+                item["account"]["frozen_fee"] = "1"
+        if fault == "working":
+            pair[1]["orders"] = [dict(id="unknown")]
+        if fault == "fill":
+            pair[1]["fills"] = [dict(id="unknown")]
+        if fault == "watermark":
+            pair[1]["watermark"] += 1
+        if fault == "changed_funds":
+            for item in pair:
+                item["account"]["previous_balance"] = "90000"
+        if fault == "previous":
+            market.context["previous"] = "2026-12-07"
+        if fault == "interrupted":
+            ledger.publish(dict(pair[0], positions=[dict(quantity=1, frozen=0)],
+                                observed_at=(NOW + timedelta(days=1)).isoformat()))
+        if fault == "missing_close":
+            ledger.db.execute("DELETE FROM pilot_checkpoint")
+        if fault == "close_frozen":
+            import json
+            close = next(ledger.samples())
+            close["account"]["frozen_margin"] = "1"
+            ledger.db.execute("UPDATE cabinet_samples SET payload=?", (json.dumps(close),))
+        if fault == "wrong_account":
+            with pytest.raises(PilotError, match="IDENTITY_CHANGED"):
+                Pilot(ledger, dict(pilot.target_identity, account_key="b" * 64))
+            return
+        ledger.publish(*pair)
+        if fault == "stale_pair":
+            pair.reverse()
+        with pytest.raises(PilotError):
+            pilot.flat_day_proof(market, *pair)
+        assert pilot.identity["contract"] == "JM2701" and pilot.rolling
+        assert all(kind != "contract_roll" for kind, _ in ledger.events())
+
+
+@pytest.mark.parametrize("risk", ["position_owner", "position_quantity", "claim", "deferred", "opening_order"])
+def test_roll_with_old_obligation_holds_before_login(tmp_path, risk):
+    from simnow_recovery import Recovery
+    from threading import Event
+    from types import SimpleNamespace
+
+    with Ledger(tmp_path / "book") as ledger:
+        pilot, market, _ = closed_book(ledger)
+        setattr(pilot, risk, 1)
+        projection = SimpleNamespace(status=lambda *_: None)
+        recovery = Recovery(pilot, market, projection, Event(), None, False)
+        recovery.wait = lambda *_: None
+        with pytest.raises(PilotError, match="CONTRACT_CHANGED"):
+            recovery.run(lambda _: pytest.fail("unexpected login"), None)
+        assert pilot.recovery["hold"] and pilot.identity["contract"] == "JM2701"
+
+
+@pytest.mark.parametrize("contract", ["JM2701", "JM2705"])
+def test_flat_day_session_waits_for_prefix_then_reacquires_fresh_pair(tmp_path, monkeypatch, contract):
+    from threading import Event
+    from types import SimpleNamespace
+    import subing_simnow_host as host
+    from simnow_recovery import Recovery
+    from subing_simnow import Pilot
+
+    with Ledger(tmp_path / "book") as ledger:
+        pilot, market, pair = closed_book(ledger, contract)
+        checks, waits, fences = [], [], []
+        market.verify_session = lambda: checks.append("rank")
+        market.active = lambda _: True
+        market.require_recovery_before = lambda _: None
+        market.context["day_end"] = (NOW + timedelta(days=2)).isoformat()
+        renewed = [dict(item, observed_at=(NOW + timedelta(days=1, seconds=i)).isoformat())
+                   for i, item in enumerate(pair, 5)]
+        rounds = iter((pair, renewed))
+        projection = SimpleNamespace(status=lambda *_: None, flush=lambda *_: None)
+        stop = Event()
+        recovery = Recovery(pilot, market, projection, stop, None, False)
+        assert recovery.watch_only
+        recovery.wait = lambda phase, delay: waits.append((phase, delay))
+        gateway = SimpleNamespace(check_fence=fences.append, bind_pilot_volume=lambda *_: None)
+        cabinet = SimpleNamespace(
+            gateway=gateway, sample_fence=19, state=SimpleNamespace(day=market.day),
+            stable_sample=lambda: next(rounds), recovery=recovery, stop=stop,
+            instrument=lambda: ({}, InstrumentVolume(2, 30)), settle=stop.set,
+        )
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return NOW + timedelta(days=1, seconds=8)
+
+        def pending_once(_):
+            checks.append("prefix")
+            if not waits:
+                raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+
+        monkeypatch.setattr(host, "datetime", Clock)
+        monkeypatch.setattr(host, "verify_live_prefix", pending_once)
+        recovery.run(lambda _: (SimpleNamespace(close=lambda: None), cabinet),
+                     lambda c: host.run_session(c, ledger, pilot, market, None,
+                                                Decimal("100000"), projection=projection))
+        assert checks == ["rank", "prefix", "prefix", "rank"]
+        assert waits == [("RECONCILING", 3)] and len(fences) >= 3
+        assert pilot.activation_after.isoformat() == renewed[-1]["observed_at"]
+        assert pilot.identity["contract"] == contract and pilot.volume.minimum == 2
+        assert not pilot.claim and not pilot.recovery["hold"]
+        assert Pilot(ledger, pilot.target_identity).activation_after == pilot.activation_after
+
+
+def test_flat_roll_after_closed_htdy_trade_keeps_original_fills_and_equity(tmp_path):
+    from types import SimpleNamespace
+    from subing_simnow import HTDY, Pilot, VERSION
+
+    identity = dict(version=VERSION, run_id="shared", contract="JM2701", day=str(DAY),
+                    balance="100000", code="a" * 64, execution_profile=EXECUTION_PROFILE)
+    with Ledger(tmp_path / "book") as ledger:
+        pilot = Pilot(ledger, identity)
+        baseline = sample(watermark=5)
+        baseline["account"].update(currency="CNY", previous_balance="100000", deposits="0", withdrawals="0")
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        pilot.bind_volume(DAY, InstrumentVolume(1, 10))
+        orders, fills = [], []
+        for index, kind in enumerate(("OPEN", "CLOSE"), 1):
+            at = NOW + timedelta(seconds=index * 10)
+            action = claim(native_id=f"{DAY}:DCE:1:2:{index}", decision_id=f"d-{index}",
+                           strategy=HTDY, kind=kind, offset=kind, bar_end=at.isoformat(),
+                           price=str(100 + index), claimed_at=at.isoformat())
+            pilot.record("claim", action, key="claim:" + action["decision_id"])
+            terms = dict(direction="LONG" if kind == "OPEN" else "SHORT", contract="JM2701",
+                         exchange="DCE", quantity=1, offset=kind, price=action["price"])
+            orders.append(dict(terms, id=action["native_id"], status="0", filled=1, system_id=str(index)))
+            fills.append(dict(terms, id=f"f-{index}", order_id=action["native_id"],
+                              occurred_at=(at + timedelta(seconds=1)).isoformat()))
+            positions = [dict(terms, hedge_flag="1", frozen=0)] if kind == "OPEN" else []
+            current = dict(baseline, orders=orders, fills=fills, positions=positions,
+                           observed_at=(at + timedelta(seconds=3)).isoformat(),
+                           account=dict(baseline["account"], equity="100050", available="100050"))
+            ledger.publish(current)
+            assert pilot.cabinet(current)
+            pilot.checkpoint(current)
+        pilot.record("day_end", dict(day=str(DAY)))
+        target = dict(identity, contract="JM2705")
+        pilot = Pilot(ledger, target)
+        tomorrow = DAY + timedelta(days=1)
+        market = SimpleNamespace(day=tomorrow, contract="JM2705",
+                                 context=dict(previous=str(DAY), metadata_hash="c" * 64))
+        pair = [dict(baseline, trading_day=str(tomorrow),
+                     observed_at=(NOW + timedelta(days=1, seconds=i)).isoformat(),
+                     account=dict(current["account"], previous_balance="100050")) for i in (1, 2)]
+        ledger.publish(*pair)
+        pilot.resume_flat_day(pilot.flat_day_proof(market, *pair))
+        restored = Pilot(ledger, target)
+        assert restored.known_fills == {"f-1", "f-2"} and len(restored.known_orders) == 2
+        assert restored.day_equity[str(tomorrow)] == Decimal("100050")
+        assert restored.position_quantity == 0 and restored.identity == target
+        assert [item["strategy"] for kind, item in ledger.events() if kind == "claim"] == [HTDY, HTDY]
+
+
+def test_subing_decisions_have_distinct_ids_across_flat_day_restart(tmp_path):
+    from types import SimpleNamespace
+    from app.subing_model.account import encode_execution
+    from subing_simnow import Pilot, VERSION
+    from tests.unit.subing_one_lot.test_policy import fixture
+
+    executions, tech, schedule, structures = fixture(
+        [100, 101, 100, 101], {0: {"near_zero_golden": True}, 2: {"near_zero_golden": True}},
+        next_day_at=2,
+    )
+    old, new = executions[0].bar, executions[2].bar
+    identity = dict(version=VERSION, run_id="shared", contract=old.physical_contract,
+                    day=str(old.trading_day), balance="100000", code="a" * 64,
+                    execution_profile=EXECUTION_PROFILE)
+    baseline = sample(watermark=0, trading_day=str(old.trading_day),
+                      observed_at=(old.bar_end - timedelta(seconds=2)).isoformat())
+    baseline["account"].update(currency="CNY", previous_balance="100000", deposits="0", withdrawals="0")
+
+    def cancel_first(pilot, item, snapshot):
+        at = item.bar.bar_end
+        day = str(item.bar.trading_day)
+        pilot.bind_volume(day, InstrumentVolume(1, 100))
+        cal = schedule[day]
+        body = dict(execution=encode_execution(item), technical=tech[at], structure=structures[at.isoformat()],
+                    schedule=cal, sessions=[[cal["first_open"], cal["day_end"]]])
+        now = at + timedelta(seconds=2)
+        pilot.observe(body, snapshot, now)
+        action = pilot.prepare(snapshot, now)
+        assert action["attribution"]["run_id"] == "shared"
+        action["native_id"] = day + ":DCE:1:1:1"
+        pilot.claim_order(action, now)
+        pilot.resolve(now, unsent="expired")
+        return action["decision_id"]
+
+    with Ledger(tmp_path / "roll.db") as ledger:
+        pilot = Pilot(ledger, identity)
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        first = cancel_first(pilot, executions[0], baseline)
+        close = dict(baseline, observed_at=(old.bar_end + timedelta(minutes=2)).isoformat())
+        ledger.publish(close)
+        pilot.checkpoint(close)
+        pilot.record("day_end", dict(day=str(old.trading_day)))
+        market = SimpleNamespace(day=new.trading_day, contract=identity["contract"], delayed_through=new.session_open_at,
+                                 context=dict(previous=str(old.trading_day), metadata_hash="b" * 64))
+        pair = [dict(baseline, trading_day=str(new.trading_day),
+                     observed_at=(new.bar_end - timedelta(seconds=i)).isoformat()) for i in (4, 2)]
+        ledger.publish(*pair)
+        pilot.resume_flat_day(pilot.flat_day_proof(market, *pair))
+        second = cancel_first(Pilot(ledger, identity), executions[2], pair[1])
+        assert first == "shared:1" and second == f"shared:{market.contract}:{market.day}:1"
+        restored = Pilot(ledger, identity)
+        assert restored.claim is None and len(restored.unsent_orders) == 2
+
+
+def test_flat_day_preserves_three_loss_pause_even_across_an_empty_segment(tmp_path):
+    from app.subing_model.account import encode_execution
+    from subing_simnow import Pilot
+    from tests.unit.subing_one_lot.test_policy import losing_fixture, run
+
+    executions, observations, engine, model, schedule, structures = losing_fixture()
+    losses = model.restore(run(executions, observations, engine)["decision_checkpoint"])
+    fresh = executions[13]
+    day = str(fresh.bar.trading_day)
+    at = fresh.bar.bar_end
+    with Ledger(tmp_path / "flat") as ledger:
+        pilot = Pilot(ledger, dict(contract=fresh.bar.physical_contract, run_id="shared"))
+        pilot.model = losses
+        pilot._reset_flat_strategy(carry_risk=True)
+        pilot._reset_flat_strategy(carry_risk=True)
+        pilot.day_equity[day] = Decimal("100000")
+        pilot.bind_volume(day, InstrumentVolume(1, 10))
+        pilot.observe(dict(execution=encode_execution(fresh), technical=observations[at],
+                           structure=structures[at.isoformat()], schedule=schedule[day]),
+                      sample(), at + timedelta(seconds=1))
+        assert pilot.model.loss_streak == pilot.model.closed_trade_count == 3
+        assert pilot.model.loss_pause_day == losses.loss_pause_day and pilot.model.loss_pause_at
+        assert pilot.model.last_closed_net == losses.last_closed_net
+        assert pilot.model.pending is None

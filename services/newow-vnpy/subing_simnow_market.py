@@ -12,6 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
+from app.compute_runtime.owned_live import verify_minute_original, verify_minute_provenance
 from app.db.readonly import readonly_transaction
 from app.db.url import normalize_database_url
 from app.htdy_execution import signal_from_window
@@ -26,7 +27,7 @@ from app.market_data.market_foundation_scope import (
 )
 from app.market_data.market_phase import MarketPhaseResolver
 from app.market_data.market_read_service import MarketReadService, MarketReadWindowError
-from app.market_data.observation_stream import ObservationStream
+from app.market_data.observation_stream import DAILY_LIMIT, ObservationEnvelope, ObservationStream, _text
 from app.market_data.operational_universe import load_operational_products
 from app.market_data.storage import CanonicalMonthlyStore
 from app.private_settings import (
@@ -44,12 +45,45 @@ from app.subing_portfolio_journal import (
 from app.subing_portfolio_supervision import refresh_facts
 from app.subing_portfolio_worker import (
     prepare_day,
-    read_completed,
     registered_facts,
 )
 from guiyi_quant.reference_trading.htdy import CONTEXT_BARS
 from guiyi_quant.subing_decision import _wire
 from subing_simnow import PRODUCT, PilotError
+
+
+def read_completed(stream, day, contexts, after):
+    """Keep delayed originals identifiable for warmup. Never change their eligibility."""
+    context = contexts[PRODUCT]
+    contract = context["contract"]
+    ends = {freq: {stamp(at) for at in context["expected_" + freq]}
+            for freq in ("1m", "30m", "60m")}
+    rows = stream.redis.xrange(stream.key(day), min=f"({after}", count=DAILY_LIMIT + 1)
+    if len(rows) > DAILY_LIMIT:
+        raise PilotError("PORTFOLIO_OBSERVATION_LIMIT")
+    result = {}
+    for identifier, fields in rows:
+        event = ObservationEnvelope.from_json(
+            fields.get(b"envelope", fields.get("envelope")), stream_id=_text(identifier)
+        )
+        frequency = event.channel.rsplit(":", 1)[-1]
+        if frequency not in ends or event.channel != f"live:bar:{PRODUCT}:{frequency}":
+            continue
+        if stream.read_original(day, event.observation_id) != event:
+            raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+        if event.notification_eligible:
+            end = verify_minute_original(event, PRODUCT, contract, frequency, day)
+        else:
+            end = verify_minute_provenance(event, PRODUCT, contract, frequency, day)
+            if event.timely_for_forward(end, event.confirmed_at):
+                raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+        if end not in ends[frequency] or decode_bar(event.data).bar_end != end:
+            raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+        key = (end, PRODUCT, frequency)
+        if key in result:
+            raise PilotError("PORTFOLIO_OBSERVATION_DUPLICATE")
+        result[key] = event
+    return result, _text(rows[-1][0]) if rows else after
 
 
 def formal_market_settings():
@@ -112,6 +146,7 @@ class MarketDay:
         self.rows, self.cursor = {}, "0-0"
         self.recovered_warmup = {}
         self.recovery_through = None
+        self.delayed_through = None
         self.index = 0
         self.facts = None
 
@@ -302,6 +337,11 @@ class MarketDay:
                 self.rows[key].confirmed_at > now for key in keys if key in self.rows
             ):
                 raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
+            if any(
+                not self.rows[key].notification_eligible and self.rows[key].confirmed_at > after
+                for key in keys if key in self.rows
+            ):
+                raise PilotError("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION")
             if end <= after:
                 for key in keys:
                     event = self.rows.pop(key, None)
