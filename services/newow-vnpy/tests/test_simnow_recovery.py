@@ -195,3 +195,46 @@ def test_reconnect_rechecks_rank_one_and_session(monkeypatch):
     current["jm"]["contract"] = "JM2705"
     with pytest.raises(PilotError, match="CONTRACT_CHANGED"):
         instance.verify_session()
+
+
+@pytest.mark.parametrize("code,reason,delay", [
+    (-1, "SUBING_SIMNOW_CABINET_DISCONNECTED", 15),
+    (-2, "NATIVE_QUERY_BACKLOG", 3),
+    (-3, "NATIVE_QUERY_RATE_LIMIT", 3),
+    (99, "NATIVE_QUERY_REJECTED", None),
+])
+def test_only_documented_query_return_codes_recover(tmp_path, code, reason, delay):
+    with Ledger(tmp_path / "book") as ledger:
+        recovery, updates = make_recovery(ledger)
+        def session(cabinet):
+            if len(updates) > 1:
+                return
+            cabinet.state.login(1, "20261215")
+            def query(section, state):
+                state.request(section, 4)
+                cabinet.gateway.query_code = code
+                raise ReadbackError("NATIVE_QUERY_REJECTED")
+            cabinet.gateway.query = query
+            cabinet.sample()
+        if delay is None:
+            with pytest.raises(PilotError, match=reason):
+                recovery.run(fake_factory([]), session)
+        else:
+            recovery.run(fake_factory([]), session)
+        assert [v for k, v in updates if k == "wait"] == [delay]
+        detail = updates[1][1]
+        assert (detail["reason"], detail["section"], detail["native_code"]) == (reason, "account", code)
+        assert not list(ledger.samples())
+
+
+def test_timeout_then_busy_and_rate_limit_share_one_budget(tmp_path):
+    with Ledger(tmp_path / "book") as ledger:
+        recovery, updates = make_recovery(ledger)
+        errors = iter(["SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT", "NATIVE_QUERY_BACKLOG"]
+                      + ["NATIVE_QUERY_RATE_LIMIT"] * 4)
+        def session(cabinet):
+            raise PilotError(next(errors))
+        with pytest.raises(PilotError, match="RATE_LIMIT"):
+            recovery.run(fake_factory([]), session)
+        assert [v for k, v in updates if k == "wait"] == [3, 10, 15, 60, 180, None]
+        assert recovery.pilot.recovery["hold"]

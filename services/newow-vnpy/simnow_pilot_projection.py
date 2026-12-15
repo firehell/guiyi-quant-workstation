@@ -256,21 +256,39 @@ def observer_interval(writer, samples, balance, through=None):
         return flat_interval(samples, rows, balance), rows[-1]
 
 
+def effective_proof(ledger, original):
+    """Follow only explicit operator-approved revisions of the same flat checkpoint."""
+    proof = original
+    for raw, in ledger.db.execute(
+        "SELECT payload FROM events WHERE kind='handover_revision' ORDER BY sequence"
+    ):
+        revision = json.loads(raw)
+        if revision["through"] != original["through"]:
+            continue
+        if revision["prior_digest"] != _digest(proof) or revision["previous_code"] != proof["previous_code"]:
+            raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
+        proof = dict(proof, code=revision["code"])
+    return proof
+
+
 class PilotProjection:
     """One holder of the PG writer lock and the native account lock."""
 
-    def __init__(self, writer, ledger, book, key, pilot, balance):
+    def __init__(self, writer, ledger, book, key, pilot, balance, *, acknowledgement=None):
         self.writer, self.book, self.key = writer, book, key
         self.anchor = None
         samples, evidence = local_book(book, key)
         if pilot.resume_flat_from:
             from subing_simnow import verify_baseline
             binding = dict(account=key, previous_code=pilot.resume_flat_from, code=pilot.target_identity["code"])
+            interrupted = None
             if ledger.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='observer_handover'").fetchone():
                 last = ledger.db.execute("SELECT proof FROM observer_handover ORDER BY rowid DESC LIMIT 1").fetchone()
                 if last:
-                    prior = json.loads(last[0])
+                    prior = effective_proof(ledger, json.loads(last[0]))
                     newer = [(at, row) for at, row in samples if at > datetime.fromisoformat(prior["through"])]
+                    if not newer:
+                        interrupted = prior
                     if newer and prior["previous_code"] == pilot.resume_flat_from:
                         # The SQLite pair may have committed before PG or before flat_resume.
                         prefix = samples[:-len(newer)]
@@ -295,15 +313,27 @@ class PilotProjection:
                         # Anchor the next pair at the recovered full round.
             proof, tail = observer_interval(writer, samples, balance)
             proof.update(binding)
+            if interrupted is not None and dict(interrupted, code=proof["code"]) != proof:
+                raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
             # A durable handoff checkpoint, never a fabricated execution sample.
             with ledger.db:
                 ledger.db.execute("""CREATE TABLE IF NOT EXISTS observer_handover
                     (through TEXT PRIMARY KEY, proof TEXT NOT NULL)""")
                 payload = json.dumps(proof, sort_keys=True)
                 ledger.db.execute("INSERT OR IGNORE INTO observer_handover VALUES (?,?)", (proof["through"], payload))
-                if ledger.db.execute("SELECT proof FROM observer_handover WHERE through=?",
-                                     (proof["through"],)).fetchone() != (payload,):
+                original = ledger.db.execute("SELECT proof FROM observer_handover WHERE through=?",
+                                             (proof["through"],)).fetchone()[0]
+            current = effective_proof(ledger, json.loads(original))
+            if current != proof:
+                # No new pair was recorded. Keep the old proof, revising only the target
+                # digest under this specific manual hold, never the account or its samples.
+                if (not acknowledgement or acknowledgement != pilot.recovery.get("hold")
+                        or current.get("code") is None or dict(current, code=proof["code"]) != proof):
                     raise ReadbackError("SIMNOW_HANDOVER_PROOF_CONFLICT")
+                pilot.record("handover_revision", dict(
+                    through=proof["through"], hold=acknowledgement, prior_digest=_digest(current),
+                    previous_code=pilot.resume_flat_from, code=proof["code"],
+                ), key=f"handover-revision:{acknowledgement}")
             self.anchor = tail
         else:
             sync(writer, samples, evidence=evidence, follow=True, first=True, now=datetime.now(UTC))
@@ -343,7 +373,7 @@ class PilotProjection:
 
 
 @contextmanager
-def execution_projection(config, workdir, ledger, pilot, balance):
+def execution_projection(config, workdir, ledger, pilot, balance, *, acknowledgement=None):
     if not pilot:
         yield None
         return
@@ -353,9 +383,11 @@ def execution_projection(config, workdir, ledger, pilot, balance):
     with Writer.claim(dsn, config, registered_only=True) as writer:
         try:
             yield PilotProjection(writer, ledger, workdir / "jm-shared-simnow.sqlite3",
-                                  _digest(config.account_id), pilot, balance)
+                                  _digest(config.account_id), pilot, balance, acknowledgement=acknowledgement)
         finally:
-            if pilot.recovery.get("phase") not in {"MANUAL_REQUIRED", "WAITING_SESSION"}:
+            if pilot.recovery.get("phase") == "MANUAL_REQUIRED":
+                writer.status("MANUAL_REQUIRED")
+            elif pilot.recovery.get("phase") != "WAITING_SESSION":
                 writer.status("STOPPED")
 
 

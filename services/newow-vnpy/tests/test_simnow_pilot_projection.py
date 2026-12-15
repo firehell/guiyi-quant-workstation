@@ -167,3 +167,56 @@ def test_exact_observer_transfer_keeps_legacy_facts_out_of_book(tmp_path, crash)
         assert [r["facts"] for r in conn.execute(
             "SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s ORDER BY observed_at", (alias,)
         )] == samples
+
+
+@pytest.mark.parametrize("drift", [False, True])
+def test_interrupted_flat_handover_requires_exact_hold_and_durable_proof(tmp_path, drift):
+    import os
+    from uuid import uuid4
+    from decimal import Decimal
+    from subing_simnow import EXECUTION_PROFILE, Ledger, Pilot
+    from simnow_pilot_projection import PilotProjection
+    from app.simulation_center.store import Writer, connect, register_account
+    dsn = os.getenv("GUIYI_SIMULATION_ISOLATED_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires disposable simulation schema")
+    key, alias = uuid4().hex * 2, "handoff-" + uuid4().hex[:8]
+    at = datetime.now(UTC).replace(hour=8, minute=0, second=0)
+    sample = _flat(at, full=True)
+    book = tmp_path / "book.db"
+    old = dict(code="old", contract="JM2701", day=str(at.date()), balance="1000",
+               execution_profile=EXECUTION_PROFILE)
+    target = dict(old, code="corrected")
+    with Ledger(book, account_key=key) as ledger, connect(dsn) as conn:
+        register_account(conn, alias, key)
+        writer = Writer(conn, alias)
+        writer.publish(sample)
+        ledger.publish(sample)
+        ledger.append("baseline", dict(identity=old, sample=sample))
+        pilot = Pilot(ledger, dict(old, code="interrupted"), resume_flat_from="old")
+        PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+        pilot.record("connection", dict(phase="MANUAL_REQUIRED", hold="incident"))
+        before = ledger.db.execute("SELECT proof FROM observer_handover").fetchall()
+        pilot = Pilot(ledger, target, resume_flat_from="old")
+        if drift:
+            writer.publish(_flat(at + timedelta(seconds=1), full=True))
+            with pytest.raises(ReadbackError, match="PROOF_CONFLICT"):
+                PilotProjection(writer, ledger, book, key, pilot, Decimal(1000), acknowledgement="incident")
+            assert ledger.db.execute("SELECT proof FROM observer_handover").fetchall() == before
+            assert not any(k == "handover_revision" for k, _ in ledger.events())
+            return
+        for ack in (None, "wrong"):
+            with pytest.raises(ReadbackError, match="PROOF_CONFLICT"):
+                PilotProjection(writer, ledger, book, key, pilot, Decimal(1000), acknowledgement=ack)
+        for _ in range(2):
+            pilot = Pilot(ledger, target, resume_flat_from="old")
+            PilotProjection(writer, ledger, book, key, pilot, Decimal(1000), acknowledgement="incident")
+        assert pilot.recovery["hold"] == "incident"
+        assert ledger.db.execute("SELECT proof FROM observer_handover").fetchall() == before
+        assert sum(k == "handover_revision" for k, _ in ledger.events()) == 1
+        pilot.record("connection", dict(phase="RECONCILING", hold=None))
+        ledger.publish(*[_flat(at + timedelta(seconds=i), full=True) for i in (1, 2)])
+        pilot = Pilot(ledger, target, resume_flat_from="old")
+        PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+        assert conn.execute("SELECT count(*) AS n FROM guiyi_simulation.readbacks WHERE alias=%s",
+                            (alias,)).fetchone()["n"] == 3
