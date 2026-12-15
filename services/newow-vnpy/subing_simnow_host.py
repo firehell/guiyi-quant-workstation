@@ -224,8 +224,17 @@ class Cabinet:
             self.native_code = None
             try:
                 self.gateway.query(section, self.state)
-            except ReadbackError:
+            except ReadbackError as exc:
                 self.native_code = self.gateway.query_code
+                # Only the synchronous return of a read-only ReqQry* has these meanings.
+                if str(exc) == "NATIVE_QUERY_REJECTED":
+                    reason = {
+                        -1: "SUBING_SIMNOW_CABINET_DISCONNECTED",
+                        -2: "NATIVE_QUERY_BACKLOG",
+                        -3: "NATIVE_QUERY_RATE_LIMIT",
+                    }.get(self.native_code)
+                    if reason:
+                        raise PilotError(reason) from None
                 raise
             self.query_after = monotonic() + QUERY_INTERVAL
             deadline = monotonic() + QUERY_TIMEOUT
@@ -718,7 +727,8 @@ def main():
                 if args.run
                 else None
             )
-            with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance) as projection:
+            with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance,
+                                      acknowledgement=args.acknowledge_hold) as projection:
                 print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
                 def factory(generation):
                     messages, overflow = Queue(maxsize=8192), Event()
