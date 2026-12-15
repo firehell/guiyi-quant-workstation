@@ -220,3 +220,43 @@ def test_interrupted_flat_handover_requires_exact_hold_and_durable_proof(tmp_pat
         PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
         assert conn.execute("SELECT count(*) AS n FROM guiyi_simulation.readbacks WHERE alias=%s",
                             (alias,)).fetchone()["n"] == 3
+
+
+@pytest.mark.parametrize("published", [0, 1, 2, 4, "diverged", "odd_local"])
+def test_interrupted_repeated_readback_pairs_require_exact_prefix(tmp_path, published):
+    from decimal import Decimal
+    import os
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from app.simulation_center.store import Writer, connect, register_account
+    from simnow_pilot_projection import PilotProjection
+    from subing_simnow import Ledger
+
+    dsn = os.getenv("GUIYI_SIMULATION_ISOLATED_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires disposable simulation schema")
+    at = datetime.now(UTC).replace(hour=8, minute=0, second=0)
+    rows = [dict(_flat(at + timedelta(seconds=i), full=True), generation=1, watermark=1) for i in range(5)]
+    key, alias = uuid4().hex * 2, "handoff-" + uuid4().hex[:8]
+    book = tmp_path / "book.db"
+    pilot = SimpleNamespace(resume_flat_from="old", target_identity={"code": "new"})
+    with Ledger(book, account_key=key) as ledger, connect(dsn) as conn:
+        register_account(conn, alias, key)
+        writer = Writer(conn, alias)
+        writer.publish(rows[0])
+        ledger.publish(rows[0])
+        PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+        ledger.publish(*rows[1:4 if published == "odd_local" else 5])
+        if published == "diverged":
+            writer.publish(rows[1], dict(rows[2], watermark=7))
+        elif published and published != "odd_local":
+            writer.publish(*rows[1:published + 1])
+        if published in (1, "diverged", "odd_local"):
+            with pytest.raises(ReadbackError, match="DESTINATION_DIVERGED|TWO_ROUNDS_REQUIRED"):
+                PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+            return
+        for _ in range(2):
+            PilotProjection(writer, ledger, book, key, pilot, Decimal(1000))
+        assert [r["facts"] for r in conn.execute(
+            "SELECT facts FROM guiyi_simulation.readbacks WHERE alias=%s ORDER BY observed_at", (alias,)
+        )] == rows

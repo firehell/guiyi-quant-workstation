@@ -103,6 +103,41 @@ def test_rest_without_frozen_subscription_is_not_ready(isolated_redis):
     assert service._trading_day is None
 
 
+def test_drained_break_rechecks_missing_subscription_without_skipping_input(isolated_redis):
+    service, source, completed, store, bar = build(isolated_redis, phase=MarketPhase.BREAK, subscription=False)
+    day = bar.trading_day
+    now = bar.bar_end - timedelta(minutes=10)
+    assert service.poll(now) == 'OBSERVATION_SUBSCRIPTION_MISSING'
+    assert service._halted is None and not service._available
+    assert source.cursor('live', day) == completed.tail(day) == '0-0'
+    store.set_subscriptions(day, {'rb': 'RB2505'})
+    assert service.poll(now + timedelta(seconds=1)) is None
+    assert service._available and service._contracts == {'rb': 'RB2505'}
+    assert source.cursor('live', day) == completed.tail(day) == '0-0'
+
+
+def test_feed_roll_after_missing_break_subscription_consumes_first_new_contract_bar(isolated_redis):
+    service, source, completed, store, old = build(isolated_redis, phase=MarketPhase.BREAK, subscription=False)
+    assert service.poll(old.bar_end) == 'OBSERVATION_SUBSCRIPTION_MISSING'
+    shift = timedelta(days=1)
+    day = old.trading_day + shift
+    bar = replace(old, trading_day=day, bar_end=old.bar_end + shift)
+    window = SessionWindow(bar.bar_end - timedelta(minutes=1), bar.bar_end + timedelta(minutes=74))
+    service._phase_resolver.phases['rb'] = _phase('rb', day, window)
+    service._coverage_session_source = lambda *_: (window,)
+    service._dominant_source.mapping['rb', day] = 'RB2510'
+    assert service.poll(window.start) == 'OBSERVATION_DAY_AWAITING_FEED'
+    source.prepare_registered_day(day)
+    completed.prepare_registered_day(day)
+    store.set_subscriptions(day, {'rb': 'RB2510'})
+    data = dict(_bar_payload(bar, contract='RB2510'), subscription_snapshot={'rb': 'RB2510'})
+    source.append(ObservationEnvelope('new', day, bar.bar_end, 'live:bar:rb:1m', data, True))
+    assert service.poll(bar.bar_end + timedelta(seconds=3)) is None
+    assert source.cursor('live', day) == source.tail(day) != '0-0'
+    assert store.bars_after(day, 'rb', '1m', None) == (bar,)
+    assert len(completed.read('audit', day)) == 1
+
+
 def test_rest_missing_progress_is_not_initialized(isolated_redis):
     service, source, _completed, _store, bar = build(isolated_redis, phase=MarketPhase.CLOSED)
     isolated_redis.delete(source.cursor_key('live', bar.trading_day))

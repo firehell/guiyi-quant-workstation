@@ -14,6 +14,16 @@ if TYPE_CHECKING:
 def verify_minute_original(
     original: "ObservationEnvelope", product: str, contract: str, frequency: str, day: date,
 ) -> datetime:
+    end = verify_minute_provenance(original, product, contract, frequency, day)
+    if not original.notification_eligible or not original.timely_for_forward(end, original.confirmed_at):
+        raise ValueError("COMPUTE_OWNED_LIVE_ORIGINAL_INVALID")
+    return end
+
+
+def verify_minute_provenance(
+    original: "ObservationEnvelope", product: str, contract: str, frequency: str, day: date,
+) -> datetime:
+    """Check origin and time order only. Forward admission requires verify_minute_original."""
     from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY, MINUTE_SOURCE_POLICY
 
     try:
@@ -34,10 +44,9 @@ def verify_minute_original(
             or not original.source_generation
             or fullmatch(r"rqdata-minute:[0-9a-f]{32}:[1-9][0-9]*", original.source_generation) is None
             or original.raw_received_at is None
-            or not original.notification_eligible or original.confirmed_at is None
+            or original.confirmed_at is None
             or not end + LIVE_FINALIZATION_DELAY <= original.confirmed_at
-            or not end <= original.source_observed_at <= original.raw_received_at <= original.confirmed_at
-            or not original.timely_for_forward(end, original.confirmed_at)):
+            or not end <= original.source_observed_at <= original.raw_received_at <= original.confirmed_at):
         raise ValueError("COMPUTE_OWNED_LIVE_ORIGINAL_INVALID")
     return end
 

@@ -52,7 +52,7 @@ class Recovery:
         self.next_poll = 0
         self.manual_claim_check = None
         self.after = None
-        if pilot.activation_after and not pilot.resume_flat_from:
+        if pilot.activation_after and not pilot.resume_flat_from and not pilot.needs_flat_day(market):
             self.after = pilot.activation_after
             if pilot.latest:
                 self.after = max(self.after, datetime.fromisoformat(pilot.latest["technical"]["at"]))
@@ -109,7 +109,10 @@ class Recovery:
             return
         self.next_poll = monotonic() + 1
         now = datetime.now(UTC)
-        for body in self.market.poll(now, self.after, self.registry, capture=self.capture):
+        # A new flat segment has no eligible signals before its own handoff.
+        # Later delayed confirmations during bounded retries are still warmup.
+        warmup = self.watch_only and not self.pilot.recovery.get("hold") and self.pilot.needs_flat_day(self.market)
+        for body in self.market.poll(now, now if warmup else self.after, self.registry, capture=self.capture):
             if self.watch_only:
                 self.pilot.watch(body)
             else:
@@ -173,8 +176,9 @@ class Recovery:
         elif acknowledgement:
             raise PilotError("SIMNOW_MANUAL_ACK_MISMATCH")
         if self.market.contract != self.pilot.identity["contract"]:
-            self.after = None
-            self.hold("SIMNOW_SHARED_CONTRACT_CHANGED")
+            if (self.market.contract != self.pilot.target_identity["contract"]
+                    or not self.pilot.can_roll(self.market.contract, self.market.context["previous"])):
+                self.hold("SIMNOW_SHARED_CONTRACT_CHANGED")
         engine = cabinet = None
         try:
             while not self.stop.is_set():

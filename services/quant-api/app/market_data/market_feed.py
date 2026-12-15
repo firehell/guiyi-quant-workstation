@@ -1186,6 +1186,13 @@ class DurableLiveMarketService(LiveMarketService):
                     if day_mismatch and not (self._minute_gap_fill and self._recovery_worker is not None):
                         raise ValueError('OBSERVATION_DAY_MISSING')
                     frozen = self._store.subscriptions(registered_day)
+                    if frozen is None and not source.records and not source.events:
+                        # The empty rest cursor was checked above. Cleanup may race
+                        # this read. Remain unavailable and re-read the registration
+                        # next poll without advancing the cursor or latching a fault.
+                        self._available = False
+                        self._publish_heartbeat(now, phases)
+                        return self._reject('OBSERVATION_SUBSCRIPTION_MISSING')
                     if frozen is None or set(frozen) != set(self._products):
                         raise ValueError('OBSERVATION_SUBSCRIPTION_MISSING')
                     failure = self._restore_frozen_day(registered_day)
