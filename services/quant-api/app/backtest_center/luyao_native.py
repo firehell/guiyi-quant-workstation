@@ -101,8 +101,6 @@ class LuyaoLeg:
         return attempt
 
     def submit(self, minute, attempt, obs):
-        from rqalpha import api
-
         at, day = minute.end, minute.session.day
         opening = obs is not None
         if opening:
@@ -116,6 +114,13 @@ class LuyaoLeg:
         else:
             qty, side = self.witness.quantity(), "LONG" if self.witness.side > 0 else "SHORT"
             effect = "CLOSE_TODAY" if self.witness.lots[0].day == day else "CLOSE"
+        self.order_observation = obs
+        self.submit_native(minute, attempt, qty, side, effect)
+
+    def submit_native(self, minute, attempt, qty, side, effect):
+        from rqalpha import api
+
+        at, day, opening = minute.end, minute.session.day, effect == "OPEN"
         opened_today = sum(row["quantity"] for row in self.fills
                            if row["position_effect"] == "OPEN" and row["trading_day"] == day.isoformat())
         if not self.costs.order_quantity_admitted(day, qty, opening=opening, opened_today=opened_today):
@@ -141,7 +146,6 @@ class LuyaoLeg:
         child.update(native_order_at=at.isoformat(), native_order_id=str(order.order_id),
                      native_frozen_price=raw_money(reference, order.frozen_price))
         self.orders[order.order_id] = order, child, attempt
-        self.order_observation = obs
 
     def guard(self, at):
         for order, child, _ in self.orders.values():
