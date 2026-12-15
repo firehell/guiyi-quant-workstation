@@ -228,3 +228,42 @@ def test_postgresql_retains_prior_round_and_isolates_accounts(monkeypatch):
         assert result["readback"]["account"]["equity"] == "100.01"
         assert "INV" not in str(result) and "fixture-pass" not in str(result)
         assert client.get("/api/v1/simulations?account=missing").status_code == 404
+
+
+def test_waiting_requires_current_close_and_expires_at_next_open(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import app.db.session as database
+    import app.db.readonly as readonly
+    from app.market_data.market_phase import MarketPhaseResolver
+    from app.simulation_center.store import _verified_wait
+
+    close = datetime(2026, 12, 15, 7, tzinfo=UTC)
+    stamp = close + timedelta(seconds=6)
+    end = close + timedelta(hours=6)
+    phase = SimpleNamespace(current_session=SimpleNamespace(end=close), trading_day=close.date(),
+                            next_session_start=end)
+    def resolve(self, symbol, at):
+        assert symbol == "jm" and at < close
+        return phase
+    monkeypatch.setattr(MarketPhaseResolver, "resolve", resolve)
+    monkeypatch.setattr(database, "SessionLocal", nullcontext)
+    monkeypatch.setattr(readonly, "readonly_transaction", lambda *args, **kwargs: nullcontext())
+    conn = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchone=lambda: {"day": "2026-12-15"}))
+    minute = dict(at=close.isoformat(), reconciled=True)
+    pilot = dict(current=True, contract="JM2701", observed_at=stamp.isoformat(),
+                 evaluations={"subing_portfolio_16": minute})
+    row = dict(alias="trial", status_at=stamp, observed_at=stamp, pilot=pilot,
+               last_readback_failure=dict(failed_at=(close - timedelta(hours=1)).isoformat(),
+                                          recovered_at=(close - timedelta(minutes=50)).isoformat()))
+    assert _verified_wait(conn, row, end - timedelta(seconds=1))
+    assert not _verified_wait(conn, row, end)
+    assert not _verified_wait(conn, row, end + timedelta(days=1))
+    assert not _verified_wait(conn, dict(row, pilot=dict(pilot, current=False)), stamp)
+    assert not _verified_wait(conn, dict(row, observed_at=None), stamp)
+    assert not _verified_wait(conn, dict(row, last_readback_failure=dict(failed_at=stamp.isoformat())), stamp)
+    phase.next_session_start = None
+    assert not _verified_wait(conn, row, stamp)
+    phase.next_session_start = end
+    phase.current_session.end = end
+    assert not _verified_wait(conn, row, stamp)

@@ -61,7 +61,7 @@ const minuteStamp = (at?: string | null) => time(at).replace(' 北京时间', ''
 const knownDays = computed(() => [...new Set(marketRows.value.map(row => row.fact.trading_day).filter(Boolean))])
 
 const labels: Record<string, string> = {
-  AVAILABLE: '可用', UNKNOWN: '待核验', UNVERIFIED: '待核验', UNAVAILABLE: '来源不可用', STALE: '状态过期',
+  WAITING_SESSION: '休市等待', AVAILABLE: '可用', UNKNOWN: '待核验', UNVERIFIED: '待核验', UNAVAILABLE: '来源不可用', STALE: '状态过期',
   BLOCKED: '运行受阻', DISABLED: '未启用', WAITING: '等待推进', RESEARCH_ONLY: '仅研究',
   RUNNING: '运行中', SESSION_BREAK: '时段间休市', SESSION_COMPLETE: '本交易日已处理完毕',
   SESSION_CLOSED: '休市等待', STALE_OR_STOPPED: '过期或已停止', INTERRUPTED: '观察中断',
@@ -97,6 +97,7 @@ const simNow = simulation.value
 const simAccounts = computed(() => simNow.value?.accounts ?? [])
 const simSnapshot = computed(() => simNow.value?.readback)
 const selectedSim = computed(() => simAccounts.value.find(account => account.alias === simNow.value?.selected))
+const simWaiting = computed(() => selectedSim.value?.status === 'WAITING_SESSION' && !!simSnapshot.value)
 const simVerified = computed(() => selectedSim.value?.status === 'OBSERVING' && !!simSnapshot.value)
 const simPositions = computed(() => (simSnapshot.value?.positions ?? []).filter(row => row.quantity > 0))
 const simOrders = computed(() => (simSnapshot.value?.orders ?? []).filter(row => ['1', '3', 'a', 'b', 'c'].includes(row.status)))
@@ -174,7 +175,7 @@ const issues = computed<Issue[]>(() => {
   for (const [id, title, state, to] of sources) {
     if (state === 'error') result.push({ id, title, detail: '读取失败', to, fields: [] })
   }
-  for (const account of simAccounts.value.filter(account => account.status !== 'OBSERVING')) {
+  for (const account of simAccounts.value.filter(account => !['OBSERVING', 'WAITING_SESSION'].includes(account.status))) {
     const observedAt = account.observed_at ?? (account.alias === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined)
     const failure = account.last_readback_failure
     const currentFailure = failure && (!observedAt || Date.parse(failure.failed_at) >= Date.parse(observedAt))
@@ -365,13 +366,13 @@ function refresh() {
         <RouterLink :to="tab('account', 'actions')" :aria-current="showActions ? 'page' : undefined">待处理动作</RouterLink>
       </nav></header>
       <div class="op-body op-notes">
-        <p>SimNow · {{ simVerified ? '柜台已读回' : simSnapshot ? '最近快照 · 待核验' : '持仓与委托待核验' }}　<RouterLink :to="simLink(selectedSim?.alias)">查看 SimNow 原生持仓与委托</RouterLink></p>
+        <p>SimNow · {{ simWaiting ? '休市等待 · 收盘快照' : simVerified ? '柜台已读回' : simSnapshot ? '最近快照 · 待核验' : '持仓与委托待核验' }}　<RouterLink :to="simLink(selectedSim?.alias)">查看 SimNow 原生持仓与委托</RouterLink></p>
       </div>
       <div class="op-scroll"><table aria-label="账户活动">
         <thead><tr><th>账户来源</th><th>物理合约</th><th>持仓</th><th v-if="showActions">待处理动作</th><th>更新时间</th><th>行情</th></tr></thead>
         <tbody>
           <tr v-for="row in accountActivity" :key="row.id">
-            <td>SimNow · {{ selectedSim?.alias }}<small v-if="!simVerified">最近快照 · 待核验</small></td>
+            <td>SimNow · {{ selectedSim?.alias }}<small v-if="simWaiting">收盘快照</small><small v-else-if="!simVerified">最近快照 · 待核验</small></td>
             <th scope="row">{{ row.contract }}</th>
             <td>{{ 'status' in row ? '—' : `${row.direction === 'LONG' ? '多' : row.direction === 'SHORT' ? '空' : row.direction} ${row.quantity} 手` }}</td>
             <td v-if="showActions">{{ 'status' in row ? `${simOrderLabels[row.status]} · ${row.filled}/${row.quantity} 手` : '—' }}</td>
@@ -379,7 +380,7 @@ function refresh() {
             <td><RouterLink v-if="contractChart(row.contract)" :to="contractChart(row.contract)!">看图</RouterLink><span v-else>—</span></td>
           </tr>
           <tr v-if="!accountActivity.length">
-            <td :colspan="showActions ? 6 : 5">{{ simVerified ? (showActions ? '已核验账户暂无待处理动作' : '已核验账户暂无持仓') : '暂无可核验明细' }}</td>
+            <td :colspan="showActions ? 6 : 5">{{ simWaiting ? (showActions ? '收盘时无待处理动作' : '收盘时无持仓') : simVerified ? (showActions ? '已核验账户暂无待处理动作' : '已核验账户暂无持仓') : '暂无可核验明细' }}</td>
           </tr>
         </tbody>
       </table></div>

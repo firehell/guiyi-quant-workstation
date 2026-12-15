@@ -80,6 +80,7 @@ const snapshotStatus = computed(() => {
   if (error.value) return hasSnapshot ? '刷新失败，显示上次快照' : '账户快照读取失败'
   if (loading.value) return hasSnapshot ? '正在刷新，显示上次快照' : '正在读取账户快照'
   if (!hasSnapshot) return '尚无完整柜台读回'
+  if (selected.value?.status === 'WAITING_SESSION') return '休市等待，显示收盘时的柜台快照'
   if (selected.value?.status === 'STALE') return '读回已过期，显示最后完整读回'
   if (selected.value?.status !== 'OBSERVING') return '最新柜台状态待确认，显示最后完整读回'
   return '已取得完整柜台读回'

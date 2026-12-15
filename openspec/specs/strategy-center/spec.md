@@ -131,6 +131,11 @@ HTDY SHALL retain the original 60m formula and retrospective observation classif
 - **THEN** it may display the retained formula and policy identities
 - **AND** it reports account Runtime as unavailable or blocked without implying executable status
 
+#### Scenario: Shared SimNow is between verified trading sessions
+
+- **WHEN** the shared HTDY account has a current reconciled checkpoint and Simulation Center verifies the session break
+- **THEN** HTDY reports WAITING_SESSION with the last readback time, without claiming active execution or a fault
+
 #### Scenario: HTDY repainting history is requested
 
 - **WHEN** the Strategy Center displays HTDY historical repainting observations

@@ -32,7 +32,7 @@ const domains = [
 const statuses: Record<string, string> = {
   OBSERVATION_ONLY: '仅历史观察', NOT_CONFIGURED: '未配置', RESEARCH_SAMPLE: '历史形态样本',
   RESEARCH_ONLY: '仅历史研究', AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
-  UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
+  WAITING_SESSION: '休市等待', UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
   REGISTERED: '已有登记', NOT_REGISTERED: '暂无登记', NOT_OBSERVED: '暂无观察',
   PUBLISHED: '已存档', HISTORICAL_RESULT: '历史审计结果', NOT_PUBLISHED: '暂无结果', REGISTERED_UNVERIFIED: '已登记 · 待核验',
   UNSUPPORTED: '范围不可用', SELECTION_REQUIRED: '请选择品种和周期',

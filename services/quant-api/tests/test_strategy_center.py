@@ -482,3 +482,20 @@ def test_indicator_worker_does_not_imply_strategy_execution(monkeypatch, worker,
     read = newow.Newow(lambda: None, receipt_only=True, formal=True).runtime()
     assert read["status"] == expected
     assert read["diagnostics"] == {"indicator_archive": archive, "indicator_archive_unavailable": 3}
+
+
+@pytest.mark.parametrize(("status", "current", "expected"), [
+    ("WAITING_SESSION", True, "WAITING_SESSION"), ("WAITING_SESSION", False, "UNVERIFIED"),
+    ("MANUAL_REQUIRED", True, "UNVERIFIED"), ("STALE", True, "STALE"),
+    ("RECONNECTING", True, "UNVERIFIED"), ("OBSERVING", True, "AVAILABLE"),
+])
+def test_htdy_simnow_break_is_not_running(monkeypatch, status, current, expected):
+    at = datetime.now(UTC)
+    account = dict(status=status, observed_at=at, deployment=None,
+                   pilot=dict(strategies=["htdy_60m"], current=current,
+                              status="RUNNING" if status == "OBSERVING" else status))
+    monkeypatch.setenv("GUIYI_SIMULATION_READER_DSN", "fixture")
+    monkeypatch.setattr(htdy, "read_workstation", lambda *_: {"accounts": [account]})
+    result = htdy.runtime()
+    assert result["status"] == expected
+    assert result["source_as_of"] == (at if expected in {"AVAILABLE", "WAITING_SESSION"} else None)
