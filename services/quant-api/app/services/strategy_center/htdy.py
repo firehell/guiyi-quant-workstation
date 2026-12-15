@@ -38,6 +38,10 @@ def _account_evidence():
     if not accounts:
         return projection(SOURCE, "NOT_OBSERVED", diagnostic="HTDY_SIMNOW_BINDING_MISSING",
                           observers=[{"alias": a["alias"], "status": a["status"]} for a in view["accounts"]])
+    if all(row["status"] == "WAITING_SESSION" and row.get("pilot", {}).get("current")
+           and row["observed_at"] is not None for row in accounts):
+        return projection(SOURCE, "WAITING_SESSION", source_as_of=max(row["observed_at"] for row in accounts),
+                          accounts=accounts)
     observed = [row["observed_at"] for row in accounts
                 if row["status"] == "OBSERVING" and row["observed_at"] is not None
                 and (not row.get("pilot") or row["pilot"]["status"] == "RUNNING")]
