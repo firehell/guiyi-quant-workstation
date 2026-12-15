@@ -83,7 +83,9 @@ class ManagementReplay:
     """Manage one actual receipt stream. The interface issues obligations only."""
 
     def __init__(self, product, contract, sessions, *, require_p9_handover=False):
-        _require(product == 'jm' and contract.startswith('JM') and contract[2:].isdigit(), 'OWNER_POLICY_SCOPE')
+        from scripts.research.subing_v5_holding import jm_holding_rules
+        _require(jm_holding_rules(product, contract) and contract.startswith(product.upper())
+                 and contract[len(product):].isdigit(), 'OWNER_POLICY_SCOPE')
         _require(type(require_p9_handover) is bool, 'P9_HANDOVER_OPTION')
         self.product, self.contract = product, contract
         self.require_p9_handover = require_p9_handover
@@ -136,6 +138,7 @@ class ManagementReplay:
         self.state = apply_entry_cancellation(self.state, receipt)
 
     _apply_long_fill = staticmethod(original_long.apply_jm_research_fill)
+    _start_short = staticmethod(short_policy.start_short)
 
     def receive(self, fill):
         _require(self.interrupted is None and fill.contract == self.contract and fill.bar_source and
@@ -149,7 +152,7 @@ class ManagementReplay:
                 self.state = apply_fill(self.state, fill)
             elif fill.side == 'SHORT':
                 self.state = apply_fill(self.state, fill)
-                self.cursor = short_policy.start_short(ShortPosition(self.state, fill.fill_at, fill.trading_day), fill)
+                self.cursor = self._start_short(ShortPosition(self.state, fill.fill_at, fill.trading_day), fill)
             else:
                 self.state = self._apply_long_fill(self.state, fill)
             self.opening_fill = fill

@@ -1,0 +1,66 @@
+from contextvars import Context
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from scripts.research.subing_v5_holding import jm_holding_rules, v5_holding_study
+from scripts.research.subing_v5_transfer import TransferCosts
+
+
+def test_holding_rule_binding_is_local_and_preserves_real_physical_identity():
+    assert jm_holding_rules('jm', 'JM2405')
+    assert not jm_holding_rules('fg', 'FG2405')
+    with pytest.raises(RuntimeError):
+        with v5_holding_study('fg', ('FG2405',)):
+            assert jm_holding_rules('fg', 'FG2405')
+            assert not jm_holding_rules('fg', 'FG2401')
+            assert not jm_holding_rules('ma', 'FG2405')
+            assert not Context().run(jm_holding_rules, 'fg', 'FG2405')
+            raise RuntimeError('interrupted')
+    assert not jm_holding_rules('fg', 'FG2405')
+
+
+@pytest.mark.parametrize('product,contract', [('fg','MA2405'), ('ma','MA2505'), ('rb','RB2405'), ('v','V2400')])
+def test_unadmitted_market_or_contract(product, contract):
+    with pytest.raises(ValueError, match='SUBING_TRANSFER_SCOPE'):
+        with v5_holding_study(product, [contract]):
+            pytest.fail('invalid contract admitted')
+
+
+def test_minimum_open_and_partial_close_have_distinct_order_bounds():
+    d = date(2024, 1, 2)
+    limits = SimpleNamespace(minimum_market_bounds={d:(4,1,200)}, quantity_limits={d:(4,200,1000)})
+    admit = TransferCosts.order_quantity_admitted
+    assert not admit(limits, d, 1, opening=True, opened_today=0)
+    assert admit(limits, d, 1, opening=False, opened_today=1000)
+    assert admit(limits, d, 16, opening=True, opened_today=984)
+    assert not admit(limits, d, 16, opening=True, opened_today=985)
+    assert not admit(limits, d, 201, opening=False, opened_today=0)
+
+
+def test_roll_handoff_cancels_exact_old_open_before_clearing_native_queue():
+    from datetime import datetime, timezone
+    from app.backtest_center.subing_jm_native import SubingLeg, SubingRun
+    from app.backtest_center.errors import BacktestError
+
+    run, leg = object.__new__(SubingRun), object.__new__(SubingLeg)
+    cancellations = []
+    opens = {'SA2401': SimpleNamespace(decision_id='original')}
+    run.policy = SimpleNamespace(book=SimpleNamespace(pending_opens=opens),
+                                 managers={'SA2401': SimpleNamespace(cancel=cancellations.append)})
+    leg.contract, leg.manager, leg.orders = 'SA2401', run, {}
+    leg.witness = SimpleNamespace(realized_cash=900, quantity=lambda: 0)
+    run.legs = [leg, SimpleNamespace(witness=SimpleNamespace())]
+    run.active, run.rollovers, run.positions = 0, [{}], dict
+    at = datetime(2023, 12, 6, 13, tzinfo=timezone.utc)
+    attempt = leg.pending = dict(role='OPEN', decision='unrelated')
+    with pytest.raises(BacktestError, match='ROLL_PENDING_IDENTITY'):
+        run.handoff(at)
+    assert not cancellations and opens and run.active == 0
+    attempt['decision'] = 'original'
+    run.handoff(at)
+    assert not opens and leg.pending is None and run.active == 1
+    assert attempt['reason'] == 'ROLLOVER' and run.legs[1].witness.realized_cash == 900
+    event, = cancellations
+    assert (event.decision_id, event.at, event.reason) == ('original', at, 'ROLLOVER')

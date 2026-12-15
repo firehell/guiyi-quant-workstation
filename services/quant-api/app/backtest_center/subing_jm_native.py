@@ -35,7 +35,7 @@ class DecisionState(p9.Account):
         self.cash = cash
         self.marks[key] = minute
         if minute.active_rank1:
-            self.rank1['jm'] = key
+            self.rank1[bar.product] = key
         self.last_at = self.last_received_at = self.last_command_at = at
         self.bases.clear()
         self._can_bind_day_start = True
@@ -63,7 +63,7 @@ class DecisionState(p9.Account):
         self.cash = leg.witness.realized_cash
         lots = [Lot(l.quantity, l.price, l.day) for l in leg.witness.lots]
         if opening:
-            self.positions[key] = Position(decision, 'jm', key, fill.side, lots, request.risk_stop)
+            self.positions[key] = Position(decision, leg.config.product, key, fill.side, lots, request.risk_stop)
             self.round_legs[key] = [fill]
         else:
             self.round_legs[key].append(fill)
@@ -83,8 +83,8 @@ class DecisionState(p9.Account):
         return fill
 
 
-def delayed_entry(policy, minute, signal):
-    """Reprice at the recovery close. Do not manufacture a second crossing."""
+def queue_entry(policy, minute, signal):
+    """Size at the current completed close, including any V7 recovery."""
     b = policy.book
     bar = minute.execution.bar
     key, at, day = bar.physical_contract, bar.bar_end, bar.trading_day
@@ -96,20 +96,20 @@ def delayed_entry(policy, minute, signal):
     plan = b.estimate(basis)
     if plan.status != 'P6_RISK_ESTIMATED':
         return plan.status
-    halted = dict(b.risk.halted_products).get('jm')
+    halted = dict(b.risk.halted_products).get(bar.product)
     session = b._active_session(bar)
-    if halted and halted < day and stamp <= session.end and b._gate('jm') == p7.STREAK:
+    if halted and halted < day and stamp <= session.end and b._gate(bar.product) == p7.STREAK:
         clock = p7.rules.Completion(key, '15m', at, stamp, session)
         b.apply(p7.ReviewOpportunity(p7.rules.Opportunity(key, day, at, stamp, source, True, clock)))
-    if gate := b._gate('jm'):
+    if gate := b._gate(bar.product):
         return gate
-    request = OpenRequest(f'{b.run_id}:{source}', 'jm', key, side, plan.target_lots,
+    request = OpenRequest(f'{b.run_id}:{source}', bar.product, key, side, plan.target_lots,
                           stamp, plan.formula_price, source, True)
     b.apply(basis)
     b.apply(SubmitOpenings(stamp, (request,)))
     if key not in b.pending_opens:
         return b.order_events[-1].reason
-    policy.managers[key].queue(EntryIntent(request.decision_id, 'jm', key, side, stamp, '15m', at, day))
+    policy.managers[key].queue(EntryIntent(request.decision_id, bar.product, key, side, stamp, '15m', at, day))
     return 'QUEUED'
 
 
@@ -189,8 +189,13 @@ class SubingLeg:
         if self.pending and opening and self.pending.get('submitted'):
             self.cancel_entry(at, 'NATIVE_UNFILLED')
             self.manager.changed_at = at
-        if rolling and opening:
+        elif rolling and opening:
             self.cancel_entry(at, 'ROLLOVER')
+        if rolling and b.day != minute.session.day:
+            _require(b._previous_close_proven(), 'ROLL_PREVIOUS_CLOSE')
+            b.day_start = D(self.manager.equity[-1]['equity'])
+            b.day, b.day_halted = minute.session.day, False
+            b.day_start_known_at = at.astimezone(timezone.utc)
         if rolling and self.witness.quantity():
             b._protect(b.positions[key], at.astimezone(timezone.utc), 'RANK1_CHANGED_CLOSE_OLD')
             policy.sync_exit(key)
@@ -225,7 +230,7 @@ class SubingLeg:
             changed = self.manager.changed_at == at
             if signal['wait']:
                 status = ('SAME_CLOCK_CHANGE_OR_OCCUPIED' if changed or b.positions or b.pending_opens or b.pending_exits
-                          else delayed_entry(policy, mark, signal))
+                          else queue_entry(policy, mark, signal))
             else:
                 policy.attempt(mark, policy.rows[at], changed)
                 status = policy.attempts[-1]['status']
@@ -251,6 +256,17 @@ class SubingLeg:
 class SubingRun(LuyaoRun):
     leg_type = SubingLeg
     changed_at = None
+
+    def handoff(self, at, close=None):
+        # The native handoff clears the old leg's queue. Cancel the matching
+        # unsubmitted decision first so it cannot survive into the new leg.
+        old = self.legs[self.active]
+        request = self.policy.book.pending_opens.get(old.contract)
+        if request is not None:
+            _require(old.pending and old.pending['decision'] == request.decision_id
+                     and old.pending['role'] == 'OPEN' and not old.orders, 'ROLL_PENDING_IDENTITY')
+            old.cancel_entry(at, 'ROLLOVER')
+        super().handoff(at, close)
 
     def result(self, native):
         result = super().result(native)

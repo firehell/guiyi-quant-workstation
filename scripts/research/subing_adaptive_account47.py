@@ -64,7 +64,7 @@ def frozen_management_close(tape, bar, frequency, position):
     at, key = bar.bar_end, bar.physical_contract
     ends = tape.ends.get(frequency, ())
     index = bisect_left(ends, at)
-    check((tape.product,tape.contract)==(bar.product,key)==('jm',key) and index<len(ends) and ends[index]==at,
+    check((tape.product,tape.contract)==(bar.product,key)==(position.product,key) and index<len(ends) and ends[index]==at,
           'P9_PHYSICAL_CLOSE')
     row = tape.rows[frequency][index]
     known = entry.AT(row['confirmed_at'])
@@ -238,7 +238,7 @@ class Replay:
         if step['exit'] and step['exit'] != b.pending_exits.get(key):
             b.apply(SubmitExit(step['exit']))
         if period := step['handover']:
-            approval = HandoverApproval(period.handover_evidence_id, pos.position_id, 'jm', key, freq,
+            approval = HandoverApproval(period.handover_evidence_id, pos.position_id, pos.product, key, freq,
                                         period.active_frequency, target.bar_end, now.known_at)
             b.apply(p9.ManagementHandover(approval, target))
             check(b.management_period(key) == period, 'P9_HANDOVER')

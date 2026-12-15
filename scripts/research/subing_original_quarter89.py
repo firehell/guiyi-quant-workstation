@@ -22,9 +22,9 @@ def matches_handover(command, held, period, at):
     approval, target = command.approval, command.target
     return ((approval.product,approval.contract,approval.position_id,approval.from_frequency,approval.to_frequency,
              approval.known_at,approval.evidence_id) ==
-            ('jm',held.contract,held.position_id,'30m','60m',period.active_since,period.handover_evidence_id)
+            (held.product,held.contract,held.position_id,'30m','60m',period.active_since,period.handover_evidence_id)
             and (target.product,target.contract,target.frequency,target.bar_end) ==
-            ('jm',held.contract,'60m',approval.target_bar_end)
+            (held.product,held.contract,'60m',approval.target_bar_end)
             and target.supports_holding is True and target.bar_end <= target.confirmed_at < approval.known_at < at)
 
 
@@ -80,7 +80,7 @@ class ManagementReplay(prior.ManagementReplay):
         return step | dict(status='EXIT_INTENT' if order else 'HOLD',reasons=(reason,),exit=order)
 
 
-def install(run, *, candidate=prior.replay.chain.PROBE):
+def install(run, *, candidate=prior.replay.chain.PROBE, manager_factory=ManagementReplay):
     """Attach to an empty 84 run after 87 has been installed. The caller owns account identity."""
     require(isinstance(run,prior.replay.Replay) and run.arm == candidate
             and candidate != prior.replay.chain.STRICT and candidate in run.probes
@@ -89,7 +89,7 @@ def install(run, *, candidate=prior.replay.chain.PROBE):
             and not run.attempts and not run.managed and not run.reviews
             and set(run.managers) == set(run.segments)
             and all(type(m) is prior.ManagementReplay for m in run.managers.values()), 'EMPTY_87_REPLAY')
-    run.managers = {key:ManagementReplay(owner.product,owner.contract,owner.sessions)
+    run.managers = {key:manager_factory(owner.product,owner.contract,owner.sessions)
                     for key,owner in run.managers.items()}
     run.quarter_reviews = []
     original_manage = run.manage
