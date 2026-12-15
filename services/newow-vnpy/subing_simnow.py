@@ -345,6 +345,12 @@ class Pilot:
             if payload.get("resume_after"):
                 self.resume_after = datetime.fromisoformat(payload["resume_after"])
             return
+        if kind == "handover_revision":
+            if (not self.recovery.get("hold") or payload["hold"] != self.recovery["hold"]
+                    or payload["previous_code"] != self.identity["code"]
+                    or not self.can_resume_flat(self.identity)):
+                raise PilotError("SIMNOW_HANDOVER_PROOF_CONFLICT")
+            return
         if kind == "before_fill":
             saved = self.deferred.pop(payload["event_id"])
             self.audit_through = datetime.fromisoformat(saved["technical"]["at"])
@@ -989,7 +995,7 @@ class Pilot:
             opening_order=self.opening_order, owner=self.position_owner,
             side=self.position_side, quantity=self.position_quantity,
             risk_policy_version=POLICY["version"], rejection=self.last_rejection,
-            evaluations=self.evaluations, recovery_version="simnow_recovery_v1",
+            evaluations=self.evaluations, recovery_version="simnow_recovery_v2",
             resume_after=self.resume_after.isoformat() if self.resume_after else None,
             day_locked=sample["trading_day"] in self.halted_days,
         )
