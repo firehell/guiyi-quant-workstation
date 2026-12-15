@@ -308,7 +308,19 @@ class PilotProjection:
         else:
             sync(writer, samples, evidence=evidence, follow=True, first=True, now=datetime.now(UTC))
 
-    def flush(self):
+    def status(self, phase, failure):
+        with self.writer.connection.transaction():
+            if failure:
+                self.writer.failed_readback(failure)
+            self.writer.status(phase)
+
+    def flush(self, status=None):
+        with self.writer.connection.transaction():
+            self._flush()
+            if status:
+                self.writer.status(status)
+
+    def _flush(self):
         samples, evidence = local_book(self.book, self.key)
         if self.anchor:
             # The locked destination must still have exactly the verified observer tail.
@@ -343,7 +355,8 @@ def execution_projection(config, workdir, ledger, pilot, balance):
             yield PilotProjection(writer, ledger, workdir / "jm-shared-simnow.sqlite3",
                                   _digest(config.account_id), pilot, balance)
         finally:
-            writer.status("STOPPED")
+            if pilot.recovery.get("phase") not in {"MANUAL_REQUIRED", "WAITING_SESSION"}:
+                writer.status("STOPPED")
 
 
 if __name__ == "__main__":

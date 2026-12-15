@@ -265,7 +265,8 @@ def _accounts(conn, now):
            FROM guiyi_simulation.accounts a ORDER BY a.alias LIMIT 128""").format(failure)
     ).fetchall()
     return [
-        {**row, "status": "STALE" if row["status"] != "REGISTERED" and now - row["status_at"] > MAX_READ_AGE
+        {**row, "status": "STALE" if row["status"] not in {"REGISTERED", "MANUAL_REQUIRED", "WAITING_SESSION"}
+         and now - row["status_at"] > MAX_READ_AGE
          else row["status"]}
         for row in rows
     ]

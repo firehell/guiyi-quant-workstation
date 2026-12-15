@@ -123,6 +123,15 @@ class MarketDay:
             stamp(start) <= now < stamp(end) for start, end in self.context["sessions"]
         )
 
+    def verify_session(self):
+        contexts, _ = prepare_day(
+            {"GUIYI_CANONICAL_DATA_ROOT": self.root}, self.sql, self.day, (PRODUCT,), warmup=False
+        )
+        if contexts[PRODUCT]["contract"] != self.contract:
+            raise PilotError("SIMNOW_SHARED_CONTRACT_CHANGED")
+        if contexts[PRODUCT] != self.context:
+            raise PilotError("SIMNOW_SHARED_SESSION_CHANGED")
+
     def reader(self, db):
         return MarketReadService(
             market_data=MarketDataService(

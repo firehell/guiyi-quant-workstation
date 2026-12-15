@@ -176,3 +176,28 @@ test('shared account keeps the opening owner when portfolio risk closes a positi
   await expect(page.getByLabel('物理合约', { exact: true })).toHaveValue('JM2701')
   await expect(page.getByLabel('交易日', { exact: true })).toHaveValue('2026-11-30')
 })
+
+test('shared pilot shows current retry and then its resolved history', async ({ page }) => {
+  let recovered = false
+  await page.route('**/api/v1/simulations**', route => {
+    const status = recovered ? 'OBSERVING' : 'QUERY_RETRY'
+    const pilot = { strategies: ['htdy_60m', 'subing_portfolio_16'], contract: 'JM2701',
+      status: recovered ? 'RUNNING' : status, current: recovered, observed_at: now }
+    const last_readback_failure = {
+      reason: 'SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT', failed_at: now, section: 'positions',
+      native_code: 0, request_id: 42, elapsed_ms: 8010, retries: 1, reconnects: 0,
+      generation: 3, missing_sections: ['positions', 'orders', 'fills'], recovered_at: recovered ? now : null,
+      evaluations: { htdy_60m: { at: now, actions: ['buy'], reconciled: false } },
+    }
+    return route.fulfill({ json: { source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: 'shared',
+      accounts: [{ alias: 'shared', status, status_at: now, observed_at: now, pilot, last_readback_failure }],
+      readback: null, equity: [], fills: [], next_fill: null } })
+  })
+  await page.goto('/simulations')
+  await expect(page.getByText(/当前故障.*柜台查询超时.*持仓.*请求 42.*8010 毫秒/)).toBeVisible()
+  await expect(page.getByLabel('共享仿真进度')).toContainText('仅行情观察')
+  recovered = true
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByText(/历史故障.*已恢复/)).toBeVisible()
+  await expect(page.getByText(/当前故障/)).toHaveCount(0)
+})
