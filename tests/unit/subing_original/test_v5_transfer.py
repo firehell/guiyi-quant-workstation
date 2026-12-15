@@ -88,3 +88,42 @@ def test_one_sided_audit_rejects_other_direction_before_accounting():
     report = dict(filters=[signal], applications=[dict(signal, status='QUEUED')])
     with pytest.raises(ValueError, match='V5_POLICY'):
         reconcile(dict(report=report), 'V5_LONG')
+
+
+def test_independent_study_cutoff_does_not_relax_original_bar_clock():
+    from datetime import timedelta
+    from scripts.research.subing_adaptive_regime59 import Bar, STOP, TICK
+
+    end = STOP + timedelta(days=2) - TICK
+    row = dict(bar_end=end.isoformat(), confirmed_at=(end+TICK).isoformat(), completed=True,
+               source='bar', epoch=1, high='11', low='9', close='10', volume='10', ema='10',
+               factor_ready=True, quality='VERIFIED')
+    with pytest.raises(ValueError, match='REGIME59_BAR_CLOCK'):
+        Bar.read(row)
+    assert Bar.read(row, stop=end+TICK).end == end
+    with pytest.raises(ValueError, match='REGIME59_BAR_CLOCK'):
+        Bar.read(dict(row, confirmed_at=end.isoformat()), stop=end+TICK)
+    with pytest.raises(ValueError, match='REGIME59_BAR_CLOCK'):
+        Bar.read(row, stop=end)
+
+
+@pytest.mark.parametrize('product,contract,day,tick', [
+    ('lc','LC2401',date(2023,12,8),50), ('p','P2305',date(2023,3,3),2),
+    ('ps','PS2605',date(2025,12,12),5),
+])
+def test_batch_uses_execution_day_price_grid(product, contract, day, tick):
+    from decimal import Decimal as D
+    from scripts.research.subing_v5_batch import native_facts
+
+    packet = SimpleNamespace(slice_hash='slice',days={day:SimpleNamespace(
+        limit_up=D('11000'),limit_down=D('9000'),previous_settlement=D('10000'))})
+    row = dict(commission_type='by_volume',open_commission='1', close_commission='2',
+               close_commission_today='3',long_margin_ratio='.1', short_margin_ratio='.2')
+    costs = SimpleNamespace(rows={day:row},rows_sha256='cost', contract=contract)
+    facts = native_facts(product,day,packet,costs)
+    assert facts.tick_size == tick
+    assert facts.physical_contract == contract and facts.trading_day == day
+    assert facts.fees.open_per_contract == 1 and facts.fees.close_today_per_contract == 3
+    with pytest.raises(ValueError, match='FEE_TYPE'):
+        native_facts(product,day,packet,SimpleNamespace(rows={day:dict(row,commission_type='unknown')},
+                                                       rows_sha256='cost', contract=contract))

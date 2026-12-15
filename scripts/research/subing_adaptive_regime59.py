@@ -62,9 +62,9 @@ class Bar:
     ready: bool
 
     @classmethod
-    def read(cls, row):
+    def read(cls, row, *, stop=STOP):
         end, known = AT(row['bar_end']), AT(row['confirmed_at'])
-        check(end.utcoffset() is not None and known == end+TICK <= STOP and row['completed'] is True and row['source'],
+        check(end.utcoffset() is not None and known == end+TICK <= stop and row['completed'] is True and row['source'],
               'BAR_CLOCK')
         hi, lo, close = (D(row[k]) for k in ('high','low','close'))
         ema = D(row['ema']) if row.get('ema') is not None else None

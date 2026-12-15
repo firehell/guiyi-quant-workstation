@@ -9,8 +9,10 @@ _active = ContextVar("subing_transfer_contracts", default=frozenset())
 @contextmanager
 def v5_holding_study(product, contracts):
     keys = frozenset(contracts)
-    if product not in ('jm', 'cj', 'fg', 'i', 'ma', 'oi', 'sa', 'ta', 'ur', 'v') or not keys or not all(
-        re.fullmatch(product.upper() + r'2[34](?:0[1-9]|1[0-2])', c) for c in keys
+    years = '34' if product in ('jm','cj','fg','i','ma','oi','sa','ta','ur','v') else '3456'
+    if product not in ('jm','cj','fg','i','ma','oi','sa','ta','ur','v','ap','c','cf','j','lc','lh',
+                       'm','p','pk','pp','ps','sh','si','sm','sr') or not keys or not all(
+        re.fullmatch(product.upper() + r'2[' + years + r'](?:0[1-9]|1[0-2])', c) for c in keys
     ):
         raise ValueError("SUBING_TRANSFER_SCOPE")
     token = _active.set(frozenset((product, c) for c in keys))

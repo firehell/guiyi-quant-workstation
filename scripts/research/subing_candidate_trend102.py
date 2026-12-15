@@ -23,13 +23,13 @@ def _check(condition, reason):
         raise ValueError('CANDIDATE_TREND102_' + reason)
 
 
-def _history(contract, frequency, rows):
+def _history(contract, frequency, rows, *, stop=STOP):
     """Keep one append-only trajectory per physical contract and frequency."""
     trend = regime = None
     prior = None
     observations = []
     for row in rows:
-        bar = Bar.read(row)
+        bar = Bar.read(row, stop=stop)
         _check(row['quality'] == 'VERIFIED' and (prior is None or prior.known < bar.end),
                'PHYSICAL_PREFIX')
         if prior is None or prior.epoch != bar.epoch:
@@ -47,11 +47,11 @@ def _history(contract, frequency, rows):
     return observations
 
 
-def _prior(times, observations, at):
+def _prior(times, observations, at, *, stop=STOP):
     index = bisect_left(times, at) - 1
     _check(index >= 0, 'MISSING_PRIOR')
     bar, raw, point = observations[index]
-    _check(bar.ready and bar.end < bar.known < at <= STOP
+    _check(bar.ready and bar.end < bar.known < at <= stop
            and raw.direction in RAW and point.regime in CONFIRMED, 'PRIOR_UNPROVEN')
     return bar, raw, point
 

@@ -16,6 +16,7 @@ import sys
 import sysconfig
 
 from app.backtest_center.codec import digest, encode
+from app.backtest_center.errors import BacktestError
 from app.backtest_center.native_plus import AVAILABILITY, run_engine
 from app.backtest_center.plus_bundle_access import bundle_access
 from app.backtest_center.plus_costs import DatedCosts, _minimum_order_bounds, _verify_order_budgets, reviewed_cost_path
@@ -50,10 +51,14 @@ class TransferCosts(DatedCosts):
 
 
 def terms(cfg, packet, profile):
+    from app.backtest_center.native_products import GUIDED_PRODUCTS
     c = cfg.contract
     sha = profile['cost_artifact_sha256']
-    ex = 'dce' if cfg.product in ('i', 'jm', 'v') else 'czce'
+    ex = GUIDED_PRODUCTS[cfg.product].exchange.lower()
+    _require(ex in ('dce', 'czce', 'gfex'), 'EXCHANGE_ORDER_POLICY')
     path = reviewed_cost_path(c)
+    if not path or sha256(path.read_bytes()).hexdigest() != sha:
+        path = reviewed_cost_path(c, minimum_order_size=True)
     if not path:
         member = f'services/quant-api/app/backtest_center/inputs/{ex}-{c.lower()}-2023-2026-timeline.json'
         payload = subprocess.check_output(['git', 'show', f'{COST_ARCHIVE}:{member}'], cwd=ROOT)
@@ -72,14 +77,15 @@ def terms(cfg, packet, profile):
     active = {d: rows[d] for d in packet.days}
     bounds = {d: _minimum_order_bounds(r, order, c, d) for d, r in active.items()}
     budget_rows = active
-    if cfg.product == 'v':
-        # V publishes a separate daily cap even on dates where the provider column is blank.
+    if ex == 'dce' and order.get('separate_daily_opening_limit') is not None:
+        # Use the separately documented daily cap when the provider column is blank.
         cap = order['separate_daily_opening_limit']
         if isinstance(cap, dict):
             cap = cap[c]
         budget_rows = {d:dict(r, max_order_quantity=r['max_order_quantity'] or cap) for d,r in active.items()}
     _verify_order_budgets(c, budget_rows, order, evidence[ex + '_order_report_fee'], '15m',
                           czce_daily_limit_evidence=evidence.get('czce_daily_opening_limit'),
+                          gfex_daily_limit_evidence=evidence.get('gfex_daily_opening_limit'),
                           minimum_market_bounds=bounds, verified_sessions=packet.sessions)
     limits = {}
     for day, r in active.items():
@@ -95,7 +101,8 @@ def terms(cfg, packet, profile):
                 limit = order['separate_daily_opening_limit']
                 if isinstance(limit, dict):
                     limit = limit[c]
-            cap = min(cap, D(limit)) if cap else D(limit)
+            if limit is not None:
+                cap = min(cap, D(limit)) if cap else D(limit)
             if r['max_order_quantity'] is not None:
                 upper = min(upper, int(D(r['max_order_quantity'])))
         limits[day] = (lower, upper, None if cap is None else int(cap))
@@ -111,30 +118,38 @@ def terms(cfg, packet, profile):
     return cost
 
 
-def inputs(product, bundle):
+def inputs(product, bundle, *, selected=None):
+    uid, start, end = ((selected['uid'], selected['start'], selected['end'])
+                       if selected else (SOURCES[product], START, END))
     with closing(sqlite3.connect(DB.as_uri() + '?mode=ro', uri=True)) as db:
         identity, snap, report = db.execute(
             "select submission_identity,snapshot,report from bt_runs where run_id=? and status='SUCCEEDED'",
-            (SOURCES[product],)).fetchone()
+            (uid,)).fetchone()
     proof, snap = json.loads(identity)['selection_proof'], json.loads(snap)
     profiles = json.loads(report)['dated_cost_profiles']
-    rank = [r for r in proof['rank1_proof'] if START <= r['trading_day'] <= END]
+    rank = [r for r in proof['rank1_proof'] if start <= r['trading_day'] <= end]
+    _require(not selected or digest(rank) == selected['rank'], 'RANK_PIN')
     _require(len(rank) == 300 and digest(proof['rollover']) == snap['input_sha256'], 'SOURCE_CHANGED')
     _require(not any('limit_one_lot' in p.get('order_policy', '') for p in profiles.values()), 'LIMIT_ONLY')
     specs, segments = [], []
     for seg, source in zip(proof['segments'], proof['rollover']['legs'], strict=True):
-        if seg['start'] > END:
+        if seg['start'] > end:
             break
         raw = source['config']
-        cfg = NativeConfig.from_effective(dict(raw, end=min(END, raw['end'])))
+        cfg = NativeConfig.from_effective(dict(raw, end=min(end, raw['end'])))
         _require(cfg.product == product and cfg.signal_frequency == '15m' and cfg.commission_multiplier == 1 and
                  cfg.execution_delay_minutes == 0 and cfg.contract == seg['contract'], 'SOURCE_CONFIG')
-        packet = preflight(cfg, bundle)
+        sessions = None
+        if cfg.minimum_order_size and selected:
+            path = ROOT / 'output/subing-v5-universe/sessions' / (product+'.json')
+            sessions = {d:w for d,w in json.loads(path.read_bytes()).items()
+                        if str(cfg.warmup_start) <= d <= str(cfg.end)}
+        packet = preflight(cfg, bundle, sessions=sessions)
         costs = terms(cfg, packet, profiles[cfg.contract])
         files = {**packet.snapshot()['data_files'], cfg.contract+'.dated_cost_profile.json': costs.artifact_sha256}
         _require(all(snap['data_files'][k] == v for k,v in files.items()), 'BUNDLE_CHANGED_' + cfg.contract)
         specs.append((cfg, packet, costs))
-        segments.append(dict(seg, end=min(seg['end'], END)))
+        segments.append(dict(seg, end=min(seg['end'], end)))
     return specs, segments, rank
 
 
@@ -224,11 +239,12 @@ def market(product, specs, rank):
     return minutes, tuple(calendar), physical
 
 
-def events(physical, specs):
+def events(physical, specs, *, stop=None):
     """Project the unchanged Rank59/P17 rules without importing owner labels for other products."""
     from guiyi_quant.newow.trend_band import _page_average
     from scripts.research import subing_original_replay89 as ref, subing_candidate_trend102 as trend
     from scripts.research.phase1_newow_prefix import group_signal_bars
+    stop = stop or trend.STOP
     out = {}
     for cfg, packet, _ in specs:
         key = cfg.contract
@@ -237,7 +253,7 @@ def events(physical, specs):
         estimator = ref.chain.h.rank.RankTape(tape.rows['15m'], contract=key, frequency='15m')
         histories = []
         for freq in ('30m', '60m'):
-            history = trend._history(key, freq, physical[key].data[freq])
+            history = trend._history(key, freq, physical[key].data[freq], stop=stop)
             histories.append(([b.known for b, _, _ in history], history))
         prices, times, colors = [], [], []
         for payload in group_signal_bars(packet.minutes, replace(cfg, signal_frequency='60m'), packet.slice_hash):
@@ -265,7 +281,7 @@ def events(physical, specs):
                 _require(eligible == original['action'].startswith('OPEN_'), 'JM_BASELINE_SIGNAL')
             if not eligible:
                 continue
-            l, h = [trend._prior(*hist, at) for hist in histories]
+            l, h = [trend._prior(*hist, at, stop=stop) for hist in histories]
             if not trend._allow(side, l[1].direction, h[1].direction, l[2].regime, h[2].regime, False)['V2']:
                 continue
             j = bisect_left(times, at) - 1
@@ -319,7 +335,7 @@ def entry_schedule(candidates, variant):
             and (variant == 'V2' or x['side'] == 'LONG' or x['color'] == 'SHORT')}
 
 
-def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
+def dispatch(product, specs, segments, rank, minutes, calendar, physical, args, *, universe=None):
     # Load the policy modules before computing the first input identity.
     from scripts.research import subing_original_quarter89 as quarter, subing_original_management84 as management
     from scripts.research.subing_v5_holding import v5_holding_study
@@ -327,8 +343,12 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
     from app.backtest_center.provenance import code_digest
     from app.backtest_center.rollover_identity import rollover_code_digest
     from scripts.research import subing_original_minutes98 as m
-    candidates = events(physical, specs)
-    frozen = dict(study='subing-v5-transfer-v1', source=SOURCES[product], product=product, rank=digest(rank),
+    # Scope the research cutoff to the sealed trading-day endpoint. No change to earlier studies.
+    from guiyi_quant.subing_original_risk27 import TICK
+    stop = max(b.execution.bar.bar_end for b in minutes.values()) + TICK if universe else None
+    candidates = events(physical, specs, stop=stop)
+    source = universe['uid'] if universe else SOURCES[product]
+    frozen = dict(study='subing-v5-transfer-v1', source=source, product=product, rank=digest(rank),
                   start=START, end=END, signals=digest(list(candidates.values())), minutes=m.PINS,
                   physical_contracts=list(physical), factors={k:p.identity for k,p in physical.items()},
                   engine=specs[0][1].snapshot()['engine'], execution=code_digest('luyao_mechanical'),
@@ -338,9 +358,16 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
                                    if name.startswith('scripts.research.subing_') and getattr(mod,'__file__',None)}),
                   adapter=sha256(Path(native.__file__).read_bytes()).hexdigest(),
                   files=[(c.contract,p.slice_hash,t.artifact_sha256,t.rows_sha256) for c,p,t in specs])
+    if universe:
+        frozen.update(study='subing-v5-universe-v1', start=universe['start'], end=universe['end'],
+                      minutes=universe['minutes'], universe=universe)
     frozen['input_sha256'] = digest(frozen)
     variants = ('V5', 'V5_LONG', 'V5_SHORT') if args.directions else ('V2', 'V5')
     output = OUT / 'directions' if args.directions else OUT
+    if universe:
+        variants = ('V5',)
+        output = ROOT / 'output/subing-v5-universe/runs'
+    receipts = {}
     for variant in variants:
         schedule = entry_schedule(candidates, variant)
         print(product, variant, 'technical', len(schedule), flush=True)
@@ -365,12 +392,30 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args):
                     run = native.SubingRun(cfg, uid, legs, terms_by_key, segments, rank, snapshot, lambda _: None)
                     run.policy = decisions(uid, product, ticks, calendar, physical, schedule, quarter, management)
                     run.schedule, run.filters, run.minutes, run.applications = schedule, list(candidates.values()), minutes, []
-                    result = run_engine(run)
+                    try:
+                        result = run_engine(run)
+                    except BacktestError as exc:
+                        if not universe or exc.code != 'ROLLOVER_OLD_CLOSE_UNFILLED':
+                            raise
+                        # A failed roll has no return. Retain the native evidence
+                        # and let the independent second cost scenario finish.
+                        leg = run.legs[run.active]
+                        trace = dict(run_id=uid, snapshot=snapshot, failure=exc.code,
+                                     contract=leg.contract, attempts=leg.attempts[-1:], fills=leg.fills[-2:])
+                        failure = output.parent / 'blocked' / (uid+'.json')
+                        failure.parent.mkdir(parents=True, exist_ok=True)
+                        if not failure.exists():
+                            with failure.open('x') as f:
+                                f.write(encode(trace))
+                        print(product, variant, ticks, uid, exc.code, leg.contract, flush=True)
+                        continue
                 saved = dict(run_id=uid, snapshot=snapshot, result=result, result_sha256=digest(result))
                 output.mkdir(parents=True, exist_ok=True)
                 with dest.open('x') as f:
                     f.write(encode(saved))
             print(product, variant, ticks, uid, 'fills', len(saved['result']['report']['native_fills']), flush=True)
+            receipts[variant,ticks] = uid
+    return receipts
 
 
 def main(args):

@@ -144,7 +144,7 @@ def export(name, rows):
         writer.writerows(rows)
 
 
-def verify_colors():
+def verify_colors(*, universe=False):
     """Independently advance the full Newow state up to each decision, including pre-roll warmup."""
     from dataclasses import replace
     from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
@@ -154,12 +154,23 @@ def verify_colors():
 
     bundle = Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE']).parent / '.guiyi-plus-previous'
     total = 0
-    with bundle_access(bundle), PINS.open() as file:
+    pins = PINS
+    if universe:
+        from scripts.research.subing_v5_universe import OUT as directory, scope
+        selected = scope()
+        pins = ROOT / 'docs/research/subing-v5-universe.csv'
+    with bundle_access(bundle), pins.open() as file:
         for pin in csv.DictReader(file):
-            if pin['ticks'] != '1' or pin['product'] == 'jm':
-                continue
-            snapshot, result = load(pin['V2'])
-            specs, _, _ = inputs(pin['product'], bundle)
+            if universe:
+                if pin['status'] != 'COMPLETE':
+                    continue
+                snapshot, result = load(pin['tick1'], directory/'runs')
+                specs, _, _ = inputs(pin['product'], bundle, selected=selected[pin['product']])
+            else:
+                if pin['ticks'] != '1' or pin['product'] == 'jm':
+                    continue
+                snapshot, result = load(pin['V2'])
+                specs, _, _ = inputs(pin['product'], bundle)
             check(snapshot['files'] == [[c.contract,p.slice_hash,t.artifact_sha256,t.rows_sha256]
                                         for c,p,t in specs], 'PRECHECK_INPUT')
             signals = result['report']['filters']
@@ -255,10 +266,11 @@ if __name__ == '__main__':
         from app.runtime_handover import runtime_directory
         values, _ = profile(runtime_directory() / PROFILE)
         exe = values['GUIYI_BACKTEST_PLUS_PYTHON']
-        os.execve(exe, [exe, '-B', __file__, '--native-colors'],
+        flags = ['--universe'] if '--universe' in sys.argv else []
+        os.execve(exe, [exe, '-B', __file__, '--native-colors', *flags],
                   {**os.environ, **{k: values[k] for k in PLUS}, 'V5_API_LIB': sysconfig.get_path('purelib')})
     if '--native-colors' in sys.argv:
         sys.path.append(os.environ['V5_API_LIB'])
-        verify_colors()
+        verify_colors(universe='--universe' in sys.argv)
     else:
         audit()
