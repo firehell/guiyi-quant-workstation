@@ -91,7 +91,7 @@ def source(p, item):
     return rank, proof, snapshot, json.loads(report)['dated_cost_profiles']
 
 
-def factors(p, item):
+def factors(p, item, *, market_context=None, destination=OUT):
     from scripts.research import subing_adaptive_universe47 as u
     from app.market_data.domain import BarFrequency
     rank, _, _, _ = source(p, item)
@@ -99,7 +99,7 @@ def factors(p, item):
     for d in rank:
         days[d['contract']].append(DAY(d['trading_day']))
     pins = {}
-    with u.local_market() as m:
+    with (market_context or u.local_market)() as m:
         owners = u.phase2.ActualDominantResearchSegmentLoader(m).owner_segments(
             symbol=p, since=DAY(item['start']), through=DAY(item['end']))
         for key, owned in days.items():
@@ -141,10 +141,10 @@ def factors(p, item):
                       if b.trading_day in owned_days]))
             raw=u._bytes(data)
             pin=sha256(raw).hexdigest()
-            seal(OUT/'segments'/(pin+'.gz'),gzip.compress(raw,mtime=0))
+            seal(destination/'segments'/(pin+'.gz'),gzip.compress(raw,mtime=0))
             pins[key]=pin
             print(p,key,'factors',len(crosses['15m']),flush=True)
-    seal(OUT/'inputs'/(p+'.json'),encode(dict(rank=item['rank'],pins=pins)).encode())
+    seal(destination/'inputs'/(p+'.json'),encode(dict(rank=item['rank'],pins=pins)).encode())
 
 
 if __name__=='__main__':

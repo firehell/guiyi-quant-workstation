@@ -34,20 +34,20 @@ def native_facts(product, day, packet, costs):
                           FeeSchedule(*pairs,source_id=identity),identity)
 
 
-def attach(product, item, specs, rank):
+def attach(product, item, specs, rank, *, directory=OUT):
     from guiyi_quant.subing_original_risk23 import InstrumentDay, SessionProof
     from guiyi_quant.subing_original.account import ExecutionMinute
     from guiyi_quant.subing_inputs import ExecutionBar, StrategyBar
     from scripts.research.subing_adaptive_management47 import PhysicalEvidence
     from app.market_data.research_inputs import payload_hash
-    manifest = json.loads((OUT/'inputs'/(product+'.json')).read_bytes())
+    manifest = json.loads((directory/'inputs'/(product+'.json')).read_bytes())
     owners = {DAY(d['trading_day']): d['contract'] for d in rank}
     check(manifest['rank']==item['rank'] and set(manifest['pins'])==set(owners.values()), 'RANK_CHANGED')
     minutes,calendar,physical,minute_pins = {},[],{},{}
     for cfg,packet,costs in specs:
         key = cfg.contract
         pin = manifest['pins'][key]
-        raw = gzip.decompress((OUT/'segments'/(pin+'.gz')).read_bytes())
+        raw = gzip.decompress((directory/'segments'/(pin+'.gz')).read_bytes())
         check(sha256(raw).hexdigest()==pin,'FACTORS_CHANGED')
         data = json.loads(raw)
         check(data['product']==product and data['physical_contract']==key,'FACTOR_CONTRACT')
@@ -95,15 +95,20 @@ def attach(product, item, specs, rank):
 
 def execute(product, item, bundle, args):
     check(item['status'] in ('PRECHECK','PINNED'), 'INELIGIBLE_SOURCE')
+    directory = OUT
+    if args.revision:
+        from scripts.research.subing_v5_revision import REV, VERIFIED
+        directory = REV
+        item = dict(item, revision=VERIFIED)
     specs,segments,rank = transfer.inputs(product,bundle,selected=item)
     print(product,'verified native legs',len(specs),flush=True)
-    minutes,calendar,physical,pins=attach(product,item,specs,rank)
+    minutes,calendar,physical,pins=attach(product,item,specs,rank,directory=directory)
     print(product,'matched minutes',len(minutes),flush=True)
     context = dict(item, minutes=pins, batch_sha256=sha256(Path(__file__).read_bytes()).hexdigest())
     receipts=transfer.dispatch(product,specs,segments,rank,minutes,calendar,physical,args,universe=context)
     if not args.check:
         check(set(receipts)=={('V5',1),('V5',2)}, 'NATIVE_PAIR_INCOMPLETE')
-        seal(OUT/'pairs'/(product+'.json'), encode({str(t):receipts['V5',t] for t in (1,2)}).encode())
+        seal(directory/'pairs'/(product+'.json'), encode({str(t):receipts['V5',t] for t in (1,2)}).encode())
 
 
 if __name__=='__main__':
@@ -117,11 +122,15 @@ if __name__=='__main__':
     sys.path.append(os.environ['V5_API_LIB'])
     parser=argparse.ArgumentParser()
     parser.add_argument('--check',action='store_true')
+    parser.add_argument('--revision',action='store_true')
     parser.add_argument('--native',action='store_true')
     parser.set_defaults(directions=False)
     parser.add_argument('products',nargs='+',choices=scope())
     args=parser.parse_args()
     bundle=Path(os.environ['GUIYI_BACKTEST_PLUS_BUNDLE']).parent/'.guiyi-plus-previous'
+    if args.revision:
+        from scripts.research.subing_v5_revision import BUNDLE
+        bundle = BUNDLE
     failed=[]
     with bundle_access(bundle):
         for p in args.products:

@@ -74,13 +74,25 @@ def fmt(n):
     return str(D(n).quantize(D('0.01'),rounding=ROUND_HALF_UP))
 
 
-def audit():
+def audit(*, revision=False):
     previous={(r['product'],int(r['ticks'])):r['V5'] for r in rows(DIRECTIONS) if r['days']=='300'}
     pins=rows(PINS)
+    if revision:
+        from scripts.research.subing_v5_revision import PRODUCTS, VERIFIED
+        additions = json.loads(PINS.with_name('subing-v5-revision.json').read_bytes())
+        check(set(additions)==set(PRODUCTS)=={r['product'] for r in pins if r['status']=='PRICE_MISMATCH'},
+              'REVISION_SCOPE')
+        for row in pins:
+            if row['product'] in additions:
+                ids = additions[row['product']]
+                row.update(status='COMPLETE',detail='',tick1=ids['1'],tick2=ids['2'])
+            if row['status']=='NO_DATED_TERMS':
+                row.update(status='ORDER_RULES_UNVERIFIED',detail='历史费率覆盖 300 日，缺回测中心核验的市价委托规则')
     selected=scope()
     check(len(pins)==len(selected) and {r['product'] for r in pins}==set(selected),'UNIVERSE')
     stats=Counter()
     policies=set()
+    centers=set()
     out=[]
     for row in pins:
         p,status=row['product'],row['status']
@@ -112,6 +124,9 @@ def audit():
                 check(s['money_policy']==dict(initial='1000000',commission='dated',slippage_ticks=t)
                       and s['decision_policy']=='subing15_V5','MONEY_POLICY')
                 paired.add((s['input_sha256'],digest(r['report']['filters'])))
+                check(s['universe'].get('revision') == (VERIFIED if revision and p in PRODUCTS else None),
+                      'INPUT_REVISION')
+                centers.add((s['adapter'],s['execution'],s['rollover']))
                 policies.add(tuple(s[k] for k in ('research','adapter','runner','execution','rollover'))+
                              (s['universe']['batch_sha256'],))
                 account,trades,apps=reconcile(r,'V5')
@@ -132,13 +147,14 @@ def audit():
                                fmt(account['dd_pct']),fmt(account['net']-best)])
             check(len(paired)==1,'SLIPPAGE_INPUT')
         out.append([*values,row['source'],row['tick1'],row['tick2']])
-    check(len(policies)==1 and stats['controls']==len(previous),'CONSISTENCY')
+    check(len(centers)==1 and len(policies)==(2 if revision else 1) and stats['controls']==len(previous),'CONSISTENCY')
     headers=['品种','状态','起始交易日','截止交易日','未完成原因（价格为行情中心 / 回测中心）']
     headers.extend(f'{t}跳{label}' for t in (1,2) for label in
                    ('申请','已平','未平','盈利笔数','已平胜率%','净损益元','最大回撤%','扣除最大盈利单后元（静态）'))
     headers.extend(('历史输入Run','一跳Run','两跳Run'))
     check(all(len(x)==len(headers) for x in out),'CSV_FIELDS')
-    with (OUT/'V5-43品种核验.csv').open('w',newline='',encoding='utf-8-sig') as f:
+    name = 'V5-43品种核验-复核后.csv' if revision else 'V5-43品种核验.csv'
+    with (OUT/name).open('w',newline='',encoding='utf-8-sig') as f:
         writer=csv.writer(f)
         writer.writerow(headers)
         writer.writerows(out)
@@ -149,8 +165,11 @@ def audit():
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('--prepare-sessions',action='store_true')
-    if parser.parse_args().prepare_sessions:
+    group=parser.add_mutually_exclusive_group()
+    group.add_argument('--prepare-sessions',action='store_true')
+    group.add_argument('--revision',action='store_true')
+    args=parser.parse_args()
+    if args.prepare_sessions:
         prepare_sessions()
     else:
-        audit()
+        audit(revision=args.revision)

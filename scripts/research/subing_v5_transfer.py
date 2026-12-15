@@ -131,6 +131,10 @@ def inputs(product, bundle, *, selected=None):
     _require(not selected or digest(rank) == selected['rank'], 'RANK_PIN')
     _require(len(rank) == 300 and digest(proof['rollover']) == snap['input_sha256'], 'SOURCE_CHANGED')
     _require(not any('limit_one_lot' in p.get('order_policy', '') for p in profiles.values()), 'LIMIT_ONLY')
+    native_files = snap['data_files']
+    if selected and 'revision' in selected:
+        from scripts.research.subing_v5_revision import verified_native
+        native_files = verified_native(product, selected, bundle)
     specs, segments = [], []
     for seg, source in zip(proof['segments'], proof['rollover']['legs'], strict=True):
         if seg['start'] > end:
@@ -146,8 +150,10 @@ def inputs(product, bundle, *, selected=None):
                         if str(cfg.warmup_start) <= d <= str(cfg.end)}
         packet = preflight(cfg, bundle, sessions=sessions)
         costs = terms(cfg, packet, profiles[cfg.contract])
-        files = {**packet.snapshot()['data_files'], cfg.contract+'.dated_cost_profile.json': costs.artifact_sha256}
-        _require(all(snap['data_files'][k] == v for k,v in files.items()), 'BUNDLE_CHANGED_' + cfg.contract)
+        files = packet.snapshot()['data_files']
+        _require(all(native_files[k] == v for k,v in files.items()), 'BUNDLE_CHANGED_' + cfg.contract)
+        _require(snap['data_files'][cfg.contract+'.dated_cost_profile.json'] == costs.artifact_sha256,
+                 'COST_CHANGED_' + cfg.contract)
         specs.append((cfg, packet, costs))
         segments.append(dict(seg, end=min(seg['end'], end)))
     return specs, segments, rank
