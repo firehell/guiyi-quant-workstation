@@ -38,13 +38,10 @@ class RuntimeServiceHealthSummary(BaseModel):
     error_type: str | None = None
 
 
-class RuntimeReferenceWorkerHealth(RuntimeServiceHealthSummary):
+class RuntimeIndicatorArchiveHealth(RuntimeServiceHealthSummary):
     stage: str | None = Field(default=None, exclude_if=lambda value: value is None)
     reference_retired: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     indicator_archive_unavailable: int | None = Field(default=None, exclude_if=lambda value: value is None)
-    receipt_stage: Literal["waiting_archive", "calculating", "current", "pending", "unavailable"] | None = Field(
-        default=None, exclude_if=lambda stage: stage is None,
-    )
 
 
 class RuntimeLiveMarketHealth(BaseModel):
@@ -206,7 +203,7 @@ class RuntimeHealthComponents(BaseModel):
     live_market: RuntimeLiveMarketHealth
     after_market: RuntimeAfterMarketHealth
     weekly_audit: RuntimeWeeklyAuditHealth | None = None
-    reference_worker: RuntimeReferenceWorkerHealth | None = None
+    indicator_archive: RuntimeIndicatorArchiveHealth | None = None
     late_provider_recovery: RuntimeServiceHealthSummary | None = None
     market_feed: RuntimeServiceHealthSummary | None = None
 

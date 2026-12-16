@@ -58,8 +58,8 @@ def test_installed_and_loaded_exact_binding(tmp_path, monkeypatch, defect, expec
         home=home, service_reader=reader)
     assert result["status"] == expected
     if defect is None:
-        assert result["services"]["reference_worker"]["loaded_pid"] == 42
-        assert result["services"]["reference_worker"]["process_state"] == "running"
+        assert result["services"]["indicator_archive"]["loaded_pid"] == 42
+        assert result["services"]["indicator_archive"]["process_state"] == "running"
     if defect == "unloaded":
         assert result["services"]["live_market"]["process_state"] == "unloaded"
         assert "loaded_pid" not in result["services"]["live_market"]
@@ -101,7 +101,7 @@ def test_optional_missing_plist_but_loaded_service_is_unknown(tmp_path):
     result = deployment_identity_health(root=tmp_path, commit="a" * 40, home=tmp_path,
         service_reader=lambda *args, **kwargs: "loaded unverified definition")
     assert result["services"]["weekly_audit"]["status"] == "unknown"
-    assert result["services"]["reference_worker"]["status"] == "unknown"
+    assert result["services"]["indicator_archive"]["status"] == "unknown"
 
 
 @pytest.mark.parametrize("marker", [None, "market-runtime-enabled", "alert-runtime-enabled"])
@@ -173,8 +173,8 @@ def test_registered_idle_log_rotation_preserves_exact_identity(tmp_path, monkeyp
     directory = home / "Library/LaunchAgents"
     directory.mkdir(parents=True)
     contracts = {key: "c" * 64 for key in ("db", "live", "input", "formula", "reference", "launcher")}
-    binding = ServiceBinding("log-rotate", str(root), "v1.2.3", "a" * 40, 2, True, contracts)
-    write_bindings(BindingRegistry(1, {"log-rotate": binding}), home=home, expected_sha256=None)
+    binding = ServiceBinding("late-provider-recovery", str(root), "v1.2.3", "a" * 40, 2, True, contracts)
+    write_bindings(BindingRegistry(1, {"late-provider-recovery": binding}), home=home, expected_sha256=None)
     args = authorized_program_arguments(binding, home)
     env = {"GUIYI_PROJECT_ROOT": str(root), "GUIYI_RUNTIME_COMMIT": "a" * 40,
            "GUIYI_RUNTIME_GENERATION": "2", "GUIYI_RUNTIME_TAG": "v1.2.3"}
@@ -187,7 +187,7 @@ def test_registered_idle_log_rotation_preserves_exact_identity(tmp_path, monkeyp
               + "\n".join(f" {key} => {value}" for key, value in loaded.items()) + "\n }\n}")
     result = deployment_identity_health(root=root, commit="a" * 40, home=home,
                                        service_reader=lambda *args, **kwargs: output)
-    assert result["services"]["log-rotate"]["status"] == expected
+    assert result["services"]["late_provider_recovery"]["status"] == expected
     if expected == "matched":
-        assert result["services"]["log-rotate"]["loaded_pid"] is None
-        assert result["services"]["log-rotate"]["process_state"] == "idle"
+        assert result["services"]["late_provider_recovery"]["loaded_pid"] is None
+        assert result["services"]["late_provider_recovery"]["process_state"] == "idle"

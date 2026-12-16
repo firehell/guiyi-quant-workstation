@@ -7,7 +7,7 @@ from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
 from app.backtest_center.luyao_mechanical import STRATEGY_ID as LUYAO_MECHANICAL
 from app.backtest_center.luyao_strategy import STRATEGY_ID as LUYAO_STRATEGY
 
-VERSION = "0.1.8"
+VERSION = "0.1.9"
 
 
 @dataclass(frozen=True, slots=True)

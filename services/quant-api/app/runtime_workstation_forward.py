@@ -18,6 +18,7 @@ import time
 
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_bindings import (
+    MARKET_RECOVERY_SERVICES,
     ServiceBinding,
     authorized_program_arguments,
     contract_fingerprints,
@@ -27,7 +28,6 @@ from app.runtime_bindings import (
 from app.runtime_bootstrap import parse_disabled_states
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
-from app.runtime_contracts import REQUIRED_SERVICES
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
@@ -88,7 +88,7 @@ class WorkstationHost(MarketDirectStartHost):
 
     def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None,
                  retained_names=frozenset()):
-        require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
+        require((MARKET_RECOVERY_SERVICES | {"weekly-audit"}) <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
         if peers_only:

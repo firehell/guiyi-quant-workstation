@@ -21,13 +21,11 @@ def _build(monkeypatch, *, reference=None, live=None):
         weekly_audit_enabled=False)
 
 
-@pytest.mark.parametrize('code', ['SUBING_REFERENCE_DATA_UNAVAILABLE', 'SOURCE_BUSY', 'REFERENCE_CANONICAL_MISMATCH'])
-def test_reference_business_diagnostic_is_separate_and_strict(monkeypatch, code):
-    result = _build(monkeypatch, reference={'status': 'degraded', 'error_type': 'reference_routes_blocked',
-        'blocked_count': 1, 'blocked_counts': {code: 1}})
-    assert result['status'] == 'ok'
-    assert result['components']['reference_worker']['status'] == 'degraded'
-    assert result['components']['reference_worker']['blocked_counts'] == {code: 1}
+def test_partial_archive_is_an_operational_failure(monkeypatch):
+    result = _build(monkeypatch, reference={"status": "degraded", "error_type": "newow_indicator_archive_partial",
+                                             "indicator_archive_unavailable": 2})
+    assert result["status"] == "degraded"
+    assert result["components"]["indicator_archive"]["indicator_archive_unavailable"] == 2
 
 
 @pytest.mark.parametrize('status,expected', [('unknown', 'degraded'), ('disabled', 'ok'),
@@ -42,43 +40,18 @@ def test_live_data_lag_remains_operational_failure(monkeypatch):
     assert result['status'] == 'degraded'
 
 
-def test_reference_owner_freshness_and_failure_are_not_relaxed():
+@pytest.mark.parametrize("stage,count", [("current", None), ("partial", 0), ("partial", True),
+                                        ("current", 1), ("current", -1), ("unknown", 0)])
+def test_invalid_archive_proof_fails_closed(monkeypatch, stage, count):
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     now = datetime(2026, 10, 30, 13, 6, tzinfo=UTC)
-    state = {'generation': 43, 'pid': 17, 'phase': 'active', 'at': now.isoformat(), 'ready': False,
-             'proof': {'reference_runtime': {'blocked_count': 1,
-                 'blocked_counts': {'SOURCE_BUSY': 1}, 'stage': 'cycle'}}}
-    binding = SimpleNamespace(generation=43)
-    identity = {'status': 'matched', 'loaded_pid': 17}
-    result = health._reference_owner_health(binding, identity, state, now)
-    assert result['status'] == 'degraded'
-    assert health._service_health_status('reference_worker', result) == 'ok'
-    state['proof']['reference_runtime']['failure_code'] = 'REFERENCE_WORKER_FAILED'
-    failed = health._reference_owner_health(binding, identity, state, now)
-    assert failed['error_type'] == 'reference_worker_failed'
-    assert health._service_health_status('reference_worker', failed) == 'degraded'
-    state['pid'] = 18
-    assert health._reference_owner_health(binding, identity, state, now)['status'] == 'degraded'
-
-
-
-@pytest.mark.parametrize('background,receiving,expected', [
-    ({'historical_refresh_alive': False, 'historical_refresh_error': None}, None, 'ok'),
-    ({'historical_refresh_alive': False, 'historical_refresh_error': 'REFRESH_FAILED'}, None, 'degraded'),
-    ({'historical_refresh_alive': True}, {'protocol_version': 2, 'intake_error': 'REFERENCE_INBOX_FAILED'}, 'degraded'),
-])
-def test_reference_deferred_refresh_and_real_intake_failure_are_distinct(background, receiving, expected):
-    now = datetime(2026, 10, 30, 13, 6, tzinfo=UTC)
-    proof = {'reference_runtime': {'stage': 'receiving_cycle', 'blocked_count': 1,
-        'blocked_counts': {'SOURCE_BUSY': 1}, **background}}
-    if receiving is not None:
-        proof['receiving'] = receiving
-    state = {'generation': 43, 'pid': 17, 'phase': 'active', 'at': now.isoformat(),
-             'ready': False, 'proof': proof}
-    component = health._reference_owner_health(SimpleNamespace(generation=43),
-        {'status': 'matched', 'loaded_pid': 17}, state, now)
-    assert health._service_health_status('reference_worker', component) == expected
-    assert component['status'] == 'degraded'  # strict route/input gate remains closed
-    assert component['blocked_counts'] == {'SOURCE_BUSY': 1}
+    state = {"generation": 43, "pid": 17, "phase": "active", "at": now.isoformat(),
+             "proof": {"reference_retired": True, "indicator_archive": stage,
+                       "indicator_archive_unavailable": count}}
+    result = health._reference_owner_health(SimpleNamespace(generation=43),
+        {"status": "matched", "loaded_pid": 17}, state, now)
+    assert result["error_type"] == "newow_indicator_archive_proof_unavailable"
+    assert health._service_health_status("indicator_archive", result) == "degraded"
 
 
 def test_reference_owner_clock_is_sampled_after_read_without_relaxing_future(
@@ -89,6 +62,7 @@ def test_reference_owner_clock_is_sampled_after_read_without_relaxing_future(
     from app.services import runtime_health as health
     from app import runtime_handover
 
+    monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
     start = datetime(2026, 11, 4, 7, tzinfo=UTC)
 
     class Clock(datetime):
@@ -105,11 +79,7 @@ def test_reference_owner_clock_is_sampled_after_read_without_relaxing_future(
         "ready": True,
         "at": (start + timedelta(seconds=2)).isoformat(),
         "proof": {
-            "reference_runtime": {
-                "stage": "receiving_cycle",
-                "blocked_count": 0,
-                "blocked_counts": {},
-            }
+            "reference_retired": True, "indicator_archive": "current", "indicator_archive_unavailable": 0,
         },
     }
 
@@ -125,11 +95,11 @@ def test_reference_owner_clock_is_sampled_after_read_without_relaxing_future(
     )
     monkeypatch.setattr(runtime_handover, "read_service_state", read)
     identity = {
-        "services": {"reference_worker": {"status": "matched", "loaded_pid": 1}}
+        "services": {"indicator_archive": {"status": "matched", "loaded_pid": 1}}
     }
     assert health._collect_reference_owner_health(None, identity)["status"] == "ok"
     # Explicit historical clocks and genuinely future heartbeats remain strict.
     assert (
         health._collect_reference_owner_health(start, identity)["error_type"]
-        == "reference_owner_proof_stale"
+        == "newow_indicator_archive_proof_stale"
     )

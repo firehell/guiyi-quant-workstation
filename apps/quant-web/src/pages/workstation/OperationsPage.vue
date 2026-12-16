@@ -179,7 +179,7 @@ const issues = computed<Issue[]>(() => {
   for (const row of componentRows(health.value).filter(row => needsAttention(row.status))) {
     if (row.key === 'live_market' && result.length && !row.diagnostic) continue
     const hash = row.key === 'after_market' ? '#maintenance' : row.key === 'weekly_audit' ? '#logs' : '#runtime'
-    const indicatorCount = row.key === 'reference_worker' ? health.value?.components.reference_worker?.indicator_archive_unavailable : undefined
+    const indicatorCount = row.key === 'indicator_archive' ? health.value?.components.indicator_archive?.indicator_archive_unavailable : undefined
     const diagnostic = indicatorCount && indicatorCount > 0 ? `${indicatorCount} 个品种与周期组合未归档` : row.diagnostic
     result.push({ id: row.key, title: row.title, detail: [healthLabel(row.status), diagnostic].filter(Boolean).join(' · '),
       to: { name: 'system', hash }, fields: [['健康快照', time(health.value?.generated_at)],

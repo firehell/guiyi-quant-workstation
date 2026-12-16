@@ -28,7 +28,6 @@ from app.runtime_deployment import (
     LaunchdBackend, _backtest_path_fingerprint, _formal_backtest_path, _quiet_backtest_port,
     assert_no_unknown_deployment, execute_handover, owner_process_matches,
 )
-from app.runtime_formal_home_activation import FormalHomeActivationHost
 from app.runtime_handover import deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
     file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
@@ -38,7 +37,7 @@ from app.runtime_workstation_forward import PAIR
 from app.version import APP_VERSION
 
 LIVE_PEERS = MARKET_RECOVERY_SERVICES - set(PAIR)
-RETIRED = {"log-rotate", "weekly-audit", "home-projection"}
+RETIRED = {"weekly-audit"}
 V2_MARKET = ("v1.16.159", "209a32b679014d511c8b182680c495fce4f4e5e0")
 V2_ROLLBACK = ("v1.16.167", "625623d9c1eb8ee759656200b4b368b549700454")
 V2_RETIREMENT_CONTRACTS = {
@@ -281,49 +280,10 @@ def parked_reference(host, item, request, *, owner_guard_held=False):
             "owner_sha256": sha256(owner[0]).hexdigest(), "control_identity": control[1], "owner_identity": owner[1]}
 
 
-def formal_home_peer(host, binding, root):
-    if not binding.enabled:
-        return None
-    formal = FormalHomeActivationHost()
-    require(formal.directory == host.directory, "WORKSTATION_HOME_PEER_DIRECTORY_DRIFT")
-    raw = formal.contents(formal.path(binding))
-    if raw is None or raw != formal.plist(binding):
-        return None
-    home_root = Path(binding.root)
-    host.verify_release(home_root, binding.tag, binding.commit)
-    require(binding.contracts == host.contracts(home_root) == host.contracts(root),
-            "WORKSTATION_HOME_PEER_CONTRACT_DRIFT")
-    require(binding.launchd_label is None and formal.contents(formal.marker(binding)) == b"enabled\n",
-            "WORKSTATION_HOME_PEER_IDENTITY_UNPROVEN")
-    pid = formal.running_owner(binding)
-    config = formal.config_proof()
-    loaded = read_launchd_service(binding.label, root=home_root)
-    require(loaded is not None, "WORKSTATION_HOME_PEER_IDENTITY_UNPROVEN")
-    fields = verify_loaded_service(loaded, root=home_root, commit=binding.commit, working_directory=home_root)
-    declared = {
-        "GUIYI_PROJECT_ROOT": binding.root, "GUIYI_RUNTIME_COMMIT": binding.commit, "GUIYI_RUNTIME_TAG": binding.tag,
-        "GUIYI_RUNTIME_GENERATION": str(binding.generation), "GUIYI_RUNTIME_ENV": str(formal.target_config),
-    }
-    require(fields.get("pid") == str(pid)
-            and launchd_arguments(loaded) == authorized_program_arguments(binding, host.home)
-            and any(all(values.get(key) == expected for key, expected in declared.items())
-                    for values in launchd_environments(loaded))
-            and config == host.settings()[1], "WORKSTATION_HOME_PEER_IDENTITY_UNPROVEN")
-    require(formal.ready(binding) and formal.running_owner(binding) == pid
-            and formal.contents(formal.path(binding)) == raw
-            and formal.contents(formal.marker(binding)) == b"enabled\n"
-            and formal.config_proof() == config, "WORKSTATION_HOME_PEER_IDENTITY_UNPROVEN")
-    return {"pid": pid, "plist": sha256(raw).hexdigest(), "config_sha256": config}
-
-
 def protected(host, registry, root, *, prepared_port=None, reference_drain=None):
     require(registry.services.keys() == MARKET_RECOVERY_SERVICES | RETIRED, "WORKSTATION_PEER_SET_DRIFT")
     legacy = RETIRED
     current_peers = {}
-    home = formal_home_peer(host, registry.services["home-projection"], root)
-    if home is not None:
-        current_peers["home-projection"] = home
-        legacy = legacy - {"home-projection"}
     retained = {name for name in legacy if os.path.lexists(registry.services[name].root)}
     old_peers = host.evidence(
         registry, root, peers_only=True, skip_names=registry.services.keys() - legacy, prepared_port=prepared_port,
@@ -462,10 +422,6 @@ def run(host, operation, root, tag, commit, *, reference_drain=None):
                     proof = parked_reference(host, item, reference_drain)
                     require({**proof, "plist": sha256(host.bytes(host.path(item))).hexdigest()}
                             == peers["running"][item.service], "WORKSTATION_PEER_DRIFT")
-                if "home-projection" in peers["running"]:
-                    item = previous.services["home-projection"]
-                    require(formal_home_peer(host, item, root) == peers["running"][item.service],
-                            "WORKSTATION_PEER_DRIFT")
 
             def commit_prepared():
                 check_candidate(backend.candidates[name])
