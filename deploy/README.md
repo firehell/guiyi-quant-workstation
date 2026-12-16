@@ -698,13 +698,20 @@ Feed 独立切换使用权威 Session 静默窗口、旧 owner 心跳、source �
 
 将预案保存到权限 0600 的文件后，沿用 `--apply-market-direct-start --plan <private-plan>`。旧服务停稳后才安装并提交新版绑定。提交前中断可在原绑定和 Redis 证据都复核通过时使用 `--cancel-uncommitted-market-direct-start` 恢复旧服务。提交结果不明先运行 `--read-market-direct-start`，按原计划读回后再决定能否恢复启动。
 
-### 同交易日的正式分钟版本交接
+### 正式分钟版本交接
 
 43 品种已启用并需同时升级应用和 Market 合同时，从精确应用发布树运行
 `--plan-market-direct-start --upgrade-formal-minute --candidate-root <absolute-release-root> --tag <application-tag> --commit <commit> --trading-day YYYY-MM-DD`。
-要求当日已注册、所有品种处于权威静默窗口、无时段尾部宽限、下一 Session 超过 660 秒。
+同交易日休息时，传入已注册的当日。要求所有品种处于权威静默窗口、无时段尾部宽限、下一 Session 超过 660 秒。
 原 43 品种订阅须与 Catalog rank1 一致，Live 游标须追到源流末尾。计划固定 Redis 实例、订阅、两个流的原件及索引、Live 游标和合约预热进度。
-两个新 tag 使用同一提交，Market 继续使用独立发布树与锁定环境。沿用上文同一 apply、read 和提交前取消入口。
+
+上一交易日已完成归档时，显式加 `--after-archive`，`--trading-day` 传入下一交易日（夜盘按 Session 归属）。
+全部品种须处于 CLOSED，上一日末场结束至少 60 秒，下一场须为目标日首场且距今超过 660 秒。
+核对上一日归档回执、清理记录、源流与完成流、Live 游标、Redis 实例及预热进度。目标日须有完整 rank1 和时段，且订阅、Bar、流与游标未建立。
+出现 `MINUTE_RELEASE_NEXT_DAY_RANK1_PENDING` 时保持原服务，等待 Feed 预备完成后重新生成计划。
+交接不预写目标日订阅，新旧 Live 和 Feed 均须读回上一日 `CLOSED_CLEANED`。若 CLOSED 所示日期非空且与已清理日不符，拒绝交接。
+已提交绑定但错过静默窗口时，禁止按原计划补启。read 只核对绑定与 Redis 身份，另查现场进程、订阅与实际消费进度。
+跨日和同日共用以下流程。两个新 tag 使用同一提交，Market 继续使用独立发布树与锁定环境。沿用上文同一 apply、read 和提交前取消入口。
 新 Feed 和 Live 必须在静默窗口内完成读回，开盘后仍可核查绑定和现场进程。归档继续按原日历自然执行。
 
 ### V2 直接首启

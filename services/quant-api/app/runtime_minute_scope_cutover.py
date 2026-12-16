@@ -68,16 +68,32 @@ def _proof(stream, day, consumers):
 def _target_empty(client, day):
     source = ObservationStream(client, kind="source")
     completed = ObservationStream(client, kind="completed")
-    require(not client.exists(RedisLiveStore._subscription_key(day), source.key(day), source.identity_key(day),
-                              source.cursor_key("live", day), completed.key(day), completed.identity_key(day)),
+    require(not client.exists(source.key(day), source.identity_key(day), source.cursor_key("live", day),
+                              completed.key(day), completed.identity_key(day))
+            and RedisLiveStore(client).cleanup_readback(day) == {"remaining_bar_keys": 0, "subscription_present": False},
             "MINUTE_RETIREMENT_TARGET_DAY_OCCUPIED")
 
 
+def _matches_archive(state, authority):
+    proof = state.get("proof", {}).get("closed_cleaned") or {}
+    retained = authority["retained_minute"]
+    return (proof.get("status") == "CLOSED_CLEANED" and proof.get("cleanup_verified") is True
+            and proof.get("trading_day") == authority["prior_day"]
+            and proof.get("source_commit") == retained["archive_commit"]
+            and proof.get("source_cursor") == retained["streams"]["source"]["tail"])
+
+
 class RetainedMinuteStartHost(MarketDirectStartHost):
-    def __init__(self, *, plan=None, same_scope=False):
+    def __init__(self, *, plan=None, same_scope=False, after_archive=False):
         super().__init__()
         self.plan = plan
         self.same_scope = same_scope
+        self.after_archive = after_archive if plan is None else plan["authority"].get("after_archive", False)
+        require(type(self.after_archive) is bool and (not self.after_archive or same_scope), _WINDOW)
+        if plan is not None and same_scope:
+            prior = date.fromisoformat(plan["authority"]["prior_day"])
+            day = date.fromisoformat(plan["day"])
+            require(prior < day if self.after_archive else prior == day, _WINDOW)
 
     def may_relabel_predecessor(self, name):
         return name in {"market-feed", "live"} or super().may_relabel_predecessor(name)
@@ -198,18 +214,9 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 "archive": receipt.identity, "archive_commit": archive_commit,
                 "products": list(products), "streams": streams}
 
-    def authority(self, settings, root, day):
-        if self.same_scope:
-            authority = self._quiet_authority(settings, root, day)
-            if self.plan is None:
-                commit, products = self._archive_owner(self.bindings())
-            else:
-                retained = self.plan["authority"]["retained_minute"]
-                commit, products = retained["archive_commit"], tuple(retained["products"])
-            proof = self._retained_scope_release(settings, day, commit, products, authority["subscriptions"])
-            preparation = verify_live_preparation_handoff(root, formal_minute=True)
-            return {**authority, "scope_change": MINUTE_SAME_SCOPE_RELEASE, "retained_minute": proof,
-                    "preparation_sha256": preparation}
+    def _preopen_authority(self, settings, root, day):
+        pending = ("MINUTE_RELEASE_NEXT_DAY_RANK1_PENDING" if self.same_scope
+                   else "MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING")
         try:
             authority = super().authority(settings, root, day)
         except MarketDataError as error:
@@ -217,19 +224,43 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 raise
             from app.runtime_cohort_errors import CohortError
 
-            raise CohortError("MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING") from None
-        with self._catalog_session(settings) as (session, _):
+            raise CohortError(pending) from None
+        with self._catalog_session(settings) as (session, canonical):
             products = load_operational_products()
-            require(catalog_day_ready(session, products, day), "MINUTE_RETIREMENT_NEXT_DAY_RANK1_PENDING")
+            require(catalog_day_ready(session, products, day), pending)
             authority["catalog_sha256"] = catalog_day_fingerprint(session, products, day)
+            if self.after_archive:
+                prior = date.fromisoformat(authority["prior_day"])
+                market = MarketDataService(MarketCatalog(session, canonical), CanonicalMonthlyStore(canonical))
+                now = self.now()
+                resolver = MarketPhaseResolver(session)
+                for product in products:
+                    # The cold-start cleanup reader must accept the registered day too.
+                    phase = resolver.resolve(product, now)
+                    require(phase.phase is MarketPhase.CLOSED and phase.trading_day in {None, prior}, _WINDOW)
+                    windows = market.session_windows(symbol=product, trading_day=prior)
+                    require(windows and max(w.end for w in windows) + timedelta(seconds=60) <= now, _WINDOW)
+                require(datetime.fromisoformat(authority["first_session"]) > now + timedelta(seconds=660), _WINDOW)
+                authority["after_archive"] = True
+        return authority
+
+    def authority(self, settings, root, day):
+        intraday = self.same_scope and not self.after_archive
+        authority = (self._quiet_authority if intraday else self._preopen_authority)(settings, root, day)
         if self.plan is None:
             commit, products = self._archive_owner(self.bindings())
         else:
             retained = self.plan["authority"]["retained_minute"]
             commit, products = retained["archive_commit"], tuple(retained["products"])
-        prior_day = date.fromisoformat(authority["prior_day"])
-        proof = self._retained(settings, prior_day, commit, products, target_day=day)
-        return {**authority, "scope_change": MINUTE_RETIREMENT, "retained_minute": proof}
+        if intraday:
+            proof = self._retained_scope_release(settings, day, commit, products, authority["subscriptions"])
+        else:
+            prior_day = date.fromisoformat(authority["prior_day"])
+            proof = self._retained(settings, prior_day, commit, products, target_day=day)
+        if self.same_scope:
+            authority["preparation_sha256"] = verify_live_preparation_handoff(root, formal_minute=True)
+        return {**authority, "scope_change": MINUTE_SAME_SCOPE_RELEASE if self.same_scope else MINUTE_RETIREMENT,
+                "retained_minute": proof}
 
     def target_instance(self, settings, authority):
         return authority["retained_minute"]["instance"]
@@ -237,7 +268,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
     def _check_retained(self, plan, settings):
         authority = plan["authority"]
         retained = authority["retained_minute"]
-        if self.same_scope:
+        if self.same_scope and not self.after_archive:
             require(retained == self._retained_scope_release(settings, date.fromisoformat(plan["day"]),
                     retained["archive_commit"], tuple(retained["products"]), authority["subscriptions"]), _JOURNAL)
             return
@@ -267,14 +298,28 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                     for env in launchd_environments(output)
                 ), _OWNER)
         phases = plan["authority"]["phases"] if self.same_scope else None
-        self._prove_feed_closed(old.services["market-feed"], settings, products, phases=phases)
+        self._prove_feed_closed(old.services["market-feed"], settings, products, phases=phases,
+                                archive=plan["authority"] if self.after_archive else None)
+        if self.after_archive:
+            live = old.services["live"]
+            deadline = min(self.deadline, monotonic() + 10)
+            while monotonic() < deadline:
+                state = read_service_state("live", runtime_dir=self.directory) or {}
+                if (state.get("generation") == live.generation and state.get("phase") == "active"
+                        and state.get("ready") is True and owner_process_matches(state, live)
+                        and 0 <= (self.now() - datetime.fromisoformat(state["at"])).total_seconds() <= 30
+                        and _matches_archive(state, plan["authority"])):
+                    break
+                sleep(0.2)
+            else:
+                require(False, "MINUTE_RELEASE_PREDECESSOR_LIVE_UNPROVEN")
         new = registry(plan["new"])
         if self.same_scope:
             self._check_admission_restore_window(old, plan)
         self._prove_staged_warmup(new.services["api"], settings,
                                   plan["authority"]["retained_minute"]["binding"], direct=True)
 
-    def _prove_feed_closed(self, feed, settings, previous, *, phases=None):
+    def _prove_feed_closed(self, feed, settings, previous, *, phases=None, archive=None):
         now = self.now()
         if phases is None:
             phases = {product: {"phase": "CLOSED"} for product in previous}
@@ -288,6 +333,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             while monotonic() < deadline:
                 state = read_service_state("market-feed", runtime_dir=self.directory) or {}
                 if (state.get("generation") == feed.generation and owner_process_matches(state, feed)
+                        and (archive is None or _matches_archive(state, archive))
                         and self._feed_closed_healthy(feed, state, window, redis=client)):
                     return
                 sleep(0.2)
@@ -393,7 +439,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         return "bound"
 
     def _await_direct(self, plan, settings, args, *, feed):
-        if self.same_scope:
+        if self.same_scope and not self.after_archive:
             deadline = min(self.deadline, monotonic() + 90)
             binding = registry(plan["new"]).services["market-feed"]
             while monotonic() < deadline:
@@ -429,7 +475,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                     if name in {"live", "market-feed"}:
                         cleaned = state.get("proof", {}).get("closed_cleaned") or {}
                         if (cleaned.get("status") != "CLOSED_CLEANED" or
-                                cleaned.get("trading_day") != window["registered_trading_day"]):
+                                cleaned.get("trading_day") != window["registered_trading_day"] or
+                                self.after_archive and not _matches_archive(state, window)):
                             ready = False
                             break
                     if name == "live":
@@ -444,6 +491,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                         ready = False
                         break
                 if ready:
+                    if self.after_archive:
+                        require(self.now() < datetime.fromisoformat(window["first_session"]), _WINDOW)
                     if feed:
                         self._check_retained(plan, settings)
                     return True
