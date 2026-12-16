@@ -42,6 +42,7 @@ from app.runtime_identity import (
 from app.runtime_market_direct_start import MarketDirectStartHost
 from app.runtime_workstation_schema import verify_installed_schema
 
+REQUIRED_SERVICES = MARKET_RECOVERY_SERVICES | {"weekly-audit"}
 PAIR = ("api", "web")
 EXTERNAL = (
     "com.guiyi.quant-subing-paper",
@@ -88,7 +89,7 @@ class WorkstationHost(MarketDirectStartHost):
 
     def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None,
                  retained_names=frozenset()):
-        require((MARKET_RECOVERY_SERVICES | {"weekly-audit"}) <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
+        require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
         if peers_only:
