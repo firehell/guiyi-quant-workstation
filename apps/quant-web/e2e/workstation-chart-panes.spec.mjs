@@ -1,5 +1,36 @@
 import { expect, test } from '@playwright/test'
-import { mockMarketDetail } from './market-detail.helpers.mjs'
+import { mockMarketDetail, navigateClient } from './market-detail.helpers.mjs'
+
+test('Newow, HTDY and Free paint the same dark price canvas across view and period changes', async ({ page }) => {
+  await mockMarketDetail(page)
+  const workspace = page.locator('.market-detail-page__workspace')
+  async function expectDarkChart(view) {
+    await expect(workspace).toHaveAttribute('data-active-view', view)
+    const canvas = workspace.locator('.tv-lightweight-charts canvas').first()
+    await expect(canvas).toBeVisible()
+    // Check the painted price pane, since an opaque canvas can hide a dark wrapper.
+    await expect.poll(() => canvas.evaluate(element => {
+      const { data } = element.getContext('2d').getImageData(0, 0, 64, 64)
+      let dark = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 16 && data[i + 1] === 23 && data[i + 2] === 32 && data[i + 3] === 255) dark++
+      }
+      return dark / (64 * 64)
+    })).toBeGreaterThan(0.5)
+  }
+
+  await page.goto('/market/chart?view=newow&newow_source=after-market&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await expectDarkChart('newow')
+  await page.getByRole('button', { name: '震荡', exact: true }).click()
+  await expect(page).toHaveURL(/strategy=oscillation/)
+  await expectDarkChart('newow')
+  await page.getByRole('tab', { name: '火天大有' }).click()
+  await expectDarkChart('htdy')
+  await page.getByRole('tab', { name: '自由看盘' }).click()
+  await expectDarkChart('free')
+  await navigateClient(page, '/market/chart?view=htdy&symbol=rb&series_kind=actual_dominant&frequency=60m')
+  await expectDarkChart('htdy')
+})
 
 test('saved chart keeps one price canvas through pane selection, order, resizing and strategy changes', async ({page}) => {
   const errors = []

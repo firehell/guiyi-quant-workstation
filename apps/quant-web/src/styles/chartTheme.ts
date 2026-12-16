@@ -1,3 +1,5 @@
+export const MARKET_CROSSHAIR_LABEL_BACKGROUND = '#1F2937'
+
 /** Lightweight Charts / ECharts 共用的 K 线配色主题 */
 export interface ChartTheme {
   background: string

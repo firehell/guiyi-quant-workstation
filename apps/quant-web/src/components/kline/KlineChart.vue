@@ -55,7 +55,7 @@ import type {
 } from '@/types/market'
 import { marketStudyLayerStatus, type ChartStudyId, type EmaIndicatorId, type FreeChartStudy, type MarketChartStudyDisplay, type MarketChartStudyIssue, type MarketChartStudyPoint } from '@/utils/marketChartStudies'
 import { HTDY_WEB_OBSERVATION_METADATA } from '@/utils/mainIndicators'
-import { resolveChartTheme } from '@/styles/chartTheme'
+import { MARKET_CROSSHAIR_LABEL_BACKGROUND, resolveChartTheme } from '@/styles/chartTheme'
 import {
   formatChartAxisTimeInShanghai,
   formatChartTimeInShanghai,
@@ -429,11 +429,11 @@ onMounted(async () => {
     crosshair: {
       mode: props.chartProfile === 'free' ? CrosshairMode.Normal : CrosshairMode.Magnet,
       vertLine: {
-        labelBackgroundColor: '#1F2937',
+        labelBackgroundColor: MARKET_CROSSHAIR_LABEL_BACKGROUND,
         labelVisible: props.chartProfile !== 'free',
       },
       horzLine: {
-        labelBackgroundColor: '#1F2937',
+        labelBackgroundColor: MARKET_CROSSHAIR_LABEL_BACKGROUND,
         labelVisible: true,
       },
     },
