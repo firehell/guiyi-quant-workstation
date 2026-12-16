@@ -1,6 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from threading import Barrier, Event
 import asyncio
 
@@ -26,12 +25,12 @@ def client(monkeypatch, tmp_path):
 
 def test_active_directory_uses_existing_public_entrypoints(client):
     result = client.get(PREFIX).json()
-    assert result["version"] == "0.1.9"
+    assert result["version"] == "0.1.10"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_portfolio_16", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
+        "htdy_60m", "subing_v5", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 6 + ["RESEARCH"] * 3
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 5 + ["RESEARCH"] * 4
     assert client.get(f"{PREFIX}/not-active").status_code == 404
     assert client.post(f"{PREFIX}/newow_trend").status_code == 405
 
@@ -46,12 +45,6 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
     assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
     assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
-    paper = client.get(f"{PREFIX}/subing_portfolio_16").json()
-    assert len(paper["policy"]["products"]) == 15
-    assert "pr" not in paper["policy"]["products"]
-    assert paper["policy"]["version"] == "subing_portfolio_one_lot_v3"
-    assert paper["policy"]["initial_cash"] == "1000000"
-    assert paper["policy"]["max_lots"] == 1
     assert client.get(f"{PREFIX}/htdy_60m/evidence?product=jm&frequency=60m").status_code == 422
     assert client.get(f"{PREFIX}/newow_trend/bindings?product=jm").status_code == 422
     for product in ("bz", "pb", "pf", "pl", "pr", "px", "sn", "ss", "rs"):
@@ -116,42 +109,60 @@ def test_cancelled_client_does_not_admit_duplicate_source_work():
     asyncio.run(exercise())
 
 
-def test_paper_stale_heartbeat_preserves_one_run_and_journal(monkeypatch):
-    ts = datetime.now(UTC) - timedelta(minutes=1)
-    monkeypatch.setattr(subing, "read_status", lambda **_: dict(
-        status="STALE_OR_STOPPED", worker_status="RUNNING", worker_at=ts, run_id="shared-run",
-        sequence=250, observed_at=ts.isoformat(), auto_order=False,
-    ))
-    value = subing.runtime()
-    assert value["status"] == "STALE"
-    assert value["domain_status"] == "STALE_OR_STOPPED"
-    assert value["heartbeat_status"] == "RUNNING"
-    assert value["source_as_of"] == ts
-    assert value["run_id"] == "shared-run"
-    assert value["sequence"] == 250
-    assert value["authorization"]["auto_order"] is False
+def test_v5_is_the_only_subing_definition_and_has_no_account_binding(client):
+    rows = [item for item in client.get(PREFIX).json()["items"] if item["domain"] == "subing"]
+    assert [(r["strategy_id"], r["name"], r["lifecycle"]) for r in rows] == [("subing_v5", "苏冰 V5", "RESEARCH")]
+    for suffix in ("", "/bindings", "/runtime", "/evidence", "/research-records"):
+        assert client.get(f"{PREFIX}/subing_portfolio_16{suffix}").status_code == 404
+    root = f"{PREFIX}/subing_v5"
+    detail = client.get(root).json()
+    assert detail["allowed_uses"] == ["historical_research"] and "policy" not in detail
+    assert detail["capability"] == {"15m": None}
+    assert detail["backtest"] == dict(primary_slippage_ticks=1, stress_slippage_ticks=2, per_side=True,
+                                       initial_capital="1000000", commission="dated", execution_frequency="1m",
+                                       shared_capital=False)
+    for resource in ("runtime", "bindings"):
+        facts = client.get(f"{root}/{resource}").json()
+        assert facts["status"] == "RESEARCH_ONLY" and "run_id" not in facts
+    assert client.get(f"{root}/runtime").json()["authorization"] == {"auto_order": False}
+    assert client.get(f"{root}/evidence?product=jm&frequency=15m").status_code == 422
 
 
 def test_retired_reference_trade_link_is_no_longer_dispatched(client):
     assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 404
 
 
-def test_paper_performance_uses_committed_daily_marks_and_exact_product_pnl():
-    account = {"daily": {
-        "2026-11-26": {"day_start": "1000000.00", "equity": "1010000.00"},
-        "2026-11-27": {"day_start": "1010000.00", "equity": "999900.00"},
-    }}
-    products = [{"product": "jm", "accounts": [
-        {"contract": "JM2701", "summary": {"net_pnl": "-100.00"}},
-    ]}]
-    data = subing.performance(account, products)
-    assert data["net_pnl"] == "-100.00"
-    assert Decimal(data["max_drawdown_pct"]) == Decimal("1")
-    assert data["contributions"] == [{"product": "jm", "net_pnl": "-100.00"}]
-    rejected = subing.performance({**account, "valuation_unproven": ["JM2701"]}, products)
-    assert rejected["status"] == "UNAVAILABLE"
-    assert rejected["contributions"][0]["net_pnl"] is None
-    assert "max_drawdown_pct" not in rejected
+def test_v5_archive_preserves_original_window_cost_and_run_identity(client, tmp_path, monkeypatch):
+    import csv
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3] / "docs/research"
+    with (root / "subing-v5-universe.csv").open(encoding="utf-8-sig") as source:
+        pins = {r["product"]: [r["tick1"], r["tick2"]] for r in csv.DictReader(source) if r["status"] == "COMPLETE"}
+    for product, ids in json.loads((root / "subing-v5-revision.json").read_bytes()).items():
+        pins[product] = [ids["1"], ids["2"]]
+    url = f"{PREFIX}/subing_v5/evidence"
+    data = client.get(url).json()
+    assert data["status"] == "HISTORICAL_RESULT" and data["decision_policy"] == "subing15_V5"
+    assert len(data["items"]) == len({r["product"] for r in data["items"]}) == 43
+    completed = [r for r in data["items"] if r["status"] == "COMPLETE"]
+    assert len(completed) == len(pins) == 21
+    for r in completed:
+        assert (r["start"], r["end"]) == (("2025-01-08", "2026-04-08") if r["product"] == "ps"
+                                          else ("2023-01-03", "2024-03-29"))
+        assert [r[k]["slippage_ticks"] for k in ("primary", "stress")] == [1, 2]
+        assert [r[k]["run_id"] for k in ("primary", "stress")] == pins[r["product"]]
+    assert all("primary" not in r and "stress" not in r for r in data["items"] if r["status"] != "COMPLETE")
+    assert completed[0]["product"] == "lh" and completed[-1]["product"] == "ps"
+    jm, = (r for r in completed if r["product"] == "jm")
+    assert (jm["primary"]["net_pnl"], jm["primary"]["max_drawdown_pct"]) == ("36261.31", "2.37")
+    path = tmp_path / "changed.json"
+    monkeypatch.setattr(subing, "ARCHIVE", path)
+    assert client.get(url).json()["diagnostic"] == "V5_ARCHIVE_UNAVAILABLE"
+    path.write_text("{}")
+    rejected = client.get(url).json()
+    assert rejected["diagnostic"] == "V5_ARCHIVE_CHANGED" and "items" not in rejected
 
 
 def test_research_records_keep_candidate_decisions_and_shadow_identity(client, tmp_path, monkeypatch):

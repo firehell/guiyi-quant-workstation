@@ -530,6 +530,13 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
     items = client.get("/api/v1/backtests/eligibility").json()["items"]
     from app.services.strategy_center.catalog import CATALOG
     assert {item["strategy_id"] for item in items} == set(CATALOG)
+    v5, = (item for item in items if item["strategy_id"] == "subing_v5")
+    assert v5["reason"] == "SUBING_V5_RESEARCH_ONLY"
+    assert set(v5["links"].values()) == {"/strategies/subing_v5?tab=detail&section=performance"}
+    assert "subing_portfolio_16" not in CATALOG
+    request = dict(strategy_id="subing_v5", product="jm", signal_frequency="15m", start="2023-01-03", end="2024-03-29")
+    check = client.post("/api/v1/backtests/preflight", json=request).json()
+    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == v5["reason"]
     assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
             if x["strategy_id"] == "bd_dual_tranche"] == [
                 ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),

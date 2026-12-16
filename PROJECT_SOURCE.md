@@ -30,7 +30,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 展示七个策略身份。牛哇、火天大有及苏冰共六个目录身份为 `ACTIVE`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示 15 品种共享 Paper 组合能力及历史回放登记，16 品种原账本按原身份保留。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 展示九个策略身份。牛哇与火天大有共五个目录身份为 `ACTIVE`。苏冰仅保留原版 V5，和两项路遥策略一样登记为 `RESEARCH`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰 V5 按窗口展示回测中心独立品种账户及 Run 编号，每边 1 跳为主，2 跳仅用于压力测试。共享 Paper 与模拟记录保留原归属。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -142,4 +142,4 @@ RQData -> staging + hard validation -> Canonical Parquet
 
 账户走势可选近7天、近30天或完整留存历史；近期窗口按北京时间自然日筛选。默认聚焦波动，仅收起末尾连续相同的留存值，保留实际时间轴、最后变化与最新留存时点；可切换完整时间查看不变尾段。不更改账户事实，不跨缺失净收益或跨日净收益边界拼接曲线。
 
-苏冰新范围为 15 品种共享资金 Paper 组合。旧独立 JM、14 品种和 16 品种账本与研究结果按原身份留存。Paper 与 SimNow 使用独立账户，现役 Paper 的 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。
+既有苏冰 15 品种共享资金 Paper 组合独立于策略中心的 V5 研究。旧独立 JM、14 品种和 16 品种账本与研究结果按原身份留存。Paper 与 SimNow 使用独立账户，现役 Paper 的 `auto_order=false`。运行、费用和恢复合同见 [苏冰共享模型](docs/SUBING_DEVELOPMENT_MODEL.md)。

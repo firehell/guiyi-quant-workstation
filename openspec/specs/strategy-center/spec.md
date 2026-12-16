@@ -2,19 +2,19 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for the retained strategies and the BD historical research strategy. Strategy Center references domain-owned identity, configuration, runtime and evidence in HTDY/SimNow, SuBing Portfolio and BD. Retired Newow keys retain identity for independent saved research.
+Provide a read-only strategy directory and workspace for the retained strategies and the BD historical research strategy. Strategy Center references domain-owned identity, configuration, runtime and evidence in HTDY/SimNow, SuBing V5 and BD. Retired Newow keys retain identity for independent saved research.
 
 ## Requirements
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The active directory SHALL expose the HTDY 60m domain strategy, the SuBing 15-product Paper Portfolio capability, and the BD dual-tranche research strategy. The four retired Newow Reference keys SHALL retain their original identities for independent research history and backtest records. The Strategy Center SHALL report their Reference runtime and evidence as retired without looking up legacy Reference streams.
+The active directory SHALL expose the HTDY 60m domain strategy, the SuBing V5 historical research identity, and the BD dual-tranche research strategy. The four retired Newow Reference keys SHALL retain their original identities for independent research history and backtest records. The Strategy Center SHALL report their Reference runtime and evidence as retired without looking up legacy Reference streams.
 Existing 16-product Paper runs SHALL retain their original ledger and scope identities. Scope handover SHALL require readback of the predecessor obligations and SHALL NOT silently remove positions or enable a successor account.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes htdy_60m, subing_portfolio_16, and bd_dual_tranche
+- **THEN** it exposes htdy_60m, subing_v5, and bd_dual_tranche
 - **AND** it reports lifecycle `ACTIVE` for the two domain-owned bindings and `RESEARCH` for bd_dual_tranche
 - **AND** it identifies each strategy's domain and type
 
@@ -90,7 +90,7 @@ The Strategy Center SHALL distinguish catalog registration, supported capability
 
 ### Requirement: Strategy Center adapters preserve domain ownership
 
-The Strategy Center SHALL use one read adapter per retained domain: Newow, HTDY/SimNow, and SuBing Portfolio. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
+The Strategy Center SHALL use one read adapter per retained domain: Newow, HTDY/SimNow, and SuBing V5. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
 
 #### Scenario: A strategy detail page is opened
 
@@ -141,21 +141,21 @@ HTDY SHALL retain the original 60m formula and retrospective observation classif
 - **THEN** it labels them as retrospective observation
 - **AND** it does not classify them as causal backtest or formal trading signals
 
-### Requirement: SuBing remains one shared 15-product Portfolio
+### Requirement: SuBing V5 is the sole SuBing research entry
 
-SuBing SHALL remain a single Portfolio strategy with one shared capital/risk state and its existing PortfolioJournal authority. Its active `subing_portfolio_one_lot_v3` policy uses the 15-member scope `shared_fifteen_products_v2`. Each continuous execution lifecycle SHALL have one portfolio-level Run and shared capital ledger. Historical replay SHALL retain the member list and policy of its registered result.
+The directory SHALL expose only `subing_v5` with lifecycle `RESEARCH`. This entry SHALL retain the original bidirectional 15m decision policy with confirmed 30m and 60m context. Only shorts require a strictly earlier blue Newow 60m trend on the same physical contract. There is no waiting period. The entry SHALL have no Paper, SimNow or live authorization.
 
-#### Scenario: The SuBing portfolio is displayed
+#### Scenario: The user compares historical runs
 
-- **WHEN** the Strategy Center reads SuBing
-- **THEN** it presents one shared Portfolio and its product members
-- **AND** it references one portfolio-level Run and Journal
+- **WHEN** the user opens strategy performance
+- **THEN** the page groups independent accounts by trading window and defaults to one tick per side
+- **AND** two ticks per side are an optional stress comparison with separate Run identities
+- **AND** incomplete products have diagnostics and no return
 
-#### Scenario: A SuBing product has incomplete input
+#### Scenario: The pinned archive is unavailable or changed
 
-- **WHEN** one product is blocked by missing completed input or execution facts
-- **THEN** its product-level diagnostic is preserved
-- **AND** the Strategy Center does not silently reset the Portfolio or fabricate an empty position
+- **WHEN** the projection cannot validate the Backtest Center research export
+- **THEN** results are unavailable and the directory remains readable
 
 ### Requirement: Alert and research domains remain outside the active strategy catalog
 
@@ -216,12 +216,6 @@ The Strategy Center MUST NOT introduce a global strategy worker pool or central 
 - **WHEN** independent product signal calculations are prepared concurrently
 - **THEN** account-level risk arbitration, command journal commits, order updates, and recovery retain their recorded source identity in the historical evidence
 
-#### Scenario: SuBing receives same-time product events
-
-- **WHEN** completed observations for multiple SuBing products share a decision timestamp
-- **THEN** the existing Portfolio contract determines event ordering, exit priority, fixed product order, and shared-capital allocation
-- **AND** no parallel account transactions can race for the same portfolio capital
-
 ### Requirement: Shared features use the existing Compute Registry identity
 
 When multiple consumers request the same registered generic feature, reuse SHALL be governed by the existing Compute Registry and complete FeatureIdentity, including physical contract, segment, frequency, source revision, formula version, parameters, and as-of identity. Strategy Center MUST NOT create a second indicator cache or assume that similarly named features are interchangeable.
@@ -250,13 +244,13 @@ The Strategy Center SHALL use bounded read fan-out, per-domain deadlines, and ex
 
 ### Requirement: The strategy workspace presents strategies by their owning domain
 
-The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy, the single SuBing shared Portfolio, and the BD research strategy. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
+The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy, SuBing V5, and the BD research strategy. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
 
 #### Scenario: The strategy directory is opened
 
 - **WHEN** a user opens the Strategy Center
 - **THEN** the page groups Newow, HTDY, SuBing, and BD separately
-- **AND** it shows the seven strategy identities without retired strategies or unrelated indicators
+- **AND** it shows the nine strategy identities without retired strategies or unrelated indicators
 
 #### Scenario: A Newow strategy detail is opened
 
@@ -273,8 +267,8 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 #### Scenario: The SuBing detail is opened
 
 - **WHEN** the user opens SuBing
-- **THEN** the page presents one 15-product shared Portfolio, shared capital/risk state, Run/Journal references, and product-level diagnostics
-- **AND** it does not display 16 independent strategy accounts
+- **THEN** the page presents the frozen V5 rules, execution assumptions and source Run references
+- **AND** it does not read shared account balances, bindings, or fills
 
 ### Requirement: Strategy workspace reads are source-labeled and do not mutate configuration
 
@@ -334,4 +328,4 @@ Retired strategies SHALL be excluded from the current active catalog and new def
 
 - **WHEN** a user opens an old standalone JM, 14-product or 16-product SuBing record
 - **THEN** it is labeled retired/historical with its original identity
-- **AND** the current 15-product Portfolio keeps its own policy and Run identity
+- **AND** shared records keep their original policy and Run identities outside the V5 entry
