@@ -39,7 +39,7 @@ from app.runtime_deployment import (
 
 IDENTITY_NAMES = {
     "live": "live_market",
-    "reference-worker": "reference_worker",
+    "reference-worker": "indicator_archive",
     "after-market": "after_market",
     "late-provider-recovery": "late_provider_recovery",
     "weekly-audit": "weekly_audit",
@@ -467,7 +467,6 @@ class CohortHost(FaultRecoveryHost):
             "live": "market-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
             "weekly-audit": "weekly-audit-enabled",
-            "home-projection": "home-projection-enabled",
         }
         for service, name in marker_names.items():
             if service not in old.services or not old.services[service].enabled:

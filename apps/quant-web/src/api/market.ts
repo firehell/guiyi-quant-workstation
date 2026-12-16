@@ -14,7 +14,6 @@ import type {
   ProductResearchResponse,
   SeriesKind,
 } from '@/types/market'
-import { normalizeMarketHomeOverviewResponse } from '@/utils/marketHomeTypes'
 import { normalizeMarketBarsPageResponse } from './marketWire.ts'
 import { isRetiredProduct } from '../utils/retiredProducts.ts'
 
@@ -53,7 +52,6 @@ export function normalizeMarketProductDirectory(value: unknown): MarketProductDi
 }
 export const getMarketProductDirectory = createConditionalHomeRead('/market/product-directory', normalizeMarketProductDirectory)
 
-export const getMarketHomeOverview = createConditionalHomeRead('/market/research/home-overview', normalizeMarketHomeOverviewResponse)
 
 export function getProductResearch(params: { symbol: string; seriesKind: SeriesKind; contract?: string; includeHourly?: boolean }, signal?: AbortSignal) {
   return request.get<never, ProductResearchResponse>('/market/research/product', {

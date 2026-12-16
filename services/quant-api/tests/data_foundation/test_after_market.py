@@ -542,7 +542,6 @@ def test_production_builder_always_composes_waiting_after_market_guard(tmp_path,
 
     monkeypatch.delenv("GUIYI_LIVE_RECOVERY_ENABLED", raising=False)
     monkeypatch.setattr(module, "after_market_recovery_guard", guard)
-    monkeypatch.setattr(module, "_market_home_projection_refresh_enabled", lambda: False)
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: object())
     manager = SimpleNamespace(provider=SimpleNamespace(client=object()),
                               catalog=SimpleNamespace(canonical_root=tmp_path))
@@ -564,7 +563,6 @@ def test_production_builder_defers_provider_client_until_run(tmp_path, monkeypat
         def client(self):
             raise AssertionError("provider client must remain lazy")
 
-    monkeypatch.setattr(module, "_market_home_projection_refresh_enabled", lambda: False)
     monkeypatch.setattr(redis_connections, "get_redis_connection", lambda: object())
     manager = SimpleNamespace(provider=Provider(), catalog=SimpleNamespace(canonical_root=tmp_path))
     module.build_after_market_updater(manager)
@@ -2243,24 +2241,6 @@ def test_unknown_commit_remains_primary_when_manager_evidence_is_invalid(tmp_pat
     assert status["last_run"]["historical_publications"] == [_capacity_publication()]
     assert "PUBLICATION_EVIDENCE_INVALID" in caplog.text
     assert live.cleaned == []
-
-
-@pytest.mark.parametrize('fail_projection', [False, True])
-def test_home_strategy_projection_runs_only_after_cleanup_and_cannot_retry_maintenance(tmp_path, fail_projection):
-    updater, manager, _, sleeps, live_store = _updater(tmp_path, trading_day=date(2026, 8, 10), readiness=[True], results=[_result('passed')])
-    calls = []
-    def project():
-        assert live_store.cleaned == [date(2026, 8, 10)]
-        assert _status(updater.status_path)['last_run']['status'] == 'passed'
-        calls.append('projection')
-        if fail_projection:
-            raise RuntimeError('private error')
-    updater.home_strategy_projection_refresh = project
-    assert updater.run().status == 'passed'
-    assert calls == ['projection']
-    assert len(manager.calls) == 1
-    assert sleeps == []
-
 
 
 def test_candidate_archive_rejects_unverified_scope_before_live_cleanup(tmp_path):

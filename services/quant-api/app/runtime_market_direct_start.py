@@ -55,7 +55,7 @@ _MARKERS = {
     "reference-worker": "reference-worker-enabled",
     "weekly-audit": "weekly-audit-enabled",
 }
-_RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection"}
+_RUNTIME_SERVICES = REQUIRED_SERVICES | {"home-projection", "log-rotate"}
 _KIND = "market_direct_start_v1"
 _ACTIVE_SESSION = "active_session"
 INDEX_ADMISSION = "ic-im-admission"
@@ -719,7 +719,7 @@ class MarketDirectStartHost(MarketCohortHost):
                 self.verify_calendar(old.services[name])
 
     def restored_service_order(self, old):
-        return tuple(name for name in ("api", "web", "live", "reference-worker", "home-projection",
+        return tuple(name for name in ("api", "web", "live", "reference-worker",
                                        "market-feed", *CALENDARS) if name in old.services)
 
     def start_restored_service(self, binding, plan):

@@ -2615,7 +2615,6 @@ class ForwardRecoveryHost(CohortHost):
             "market-runtime-enabled",
             "reference-worker-enabled",
             "weekly-audit-enabled",
-            "home-projection-enabled",
         }
 
         def local_keys(reg):
@@ -2641,7 +2640,6 @@ class ForwardRecoveryHost(CohortHost):
             "live": "market-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
             "weekly-audit": "weekly-audit-enabled",
-            "home-projection": "home-projection-enabled",
         }
         for service, name in markers.items():
             if service not in new.services:

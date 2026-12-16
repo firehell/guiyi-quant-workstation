@@ -79,7 +79,9 @@ def test_rendered_active_topology_has_no_retired_launcher(tmp_path):
     _run(repo, home, fake_bin, "--render-only")
     rendered = repo / ".run/launchd"
     assert not (rendered / "com.guiyi.quant-alert.plist").exists()
-    for service in ("api", "reference-worker"):
+    for retired in ("reference-worker", "log-rotate", "home-projection"):
+        assert not (rendered / f"com.guiyi.quant-{retired}.plist").exists()
+    for service in ("api", "web"):
         values = plistlib.loads((rendered / f"com.guiyi.quant-{service}.plist").read_bytes())
         assert "GUIYI_ALERT_NOTIFICATION_CONFIG_PATH" not in values["EnvironmentVariables"]
     result = _run(repo, home, fake_bin, "--confirm-alert-runtime", check=False)
@@ -92,7 +94,6 @@ def _copy_fixture(destination: Path) -> Path:
         "deploy/launchd",
         "scripts/ops/macos/install-local-services.sh",
         "scripts/ops/macos/run-local-service.sh",
-        "scripts/ops/macos/rotate-local-service-logs.sh",
     ):
         source = REPO_ROOT / relative
         target = destination / relative

@@ -18,7 +18,6 @@ import time
 
 from app.reference_trading.recovery_campaign import digest
 from app.runtime_bindings import (
-    MARKET_RECOVERY_SERVICES,
     ServiceBinding,
     authorized_program_arguments,
     contract_fingerprints,
@@ -28,6 +27,7 @@ from app.runtime_bindings import (
 from app.runtime_bootstrap import parse_disabled_states
 from app.runtime_cohort import require
 from app.runtime_cohort_errors import CohortError
+from app.runtime_contracts import REQUIRED_SERVICES
 from app.runtime_deployment import assert_no_unknown_deployment, owner_process_matches
 from app.runtime_handover import _read, _write, deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
@@ -42,7 +42,6 @@ from app.runtime_identity import (
 from app.runtime_market_direct_start import MarketDirectStartHost
 from app.runtime_workstation_schema import verify_installed_schema
 
-REQUIRED_SERVICES = MARKET_RECOVERY_SERVICES | {"weekly-audit"}
 PAIR = ("api", "web")
 EXTERNAL = (
     "com.guiyi.quant-subing-paper",

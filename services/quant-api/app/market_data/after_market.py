@@ -38,10 +38,6 @@ from app.market_data.storage import StorageError
 
 
 _LOGGER = logging.getLogger(__name__)
-_MARKET_HOME_PROJECTION_ACTIVATION_MARKER = (
-    PROJECT_ROOT / ".run" / "market-home-projection-enabled"
-)
-_MARKET_HOME_PROJECTION_ACTIVATION_MARKER_MAX_BYTES = 32
 _PUBLIC_ERROR_CODES = frozenset(
     {
         "MAINTENANCE_LOCKED",
@@ -155,8 +151,6 @@ class AfterMarketUpdater:
         now: Callable[[], datetime],
         rqdata_factory: Callable[[], RQDataClient] | None = None,
         market_home_projection_invalidate: Callable[[], None] | None = None,
-        market_home_projection_refresh: Callable[[], object] | None = None,
-        home_strategy_projection_refresh: Callable[[], object] | None = None,
         recovery_guard_factory: Callable[[], AbstractContextManager] | None = None,
         consumer_guard_factory: Callable[[], AbstractContextManager] | None = None,
         consumer_audit: Callable[[tuple[str, ...], date], Mapping[str, object]] | None = None,
@@ -188,8 +182,6 @@ class AfterMarketUpdater:
         self.sleep = sleep
         self.now = now
         self.market_home_projection_invalidate = market_home_projection_invalidate
-        self.market_home_projection_refresh = market_home_projection_refresh
-        self.home_strategy_projection_refresh = home_strategy_projection_refresh
         self.recovery_guard_factory = recovery_guard_factory or nullcontext
         self.consumer_guard_factory = consumer_guard_factory or self.recovery_guard_factory
         self.consumer_audit = consumer_audit
@@ -454,12 +446,8 @@ class AfterMarketUpdater:
                 # Projection is a performance-only derived read model. Refresh only
                 # after Canonical publication, canonical_updated, reconciliation and
                 # Live cleanup have all completed successfully.
-                self._refresh_market_home_projection()
                 result = AfterMarketResult("passed", trading_day, attempt, None)
                 self._write_status(result, started_at, products)
-                # Persist maintenance success before the heavier derived build.
-                # A projection failure/interruption cannot rewrite source success.
-                self._refresh_home_strategy_projection()
                 return result
             if attempt == 1 and error_code in {
                 "NEXT_TRADING_SESSION_NOT_READY",
@@ -911,28 +899,6 @@ class AfterMarketUpdater:
         if self.market_home_projection_invalidate is not None:
             self.market_home_projection_invalidate()
 
-    def _refresh_market_home_projection(self) -> None:
-        if self.market_home_projection_refresh is None:
-            return
-        self._stage("projection")
-        try:
-            self.market_home_projection_refresh()
-        except Exception as exc:  # noqa: BLE001 - performance projection is isolated
-            _diagnostic_warning(
-                "market_home_projection_refresh_failed exception_type=%s",
-                type(exc).__name__,
-                exception_type=type(exc).__name__,
-            )
-
-    def _refresh_home_strategy_projection(self) -> None:
-        if self.home_strategy_projection_refresh is None:
-            return
-        try:
-            self.home_strategy_projection_refresh()
-        except Exception as exc:  # noqa: BLE001 - derived display failure is isolated
-            _diagnostic_warning('home_strategy_projection_refresh_failed exception_type=%s',
-                                type(exc).__name__, exception_type=type(exc).__name__)
-
     def _write_status(
         self,
         result: AfterMarketResult,
@@ -1168,10 +1134,6 @@ def build_after_market_updater(
         market_home_projection_path(manager.catalog.canonical_root)
     )
 
-    def refresh_home_strategy_projection():
-        from app.market_data.newow.home_recovery import request_home_refresh
-        return request_home_refresh()
-
     from app.services.newow_reference_mode import (
         market_foundation_isolated,
     )
@@ -1268,8 +1230,6 @@ def build_after_market_updater(
         sleep=time.sleep,
         now=lambda: datetime.now(SHANGHAI),
         market_home_projection_invalidate=projection_store.invalidate,
-        market_home_projection_refresh=None,
-        home_strategy_projection_refresh=None if formal_minute else refresh_home_strategy_projection,
         recovery_guard_factory=lambda: after_market_recovery_guard(wait=True),
         consumer_guard_factory=lambda: after_market_recovery_guard(wait=False),
         consumer_audit=None if formal_minute else audit_newow_consumers,
@@ -1337,58 +1297,6 @@ def _read_newow_consumer_revisions(
                 session, tuple(CANDIDATE_WEEKLY_PRODUCTS), day, ("1d", "1w"),
             ),
         }
-
-
-def _market_home_projection_refresh_enabled() -> bool:
-    nofollow = getattr(os, "O_NOFOLLOW", None)
-    nonblock = getattr(os, "O_NONBLOCK", None)
-    if nofollow is None or nonblock is None:
-        return False
-    parent_descriptor: int | None = None
-    descriptor: int | None = None
-    try:
-        parent_descriptor = os.open(
-            _MARKET_HOME_PROJECTION_ACTIVATION_MARKER.parent,
-            os.O_RDONLY | os.O_DIRECTORY | nofollow,
-        )
-        descriptor = os.open(
-            _MARKET_HOME_PROJECTION_ACTIVATION_MARKER.name,
-            os.O_RDONLY | nofollow | nonblock,
-            dir_fd=parent_descriptor,
-        )
-        metadata = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(metadata.st_mode)
-            or metadata.st_size > _MARKET_HOME_PROJECTION_ACTIVATION_MARKER_MAX_BYTES
-        ):
-            return False
-        return (
-            os.read(
-                descriptor,
-                _MARKET_HOME_PROJECTION_ACTIVATION_MARKER_MAX_BYTES + 1,
-            )
-            == b"enabled\n"
-        )
-    except OSError:
-        return False
-    finally:
-        if descriptor is not None:
-            os.close(descriptor)
-        if parent_descriptor is not None:
-            os.close(parent_descriptor)
-
-
-def _refresh_market_home_projection_with_lease(
-    manager: HistoricalDataManager,
-    refresh: Callable[[], object],
-) -> object | None:
-    lease = manager.catalog.acquire_maintenance_lock()
-    if lease is None:
-        return None
-    try:
-        return refresh()
-    finally:
-        lease.release()
 
 
 def _load_status(path: Path) -> dict[str, Any]:

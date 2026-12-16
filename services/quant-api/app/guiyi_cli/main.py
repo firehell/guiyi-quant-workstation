@@ -1,8 +1,7 @@
 """归一量化统一 CLI 入口（``uv run guiyi``）。
 
 子域：``data``（历史数据 audit/update/refresh）与 ``runtime``（健康、前台
-Live）及
-``home``（首页派生投影构建）。
+Live）。
 默认 JSON 输出至 stdout；参数错误与异常经 output 模块脱敏后写 stderr。
 """
 
@@ -11,7 +10,6 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from datetime import date
 from pathlib import Path
 import sys
 from typing import Any, TextIO
@@ -51,8 +49,6 @@ LiveServiceFactory = Callable[[Any], Any]
 SessionAnchorRepairFactory = Callable[[Any], SessionAnchorRepairService]
 
 def _execution_is_readonly(args: argparse.Namespace) -> bool:
-    if args.domain == "home":
-        return False
     if args.domain == "runtime":
         if args.runtime_command == "status":
             return True
@@ -80,11 +76,6 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_commands = runtime.add_subparsers(dest="runtime_command", required=True)
     runtime_commands.add_parser("status")
     runtime_commands.add_parser("live")
-    home = domains.add_parser('home', allow_abbrev=False)
-    home_commands = home.add_subparsers(dest='home_command', required=True)
-    projection = home_commands.add_parser('build', allow_abbrev=False)
-    projection.add_argument('--products', help='Comma separated operational products; default all')
-    projection.add_argument('--output', help='Explicit derived projection file for isolated preview')
     return parser
 
 
@@ -119,14 +110,7 @@ def main(
         return 2
 
     try:
-        if args.domain == 'home':
-            from app.market_data.newow.home_recovery import run_home_build
-            result = run_home_build(output_path=args.output, products=args.products.split(',') if args.products else None)
-            counts = {state: sum(item['projection_status'] == state for item in result['items']) for state in ('ready', 'stale', 'failed', 'missing', 'updating')}
-            selected = set(args.products.split(',')) if args.products else {item['product'] for item in result['items']}
-            selected_ready = sum(item['projection_status'] == 'ready' for item in result['items'] if item['product'] in selected)
-            payload = {'command': 'home.build', 'status': 'passed' if selected_ready == len(selected) and result['overview_status'] == 'ready' else 'partial', 'overview_status': result['overview_status'], 'counts': counts, 'selected_count': len(selected), 'readonly': result.get('build_request', {}).get('readonly', False)}
-        elif args.domain == "data":
+        if args.domain == "data":
             if args.data_command == "update-plus-bundle":
                 from app.backtest_center.plus_bundle_daily import run_daily_bundle
 

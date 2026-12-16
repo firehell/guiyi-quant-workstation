@@ -838,7 +838,7 @@ HTDY 再读取 32 Bar 上下文；其测试适配器把历史夹具包装成完�
 
 ## Unified Reference Trading P9 工程准备
 
-Reference worker 安装器的 `--confirm-reference-worker` 仅在精确受控 Runtime 批次中使用；
+牛哇指标归档仅由正式分钟服务托管。测试应确认旧的独立安装入口在写入前被拒绝。
 本地工程验证只运行临时 HOME、假 launchctl 和只读 manifest 测试，不加载真实服务。
 
 ```bash
@@ -1680,7 +1680,7 @@ GUIYI_PREVIEW_AS_OF=2026-09-03T08:00:00Z pnpm -C apps/quant-web dev:candidate
 
 API 固定只绑定 `127.0.0.1:8010`，Web 固定 `127.0.0.1:5174`，端口占用直接失败。
 启动后核对 `/api/preview/identity` 与横幅的 SHA/cutoff；改变代码后须停止候选进程并重新核对启动。
-K线 `before` 是排他上界，牛哇保留既有 `as_of` completed 语义；首页投影/主力元数据与正式
+K线 `before` 是排他上界，牛哇保留既有 `as_of` completed 语义；主力元数据与正式
 Runtime health/当前事件不伪装成同一历史快照，各自保留响应时间戳。页面身份不匹配时不加载业务查询。
 代理只允许显式列出的只读业务 GET（包括 Newow capability 与 SuBing 历史 reference）及两项正式状态 GET，其他请求返回
 `PREVIEW_ROUTE_FORBIDDEN`，无 Live subscription。
@@ -2021,28 +2021,14 @@ V2追加 `tests/unit/new_subing_v2` 与 `services/quant-api/tests/research/test_
 核对V1已索引结果的输入和执行事实哈希；同一逐prefix指标准备复用于两本金、三成本和七个独立账户窗口。
 10万元为主账户，100万元是单独诊断，不合并本金/收益。新attempt只写任务结果，不下载provider或改Canonical。
 
-## 首页持久预计算投影
+## 首页与牛哇指标归档
 
 ```sh
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=.:services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q -p no:cacheprovider services/quant-api/tests/newow/test_home_projection.py services/quant-api/tests/newow/test_home_projection_versions.py services/quant-api/tests/newow/test_home_cards.py services/quant-api/tests/data_foundation/test_after_market.py
-node --test apps/quant-web/tests/newowHomeProjection.test.ts apps/quant-web/tests/newowHomeList.test.ts apps/quant-web/tests/marketHomePersistence.test.ts
-pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/market-home.spec.mjs e2e/newow-home-cards.spec.mjs e2e/market-home-cache.spec.mjs
+PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_market_home_api.py services/quant-api/tests/test_develop_preview.py services/quant-api/tests/reference_trading/test_worker_entry.py services/quant-api/tests/test_runtime_health.py
+pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/workstation-shell.spec.mjs -g '归档|archive'
 ```
 
-真实构建仅执行显式 `guiyi home build --output <开发派生文件>`，默认operational全集，可指定
-`--products a,ag`。只读现有源，写派生文件，不下载/修复。开发API使用同一
-`GUIYI_HOME_PROJECTION_PATH`，与正式默认 `.derived/newow-home.json` 隔离。
-性能分开测量首次读取、批量读取 P95、浏览器生产首屏与板块切换。真实验收读回当时的 51 品种。
-
-真实生产构建浏览器性能验收（先构建并在5185启动本轮生产预览）：
-
-```sh
-HOME_PROJECTION_REAL=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:5185 pnpm --dir apps/quant-web exec playwright test -c playwright.config.mjs e2e/home-projection-readonly.spec.mjs
-```
-
-该测试使用现役品种目录、空浏览器存储及二次 reload，分别记录首屏、浏览器缓存恢复、本地板块切换、
-API请求时间与JS错误；不把API耗时当作首屏。截图/JSON保存在Playwright测试结果目录。
-
+确认首页不请求旧投影，系统状态显示牛哇指标归档，缺少有效归档证据时保持待核验或降级。
 
 ## 已结束夜盘修复与 HTDY 输入准入
 
@@ -2363,17 +2349,6 @@ GUIYI_SUBING_MODEL_PG_TEST=1 PYTHONPATH=.:services/quant-api:services/quant-api/
 
 
 2026-11-05 RS/UR恢复使用独立 `htdy_conflict_recovery_20261105_v1`，仅冻结两路旧revision、capture、checkpoint和activation generation（RS1、UR2），OPEN集合必须为空。复用既有权威MDS来源、完整原件/Inbox及历史retirement证明、真实停驻锁、两路同事务与单次attempt；旧历史不重算，从未来FLAT继续。正常HTDY窗口比较、公式和schema均不变。定向验证 `test_htdy_two_conflict_scope.py`，并回归既有来源、retirement、PostgreSQL和CLI测试。
-
-## 首页摘要恢复（仅隔离输出，不启用 Runtime）
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -B -m pytest -q -p no:cacheprovider services/quant-api/tests/newow/test_home_projection.py services/quant-api/tests/newow/test_home_projection_versions.py services/quant-api/tests/newow/test_home_recovery.py services/quant-api/tests/newow/test_home_recovery_state.py services/quant-api/tests/newow/test_home_recovery_budget_boundaries.py services/quant-api/tests/newow/test_home_recovery_process.py services/quant-api/tests/newow/test_home_recovery_ownership.py services/quant-api/tests/newow/test_product_snapshot_cache.py
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/python -B -m pytest -q -p no:cacheprovider services/quant-api/tests/test_runtime_optional_service.py services/quant-api/tests/test_runtime_home_projection.py tests/engineering/test_home_projection_launchd.py
-```
-
-真实输入构建只选择 Canonical 外独立 JSON 目标；默认正式CLI不创建独立写入者。
-故障注入与真实业务结果分开记录；HTTP成功、worker活性、恢复状态和策略预热不能互相替代。
-
 
 ## 苏冰一手与固定预算研究
 

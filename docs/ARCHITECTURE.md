@@ -105,11 +105,9 @@ flowchart LR
 - `au-calendar-correction` 只组合已捕获来源文件、共享 Session 规范化与 Catalog 事务；默认只读规划，显式 apply 仅更正一个已确认 Calendar 字段并独立读回。不依赖维护执行器、provider、Canonical writer 或 Runtime；固定身份与失败边界见 `DATA_CENTER.md`。
 - `ReferenceTradeProjector` 是无网络、无 DB、无 Redis 的纯 Decimal 投影，只按同策略、周期、物理合约、区段及版本精确配对主动作。它输出 OPEN/CLOSED/ROLLOVER_INTERRUPTED、明确统计窗口和乐观摘要，不创建或代表 Position、Order、Account、Execution、Fill、AlertEvent、PnL 或 Ledger。
 - Newow 解释层显式携带各输入周期 `bar_end`、请求 `as_of`、规则身份和证据状态；解释与 Hint 不得反向改变主动作。照妖镜重绘图层、五窗口页面比较器及其样本末理论平仓与 ReferenceTrade authority 隔离。
-- `MarketHomeOverviewService` 保持generic completed D1/W1唯一计算入口；Newow摘要和普通参考收益复用现有resolver/service。`HomeRecovery` 是正式 `.derived/newow-home.json` 唯一发布执行入口；默认关闭的 `home-projection` 受监督任务在明确启用后自动对账，盘后不再同步回放摘要。正式CLI只读回该所有者结果，显式开发输出在Canonical外通过同执行模块隔离构建。
-- 首页概览及 `/market/newow/home-projection` 只读同一持久资产与轻量源版本；缺失不现场计算。全部板块、排序、趋势/震荡切换和展开在浏览器本地完成，completed 1m报价独立更新。
-- 持久投影使用`home_source_identity_v2`：保守历史和候选缺失范围的Catalog行修订、完成目标、规范化周发布选择及配置/公式身份；未来无关元数据不影响已确认历史，历史修订不漏检。工作锁/有界原子journal、子进程120秒硬截止、父存活握手及源前后核对保护发布，失败保留完整lastgood；缓存图遍历也受字节/节点/时间边界约束。派生失败不改行情维护结论，不创建源修复或通知。恢复预算和只读delivery元数据见`market-home-overview` canonical。
+- 首页按需读取品种目录、行情、扫描与研究结果。页面访问不触发历史策略计算、后台恢复或投影写入。
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
-- 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
+- 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority。
 - `/market` 读取行情概览、运行健康与独立 completed 1m 报价。首页只使用一个固定 operational Scope 的批量 WebSocket。
 - 分钟报价 overlay 使用现有 Live/Calendar/Session/MainContractMap 与 MDS 读取能力，先订阅后快照，按交易日/物理合约身份重建并处理同日 availability 恢复；同合约昨收涨跌幅由后端 Decimal 计算。它不覆写 completed D1/W1 overview，不让 Redis 成为历史行情 authority，休市、断线和历史收盘分别保留来源与可用状态。
 - `active_products.txt` 定义研究品种，`operational_products.txt` 定义 Market Runtime 范围。数据和策略入口共用退役名单。
@@ -129,9 +127,8 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。HTDY 图表保留独立指标，苏冰 Paper 成交保留独立事实来源。
-显式 activation、reconciliation、worker entry 和恢复入口具有独立用途；HTTP 路由存在不证明生产
-bootstrap 或 worker 已启用。当前生产状态与未完成验收见 `STATUS.md`。
+牛哇指标归档复用现役 `reference-worker` 服务身份，仅处理正式分钟盘后凭证。四副图归档与历史参考交易独立。
+旧前向策略计算和自动刷新已退役。历史证据、HTDY 图表指标和苏冰账户事实保持独立。
 
 Reference 的事务来源与恢复 receipt 校验由 `transaction_guards` 提供，仍在 repository 原事务和锁内执行；
 checkpoint/watermark 使用纯工具。Newow reader/service 由 `newow.composition` 组装，

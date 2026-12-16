@@ -122,25 +122,8 @@ PYTHONPATH=services/quant-api:packages/quant-core services/quant-api/.venv/bin/p
 在同一 checkout 的 `apps/quant-web` 运行 `npm run dev:develop`，页面为 `http://localhost:5175/market`，未单独指定的联调服务沿用 develop 通用代理。正式5173/8000不随此命令切换。
 开发预览顶部显示环境身份。运行总览和系统状态的导航、直达链接均进入本机 5173 正式页面，系统状态保留 `#runtime`、`#quality`、`#versions` 锚点。
 
-首页控盘复用确认 Bar 的现有控盘指标；日线收益展示现有 ordinary 页面参考收益及参考交易数，零手续费与滑点，不是牛哇私有最佳周期准确率或账户收益。目标／吸筹空间以确认收盘价计算；日周综合信号与日线参考价格分别表达。缺失或身份不匹配的数据继续显示待确认。
-
-
-使用其他 API 启动器时，首页策略联调先显式执行 `guiyi home build --output <开发派生文件>`，
-并设置 `GUIYI_HOME_PROJECTION_PATH` 指向该文件。首页GET只读投影，不自动计算。
-正式默认投影与开发文件分离；不要为预览启用盘后任务或切换正式Runtime。
-
-开发预览入口使用既有严格读取器加载 `~/Library/Application Support/GuiyiQuant/project.env` 的
-DB、Canonical 和 Redis 依赖，不输出或修改配置；按正式启动器规则补齐 Redis URL 认证。
-`python -m app.develop_preview api` 启动 HTTP 后，通过 API lifespan 管理的单个恢复线程持续调用统一 `HomeRecovery`，每轮后等待60秒。只更新 `.run/develop-newow-home.json`，身份未变的周期不会重算；已有单次构建持锁时只等待，不抢占或重置任务。退出时请求停止并等待原生子进程回收。
-开发恢复状态可只读查询 `/api/v1/develop/home-recovery`；初始化或非锁忙异常使用固定错误码并停止，不能把进程存活当恢复健康。
-同前缀的 `python -m app.develop_preview build` 也可单独更新该文件。只写本地开发派生文件，
-不下载行情、不覆盖共享正式资产，不启用后台任务；构建未成功的周期保留真实失败状态，GET 不自动构建。
-工作状态与开发资产同根隔离；只读子进程有120秒/周期硬截止，仍验证来源和完整代次。
-正式默认摘要仅由明确启用的受监督 `home-projection` 发布；从 develop 调用默认 `guiyi home build`
-不创建正式写入者。开发 `--output` 必须是 Canonical 之外的 JSON 目标，不能覆盖无法识别的文件。
-自动恢复合同见 `market-home-overview` OpenSpec，后续正式启用入口见 `deploy/README.md`。
-首页日周图标旁的“历史”及展开原因说明发布有效性；正常已完成日周线不会因分钟报价变化而重算。
-参考收益显示累计页面收益与笔数；距离始终按日线参考收盘价计算，正常卡片在悬停说明中提供基准及日周各自截至时间；历史／失败状态保留可见原因。
+开发 API 使用只读私有设置加载 DB、Canonical 和 Redis 依赖。首页使用品种目录、行情与研究结果。
+预览不再构建首页投影，也不启动恢复线程。正式运行状态在工作站核对。
 
 ### HTDY 60m 冻结历史参考联调
 

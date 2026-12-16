@@ -223,7 +223,7 @@ def test_runtime_consumers_share_exact_service_contract():
     assert runtime_bindings.ALL is runtime_bindings.SERVICES
     assert runtime_bindings.SERVICES == frozenset({
         'api', 'web', 'live', 'market-feed', 'reference-worker',
-        'after-market', 'weekly-audit', 'late-provider-recovery', 'log-rotate', 'home-projection',
+        'after-market', 'weekly-audit', 'late-provider-recovery',
     })
 
 
@@ -243,10 +243,10 @@ def test_workstation_plan_reuses_proven_port_generation_and_preserves_peer_contr
     monkeypatch.setattr(runtime, "_tracked", lambda root: {
         "services/quant-api/app/api/workstation.py": "new" if root == candidate else "old",
     })
-    peers = REQUIRED_SERVICES | {"home-projection"}
+    peers = REQUIRED_SERVICES
     services = {
         name: runtime.ServiceBinding(name, str(old), "v1.0.0", "a" * 40,
-                                     17 if name == "weekly-audit" else 5, name != "home-projection", contracts)
+                                     17 if name == "weekly-audit" else 5, True, contracts)
         for name in peers
     }
 
@@ -261,8 +261,7 @@ def test_workstation_plan_reuses_proven_port_generation_and_preserves_peer_contr
     assert first["completed_ports"] == []
     assert first["candidate_bindings"]["api"]["generation"] == first["candidate_bindings"]["web"]["generation"] == 18
     assert first["previous_bindings"]["weekly-audit"]["enabled"] is True
-    assert first["previous_bindings"]["log-rotate"]["enabled"] is True
-    assert first["previous_bindings"]["home-projection"]["enabled"] is False
+    assert {"log-rotate", "home-projection"}.isdisjoint(first["previous_bindings"])
     for broken in (
         {**services, "web": replace(services["web"], enabled=False)},
         {name: binding for name, binding in services.items() if name != "web"},

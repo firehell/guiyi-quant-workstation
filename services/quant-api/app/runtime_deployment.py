@@ -267,10 +267,6 @@ def warmup_service(service):
                 raise DeploymentError('CANDIDATE_SCOPE_EMPTY')
             return {'products': len(products), 'progress': progress,
                     'proven_closed_idle': closed_idle, 'natural_bar_verified': False}
-    if service == 'home-projection':
-        # Candidate readiness is import/contract validation only; never publish.
-        from app.market_data.newow.home_recovery import run_home_recovery_forever
-        return {'runner_available': callable(run_home_recovery_forever)}
     if service == 'api':
         from app.main import app
         return {'routes': len(app.routes)}
@@ -630,7 +626,7 @@ class LaunchdBackend:
                 from app.services.deployment_identity import deployment_identity_health
                 identity = deployment_identity_health(root=Path(candidate.root), commit=candidate.commit)
                 rows = identity.get('services', {})
-                mapping = {'live': 'live_market', 'reference-worker': 'reference_worker', 'market-feed': 'market-feed'}
+                mapping = {'live': 'live_market', 'reference-worker': 'indicator_archive', 'market-feed': 'market-feed'}
                 if (rows.get(mapping.get(service, service), {}).get('status') == 'matched'
                         and owner_process_matches(state, candidate)
                         and progress_reached(observation_progress(service), self.boundaries[service],
@@ -730,7 +726,7 @@ def apply_plan(payload):
     results = {service: 'already_switched' for service in fresh['completed_ports']}
     # Preflight all services before changing any owner, including unimplemented job transitions.
     affected = [s for s in payload['affected_services']
-                if registry.services[s].enabled or s in {'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'}]
+                if registry.services[s].enabled or s in {'after-market', 'late-provider-recovery', 'weekly-audit'}]
     from app.runtime_scheduled import SCHEDULED
     if set(affected) - (CONTINUOUS | SCHEDULED):
         raise DeploymentError('SERVICE_HANDOVER_UNSUPPORTED')
@@ -750,7 +746,7 @@ def apply_plan(payload):
     from app.services.deployment_identity import deployment_identity_health
     authority = registry.services.get('api') or next(iter(registry.services.values()))
     identity_rows = deployment_identity_health(root=Path(authority.root), commit=authority.commit).get('services', {})
-    names = {'live': 'live_market', 'reference-worker': 'reference_worker', 'after-market': 'after_market',
+    names = {'live': 'live_market', 'reference-worker': 'indicator_archive', 'after-market': 'after_market',
              'late-provider-recovery': 'late_provider_recovery', 'weekly-audit': 'weekly_audit'}
     if any(registry.services[s].enabled and identity_rows.get(names.get(s, s), {}).get('status') != 'matched'
            for s in (*affected, *fresh['completed_ports'])):
@@ -798,12 +794,6 @@ def main(argv=None):
     candidate.add_argument('generation', type=int)
     port = sub.add_parser('port-service')
     port.add_argument('service', choices=['api', 'web'])
-    optional = sub.add_parser('plan-optional-service')
-    optional.add_argument('--service', choices=['home-projection'], required=True)
-    optional.add_argument('--enable', action='store_true')
-    for mode in ('apply-optional-service-plan', 'rollback-optional-service-plan'):
-        optional_apply = sub.add_parser(mode)
-        optional_apply.add_argument('--plan', type=Path, required=True)
     sub.add_parser('status')
     args = parser.parse_args(argv)
     try:
@@ -814,20 +804,6 @@ def main(argv=None):
                 raise DeploymentError('TOPOLOGY_BOOTSTRAP_REQUIRED')
             result = build_release_plan(registry, candidate_root=args.candidate_root, tag=args.tag,
                                        commit=args.commit, registry_sha256=bindings_sha256())
-        elif args.mode == 'plan-optional-service':
-            from app.runtime_optional_service import OptionalServiceHost, plan_optional_service
-            assert_no_unknown_deployment()
-            result = plan_optional_service(OptionalServiceHost(), service=args.service, enable=args.enable)
-        elif args.mode in {'apply-optional-service-plan', 'rollback-optional-service-plan'}:
-            from app.runtime_optional_service import OptionalServiceHost, apply_optional_service, rollback_optional_service
-            from app.runtime_bindings import _read as read_plan
-            with deployment_lock():
-                assert_no_unknown_deployment(allow_optional=True)
-                raw = read_plan(args.plan)
-                if raw is None:
-                    raise DeploymentError('OPTIONAL_SERVICE_PLAN_MISSING')
-                operation = apply_optional_service if args.mode == 'apply-optional-service-plan' else rollback_optional_service
-                result = operation(OptionalServiceHost(), json.loads(raw))
         elif args.mode == 'status':
             registry = read_bindings()
             if registry is None or 'api' not in registry.services:

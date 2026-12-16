@@ -17,7 +17,7 @@ import sys
 from app.runtime_identity import safe_directory
 
 _INDEPENDENT_LAUNCHD_STREAMS = frozenset({
-    "market-feed", "live", "after-market", "late-provider-recovery", "weekly-audit", "log-rotate",
+    "market-feed", "live", "after-market", "late-provider-recovery", "weekly-audit",
 })
 
 
@@ -206,7 +206,6 @@ def runtime_diagnostic_handler(path: Path) -> logging.Handler:
 def install_runtime_diagnostics(service: str) -> logging.Handler:
     filename = {"market-feed": "market-feed.log", "live": "live-market.log",
                 "after-market": "after-market.log", "reference-worker": "reference-worker.log",
-                "home-projection": "home-projection.log",
                 "late-provider-recovery": "late-provider-recovery.log", "weekly-audit": "weekly-audit.log",
                 "weekly-audit-scheduled": "weekly-audit.log"}[service]
     root = Path(os.environ.get("GUIYI_LOG_DIR", str(Path.home() / "Library/Logs/GuiyiQuant")))

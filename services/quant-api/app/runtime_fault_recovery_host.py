@@ -213,7 +213,6 @@ class FaultRecoveryHost:
                 "after-market-history.json",
                 "market-runtime-enabled",
                 "reference-worker-enabled",
-                "home-projection-enabled",
                 "weekly-audit-enabled",
             ):
                 path = root / ".run" / name
@@ -742,7 +741,6 @@ class FaultRecoveryHost:
         markers = {
             "live": "market-runtime-enabled",
             "reference-worker": "reference-worker-enabled",
-            "home-projection": "home-projection-enabled",
             "weekly-audit": "weekly-audit-enabled",
         }
         if new.service in markers:

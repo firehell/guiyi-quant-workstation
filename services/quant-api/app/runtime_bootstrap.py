@@ -22,9 +22,9 @@ from app.runtime_bindings import (BindingRegistry, RETIRED_ALERT_SERVICE, Servic
     read_bindings, verify_release, write_bindings, authorized_program_arguments)
 from app.runtime_handover import _write, runtime_directory
 
-_CONTINUOUS = ('api', 'web', 'live', 'reference-worker', 'home-projection')
+_CONTINUOUS = ('api', 'web', 'live', 'reference-worker')
 _MARKERS = {'live': 'market-runtime-enabled',
-            'reference-worker': 'reference-worker-enabled', 'weekly-audit': 'weekly-audit-enabled', 'home-projection': 'home-projection-enabled'}
+            'reference-worker': 'reference-worker-enabled', 'weekly-audit': 'weekly-audit-enabled'}
 _SCHEMA = '20261009_0051'
 _RETIRED_ALERT_LABEL = f'com.guiyi.quant-{RETIRED_ALERT_SERVICE}'
 
@@ -190,9 +190,6 @@ class BootstrapBackend:
             from app.runtime_identity import file_snapshot as _snapshot
             content, _stamp = _snapshot(path)
             payload = plistlib.loads(content)
-            if service == 'log-rotate':
-                result[service] = self._legacy_log_rotate(path, payload, content, disabled)
-                continue
             env = payload.get('EnvironmentVariables', {})
             root = Path(env.get('GUIYI_PROJECT_ROOT', payload.get('WorkingDirectory', '')))
             if payload.get('Label') != label or not root.is_absolute() or root != root.resolve(strict=True):
@@ -236,91 +233,6 @@ class BootstrapBackend:
                 status = root / '.run/after-market-status.json'
                 result[service]['status_sha256'] = hashlib.sha256(_bytes(status)).hexdigest() if status.exists() else None
         return result
-
-    def _legacy_log_rotate(self, path, payload, content, disabled):
-        """The old standalone script has no release identity; freeze its actual bytes."""
-        from app.runtime_identity import launchd_arguments as _arguments, file_snapshot as _snapshot
-        from app.runtime_identity import read_launchd_service as _read_launchd_service
-        try:
-            home = Path.home()
-            directory = home / 'Library/Application Support/GuiyiQuant'
-            script = directory / 'rotate-local-service-logs.sh'
-            label = 'com.guiyi.quant-log-rotate'
-            candidate_root = self.candidate_root
-            template = (candidate_root / 'deploy/launchd/com.guiyi.quant-log-rotate.plist.template').read_text()
-            expected = plistlib.loads(template.replace('__HOME__', str(home))
-                .replace('__RUNTIME_DIR__', str(directory))
-                .replace('__LOG_DIR__', str(home / 'Library/Logs/GuiyiQuant')).encode())
-            if 'Disabled' in payload:
-                if type(payload['Disabled']) is not bool:
-                    raise ValueError
-                expected['Disabled'] = payload['Disabled']
-            script_content, _script_stamp = _snapshot(script)
-            # The original unversioned rotator only knew the diagnostics directory.
-            legacy_digest = '28b074ffaa2fafb492138dcfe971ddb5fe1d2a807c417749ae481ae3bf47f07c'
-            if hashlib.sha256(script_content).hexdigest() == legacy_digest:
-                legacy_log = str(home / 'Library/Logs/GuiyiQuant/log-rotate.log')
-                expected.update(StandardOutPath=legacy_log, StandardErrorPath=legacy_log)
-            elif script_content != (candidate_root / 'scripts/ops/macos/rotate-local-service-logs.sh').read_bytes():
-                raise ValueError
-            if payload != expected or path != home / 'Library/LaunchAgents' / f'{label}.plist':
-                raise ValueError
-            enabled = not payload.get('Disabled', False) and not parse_disabled_states(disabled).get(label, False)
-            output = _read_launchd_service(label, root=home)
-            if enabled and output is None:
-                raise ValueError
-            if output is not None:
-                # Parse direct service fields only; an event descriptor cannot prove idle.
-                scopes, fields, environment = [], {}, {}
-                environment_seen = False
-                for raw in output.splitlines():
-                    line = raw.strip()
-                    if line.endswith((' = {', ' => {')):
-                        name, operator, _ = line.rsplit(' ', 2)
-                        if not scopes and (operator != '=' or name != f'gui/{os.getuid()}/{label}'):
-                            raise ValueError
-                        if len(scopes) == 1 and name == 'environment':
-                            if environment_seen or operator != '=':
-                                raise ValueError
-                            environment_seen = True
-                        scopes.append((name, operator))
-                    elif line == '}':
-                        if not scopes:
-                            raise ValueError
-                        scopes.pop()
-                    elif len(scopes) == 1:
-                        match = re.fullmatch(r'(state|pid|working directory|program|stdout path|stderr path) = (.*)', line)
-                        if match:
-                            if match[1] in fields:
-                                raise ValueError
-                            fields[match[1]] = match[2]
-                    elif len(scopes) == 2 and scopes[-1] == ('environment', '='):
-                        match = re.fullmatch(r'([^\s]+) => (.*)', line)
-                        if not match or match[1] in environment:
-                            raise ValueError
-                        environment[match[1]] = match[2]
-                expected_environment = dict(payload['EnvironmentVariables'])
-                if environment.get('XPC_SERVICE_NAME') == label:
-                    expected_environment['XPC_SERVICE_NAME'] = label
-                # These are launchd bookkeeping keys, not a release identity.
-                if 'OSLogRateLimit' in environment and re.fullmatch(r'[0-9]{1,10}', environment['OSLogRateLimit']):
-                    expected_environment['OSLogRateLimit'] = environment['OSLogRateLimit']
-                if (scopes or fields.get('state') != 'not running' or 'pid' in fields
-                        or fields.get('working directory') != str(home)
-                        or fields.get('program') != '/bin/bash'
-                        or fields.get('stdout path') != payload['StandardOutPath']
-                        or fields.get('stderr path') != payload['StandardErrorPath']
-                        or _arguments(output) != tuple(payload['ProgramArguments'])
-                        or environment != expected_environment):
-                    raise ValueError
-            if _snapshot(path)[0] != content or _snapshot(script)[0] != script_content:
-                raise ValueError
-            return {'identity_kind': 'legacy_unversioned_log_rotate', 'label': label,
-                    'enabled': bool(enabled), 'loaded_pid': None,
-                    'script_path': str(script), 'script_sha256': hashlib.sha256(script_content).hexdigest(),
-                    'plist_sha256': hashlib.sha256(content).hexdigest()}
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            raise BootstrapError('BOOTSTRAP_LOG_ROTATE_IDENTITY_UNPROVEN') from None
 
     def schema_revision(self):
         from app.db.session import engine
@@ -398,7 +310,7 @@ class BootstrapBackend:
             if lease is None:
                 raise BootstrapError('BOOTSTRAP_CATALOG_WRITER_BUSY')
             stack.callback(lease.release)
-            for service in ('after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'):
+            for service in ('after-market', 'late-provider-recovery', 'weekly-audit'):
                 old = plan['installed'].get(service)
                 if old and self._pid(old['label']) is not None:
                     raise BootstrapError('BOOTSTRAP_SCHEDULED_WRITER_BUSY')
@@ -520,12 +432,10 @@ class BootstrapBackend:
             if service in ('live', 'reference-worker'):
                 if getattr(self, '_writer_guards_held', False) is not True:
                     raise BootstrapError('BOOTSTRAP_WRITER_GUARDS_REQUIRED')
-            original = None
-            if service != 'log-rotate':
-                original = self._legacy_loaded_identity(service, old)
-                frozen_pid = old.get('loaded_pid')
-                if (None if frozen_pid is None else int(frozen_pid)) != original:
-                    raise BootstrapError('BOOTSTRAP_LEGACY_PID_DRIFT')
+            original = self._legacy_loaded_identity(service, old)
+            frozen_pid = old.get('loaded_pid')
+            if (None if frozen_pid is None else int(frozen_pid)) != original:
+                raise BootstrapError('BOOTSTRAP_LEGACY_PID_DRIFT')
             self._launchctl('disable', target)
             if service in ('api', 'web'):
                 self._launchctl('bootout', target, allow_missing=True)
@@ -533,23 +443,6 @@ class BootstrapBackend:
                 if self._pid(label) is not None:
                     raise BootstrapError('BOOTSTRAP_LEGACY_DRAIN_UNPROVEN')
                 continue
-            if service == 'log-rotate':
-                if self._pid(label) is not None:
-                    raise BootstrapError('BOOTSTRAP_LOG_ROTATE_BUSY')
-                from app.runtime_identity import file_snapshot as _snapshot
-                try:
-                    path = Path.home() / 'Library/LaunchAgents' / f'{label}.plist'
-                    content = _snapshot(path)[0]
-                    frozen = self._legacy_log_rotate(path, plistlib.loads(content), content,
-                        b'disabled services = {\n"' + label.encode() + b'" => disabled\n}')
-                    if any(frozen[key] != old[key] for key in ('script_path', 'script_sha256', 'plist_sha256')):
-                        raise ValueError
-                except (OSError, ValueError, TypeError, KeyError):
-                    raise BootstrapError('BOOTSTRAP_LOG_ROTATE_DRIFT') from None
-                if self._pid(label) is not None:
-                    raise BootstrapError('BOOTSTRAP_LOG_ROTATE_BUSY')
-                self._launchctl('bootout', target, allow_missing=True)
-                continue  # Log rotation must never enter the generic SIGTERM path.
             if service in scheduled:
                 if original is not None:
                     raise BootstrapError('BOOTSTRAP_SCHEDULED_WRITER_BUSY')
@@ -689,8 +582,8 @@ class BootstrapBackend:
 
     def start(self, plan):
         self._assert_rest_still_open()
-        ordered = ('api', 'web', 'live', 'reference-worker', 'home-projection', 'market-feed',
-                   'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate')
+        ordered = ('api', 'web', 'live', 'reference-worker', 'market-feed',
+                   'after-market', 'late-provider-recovery', 'weekly-audit')
         for service in ordered:
             raw = plan['bindings'].get(service)
             if raw and raw['enabled']:
@@ -731,7 +624,7 @@ class BootstrapBackend:
                     from app.services.deployment_identity import deployment_identity_health
                     identity = deployment_identity_health(root=Path(plan['candidate_root']), commit=plan['commit'])
                     rows = identity.get('services', {})
-                    mapping = {'live': 'live_market', 'reference-worker': 'reference_worker', 'market-feed': 'market-feed'}
+                    mapping = {'live': 'live_market', 'reference-worker': 'indicator_archive', 'market-feed': 'market-feed'}
                     return all(rows.get(mapping.get(service, service), {}).get('status') == 'matched' for service in expected)
                 finally:
                     redis.close()
@@ -754,7 +647,7 @@ class BootstrapBackend:
                 except Exception:
                     failed.append(service)
         # Prevent subsequent scheduled writes; never kill an unknown running job.
-        for service in ('after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'):
+        for service in ('after-market', 'late-provider-recovery', 'weekly-audit'):
             binding = expected.services.get(service)
             if binding is not None and binding.enabled:
                 try:
@@ -812,13 +705,6 @@ class BootstrapBackend:
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PLIST_DRIFT')
             payload = plistlib.loads(content)
             is_disabled = disabled.get(label, False) or payload.get('Disabled', False)
-            if service == 'log-rotate':
-                current = self._legacy_log_rotate(path, payload, content,
-                    self._launchctl('print-disabled', f'gui/{os.getuid()}').stdout)
-                if current['enabled'] != old['enabled']:
-                    raise BootstrapError('BOOTSTRAP_RECOVERY_UNSUPPORTED_CHANGE')
-                observed[service] = current
-                continue
             root = Path(old['root'])
             env = payload.get('EnvironmentVariables', {})
             if (env.get('GUIYI_PROJECT_ROOT') != str(root) or env.get('GUIYI_RUNTIME_COMMIT') != old['commit']
@@ -973,7 +859,7 @@ class BootstrapBackend:
             if hashlib.sha256(content).hexdigest() != old['plist_sha256']:
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PLIST_DRIFT')
             payload = plistlib.loads(content)
-            if service != 'log-rotate' and (
+            if (
                     bool(disabled.get(old['label'], False) or payload.get('Disabled', False)) != old['disabled']
                     or (str(pid) if (pid := self._pid(old['label'])) is not None else None) != old['loaded_pid']):
                 raise BootstrapError('BOOTSTRAP_RECOVERY_PID_OR_ENABLE_DRIFT')

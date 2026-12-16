@@ -81,12 +81,6 @@ def test_committed_archive_drives_only_changed_scopes(
 
     publish(old, 100)
     publish(other, 200)
-    reference_receipts = []
-    monkeypatch.setattr(
-        "app.market_data.newow.market_reference_after_close.run_receipt",
-        lambda sandbox, receipt, **_: reference_receipts.append(receipt.identity),
-    )
-
     with Session(engine) as publisher_session, CanonicalPublicationCompute(
         engine, root, (old, other), now=lambda: clock[0],
     ) as compute:
@@ -126,7 +120,6 @@ def test_committed_archive_drives_only_changed_scopes(
         clock[0] += timedelta(minutes=1)
         assert updater.run().status == "passed"
         assert len(submissions) == 2
-        assert reference_receipts[0] == reference_receipts[1]
 
         publish(old, 100, revised=(15, 133))
         clock[0] += timedelta(minutes=1)

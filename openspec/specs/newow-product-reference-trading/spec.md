@@ -1878,7 +1878,5 @@ Fusion snapshot v2 adds complete CLOSED curve facts, summary, entry/exit trading
 
 ### 首页派生展示投影
 
-首页使用持久化预计算投影，接口、构建时序、失效和缓存边界见
-`openspec/specs/market-home-overview/spec.md` 的首页投影合同。首页摘要与普通页面参考收益在显式
-构建中复用本域原计算；不保留短期snapshot token，不改变详情独立校验或收益口径。
+首页策略投影已退役。保留详情独立校验与历史收益口径。
 旧进程展示缓存及home-card-display-cache入口已退出，不保留兼容reader。

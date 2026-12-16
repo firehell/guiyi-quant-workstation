@@ -29,7 +29,6 @@ PREVIEW_PATHS = frozenset(
         "/api/v1/market/minute-session",
         "/api/v1/market/dominants",
         "/api/v1/market/product-directory",
-        "/api/v1/market/research/home-overview",
     }
 )
 _LOCAL_CANDIDATE_ORIGIN = re.compile(r"^http://127\.0\.0\.1:801[012]$")
@@ -205,7 +204,7 @@ def create_preview_app(
             "realtime": False,
             "candidate_origin": candidate_origin,
             "status_origin": DEFAULT_STATUS_ORIGIN,
-            "cutoff_scope": "bars; home_projection_and_dominants_have_own_timestamps",
+            "cutoff_scope": "bars; dominants_have_own_timestamps",
         }
 
     app.include_router(market.router)

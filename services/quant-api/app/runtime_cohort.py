@@ -42,7 +42,7 @@ def complete_service_set(names):
     return REQUIRED_SERVICES <= set(names) <= SERVICES
 
 
-CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit", "log-rotate")
+CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit")
 TERMINAL = frozenset({"switched", "cancelled"})
 TICK_COHORT_KIND = "same_redis_tick_cohort_v1"
 ALERT_RETIREMENT_KIND = "same_redis_alert_retirement_v1"
@@ -382,8 +382,8 @@ def validate(
         require(valid_topology, "COHORT_SERVICE_SET_INVALID")
         if same_redis_tick:
             require(
-                complete_service_set(new_names) and "home-projection" in new_names
-                and (not retire_alert or not new.services["home-projection"].enabled)
+                complete_service_set(new_names)
+                and not retire_alert
                 and all(new.services[k].enabled for k in REQUIRED_SERVICES)
                 and isinstance(plan.get("tick"), dict)
                 and not {"reference_receiving_handover", "market_source_handover"} & plan.keys()
