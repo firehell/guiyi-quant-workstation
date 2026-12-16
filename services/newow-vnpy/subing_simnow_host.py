@@ -52,6 +52,9 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 ALIAS = "simnow-first"
 EFFECTIVE_DAY = date(2026, 12, 8)
 SAMPLE_INTERVAL = timedelta(seconds=10)
+# Only the shared pilot's four read-only sections get a slow-response window.
+# Settlement, contract queries and the standalone observer keep their deadlines.
+SLOW_QUERY_LIMIT = 20
 
 
 class Cabinet:
@@ -64,6 +67,7 @@ class Cabinet:
         self.sent_at = monotonic()
         self.native_code = None
         self.recovery = None
+        self.outstanding = None
 
     def receive(self, timeout):
         if self.stop.is_set() or self.overflow.is_set():
@@ -214,11 +218,39 @@ class Cabinet:
                     break
         raise PilotError("SUBING_SIMNOW_INSTRUMENT_UNPROVEN")
 
+    def drain_query(self):
+        # A timeout is local. CTP may still be processing this request. Only its
+        # final callback frees this connection for a new, independent round.
+        if not self.outstanding:
+            return
+        section, request = self.outstanding
+        until = monotonic() + 0.25
+        while monotonic() < until:
+            message = self.receive(0.05)
+            match message:
+                case ("reply", kind, req, _, error, last, _, _) if (kind, req) == self.outstanding:
+                    if error:
+                        self.native_code = error
+                        raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_FAILED")
+                    if last:
+                        self.outstanding = None
+                        diagnostic("LATE_REPLY", generation=self.generation, section=section,
+                                   request_id=request, last=True)
+                        return
+                case ("response_error", req, code, _) if req == request:
+                    self.native_code = code
+                    raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_FAILED")
+        raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
+
     def sample(self):
+        self.drain_query()
+        round_limit = monotonic() + MAX_AGE.total_seconds()
         self.state.begin(datetime.now(UTC))
         for section in SECTIONS:
             while monotonic() < self.query_after:
                 self.receive(0.05)
+            if monotonic() >= round_limit:
+                raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
             self.sent_at = monotonic()
             self.native_code = None
             try:
@@ -236,9 +268,19 @@ class Cabinet:
                         raise PilotError(reason) from None
                 raise
             self.query_after = monotonic() + QUERY_INTERVAL
-            deadline = monotonic() + QUERY_TIMEOUT
-            while monotonic() < deadline:
-                message = self.receive(0.25)
+            self.outstanding = self.state.pending
+            timeout = SLOW_QUERY_LIMIT if self.pilot is not None else QUERY_TIMEOUT
+            deadline = min(round_limit, self.sent_at + timeout)
+            slow = False
+            while (remaining := deadline - monotonic()) > 0:
+                message = self.receive(min(0.25, remaining))
+                if self.recovery:
+                    self.recovery.check_claim()
+                elapsed = monotonic() - self.sent_at
+                if not slow and elapsed >= QUERY_TIMEOUT:
+                    slow = True
+                    diagnostic("SLOW_QUERY", generation=self.generation, section=section,
+                               request_id=self.state.pending[1], elapsed_ms=round(elapsed * 1000))
                 match message:
                     case (
                         "reply",
@@ -255,6 +297,10 @@ class Cabinet:
                                        request_id=request, last=last)
                             continue
                         self.native_code = error
+                        if last:
+                            self.outstanding = None
+                        if monotonic() >= deadline and not error:
+                            raise PilotError("SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
                         if self.state.reply(kind, request, data, error, last):
                             break
                     case ("response_error", request, code, _) if self.state.pending == (
@@ -353,10 +399,11 @@ def run_session(
             raise PilotError("SIMNOW_ROLL_SESSION_ENDED")
         market.require_recovery_before(activation)
         cabinet.gateway.check_fence(cabinet.sample_fence)
-        rolling = pilot.rolling
+        reason = "CONTRACT_ROLLED" if pilot.rolling else (
+            "QUERY_RECHECKED" if pilot.query_recheck else "DELAYED_PREFIX_WARMED"
+        )
         pilot.resume_flat_day(proof)
-        diagnostic("CONTRACT_ROLLED" if rolling else "DELAYED_PREFIX_WARMED",
-                   contract=market.contract, day=str(market.day))
+        diagnostic(reason, contract=market.contract, day=str(market.day))
     else:
         pilot.start(second)
     market.require_recovery_before(pilot.activation_after)
@@ -623,6 +670,31 @@ def read_dedicated_account(config_path, workdir):
     return config
 
 
+def execution_code():
+    code = source_hashes()
+    root = Path(__file__).resolve().parents[2]
+    for dependency in (
+        "services/quant-api/app/compute_runtime/owned_live.py",
+        "services/quant-api/app/htdy_execution.py",
+        "services/quant-api/app/market_data/htdy_observation.py",
+        "services/quant-api/app/market_data/market_read_service.py",
+        "packages/quant-core/guiyi_quant/htdy_execution.py",
+        "packages/quant-core/guiyi_quant/reference_trading/htdy.py",
+    ):
+        code[dependency] = sha256((root / dependency).read_bytes()).hexdigest()
+    for name in (
+        "subing_simnow.py",
+        "subing_simnow_host.py",
+        "subing_simnow_market.py",
+        "simulation_observer.py",
+        "simnow_pilot_projection.py",
+        "simnow_continuous.py",
+        "simnow_recovery.py",
+    ):
+        code[name] = sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+    return _digest(code)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -708,38 +780,16 @@ def main():
         stop = Event()
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
-        code = source_hashes() if args.run else {}
-        if args.run:
-            root = Path(__file__).resolve().parents[2]
-            for dependency in (
-                "services/quant-api/app/compute_runtime/owned_live.py",
-                "services/quant-api/app/htdy_execution.py",
-                "services/quant-api/app/market_data/htdy_observation.py",
-                "services/quant-api/app/market_data/market_read_service.py",
-                "packages/quant-core/guiyi_quant/htdy_execution.py",
-                "packages/quant-core/guiyi_quant/reference_trading/htdy.py",
-            ):
-                code[dependency] = sha256((root / dependency).read_bytes()).hexdigest()
         previous_book = args.workdir / "subing-simnow.sqlite3"
         if args.run and (previous_book.exists() or previous_book.is_symlink()):
             raise PilotError("SIMNOW_SHARED_PREVIOUS_PILOT_LEDGER_PRESENT")
-        for name in (
-            "subing_simnow.py",
-            "subing_simnow_host.py",
-            "subing_simnow_market.py",
-            "simulation_observer.py",
-            "simnow_pilot_projection.py",
-            "simnow_continuous.py",
-            "simnow_recovery.py",
-        ):
-            code[name] = sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
         identity = dict(
             version=VERSION,
             run_id=f"{VERSION}:{EFFECTIVE_DAY}",
             day=str(EFFECTIVE_DAY),
             account_key=_digest(config.account_id),
             contract=market.contract,
-            code=_digest(code),
+            code=execution_code() if args.run else _digest({}),
             balance=format(args.expected_balance.normalize(), "f"),
             execution_profile=EXECUTION_PROFILE,
         )
