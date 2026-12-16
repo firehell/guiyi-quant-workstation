@@ -1126,3 +1126,77 @@ def test_flat_day_preserves_three_loss_pause_even_across_an_empty_segment(tmp_pa
         assert pilot.model.loss_pause_day == losses.loss_pause_day and pilot.model.loss_pause_at
         assert pilot.model.last_closed_net == losses.last_closed_net
         assert pilot.model.pending is None
+
+
+@pytest.mark.parametrize("fault", ["none", "wrong_hold", "tail", "frozen", "pending", "next_balance"])
+def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_path, fault):
+    from types import SimpleNamespace
+    from app.subing_model.account import encode_execution
+    from simnow_continuous import continuation
+    from subing_simnow import Pilot, VERSION
+    from tests.unit.subing_one_lot.test_policy import fixture
+
+    executions, tech, schedule, structures = fixture([100, 101, 80], {})
+    last = executions[-1]
+    end, day = last.bar.bar_end, last.bar.trading_day
+    key = "a" * 64
+    identity = dict(version=VERSION, run_id="shared", account_key=key, day=str(day), balance="100000",
+                    contract=last.bar.physical_contract, code="b" * 64, execution_profile=EXECUTION_PROFILE)
+    target = dict(identity, code="c" * 64)
+
+    def snapshot(offset, generation=2, trading=day):
+        row = sample(trading_day=str(trading), watermark=2, generation=generation,
+                     started_at=(end + timedelta(seconds=offset)).isoformat(),
+                     observed_at=(end + timedelta(seconds=offset + 1)).isoformat())
+        row["account"].update(previous_balance="100000", deposits="0", withdrawals="0", currency="CNY")
+        return row
+
+    path = tmp_path.resolve() / "manual.db"
+    with Ledger(path, account_key=key) as ledger:
+        pilot = Pilot(ledger, identity)
+        baseline = snapshot(-300, 1)
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        pilot.record("connection", dict(
+            hold="incident", generation=1, phase="MANUAL_REQUIRED", changed_at=baseline["observed_at"],
+            failure=dict(reason="SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT", section="account", trading_day=day.strftime("%Y%m%d")),
+        ))
+        pilot.observe_offline(dict(execution=encode_execution(last), technical=tech[end],
+                                   structure=structures[end.isoformat()], schedule=schedule[str(day)],
+                                   sessions=[[schedule[str(day)]["first_open"], end.isoformat()]]),
+                              end + timedelta(seconds=1))
+        first, second = snapshot(5), snapshot(9)
+        if fault == "frozen":
+            first["account"]["frozen_fee"] = second["account"]["frozen_fee"] = "5"
+        ledger.publish(first, second)
+        pilot.checkpoint(second)
+        if fault == "tail":
+            ledger.publish(snapshot(12, 3))
+        if fault == "pending":
+            pilot.claim = claim()
+        now = end + timedelta(seconds=20)
+        if fault not in ("none", "next_balance"):
+            with pytest.raises(PilotError):
+                pilot.resume_query_close("other" if fault == "wrong_hold" else "incident", target, now)
+            assert Pilot(ledger, identity).recovery["hold"] == "incident"
+            return
+        pilot.resume_query_close("incident", target, now)
+        with pytest.raises(PilotError):
+            pilot.resume_query_close("incident", target, now)
+        assert continuation(path, identity["code"]) == ("100000", [])
+        pilot = Pilot(ledger, target)
+        tomorrow = day + timedelta(days=1)
+        market = SimpleNamespace(day=tomorrow, contract=identity["contract"], delayed_through=None,
+                                 context={"previous": str(day), "metadata_hash": "f" * 64})
+        assert pilot.needs_flat_day(market) and pilot.finished_day == str(day)
+        pair = [snapshot(i, 3, tomorrow) for i in (86400, 86410)]
+        if fault == "next_balance":
+            for row in pair:
+                row["account"]["previous_balance"] = "30000"
+        ledger.publish(*pair)
+        if fault == "next_balance":
+            with pytest.raises(PilotError, match="FUNDS_CONFLICT"):
+                pilot.flat_day_proof(market, *pair)
+            return
+        pilot.resume_flat_day(pilot.flat_day_proof(market, *pair))
+        assert not Pilot(ledger, target).needs_flat_day(market)

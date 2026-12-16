@@ -238,3 +238,68 @@ def test_timeout_then_busy_and_rate_limit_share_one_budget(tmp_path):
             recovery.run(fake_factory([]), session)
         assert [v for k, v in updates if k == "wait"] == [3, 10, 15, 60, 180, None]
         assert recovery.pilot.recovery["hold"]
+
+
+def test_slow_account_query_keeps_one_request_and_bounds_the_whole_round(monkeypatch):
+    _, cabinet = fake_factory([])(1)
+    cabinet.config = SimpleNamespace(user="fixture")
+    cabinet.pilot = object()
+    cabinet.state.login(1, "20261215")
+    cabinet.gateway.check_fence = lambda fence: None
+    cabinet.query_after = 0
+    now, calls, log = [0.0], [], []
+    monkeypatch.setattr(host, "monotonic", lambda: now[0])
+    monkeypatch.setattr(host, "diagnostic", lambda kind, **kw: log.append((kind, kw["section"])))
+    monkeypatch.setattr(cabinet.state, "complete", lambda *args: {"account": {}})
+
+    def query(section, state):
+        calls.append(section)
+        state.request(section, len(calls))
+
+    delays = {"account": 12, "positions": 1}
+    cabinet.gateway.query = query
+
+    def receive(timeout):
+        now[0] += timeout
+        if cabinet.state.pending:
+            section, req = cabinet.state.pending
+            if now[0] - cabinet.sent_at >= delays.get(section, 0):
+                data = dict(FrozenMargin=0, FrozenCommission=0, PreBalance=1) if section == "account" else {}
+                return "reply", section, req, data, 0, True, 1, datetime.now(UTC)
+        return ()
+
+    cabinet.receive = receive
+    cabinet.sample()
+    assert calls == list(SECTIONS) and log == [("SLOW_QUERY", "account")]
+    delays["positions"] = 15
+    start = now[0]
+    with pytest.raises(PilotError, match="QUERY_TIMEOUT"):
+        cabinet.sample()
+    assert now[0] - start == pytest.approx(25)
+    assert cabinet.outstanding == ("positions", 6)
+
+
+def test_unfinished_native_request_blocks_resubmission(monkeypatch):
+    _, cabinet = fake_factory([])(1)
+    cabinet.state.login(1, "20261215")
+    monkeypatch.setattr(host, "SLOW_QUERY_LIMIT", 0.01)
+    cabinet.pilot = object()
+    calls = []
+
+    def query(section, state):
+        calls.append(section)
+        state.request(section, len(calls))
+
+    cabinet.gateway.query = query
+    with pytest.raises(PilotError, match="QUERY_TIMEOUT"):
+        cabinet.sample()
+    for section, req, last in [("positions", 1, True), ("account", 0, True), ("account", 1, False)]:
+        cabinet.messages.put(("reply", section, req, {}, 0, last, 0, datetime.now(UTC)))
+    with pytest.raises(PilotError, match="QUERY_TIMEOUT"):
+        cabinet.sample()
+    assert calls == ["account"]
+    cabinet.messages.put(("reply", "account", 1, {"late": True}, 0, True, 0, datetime.now(UTC)))
+    with pytest.raises(PilotError, match="QUERY_TIMEOUT"):
+        cabinet.sample()
+    assert calls == ["account", "account"]
+    assert cabinet.state.rows == {"account": []} and cabinet.outstanding == ("account", 2)
