@@ -1,3 +1,9 @@
+## 2026-12-16 22:10｜苏冰 V5 独立研究策略
+
+- [工作站 v2.0.92](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.92) 已发布，[PR #803](https://github.com/firehell/guiyi-quant-workstation/pull/803) 合入 main。工作站、策略中心 v0.1.10、回测中心 v0.1.22 的注释标签均指向 `0c459e1343`，合并后源码树一致。已读回八中心清单及全部 11 个组件标签。
+- 正式 API 和 Web 已从第 170 代切换至第 171 代，其他六项服务维持原绑定。八项服务身份均匹配。v2.0.91 工作树按无引用计划清理，清理后再次核对服务及 HTTP 状态正常。
+- 正式策略中心仅保留苏冰 V5 研究条目。20 个品种与多晶硅按窗口分列，默认展示每边 1 跳，展开可查 2 跳压力测试。正式页面和 API 已核对 42 个历史账户及 22 项未完成原因。通用新建未开放，原共享组合账本及 SimNow 未切换。
+
 ## 2026-12-16 20:46｜跨交易日休市交接
 
 - [工作站 v2.0.90](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.90) 已发布，[PR #801](https://github.com/firehell/guiyi-quant-workstation/pull/801) 已合入 main。应用、Market Foundation v0.2.29 和系统运维中心 v0.3.20 的注释标签对应提交 `6e61ec1a35`。交接入口见[正式分钟版本交接](https://github.com/firehell/guiyi-quant-workstation/blob/v2.0.90/deploy/README.md#正式分钟版本交接)。
