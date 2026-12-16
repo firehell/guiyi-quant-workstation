@@ -838,7 +838,7 @@ HTDY 再读取 32 Bar 上下文；其测试适配器把历史夹具包装成完�
 
 ## Unified Reference Trading P9 工程准备
 
-Reference worker 安装器的 `--confirm-reference-worker` 仅在精确受控 Runtime 批次中使用；
+牛哇指标归档仅由正式分钟服务托管。测试应确认旧的独立安装入口在写入前被拒绝。
 本地工程验证只运行临时 HOME、假 launchctl 和只读 manifest 测试，不加载真实服务。
 
 ```bash

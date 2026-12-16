@@ -1,13 +1,13 @@
 # 归一量化
 
-本地优先、单用户的国内期货研究观察工作站。它围绕可信行情、Newow 只读策略与参考交易、通用指标、HTDY/苏冰观察、提醒与人工复盘构建，独立 SimNow 提供只读账户监控与 observe 宿主，页面不提供交易操作，当前 `auto_order=false`；执行模块与未来阶段边界见稳定产品文档。
+本地优先、单用户的国内期货研究工作站，提供行情、策略研究、回测、模拟账户观察和复盘。当前 `auto_order=false`。
 
 ## 日常入口
 
-- `/market`：Runtime 健康、completed D1/W1 市场概览与当前 Alert Events。
-- `/market/chart`：主力连续 K 线、当日 Live、Newow/HTDY/苏冰/Free 四视角、通用 EMA/MACD/Range 与只读参考交易。
-- `/research/new-subing`：独立新苏冰历史研究结果；Market 导航未提供直接入口。
-- CLI：`guiyi data ...`、`guiyi runtime ...`、`guiyi reference ...` 与 `guiyi home build`。
+- `/market` 提供行情列表、扫描和合约视图，品种目录与分钟行情独立更新。
+- `/market/chart` 查看行情、指标与牛哇四副图。
+- `/workstation` 查看任务和异常，`/system#runtime` 核对服务版本、盘后归档及牛哇指标归档。
+- 命令行入口为 `guiyi data ...` 和 `guiyi runtime ...`。
 
 各视角、指标及参考交易的身份与开放边界统一见 [稳定产品面](PROJECT_SOURCE.md)。
 
