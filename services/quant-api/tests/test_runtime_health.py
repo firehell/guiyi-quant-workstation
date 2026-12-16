@@ -65,8 +65,8 @@ def test_runtime_api_exposes_verified_service_identity_and_health_summaries(monk
         "market-feed": {"status": "unknown", "error_type": "runtime_binding_registry_drift"},
     }
     summaries = {
-        "reference_worker": {"status": "degraded", "last_heartbeat_at": at,
-                             "error_type": "reference_owner_proof_stale", "receipt_stage": "unavailable"},
+        "indicator_archive": {"status": "degraded", "last_heartbeat_at": at,
+                             "error_type": "reference_owner_proof_stale"},
         "late_provider_recovery": {"status": "degraded", "error_type": "LATE_RECOVERY_STATE_INVALID",
                                    "last_heartbeat_at": None},
         "market_feed": {"status": "unknown", "error_type": "runtime_identity_unavailable",
@@ -155,7 +155,7 @@ def test_runtime_health_endpoint_exposes_market_runtime_components(
         "live_market",
         "after_market",
         "weekly_audit",
-        "reference_worker",
+        "indicator_archive",
         "late_provider_recovery",
         "market_feed",
     }
@@ -963,6 +963,7 @@ def test_after_market_current_scope_awaits_own_archive_when_predecessor_closed(m
     from app.services import runtime_health
 
     products = load_operational_products()
+    monkeypatch.setattr(market_archive, "formal_archive_root", lambda: None)
     previous_scope = retained_predecessor_market_scopes(products)[0]
     now = datetime(2026, 12, 10, 12, tzinfo=UTC)
     today = now.date()
@@ -1692,7 +1693,7 @@ def test_base_only_formal_install_preserves_default_off_health(monkeypatch):
     monkeypatch.setenv("GUIYI_RUNTIME_COMMIT", "a" * 40)
     monkeypatch.setattr(module, "deployment_identity_health", lambda **_: {
         "status": "matched", "services": {name: {"status": "disabled"}
-            for name in ("live_market", "after_market", "weekly_audit", "reference_worker")}})
+            for name in ("live_market", "after_market", "weekly_audit", "indicator_archive")}})
     with _session_factory()() as session:
         result = build_runtime_health(session, redis_factory=lambda: FakeRedis(),
             live_runtime_enabled=False, after_market_automation_enabled=False,
@@ -1703,8 +1704,8 @@ def test_base_only_formal_install_preserves_default_off_health(monkeypatch):
     assert result["components"]["after_market"]["status"] == "disabled"
 
 
-@pytest.mark.parametrize("stage,blocked,expected", [("scan", 0, "pending"), ("cycle", 0, "ok"), ("cycle", 1, "degraded"), ("observation_quarantined", 1, "degraded")])
-def test_reference_owner_health_distinguishes_work_from_durable_fault(stage, blocked, expected):
+@pytest.mark.parametrize("stage,blocked,expected", [("scan", 0, "degraded"), ("cycle", 0, "degraded"), ("cycle", 1, "degraded"), ("observation_quarantined", 1, "degraded")])
+def test_retired_strategy_proof_cannot_establish_archive_health(stage, blocked, expected):
     from types import SimpleNamespace
     from app.services.runtime_health import _reference_owner_health
     now = datetime(2026, 10, 13, 2, tzinfo=UTC)
@@ -1730,7 +1731,7 @@ def test_reference_owner_health_distinguishes_work_from_durable_fault(stage, blo
 )
 def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, count, status, error_type):
     from types import SimpleNamespace
-    from app.schemas.runtime import RuntimeReferenceWorkerHealth
+    from app.schemas.runtime import RuntimeIndicatorArchiveHealth
     from app.services.runtime_health import _collect_reference_owner_health, _reference_owner_health
 
     monkeypatch.setenv("GUIYI_MARKET_SOURCE", "rqdata_minute")
@@ -1744,12 +1745,12 @@ def test_formal_indicator_archive_proof_and_public_fields(monkeypatch, stage, co
     monkeypatch.setattr("app.runtime_handover.read_service_state", lambda name: state)
 
     def read_identity(**options):
-        assert options["service_keys"] == {"reference_worker"}
-        return {"services": {"reference_worker": identity}}
+        assert options["service_keys"] == {"indicator_archive"}
+        return {"services": {"indicator_archive": identity}}
 
     monkeypatch.setattr("app.services.runtime_health.deployment_identity_health", read_identity)
     business = _collect_reference_owner_health(now, None)
-    public = RuntimeReferenceWorkerHealth.model_validate(business).model_dump()
+    public = RuntimeIndicatorArchiveHealth.model_validate(business).model_dump()
     assert (public["status"], public["error_type"], public["stage"]) == (status, error_type, stage)
     assert public.get("indicator_archive_unavailable") == count
     state["pid"] = 124
@@ -1793,7 +1794,7 @@ def test_preparation_authority_wait_is_bounded_and_does_not_invent_contract():
     assert _public_contract_preparation(raw)["error"] == "CONTRACT_PREPARATION_STATUS_INVALID"
 
 
-def test_paused_reference_serializes_as_disabled_without_receipt_progress(monkeypatch):
+def test_paused_strategy_alone_cannot_establish_indicator_progress(monkeypatch):
     from types import SimpleNamespace
 
     from fastapi import FastAPI
@@ -1816,11 +1817,13 @@ def test_paused_reference_serializes_as_disabled_without_receipt_progress(monkey
     monkeypatch.setattr("app.api.runtime.build_runtime_health", lambda _session: {
         "status": "ok", "generated_at": at.isoformat(), "components": {
             "db": {"status": "ok"}, "redis": {"status": "ok"}, "live_market": {"status": "ok"},
-            "after_market": {"status": "ok"}, "reference_worker": reference,
+            "after_market": {"status": "ok"}, "indicator_archive": reference,
         },
     })
     response = TestClient(api).get("/api/runtime/health")
     assert response.status_code == 200
-    summary = response.json()["components"]["reference_worker"]
-    assert summary["status"] == "disabled"
+    summary = response.json()["components"]["indicator_archive"]
+    assert summary["status"] == "degraded"
+    assert summary["error_type"] == "newow_indicator_archive_proof_unavailable"
+    assert "reference_worker" not in response.json()["components"]
     assert "receipt_stage" not in summary

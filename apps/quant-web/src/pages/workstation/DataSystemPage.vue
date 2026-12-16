@@ -22,13 +22,12 @@ const gaps = computed(() => marketGapGroups(health.value))
 const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
-const indicatorArchive = computed(() => health.value?.components.reference_worker)
+const indicatorArchive = computed(() => health.value?.components.indicator_archive)
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
   api: 'Quant API', web: '工作台 Web', 'market-feed': 'Market Feed', live_market: '盘中行情 Runtime',
-  after_market: '盘后归档', reference_worker: '牛哇副图归档',
+  after_market: '盘后归档', indicator_archive: '牛哇指标归档',
   late_provider_recovery: '延迟行情恢复', weekly_audit: '历史质量审计',
-  'home-projection': '首页行情投影', 'log-rotate': '日志轮转',
 }
 const diagnosticLabels: Record<string, string> = {
   runtime_binding_registry_invalid: '服务绑定无法读取或校验失败',
@@ -41,11 +40,11 @@ const diagnosticLabels: Record<string, string> = {
   market_feed_heartbeat_unavailable: '行情接收心跳不可读',
   market_feed_heartbeat_identity_mismatch: '行情接收心跳与部署身份不一致',
   market_feed_input_unavailable: '行情接收报告数据源不可用',
-  reference_owner_proof_stale: '牛哇副图归档心跳已过期',
-  newow_indicator_archive_proof_stale: '牛哇副图归档心跳已过期',
-  newow_indicator_archive_proof_unavailable: '牛哇副图归档状态待核验',
+  reference_owner_proof_stale: '牛哇指标归档心跳已过期',
+  newow_indicator_archive_proof_stale: '牛哇指标归档心跳已过期',
+  newow_indicator_archive_proof_unavailable: '牛哇指标归档状态待核验',
   newow_indicator_archive_partial: '部分品种与周期组合未归档',
-  newow_indicator_archive_unavailable: '牛哇副图归档不可用',
+  newow_indicator_archive_unavailable: '牛哇指标归档不可用',
   after_market_run_missed: '应执行的盘后归档缺少完成记录',
   after_market_predecessor_scope_archived: '当日旧范围已归档，现范围暂无完成凭证',
 }
@@ -151,7 +150,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
                   <td>{{ row.process }}</td>
                   <td>{{ row.identity?.loaded_pid ?? '—' }}</td>
                   <td :class="{ 'ws-attention': !!row.business && needsAttention(row.business), 'ws-good': row.business === 'ok' }">
-                    {{ row.id === 'reference_worker' ? indicatorArchiveLabel(indicatorArchive) : row.business ? healthLabel(row.business) : '业务待核验' }}
+                    {{ row.id === 'indicator_archive' ? indicatorArchiveLabel(indicatorArchive) : row.business ? healthLabel(row.business) : '业务待核验' }}
                   </td>
                   <td>{{ formatBeijingInstant(row.heartbeatAt) }}</td>
                   <td>
@@ -193,7 +192,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <p class="ws-subtle">盘中观察与盘后归档各自读回。</p>
           <dl><dt>盘中行情 Runtime</dt><dd>{{ healthLabel(live?.status) }} · <RouterLink :to="{ name: 'system', hash: '#quality' }">查看实时覆盖</RouterLink></dd>
             <dt>盘后归档</dt><dd>{{ healthLabel(archive?.run_state) }} · <RouterLink :to="{ name: 'system', hash: '#maintenance' }">查看维护任务</RouterLink></dd>
-            <dt>牛哇副图归档</dt><dd>{{ indicatorArchiveLabel(indicatorArchive) }}
+            <dt>牛哇指标归档</dt><dd>{{ indicatorArchiveLabel(indicatorArchive) }}
               <template v-if="indicatorArchive?.indicator_archive_unavailable"> · {{ indicatorArchive.indicator_archive_unavailable }} 个组合不可用</template>
             </dd>
           </dl>

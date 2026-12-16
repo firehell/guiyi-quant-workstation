@@ -14,8 +14,7 @@ from app.runtime_bindings import RuntimeBindingError, authorized_program_argumen
 SERVICE_LABELS = {
     "live_market": "live", "after_market": "after-market",
     "weekly_audit": "weekly-audit", "late_provider_recovery": "late-provider-recovery",
-    "reference_worker": "reference-worker",
-    "home-projection": "home-projection",
+    "indicator_archive": "reference-worker",
 }
 
 
@@ -71,7 +70,7 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
                 marker = {
                     "live": "market-runtime-enabled", "after-market": "market-runtime-enabled",
                     "late-provider-recovery": "market-runtime-enabled",
-                    "weekly-audit": "weekly-audit-enabled", "reference-worker": "reference-worker-enabled", "home-projection": "home-projection-enabled",
+                    "weekly-audit": "weekly-audit-enabled", "reference-worker": "reference-worker-enabled",
                 }[service]
                 output = reader(label, root=root)
                 if output is not None:
@@ -122,7 +121,7 @@ def deployment_identity_health(*, root: Path, commit: str, home: Path | None = N
             if payload.get("WorkingDirectory") != str(working_directory):
                 raise ValueError
             loaded_fields = _verify_loaded_service(output, root=installed_root, commit=installed_commit,
-                allow_idle=service in {"after-market", "weekly-audit", "late-provider-recovery", "log-rotate"},
+                allow_idle=service in {"after-market", "weekly-audit", "late-provider-recovery"},
                 working_directory=working_directory)
             if _arguments(output) != arguments or _snapshot(path)[1] != stamp:
                 raise ValueError
