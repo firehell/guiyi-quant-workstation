@@ -345,9 +345,11 @@ class MarketDirectStartHost(MarketCohortHost):
                 phase = resolver.resolve(product, now)
                 starts = market.session_windows(symbol=product, trading_day=day)
                 first = min(window.start for window in starts)
-                require(phase.phase is MarketPhase.CLOSED and phase.next_session_start == first
-                        and first > now + timedelta(seconds=660)
-                        and resolver.resolve(product, first).trading_day == day,
+                opening = resolver.resolve(product, first)
+                require(phase.phase is MarketPhase.CLOSED and phase.current_session is None
+                        and phase.next_session_start == first and first > now + timedelta(seconds=660)
+                        and opening.phase is MarketPhase.TRADING and opening.trading_day == day
+                        and opening.current_session is not None and opening.current_session.start == first,
                         "MARKET_DIRECT_START_PREOPEN_UNPROVEN")
                 subscriptions[product] = market.dominant_segment_for_day(product, day).contract
                 phases[product] = {"phase": "CLOSED"}
@@ -359,7 +361,8 @@ class MarketDirectStartHost(MarketCohortHost):
             require(prior_day < day, "MARKET_DIRECT_START_PREOPEN_UNPROVEN")
         return {"prior_day": prior_day.isoformat(), "subscriptions": subscriptions,
                 "sessions_sha256": digest(windows), "phases": phases, "mode": "closed_idle",
-                "first_session": min((datetime.fromisoformat(values[0][0]) for values in windows.values())).isoformat()}
+                "first_session": min(datetime.fromisoformat(start) for rows in windows.values()
+                                     for start, _ in rows).isoformat()}
 
     def active_authority(self, settings, root, day):
         """Prove a live intake boundary without asserting earlier observations."""
@@ -955,6 +958,8 @@ def main(argv=None):
     mode.add_argument("--active-session", action="store_true")
     mode.add_argument("--retire-from-formal-minute", action="store_true")
     mode.add_argument("--upgrade-formal-minute", action="store_true")
+    plan_parser.add_argument("--after-archive", action="store_true",
+                             help="Upgrade after the previous day was archived, before the target day opens")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -963,6 +968,8 @@ def main(argv=None):
     cancel_parser = sub.add_parser("cancel-uncommitted")
     cancel_parser.add_argument("--plan", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.mode == "plan" and args.after_archive and not args.upgrade_formal_minute:
+        parser.error("--after-archive requires --upgrade-formal-minute")
     try:
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
@@ -970,7 +977,7 @@ def main(argv=None):
             if args.retire_from_formal_minute or args.upgrade_formal_minute:
                 from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
 
-                host = RetainedMinuteStartHost(same_scope=args.upgrade_formal_minute)
+                host = RetainedMinuteStartHost(same_scope=args.upgrade_formal_minute, after_archive=args.after_archive)
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
