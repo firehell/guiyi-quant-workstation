@@ -17,22 +17,36 @@ def fingerprint(previous, key, payload):
     return sha256(canonical([previous, key, payload]).encode()).hexdigest()
 
 
-@contextmanager
-def journal(path: Path):
+def private_parent(path: Path, *, create: bool):
     directory = path.parent
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require(path.resolve() == path.absolute(), "PAPER_PRIVATE_PATH_REQUIRED")
+    if create:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(path.resolve() == path.absolute() and directory.stat().st_uid == os.getuid()
             and not directory.stat().st_mode & 0o077, "PAPER_PRIVATE_PATH_REQUIRED")
-    if not path.exists():
+
+
+@contextmanager
+def journal(path: Path, *, readonly=False, create=True):
+    create = create and not readonly
+    private_parent(path, create=create)
+    if create and not path.exists():
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
     info = path.lstat()
     require(path.is_file() and not path.is_symlink() and info.st_uid == os.getuid()
             and info.st_nlink == 1 and not info.st_mode & 0o077, "PAPER_PRIVATE_PATH_REQUIRED")
-    with closing(sqlite3.connect(path, timeout=5)) as db:
+    uri = path.absolute().as_uri() + ("?mode=ro" if readonly else "?mode=rw")
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
+        if readonly:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            yield db
+            return
         db.execute("PRAGMA synchronous=FULL")
-        db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, "
-                   "key TEXT NOT NULL UNIQUE, body TEXT NOT NULL, sha TEXT NOT NULL)")
+        if create:
+            db.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, "
+                       "key TEXT NOT NULL UNIQUE, body TEXT NOT NULL, sha TEXT NOT NULL)")
         yield db
 
 

@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
 from guiyi_quant.paper import FeeSchedule
-from . import CAPITAL, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
+from . import CAPITAL, SECTOR, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
 from . import positive, product, require
 
 
@@ -72,6 +72,7 @@ class Account:
     open_day: date | None = None
     settled_day: date | None = None
     reverse: tuple[Observation, ...] = ()
+    deferred: tuple[Observation, ...] = ()
 
     def __post_init__(self):
         frequencies(self.group)
@@ -110,16 +111,52 @@ class Account:
         require(old is None or old.contract == contract, "PAPER_OLD_CONTRACT_NEEDS_EXIT")
         return old
 
-    def plan(self, signal: Observation, terms: Terms, *, now: datetime, expected_end: datetime):
+    def defer(self, signal: Observation, *, now: datetime):
+        """Keep a last-session intent, without pretending to know the next day's terms.
+
+        The host proves that no eligible candidate remains and that the eventual
+        resumption day is the immediately following trading day.
+        """
         self._clock(now, signal.day)
+        p = product(signal.contract)
+        watermarks = dict(self.watermarks)
+        reverse = signal in self.reverse and signal.end == watermarks.get(p)
+        require(signal.group == self.group and signal.directions
+                and self.activated < signal.end <= signal.seen <= now
+                and (reverse or signal.end > watermarks.get(p, self.activated)),
+                "PAPER_DEFER_UNBOUND")
+        require(not any(product(x.terms.contract) == p for x in self.pending)
+                and not any(product(x.contract) == p for x in self.deferred),
+                "PAPER_DEFER_OCCUPIED")
+        lot = self._position(signal.contract)
+        watermarks[p] = signal.end
+        state = replace(self, watermarks=tuple(sorted(watermarks.items())),
+                        reverse=tuple(s for s in self.reverse if product(s.contract) != p),
+                        last_event=now, open_day=signal.day)
+        target = lot.signed if lot else 0
+        if lot and (lot.signed > 0) == (signal.directions == ("buy",)):
+            return state, Decision(signal, "HOLD", target, 0, "NO_STACK")
+        return replace(state, deferred=self.deferred + (signal,)), Decision(
+            signal, "DEFER", target, 0, "NO_CANDIDATE_TODAY")
+
+    def plan(self, signal: Observation, terms: Terms, *, now: datetime, expected_end: datetime):
+        self._clock(now, terms.day)
         c = signal.contract
         p = product(c)
         watermarks = dict(self.watermarks)
         reverse = signal in self.reverse and signal.end == watermarks.get(p)
-        require(signal.group == self.group and signal.day == terms.day and terms.contract == c
+        carried = signal in self.deferred and signal.end == watermarks.get(p)
+        require(carried or all(product(s.contract) != p for s in self.deferred),
+                "PAPER_DEFER_OCCUPIED")
+        if carried or (reverse and signal.day != terms.day):
+            require(self.settled_day == signal.day < terms.day, "PAPER_DEFER_SETTLEMENT_REQUIRED")
+        else:
+            require(terms.day == signal.day, "PAPER_SIGNAL_DUPLICATE_OR_UNBOUND")
+        require(signal.group == self.group and terms.contract == c
                 and terms.known <= now and expected_end.utcoffset() is not None
                 and expected_end - timedelta(minutes=1) > now
-                and (reverse or signal.end > watermarks.get(p, self.activated)), "PAPER_SIGNAL_DUPLICATE_OR_UNBOUND")
+                and (reverse or carried or signal.end > watermarks.get(p, self.activated)),
+                "PAPER_SIGNAL_DUPLICATE_OR_UNBOUND")
         require(all(product(x.terms.contract) != p or x.terms.contract == c for x in self.pending),
                 "PAPER_OLD_CONTRACT_ORDER_PENDING")
         old = self._position(c)
@@ -133,6 +170,10 @@ class Account:
                           available=max(D(0), self.available), margin=self.margin, reserved=self.frozen,
                           opening_margin=amount, opening_fee=fee, margin_limit=self.margin_limit, as_of=now)
         pending = self.pending
+        if self.group == "B_SECTOR" and decision.role == "SIGNAL_OPEN":
+            occupied = [x.contract for x in self.positions] + [x.terms.contract for x in pending]
+            if any(SECTOR[product(contract)] == SECTOR[p] for contract in occupied):
+                decision = Decision(signal, "REJECT", 0, 0, "SECTOR_ALREADY_RESERVED")
         if decision.delta:
             require(abs(decision.delta) <= terms.maximum, "PAPER_ORDER_SIZE")
             reserve = amount + fee if decision.role == "SIGNAL_OPEN" else D(0)
@@ -140,10 +181,14 @@ class Account:
         watermarks[p] = signal.end
         return replace(self, pending=pending, watermarks=tuple(sorted(watermarks.items())),
                        reverse=tuple(s for s in self.reverse if product(s.contract) != p),
-                       last_event=now, open_day=signal.day), decision
+                       deferred=tuple(s for s in self.deferred if s != signal),
+                       last_event=now, open_day=terms.day), decision
 
-    def execute(self, bar: ExecutionMinute, *, retry_end: datetime | None = None):
-        self._clock(bar.confirmed_at, bar.day)
+    def execute(self, bar: ExecutionMinute, *, retry_end: datetime | None = None, now: datetime | None = None):
+        received = bar.confirmed_at if now is None else now
+        self._clock(received, bar.day)
+        require(bar.confirmed_at.utcoffset() is not None and received >= bar.confirmed_at,
+                "PAPER_RECEIPT_BEFORE_CONFIRMATION")
         match = next((x for x in self.pending if x.terms.contract == bar.contract), None)
         require(match is not None, "PAPER_ORDER_MISSING")
         terms = match.terms
@@ -157,13 +202,13 @@ class Account:
                           expected_end=match.expected_end, fees=terms.fees,
                           entry_day=old.entered if old else None)
         other = tuple(x for x in self.pending if x != match)
-        settled = replace(self, pending=other, last_event=bar.confirmed_at)
+        settled = replace(self, pending=other, last_event=received)
         if fill is None:
             if old:
                 require(retry_end is not None and retry_end.utcoffset() is not None
-                        and retry_end - timedelta(minutes=1) > bar.confirmed_at,
+                        and retry_end - timedelta(minutes=1) > received,
                         "PAPER_EXIT_REQUIRES_NEXT_CANDIDATE")
-                retry = replace(match, created=bar.confirmed_at, expected_end=retry_end)
+                retry = replace(match, created=received, expected_end=retry_end)
                 return replace(settled, pending=other + (retry,)), None
             return settled, None
         balance = self.balance - fill["fee"]
@@ -182,6 +227,8 @@ class Account:
              settlement: bool):
         """One complete account mark. The caller verifies session and settlement provenance."""
         self._clock(at, day)
+        require(not settlement or (not self.reverse and all(s.day == day for s in self.deferred)),
+                "PAPER_INTENT_UNRESOLVED")
         require(source_id and type(settlement) is bool and (not settlement or not self.pending)
                 and set(marks) == {x.contract for x in self.positions}, "PAPER_MARK_INCOMPLETE")
         lots, change = [], D(0)

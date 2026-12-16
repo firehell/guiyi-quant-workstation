@@ -9,6 +9,8 @@ from guiyi_quant.paper import FeeSchedule, execution_fill_price
 VERSION = "htdy_paper_v1"
 CAPITAL = Decimal("200000")
 PRODUCTS = ("al", "oi", "pk", "ta", "ur", "zn")
+SECTOR = {"al": "metals", "zn": "metals", "ta": "chemicals", "ur": "chemicals",
+          "oi": "oils", "pk": "oils"}
 
 
 def require(condition, code):
@@ -17,8 +19,8 @@ def require(condition, code):
 
 
 def frequencies(group: str) -> dict[str, str]:
-    require(group in ("A", "B"), "PAPER_UNKNOWN_GROUP")
-    return {p: "5m" if p == "zn" and group == "B" else "60m" for p in PRODUCTS}
+    require(group in ("A", "B", "B_SECTOR"), "PAPER_UNKNOWN_GROUP")
+    return {p: "5m" if p == "zn" and group != "A" else "60m" for p in PRODUCTS}
 
 
 def product(contract: str) -> str:

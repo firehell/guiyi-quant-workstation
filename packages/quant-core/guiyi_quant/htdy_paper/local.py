@@ -1,12 +1,15 @@
-"""Durable operator-driven local Paper commands, deliberately no active host."""
+"""Durable local Paper commands with restart verification and no broker I/O."""
 from dataclasses import fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, localcontext
+import fcntl
+import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from guiyi_quant.paper import FeeSchedule
-from . import Observation, ExecutionMinute, require
-from .journal import append, canonical, inspect, journal
+from . import VERSION, Observation, ExecutionMinute, require
+from .journal import canonical, fingerprint, inspect, journal, private_parent
 from .session import Account, Terms
 
 _FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, ExecutionMinute, Terms)}
@@ -14,7 +17,11 @@ _FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, ExecutionMinut
 
 def _wire(value):
     if is_dataclass(value):
-        return [type(value).__name__, {f.name: _wire(getattr(value, f.name)) for f in fields(value)}]
+        # Preserve existing historical drill identities and state frames exactly.
+        values = {f.name: _wire(getattr(value, f.name)) for f in fields(value)}
+        if isinstance(value, Account) and not value.deferred:
+            values.pop("deferred")
+        return [type(value).__name__, values]
     if type(value) in (date, datetime, Decimal):
         return [type(value).__name__, str(value)]
     if isinstance(value, tuple):
@@ -38,47 +45,96 @@ def _restore(value):
 
 
 def _reduce(state, operation, facts):
-    require(operation in ("plan", "execute", "mark"), "PAPER_OPERATION_UNKNOWN")
+    require(operation in ("plan", "execute", "mark", "defer"), "PAPER_OPERATION_UNKNOWN")
     with localcontext() as ctx:
         ctx.prec = 38
-        updated, effect = {"plan": state.plan, "execute": state.execute, "mark": state.mark}[operation](**facts)
+        updated, effect = getattr(state, operation)(**facts)
     return updated, dict(operation=operation, facts=_wire(facts), effect=_wire(effect), state=_wire(updated))
 
 
 class LocalPaper:
     """One account per private journal. Replay exact commands before any further append."""
 
-    def __init__(self, path: Path, initial: Account):
+    def __init__(self, path: Path, initial: Account, *, strict_existing: bool = False):
+        require(type(strict_existing) is bool, "PAPER_PROFILE_INVALID")
         require(initial == Account(initial.group, initial.activated, initial.margin_limit, initial.slippage),
                 "PAPER_INITIAL_STATE_NOT_EMPTY")
         self.path = path
         self.initial = initial
+        self.strict_existing = strict_existing
         self.identity = {"profile": _wire(initial), "mode": "LOCAL_PAPER"}
 
+    def _create(self):
+        # Publish only a complete, bound journal. A racing initializer may
+        # open the winner but cannot replace it or adopt an anonymous file.
+        private_parent(self.path, create=True)
+        fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if self.path.exists():
+                return
+            with TemporaryDirectory(dir=self.path.parent) as staging:
+                tmp = Path(staging) / "ledger.db"
+                with journal(tmp) as db, db:
+                    db.execute("CREATE TABLE paper_binding (profile TEXT NOT NULL, "
+                               "event_count INTEGER NOT NULL, tip TEXT NOT NULL)")
+                    db.execute("INSERT INTO paper_binding VALUES(?, 0, ?)",
+                               (canonical(self.identity), fingerprint(VERSION, "identity", self.identity)))
+                os.link(tmp, self.path)
+                tmp.unlink()
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def initialize(self) -> Account:
+        """Atomically create a new bound account or verify the entire existing log."""
+        self._create()
+        return self.read()
+
     def _recover(self, db):
-        entries, _ = inspect(db, self.identity)
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        require("events" in tables, "PAPER_IDENTITY_MISSING")
+        entries, tip = inspect(db, self.identity)
+        bound = "paper_binding" in tables
+        if bound:
+            require(db.execute("SELECT profile,event_count,tip FROM paper_binding").fetchall()
+                    == [(canonical(self.identity), len(entries), tip)], "PAPER_CHAIN_DIVERGED")
+        else:
+            # Old non-empty drills already bind identity through their first hash.
+            require(entries and not self.strict_existing, "PAPER_IDENTITY_MISSING")
         state = self.initial
         for _, data in entries:
             state, replay = _reduce(state, data["operation"], _restore(data["facts"]))
             require(canonical(replay) == canonical(data), "PAPER_REPLAY_MISMATCH")
-        return state, entries
+        return state, entries, tip, bound
+
+    def audit(self) -> tuple[Account, list[tuple[str, dict]]]:
+        with journal(self.path, readonly=True) as db:
+            state, entries, _, _ = self._recover(db)
+            return state, entries
 
     def read(self):
-        with journal(self.path) as db:
-            return self._recover(db)[0]
+        return self.audit()[0]
 
     def commit(self, command_id: str, operation: str, **facts):
         """Commit before returning. Duplicate delivery produces no second effect."""
         require(type(command_id) is str and command_id.strip(), "PAPER_COMMAND_ID")
-        with journal(self.path) as db:
+        if not self.path.exists():
+            require(not self.strict_existing, "PAPER_LEDGER_MISSING")
+            self._create()
+        with journal(self.path, create=False) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            state, entries = self._recover(db)
+            state, entries, tip, bound = self._recover(db)
             for key, data in entries:
                 if key == command_id:
                     require(operation == data["operation"] and canonical(_wire(facts)) == canonical(data["facts"]),
                             "PAPER_EVENT_CONFLICT")
                     return state, None
             updated, event = _reduce(state, operation, facts)
-            # append checks the prefix again while still holding the account lock.
-            append(db, self.identity, entries + [(command_id, event)])
+            body = canonical(event)
+            tip = fingerprint(tip, command_id, body)
+            count = len(entries) + 1
+            db.execute("INSERT INTO events VALUES(?,?,?,?)", (count, command_id, body, tip))
+            if bound:
+                db.execute("UPDATE paper_binding SET event_count=?, tip=?", (count, tip))
             return updated, event["effect"]
