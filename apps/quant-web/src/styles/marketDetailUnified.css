@@ -1,4 +1,3 @@
-/* The chart canvas reads this palette from its own mounted element. */
 .ws-content .market-detail-page.workstation-market {
   --gy-detail-page-bg: var(--gy-bg-app); --gy-detail-section-bg: var(--gy-bg-panel);
   --market-detail-gutter: 7px;
@@ -38,18 +37,20 @@
 .workstation-market .detail-view-nav__views :is(.is-active, [aria-selected=true]) { background: var(--gy-detail-accent-soft); color: var(--gy-link); }
 .workstation-market .chart-navigation button { min-height: var(--gy-toolbar-height); }
 .workstation-market .market-detail-page__workspace { min-width: 0; padding: 0; }
-.workstation-market .chart-progress { margin: 2px 6px; font-size: 12px; }
-.workstation-market .free-workspace__toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; border-bottom: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
-.workstation-market .free-workspace__toolbar .chart-reference-toolbar { flex: 1 1 auto; border: none; }
-.workstation-market .free-workspace {
-  gap: 3px;
+/* All three price charts read the palette from their mount point, including on view changes. */
+.workstation-market :is(.free-workspace, .kline-shell, .newow-product-chart-stage) {
   --gy-chart-bg: #101720; --gy-chart-grid: #24313e; --gy-chart-axis: #364451;
-  --gy-chart-text: #aabace; --gy-chart-candle-up: #ef7179; --gy-chart-candle-down: #4db7a2;
+  --gy-chart-text: #aabace; --gy-chart-last-price: #5e738d;
+  --gy-chart-htdy-zk1: #60c9b4; --gy-chart-htdy-zd1: #74cce7; --gy-chart-htdy-zd2: #ebad62;
+  --gy-chart-candle-up: #ef7179; --gy-chart-candle-down: #4db7a2;
   --gy-chart-volume-up: #9e5864; --gy-chart-volume-down: #408679;
   --gy-chart-ema-10: #7aa5ff; --gy-chart-ema: #e6b963; --gy-chart-ema-60: #bc98ef;
   --gy-chart-macd-dif: #f8a16d; --gy-chart-macd-dea: #80a5ff;
-  background: var(--gy-chart-bg);
 }
+.workstation-market .chart-progress { margin: 2px 6px; font-size: 12px; }
+.workstation-market .free-workspace__toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; border-bottom: 1px solid var(--gy-border); background: var(--gy-bg-panel); }
+.workstation-market .free-workspace__toolbar .chart-reference-toolbar { flex: 1 1 auto; border: none; }
+.workstation-market .free-workspace { gap: 3px; background: var(--gy-chart-bg); }
 .workstation-market .free-workspace__indicators { min-height: 29px; padding: 2px 5px; gap: 4px; border: 0; border-radius: 0; }
 .workstation-market .free-workspace__indicators > button { min-height: var(--gy-toolbar-height); padding: 2px 5px; }
 .workstation-market .indicator-chip--ema10, .workstation-market .indicator-chip--range { --indicator-color: var(--gy-chart-ema-10); }
