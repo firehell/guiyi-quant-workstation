@@ -1,3 +1,9 @@
+## 2026-12-16 18:55｜本机八项服务与发布树
+
+- [工作站 v2.0.88](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.88) 的 API、Web 为第 167 代，牛哇指标归档为第 168 代。行情五项仍为 Market Foundation v0.2.27。八项部署身份匹配，Feed、Live 和共享 SimNow 未切换。
+- 首页投影与日志轮转已从本机撤下，旧日志与历史记录保留。旧策略计算已退役。12 月 16 日盘后 43 个品种、6 个周期共 258 个组合，重新核对后缺失为 0。正式页面的服务表、数据链路和部署版本均显示牛哇指标归档。
+- [完整清理版 v2.0.89](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.89) 与 Market Foundation v0.2.28 已发布。全组切换预检返回 `MINUTE_RELEASE_QUIET_WINDOW_UNPROVEN`，本机未切换到这两个版本。v2.0.86 发布树已清理，v2.0.87 仍由共享 SimNow 使用。
+
 ## 2026-12-04 16:08–16:12｜正式工作站发布与本机读回
 
 - [工作站 v2.0.27](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.27) 已正式发布，附 `release-manifest.json`，对应 [PR #731](https://github.com/firehell/guiyi-quant-workstation/pull/731) 和提交 `d4c8ef403a79e307aaaed7f6fa63ef0f0d541854`。此前 [v2.0.25](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.25) 经 [PR #729](https://github.com/firehell/guiyi-quant-workstation/pull/729) 发布，该次 PR 的范围止于 GitHub。

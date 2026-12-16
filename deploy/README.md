@@ -52,10 +52,8 @@ PUBLIC_BASE_URL=https://<your_domain> ./scripts/ops/network/public-healthcheck.s
 
 ## 发布工作树存储
 
-发布与正式运行源码统一使用扩展盘的linked worktree，默认路径为
-`/Volumes/扩展盘/guiyi-quant-workstation/.worktrees/release-vX.Y.Z`，按版本命名。
-最新发布树兼作正式服务源码根，不另建Application Support中的runtime克隆；安全配置、共享launcher和日志保持Git外既有位置。
-数据服务的 launchd 标准流写入 `~/Library/Logs/guiyi-<service>.launchd.log`，结构化日志仍写入 `~/Library/Logs/GuiyiQuant/`。数据服务重新安装或交接后，即使结构化日志目录此前被移除，launchd 仍可启动任务，服务会在写日志时重建目录。采用新标准流路径时，运行包含此变更的日志轮转版本才能覆盖两处。
+发布工作树使用 `/Volumes/扩展盘/worktree/release-vX.Y.Z/guiyi-quant-workstation`，行情组件使用同级的 `release-market-foundation-vX.Y.Z` 目录。各服务按实际绑定核对版本。
+数据服务的 launchd 标准流写入 `~/Library/Logs/guiyi-<service>.launchd.log`，结构化日志仍写入 `~/Library/Logs/GuiyiQuant/`。数据服务重新安装或交接后，即使结构化日志目录此前被移除，launchd 仍可启动任务，服务会在写日志时重建目录。本机定时日志轮转已撤下，保留现有日志。
 常驻正式服务使用普通Git发布工作树，不把可随聊天归档删除的宿主管理任务树作为运行根；定时任务绑定主项目会话。
 归档聊天前也必须核对其关联工作树的运行引用。聊天归档可能同时移除工作树和heartbeat，源码快照不保证保留被忽略的
 `.run`启用配置或构建依赖；恢复源码不等于恢复服务或定时任务，须分别读回验证。
@@ -147,7 +145,7 @@ API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布
 
 ## 配置与变更 Gate
 
-- [`deploy/launchd/`](launchd/)：Mac API/Web/Live/after-market、默认未安装的 weekly audit/reference worker 与日志轮转模板；验证命令见
+- [`deploy/launchd/`](launchd/)：本分支开发模板；验证命令见
   `TESTING.md`。
 - [`deploy/frp/`](frp/)：FRPC/FRPS 隧道配置与分段验收。
 - [`deploy/nginx/`](nginx/)：腾讯云 HTTPS/Basic Auth 反代模板。
@@ -157,12 +155,7 @@ API 始终一个进程，短暂重启会失效旧 snapshot token。UI/API 发布
 
 `--render-only` 可用于本地无副作用验证。任何 launchd 加载/重载、Runtime switch、腾讯云配置应用或
 Nginx reload 都是真实外部操作，须属于交办目标并核对环境、服务范围与现场身份；无需逐项再次请示。
-Reference worker 默认只在 `--render-only` 中渲染。`--confirm-reference-worker` 仅加载该 label，
-要求已安装 API 的 root/commit 与候选完全一致、共享 launcher 字节一致，并创建权限为 0600 的
-exact `.run/reference-worker-enabled` marker；失败时恢复 marker、原 plist 与原加载状态。
-`local-services-status.sh` 对已启用的 worker 核对 marker、loaded root/commit 和运行状态，
-对无 marker 的残留 plist 报错。安装模式不创建/激活 forward 流、不执行 0048 migration，
-也不代表 Runtime 已切换或模型已接受；这些仍按 P9 精确批次分别验证。
+牛哇指标归档沿用 `reference-worker` 内部身份，仅通过正式分钟交接安装。
 交办目标覆盖发布、切换及必要恢复时可连续完成，分别核验对应 Gate；跨会话恢复与有界重试按 `AGENTS.md`，
 不增加逐命令审批，不放宽 exact identity、preflight、兼容性或安装器失败恢复合同。
 
@@ -513,42 +506,10 @@ DB队列空不能证明Redis追尾，运行切换及自然业务验收仍分别�
 安装/业务输入与恢复边界见 [苏冰共享模型](../docs/SUBING_DEVELOPMENT_MODEL.md)。
 托管验收分别核对进程身份、15 品种事实和自然业务水位。缺当前事实时保持等待。旧 16 品种运行需先完成范围交接。
 
-### 首页策略摘要恢复任务（可选，默认未启用）
+### 正式工作站服务
 
-`home-projection` / `com.guiyi.quant-home-projection` 只读取 Catalog/Canonical，发布首页派生资产和
-有界工作状态；不下载行情、不发通知、不接触账户。模板存在不代表已安装或启用。
-启用后闲时每60秒检查来源，计算子进程120秒硬截止、独占工作锁和可恢复预算详见
-[首页合同](../openspec/specs/market-home-overview/spec.md)。owner活性与摘要业务成功分别核验。
-
-已有 service-bindings 的主机使用原生增量计划，精确继承当前 API 的 approved root/tag/commit/contracts：
-`--plan-optional-service --service home-projection` 默认仅登记 disabled；只有明确的 `--enable` 才计划启动。
-将计划保存在私有文件后，使用 `--apply-optional-service-plan --plan /absolute/plan.json`。
-两项均由 `scripts/ops/macos/install-local-services.sh` 转发；计划15分钟有效，CAS/磁盘前像/loaded及
-owner读回不匹配就停止。不能通过手写registry、复制marker或额外bootstrap绕过计划。
-
-prepared阶段且尚未请求启动的中断可由 `--rollback-optional-service-plan --plan /absolute/plan.json`
-原生恢复。starting/outcome_unknown保留原件和drain，不重复apply、不直接回滚或重启。
-旧registry缺少该可选项仍可发布；普通release不自动添加/启用。已启用后的升级走cohort，单服务
-selective发布明确要求 `COHORT_REQUIRED`，避免候选Disabled/marker不完整的切换。
-
-首次启用前必须先发布包含该模块的正式版本；仅develop提交不能给旧正式树安装新任务。
-正式默认 `guiyi home build` 只读回已启用所有者状态，独立开发构建请显式选择Canonical外JSON输出。
-停用不删除 `.derived/newow-home.json` 或 `.work.json`，失败/中断与历史截止仍需如实展示。
-
-正式分钟来源的首页任务从包含正式概览生成能力的精确应用发布树启用。该入口适用于已禁用、未加载、无 owner 且已有可核验
-launchd 配置的单一 `home-projection`。目标发布须与所有启用服务的运行合同一致，保持其他服务的版本、绑定和进程。
-它沿用现役 `market-minute.env`，只更新首页任务的 launchd 配置和绑定，保留启用前快照及结果。
-
-从目标发布树运行 `services/quant-api/.venv/bin/python -I -B -m app.runtime_formal_home_activation plan --tag <annotated-tag> --commit <peeled-commit>`。
-将计划输出保存为权限 0600 的私有文件。用同一入口的 `apply --plan <absolute-plan>` 生效，计划有效 15 分钟。
-已运行的正式分钟来源首页任务使用同一入口的 `plan --upgrade`，继续提供精确发布 tag 和 commit。计划固定旧 owner 的
-进程和代次。应用时先请求旧 owner 排空，确认已停驻并释放写入锁，再卸载它的 launchd 任务。旧标签和旧进程均退出后，
-切换首页任务的绑定并启动新 owner。其余服务与容器保持原有运行状态。
-
-`rollback --plan <absolute-plan>` 可在尚未请求启动新 owner 时恢复。首次启用仅允许恢复 `prepared`；
-运行中升级在排空阶段取消本次请求，卸载后须证明旧进程已退出，才能按原绑定和配置恢复旧 owner。
-启动结果不明时保留记录，先只读核对绑定、launchd 和 owner，禁止重复启动。业务验收用正式首页接口核对 HTTP 200、
-`projection_status=ready` 及现行完整品种范围。
+正式绑定为 API、Web、Feed、Live、盘后归档、晚到恢复、周审计及牛哇指标归档。首页投影和日志轮转已撤下，历史证据与日志保留。
+实际部署工具和交接条件见[发布版说明](https://github.com/firehell/guiyi-quant-workstation/blob/v2.0.89/deploy/README.md)。开发预览的旧模板不用于正式安装。
 
 ### 牛哇旧观察区间退役（11/19 owner选择）
 

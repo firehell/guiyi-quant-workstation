@@ -2,12 +2,17 @@
 
 本地优先、单用户的国内期货研究观察工作站。它围绕可信行情、Newow 只读策略与参考交易、通用指标、HTDY/苏冰观察、提醒与人工复盘构建，独立 SimNow 提供只读账户监控与 observe 宿主，页面不提供交易操作，当前 `auto_order=false`；执行模块与未来阶段边界见稳定产品文档。
 
-## 日常入口
+## 正式工作站
+
+服务运行与发布版本见 [当前状态](STATUS.md)。在 `/system#runtime` 查看牛哇指标归档。正式工作站已撤下首页投影和日志轮转。
+本分支仍包含独立开发预览，正式部署以[对应发布版本](https://github.com/firehell/guiyi-quant-workstation/releases)的代码和文档为准。
+
+## 开发分支入口
 
 - `/market`：Runtime 健康、completed D1/W1 市场概览与当前 Alert Events。
 - `/market/chart`：主力连续 K 线、当日 Live、Newow/HTDY/苏冰/Free 四视角、通用 EMA/MACD/Range 与只读参考交易。
 - `/research/subing-decision` 提供苏冰独立量化的 16 品种 Paper 持续观察与历史回放。
-- CLI：`guiyi data ...`、`guiyi runtime ...`、`guiyi reference ...` 与 `guiyi home build`。
+- CLI：`guiyi data ...`、`guiyi runtime ...`。开发首页的独立联调见[开发说明](docs/DEVELOPMENT.md)。
 
 各视角、指标及参考交易的身份与开放边界统一见 [稳定产品面](PROJECT_SOURCE.md)。
 

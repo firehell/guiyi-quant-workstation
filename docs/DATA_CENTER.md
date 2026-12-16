@@ -805,8 +805,8 @@ release、Runtime ready、formal rank1 reconciliation 或生产验证。
 
 Market 安装顺序固定为 after-market（只 bootstrap/enable，保持 idle）再到 Live（bootstrap/enable/kickstart），
 使新 writer 先取得新 root 的 status ownership。新 root 不继承或复制旧 `.run`；旧 schema-v5 terminal 留在旧
-root。安装器在任何 candidate mutation 前保存 shared launcher、log rotator、两个 market plist 与两个 label
-loaded/absent 的有界精确前像，并把此后的 launcher/rotator copy/chmod、marker 准备、plist/load 都纳入统一失败
+root。安装器在任何 candidate mutation 前保存 shared launcher、两个 market plist 与两个 label
+loaded/absent 的有界精确前像，并把此后的 launcher copy/chmod、marker 准备、plist/load 都纳入统一失败
 恢复。所有 loaded/absent 判断均调用 `runtime_status_authority` 的 Python 状态入口；shell 只消费 bounded
 `loaded`/`absent` 结果，不解析 `launchctl` 文本。只有 exit 113 与 exact requested label/user 的现场缺席形状可判为
 absent，其他退出码或输出均为 unknown。部分安装失败先逆序停止本次 candidate label，再恢复并逐字节/逐状态验证该前像；原先 loaded 的进程还须
@@ -827,7 +827,7 @@ BZ（纯苯）、PB（铅）、PF（短纤）、PL（丙烯）、PR（瓶片）�
 现役目录、显式行情与研究请求拒绝退役品种，已有证据保留原身份。
 IC、IM 使用中金所按交易日发布的 Session，日内采集分别按 09:30 和 13:00 起算，
 首个完成分钟端点分别为 09:31 和 13:01。切换采集范围须保留生效前的订阅快照和原始流身份。
-历史 Canonical、Catalog、原始观察和归档凭证按当时范围保留。参考计算等待新范围首份有效凭证，
+历史 Canonical、Catalog、原始观察和归档凭证按当时范围保留。牛哇指标归档等待新范围首份有效凭证，
 旧 51 和 44 品种凭证保留原范围，校验通过后可用于证明旧日清理，不能触发 43 品种的现行计算。
 对其他不明范围继续失败关闭。
 

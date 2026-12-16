@@ -13,6 +13,13 @@ const labels: Record<string, string> = {
 export function healthLabel(status?: string | null) {
   return status ? labels[status] ?? status : '暂无读回'
 }
+export function indicatorArchiveLabel(value?: RuntimeHealthResponse['components']['reference_worker']) {
+  const labels = {
+    waiting_archive: '等待归档凭证', calculating: '正在生成副图', current: '归档已更新',
+    partial: '部分归档不可用', unavailable: '归档不可用',
+  }
+  return value?.indicator_archive_stage ? labels[value.indicator_archive_stage] ?? healthLabel(value.status) : healthLabel(value?.status)
+}
 const components = [
   ['db', 'PostgreSQL Catalog'], ['redis', 'Redis'], ['live_market', '盘中行情'],
   ['after_market', '盘后归档'], ['weekly_audit', '历史质量审计'],

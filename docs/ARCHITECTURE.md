@@ -103,9 +103,7 @@ flowchart LR
 - `ReferenceTradeProjector` 是无网络、无 DB、无 Redis 的纯 Decimal 投影，只按同策略、周期、物理合约、区段及版本精确配对主动作。它输出 OPEN/CLOSED/ROLLOVER_INTERRUPTED、明确统计窗口和乐观摘要，不创建或代表 Position、Order、Account、Execution、Fill、AlertEvent、PnL 或 Ledger。
 - Newow 解释层显式携带各输入周期 `bar_end`、请求 `as_of`、规则身份和证据状态；解释与 Hint 不得反向改变主动作。照妖镜重绘图层、五窗口页面比较器及其样本末理论平仓与 ReferenceTrade authority 隔离。
 - `/market/chart?view=newow` 以单一 Newow 控制器承载趋势、震荡、主升浪 × `5m/15m/30m/60m/1d/1w` 当前支持范围，并按 capability 只消费当前开放子集；请求切换使用 generation/Abort 隔离，资源按 section 独立呈现，兼容事实不足时显式降级。Web capability 以显式版本表统一校验，保留每版精确 stage、周期与品种顺序，不把未知版本回退成当前版本。HTDY、SuBing 与 Free 的读取和 Marker authority 不变。
-- `MarketHomeOverviewService` 保持generic completed D1/W1唯一计算入口；Newow摘要和普通参考收益复用现有resolver/service。`HomeRecovery` 是正式 `.derived/newow-home.json` 唯一发布执行入口；默认关闭的 `home-projection` 受监督任务在明确启用后自动对账，盘后不再同步回放摘要。正式CLI只读回该所有者结果，显式开发输出在Canonical外通过同执行模块隔离构建。
-- 首页概览及 `/market/newow/home-projection` 只读同一持久资产与轻量源版本；缺失不现场计算。全部板块、排序、趋势/震荡切换和展开在浏览器本地完成，completed 1m报价独立更新。
-- 持久投影使用`home_source_identity_v2`：保守历史和候选缺失范围的Catalog行修订、完成目标、规范化周发布选择及配置/公式身份；未来无关元数据不影响已确认历史，历史修订不漏检。工作锁/有界原子journal、子进程120秒硬截止、父存活握手及源前后核对保护发布，失败保留完整lastgood；缓存图遍历也受字节/节点/时间边界约束。派生失败不改行情维护结论，不创建源修复或通知。恢复预算和只读delivery元数据见`market-home-overview` canonical。
+- 开发分支的独立首页预览保留本地派生读取。正式工作站从目录、行情及研究结果读取首页数据，不再运行首页投影。
 - 受监督 after-market 在既有 `HistoricalDataManager` 中选择 Catalog-bounded `daily` 范围；公开 update 的 full 语义不变。schema-v3 `current_run`、日志和 health 都是观测面，不是 checkpoint、发布权威或数据完整性证明。
 - 每周审计是独立的 `operational_full_history` 只读 adapter：复用 operational 选择、Catalog/Canonical audit 和同一 maintenance lock，只写本地审计状态。`components.weekly_audit` 在现有服务 overall 计算后附加；它不调用 provider/writer/Redis/notification，不改变 MarketDataService、Canonical/Catalog authority 或 Market Home projection 开关。
 - `/market` 的市场/消息 Tab 分别消费 overview、`GET /api/runtime/health`、有界牛哇 Reference 动作历史 与独立 completed 1m 报价。首页成功快照在详情往返间复用，失效后后台刷新；消息不阻塞市场。首页只允许一个 server 固定 operational Scope 的批量 WebSocket，无 per-product HTTP 或写入；详情原有单品种 WebSocket 不作为60品种 fanout 使用。
@@ -128,7 +126,7 @@ flowchart LR
 `app.reference_trading` 已有历史 build/resume/rebuild、前向 capture/recovery、revision/checkpoint 仓储、
 查询 API 与 Web 消费路径。`historical_replay` 和 `forward_observation` 身份、输入及起点不同；
 纯 Newow/SuBing 页面投影与持久化 stream 也不能仅因都显示“参考交易”就合并事实。
-当前参考交易计算范围仅牛哇。统一 `recording_scope` 同时约束前向调度、Inbox 新投递、历史自动刷新和 active 健康读取；HTDY/SuBing 的旧流与原件保留但不继续计算。HTDY 图表保留独立指标，苏冰 Paper 成交保留独立事实来源。
+正式牛哇指标归档只处理有效盘后凭证对应的四副图。旧策略计算不再运行，历史记录保留。
 显式 activation、reconciliation、worker entry 和恢复入口具有独立用途；HTTP 路由存在不证明生产
 bootstrap 或 worker 已启用。当前生产状态与未完成验收见 `STATUS.md`。
 
