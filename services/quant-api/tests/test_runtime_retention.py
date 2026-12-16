@@ -92,7 +92,7 @@ def test_foreign_repository_worktree_is_never_eligible(tmp_path, monkeypatch):
         RetentionBackend().candidate_identity(root)
 
 
-def _observer_fixture(tmp_path, monkeypatch, *, installed=True, loaded=True, damage=None):
+def _observer_fixture(tmp_path, monkeypatch, *, installed=True, loaded=True, damage=None, shared=False):
     import plistlib
     from app.runtime_retention import RetentionBackend, SIMULATION_OBSERVER_LABEL as label
 
@@ -117,6 +117,18 @@ def _observer_fixture(tmp_path, monkeypatch, *, installed=True, loaded=True, dam
             str(workdir / "observer-writer.dsn")]
     environment = {"PYTHONDONTWRITEBYTECODE": "1", "PYTHON_DOTENV_DISABLED": "1",
                    "PYTHONPATH": f"{source}/services/quant-api:{source}/packages/quant-core"}
+    if shared:
+        label = "com.guiyi.quant-simnow-jm-shared"
+        host = source / "services/newow-vnpy"
+        (host / "simnow_continuous.py").touch()
+        (host / "subing_simnow_host.py").touch()
+        args = [str(python), "-B", "-u", str(host / "simnow_continuous.py"), "--previous-code", "a" * 64]
+        environment["PYTHONPATH"] = (f"{host}:{environment['PYTHONPATH']}:{source}:"
+                                     f"{source}/services/quant-api/.venv/lib/python3.13/site-packages")
+        if damage == "digest":
+            args[-1] = "invalid"
+        if damage == "pythonpath":
+            environment["PYTHONPATH"] += ":/unknown"
     payload = {"Label": label, "ProgramArguments": args, "WorkingDirectory": str(source),
                "EnvironmentVariables": environment, "ProcessType": "Background"}
     if damage == "installed_program":
@@ -152,10 +164,11 @@ def _observer_fixture(tmp_path, monkeypatch, *, installed=True, loaded=True, dam
     return source, alias_target, backend
 
 
+@pytest.mark.parametrize("shared", [False, True])
 @pytest.mark.parametrize("installed, loaded", [(True, True), (True, False), (False, True)])
-def test_observer_pins_script_and_pythonpath_alias_even_while_idle(tmp_path, monkeypatch, installed, loaded):
-    from app.runtime_retention import SIMULATION_OBSERVER_LABEL as label
-    source, alias_target, backend = _observer_fixture(tmp_path, monkeypatch, installed=installed, loaded=loaded)
+def test_observer_pins_script_and_pythonpath_alias_even_while_idle(tmp_path, monkeypatch, installed, loaded, shared):
+    label = "com.guiyi.quant-simnow-jm-shared" if shared else "com.guiyi.quant-simulation-observer"
+    source, alias_target, backend = _observer_fixture(tmp_path, monkeypatch, installed=installed, loaded=loaded, shared=shared)
     expected = [reason for applies, reason in ((installed, f"plist:{label}"), (loaded, f"loaded:{label}")) if applies]
     assert backend.references_by_root((source, alias_target)) == {
         str(source): expected, str(alias_target): expected,
@@ -169,8 +182,17 @@ def test_observer_unknown_definition_blocks_cleanup(tmp_path, monkeypatch, damag
         backend.references_by_root((source,))
 
 
-def test_observer_rejects_loaded_definition_drift(tmp_path, monkeypatch):
-    source, _, backend = _observer_fixture(tmp_path, monkeypatch, damage="loaded_drift")
+@pytest.mark.parametrize("damage", ["digest", "pythonpath", "installed_program", "loaded_program",
+                                     "loaded_argument", "loaded_environment"])
+def test_shared_simnow_unknown_definition_blocks_cleanup(tmp_path, monkeypatch, damage):
+    source, _, backend = _observer_fixture(tmp_path, monkeypatch, shared=True, damage=damage)
+    with pytest.raises(ValueError, match="CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"):
+        backend.references_by_root((source,))
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_observer_rejects_loaded_definition_drift(tmp_path, monkeypatch, shared):
+    source, _, backend = _observer_fixture(tmp_path, monkeypatch, damage="loaded_drift", shared=shared)
     with pytest.raises(ValueError, match="CLEANUP_STANDALONE_DEFINITION_DRIFT"):
         backend.references_by_root((source,))
 
@@ -225,7 +247,7 @@ def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(t
 
 @pytest.mark.parametrize("service", [
     "simnow", "subing-development-model", "subing-paper", "market-target-redis",
-    "market-minute-redis", "simulation-observer",
+    "market-minute-redis", "simulation-observer", "simnow-jm-shared",
 ])
 def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(tmp_path, monkeypatch, service):
     import subprocess
@@ -241,7 +263,7 @@ def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(t
     before = len(calls)
     with pytest.raises(identity.RuntimeIdentityError):
         identity.read_launchd_service("com.guiyi.quant-unrecognized", root=tmp_path)
-    for standalone in ("market-target-redis", "market-minute-redis", "simulation-observer"):
+    for standalone in ("market-target-redis", "market-minute-redis", "simulation-observer", "simnow-jm-shared"):
         with pytest.raises(identity.RuntimeIdentityError):
             identity.read_launchd_service(f"com.guiyi.quant-{standalone}-candidate-" + "a" * 32, root=tmp_path)
     assert len(calls) == before

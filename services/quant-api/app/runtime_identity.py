@@ -20,6 +20,7 @@ SUBING_PAPER_LABEL = "com.guiyi.quant-subing-paper"
 MARKET_TARGET_REDIS_LABEL = "com.guiyi.quant-market-target-redis"
 MARKET_MINUTE_REDIS_LABEL = "com.guiyi.quant-market-minute-redis"
 SIMULATION_OBSERVER_LABEL = "com.guiyi.quant-simulation-observer"
+SIMNOW_JM_SHARED_LABEL = "com.guiyi.quant-simnow-jm-shared"
 _RELEASE_LAUNCHD_LABEL = re.compile(
     r"com\.guiyi\.quant-(?:"
     + "|".join(re.escape(service) for service in sorted(SERVICES | {"simnow", "tqkq-simulation"}))
@@ -30,7 +31,7 @@ _RELEASE_LAUNCHD_LABEL = re.compile(
 def is_known_launchd_label(label: str) -> bool:
     return label in (
         SUBING_DEVELOPMENT_LABEL, SUBING_PAPER_LABEL, MARKET_TARGET_REDIS_LABEL,
-        MARKET_MINUTE_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
+        MARKET_MINUTE_REDIS_LABEL, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL,
     ) or (
         _RELEASE_LAUNCHD_LABEL.fullmatch(label) is not None
     )

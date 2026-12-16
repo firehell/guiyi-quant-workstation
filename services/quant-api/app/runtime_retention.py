@@ -16,7 +16,7 @@ from app.market_release_identity import valid_release_tag
 from app.runtime_bindings import _git, read_bindings, verify_release
 from app.runtime_identity import (
     MARKET_MINUTE_REDIS_LABEL, MARKET_TARGET_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
-    file_snapshot, is_known_launchd_label,
+    SIMNOW_JM_SHARED_LABEL, file_snapshot, is_known_launchd_label,
 )
 
 
@@ -25,7 +25,7 @@ class RetentionError(ValueError):
 
 
 _MARKET_REDIS_LABELS = {MARKET_TARGET_REDIS_LABEL, MARKET_MINUTE_REDIS_LABEL}
-_STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL}
+_STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL}
 _LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
 
 
@@ -63,27 +63,42 @@ def _standalone_loaded_definition(label, output):
     return arguments, environment, _standalone_loaded_paths(output, arguments[0], error)
 
 
-def _observer_paths(arguments, directory, environment, home):
-    """Prove the installed native observer contract without importing or running it."""
+def _simulation_paths(label, arguments, directory, environment, home):
+    """Verify native launch contracts without importing or running either account process."""
     error = "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"
-    if (len(arguments) != 10 or arguments[1] != "-B" or arguments[3] != "--observe"
-            or tuple(arguments[4::2]) != ("--account-config", "--workdir", "--writer-dsn-file")
-            or not isinstance(directory, str)):
+    if not arguments or not isinstance(directory, str):
         raise RetentionError(error)
     root = Path(directory)
     python = Path(arguments[0])
-    sdk_root = home / "Library/Application Support/GuiyiQuant/simulation-center-sdk"
+    runtime = home / "Library/Application Support/GuiyiQuant"
+    sdk_root = runtime / "simulation-center-sdk"
     if not python.is_relative_to(sdk_root):
         raise RetentionError(error)
     sdk = python.relative_to(sdk_root).parts
     module_paths = (root / "services/quant-api", root / "packages/quant-core")
+    if label == SIMNOW_JM_SHARED_LABEL:
+        host = root / "services/newow-vnpy"
+        if (len(arguments) != 6 or tuple(arguments[1:3]) != ("-B", "-u")
+                or arguments[3] != str(host / "simnow_continuous.py")
+                or arguments[4] != "--previous-code" or not re.fullmatch(r"[0-9a-f]{64}", arguments[5])):
+            raise RetentionError(error)
+        module_paths = (host, *module_paths, root, root / "services/quant-api/.venv/lib/python3.13/site-packages")
+        dependencies = [arguments[3], host / "subing_simnow_host.py", runtime / "simnow-jm-shared-pilot",
+                        runtime / "simulation-center-local/observer.json"]
+    elif label == SIMULATION_OBSERVER_LABEL:
+        if (len(arguments) != 10 or arguments[1] != "-B" or arguments[3] != "--observe"
+                or tuple(arguments[4::2]) != ("--account-config", "--workdir", "--writer-dsn-file")
+                or Path(arguments[2]) != root / "services/newow-vnpy/simulation_observer.py"):
+            raise RetentionError(error)
+        dependencies = [arguments[index] for index in (2, 5, 7, 9)]
+    else:
+        raise RetentionError(error)
     if (len(sdk) != 3 or sdk[1:] != ("bin", "python")
             or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-ctp-[0-9]+(?:\.[0-9]+){2,3}", sdk[0])
-            or Path(arguments[2]) != root / "services/newow-vnpy/simulation_observer.py"
             or environment != {"PYTHONDONTWRITEBYTECODE": "1", "PYTHON_DOTENV_DISABLED": "1",
                                "PYTHONPATH": os.pathsep.join(map(str, module_paths))}):
         raise RetentionError(error)
-    return [arguments[index] for index in (0, 2, 5, 7, 9)] + list(map(str, module_paths))
+    return [arguments[0], *map(str, dependencies), *map(str, module_paths)]
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -705,7 +720,7 @@ class RetentionBackend:
                         if (not arguments or payload.keys() - (_REDIS_PLIST_KEYS | {"ProcessType", "EnvironmentVariables"})
                                 or payload.get("Program", arguments[0]) != arguments[0]):
                             raise RetentionError(error)
-                        paths.extend(_observer_paths(arguments, payload.get("WorkingDirectory"), environment, self.home))
+                        paths.extend(_simulation_paths(label, arguments, payload.get("WorkingDirectory"), environment, self.home))
                         values = standalone_paths(paths, simnow.dependencies, error)
                 for root in roots:
                     if any(_references(value, root) for value in values):
@@ -735,7 +750,7 @@ class RetentionBackend:
                         raise RetentionError("CLEANUP_MARKET_REDIS_DEFINITION_UNPROVEN")
                     values = redis_paths(arguments, arguments[0], list(paths.values()))
                 else:
-                    dependencies = _observer_paths(arguments, paths.get("working directory"), environment, self.home)
+                    dependencies = _simulation_paths(label, arguments, paths.get("working directory"), environment, self.home)
                     values = standalone_paths([*dependencies, *paths.values()], simnow.dependencies,
                                               "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN")
             elif observed is not None:
