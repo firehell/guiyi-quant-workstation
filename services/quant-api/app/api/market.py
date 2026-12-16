@@ -15,7 +15,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from app.api.conditional import conditional_json
 from app.api.market_live import _display_runtime, require_market_product
-from app.market_data.newow.home_projection_composition import build_home_overview_projection as build_market_home_projection
 from sqlalchemy.orm import Session
 
 from app.compute_runtime import ComputeBusy
@@ -47,7 +46,6 @@ from app.market_data.market_data_service import MarketDataError
 from app.market_data.errors import InfrastructureError
 from app.market_data.aggregation import AggregationError, expected_intraday_ends
 from app.market_data.catalog import CatalogError
-from app.market_data.market_home_overview import MarketHomeOverviewError
 from app.market_data.session_clock import SessionClockError
 from app.market_data.workstation_maintenance import read_contract_maintenance
 from app.market_data.window_progress import contract_window_progress
@@ -63,7 +61,6 @@ from app.schemas.market import (
     MarketChartStudyDisplayOut,
     MarketChartStudyId,
     MarketChartStudyProfile,
-    MarketHomeOverviewResponse,
     MarketPageMetaOut,
     MarketProductDirectoryItem,
     MarketProductDirectoryResponse,
@@ -88,21 +85,6 @@ def market_spot_quotes() -> dict:
     from app.market_data.spot_quotes import daily_spot_quotes
 
     return {"quotes": daily_spot_quotes()}
-
-
-@router.get("/research/home-overview", response_model=MarketHomeOverviewResponse)
-def market_home_overview(
-    request: Request,
-    session: Session = Depends(get_db),
-) -> Response:
-    try:
-        projection = build_market_home_projection(session)
-        if getattr(request.state, 'candidate_preview_as_of', None) is not None:
-            raise HTTPException(503, detail={'code': 'HOME_PROJECTION_PREVIEW_UNAVAILABLE'})
-        value = projection.read()
-        return conditional_json(request, value.model_dump(mode="json"))
-    except MarketHomeOverviewError as exc:
-        raise HTTPException(status_code=409, detail={"code": exc.code}) from exc
 
 
 @router.get("/contract-hour-coverage", dependencies=[Depends(require_market_product)])

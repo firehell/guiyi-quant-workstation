@@ -36,7 +36,6 @@ class Host:
                     "after-market",
                     "late-provider-recovery",
                     "weekly-audit",
-                    "log-rotate",
                 )
             },
         )

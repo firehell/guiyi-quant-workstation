@@ -40,7 +40,6 @@ _MARKET_LABELS = {
 _INSTALLABLE_LABELS = {
     "com.guiyi.quant-api",
     "com.guiyi.quant-web",
-    "com.guiyi.quant-log-rotate",
     *_MARKET_LABELS,
     "com.guiyi.quant-weekly-audit",
     "com.guiyi.quant-reference-worker",

@@ -15,213 +15,16 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_reference_worker_install_loads_only_exact_runtime_label(tmp_path):
+@pytest.mark.parametrize("mode", ["--confirm-reference-worker", "--plan-optional-service"])
+def test_retired_installer_cannot_bootstrap_a_legacy_worker(tmp_path, mode):
     repo = _copy_launchd_fixture(tmp_path / "repo")
     home, fake_bin = tmp_path / "home", tmp_path / "bin"
     fake_bin.mkdir()
-    launchctl = fake_bin / "launchctl"
-    launchctl.write_text(
-        "#!/bin/sh\n"
-        'if [ "$1" = print ] && [ "$2" = "gui/$UID" ]; then exit 0; fi\n'
-        'if [ "$1" = print ]; then exit 113; fi\n'
-        'printf "%s\\n" "$*" >> "$HOME/calls"\n'
-        "exit 0\n"
-    )
-    launchctl.chmod(0o755)
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shutil.copy2(repo / "scripts/ops/macos/run-local-service.sh", shared)
-    original_launcher = shared.read_bytes()
-
-    result = _run_installer(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert "mode=--confirm-reference-worker services=1" in result.stdout
-    assert shared.read_bytes() == original_launcher
-    assert (repo / ".run/reference-worker-enabled").read_text() == "enabled\n"
-    assert (agents / "com.guiyi.quant-reference-worker.plist").exists()
-    assert all("quant-reference-worker" in call for call in (home / "calls").read_text().splitlines())
-
-
-def test_reference_worker_install_rejects_other_runtime_before_mutation(tmp_path):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": "/different/runtime", "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert result.returncode != 0
-    assert "reference worker runtime identity mismatch" in result.stderr
-    assert not (repo / ".run/reference-worker-enabled").exists()
-    assert not (agents / "com.guiyi.quant-reference-worker.plist").exists()
-
-
-def test_reference_worker_install_rejects_invalid_existing_marker(tmp_path):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shutil.copy2(repo / "scripts/ops/macos/run-local-service.sh", shared)
-    marker = repo / ".run/reference-worker-enabled"
-    marker.parent.mkdir()
-    marker.write_text("enabled\n")
-    marker.chmod(0o644)
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert result.returncode != 0
-    assert "reference worker activation marker invalid" in result.stderr
-    assert marker.read_text() == "enabled\n"
-    assert not (agents / "com.guiyi.quant-reference-worker.plist").exists()
-
-
-@pytest.mark.parametrize("marker_state", ["missing", "symlink"])
-def test_reference_worker_install_rejects_loaded_invalid_preimage(tmp_path, marker_state):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    worker = agents / "com.guiyi.quant-reference-worker.plist"
-    worker.write_bytes(plistlib.dumps({"Label": "com.guiyi.quant-reference-worker"}))
-    state = home / "launchd-state"
-    state.mkdir()
-    (state / "com.guiyi.quant-reference-worker").touch()
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shutil.copy2(repo / "scripts/ops/macos/run-local-service.sh", shared)
-    marker = repo / ".run/reference-worker-enabled"
-    marker.parent.mkdir()
-    if marker_state == "symlink":
-        marker.symlink_to(marker.parent / "missing-target")
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert result.returncode != 0
-    assert "reference worker" in result.stderr
-    assert worker.exists()
-    assert (state / "com.guiyi.quant-reference-worker").exists()
-    assert not (home / "calls").exists()
-
-
-def test_reference_worker_install_rejects_stale_shared_launcher(tmp_path):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shared.write_text("stale launcher")
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert result.returncode != 0
-    assert "reference worker shared launcher mismatch" in result.stderr
-    assert shared.read_text() == "stale launcher"
-    assert not (repo / ".run/reference-worker-enabled").exists()
-    assert not (agents / "com.guiyi.quant-reference-worker.plist").exists()
-
-
-def test_failed_reference_worker_install_restores_absent_marker_and_plist(tmp_path):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    launchctl = fake_bin / "launchctl"
-    launchctl.write_text(
-        "#!/bin/sh\n"
-        'if [ "${1:-}" = print ] && [ "${2:-}" = "gui/$UID" ]; then exit 0; fi\n'
-        'if [ "${1:-}" = print ]; then exit 113; fi\n'
-        'if [ "${1:-}" = bootstrap ]; then exit 81; fi\n'
-        "exit 0\n"
-    )
-    launchctl.chmod(0o755)
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.guiyi.quant-api.plist").write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shutil.copy2(repo / "scripts/ops/macos/run-local-service.sh", shared)
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
+    result = _run_installer_result(repo, home, fake_bin, mode)
     assert result.returncode != 0
     assert not (repo / ".run/reference-worker-enabled").exists()
-    assert not (agents / "com.guiyi.quant-reference-worker.plist").exists()
-    assert shared.read_bytes() == (repo / "scripts/ops/macos/run-local-service.sh").read_bytes()
-
-
-def test_failed_reference_worker_upgrade_restores_loaded_preimage(tmp_path):
-    repo = _copy_launchd_fixture(tmp_path / "repo")
-    home, fake_bin = tmp_path / "home", tmp_path / "bin"
-    fake_bin.mkdir()
-    (fake_bin / "sleep").write_text("#!/bin/sh\nexit 0\n")
-    (fake_bin / "sleep").chmod(0o755)
-    launchctl = fake_bin / "launchctl"
-    launchctl.write_text(
-        "#!/bin/sh\n"
-        'label="${2##*/}"\n'
-        'if [ "${1:-}" = bootout ]; then rm -f "$HOME/launchd-state/$label"; exit 0; fi\n'
-        'if [ "${1:-}" = bootstrap ]; then\n'
-        '  count="$(cat "$HOME/bootstrap-count" 2>/dev/null || echo 0)"\n'
-        '  count=$((count + 1)); echo "$count" > "$HOME/bootstrap-count"\n'
-        '  if [ "$count" -le 5 ]; then exit 81; fi\n'
-        '  label="${3##*/}"; touch "$HOME/launchd-state/${label%.plist}"; exit 0\n'
-        'fi\n'
-        "exit 0\n"
-    )
-    launchctl.chmod(0o755)
-    agents = home / "Library/LaunchAgents"
-    agents.mkdir(parents=True)
-    api = agents / "com.guiyi.quant-api.plist"
-    api.write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": str(repo), "GUIYI_RUNTIME_COMMIT": "1" * 40,
-    }}))
-    worker = agents / "com.guiyi.quant-reference-worker.plist"
-    worker.write_bytes(plistlib.dumps({"EnvironmentVariables": {
-        "GUIYI_PROJECT_ROOT": "/old/runtime", "GUIYI_RUNTIME_COMMIT": "0" * 40,
-    }}))
-    previous_plist = worker.read_bytes()
-    state = home / "launchd-state"
-    state.mkdir()
-    (state / "com.guiyi.quant-reference-worker").touch()
-    marker = repo / ".run/reference-worker-enabled"
-    marker.parent.mkdir()
-    marker.write_text("enabled\n")
-    marker.chmod(0o600)
-    shared = home / "Library/Application Support/GuiyiQuant/run-local-service.sh"
-    shared.parent.mkdir(parents=True)
-    shutil.copy2(repo / "scripts/ops/macos/run-local-service.sh", shared)
-
-    result = _run_installer_result(repo, home, fake_bin, "--confirm-reference-worker")
-
-    assert result.returncode != 0
-    assert worker.read_bytes() == previous_plist
-    assert marker.read_text() == "enabled\n"
-    assert (state / "com.guiyi.quant-reference-worker").exists()
+    assert not (home / "Library/LaunchAgents/com.guiyi.quant-reference-worker.plist").exists()
+    assert not (home / "Library/Application Support/GuiyiQuant/run-local-service.sh").exists()
 
 
 def test_local_status_reads_reference_worker_identity_and_rejects_orphan_plist(tmp_path):
@@ -416,7 +219,7 @@ def test_install_modes_only_confirm_market_runtime_persists_activation_marker(tm
     base_result = _run_installer(repo, home, fake_bin, "--confirm-load")
     assert not marker.exists()
     assert (
-        "[install-local-services] loaded=true mode=--confirm-load services=3"
+        "[install-local-services] loaded=true mode=--confirm-load services=2"
         in base_result.stdout
     )
 
@@ -1262,7 +1065,7 @@ def test_runtime_service_entrypoint_treats_retired_workers_as_unknown(tmp_path: 
 def test_runtime_services_launch_the_thin_internal_module(tmp_path: Path) -> None:
     """The real launcher must not route Runtime through the full public CLI graph."""
     repo = _copy_launchd_fixture(tmp_path / "repo")
-    python = repo / "services/quant-api/.venv/bin/python"
+    python = repo / "services/market-foundation/.venv/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*"\n', encoding="utf-8")
     python.chmod(0o700)
@@ -1284,7 +1087,7 @@ def test_runtime_services_launch_the_thin_internal_module(tmp_path: Path) -> Non
             check=False,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == f"-m app.runtime_entry {service}"
+        assert result.stdout.strip() == f"-IB {repo}/services/market-foundation/launch.py app.runtime_entry {service}"
 
 
 def test_local_status_is_read_only_and_accepts_idle_after_market(tmp_path: Path) -> None:
@@ -1364,7 +1167,6 @@ def _copy_launchd_fixture(destination: Path) -> Path:
         "scripts/ops/macos/install-local-services.sh",
         "scripts/ops/macos/local-services-status.sh",
         "scripts/ops/macos/run-local-service.sh",
-        "scripts/ops/macos/rotate-local-service-logs.sh",
     ):
         source = REPO_ROOT / relative
         target = destination / relative

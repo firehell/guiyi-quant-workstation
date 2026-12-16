@@ -107,12 +107,7 @@ from app.schemas.market_newow_product import (
     NewowProductResponse,
 )
 
-from app.api.newow_presentation import (
-    _auxiliary_data_value as _auxiliary_data_value,
-    _json_value,
-    _product_response,
-    _trade as _trade,
-)
+from app.api.newow_presentation import _json_value, _product_response
 
 router = APIRouter(prefix="/api/v1/market/newow", tags=["market"])
 indicator_router = APIRouter(prefix=router.prefix, tags=["market"])
@@ -685,21 +680,6 @@ def newow_historical_snapshot(
             exc, context={"symbol": product, "frequency": frequency}
         )
         raise HTTPException(status_code=status, detail=detail) from exc
-
-
-@router.get('/home-projection')
-def newow_home_projection(request: Request):
-    """Read a persisted display projection. Never build on an HTTP request."""
-    if request.query_params:
-        raise HTTPException(422, detail={'code': 'NEWOW_INVALID_QUERY'})
-    if getattr(request.state, 'candidate_preview_as_of', None) is not None:
-        raise HTTPException(503, detail={'code': 'HOME_PROJECTION_PREVIEW_UNAVAILABLE'})
-    from app.market_data.newow.home_projection_composition import build_home_projection
-    try:
-        payload = build_home_projection().read()
-        return conditional_json(request, payload, volatile=frozenset({'requested_at'}))
-    except Exception as exc:
-        raise HTTPException(503, detail={'code': 'HOME_PROJECTION_UNAVAILABLE'}) from exc
 
 
 @router.get("/daily-snapshot", response_model=NewowDailySnapshotResponse)

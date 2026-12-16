@@ -159,6 +159,10 @@ def test_complete_drain_adopts_parked_request_and_drains_other_owner(tmp_path, m
             pass
 
     class ReadSession:
+        def execute(self, query, parameters):
+            assert parameters["names"]
+            return []
+
         def __enter__(self):
             return self
 

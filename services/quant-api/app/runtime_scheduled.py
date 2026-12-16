@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from app.runtime_handover import _write, runtime_directory
 
-SCHEDULED = frozenset({'after-market', 'late-provider-recovery', 'weekly-audit', 'log-rotate'})
+SCHEDULED = frozenset({'after-market', 'late-provider-recovery', 'weekly-audit'})
 
 
 class ScheduledUpdateError(RuntimeError):
@@ -129,17 +129,16 @@ class ScheduledBackend:
     @contextmanager
     def idle_guards(self, binding):
         with ExitStack() as stack:
-            if binding.service != 'log-rotate':
-                from app.market_data.live_recovery_guard import after_market_recovery_guard
-                from app.db.session import SessionLocal
-                from app.market_data.catalog import MarketCatalog
-                from app.market_data.composition import canonical_root
-                stack.enter_context(after_market_recovery_guard(wait=False))
-                session = stack.enter_context(SessionLocal())
-                lease = MarketCatalog(session, canonical_root()).acquire_maintenance_lock()
-                if lease is None:
-                    raise ScheduledUpdateError('SCHEDULED_MAINTENANCE_BUSY')
-                stack.callback(lease.release)
+            from app.market_data.live_recovery_guard import after_market_recovery_guard
+            from app.db.session import SessionLocal
+            from app.market_data.catalog import MarketCatalog
+            from app.market_data.composition import canonical_root
+            stack.enter_context(after_market_recovery_guard(wait=False))
+            session = stack.enter_context(SessionLocal())
+            lease = MarketCatalog(session, canonical_root()).acquire_maintenance_lock()
+            if lease is None:
+                raise ScheduledUpdateError('SCHEDULED_MAINTENANCE_BUSY')
+            stack.callback(lease.release)
             yield
 
     def preserve_after_market(self, previous, candidate):
@@ -247,7 +246,7 @@ class ScheduledBackend:
         from app.services.deployment_identity import deployment_identity_health
         result = deployment_identity_health(root=Path(binding.root), commit=binding.commit)
         mapping = {'after-market': 'after_market', 'late-provider-recovery': 'late_provider_recovery',
-                   'weekly-audit': 'weekly_audit', 'log-rotate': 'log-rotate'}
+                   'weekly-audit': 'weekly_audit'}
         return result.get('services', {}).get(mapping[binding.service], {}).get('status') == 'matched'
 
     def halt_unknown(self, candidate):

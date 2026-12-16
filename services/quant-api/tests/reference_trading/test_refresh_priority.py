@@ -57,31 +57,6 @@ def test_wait_budget_expiry_does_not_claim_background_has_finished():
     gate.finish()
 
 
-def test_healthy_round_permission_does_not_restart_the_refresh_thread():
-    from app.reference_trading.worker_entry import defer_historical_refresh
-    gate = RefreshPriority()
-    starts = []
-    worker = SimpleNamespace()
-    refresh = SimpleNamespace(start=lambda: starts.append(True))
-    defer_historical_refresh(worker, refresh, should_stop=lambda: False, priority=gate)
-    worker.after_healthy_round()
-    assert gate.begin()
-    worker.after_healthy_round()
-    gate.finish()
-    assert not gate.can_run()
-    worker.after_healthy_round()
-    assert gate.can_run()
-    assert starts == [True]
-
-
-def test_priority_permission_does_not_bypass_external_catalog_contention():
-    from app.reference_trading.worker_entry import _acquire_canonical_lease
-    from app.reference_trading.forward_inputs import ForwardInputUnavailable
-    gate = RefreshPriority(wait_seconds=0)
-    with gate.foreground(), pytest.raises(ForwardInputUnavailable, match='SOURCE_BUSY'):
-        _acquire_canonical_lease(SimpleNamespace(acquire_maintenance_lock=lambda: None), deadline=None)
-
-
 def test_normal_scan_does_not_cancel_a_background_source_read():
     gate = RefreshPriority(wait_seconds=0)
     gate.grant()

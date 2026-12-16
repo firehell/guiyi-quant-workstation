@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import logging
-import os
-import signal
-import time
 from datetime import date, datetime
 from types import SimpleNamespace
 
@@ -126,7 +122,6 @@ def _updater(
     status: str = "passed",
     ready: bool = True,
     invalidate=None,
-    refresh=None,
 ):
     events: list[str] = []
     live_store = _LiveStore(events)
@@ -138,14 +133,13 @@ def _updater(
         status_path=tmp_path / "after-market-status.json",
         sleep=lambda _seconds: None,
         market_home_projection_invalidate=invalidate,
-        market_home_projection_refresh=refresh,
         now=lambda: datetime(2026, 9, 2, 18, 5),
     )
     return updater, events, live_store, manager
 
 
 @pytest.mark.parametrize("status", ["passed", "noop"])
-def test_successful_or_noop_maintenance_invalidates_before_apply_and_refreshes_after_core(
+def test_successful_or_noop_maintenance_invalidates_before_apply_without_rebuilding_home(
     tmp_path,
     status: str,
 ) -> None:
@@ -155,7 +149,6 @@ def test_successful_or_noop_maintenance_invalidates_before_apply_and_refreshes_a
         tmp_path,
         status=status,
         invalidate=lambda: events.append("invalidate"),
-        refresh=lambda: events.append("projection"),
     )
     live_store.events = events
 
@@ -163,7 +156,7 @@ def test_successful_or_noop_maintenance_invalidates_before_apply_and_refreshes_a
 
     assert result.status == "passed"
     assert manager.calls == 1
-    assert events == ["invalidate", "canonical_updated", "projection"]
+    assert events == ["invalidate", "canonical_updated"]
     assert live_store.cleaned == [_DAY]
 
 
@@ -173,7 +166,6 @@ def test_provider_not_ready_does_not_invalidate_or_refresh_projection(tmp_path) 
         tmp_path,
         ready=False,
         invalidate=lambda: calls.append("invalidate"),
-        refresh=lambda: calls.append("projection"),
     )
 
     result = updater.run()
@@ -190,7 +182,6 @@ def test_update_failure_keeps_projection_invalidated_and_does_not_refresh(tmp_pa
         tmp_path,
         status="failed",
         invalidate=lambda: calls.append("invalidate"),
-        refresh=lambda: calls.append("projection"),
     )
 
     result = updater.run()
@@ -208,7 +199,6 @@ def test_invalidation_failure_blocks_manager_before_authoritative_mutation(tmp_p
     updater, events, _live_store, manager = _updater(
         tmp_path,
         invalidate=fail_invalidation,
-        refresh=lambda: events.append("projection"),
     )
 
     result = updater.run()
@@ -216,32 +206,6 @@ def test_invalidation_failure_blocks_manager_before_authoritative_mutation(tmp_p
     assert result.status == "failed"
     assert manager.calls == 0
     assert events == []
-
-
-def test_projection_refresh_failure_is_performance_only_after_core_success(
-    tmp_path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    def fail_projection() -> None:
-        raise RuntimeError("private projection detail must stay out of logs")
-
-    updater, events, live_store, manager = _updater(
-        tmp_path,
-        invalidate=lambda: events.append("invalidate"),
-        refresh=fail_projection,
-    )
-    live_store.events = events
-
-    with caplog.at_level(logging.WARNING, logger="app.market_data.after_market"):
-        result = updater.run()
-
-    assert result.status == "passed"
-    assert manager.calls == 1
-    assert events == ["invalidate", "canonical_updated"]
-    assert live_store.cleaned == [_DAY]
-    assert "market_home_projection_refresh_failed" in caplog.text
-    assert "RuntimeError" in caplog.text
-    assert "private projection detail" not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -253,7 +217,6 @@ def test_core_seam_failure_never_refreshes_projection(tmp_path, stage: str) -> N
     updater, _events, live_store, manager = _updater(
         tmp_path,
         invalidate=lambda: calls.append("invalidate"),
-        refresh=lambda: calls.append("projection"),
     )
     live_store.fail_stage = stage
 
@@ -264,131 +227,29 @@ def test_core_seam_failure_never_refreshes_projection(tmp_path, stage: str) -> N
     assert calls == ["invalidate"]
 
 
-def test_projection_refresh_activation_is_default_off(
+def test_legacy_marker_does_not_enable_either_home_writer(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    marker = tmp_path / "market-home-projection-enabled"
-    monkeypatch.setattr(
-        after_market,
-        "_MARKET_HOME_PROJECTION_ACTIVATION_MARKER",
-        marker,
-    )
-
-    assert after_market._market_home_projection_refresh_enabled() is False
-
-    marker.write_text("enabled\n", encoding="utf-8")
-    assert after_market._market_home_projection_refresh_enabled() is True
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="requires POSIX FIFO support")
-def test_projection_refresh_activation_marker_rejects_fifo_and_symlink(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    marker = tmp_path / "market-home-projection-enabled"
-    monkeypatch.setattr(
-        after_market,
-        "_MARKET_HOME_PROJECTION_ACTIVATION_MARKER",
-        marker,
-    )
-    os.mkfifo(marker)
-
-    def timeout(_signal: int, _frame: object) -> None:
-        raise TimeoutError("activation marker read blocked")
-
-    previous_handler = signal.signal(signal.SIGALRM, timeout)
-    signal.setitimer(signal.ITIMER_REAL, 0.2)
-    try:
-        started = time.monotonic()
-        assert after_market._market_home_projection_refresh_enabled() is False
-        assert time.monotonic() - started < 0.1
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_handler)
-
-    marker.unlink()
-    target = tmp_path / "enabled-marker"
-    target.write_text("enabled\n", encoding="utf-8")
-    marker.symlink_to(target)
-    assert after_market._market_home_projection_refresh_enabled() is False
-
-
-def test_projection_refresh_activation_marker_rejects_symlink_parent(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "market-home-projection-enabled").write_text(
-        "enabled\n", encoding="utf-8"
-    )
-    run_directory = tmp_path / ".run"
-    run_directory.symlink_to(outside, target_is_directory=True)
-    monkeypatch.setattr(
-        after_market,
-        "_MARKET_HOME_PROJECTION_ACTIVATION_MARKER",
-        run_directory / "market-home-projection-enabled",
-    )
-
-    assert after_market._market_home_projection_refresh_enabled() is False
-
-
-def test_after_market_factory_uses_new_persistent_projection_not_legacy_marker(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    marker = tmp_path / "market-home-projection-enabled"
+    marker = tmp_path / ".run" / "market-home-projection-enabled"
+    marker.parent.mkdir()
     manager = SimpleNamespace(
         provider=SimpleNamespace(client=object()),
         catalog=SimpleNamespace(canonical_root=tmp_path / "canonical", session=object()),
     )
-    monkeypatch.setattr(
-        after_market,
-        "_MARKET_HOME_PROJECTION_ACTIVATION_MARKER",
-        marker,
-    )
+    monkeypatch.setattr(after_market, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr("app.redis_connections.get_redis_connection", lambda: object())
 
     disabled = after_market.build_after_market_updater(
         manager,
     )
     assert disabled.market_home_projection_invalidate is not None
-    assert disabled.market_home_projection_refresh is None
-    assert disabled.home_strategy_projection_refresh is not None
+    assert not hasattr(disabled, "market_home_projection_refresh")
+    assert not hasattr(disabled, "home_strategy_projection_refresh")
 
     marker.write_text("enabled\n", encoding="utf-8")
     enabled = after_market.build_after_market_updater(
         manager,
     )
-    assert enabled.market_home_projection_refresh is None
-    assert enabled.home_strategy_projection_refresh is not None
-
-
-def test_projection_refresh_requires_maintenance_lease(tmp_path) -> None:
-    updater, _events, _live_store, manager = _updater(tmp_path)
-    calls: list[str] = []
-    manager.catalog.lease = None
-
-    assert (
-        after_market._refresh_market_home_projection_with_lease(
-            manager,
-            lambda: calls.append("refresh"),
-        )
-        is None
-    )
-    assert calls == []
-
-    lease = _Lease()
-    manager.catalog.lease = lease
-    def refresh() -> str:
-        assert lease.released is False
-        calls.append("refresh")
-        return "refreshed"
-
-    assert (
-        after_market._refresh_market_home_projection_with_lease(manager, refresh)
-        == "refreshed"
-    )
-    assert calls == ["refresh"]
-    assert lease.released is True
+    assert not hasattr(enabled, "market_home_projection_refresh")
+    assert not hasattr(enabled, "home_strategy_projection_refresh")

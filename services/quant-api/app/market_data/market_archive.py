@@ -378,21 +378,11 @@ def build_isolated_archive(
             yield
 
     def refresh_consumers(path, day):
-        from app.market_data.newow.market_reference_after_close import run_receipt
-
         if canonical_compute is not None:
             try:
                 canonical_compute.accept(path, day)
             except (OSError, RuntimeError, ValueError, SQLAlchemyError):
                 logging.getLogger(__name__).warning("market_archive_compute_pending")
-        try:
-            receipt = read_archive_receipt(path, now=now())
-            if receipt.trading_day != day:
-                raise ValueError("MARKET_ARCHIVE_RECEIPT_INVALID")
-            run_receipt(sandbox, receipt, session_factory=lambda: Session(bind))
-        except (OSError, RuntimeError, ValueError, SQLAlchemyError):
-            # Market status and the immutable receipt survive a separate consumer failure.
-            logging.getLogger(__name__).warning("market_archive_reference_pending")
 
     @contextmanager
     def open_manager():

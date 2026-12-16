@@ -432,7 +432,7 @@ def verify_release(root: Path, tag: str, commit: str) -> None:
 
 # Conservative file classification is frozen in this version. Unknown changes affect all services.
 ALL = SERVICES
-BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery", "home-projection"})
+BUSINESS = frozenset({"api", "live", "market-feed", "reference-worker", "after-market", "weekly-audit", "late-provider-recovery"})
 MARKET_ENVIRONMENT_INPUTS = frozenset({
     "services/market-foundation/pyproject.toml",
     "services/market-foundation/uv.lock",
@@ -462,7 +462,7 @@ def _owners(path: str) -> frozenset[str]:
     if path.startswith("apps/") or path == "services/quant-api/app/version.py":
         return frozenset({"api", "web"})
     if path.startswith(("packages/quant-core/", "services/quant-api/app/reference_trading/", "services/quant-api/app/strategies/")):
-        return frozenset({"api", "reference-worker", "home-projection"})
+        return frozenset({"api", "reference-worker"})
     if path.startswith(("services/quant-api/app/api/", "services/quant-api/app/routers/", "services/quant-api/app/services/")):
         return frozenset({"api"})
     if path.startswith("services/quant-api/app/market_data/"):
@@ -624,10 +624,6 @@ def build_release_plan(registry: BindingRegistry, *, candidate_root: Path, tag: 
             reasons.append({"code": "WORKSTATION_PORT_FORWARD_RELEASE_REQUIRED"})
         for name in unfinished:
             candidates[name]["generation"] = next_generation
-    # Optional home publishers move under the stopped-world cohort, which
-    # carries their activation marker and Disabled lifecycle to the new root.
-    if "home-projection" in affected and registry.services["home-projection"].enabled:
-        reasons.append({"service": "home-projection", "code": "COHORT_REQUIRED"})
     # Each sequential handover temporarily mixes old and new services, including
     # services scheduled later in this same plan. v1 requires proven equal contracts.
     for name, old in registry.services.items():

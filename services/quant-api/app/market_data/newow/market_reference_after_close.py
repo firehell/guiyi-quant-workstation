@@ -1,29 +1,24 @@
-"""Run the existing historical Reference projector from a verified Market receipt."""
+"""Publish indicator windows and provide read-only access to frozen reference evidence."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import UTC, date, datetime
 import json
 import logging
 from pathlib import Path
 import re
 from time import monotonic
-from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.readonly import readonly_transaction
-from app.market_data.after_market_history import _bytes, publish_history
-from app.market_data.market_archive import MarketArchiveReceipt, reference_catalog_revision
-from app.reference_trading.historical_refresh import build_historical_refresh, canonical_newow_history_identity
+from app.market_data.after_market_history import _bytes
+from app.reference_trading.historical_refresh import canonical_newow_history_identity
 from app.reference_trading.recording_scope import FREQUENCIES, STRATEGIES
 
 
 _LOGGER = logging.getLogger(__name__)
 _CONSUMED = "newow-reference-consumed"
-_MAX_ELAPSED = 1_800.0
-_MAX_TICKS = 4_320
 
 
 def _acknowledged_routes(sandbox: Path, identity: str) -> tuple[str, ...]:
@@ -38,98 +33,6 @@ def _acknowledged_routes(sandbox: Path, identity: str) -> tuple[str, ...]:
             or routes != sorted(set(routes)) or existing.get("receipt") != identity):
         raise ValueError("MARKET_REFERENCE_ACK_INVALID")
     return tuple(routes)
-
-
-def consume_receipt(
-    sandbox: Path, receipt: MarketArchiveReceipt, *,
-    refresh: Callable[[MarketArchiveReceipt, set[str], Callable[[], bool]], tuple[str, ...]],
-    stop_requested: Callable[[], bool] = lambda: False,
-) -> dict[str, Any]:
-    """A finished cohort is acknowledged once; partial progress stays in the native runner."""
-    acknowledgement = sandbox / _CONSUMED / f"{receipt.identity}.json"
-    existing = _acknowledged_routes(sandbox, receipt.identity)
-    if existing:
-        return {"status": "already_consumed", "receipt": receipt.identity, "routes": len(existing)}
-
-    deadline = monotonic() + _MAX_ELAPSED
-    def cancelled():
-        return stop_requested() or monotonic() >= deadline
-
-    completed: set[str] = set()
-    expected = None
-    stalled = 0
-    for _ in range(_MAX_TICKS):
-        if cancelled():
-            break
-        before = len(completed)
-        routes = tuple(sorted(refresh(receipt, completed, cancelled)))
-        if not routes:
-            return {"status": "no_routes", "receipt": receipt.identity}
-        if (len(routes) != len(set(routes)) or not completed <= set(routes)
-                or expected is not None and routes != expected):
-            raise ValueError("MARKET_REFERENCE_SCOPE_CHANGED")
-        expected = routes
-        stalled = 0 if len(completed) > before else stalled + 1
-        if len(completed) == len(routes):
-            publish_history(acknowledgement, {"receipt": receipt.identity, "routes": list(routes)})
-            return {"status": "completed", "receipt": receipt.identity, "routes": len(routes)}
-        if stalled > len(routes):
-            break
-    return {"status": "pending", "receipt": receipt.identity, "routes_complete": len(completed)}
-
-
-def run_receipt(
-    sandbox: Path, receipt: MarketArchiveReceipt, *, session_factory,
-    canonical_root: Path | None = None, stop_requested: Callable[[], bool] = lambda: False,
-    formal: bool = False,
-) -> dict:
-    from app.market_data.product_retirement import assert_products_not_retired
-
-    assert_products_not_retired(tuple(receipt.revisions))
-
-    def verify_publication(product):
-        # Called inside the native Catalog maintenance lease when planning,
-        # verifying or committing one product. Never hold that lease for a cohort.
-        with session_factory() as session, readonly_transaction(session, timeout_seconds=30):
-            actual = (reference_catalog_revision(session, product, receipt.trading_day, archive_scope=True)
-                      if formal else reference_catalog_revision(session, product, receipt.trading_day))
-        if actual != receipt.revisions.get(product):
-            raise ValueError("MARKET_ARCHIVE_SOURCE_CHANGED")
-
-    runner = build_historical_refresh(
-        session_factory,
-        state_path=sandbox / "newow-historical-refresh-state.json",
-        publication_products=tuple(receipt.revisions),
-        verify_publication=verify_publication,
-    )
-
-    expected = {
-        (product, frequency_index, strategy_index)
-        for product in receipt.revisions
-        for frequency_index in range(len(FREQUENCIES))
-        for strategy_index in range(len(STRATEGIES))
-    }
-
-    def refresh(source, completed, cancelled):
-        runner.tick(now=source.finished_at, cancelled=cancelled, completed_routes=completed)
-        if runner.last_progress.get("reason") == "MARKET_ARCHIVE_SOURCE_CHANGED":
-            raise ValueError("MARKET_ARCHIVE_SOURCE_CHANGED")
-        if {key for _stream_id, key in runner.last_scope} != expected:
-            raise ValueError("MARKET_REFERENCE_SCOPE_INCOMPLETE")
-        return tuple(stream_id for stream_id, _key in runner.last_scope)
-
-    from app.market_data.live_recovery_guard import _file_guard
-
-    with _file_guard("newow-receipt.lock", root=sandbox / "live-recovery-guards", wait=False, legacy_root=True):
-        result = consume_receipt(sandbox, receipt, refresh=refresh, stop_requested=stop_requested)
-    if not stop_requested() and result["status"] in {"completed", "already_consumed"}:
-        from app.market_data.newow.market_reference_sections import materialize_sections
-
-        result["sections"] = materialize_sections(
-            sandbox, receipt, session_factory=session_factory, verify_publication=verify_publication,
-            canonical_root=canonical_root, formal=formal, stop_requested=stop_requested,
-        )
-    return result
 
 
 def latest_reference(product: str, strategy: str, frequency: str, *, session_factory) -> dict | None:

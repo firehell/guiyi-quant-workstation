@@ -94,11 +94,6 @@ if [[ "$SERVICE" == "market-runtime-preflight" ]]; then
   exit 1
 fi
 
-# Log rotation is a standalone scheduled file operation and needs no DB credentials.
-if [[ "$SERVICE" == "log-rotate" ]]; then
-  exec /bin/bash "$PROJECT_ROOT/scripts/ops/macos/rotate-local-service-logs.sh"
-fi
-
 if [[ ! -f "$RUNTIME_ENV" && -f "$PROJECT_ROOT/.env" ]]; then
   RUNTIME_ENV="$PROJECT_ROOT/.env"
 fi
@@ -161,10 +156,6 @@ case "$SERVICE" in
       exec "$PYTHON_BIN" -m app.runtime_deployment port-service api
     fi
     exec "$PYTHON_BIN" -m uvicorn app.main:app --app-dir "$PROJECT_ROOT/services/quant-api" --host 127.0.0.1 --port 8000 --workers 1 --no-access-log
-    ;;
-  home-projection)
-    [[ -x "$PYTHON_BIN" ]] || exit 78
-    exec "$PYTHON_BIN" -m app.runtime_entry home-projection
     ;;
   reference-worker)
     [[ -x "$PYTHON_BIN" ]] || { printf '[run-local-service] runtime python unavailable\n' >&2; exit 78; }

@@ -9,7 +9,7 @@ import pytest
 from app import runtime_formal_reference_upgrade as reference
 from app.market_data import after_market
 from app.reference_trading.recovery_campaign import digest
-from app.runtime_formal_home_activation import apply_activation, plan_activation, rollback_activation
+from app.runtime_archive_upgrade import apply_activation, plan_activation, rollback_activation
 from app.runtime_formal_reference_upgrade import FormalReferenceUpgradeHost
 from app.runtime_optional_service import OptionalServiceError
 from test_runtime_cohort import Host

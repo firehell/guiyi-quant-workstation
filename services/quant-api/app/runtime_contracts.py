@@ -5,10 +5,10 @@ This contract module performs no configuration, filesystem or Runtime access.
 
 REQUIRED_SERVICES = frozenset({
     "api", "web", "live", "market-feed", "reference-worker",
-    "after-market", "weekly-audit", "late-provider-recovery", "log-rotate",
+    "after-market", "weekly-audit", "late-provider-recovery",
 })
 
-OPTIONAL_CONTINUOUS = frozenset({"home-projection"})
+OPTIONAL_CONTINUOUS = frozenset()
 SERVICES = REQUIRED_SERVICES | OPTIONAL_CONTINUOUS
 
 PLUS_BUNDLE_PEER_FILES = (

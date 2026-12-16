@@ -1,19 +1,13 @@
-"""Explicit additive optional-service topology plans, preserving registry CAS."""
-from dataclasses import asdict, replace
-from datetime import UTC, datetime, timedelta
+"""Filesystem and launchd primitives for the indicator archive handover."""
+from datetime import UTC, datetime
 import os
 from pathlib import Path
 import plistlib
 import stat
 import time
 
-from app.runtime_bindings import (
-    BindingRegistry, ServiceBinding, authorized_program_arguments,
-    bindings_sha256, contract_fingerprints, read_bindings, verify_release, write_bindings,
-)
-from app.runtime_contracts import OPTIONAL_CONTINUOUS
-from app.runtime_handover import _read, _write, runtime_directory
-from app.reference_trading.recovery_campaign import digest
+from app.runtime_bindings import authorized_program_arguments, bindings_sha256, read_bindings, write_bindings
+from app.runtime_handover import runtime_directory
 
 
 class OptionalServiceError(ValueError):
@@ -40,21 +34,8 @@ class OptionalServiceHost:
     def binding_hash(self):
         return bindings_sha256()
 
-    def verify(self, binding):
-        from app.runtime_identity import file_snapshot
-        verify_release(Path(binding.root), binding.tag, binding.commit)
-        require(binding.contracts == contract_fingerprints(Path(binding.root)))
-        root = Path(binding.root)
-        require((root / 'services/quant-api/app/market_data/newow/home_recovery.py').is_file())
-        expected, _ = file_snapshot(root / 'scripts/ops/macos/runtime-service-dispatch.sh')
-        actual, _ = file_snapshot(self.directory / 'run-local-service.sh')
-        require(actual == expected)
-
     def path(self, binding):
         return self.home / 'Library/LaunchAgents' / f'{binding.label}.plist'
-
-    def marker(self, binding):
-        return Path(binding.root) / '.run/home-projection-enabled'
 
     @staticmethod
     def contents(path):
@@ -63,16 +44,6 @@ class OptionalServiceHost:
             return None
         content, _ = file_snapshot(path)
         return content
-
-    def preimage(self, binding):
-        self.assert_stopped(binding)
-        marker = self.contents(self.marker(binding))
-        require(marker is None, 'OPTIONAL_SERVICE_MARKER_ALREADY_PRESENT')
-        content = self.contents(self.path(binding))
-        # Do not export arbitrary installed environments into a review plan.
-        require(content is None or content == self.plist(binding), 'OPTIONAL_SERVICE_PLIST_IDENTITY_UNPROVEN')
-        return {'plist_hex': content.hex() if content is not None else None,
-                'marker_hex': None, 'loaded': False}
 
     def assert_stopped(self, binding):
         from app.runtime_identity import read_launchd_service
@@ -136,8 +107,8 @@ class OptionalServiceHost:
                 'GUIYI_RUNTIME_TAG': binding.tag, 'GUIYI_RUNTIME_GENERATION': str(binding.generation),
                 'GUIYI_RUNTIME_HANDOVER_ENABLED': '1', 'GUIYI_OBSERVATION_STREAM_ENABLED': '1',
             },
-            'StandardOutPath': str(self.home / 'Library/Logs/GuiyiQuant/home-projection.log'),
-            'StandardErrorPath': str(self.home / 'Library/Logs/GuiyiQuant/home-projection.log'),
+            'StandardOutPath': str(self.home / 'Library/Logs/GuiyiQuant/reference-worker.log'),
+            'StandardErrorPath': str(self.home / 'Library/Logs/GuiyiQuant/reference-worker.log'),
         })
 
     def rollback(self, binding, preimage):
@@ -178,116 +149,3 @@ class OptionalServiceHost:
     def halt(self, binding):
         from app.runtime_handover import request_drain
         request_drain(binding.service, generation=binding.generation)
-
-
-def plan_optional_service(host, *, service, enable=False):
-    require(service in OPTIONAL_CONTINUOUS and type(enable) is bool)
-    old = host.bindings()
-    require(old is not None and 'api' in old.services)
-    previous = old.services.get(service)
-    require(previous is None or not previous.enabled, 'OPTIONAL_SERVICE_ALREADY_ENABLED')
-    require(previous is None or previous.launchd_label is None)
-    base = old.services['api']
-    require(all(value.contracts == base.contracts for value in old.services.values() if value.enabled),
-            'OPTIONAL_SERVICE_CONTRACT_MIX_UNPROVEN')
-    require(previous is None or (
-        previous.root, previous.commit, previous.tag, previous.contracts
-    ) == (base.root, base.commit, base.tag, base.contracts))
-    binding = replace(base, service=service, enabled=enable, launchd_label=None,
-                      generation=(previous.generation if previous else max(v.generation for v in old.services.values()) + 1))
-    host.verify(binding)
-    before = host.preimage(binding)
-    require(previous is not None or before['plist_hex'] is None, 'OPTIONAL_SERVICE_ORPHAN_PLIST')
-    now = host.now()
-    plan = {'schema_version': 1, 'kind': 'optional_service_topology_v1',
-            'old': asdict(old), 'new_binding': asdict(binding), 'previous_binding': asdict(previous) if previous else None,
-            'registry_sha256': host.binding_hash(), 'preimage': before,
-            'created_at': now.isoformat(), 'expires_at': (now + timedelta(minutes=15)).isoformat()}
-    plan['plan_sha256'] = digest(plan)
-    return plan
-
-
-def apply_optional_service(host, plan):
-    require(plan.get('plan_sha256') == digest({k: v for k, v in plan.items() if k != 'plan_sha256'}))
-    require(plan.get('schema_version') == 1 and plan.get('kind') == 'optional_service_topology_v1')
-    require(datetime.fromisoformat(plan['expires_at']) - datetime.fromisoformat(plan['created_at']) == timedelta(minutes=15))
-    require(datetime.fromisoformat(plan['created_at']) <= host.now() < datetime.fromisoformat(plan['expires_at']))
-    binding = ServiceBinding(**plan['new_binding'])
-    require(binding.service in OPTIONAL_CONTINUOUS)
-    old = BindingRegistry(1, {k: ServiceBinding(**v) for k, v in plan['old']['services'].items()})
-    new = BindingRegistry(1, {**old.services, binding.service: binding})
-    journal_path = host.directory / 'optional-service-operation.json'
-    journal = _read(journal_path)
-    if journal and journal.get('phase') == 'switched' and journal.get('plan_sha256') == plan['plan_sha256']:
-        require(host.bindings() == new, 'OPTIONAL_SERVICE_READBACK_DRIFT')
-        return {'status': 'already_applied', 'service': binding.service, 'enabled': binding.enabled}
-    require(journal is None or journal.get('phase') in {'switched', 'rolled_back'}, 'OPTIONAL_SERVICE_OUTCOME_UNKNOWN')
-    fresh = plan_optional_service(host, service=binding.service, enable=binding.enabled)
-    require(all(plan[key] == fresh[key] for key in ('old', 'new_binding', 'previous_binding', 'registry_sha256', 'preimage')),
-            'OPTIONAL_SERVICE_PLAN_DRIFT')
-    record = {'schema_version': 1, 'phase': 'prepared', 'plan_sha256': plan['plan_sha256'], 'plan': plan}
-    _write(journal_path, record)
-    started = False
-    try:
-        host.install(binding, plan['preimage'])
-        host.commit(new, plan['registry_sha256'])
-        require(host.bindings() == new, 'OPTIONAL_SERVICE_REGISTRY_READBACK_FAILED')
-        if binding.enabled:
-            # Persist before requesting bootstrap: uncertainty never permits a
-            # second activation or rollback around a possibly running writer.
-            record['phase'] = 'starting'
-            _write(journal_path, record)
-            started = True
-            host.start(binding)
-            require(host.ready(binding), 'OPTIONAL_SERVICE_READY_UNPROVEN')
-        record['phase'] = 'switched'
-        _write(journal_path, record)
-        return {'status': 'switched', 'service': binding.service, 'enabled': binding.enabled}
-    except Exception:
-        if started:
-            record['phase'] = 'outcome_unknown'
-            _write(journal_path, record)
-            try:
-                host.halt(binding)
-            except Exception:
-                pass
-            raise OptionalServiceError('OPTIONAL_SERVICE_OUTCOME_UNKNOWN') from None
-        try:
-            current = host.bindings()
-            require(current in (old, new), 'OPTIONAL_SERVICE_REGISTRY_DRIFT')
-            if current == new:
-                host.commit(old, host.binding_hash())
-            host.rollback(binding, plan['preimage'])
-            require(host.bindings() == old)
-            record['phase'] = 'rolled_back'
-            _write(journal_path, record)
-        except Exception:
-            record['phase'] = 'outcome_unknown'
-            _write(journal_path, record)
-            raise OptionalServiceError('OPTIONAL_SERVICE_OUTCOME_UNKNOWN') from None
-        raise OptionalServiceError('OPTIONAL_SERVICE_ROLLED_BACK') from None
-
-
-def rollback_optional_service(host, plan):
-    """Recover a crashed pre-start installation; never roll back a started writer."""
-    require(plan.get('plan_sha256') == digest({k: v for k, v in plan.items() if k != 'plan_sha256'}))
-    journal_path = host.directory / 'optional-service-operation.json'
-    journal = _read(journal_path)
-    require(journal and journal.get('phase') == 'prepared'
-            and journal.get('plan_sha256') == plan['plan_sha256']
-            and journal.get('plan') == plan, 'OPTIONAL_SERVICE_OUTCOME_UNKNOWN')
-    binding = ServiceBinding(**plan['new_binding'])
-    require(binding.service in OPTIONAL_CONTINUOUS)
-    host.verify(binding)
-    host.assert_stopped(binding)
-    old = BindingRegistry(1, {k: ServiceBinding(**v) for k, v in plan['old']['services'].items()})
-    new = BindingRegistry(1, {**old.services, binding.service: binding})
-    current = host.bindings()
-    require(current in (old, new), 'OPTIONAL_SERVICE_REGISTRY_DRIFT')
-    if current == new:
-        host.commit(old, host.binding_hash())
-    host.rollback(binding, plan['preimage'])
-    require(host.bindings() == old)
-    journal['phase'] = 'rolled_back'
-    _write(journal_path, journal)
-    return {'status': 'rolled_back', 'service': binding.service}

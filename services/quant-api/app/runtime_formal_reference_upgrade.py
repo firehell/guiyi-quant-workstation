@@ -22,7 +22,7 @@ from app.runtime_bindings import (
 )
 from app.runtime_cohort import _require_forward_application_release
 from app.runtime_fault_recovery_host import FaultRecoveryHost
-from app.runtime_formal_home_activation import FormalHomeActivationHost, main as _run_upgrade
+from app.runtime_archive_upgrade import ArchiveUpgradeHost, main as _run_upgrade
 from app.runtime_handover import owner_lock_available, read_service_state
 from app.runtime_identity import file_snapshot, launchd_arguments
 from app.runtime_market_cohort_host import _private_configuration, _redis
@@ -30,7 +30,7 @@ from app.runtime_optional_service import require
 from app.runtime_repository import repository_common_dir
 
 
-class FormalReferenceUpgradeHost(FormalHomeActivationHost):
+class FormalReferenceUpgradeHost(ArchiveUpgradeHost):
     service = "reference-worker"
     activation_kind = None
     upgrade_kind = "formal_minute_reference_archive_upgrade_v1"

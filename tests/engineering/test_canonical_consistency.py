@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
 
-PUBLIC_WEB_ROUTES = {"/market", "/market/chart"}
+PUBLIC_WEB_ROUTES = {"/market", "/market/chart", "/simulations"}
 PUBLIC_OVERLAYS = {"none", "htdy"}
 MARKET_TABLES = {
     "exchanges",
@@ -69,6 +69,8 @@ RETIRED_ENTRYPOINTS = (
     "apps/quant-web/package-lock.json",
 )
 RETIRED_HTTP_404_PATHS = (
+    "/api/v1/market/research/home-overview",
+    "/api/v1/market/newow/home-projection",
     "/api/dashboard/summary",
     "/api/signals/latest",
     "/api/signals/events",
@@ -144,60 +146,30 @@ RETIRED_MODULE_ATTRIBUTES = {
 }
 SUBING_THS_FORMULA_VERSION = "subing_ths_15m_v3"
 ACTIVE_MARKET_ROUTE_OWNERS = {
-    ("GET", "/api/v1/market/chart-progress", "app.api.market_live:market_chart_progress"),
-    ("GET", "/api/v1/market/indicators/chart-tail", "app.api.market:market_chart_tail_studies"),
-    ("GET", "/api/v1/market/indicators/chart-window", "app.api.market:market_chart_window_studies"),
-    ("GET", "/api/v1/market/newow/historical-chart", "app.api.market_newow:workstation_historical_chart"),
-    ("GET", "/api/v1/market/indicators/dynamic-range", "app.api.market:dynamic_range_indicator"),
-    ("GET", "/api/v1/market/newow/home-projection", "app.api.market_newow:newow_home_projection"),
-    ("GET", "/api/v1/market/newow/experiments", "app.api.market_newow:newow_experiments"),
-    (
-        "WEBSOCKET",
-        "/api/v1/market/research/home-live/ws",
-        "app.api.market_live:market_home_live_websocket",
-    ),
-    ("GET", "/api/v1/market/{symbol}/subing/reference", "app.api.market_subing_reference:subing_reference"),
-    ("GET", "/api/v1/market/{symbol}/htdy/reference", "app.api.market_subing_reference:htdy_historical_reference"),
-    ("GET", "/api/v1/market/{symbol}/htdy/snapshot", "app.api.market_subing_reference:htdy_frozen_snapshot"),
-    ("GET", "/api/v1/market/{symbol}/reference-signals", "app.api.market_subing_reference:historical_reference_signals"),
-    ("GET", "/api/v1/market/bars/page", "app.api.market:canonical_market_bars_page"),
-    ("GET", "/api/v1/market/minute-session", "app.api.market:market_minute_session"),
-    ("GET", "/api/v1/market/chart-progress", "app.api.market_live:market_chart_progress"),
-    ("GET", "/api/v1/market/indicators/chart-window", "app.api.market:market_chart_window_studies"),
-    ("GET", "/api/v1/market/indicators/chart-tail", "app.api.market:market_chart_tail_studies"),
-    ("GET", "/api/v1/market/newow/historical-chart", "app.api.market_newow:workstation_historical_chart"),
-    ("GET", "/api/v1/market/dominants", "app.api.market:market_dominants"),
-    ("GET", "/api/v1/market/product-directory", "app.api.market:market_product_directory"),
-    (
-        "GET",
-        "/api/v1/market/newow/product-capabilities",
-        "app.api.market_newow:newow_product_capabilities",
-    ),
-    (
-        "GET",
-        "/api/v1/market/newow/strategy-detail",
-        "app.api.market_newow:newow_strategy_detail",
-    ),
-    ("GET", "/api/v1/market/newow/ai-analysis", "app.api.market_newow:newow_ai_analysis"),
-    ("GET", "/api/v1/market/newow/daily-snapshot", "app.api.market_newow:newow_daily_snapshot"),
-    ("GET", "/api/v1/market/newow/weekly-snapshot", "app.api.market_newow:newow_weekly_snapshot"),
-    (
-        "GET",
-        "/api/v1/market/newow/historical-snapshot",
-        "app.api.market_newow:newow_historical_snapshot",
-    ),
-    (
-        "GET",
-        "/api/v1/market/research/home-overview",
-        "app.api.market:market_home_overview",
-    ),
-    (
-        "GET",
-        "/api/v1/market/research/product",
-        "app.api.market:product_research",
-    ),
-    ("GET", "/api/v1/market/state", "app.api.market_live:market_state"),
-    ("WEBSOCKET", "/api/v1/market/ws", "app.api.market_live:market_websocket"),
+    ('GET', '/api/v1/market/bars/page', 'app.api.market:canonical_market_bars_page'),
+    ('GET', '/api/v1/market/chart-progress', 'app.api.market_live:market_chart_progress'),
+    ('GET', '/api/v1/market/contract-directory', 'app.api.market:physical_contract_directory'),
+    ('GET', '/api/v1/market/contract-hour-coverage', 'app.api.market:contract_hour_coverage'),
+    ('GET', '/api/v1/market/data-system/calendar', 'app.api.market:data_system_calendar'),
+    ('GET', '/api/v1/market/data-system/contracts', 'app.api.market:data_system_contracts'),
+    ('GET', '/api/v1/market/data-system/coverage', 'app.api.market:data_system_coverage'),
+    ('GET', '/api/v1/market/data-system/maintenance', 'app.api.market:data_system_maintenance'),
+    ('GET', '/api/v1/market/dominants', 'app.api.market:market_dominants'),
+    ('GET', '/api/v1/market/indicators/chart-tail', 'app.api.market:market_chart_tail_studies'),
+    ('GET', '/api/v1/market/indicators/chart-window', 'app.api.market:market_chart_window_studies'),
+    ('GET', '/api/v1/market/indicators/dynamic-range', 'app.api.market:dynamic_range_indicator'),
+    ('GET', '/api/v1/market/minute-session', 'app.api.market:market_minute_session'),
+    ('GET', '/api/v1/market/newow/archived-indicators', 'app.api.market_newow:archived_indicators'),
+    ('GET', '/api/v1/market/newow/archived-trade-endpoint', 'app.api.reference_trading:retired_trade_endpoint'),
+    ('GET', '/api/v1/market/newow/historical-chart', 'app.api.market_newow:workstation_historical_chart'),
+    ('GET', '/api/v1/market/newow/indicators', 'app.api.market_newow:workstation_indicators'),
+    ('GET', '/api/v1/market/newow/status-observation', 'app.api.market_newow:workstation_status_observation'),
+    ('GET', '/api/v1/market/product-directory', 'app.api.market:market_product_directory'),
+    ('GET', '/api/v1/market/research/product', 'app.api.market:product_research'),
+    ('GET', '/api/v1/market/spot-quotes', 'app.api.market:market_spot_quotes'),
+    ('GET', '/api/v1/market/state', 'app.api.market_live:market_state'),
+    ('WEBSOCKET', '/api/v1/market/research/home-live/ws', 'app.api.market_live:market_home_live_websocket'),
+    ('WEBSOCKET', '/api/v1/market/ws', 'app.api.market_live:market_websocket'),
 }
 AGENT_DOMAIN_ROUTES = (
     "docs/DATA_CENTER.md",
@@ -256,7 +228,7 @@ def test_public_entrypoints_are_exact() -> None:
     main_module = importlib.import_module("app.guiyi_cli.main")
     parser = main_module.build_parser()
     domain_action = next(action for action in parser._actions if action.dest == "domain")
-    assert set(domain_action.choices) == {"data", "runtime", "reference", "home"}
+    assert set(domain_action.choices) == {"data", "runtime"}
 
 
 def test_retired_http_surfaces_return_404_and_are_not_mounted() -> None:
@@ -505,11 +477,11 @@ def test_release_candidate_excludes_private_sources() -> None:
     assert tracked == ""
 
 
-def test_newow_messages_replaces_retired_alert_paths():
+def test_retired_message_and_alert_paths_remain_absent():
     from app.main import app
 
     paths = app.openapi()["paths"]
-    assert "/api/market/messages" in paths
+    assert "/api/market/messages" not in paths
     assert not any(path.startswith("/api/alerts/") for path in paths)
     for service in ("quant-api", "newow-vnpy"):
         lock = (ROOT / "services" / service / "uv.lock").read_text(encoding="utf-8")

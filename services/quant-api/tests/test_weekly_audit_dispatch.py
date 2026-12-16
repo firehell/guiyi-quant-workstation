@@ -19,7 +19,7 @@ def binding(root, service='weekly-audit'):
 
 
 @pytest.mark.parametrize('service,argument', [('weekly-audit', 'weekly-audit-scheduled'),
-    ('after-market', 'after-market'), ('late-provider-recovery', 'late-provider-recovery'), ('log-rotate', 'log-rotate')])
+    ('after-market', 'after-market'), ('late-provider-recovery', 'late-provider-recovery')])
 def test_formal_scheduled_service_uses_unique_dispatch_mapping(tmp_path, service, argument):
     args = authorized_program_arguments(binding(tmp_path, service), tmp_path)
     assert args == ('/bin/bash', str(tmp_path / 'Library/Application Support/GuiyiQuant/run-local-service.sh'), argument)
@@ -75,7 +75,7 @@ def test_first_topology_writer_uses_same_scheduled_arguments(tmp_path, monkeypat
 def test_formal_weekly_launch_reaches_scheduled_runtime_entry(tmp_path):
     root = tmp_path / 'release'
     ops = root / 'scripts/ops/macos'
-    python = root / 'services/quant-api/.venv/bin/python'
+    python = root / 'services/market-foundation/.venv/bin/python'
     ops.mkdir(parents=True)
     python.parent.mkdir(parents=True)
     launcher = ops / 'run-local-service.sh'
@@ -87,4 +87,4 @@ def test_formal_weekly_launch_reaches_scheduled_runtime_entry(tmp_path):
            'GUIYI_RUNTIME_ENV': str(tmp_path / 'absent.env'), 'POSTGRES_PASSWORD': 'isolated_test_only'}
     result = subprocess.run(['/bin/bash', str(launcher), arguments[-1]], env=env, capture_output=True, text=True)
     assert result.returncode == 0
-    assert result.stdout.splitlines() == ['-m', 'app.runtime_entry', 'weekly-audit-scheduled']
+    assert result.stdout.splitlines() == ['-IB', str(root / 'services/market-foundation/launch.py'), 'app.runtime_entry', 'weekly-audit-scheduled']

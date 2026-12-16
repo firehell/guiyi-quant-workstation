@@ -18,7 +18,7 @@ from app.runtime_contracts import REQUIRED_SERVICES as SERVICES
 from app.reference_trading.recovery_campaign import AttemptProgress, digest
 
 CONTINUOUS = ("market-feed", "live", "reference-worker", "api", "web")
-CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit", "log-rotate")
+CALENDARS = ("after-market", "late-provider-recovery", "weekly-audit")
 OLD_COMMIT = "c28438d3d7ad6d6c66272027996f4a25e2facdfe"
 ORDER = ("drain", "stop-install", "start", "resume-reference")
 
