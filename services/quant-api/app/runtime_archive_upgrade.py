@@ -96,6 +96,10 @@ class ArchiveUpgradeHost(OptionalServiceHost):
                               root=Path(binding.root))
         return parse_disabled_states(output.encode()).get(binding.label)
 
+    def assert_disabled(self, binding):
+        self.assert_stopped(binding)
+        require(self._launchd_disabled(binding) is True, "FORMAL_REFERENCE_LAUNCHD_NOT_DISABLED")
+
     def _current_drain(self, binding):
         control = _read(self.directory / f"{self.service}.handover.json")
         if control is None:

@@ -191,3 +191,20 @@ def test_reference_native_readback_checks_receipt_and_fresh_owner(monkeypatch, m
     monkeypatch.setattr(reference, "read_service_state", lambda *_a, **_k: state)
     monkeypatch.setattr(host, "handover_proof", lambda: {"receipt": "0" * 64})
     assert host._archive_owner(SimpleNamespace(generation=7), 1234) is (mode == "current")
+
+
+@pytest.mark.parametrize("disabled", [True, False, None])
+def test_old_archive_must_exit_and_be_disabled_before_install(monkeypatch, disabled):
+    host = object.__new__(FormalReferenceUpgradeHost)
+    binding = object()
+    checked = []
+    monkeypatch.setattr("app.runtime_archive_upgrade.CohortHost._await_old_absent",
+                        lambda self, old, pid, **kw: checked.append((old, pid)))
+    monkeypatch.setattr(host, "assert_stopped", lambda old: checked.append(old))
+    monkeypatch.setattr(host, "_launchd_disabled", lambda old: disabled)
+    if disabled is True:
+        host.prove_previous_stopped(binding, 137)
+    else:
+        with pytest.raises(OptionalServiceError, match="FORMAL_REFERENCE_LAUNCHD_NOT_DISABLED"):
+            host.prove_previous_stopped(binding, 137)
+    assert checked == [(binding, 137), binding]
