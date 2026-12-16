@@ -1,3 +1,10 @@
+## 2026-12-16 20:46｜跨交易日休市交接
+
+- [工作站 v2.0.90](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.90) 已发布，[PR #801](https://github.com/firehell/guiyi-quant-workstation/pull/801) 已合入 main。应用、Market Foundation v0.2.29 和系统运维中心 v0.3.20 的注释标签对应提交 `6e61ec1a35`。交接入口见[正式分钟版本交接](https://github.com/firehell/guiyi-quant-workstation/blob/v2.0.90/deploy/README.md#正式分钟版本交接)。
+- 20:41 在 12 月 16 日归档完成、12 月 17 日首场开始前交接至第 169 代。八项服务身份匹配，五个常驻进程正常，三个定时任务已核对日历。API 版本为 2.0.90，Web 返回 200，运行健康为 ok。牛哇指标归档已复核原凭证，43 个品种 × 6 个周期全部可读。
+- 43 个品种的目标日主力映射和时段齐备。Feed、Live 读回上一日已清理状态，Redis 实例、源流和完成流、消费游标、合约预热进度与交接前一致。夜盘 30 个品种的 210 项历史预热中，137 项就绪，73 项仍等待既有尝试解决。21:00 后的自然行情另验。
+- 两份旧端口候选启动配置已移出启动目录，核实无引用后移除工作站 v2.0.88、行情 v0.2.27 及本次已合并任务树。保留原标签、盘后历史和运行记录。共享 SimNow 仍使用 v2.0.87，账户未切换。
+
 ## 2026-12-16 18:55｜本机八项服务与发布树
 
 - [工作站 v2.0.88](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.88) 的 API、Web 为第 167 代，牛哇指标归档为第 168 代。行情五项仍为 Market Foundation v0.2.27。八项部署身份匹配，Feed、Live 和共享 SimNow 未切换。
