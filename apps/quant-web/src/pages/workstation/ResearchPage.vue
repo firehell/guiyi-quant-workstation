@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { readResearchDefinitions, readResearchSources, readResearchTasks,
@@ -22,6 +22,7 @@ type Highlight = {
     quantiles?: Record<string, { mean_label: number | null; member_observations: number }> }
 }
 
+const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 const route = useRoute()
 const router = useRouter()
 const inferredKind = ref<ResearchKind>()
@@ -141,7 +142,7 @@ const newOptions = [
   ['attribution', '策略归因'], ['environment', '市场环境'], ['oos', 'OOS 研究方案'], ['assistant', 'AI 研究'],
 ]
 function viewLocation(id: string, query: Record<string, string> = {}) {
-  if (id === 'paired') return { name: 'statistics-research', query: { view: id, ...query } }
+  if (id === 'paired' || id === 'htdy-portfolios') return { name: 'statistics-research', query: { view: id, ...query } }
   return { name: 'research', query: { view: id === 'workspace' ? undefined : id, ...query } }
 }
 function navigate(id: string) { void router.push(viewLocation(id)) }
@@ -214,6 +215,7 @@ const sideNotes = computed(() => {
       </nav>
 
       <ResearchPairedComparison v-if="view.id === 'paired'" />
+      <HtdyPortfolios v-else-if="view.id === 'htdy-portfolios'" />
       <ResearchRunArchive v-else-if="view.id === 'backtest' && !route.params.taskId && typeof route.query.archive === 'string'"
         :key="route.fullPath" :run-id="route.query.archive" :digest="typeof route.query.digest === 'string' ? route.query.digest : undefined" />
       <div v-else class="research-grid">

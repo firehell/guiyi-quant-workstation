@@ -1,0 +1,198 @@
+"""Serial, isolated HTDY paper account. Receives already verified facts, no market I/O.
+
+No implied fills: the caller must provide the assigned physical minute and explicit
+settlements. A missing exit blocks settlement rather than dropping the position.
+"""
+from dataclasses import asdict, dataclass, replace
+from datetime import date, datetime, timedelta
+from decimal import Decimal as D
+
+from guiyi_quant.paper import FeeSchedule
+from . import CAPITAL, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
+from . import positive, product, require
+
+
+@dataclass(frozen=True)
+class Terms:
+    contract: str
+    day: date
+    known: datetime
+    source_id: str
+    minimum: int
+    maximum: int
+    tick: D
+    multiplier: D
+    margin_rate: D
+    limit_down: D
+    limit_up: D
+    fees: FeeSchedule
+
+    def __post_init__(self):
+        product(self.contract)
+        require(type(self.day) is date and self.known.utcoffset() is not None and self.source_id
+                and type(self.minimum) is type(self.maximum) is int and 0 < self.minimum <= self.maximum
+                and all(positive(x) for x in (self.tick, self.multiplier, self.margin_rate,
+                                             self.limit_down, self.limit_up))
+                and self.limit_up > self.limit_down and self.margin_rate <= 1
+                and isinstance(self.fees, FeeSchedule), "PAPER_TERMS_UNPROVEN")
+
+
+@dataclass(frozen=True)
+class Lot:
+    contract: str
+    entered: date
+    signed: int
+    basis: D
+    multiplier: D
+    mark: D
+    rate: D
+
+
+@dataclass(frozen=True)
+class Pending:
+    decision: Decision
+    terms: Terms
+    created: datetime
+    expected_end: datetime
+    reservation: D
+
+
+@dataclass(frozen=True)
+class Account:
+    group: str
+    activated: datetime
+    margin_limit: D
+    slippage: int
+    balance: D = CAPITAL
+    positions: tuple[Lot, ...] = ()
+    pending: tuple[Pending, ...] = ()
+    # Every transition is immutable. A duplicate signal never silently creates a new order.
+    watermarks: tuple[tuple[str, datetime], ...] = ()
+    last_event: datetime | None = None
+    open_day: date | None = None
+    settled_day: date | None = None
+    reverse: tuple[Observation, ...] = ()
+
+    def __post_init__(self):
+        frequencies(self.group)
+        require(self.activated.utcoffset() is not None and positive(self.margin_limit)
+                and self.margin_limit <= 1 and type(self.slippage) is int and 1 <= self.slippage <= 3,
+                "PAPER_PROFILE_INVALID")
+
+    @property
+    def unrealized(self):
+        return sum(((x.mark - x.basis) * x.signed * x.multiplier for x in self.positions), D(0))
+
+    @property
+    def equity(self):
+        return self.balance + self.unrealized
+
+    @property
+    def margin(self):
+        return sum((x.mark * abs(x.signed) * x.multiplier * x.rate for x in self.positions), D(0))
+
+    @property
+    def frozen(self):
+        return sum((x.reservation for x in self.pending), D(0))
+
+    @property
+    def available(self):
+        # Do not use unrealized profit for new reservations.
+        return min(self.balance, self.equity) - self.margin - self.frozen
+
+    def _clock(self, at, day):
+        require(at.utcoffset() is not None and at >= (self.last_event or self.activated)
+                and (self.open_day is None or self.open_day == day)
+                and (self.settled_day is None or day > self.settled_day), "PAPER_CLOCK_OR_SETTLEMENT_GAP")
+
+    def _position(self, contract):
+        old = next((x for x in self.positions if product(x.contract) == product(contract)), None)
+        require(old is None or old.contract == contract, "PAPER_OLD_CONTRACT_NEEDS_EXIT")
+        return old
+
+    def plan(self, signal: Observation, terms: Terms, *, now: datetime, expected_end: datetime):
+        self._clock(now, signal.day)
+        c = signal.contract
+        p = product(c)
+        watermarks = dict(self.watermarks)
+        reverse = signal in self.reverse and signal.end == watermarks.get(p)
+        require(signal.group == self.group and signal.day == terms.day and terms.contract == c
+                and terms.known <= now and expected_end.utcoffset() is not None
+                and expected_end - timedelta(minutes=1) > now
+                and (reverse or signal.end > watermarks.get(p, self.activated)), "PAPER_SIGNAL_DUPLICATE_OR_UNBOUND")
+        require(all(product(x.terms.contract) != p or x.terms.contract == c for x in self.pending),
+                "PAPER_OLD_CONTRACT_ORDER_PENDING")
+        old = self._position(c)
+        require(not old or old.multiplier == terms.multiplier, "PAPER_TERMS_DRIFT")
+        # Upper exchange limit bounds both long and short opening notional.
+        amount = terms.limit_up * terms.multiplier * terms.minimum * terms.margin_rate
+        fee = terms.fees.amount("open", terms.limit_up, terms.multiplier) * terms.minimum
+        decision = decide(signal, activation=self.activated, position=old.signed if old else 0,
+                          pending=any(x.terms.contract == c for x in self.pending),
+                          minimum=terms.minimum, maximum=terms.maximum, equity=self.equity,
+                          available=max(D(0), self.available), margin=self.margin, reserved=self.frozen,
+                          opening_margin=amount, opening_fee=fee, margin_limit=self.margin_limit, as_of=now)
+        pending = self.pending
+        if decision.delta:
+            require(abs(decision.delta) <= terms.maximum, "PAPER_ORDER_SIZE")
+            reserve = amount + fee if decision.role == "SIGNAL_OPEN" else D(0)
+            pending += (Pending(decision, terms, now, expected_end, reserve),)
+        watermarks[p] = signal.end
+        return replace(self, pending=pending, watermarks=tuple(sorted(watermarks.items())),
+                       reverse=tuple(s for s in self.reverse if product(s.contract) != p),
+                       last_event=now, open_day=signal.day), decision
+
+    def execute(self, bar: ExecutionMinute, *, retry_end: datetime | None = None):
+        self._clock(bar.confirmed_at, bar.day)
+        match = next((x for x in self.pending if x.terms.contract == bar.contract), None)
+        require(match is not None, "PAPER_ORDER_MISSING")
+        terms = match.terms
+        require(bar.terms_id == terms.source_id and terms.day == bar.day and terms.tick == bar.tick_size
+                and terms.multiplier == bar.multiplier and self.slippage == bar.slippage_ticks
+                and terms.limit_down == bar.limit_down and terms.limit_up == bar.limit_up,
+                "PAPER_TERMS_DRIFT")
+        old = self._position(bar.contract)
+        fill = local_fill(match.decision, bar, intent_at=match.created,
+                          ordered_at=match.expected_end - timedelta(minutes=1),
+                          expected_end=match.expected_end, fees=terms.fees,
+                          entry_day=old.entered if old else None)
+        other = tuple(x for x in self.pending if x != match)
+        settled = replace(self, pending=other, last_event=bar.confirmed_at)
+        if fill is None:
+            if old:
+                require(retry_end is not None and retry_end.utcoffset() is not None
+                        and retry_end - timedelta(minutes=1) > bar.confirmed_at,
+                        "PAPER_EXIT_REQUIRES_NEXT_CANDIDATE")
+                retry = replace(match, created=bar.confirmed_at, expected_end=retry_end)
+                return replace(settled, pending=other + (retry,)), None
+            return settled, None
+        balance = self.balance - fill["fee"]
+        if old:
+            signal = match.decision.observation
+            if dict(self.watermarks)[product(bar.contract)] == signal.end:
+                settled = replace(settled, reverse=self.reverse + (signal,))
+            balance += old.signed * old.multiplier * (fill["price"] - old.basis)
+            lots = tuple(x for x in self.positions if x != old)
+        else:
+            lots = self.positions + (Lot(bar.contract, bar.day, fill["signed_quantity"], fill["price"],
+                                         terms.multiplier, fill["price"], terms.margin_rate),)
+        return replace(settled, positions=lots, balance=balance), fill
+
+    def mark(self, *, day: date, at: datetime, marks: dict[str, tuple[D, D]], source_id: str,
+             settlement: bool):
+        """One complete account mark. The caller verifies session and settlement provenance."""
+        self._clock(at, day)
+        require(source_id and type(settlement) is bool and (not settlement or not self.pending)
+                and set(marks) == {x.contract for x in self.positions}, "PAPER_MARK_INCOMPLETE")
+        lots, change = [], D(0)
+        for lot in self.positions:
+            price, rate = marks[lot.contract]
+            require(positive(price) and positive(rate) and rate <= 1, "PAPER_MARK_INVALID")
+            change += (price - lot.basis) * lot.signed * lot.multiplier
+            lots.append(replace(lot, mark=price, rate=rate, basis=price if settlement else lot.basis))
+        state = replace(self, positions=tuple(lots), balance=self.balance + (change if settlement else D(0)),
+                        last_event=at, settled_day=day if settlement else self.settled_day,
+                        open_day=None if settlement else day, reverse=() if settlement else self.reverse)
+        return state, dict(source_id=source_id, day=day, at=at, settlement=settlement,
+                           equity=state.equity, margin=state.margin, available=state.available,
+                           positions=tuple(asdict(x) for x in state.positions))

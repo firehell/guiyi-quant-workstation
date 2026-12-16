@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse
 import logging
 import os
 
+from app.api.htdy_portfolios import router as htdy_portfolios_router
 from app.api.simulation_center import router as simulation_center_router
 from app.api.statistics_research import router as statistics_research_router
 from app.api.trade_journal import router as trade_journal_router
@@ -108,6 +109,7 @@ async def isolate_legacy_newow_calculation(request, call_next):
 app.include_router(simulation_center_router)
 app.include_router(trade_journal_router)
 app.include_router(statistics_research_router)
+app.include_router(htdy_portfolios_router)
 app.include_router(market_router)
 app.include_router(market_newow_router)
 app.include_router(newow_backtests_router)
