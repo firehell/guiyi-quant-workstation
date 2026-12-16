@@ -91,7 +91,7 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
     ['newow_main_rise', '牛哇主升浪', 'UNVERIFIED', '减仓政策待核验'],
     ['newow_dual_fusion', '牛哇双策略', 'UNVERIFIED', '合成政策待核验'],
     ['htdy_60m', '火天大有 60m', 'BLOCKED', '回看重绘'],
-    ['subing_portfolio_16', '苏冰共享 Paper', 'DOMAIN_OWNED', '沿用独立回放'],
+    ['subing_v5', '苏冰 V5', 'UNAVAILABLE', 'SUBING_V5_RESEARCH_ONLY'],
   ]
   let firstRequest
   let submitted

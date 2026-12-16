@@ -65,9 +65,9 @@ api=services/quant-api/.venv/bin/python
 "$api" scripts/research/subing_v5_universe.py --inventory
 "$api" scripts/research/subing_v5_universe.py jm cj fg ma oi sa ta ur v lh ap c cf p pk sr ps lc
 "$api" scripts/research/subing_v5_report.py --prepare-sessions
-"$api" scripts/research/subing_v5_batch.py ps lh cj pk
-"$api" scripts/research/subing_v5_batch.py c cf jm ta v
-"$api" scripts/research/subing_v5_batch.py p ap oi ma
-"$api" scripts/research/subing_v5_batch.py sa ur fg sr
-"$api" scripts/research/subing_v5_batch.py lc
+"$api" scripts/research/subing_v5_batch.py --stress ps lh cj pk
+"$api" scripts/research/subing_v5_batch.py --stress c cf jm ta v
+"$api" scripts/research/subing_v5_batch.py --stress p ap oi ma
+"$api" scripts/research/subing_v5_batch.py --stress sa ur fg sr
+"$api" scripts/research/subing_v5_batch.py --stress lc
 ```

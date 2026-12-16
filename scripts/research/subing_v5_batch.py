@@ -105,10 +105,13 @@ def execute(product, item, bundle, args):
     minutes,calendar,physical,pins=attach(product,item,specs,rank,directory=directory)
     print(product,'matched minutes',len(minutes),flush=True)
     context = dict(item, minutes=pins, batch_sha256=sha256(Path(__file__).read_bytes()).hexdigest())
-    receipts=transfer.dispatch(product,specs,segments,rank,minutes,calendar,physical,args,universe=context)
+    ticks = transfer.slippage_scenarios(args)
+    receipts = transfer.dispatch(product, specs, segments, rank, minutes, calendar, physical, args,
+                                 universe=context)
     if not args.check:
-        check(set(receipts)=={('V5',1),('V5',2)}, 'NATIVE_PAIR_INCOMPLETE')
-        seal(directory/'pairs'/(product+'.json'), encode({str(t):receipts['V5',t] for t in (1,2)}).encode())
+        check(set(receipts) == {('V5', t) for t in ticks}, 'NATIVE_SCENARIO_INCOMPLETE')
+        runs = {str(t): receipts['V5', t] for t in ticks}
+        seal(directory/'receipts'/(product+'-'+digest(runs)+'.json'), encode(runs).encode())
 
 
 if __name__=='__main__':
@@ -124,6 +127,7 @@ if __name__=='__main__':
     parser.add_argument('--check',action='store_true')
     parser.add_argument('--revision',action='store_true')
     parser.add_argument('--native',action='store_true')
+    transfer.add_stress_option(parser)
     parser.set_defaults(directions=False)
     parser.add_argument('products',nargs='+',choices=scope())
     args=parser.parse_args()

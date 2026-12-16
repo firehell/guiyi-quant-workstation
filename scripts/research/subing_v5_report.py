@@ -74,7 +74,9 @@ def fmt(n):
     return str(D(n).quantize(D('0.01'),rounding=ROUND_HALF_UP))
 
 
-def audit(*, revision=False):
+def audit(*, revision=False, strategy_export=False):
+    check(not strategy_export or revision, 'STRATEGY_EXPORT_REQUIRES_REVISION')
+    archive = []
     previous={(r['product'],int(r['ticks'])):r['V5'] for r in rows(DIRECTIONS) if r['days']=='300'}
     pins=rows(PINS)
     if revision:
@@ -100,6 +102,8 @@ def audit(*, revision=False):
         check(row['source']==meta.get('uid',''),'SOURCE')
         stats[status]+=1
         values=[meta['label'],status,row['start'],row['end'],row['detail']]
+        entry = dict(product=p, label=meta['label'], start=row['start'], end=row['end'], status=status)
+        archive.append(entry)
         if status!='COMPLETE':
             if status=='ROLL_EXIT_UNFILLED':
                 for t in (1,2):
@@ -121,7 +125,8 @@ def audit(*, revision=False):
                 s,r=load(uid,OUT/'runs')
                 check((s['variant'],s['product'],s['source'],s['rank'],s['slippage_ticks'],s['start'],s['end'])==
                       ('V5',p,row['source'],meta['rank'],t,row['start'],row['end']),'RUN_SCOPE')
-                check(s['money_policy']==dict(initial='1000000',commission='dated',slippage_ticks=t)
+                check(s['study']=='subing-v5-universe-v1' and
+                      s['money_policy']==dict(initial='1000000',commission='dated',slippage_ticks=t)
                       and s['decision_policy']=='subing15_V5','MONEY_POLICY')
                 paired.add((s['input_sha256'],digest(r['report']['filters'])))
                 check(s['universe'].get('revision') == (VERIFIED if revision and p in PRODUCTS else None),
@@ -141,6 +146,9 @@ def audit(*, revision=False):
                     stats.update(controls=1)
                 amounts=[x for x,done,_ in trades.values() if done]
                 wins=sum(x>0 for x in amounts)
+                entry['primary' if t == 1 else 'stress'] = dict(
+                    run_id=uid, slippage_ticks=t, closed=len(amounts), open=len(trades)-len(amounts),
+                    net_pnl=fmt(account['net']), max_drawdown_pct=fmt(account['dd_pct']))
                 best=max([D(0),*amounts])
                 values.extend([len(apps),len(amounts),len(trades)-len(amounts),wins,
                                fmt(D(wins)*100/len(amounts)) if amounts else '',fmt(account['net']),
@@ -158,6 +166,12 @@ def audit(*, revision=False):
         writer=csv.writer(f)
         writer.writerow(headers)
         writer.writerows(out)
+    if strategy_export:
+        check(stats['COMPLETE'] == 21 and len(archive) == 43, 'V5_ARCHIVE_SCOPE')
+        payload = dict(study='subing-v5-universe-v1', decision_policy='subing15_V5', items=archive)
+        raw = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode()
+        (OUT/'subing_v5_results.json').write_bytes(raw)
+        print('archive', sha256(raw).hexdigest())
     print(stats)
     for r in sorted((x for x in out if x[1]=='COMPLETE'),key=lambda x:-D(x[10])):
         print(r[0],*r[6:13],*r[18:21])
@@ -168,8 +182,11 @@ if __name__=='__main__':
     group=parser.add_mutually_exclusive_group()
     group.add_argument('--prepare-sessions',action='store_true')
     group.add_argument('--revision',action='store_true')
+    parser.add_argument('--strategy-export', action='store_true')
     args=parser.parse_args()
+    if args.strategy_export and not args.revision:
+        parser.error('--strategy-export requires --revision')
     if args.prepare_sessions:
         prepare_sessions()
     else:
-        audit(revision=args.revision)
+        audit(revision=args.revision, strategy_export=args.strategy_export)

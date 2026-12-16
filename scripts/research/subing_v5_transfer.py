@@ -341,6 +341,14 @@ def entry_schedule(candidates, variant):
             and (variant == 'V2' or x['side'] == 'LONG' or x['color'] == 'SHORT')}
 
 
+def slippage_scenarios(args):
+    return (1, 2) if args.stress else (1,)
+
+
+def add_stress_option(parser):
+    parser.add_argument('--stress', action='store_true', help='在每边 1 跳主回测之外，另跑每边 2 跳压力测试')
+
+
 def dispatch(product, specs, segments, rank, minutes, calendar, physical, args, *, universe=None):
     # Load the policy modules before computing the first input identity.
     from scripts.research import subing_original_quarter89 as quarter, subing_original_management84 as management
@@ -377,7 +385,7 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args, 
     for variant in variants:
         schedule = entry_schedule(candidates, variant)
         print(product, variant, 'technical', len(schedule), flush=True)
-        for ticks in (1, 2):
+        for ticks in slippage_scenarios(args):
             if args.check:
                 continue
             snapshot = dict(frozen, variant=variant, slippage_ticks=ticks, decision_policy='subing15_'+variant,
@@ -457,6 +465,7 @@ if __name__ == '__main__':
     parser.add_argument('--native', action='store_true')
     parser.add_argument('--debug', action='store_true')
     parser.add_argument('--check', action='store_true')
+    add_stress_option(parser)
     parser.add_argument('--directions', action='store_true', help='V5 both / long-only / short-only')
     parser.add_argument('products', nargs='+', choices=SOURCES)
     main(parser.parse_args())

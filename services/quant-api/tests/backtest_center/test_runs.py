@@ -550,6 +550,9 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
                "start": "2025-03-03", "end": "2025-04-11"}
     preflight = client.post("/api/v1/backtests/preflight", json=request).json()
     assert preflight["status"] == "BLOCKED" and preflight["diagnostic"]["code"] == luyao["reason"]
+    v5 = dict(request, strategy_id="subing_v5", product="jm", signal_frequency="15m")
+    check = client.post("/api/v1/backtests/preflight", json=v5).json()
+    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == "SUBING_V5_RESEARCH_ONLY"
     assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
             if x["strategy_id"] == "bd_dual_tranche"] == [
                 ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),

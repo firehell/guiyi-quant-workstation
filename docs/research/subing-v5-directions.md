@@ -49,9 +49,9 @@
 ```sh
 export PYTHONPATH=services/quant-api:packages/quant-core:scripts/research:.
 api=services/quant-api/.venv/bin/python
-"$api" scripts/research/subing_v5_transfer.py --directions sa oi jm
-"$api" scripts/research/subing_v5_transfer.py --directions ma cj ur
-"$api" scripts/research/subing_v5_transfer.py --directions ta fg v
+"$api" scripts/research/subing_v5_transfer.py --stress --directions sa oi jm
+"$api" scripts/research/subing_v5_transfer.py --stress --directions ma cj ur
+"$api" scripts/research/subing_v5_transfer.py --stress --directions ta fg v
 "$api" scripts/research/subing_jm_v257.py V5 1 2
 "$api" scripts/research/subing_jm_v257.py V5_LONG 1 2
 "$api" scripts/research/subing_jm_v257.py V5_SHORT 1 2

@@ -18,14 +18,15 @@ import {
   type StrategyDefinition, type StrategyDetail, type StrategyDomain, type StrategyProjection, type VersionReference,
 } from '@/api/strategyCenter'
 import { isRecordingTradingDay } from '@/utils/newowRecording'
-import { formatBeijingInstant, formatDecimalText } from '@/utils/marketDisplay'
+import SubingV5Results from '@/components/workstation/strategy/SubingV5Results.vue'
+import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
 const domains = [
   { id: 'newow', label: '牛哇', result: '主图观察与历史回测', scope: '按品种与周期' },
   { id: 'htdy', label: '火天大有', result: '重绘回看 · 禁用因果回测', scope: '60m' },
   { id: 'bd', label: 'BD', result: '限定合约回测', scope: 'RB / I / UR · 30m' },
-  { id: 'subing', label: '苏冰', result: '共享 Paper', scope: '15 品种共享' },
+  { id: 'subing', label: '苏冰', result: '历史回测 · 每边 1 跳', scope: '15m 入场 · 30m / 60m 背景' },
   { id: 'luyao', label: '路遥', result: '盲标与配对回放', scope: '30m' },
 ] as const
 
@@ -37,10 +38,10 @@ const statuses: Record<string, string> = {
   PUBLISHED: '已存档', HISTORICAL_RESULT: '历史审计结果', NOT_PUBLISHED: '暂无结果', REGISTERED_UNVERIFIED: '已登记 · 待核验',
   UNSUPPORTED: '范围不可用', SELECTION_REQUIRED: '请选择品种和周期',
 }
-const kinds: Record<string, string> = { BASE: '基础策略', COMPOSITE: '组合策略', DOMAIN_STRATEGY: '领域策略', PORTFOLIO: '投资组合' }
+const kinds: Record<string, string> = { BASE: '基础策略', COMPOSITE: '组合策略', DOMAIN_STRATEGY: '领域策略' }
 const versionKinds: Record<string, string> = {
   formula: '公式', profile: '参数 Profile', reference_model: '参考模型', fixed_one_lot_policy: '固定一手政策',
-  account_policy: '账户政策', risk_policy: '风险政策', quote_policy: '报价政策', portfolio_policy: '组合政策',
+  account_policy: '账户政策', risk_policy: '风险政策', quote_policy: '报价政策', decision_policy: '决策规则', study: '研究版本',
   pattern_engine: '形态引擎', lecture_profile: '课程标注规则', flow_profile: '归一分时探针',
 }
 const recordKinds: Record<string, string> = { signal: '观察信号', risk: '风险记录', order: '模拟委托', fill: '模拟成交' }
@@ -68,7 +69,6 @@ const activeDialog = shallowRef<{ kind: 'action' | 'hint' | 'trade' | 'simulatio
 const dialogOpen = computed({ get: () => !!activeDialog.value, set: (value: boolean) => { if (!value) activeDialog.value = undefined } })
 function nameOf(item: StrategyDefinition) {
   if (item.domain === 'newow') return `牛哇${item.name}`
-  if (item.domain === 'subing') return '苏冰独立量化'
   return item.name
 }
 const simAccounts = shallowRef<SimulationWorkspace['accounts']>()
@@ -351,10 +351,6 @@ const graphSource = computed(() => {
   return { streamId: stream_id, cutoff, through, snapshot, product: product.value, frequency: period, owner,
     frames: Array.isArray(evidence.value.chart_frames) ? evidence.value.chart_frames as MarketAfterCloseFrame[] : undefined }
 })
-const paperPerformance = computed(() => asFacts(evidence.value?.performance))
-function exactAmount(value: unknown) {
-  return formatDecimalText(typeof value === 'string' ? value : null, { grouping: true, maximumFractionDigits: 2 })
-}
 const versionStream = computed(() => {
   const code = asFacts(bindings.value?.historical).strategy_code
   return typeof code === 'string' && product.value && frequency.value
@@ -395,7 +391,7 @@ function latestAction(value?: StrategyProjection) {
 watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) => {
   simAccounts.value = undefined
   simUnavailable.value = false
-  if (view.value !== 'runtime' || !['htdy', 'subing'].includes(selected.value?.domain ?? '')) return
+  if (view.value !== 'runtime' || selected.value?.domain !== 'htdy') return
   const ctl = new AbortController()
   cleanup(() => ctl.abort())
   try {
@@ -467,7 +463,12 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
           </div>
         </section>
         <section v-if="selected" class="strategy-panel recent">
-          <template v-if="observationOnly">
+          <template v-if="selected.strategy_id === 'subing_v5'">
+            <h2>历史研究</h2>
+            <p>各品种独立运行，按交易日计费。主回测每边 1 跳，2 跳仅用于压力测试。</p>
+            <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测 →</RouterLink>
+          </template>
+          <template v-else-if="observationOnly">
             <h2>策略动作</h2>
             <p>按品种和周期打开主图查看复算标记。盘后仅归档独立指标。</p>
             <RouterLink v-if="selectedChart" :to="selectedChart">查看 {{ product.toUpperCase() }} · {{ frequency }} 历史观察</RouterLink>
@@ -506,8 +507,8 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看路遥研究规则</RouterLink>
               </template>
               <template v-else-if="selected.domain === 'subing'">
-                <RouterLink to="/research/subing-decision?mode=history">独立历史回放</RouterLink>
-                <RouterLink to="/research/subing-decision">共享 Paper</RouterLink>
+                <RouterLink :to="locationFor('detail', selected, 'logic')">查看原版规则</RouterLink>
+                <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测</RouterLink>
               </template>
               <RouterLink v-else-if="selected.domain === 'htdy'" :to="locationFor('detail', selected, 'runtime')">查看模拟绑定证据</RouterLink>
               <RouterLink v-else-if="selected.domain !== 'newow' || selectedChart" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
@@ -527,12 +528,14 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             <p class="source">{{ detail.source }} <code v-if="detail.capability_version">{{ detail.capability_version }}</code></p>
             <p v-if="detail.status">{{ statusOf(detail as StrategyProjection) }} · {{ detail.diagnostic }}</p>
             <p v-else>{{ frequencies.join(' / ') }}</p>
-            <p v-if="view === 'logic' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
+            <p v-if="view === 'logic' && selected.domain === 'newow' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">原始公式有重绘风险。60m 主图仅供回看，模拟决策保留当时首次确认的信号。</p>
             <p v-if="selected.domain === 'bd' || selected.strategy_id === 'luyao_mechanical'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
             <p v-if="view === 'scope' && selected.strategy_id === 'luyao_price_action'">品种资格尚待逐项验证。</p>
-            <p v-if="detail.policy">支持品种 · {{ text(detail.policy.products) }}</p>
-            <p v-if="detail.policy">初始资金 {{ detail.policy.initial_cash }} · 每品种 {{ detail.policy.max_lots }} 手 · 单笔预算 {{ detail.policy.trade_loss_budget }} · 日亏预算 {{ detail.policy.daily_loss_budget }} · 保证金比例 {{ detail.policy.margin_fraction }}</p>
+            <template v-if="selected.strategy_id === 'subing_v5' && view === 'scope'">
+              <p>{{ statusOf(evidence) }}</p>
+              <SubingV5Results v-if="evidence?.items" :items="evidence.items" scope-only />
+            </template>
             <p v-if="selected.domain === 'newow' && products.length">当前周期支持 {{ products.length }} 个品种 · {{ products.map(value => value.toUpperCase()).join(' / ') }}</p>
           </section>
 
@@ -555,14 +558,8 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             </template>
             <template v-else>
               <StrategyResearchRecords :key="selected.strategy_id + versionTab" :strategy="selected.strategy_id" :view="versionTab" />
-              <div v-if="versionTab === 'validation'">
-                <h4>Paper 记录</h4>
-                <p v-if="selected.domain === 'subing' && typeof evidence?.run_id === 'string'">
-                  Paper Run <code>{{ evidence.run_id }}</code> · 序号 {{ text(evidence.sequence) }} · {{ at(evidence.source_as_of) }}
-                  <RouterLink to="/research/subing-decision">查看共享模型运行</RouterLink>
-                </p>
-                <p v-else>当前来源暂无 Paper 验证记录。</p>
-              </div>
+              <RouterLink v-if="versionTab === 'validation' && selected.strategy_id === 'subing_v5'"
+                :to="locationFor('detail', selected, 'performance')">查阅历史研究及原始 Run 编号</RouterLink>
             </template>
           </section>
 
@@ -589,7 +586,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 {{ stream.recording_mode }} · {{ stream.health }} · <code>{{ stream.stream_id }}</code>
               </p>
             </template>
-            <template v-if="['htdy', 'subing'].includes(selected.domain)">
+            <template v-if="selected.domain === 'htdy'">
               <p v-if="simUnavailable">SimNow 执行证据暂不可用</p>
               <p v-else-if="simAccounts?.length === 0">尚无 SimNow 账户证据</p>
               <p v-for="account in simAccounts" :key="account.alias">
@@ -598,7 +595,6 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 <template v-if="account.pilot?.strategies.includes(selected.strategy_id)"> · {{ account.pilot.contract }} · {{ at(account.pilot.observed_at) }}</template>
               </p>
             </template>
-            <p v-if="selected.domain === 'subing' && bindings?.run_id">共享成员 · {{ text(bindings.products) }}</p>
           </section>
 
           <section v-if="observationOnly && ['summary', 'signals', 'trades', 'performance'].includes(view)">
@@ -628,7 +624,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 </tbody></table>
               </div>
               <p v-else-if="evidence">{{ evidence.presentation_status === 'not_materialized' ? '该窗口缺少归档图表证据' : '当前筛选下无可展示的信号' }}</p>
-              <p v-if="selected.domain === 'subing'" class="source">品种的最近决策可在策略表现中查看。</p>
+              <p v-if="selected.domain === 'subing'" class="source">历史回测结果和 Run 编号见策略表现。</p>
             </template>
             <template v-else-if="view === 'trades' && selected.domain !== 'newow'">
               <p>此策略的结果来源为{{ evidenceTitle }}。<RouterLink :to="locationFor('detail', selected, 'performance')">查看策略表现</RouterLink></p>
@@ -695,49 +691,8 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
               <LuyaoResearchSamples v-if="evidence?.samples || evidence?.intraday_research" :samples="evidence.samples ?? []"
                 :intraday="evidence.intraday_research" :archive="evidence.blind_archive" />
             </template>
-            <template v-else>
-              <template v-if="evidence?.run_id">
-                <RouterLink v-if="typeof evidence.run_id === 'string' && Number.isInteger(evidence.sequence) && Number(evidence.sequence) > 0"
-                  :to="{ name: 'simulation-evidence', query: { source: 'paper', run: evidence.run_id, seq: String(evidence.sequence) } }">核对账本序号 {{ evidence.sequence }}</RouterLink>
-                <p>快照运行状态 {{ evidence.runtime_status }} · 组合权益 {{ text(asFacts(evidence.account).equity) }} · 保证金 {{ text(asFacts(evidence.account).margin) }} · 日内净损益 {{ text(evidence.day_net) }}</p>
-                <p v-if="Array.isArray(asFacts(evidence.account).valuation_unproven) && (asFacts(evidence.account).valuation_unproven as unknown[]).length">估值待核验 · {{ text(asFacts(evidence.account).valuation_unproven) }}</p>
-                <template v-if="view === 'performance'">
-                  <h4>共享 Paper 组合表现</h4>
-                  <p v-if="paperPerformance.status !== 'AVAILABLE'">组合统计暂不可用 <code>{{ text(paperPerformance.diagnostic) }}</code></p>
-                  <template v-else>
-                    <p>已保存估值 · {{ paperPerformance.since }} 至 {{ paperPerformance.through }} · {{ paperPerformance.valuation_days }} 个估值日</p>
-                    <div class="result-grid">
-                      <div><small>组合净权益</small><p>{{ exactAmount(paperPerformance.final_equity) }} 元</p></div>
-                      <div><small>区间净损益</small><p>{{ exactAmount(paperPerformance.net_pnl) }} 元</p></div>
-                      <div><small>按已保存日估值计算的最大回撤</small><p>{{ exactAmount(paperPerformance.max_drawdown_pct) }}%</p></div>
-                    </div>
-                    <details v-if="rows(paperPerformance.recent_equity).length">
-                      <summary>最近估值明细</summary>
-                      <table><thead><tr><th>交易日</th><th>组合权益（元）</th></tr></thead>
-                        <tbody><tr v-for="point in rows(paperPerformance.recent_equity)" :key="text(point.day)"><td>{{ point.day }}</td><td>{{ exactAmount(point.equity) }}</td></tr></tbody>
-                      </table>
-                    </details>
-                  </template>
-                  <details v-if="rows(paperPerformance.contributions).length">
-                    <summary>品种净损益贡献</summary>
-                    <table><thead><tr><th>品种</th><th>模型净损益（元）</th></tr></thead>
-                      <tbody><tr v-for="point in rows(paperPerformance.contributions)" :key="text(point.product)"><td>{{ text(point.product).toUpperCase() }}</td><td>{{ exactAmount(point.net_pnl) }}</td></tr></tbody>
-                    </table>
-                  </details>
-                </template>
-                <div class="table-scroll"><table>
-                  <thead><tr><th scope="col">品种</th><th scope="col">合约与状态</th><th scope="col">最近决策</th><th scope="col">模型成交</th></tr></thead>
-                  <tbody><tr v-for="row in rows(evidence.products)" :key="String(row.product)">
-                    <th scope="row">{{ String(row.product).toUpperCase() }}</th>
-                    <td><p v-for="contract in rows(row.contracts)" :key="String(contract.contract)">{{ contract.contract }} · {{ contract.status }} · {{ at(contract.valuation_at) }}</p><span v-if="!rows(row.contracts).length">暂无合约快照</span></td>
-                    <td><p v-for="contract in rows(row.contracts)" :key="String(contract.contract)">{{ text(asFacts(contract.latest_decision).status ?? asFacts(contract.latest_decision).reason) }}</p></td>
-                    <td><template v-for="contract in rows(row.contracts)" :key="String(contract.contract)"><p v-for="(fill, index) in rows(contract.fills)" :key="index">{{ contract.contract }} {{ fill.action }} · {{ fill.price }} · {{ at(fill.fill_at) }}</p></template></td>
-                  </tr></tbody>
-                </table></div>
-              </template>
-              <p v-if="evidence?.history">历史回放 · {{ statuses[String(asFacts(evidence.history).status)] ?? text(asFacts(evidence.history).status) }} <code v-if="asFacts(evidence.history).run_id">{{ asFacts(evidence.history).run_id }}</code></p>
-              <div class="selection"><RouterLink to="/research/subing-decision">持续模型</RouterLink><RouterLink to="/research/subing-decision?mode=history">历史回放</RouterLink></div>
-            </template>
+            <SubingV5Results v-else-if="selected.strategy_id === 'subing_v5' && evidence?.items"
+              :items="evidence.items" :scope-only="view === 'summary'" />
           </section>
       </article>
       <p v-else class="placeholder">{{ refreshing ? '正在读取策略目录' : selectedId && items.length ? '策略不存在' : '暂无策略可选' }}</p>

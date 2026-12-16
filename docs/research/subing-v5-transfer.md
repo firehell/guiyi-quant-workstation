@@ -51,7 +51,7 @@
 ```sh
 export PYTHONPATH=services/quant-api:packages/quant-core:scripts/research:.
 api=services/quant-api/.venv/bin/python
-"$api" scripts/research/subing_v5_transfer.py jm cj fg ma oi sa ta ur v
+"$api" scripts/research/subing_v5_transfer.py --stress jm cj fg ma oi sa ta ur v
 "$api" scripts/research/subing_v5_audit.py --colors
 "$api" scripts/research/subing_v5_audit.py
 ```

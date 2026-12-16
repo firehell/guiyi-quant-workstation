@@ -33,9 +33,9 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 展示九个策略身份。牛哇、火天大有及苏冰共六个目录身份为 `ACTIVE`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。路遥形态策略标记为 `RESEARCH`，展示 30m 右侧形态研究规则、经典形态引擎版本、独立风险配置与有行情修订身份的历史样本。详情页独立展示归一 1m 价量仓探针样本。路遥机械策略保留研究身份，可从策略详情打开焦煤 30m 历史 Run 和逐笔结算。详见[路遥课程规则与研究范围](docs/research/luyao-price-action.md)。
+`/strategies` 展示九个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰仅登记独立研究策略 [苏冰 V5](docs/research/subing-v5-revision.md)，按每边 1 跳展示原版双向结果，2 跳仅用于压力测试。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。路遥形态策略标记为 `RESEARCH`，展示 30m 右侧形态研究规则、经典形态引擎版本、独立风险配置与有行情修订身份的历史样本。详情页独立展示归一 1m 价量仓探针样本。路遥机械策略保留研究身份，可从策略详情打开焦煤 30m 历史 Run 和逐笔结算。详见[路遥课程规则与研究范围](docs/research/luyao-price-action.md)。
 
-`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰展示一个 15 品种共享 Paper 组合及历史回放登记。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰 V5 展示按实月回测的独立品种账户及原始 Run 编号。原共享组合的历史记录和模拟归属保留原身份。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
@@ -57,7 +57,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 苏冰独立量化与 L.M.S 研究
 
-苏冰量化的现役策略是 15 品种共享资金 Paper。`/research/subing-decision`
+策略中心仅登记苏冰 V5。既有 15 品种共享资金 Paper 仍按原身份单独读回。`/research/subing-decision`
 通过只读的 `/api/v1/subing-portfolio/status` 与 `/history` 展示持续观察及按原范围登记的历史回放。
 新苏冰 V1/V2、焦煤日线及环境—需求等旧研究已经退役，原件供历史审计。苏冰同花顺预警继续使用独立的 Alert 合同。
 

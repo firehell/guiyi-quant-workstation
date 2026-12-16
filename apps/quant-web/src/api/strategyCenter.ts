@@ -68,7 +68,27 @@ export interface LuyaoBlindArchive {
   }> }>
 }
 
+export interface SubingV5Account {
+  run_id: string
+  slippage_ticks: number
+  net_pnl: string
+  max_drawdown_pct: string
+  closed: number
+  open: number
+}
+
+export interface SubingV5Item {
+  product: string
+  label: string
+  start: string
+  end: string
+  status: string
+  primary?: SubingV5Account
+  stress?: SubingV5Account
+}
+
 export interface StrategyProjection {
+  items?: SubingV5Item[]
   blind_archive?: LuyaoBlindArchive
   source: string
   status: string

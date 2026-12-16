@@ -8,11 +8,11 @@ test('opens the strategy directory and preserves domain evidence during partial 
     ['newow_dual_fusion', 'newow', '双策略融合', 'COMPOSITE', ['newow_trend', 'newow_oscillation']],
     ['bd_dual_tranche', 'bd', 'BD 双仓趋势', 'DOMAIN_STRATEGY', []],
     ['htdy_60m', 'htdy', '火天大有 60m', 'DOMAIN_STRATEGY', []],
-    ['subing_portfolio_16', 'subing', '苏冰共享 Paper 组合', 'PORTFOLIO', []],
+    ['subing_v5', 'subing', '苏冰 V5', 'DOMAIN_STRATEGY', []],
     ['luyao_mechanical', 'luyao', '路遥机械策略', 'DOMAIN_STRATEGY', []],
     ['luyao_price_action', 'luyao', '路遥形态策略', 'DOMAIN_STRATEGY', []],
   ].map(([strategy_id, domain, name, kind, dependencies]) => ({
-    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: ['bd', 'luyao'].includes(domain) ? 'RESEARCH' : 'ACTIVE',
+    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: ['bd', 'luyao', 'subing'].includes(domain) ? 'RESEARCH' : 'ACTIVE',
   }))
   const seen = []
   let firstBusy = true
@@ -29,10 +29,21 @@ test('opens the strategy directory and preserves domain evidence during partial 
         bd: status('RESEARCH_ONLY', '历史研究'),
         luyao: status('RESEARCH_ONLY', '路遥形态研究'),
         htdy: status('STALE', 'TQKQ simulation monitor', { readback_status: 'stale' }),
-        subing: status('UNAVAILABLE', 'PortfolioJournal', { diagnostic: 'SOURCE_TIMEOUT' }),
+        subing: status('UNAVAILABLE', '历史研究', { diagnostic: 'SOURCE_TIMEOUT' }),
       } } })
     }
     const strategy = definitions.find(item => item.strategy_id === id)
+    if (id === 'subing_v5') {
+      if (!resource) return route.fulfill({ json: { strategy, source: '回测中心', capability: { '15m': null },
+        research_notes: ['空头要求此前已确认的牛哇 60 分钟趋势为蓝色。'] } })
+      if (resource === 'evidence') return route.fulfill({ json: status('HISTORICAL_RESULT', '回测中心', { items: [
+        { product: 'jm', label: '焦煤 · JM', start: '2023-01-03', end: '2024-03-29', status: 'COMPLETE',
+          primary: { slippage_ticks: 1, run_id: 'one-tick', closed: 29, open: 0, net_pnl: '36261.31', max_drawdown_pct: '2.37' },
+          stress: { slippage_ticks: 2, run_id: 'two-tick', closed: 29, open: 0, net_pnl: '29301.48', max_drawdown_pct: '2.63' } },
+        { product: 'lc', label: '碳酸锂 · LC', start: '2024-01-03', end: '2025-03-29', status: 'ROLL_EXIT_UNFILLED' },
+      ] }) })
+      return route.fulfill({ json: status('RESEARCH_ONLY', '回测中心') })
+    }
     if (id === 'luyao_mechanical') {
       if (!resource) return route.fulfill({ json: { strategy, source: '历史研究', capability: { '30m': ['jm'] }, references: [
         { kind: 'formula', value: 'luyao_confirmed_anchor_fixed_rr_v1', source: '历史研究' },
@@ -88,6 +99,8 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await page.getByRole('link', { name: '策略中心', exact: true }).click()
   const directory = page.getByLabel('策略目录')
   await expect(directory.getByRole('link')).toHaveCount(9)
+  await expect(directory.getByRole('link', { name: '苏冰 V5' })).toHaveCount(1)
+  await expect(directory.getByText(/共享 Paper|15 品种共享/)).toHaveCount(0)
   await expect(directory.getByText('读取失败')).toBeVisible()
   await directory.getByRole('link', { name: /双策略融合/ }).click()
   await page.getByRole('link', { name: /查看策略详情/ }).click()
@@ -110,6 +123,19 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await detail.getByRole('link', { name: '运行状态' }).click()
   await expect(detail.getByText('原生读回', { exact: true })).toBeVisible()
   await expect(detail.getByText(/SimNow · shared.*已停止.*JM2701/)).toBeVisible()
+  await detail.getByRole('link', { name: '策略概览' }).click()
+  await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('subing_v5')
+  await detail.getByRole('link', { name: '查看分品种回测' }).click()
+  await expect(detail.getByRole('row', { name: /焦煤.*1 跳.*2.37%/ })).toBeVisible()
+  await expect(detail.getByText('2.63%')).toHaveCount(0)
+  await detail.getByRole('checkbox', { name: /2 跳压力测试/ }).check()
+  await expect(detail.getByRole('row', { name: /焦煤.*2 跳.*2.63%/ })).toBeVisible()
+  await detail.getByText(/未完成的 1 个品种/).click()
+  await expect(detail.getByText(/碳酸锂.*换月未平旧仓/)).toBeVisible()
+  await detail.getByRole('link', { name: '策略逻辑' }).click()
+  await expect(detail.getByText(/牛哇 60 分钟趋势为蓝色/)).toBeVisible()
+  await detail.getByRole('link', { name: '运行状态' }).click()
+  await expect(detail.getByText(/SimNow|共享 Paper/)).toHaveCount(0)
   await detail.getByRole('link', { name: '策略概览' }).click()
   await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('bd_dual_tranche')
   await expect(detail.getByText('研究策略')).toBeVisible()

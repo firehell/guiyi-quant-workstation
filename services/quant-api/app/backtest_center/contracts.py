@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validat
 from guiyi_quant import bd_strategy, luyao_mechanical
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
-from app.strategy_center.catalog import CATALOG
+from app.strategy_center.catalog import CATALOG, SUBING_V5
 
 from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
@@ -166,7 +166,7 @@ class TemplateRequest(BaseModel):
 
 REASONS = {
     "htdy_60m": "HTDY_LOOKBACK_REPAINTS",
-    "subing_portfolio_16": "SUBING_DOMAIN_REPLAY_AND_PAPER",
+    SUBING_V5: "SUBING_V5_RESEARCH_ONLY",
     "luyao_price_action": "LUYAO_BLIND_REPLAY_ONLY",
 }
 
@@ -199,8 +199,8 @@ def eligibility() -> list[dict]:
                 })
             continue
         links = {}
-        if key == "subing_portfolio_16":
-            links = {"history": "/research/subing-decision?mode=history", "paper": "/research/subing-decision"}
+        if key == SUBING_V5:
+            links = {"查看苏冰 V5 历史研究": f"/strategies/{key}?tab=detail&section=performance"}
         elif key == "luyao_price_action":
             links = {"进入路遥盲标回放": "/backtests?view=luyao-blind", "触发与收盘配对盲评": "/backtests?view=luyao-pair"}
         elif key == "htdy_60m":

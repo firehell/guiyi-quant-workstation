@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from contextvars import Context
 from datetime import date
 from types import SimpleNamespace
@@ -127,3 +128,28 @@ def test_batch_uses_execution_day_price_grid(product, contract, day, tick):
     with pytest.raises(ValueError, match='FEE_TYPE'):
         native_facts(product,day,packet,SimpleNamespace(rows={day:dict(row,commission_type='unknown')},
                                                        rows_sha256='cost', contract=contract))
+
+
+@pytest.mark.parametrize('stress,expected', [(False, (1,)), (True, (1, 2))])
+def test_v5_batch_uses_primary_tick_and_separate_stress_receipts(tmp_path, monkeypatch, stress, expected):
+    import json
+    from scripts.research import subing_v5_batch as batch
+
+    monkeypatch.setattr(batch, 'OUT', tmp_path)
+    monkeypatch.setattr(batch.transfer, 'inputs', lambda *args, **kwargs: ([], [], []))
+    monkeypatch.setattr(batch, 'attach', lambda *args, **kwargs: ({}, (), {}, {}))
+
+    def record(*args, **kwargs):
+        ticks = batch.transfer.slippage_scenarios(args[-1])
+        assert ticks == expected
+        return {('V5', tick): f'run-{tick}' for tick in ticks}
+
+    monkeypatch.setattr(batch.transfer, 'dispatch', record)
+    parser = ArgumentParser()
+    batch.transfer.add_stress_option(parser)
+    parser.set_defaults(revision=False, check=False)
+    options = parser.parse_args(['--stress'] if stress else [])
+    batch.execute('jm', {'status': 'PINNED'}, tmp_path, options)
+    receipt, = (tmp_path/'receipts').iterdir()
+    assert json.loads(receipt.read_bytes()) == {str(tick): f'run-{tick}' for tick in expected}
+    assert not (tmp_path/'pairs').exists()

@@ -27,6 +27,7 @@ from app.market_data.day_preparation import (
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.session_clock import SHANGHAI, SessionClockError, resolve_session_templates
 from app.models import TradingSession
+from app.strategy_center.catalog import SUBING_V5
 
 from .codec import digest, encode
 from .contracts import REASONS, BacktestSelection, RunConfig
@@ -560,7 +561,7 @@ def prepare_selection(
     require_backtest_product(selection.product)
     from .worker import Settings
 
-    if selection.strategy_id == "luyao_price_action":
+    if selection.strategy_id in ("luyao_price_action", SUBING_V5):
         raise SelectionBlocked(REASONS[selection.strategy_id])
     if selection.strategy_id == "luyao_mechanical":
         if holdout_source is not None:

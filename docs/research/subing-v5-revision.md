@@ -37,6 +37,12 @@
 - 米筐交易所日行情复查 SH2501、SI2310、SM2306 各 120 日。最后一次质量中断之后分别只有 109、100、74 根可用日线。未跳过异常日或放宽预热。
 - IC、IM 当前回测中心股指组合不含 V5。LC2401 两档换月均未平旧仓，原始未成交记录在合并核账时重新核对。
 
+## 策略中心登记
+
+`subing_v5` 只读展示本次原版双向研究。每边 1 跳是主口径，按共同起止日分组，组内按 1 跳净损益排序。每边 2 跳只作压力测试。两档的 Run 编号各自指向研究目录 `output/subing-v5-universe/runs/<Run 编号>.json`。该目录独立于通用回测任务库。新批次使用回测中心原生研究入口，默认仅跑 1 跳，以下历史复核命令显式包含压力测试。
+
+在既有原件齐全时运行 `"$api" scripts/research/subing_v5_report.py --revision --strategy-export`，核对全部 Run、成交与日结后，在研究目录导出 `subing_v5_results.json`。策略中心随包读取[核验结果](../../services/quant-api/app/strategy_center/subing_v5_results.json)，按 SHA-256 核对。此记录仅代表本次窗口，重新运行研究不会自动替换展示结果。
+
 ## 复核
 
 以下命令使用本机归档，需保留原回测选约库、旧输入、研究目录和 Plus 环境。隔离目录位于 `output/subing-v5-universe/prices/revision-02`，新 Plus 位于 `prices/fresh/bundle`。分钟核账另需原 Plus 分钟指纹仍可读。SDK 日更可能轮换该副本，读回前逐合约验原文件摘要。输入不同即阻断。研究数据与原始 Run 不随 Git 提交。
@@ -45,7 +51,7 @@
 export PYTHONPATH=services/quant-api:packages/quant-core:scripts/research:.
 api=services/quant-api/.venv/bin/python
 "$api" scripts/research/subing_v5_minute_audit.py
-"$api" scripts/research/subing_v5_batch.py --revision j m i pp
+"$api" scripts/research/subing_v5_batch.py --stress --revision j m i pp
 "$api" scripts/research/subing_v5_audit.py --colors --revision
 "$api" scripts/research/subing_v5_report.py --revision
 ```
