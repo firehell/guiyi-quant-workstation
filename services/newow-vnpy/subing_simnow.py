@@ -279,6 +279,7 @@ class Pilot:
         self.identity = identity
         self.target_identity = identity
         self.resume_flat_from = resume_flat_from
+        self.query_recheck = False
         self.baseline = self.model = self.claim = self.latest = self.finished_day = (
             self.halt
         ) = None
@@ -347,7 +348,7 @@ class Pilot:
                         for name in (self.identity["contract"], contract)))
 
     def needs_flat_day(self, market):
-        return self.rolling or (
+        return self.rolling or self.query_recheck or (
             getattr(market, "delayed_through", None) is not None
             and str(market.day) not in self.day_equity and self.closed_flat(market.context["previous"])
         )
@@ -356,7 +357,7 @@ class Pilot:
         """Validate all persisted rounds since the last reconciled day close."""
         if (market.contract != self.target_identity["contract"]
                 or str(market.day) != second["trading_day"]
-                or not self.rolling and market.delayed_through is None):
+                or not self.rolling and not self.query_recheck and market.delayed_through is None):
             raise PilotError("SIMNOW_SHARED_CONTRACT_CHANGED")
         row = self.ledger.db.execute("SELECT payload FROM pilot_checkpoint WHERE slot=1").fetchone()
         if not row:
@@ -411,12 +412,15 @@ class Pilot:
         return equity
 
     def resume_flat_day(self, proof):
-        kind = "contract_roll" if self.rolling else "delayed_warmup"
+        kind = "contract_roll" if self.rolling else (
+            "query_warmup" if self.query_recheck else "delayed_warmup"
+        )
         self.record(kind, proof, key=f"flat-day:{proof['day']}")
         self.resume_flat_from = None
 
     def _apply_flat_day(self, proof):
         equity = self._verify_flat_day(proof)
+        self.query_recheck = False
         self.identity = proof["identity"]
         # The strategy's sequence starts at one for each rebuilt model.
         # Keep the account run stable but never reuse an old decision ID.
@@ -449,6 +453,81 @@ class Pilot:
         self.bars, self.schedule, self.structures = {}, {}, {}
         self.volume = self.volume_day = None
 
+    def resume_query_close(self, acknowledgement, identity, now):
+        """One explicit post-close handoff. Never waive the empty-history startup gate."""
+        row = self.ledger.db.execute("SELECT payload FROM pilot_checkpoint WHERE slot=1").fetchone()
+        tail = self.ledger.db.execute(
+            "SELECT observed_at FROM cabinet_samples ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        if not row or not tail or json.loads(row[0])["observed_at"] != tail[0]:
+            raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        self.record("query_resume", dict(
+            hold=acknowledgement, identity=identity, previous_code=self.identity["code"],
+            checkpoint=json.loads(row[0]), at=now.isoformat(),
+        ), key=f"query-resume:{acknowledgement}")
+
+    def _apply_query_close(self, proof):
+        held = self.recovery
+        target, checkpoint = proof["identity"], proof["checkpoint"]
+        failure = held.get("failure") or {}
+        if (not self.baseline or not proof["hold"] or held.get("hold") != proof["hold"]
+                or held["phase"] != "MANUAL_REQUIRED"
+                or failure.get("reason") != "SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT"
+                or failure.get("section") != "account" or failure.get("recovered_at")
+                or proof["previous_code"] != self.identity["code"]
+                or not re.fullmatch(r"[0-9a-f]{64}", target["code"])
+                or dict(self.identity, code=target["code"]) != target
+                or target.get("execution_profile") != EXECUTION_PROFILE
+                or self.halt or self.deferred or self.claim or self.known_fills
+                or self.opening_order or self.position_side or self.position_quantity
+                or self.position_owner or self.htdy_side or self.htdy_exit_signal
+                or (self.model and self.model.pending) or not self.latest
+                or checkpoint["contract"] != target["contract"]
+                or checkpoint["run_id"] != target["run_id"] or checkpoint["quantity"] != 0
+                or any(checkpoint[k] is not None for k in ("side", "owner", "opening_order"))):
+            raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        end = datetime.fromisoformat(self.latest["sessions"][-1][1])
+        day = max(self.day_equity)
+        technical = self.latest["technical"]
+        rows = self.ledger.db.execute(
+            """SELECT payload FROM cabinet_samples WHERE sequence <=
+               (SELECT sequence FROM cabinet_samples WHERE observed_at=?)
+               ORDER BY sequence DESC LIMIT 2""", (checkpoint["observed_at"],)
+        ).fetchall()
+        if (len(rows) != 2 or self.finished_day == day
+                or technical["trading_day"] != day or datetime.fromisoformat(technical["at"]) != end
+                or failure.get("trading_day") != day.replace("-", "")
+                or technical["reconciled"] or technical["admission"]):
+            raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        second, first = (json.loads(row[0]) for row in rows)
+        if (not datetime.fromisoformat(held["changed_at"]) <= end
+                <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(first["observed_at"])
+                < datetime.fromisoformat(second["started_at"]) <= datetime.fromisoformat(second["observed_at"])
+                <= datetime.fromisoformat(proof["at"])
+                or first["generation"] <= held["generation"]
+                or any(first[k] != second[k] for k in
+                       ("generation", "watermark", "account", "positions", "orders", "fills"))):
+            raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        expected = {k for k in self.known_orders - self.unsent_orders if k.startswith(day + ":")}
+        for sample in (first, second):
+            verify_flat_account(sample, day, self.day_equity[day])
+            funds = sample["account"]
+            if (D(funds["previous_balance"]) != self.day_equity[day]
+                    or D(funds["deposits"]) or D(funds["withdrawals"]) or sample["fills"]
+                    or {row["id"] for row in sample["orders"]} != expected
+                    or len(sample["orders"]) != len(expected)
+                    or any(row["status"] not in TERMINAL_CANCEL or row["filled"]
+                           or row["contract"] != target["contract"] for row in sample["orders"])
+                    or not self.cabinet(sample)):
+                raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        self.finished_day = day
+        self.query_recheck = True
+        self.identity = target
+        self.resume_after = datetime.fromisoformat(proof["at"])
+        self.recovery = dict(phase="WAITING_SESSION", generation=second["generation"],
+                             connections=0, queries=0, hold=None, changed_at=proof["at"],
+                             failure=dict(failure, recovered_at=proof["at"]), resume_after=proof["at"])
+
     def can_resume_flat(self, identity):
         return (
             self.baseline is not None
@@ -475,6 +554,9 @@ class Pilot:
         )
 
     def _apply(self, kind, payload):
+        if kind == "query_resume":
+            self._apply_query_close(payload)
+            return
         if kind == "connection":
             self.recovery = payload
             if payload.get("resume_after"):
@@ -557,9 +639,10 @@ class Pilot:
             if payload.get("roll_policy") == ROLL_POLICY:
                 self.decision_run_id = f"{self.identity['run_id']}:resume:{sample['observed_at']}"
             self._reset_flat_strategy(carry_risk=payload.get("roll_policy") == ROLL_POLICY)
-        elif kind in {"contract_roll", "delayed_warmup"}:
+        elif kind in {"contract_roll", "delayed_warmup", "query_warmup"}:
             if (kind == "contract_roll" and not self.can_roll(payload["identity"]["contract"], payload["previous"])
-                    or kind == "delayed_warmup" and payload["identity"]["contract"] != self.identity["contract"]):
+                    or kind == "query_warmup" and not self.query_recheck
+                    or kind != "contract_roll" and payload["identity"]["contract"] != self.identity["contract"]):
                 raise PilotError("SIMNOW_ROLL_LEDGER_CONFLICT")
             self._apply_flat_day(payload)
         elif kind == "instrument_volume":
@@ -844,6 +927,8 @@ class Pilot:
 
     def begin_market_day(self, market, sample):
         day = str(market.day)
+        if self.query_recheck:
+            raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
         if day not in self.day_equity:
             if self.claim or self.finished_day != market.context["previous"]:
                 raise PilotError("SUBING_SIMNOW_PREVIOUS_DAY_UNRESOLVED")
@@ -1136,7 +1221,7 @@ class Pilot:
             opening_order=self.opening_order, owner=self.position_owner,
             side=self.position_side, quantity=self.position_quantity,
             risk_policy_version=POLICY["version"], rejection=self.last_rejection,
-            evaluations=self.evaluations, recovery_version="simnow_recovery_v3", roll_policy=ROLL_POLICY,
+            evaluations=self.evaluations, recovery_version="simnow_recovery_v4", roll_policy=ROLL_POLICY,
             resume_after=self.resume_after.isoformat() if self.resume_after else None,
             day_locked=sample["trading_day"] in self.halted_days,
         )
