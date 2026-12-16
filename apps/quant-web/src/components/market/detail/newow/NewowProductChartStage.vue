@@ -60,7 +60,7 @@ import { NewowMainForceControlPrimitive } from '@/components/market/detail/newow
 import { NewowTrendReversalPrimitive, buildNewowTrendReversalMarks } from '@/components/market/detail/newow/newowTrendReversalPrimitive'
 import { auxiliaryPaintCutoff, newowAuxiliaryDiagnostics, paintNewowAuxiliaryPrimitive, type NewowAuxiliaryPrimitive } from '@/components/market/detail/newow/newowAuxiliaryLayer'
 import { newowAuxiliaryPaneLayout } from '@/components/market/detail/newow/newowAuxiliaryPaneLayout'
-import { resolveChartTheme } from '@/styles/chartTheme'
+import { MARKET_CROSSHAIR_LABEL_BACKGROUND, resolveChartTheme } from '@/styles/chartTheme'
 import type { NewowAuxiliaryComponent, NewowFeatureStatus, NewowProductSectionResponse, NewowProductStrategy } from '@/types/newowProduct'
 import { formatChartAxisTimeInShanghai, formatChartTimeInShanghai } from '@/utils/barTime'
 import { readNewowUiPreferences, rememberNewowUiPreferences } from '@/utils/newowUiPreferences'
@@ -557,7 +557,11 @@ onMounted(async () => {
     layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, panes: { enableResize: false, separatorColor: theme.grid } },
     grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
     rightPriceScale: { borderColor: theme.axis, scaleMargins: { top: 0.05, bottom: 0.14 } },
-    crosshair: { mode: CrosshairMode.Normal },
+    crosshair: {
+      mode: CrosshairMode.Normal,
+      vertLine: { labelBackgroundColor: MARKET_CROSSHAIR_LABEL_BACKGROUND },
+      horzLine: { labelBackgroundColor: MARKET_CROSSHAIR_LABEL_BACKGROUND },
+    },
     localization: { timeFormatter: formatChartTimeInShanghai },
     timeScale: { borderColor: theme.axis, timeVisible: true, tickMarkFormatter: formatChartAxisTimeInShanghai },
   }, detailSession?.acquire ?? adapter.createChart)
