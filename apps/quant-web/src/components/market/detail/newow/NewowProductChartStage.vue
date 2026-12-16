@@ -147,6 +147,9 @@ function actionTitle(callout: KlineReferenceCallout, strategy = props.strategy) 
 function actionWidth(callout: KlineReferenceCallout, strategy = props.strategy): number {
   return Math.max(ACTION_LABEL_BOX.width, Math.min(180, Math.max(actionTitle(callout, strategy).length, actionDisplay(callout, strategy).text.length) * 7 + 14))
 }
+function chartDisplayTheme() {
+  return container.value?.closest?.('.workstation-market') ? 'dark' : readNewowChartDisplayTheme()
+}
 const pageTheme=ref(readNewowChartDisplayTheme())
 let themeObserver:MutationObserver|null=null
 const breakoutPoints=ref<BreakoutPoint[]>([]),showBreakoutShapes=ref(true),showBreakoutWicks=ref(true)
@@ -545,9 +548,9 @@ const mainLines = new Map<string, ISeriesApi<'Line'> | null>()
 onMounted(async () => {
   await nextTick()
   if (container.value === null) return
-  pageTheme.value=readNewowChartDisplayTheme()
+  pageTheme.value=chartDisplayTheme()
   if(typeof MutationObserver!=='undefined'&&typeof document!=='undefined'){
-    themeObserver=new MutationObserver(()=>{pageTheme.value=readNewowChartDisplayTheme();dualBackground.setDark(pageTheme.value==='dark');renderVolume(model.value)})
+    themeObserver=new MutationObserver(()=>{pageTheme.value=chartDisplayTheme();dualBackground.setDark(pageTheme.value==='dark');renderVolume(model.value)})
     for(const target of [document.documentElement,document.body])if(target)themeObserver.observe(target,{attributes:true,attributeFilter:['data-theme']})
   }
   const theme = resolveChartTheme(container.value)
@@ -1842,7 +1845,7 @@ defineExpose({ revealSignal, scrollToLatest, inspectLayers })
 .newow-product-chart-stage__tools > summary { min-height:22px; padding:0 6px; line-height:22px; cursor:pointer; white-space:nowrap; }
 .newow-product-chart-stage__tools-body { position:absolute; right:0; top:100%; width:min(560px,calc(100vw - 48px)); padding:8px; border:1px solid var(--gy-border); border-radius:6px; background:var(--gy-bg-panel); box-shadow:0 4px 14px #0002; font-weight:400; }
 
-.newow-product-chart-stage { --gy-chart-bg:var(--gy-bg-panel); --gy-chart-text:var(--gy-text-muted); --gy-chart-grid:#F2F4F7; --gy-chart-axis:#EBEDF0; --gy-up:#FF403A; --gy-down:#22B95D; position:relative; min-width:0; height:auto; min-height:clamp(580px, 70vh, 920px); display:flex; flex-direction:column; border:1px solid #ebedf0; background:var(--gy-bg-panel); }
+.newow-product-chart-stage { --gy-up:#FF403A; --gy-down:#22B95D; position:relative; min-width:0; height:auto; min-height:clamp(580px, 70vh, 920px); display:flex; flex-direction:column; border:1px solid #ebedf0; background:var(--gy-bg-panel); }
 .newow-product-chart-stage:fullscreen { height:100vh; width:100vw; padding:12px; box-sizing:border-box; }
 .newow-product-chart-stage:fullscreen .newow-product-chart-stage__chart { height:0; flex:1 1 auto; min-height:0; }
 .newow-product-chart-stage__chart { width:100%; flex:1 0 auto; height:calc(clamp(400px,48vh,650px) + 350px + var(--extra-pane-height, 0px)); min-height:690px; }

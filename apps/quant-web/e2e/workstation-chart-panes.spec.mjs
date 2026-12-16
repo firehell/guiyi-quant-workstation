@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { installNewowProductFixtures, newowRoute } from './newow-product.helpers.mjs'
 import { mockMarketDetail, navigateClient } from './market-detail.helpers.mjs'
 
 test('Newow, HTDY and Free paint the same dark price canvas across view and period changes', async ({ page }) => {
@@ -19,9 +20,13 @@ test('Newow, HTDY and Free paint the same dark price canvas across view and peri
     })).toBeGreaterThan(0.5)
   }
 
-  await page.goto('/market/chart?view=newow&newow_source=after-market&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await page.goto('/market/chart?view=htdy&symbol=jm&series_kind=actual_dominant&frequency=15m')
+  await expectDarkChart('htdy')
+  await installNewowProductFixtures(page)
+  await page.goto(newowRoute())
   await expectDarkChart('newow')
-  await page.getByRole('button', { name: '震荡', exact: true }).click()
+  await page.getByRole('button', { name: '震荡', exact: true })
+    .or(page.getByRole('tab', { name: '震荡策略', exact: true })).click()
   await expect(page).toHaveURL(/strategy=oscillation/)
   await expectDarkChart('newow')
   await page.getByRole('tab', { name: '火天大有' }).click()
