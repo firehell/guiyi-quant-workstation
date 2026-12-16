@@ -1,145 +1,57 @@
-"""Read the single existing SuBing Paper snapshot and its replay registration."""
-
-from decimal import Decimal, DecimalException
+"""Read-only projection of audited, independent V5 Backtest Center accounts."""
+from decimal import Decimal
+from hashlib import sha256
+import json
 from pathlib import Path
-import re
-
-from app.api.subing_portfolio import read_registration, read_status
-from app.research_result_files import safe_result_root
-from app.subing_portfolio_paths import HISTORY
-from guiyi_quant.subing_one_lot import EXPANDED_PORTFOLIO_PRODUCTS, portfolio_policy
 
 from .reads import projection, version
 
-SOURCE = "SuBing PortfolioJournal / heartbeat"
-HISTORY_SOURCE = "SuBing replay registration"
+SOURCE = "回测中心 · 苏冰 V5 历史研究"
+STUDY = "subing-v5-universe-v1"
+POLICY = "subing15_V5"
+ARCHIVE = Path(__file__).with_name("subing_v5_results.json")
+ARCHIVE_SHA256 = "b0ff8a4b8f860ad1ebf29c4eb9108471740f1fbe1dcac391ff02e4ff00401877"
 
 
 def overview():
-    policy = portfolio_policy(EXPANDED_PORTFOLIO_PRODUCTS)
     return {
-        "source": "SuBing Portfolio policy",
-        "capability": {period: policy["products"] for period in ("1m", "30m", "60m")},
-        "input_requirements": ["completed 1m / 30m / 60m", "Canonical 1d / 30m / 60m warm-up"],
-        "allowed_uses": ["paper", "historical_replay"],
-        "result_owner": "SuBing PortfolioJournal",
-        "references": [version("portfolio_policy", policy["version"], "SuBing Portfolio policy")],
-        "policy": policy,
+        "source": SOURCE, "capability": {"15m": None},
+        "allowed_uses": ["historical_research"], "result_owner": "回测中心",
+        "input_requirements": ["15 分钟完成线", "30 和 60 分钟背景", "实月 1 分钟执行"],
+        "research_notes": [
+            "多空沿用苏冰 V2。此前已确认的 30 和 60 分钟趋势至少一个同向，另一个不得反向。",
+            "多头不加条件。空头要求同一实月在决策前已确认的最近一根牛哇 60 分钟趋势为蓝色。不等待后续恢复。",
+            "沿用原版保护、减仓、连亏暂停和退出。每次开仓为当日最小开仓量的 4 倍。",
+            "信号完成 2 秒后，在首个符合条件的分钟回调提交，下一分钟开盘撮合。换月用旧实月平旧仓。",
+        ],
+        "backtest": {"primary_slippage_ticks": 1, "stress_slippage_ticks": 2, "per_side": True,
+                     "initial_capital": "1000000", "commission": "dated", "execution_frequency": "1m",
+                     "shared_capital": False},
+        "references": [version("decision_policy", POLICY, SOURCE), version("study", STUDY, SOURCE)],
     }
 
 
-def _status(data):
-    raw = data["status"]
-    if raw == "STALE_OR_STOPPED":
-        return "STALE"
-    if raw == "NOT_STARTED":
-        return "UNKNOWN"
-    if raw in {"INTERRUPTED", "BLOCKED", "SCOPE_HANDOFF_PENDING"}:
-        return "BLOCKED"
-    if raw.startswith("WAITING_") or raw == "WARMING_UP":
-        return "WAITING"
-    if raw in {"RUNNING", "SESSION_BREAK", "SESSION_COMPLETE", "SESSION_CLOSED"}:
-        return "AVAILABLE"
-    return "UNKNOWN"
+def runtime():
+    return projection(SOURCE, "RESEARCH_ONLY", authorization={"auto_order": False})
 
 
-def runtime(data=None):
-    if data is None:
-        data = read_status(include_charts=False)
-    return projection(
-        SOURCE, _status(data), source_as_of=data.get("worker_at"),
-        diagnostic=data.get("worker_code"), domain_status=data["status"],
-        heartbeat_status=data.get("worker_status"), heartbeat_at=data.get("worker_at"),
-        run_id=data["run_id"], sequence=data.get("sequence"), watermark=data.get("observed_at"),
-        diagnostics={"missing_observations": data.get("missing_observations", [])},
-        authorization={"mode": "paper", "auto_order": data["auto_order"]},
-    )
+def bindings():
+    return projection(SOURCE, "RESEARCH_ONLY")
 
 
-def bindings(data=None):
-    if data is None:
-        data = read_status(include_charts=False)
-    state = data["status"] if data["status"] == "SCOPE_HANDOFF_PENDING" else (
-        "REGISTERED" if data["run_id"] else "NOT_REGISTERED"
-    )
-    return projection(
-        SOURCE, state,
-        source_as_of=data.get("observed_at"), run_id=data["run_id"],
-        products=[row["product"] for row in data["products"] if row["enabled"]],
-        policy=data["account"].get("policy"),
-    )
-
-
-def history():
+def evidence():
+    # Exported by subing_v5_report --revision --strategy-export after Run and settlement checks.
     try:
-        entry = read_registration(HISTORY)
-        if entry is None:
-            return projection(HISTORY_SOURCE, "NOT_REGISTERED")
-        if re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]) is None:
-            raise ValueError("PORTFOLIO_HISTORY_INVALID")
-        safe_result_root(Path(entry["path"]).parent)
-        return projection(HISTORY_SOURCE, "REGISTERED_UNVERIFIED", run_id=entry["sha256"])
-    except (KeyError, TypeError, ValueError, OSError):
-        return projection(HISTORY_SOURCE, "UNAVAILABLE", diagnostic="PORTFOLIO_HISTORY_UNAVAILABLE")
-
-
-def performance(account, products):
-    """Summarize the existing committed Paper valuations for this Run."""
-    unproven = set(account.get("valuation_unproven") or [])
-    days = account.get("daily") or {}
-    try:
-        equity = [(day, Decimal(str(row["equity"]))) for day, row in sorted(days.items())]
-        initial = Decimal(str(days[equity[0][0]]["day_start"])) if equity else None
-        if initial is not None and (not initial.is_finite() or initial <= 0 or any(not value.is_finite() for _, value in equity)):
-            raise ValueError("PAPER_EQUITY_INVALID")
-    except (DecimalException, KeyError, TypeError, ValueError):
-        return {"status": "UNAVAILABLE", "diagnostic": "PAPER_EQUITY_INVALID"}
-    contributions = []
-    for row in products:
-        contracts = row["accounts"]
-        try:
-            values = [Decimal(str(contract["summary"]["net_pnl"])) for contract in contracts]
-            if any(not value.is_finite() for value in values) or any(c["contract"] in unproven for c in contracts):
-                raise ValueError("PAPER_PRODUCT_VALUATION_UNPROVEN")
-            net = str(sum(values, Decimal(0))) if values else None
-        except (DecimalException, KeyError, TypeError, ValueError):
-            net = None
-        contributions.append({"product": row["product"], "net_pnl": net})
-    if initial is None or unproven:
-        return {"status": "UNAVAILABLE", "diagnostic": "PAPER_VALUATION_UNPROVEN" if unproven else "PAPER_VALUATIONS_MISSING",
-                "contributions": contributions}
-    peak, drawdown = initial, Decimal(0)
-    for _, value in equity:
-        peak = max(peak, value)
-        drawdown = max(drawdown, (peak - value) / peak)
-    return {
-        "status": "AVAILABLE", "since": equity[0][0], "through": equity[-1][0],
-        "initial_equity": str(initial), "final_equity": str(equity[-1][1]),
-        "net_pnl": str(equity[-1][1] - initial), "max_drawdown_pct": str(drawdown * 100),
-        "valuation_days": len(equity), "recent_equity": [{"day": day, "equity": str(value)} for day, value in equity[-30:]],
-        "contributions": contributions,
-    }
-
-def evidence(data=None):
-    replay = history()
-    if data is None:
-        try:
-            data = read_status(include_charts=False)
-        except Exception:
-            return projection(SOURCE, "UNAVAILABLE", diagnostic="PORTFOLIO_STATUS_UNAVAILABLE", history=replay)
-    if not data["run_id"]:
-        return projection(SOURCE, "NOT_PUBLISHED", history=replay)
-    account = data["account"]
-    products = [row for row in data["products"] if row["enabled"]]
-    return projection(
-        SOURCE, "PUBLISHED", source_as_of=data.get("observed_at"), runtime_status=data["status"],
-        run_id=data["run_id"], sequence=data.get("sequence"), history=replay,
-        account={key: account.get(key) for key in
-                 ("cash", "equity", "margin", "valuation_unproven", "pending_exit_contracts")},
-        day_net=data.get("day_net"), performance=performance(account, products),
-        products=[{"product": row["product"], "contracts": [
-            {key: contract[key] for key in ("contract", "status", "valuation_at", "latest_decision")}
-            | {"fills": contract["fills"][-3:]}
-            for contract in row["accounts"]
-        ]} for row in products],
-    )
+        raw = ARCHIVE.read_bytes()
+    except OSError:
+        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_ARCHIVE_UNAVAILABLE")
+    if sha256(raw).hexdigest() != ARCHIVE_SHA256:
+        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_ARCHIVE_CHANGED")
+    archive = json.loads(raw)
+    if (archive["study"], archive["decision_policy"]) != (STUDY, POLICY):
+        return projection(SOURCE, "UNAVAILABLE", diagnostic="V5_STUDY_MISMATCH")
+    archive["items"].sort(key=lambda row: (
+        row["status"] != "COMPLETE", row["start"], row["end"],
+        -Decimal(row["primary"]["net_pnl"]) if row["status"] == "COMPLETE" else Decimal(0), row["product"],
+    ))
+    return projection(SOURCE, "HISTORICAL_RESULT", archive_sha256=ARCHIVE_SHA256, **archive)
