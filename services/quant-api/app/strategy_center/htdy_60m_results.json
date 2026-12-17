@@ -1,0 +1,657 @@
+{
+  "study": "htdy60-43-3y-20261215",
+  "verified_sha256": "e0da27bd29c3ef2654cd3dd7225421297c492715079daca8dadc283dd3a8174b",
+  "decision_policy": "htdy_32_completed_h1_terminal_reverse_minimum_v1",
+  "start": "2023-12-03",
+  "first_settlement": "2023-12-04",
+  "end": "2026-12-02",
+  "items": [
+    {
+      "product": "a",
+      "label": "黄大豆一号 · A",
+      "status": "A2401 历史委托数量及交易约束未通过回测中心核验"
+    },
+    {
+      "product": "ag",
+      "label": "白银 · AG",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "9c81e25247984c8941f06e1a6b99f8ea8472afe26ebd8637e34b4ef0bc9806da",
+        "net_pnl": "-109415.56",
+        "max_drawdown_pct": "22.68",
+        "closed": 185
+      },
+      "stress": {
+        "run_id": "35852aaea8f32ffa2cb9f2c0603509cbc9f4479a50be655f02142c0e322f910f",
+        "net_pnl": "-66954.58",
+        "max_drawdown_pct": "21.88",
+        "closed": 166
+      }
+    },
+    {
+      "product": "al",
+      "label": "铝 · AL",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "61ba2365cac658b0809b464ec6435d970e4466b327963406b5b01521a8d480a7",
+        "net_pnl": "18507.00",
+        "max_drawdown_pct": "1.39",
+        "closed": 140
+      },
+      "stress": {
+        "run_id": "5498ddc5fdac4da3097f2c7c39d7b9e77ea7b13c435eb61a313f48e897c327e1",
+        "net_pnl": "33289.00",
+        "max_drawdown_pct": "1.19",
+        "closed": 93
+      }
+    },
+    {
+      "product": "ao",
+      "label": "氧化铝 · AO",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "716a3c3e76ff26ccc594e556a2474971a75a875979bb7daee5b886f984f1556d",
+        "net_pnl": "-22665.79",
+        "max_drawdown_pct": "4.56",
+        "closed": 117
+      },
+      "stress": {
+        "run_id": "dc90fa92d811096a1c2be3f0f43b96d11830c821cfd7c28f1657b41a1405cfd4",
+        "net_pnl": "-41418.89",
+        "max_drawdown_pct": "5.79",
+        "closed": 81
+      }
+    },
+    {
+      "product": "ap",
+      "label": "苹果 · AP",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "89355357f0a2e262ac6fd5f3bebf06465acb852e73a58cd76658928b5b312db6",
+        "net_pnl": "3120.00",
+        "max_drawdown_pct": "2.52",
+        "closed": 77
+      },
+      "stress": {
+        "run_id": "6b2b358c7e168569b4f5910baa97b47f5c1ed9408f4924c930b8830297ada543",
+        "net_pnl": "6240.00",
+        "max_drawdown_pct": "2.18",
+        "closed": 71
+      }
+    },
+    {
+      "product": "au",
+      "label": "黄金 · AU",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "1a0acebd1019c6e49a819c3f14bb7e35022afe1a69350e62900083114745731c",
+        "net_pnl": "-520200.00",
+        "max_drawdown_pct": "57.69",
+        "closed": 191
+      },
+      "stress": {
+        "run_id": "f5fcedd32f5b22c55c0d4e3a614c715aea61d122595796a26ec3d6e9f41086eb",
+        "net_pnl": "-525912.00",
+        "max_drawdown_pct": "57.87",
+        "closed": 184
+      }
+    },
+    {
+      "product": "c",
+      "label": "玉米 · C",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "de510a2a76b79dcd03ba72d9ae01cc66423eabf280f9b88828bc97a619fd8e06",
+        "net_pnl": "-5372.40",
+        "max_drawdown_pct": "0.64",
+        "closed": 88
+      },
+      "stress": {
+        "run_id": "1dc2d1c1f1531f7c09ef2cd01a953bea5bbb4174247e67530cc94eacb2899efc",
+        "net_pnl": "-909.20",
+        "max_drawdown_pct": "0.25",
+        "closed": 33
+      }
+    },
+    {
+      "product": "cf",
+      "label": "棉花 · CF",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "a5210e316c5bd431cd4568f6a9a1d3b525e47ed00c5e1cb1827de13bb900e16f",
+        "net_pnl": "-14741.20",
+        "max_drawdown_pct": "2.20",
+        "closed": 92
+      },
+      "stress": {
+        "run_id": "71a896f285874435301862aa22e64c5d8a95ede9e7a36f84f07868ff130d280a",
+        "net_pnl": "-6161.70",
+        "max_drawdown_pct": "1.50",
+        "closed": 59
+      }
+    },
+    {
+      "product": "cj",
+      "label": "红枣 · CJ",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "048ce83d3b4ba9b1603aa1efc335e79e598a995e3f95df621444e9be7bb53f0c",
+        "net_pnl": "-25563.00",
+        "max_drawdown_pct": "2.64",
+        "closed": 58
+      },
+      "stress": {
+        "run_id": "deb4e2d6553ef3d4019dde2761974f03f7af539d3988d62bfe89e21ae0eb2d2d",
+        "net_pnl": "-10689.00",
+        "max_drawdown_pct": "1.82",
+        "closed": 42
+      }
+    },
+    {
+      "product": "cu",
+      "label": "铜 · CU",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "aa3fa1f6880192e4a6d9a99d7a4397f80d9f753d8b838e4d9434d1e5e71896bc",
+        "net_pnl": "62423.16",
+        "max_drawdown_pct": "10.95",
+        "closed": 151
+      },
+      "stress": {
+        "run_id": "e2e61f0825e4ce062bb7b87e7a279ffd56e86ccec911e277004c066372309014",
+        "net_pnl": "121871.13",
+        "max_drawdown_pct": "5.79",
+        "closed": 130
+      }
+    },
+    {
+      "product": "eb",
+      "label": "苯乙烯 · EB",
+      "status": "EB2401 历史委托数量及交易约束未通过回测中心核验"
+    },
+    {
+      "product": "ec",
+      "label": "集运欧线 · EC",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "b8b219de113a1e70ebdb6b7392aed6a3e36b51564a6e63516b25517f27af7fe6",
+        "net_pnl": "-59859.18",
+        "max_drawdown_pct": "13.11",
+        "closed": 79
+      },
+      "stress": {
+        "run_id": "d6549dcb81b435d1dd0ebf82f8a618f54cbc490cecc3e7c7ad11f8def54c5192",
+        "net_pnl": "-42299.75",
+        "max_drawdown_pct": "12.38",
+        "closed": 80
+      }
+    },
+    {
+      "product": "eg",
+      "label": "乙二醇 · EG",
+      "status": "EG2401 历史委托数量及交易约束未通过回测中心核验"
+    },
+    {
+      "product": "fg",
+      "label": "玻璃 · FG",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "c9cc47fe16992494bb40617effda67e8190038ca1c36922d36ded0be16af97df",
+        "net_pnl": "-16002.00",
+        "max_drawdown_pct": "2.12",
+        "closed": 87
+      },
+      "stress": {
+        "run_id": "4af6a39bd46d5c2eb40629616235cae0686cfe680bb7624eaa606e39db79c2b2",
+        "net_pnl": "-12750.00",
+        "max_drawdown_pct": "1.80",
+        "closed": 55
+      }
+    },
+    {
+      "product": "fu",
+      "label": "燃料油 · FU",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "dd0a5269eaddda94a1a81559da91047eea793984a83e2ccfff51e763f4bb665f",
+        "net_pnl": "-13763.50",
+        "max_drawdown_pct": "5.39",
+        "closed": 136
+      },
+      "stress": {
+        "run_id": "dc201a7e6dc52c83a8393a17156967620efff893368407d30d196b02123d4b48",
+        "net_pnl": "-28223.78",
+        "max_drawdown_pct": "5.49",
+        "closed": 95
+      }
+    },
+    {
+      "product": "i",
+      "label": "铁矿石 · I",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "623cf22fd152201c2b90a4e25dfafa0226993bfebf801e77f464b26445c39ad0",
+        "net_pnl": "-15854.50",
+        "max_drawdown_pct": "3.84",
+        "closed": 86
+      },
+      "stress": {
+        "run_id": "c0d2e9598a40eeca9b56efd4a8160a0dfdab0f8722475522685cfd9a17b2c526",
+        "net_pnl": "-15143.64",
+        "max_drawdown_pct": "3.21",
+        "closed": 50
+      }
+    },
+    {
+      "product": "ic",
+      "label": "中证500 · IC",
+      "status": "回测中心股指准入未覆盖火天大有"
+    },
+    {
+      "product": "im",
+      "label": "中证1000 · IM",
+      "status": "回测中心股指准入未覆盖火天大有"
+    },
+    {
+      "product": "j",
+      "label": "焦炭 · J",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "8f80729346abe2346bee479ab85632589aca58299b809eec6adfc0ea24076a7c",
+        "net_pnl": "21592.38",
+        "max_drawdown_pct": "7.26",
+        "closed": 101
+      },
+      "stress": {
+        "run_id": "da5b2faac0367ba6604f2cb5bab50f19a94b62d7517ad4f92ad9dfb1b96c243a",
+        "net_pnl": "20128.12",
+        "max_drawdown_pct": "5.41",
+        "closed": 86
+      }
+    },
+    {
+      "product": "jd",
+      "label": "鸡蛋 · JD",
+      "status": "JD2401 历史委托数量及交易约束未通过回测中心核验"
+    },
+    {
+      "product": "jm",
+      "label": "焦煤 · JM",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "3cdee919bbf74741be55fedf766df48c3b0f02adafb91ca50539fb57ca82d63e",
+        "net_pnl": "-25661.39",
+        "max_drawdown_pct": "4.90",
+        "closed": 108
+      },
+      "stress": {
+        "run_id": "3aa2eeca67989ec4f82bce4f966d49452a1fc97879525486642806ccb7240deb",
+        "net_pnl": "-19975.89",
+        "max_drawdown_pct": "5.88",
+        "closed": 90
+      }
+    },
+    {
+      "product": "lc",
+      "label": "碳酸锂 · LC",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "88e10746a93337127f71dd2b940d9ad0ca4afce8f17d526ca33722eb4f9538e3",
+        "net_pnl": "-309596.12",
+        "max_drawdown_pct": "42.15",
+        "closed": 66
+      },
+      "stress": {
+        "run_id": "a3de37581d9b924dfab9eed49b4fae331228deeacca71cbe2cb02c7c8af161b7",
+        "net_pnl": "-309992.25",
+        "max_drawdown_pct": "42.33",
+        "closed": 64
+      }
+    },
+    {
+      "product": "lh",
+      "label": "生猪 · LH",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "95bee6458e5457ae2331db321b0713d73c2e087d5080910680ea8790772e5a11",
+        "net_pnl": "-5338.77",
+        "max_drawdown_pct": "10.10",
+        "closed": 81
+      },
+      "stress": {
+        "run_id": "3556ac70fff4f47cbca1bd1c109341b73132b233f56425493646fa5bcbf20f45",
+        "net_pnl": "-10911.88",
+        "max_drawdown_pct": "10.12",
+        "closed": 57
+      }
+    },
+    {
+      "product": "m",
+      "label": "豆粕 · M",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "acc2428fa291bed318d569a49f764bd0c2a8b05783a449e82c6660c9455ddcd6",
+        "net_pnl": "-3886.50",
+        "max_drawdown_pct": "0.87",
+        "closed": 95
+      },
+      "stress": {
+        "run_id": "59b0ec46b70ca74ec7f137adb5d0997e5a981f157e09a63e544635db30bf9755",
+        "net_pnl": "-12.50",
+        "max_drawdown_pct": "0.76",
+        "closed": 67
+      }
+    },
+    {
+      "product": "ma",
+      "label": "甲醇 · MA",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "fe2018ff1a80f5b60f33260ba733a4311ed42f58e1723acfb066aaa197bce7cb",
+        "net_pnl": "92715.20",
+        "max_drawdown_pct": "3.61",
+        "closed": 108
+      },
+      "stress": {
+        "run_id": "2708b0ed36fed56405435fa7072cf3d14105cea9d014699d59e8d6fdc78df197",
+        "net_pnl": "84181.24",
+        "max_drawdown_pct": "3.61",
+        "closed": 79
+      }
+    },
+    {
+      "product": "ni",
+      "label": "镍 · NI",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "580ad20727e6d837776e130f99c523f632287290aa20dcde0b5842eb884639fc",
+        "net_pnl": "3957.00",
+        "max_drawdown_pct": "5.43",
+        "closed": 150
+      },
+      "stress": {
+        "run_id": "a8928b9e2ba6b2cbf3ca4c5d19f3236681d1881f0ebc054646b218351673a6af",
+        "net_pnl": "5413.00",
+        "max_drawdown_pct": "5.36",
+        "closed": 134
+      }
+    },
+    {
+      "product": "oi",
+      "label": "菜籽油 · OI",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "6626a7741cd2f8cb846572e4aefa4d490f19ceaf3aa60f81636fa4c6338185cf",
+        "net_pnl": "48230.00",
+        "max_drawdown_pct": "2.35",
+        "closed": 125
+      },
+      "stress": {
+        "run_id": "edc322a6bf152fb1db1b1446697dfb7faee0e4e36045858c01b0bcbbf326280a",
+        "net_pnl": "37065.00",
+        "max_drawdown_pct": "2.33",
+        "closed": 113
+      }
+    },
+    {
+      "product": "p",
+      "label": "棕榈油 · P",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "53375ab390ec9df699f1558738e6208ad5b079decc4d7defd5503049a8d828df",
+        "net_pnl": "-20512.50",
+        "max_drawdown_pct": "2.98",
+        "closed": 110
+      },
+      "stress": {
+        "run_id": "8d0358890b9160da5702d3e1b56f0ef73c683a9cd54e70bcd2497c533e10d5b4",
+        "net_pnl": "-22232.50",
+        "max_drawdown_pct": "3.07",
+        "closed": 98
+      }
+    },
+    {
+      "product": "pk",
+      "label": "花生 · PK",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "4413ecc9065a50cefe3bf2cb204558dbe2e6290e06d6f50dcabba7ff6cbc5616",
+        "net_pnl": "16032.00",
+        "max_drawdown_pct": "0.40",
+        "closed": 82
+      },
+      "stress": {
+        "run_id": "61872c39452b08e6220cce6527c9c2565c0aad0594bf9da379472c3d8ddaea84",
+        "net_pnl": "11908.00",
+        "max_drawdown_pct": "0.30",
+        "closed": 52
+      }
+    },
+    {
+      "product": "pp",
+      "label": "聚丙烯 · PP",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "dfe994125c81a34f4ffc2f7ab491336e08ee4289ddd1df3fb79518f7ac834284",
+        "net_pnl": "88307.00",
+        "max_drawdown_pct": "3.86",
+        "closed": 107
+      },
+      "stress": {
+        "run_id": "f7ffffd0f05869144d3e6e925413ff30b1d54e25b30dde15e0bc9a392a2705b7",
+        "net_pnl": "87179.00",
+        "max_drawdown_pct": "3.87",
+        "closed": 91
+      }
+    },
+    {
+      "product": "ps",
+      "label": "多晶硅 · PS",
+      "status": "2023-12-04 缺少主力合约映射，首个可用映射为 2024-12-26"
+    },
+    {
+      "product": "rb",
+      "label": "螺纹钢 · RB",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "0eed2253f29e5ca70539c6b06a33424eb677edcf6fb7ffb559d790614aedebcd",
+        "net_pnl": "46.68",
+        "max_drawdown_pct": "0.72",
+        "closed": 99
+      },
+      "stress": {
+        "run_id": "4fb340cbc90643520fdcfdf49e79f8197d01632e8e3523b6e0ad7f9be473a852",
+        "net_pnl": "-2150.93",
+        "max_drawdown_pct": "0.44",
+        "closed": 59
+      }
+    },
+    {
+      "product": "ru",
+      "label": "天然橡胶 · RU",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "fd330872e5b3e82b2a61108b4edba2cf236f3d4b20a75bf23df76c41d2f295b1",
+        "net_pnl": "8045.00",
+        "max_drawdown_pct": "5.06",
+        "closed": 92
+      },
+      "stress": {
+        "run_id": "9226b2e856caa5fa767dc3cd628045224aae0ce998bba6606f3bb85d0827b007",
+        "net_pnl": "-2726.00",
+        "max_drawdown_pct": "4.80",
+        "closed": 71
+      }
+    },
+    {
+      "product": "sa",
+      "label": "纯碱 · SA",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "98b84aeeb6fe2fbfc3bcd9e51b17a4d091632ec588d7d858be340f559fb61e96",
+        "net_pnl": "-36872.69",
+        "max_drawdown_pct": "4.81",
+        "closed": 89
+      },
+      "stress": {
+        "run_id": "1859e3e09911497053748ef46f0591f0b4ba4fd24c8dd8c91f2c1b9d09aa682d",
+        "net_pnl": "-32505.67",
+        "max_drawdown_pct": "4.08",
+        "closed": 67
+      }
+    },
+    {
+      "product": "sc",
+      "label": "原油 · SC",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "17788798a8e1aaebc36729a5e45c3dab30edb374dab04489cc004be557999148",
+        "net_pnl": "196540.00",
+        "max_drawdown_pct": "37.54",
+        "closed": 215
+      },
+      "stress": {
+        "run_id": "26aeea2937b48351b7c03a7fe54e71e2bc506032cf24d3de96df91cd8a489db9",
+        "net_pnl": "48040.00",
+        "max_drawdown_pct": "40.76",
+        "closed": 164
+      }
+    },
+    {
+      "product": "sh",
+      "label": "烧碱 · SH",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "c7f24736de7428dcd5e0e8eb2b40f6fc5b46432245f47f0204436e7726f44c1a",
+        "net_pnl": "-39844.24",
+        "max_drawdown_pct": "6.57",
+        "closed": 98
+      },
+      "stress": {
+        "run_id": "f14ff94a39fbd5ad8ccec60c132536a8d45800cef84d2bd5a4c7cda7d9fb4b26",
+        "net_pnl": "-28960.89",
+        "max_drawdown_pct": "6.09",
+        "closed": 72
+      }
+    },
+    {
+      "product": "si",
+      "label": "工业硅 · SI",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "faa3fa7cdb98a02b166136eeea4ef67a926c6a749a359a61aa4f221152c6cb37",
+        "net_pnl": "-26059.30",
+        "max_drawdown_pct": "3.12",
+        "closed": 62
+      },
+      "stress": {
+        "run_id": "b700d7bfd36b7968c677a90d222a33fb01be7174d87a57bb4798e85441d9a339",
+        "net_pnl": "-15753.34",
+        "max_drawdown_pct": "2.67",
+        "closed": 48
+      }
+    },
+    {
+      "product": "sm",
+      "label": "锰硅 · SM",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "c8af91a502db7ba2e35927e4c857052f0e79c87bfbf3e59f4f79c7e254481382",
+        "net_pnl": "-11892.00",
+        "max_drawdown_pct": "2.04",
+        "closed": 77
+      },
+      "stress": {
+        "run_id": "e95b48367e6a5563eaf3b534a4df2eb75cebde3e8c6d82186dbcd754f59e9c93",
+        "net_pnl": "-4420.00",
+        "max_drawdown_pct": "2.05",
+        "closed": 56
+      }
+    },
+    {
+      "product": "sr",
+      "label": "白糖 · SR",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "6b9c5f0fa4f83b9d4f07d5e8fb1168772383c8bc7d60ec61a3bf8ec5b78b5ae8",
+        "net_pnl": "-12707.00",
+        "max_drawdown_pct": "1.55",
+        "closed": 96
+      },
+      "stress": {
+        "run_id": "b2b5a918bc035de8ca184dda836082b0ff7b00d7d5af47b74a77283c0d3b7e25",
+        "net_pnl": "-3979.00",
+        "max_drawdown_pct": "0.94",
+        "closed": 65
+      }
+    },
+    {
+      "product": "ta",
+      "label": "PTA · TA",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "778735b355044361f2cf67b92747cbbc70aa3f7a18d66e2b6acf127a791fc104",
+        "net_pnl": "84338.00",
+        "max_drawdown_pct": "2.34",
+        "closed": 118
+      },
+      "stress": {
+        "run_id": "24e8ed1a50ab530ee33457833b96d1f97b95b7c29ed13c61b827048d31d28ab7",
+        "net_pnl": "93192.00",
+        "max_drawdown_pct": "2.33",
+        "closed": 82
+      }
+    },
+    {
+      "product": "ur",
+      "label": "尿素 · UR",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "2b9995126bcb041b1b32b1fe27df6337ad1893aa7344187317d3aaf6f683ee3f",
+        "net_pnl": "40077.74",
+        "max_drawdown_pct": "1.58",
+        "closed": 87
+      },
+      "stress": {
+        "run_id": "ae50a8f775d602b8288978de4afe4de1bbe64c23be2dc9e8781e44088ea27338",
+        "net_pnl": "32419.19",
+        "max_drawdown_pct": "0.87",
+        "closed": 53
+      }
+    },
+    {
+      "product": "v",
+      "label": "聚氯乙烯 · V",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "fba32fca37456b25c3d99e38453f1697eecf9682612e7600e26ff2afa7bff513",
+        "net_pnl": "-4977.00",
+        "max_drawdown_pct": "3.44",
+        "closed": 92
+      },
+      "stress": {
+        "run_id": "1e505a6d9dbd55e2af6f0c98c2bf113910f34643522b2b96c51093a88a8c5e42",
+        "net_pnl": "-6717.00",
+        "max_drawdown_pct": "3.39",
+        "closed": 77
+      }
+    },
+    {
+      "product": "zn",
+      "label": "锌 · ZN",
+      "status": "COMPLETE",
+      "primary": {
+        "run_id": "2cb6567f4d44e13c438aed46e064bc56234c77c1b838a39b9130962a3cc4c766",
+        "net_pnl": "28620.00",
+        "max_drawdown_pct": "2.34",
+        "closed": 155
+      },
+      "stress": {
+        "run_id": "2176a12786b6e7aaf0714d2b4c6508a718114313a88afadb47dc4880f8432552",
+        "net_pnl": "23256.00",
+        "max_drawdown_pct": "1.74",
+        "closed": 99
+      }
+    }
+  ]
+}

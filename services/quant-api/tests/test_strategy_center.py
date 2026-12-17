@@ -558,3 +558,22 @@ def test_fusion_archive_is_pinned_and_local_run_links_are_optional(monkeypatch, 
     path.write_bytes(bd_luyao.ARCHIVE.read_bytes() + b" ")
     monkeypatch.setattr(bd_luyao, "ARCHIVE", path)
     assert bd_luyao.evidence(tmp_path / "missing.sqlite3")["status"] == "UNAVAILABLE"
+
+
+def test_htdy_endpoint_archive_is_independent_and_pinned(client, monkeypatch, tmp_path):
+    path = f"{PREFIX}/htdy_60m/archive/prefix32"
+    report = client.get(path).json()
+    assert report["status"] == "HISTORICAL_RESULT"
+    assert (report["start"], report["first_settlement"], report["end"]) == ("2023-12-03", "2023-12-04", "2026-12-02")
+    assert len(report["items"]) == 43
+    complete = [r for r in report["items"] if r["status"] == "COMPLETE"]
+    assert len(complete) == 36
+    assert len({r[k]["run_id"] for r in complete for k in ("primary", "stress")}) == 72
+    silver = next(r for r in complete if r["product"] == "ag")
+    assert silver["primary"]["net_pnl"] == "-109415.56"
+    assert silver["stress"]["closed"] == 166
+    assert all("primary" not in r for r in report["items"] if r["status"] != "COMPLETE")
+    monkeypatch.setattr(htdy, "ARCHIVE", tmp_path / "changed.json")
+    assert client.get(path).json()["diagnostic"] == "HTDY_STUDY_UNAVAILABLE"
+    htdy.ARCHIVE.write_text("{}")
+    assert client.get(path).json()["diagnostic"] == "HTDY_STUDY_CHANGED"

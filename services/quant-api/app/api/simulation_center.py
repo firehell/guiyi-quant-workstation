@@ -40,9 +40,10 @@ def workstation(account: Alias = None, before: Cursor = None, days: Literal["5",
 
 
 @router.get("/htdy-paper/{group}")
-def paper_account(group: Literal["A", "B", "B_SECTOR"], before: Annotated[int | None, Query(gt=0)] = None):
+def paper_account(group: Literal["A", "B", "B_SECTOR"], before: Annotated[int | None, Query(gt=0)] = None,
+                  include_example: bool = False):
     try:
-        return {"version": SIMULATION_CENTER_VERSION, **read_paper(group, before)}
+        return {"version": SIMULATION_CENTER_VERSION, **read_paper(group, before, include_example=include_example)}
     except FileNotFoundError:
         raise HTTPException(404, detail={"code": "HTDY_PAPER_NOT_FOUND"}) from None
     except (OSError, sqlite3.Error, ArithmeticError, ValueError, TypeError, LookupError, AttributeError):

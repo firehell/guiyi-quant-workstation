@@ -11,8 +11,10 @@ const labels: Record<string, string> = { rb: '螺纹钢', ur: '尿素', i: '铁�
 const ticks = ref(1)
 const stage = ref('F')
 const product = ref('')
+const direction = ref('BOTH')
 const rows = computed(() => props.study?.items.filter(item =>
   item.slippage_ticks === ticks.value && (!stage.value || stage.value === item.stage)
+    && (!direction.value || direction.value === item.direction)
     && (!product.value || product.value === item.product)) ?? [])
 const money = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 function format(value?: string | null, unit = '') {
@@ -51,6 +53,12 @@ onScopeDispose(() => controller.abort())
             <option v-for="(name, key) in stages" :key="key" :value="key">{{ key }} · {{ name }}</option>
           </select>
         </label>
+        <label>方向
+          <select v-model="direction">
+            <option value="">全部方向</option>
+            <option v-for="(name, key) in directions" :key="key" :value="key">{{ name }}</option>
+          </select>
+        </label>
         <label>品种
           <select v-model="product">
             <option value="">全部品种</option>
@@ -69,7 +77,7 @@ onScopeDispose(() => controller.abort())
             <th>{{ labels[row.product] }} · {{ row.product.toUpperCase() }}</th>
             <td>{{ row.stage }} · {{ stages[row.stage] }}</td><td>{{ directions[row.direction] }}</td>
             <template v-if="row.status === 'COMPLETE'">
-              <td>{{ format(row.net_pnl) }}</td><td>{{ format(row.return_pct, '%') }}</td>
+              <td :class="{ gain: Number(row.net_pnl) > 0, loss: Number(row.net_pnl) < 0 }">{{ format(row.net_pnl) }}</td><td>{{ format(row.return_pct, '%') }}</td>
               <td>{{ format(row.max_drawdown_pct, '%') }}</td><td>{{ format(row.win_rate_pct, '%') }}</td>
               <td>{{ row.trade_count ?? '—' }}</td><td>{{ format(row.fees) }}</td>
               <td>{{ format(row.core_net) }}</td><td>{{ format(row.tactical_net) }}</td>
@@ -107,7 +115,12 @@ h4, details { margin: 18px 0 8px; }
 .results { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { white-space: nowrap; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); text-align: right; }
+thead { background:var(--gy-table-header); }
+.gain { color:var(--gy-up); }
+.loss { color:var(--gy-down); }
 th:first-child, .reason { text-align: left; }
 .reason { white-space: normal; overflow-wrap: anywhere; }
 summary, select { cursor: pointer; }
+select { background:var(--gy-bg-canvas); border:1px solid var(--gy-border); padding:6px; color:inherit; border-radius:5px; }
+code { display:block; max-width:18ch; white-space:normal; overflow-wrap:anywhere; }
 </style>

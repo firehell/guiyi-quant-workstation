@@ -251,7 +251,7 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 
 - **WHEN** a user opens the Strategy Center
 - **THEN** the page groups Newow, HTDY, SuBing and BD/Luyao separately
-- **AND** it shows the eight strategy identities without retired strategies or unrelated indicators
+- **AND** it shows the seven strategy identities without retired strategies or unrelated indicators
 
 #### Scenario: A Newow strategy detail is opened
 
@@ -264,6 +264,14 @@ The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domai
 - **WHEN** the user opens HTDY
 - **THEN** the page presents the original formula classification, 60m signal/1m eligibility distinction, independent policy references, and SimNow account evidence when readable
 - **AND** it labels missing or blocked account facts explicitly
+
+#### Scenario: A user inspects HTDY trade diagrams and performance
+
+- **WHEN** the user switches between overview cards, trade diagrams, historical performance and simulation results
+- **THEN** rule illustrations are labeled and separate from recorded fills
+- **AND** the 60m endpoint study uses a digest-checked archive with distinct Run IDs for each slippage setting and no returns for incomplete products
+- **AND** the Paper diagram uses the selected journal's latest same-day round trip, verifies both minute sources and the physical contract, and breaks the price line at gaps
+- **AND** the three local Paper groups retain their account, trading day and valuation labels, with shared SimNow evidence presented separately
 
 #### Scenario: The SuBing detail is opened
 

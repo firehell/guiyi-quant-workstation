@@ -1,6 +1,9 @@
 """HTDY observation identity and read-only SimNow binding evidence."""
 
+from hashlib import sha256
+import json
 import os
+from pathlib import Path
 
 from app.simulation_center.store import read_workstation
 from guiyi_quant.htdy_execution import FORMULA_VERSION, POLICY_VERSION
@@ -59,3 +62,19 @@ def bindings():
 
 def evidence():
     return _account_evidence()
+
+
+# Verified 60m endpoint study. Never substitute a repainting chart or a shared account.
+ARCHIVE = Path(__file__).with_name("htdy_60m_results.json")
+ARCHIVE_SHA256 = "efb6ccbf384db0e08f3defb5dca85f4697690518ade8fe6e3d4b86d741346a79"
+
+
+def historical_study():
+    source = "火天大有 · 60 分钟末端信号独立账户研究"
+    try:
+        raw = ARCHIVE.read_bytes()
+    except OSError:
+        return projection(source, "UNAVAILABLE", diagnostic="HTDY_STUDY_UNAVAILABLE")
+    if sha256(raw).hexdigest() != ARCHIVE_SHA256:
+        return projection(source, "UNAVAILABLE", diagnostic="HTDY_STUDY_CHANGED")
+    return projection(source, "HISTORICAL_RESULT", archive_sha256=ARCHIVE_SHA256, **json.loads(raw))

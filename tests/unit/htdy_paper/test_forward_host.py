@@ -381,6 +381,8 @@ def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(pape
         host.step()
     files = {p: p.read_bytes() for p in root.iterdir()}
     a, b, sector = [client.get(g).json() for g in h.GROUPS]
+    assert "example" not in b
+    assert client.get("B?include_example=true").json()["example"] is None
     assert [x["fill_count"] for x in (a, b, sector)] == [1, 2, 1]
     assert b["source"] == "HTDY_LOCAL_PAPER" and b["run_id"] == profile["id"]
     assert b["account"] == "B" and b["valuation"] == "MINUTE"
@@ -404,3 +406,39 @@ def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(pape
     host.db.close()
     (root / "B.sqlite").write_bytes(files[root / "B.sqlite"])
     assert client.get("B").status_code == 503
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_intraday_chart_uses_exact_legs_and_bound_minutes(direction):
+    from contextlib import closing
+    import json
+    import sqlite3
+
+    from app.simulation_center.htdy_paper import _intraday_example
+    from guiyi_quant.htdy_paper.local import _wire
+
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE days(day,scope)")
+        db.execute("CREATE TABLE bars(day,symbol,period,endpoint,source,price)")
+        f = Fixture()
+        entries, fills = [], []
+        stamps = [h.stamp(T+i*ONE) for i in range(4)]
+        scope = dict(contracts=CONTRACTS, sessions={"zn": stamps})
+        db.execute("INSERT INTO days VALUES(?,?)", (str(DAY), json.dumps(scope)))
+        for i, effect, quantity, price in [(0, "open", direction, "20000"), (2, "close_today", -direction, "20010")]:
+            f.event("zn", "1m", T+i*ONE)
+            event = f.queue[-1]
+            bar = f.minute(event, f.load_terms(None, DAY, CONTRACTS["zn"], T), 1)
+            entries.append((str(i), dict(effect={"source": bar.source_id}, facts={"bar": _wire(bar)})))
+            fills.append(dict(contract=bar.contract, sequence=len(entries), signed_quantity=quantity, effect=effect,
+                              fill_at=stamps[i], trading_day=str(DAY), price=price, fee="3"))
+            db.execute("INSERT INTO bars VALUES(?,?,?,?,?,?)", (str(DAY), "zn", "1m", stamps[i], bar.source_id, price))
+        assert _intraday_example(db, entries, fills[:1]) is None
+        result = _intraday_example(db, entries, fills)
+        assert result["entry"] == fills[0] and result["exit"] == fills[1]
+        assert D(result["net"]) == 50 * direction - 6
+        assert [p["at"] for p in result["points"]] == [stamps[0], stamps[2]]
+        db.execute("UPDATE bars SET source='unbound' WHERE endpoint=?", (stamps[0],))
+        with pytest.raises(ValueError, match="FORWARD_SOURCE_PENDING"):
+            _intraday_example(db, entries, fills)
