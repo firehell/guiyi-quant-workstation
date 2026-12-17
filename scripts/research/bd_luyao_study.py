@@ -52,7 +52,7 @@ def variant(plan, identity, selection, profile_id, ticks):
     return study.config, proof
 
 
-def run(store, product, attempt, start=START, end=END, *, rolling=False):
+def run(store, product, attempt, start=START, end=END, *, rolling=False, stages="ABCDEF"):
     selection = BacktestSelection(product=product, strategy_id=FUSION, signal_frequency="30m", start=start, end=end)
     blocked = None
     try:
@@ -63,6 +63,8 @@ def run(store, product, attempt, start=START, end=END, *, rolling=False):
                        missing_rank1_days=len(exc.missing_rank1))
         print(product, blocked, flush=True)
     for profile_id, (stage, direction) in FUSION_STUDIES.items():
+        if stage not in stages or (stages == "FGHI" and direction != "BOTH"):
+            continue
         if rolling and (stage, direction) != ("F", "BOTH"):
             continue
         for ticks in ((1,) if rolling else (1, 2)):
@@ -229,7 +231,7 @@ def audit(row, publication, start=START, end=END):
 
 def export(store, items):
     expected = {(p, stage, side, ticks) for p in FUSION_PRODUCTS
-                for stage, side in FUSION_STUDIES.values() for ticks in (1, 2)}
+                for stage, side in FUSION_STUDIES.values() if stage in "ABCDEF" for ticks in (1, 2)}
     require(len(items) == len(expected) and expected == {
         (i["product"], i["stage"], i["direction"], i["slippage_ticks"]) for i in items})
     sources, pairs = defaultdict(set), {}

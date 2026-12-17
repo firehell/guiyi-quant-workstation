@@ -191,7 +191,7 @@ class NativeStrategy:
 FUSION = bd_luyao.STRATEGY_ID
 FUSION_STUDIES = {
     f"bd_luyao_study_{stage}_{direction}_v1": (stage, direction)
-    for stage in "ABCDEF" for direction in (("BOTH", "LONG", "SHORT") if stage == "F" else ("BOTH",))
+    for stage in "ABCDEFGHI" for direction in (("BOTH", "LONG", "SHORT") if stage == "F" else ("BOTH",))
 }
 FUSION_PRODUCTS = ("rb", "ur", "i", "jm")
 _TREND = NEWOW_TREND_D1_PAGE_V2

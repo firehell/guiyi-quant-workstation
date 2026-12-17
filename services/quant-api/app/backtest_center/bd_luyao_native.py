@@ -1,5 +1,6 @@
 """Signed, physically settled BD/Luyao accounts on the guided native rollover path."""
 
+from collections import deque
 from datetime import datetime
 from decimal import Decimal
 
@@ -18,12 +19,12 @@ from .rollover_trial import _require
 
 def select_run(snapshot, study, config):
     stage, direction = ("F", "BOTH") if study is None else (study["stage"], study["direction"])
-    _require(stage in tuple("ABCDEF") and direction in ("BOTH", "LONG", "SHORT")
+    _require(stage in tuple("ABCDEFGHI") and direction in ("BOTH", "LONG", "SHORT")
              and (stage == "F" or direction == "BOTH")
              and (study is None or config.sample_type == "experiment"), "BD_LUYAO_PROFILE_INVALID")
     snapshot.update(fusion_stage=stage, direction=direction,
-                    risk_version=fusion.RISK_VERSION if stage in ("D", "E", "F") else None,
-                    position_version=fusion.POSITION_VERSION if stage == "F" else None)
+                    risk_version=fusion.RISK_VERSION if stage in "DEFGHI" else None,
+                    position_version=fusion.POSITION_VERSION if stage in "FGHI" else None)
     if study:
         snapshot.update(decision_policy=f"bd_luyao_study_{stage}_{direction}_v1",
                         research_profile_id=f"bd_luyao_study_{stage}_{direction}_v1")
@@ -38,10 +39,47 @@ class AnchorBaseline(LuyaoRun):
     leg_type = AnchorLeg
 
 
+class FilteredFusion(fusion.FusionStrategy):
+    """F plus a veto of the selected first entry. Never search for a replacement anchor."""
+
+    def __init__(self, identity, tick, multiplier, stage, direction):
+        _require(stage in ("G", "H", "I") and direction == "BOTH", "BD_LUYAO_PROFILE_INVALID")
+        super().__init__(identity, tick, multiplier, "F", direction)
+        self.study = stage
+        self.ranges = deque(maxlen=20)
+        self.previous_close = None
+
+    def on_bar(self, bar, account, costs=None):
+        result = super().on_bar(bar, account, costs)
+        # Update only AFTER the decision. Include warm-up and gaps within this physical leg.
+        if self.previous_close is not None:
+            high, low = Decimal(str(bar.high)), Decimal(str(bar.low))
+            self.ranges.append(max(high, self.previous_close) - min(low, self.previous_close))
+        self.previous_close = Decimal(str(bar.close))
+        return result
+
+    def _core_target(self, bar, account, side, reason):
+        lots = super()._core_target(bar, account, side, reason)
+        if not lots:
+            return 0
+        _require(len(self.ranges) == 20 and sum(self.ranges) > 0, "BD_LUYAO_TR20_UNAVAILABLE")
+        prior = sum(self.ranges) / 20
+        distance = side * (bar.close - Decimal(self.trace["initial_stop"]))
+        breakout = self.trace["trigger"] == "BREAKOUT"
+        narrow = distance < prior
+        self.trace.update(prior_tr20=str(prior), stop_distance=str(distance), narrow=narrow)
+        if (self.study in ("G", "I") and breakout) or (self.study in ("H", "I") and narrow):
+            self.trace["reason"] = "ENTRY_FILTERED"
+            self._position = None
+            return 0
+        return lots
+
+
 class FusionLeg(LuyaoLeg):
     def build_signals(self, identity, history):
         context = self.manager.snapshot
-        self.strategy = fusion.FusionStrategy(
+        strategy = FilteredFusion if context["fusion_stage"] in ("G", "H", "I") else fusion.FusionStrategy
+        self.strategy = strategy(
             identity, self.tick, GUIDED_PRODUCTS[self.config.product].multiplier,
             context["fusion_stage"], context["direction"],
         )
