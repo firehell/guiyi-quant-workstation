@@ -9,6 +9,7 @@ from pathlib import Path
 import time
 
 from app.backtest_center.codec import digest
+from app.backtest_center.bd_luyao_terms import RB_LIMIT, UR, UR_MARKET
 from app.backtest_center.contracts import BacktestSelection
 from app.backtest_center.native_strategy import FUSION, FUSION_PRODUCTS, FUSION_STUDIES
 from app.backtest_center.provenance import code_digest
@@ -92,6 +93,56 @@ def require(ok):
         raise ValueError("BD_LUYAO_STUDY_EVIDENCE_MISMATCH")
 
 
+def audit_dated_orders(snapshot, report, product):
+    """Check exchange order type, coverage of both rollover legs and actual fills."""
+    policy = RB_LIMIT if product == "rb" else UR_MARKET
+    days = snapshot["evaluation_trading_days"]
+    require(snapshot["native_account_trading_days"] == days and snapshot["execution_policy_version"] == policy)
+    terms = snapshot["order_terms_by_contract"]
+    segments = snapshot["contract_segments"]
+    require(set(terms) == {seg["contract"] for seg in segments})
+    scope = defaultdict(set)
+    for idx, segment in enumerate(segments):
+        end = segments[idx + 1]["start"] if idx + 1 < len(segments) else segment["end"]
+        scope[segment["contract"]].update(d for d in days if segment["start"] <= d <= end)
+    for contract, profile in terms.items():
+        key = "limit_order_trading_days" if product == "rb" else "market_order_trading_days"
+        require(profile["order_policy"] == policy and profile[key] == sorted(scope[contract]))
+        if product == "ur":
+            require(profile["historical_order_terms_sha256"] == UR[contract])
+    orders = {}
+    for a in report["attempts"]:
+        for child in a["orders"]:
+            if "native_order_id" not in child:
+                require(child["status"] == "NATIVE_ORDER_REJECTED")
+                continue
+            key = (a["contract"], child["native_order_id"])
+            require(key not in orders and child["quantity"] <= (500 if product == "rb" else 200))
+            orders[key] = child
+            if product == "rb":
+                require(child["order_type"] == "LIMIT"
+                        and D(child["order_limit_price"]) == D(child["native_frozen_price"]["repr"]))
+            if a["contract"] == "UR2405" and child["position_effect"] == "OPEN":
+                require(child["quantity"] >= 4)
+    filled, opened = Counter(), Counter()
+    for f in report["native_fills"]:
+        contract, day = f["contract"], f["trading_day"]
+        require(day in scope[contract])
+        key = (contract, f["native_order_id"])
+        child = orders[key]
+        filled[key] += f["quantity"]
+        if product == "rb":
+            delta = D(f["price"]) - D(child["order_limit_price"])
+            require(delta <= 0 if f["side"] == "BUY" else delta >= 0)
+        if f["position_effect"] == "OPEN":
+            opened[contract, day] += f["quantity"]
+            if product == "rb":
+                require(opened[contract, day] <= 32000)
+            elif contract == "UR2405" or (contract == "UR2409" and day >= "2024-04-24"):
+                require(opened[contract, day] <= 2000)
+    require(all(filled[key] == order["filled"] <= order["quantity"] for key, order in orders.items()))
+
+
 def audit(row, publication, start=START, end=END):
     r = publication
     config, snapshot, report = r["config"], r["snapshot"], r["report"]
@@ -105,6 +156,8 @@ def audit(row, publication, start=START, end=END):
             and r["result_digest"] == row["result_digest"]
             and (snapshot["fusion_stage"], snapshot["direction"]) == (row["stage"], row["direction"]))
     messages = verify_fusion_messages(report, snapshot["selection_sessions"])
+    if config["product"] in ("rb", "ur"):
+        audit_dated_orders(snapshot, report, config["product"])
     days = [v["trading_day"] for v in r["equity"]]
     require(days == snapshot["evaluation_trading_days"] == report["evaluation_trading_days"])
     for day in days:

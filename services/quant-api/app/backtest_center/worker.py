@@ -102,6 +102,9 @@ class Settings:
                   minimum_order_size: bool = False) -> Path | None:
         if (strategy_id.startswith("newow_") or strategy_id == "bd_luyao") and self.cost_profile and self.cost_profile.name == "index.json":
             return self.cost_profile
+        if strategy_id == "bd_luyao" and contract[:-4] in ("RB", "UR"):
+            bundle = self.bundle_path()
+            return bundle.parent / "historical-terms-2023-2026-v2" / "index.json" if bundle else None
         if reviewed := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
             return reviewed
         product = contract.rstrip("0123456789")
@@ -123,7 +126,10 @@ class Settings:
             paths.append(("dated_cost_profile", costs))
             if costs.name == "index.json":
                 paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
-                if order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
+                if strategy_id == "bd_luyao" and contract.startswith("UR"):
+                    from .bd_luyao_terms import limit_file
+                    paths.append(("historical_order_terms", limit_file(contract)))
+                elif order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
                     paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:

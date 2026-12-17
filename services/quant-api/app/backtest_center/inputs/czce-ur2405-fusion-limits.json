@@ -1,0 +1,420 @@
+{
+ "physical_contract": "UR2405",
+ "source": "czce_clear_and_reference_trade_limit_v2",
+ "timeline_sha256": "32de745aafb59d6336c75ddb9bce85bf8aefc2416b2b7a2be93fdbe8268678f8",
+ "trading_days": {
+  "2024-01-02": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "e754b960d736a85fb3de79e35008b4cf1ace45e13962c9ed1f1a73add195ab4e",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "de26752a646352077444c9dd3694a4fd82f6dc241bbf43219029f88fda37e3f7"
+  },
+  "2024-01-03": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "27b43292077f826ed2f6895ab46df03d9c34e3a42f36699b61e24e0e4a1507f5",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "7d2139fc03959d8c061c12f469ac14ed8a6858eddef31b3cc198fa3a3d43dfd6"
+  },
+  "2024-01-04": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "44de21c8e2966a319b074f4525939d613139aafd9ed84c0fedad3053ff0ae459",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "448921aaecf18d0c295c92b537eca257702d03034de2111f293c73b4f2d88956"
+  },
+  "2024-01-05": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "1c28b5b290fb1fe5bdd1ca70a3056199e9eba39c59729528e7373bece5b526af",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "86e01f19b806a298af480e0ceba6afe8540c85a0f242875c5fb067363c808759"
+  },
+  "2024-01-08": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "823aa8a3cc2f383b496aa8ee1a91084fc67a8fc4c23cf4b080b70ee7fa774814",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "3fe8cebba5a3a1da1cc884b1726ebc5663b8f724a2c5af8d7ea0344b0fcc00ef"
+  },
+  "2024-01-09": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "0fe7d8ef5f78a9737c48ec1b0486104f3c567636315a63872774e0bf21a7960e",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "8452247bcc813597879543fb1ee0eebab8fc31431d2e36c7aacbdc4ac34cc842"
+  },
+  "2024-01-10": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "03c5044b40707af71e4bf1637852bdbb75ff7f0f43bb5fedcf0ec41769eeb68b",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "00e7499f4f9ea321f4afd3d7a8d3c3d78424c0721ac5eaecb9cf4c3d0c5d4314"
+  },
+  "2024-01-11": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "961a0cfd4b97a3fec7fc651e6537c347eabefaf107a436b19fb02c4c5c91f396",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "f47f14efeccb86a4eb1c15130a36e49abf7b98f3510249fe7410b4aa95c56f36"
+  },
+  "2024-01-12": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "76203af60e61284845688401a47e89ba542d3799e47db3616654b770ba8536d5",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "b4123737c0ffc1d13b85c17ebb97c1b1875d6084bb34123494833f9ceb8fe9f8"
+  },
+  "2024-01-15": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "f923816c8047c6a0e5d706d960b07372348e01ebecbd9a0bf2d0dd5ade817d76",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "10274cfa0cad875c26416f8bd954e335221d5bee201e1fb58fda16c64b441791"
+  },
+  "2024-01-16": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "1044cdf11b22b71aad426110affc2ef8eb4a0b09fa9114d5f7076b7f3d482fef",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "f3a5c35e846d5e5e1dc3ce1468e37736a31b577b85995aac0ba0b66e0ce7790d"
+  },
+  "2024-01-17": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "8a819b5cd20de5cd4c5083c66e85122432500c8603277bc0ccd7312fd3aedfd6",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "f4b046cc0b9486f99174bdd7d7ac38041a5f8c4f65b149816c3c6942fb083032"
+  },
+  "2024-01-18": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "9af4961261ab4351f75056bc6eb7999cd403793d563b134e424437ac835cbb56",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "0c9d24e2d6dc33cd9d27e2f56cd2d09403da543b66f2efc5f5f560baf07f9c52"
+  },
+  "2024-01-19": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "07a8eea1c2f7e79bec6aa048fc63f614b9f36f8c587103a1723f335c52a209a0",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "a781cdde3a54495315a56d8e3f34f16dda4853fe9205ae3bd5248dc6f88fb1b1"
+  },
+  "2024-01-22": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "f349c059dea1e6078244141a54ded61e286a7378abfb227291f18801d7eef505",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "58dcc7c4739b6a2b8ffe9ee6cd1c44ebff4f4333ba214360e1a2a4280e7cfd4b"
+  },
+  "2024-01-23": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "82678c25727414852d33650b9b06d44c1d81b5db4647a10dfb625ed9a6db2684",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "87cdc36e168fc5432831650dab5739f8a2afc242473d7c699954e4d85bbec490"
+  },
+  "2024-01-24": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "f7759fb644354331d8185851282752595adcfa8e58ff4a296fd50e5d5eb3ecfe",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "676a6c9fdf038ac92d67f2c8081bec7e2f1bbadcce79ba0544b5cfc7978cb640"
+  },
+  "2024-01-25": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "49986e12c49d355a3fcbb4782596b36a5d900bbe9a6ed10ccb4c046f365d00c8",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "d51ded34be001ea2dec0480f4742ae3a2e49e97afbdc22eecf60acbde6052b9c"
+  },
+  "2024-01-26": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "6cf854540cf10b7248e62c0507913cef8f5f475bb9eaf85de100f057f4d38ba6",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "aa4d56730cf30ff2ae3ce14e0c528bcf0490f9a026c40c53db5eb629618f846a"
+  },
+  "2024-01-29": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "1b741864ef13aba7f832e3c385fd9838df396f9897275f9d2d476ad62b92816d",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "4412b3448d201b05d06fd7d514b33fb2abf5a949e2626b4ef7584ef66c36664d"
+  },
+  "2024-01-30": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "c8e66a4c15558a5adc299715bb70b444a51ed7600d562d437eca27b8bf400008",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "c507032c0a5fe3f094bcf5786c9ca1bdb1dbe8659c83e83474d04d2df4311114"
+  },
+  "2024-01-31": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "d66dd33cf700d81dfc05c817c510805aea9e932c770e1491743c6632d2cb7479",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "87bb9533383542250cd3fcd91ebe1dbe4be35ceb987ec00b3db0a8bcca308006"
+  },
+  "2024-02-01": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "be059e98bb193ef347b4b39a334c8eb55d90bdd0ec5f0548014968637f0b1faa",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "ec326f0d0cd68a78748ef391ad20ae63ab202649e853c34336dd4cb0c0f1d5c0"
+  },
+  "2024-02-02": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "cbe9b9effc384e285fb1c52826f451da70fda61660a2eb7589f3b0f244cc941a",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "b1e3e9f955bd2f5d97b09476835fd168e20052163d2ebc075aeee5e2e73feeb7"
+  },
+  "2024-02-05": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "7fc7465b0241d1665bb14e1e255178cf4232bc8ec3be07b37accca3b66cf2760",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "d3cad4248b8335ef5b3f039d2e9752421269e5f4bfdca1fb1ed3b4295aeb712e"
+  },
+  "2024-02-06": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "5633f8af8fa503f437fabd1c1f7fa7f676d3acdb66e8429650c4324661f76c15",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "c1bde97b5067f0d5c60b4d176f072d9496b7be5ebd162f143d6cfb97e9388c1e"
+  },
+  "2024-02-07": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "e9933c294acb4ea57aec4a81187822e78d7188281cc92086fc4b2b91aef869bf",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "f3e5f09a0c2ec50f7d9f68b016ee16b4dbf6fa966b20e78ff2ba8a4c83106d54"
+  },
+  "2024-02-08": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "996d54a4a23991bba8393ed0c461ea72e520a9c6ece24d931bc5dd09858613ba",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "3715e43cdaf363e4db15081ecd68c536aa7c0f5cdb4296670b652652c4a3be74"
+  },
+  "2024-02-19": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "0ad581bb21bad7858ad2b917e87f632ee790c8bd45513b61f9d0fe0145b0b398",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "a01aeec63b06f7339b119e3d5ed40833d381e6afb87600e36934d61cd63e0210"
+  },
+  "2024-02-20": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "2f6628a0ef86dec6e44acafdf1113fba5d14d258e9c939a2167b629ae2c6fb1c",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "d5406dd9ff93e5b472d6380d1a16fcd7d08f20443e40d4090b5c6c28dea77099"
+  },
+  "2024-02-21": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "6d265337bab0c97a2d9d94045308edbd19430f9a9d625ffd8eef349dcce12d4e",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "d05b6702afe74232af69addc79db9ba38c6c9e9e4c9b6e28467632a8d110832e"
+  },
+  "2024-02-22": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "5f8ca53ab8d898cc767c1f368b06c2d89b51653814005b247b89b8f52e753135",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "a4b666cb612a97f4e76c51bea20b365aefbbaa59b757843c681064ebd431090e"
+  },
+  "2024-02-23": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "666bb6f1561f98c32437691a1ef9d09c8d8cfba0f5aec20dd9c3c6864a49ff17",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "6cb5963523f267252edd799f66536c13b77c19ca23da22cfeab4424880b71c34"
+  },
+  "2024-02-26": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "02397a84a66cb3620448e14ce13d903d4bba75763f0a3e27dc344302cedde8ee",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "db437896a8f2295e0214c18b008990b27332e33e5589785a99d790ff8e1fcaa0"
+  },
+  "2024-02-27": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a70aacc52392a121c691fba723c32de1f82dffbcb57d43d9da35f6736f84b54c",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "bda684b5efd5871351b0be3c2ac1fe2a3a82c47e607e599304a78fb52b598ca4"
+  },
+  "2024-02-28": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "21ce57d87b7aec4d5071d6ddb48fcfd084ec0205d3a44172cf7056f82296a51a",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "19a4124386b620b7f4f9f27ce58a2aa2b4b5af8b651b17be5178d1bffd8389b9"
+  },
+  "2024-02-29": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "6899ca7c6e6524f0284855deea0091201f7bc1d41ab42293e379fd9715ce2a7f",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "91c4ff20799872b50b49676e2794cae16fa11845d7dd3da00e2404d5a8ccb7cd"
+  },
+  "2024-03-01": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "f86bbfb205217bbfa5c8b39602cd2de666e4793d204285a4a2464e63c842ec24",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "01d3ae6ebfc93f4c23e27a45285e1289ac9c48dc85f4e03a1215ce9cbabb08f3"
+  },
+  "2024-03-04": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "9a5be990b023126f8c993216795724fbcb58e6c8ecf160f4c2757143d964c5c9",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "323fff0a208d1fb3ab5ef82c1106b70d3c89f030d2bcfc7f3f713f255692574d"
+  },
+  "2024-03-05": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a4fe444a1bd229f3bcab08f58aaeec67e61994988ac76738db620e932d6afe4f",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "9bc0dee95337faca948f435ff42ad99de895255c6052d9cbc329275a9b3ef72a"
+  },
+  "2024-03-06": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "4d66bca123db2d64852f43f8cde5ef99236b6f2ba02d1298617d00eecace208b",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "39ef906dc5dd58311b2d830e933756783a35c8f9c0ba4c093080d06abe6c050c"
+  },
+  "2024-03-07": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a55a59cb602fa6ecf7574edddd4daabdb8672e42362ee0632b36041e07bb2c8e",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "5e3b64f1827f78d940a8b3ebb99125f5dfb908ad9a939923d6cebc3a0aca4aff"
+  },
+  "2024-03-08": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "dde3b5346dffc4f4b7b75b92908a30711828e9ffae7ac3f59ad12fc9f3bc6860",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "2ab6352f5225946348b1c940117cd2694b19a197d8be5c45fc8beae14f9af1ec"
+  },
+  "2024-03-11": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "2336b1f9bde2e230fc0fef55b2b0b41644187f86beeef38c9fbe7e5bc7408295",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "4d40a9e23b865d3d831027625b2fdae4365b78df6586f846f27e4ea53a0d4fb0"
+  },
+  "2024-03-12": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "d341fd65914155475e280ebac818522ff4cc1054a9b858436d7a7fbc00ad294a",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "687a8ffb6b70c8f1cbc9d61d2c723ef00133eede9f4f1ca6b67ed8713b22ce4d"
+  },
+  "2024-03-13": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "9876c371ecc6cb645a0b3445926a2a259228bb19b06d6df0804aec7a9d17c97b",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "cdee022a02047eec35ffc5d0eba899657cf92413cc0163754158ebff13ba9813"
+  },
+  "2024-03-14": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "08416bff8959f3c74bd0062cfb7dee1040a22e8be62abbe7a30b58d75c5baf6f",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "4001fc1436574eb27bc76563396710eb106fabcd014d6c1f8e9aa005cbf29455"
+  },
+  "2024-03-15": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "c413195e23ebceaab42061f51d6b8e45b95ea8431255920edb2a84cc70b72639",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "8c1fb0d2d7631cd7c1c511ab6554adcf347e4962b13f96b911f40d6af4e257a6"
+  },
+  "2024-03-18": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "261d3aa8c3c31f5dea2c67d4475127f6586c735f8f8805294fb2112ff22a502f",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "64a378d615df4b2b8e7d513969365c9f856f31718b5d9954d01642d2b3b7bec7"
+  },
+  "2024-03-19": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "521428d67b7bb5f241e81fd784cba681a352309e0d81e6bb4285290eca89f209",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "03518c4503cebbb2eb43f01daadfaa553dcb8a292e9b5690941de658259b956f"
+  },
+  "2024-03-20": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "4d9018165589f5ba4a8f9c8dd97bfffe700b7bbbb52509facf8e74904855ccc5",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "cbcc1107e9bc56e6878cc17f7086911eba4a1056ef57b9201ed13df0acc80e37"
+  },
+  "2024-03-21": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "827cbe65e3e9f5fdcf673f18ea3b8dc68a440e2d7c30e674a5b63a6a3355e4bc",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "7948bb345c7099d258eb5997f76425f870968ccbf8565baad2fedefa6d43f661"
+  },
+  "2024-03-22": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "25cc7b744a4701ab1d83d15f10a7b2840ff16fd4f4ea028088f738f72f5a0f33",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "281526808738aa6d6aa782ab0c1f9a8669d8e2e5c97379a5426609010f2e8de8"
+  },
+  "2024-03-25": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a29d49e21f019a82f631775d32c97c04fc83f154d6c08a8b62aeb36a7040978e",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "cac11c1cd10a2330fb07fb6c2e3da2ea07ea67c414f0ddfb28c7339440256acc"
+  },
+  "2024-03-26": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a079232708e376cfcf27c30bb6661f3e778cbcd982e0874cb5cbf4701ddc99aa",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "325c7211986a3c4839546250266ad6f82c8bae85bf84adcd17c2b6c09f889cf6"
+  },
+  "2024-03-27": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "6758724d3f56dae997681cf271bac88c23b598c8a0792fad9e48625773159845",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "3a9b320f6f8253fd70564648a1a178ad7089e93a60d16803b13046fb0b9cc417"
+  },
+  "2024-03-28": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "8aa347b67143e9e6a2953a343bab8ea0a6a6ff38f2b9c21ef2b786496c8b8cad",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "db96f3530f1a0382ad1cd30fc3cbba5eddf3b5b95413223f34c41d0a1a305665"
+  },
+  "2024-03-29": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "a11aabdb80f249801c829adeae38fc701a67c32e061b8bf5c2e3b08c74dce8f3",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "4fa9a4cecd75d54c3060214f7ffe67c1acff73338f5513bb9f60697023422b27"
+  },
+  "2024-04-01": {
+   "clearing_limit": "2000",
+   "clearing_sha256": "5f963d5960db563d37b993770b0bc20d334f3fe20ed52b59a7abd33ce2fa5d97",
+   "exchange_contract": "UR405",
+   "reference_limit": "2000",
+   "reference_sha256": "09ce83d8ce37f0eea2d03c6438455a39e837f89e2e32615cfe17c9360cff57be"
+  }
+ }
+}

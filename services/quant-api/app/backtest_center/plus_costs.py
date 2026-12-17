@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from .codec import digest
 from . import ao_execution, ao_listing, cffex_reporting, ec_reviewed, ec_transition
+from . import bd_luyao_terms
 from .errors import BacktestError
 from .historical_plus_costs import (
     CFFEX_COST_INDEX_SHA256, CFFEX_COST_PROFILE,
@@ -824,7 +825,7 @@ class DatedCosts:
     order_terms_sha256: str | None = None
     order_policy: str | None = None
     order_policy_evidence_sha256: str | None = None
-    quantity_limits: dict[date, tuple[int, int, int]] | None = None
+    quantity_limits: dict[date, tuple[int, int, int | None]] | None = None
     minimum_market_bounds: dict[date, tuple[int, int, int]] | None = None
     opening_budget: OpeningBudget | None = None
 
@@ -836,7 +837,11 @@ class DatedCosts:
         if bounds is None:
             return False
         minimum, maximum, daily_open_limit = bounds
-        return minimum <= quantity <= maximum and (not opening or opened_today + quantity <= daily_open_limit)
+        if self.order_policy == bd_luyao_terms.UR_MARKET and not opening:
+            minimum = 1  # UR2405's four-lot rule applies only to opening orders.
+        return minimum <= quantity <= maximum and (
+            not opening or daily_open_limit is None or opened_today + quantity <= daily_open_limit
+        )
 
     @classmethod
     def read_historical_costs(cls, index: Path, contract: str, days, *, supplement=None) -> "DatedCosts":
@@ -892,8 +897,13 @@ class DatedCosts:
     def load(
         cls, path: Path | None, contract: str, days, *, signal_frequency: str | None = None,
         minimum_order_size: bool = False, verified_sessions: tuple["Session", ...] | None = None,
+        fusion: bool = False,
     ) -> "DatedCosts":
         required = tuple(days)
+        if fusion and contract[:-4] in ("RB", "UR"):
+            if path is None or path.name != "index.json":
+                raise BacktestError("PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE")
+            return bd_luyao_terms.reviewed_terms(cls.read_historical_costs(path, contract, required), signal_frequency)
         if contract[:-4].lower() in CFFEX_INDEX_PRODUCTS:
             if path is None or path.name != "index.json" or not minimum_order_size:
                 raise BacktestError("PLUS_CFFEX_TERMS_UNVERIFIED")
@@ -1174,8 +1184,9 @@ class DatedCosts:
             snapshot.update(self.opening_budget.identity())
         if self.order_policy is not None:
             snapshot.update(order_policy=self.order_policy,
-                            order_policy_evidence_sha256=self.order_policy_evidence_sha256,
-                            limit_order_trading_days=[day.isoformat() for day in self.rows])
+                            order_policy_evidence_sha256=self.order_policy_evidence_sha256)
+            key = "market_order_trading_days" if self.order_policy == bd_luyao_terms.UR_MARKET else "limit_order_trading_days"
+            snapshot[key] = [day.isoformat() for day in self.rows]
         return snapshot
 
     def verify_unchanged(self) -> None:

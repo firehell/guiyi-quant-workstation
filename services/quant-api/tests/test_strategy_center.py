@@ -544,7 +544,15 @@ def test_fusion_archive_is_pinned_and_local_run_links_are_optional(monkeypatch, 
     result = bd_luyao.evidence(tmp_path / "missing.sqlite3")
     assert result["status"] == "HISTORICAL_RESULT"
     rows = result["study"]["items"]
-    assert len(rows) == 64 and sum(r["status"] == "COMPLETE" for r in rows) == 32
+    assert len(rows) == 64 and all(r["status"] == "COMPLETE" for r in rows)
+    assert len({r["run_id"] for r in rows}) == 64
+    assert len({r["code_sha256"] for r in rows}) == 1
+    expected = {(stage, "BOTH") for stage in "ABCDEF"} | {("F", "LONG"), ("F", "SHORT")}
+    for product in ("rb", "ur", "i", "jm"):
+        cohort = [r for r in rows if r["product"] == product]
+        assert len({r["source_sha256"] for r in cohort}) == 1
+        for ticks in (1, 2):
+            assert {(r["stage"], r["direction"]) for r in cohort if r["slippage_ticks"] == ticks} == expected
     assert not any(r["linked"] for r in rows)
     path = tmp_path / "changed.json"
     path.write_bytes(bd_luyao.ARCHIVE.read_bytes() + b" ")

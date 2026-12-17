@@ -537,7 +537,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         packet = preflight(leg, bundle, sessions=leg_sessions)
         cost_days = execution_days(leg, packet)
         costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency,
-                                minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions)
+                                minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions, fusion=fusion)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -552,7 +552,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     terms = {
         code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency,
                               minimum_order_size=run_config.minimum_order_size,
-                              verified_sessions=tuple(sessions_by_contract[code]))
+                              verified_sessions=tuple(sessions_by_contract[code]), fusion=fusion)
         for code, days in days_by_contract.items()
     }
     snapshot = first.snapshot()
@@ -600,6 +600,10 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
                  "BD_LUYAO_NATIVE_SCOPE_MISMATCH")
         _require(all(c.quantity_limits for c in terms.values()), "PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
         snapshot.update(execution_policy_version="bd_luyao_signed_sleeves_v1", selection_sessions=sessions)
+        if run_config.product in ("rb", "ur"):
+            snapshot.update(execution_policy_version=terms[run_config.contract].order_policy,
+                            native_account_trading_days=snapshot["evaluation_trading_days"],
+                            order_terms_by_contract={c: profile.snapshot() for c, profile in terms.items()})
         run_type = select_run(snapshot, study, run_config)
     elif mechanical:
         from .luyao_native import LuyaoRun

@@ -9,7 +9,7 @@ from .reads import projection, version
 
 SOURCE = "回测中心 · BD 路遥趋势研究"
 ARCHIVE = Path(__file__).with_name("bd_luyao_results.json")
-ARCHIVE_SHA256 = "344314c8c323447e8d6ccd91c49aab248b0d1b9a6d114e937c78640a6b17bd47"
+ARCHIVE_SHA256 = "419008f7bd3356bb7227c71536c8e2a4f62abeb4fe55f0474e90de364b489641"
 
 
 def overview():

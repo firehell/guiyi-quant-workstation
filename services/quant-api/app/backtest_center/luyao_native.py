@@ -12,7 +12,8 @@ from .bd_native import BDRun
 from .codec import digest
 from .execution_ticks import execution_tick
 from .native_plus import AVAILABILITY
-from .native_signal_bars import intraday_endpoints
+from .native_signal_bars import execution_days, intraday_endpoints
+from .bd_luyao_terms import RB_LIMIT
 from .plus_inputs import MINUTE, finite, local
 from .plus_reconcile import candidate_quote, metrics, raw_money, text
 from .rollover_native import NativeRollover, _rollover_summary
@@ -37,14 +38,14 @@ class LuyaoLeg:
     def __init__(self, owner, index, config, packet, costs, through):
         self.manager, self.index = owner, index
         self.config, self.contract, self.packet, self.costs = config, config.contract, packet, costs
-        self.execution_days = tuple(packet.days)
+        self.execution_days = execution_days(config, packet)
         self.engine_start = self.execution_days[0]
         self.initial_session = next(s.start for s in packet.sessions if s.day >= config.start)
         self.through = through
         self.tick = execution_tick(config.product, config.start)
         self.orders, self.pending, self.levels, self.entry_group = {}, None, None, []
         self.fills, self.markers, self.bars, self.attempts = [], [], [], []
-        self.visited = iter(packet.minutes)
+        self.visited = (at for at, minute in packet.minutes.items() if minute.session.day >= self.engine_start)
         segment = f"{self.contract}/{config.start.isoformat()}"
         identity = SeriesIdentity(config.product, self.contract, segment, config.signal_frequency, packet.dataset_revision)
         ends = intraday_endpoints(packet.sessions, config.signal_frequency)
@@ -138,18 +139,32 @@ class LuyaoLeg:
                  "candidate_bar_end": (at + MINUTE).isoformat(), "order_reference_price": text(reference)}
         attempt.update(trading_day=day.isoformat(), positions_before=self.manager.positions())
         attempt["orders"].append(child)
+        arguments = {}
+        frozen = reference
+        if self.costs.order_policy == RB_LIMIT:
+            from rqalpha.model.order import LimitOrder
+            # The session's published price band is known at submission. Never use the candidate open.
+            daily = self.packet.days[day]
+            frozen = daily.limit_up if buying else daily.limit_down
+            arguments["style"] = LimitOrder(float(frozen))
+            child.update(order_type="LIMIT", order_limit_price=text(frozen))
         with self.board.freeze(self.contract, reference):
             if opening:
-                order = (api.buy_open if buying else api.sell_open)(self.contract, qty)
+                order = (api.buy_open if buying else api.sell_open)(self.contract, qty, **arguments)
             else:
-                order = (api.buy_close if buying else api.sell_close)(self.contract, qty, close_today=effect == "CLOSE_TODAY")
+                order = (api.buy_close if buying else api.sell_close)(
+                    self.contract, qty, close_today=effect == "CLOSE_TODAY", **arguments)
+
         if not order:
             child["status"] = "NATIVE_ORDER_REJECTED"
             return
         _require(not isinstance(order, list) and local(order.datetime) == at and order.order_book_id == self.contract,
                  "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
+        if self.costs.order_policy == RB_LIMIT:
+            _require(order.type.name == "LIMIT" and Decimal(str(order.price)) == frozen and order.quantity == qty,
+                     "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
         child.update(native_order_at=at.isoformat(), native_order_id=str(order.order_id),
-                     native_frozen_price=raw_money(reference, order.frozen_price))
+                     native_frozen_price=raw_money(frozen, order.frozen_price))
         self.orders[order.order_id] = order, child, attempt
 
     def guard(self, at):
@@ -318,7 +333,7 @@ class LuyaoRun(NativeRollover):
             _require(planned.index == self.active + 1, "ROLLOVER_HANDOFF_INVALID")
             self.handoff(datetime.fromisoformat(self.rollovers[self.active]["switch_at"]))
         for leg in self.legs:
-            if day not in leg.packet.days:
+            if day < leg.engine_start or day not in leg.packet.days:
                 continue
             minute = leg.verify_bar(at, bars[leg.contract])
             leg.drive(minute, planned is not None and leg.index == self.active,

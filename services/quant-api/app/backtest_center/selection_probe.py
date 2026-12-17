@@ -86,7 +86,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             )
         cost_days = execution_days(config, packet)
         costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency,
-                                minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions)
+                                minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions,
+                                fusion=config.strategy_id == "bd_luyao")
         if config.strategy_id == "bd_luyao" and not costs.quantity_limits:
             return {"error": "PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED", "trading_day": config.start.isoformat()}
         costs.verify_unchanged()
@@ -106,7 +107,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
             for day in cost_days:
                 try:
                     DatedCosts.load(cost_path, config.contract, (day,), signal_frequency=config.signal_frequency,
-                                    minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions)
+                                    minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions,
+                                    fusion=config.strategy_id == "bd_luyao")
                 except BacktestError as error:
                     if error.code == exc.code:
                         result["trading_day"] = day.isoformat()

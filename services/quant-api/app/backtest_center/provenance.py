@@ -25,7 +25,7 @@ def code_digest(strategy_id: str = "newow_trend") -> str:
     if strategy_id == "bd_dual_tranche":
         names += ("bd_account.py", "bd_inputs.py", "bd_native.py")
     if strategy_id == "bd_luyao":
-        names += ("bd_luyao_native.py",)
+        names += ("bd_luyao_native.py", "bd_luyao_terms.py")
     if strategy_id in ("luyao_mechanical", "bd_luyao"):
         names += ("luyao_native.py", "bd_account.py", "bd_native.py")
     files = {

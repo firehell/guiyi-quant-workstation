@@ -45,6 +45,10 @@ class FusionLeg(LuyaoLeg):
             identity, self.tick, GUIDED_PRODUCTS[self.config.product].multiplier,
             context["fusion_stage"], context["direction"],
         )
+        # Warmup-only minutes precede the first native callback for dated RB and UR accounts.
+        for bar in history:
+            if bar.trading_day < self.engine_start:
+                self.strategy.on_bar(bar, None)
         self.completed = {bar.bar_end: bar for bar in history}
         self.cycle_id = None
 
