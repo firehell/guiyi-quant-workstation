@@ -74,11 +74,13 @@ test('system status shows process, business health, deployment, and partial read
     components: {
       db: { status: 'ok' },
       redis: { status: 'ok' },
+      weekly_audit: { status: 'findings', finding_count: 2, through: '2026-11-25' },
       live_market: { status: 'degraded', error_type: 'live_heartbeat_stale', last_heartbeat_at: '2026-11-27T07:59:00Z' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26',
         last_run: { status: 'passed', trading_day: '2026-11-26', finished_at: '2026-11-26T10:12:00Z' } },
     },
     runtime_identity: { status: 'matched', services: {
+      weekly_audit: { status: 'matched', process_state: 'idle' },
       live_market: { status: 'matched', loaded_pid: 7201, process_state: 'running',
         runtime_tag: 'v1.2.3', runtime_commit: commit, runtime_generation: 7 },
       after_market: { status: 'matched', process_state: 'idle', runtime_tag: 'v1.2.2', runtime_generation: 6 },
@@ -91,6 +93,8 @@ test('system status shows process, business health, deployment, and partial read
   })
   await page.goto('/system#runtime')
   const services = page.getByRole('table', { name: '服务运行情况' })
+  await expect(services.getByRole('rowheader')).toHaveCount(2)
+  await expect(page.getByLabel('系统摘要').getByText('1', { exact: true })).toBeVisible()
   const live = services.getByRole('row', { name: /盘中行情 Runtime/ })
   await expect(live.getByText('运行中', { exact: true })).toBeVisible()
   await expect(live.getByText('7201')).toBeVisible()
@@ -116,6 +120,7 @@ test('system status shows process, business health, deployment, and partial read
     await expect(page.locator('#' + id).getByRole('heading', { level: 2 }).first()).toBeInViewport()
     if (id === 'maintenance') await expect(page.locator('#maintenance')).toContainText('2026-11-26')
     if (id === 'versions') await expect(page.locator('#versions')).toContainText('fixture-api')
+    if (id === 'logs') await expect(page.locator('#logs')).toContainText('2026-11-25')
   }
   await sections.getByRole('link', { name: '系统服务' }).click()
   expect(reads).toBe(1)

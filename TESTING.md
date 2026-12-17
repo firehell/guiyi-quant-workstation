@@ -2379,3 +2379,12 @@ Nov-19 Newow H1 interval retirement: run `PYTHONPATH=services/quant-api:packages
 The tests use SQLite and the existing opt-in isolated PostgreSQL database guard;
 full-size 236-route atomicity, 35 OPEN interruptions, immutable originals, strict
 retirement/capacity proofs and mid-transaction rollback require actual output.
+
+## 组合研究和服务巡检
+
+在隔离的 API 测试环境运行以下命令。火天大有的 24 项输入锁另需用原始 Run 逐一核验，见[组合研究](docs/research/htdy-shared-study.md)。
+
+```bash
+PYTHONPATH=.:services/quant-api:scripts/research services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_htdy_portfolios.py services/quant-api/tests/test_strategy_center.py services/quant-api/tests/backtest_center tests/unit/htdy_portfolio tests/unit/htdy_paper tests/engineering/test_business_status.py
+(cd apps/quant-web && pnpm test:e2e e2e/htdy-portfolios.spec.mjs e2e/strategy-center.spec.mjs e2e/simulation-center.spec.mjs)
+```

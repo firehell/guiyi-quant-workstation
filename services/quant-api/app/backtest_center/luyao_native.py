@@ -5,14 +5,15 @@ from datetime import datetime, time
 from decimal import Decimal
 
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
-from app.backtest_center.luyao_mechanical import fixed_levels, observations
+from guiyi_quant.luyao_mechanical import fixed_levels, observations
 
 from .bd_account import BDWitness
 from .bd_native import BDRun
 from .codec import digest
 from .execution_ticks import execution_tick
 from .native_plus import AVAILABILITY
-from .native_signal_bars import intraday_endpoints
+from .native_signal_bars import execution_days, intraday_endpoints
+from .bd_luyao_terms import RB_LIMIT
 from .plus_inputs import MINUTE, finite, local
 from .plus_reconcile import candidate_quote, metrics, raw_money, text
 from .rollover_native import NativeRollover, _rollover_summary
@@ -32,17 +33,19 @@ def _levels(leg, observation, day, price, at):
 
 
 class LuyaoLeg:
+    fusion_comparison = False
+
     def __init__(self, owner, index, config, packet, costs, through):
         self.manager, self.index = owner, index
         self.config, self.contract, self.packet, self.costs = config, config.contract, packet, costs
-        self.execution_days = tuple(packet.days)
+        self.execution_days = execution_days(config, packet)
         self.engine_start = self.execution_days[0]
         self.initial_session = next(s.start for s in packet.sessions if s.day >= config.start)
         self.through = through
         self.tick = execution_tick(config.product, config.start)
         self.orders, self.pending, self.levels, self.entry_group = {}, None, None, []
         self.fills, self.markers, self.bars, self.attempts = [], [], [], []
-        self.visited = iter(packet.minutes)
+        self.visited = (at for at, minute in packet.minutes.items() if minute.session.day >= self.engine_start)
         segment = f"{self.contract}/{config.start.isoformat()}"
         identity = SeriesIdentity(config.product, self.contract, segment, config.signal_frequency, packet.dataset_revision)
         ends = intraday_endpoints(packet.sessions, config.signal_frequency)
@@ -65,6 +68,9 @@ class LuyaoLeg:
         _require(not rows and history, "LUYAO_INCOMPLETE_SIGNAL_WINDOW")
         self.warmup = sum(bar.trading_day < config.start for bar in history)
         _require(self.warmup >= 120, "LUYAO_WARMUP_INCOMPLETE")
+        self.build_signals(identity, history)
+
+    def build_signals(self, identity, history):
         self.signals = defaultdict(list)
         for observation in observations(BarSeries(identity, tuple(history)), as_of=history[-1].available_at):
             self.signals[observation.setup.bar_end].append(observation)
@@ -101,8 +107,6 @@ class LuyaoLeg:
         return attempt
 
     def submit(self, minute, attempt, obs):
-        from rqalpha import api
-
         at, day = minute.end, minute.session.day
         opening = obs is not None
         if opening:
@@ -116,6 +120,13 @@ class LuyaoLeg:
         else:
             qty, side = self.witness.quantity(), "LONG" if self.witness.side > 0 else "SHORT"
             effect = "CLOSE_TODAY" if self.witness.lots[0].day == day else "CLOSE"
+        self.order_observation = obs
+        self.submit_native(minute, attempt, qty, side, effect)
+
+    def submit_native(self, minute, attempt, qty, side, effect, *, sleeve="anchor"):
+        from rqalpha import api
+
+        at, day, opening = minute.end, minute.session.day, effect == "OPEN"
         opened_today = sum(row["quantity"] for row in self.fills
                            if row["position_effect"] == "OPEN" and row["trading_day"] == day.isoformat())
         if not self.costs.order_quantity_admitted(day, qty, opening=opening, opened_today=opened_today):
@@ -124,24 +135,37 @@ class LuyaoLeg:
         buying = (side == "LONG") == opening
         reference = Decimal(attempt["order_reference_price"])
         child = {"direction": side, "side": "BUY" if buying else "SELL", "quantity": qty, "filled": 0,
-                 "sleeve": "anchor", "position_effect": effect, "candidate_open_at": at.isoformat(),
+                 "sleeve": sleeve, "position_effect": effect, "candidate_open_at": at.isoformat(),
                  "candidate_bar_end": (at + MINUTE).isoformat(), "order_reference_price": text(reference)}
         attempt.update(trading_day=day.isoformat(), positions_before=self.manager.positions())
         attempt["orders"].append(child)
+        arguments = {}
+        frozen = reference
+        if self.costs.order_policy == RB_LIMIT:
+            from rqalpha.model.order import LimitOrder
+            # The session's published price band is known at submission. Never use the candidate open.
+            daily = self.packet.days[day]
+            frozen = daily.limit_up if buying else daily.limit_down
+            arguments["style"] = LimitOrder(float(frozen))
+            child.update(order_type="LIMIT", order_limit_price=text(frozen))
         with self.board.freeze(self.contract, reference):
             if opening:
-                order = (api.buy_open if buying else api.sell_open)(self.contract, qty)
+                order = (api.buy_open if buying else api.sell_open)(self.contract, qty, **arguments)
             else:
-                order = (api.buy_close if buying else api.sell_close)(self.contract, qty, close_today=effect == "CLOSE_TODAY")
+                order = (api.buy_close if buying else api.sell_close)(
+                    self.contract, qty, close_today=effect == "CLOSE_TODAY", **arguments)
+
         if not order:
             child["status"] = "NATIVE_ORDER_REJECTED"
             return
         _require(not isinstance(order, list) and local(order.datetime) == at and order.order_book_id == self.contract,
                  "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
+        if self.costs.order_policy == RB_LIMIT:
+            _require(order.type.name == "LIMIT" and Decimal(str(order.price)) == frozen and order.quantity == qty,
+                     "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
         child.update(native_order_at=at.isoformat(), native_order_id=str(order.order_id),
-                     native_frozen_price=raw_money(reference, order.frozen_price))
+                     native_frozen_price=raw_money(frozen, order.frozen_price))
         self.orders[order.order_id] = order, child, attempt
-        self.order_observation = obs
 
     def guard(self, at):
         for order, child, _ in self.orders.values():
@@ -149,6 +173,8 @@ class LuyaoLeg:
             minute = self.packet.minutes[at]
             price, blocked = candidate_quote(minute, self.packet.days[minute.session.day], self.tick,
                                             self.config.slippage_ticks, buying=child["side"] == "BUY")
+            if self.fusion_comparison and not blocked and minute.volume < child["quantity"]:
+                blocked = "INSUFFICIENT_CANDIDATE_VOLUME"
             if not blocked and child["position_effect"] == "OPEN":
                 try:
                     levels = _levels(self, self.order_observation, minute.session.day, price, at - MINUTE)
@@ -229,7 +255,7 @@ class LuyaoLeg:
         if rolling:
             return
         if self.witness.quantity():
-            if self.pending or self.orders:
+            if self.pending or self.orders or (self.fusion_comparison and not minute.volume):
                 return
             levels = self.levels
             long = levels.side == "LONG"
@@ -247,6 +273,9 @@ class LuyaoLeg:
                 continue
             if self.orders or self.pending:
                 attempt["reason"] = "ENTRY_ALREADY_PENDING"
+                continue
+            if self.fusion_comparison and at + 2 * MINUTE > minute.session.end:
+                attempt["reason"] = "NO_SAME_SESSION_CANDIDATE"
                 continue
             # Qualification runs only after signal availability, at a native callback.
             self.entry_group.append((attempt, obs))
@@ -304,7 +333,7 @@ class LuyaoRun(NativeRollover):
             _require(planned.index == self.active + 1, "ROLLOVER_HANDOFF_INVALID")
             self.handoff(datetime.fromisoformat(self.rollovers[self.active]["switch_at"]))
         for leg in self.legs:
-            if day not in leg.packet.days:
+            if day < leg.engine_start or day not in leg.packet.days:
                 continue
             minute = leg.verify_bar(at, bars[leg.contract])
             leg.drive(minute, planned is not None and leg.index == self.active,

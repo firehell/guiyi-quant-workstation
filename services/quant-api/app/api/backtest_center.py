@@ -14,6 +14,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import AwareDatetime, ValidationError
 
 from app.api.local_write import require_workstation_origin
+from app.services.strategy_center.catalog import RETIRED_STRATEGIES
 from app.backtest_center import BACKTEST_CENTER_VERSION
 from app.backtest_center.codec import digest
 from app.backtest_center.contracts import (
@@ -201,7 +202,9 @@ def submit(body: SubmitRequest | SelectionSubmitRequest, request: Request):
             require_backtest_product(body.config.product)
             if body.config.sample_type != "historical":
                 raise HTTPException(422, detail={"code": "BACKTEST_SAMPLE_TYPE_RESERVED"})
-            if body.config.product in {"ic", "im"} or body.config.strategy_id == "luyao_mechanical":
+            if body.config.strategy_id in RETIRED_STRATEGIES:
+                raise BacktestError("STRATEGY_ARCHIVED")
+            if body.config.product in {"ic", "im"} or body.config.strategy_id == "bd_luyao":
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
             if body.config.strategy_id.startswith("newow_") and body.config.signal_frequency in PUBLISHED_FREQUENCIES:
                 raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")

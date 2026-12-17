@@ -11,6 +11,7 @@ import { physicalContract } from '@/utils/workstationAccounts'
 import { workstationChartLink } from '@/utils/workstationRoutes'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { returnCurveLayout } from '@/utils/returnCurveLayout'
+import HtdyPaperWorkspace from './HtdyPaperWorkspace.vue'
 import './simulationWorkspace.css'
 
 const tabs = [
@@ -40,6 +41,8 @@ const router = useRouter()
 const view = computed(() => route.query.view === 'records' ? 'positions'
   : tabs.find(([key]) => key === route.query.view)?.[0] ?? 'overview')
 const account = computed(() => typeof route.query.account === 'string' ? route.query.account : undefined)
+const paper = computed(() => route.query.source === 'htdy-paper')
+const sharedView = computed(() => ['positions', 'fills', 'performance'].includes(view.value) ? view.value : undefined)
 const days = computed<SimulationDays>(() => route.query.days === '5' ? 5 : 20)
 const refresh = ref(0)
 const workspace = shallowRef<SimulationWorkspace>()
@@ -52,6 +55,7 @@ const error = ref(false)
 const pageError = ref(false)
 const workingOrdersOnly = ref(false)
 const dialog = ref<HTMLDialogElement>()
+let evidenceRequest: AbortController | undefined
 let pageRequest: AbortController | undefined
 const selected = computed(() => workspace.value?.accounts.find(row => row.alias === workspace.value?.selected))
 const failure = computed(() => selected.value?.last_readback_failure)
@@ -85,17 +89,22 @@ const snapshotStatus = computed(() => {
   if (selected.value?.status !== 'OBSERVING') return '最新柜台状态待确认，显示最后完整读回'
   return '已取得完整柜台读回'
 })
-watch([account, days, refresh], async ([alias, window], previous, cleanup) => {
+watch([account, days, refresh, paper], async ([alias, window, , isPaper], previous, cleanup) => {
   const abort = new AbortController()
   cleanup(() => { abort.abort(); pageRequest?.abort() })
   pageRequest?.abort()
   loadingPage.value = pageError.value = error.value = false
-  if (!previous || alias !== previous[0]) {
+  if (!previous || alias !== previous[0] || isPaper !== previous[3]) {
     workspace.value = undefined
     fills.value = []
     cursor.value = null
     workingOrdersOnly.value = false
     dialog.value?.close()
+  }
+  if (isPaper) {
+    evidenceRequest?.abort()
+    loading.value = false
+    return
   }
   loading.value = true
   try {
@@ -218,7 +227,6 @@ const orderIdentity = shallowRef<{ alias: string; id: string; at?: string; gener
 const detailLoading = ref(false)
 const orderFills = shallowRef<Fill[]>()
 const detailError = ref(false)
-let evidenceRequest: AbortController | undefined
 
 async function showOrder(id: string, relatedFill?: Fill) {
   const owner = selected.value?.alias
@@ -262,8 +270,15 @@ onScopeDispose(() => evidenceRequest?.abort())
   <main class="simulation-workspace">
     <header class="sim-header">
       <h1>模拟交易中心</h1>
+      <nav class="sim-segments" aria-label="模拟来源">
+        <RouterLink :to="{ query: { view: sharedView } }" :aria-current="!paper ? 'page' : undefined">SimNow</RouterLink>
+        <RouterLink :to="{ query: { source: 'htdy-paper', account: 'A', view: sharedView } }"
+          :aria-current="paper ? 'page' : undefined">本地 Paper</RouterLink>
+      </nav>
     </header>
 
+    <HtdyPaperWorkspace v-if="paper" :view="sharedView ?? 'overview'" />
+    <template v-else>
     <nav class="sim-tabs" aria-label="模拟交易中心导航">
       <RouterLink v-for="[key, label] in tabs" :key="key"
         :to="{ query: { ...route.query, view: key === 'overview' ? undefined : key } }"
@@ -561,5 +576,6 @@ onScopeDispose(() => evidenceRequest?.abort())
         source: 'simnow', account: orderIdentity.alias, at: orderIdentity.at,
       } }">查看该次完整采样</RouterLink>
     </dialog>
+    </template>
   </main>
 </template>

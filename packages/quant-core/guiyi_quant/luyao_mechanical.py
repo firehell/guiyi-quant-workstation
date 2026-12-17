@@ -1,15 +1,16 @@
 """Mechanical Luyao research on one rank-one physical 30m segment at a time."""
 
 from bisect import bisect_left, bisect_right
+from collections import deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from itertools import groupby
 
-from guiyi_quant.compute import BarSeries
-from guiyi_quant.compute.patterns import DEFAULT_PIVOT_WINDOW
-from guiyi_quant.compute.price_action import strict_pivot
+from .compute import BarSeries
+from .compute.patterns import DEFAULT_PIVOT_WINDOW
+from .compute.price_action import strict_pivot
 from .luyao_strategy import EntryReview, RiskLevels, Setup, qualify, replay
 
 STRATEGY_ID = "luyao_mechanical"
@@ -34,36 +35,49 @@ def _nearest(prices, entry, side):
     return prices[i - 1] if i else None
 
 
+class ConfirmedPivots:
+    """Physical prefix only. A pivot is added once the right-hand window is complete."""
+
+    def __init__(self):
+        self._bars = deque(maxlen=2 * DEFAULT_PIVOT_WINDOW + 1)
+        self.prices = {"high": [], "low": []}
+
+    def advance(self, bar):
+        self._bars.append(bar)
+        if len(self._bars) < self._bars.maxlen:
+            return
+        rows, mid = list(self._bars), DEFAULT_PIVOT_WINDOW
+        marks = [
+            (key, Decimal(str(getattr(rows[mid], key))))
+            for key in ("high", "low")
+            if strict_pivot(getattr(rows[mid], key), [getattr(b, key) for b in rows[:mid]],
+                            [getattr(b, key) for b in rows[mid+1:]], high=key == "high")
+        ]
+        if len(marks) == 1:
+            key, value = marks[0]
+            book = self.prices[key]
+            i = bisect_left(book, value)
+            if i == len(book) or book[i] != value:
+                book.insert(i, value)
+
+    def nearest(self, entry, side):
+        return _nearest(self.prices["high" if side == "LONG" else "low"], entry, side)
+
+
 def observations(series: BarSeries, *, as_of: datetime) -> Iterator[AnchorObservation]:
     """Emit existing confirmed setups with the pivot book then available in this segment."""
     signals = replay(series, as_of=as_of)
     if not signals:
         return
     bars = series.bars
-    window = DEFAULT_PIVOT_WINDOW
-    prices = {"high": [], "low": []}
+    pivots = ConfirmedPivots()
     last = -1
     for bar_end, events in groupby(signals, key=lambda setup: setup.bar_end):
         while last < 0 or bars[last].bar_end < bar_end:
             last += 1
-            if last < 2 * window:
-                continue
-            middle = last - window
-            before, after = bars[middle-window:middle], bars[middle+1:last+1]
-            marks = [
-                (key, Decimal(str(getattr(bars[middle], key))))
-                for key in ("high", "low")
-                if strict_pivot(getattr(bars[middle], key), [getattr(b, key) for b in before],
-                                [getattr(b, key) for b in after], high=key == "high")
-            ]
-            if len(marks) == 1:
-                key, value = marks[0]
-                book = prices[key]
-                i = bisect_left(book, value)
-                if i == len(book) or book[i] != value:
-                    book.insert(i, value)
+            pivots.advance(bars[last])
         for setup in events:
-            known = tuple(prices["high" if setup.side == "LONG" else "low"])
+            known = tuple(pivots.prices["high" if setup.side == "LONG" else "low"])
             yield AnchorObservation(last, setup, _nearest(known, setup.reference_price, setup.side), known)
 
 

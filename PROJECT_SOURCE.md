@@ -30,15 +30,15 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 展示九个策略身份。牛哇与火天大有共五个目录身份为 `ACTIVE`。苏冰仅保留原版 V5，和两项路遥策略一样登记为 `RESEARCH`。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰 V5 按窗口展示回测中心独立品种账户及 Run 编号，每边 1 跳为主，2 跳仅用于压力测试。共享 Paper 与模拟记录保留原归属。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
+`/strategies` 展示七个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰 V5 和 [BD 路遥](docs/research/bd-luyao.md) 为 `RESEARCH`。原 BD 双仓、路遥形态与机械策略仅供历史查询。`/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰 V5 按窗口展示回测中心独立品种账户及 Run 编号，每边 1 跳为主，2 跳仅用于压力测试。共享 Paper 与模拟记录保留原归属。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
-`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
+`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。BD 路遥支持螺纹、尿素、铁矿、焦煤的 30m 研究。回测与统计研究共用[火天大有组合](docs/research/htdy-shared-study.md)。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
 
 ## 模拟交易中心
 
-`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)与 [执行启用设计](openspec/changes/add-simulation-center/design.md)。
+`/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。[火天大有本地 Paper](docs/research/htdy-paper.md) 按 A、B、B_SECTOR 隔离只读。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)。
 
 ## 交易日志与复盘中心
 

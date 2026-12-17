@@ -232,7 +232,7 @@ def _market():
 
 
 def _code_id(market, mode=None):
-    from app.backtest_center import luyao_strategy
+    from guiyi_quant import luyao_strategy
     modules = [market, luyao_strategy]
     if mode == "ENTRY_MANAGEMENT":
         from . import luyao_management, luyao_sampling, luyao_risk_path

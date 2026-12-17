@@ -12,7 +12,7 @@ test('simulation center reports absent cabinet configuration', async ({ page }) 
   await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
   await expect(page.getByRole('navigation', { name: '模拟交易中心导航' }).getByRole('link')).toHaveCount(9)
   await expect(page.getByRole('region', { name: '账户来源与快照' })).toContainText('SimNow 柜台 · VeighNa CTP')
-  await expect(page.getByRole('navigation', { name: '模拟来源' })).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: '模拟来源' }).getByRole('link', { name: '本地 Paper' })).toBeVisible()
 })
 
 test('account selection only renders that account and native read status', async ({ page }) => {
@@ -210,4 +210,73 @@ test('shared pilot shows current retry and then its resolved history', async ({ 
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   await expect(page.getByText(/历史故障.*已恢复/)).toBeVisible()
   await expect(page.getByText(/当前故障/)).toHaveCount(0)
+})
+
+test('HTDY Paper separates account, minute valuation, fills and settlement from the cabinet', async ({ page }) => {
+  const reads = []
+  await page.route('**/api/v1/simulations**', route => {
+    const url = new URL(route.request().url())
+    reads.push(url.pathname)
+    expect(route.request().method()).toBe('GET')
+    if (url.pathname === '/api/v1/simulations') {
+      expect(url.searchParams.has('account')).toBe(false)
+      return route.fulfill({ json: { source: 'SIMNOW_CTP', status: 'NOT_CONFIGURED',
+        accounts: [], selected: null, fills: [], equity: [], readback: null } })
+    }
+    const account = url.pathname.split('/').at(-1)
+    const earlier = url.searchParams.has('before')
+    const contract = account === 'A' ? 'OI2705' : 'ZN2701'
+    const metrics = { equity: '199537', net: '-463', return_pct: '-0.2315', floating: '-855', margin: '19511.8' }
+    return route.fulfill({ json: {
+      source: 'HTDY_LOCAL_PAPER', account, run_id: 'fixture-run', activated: now, observed_at: now,
+      trading_day: '2026-11-30', partial_day: false, last_command_at: now, capital: '200000',
+      valuation: account === 'A' ? 'MISSING' : 'MINUTE', metrics: account === 'A' ? null : metrics,
+      fees: '8', fill_count: 2, closed: 1, next_before: earlier ? null : 4,
+      frequencies: { zn: account === 'A' ? '60m' : '5m' },
+      positions: [{ contract, entered: '2026-11-30', signed_quantity: -1, basis: '23595',
+        mark: account === 'A' ? null : '23730', mark_at: account === 'A' ? null : now, floating: account === 'A' ? null : '-675' }],
+      fills: [{ sequence: earlier ? 2 : 4, trading_day: '2026-11-30', contract, signed_quantity: earlier ? 1 : -1,
+        effect: earlier ? 'open' : 'close_today', price: '23245', fee: '0', fill_at: now, known_at: now }],
+      settlements: account === 'B_SECTOR' ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
+    } })
+  })
+  await page.goto('/simulations?source=htdy-paper&account=A&view=positions')
+  await expect(page.getByRole('status').filter({ hasText: '暂不计算当前权益与收益' })).toBeVisible()
+  const positions = page.getByRole('region', { name: 'Paper 持仓' })
+  await expect(positions).toContainText('OI2705')
+  const accounts = page.getByRole('navigation', { name: '本地 Paper 账户' })
+  await accounts.getByText('B', { exact: true }).click()
+  await expect(positions).toContainText('ZN2701')
+  await expect(positions).not.toContainText('OI2705')
+  await expect(page.getByText('-0.2315%')).toBeVisible()
+  await page.getByRole('link', { name: '成交', exact: true }).click()
+  await expect(page.getByText('卖出 · 平今')).toBeVisible()
+  await page.getByRole('button', { name: '更早成交' }).click()
+  await expect(page.getByText('买入 · 开仓')).toBeVisible()
+  await accounts.getByText('B_SECTOR').click()
+  await expect(page.getByText('卖出 · 平今')).toBeVisible()
+  await page.getByRole('link', { name: '绩效', exact: true }).click()
+  await page.reload()
+  await expect(page.getByText('未计入', { exact: true })).toBeVisible()
+  await expect(page.getByText('¥ 50.00', { exact: true })).toBeVisible()
+  await expect(page.getByText('¥ -463.00', { exact: true })).toBeVisible()
+  expect(reads.every(path => path.startsWith('/api/v1/simulations/htdy-paper/'))).toBe(true)
+  await page.getByRole('link', { name: 'SimNow', exact: true }).click()
+  await expect(page.getByText('尚未配置 SimNow 账户读回。')).toBeVisible()
+  await expect(accounts).toHaveCount(0)
+  await page.getByRole('link', { name: '本地 Paper' }).click()
+  await expect(page.getByText('尚无日结记录。')).toBeVisible()
+  await expect(page.getByText('尚未配置 SimNow 账户读回。')).toHaveCount(0)
+})
+
+test('HTDY Paper refuses unknown and mismatched accounts without falling back to SimNow', async ({ page }) => {
+  await page.route('**/api/v1/simulations/htdy-paper/B', route => route.fulfill({ json: {
+    source: 'HTDY_LOCAL_PAPER', account: 'A', run_id: 'other',
+  } }))
+  await page.goto('/simulations?source=htdy-paper&account=BAD')
+  await expect(page.getByRole('alert')).toContainText('未知')
+  await page.getByRole('link', { name: 'B', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('B 账本无法读取或核验')
+  await expect(page.getByText('当前空仓。')).toHaveCount(0)
+  await expect(page.getByText('SimNow 柜台 · VeighNa CTP')).toHaveCount(0)
 })

@@ -194,3 +194,38 @@ export const readNativeFillSample = (account: string, fill: string, signal: Abor
 
 export const readPortfolioCommit = (run: string, sequence: number, signal: AbortSignal) =>
   request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })
+
+export const paperGroups = ['A', 'B', 'B_SECTOR'] as const
+export type PaperGroup = typeof paperGroups[number]
+interface PaperReturn { equity: string; net: string; return_pct: string }
+export interface HtdyPaperAccount {
+  source: 'HTDY_LOCAL_PAPER'
+  account: PaperGroup
+  run_id: string
+  activated: string
+  trading_day: string | null
+  observed_at: string
+  last_command_at: string | null
+  capital: string
+  partial_day: boolean
+  valuation: 'INITIAL' | 'MINUTE' | 'SETTLEMENT' | 'LEDGER' | 'MISSING'
+  metrics: (PaperReturn & { floating: string; margin: string }) | null
+  positions: Array<{
+    contract: string; entered: string; signed_quantity: number; basis: string
+    mark: string | null; mark_at: string | null; floating: string | null
+  }>
+  fees: string
+  fill_count: number
+  closed: number
+  fills: Array<{
+    sequence: number; trading_day: string; contract: string; signed_quantity: number
+    effect: 'open' | 'close_today' | 'close'; price: string; fee: string; fill_at: string; known_at: string
+  }>
+  next_before: number | null
+  settlements: Array<PaperReturn & { day: string; qualified: boolean }>
+  frequencies: Record<string, string>
+}
+
+export function readHtdyPaper(account: PaperGroup, signal: AbortSignal, before?: number) {
+  return request.get<unknown, HtdyPaperAccount>('/simulations/htdy-paper/' + account, { signal, params: { before } })
+}

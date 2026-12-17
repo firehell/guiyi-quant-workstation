@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isArchivedStrategy } from './backtestDisplay'
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -109,7 +110,7 @@ onMounted(async () => {
   void refreshList()
   try {
     const result = await readTemplates(alive.signal)
-    templates.value = result.items
+    templates.value = result.items.filter(item => !isArchivedStrategy(item.config.strategy_id))
   } catch (reason) {
     if (!alive.signal.aborted) formError.value = diagnosticCode(reason) ?? '配置模板读取失败'
   } finally {

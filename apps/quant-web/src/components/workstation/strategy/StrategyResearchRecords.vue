@@ -46,7 +46,7 @@ watch(() => [props.strategy, props.view, runOffset.value, fixedOos.value] as con
   runs.value = []
   try {
     const result = await readRuns({
-      strategy_id: strategy, sample_type: holdout ? 'fixed_oos' : undefined, status: 'SUCCEEDED',
+      strategy_id: strategy, sample_type: holdout ? 'fixed_oos' : strategy === 'bd_luyao' ? 'historical' : undefined, status: 'SUCCEEDED',
       product: '', signal_frequency: '', start: '', end: '',
     }, offset, chunk, controller.signal)
     if (!controller.signal.aborted) { runs.value = result.items; runTotal.value = result.total }

@@ -57,7 +57,8 @@ def _source():
 
 
 def _fingerprint(source, design):
-    from app.backtest_center import luyao_strategy, luyao_intraday
+    from guiyi_quant import luyao_strategy
+    from app.backtest_center import luyao_intraday
     from . import luyao_pair_stats, luyao_blind_market
 
     extra = ()

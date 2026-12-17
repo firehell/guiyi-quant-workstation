@@ -496,14 +496,21 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
             signal_publications: tuple[tuple[dict, ...], ...] = (), source=None, checkpoint_out=None,
             sessions: dict | None = None):
     strategy = strategy_for(config["strategy_id"])
-    _require(config["formula_version"] == strategy.formula_version and config["profile_id"] == strategy.profile_id,
-             "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
+    from .native_strategy import FUSION, FUSION_PRODUCTS, FUSION_STUDIES
+    study = None
+    if config["strategy_id"] == FUSION and config["sample_type"] == "experiment":
+        _require(config["profile_id"] in FUSION_STUDIES, "BD_LUYAO_PROFILE_INVALID")
+        stage, direction = FUSION_STUDIES[config["profile_id"]]
+        study = dict(stage=stage, direction=direction)
+    _require(config["formula_version"] == strategy.formula_version
+             and (study or config["profile_id"] == strategy.profile_id), "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
+    fusion = config["strategy_id"] == FUSION
     mechanical = config["strategy_id"] == "luyao_mechanical"
     checkpointed = rollover.get("checkpoint_policy") == TIMELINE_VERSION
     run_config = NativeConfig.from_effective(config, logical=checkpointed)
     policy = product_policy(run_config.product)
     segments, inputs = rollover["segments"], rollover["legs"]
-    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= (1 if checkpointed or mechanical else 2)
+    _require(rollover["policy"] == policy and len(segments) == len(inputs) >= (1 if checkpointed or mechanical or fusion else 2)
              and (source is None or checkpointed),
              "ROLLOVER_INPUT_CONTRACT_MISMATCH")
     published = run_config.signal_frequency in PUBLISHED_FREQUENCIES
@@ -530,7 +537,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         packet = preflight(leg, bundle, sessions=leg_sessions)
         cost_days = execution_days(leg, packet)
         costs = DatedCosts.load(cost_profile, leg.contract, cost_days, signal_frequency=leg.signal_frequency,
-                                minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions)
+                                minimum_order_size=leg.minimum_order_size, verified_sessions=packet.sessions, fusion=fusion)
         _require(_input_identity(packet, costs, leg.signal_publications) == expected["input_sha256"]
                  and packet.dataset_revision == expected["data_revision"],
                  "BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -545,7 +552,7 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
     terms = {
         code: DatedCosts.load(cost_profile, code, sorted(days), signal_frequency=run_config.signal_frequency,
                               minimum_order_size=run_config.minimum_order_size,
-                              verified_sessions=tuple(sessions_by_contract[code]))
+                              verified_sessions=tuple(sessions_by_contract[code]), fusion=fusion)
         for code, days in days_by_contract.items()
     }
     snapshot = first.snapshot()
@@ -582,7 +589,23 @@ def execute(config, run_id, bundle: Path, rollover, rank1_proof, admit, *, cost_
         snapshot["order_reporting_policy"] = cffex_reporting.POLICY
     if checkpointed:
         snapshot["continuation_policy"] = TIMELINE_VERSION
-    if mechanical:
+    if fusion:
+        from .bd_luyao_native import select_run
+        _require(run_config.product in FUSION_PRODUCTS and run_config.signal_frequency == "30m"
+                 and not checkpointed and source is None and bool(sessions)
+                 and run_config.initial_capital == 1_000_000 and run_config.slippage_ticks in (1, 2)
+                 and run_config.commission_multiplier == 1 and not config["parameters"]
+                 and all(leg.slippage_ticks == run_config.slippage_ticks and leg.commission_multiplier == 1
+                         and leg.execution_delay_minutes == 0 for leg, _, _ in specs),
+                 "BD_LUYAO_NATIVE_SCOPE_MISMATCH")
+        _require(all(c.quantity_limits for c in terms.values()), "PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
+        snapshot.update(execution_policy_version="bd_luyao_signed_sleeves_v1", selection_sessions=sessions)
+        if run_config.product in ("rb", "ur"):
+            snapshot.update(execution_policy_version=terms[run_config.contract].order_policy,
+                            native_account_trading_days=snapshot["evaluation_trading_days"],
+                            order_terms_by_contract={c: profile.snapshot() for c, profile in terms.items()})
+        run_type = select_run(snapshot, study, run_config)
+    elif mechanical:
         from .luyao_native import LuyaoRun
         _require(run_config.product == "jm" and run_config.signal_frequency == "30m" and not checkpointed
                  and source is None, "LUYAO_NATIVE_SCOPE_MISMATCH")

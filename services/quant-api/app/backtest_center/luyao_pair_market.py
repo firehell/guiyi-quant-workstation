@@ -15,7 +15,7 @@ from app.market_data.domain import (
 )
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
 from app.backtest_center.luyao_intraday import FlowMinute, flow_replay
-from app.backtest_center.luyao_strategy import replay
+from guiyi_quant.luyao_strategy import replay
 
 from .codec import digest
 from .errors import BacktestError

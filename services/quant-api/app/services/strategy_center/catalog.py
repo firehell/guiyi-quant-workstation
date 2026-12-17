@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
-from app.backtest_center.luyao_mechanical import STRATEGY_ID as LUYAO_MECHANICAL
-from app.backtest_center.luyao_strategy import STRATEGY_ID as LUYAO_STRATEGY
+from guiyi_quant.bd_luyao import STRATEGY_ID as BD_LUYAO
 
-VERSION = "0.1.10"
+RETIRED_STRATEGIES = frozenset({"bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
+
+VERSION = "0.1.11"
 SUBING_V5 = "subing_v5"
 
 
@@ -36,12 +36,9 @@ CATALOG = MappingProxyType({
         Strategy(SUBING_V5, "subing", "苏冰 V5", "DOMAIN_STRATEGY", "subing_v5",
                  "15 分钟双向入场，30 / 60 分钟判断背景，仅空头加牛哇 60 分钟蓝色趋势过滤。每边 1 跳为主。",
                  lifecycle="RESEARCH"),
-        Strategy(BD_STRATEGY, "bd", "BD 双仓趋势", "DOMAIN_STRATEGY", "bd",
-                 "30 分钟 BDMA 突破与 BD 翻色加仓", lifecycle="RESEARCH"),
-        Strategy(LUYAO_STRATEGY, "luyao", "路遥形态策略", "DOMAIN_STRATEGY", "luyao",
-                 "以 30 分钟形态研究支撑、压力与入场空间", lifecycle="RESEARCH"),
-        Strategy(LUYAO_MECHANICAL, "luyao", "路遥机械策略", "DOMAIN_STRATEGY", "luyao_mechanical",
-                 "焦煤 30 分钟确认锚点与固定 1R 止损、2R 止盈", lifecycle="RESEARCH"),
+        Strategy(BD_LUYAO, "bd_luyao", "BD 路遥趋势策略", "DOMAIN_STRATEGY", BD_LUYAO,
+                 "30 分钟路遥锚线筛选 BD 入场，按结构止损定仓，核心仓跟踪趋势、机动仓分段止盈",
+                 lifecycle="RESEARCH"),
     )
 })
 DOMAINS = tuple(dict.fromkeys(strategy.domain for strategy in CATALOG.values()))

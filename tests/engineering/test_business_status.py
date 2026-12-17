@@ -82,8 +82,9 @@ def test_retained_success_and_business_gaps_are_independent_of_service_health():
     assert rows["historical_research"]["reason"] == "DATABASE_ERROR"
     assert rows["market"]["progress"]["live_coverage"] == "pending"
     assert rows["market"]["last_success"]["canonical_trading_day"] == "2026-11-20"
-    assert rows["alerts"]["progress"]["coverage"] == "warming_up"
-    assert rows["alerts"]["last_success"]["provider_accepted_at"] == stamp
+    # A retired producer is never an active business, even with a legacy payload.
+    assert set(rows) == {"historical_research", "market", "subing_paper", "simnow"}
+    assert rows["market"]["last_success"]["last_completed_bar_at"] == stamp
     assert rows["subing_paper"]["reason"] == "PORTFOLIO_INITIAL_PREFIX_INCOMPLETE"
     assert rows["subing_paper"]["last_success"] is None
     assert rows["simnow"]["progress"]["account_statuses"] == {"STALE": 1}
@@ -104,7 +105,8 @@ def test_missing_or_untrusted_sources_leave_the_affected_business_unknown():
             "/api/v1/simulations": {"status": "AVAILABLE", "accounts": [{"alias": "private", "status": "OBSERVING", "observed_at": "2026-11-20T06:30:00+00:00"}]},
         }
     )
-    for name in ("historical_research", "market", "alerts", "subing_paper"):
+    assert "alerts" not in rows
+    for name in ("historical_research", "market", "subing_paper"):
         assert rows[name]["status"] == "unknown"
         assert rows[name]["last_success"] is None
     assert rows["simnow"]["last_success"] == {

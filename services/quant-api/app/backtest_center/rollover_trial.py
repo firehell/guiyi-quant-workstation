@@ -90,8 +90,9 @@ def init_account(run, legs, terms, *, allow_expiry=False):
              and isinstance(env.data_source, BundleDataSource) and not env.rqdatac_init
              and env.config.mod.sys_simulation.matching_type is MATCHING_TYPE.NEXT_BAR_OPEN,
              "ROLLOVER_NATIVE_ENGINE_UNVERIFIED")
+    from .bd_luyao_terms import dated_account
     run.router = _Terms(env.data_source, terms,
-                        scope_trading_clock=run.config.signal_frequency in PUBLISHED_FREQUENCIES)
+                        scope_trading_clock=run.config.signal_frequency in PUBLISHED_FREQUENCIES or dated_account(run.config))
     env.set_data_source(run.router)
     env.data_proxy._data_source = run.router
     run.board = SubmissionPrice(env.price_board)

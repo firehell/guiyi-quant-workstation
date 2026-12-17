@@ -2,7 +2,7 @@
 
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 
-from app.backtest_center.luyao_strategy import CASH_RISK
+from guiyi_quant.luyao_strategy import CASH_RISK
 from app.market_data.domain import (
     BarFrequency,
     ContractTradingDayQuery,

@@ -1,7 +1,7 @@
 import request from './request'
 import type { ClassicPatternEvent } from '@/utils/classicPatterns'
 
-export type StrategyDomain = 'newow' | 'htdy' | 'subing' | 'bd' | 'luyao'
+export type StrategyDomain = 'newow' | 'htdy' | 'subing' | 'bd_luyao'
 
 export interface StrategyDefinition {
   strategy_id: string
@@ -87,7 +87,37 @@ export interface SubingV5Item {
   stress?: SubingV5Account
 }
 
+export interface FusionStudy {
+  study: 'bd_luyao_v1'
+  start: string
+  end: string
+  items: Array<{
+    product: string
+    stage: 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+    direction: 'BOTH' | 'LONG' | 'SHORT'
+    slippage_ticks: number
+    status: 'COMPLETE' | 'BLOCKED'
+    reason?: string
+    contract?: string
+    trading_day?: string
+    linked?: boolean
+    run_id?: string
+    net_pnl?: string
+    return_pct?: string
+    max_drawdown_pct?: string
+    win_rate_pct?: string | null
+    trade_count?: number
+    fees?: string
+    core_net?: string
+    tactical_net?: string
+  }>
+}
+
+export const readArchivedLuyao = (signal: AbortSignal) =>
+  request.get<unknown, StrategyProjection>('/strategies/bd_luyao/archive/luyao', { signal })
+
 export interface StrategyProjection {
+  study?: FusionStudy | null
   items?: SubingV5Item[]
   blind_archive?: LuyaoBlindArchive
   source: string

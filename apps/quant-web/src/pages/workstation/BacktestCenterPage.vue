@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { previewOnly } from '@/components/backtest/backtestDisplay'
 import BacktestWorkbench from '@/components/backtest/BacktestWorkbench.vue'
@@ -15,6 +15,7 @@ import LuyaoPairedReplay from '@/components/backtest/LuyaoPairedReplay.vue'
 import LuyaoBlindReplay from '@/components/backtest/LuyaoBlindReplay.vue'
 import './backtestCenter.css'
 
+const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 const route = useRoute()
 const router = useRouter()
 const archivedRun = computed(() => typeof route.query.archive_run === 'string' && /^[0-9a-f]{64}$/.test(route.query.archive_run) ? route.query.archive_run : '')
@@ -24,11 +25,11 @@ const archivedProduct = ref(typeof route.query.product === 'string' && /^[a-z]{1
 const archivedStrategy = ref(route.query.strategy === 'oscillation' || route.query.strategy === 'dual_fusion' ? route.query.strategy : 'trend')
 const archivedFrequency = ref(backtestFrequencies.find(frequency => frequency === route.query.frequency) ?? '5m')
 const views = [
-  ['workbench', '工作台'], ['new', '新建回测'], ['experiments', '实验与验证'],
+  ['workbench', '工作台'], ['new', '新建回测'], ['experiments', '实验与验证'], ['htdy-portfolios', '火天大有组合'],
 ] as const
-const pages = ['workbench', 'new', 'config', 'experiments', 'validation', 'rollover', 'luyao-blind', 'luyao-pair', 'archive'] as const
+const pages = ['workbench', 'htdy-portfolios', 'new', 'config', 'experiments', 'validation', 'rollover', 'luyao-blind', 'luyao-pair', 'archive'] as const
 const view = computed(() => pages.find(key => key === route.query.view) ?? 'workbench')
-const secondary = { workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', rollover: 'experiments', 'luyao-blind': 'experiments', 'luyao-pair': 'experiments', archive: 'workbench' } as const
+const secondary = { 'htdy-portfolios': 'htdy-portfolios', workbench: 'workbench', new: 'new', config: 'new', experiments: 'experiments', validation: 'experiments', rollover: 'experiments', 'luyao-blind': 'experiments', 'luyao-pair': 'experiments', archive: 'workbench' } as const
 const selected = computed(() => secondary[view.value])
 const advancedValidation = computed(() => route.query.mode === 'advanced' || !!route.query.experiment)
 const runExperiment = computed(() => view.value === 'validation' ? !advancedValidation.value : !!route.query.source_run)
@@ -50,6 +51,7 @@ const runExperiment = computed(() => view.value === 'validation' ? !advancedVali
       <p v-if="previewOnly" class="bt-note">开发预览只读，可查看资格、回放和历史记录。提交核验、保存和执行操作未开放。</p>
       <BacktestRunDetails v-if="runId" :key="runId" :run-id="runId" />
       <BacktestWorkbench v-else-if="view === 'workbench'" />
+      <HtdyPortfolios v-else-if="view === 'htdy-portfolios'" />
       <BacktestSelectionForm v-else-if="view === 'new'" />
       <BacktestConfiguration v-else-if="view === 'config'" />
       <section v-else-if="view === 'archive'" class="bt-panel" aria-label="P3/P4 历史实验">

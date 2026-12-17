@@ -20,7 +20,7 @@ const routes: RouteRecordRaw[] = [
         name: 'simulations',
         beforeEnter: to => {
           if (to.query.source === 'paper') return { name: 'subing-decision', query: { mode: 'history' }, replace: true }
-          if (to.query.source !== undefined) return { name: 'simulations', query: { ...to.query, source: undefined }, hash: to.hash, replace: true }
+          if (to.query.source !== undefined && to.query.source !== 'htdy-paper') return { name: 'simulations', query: { ...to.query, source: undefined }, hash: to.hash, replace: true }
         },
         component: () => import('@/pages/workstation/SimulationCenterPage.vue'),
         meta: { title: '模拟交易' },

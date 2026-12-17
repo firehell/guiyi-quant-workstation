@@ -130,7 +130,7 @@ def settlement_day(publication: dict, day: str) -> dict:
         leg_bars = {}
         day_contracts = _verify_rollover_settlement(
             report, settlement, fills, contracts, curve[index - 1]["trading_day"] if index else None, equity - previous,
-            snapshot.get("contract_multiplier", 10), signed=config.get("strategy_id") == "luyao_mechanical",
+            snapshot.get("contract_multiplier", 10), signed=config.get("strategy_id") in ("luyao_mechanical", "bd_luyao"),
             minimum_size=snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY,
             reporting_fees=reporting_fees,
         ) if rollover else [contract]

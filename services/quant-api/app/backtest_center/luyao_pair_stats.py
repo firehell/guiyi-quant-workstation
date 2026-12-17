@@ -2,7 +2,7 @@
 
 from decimal import Decimal as D
 
-from app.backtest_center.luyao_strategy import MIN_OPEN_INTEREST
+from guiyi_quant.luyao_strategy import MIN_OPEN_INTEREST
 
 from .luyao_blind_market import _levels
 from .luyao_near_obstacle import local_obstacle

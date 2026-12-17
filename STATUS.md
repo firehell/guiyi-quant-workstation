@@ -1,3 +1,16 @@
+## 2026-12-16 22:10｜苏冰 V5 独立研究策略
+
+- [工作站 v2.0.92](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.92) 已发布，[PR #803](https://github.com/firehell/guiyi-quant-workstation/pull/803) 合入 main。工作站、策略中心 v0.1.10、回测中心 v0.1.22 的注释标签均指向 `0c459e1343`，合并后源码树一致。已读回八中心清单及全部 11 个组件标签。
+- 正式 API 和 Web 已从第 170 代切换至第 171 代，其他六项服务维持原绑定。八项服务身份均匹配。v2.0.91 工作树按无引用计划清理，清理后再次核对服务及 HTTP 状态正常。
+- 正式策略中心仅保留苏冰 V5 研究条目。20 个品种与多晶硅按窗口分列，默认展示每边 1 跳，展开可查 2 跳压力测试。正式页面和 API 已核对 42 个历史账户及 22 项未完成原因。通用新建未开放，原共享组合账本及 SimNow 未切换。
+
+## 2026-12-16 20:46｜跨交易日休市交接
+
+- [工作站 v2.0.90](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.90) 已发布，[PR #801](https://github.com/firehell/guiyi-quant-workstation/pull/801) 已合入 main。应用、Market Foundation v0.2.29 和系统运维中心 v0.3.20 的注释标签对应提交 `6e61ec1a35`。交接入口见[正式分钟版本交接](https://github.com/firehell/guiyi-quant-workstation/blob/v2.0.90/deploy/README.md#正式分钟版本交接)。
+- 20:41 在 12 月 16 日归档完成、12 月 17 日首场开始前交接至第 169 代。八项服务身份匹配，五个常驻进程正常，三个定时任务已核对日历。API 版本为 2.0.90，Web 返回 200，运行健康为 ok。牛哇指标归档已复核原凭证，43 个品种 × 6 个周期全部可读。
+- 43 个品种的目标日主力映射和时段齐备。Feed、Live 读回上一日已清理状态，Redis 实例、源流和完成流、消费游标、合约预热进度与交接前一致。夜盘 30 个品种的 210 项历史预热中，137 项就绪，73 项仍等待既有尝试解决。21:00 后的自然行情另验。
+- 两份旧端口候选启动配置已移出启动目录，核实无引用后移除工作站 v2.0.88、行情 v0.2.27 及本次已合并任务树。保留原标签、盘后历史和运行记录。共享 SimNow 仍使用 v2.0.87，账户未切换。
+
 ## 2026-12-16 18:49｜正式端口与牛哇指标归档交接
 
 - [v2.0.88](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.88) 已发布。API、Web 第 167 代和牛哇指标归档第 168 代已切换。八项部署身份一致。行情五项继续绑定 Market Foundation v0.2.27，共享 SimNow 仍持有原发布树。

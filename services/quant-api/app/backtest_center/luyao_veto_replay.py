@@ -20,8 +20,8 @@ if __name__ == "__main__" and not __package__:
     __package__ = "app.backtest_center"
 
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
-from app.backtest_center.luyao_mechanical import FORMULA_VERSION, PROFILE_ID, STRATEGY_ID, _nearest, observations
-from app.backtest_center.luyao_strategy import CASH_RISK, MARGIN_BUDGET
+from guiyi_quant.luyao_mechanical import FORMULA_VERSION, PROFILE_ID, STRATEGY_ID, _nearest, observations
+from guiyi_quant.luyao_strategy import CASH_RISK, MARGIN_BUDGET
 
 from .codec import digest
 from .errors import BacktestError

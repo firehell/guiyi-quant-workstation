@@ -5,15 +5,14 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from guiyi_quant import bd_strategy
-from app.backtest_center import luyao_mechanical
+from guiyi_quant import luyao_mechanical
 from guiyi_quant.newow.profile import NEWOW_TREND_D1_PAGE_V2
 
-from app.services.strategy_center.catalog import CATALOG, SUBING_V5
+from app.services.strategy_center.catalog import CATALOG, RETIRED_STRATEGIES, SUBING_V5
 
-from .bd_inputs import BD_COST_WINDOWS
 from .errors import BacktestError as BacktestError
 from .native_products import GUIDED_PRODUCTS, GUIDED_SIGNAL_PERIODS, PRODUCT_LABELS, index_combination_admitted, require_backtest_product, supported_history_window
-from .native_strategy import strategy_for
+from .native_strategy import FUSION, FUSION_PRODUCTS, FUSION_STUDIES, strategy_for
 from .plus_costs import uses_minimum_size
 
 TREND = NEWOW_TREND_D1_PAGE_V2
@@ -52,7 +51,7 @@ class RunConfig(BaseModel):
 
     @model_validator(mode="after")
     def resolve(self, info: ValidationInfo):
-        if self.strategy_id not in CATALOG:
+        if self.strategy_id not in CATALOG and self.strategy_id not in RETIRED_STRATEGIES:
             raise ValueError("STRATEGY_NOT_FOUND")
         product, contract = self.product.lower(), self.contract.upper()
         if contract.rstrip("0123456789").lower() != product:
@@ -77,7 +76,7 @@ class RunConfig(BaseModel):
             if delay:
                 parameters[DELAY_PARAMETER] = Decimal(int(delay))
             object.__setattr__(self, "parameters", parameters)
-        if self.strategy_id.startswith("newow_") or self.strategy_id == luyao_mechanical.STRATEGY_ID:
+        if self.strategy_id.startswith("newow_") or self.strategy_id in (FUSION, luyao_mechanical.STRATEGY_ID):
             strategy = strategy_for(self.strategy_id)
             object.__setattr__(self, "formula_version", self.formula_version or strategy.formula_version)
             object.__setattr__(self, "profile_id", self.profile_id or strategy.profile_id)
@@ -168,16 +167,15 @@ class TemplateRequest(BaseModel):
 REASONS = {
     "htdy_60m": "HTDY_LOOKBACK_REPAINTS",
     SUBING_V5: "SUBING_V5_RESEARCH_ONLY",
-    "luyao_price_action": "LUYAO_BLIND_REPLAY_ONLY",
 }
 
 
 def guided_choices() -> list[dict]:
-    strategies = (strategy_for(key) for key in CATALOG if key.startswith("newow_") or key == luyao_mechanical.STRATEGY_ID)
+    strategies = (strategy_for(key) for key in CATALOG if key.startswith("newow_") or key == FUSION)
     return [{"product": product, "product_label": PRODUCT_LABELS[product], "strategy_id": strategy.strategy_id,
              "strategy_label": CATALOG[strategy.strategy_id].name,
              "frequencies": [period for period in GUIDED_SIGNAL_PERIODS if strategy.selects(period) and index_combination_admitted(product, strategy.strategy_id, period)]}
-            for strategy in strategies for product in (("jm",) if strategy.strategy_id == luyao_mechanical.STRATEGY_ID else GUIDED_PRODUCTS)
+            for strategy in strategies for product in (FUSION_PRODUCTS if strategy.strategy_id == FUSION else GUIDED_PRODUCTS)
             if any(index_combination_admitted(product, strategy.strategy_id, period) for period in GUIDED_SIGNAL_PERIODS)]
 
 
@@ -185,31 +183,14 @@ def eligibility() -> list[dict]:
     items = []
     for strategy in CATALOG.values():
         key = strategy.strategy_id
-        if key == bd_strategy.STRATEGY_ID:
-            for product in ("rb", "i", "ur"):
-                windows = {contract: [start.isoformat(), end.isoformat()]
-                           for contract, (start, end) in BD_COST_WINDOWS.items() if contract[:-4].lower() == product}
-                items.append({
-                    "strategy_id": key, "label": strategy.name, "status": "TRIAL" if windows else "UNAVAILABLE",
-                    "reason": ("BD_NATIVE_COVERAGE_REQUIRED" if windows
-                               else "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"),
-                    "daily_bundle_update": False, "cost_windows": windows, "formula_version": bd_strategy.FORMULA_VERSION,
-                    "profile_id": bd_strategy.PROFILE_ID, "research_profile_id": bd_strategy.PROFILE_ID,
-                    "product": product, "signal_frequency": "30m", "execution_frequency": "1m",
-                    "dependencies": strategy.dependencies, "research_parameters": {}, "links": {},
-                })
-            continue
         links = {}
         if key == SUBING_V5:
             links = {"查看苏冰 V5 历史研究": f"/strategies/{key}?tab=detail&section=performance"}
-        elif key == "luyao_price_action":
-            links = {"进入路遥盲标回放": "/backtests?view=luyao-blind", "触发与收盘配对盲评": "/backtests?view=luyao-pair"}
         elif key == "htdy_60m":
             links = {"查看焦煤 60m 历史观察": "/market/chart?view=htdy&symbol=jm&frequency=60m&series_kind=actual_dominant"}
         trend = key == "newow_trend"
-        mechanical = key == luyao_mechanical.STRATEGY_ID
-        native = strategy_for(key) if key.startswith("newow_") or mechanical else None
-        product = "jm" if mechanical else "fu"
+        native = strategy_for(key) if key.startswith("newow_") or key == FUSION else None
+        product = "rb" if key == FUSION else "fu"
         period = next((p for p in GUIDED_SIGNAL_PERIODS if native and native.selects(p)), None)
         items.append({
             "strategy_id": key, "label": strategy.name,
@@ -232,25 +213,20 @@ def admission_code(config: RunConfig) -> str | None:
         require_backtest_product(config.product)
     except BacktestError as exc:
         return exc.code
+    if config.strategy_id in RETIRED_STRATEGIES:
+        return "STRATEGY_ARCHIVED"
     if config.strategy_id in REASONS:
         return REASONS[config.strategy_id]
     if config.contract_selection == "dominant":
         return "POINT_IN_TIME_RANK1_EVIDENCE_MISSING"
-    if config.strategy_id == bd_strategy.STRATEGY_ID:
-        if config.formula_version != bd_strategy.FORMULA_VERSION or config.profile_id != bd_strategy.PROFILE_ID:
-            return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
-        if config.product not in ("rb", "i", "ur") or config.signal_frequency != "30m":
-            return "STRATEGY_COMBINATION_UNVERIFIED"
-        if config.parameters:
-            return "STRATEGY_PARAMETERS_UNSUPPORTED"
-        if config.contract not in BD_COST_WINDOWS:
-            return "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
-        return None
-    if config.strategy_id == luyao_mechanical.STRATEGY_ID:
-        if config.product != "jm" or config.slippage_ticks != 1 or config.commission_multiplier != 1 or config.parameters:
-            return "STRATEGY_COMBINATION_UNVERIFIED"
+    if config.strategy_id == FUSION and (
+        config.product not in FUSION_PRODUCTS or config.slippage_ticks not in (1, 2)
+        or config.commission_multiplier != 1 or config.parameters or config.initial_capital != 1_000_000
+    ):
+        return "STRATEGY_COMBINATION_UNVERIFIED"
     strategy = strategy_for(config.strategy_id)
-    if config.formula_version != strategy.formula_version or config.profile_id != strategy.profile_id:
+    study = config.strategy_id == FUSION and config.sample_type == "experiment" and config.profile_id in FUSION_STUDIES
+    if config.formula_version != strategy.formula_version or (not study and config.profile_id != strategy.profile_id):
         return "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"
     if (config.product not in GUIDED_PRODUCTS or config.signal_frequency not in GUIDED_SIGNAL_PERIODS
             or not strategy.selects(config.signal_frequency)

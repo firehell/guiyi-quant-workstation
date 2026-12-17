@@ -25,7 +25,7 @@ from app.market_data.market_data_service import MarketDataError
 from guiyi_quant.compute import BarSeries, CompletedBar, SeriesIdentity
 from guiyi_quant.compute.patterns import DEFAULT_PIVOT_WINDOW
 from guiyi_quant.compute.price_action import strict_pivot
-from app.backtest_center.luyao_strategy import (
+from guiyi_quant.luyao_strategy import (
     CASH_RISK,
     MARGIN_BUDGET,
     opposing_pivot_space,
