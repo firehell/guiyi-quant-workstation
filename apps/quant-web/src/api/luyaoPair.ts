@@ -45,8 +45,3 @@ const base = '/backtests/luyao-pair'
 const link = (id: string) => base + '/' + encodeURIComponent(id)
 export const listPairs = (signal?: AbortSignal) => request.get<unknown,{items: PairSummary[]; total: number}>(base, {signal})
 export const readPair = (id: string, signal?: AbortSignal) => request.get<unknown,PairStudy>(link(id), {signal})
-export const createPair = (design?: 'anchor_pressure') =>
-  request.post<unknown,PairStudy>(base, undefined, {params: design ? {design} : undefined, timeout: 600_000})
-export const openClose = (id: string) => request.post<unknown,PairStudy>(link(id) + '/close', undefined, {timeout: 180_000})
-export const lockPair = (id: string, stage: Stage, r: Reviewer, prefix_digest: string, labels: PairLabel[]) =>
-  request.post<unknown,PairStudy>(link(id) + '/labels/' + stage + '/' + r, {prefix_digest,labels}, {timeout: 180_000})

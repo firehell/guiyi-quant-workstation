@@ -1,17 +1,51 @@
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from typing import Annotated, Literal
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import pytest
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
 
+from app.api.backtest_center import Writes
+from app.api.backtest_luyao_blind import StudyId, _call
 from app.api.backtest_luyao_pair import router
 from app.backtest_center import luyao_pair as pair
-from app.backtest_center.luyao_blind import _check_unseen
 from app.backtest_center.errors import BacktestError
+from app.backtest_center.luyao_blind import Reviewer, _check_unseen
+from app.backtest_center.luyao_pair import PairSheet, Stage, create, lock, open_close
 from app.backtest_center.store import RunStore
 
 BASE = "/api/v1/backtests/luyao-pair"
+
+
+# Exercise the archived study lifecycle on an isolated test store only.
+writes = APIRouter(prefix=router.prefix)
+
+
+def _test_store(request: Request):
+    if getattr(request.app.state, "develop_readonly", False):
+        raise HTTPException(405)
+    return request.app.state.backtest_store
+
+
+Store = Annotated[RunStore, Depends(_test_store)]
+
+
+@writes.post("", status_code=201, dependencies=Writes)
+def sample(store: Store, design: Literal["paired", "anchor_pressure"] = "paired"):
+    return _call(create, store, design)
+
+
+@writes.post("/{study_id}/close", dependencies=Writes)
+def resume_close(study_id: StudyId, store: Store):
+    return _call(open_close, store, study_id)
+
+
+@writes.post("/{study_id}/labels/{stage}/{reviewer}", dependencies=Writes)
+def submit(
+    study_id: StudyId, stage: Stage, reviewer: Reviewer, body: PairSheet, store: Store
+):
+    return _call(lock, store, study_id, stage, reviewer, body)
 
 
 @pytest.fixture
@@ -66,6 +100,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(pair, "_source", lambda: source)
     app = FastAPI()
     app.include_router(router)
+    app.include_router(writes)
     app.state.backtest_store = store
     return TestClient(app), store, calls, source, w
 
@@ -233,8 +268,7 @@ def test_anchor_design_is_opt_in_and_idempotent(env):
 
 @pytest.mark.parametrize("design", ["paired", "anchor_pressure"])
 def test_new_pair_enrollment_skips_old_design_and_old_study_still_reveals(env, monkeypatch, design):
-    from app.backtest_center import luyao_blind
-    from app.backtest_center import luyao_pair_market
+    from app.backtest_center import luyao_blind, luyao_pair_market
 
     client, _, _, source, window = env
     source.DESIGN = luyao_pair_market.DESIGN

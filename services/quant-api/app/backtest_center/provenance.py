@@ -24,7 +24,9 @@ def code_digest(strategy_id: str = "newow_trend") -> str:
     names = _EXECUTION_FILES
     if strategy_id == "bd_dual_tranche":
         names += ("bd_account.py", "bd_inputs.py", "bd_native.py")
-    if strategy_id == "luyao_mechanical":
+    if strategy_id == "bd_luyao":
+        names += ("bd_luyao_native.py",)
+    if strategy_id in ("luyao_mechanical", "bd_luyao"):
         names += ("luyao_native.py", "bd_account.py", "bd_native.py")
     files = {
         **{f"adapter/{name}": adapter / name for name in names},

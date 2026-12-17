@@ -2,7 +2,7 @@
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { diagnosticCode, readEligibility, readTemplates, saveTemplate, submitRun, type Eligibility, type RunConfig, type Template } from '@/api/backtestCenter'
-import { previewOnly, diagnosticLabel, safeLocalLink, statusLabel } from './backtestDisplay'
+import { isArchivedStrategy, previewOnly, diagnosticLabel, safeLocalLink, statusLabel } from './backtestDisplay'
 import { pendingRunRequest } from './backtestSubmission'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
@@ -33,9 +33,11 @@ const versionMismatch = computed(() => Boolean(
   selected.value?.formula_version && fields.formula_version && selected.value.formula_version !== fields.formula_version
   || selected.value?.profile_id && fields.profile_id && selected.value.profile_id !== fields.profile_id,
 ))
-const permitted = computed(() => !isRetiredProduct(fields.product) && !versionMismatch.value && selected.value !== undefined && ['TRIAL', 'QUALIFIED', 'READY', 'ELIGIBLE', 'AVAILABLE'].includes(selected.value.status))
+const archiveOnly = computed(() => isArchivedStrategy(fields.strategy_id)
+  || isArchivedStrategy(templates.value.find(row => row.template_id === activeTemplate.value)?.config.strategy_id))
+const permitted = computed(() => !archiveOnly.value && fields.strategy_id !== 'bd_luyao' && !isRetiredProduct(fields.product) && !versionMismatch.value && selected.value !== undefined && ['TRIAL', 'QUALIFIED', 'READY', 'ELIGIBLE', 'AVAILABLE'].includes(selected.value.status))
 const linkLabels: Record<string, string> = { history: '独立历史回放', paper: '共享 Paper' }
-const strategyOptions = computed(() => [...new Map(items.value.map(item => [item.strategy_id, item.label]))])
+const strategyOptions = computed(() => [...new Map(items.value.filter(item => item.strategy_id !== 'bd_luyao').map(item => [item.strategy_id, item.label]))])
 
 function selectStrategy(id: string) {
   const option = items.value.find(item => item.strategy_id === id)
@@ -62,6 +64,8 @@ onMounted(async () => {
   const eligibility = readEligibility(controller.signal).then((value) => {
     if (controller.signal.aborted) return
     items.value = value.items.filter(item => !item.product || !isRetiredProduct(item.product))
+    if (activeTemplate.value) return
+    if (isArchivedStrategy(fields.strategy_id)) return
     if (!items.value.some(item => item.strategy_id === fields.strategy_id)) fields.strategy_id = items.value[0]?.strategy_id ?? fields.strategy_id
     selectStrategy(fields.strategy_id)
     if (items.value.some(item => item.strategy_id === route.query.strategy)) applyRouteChoice()
@@ -123,7 +127,7 @@ function effectiveConfiguration(): RunConfig | undefined {
 }
 
 async function save() {
-  if (previewOnly) return
+  if (previewOnly || archiveOnly.value || fields.strategy_id === 'bd_luyao') return
   const config = effectiveConfiguration()
   if (!config || !templateName.value.trim()) {
     if (config) error.value = '请填写模板名称。'
@@ -176,8 +180,13 @@ async function submit() {
         </label>
         <p v-if="templateError" class="bt-alert">{{ diagnosticLabel(templateError) }}</p>
       </div>
-      <form class="bt-form" @submit.prevent="submit">
-        <label>策略 <select :value="fields.strategy_id" :disabled="loading" @change="selectStrategy(($event.target as HTMLSelectElement).value)">
+      <p v-if="archiveOnly" class="bt-note">{{ diagnosticLabel('STRATEGY_ARCHIVED') }}</p>
+      <p v-if="fields.strategy_id === 'bd_luyao'" class="bt-note">
+        <RouterLink :to="{ name: 'backtests', query: { view: 'new', strategy: 'bd_luyao', product: 'rb', frequency: '30m' } }">按品种和日期新建融合策略回测</RouterLink>
+      </p>
+      <form v-else class="bt-form" @submit.prevent="submit">
+        <label>策略 <select :value="fields.strategy_id" :disabled="loading || archiveOnly" @change="selectStrategy(($event.target as HTMLSelectElement).value)">
+          <option v-if="archiveOnly" :value="fields.strategy_id" disabled>{{ fields.strategy_id }} · 只读归档</option>
           <option v-for="[id, label] in strategyOptions" :key="id" :value="id">{{ label }}</option>
         </select></label>
         <label>物理合约 <input v-model="fields.contract" maxlength="12" :placeholder="fields.product.toUpperCase() + '2605'" required /></label>
@@ -198,14 +207,14 @@ async function submit() {
         </label>
         <p id="execution-delay-note" class="bt-form-wide bt-note">从同一 Session 内严格晚于信号可用时点的首个 1m 开盘起再延迟指定分钟。公式与信号保持固定。</p>
         <div class="bt-form-wide">
-          <p v-if="!loading && !permitted && !versionMismatch" class="bt-note">{{ selected?.reason ? diagnosticLabel(selected.reason) : '所选策略、品种及周期组合未核验。' }}</p>
+          <p v-if="!archiveOnly && !loading && !permitted && !versionMismatch" class="bt-note">{{ selected?.reason ? diagnosticLabel(selected.reason) : '所选策略、品种及周期组合未核验。' }}</p>
           <p v-if="versionMismatch" class="bt-note">所选目录版本尚无回测资格。 <button class="bt-button" type="button" @click="selectStrategy(fields.strategy_id)">改用当前试验版本</button></p>
           <p v-if="error" class="bt-alert" role="alert">{{ diagnosticLabel(error) }}</p>
           <p v-if="message" class="bt-note" role="status">{{ message }}</p>
           <div class="bt-actions">
             <button class="bt-button bt-primary" type="submit" :disabled="previewOnly || submitting || !permitted">{{ submitting ? '正在提交' : '提交回测' }}</button>
             <label>模板名称 <input v-model="templateName" maxlength="80" /></label>
-            <button class="bt-button" type="button" :disabled="previewOnly || saving" @click="save">{{ activeTemplate ? '更新模板' : '保存模板' }}</button>
+            <button class="bt-button" type="button" :disabled="previewOnly || archiveOnly || fields.strategy_id === 'bd_luyao' || saving" @click="save">{{ activeTemplate ? '更新模板' : '保存模板' }}</button>
           </div>
         </div>
       </form>
@@ -222,7 +231,7 @@ async function submit() {
             <td>
               <span class="bt-status" :data-status="item.status">{{ statusLabel(item.status) }}</span>
               <p>{{ diagnosticLabel(item.reason) }}</p>
-              <RouterLink v-if="item.strategy_id.startsWith('newow_') || item.strategy_id === 'luyao_mechanical'"
+              <RouterLink v-if="item.strategy_id.startsWith('newow_') || item.strategy_id === 'bd_luyao'"
                 :to="{ name: 'backtests', query: { view: 'new', strategy: item.strategy_id, product: item.product, frequency: item.signal_frequency } }">选择品种与日期</RouterLink>
               <template v-for="(link, label) in item.links" :key="label">
                 <RouterLink v-if="safeLocalLink(link)" :to="link">{{ linkLabels[label] ?? label }}</RouterLink>

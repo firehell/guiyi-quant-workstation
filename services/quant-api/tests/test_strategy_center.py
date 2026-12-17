@@ -30,9 +30,9 @@ def test_active_directory_uses_existing_public_entrypoints(client):
     assert result["version"] == "0.1.10"
     assert [row["strategy_id"] for row in result["items"]] == [
         "newow_trend", "newow_oscillation", "newow_main_rise", "newow_dual_fusion",
-        "htdy_60m", "subing_v5", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical",
+        "htdy_60m", "subing_v5", "bd_luyao",
     ]
-    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 5 + ["RESEARCH"] * 4
+    assert [row["lifecycle"] for row in result["items"]] == ["ACTIVE"] * 5 + ["RESEARCH"] * 2
     assert result["items"][3]["kind"] == "COMPOSITE"
     assert result["items"][3]["dependencies"] == ["newow_trend", "newow_oscillation"]
     assert client.get(f"{PREFIX}/not-active").status_code == 404
@@ -44,39 +44,29 @@ def test_active_directory_uses_existing_public_entrypoints(client):
         "retrospective_repainting_observation", "offline_simnow_validation",
     }
     assert len({ref["value"] for ref in original["references"]}) == 2
-    mechanical = client.get(f"{PREFIX}/luyao_mechanical").json()
-    assert mechanical["strategy"]["lifecycle"] == "RESEARCH"
-    assert mechanical["capability"] == {"30m": ["jm"]}
-    assert mechanical["allowed_uses"] == ["historical_research"]
-    refs = {item["kind"]: item["value"] for item in mechanical["references"]}
-    assert refs["formula"] == "luyao_confirmed_anchor_fixed_rr_v1"
-    assert refs["profile"] == "luyao_anchor_pivot_fixed_1r_2r_v1"
-    evidence = client.get(f"{PREFIX}/luyao_mechanical/evidence").json()
-    assert evidence["status"] == "NOT_PUBLISHED" and "blind_archive" not in evidence
-    assert client.get(f"{PREFIX}/luyao_mechanical/runtime").json()["status"] == "RESEARCH_ONLY"
-    bd = client.get(f"{PREFIX}/bd_dual_tranche").json()
-    assert bd["strategy"]["lifecycle"] == "RESEARCH"
-    assert bd["capability"] == {"30m": ["rb", "i", "ur"]}
-    assert client.get(f"{PREFIX}/bd_dual_tranche/runtime").json()["status"] == "RESEARCH_ONLY"
-    assert client.get(f"{PREFIX}/bd_dual_tranche/evidence").json()["status"] == "NOT_PUBLISHED"
+    from guiyi_quant import bd_luyao
     from guiyi_quant.luyao_intraday import FLOW_PROFILE_ID
-    from guiyi_quant.luyao_strategy import (
-        FORMULA_VERSION, LECTURE_PROFILE_ID, PATTERN_VERSION, PIVOT_SPACE_CANDIDATE, PROFILE_ID, RISK_VERSION, STRATEGY_ID,
-    )
+    from guiyi_quant.luyao_strategy import FORMULA_VERSION, PATTERN_VERSION, PROFILE_ID
 
-    url = f"{PREFIX}/{STRATEGY_ID}"
-    luyao = client.get(url).json()
-    assert luyao["strategy"]["lifecycle"] == "RESEARCH"
-    assert luyao["capability"] == {"30m": None}
-    assert luyao["allowed_uses"] == ["historical_research"]
-    assert {ref["kind"]: ref["value"] for ref in luyao["references"]} == {
-        "formula": FORMULA_VERSION, "profile": PROFILE_ID, "pattern_engine": PATTERN_VERSION,
-        "risk_policy": RISK_VERSION, "lecture_profile": LECTURE_PROFILE_ID, "flow_profile": FLOW_PROFILE_ID,
-        "research_candidate": PIVOT_SPACE_CANDIDATE,
+    for retired in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical"):
+        for suffix in ("", "/runtime", "/bindings", "/evidence"):
+            assert client.get(f"{PREFIX}/{retired}{suffix}").status_code == 404
+    url = f"{PREFIX}/bd_luyao"
+    fused = client.get(url).json()
+    assert fused["strategy"]["lifecycle"] == "RESEARCH"
+    assert fused["strategy"]["name"] == "BD 路遥趋势策略"
+    assert fused["capability"] == {"30m": ["rb", "ur", "i", "jm"]}
+    assert fused["allowed_uses"] == ["historical_research"]
+    assert {ref["kind"]: ref["value"] for ref in fused["references"]} == {
+        "formula": "bd_luyao_trend_30m_v1", "profile": "bd_luyao_v1", "pattern_engine": PATTERN_VERSION,
+        "risk_policy": bd_luyao.RISK_VERSION, "position_policy": bd_luyao.POSITION_VERSION,
+        "decision_policy": "bd_luyao_dual_risk_v1",
     }
     for path in ("runtime", "bindings"):
         assert client.get(f"{url}/{path}").json()["status"] == "RESEARCH_ONLY"
-    sample = client.get(f"{url}/evidence").json()
+    evidence = client.get(f"{url}/evidence").json()
+    assert evidence["run_id"] is None and "samples" not in evidence
+    sample = client.get(f"{url}/archive/luyao").json()
     assert sample["status"] == "RESEARCH_SAMPLE" and "run_id" not in sample
     assert sample["formula_version"] == FORMULA_VERSION
     assert sample["profile_id"] == PROFILE_ID and sample["pattern_version"] == PATTERN_VERSION
@@ -199,7 +189,7 @@ def test_runtime_fanout_times_out_one_owner_and_prioritizes_the_directory(client
         first = executor.submit(client.get, f"{PREFIX}/runtime")
         try:
             assert entered.wait(timeout=2)
-            assert len(client.get(PREFIX).json()["items"]) == 9
+            assert len(client.get(PREFIX).json()["items"]) == 7
             assert "60m" in client.get(f"{PREFIX}/newow_trend").json()["capability"]
             evidence = client.get(f"{PREFIX}/newow_trend/evidence?product=jm&frequency=1d").json()
             assert evidence["status"] == "HISTORICAL_RESULT"
@@ -352,7 +342,7 @@ def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
     from app.develop_preview import create_strategy_preview_app
 
     with TestClient(create_strategy_preview_app()) as client:
-        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "luyao_mechanical"
+        assert client.get(PREFIX).json()["items"][-1]["strategy_id"] == "bd_luyao"
         assert client.post(PREFIX).status_code == 405
         assert client.get("/api/v1/reference-trading/newow/trade-endpoint").status_code == 422
         assert client.get("/api/v1/market/dominants").status_code == 404
@@ -361,19 +351,19 @@ def test_develop_strategy_preview_exposes_only_strategy_and_trade_reads():
 def test_develop_luyao_evidence_uses_each_native_archive(monkeypatch, tmp_path):
     from app.backtest_center import worker
     from app.develop_preview import create_strategy_preview_app
-    from app.strategy_center import luyao
+    from app.strategy_center import bd_luyao, luyao
 
     preview_path = tmp_path / "backtest-preview.sqlite3"
     blind_path = tmp_path / "blind.sqlite3"
     monkeypatch.setenv("GUIYI_BACKTEST_STORE", str(preview_path))
     monkeypatch.setattr(worker, "default_store_path", lambda: blind_path)
-    monkeypatch.setattr(luyao, "mechanical_evidence", lambda path: {"archive": path.name})
+    monkeypatch.setattr(bd_luyao, "evidence", lambda path: {"archive": path.name})
     monkeypatch.setattr(luyao, "evidence", lambda path: {"archive": path.name})
     preview = create_strategy_preview_app()
     preview.state.develop_readonly = True
     with TestClient(preview) as client:
-        assert client.get(f"{PREFIX}/luyao_mechanical/evidence").json()["archive"] == preview_path.name
-        assert client.get(f"{PREFIX}/luyao_price_action/evidence").json()["archive"] == blind_path.name
+        assert client.get(f"{PREFIX}/bd_luyao/evidence").json()["archive"] == preview_path.name
+        assert client.get(f"{PREFIX}/bd_luyao/archive/luyao").json()["archive"] == blind_path.name
 
 
 def test_v5_archive_preserves_original_window_cost_and_run_identity(client, tmp_path, monkeypatch):
@@ -459,7 +449,7 @@ def test_workstation_catalog_is_consistent_with_backtest_admission(client, monke
     choices = eligibility["guided"]
     assert len({(row["strategy_id"], row["product"]) for row in choices}) == len(choices)
     assert {row["strategy_id"] for row in choices} == {
-        "newow_trend", "newow_main_rise", "newow_dual_fusion", "newow_oscillation", "luyao_mechanical",
+        "newow_trend", "newow_main_rise", "newow_dual_fusion", "newow_oscillation", "bd_luyao",
     }
     for key in strategies:
         if not key.startswith("newow_"):
@@ -479,8 +469,8 @@ def test_workstation_catalog_is_consistent_with_backtest_admission(client, monke
     assert rows["subing_v5"]["reason"] == "SUBING_V5_RESEARCH_ONLY"
     assert set(rows["subing_v5"]["links"].values()) == {"/strategies/subing_v5?tab=detail&section=performance"}
     assert "subing_portfolio_16" not in rows
-    assert set(rows["luyao_price_action"]["links"].values()) == {
-        "/backtests?view=luyao-blind", "/backtests?view=luyao-pair",
+    assert {(row["product"], tuple(row["frequencies"])) for row in choices if row["strategy_id"] == "bd_luyao"} == {
+        (product, ("30m",)) for product in ("rb", "i", "ur", "jm")
     }
 
 
@@ -512,3 +502,51 @@ def test_htdy_simnow_break_is_not_running(monkeypatch, status, current, expected
     result = htdy.runtime()
     assert result["status"] == expected
     assert result["source_as_of"] == (at if expected in {"AVAILABLE", "WAITING_SESSION"} else None)
+
+
+def test_retired_luyao_studies_are_archive_only(client):
+    for family in ("luyao-blind", "luyao-pair"):
+        path = f"/api/v1/backtests/{family}"
+        assert client.get(path).status_code == 200
+        assert client.post(path, json={}).status_code == 405
+        assert not any(key.startswith(path) and "post" in endpoints
+                       for key, endpoints in client.app.openapi()["paths"].items())
+
+def test_fusion_links_only_exact_experiment_and_isolates_historical(monkeypatch, tmp_path):
+    from app.backtest_center.store import RunStore
+    from app.strategy_center import bd_luyao
+
+    dates = dict(start="2025-11-01", end="2026-10-31")
+    config = dict(**dates, strategy_id="bd_luyao", sample_type="experiment", product="jm", slippage_ticks=1,
+                  formula_version="bd_luyao_trend_30m_v1", profile_id="bd_luyao_study_F_BOTH_v1")
+    row = dict(stage="F", direction="BOTH", status="COMPLETE", product="jm", slippage_ticks=1, result_digest="a"*64)
+    snapshot = dict(fusion_stage="F", direction="BOTH")
+    run = dict(status="SUCCEEDED", config=config, snapshot=snapshot, result_digest="a"*64)
+    assert bd_luyao._linked(row, dates, run)
+    for change in ({"stage": "C"}, {"direction": "SHORT"}, {"product": "i"}, {"result_digest": "b"*64},
+                   {"slippage_ticks": 2}, {"status": "BLOCKED"}):
+        assert not bd_luyao._linked({**row, **change}, dates, run)
+    assert not bd_luyao._linked(row, dates, {**run, "snapshot": dict(snapshot, fusion_stage="A")})
+    assert not bd_luyao._linked(row, dates, {**run, "config": dict(config, strategy_id="bd_dual_tranche")})
+
+    def historical(**filters):
+        assert filters["strategy_id"] == "bd_luyao" and filters["sample_type"] == "historical"
+        return {"latest_success": None}
+
+    monkeypatch.setattr(RunStore, "open_reader", lambda path: SimpleNamespace(list=historical))
+    monkeypatch.setattr(bd_luyao, "ARCHIVE", tmp_path / "none.json")
+    assert bd_luyao.evidence(tmp_path)["status"] == "NOT_PUBLISHED"
+
+
+def test_fusion_archive_is_pinned_and_local_run_links_are_optional(monkeypatch, tmp_path):
+    from app.strategy_center import bd_luyao
+
+    result = bd_luyao.evidence(tmp_path / "missing.sqlite3")
+    assert result["status"] == "HISTORICAL_RESULT"
+    rows = result["study"]["items"]
+    assert len(rows) == 64 and sum(r["status"] == "COMPLETE" for r in rows) == 32
+    assert not any(r["linked"] for r in rows)
+    path = tmp_path / "changed.json"
+    path.write_bytes(bd_luyao.ARCHIVE.read_bytes() + b" ")
+    monkeypatch.setattr(bd_luyao, "ARCHIVE", path)
+    assert bd_luyao.evidence(tmp_path / "missing.sqlite3")["status"] == "UNAVAILABLE"

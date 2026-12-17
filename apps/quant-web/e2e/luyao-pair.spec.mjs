@@ -1,47 +1,5 @@
 import { test, expect } from '@playwright/test'
 
-test('keeps same-opportunity close and labels hidden until the paired locks', async ({page})=>{
-  const id='a'.repeat(32), digest='f'.repeat(64)
-  const who={trigger:{},close:{}}
-  const bars=[{i:0,o:'100',h:'102',l:'98',c:'101',v:'90',oi:'110000'}]
-  const p={case_id:'P01',route:'ANCHOR',direction:'LONG',daily:bars,bars,minute_bars:bars,current:'101',tick:'1',observations:[],
-    risk_distance:{LONG:'5',SHORT:'5'},reward_distance:{LONG:'10',SHORT:'10'}}
-  await page.route('**/api/v1/backtests/luyao-pair/**',async route=>{
-    const req=route.request()
-    if(req.method()==='POST'){
-      const [stage,r]=new URL(req.url()).pathname.split('/').slice(-2)
-      expect(req.postDataJSON().prefix_digest).toBe(digest)
-      expect(req.postDataJSON().labels).toHaveLength(1)
-      who[stage][r]='2025-01-02T12:00:00+08:00'
-    }
-    const close=Object.keys(who.trigger).length===2
-    return route.fulfill({json:{study_id:id,status:close?'CLOSE':'TRIGGER',case_count:1,locks:who,prefix_digest:digest,
-      packets:[{...p,current:close?'112':'101'}],labels:null,cases:null,result:null}})
-  })
-  await page.goto('/backtests?view=luyao-pair&study='+id)
-  const panel=page.getByRole('region',{name:'路遥双时点盲评'})
-  await expect(panel.getByText(/当前价 101/)).toBeVisible()
-  for(const r of ['A','B']){
-    await expect(panel.getByText(/当前价 112/)).toHaveCount(0)
-    await expect(panel.getByText('触发至收盘的判断变化')).toHaveCount(0)
-    await panel.getByLabel('独立评者').selectOption(r)
-    const chart = panel.getByRole('img',{name:'当前时点匿名行情'})
-    await expect(chart).not.toHaveAttribute('aria-description', /.+/)
-    await panel.getByLabel('顺向阻挡').fill(r === 'A' ? '106' : '108')
-    await expect(chart).toHaveAttribute('aria-description', r === 'A' ? 'A 106' : 'B 108')
-    await panel.getByLabel('判断方向').selectOption('LONG')
-    await panel.getByLabel('做不做').selectOption('no')
-    await panel.getByLabel('结构有效',{exact:true}).selectOption('yes')
-    await panel.getByLabel('触发有效',{exact:true}).selectOption('yes')
-    await panel.getByLabel('判断依据').fill('对侧空间不足')
-    await panel.getByRole('button',{name:'锁定 '+r+' 全部判断（1/1）'}).click()
-    await expect(panel.getByLabel('独立评者')).toHaveValue('')
-  }
-  await expect(panel.getByText(/当前价 112/)).toBeVisible()
-  await expect(panel.getByRole('region',{name:'逐例条件变化'})).toHaveCount(0)
-  await expect(panel.getByRole('region',{name:'压力位对照'})).toHaveCount(0)
-})
-
 test('opens anchor-only design and renders both revealed pressure comparisons', async ({page}) => {
   await page.addInitScript(() => {
     window.chartLabels = []
@@ -67,17 +25,15 @@ test('opens anchor-only design and renders both revealed pressure comparisons', 
     cutoff:'2025-08-05T15:00:00+08:00',reviews:{A:review,B:review},
     pressure_comparison:{trigger:comp,close:{...comp,reference:'106',candidate:{pressure:null,distance:null,passes_2r:null}}}}]}
   await page.route('**/api/v1/backtests/luyao-pair*', async route => {
-    if (route.request().method() === 'POST') {
-      expect(new URL(route.request().url()).searchParams.get('design')).toBe('anchor_pressure')
-      return route.fulfill({json:{study_id:id}})
-    }
-    return route.fulfill({json:{items:[],total:0}})
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({json:{items:[{study_id:id,created_at:'2025-02-03T15:00:00+08:00',status:'REVEALED',case_count:1}],total:1}})
   })
   await page.route('**/api/v1/backtests/luyao-pair/'+id, route => route.fulfill({json:{
     study_id:id,status:'REVEALED',locks:{trigger:{},close:{}},case_count:1,
     cases:[{case_id:'W01',trigger,close}],result,labels:null}}))
   await page.goto('/backtests?view=luyao-pair')
-  await page.getByRole('button',{name:'创建或打开有锚线压力位批次'}).click()
+  await expect(page.getByRole('button',{name:/创建|锁定/})).toHaveCount(0)
+  await page.getByRole('link',{name:id}).click()
   const region = page.getByRole('region',{name:'压力位对照'})
   const chart = page.getByRole('img',{name:'当前时点匿名行情'})
   await expect(chart).toHaveAttribute('aria-description', 'A／B／近端候选 107，引擎 111')

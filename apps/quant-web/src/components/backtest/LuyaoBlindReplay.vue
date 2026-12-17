@@ -1,47 +1,36 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { diagnosticCode } from '@/api/backtestCenter'
-import { previewOnly, diagnosticLabel } from './backtestDisplay'
+import { diagnosticLabel } from './backtestDisplay'
 import {
-  readBlindStudies, readBlindStudy, revealBlindStudy, submitBlindLabels,
-  submitManagement, readManagementHistory, type ReviewerHistory, type EntryRoute, type ManagementAction, type Rate, type BlindLabel, type BlindStudy, type BlindSummary, type Direction, type Reviewer,
+  readBlindStudies, readBlindStudy,
+  readManagementHistory, type ReviewerHistory, type Rate, type BlindStudy, type BlindSummary, type Reviewer,
 } from '@/api/luyaoBlind'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { classicPatternNames } from '@/utils/classicPatterns'
 import BacktestChart from './BacktestChart.vue'
-import LuyaoBlindCreate from './LuyaoBlindCreate.vue'
 
 const route = useRoute()
-const router = useRouter()
 const batchId = computed(() => typeof route.query.study === 'string' ? route.query.study : '')
 const offset = ref(0)
 const limit = 30
 const total = ref(0)
 const summary = shallowRef<BlindSummary[]>([])
 const study = shallowRef<BlindStudy>()
-const refresh = ref(0)
-const busy = ref(false)
 const listLoading = ref(true)
 const detailLoading = ref(false)
 const listFailure = ref('')
 const failure = ref('')
 const windowId = ref('')
-const reviewer = ref<Reviewer | ''>('')
 const frequency = ref<'bars' | 'daily' | 'minute_bars'>('bars')
-const blanks = (): Draft => ({ route: '', trigger: '', invalidation: '', direction: '', anchor: '', pressure: '', take: '', reason: '' })
-interface Draft { route: EntryRoute | ''; trigger: string; invalidation: string; direction: Direction | ''; anchor: string; pressure: string; take: 'YES' | 'NO' | ''; reason: string }
-const drafts = ref<Record<string, Draft>>({})
 const directions = { LONG: '看多', SHORT: '看空', NEUTRAL: '无方向' }
 const routeNames = { ANCHOR: '有锚线', ABSOLUTE_REVERSAL: '绝对区位分时反转', UNRESOLVED: '路线待定' }
 const actions = { HOLD: '持有', PROTECT: '移到保本保护', EXIT: '退出' }
 const manager = ref<Reviewer | ''>('')
-const manageAction = ref<ManagementAction | ''>('')
-const manageReason = ref('')
 const ownHistory = shallowRef<ReviewerHistory>()
 const historyError = ref(false)
 const progression = computed(() => study.value?.management?.[windowId.value])
-watch([windowId, progression, manager], () => { manageReason.value = ''; manageAction.value = '' })
 watch([batchId, windowId, progression, manager], async (_, __, onCleanup) => {
   ownHistory.value = undefined
   historyError.value = false
@@ -60,32 +49,16 @@ const reviewers = ['A', 'B'] as const
 const window = computed(() => study.value?.prefixes.find(row => row.case_id === windowId.value))
 const candles = computed(() => window.value?.[frequency.value] ?? [])
 const chartSeries = computed(() => ({ kind: 'blind' as const, bars: candles.value }))
-const draft = computed(() => drafts.value[windowId.value])
 const outcome = computed(() => study.value?.result?.cases.find(row => row.case_id === windowId.value))
 const verdict = (v: boolean | null | undefined, yes: string, no: string) => v === true ? yes : v === false ? no : '未计分'
 const link = (id: string) => ({ name: 'backtests', query: { view: 'luyao-blind', study: id || undefined } })
 const visibleLabels = computed(() => study.value?.status === 'REVEALED' && study.value.labels
   ? reviewers.map(who => ({ who, label: study.value!.labels![who].find(row => row.case_id === windowId.value) })) : [])
-const validLevel = (v: string) => /^\d+(\.\d{1,8})?$/.test(v) && Number(v) > 0
-function complete(d?: Draft) {
-  const extended = study.value?.protocol.review_mode === 'ENTRY_MANAGEMENT'
-  return !!d && d.direction !== '' && d.take !== '' && !!d.reason.trim()
-    && (!d.anchor || validLevel(d.anchor)) && (!d.pressure || validLevel(d.pressure))
-    && (!extended || !!d.route)
-    && (d.take === 'NO' || (d.direction !== 'NEUTRAL' && (validLevel(d.anchor) || extended && d.route === 'ABSOLUTE_REVERSAL')
-      && validLevel(d.pressure) && (!extended || d.route !== 'UNRESOLVED' && /^\d+$/.test(d.trigger) && validLevel(d.invalidation))))
-}
-const filled = computed(() => Object.values(drafts.value).filter(complete).length)
-function clearReview() {
-  reviewer.value = ''
-  drafts.value = Object.fromEntries((study.value?.prefixes ?? []).map(row => [row.case_id, blanks()]))
-}
 function useStudy(value: BlindStudy) {
   study.value = value
   if (!value.prefixes.some(row => row.case_id === windowId.value)) windowId.value = value.prefixes[0]?.case_id ?? ''
-  clearReview()
 }
-watch([refresh, offset], async (_, __, onCleanup) => {
+watch(offset, async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   listLoading.value = true
@@ -108,7 +81,6 @@ watch(batchId, async (id, _, onCleanup) => {
   onCleanup(() => controller.abort())
   study.value = undefined
   windowId.value = ''
-  clearReview()
   frequency.value = 'bars'
   failure.value = ''
   detailLoading.value = !!id
@@ -122,51 +94,6 @@ watch(batchId, async (id, _, onCleanup) => {
     if (!controller.signal.aborted) detailLoading.value = false
   }
 }, { immediate: true })
-async function lockOrReveal(action: 'lock' | 'reveal') {
-  const current = study.value
-  if (!current || busy.value) return
-  busy.value = true
-  failure.value = ''
-  try {
-    let updated: BlindStudy
-    if (action === 'lock') {
-      if (!reviewer.value || filled.value !== current.case_count) return
-      const labels = current.prefixes.map(({ case_id }): BlindLabel => {
-        const d = drafts.value[case_id]
-        return { case_id, direction: d.direction as Direction, anchor: d.anchor || null,
-          pressure: d.pressure || null, take: d.take === 'YES', reason: d.reason.trim(),
-          ...(current.protocol.review_mode === 'ENTRY_MANAGEMENT' && d.route ? { route: d.route,
-            trigger_i: d.trigger === '' ? null : Number(d.trigger), invalidation: d.invalidation || null } : {}) }
-      })
-      updated = await submitBlindLabels(current.study_id, reviewer.value, current.prefix_digest, labels)
-    } else {
-      updated = await revealBlindStudy(current.study_id)
-    }
-    if (batchId.value === current.study_id) useStudy(updated)
-    refresh.value++
-  } catch (error) {
-    if (batchId.value === current.study_id) failure.value = diagnosticCode(error) ?? '请求未确认，请重新打开批次核对锁定状态。'
-  } finally {
-    busy.value = false
-  }
-}
-async function lockStep() {
-  const current = study.value
-  if (!current || !progression.value || !manager.value || !manageAction.value || !manageReason.value.trim() || busy.value) return
-  busy.value = true
-  failure.value = ''
-  try {
-    const response = await submitManagement(current.study_id, windowId.value, manager.value, progression.value.step,
-      manageAction.value, manageReason.value.trim())
-    if (batchId.value === current.study_id) useStudy(response)
-    manager.value = ''
-    refresh.value++
-  } catch (error) {
-    failure.value = diagnosticCode(error) ?? '请刷新核对这一步是否已经锁定。'
-  } finally {
-    busy.value = false
-  }
-}
 const futureChart = computed(() => ({
   kind: 'trades' as const,
   bars: (outcome.value?.future_bars ?? []).map(b => ({ at: b.at, open: b.o, high: b.h, low: b.l, close: b.c })),
@@ -190,9 +117,8 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
       <h2 id="blind-heading">路遥策略盲标回放</h2>
       <RouterLink v-if="batchId" class="bt-button" :to="link('')">返回批次列表</RouterLink>
     </div>
+    <p class="bt-note">历史研究归档 · 只读</p>
     <template v-if="!batchId">
-      <p class="bt-note">两位评审分别标注同一批窗口。两份判断全部锁定后，可揭示后续走势。</p>
-      <LuyaoBlindCreate v-if="!previewOnly" @created="id => { offset = 0; refresh++; router.push(link(id)) }" />
       <p v-if="listFailure" class="bt-alert" role="alert">{{ diagnosticLabel(listFailure) }}</p>
       <p v-else-if="!summary.length" class="bt-note">{{ listLoading ? '正在读取批次' : '尚无盲标批次' }}</p>
       <div v-else class="bt-table-scroll">
@@ -218,9 +144,6 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
         <p>{{ study.protocol.judgment }}</p><p>{{ study.protocol.score }}</p><p>{{ study.protocol.risk }}</p>
         <p v-if="study.status === 'REVEALED'">{{ study.protocol.criteria }}</p>
       </details>
-      <p v-if="study.status === 'READY_TO_REVEAL'" class="bt-actions">
-        <button type="button" class="bt-button bt-primary" :disabled="previewOnly || busy" @click="lockOrReveal('reveal')">{{ busy ? '正在揭盲…' : '揭示后续走势' }}</button>
-      </p>
       <div v-if="study.result?.conclusions.length" class="bt-evidence">
         <h3>本批验证结论</h3><ul><li v-for="line in study.result.conclusions" :key="line">{{ line }}</li></ul>
       </div>
@@ -243,30 +166,6 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
         <p v-for="f in window.flow_observations" :key="f.i + f.side">分钟 {{ f.i }} · {{ f.side === 'LONG' ? '向上' : '向下' }}反转观察 · 收 {{ f.close }} · 量 {{ f.volume }} · 持仓变化 {{ f.oi_change }}</p>
         <p v-for="o in window.observations" :key="[o.i,o.kind,o.trigger,o.level].join('-')">第 {{ o.i }} 根 · {{ shapeName(o.kind) }} · {{ triggerName[o.trigger] ?? o.trigger }} · {{ o.level }}</p>
       </details>
-      <template v-if="study.status === 'OPEN'">
-        <div class="bt-filters"><label>独立评审
-          <select v-model="reviewer" :disabled="busy" @change="drafts = Object.fromEntries(study.prefixes.map(p => [p.case_id, blanks()]))">
-            <option value="">选择评审</option><option v-for="who in reviewers.filter(w => !study?.locked_reviewers.includes(w))" :key="who" :value="who">{{ who }}</option>
-          </select>
-        </label></div>
-        <fieldset v-if="reviewer && draft" :disabled="busy">
-          <legend>评审 {{ reviewer }} · {{ windowId }}</legend>
-          <div class="bt-form">
-            <label>方向<select v-model="draft.direction"><option value="">待判断</option><option v-for="(name, key) in directions" :key="key" :value="key">{{ name }}</option></select></label>
-            <label>做不做<select v-model="draft.take"><option value="">待判断</option><option value="YES">做</option><option value="NO">不做</option></select></label>
-            <template v-if="study.protocol.review_mode === 'ENTRY_MANAGEMENT'">
-              <label>入场路线<select v-model="draft.route"><option value="">待判断</option><option v-for="(name, key) in routeNames" :key="key" :value="key">{{ name }}</option></select></label>
-              <label>首次触发序号（{{ draft.route === 'ABSOLUTE_REVERSAL' ? '1' : '30' }} 分钟）<input v-model.trim="draft.trigger" inputmode="numeric" placeholder="没有触发可留空" /></label>
-              <label>结构失效位<input v-model.trim="draft.invalidation" inputmode="decimal" /></label>
-            </template>
-            <label>入场锚定线<input v-model.trim="draft.anchor" inputmode="decimal" placeholder="无明确锚点可留空" /></label>
-            <label>方向上的阻挡位<input v-model.trim="draft.pressure" inputmode="decimal" placeholder="多头压力或空头支撑" /></label>
-            <label class="bt-form-wide">判断理由<textarea v-model.trim="draft.reason" rows="2" maxlength="500"></textarea></label>
-          </div>
-          <p class="bt-note">已标 {{ filled }} / {{ study.case_count }} 个窗口。切换评审或离开批次会清空未锁定草稿。</p>
-          <button type="button" class="bt-button bt-primary" :disabled="previewOnly || busy || filled !== study.case_count" @click="lockOrReveal('lock')">锁定评审 {{ reviewer }} 的全部判断</button>
-        </fieldset>
-      </template>
       <section v-if="progression" aria-label="逐根持仓复核" class="bt-evidence">
         <h3>逐根持仓复核 · 已观察 {{ progression.step }} 根</h3>
         <p>共同方向 {{ directions[progression.direction] }}，截断参考价 {{ progression.reference_price }}。每次锁定此刻的动作后，再看下一根。</p>
@@ -277,9 +176,6 @@ const triggerName: Record<string, string> = { BREAKOUT: '突破', RETEST: '回�
           <p v-if="historyError" role="alert">此前动作读取失败，请重新选择评审。</p>
           <p v-if="ownHistory">{{ ownHistory.decisions.length }} 个本人已完成步骤 · {{ ownHistory.protected ? '曾标移至保本' : '尚无保本标注' }}。保护动作记录评者意向，1R 价位触及在揭盲后核查。</p>
           <p v-for="d in ownHistory?.decisions ?? []" :key="d.step">第 {{ d.step }} 步 · {{ actions[d.action] }} · {{ d.reason }}</p>
-          <label>当前动作<select v-model="manageAction"><option value="">请选择</option><option v-for="(name,key) in actions" :key="key" :value="key">{{ name }}</option></select></label>
-          <label>动作依据<input v-model.trim="manageReason" maxlength="500" /></label>
-          <button class="bt-button" type="button" :disabled="previewOnly || busy || !ownHistory || !manager || !manageAction || !manageReason" @click="lockStep">锁定本步观察</button>
         </template>
         <p v-for="d in progression.decisions ?? []" :key="d.reviewer + d.step">评审 {{ d.reviewer }} · 已看 {{ d.step }} 根 · {{ actions[d.action] }} · {{ d.reason }}</p>
       </section>

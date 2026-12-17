@@ -8,7 +8,7 @@ from typing import Literal
 
 from .compute import BarSeries, PatternEngine, SeriesIdentity
 from .compute.contracts import require_aware
-from .compute.patterns import FORMULA_VERSION as PATTERN_VERSION, PatternState
+from .compute.patterns import FORMULA_VERSION as PATTERN_VERSION, PatternEvent, PatternState
 
 STRATEGY_ID = "luyao_price_action"
 FORMULA_VERSION = "luyao_confirmed_structure_v1"
@@ -68,6 +68,20 @@ class Setup:
     profile_id: str = PROFILE_ID
 
 
+def anchor_side(event: PatternEvent) -> Side | None:
+    """Only tradeable Luyao boundary observations, shared by replay and live-prefix research."""
+    if event.geometry.kind not in SUPPORTED_KINDS or event.boundary is None:
+        return None
+    touch = event.state == PatternState.CONFIRMED and event.reason == "TOUCH"
+    if not touch and event.state not in (PatternState.BREAKOUT, PatternState.RETEST):
+        return None
+    # A breached trend line loses its old role. Wait for a retest of the new role.
+    if event.geometry.kind.endswith("trendline") and event.state == PatternState.BREAKOUT:
+        return None
+    # Resistance rejects long moves on touch. A break above it has the opposite side.
+    return "LONG" if (event.boundary.side == "up") != touch else "SHORT"
+
+
 def replay(series: BarSeries, *, as_of: datetime) -> tuple[Setup, ...]:
     """Emit distinct boundary events from the shared engine on one qualified physical prefix."""
     if series.identity.frequency != "30m":
@@ -79,17 +93,10 @@ def replay(series: BarSeries, *, as_of: datetime) -> tuple[Setup, ...]:
         if frame.point.status in ("INVALID", "UNKNOWN", "ERROR"):
             raise ValueError(frame.point.diagnostic or "UNQUALIFIED_PREFIX")
         for event in frame.events:
-            if event.geometry.kind not in SUPPORTED_KINDS or event.boundary is None:
+            side = anchor_side(event)
+            if side is None:
                 continue
-            touch = event.state == PatternState.CONFIRMED and event.reason == "TOUCH"
-            if not touch and event.state not in (PatternState.BREAKOUT, PatternState.RETEST):
-                continue
-            # A breached trend line loses its old role. Wait for a retest of the new role.
-            if event.geometry.kind.endswith("trendline") and event.state == PatternState.BREAKOUT:
-                continue
-            # Resistance rejects long moves on touch. A break above it has the opposite side.
-            up = event.boundary.side == "up"
-            side = "LONG" if up != touch else "SHORT"
+            touch = event.reason == "TOUCH"
             setups.append(Setup(
                 event.source, event.pattern_id, event.geometry.kind, "TOUCH" if touch else event.state.value,
                 side, event.bar_end, event.available_at, Decimal(str(bar.close)),

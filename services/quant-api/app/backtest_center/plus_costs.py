@@ -1078,12 +1078,13 @@ class DatedCosts:
                 if reporting is None and any(bounds[0] != 1 for bounds in minimum_market_bounds.values()):
                     raise BacktestError("PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED")
             quantity_limits = None
-            if contract.startswith("JM") and market_order and "daily_opening_limit_evidence" in market_order:
+            if contract[:-4] in ("JM", "I") and market_order and "daily_opening_limit_evidence" in market_order:
                 quantity_limits = {}
                 for day, row in requested_rows.items():
                     day_key = day.isoformat()
                     phases = [phase for phase in market_order["daily_opening_limit_evidence"]
-                              if phase["effective"] <= phase["start"] <= day_key <= phase["end"]]
+                              if phase.get("effective", phase["start"] if contract[:-4] == "I" else "9999-12-31")
+                              <= phase["start"] <= day_key <= phase["end"]]
                     if len(phases) != 1 or not phases[0]["notice"]:
                         raise BacktestError("PLUS_DAILY_OPENING_LIMIT_UNVERIFIED")
                     lower = max(Decimal(row["min_order_quantity"]), Decimal(row["exchange_market_order_min_quantity"]))

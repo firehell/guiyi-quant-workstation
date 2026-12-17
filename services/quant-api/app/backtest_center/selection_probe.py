@@ -87,6 +87,8 @@ def probe_leg(bundle: Path, payload: dict) -> dict:
         cost_days = execution_days(config, packet)
         costs = DatedCosts.load(cost_path, config.contract, cost_days, signal_frequency=config.signal_frequency,
                                 minimum_order_size=config.minimum_order_size, verified_sessions=packet.sessions)
+        if config.strategy_id == "bd_luyao" and not costs.quantity_limits:
+            return {"error": "PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED", "trading_day": config.start.isoformat()}
         costs.verify_unchanged()
         packet.verify_unchanged()
         result = {"input_sha256": _input_identity(packet, costs, signals), "data_revision": packet.dataset_revision}

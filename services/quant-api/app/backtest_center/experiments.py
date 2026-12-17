@@ -91,7 +91,10 @@ class ExperimentRequest(BaseModel):
 
     @model_validator(mode="after")
     def budget_and_order(self):
-        if any(c.strategy_id == "luyao_mechanical" for c in self.configs):
+        from app.strategy_center.catalog import RETIRED_STRATEGIES
+        if any(c.strategy_id in RETIRED_STRATEGIES for c in self.configs):
+            raise ValueError("STRATEGY_ARCHIVED")
+        if any(c.strategy_id == "bd_luyao" for c in self.configs):
             # Experiments do not carry the per-leg guided selection proof.
             raise ValueError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if self.baseline_run_id is not None and (

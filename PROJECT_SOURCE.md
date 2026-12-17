@@ -33,13 +33,13 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 策略中心
 
-`/strategies` 展示九个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰仅登记独立研究策略 [苏冰 V5](docs/research/subing-v5-revision.md)，按每边 1 跳展示原版双向结果，2 跳仅用于压力测试。BD 双仓趋势标记为 `RESEARCH`，展示 30m 研究公式、Profile 和回测中心归档 Run。路遥形态策略标记为 `RESEARCH`，展示 30m 右侧形态研究规则、经典形态引擎版本、独立风险配置与有行情修订身份的历史样本。详情页独立展示归一 1m 价量仓探针样本。路遥机械策略保留研究身份，可从策略详情打开焦煤 30m 历史 Run 和逐笔结算。详见[路遥课程规则与研究范围](docs/research/luyao-price-action.md)。
+`/strategies` 展示七个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰仅登记独立研究策略 [苏冰 V5](docs/research/subing-v5-revision.md)，按每边 1 跳展示原版双向结果，2 跳仅用于压力测试。[BD 路遥趋势策略](docs/research/bd-luyao.md) 作为一个研究身份展示 30m 结构、双仓风控、原生账户成绩和分步对照。原 BD 双仓、路遥形态及路遥机械只保留历史查询。
 
 `/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天展示观察和 SimNow 登记及读回，苏冰 V5 展示按实月回测的独立品种账户及原始 Run 编号。原共享组合的历史记录和模拟归属保留原身份。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
-`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。路遥盲标回放在回测中心登记历史窗口，分别锁定两份事前判断，再揭示新走势并比较发现组与复验组。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
+`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。BD 路遥按品种和日期新建双向研究账户。原路遥盲评、配对和空间复盘可按原身份查询。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
 
 ## 模拟交易中心
 

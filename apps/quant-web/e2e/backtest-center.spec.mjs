@@ -103,9 +103,9 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
         research_parameters: { execution_delay_minutes: { min: 0, max: 3, default: 0 } },
       } : {}),
     })).concat([
-      { strategy_id: 'bd_dual_tranche', label: 'BD 双仓趋势', status: 'TRIAL', product: 'rb', signal_frequency: '30m',
-        reason: 'BD_NATIVE_COVERAGE_REQUIRED', cost_windows: { RB2605: ['2026-01-05', '2026-01-30'] } },
-      { strategy_id: 'bd_dual_tranche', label: 'BD 双仓趋势', status: 'UNAVAILABLE', product: 'i', signal_frequency: '30m',
+      { strategy_id: 'bd_luyao', label: 'BD 路遥趋势策略', status: 'TRIAL', product: 'rb', signal_frequency: '30m',
+        reason: 'PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED' },
+      { strategy_id: 'bd_luyao', label: 'BD 路遥趋势策略', status: 'UNAVAILABLE', product: 'i', signal_frequency: '30m',
         reason: 'PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE' },
     ]) } })
     if (path === '/templates') return route.fulfill({ json: { items: [] } })
@@ -133,11 +133,8 @@ test('diagnoses strategy eligibility and submits a frozen historical configurati
   await evaluationDate.focus()
   await expect(evaluationDate).toHaveCSS('outline-color', 'rgb(142, 180, 253)')
   const strategy = page.getByRole('combobox', { name: '策略', exact: true })
-  await strategy.selectOption('bd_dual_tranche')
-  await expect(page.getByLabel('信号周期')).toHaveValue('30m')
-  await expect(page.getByText('RB2605 · 2026-01-05 至 2026-01-30')).toBeVisible()
-  await page.getByLabel('品种', { exact: true }).fill('I')
-  await expect(page.getByRole('button', { name: '提交回测' })).toBeDisabled()
+  await expect(strategy.getByRole('option', { name: /BD 双仓趋势|路遥机械/ })).toHaveCount(0)
+  await expect(page.locator('a[href*="view=new"][href*="strategy=bd_luyao"][href*="product=rb"]')).toHaveCount(1)
   await strategy.selectOption('newow_trend')
   await expect(page.getByText('回看重绘', { exact: true })).toBeVisible()
   async function fillConfig() {
@@ -828,4 +825,39 @@ test('shows ordinary rollover records, separate settlements, and the new leg rep
   await expect(replay.getByRole('img', { name: '同 Run 的成交回放' })).toBeVisible()
   await expect(replay.getByText(/open-new · 切换后首次建仓/)).toBeVisible()
   await expect(replay.getByText(old, { exact: true })).toHaveCount(0)
+})
+
+test('BD Luyao uses guided preflight and keeps legacy and ablation accounts read only', async ({ page }) => {
+  const fusion = { product: 'jm', strategy_id: 'bd_luyao', signal_frequency: '30m', start: '2025-11-01', end: '2026-10-31' }
+  const writes = []
+  await page.route('**/api/v1/backtests/**', async route => {
+    const path = new URL(route.request().url()).pathname.split('/backtests/')[1]
+    if (route.request().method() !== 'GET') writes.push([path, route.request().postDataJSON()])
+    if (path === 'eligibility') return route.fulfill({ json: { guided: ['rb', 'i', 'jm', 'ur'].map(product => ({
+      strategy_id: 'bd_luyao', strategy_label: 'BD 路遥趋势策略', product, product_label: product.toUpperCase(), frequencies: ['30m'],
+    })) } })
+    if (path === 'preflight') return route.fulfill({ json: { status: 'BLOCKED', segments: [],
+      diagnostic: { code: 'PLUS_HISTORICAL_ORDER_RULES_UNVERIFIED', trading_day: '2025-11-03', contract: 'JM2601' } } })
+    if (path === 'runs/old' || path === 'runs/experiment') {
+      const old = path.endsWith('/old')
+      return route.fulfill({ json: { ...run(old ? 'old' : 'experiment'), can_extend: true,
+        config: { ...config, ...fusion, strategy_id: old ? 'luyao_mechanical' : 'bd_luyao',
+          sample_type: old ? 'historical' : 'experiment', profile_id: old ? 'old' : 'bd_luyao_study_C_BOTH_v1' },
+        submission_identity: { selection_proof: { selection: fusion } } } })
+    }
+    return route.fulfill({ json: { items: [], total: 0 } })
+  })
+  await page.goto('/backtests?view=new&product=jm&strategy=bd_luyao&frequency=30m')
+  await expect(page.getByLabel('信号周期')).toHaveValue('30m')
+  await page.getByLabel('开始日期').fill(fusion.start)
+  await page.getByLabel('结束日期').fill(fusion.end)
+  await page.getByRole('button', { name: '核对资格' }).click()
+  await expect(page.getByText(/委托规则依据.*2025-11-03.*JM2601/)).toBeVisible()
+  for (const id of ['old', 'experiment']) {
+    await page.goto('/backtests/' + id)
+    await expect(page.getByText(/仅供复盘/)).toBeVisible()
+    await expect(page.getByRole('button', { name: /按原配置重跑|延长回测/ })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /用此范围新建|高级回测配置/ })).toHaveCount(0)
+  }
+  expect(writes).toEqual([['preflight', fusion]])
 })

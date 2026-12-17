@@ -181,6 +181,9 @@ class BDStrategy:
             return -1, "RANGE_BREAK" if choppy else "CROSS_UPPER"
         return 0, ""
 
+    def _core_target(self, bar, account, side, reason):
+        return account.capacity(side) // 2
+
     def _decide(self, bar, account):
         if not account.side:
             self._special_side = 0
@@ -188,7 +191,7 @@ class BDStrategy:
             self._gap_side = 0
             side, reason = self._entry(bar)
             if side:
-                core = account.capacity(side) // 2
+                core = self._core_target(bar, account, side, reason)
                 if core:
                     self._gap_side = side if reason == "GAP_UP" else 0
                     if self._breakout(bar, side):

@@ -1,23 +1,21 @@
 <script setup lang="ts">
-import { previewOnly } from './backtestDisplay'
 import { computed, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { createPair, listPairs, lockPair, openClose, readPair, type PairStudy, type PairSummary, type PairLabel,
+import { useRoute } from 'vue-router'
+import { listPairs, readPair, type PairStudy, type PairSummary,
   type Stage, type Condition, type Transition, type PairPacket } from '@/api/luyaoPair'
-import type { Reviewer, Direction } from '@/api/luyaoBlind'
+import type { Reviewer } from '@/api/luyaoBlind'
 import { diagnosticCode } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestChart from './BacktestChart.vue'
 
-const route = useRoute(), router = useRouter()
+const route = useRoute()
 const id = computed(() => typeof route.query.study === 'string' ? route.query.study : '')
 const link = (study?: string) => ({name:'backtests', query:{view:'luyao-pair',study}})
 const study = shallowRef<PairStudy>()
 const list = ref<PairSummary[]>([])
-const error = ref(''), busy = ref(false), loading = ref(false)
-const who = ref<Reviewer | ''>(''), caseId = ref('')
+const error = ref(''), loading = ref(false)
+const caseId = ref('')
 const chartStage = ref<Stage>('trigger'), freq = ref<'bars'|'minute_bars'|'daily'>('bars')
-const stage = computed((): Stage => study.value?.status === 'CLOSE' ? 'close' : 'trigger')
 const revealed = computed(() => study.value?.status === 'REVEALED')
 const routes = { ANCHOR: '有锚线', ABSOLUTE_REVERSAL: '分时反转' }
 const directions = { LONG:'多', SHORT:'空', NEUTRAL:'中性' }
@@ -30,13 +28,8 @@ const text = (v?: string | null) => v ?? '—'
 const packets = computed((): PairPacket[] => revealed.value ? (study.value?.cases ?? []).map(c=>c[chartStage.value]) : study.value?.packets ?? [])
 const packet = computed(() => packets.value.find(p=>p.case_id===caseId.value))
 const selected = computed(() => study.value?.result?.cases.find(c=>c.case_id===caseId.value))
-const locks = computed(() => study.value?.locks?.[stage.value] ?? {})
 const candles = computed(() => ({kind:'blind' as const,bars:packet.value?.[freq.value] ?? []}))
 const locked = (s: Stage) => Object.keys(study.value?.locks?.[s] ?? {}).join('、') || '无'
-type Flag = ''|'yes'|'no'|'unknown'
-interface Draft {direction:Direction|''; take:''|'yes'|'no'; anchor:string; pressure:string; invalidation:string; structure_ok:Flag; trigger_valid:Flag; reason:string}
-const drafts = ref<Record<string,Draft>>({})
-const draft = computed(() => drafts.value[caseId.value])
 const pressureLines = computed(() => {
   const grouped = new Map<number,string[]>()
   function add(source:string, value?:string|null) {
@@ -51,20 +44,13 @@ const pressureLines = computed(() => {
     for (const r of reviewers) add(r, comparison?.reviewers[r].pressure ?? label(s,r)?.pressure)
     add('引擎', comparison?.engine.pressure)
     add('近端候选', comparison?.candidate.pressure)
-  } else if (who.value && (study.value?.status==='TRIGGER' || study.value?.status==='CLOSE')) {
-    add(who.value, draft.value?.pressure)
   }
   return [...grouped].map(([price,sources]) => ({price, label:sources.join('／')}))
 })
-function resetSheet() {
-  drafts.value=Object.fromEntries(packets.value.map(p=>[p.case_id,{direction:'',take:'',anchor:'',pressure:'',invalidation:'',structure_ok:'',trigger_valid:'',reason:''}]))
-}
 function apply(s: PairStudy) {
   study.value=s
   if (!packets.value.some(p=>p.case_id===caseId.value)) caseId.value=packets.value[0]?.case_id ?? ''
-  who.value=''
   freq.value='bars'
-  resetSheet()
 }
 watch(id, async (target,_,clean) => {
   const abort=new AbortController(); clean(()=>abort.abort())
@@ -76,45 +62,18 @@ watch(id, async (target,_,clean) => {
   finally { if(!abort.signal.aborted)loading.value=false }
 },{immediate:true})
 const validPx=(x:string)=>!x || /^\d+(\.\d{1,8})?$/.test(x)&&Number(x)>0
-function complete(p:PairPacket) {
-  const d=drafts.value[p.case_id]
-  return !!d && !!d.direction && !!d.take && !!d.structure_ok && !!d.trigger_valid && !!d.reason.trim()
-    && [d.anchor,d.pressure,d.invalidation].every(validPx)
-    && (d.take !== 'yes' || d.direction !== 'NEUTRAL' && !!d.invalidation && !!d.pressure && (p.route!=='ANCHOR'||!!d.anchor))
-}
-const filled=computed(()=>packets.value.filter(complete).length)
-const flag=(v:Flag)=>v==='unknown'?null:v==='yes'
-async function act(action:'create'|'close'|'lock', design?: 'anchor_pressure'){
-  if(busy.value)return
-  const target=id.value
-  busy.value=true; error.value=''
-  try {
-    if(action==='create'){const s=await createPair(design);if(id.value===target)await router.push(link(s.study_id));return}
-    let s:PairStudy
-    if(action==='close')s=await openClose(target)
-    else{
-      if(!who.value || !study.value?.prefix_digest || filled.value!==packets.value.length)return
-      const labels:PairLabel[]=packets.value.map(p=>{const d=drafts.value[p.case_id]!;return {case_id:p.case_id,direction:d.direction as Direction,
-        take:d.take==='yes',anchor:d.anchor||null,pressure:d.pressure||null,invalidation:d.invalidation||null,structure_ok:flag(d.structure_ok),trigger_valid:flag(d.trigger_valid),reason:d.reason.trim()}})
-      s=await lockPair(target,stage.value,who.value,study.value.prefix_digest,labels)
-    }
-    if(id.value===target)apply(s)
-  }catch(e){if(id.value===target)error.value=diagnosticCode(e) ?? '请求未确认，请重新打开批次核对锁定状态'}
-  finally{busy.value=false}
-}
 function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l=>l.case_id===caseId.value)}
 </script>
 
 <template>
   <section class="bt-panel" aria-label="路遥双时点盲评">
     <h2>路遥双时点盲评</h2>
+    <p class="bt-note">历史研究归档 · 只读</p>
     <RouterLink v-if="id" :to="link()">返回配对批次</RouterLink>
     <p v-if="loading">正在读取批次…</p>
     <p v-if="error" role="alert" class="bt-alert">{{ error }}</p>
     <template v-if="!id">
       <p>每个机会先在触发 K 线完成时判断。两份判断锁定后，再看同一交易日的收盘行情。</p>
-      <button type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('create')">{{ busy ? '正在准备机会窗口…' : '创建或打开预定机会批次' }}</button>
-      <button type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('create','anchor_pressure')">创建或打开有锚线压力位批次</button>
       <p v-if="!list.length && !loading && !error">暂无归档批次。</p>
       <table v-if="list.length" class="bt-table"><thead><tr><th>批次</th><th>创建时间（北京）</th><th>窗口</th><th>阶段</th></tr></thead>
         <tbody><tr v-for="s in list" :key="s.study_id"><td><RouterLink :to="link(s.study_id)">{{ s.study_id }}</RouterLink></td>
@@ -122,7 +81,6 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
     </template>
     <template v-if="study">
       <p>{{ states[study.status] }} · {{ study.case_count }} 个机会 · 触发已锁 {{ locked('trigger') }} · 收盘已锁 {{ locked('close') }}</p>
-      <button v-if="study.status==='CLOSE_PENDING'" type="button" class="bt-button" :disabled="previewOnly || busy" @click="act('close')">载入收盘前缀</button>
       <div v-if="revealed && study.result" class="bt-table-scroll">
         <table class="bt-table"><caption>触发至收盘的判断变化</caption><thead><tr><th>路线</th><th>机会</th><th>评者</th><th v-for="name in transitions" :key="name">{{ name }}</th><th>两人均做转放弃</th></tr></thead>
           <tbody v-for="(group,key) in study.result.routes" :key="key"><tr v-for="r in reviewers" :key="r"><th>{{ routes[key] }}</th><td>{{ group.cases }}</td><td>{{ r }}</td>
@@ -143,21 +101,6 @@ function label(s: Stage,r:Reviewer) {return study.value?.labels?.[s]?.[r].find(l
           <div class="bt-table-scroll"><table class="bt-table"><thead><tr><th>序号</th><th>开</th><th>高</th><th>低</th><th>收</th><th>量</th><th>持仓量</th></tr></thead>
             <tbody><tr v-for="b in candles.bars" :key="b.i"><td>{{ b.i }}</td><td>{{ b.o }}</td><td>{{ b.h }}</td><td>{{ b.l }}</td><td>{{ b.c }}</td><td>{{ b.v }}</td><td>{{ b.oi }}</td></tr></tbody></table></div>
         </details>
-        <template v-if="study.status==='TRIGGER' || study.status==='CLOSE'">
-          <label>独立评者<select v-model="who" :disabled="busy" @change="resetSheet()"><option value="">选择评者</option><option v-for="r in reviewers.filter(r=>!locks[r])" :key="r">{{ r }}</option></select></label>
-          <fieldset v-if="who && draft" :disabled="busy" class="bt-form">
-            <legend>{{ stage==='trigger'?'触发当根':'收盘时' }} · {{ who }} · {{ caseId }}</legend>
-            <label>判断方向<select v-model="draft.direction"><option value="">待判断</option><option v-for="(name,k) in directions" :key="k" :value="k">{{ name }}</option></select></label>
-            <label>做不做<select v-model="draft.take"><option value="">待判断</option><option value="yes">做</option><option value="no">放弃</option></select></label>
-            <label>锚定线<input v-model.trim="draft.anchor" inputmode="decimal" /></label>
-            <label>结构失效位<input v-model.trim="draft.invalidation" inputmode="decimal" /></label>
-            <label>顺向阻挡<input v-model.trim="draft.pressure" inputmode="decimal" /></label>
-            <label v-for="k in (['structure_ok','trigger_valid'] as const)" :key="k">{{ k==='structure_ok'?'结构有效':'触发有效' }}
-              <select v-model="draft[k]" :aria-label="k==='structure_ok' ? '结构有效' : '触发有效'"><option value="">待判断</option><option value="yes">是</option><option value="no">否</option><option value="unknown">未知</option></select></label>
-            <label>判断依据<textarea placeholder="记录标线对应的周期、K 线序号和价格依据" v-model.trim="draft.reason" maxlength="500" /></label>
-            <button type="button" class="bt-button bt-primary" :disabled="previewOnly || filled!==packets.length" @click="act('lock')">锁定 {{ who }} 全部判断（{{ filled }}/{{ packets.length }}）</button>
-          </fieldset>
-        </template>
         <section v-if="revealed && selected" aria-label="逐例条件变化">
           <h3>{{ selected.contract }} · {{ routes[selected.route] }}</h3>
           <p>触发 {{ formatBeijingInstant(selected.trigger_at) }} · 收盘 {{ formatBeijingInstant(selected.cutoff) }}</p>

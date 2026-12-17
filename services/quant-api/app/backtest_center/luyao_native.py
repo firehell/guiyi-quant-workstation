@@ -32,6 +32,8 @@ def _levels(leg, observation, day, price, at):
 
 
 class LuyaoLeg:
+    fusion_comparison = False
+
     def __init__(self, owner, index, config, packet, costs, through):
         self.manager, self.index = owner, index
         self.config, self.contract, self.packet, self.costs = config, config.contract, packet, costs
@@ -65,6 +67,9 @@ class LuyaoLeg:
         _require(not rows and history, "LUYAO_INCOMPLETE_SIGNAL_WINDOW")
         self.warmup = sum(bar.trading_day < config.start for bar in history)
         _require(self.warmup >= 120, "LUYAO_WARMUP_INCOMPLETE")
+        self.build_signals(identity, history)
+
+    def build_signals(self, identity, history):
         self.signals = defaultdict(list)
         for observation in observations(BarSeries(identity, tuple(history)), as_of=history[-1].available_at):
             self.signals[observation.setup.bar_end].append(observation)
@@ -117,7 +122,7 @@ class LuyaoLeg:
         self.order_observation = obs
         self.submit_native(minute, attempt, qty, side, effect)
 
-    def submit_native(self, minute, attempt, qty, side, effect):
+    def submit_native(self, minute, attempt, qty, side, effect, *, sleeve="anchor"):
         from rqalpha import api
 
         at, day, opening = minute.end, minute.session.day, effect == "OPEN"
@@ -129,7 +134,7 @@ class LuyaoLeg:
         buying = (side == "LONG") == opening
         reference = Decimal(attempt["order_reference_price"])
         child = {"direction": side, "side": "BUY" if buying else "SELL", "quantity": qty, "filled": 0,
-                 "sleeve": "anchor", "position_effect": effect, "candidate_open_at": at.isoformat(),
+                 "sleeve": sleeve, "position_effect": effect, "candidate_open_at": at.isoformat(),
                  "candidate_bar_end": (at + MINUTE).isoformat(), "order_reference_price": text(reference)}
         attempt.update(trading_day=day.isoformat(), positions_before=self.manager.positions())
         attempt["orders"].append(child)
@@ -153,6 +158,8 @@ class LuyaoLeg:
             minute = self.packet.minutes[at]
             price, blocked = candidate_quote(minute, self.packet.days[minute.session.day], self.tick,
                                             self.config.slippage_ticks, buying=child["side"] == "BUY")
+            if self.fusion_comparison and not blocked and minute.volume < child["quantity"]:
+                blocked = "INSUFFICIENT_CANDIDATE_VOLUME"
             if not blocked and child["position_effect"] == "OPEN":
                 try:
                     levels = _levels(self, self.order_observation, minute.session.day, price, at - MINUTE)
@@ -233,7 +240,7 @@ class LuyaoLeg:
         if rolling:
             return
         if self.witness.quantity():
-            if self.pending or self.orders:
+            if self.pending or self.orders or (self.fusion_comparison and not minute.volume):
                 return
             levels = self.levels
             long = levels.side == "LONG"
@@ -251,6 +258,9 @@ class LuyaoLeg:
                 continue
             if self.orders or self.pending:
                 attempt["reason"] = "ENTRY_ALREADY_PENDING"
+                continue
+            if self.fusion_comparison and at + 2 * MINUTE > minute.session.end:
+                attempt["reason"] = "NO_SAME_SESSION_CANDIDATE"
                 continue
             # Qualification runs only after signal availability, at a native callback.
             self.entry_group.append((attempt, obs))

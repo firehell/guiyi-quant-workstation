@@ -1,16 +1,28 @@
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
-import sqlite3
 from types import SimpleNamespace
+from typing import Annotated
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 import pytest
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import Path as ApiPath
+from fastapi.testclient import TestClient
 
-from app.api.backtest_luyao_blind import router
+from app.api.backtest_center import Writes
+from app.api.backtest_luyao_blind import StudyId, _call, router
 from app.backtest_center import luyao_blind as blind
+from app.backtest_center.luyao_blind import (
+    CreateStudy,
+    Reviewer,
+    ReviewSheet,
+    create_study,
+    lock_review,
+    reveal_study,
+)
+from app.backtest_center.luyao_management import ManagementDecision, lock_management
 from app.backtest_center.store import RunStore
 
 
@@ -22,6 +34,46 @@ def request():
                             through=(start+timedelta(days=2)).isoformat(),
                             cohort="discovery" if index < 3 else "replication"))
     return {"request_key": "study.1", "windows": windows}
+
+
+# Exercise the archived study lifecycle on an isolated test store only.
+writes = APIRouter(prefix=router.prefix)
+
+
+def _test_store(request: Request):
+    if getattr(request.app.state, "develop_readonly", False):
+        raise HTTPException(405)
+    return request.app.state.backtest_store
+
+
+Store = Annotated[RunStore, Depends(_test_store)]
+
+
+@writes.post("", status_code=201, dependencies=Writes)
+def create(body: CreateStudy, store: Store):
+    return _call(create_study, store, body)
+
+
+@writes.post("/sampling/entry-v1", status_code=201, dependencies=Writes)
+def sample_entries(store: Store):
+    from app.backtest_center.luyao_enrollment import create_sampled_study
+    return _call(create_sampled_study, store)
+
+
+@writes.post("/{study_id}/labels/{reviewer}", dependencies=Writes)
+def submit(study_id: StudyId, reviewer: Reviewer, body: ReviewSheet, store: Store):
+    return _call(lock_review, store, study_id, reviewer, body)
+
+
+@writes.post("/{study_id}/reveal", dependencies=Writes)
+def reveal(study_id: StudyId, store: Store):
+    return _call(reveal_study, store, study_id)
+
+
+@writes.post("/{study_id}/management/{case_id}/{reviewer}", dependencies=Writes)
+def manage(study_id: StudyId, case_id: Annotated[str, ApiPath(pattern=r"^W[0-9]{2}$")], reviewer: Reviewer,
+           body: ManagementDecision, store: Store):
+    return _call(lock_management, store, study_id, case_id, reviewer, body)
 
 
 @pytest.fixture
@@ -40,6 +92,7 @@ def env(tmp_path, monkeypatch):
     store = RunStore(tmp_path / "backtests.sqlite")
     app = FastAPI()
     app.include_router(router)
+    app.include_router(writes)
     app.state.backtest_store = store
     return TestClient(app), store, market, calls
 
