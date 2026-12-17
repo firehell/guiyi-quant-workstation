@@ -1,6 +1,7 @@
-"""Read-only SimNow evidence API. The gateway runs in a separate process."""
+"""Read-only SimNow and local Paper evidence. Account hosts run separately."""
 
 import os
+import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Path, Query
@@ -9,6 +10,7 @@ import psycopg
 
 from app.simulation_center import SIMULATION_CENTER_VERSION
 from app.simulation_center.config import ACCOUNT_ALIAS
+from app.simulation_center.htdy_paper import read_paper
 from app.simulation_center.readback import ReadbackError
 from app.simulation_center.store import SOURCE, read_fill_sample, read_sample, read_workstation
 
@@ -35,6 +37,16 @@ def workstation(account: Alias = None, before: Cursor = None, days: Literal["5",
         raise HTTPException(404, detail={"code": "SIMULATION_ACCOUNT_NOT_FOUND"}) from None
     except psycopg.Error:
         raise HTTPException(503, detail={"code": "SIMULATION_READ_UNAVAILABLE"}) from None
+
+
+@router.get("/htdy-paper/{group}")
+def paper_account(group: Literal["A", "B", "B_SECTOR"], before: Annotated[int | None, Query(gt=0)] = None):
+    try:
+        return {"version": SIMULATION_CENTER_VERSION, **read_paper(group, before)}
+    except FileNotFoundError:
+        raise HTTPException(404, detail={"code": "HTDY_PAPER_NOT_FOUND"}) from None
+    except (OSError, sqlite3.Error, ArithmeticError, ValueError, TypeError, LookupError, AttributeError):
+        raise HTTPException(503, detail={"code": "HTDY_PAPER_UNVERIFIED"}) from None
 
 
 @router.get("/samples/{account}")

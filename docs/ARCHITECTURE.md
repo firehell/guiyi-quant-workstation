@@ -213,6 +213,9 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 市场事实、回测及旧模拟归档沿用各自入口。当前候选为账户观察，执行和迁移条件见
 [模拟交易中心设计](../openspec/changes/add-simulation-center/design.md)。
 
+火天大有本地 Paper 通过 `app.simulation_center.htdy_forward_store` 与前向宿主共用账户绑定和分钟估值逻辑。
+Web 查询只读回放所选账户的 `LocalPaper` 日志，核对同次运行的行情记录与日结日期，不启动宿主或连接柜台。
+
 ## 快期历史证据
 
 快期仿真执行已退役。交易复盘通过 `TQKQ_HISTORY` 查询已保存的原始成交。

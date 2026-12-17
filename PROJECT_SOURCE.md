@@ -45,6 +45,8 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 `/simulations` 与 `/api/v1/simulations` 提供账户、策略登记、原生读回和权益采样查询。独立 SimNow 观察宿主沿用 VeighNa CTP，火天大有执行链可在隔离环境验收。见 [模拟交易中心合同](openspec/specs/simulation-center/spec.md)与 [执行启用设计](openspec/changes/add-simulation-center/design.md)。
 
+模拟交易中心的「本地 Paper」按账户只读展示[火天大有前向模拟](docs/research/htdy-paper.md)的持仓、成交、净收益和日结，独立于 SimNow 柜台。
+
 ## 交易日志与复盘中心
 
 `/trade-journal` 支持交易计划与版本、人工归案、操作时间线、五维案例复盘及日周复盘。

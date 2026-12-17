@@ -325,3 +325,82 @@ def test_flat_books_wait_for_limits_before_final_pairing(sim, monkeypatch, outco
     status["UR2703"] = "LIMIT_PENDING"
     assert h.report(host.root)["paired_days"] == 0
     host.db.close()
+
+
+@pytest.fixture
+def paper_api(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.api.simulation_center import router
+    from app.simulation_center import htdy_paper
+
+    monkeypatch.setattr(htdy_paper, "runtime_directory", lambda: tmp_path)
+    monkeypatch.setattr(htdy_paper, "PAGE_SIZE", 1)
+    monkeypatch.delenv("GUIYI_SIMULATION_READER_DSN", raising=False)
+    app = FastAPI()
+    app.include_router(router)
+    root = tmp_path / "htdy-forward" / "accounts"
+    with TestClient(app, base_url="http://testserver/api/v1/simulations/htdy-paper/") as client:
+        yield client, root
+
+
+def test_paper_api_does_not_create_or_repair_accounts(paper_api):
+    client, root = paper_api
+    assert client.get("A").status_code == 404
+    assert client.get("unknown").status_code == 422
+    assert client.get("B?before=0").status_code == 422
+    assert client.post("A").status_code == 405
+    assert not root.parent.exists()
+    root.parent.mkdir()
+    h.setup(root)
+    assert client.get("A").json()["valuation"] == "INITIAL"
+    (root / "A.sqlite").write_bytes(b"broken")
+    assert client.get("A").status_code == 503
+    assert (root / "A.sqlite").read_bytes() == b"broken"
+    assert client.get("B").status_code == 200
+    (root / "B.sqlite").rename(root / "old.sqlite")
+    assert client.get("B").status_code == 404
+    assert not (root / "B.sqlite").exists()
+
+
+def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(paper_api, monkeypatch):
+    client, root = paper_api
+    f = Fixture()
+    monkeypatch.setattr(h, "utc", lambda: f.now)
+    root.parent.mkdir()
+    profile = h.setup(root)
+    host = h.Forward(root, f, f, lambda: f.now)
+    f.event("al", "60m")
+    f.event("zn", "5m")
+    f.now = T + 5 * SEC
+    host.step()
+    for i in range(1, 4):
+        for p in ("al", "zn"):
+            f.event(p, "1m", T + i * ONE)
+        f.now = T + i * ONE + 5 * SEC
+        host.step()
+    files = {p: p.read_bytes() for p in root.iterdir()}
+    a, b, sector = [client.get(g).json() for g in h.GROUPS]
+    assert [x["fill_count"] for x in (a, b, sector)] == [1, 2, 1]
+    assert b["source"] == "HTDY_LOCAL_PAPER" and b["run_id"] == profile["id"]
+    assert b["account"] == "B" and b["valuation"] == "MINUTE"
+    assert len(b["positions"]) == 2 and b["settlements"] == []
+    assert D(b["metrics"]["equity"]) == D("199944")
+    assert D(b["metrics"]["net"]) == -56 and D(b["metrics"]["return_pct"]) == D("-0.028")
+    assert D(b["metrics"]["floating"]) == -50 and D(b["fees"]) == 6
+    assert len(b["fills"]) == 1 and b["fills"][0]["trading_day"] == str(DAY)
+    assert b["fills"][0]["fill_at"] == h.stamp(T + 3 * ONE)
+    earlier = client.get("B", params={"before": b["next_before"]}).json()
+    assert earlier["next_before"] is None
+    assert {b["fills"][0]["contract"], earlier["fills"][0]["contract"]} == {"AL2701", "ZN2701"}
+    assert files == {p: p.read_bytes() for p in root.iterdir()}
+    f.now = T + 7 * ONE
+    host.step()
+    result = client.get("B").json()
+    assert result["valuation"] == "SETTLEMENT"
+    assert D(result["metrics"]["floating"]) == 0
+    assert result["settlements"][0]["net"] == result["metrics"]["net"]
+    assert not result["settlements"][0]["qualified"]
+    host.db.close()
+    (root / "B.sqlite").write_bytes(files[root / "B.sqlite"])
+    assert client.get("B").status_code == 503

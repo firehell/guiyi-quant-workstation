@@ -21,34 +21,22 @@ from zoneinfo import ZoneInfo
 
 from app.market_data.observation_stream import FORWARD_MAX_DELAY
 from app.runtime_handover import runtime_directory
-from guiyi_quant.htdy_paper import CAPITAL, PRODUCTS, frequencies, product, require
+from app.simulation_center.htdy_forward_store import (
+    GROUPS, PROFILE, books, identity, open_db, recent_value, safe_file, stamp, summary,
+)
+from guiyi_quant.htdy_paper import PRODUCTS, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import canonical
-from guiyi_quant.htdy_paper.local import LocalPaper, _restore, _wire
-from guiyi_quant.htdy_paper.session import Account
+from guiyi_quant.htdy_paper.local import _restore, _wire
 
 BASE = runtime_directory() / "htdy-forward"
 ROOT = BASE / "accounts"
-GROUPS = ("A", "B", "B_SECTOR")
 LIMIT_CONTRACTS = {"PK2703", "UR2703"}
 VERIFIED_LIMITS = ("LIMIT_DIRECT", "LIMIT_MATCH")
 MINUTE = timedelta(minutes=1)
-PROFILE = dict(
-    version="htdy_prefix32_live_minimum_v1",
-    capital=str(CAPITAL),
-    slip=1,
-    frequencies={g: frequencies(g) for g in GROUPS},
-    auto_order=False,
-    mode="LOCAL_PAPER_FORWARD",
-    fee_policy="rqdata_observed_simulation_fee_v1",
-)
 
 
 def utc():
     return datetime.now(UTC)
-
-
-def stamp(t):
-    return t.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def code(exc):
@@ -88,28 +76,6 @@ def publish(directory, name, obj, *, new=False):
         os.replace(f.name, dst)
 
 
-def safe_file(p):
-    st = p.lstat()
-    require(
-        p.is_file()
-        and p.resolve() == p
-        and st.st_nlink == 1
-        and st.st_uid == os.getuid()
-        and not st.st_mode & 0o077,
-        "UNSAFE_FORWARD_FILE",
-    )
-    return p
-
-
-def identity(root):
-    data = json.loads(safe_file(root / "profile.json").read_bytes())
-    require(
-        data["policy"] == PROFILE and re.fullmatch("[0-9a-f]{32}", data["id"]),
-        "FORWARD_PROFILE_MISMATCH",
-    )
-    return data
-
-
 def check_run_binding(profile, revision, pins):
     """A different runtime requires explicit activation and source/target pins."""
     activated = profile["revision"]
@@ -122,16 +88,6 @@ def check_run_binding(profile, revision, pins):
         ),
         "FORWARD_REVISION_MISMATCH",
     )
-
-
-def books(root, profile):
-    start = datetime.fromisoformat(profile["activated"])
-    return {
-        g: LocalPaper(
-            root / (g + ".sqlite"), Account(g, start, D(1), 1), strict_existing=True
-        )
-        for g in GROUPS
-    }
 
 
 def setup(target, revision=None):
@@ -164,88 +120,6 @@ def setup(target, revision=None):
     require(not os.path.lexists(target), "FORWARD_ALREADY_EXISTS")
     os.rename(root, target)
     return profile
-
-
-def open_db(root, profile, *, readonly=False):
-    path = safe_file(root / "signals.sqlite")
-    db = sqlite3.connect(
-        path.as_uri() + ("?mode=ro" if readonly else "?mode=rw"), uri=True, timeout=5
-    )
-    db.execute("PRAGMA trusted_schema=OFF")
-    require(
-        db.execute("SELECT profile FROM metadata").fetchall()
-        == [(canonical(profile),)],
-        "FORWARD_IDENTITY_CONFLICT",
-    )
-    db.row_factory = sqlite3.Row
-    return db
-
-
-def summary(state, entries):
-    fills = [
-        e["effect"]
-        for _, e in entries
-        if e["operation"] == "execute" and e["effect"] is not None
-    ]
-    daily = [
-        e["effect"]
-        for _, e in entries
-        if e["operation"] == "mark" and e["effect"]["settlement"]
-    ]
-    peak = CAPITAL
-    dd = D(0)
-    for item in daily:
-        value = D(item["equity"][1])
-        peak = max(peak, value)
-        dd = max(dd, (peak - value) / peak)
-    return dict(
-        last_command_at=stamp(state.last_event) if state.last_event else None,
-        daily_drawdown=str(dd),
-        daily_equity={x["day"][1]: x["equity"][1] for x in daily},
-        fees=str(sum((D(x["fee"][1]) for x in fills), D(0))),
-        rejected=sum(
-            e["operation"] == "plan" and e["effect"][1]["role"] == "REJECT"
-            for _, e in entries
-        ),
-        no_fill=sum(
-            e["operation"] == "execute" and e["effect"] is None for _, e in entries
-        ),
-        net_at_last_mark=str(state.equity - CAPITAL),
-        equity=str(state.equity),
-        available=str(state.available),
-        margin=str(state.margin),
-        frozen=str(state.frozen),
-        positions={x.contract: x.signed for x in state.positions},
-        pending=len(state.pending),
-        deferred=len(state.deferred),
-        ledger_entries=len(entries),
-        fills=len(fills),
-        closed=sum(f["effect"] != "open" for f in fills),
-        settled=str(state.settled_day) if state.settled_day else None,
-    )
-
-
-def recent_value(db, state):
-    """Read-only mark based on the latest recorded physical prices. Never a settlement."""
-    if not state.positions or not state.open_day:
-        return None
-    value, margin, dates = state.balance, D(0), {}
-    for lot in state.positions:
-        p = product(lot.contract)
-        row = db.execute(
-            "SELECT endpoint,price FROM bars WHERE day=? AND symbol=? AND period='1m' ORDER BY endpoint DESC LIMIT 1",
-            (str(state.open_day), p),
-        ).fetchone()
-        if not row:
-            return None
-        price = D(row["price"])
-        require(price.is_finite() and price > 0, "FORWARD_MARK_INVALID")
-        value += (price - lot.basis) * lot.signed * lot.multiplier
-        margin += price * abs(lot.signed) * lot.multiplier * lot.rate
-        dates[lot.contract] = row["endpoint"]
-    return dict(
-        endpoints=dates, equity=str(value), margin=str(margin), net=str(value - CAPITAL)
-    )
 
 
 def limit_checks(provider, root, day, mapping, now):
