@@ -184,4 +184,23 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 
 ### 工作站研究与发布验证
 
+#### 离线批量研究
+
+从仓库根目录运行，保留原脚本的品种、日期和实验参数。可用多周期研究的帮助入口检查解释器交接。
+
+```sh
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/lxj_period_native.py --help
+```
+
+同一用户的各工作区共享 `~/Library/Application Support/GuiyiQuant/research-slots` 下的两个文件锁。
+排队时尚未读取行情或取得 Plus 共享锁。普通研究使用一个名额，固定双进程或双线程任务同时取两个。
+启动器设置 nice 19 和单线程计算库环境，代管支持 `--workers` 的脚本。不要传内部解释器切换参数。
+入口文件排队期间变更会停止，重新确认研究版本后再启动。进程退出由系统释放名额，勿删除占用中的锁文件。
+
+名额约束启动器管理的运行和同进程解释器切换。直接执行脚本、已启动的旧进程和独立脱离的子进程不受此限制。
+这里不改变正式服务、Web 任务队列、策略参数或计算身份。实时行情受压时先核对 Feed、Live 心跳、消费游标及逐分钟确认时间，
+优先降低离线研究的资源占用。恢复缓存只用于补齐观察历史，不能回放为当时的实时决策。
+
+#### 研究与发布资料
+
 研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。
