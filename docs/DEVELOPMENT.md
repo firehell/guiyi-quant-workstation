@@ -192,12 +192,29 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/lxj_period_native.py --help
 ```
 
-同一用户的各工作区共享 `~/Library/Application Support/GuiyiQuant/research-slots` 下的两个文件锁。
+同一用户的各工作区共享 `~/Library/Application Support/GuiyiQuant/research-slots` 下的两个计算名额。
 排队时尚未读取行情或取得 Plus 共享锁。普通研究使用一个名额，固定双进程或双线程任务同时取两个。
 启动器设置 nice 19 和单线程计算库环境，代管支持 `--workers` 的脚本。不要传内部解释器切换参数。
 入口文件排队期间变更会停止，重新确认研究版本后再启动。进程退出由系统释放名额，勿删除占用中的锁文件。
 
-名额约束启动器管理的运行和同进程解释器切换。直接执行脚本、已启动的旧进程和独立脱离的子进程不受此限制。
+开发环境也可以直接运行研究。每份工作区新建或重建 API 虚拟环境后，在该工作区执行一次安装并核对状态。
+
+```sh
+services/quant-api/.venv/bin/python scripts/research_env.py install
+services/quant-api/.venv/bin/python scripts/research_env.py status
+```
+
+安装器仅写本工作区 API 开发虚拟环境的 `guiyi_offline_research.pth`。用同一命令的 `remove` 可卸载。
+显示 `installed` 后，该解释器直接启动本工作区 `scripts/research` 中的离线 Python 文件或用 `-m` 启动对应模块，
+会在研究代码执行前自动排队。普通库导入、测试、实时观察、Paper 观察和预览服务保持原有入口。
+切换到没有启动器的分支前先卸载检查，否则离线研究启动会失败。安装不修改系统 Python、用户配置或已发布环境。
+
+独立解释器从本仓启动研究模块，或离线脚本首次导入本仓研究包、回测中心时，也会检查名额。
+这些入口共用 `app/offline_research.py`，只有开发虚拟环境的启动检查能在脚本第一行之前覆盖独立文件。
+同进程切换解释器会验证继承的锁文件描述符，不重复占位。同步校验子进程核实父进程 PID 和持锁记录后，
+沿用原名额，每级只允许一个同步子任务，最多三级。父进程退出后独立存活的子进程不再受根名额约束。
+旧进程、未包含限流代码的冻结副本、其他解释器执行且未经过上述入口的独立文件和内联代码没有自动保障。
+不要用禁用 site 初始化的解释器启动本地批量研究。独立副本需保留自身输入与代码身份，调度时限制其父进程及并发数。
 这里不改变正式服务、Web 任务队列、策略参数或计算身份。实时行情受压时先核对 Feed、Live 心跳、消费游标及逐分钟确认时间，
 优先降低离线研究的资源占用。恢复缓存只用于补齐观察历史，不能回放为当时的实时决策。
 

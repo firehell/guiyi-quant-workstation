@@ -10,7 +10,9 @@ import time
 
 import pytest
 
-import run_research as launcher
+from run_research import _policy
+
+launcher = _policy()
 
 
 def test_script_boundary(tmp_path, monkeypatch):
@@ -64,6 +66,8 @@ def test_nested_concurrency():
     for name in launcher.WORKER_FLAGS:
         cmd, slots, _ = launcher.command(launcher.RESEARCH / name, ["input.json"])
         assert slots == 1 and cmd[-3:] == ["--workers", "1", "input.json"]
+        native, _, _ = launcher.command(launcher.RESEARCH / name, ["--native", *cmd[4:]], inherited=True)
+        assert native[4:] == ["--workers", "1", "--native", "input.json"]
         for args in (["--workers", "8"], ["--workers=2"], ["--w", "6"]):
             with pytest.raises(ValueError):
                 launcher.command(launcher.RESEARCH / name, args)
@@ -87,7 +91,10 @@ def test_crash_frees_slot_across_worktrees_after_second_exec(tmp_path):
     for repo in ("one", "two"):
         folder = home / repo / "scripts/research"
         folder.mkdir(parents=True)
-        shutil.copy(launcher.__file__, folder.parent / "run_research.py")
+        shutil.copy(Path(__file__).with_name("run_research.py"), folder.parent / "run_research.py")
+        app = home / repo / "services/quant-api/app"
+        app.mkdir(parents=True)
+        shutil.copy(launcher.__file__, app / "offline_research.py")
         probe = folder / "probe.py"
         probe.write_text("""
 import os, sys, time
