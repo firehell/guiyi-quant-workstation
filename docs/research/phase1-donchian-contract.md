@@ -17,7 +17,7 @@
 
 第二笔周五夜盘开、周一日盘平，原件记平今。交易日归属须取权威 Session。这个窗口证明特定物理合约的两个方向已有账户原件，仍须另验 Donchian 的跨时段准入、反手、未成交及带仓换月。历史回放只能验证所登记的撮合假设。
 
-- [路遥原生路径](../../services/quant-api/app/backtest_center/luyao_native.py)已有方向保证金、开平与平今、原生回报确认、持仓和结算对账。[BD 账户核验](../../services/quant-api/app/backtest_center/bd_account.py)可按手数、开仓交易日与费率核对持仓、费用和权益。
+- [路遥原生路径](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/services/quant-api/app/backtest_center/luyao_native.py)已有方向保证金、开平与平今、原生回报确认、持仓和结算对账。[BD 账户核验](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/services/quant-api/app/backtest_center/bd_account.py)可按手数、开仓交易日与费率核对持仓、费用和权益。
 - [现有原生策略入口](../../services/quant-api/app/backtest_center/contracts.py)限制路遥机械的品种及成本参数，牛哇使用多头政策。[通用换月路径](../../services/quant-api/app/backtest_center/rollover_native.py)含仅 LONG 的持仓断言。[候选价格检查](../../services/quant-api/app/backtest_center/plus_reconcile.py)具备双向滑点、开盘方向限价、零量和滑点越日限检查。Donchian 的分钟价域、跨 Session 和回报可知时间须在独立研究入口接线验证。
 
 ### 成交与结算

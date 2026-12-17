@@ -7,16 +7,15 @@ from guiyi_quant import subing_original_risk23 as p7, subing_original_risk27 as 
 from guiyi_quant.subing_original.account import Fill, Lot, OpenRequest, OrderEvent, Position, SubmitExit, SubmitOpenings
 from guiyi_quant.subing_original.entry import EntryIntent
 
-from .bd_account import fee_per_lot
-from .bd_native import BDRun
 from .codec import digest
 from .execution_ticks import execution_tick
-from .luyao_native import LuyaoLeg, LuyaoRun
 from .native_plus import AVAILABILITY
 from .native_signal_bars import intraday_endpoints
-from .plus_inputs import MINUTE
-from .plus_reconcile import candidate_quote, text
+from .plus_inputs import MINUTE, local
+from .plus_reconcile import candidate_quote, raw_money, text
 from .rollover_trial import _require
+from .signed_account import fee_per_lot
+from .signed_futures import SignedLeg, SignedRollover
 
 
 class DecisionState(p9.Account):
@@ -113,10 +112,7 @@ def queue_entry(policy, minute, signal):
     return 'QUEUED'
 
 
-class SubingLeg:
-    verify_bar = LuyaoLeg.verify_bar
-    submit_native = LuyaoLeg.submit_native
-
+class SubingLeg(SignedLeg):
     def __init__(self, owner, index, config, packet, costs, through):
         self.manager, self.index = owner, index
         self.config, self.contract, self.packet, self.costs = config, config.contract, packet, costs
@@ -128,6 +124,39 @@ class SubingLeg:
         self.fills, self.markers, self.bars, self.attempts = [], [], [], []
         self.warmup = sum(at <= self.initial_session for at in intraday_endpoints(packet.sessions, '15m'))
         _require(self.warmup >= 120, 'JM_WARMUP')
+
+    def submit_native(self, minute, attempt, qty, side, effect):
+        """Submit a single market order and preserve the sleeve label in existing research receipts."""
+        from rqalpha import api
+
+        at, day, opening = minute.end, minute.session.day, effect == "OPEN"
+        opened_today = sum(row["quantity"] for row in self.fills
+                           if row["position_effect"] == "OPEN" and row["trading_day"] == day.isoformat())
+        if not self.costs.order_quantity_admitted(day, qty, opening=opening, opened_today=opened_today):
+            attempt["reason"] = "DATED_ORDER_QUANTITY_LIMIT"
+            return
+        buying = (side == "LONG") == opening
+        reference = D(attempt["order_reference_price"])
+        child = {"direction": side, "side": "BUY" if buying else "SELL", "quantity": qty, "filled": 0,
+                 "sleeve": "anchor", "position_effect": effect, "candidate_open_at": at.isoformat(),
+                 "candidate_bar_end": (at + MINUTE).isoformat(), "order_reference_price": text(reference)}
+        attempt.update(trading_day=day.isoformat(), positions_before=self.manager.positions())
+        attempt["orders"].append(child)
+        with self.board.freeze(self.contract, reference):
+            if opening:
+                order = (api.buy_open if buying else api.sell_open)(self.contract, qty)
+            else:
+                order = (api.buy_close if buying else api.sell_close)(
+                    self.contract, qty, close_today=effect == "CLOSE_TODAY")
+
+        if not order:
+            child["status"] = "NATIVE_ORDER_REJECTED"
+            return
+        _require(not isinstance(order, list) and local(order.datetime) == at and order.order_book_id == self.contract,
+                 "PLUS_NATIVE_ORDER_IDENTITY_MISMATCH")
+        child.update(native_order_at=at.isoformat(), native_order_id=str(order.order_id),
+                     native_frozen_price=raw_money(reference, order.frozen_price))
+        self.orders[order.order_id] = order, child, attempt
 
     def guard(self, at):
         for order, child, _ in self.orders.values():
@@ -160,8 +189,7 @@ class SubingLeg:
 
     def record_fill(self, event):
         _, child, attempt = self.orders[event.trade.order_id]
-        BDRun.fill(self, event)
-        row = self.fills[-1]
+        row = self.record_native_fill(event)
         row.update(role=attempt['role'], signal_available_at=attempt['signal_available_at'],
                    signal_bar_end=attempt['signal_bar_end'], positions_before=attempt['positions_before'],
                    positions_after=self.manager.positions(), origin=attempt['origin'])
@@ -253,7 +281,7 @@ class SubingLeg:
         self.attempts.append(self.pending)
 
 
-class SubingRun(LuyaoRun):
+class SubingRun(SignedRollover):
     leg_type = SubingLeg
     changed_at = None
 

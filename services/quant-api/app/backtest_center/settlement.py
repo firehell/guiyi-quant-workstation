@@ -45,7 +45,7 @@ def _reporting_fees(settlement, fills, policy):
     return amounts
 
 
-def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change, multiplier, *, signed=False, minimum_size=False, reporting_fees=None):
+def _verify_rollover_settlement(report, settlement, fills, contracts, previous_day, equity_change, multiplier, *, minimum_size=False, reporting_fees=None):
     from .rollover_trial import settlement_attribution
 
     contract = settlement["contract"]
@@ -66,7 +66,7 @@ def _verify_rollover_settlement(report, settlement, fills, contracts, previous_d
             or positions != {mark["contract"]: mark["quantity"] for mark in marks if mark["quantity"]}
             or any(
                 type(mark["quantity"]) is not int or (
-                    not signed and (mark["quantity"] < 0 if minimum_size else mark["quantity"] not in (0, 1))
+                    mark["quantity"] < 0 if minimum_size else mark["quantity"] not in (0, 1)
                 ) for mark in marks
             )
             or by_contract[contract]["settlement"] != settlement["settlement_price"]):
@@ -130,7 +130,7 @@ def settlement_day(publication: dict, day: str) -> dict:
         leg_bars = {}
         day_contracts = _verify_rollover_settlement(
             report, settlement, fills, contracts, curve[index - 1]["trading_day"] if index else None, equity - previous,
-            snapshot.get("contract_multiplier", 10), signed=config.get("strategy_id") in ("luyao_mechanical", "bd_luyao"),
+            snapshot.get("contract_multiplier", 10),
             minimum_size=snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY,
             reporting_fees=reporting_fees,
         ) if rollover else [contract]

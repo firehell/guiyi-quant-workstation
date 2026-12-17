@@ -158,3 +158,40 @@ def test_frozen_input_is_used_when_original_publication_unavailable(client, monk
     assert replay["input_digest"] == initial["input_digest"]
     assert replay["rerun_of"] == request["id"]
     assert client.get(BASE + "/tasks/" + replay["id"] + "/samples").json()["items"] == payload["samples"]
+
+
+def test_archived_research_and_its_assistant_evidence_never_open_samples(client):
+    import json
+
+    from app.strategy_center.catalog import RETIRED_STRATEGIES
+
+    visible, retired, search, assistant = [uuid4() for _ in range(4)]
+    strategy = sorted(RETIRED_STRATEGIES)[0]
+    generator = client.app.dependency_overrides[get_db]()
+    session = next(generator)
+    try:
+        for task_id, source, result in [
+            (visible, {"kind": "case"}, None),
+            (retired, {"kind": "backtest", "run_id": RUN}, {"source": {"strategy_id": strategy}}),
+            (search, {"kind": "search", "base_run_id": RUN}, {"base_config": {"strategy_id": strategy}}),
+            (assistant, {"kind": "assistant", "evidence": [str(retired)]}, {"source": {"kind": "assistant"}}),
+        ]:
+            session.execute(text("""
+                INSERT INTO statistics_research_tasks
+                    (id, request, deadline, status, input_digest, result_digest, result)
+                VALUES (:id, CAST(:request AS jsonb), now(), :status, 'input', :digest, CAST(:result AS jsonb))
+            """), {"id": task_id, "request": json.dumps({"source": source}),
+                   "status": "SUCCEEDED" if result else "FAILED", "digest": "old" if result else None,
+                   "result": json.dumps(result) if result else None})
+        session.commit()
+        page = client.get(BASE + "/tasks", params={"limit": 1}).json()
+        assert [item["id"] for item in page["items"]] == [str(visible)]
+        assert page["next_offset"] is None
+        for task_id in (retired, search, assistant):
+            path = BASE + "/tasks/" + str(task_id)
+            assert client.get(path).status_code == 404
+            assert client.get(path + "/samples").json()["detail"]["code"] == "RESEARCH_RESULT_UNAVAILABLE"
+            assert client.post(path + "/cancel").status_code == 404
+        assert session.scalar(text("SELECT count(*) FROM statistics_research_tasks")) == 4
+    finally:
+        generator.close()

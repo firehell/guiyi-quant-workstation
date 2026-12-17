@@ -10,9 +10,8 @@ import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestSettlementDay from './BacktestSettlementDay.vue'
 import BacktestChart from './BacktestChart.vue'
 import BacktestTradeReplay from './BacktestTradeReplay.vue'
-import LuyaoSpaceReview from './LuyaoSpaceReview.vue'
 import { pendingRunRequest } from './backtestSubmission'
-import { isArchivedStrategy, previewOnly, diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
+import { previewOnly, diagnosticLabel, displayValue, formatBacktestDiagnostic, formatCny, metricLabels, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
 const props = defineProps<{ runId: string }>()
 const router = useRouter()
@@ -28,10 +27,7 @@ const rerunCheck = shallowRef<BacktestPreflight>()
 const rerunCheckError = ref('')
 const extensionOpen = ref(false)
 const extensionEnd = ref('')
-const archived = computed(() => isArchivedStrategy(run.value?.config.strategy_id))
-const fusionStudy = computed(() => run.value?.config.strategy_id === 'bd_luyao' && run.value.config.sample_type === 'experiment')
-const readOnlyRun = computed(() => archived.value || fusionStudy.value)
-const canExtend = computed(() => !readOnlyRun.value && run.value?.status === 'SUCCEEDED' && run.value.can_extend === true)
+const canExtend = computed(() => run.value?.status === 'SUCCEEDED' && run.value.can_extend === true)
 const sourceRunId = computed(() => run.value?.incremental?.source_run_id ?? run.value?.source_run_id)
 const rolloverInterruption = computed(() => {
   const current = run.value
@@ -43,7 +39,6 @@ const loading = ref(false)
 const tab = ref('overview')
 const resultTabs = [['overview', '概览'], ['equity', '资金曲线与结算'], ['risk', '风险分析']] as const
 const showingResult = computed(() => resultTabs.some(([key]) => tab.value === key))
-const hasSpaceReview = computed(() => run.value?.status === 'SUCCEEDED' && run.value.config.strategy_id === 'luyao_mechanical')
 const showingEvidence = computed(() => run.value?.status !== 'SUCCEEDED' || tab.value === 'report')
 const selectionProof = computed(() => run.value?.submission_identity?.selection_proof)
 const inputChanged = 'BACKTEST_PREFLIGHT_INPUT_CHANGED'
@@ -287,7 +282,7 @@ onScopeDispose(() => {
         <button v-if="canExtend" class="bt-button" type="button" :disabled="previewOnly || busy" :aria-expanded="extensionOpen"
           @click="extensionOpen = !extensionOpen; actionError = ''">延长回测</button>
         <button v-if="run.status === 'QUEUED' || run.status === 'RUNNING'" class="bt-button" :disabled="previewOnly || busy" @click="act('cancel')">取消任务</button>
-        <button v-if="!readOnlyRun && !run.incremental && !runInProgress(run.status) && !showRerunCheck" class="bt-button" :disabled="previewOnly || busy" @click="act('rerun')">按原配置重跑</button>
+        <button v-if="!run.incremental && !runInProgress(run.status) && !showRerunCheck" class="bt-button" :disabled="previewOnly || busy" @click="act('rerun')">按原配置重跑</button>
       </div>
     </div>
     <div class="bt-run-meta">
@@ -296,13 +291,11 @@ onScopeDispose(() => {
       <span>{{ run.config.start }} 至 {{ run.config.end }}</span>
       <span v-if="run.phase">阶段 {{ run.phase }}</span>
       <time>{{ formatBeijingInstant(run.updated_at) }}</time>
-      <span v-if="fusionStudy">分步研究对照 · {{ run.config.profile_id }} · 仅供复盘</span>
-      <span v-else-if="archived">原策略历史归档 · 仅供复盘</span>
-      <RouterLink v-else :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
+      <RouterLink :to="{ name: 'strategies', params: { strategyId: run.config.strategy_id } }">查看策略定义</RouterLink>
       <RouterLink v-if="run.status === 'SUCCEEDED' && !crossedMainContracts && !run.snapshot?.rollover_policy" :to="{ name: 'statistics-research', query: { mode: 'backtest', run: run.run_id } }">以此 Run 研究统计</RouterLink>
       <RouterLink v-if="run.status === 'SUCCEEDED'" :to="{ name: 'statistics-research', query: { view: 'backtest', archive: run.run_id, digest: run.result_digest ?? undefined } }">按实月研究成交与结算</RouterLink>
-      <RouterLink v-if="!readOnlyRun && guidedRun" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
-      <RouterLink v-else-if="!readOnlyRun && run.config.strategy_id !== 'bd_luyao'" :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
+      <RouterLink v-if="guidedRun" :to="{ name: 'backtests', query: { view: 'new', source_run: run.run_id } }">用此范围新建</RouterLink>
+      <RouterLink v-else :to="{ name: 'backtests', query: { view: 'config', strategy: run.config.strategy_id } }">高级回测配置</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'validation', source_run: run.run_id } }">样本外验证</RouterLink>
       <RouterLink v-if="historicalTrend" :to="{ name: 'backtests', query: { view: 'experiments', source_run: run.run_id } }">以此 Run 对比</RouterLink>
       <RouterLink v-if="sourceRunId" :to="{ name: 'backtests', params: { runId: sourceRunId } }">来源 Run {{ sourceRunId }}</RouterLink>
@@ -330,7 +323,7 @@ onScopeDispose(() => {
       </dl>
     </div>
     <p v-if="run.diagnostic && run.diagnostic !== inputChanged" class="bt-alert" role="status">{{ diagnosticLabel(run.diagnostic) }}</p>
-    <section v-if="!readOnlyRun && showRerunCheck" class="bt-evidence" aria-labelledby="bt-rerun-preflight-heading">
+    <section v-if="showRerunCheck" class="bt-evidence" aria-labelledby="bt-rerun-preflight-heading">
       <h3 id="bt-rerun-preflight-heading">重跑资格</h3>
       <p class="bt-alert" role="alert">{{ diagnosticLabel(inputChanged) }}</p>
       <template v-if="selectionProof?.selection">
@@ -385,13 +378,11 @@ onScopeDispose(() => {
     <nav class="bt-tabs bt-result-tabs" aria-label="Run 页面">
       <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="showingResult" @click="change('overview')">结果</button>
       <button v-if="run.status === 'SUCCEEDED'" type="button" :aria-pressed="tab === 'trades'" @click="change('trades')">交易与回放</button>
-      <button v-if="hasSpaceReview" type="button" :aria-pressed="tab === 'space'" @click="change('space')">空间复盘</button>
       <button type="button" :aria-pressed="showingEvidence" @click="change('report')">运行与证据</button>
     </nav>
     <nav v-if="run.status === 'SUCCEEDED' && showingResult" class="bt-tabs bt-result-tabs" aria-label="结果明细">
       <button v-for="[key, label] in resultTabs" :key="key" type="button" :aria-pressed="tab === key" @click="change(key)">{{ label }}</button>
     </nav>
-    <LuyaoSpaceReview v-if="hasSpaceReview && tab === 'space'" :run="run" />
     <template v-if="showingEvidence">
       <details v-if="selectionProof" class="bt-evidence">
         <summary>历史主力与数据修订</summary>
@@ -497,9 +488,7 @@ onScopeDispose(() => {
           <thead><tr><th>交易</th><th>物理合约 / 方向</th><th>状态</th><th>手数</th><th>建模进场</th><th>建模出场</th><th>费用</th><th>净盈亏</th><th>未实现盈亏</th></tr></thead>
           <tbody><tr v-for="row in tradePage.items" :key="row.trade_id">
             <td><button type="button" class="bt-link bt-id" :aria-pressed="replayTrade?.trade_id === row.trade_id" @click="replayTrade = row">{{ row.trade_id }}</button></td>
-            <td>{{ row.contract }} / {{ row.direction }}
-              <small v-if="row.sleeve === 'core' || row.sleeve === 'tactical'"> · {{ row.sleeve === 'core' ? '核心仓' : '机动仓' }}</small>
-            </td><td>{{ statusLabel(row.status) }}</td><td>{{ row.quantity }}</td>
+            <td>{{ row.contract }} / {{ row.direction }}</td><td>{{ statusLabel(row.status) }}</td><td>{{ row.quantity }}</td>
             <td class="bt-nowrap">{{ formatBeijingInstant(row.entry_at) }} · {{ row.entry_price ?? '—' }}</td>
             <td class="bt-nowrap">{{ formatBeijingInstant(row.exit_at) }} · {{ row.exit_price ?? '—' }}</td>
             <td>{{ row.fees ?? '—' }}</td><td>{{ row.net_pnl ?? '—' }}</td><td>{{ row.unrealized_pnl ?? '—' }}</td>

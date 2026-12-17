@@ -169,7 +169,7 @@ def dispatch(args, specs, terms, segments, rank, snapshot, q, signals, minutes):
                     decision_policy=policy.policy + ':jm15-v257-v1:' + variant,
                     availability_policy='completed_strict_before_plus_2s_native_next_bar_open',
                     signals=SIGNALS, v2=V2, market=policy.source,
-                    execution=code_digest('luyao_mechanical'), rollover=rollover_code_digest(),
+                    execution=code_digest('signed_futures'), rollover=rollover_code_digest(),
                     runner=sha256(Path(__file__).read_bytes()).hexdigest(),
                     adapter=sha256(Path(native.__file__).read_bytes()).hexdigest(),
                     research={name: sha256(Path(mod.__file__).read_bytes()).hexdigest()

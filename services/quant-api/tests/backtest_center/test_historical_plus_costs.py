@@ -116,14 +116,16 @@ def test_fails_closed_on_insufficient_coverage_and_changed_payload(cost_index):
         DatedCosts.read_historical_costs(index, "PS2601", (DAY,))
 
 
-def test_workstation_routes_newow_to_archive_and_keeps_bd_cost_source(cost_index, tmp_path):
+def test_workstation_routes_newow_to_archive_and_preserves_reviewed_cost_fallback(cost_index, tmp_path):
     index, member = cost_index
     bundle = tmp_path / "bundle"
     bundle.mkdir()
     settings = Settings(tmp_path / "run.sqlite3", None, bundle, cost_profile=index)
     legacy = Settings(tmp_path / "run.sqlite3", None, bundle)
     assert settings.costs_for("PS2601", "newow_trend") == index
-    assert settings.costs_for("I2501", "bd_dual_tranche") == legacy.costs_for("I2501", "bd_dual_tranche")
+    from app.backtest_center.plus_costs import reviewed_cost_path
+    assert settings.costs_for("I2501") == index
+    assert legacy.costs_for("I2501") == reviewed_cost_path("I2501") is not None
     signature = settings.bundle_signature("PS2601", "newow_trend")
     member.write_bytes(b"changed")
     assert settings.bundle_signature("PS2601", "newow_trend") != signature

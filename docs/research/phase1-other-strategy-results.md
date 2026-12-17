@@ -76,4 +76,4 @@ services/quant-api/.venv/bin/python scripts/research/phase1_htdy_repaint.py --ma
 services/quant-api/.venv/bin/python scripts/research/phase1_luyao_shapes.py --market
 ```
 
-原件详单的定位入口为 [P1-01 逐 Run 索引](phase1-strategy-run-index.tsv)、[原生结算及成本复算](../../scripts/research/phase1_other_accounts.py)、[火天大有首见与追加对照](../../scripts/research/phase1_htdy_repaint.py)、[路遥盲标与确认前缀](../../scripts/research/phase1_luyao_shapes.py)。
+原件详单的定位入口为 [P1-01 逐 Run 索引](phase1-strategy-run-index.tsv)、[原生结算及成本复算](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/scripts/research/phase1_other_accounts.py)、[火天大有首见与追加对照](../../scripts/research/phase1_htdy_repaint.py)、[路遥盲标与确认前缀](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/scripts/research/phase1_luyao_shapes.py)。

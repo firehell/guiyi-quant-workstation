@@ -38,16 +38,7 @@ export function safeLocalLink(value: string) {
 
 export const diagnosticLabels: Record<string, string> = {
   BACKTEST_DEFAULT_STORE_MISSING: '本机尚未找到回测结果库。首次保存配置模板或提交回测时会创建。',
-  STRATEGY_ARCHIVED: '原策略已归档，旧记录仅供复盘。请用 BD 路遥趋势策略新建回测。',
-  LUYAO_BLIND_REPLAY_ONLY: '原路遥策略仅保留历史盲标回放。',
-  BLIND_PREVIOUSLY_USED_WINDOW: '该区间与既有路遥研究窗口重叠，请换一组未观察的窗口。',
-  BLIND_PRIOR_BACKTEST_OVERLAP: '回测档案中已有重叠窗口，请重新选择。',
-  BLIND_REVIEW_LOCKED: '该评审的判断已锁定，请重新打开批次查看状态。',
-  BLIND_REVIEWS_INCOMPLETE: '两份评审均锁定后才可揭盲。',
-  BLIND_STUDY_NOT_FOUND: '未找到该盲标批次。',
   BACKTEST_STORE_UNAVAILABLE: '配置的回测结果库无法读取。',
-  BD_NATIVE_COVERAGE_REQUIRED: '提交时核验所选物理合约的分钟、交易时段、历史成本与 Plus 授权。',
-  BD_INCREMENTAL_UNSUPPORTED: 'BD 策略目前支持独立历史回测。',
   PLUS_INPUT_AND_EXECUTION_COVERAGE_REQUIRED: '须先验证所选组合的 Plus 授权、原生分钟覆盖和成交资格。',
   OSCILLATION_SAME_BAR_POLICY_UNVERIFIED: '震荡同 Bar 执行政策待核验。',
   MAIN_RISE_REDUCTION_POLICY_UNVERIFIED: '主升浪减仓政策待核验。',
@@ -168,8 +159,4 @@ export function replayMarkerLabel(marker: ReplayMarker) {
   const label = { ENTRY: '进场', EXIT: '出场', VALUATION: '估值' }[marker.kind]
   if (!label) return marker.label ?? marker.kind
   return [label, marker.quantity == null ? null : `${marker.quantity} 手`, marker.price].filter(value => value != null).join(' · ')
-}
-
-export function isArchivedStrategy(id?: string) {
-  return id === 'bd_dual_tranche' || id === 'luyao_price_action' || id === 'luyao_mechanical'
 }

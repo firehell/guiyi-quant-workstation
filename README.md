@@ -4,7 +4,7 @@
 
 ## 正式工作站
 
-`/strategies` 查看苏冰 V5 与 BD 路遥，`/backtests?view=htdy-portfolios` 和 `/research/statistics?view=htdy-portfolios` 查看[火天大有共享资金研究](docs/research/htdy-shared-study.md)。`/simulations?source=htdy-paper` 只读查看独立的三组本地 Paper。
+`/strategies` 查看牛哇、火天大有与苏冰 V5，`/backtests?view=htdy-portfolios` 和 `/research/statistics?view=htdy-portfolios` 查看[火天大有共享资金研究](docs/research/htdy-shared-study.md)。`/simulations?source=htdy-paper` 只读查看独立的三组本地 Paper。
 
 服务运行与发布版本见 [当前状态](STATUS.md)。在 `/system#runtime` 查看牛哇指标归档。正式工作站已撤下首页投影和日志轮转。
 本分支仍包含独立开发预览，正式部署以[对应发布版本](https://github.com/firehell/guiyi-quant-workstation/releases)的代码和文档为准。

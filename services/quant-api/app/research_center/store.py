@@ -18,6 +18,7 @@ from app.core.env import PROJECT_ROOT
 from app.research_center import VERSION
 from app.research_center.assistant import local_model_config
 from app.research_center.inputs import ResearchError
+from app.strategy_center.catalog import RETIRED_STRATEGIES
 
 def worker_root():
     default = PROJECT_ROOT / "services/research-worker"
@@ -25,13 +26,25 @@ def worker_root():
 
 TIME_BUDGET = 30
 MAX_INPUT = 8 * 1024 * 1024
+# Frozen research remains independent of the Run store. Exclude archived inputs
+# and tasks that quote them before pagination or opening any sample files.
 SELECT_TASK = """
+    WITH RECURSIVE hidden(id) AS (
+        SELECT id FROM statistics_research_tasks
+        WHERE result #>> '{source,strategy_id}' = ANY(:retired)
+           OR result #>> '{base_config,strategy_id}' = ANY(:retired)
+        UNION
+        SELECT t.id FROM statistics_research_tasks t JOIN hidden h
+            ON t.rerun_of = h.id
+            OR t.request #> '{source,evidence}' ? CAST(h.id AS text)
+            OR t.request #>> '{followup,assistant_id}' = CAST(h.id AS text)
+    )
     SELECT id, request, rerun_of, started_at,
            CASE WHEN status IN ('RUNNING','CANCELING') AND deadline<=clock_timestamp() THEN 'FAILED' ELSE status END AS status,
            CASE WHEN status IN ('RUNNING','CANCELING') AND deadline<=clock_timestamp() THEN 'WORKER_LEASE_EXPIRED'
                 ELSE reason END AS reason,
            input_digest, result_digest, result, CAST(result AS text) AS result_text
-    FROM statistics_research_tasks
+    FROM statistics_research_tasks WHERE id NOT IN (SELECT id FROM hidden)
 """
 
 
@@ -114,7 +127,7 @@ class Store:
         return dict(row) if row else None
 
     def get(self, task_id):
-        row = self.one(SELECT_TASK + " WHERE id=:id", id=task_id)
+        row = self.one(SELECT_TASK + " AND id=:id", id=task_id, retired=sorted(RETIRED_STRATEGIES))
         if row is None:
             return None
         canonical = row.pop("result_text")
@@ -163,7 +176,7 @@ class Store:
         rows = self.db.execute(text(
             "SELECT id, request, started_at, status, reason FROM (" + SELECT_TASK + ") AS tasks"
             " ORDER BY started_at DESC, id DESC LIMIT :limit OFFSET :offset"
-        ), {"limit": limit + 1, "offset": offset}).mappings()
+        ), {"limit": limit + 1, "offset": offset, "retired": sorted(RETIRED_STRATEGIES)}).mappings()
         items = [dict(row) for row in rows]
         return {"items": items[:limit], "next_offset": offset + limit if len(items) > limit else None}
 
@@ -176,6 +189,8 @@ class Store:
                 raise ResearchError("RESEARCH_REQUEST_ID_CONFLICT")
             self.db.commit()
             return row
+        if self.one("SELECT id FROM statistics_research_tasks WHERE id=:id", id=task_id):
+            raise ResearchError("RESEARCH_REQUEST_ID_CONFLICT")
         if rerun_of:
             old = self.get(rerun_of)
             if (old is None or old["status"] in ("RUNNING", "CANCELING")
@@ -208,6 +223,8 @@ class Store:
         return bool(row and row["live"] and row["status"] == "RUNNING")
 
     def request_cancel(self, task_id):
+        if self.get(task_id) is None:
+            return None
         self.db.execute(text("""
             UPDATE statistics_research_tasks SET status='CANCELING', reason='USER_CANCELED'
             WHERE id=:id AND status='RUNNING' AND deadline>clock_timestamp()

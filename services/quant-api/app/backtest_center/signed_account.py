@@ -1,4 +1,4 @@
-"""Independent Decimal witness for native BD fills, sleeve attribution and equity."""
+"""Independent Decimal witness for signed native futures fills, sleeve attribution and equity."""
 
 from __future__ import annotations
 
@@ -26,14 +26,13 @@ class OpenLot:
     entry: dict
 
 
-class BDWitness:
+class SignedWitness:
     def __init__(self, capital: Decimal, contract: str, multiplier: int):
-        self.capital = self.realized_cash = capital
+        self.realized_cash = capital
         self.contract = contract
         self.multiplier = multiplier
         self.lots: list[OpenLot] = []
         self.trades: list[dict] = []
-        self.start_equity = None
         self.average = ZERO
 
     @property
@@ -53,9 +52,7 @@ class BDWitness:
         qty = row["quantity"]
         prior = self.quantity()
         if prior and self.side != side:
-            raise BacktestError("BD_NATIVE_OPPOSITE_POSITION")
-        if not prior:
-            self.start_equity = self.realized_cash
+            raise BacktestError("PLUS_NATIVE_OPPOSITE_POSITION")
         self.realized_cash -= fee
         self.average = (prior * self.average + qty * price) / (qty + prior)
         self.lots.append(OpenLot(role, side, day, price, fee / qty, qty, row))
@@ -92,9 +89,8 @@ class BDWitness:
             if not remaining:
                 break
         if remaining:
-            raise BacktestError("BD_UNMATCHED_NATIVE_EXIT")
+            raise BacktestError("PLUS_UNMATCHED_NATIVE_EXIT")
         if not self.lots:
-            self.start_equity = None
             self.average = ZERO
 
     def _entry_fields(self, lot, qty):
@@ -125,31 +121,6 @@ class BDWitness:
             }
             for lot in self.lots
         ]
-
-    def strategy_account(self, day, mark, rates, scale):
-        from guiyi_quant.bd_strategy import BDAccount
-
-        costs = ZERO
-        core_net = ZERO
-        for lot in self.lots:
-            effect = "CLOSE_TODAY" if day == lot.day else "CLOSE"
-            exit_fee = fee_per_lot(rates, effect, mark, self.multiplier, scale) * lot.quantity
-            costs += exit_fee
-            if lot.role == "core":
-                core_net += self.profit(lot, mark) - lot.unit_fee * lot.quantity - exit_fee
-        equity = self.equity(mark)
-        return BDAccount(
-            initial_capital=self.capital,
-            equity=equity,
-            core_qty=self.quantity("core"),
-            tactical_qty=self.quantity("tactical"),
-            side=self.side,
-            core_net_profit=core_net,
-            trade_net_profit=equity - self.start_equity - costs if self.start_equity is not None else ZERO,
-            trade_start_equity=self.start_equity,
-            long_margin_per_lot=mark * self.multiplier * rates["margin"],
-            short_margin_per_lot=mark * self.multiplier * rates["short_margin"],
-        )
 
     def reconcile(self, account, day, mark, margin_rate, settled=False):
         positions = [p for p in account.get_positions() if p.quantity]

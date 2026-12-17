@@ -24,10 +24,10 @@
 | newow · `newow_dual_fusion` | P0 | `newow_dual_fusion_completed_long_target_v1`，`newow_dual_fusion_completed_long_v1` | 同上；同时绑定趋势与震荡输入，按融合自身 Run 取证 |
 | newow · `newow_main_rise` | P1 | `newow_main_rise_ma35_ma45_page_v1`，`newow_main_rise_completed_long_v1` | 同上；保留提示和可执行动作各自身份 |
 | subing · `subing_portfolio_16` | P0 | [单手组合政策与决策依赖](../../packages/quant-core/guiyi_quant/subing_one_lot/__init__.py)，逐 Run 绑定公式源码哈希 | 共享资金、多空；消费完成 1m、30m、60m，使用日线等预热。版本见下表 |
-| bd · `bd_dual_tranche` | P1 | [BD 公式与参数](../../packages/quant-core/guiyi_quant/bd_strategy.py)中 `bd_dual_tranche_30m_v1`、`bd_lecture_research_v1` | 多空，30m，底仓和机动仓；`bd_next_same_session_1m_v1` |
+| bd · `bd_dual_tranche` | P1 | [BD 公式与参数](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/packages/quant-core/guiyi_quant/bd_strategy.py)中 `bd_dual_tranche_30m_v1`、`bd_lecture_research_v1` | 多空，30m，底仓和机动仓；`bd_next_same_session_1m_v1` |
 | htdy · `htdy_60m` | P1 | `huotian_dayou_original_v0`，原始 32 根完成 60m 窗口 | 多空；[执行合同](../HTDY_SIMNOW_V1.md)分别定义一手反向 v1 和账户执行 v2。柜台归属按部署绑定和首次观察取证 |
-| luyao · `luyao_price_action` | P1 | [形态研究](../../packages/quant-core/guiyi_quant/luyao_strategy.py)中 `luyao_confirmed_structure_v1`、`luyao_30m_course_right_side_v1` | 30m 双向形态观察，保留确认时点与入场空间。此研究层无账户执行政策 |
-| luyao · `luyao_mechanical` | P1 | [机械规则](../../packages/quant-core/guiyi_quant/luyao_mechanical.py)中 `luyao_confirmed_anchor_fixed_rr_v1`、`luyao_anchor_pivot_fixed_1r_2r_v1` | JM 30m 多空，固定 1R/2R；[原生执行](../../services/quant-api/app/backtest_center/luyao_native.py)按实际物理腿核验 |
+| luyao · `luyao_price_action` | P1 | [形态研究](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/packages/quant-core/guiyi_quant/luyao_strategy.py)中 `luyao_confirmed_structure_v1`、`luyao_30m_course_right_side_v1` | 30m 双向形态观察，保留确认时点与入场空间。此研究层无账户执行政策 |
+| luyao · `luyao_mechanical` | P1 | [机械规则](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/packages/quant-core/guiyi_quant/luyao_mechanical.py)中 `luyao_confirmed_anchor_fixed_rr_v1`、`luyao_anchor_pivot_fixed_1r_2r_v1` | JM 30m 多空，固定 1R/2R；[原生执行](https://github.com/firehell/guiyi-quant-workstation/blob/4d342f6072f646a0bd64a07b5a7ea3545ddcfe61/services/quant-api/app/backtest_center/luyao_native.py)按实际物理腿核验 |
 
 牛哇六周期为 5m、15m、30m、60m、1d、1w。四项各自的公式、profile 和决策政策可从[原生策略映射](../../services/quant-api/app/backtest_center/native_strategy.py)复取；共享执行政策为 `single_physical_long_next_same_session_1m_v1`。周期声明只用于发现记录，具体窗口成交资格仍看原件。[回测合同](../../services/quant-api/app/backtest_center/contracts.py)
 

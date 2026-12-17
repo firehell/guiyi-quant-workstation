@@ -13,7 +13,6 @@ const groups = computed(() => [
 const paths: Record<string, string> = {
   flame: 'M12 2c0 6-4 7-2 11-3 0-4-2-4-4-6 10 6 17 12 10 4-5 0-11-6-17Z',
   'layers-3': 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
-  'git-fork': 'M6 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm12 0a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 8v2q0 3 3 3h6q3 0 3-3V8m-6 5v3m0 6a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
 }
 function target(item: StrategyDefinition, section = 'summary') {
   return { name: 'strategies', params: { strategyId: item.strategy_id },
@@ -75,7 +74,7 @@ h2, header, footer { display:flex; align-items:center; gap:10px; }
 h2 { font-size:15px; margin:22px 0 12px; }
 h2::after { content:''; height:1px; flex:1; background:var(--gy-border); }
 small, dt { font-size:12px; font-weight:400; color:var(--gy-text-muted); }
-.deck { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.deck { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .mini .deck { grid-template-columns:repeat(4,minmax(0,1fr)); }
 article, .comparison { border:1px solid var(--gy-border); border-radius:var(--gy-radius-md); background:var(--gy-bg-panel); }
 article { padding:18px; display:flex; flex-direction:column; gap:14px; position:relative; }
@@ -102,6 +101,5 @@ td:last-child { white-space:normal; min-width:160px; }
 th,td { text-align:left; padding:14px; border-bottom:1px solid var(--gy-border-subtle); }
 thead th { background:var(--gy-table-header); font-size:13px; color:var(--gy-text-secondary); }
 @container (max-width: 920px) { .mini .deck { grid-template-columns:repeat(2,minmax(0,1fr)); } article { padding:13px; } h3 { font-size:16px; } }
-@container (max-width: 760px) { .deck { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @container (max-width: 520px) { .deck, .mini .deck { grid-template-columns:1fr; } p { min-height:0; } }
 </style>

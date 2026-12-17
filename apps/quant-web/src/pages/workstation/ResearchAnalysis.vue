@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isRetiredStrategy } from '@/utils/retiredStrategies'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
@@ -471,6 +472,7 @@ async function loadRuns(offset = 0) {
     const data = await request.get<unknown, { items: Run[]; total: number }>(root + '/backtests', { params: { offset, limit: 20, product: productFilter.value || undefined, strategy_id: strategyFilter.value || undefined,
       frequency: frequencyFilter.value || undefined } })
     if (sequence !== runSequence) return
+    if (data.items.some(item => isRetiredStrategy(item.strategy_id))) throw Error()
     runs.value = data.items
     runTotal.value = data.total
     runOffset.value = offset
@@ -566,6 +568,10 @@ watch(() => route.params.taskId, async (value, _, cleanup) => {
   try {
     const data = await request.get<unknown, Task>(root + '/tasks/' + encodeURIComponent(id), { signal: controller.signal })
     if (controller.signal.aborted) return
+    if (isRetiredStrategy(data.result?.environment?.scope.strategy_id) || isRetiredStrategy(data.result?.source.strategy_id)) {
+      taskError.value = '该策略研究记录已不可用。'
+      return
+    }
     active.value = data
     emit('task-kind', data.request.source.kind, data.request.source.grouping === 'market_environment' || data.result?.environment ? 'environment' : undefined)
     if (data.status === 'SUCCEEDED' && data.request.source.kind !== 'search') void loadSamples(data)

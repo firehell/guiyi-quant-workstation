@@ -35,13 +35,13 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 策略库按系列展示策略卡片，也可切到对照表。详情分为策略介绍、图解交易、历史表现、模拟表现，技术详情保留原始信号、范围、运行与版本证据。卡片折线仅示意规则。火天大有图解使用所选 Paper 账户最近一笔日内完整开平仓和同一合约的留存分钟行情。跨交易日记录查模拟交易中心。
 
-`/strategies` 展示七个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰仅登记独立研究策略 [苏冰 V5](docs/research/subing-v5-revision.md)，按每边 1 跳展示原版双向结果，2 跳仅用于压力测试。[BD 路遥趋势策略](docs/research/bd-luyao.md) 作为一个研究身份展示 30m 结构、双仓风控、原生账户成绩和分步对照。原 BD 双仓、路遥形态及路遥机械只保留历史查询。
+`/strategies` 展示六个策略身份。牛哇和火天大有共五个目录身份为 `ACTIVE`。苏冰仅登记独立研究策略 [苏冰 V5](docs/research/subing-v5-revision.md)，按每边 1 跳展示原版双向结果，2 跳仅用于压力测试。原 BD 和路遥系列策略已退役，历史资料仅离线保留。
 
 `/api/v1/strategies` 提供目录、版本、能力、已登记绑定、运行和原始结果引用。牛哇展示参考动作、提示与交易，火天大有分开展示原公式回看、固定窗口末端信号研究、本地 Paper 三账户和共享 SimNow 读回，苏冰 V5 展示按实月回测的独立品种账户及原始 Run 编号。原共享组合的历史记录和模拟归属保留原身份。支持范围、部署授权和运行读回各有独立来源。详见 [策略中心合同](openspec/specs/strategy-center/spec.md)。
 
 ## 回测中心
 
-`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。BD 路遥按品种和日期新建双向研究账户。原路遥盲评、配对和空间复盘可按原身份查询。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
+`/backtests` 提供 RQAlpha Plus 历史研究、增量 Run、逐笔回放与实验验证。按策略和数据组合显示研究资格，历史账户结果绑定独立 Run 与原生输入身份。详见 [回测中心合同](openspec/specs/backtest-center/spec.md)。
 
 ## 模拟交易中心
 
@@ -117,7 +117,7 @@ W1 与四个分钟周期使用各自已核验的 41 品种名单。IC、IM 的 N
 ## 指标
 
 - EMA、MACD、ATR 与 Range Detector 是通用指标，不拥有策略、下单或 Alert 语义。
-- 自由看盘指标库提供默认关闭的 BDMA 主图和 BD 副图，沿用统一行情与图表指标合同，仅用于看盘观察。见[图表指标合同](openspec/specs/chart-indicator-system/spec.md)。
+- 自由看盘指标库提供独立可选、默认关闭的 BDMA（20）主图和 BD（28）副图，沿用统一行情与图表指标合同，仅用于看盘观察。见[图表指标合同](openspec/specs/chart-indicator-system/spec.md)。
 - EMA21 斜率只保留 10K primitive：输入恰好 10 个 EMA21 值，以首尾差除以 9 个 bar interval，再除以当前 EMA21，输出 bps/bar。
 - Range Detector 只允许 `range_detector_readonly_display`，不能作为正式策略、Alert 或 Runtime 输入。
 - 自由看盘可选“震荡／趋势”研究显示（30m/1d），使用独立 `subing_dynamic_range_v1`；完整物理前缀计算、逐根不可回写边界，仅 Historical Canonical，Live 未归档部分留空。向左分页校验来源后补充历史点，不作为正式入场过滤器；合同见 [震荡因子](docs/research/subing-range-factor.md)。

@@ -114,7 +114,7 @@ def check_snapshot(run, source, prepared, tier, strategy):
         and snapshot["profile_id"] == strategy.profile_id
         and snapshot["decision_policy"] == strategy.decision_policy
         and snapshot["newow_code_sha256"] == code_digest(strategy.strategy_id)
-        and snapshot["native_code_sha256"] == code_digest("luyao_mechanical")
+        and snapshot["native_code_sha256"] == code_digest("signed_futures")
         and snapshot["rollover_code_sha256"] == rollover_code_digest()
         and snapshot["signal_authority_sha256"] == signal_authority_digest(),
         "FORMULA_AND_EXECUTION_VERSION",

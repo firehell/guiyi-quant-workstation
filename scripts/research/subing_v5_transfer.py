@@ -365,7 +365,7 @@ def dispatch(product, specs, segments, rank, minutes, calendar, physical, args, 
     frozen = dict(study='subing-v5-transfer-v1', source=source, product=product, rank=digest(rank),
                   start=START, end=END, signals=digest(list(candidates.values())), minutes=m.PINS,
                   physical_contracts=list(physical), factors={k:p.identity for k,p in physical.items()},
-                  engine=specs[0][1].snapshot()['engine'], execution=code_digest('luyao_mechanical'),
+                  engine=specs[0][1].snapshot()['engine'], execution=code_digest('signed_futures'),
                   rollover=rollover_code_digest(), runner=sha256(Path(__file__).read_bytes()).hexdigest(),
                   research=digest({name:sha256(Path(mod.__file__).read_bytes()).hexdigest()
                                    for name,mod in list(sys.modules.items())

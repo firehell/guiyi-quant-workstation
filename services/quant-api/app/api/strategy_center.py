@@ -11,8 +11,8 @@ from app.db.session import SessionLocal
 from app.market_data.market_foundation_scope import formal_minute_requested
 from app.market_data.product_retirement import ProductRetiredError, assert_not_retired
 from app.services.newow_reference_mode import market_reference_receipts_only
-from app.strategy_center import bd_luyao, htdy, luyao, newow, subing
-from app.strategy_center.catalog import CATALOG, DOMAINS, VERSION, Strategy
+from app.strategy_center import htdy, newow, subing
+from app.strategy_center.catalog import CATALOG, DOMAINS, RETIRED_STRATEGIES, VERSION, Strategy
 from app.strategy_center.reads import DomainReads, projection
 
 router = APIRouter(prefix="/api/v1/strategies", tags=["strategy-center"])
@@ -26,6 +26,8 @@ Frequency = Annotated[str | None, Query(pattern=r"^(5m|15m|30m|60m|1d|1w)$")]
 
 
 def definition(strategy_id):
+    if strategy_id in RETIRED_STRATEGIES:
+        raise HTTPException(410, detail={"code": "STRATEGY_ARCHIVED"})
     strategy = CATALOG.get(strategy_id)
     if strategy is None:
         raise HTTPException(404, detail={"code": "STRATEGY_NOT_FOUND"})
@@ -45,7 +47,6 @@ def _newow(request):
 def _runtime_readers(request) -> dict[str, tuple[str, Callable]]:
     return {
         "newow": (newow.RUNTIME, _newow(request).runtime),
-        "bd_luyao": (bd_luyao.SOURCE, bd_luyao.research_only),
         "htdy": (htdy.SOURCE, htdy.runtime),
         "subing": (subing.SOURCE, subing.runtime),
     }
@@ -68,18 +69,6 @@ def archived_htdy_study():
     return htdy.historical_study()
 
 
-@router.get("/bd_luyao/archive/luyao")
-async def archived_luyao_samples(request: Request):
-    from app.backtest_center.worker import Settings, default_store_path
-
-    attached = getattr(request.app.state, "backtest_store", None)
-    if getattr(request.app.state, "develop_readonly", False):
-        path = default_store_path()
-    else:
-        path = attached.path if attached is not None else Settings.local().path
-    return await _reads.run("bd_luyao", luyao.SAMPLE_SOURCE, luyao.evidence, path)
-
-
 @router.get("/{strategy_id}")
 def detail(request: Request, strategy_id: str):
     strategy = definition(strategy_id)
@@ -91,8 +80,6 @@ def detail(request: Request, strategy_id: str):
                 value = projection(newow.CAPABILITY, "UNAVAILABLE", diagnostic="NEWOW_CAPABILITY_UNAVAILABLE")
         case "htdy":
             value = htdy.overview()
-        case "bd_luyao":
-            value = bd_luyao.overview()
         case "subing":
             value = subing.overview()
     return {"version": VERSION, "strategy": strategy, **value}
@@ -133,13 +120,6 @@ async def _resource(request, strategy, product, frequency, resource):
         reads = _newow_evidence_reads if resource == "evidence" else _reads
         return await reads.run(strategy.domain, source, _selected, _newow(request),
                                strategy, product, frequency, resource)
-    if strategy.domain == "bd_luyao":
-        if resource == "bindings":
-            return bd_luyao.research_only()
-        from app.backtest_center.worker import Settings
-        attached = getattr(request.app.state, "backtest_store", None)
-        path = attached.path if attached is not None else Settings.local().path
-        return await _reads.run(strategy.domain, bd_luyao.SOURCE, bd_luyao.evidence, path)
     adapter = htdy if strategy.domain == "htdy" else subing
     return await _reads.run(strategy.domain, adapter.SOURCE, getattr(adapter, resource))
 

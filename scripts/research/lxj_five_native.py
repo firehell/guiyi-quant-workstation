@@ -28,6 +28,7 @@ if __name__ == "__main__" and "--native" not in sys.argv:
     launch()
 
 
+from app.backtest_center.provenance import code_digest
 from lxj_native import (
     ROOT,
     OUT,
@@ -311,6 +312,7 @@ def prepare(p, freq):
 
 
 def study(s, specs, data, src, args):
+    native_code = code_digest("signed_futures")
     p = s["product"]
     freq = src["frequency"]
     if freq == "1m":
@@ -366,6 +368,7 @@ def study(s, specs, data, src, args):
                         model=sha256(
                             Path(__file__).with_name("lxj_model.py").read_bytes()
                         ).hexdigest(),
+                        native_code_sha256=native_code,
                         rollover=rollover_code_digest(),
                         engine=specs[0][1].compatibility,
                         native=[

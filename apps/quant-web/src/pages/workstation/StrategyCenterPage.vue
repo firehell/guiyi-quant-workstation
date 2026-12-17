@@ -10,8 +10,6 @@ import HtdyPaperPanel from '@/components/workstation/strategy/HtdyPaperPanel.vue
 import HtdyStudyResults from '@/components/workstation/strategy/HtdyStudyResults.vue'
 import StrategyArchiveHistory from '@/components/workstation/strategy/StrategyArchiveHistory.vue'
 import StrategyLogicEvidence from '@/components/workstation/strategy/StrategyLogicEvidence.vue'
-import BdLuyaoResults from '@/components/workstation/strategy/BdLuyaoResults.vue'
-import { isArchivedStrategy } from '@/components/backtest/backtestDisplay'
 import StrategyResearchRecords from '@/components/workstation/strategy/StrategyResearchRecords.vue'
 import StrategyVersionHistory from '@/components/workstation/strategy/StrategyVersionHistory.vue'
 import { NModal } from 'naive-ui'
@@ -28,15 +26,15 @@ import SubingV5Results from '@/components/workstation/strategy/SubingV5Results.v
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
-const domains: Record<StrategyDomain, string> = { newow: '牛哇', htdy: '火天大有', subing: '苏冰', bd_luyao: 'BD 路遥' }
-const displayOrder = ['htdy_60m', 'subing_v5', 'bd_luyao']
+const domains: Record<StrategyDomain, string> = { newow: '牛哇', htdy: '火天大有', subing: '苏冰' }
+const displayOrder = ['htdy_60m', 'subing_v5']
 function rank(item: StrategyDefinition) {
   const index = displayOrder.indexOf(item.strategy_id)
   return index < 0 ? displayOrder.length : index
 }
 
 const statuses: Record<string, string> = {
-  OBSERVATION_ONLY: '仅历史观察', NOT_CONFIGURED: '未配置', RESEARCH_SAMPLE: '历史形态样本',
+  OBSERVATION_ONLY: '仅历史观察', NOT_CONFIGURED: '未配置',
   RESEARCH_ONLY: '仅历史研究', AVAILABLE: '来源可读', BLOCKED: '受阻', DISABLED: '来源报告停用', UNKNOWN: '待核验',
   WAITING_SESSION: '休市等待', UNVERIFIED: '待核验', STALE: '状态过期', WAITING: '等待输入', UNAVAILABLE: '读取失败',
   REGISTERED: '已有登记', NOT_REGISTERED: '暂无登记', NOT_OBSERVED: '暂无观察',
@@ -46,7 +44,6 @@ const statuses: Record<string, string> = {
 const versionKinds: Record<string, string> = {
   formula: '公式', profile: '参数 Profile', reference_model: '参考模型', fixed_one_lot_policy: '固定一手政策',
   account_policy: '账户政策', risk_policy: '风险政策', position_policy: '仓位规则', quote_policy: '报价政策', decision_policy: '决策规则', study: '研究版本',
-  pattern_engine: '形态引擎', lecture_profile: '课程标注规则', flow_profile: '归一分时探针',
 }
 const recordKinds: Record<string, string> = { signal: '观察信号', risk: '风险记录', order: '模拟委托', fill: '模拟成交' }
 
@@ -153,7 +150,7 @@ const backtestQuery = computed(() => {
     return versions.size === 1 ? versions.values().next().value : undefined
   }
   const item = selected.value
-  if (item?.domain === 'bd_luyao' || item?.domain === 'newow') {
+  if (item?.domain === 'newow') {
     return { view: 'new', strategy: item.strategy_id, product: product.value, frequency: frequency.value }
   }
   return {
@@ -354,7 +351,6 @@ const evidenceTitle = computed(() => {
   switch (selected.value?.domain) {
     case 'htdy': return '共享 SimNow · 单独核对归属'
     case 'subing': return '历史回测 · 每边 1 跳'
-    case 'bd_luyao': return '双仓历史回测'
     default: return '主图观察与历史回测'
   }
 })
@@ -490,12 +486,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             <div class="strategy-links">
               <span v-if="view === 'summary' && selected.lifecycle === 'RESEARCH'">{{ lifecycle }}</span>
               <RouterLink v-if="selectedChart && frequency" :to="selectedChart">查看 {{ (selected.domain === 'htdy' ? htdyProduct : product).toUpperCase() }} · {{ frequency }} 主图</RouterLink>
-              <template v-if="selected.domain === 'bd_luyao'">
-                <RouterLink :to="locationFor('detail', selected, 'logic')">查看融合规则</RouterLink>
-                <RouterLink :to="locationFor('detail', selected, 'performance')">历史表现与分步对照</RouterLink>
-                <RouterLink v-if="detail" :to="{ name: 'backtests', query: backtestQuery }">新建融合策略回测</RouterLink>
-              </template>
-              <template v-else-if="selected.domain === 'subing'">
+              <template v-if="selected.domain === 'subing'">
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看原版规则</RouterLink>
                 <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测</RouterLink>
               </template>
@@ -529,11 +520,6 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
             <p v-else>{{ frequencies.join(' / ') }}</p>
             <p v-if="view === 'logic' && selected.domain === 'newow' && selected.dependencies.length && !observationOnly"><RouterLink :to="locationFor('trades')">查看融合参考交易</RouterLink></p>
             <p v-if="selected.domain === 'htdy'">原始公式有重绘风险。60m 主图仅供回看，模拟决策保留当时首次确认的信号。</p>
-            <p v-if="selected.domain === 'bd_luyao'">支持品种 · {{ detail.capability?.['30m']?.join(' / ').toUpperCase() }}</p>
-            <p v-if="view === 'scope' && selected.domain === 'bd_luyao'">
-              按所选日期核验合约与逐日执行条件。
-              <RouterLink v-for="symbol in products" :key="symbol" :to="{ name: 'backtests', query: { ...backtestQuery, product: symbol } }">{{ symbol.toUpperCase() }} 预检 </RouterLink>
-            </p>
             <template v-if="selected.strategy_id === 'subing_v5' && view === 'scope'">
               <p>{{ statusOf(evidence) }}</p>
               <SubingV5Results v-if="evidence?.items" :items="evidence.items" scope-only />
@@ -688,21 +674,10 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
               <p>共享账户的整体收益不归给单一策略。策略与柜台成交的归因须有原生关联记录。</p>
               <RouterLink to="/simulations">打开模拟交易中心</RouterLink>
             </template>
-            <template v-else-if="selected.domain === 'bd_luyao'">
-              <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'backtests', params: { runId: evidence.run_id } }">查看最近成功的历史回测</RouterLink>
-              <RouterLink v-if="typeof evidence?.run_id === 'string'" :to="{ name: 'statistics-research', query: { view: 'backtest', archive: evidence.run_id } }">研究该 Run 的成交与结算</RouterLink>
-              <BdLuyaoResults v-if="view === 'performance'" :study="evidence?.study" />
-              <StrategyResearchRecords v-if="view === 'performance'" :strategy="selected.strategy_id" view="performance" />
-            </template>
             <SubingV5Results v-else-if="selected.strategy_id === 'subing_v5' && evidence?.items"
               :items="evidence.items" />
           </section>
       </article>
-      <p v-else-if="isArchivedStrategy(selectedId)" class="placeholder">
-        此策略已归档。
-        <RouterLink :to="{ name: 'backtests', query: selectedId === 'luyao_price_action' ? { view: 'luyao-blind' } : { view: 'workbench', strategy: selectedId } }">查看原始研究记录</RouterLink>
-        · <RouterLink to="/strategies/bd_luyao">查看 BD 路遥趋势策略</RouterLink>
-      </p>
       <p v-else class="placeholder">{{ refreshing ? '正在读取策略目录' : selectedId && items.length ? '策略不存在' : '暂无策略可选' }}</p>
     </main>
     <NModal v-model:show="dialogOpen" preset="card" :title="activeDialog?.kind === 'trade' ? '参考交易 · 入退场配对' : '信号快照'" class="strategy-dialog">

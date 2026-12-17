@@ -2,20 +2,19 @@
 
 ## Purpose
 
-Provide a read-only strategy directory and workspace for the retained strategies and the SuBing V5 and BD/Luyao historical research strategies. Strategy Center references the domain-owned identity, configuration, runtime and evidence in Newow, HTDY/SimNow, SuBing V5 and BD/Luyao.
+Provide a read-only strategy directory and workspace for Newow, HTDY/SimNow and SuBing V5, using their domain-owned identities, configuration, runtime and evidence.
 
 ## Requirements
 
 ### Requirement: The strategy catalog contains domain-owned strategy identities with explicit lifecycle
 
-The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity, the SuBing V5 research strategy, and the BD/Luyao trend research strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
+The Strategy Center SHALL register the four retained Newow identities, the HTDY 60m domain strategy identity and the SuBing V5 research strategy. Newow Dual Fusion SHALL be typed as a composite strategy consuming Trend and Oscillation results, not as a fourth base formula. Retired strategies, Alerts, generic indicators, chart hints, and research-only L.M.S modes MUST NOT appear as active strategy definitions.
 
 #### Scenario: The catalog is loaded
 
 - **WHEN** the Strategy Center loads its static catalog
-- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m, subing_v5 and bd_luyao
-- **AND** the first five are `ACTIVE` and the last two are `RESEARCH`
-- **AND** bd_luyao links its own historical Runs and separates experimental profiles from ordinary results
+- **THEN** it exposes newow_trend, newow_oscillation, newow_main_rise, newow_dual_fusion, htdy_60m and subing_v5
+- **AND** the first five are `ACTIVE` and only subing_v5 is `RESEARCH`
 - **AND** it identifies each strategy's domain and type
 - **AND** it does not reactivate or expose retired strategy identities as active definitions
 
@@ -24,7 +23,7 @@ The Strategy Center SHALL register the four retained Newow identities, the HTDY 
 - **GIVEN** a retired strategy has historical Runs, Journals, Events, or research files
 - **WHEN** the current catalog is queried
 - **THEN** the retired identity is absent from the active strategy list
-- **AND** its historical records remain available only through their original audit/read paths
+- **AND** the four retired BD and Luyao identities retain offline records only. Their detail endpoints return 410 STRATEGY_ARCHIVED.
 
 ### Requirement: Catalog keys do not replace domain identities
 
@@ -91,7 +90,7 @@ The Strategy Center SHALL distinguish catalog registration, supported capability
 
 ### Requirement: Strategy Center adapters preserve domain ownership
 
-The Strategy Center SHALL use one read adapter per domain. BD/Luyao publishes the formula, pattern engine, profile, risk and position identities. Archived Luyao samples remain separately identifiable. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
+The Strategy Center SHALL use one read adapter per domain. Adapters MUST consume existing typed services, read APIs, or read-only repositories. They MUST NOT execute strategy formulas, mutate domain state, create Runs, advance cursors, change Scope, submit/cancel orders, write Alerts, or alter account ledgers.
 
 #### Scenario: A strategy detail page is opened
 
@@ -245,13 +244,13 @@ The Strategy Center SHALL use bounded read fan-out, per-domain deadlines, and ex
 
 ### Requirement: The strategy workspace presents strategies by their owning domain
 
-The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy, SuBing V5, and the BD/Luyao research strategy. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
+The Strategy Workspace SHALL group the four Newow identities, the HTDY 60m domain strategy and SuBing V5. Detail views MAY share navigation and metadata layout, but MUST preserve domain-specific result semantics and ownership.
 
 #### Scenario: The strategy directory is opened
 
 - **WHEN** a user opens the Strategy Center
-- **THEN** the page groups Newow, HTDY, SuBing and BD/Luyao separately
-- **AND** it shows the seven strategy identities without retired strategies or unrelated indicators
+- **THEN** the page groups Newow, HTDY and SuBing separately
+- **AND** it shows the six strategy identities without retired strategies or unrelated indicators
 
 #### Scenario: A Newow strategy detail is opened
 

@@ -24,7 +24,7 @@ from app.trade_journal.observations import (
     BODY_LIMIT, decode_capture, get_observation, list_observations, write_observation,
 )
 from app.trade_journal.review import case_amounts, case_execution, fill_inbox, list_library, read_calendar, save_entry, save_tag
-from app.trade_journal.sources import read_evidence, resolve
+from app.trade_journal.sources import hidden_comparisons, read_evidence, resolve
 from app.trade_journal.store import JournalError, JournalStore
 
 router = APIRouter(prefix="/api/v1/trade-journal", tags=["trade-journal-center"])
@@ -105,7 +105,10 @@ def update_case(case_id: UUID, data: CaseUpdate, db: Database, key: Key):
 def project_timeline(request: Request, events, contract):
     evidence = {}
     timeline = []
+    hidden = hidden_comparisons(request, {e["scope"] for e in events if e["source"] == "RQALPHA_BACKTEST"})
     for event in events:
+        if event["source"] == "RQALPHA_BACKTEST" and event["scope"] in hidden:
+            continue
         projection = dict(event)
         if event["source"] and not event["removed_at"]:
             source, scope, day = event["source"], event["scope"], event["trading_day"]
@@ -170,9 +173,11 @@ def remove_event(case_id: UUID, event_id: UUID, data: EventRemoval, db: Database
 
 
 @router.get("/comparisons")
-def comparisons(db: Database, run_id: Identity, trade_id: Identity, contract: Contract, trading_day: date):
+def comparisons(request: Request, db: Database, run_id: Identity, trade_id: Identity, contract: Contract, trading_day: date):
     """Reverse links only for explicitly saved comparisons, never inferred trades."""
     def read():
+        if hidden_comparisons(request, {run_id}):
+            return {"items": []}
         with readonly_transaction(db, timeout_seconds=5):
             items = JournalStore(db).many("""
                 SELECT DISTINCT c.id, c.title, c.trading_day FROM trade_journal_events e

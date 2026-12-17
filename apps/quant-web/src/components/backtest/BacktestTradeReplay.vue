@@ -2,20 +2,9 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { readComparisons } from '@/api/tradeJournal'
 import { diagnosticCode, readReplay, type Replay, type Run, type Trade } from '@/api/backtestCenter'
-import { classicPatternNames, classicPatternStates } from '@/utils/classicPatterns'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import BacktestChart from './BacktestChart.vue'
 import { diagnosticLabel, displayValue, replayMarkerLabel, statusLabel } from './backtestDisplay'
-
-const decisionLabels: Record<string, string> = {
-  ...classicPatternNames, ...classicPatternStates, TOUCH: '触线', RANGE_BREAK: '区间突破',
-  CROSS_LOWER: '穿越下轨', CROSS_UPPER: '穿越上轨', GAP_UP: '向上跳空', BD_FLIP: 'BD 翻色加仓',
-  BAND_EXIT: '离带平仓', SPECIAL_BAND_EXIT: '特殊离带平仓', RSI_TRIM: 'RSI 减仓', BOLL_DIVERGENCE: '布林背离减仓',
-  REFILL: '回补', TWO_R_TRIM: '2R 止盈', BREAKEVEN_STOP: '开仓价保护', STRUCTURE_STOP: '结构止损',
-}
-function decisionLabel(value: unknown) {
-  return decisionLabels[String(value)] ?? displayValue(value)
-}
 
 const props = defineProps<{ run: Run; trade?: Trade; tradeId?: string }>()
 const emit = defineEmits<{ close: [] }>()
@@ -144,20 +133,6 @@ watch([() => props.run.run_id, () => props.trade?.trade_id ?? props.tradeId], as
         <dt>未实现盈亏</dt><dd>{{ trade.unrealized_pnl ?? '缺结算估值' }}</dd>
       </template>
     </dl>
-    <template v-for="{ fill, attempt } in legs" :key="fill.native_trade_id">
-      <section v-if="attempt && (attempt.anchor_price != null || attempt.initial_stop != null)" class="bt-evidence" aria-label="BD 路遥决策依据">
-        <h4>{{ fill.sleeve === 'core' ? '核心仓' : fill.sleeve === 'tactical' ? '机动仓' : '双仓' }} · {{ decisionLabel(attempt.action) }}</h4>
-        <dl class="bt-facts">
-          <dt>形态 / 触发</dt><dd>{{ decisionLabel(attempt.pattern_kind) }} · {{ decisionLabel(attempt.trigger) }} · {{ decisionLabel(attempt.bd_signal) }}</dd>
-          <dt>锚线 / 观察时点</dt><dd>{{ displayValue(attempt.anchor_price) }} · {{ formatBeijingInstant(typeof attempt.anchor_at === 'string' ? attempt.anchor_at : null) }}</dd>
-          <dt>前方阻挡</dt><dd>{{ displayValue(attempt.reference_obstacle) }}</dd>
-          <dt>风险预算 / 每手风险</dt><dd>{{ displayValue(attempt.risk_budget) }} / {{ displayValue(attempt.risk_per_lot) }}</dd>
-          <dt>开仓均价 / 初始止损</dt><dd>{{ displayValue(attempt.entry_price) }} / {{ displayValue(attempt.initial_stop) }}</dd>
-          <dt>1R / 2R 触发价</dt><dd>{{ displayValue(attempt.one_r) }} / {{ displayValue(attempt.two_r) }}</dd>
-          <dt>当前保护价</dt><dd>{{ displayValue(attempt.stop) }}{{ attempt.breakeven ? ' · 已移至开仓价' : '' }}{{ attempt.target_reached ? ' · 已达 2R' : '' }}</dd>
-        </dl>
-      </section>
-    </template>
     <div v-if="legs.length" class="bt-table-scroll">
       <table class="bt-table" aria-label="成交时钟与对账">
         <thead><tr><th>原生成交</th><th>原生委托身份</th><th>合约</th><th class="bt-nowrap">手数</th><th>信号收线</th><th>信号可用</th><th>原生委托</th><th>建模成交</th><th>原生成交回调</th><th>价格 / 费用</th></tr></thead>

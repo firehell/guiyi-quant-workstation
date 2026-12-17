@@ -18,11 +18,8 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic, sleep
 
-from guiyi_quant import bd_strategy
-
-from .bd_inputs import TERMS_PATH, UR_TERMS_PATH
 from .errors import ExpiryInterrupted
-from .contracts import BD_EXECUTION_POLICY, EXECUTION_POLICY, BacktestError, RunConfig, admission_code
+from .contracts import EXECUTION_POLICY, BacktestError, RunConfig, admission_code
 from .incremental import TIMELINE_VERSION
 from .codec import digest, encode
 from .native_signal_bars import PUBLISHED_EXECUTION_POLICY, PUBLISHED_FREQUENCIES
@@ -59,8 +56,6 @@ class Settings:
     bundle: Path | None
     revision: str | None = None
     cost_profile: Path | None = None
-    bd_cost_profile: Path = TERMS_PATH
-    ur_cost_profile: Path = UR_TERMS_PATH
 
     @classmethod
     def local(cls):
@@ -74,8 +69,6 @@ class Settings:
             Path(bundle).expanduser() if bundle else None,
             os.getenv("GUIYI_BACKTEST_CODE_REVISION"),
             Path(costs).expanduser() if costs else None,
-            Path(os.getenv("GUIYI_BACKTEST_BD_COST_PROFILE", TERMS_PATH)).expanduser(),
-            Path(os.getenv("GUIYI_BACKTEST_UR_COST_PROFILE", UR_TERMS_PATH)).expanduser(),
         )
 
     def code_identity(self, strategy_id="newow_trend") -> dict:
@@ -100,18 +93,10 @@ class Settings:
 
     def costs_for(self, contract: str, strategy_id: str = "newow_trend", *,
                   minimum_order_size: bool = False) -> Path | None:
-        if (strategy_id.startswith("newow_") or strategy_id == "bd_luyao") and self.cost_profile and self.cost_profile.name == "index.json":
+        if strategy_id.startswith("newow_") and self.cost_profile and self.cost_profile.name == "index.json":
             return self.cost_profile
-        if strategy_id == "bd_luyao" and contract[:-4] in ("RB", "UR"):
-            bundle = self.bundle_path()
-            return bundle.parent / "historical-terms-2023-2026-v2" / "index.json" if bundle else None
         if reviewed := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
             return reviewed
-        product = contract.rstrip("0123456789")
-        if product == "UR":
-            return self.ur_cost_profile
-        if product in {"RB", "I"}:
-            return self.bd_cost_profile
         return self.cost_profile
 
     def bundle_signature(self, contract: str, strategy_id: str = "newow_trend", *,
@@ -126,10 +111,7 @@ class Settings:
             paths.append(("dated_cost_profile", costs))
             if costs.name == "index.json":
                 paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
-                if strategy_id == "bd_luyao" and contract.startswith("UR"):
-                    from .bd_luyao_terms import limit_file
-                    paths.append(("historical_order_terms", limit_file(contract)))
-                elif order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
+                if order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
                     paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:
@@ -204,60 +186,25 @@ def _result(data: dict, run_id: str, snapshot: dict) -> dict:
     return result
 
 
-def _bd_expiry_lots(evidence, snapshot, mark, entry, pnl):
-    from .plus_reconcile import money
-
-    lots = evidence["lots"]
-    if not isinstance(lots, list) or not lots:
-        raise ValueError
-    qty, basis, signed_profit = 0, Decimal(0), Decimal(0)
-    seen = set()
-    timestamps = []
-    side = 1 if evidence["direction"] == "LONG" else -1
-    for lot in lots:
-        key = lot["native_entry_id"]
-        n = lot["quantity"]
-        price = Decimal(lot["entry_price"])
-        entered = datetime.fromisoformat(lot["entry_at"])
-        if (not isinstance(key, str) or not key or key in seen or type(n) is not int or n <= 0
-                or not price.is_finite() or price <= 0 or lot["sleeve"] not in ("core", "tactical")
-                or entered.utcoffset() is None or entered >= datetime.fromisoformat(evidence["marked_at"])
-                or lot["status"] != "OPEN" or any(lot[field] != evidence[field]
-                                                   for field in ("contract", "direction", "mark_price", "marked_at"))):
-            raise ValueError
-        expected = (mark - price) * side * n * snapshot["contract_multiplier"]
-        if Decimal(lot["unrealized_pnl"]) != expected:
-            raise ValueError
-        timestamps.append(entered)
-        seen.add(key)
-        qty += n
-        basis += price * n
-        signed_profit += expected
-    if (qty != evidence["quantity"] or money(basis / qty) != entry or pnl != signed_profit
-            or min(timestamps) != datetime.fromisoformat(evidence["entry_at"])):
-        raise ValueError
-
-
 def _interruption(data: dict, run_id: str, snapshot: dict | None):
     evidence = data["interruption"]
     try:
         if snapshot is None or data.get("run_id") != run_id or data.get("snapshot_sha256") != digest(snapshot):
             raise ValueError
-        is_bd = snapshot.get("execution_policy") == BD_EXECUTION_POLICY
         minimum_size = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
         fields = {
             "status", "contract", "trading_day", "marked_at", "mark_price",
             "quantity", "direction", "entry_at", "entry_price", "unrealized_pnl",
         }
-        if set(evidence) != (fields | {"lots"} if is_bd else fields):
+        if set(evidence) != fields:
             raise ValueError
         if (
             evidence["status"] != "ROLLOVER_INTERRUPTED" or evidence["contract"] != snapshot["physical_contract"]
             or evidence["trading_day"] != snapshot["contract_expiry"]
             or evidence["trading_day"] not in snapshot["evaluation_trading_days"]
-            or evidence["direction"] not in ("LONG", "SHORT")
+            or evidence["direction"] != "LONG"
             or type(evidence["quantity"]) is not int or evidence["quantity"] < 1
-            or not is_bd and (evidence["direction"] != "LONG" or not minimum_size and evidence["quantity"] != 1)
+            or not minimum_size and evidence["quantity"] != 1
         ):
             raise ValueError
         marked, entered = (datetime.fromisoformat(evidence[k]) for k in ("marked_at", "entry_at"))
@@ -267,9 +214,7 @@ def _interruption(data: dict, run_id: str, snapshot: dict | None):
         mark, entry, pnl = (Decimal(evidence[k]) for k in ("mark_price", "entry_price", "unrealized_pnl"))
         if not all(value.is_finite() for value in (mark, entry, pnl)) or min(mark, entry) <= 0:
             raise ValueError
-        if is_bd:
-            _bd_expiry_lots(evidence, snapshot, mark, entry, pnl)
-        elif pnl != (mark - entry) * snapshot["contract_multiplier"] * evidence["quantity"]:
+        if pnl != (mark - entry) * snapshot["contract_multiplier"] * evidence["quantity"]:
             raise ValueError
         return evidence
     except (AttributeError, KeyError, TypeError, ValueError, InvalidOperation):
@@ -409,8 +354,6 @@ class Worker:
         code = admission_code(config)
         if code:
             raise BacktestError(code)
-        if config.strategy_id in ("luyao_mechanical", "bd_luyao") and (not rollover or not proof.get("selection") or holdout):
-            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         python, bundle = self.settings.python, self.settings.bundle_path()
         if not python or not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
             raise BacktestError("PLUS_PYTHON_UNAVAILABLE")
@@ -453,8 +396,6 @@ class Worker:
                     plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
                 else:
                     plan = plan.with_capital_policy(proof.get("initial_capital_policy"))
-                if config.strategy_id == "bd_luyao" and config.sample_type == "experiment":
-                    plan = plan.with_fusion_study(config.profile_id, config.slippage_ticks)
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")
@@ -491,13 +432,12 @@ class Worker:
 
         with TemporaryDirectory(prefix="plus-", dir=self.store.path.parent) as temp:
             scratch = Path(temp)
-            bd_run = config.strategy_id == bd_strategy.STRATEGY_ID
             costs = self.settings.costs_for(config.contract, config.strategy_id, minimum_order_size=minimum_order_size)
-            research_profile = bd_strategy.PROFILE_ID if bd_run else strategy_for(config.strategy_id).research_profile(
+            research_profile = strategy_for(config.strategy_id).research_profile(
                 config.product, config.signal_frequency,
             )
-            execution_policy = BD_EXECUTION_POLICY if bd_run else EXECUTION_POLICY
-            if not bd_run and config.signal_frequency in PUBLISHED_FREQUENCIES:
+            execution_policy = EXECUTION_POLICY
+            if config.signal_frequency in PUBLISHED_FREQUENCIES:
                 execution_policy = PUBLISHED_EXECUTION_POLICY
             if minimum_order_size:
                 execution_policy = MINIMUM_SIZE_EXECUTION_POLICY
@@ -505,10 +445,10 @@ class Worker:
                        "execution_policy": execution_policy,
                        "research_profile_id": research_profile,
                        "cost_profile": str(costs) if costs else None}
-            if not bd_run and proof.get("signal_publications_sha256"):
+            if proof.get("signal_publications_sha256"):
                 request.update(signal_publications=plan.signal_publications,
                                signal_through=[segment["end"] for segment in plan.segments])
-            if not bd_run and proof.get("sessions_sha256"):
+            if proof.get("sessions_sha256"):
                 request["sessions"] = plan.sessions
             if rollover:
                 request.update(rollover=rollover, rank1_proof=plan.rank1_proof)
@@ -546,8 +486,6 @@ class Worker:
             self.store.phase(run_id, "PUBLISHING")
             checkpoint = None
             if (scratch / "checkpoint.json").is_file():
-                if bd_run:
-                    raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
                 content = _read(scratch / "checkpoint.json", _MAX_CHECKPOINT_BYTES)
                 if content.get("through") != result["equity"][-1].get("trading_day") or "hmac" in content:
                     raise BacktestError("BACKTEST_CHECKPOINT_INVALID")

@@ -3,9 +3,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from guiyi_quant.bd_luyao import STRATEGY_ID as BD_LUYAO
-
-RETIRED_STRATEGIES = frozenset({"bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
+RETIRED_STRATEGIES = frozenset({"bd_luyao", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
 
 VERSION = "0.1.10"
 SUBING_V5 = "subing_v5"
@@ -35,9 +33,6 @@ CATALOG = MappingProxyType({
                  "60m 完成线回看，原公式会重绘，未开放因果回测或自动下单"),
         Strategy(SUBING_V5, "subing", "苏冰 V5", "DOMAIN_STRATEGY", "subing_v5",
                  "15 分钟双向入场，30 / 60 分钟判断背景，仅空头加牛哇 60 分钟蓝色趋势过滤。每边 1 跳为主。",
-                 lifecycle="RESEARCH"),
-        Strategy(BD_LUYAO, "bd_luyao", "BD 路遥趋势策略", "DOMAIN_STRATEGY", BD_LUYAO,
-                 "30 分钟路遥锚线筛选 BD 入场，按结构止损定仓，核心仓跟踪趋势、机动仓分段止盈",
                  lifecycle="RESEARCH"),
     )
 })

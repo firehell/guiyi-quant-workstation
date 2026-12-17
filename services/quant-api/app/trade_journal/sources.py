@@ -14,7 +14,7 @@ from fastapi import HTTPException, Request
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api import reference_trading, subing_portfolio
-from app.backtest_center.store import read_published_runs, read_published_trades
+from app.backtest_center.store import read_published_runs, read_published_trades, retired_run_ids
 from app.backtest_center.worker import Settings
 from app.reference_trading.query import QueryConflict
 from app.simulation_center.store import read_committed_fills
@@ -133,9 +133,22 @@ def _newow(request, day, scope, native_id, contract):
     return result
 
 
-def _backtest(request, day, scope, native_id, contract):
+def _backtest_path(request):
     attached = getattr(request.app.state, "backtest_store", None)
-    path = attached.path if attached is not None else Settings.local().path
+    return attached.path if attached is not None else Settings.local().path
+
+
+def hidden_comparisons(request, run_ids):
+    if not run_ids:
+        return set()
+    try:
+        return retired_run_ids(_backtest_path(request), run_ids)
+    except (OSError, sqlite3.Error):
+        return run_ids
+
+
+def _backtest(request, day, scope, native_id, contract):
+    path = _backtest_path(request)
     if not path.is_file():
         return _result(scope, status="NOT_CONFIGURED")
     if scope is None:

@@ -32,3 +32,45 @@ def test_unavailable_intent_waits_and_keeps_its_reference_across_break():
     later = at + timedelta(minutes=16)
     leg.drive(SimpleNamespace(end=later, session=session), True, False)
     assert seen == [(later, '1295', 4, 'SHORT', 'OPEN')]
+
+
+@pytest.mark.parametrize("side,effect,method,kwargs", [
+    ("LONG", "OPEN", "buy_open", {}),
+    ("SHORT", "OPEN", "sell_open", {}),
+    ("SHORT", "CLOSE", "buy_close", {"close_today": False}),
+    ("LONG", "CLOSE_TODAY", "sell_close", {"close_today": True}),
+])
+def test_signed_submission_preserves_volume_budget_and_next_minute(monkeypatch, side, effect, method, kwargs):
+    from contextlib import nullcontext
+    import sys
+
+    from app.backtest_center.plus_inputs import SHANGHAI
+
+    at = datetime(2025, 1, 6, 10, 15, tzinfo=SHANGHAI)
+    leg = object.__new__(SubingLeg)
+    leg.contract, leg.orders = "JM2505", {}
+    leg.fills = [dict(trading_day="2025-01-06", position_effect="OPEN", quantity=2),
+                 dict(trading_day="2025-01-06", position_effect="CLOSE", quantity=1)]
+    leg.manager = SimpleNamespace(positions=lambda: {})
+    leg.board = SimpleNamespace(freeze=lambda contract, price: nullcontext())
+    leg.costs = SimpleNamespace(order_quantity_admitted=lambda day, qty, opening, opened_today:
+                                day == at.date() and opened_today == 2 and opening == (effect == "OPEN") and qty == 3)
+    calls = []
+
+    def submit(contract, quantity, **options):
+        calls.append((contract, quantity, options))
+        return SimpleNamespace(order_id=7, datetime=at, order_book_id=contract, frozen_price=1295.0)
+
+    api = SimpleNamespace(**{method: submit})
+    monkeypatch.setitem(sys.modules, "rqalpha", SimpleNamespace(api=api))
+    minute = SimpleNamespace(end=at, session=SimpleNamespace(day=at.date()))
+    rejected = dict(orders=[], order_reference_price="1295")
+    leg.submit_native(minute, rejected, 4, side, effect)
+    assert rejected["reason"] == "DATED_ORDER_QUANTITY_LIMIT" and not calls and not rejected["orders"]
+    attempt = dict(orders=[], order_reference_price="1295")
+    leg.submit_native(minute, attempt, 3, side, effect)
+    assert calls == [(leg.contract, 3, kwargs)]
+    child = attempt["orders"][0]
+    assert leg.orders[7][1] is child and child["sleeve"] == "anchor"
+    assert child["candidate_open_at"] == at.isoformat()
+    assert child["candidate_bar_end"] == (at + timedelta(minutes=1)).isoformat()
