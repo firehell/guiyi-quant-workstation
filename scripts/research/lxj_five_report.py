@@ -33,10 +33,10 @@ CURRENT = dict(
 )
 
 
-def checks(p, freq, *, home=HOME):
+def checks(p, freq, *, home=HOME, base=BASE, expected_days=242):
     src = read(home / freq / "signals" / f"{p}.gz")
     r = src["data"]
-    orig = json.loads((BASE / "selection" / f"{p}.json").read_bytes())
+    orig = json.loads((base / "selection" / f"{p}.json").read_bytes())
     require(
         orig["sha256"] == digest(orig["payload"]) == r["input_sha256"]
         and digest(r) == src["sha"]
@@ -49,7 +49,7 @@ def checks(p, freq, *, home=HOME):
     owners = {row["trading_day"]: row["contract"] for row in orig["payload"]["rank1"]}
     require(
         sorted(owners) == r["days"]
-        and len(owners) == 242
+        and len(owners) == expected_days
         and r["prefix_bars"] >= r["bar_count"] // 2,
         "COVERAGE",
     )
@@ -65,7 +65,16 @@ def checks(p, freq, *, home=HOME):
     return src, owners, plans
 
 
-def load_account(path, source, owners, plans, *, versions=CURRENT, endpoints=None):
+def load_account(
+    path,
+    source,
+    owners,
+    plans,
+    *,
+    versions=CURRENT,
+    endpoints=None,
+    window=("2025-12-03", "2026-12-02"),
+):
     x = read(path)
     s = x["snapshot"]
     r = x["result"]
@@ -83,8 +92,7 @@ def load_account(path, source, owners, plans, *, versions=CURRENT, endpoints=Non
         s["source"] == source["sha"]
         and s["product"] == data["product"]
         and s["frequency"] == data["frequency"]
-        and s["start"] == "2025-12-03"
-        and s["end"] == "2026-12-02"
+        and (s["start"], s["end"]) == window
         and D(s["capital"]) == CAPITAL
         and s["counts"] == data["stats"]
         and s["input_sha256"] == data["input_sha256"]

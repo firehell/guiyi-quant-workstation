@@ -99,20 +99,25 @@ def verify_source(p, f, selection, base):
     return home, source, owners, plans, endpoints
 
 
-def collect(products=SCOPE, periods=PERIODS):
+def collect(products=SCOPE, periods=PERIODS, *, annual_reader=None):
     audit = {}
     cycles = {}
     inputs = []
     for p in products:
-        selection = json.loads((BASE / "selection" / f"{p}.json").read_bytes())[
-            "payload"
-        ]
-        base = checks(p, "5m")[0]["data"]
+        if annual_reader is None:
+            selection = json.loads((BASE / "selection" / f"{p}.json").read_bytes())[
+                "payload"
+            ]
+            base = checks(p, "5m")[0]["data"]
         costs = {}
         for f in periods:
-            home, src, owners, plans, ends = verify_source(p, f, selection, base)
+            if annual_reader is None:
+                home, src, owners, plans, ends = verify_source(p, f, selection, base)
+                versions = BASELINE if home == PRIOR else VERSIONS
+                dates = ("2025-12-03", "2026-12-02")
+            else:
+                home, src, owners, plans, ends, versions, dates = annual_reader(p, f)
             r = src["data"]
-            versions = BASELINE if home == PRIOR else VERSIONS
             inputs.append(
                 dict(
                     代码=p.upper(),
@@ -166,6 +171,7 @@ def collect(products=SCOPE, periods=PERIODS):
                                 decision_policy=f"lxj_{f}_size10_{mode}_v1",
                             ),
                             endpoints=ends,
+                            window=dates,
                         )
                         require(
                             costs.setdefault((k, t), stamp) == stamp,

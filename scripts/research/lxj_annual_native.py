@@ -341,6 +341,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--native", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument(
+        "--count-proof",
+        action="store_true",
+        help="Use the existing 15m daily count certificate and check actual submissions on every opening.",
+    )
     ap.add_argument("--ticks", type=int, nargs="+", choices=(1, 2), default=[1, 2])
     ap.add_argument(
         "--models",
@@ -362,6 +367,11 @@ def main():
         == "9a892ca9bead7d04df1309f5689815b92567c6c50951c9e14db9da71a7143587",
         "ENGINE_IDENTITY",
     )
+    if args.count_proof:
+        _require(len(args.products) == 1 and len(args.years) == 1, "COUNT_PROOF_SCOPE")
+        # The original minute, five and period adapters share this set.
+        # Each enforces the per-day submission count as well as the lot limit.
+        BOUNDED.add(args.products[0])
     for p in args.products:
         for year in args.years:
             for f in args.frequencies:

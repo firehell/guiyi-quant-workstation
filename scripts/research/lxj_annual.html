@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雷行健 · 商品期货三年对照</title>
+<style>
+:root{color:#183950;background:#f4f6f7;font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+body{margin:0 auto;max-width:1210px;padding:26px 3vw 50px}header{background:#113349;color:white;padding:24px 30px;border-radius:12px}h1{font-size:clamp(24px,3.8vw,35px);margin:7px 0}header small{color:#a6dfd3;letter-spacing:1px}h2{font-size:20px;margin:26px 0 6px}p{margin:6px 0 14px;max-width:94ch}section{background:white;padding:16px 20px;border-radius:10px;margin-top:15px;border:1px solid #dbe5ea}
+label{display:inline-block;font-size:13px;color:#4b6576;margin:0 15px 6px 0}select{display:block;background:white;border:1px solid #afc4cc;color:#143549;border-radius:5px;padding:7px;font-size:14px}
+table{background:white;width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap;font-size:14px}
+.scroll{overflow:auto;max-height:635px;border-radius:6px;border:1px solid #d7e4e9}
+td,th{text-align:right;padding:9px 12px;border-bottom:1px solid #e3eaee}th{position:sticky;top:0;z-index:1;background:#21475b;color:white;font-weight:500}
+td:first-child,th:first-child{position:sticky;left:0;text-align:left}td:first-child{background:#fff;font-weight:600}th:first-child{z-index:2}tbody tr:hover td{box-shadow:inset 0 -2px #119791}
+.pos{color:#00694f;background:#e3f5ee}.neg{color:#a43522;background:#fbece9}.quiet{color:#688091}
+a{color:#085e74;margin-right:18px;display:inline-block}#totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:9px;margin-top:15px}
+.card{background:#fff;border:1px solid #d5e4e8;padding:14px;border-radius:8px}.card b{font-size:21px;display:block;background:none}.card small{display:block;color:#647787}
+details{margin-top:18px}summary{cursor:pointer;font-weight:bold}footer{margin-top:24px;color:#486778}strong{color:#016851}
+@media(max-width:600px){body{padding:10px}header,section{padding:15px}td,th{padding:7px;font-size:13px}#totals{grid-template-columns:1fr 1fr}}
+</style></head>
+<body>
+<header><small>归一量化　/　回测中心原生引擎　/　历史研究</small>
+<h1>雷行健九套策略 · 三年分年度对照</h1>
+<div>2023.12.03 — 2026.12.02　｜　41 个品种　·　5 个周期　·　726 个交易日</div></header>
+<section>
+<label>退出方式<select id="mode"><option value="managed">分批管理</option><option value="control">一次退出</option></select></label>
+<label>单边滑点<select id="tick"><option value="1">1 跳</option><option value="2">2 跳</option></select></label>
+<label>策略<select id="strategy"></select></label>
+<label>样本范围<select id="scope"><option>三年五周期</option><option>全部六十组</option><option>当年五周期</option><option>单周期</option></select></label>
+<p class="quiet" id="reason"></p>
+<div id="totals"></div></section>
+<h2>分年度表现 <span id="which"></span></h2>
+<p>每个年度为上年 12 月 3 日至当年 12 月 2 日。各年度独立从 100 万元起算。金额为元，按整轮交易扣除手续费与滑点。合计只用于归因，不能视为单一组合收益。</p>
+<div class="scroll" id="annual"></div>
+<h2>九种入场规则</h2>
+<section>
+<label>观察年度<select id="year"><option>三年合计</option><option>2024</option><option>2025</option><option>2026</option></select></label>
+<label>对照指标<select id="metric"></select></label>
+<p class="quiet">上方的退出、滑点和样本选择对本表有效。指标为零且没有交易时，不能推断策略有效或失效。</p>
+<div class="scroll" id="rules"></div>
+</section>
+<h2>逐品种贡献</h2>
+<section>
+<label>降序排列<select id="sort"><option value="">按品种代码</option></select></label>
+<p id="caption"></p>
+<p class="quiet">按上方样本范围展示。配对数是每个品种纳入的策略数，单周期样本按 1、5、15、30、60 分钟顺序列出五个计数。无有效配对显示横线，完整但未成交的净额计零。最差账户回撤取所选独立年度账户中最大的日结回撤。</p>
+<div class="scroll" id="products"></div>
+</section>
+<h2>极端贡献与交易覆盖</h2>
+<div class="scroll" id="concentration"></div>
+<p class="quiet">剔除首位与前三名仅对已有结果做贡献分解，没有删除品种重跑。利润因子按正收益轮次之和除以负收益轮次绝对值之和计算，分母为零显示横线。</p>
+<h2>账户覆盖</h2>
+<div class="scroll" id="coverage"></div>
+<details open><summary>研究与执行条件</summary>
+<p>每年、每个品种、策略、滑点、退出方式和决策周期使用互相独立的历史账户。初始最多 10 手，计划单笔风险上限 1%。信号在完成线结束 2 秒后可见，按下一可成交的实月分钟执行。开盘时间窗、预热、手续费、滑点和换月处理沿用前次实验。无参数寻优，无共享资金，未做独立样本外检验。分批管理在第一、第二目标各计划减初仓约四成，受最小手数及目标可用性限制，余仓跟踪退出，按原条件加仓。一次退出在首个目标位全部止盈。</p>
+<p>完整无成交计零，中断和缺资料在配对时排除。PS 在前两年的窗口起点缺少主力映射。A、EB、EG、JD 的历史报单依据不足。长周期的开盘时间窗与形态所需根数可能不相容。2024 年度焦煤、纯碱和红枣沿用原有的逐日申报次数及手数校验。完整交易轮次及未配对账户见同目录 CSV。</p><p>对照滑点和退出方式时请选“全部六十组”。滑点变化会改变订单能否成交、加减仓与退出时点。差额表按合约、方向、入场信号时刻、首次成交时刻与手数匹配，退出方式对比另要求开仓价一致。匹配后的差额也包含后续持仓路径的影响。</p></details>
+<footer>__LINKS__</footer>
+<script>
+const d=__DATA__;
+const q=id=>document.getElementById(id), fs=['1m','5m','15m','30m','60m'], ys=['2024','2025','2026','三年合计'];
+const add=(id,arr)=>arr.forEach((name,i)=>q(id).add(new Option(name,i)));
+add('strategy',d.names);add('metric',d.metrics);fs.forEach(f=>q('sort').add(new Option(f,f)));
+const money=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const num=(x,k)=>x==null?'—':k==='利润因子'?Number(x).toFixed(4):k.endsWith('百分比')?Number(x).toFixed(2)+'%':typeof x==='number'?x:money.format(Number(x));
+const tone=(x,k)=>!k.includes('净额')||!Number(x)?'':Number(x)>0?'pos':'neg';
+function table(id,cols,rows){
+ const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
+ for(const label of cols){let th=document.createElement('th');th.textContent=label;head.append(th)}
+ for(const row of rows){
+  const tr=body.insertRow();
+  for(const field of row){
+   const td=tr.insertCell();
+   if(Array.isArray(field)){td.textContent=num(...field);td.className=tone(...field)}
+   else td.textContent=field;
+  }
+ }
+ q(id).replaceChildren(table);
+}
+function render(){
+ const mode=q('mode').value,t=q('tick').value,k=+q('strategy').value,scope=q('scope').value;
+ const byYear=scope==='当年五周期';
+ q('year').options[0].disabled=byYear;
+ if(byYear && q('year').selectedIndex===0)q('year').selectedIndex=1;
+ const y=q('year').value,metric=d.metrics[+q('metric').value];
+ const labels={三年五周期:'固定退出和滑点，要求三个年度和五种周期都完整。适合判断跨年稳定性。',全部六十组:'三个年度、五个周期、两种退出和两档滑点共同完整。适合比较成本与退出方式。',当年五周期:'按年分别取五周期交集。年度之间的品种和策略可能不同，不显示三年合计。',单周期:'各年度按当期可用账户统计。三年合计要求该周期三个年度均完整，样本可能与各单年不同。'};
+ q('reason').textContent=labels[scope];
+ const get=(a,f,i)=>d.summary[[scope,a,mode,t,f,i].join('|')];
+ const visible=byYear?ys.slice(0,3):ys;
+ q('which').textContent='· '+d.names[k];
+ const cards=fs.map(f=>{
+  let r=get(byYear?y:ys[3],f,k);
+  const div=document.createElement('div');div.className='card';
+  const sub=document.createElement('small'),v=document.createElement('b');
+  sub.textContent=r['轮数']+' 轮 · '+r['配对数']+' 个配对';
+  v.className=tone(r['净额'],'净额');v.textContent=num(r['净额'],'净额');
+  div.append(f+' · '+(byYear?y:'三年净额'),v,sub);return div;
+ });q('totals').replaceChildren(...cards);
+ const fields=['配对数','计划数','轮数','胜率百分比','利润因子','每轮净额','手续费','净额','最差账户回撤百分比'];
+ table('annual',['周期','年度','配对数','计划数','成交轮数','胜率','利润因子','每轮净额','手续费','净额','最差账户回撤'],fs.flatMap(f=>visible.map(a=>[f,a,...fields.map(j=>[get(a,f,k)[j],j])])));
+ table('rules',['策略',...fs],d.names.map((name,i)=>[name,...fs.map(f=>[get(y,f,i)[metric],metric])]));
+ const prod=d.products[scope+'|'+mode+t+'|'+y+'|'+k],sort=q('sort').value,index=1+Number(q('metric').value);
+ let names=Object.keys(prod);
+ if(sort)names.sort((a,b)=>(prod[b][sort][index]??-Infinity)-(prod[a][sort][index]??-Infinity));
+ q('caption').textContent=y+' · '+d.names[k]+' · '+metric+' · '+scope;
+ table('products',['品种','配对数',...fs],names.map(p=>[p,scope==='单周期'?fs.map(f=>prod[p][f][0]).join(' / '):prod[p]['1m'][0],...fs.map(f=>[prod[p][f][index],metric])]));
+ table('concentration',['周期','年度','成交品种','盈利品种','前三名','原净额','剔除首位','剔除前三','剔除黄金'],fs.map(f=>{let r=get(y,f,k);return [f,y,r['有成交品种'],r['盈利品种'],r['贡献前三']||'—',...['净额','剔除首位净额','剔除前三净额','剔除黄金净额'].map(j=>[r[j],j])]}));
+}
+table('coverage',['年度','交易日','有成交且完整','完整无成交','中断','缺报单依据','缺主力映射','原始计划'],d.coverage);
+document.querySelectorAll('select').forEach(el=>el.addEventListener('change',render));render();
+</script></body></html>

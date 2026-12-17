@@ -242,7 +242,7 @@ def reconstruct(s, r, owners, plans):
     require(
         qty == 0
         and account["terminal_position"] is None
-        and len(account["native_settlements"]) >= 242
+        and len(account["native_settlements"]) >= len(owners) > 0
         and [e["trading_day"] for e in r["equity"]]
         == account["evaluation_trading_days"]
         == sorted(owners),
@@ -266,7 +266,7 @@ def reconstruct(s, r, owners, plans):
             二次加仓申请=sum(a["role"] == "ADD_2" for a in attempts.values()),
             数量价格限制未申请=account["skips"].get("ADD_SIZE_OR_PRICE", 0),
             风险限制未申请=account["skips"].get("ADD_RISK", 0),
-            结算天数=242,
+            结算天数=len(owners),
             未平手数=0,
             日结回撤百分比=ratio(dd, 1, 100),
             **stats(cycles.values()),
