@@ -162,12 +162,14 @@ def main(argv):
     sys.path.insert(0, str(ROOT / "services/quant-api"))
     from app.api.workstation_settings import PLUS, PROFILE, profile
     from app.runtime_handover import runtime_directory
+    from app.research_center.htdy_portfolios import frozen_bundle
 
     v, _ = profile(runtime_directory() / PROFILE)
     exe = v["GUIYI_BACKTEST_PLUS_PYTHON"]
     env = {
         **os.environ,
         **{k: v[k] for k in PLUS},
+        "GUIYI_BACKTEST_PLUS_BUNDLE": str(frozen_bundle(ROOT / "output")),
         "OPENBLAS_NUM_THREADS": "1",
         "HTDY_API_LIB": sysconfig.get_path("purelib"),
     }
