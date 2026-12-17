@@ -190,3 +190,20 @@ export const readStrategyResearchRecords = (id: string, signal: AbortSignal) =>
   request.get<unknown, { source: string; reviews: StrategyCandidateReview[]; shadow: StrategyShadowEvidence[] }>(
     `/strategies/${encodeURIComponent(id)}/research-records`, { signal },
   )
+
+interface HtdyStudyAccount {
+  net_pnl: string
+  max_drawdown_pct: string
+  closed: number
+  run_id: string
+}
+export interface HtdyStudy {
+  status: string
+  study: string
+  first_settlement: string
+  start: string
+  end: string
+  items: Array<{ product: string; label: string; status: string; primary?: HtdyStudyAccount; stress?: HtdyStudyAccount }>
+}
+export const readHtdyStudy = (signal: AbortSignal) =>
+  request.get<unknown, HtdyStudy>('/strategies/htdy_60m/archive/prefix32', { signal })

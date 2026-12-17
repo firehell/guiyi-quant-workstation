@@ -226,6 +226,15 @@ export interface HtdyPaperAccount {
   frequencies: Record<string, string>
 }
 
-export function readHtdyPaper(account: PaperGroup, signal: AbortSignal, before?: number) {
-  return request.get<unknown, HtdyPaperAccount>('/simulations/htdy-paper/' + account, { signal, params: { before } })
+export interface PaperExample {
+  entry: HtdyPaperAccount['fills'][number]
+  exit: HtdyPaperAccount['fills'][number]
+  net: string
+  points: Array<{ at: string; close: string }>
+}
+
+export function readHtdyPaper(account: PaperGroup, signal: AbortSignal, before?: number, example = false) {
+  return request.get<unknown, HtdyPaperAccount & { example?: PaperExample | null }>('/simulations/htdy-paper/' + account, {
+    signal, params: { before, include_example: example || undefined },
+  })
 }

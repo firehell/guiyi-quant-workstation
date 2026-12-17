@@ -53,6 +53,11 @@ async def runtime_overview(request: Request):
     return {"version": VERSION, "read_at": datetime.now(UTC), "domains": dict(zip(DOMAINS, values, strict=True))}
 
 
+@router.get("/htdy_60m/archive/prefix32")
+def archived_htdy_study():
+    return htdy.historical_study()
+
+
 @router.get("/bd_luyao/archive/luyao")
 async def archived_luyao_samples(request: Request):
     from app.backtest_center.worker import Settings, default_store_path

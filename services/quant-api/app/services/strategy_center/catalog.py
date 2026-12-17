@@ -7,7 +7,7 @@ from guiyi_quant.bd_luyao import STRATEGY_ID as BD_LUYAO
 
 RETIRED_STRATEGIES = frozenset({"bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
 
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 SUBING_V5 = "subing_v5"
 
 
