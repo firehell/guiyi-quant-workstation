@@ -44,15 +44,13 @@ from .native_products import (
 )
 from .native_published_signals import expected_signal_periods, read_signal_publications
 from .native_signal_bars import PUBLISHED_FREQUENCIES, SignalPublicationBlocked
-from .native_strategy import FUSION, FUSION_PRODUCTS, strategy_for
+from .native_strategy import strategy_for
 from .plus_costs import uses_minimum_size
 from .provenance import signal_authority_digest
 from .rank1_replay import CFFEX_REPLAY_INDEX_SHA256, read_approved_reconstructions
 from .rollover_identity import product_policy
 from .incremental import TIMELINE_VERSION
 
-FUSION_CAPITAL_POLICY = "bd_luyao_1m_equity_v1"
-_FUSION_CAPITAL = Decimal(1_000_000)
 _POLICY = "committed_catalog_archive_before_first_session_v2"
 GUIDED_CAPITAL_POLICY = "guided_one_lot_research_capital_v1"
 MINIMUM_SIZE_CAPITAL_POLICY = "guided_minimum_order_1000000_cny_v1"
@@ -101,22 +99,8 @@ class SelectionPlan:
             return (self.config.model_copy(update={"start": date.fromisoformat(self.segments[0]["start"])}),)
         return (self.config,)
 
-    def with_fusion_study(self, profile_id: str, ticks: int) -> "SelectionPlan":
-        from .native_strategy import FUSION_STUDIES
-
-        if self.config.strategy_id != FUSION or profile_id not in FUSION_STUDIES or ticks not in (1, 2):
-            raise SelectionBlocked("BD_LUYAO_PROFILE_INVALID")
-        update = dict(profile_id=profile_id, slippage_ticks=ticks, sample_type="experiment")
-        return replace(self, config=self.config.model_copy(update=update),
-                       rollover_legs=tuple(leg.model_copy(update=update) for leg in self.rollover_legs))
-
     def with_capital_policy(self, policy: str | None) -> "SelectionPlan":
-        if self.config.strategy_id == FUSION:
-            if policy != FUSION_CAPITAL_POLICY:
-                raise SelectionBlocked("BACKTEST_PREFLIGHT_INPUT_CHANGED")
-            capital = _FUSION_CAPITAL
-        else:
-            capital = _guided_capital(self.config.product, policy)
+        capital = _guided_capital(self.config.product, policy)
         settings = {"initial_capital": capital}
         if policy == MINIMUM_SIZE_CAPITAL_POLICY:
             if not uses_minimum_size(self.config.product, self.config.strategy_id, self.config.signal_frequency):
@@ -235,8 +219,7 @@ def _check_selection(selection: BacktestSelection, *, checkpointed: bool = False
         require_backtest_product(selection.product)
     except BacktestError as exc:
         raise SelectionBlocked(exc.code) from None
-    fusion = selection.strategy_id == FUSION and selection.product in FUSION_PRODUCTS
-    if ((not fusion and not selection.strategy_id.startswith("newow_")) or selection.product not in GUIDED_PRODUCTS
+    if (not selection.strategy_id.startswith("newow_") or selection.product not in GUIDED_PRODUCTS
             or selection.signal_frequency not in GUIDED_SIGNAL_PERIODS
             or not strategy_for(selection.strategy_id).selects(selection.signal_frequency)
             or not index_combination_admitted(selection.product, selection.strategy_id, selection.signal_frequency)):
@@ -388,9 +371,8 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
     first_leg_end = date.fromisoformat(segments[1]["start"]) if checkpointed and len(segments) > 1 else through
     warmup = _warmup_start(market, selection, trading_days[0], first_leg_end, sessions)
     config = RunConfig.model_validate({**selection.model_dump(), "contract": segments[0]["contract"],
-                                      "warmup_start": warmup, "slippage_ticks": int(selection.strategy_id == FUSION),
-                                      "initial_capital": _FUSION_CAPITAL if selection.strategy_id == FUSION
-                                      else _guided_capital(product, GUIDED_CAPITAL_POLICY)},
+                                      "warmup_start": warmup, "slippage_ticks": 0,
+                                      "initial_capital": _guided_capital(product, GUIDED_CAPITAL_POLICY)},
                                      context={"physical_timeline": checkpointed})
     legs = []
     if len(segments) > 1:
@@ -401,8 +383,6 @@ def resolve_selection(selection: BacktestSelection, market, recorded_rows, rank1
             legs.append(config.model_copy(update={
                 "contract": segment["contract"], "start": start, "end": end, "warmup_start": leg_warmup,
             }))
-    if selection.strategy_id == FUSION and not legs:
-        legs.append(config.model_copy(update={"start": trading_days[0]}))
     signal_publications = []
     if config.signal_frequency in PUBLISHED_FREQUENCIES:
         for leg, segment in zip(legs or (config,), segments, strict=True):
@@ -574,11 +554,6 @@ def prepare_selection(
         raise SelectionBlocked("STRATEGY_ARCHIVED")
     if selection.strategy_id == SUBING_V5:
         raise SelectionBlocked(REASONS[selection.strategy_id])
-    if selection.strategy_id == FUSION:
-        if holdout_source is not None:
-            raise SelectionBlocked("BACKTEST_ROLLOVER_HOLDOUT_UNAVAILABLE")
-        capital_policy = FUSION_CAPITAL_POLICY
-        checkpointed = False
     if (capital_policy == MINIMUM_SIZE_CAPITAL_POLICY
             and not uses_minimum_size(selection.product, selection.strategy_id, selection.signal_frequency)):
         capital_policy = GUIDED_CAPITAL_POLICY

@@ -195,7 +195,7 @@ def simulate(source, input_sha, bundle, tier, is_trend, prepared):
         "decision_policy": TREND.decision_policy if is_trend else "donchian_close_channel_v1",
         "execution_policy_version": EXECUTION, "availability_policy": "completed_plus_2_seconds",
         "money_policy": MONEY_POLICY, "physical_contracts": list(terms), "inputs": frozen, "code": code,
-        "native_code_sha256": code_digest("luyao_mechanical"), "newow_code_sha256": code_digest(TREND.strategy_id),
+        "native_code_sha256": code_digest("signed_futures"), "newow_code_sha256": code_digest(TREND.strategy_id),
         "rollover_code_sha256": rollover_code_digest(), "signal_authority_sha256": signal_authority_digest(),
         "direction": "long_only", "params": (20, 10), "stress": tier,
         "input_sha256": digest([input_sha, frozen]),

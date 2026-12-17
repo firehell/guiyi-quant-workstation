@@ -158,4 +158,4 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 
 ### 工作站研究与发布验证
 
-研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)、[BD 路遥](research/bd-luyao.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。
+研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。

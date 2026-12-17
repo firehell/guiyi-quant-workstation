@@ -755,9 +755,15 @@ test('Free indicator library independently persists BDMA and adds and disposes t
   await expect(bd).not.toBeChecked()
   await bd.check()
   await expect(shell).toHaveAttribute('data-bd-point-count', '30')
-  await expect(page.getByTestId('bd-panel-label')).toBeVisible()
+  await expect(page.getByTestId('bd-panel-label')).toContainText('BD (28)')
   await expect(page.getByTestId('secondary-panel-label')).toContainText('MACD')
   expect(requests).toEqual([['free', 'bdma'], ['free', 'bd,bdma']])
+  await bdma.uncheck()
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '0')
+  await expect(shell).toHaveAttribute('data-bd-point-count', '30')
+  await expect.poll(() => requests.at(-1)).toEqual(['free', 'bd'])
+  await bdma.check()
+  await expect(shell).toHaveAttribute('data-bdma-point-count', '30')
   await bd.uncheck()
   await expect(page.getByTestId('bd-panel-label')).toHaveCount(0)
   await expect(shell).toHaveAttribute('data-bd-point-count', '0')
@@ -773,6 +779,30 @@ test('Free indicator library independently persists BDMA and adds and disposes t
   await expect(search).toBeVisible()
   await expect(page.locator('summary').filter({ hasText: /^BDMA\s*主图$/ })).toHaveCount(0)
   expect(pageErrors).toEqual([])
+})
+
+test('Free classic patterns keep their independent study and selector', async ({ page }) => {
+  await useEmptyFreeStudyPreferences(page)
+  const bars = freeHistory(30)
+  const requests = []
+  await mockMarketDetail(page, { barsPage({ url }) {
+    return url.searchParams.get('frequency') === '15m' ? { bars } : undefined
+  } })
+  await page.route('**/api/v1/market/indicators/chart-window?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    requests.push([params.get('profile'), params.get('studies')])
+    return route.fulfill({ json: {
+      source_revision: 'a'.repeat(64),
+      patterns: { formula_version: 'guiyi_classic_patterns_v1', status: 'READY', events: [] },
+    } })
+  })
+  await page.goto(freeJm)
+  await page.getByRole('button', { name: '形态识别' }).click()
+  await expect(page.getByRole('button', { name: '经典形态因子' })).toHaveAttribute('aria-pressed', 'true')
+  const panel = page.getByRole('region', { name: '经典形态因子' })
+  await panel.getByLabel('形态类型').selectOption('double_bottom')
+  await expect(panel.getByText('当前窗口无匹配形态')).toBeVisible()
+  await expect.poll(() => requests).toEqual([['free', 'classic_patterns']])
 })
 
 test('Free BOLL rejects an incompatible result schema and recovers on a fresh selection', async ({ page }) => {

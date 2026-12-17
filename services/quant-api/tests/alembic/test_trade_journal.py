@@ -120,7 +120,7 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
                "direction": "LONG", "entry": "等待回抽到区间上沿"}
     key = uuid4()
     saved = put(client, f"/plans/{plan}", initial, key)
-    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.4"
+    assert saved.status_code == 200 and saved.json()["component_version"] == "0.2.5"
     id = create(client, plan_id=plan, plan_version=1)
     revision = initial | {"expected_version": 1, "entry": "次日版本"}
     assert put(client, f"/plans/{plan}", revision).json()["version"] == 2
@@ -157,7 +157,10 @@ def test_plan_version_snapshot_night_note_review_summary_and_retry(client):
 
 
 @pytest.mark.isolated_postgresql
-def test_concurrent_claim_correction_and_source_failure(client, monkeypatch):
+def test_concurrent_claim_correction_and_source_failure(client, monkeypatch, tmp_path):
+    from app.backtest_center.store import RunStore
+
+    client.app.state.backtest_store = RunStore(tmp_path / "comparisons.db")
     first, second = create(client), create(client)
     gate = Barrier(2)
     rows = [
@@ -596,3 +599,33 @@ def test_calendar_monthly_review_and_library_preserve_old_records(client, owner,
     fills[1]["fee"] = None
     result = client.get(BASE + "/calendar", params={"month": month, "source": "SUBING_PAPER"})
     assert result.json()["days"][DAY] == {"status": "PNL_UNAVAILABLE", "fills": 2, "net": None}
+
+
+@pytest.mark.isolated_postgresql
+def test_saved_backtest_links_disappear_when_strategy_retires(client, tmp_path):
+    import json
+
+    from app.backtest_center.store import RunStore
+    from app.services.strategy_center.catalog import RETIRED_STRATEGIES
+
+    store = client.app.state.backtest_store = RunStore(tmp_path / "runs.db")
+    run = store.submit("backtest", {
+        "product": "rb", "contract": "RB2701", "warmup_start": "2026-11-01", "start": DAY, "end": DAY,
+    })["run_id"]
+    store.claim()
+    store.admit(run, {})
+    trade = {"trade_id": "t1", "direction": "LONG", "status": "OPEN", "entry_price": "3000",
+             "entry_at": "2026-11-30T09:11:00+08:00", "contract": "RB2701", "quantity": 1}
+    fill = {"native_trade_id": "t1", "contract": "RB2701", "trading_day": DAY, "modeled_fill_at": trade["entry_at"]}
+    store.publish(run, {"report": {"native_fills": [fill]}, "trades": [trade], "summary": {}})
+    case_id = create(client)
+    assert link(client, case_id, "t1", scope=run, source="RQALPHA_BACKTEST").status_code == 200
+    params = dict(run_id=run, trade_id="t1", contract="RB2701", trading_day=DAY)
+    assert client.get(BASE + "/comparisons", params=params).json()["items"]
+    assert case(client, case_id)["timeline"][0]["evidence"]["price"] == "3000"
+    config = dict(store.get(run)["config"], strategy_id=sorted(RETIRED_STRATEGIES)[0])
+    with store.connection(write=True) as db:
+        db.execute("UPDATE bt_runs SET config=? WHERE run_id=?", (json.dumps(config), run))
+    assert client.get(BASE + "/comparisons", params=params).json()["items"] == []
+    assert case(client, case_id)["timeline"] == []
+    assert link(client, case_id, "t1", scope=run, source="RQALPHA_BACKTEST").status_code == 404

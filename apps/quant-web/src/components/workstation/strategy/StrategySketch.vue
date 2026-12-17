@@ -14,9 +14,6 @@ defineProps<{ guide: StrategyGuide; large?: boolean }>()
       <g v-if="guide.icon === 'flame'">
         <circle cx="57" cy="29" r="3.6" fill="#ff9394"/><circle cx="184" cy="27" r="3.6" fill="#63d4b2"/>
       </g>
-      <g v-if="guide.icon === 'git-fork'" :fill="guide.color">
-        <circle cx="80" cy="30" r="3"/><circle cx="225" cy="12" r="3.5" fill="#7bdac1"/><circle cx="225" cy="29" r="3.5"/>
-      </g>
     </svg>
     <small>示意</small>
   </div>

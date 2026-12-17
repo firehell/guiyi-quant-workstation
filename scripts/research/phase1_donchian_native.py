@@ -9,12 +9,11 @@ import json
 import os
 from pathlib import Path
 
-from app.backtest_center.bd_account import fee_per_lot
-from app.backtest_center.bd_native import BDRun
+from app.backtest_center.signed_account import fee_per_lot
 from app.backtest_center.codec import digest
 from app.backtest_center.errors import BacktestError
 from app.backtest_center.execution_ticks import execution_tick
-from app.backtest_center.luyao_native import LuyaoLeg, LuyaoRun
+from app.backtest_center.signed_futures import SignedLeg, SignedRollover
 from app.backtest_center.native_plus import AVAILABILITY, run_engine
 from app.backtest_center.native_products import GUIDED_PRODUCTS
 from app.backtest_center.native_signal_bars import execution_days, intraday_endpoints, published_schedule
@@ -101,9 +100,7 @@ def verify_cash_reference(result, initial):
                  "DONCHIAN_CASH_CONTROL_SETTLEMENT")
 
 
-class ChannelLeg:
-    verify_bar = LuyaoLeg.verify_bar
-
+class ChannelLeg(SignedLeg):
     def execution_calendar(self, config, packet):
         return execution_days(config, packet)
 
@@ -259,7 +256,7 @@ class ChannelLeg:
         self.previous_quote = at+AVAILABILITY, minute.close
 
 
-class ChannelRun(LuyaoRun):
+class ChannelRun(SignedRollover):
     leg_type = ChannelLeg
 
     def __init__(self, *args, params, direction, inputs):
@@ -272,8 +269,7 @@ class ChannelRun(LuyaoRun):
         _require(event.trade.order_book_id == leg.contract and event.trade.order_id in leg.orders,
                  "DONCHIAN_UNEXPECTED_NATIVE_FILL")
         _, child, attempt = leg.orders[event.trade.order_id]
-        BDRun.fill(leg, event)
-        row = leg.fills[-1]
+        row = leg.record_native_fill(event)
         at = datetime.fromisoformat(row["native_fill_at"])
         _require(child["filled"] <= leg.packet.minutes[at].volume, "DONCHIAN_MINUTE_CAPACITY_EXCEEDED")
         _require(at > datetime.fromisoformat(row["modeled_fill_at"]) > datetime.fromisoformat(attempt["signal_available_at"]),
@@ -348,7 +344,7 @@ def simulate(source, input_sha, params, direction, stress, bundle):
     snapshot = dict(strategy_id=STRATEGY, execution_policy_version=POLICY, decision_policy="donchian_close_channel_v1",
                     availability_policy="published_receipt" if config.signal_frequency=="1d" else "completed_plus_2_seconds",
                     money_policy=MONEY_POLICY, physical_contracts=list(terms), inputs=frozen, code=code,
-                    native_code_sha256=code_digest("luyao_mechanical"), rollover_code_sha256=rollover_code_digest(),
+                    native_code_sha256=code_digest("signed_futures"), rollover_code_sha256=rollover_code_digest(),
                     signal_authority_sha256=signal_authority_digest(), **options)
     snapshot["input_sha256"] = digest([input_sha, frozen])
     run_id = digest(snapshot)

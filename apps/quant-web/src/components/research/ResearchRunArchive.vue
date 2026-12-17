@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isRetiredStrategy } from '@/utils/retiredStrategies'
 import { ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import request from '@/api/request'
@@ -32,7 +33,7 @@ watch(offset, async (start, _, cleanup) => {
     const page = await request.get<unknown, Archive>('/statistics-research/backtests/' + props.runId + '/archive',
       { signal: abort.signal, params: { offset: start, limit } })
     if (abort.signal.aborted) return
-    if (page.run_id !== props.runId || page.offset !== start || !page.contracts.length || !page.result_digest ||
+    if (isRetiredStrategy(page.strategy_id) || page.run_id !== props.runId || page.offset !== start || !page.contracts.length || !page.result_digest ||
       (expected && page.result_digest !== expected)) throw Error()
     result.value = page
   } catch {

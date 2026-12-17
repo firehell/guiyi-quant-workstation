@@ -991,8 +991,6 @@ def execute(config: dict, run_id: str, bundle: Path, expected_snapshot: dict | N
             signal_publications: tuple[dict, ...] = (), signal_through: date | None = None,
             sessions: dict | None = None) -> dict:
     """Authorize, freeze local inputs, and execute through the pinned Plus engine."""
-    if config["strategy_id"] in ("luyao_mechanical", "bd_luyao"):
-        raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
     strategy = strategy_for(config["strategy_id"])
     if config["formula_version"] != strategy.formula_version or config["profile_id"] != strategy.profile_id:
         raise BacktestError("STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")

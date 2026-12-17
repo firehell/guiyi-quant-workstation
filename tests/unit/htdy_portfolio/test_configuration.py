@@ -164,5 +164,5 @@ def test_native_rollover_identity_matches_reviewed_research_inputs():
              and node.targets[0].id == "PINS")
     assert set(pins) == {f"{symbol}.{freq}" for symbol in ("al", "oi", "pk", "ta", "ur", "zn")
                           for freq in ("5m", "15m", "30m", "60m")}
-    assert rollover_code_digest() == "9a892ca9bead7d04df1309f5689815b92567c6c50951c9e14db9da71a7143587"
-    assert digest(pins) == "2edf6ab7b18d6f2cb11336d6509e686ac12a1300bb3213084803588a545965a3"
+    assert rollover_code_digest() == "065a28d101e598856cb483762be008a3d4d38e13dbac24a86686d09fcf4d0367"
+    assert digest(pins) == "346a67fe5cf0e33e2ff3f639799c232adb59ece9ecd1d088a192997447d24268"

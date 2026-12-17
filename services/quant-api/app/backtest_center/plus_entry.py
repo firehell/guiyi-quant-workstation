@@ -15,7 +15,6 @@ def main(scratch: Path, bundle: Path) -> None:
     if source_core.exists():
         sys.path.insert(0, str(source_core))
 
-    from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
     from app.backtest_center.codec import digest, encode
     from app.backtest_center.errors import BacktestError, ExpiryInterrupted
     from app.backtest_center.provenance import code_digest
@@ -40,11 +39,6 @@ def main(scratch: Path, bundle: Path) -> None:
         nonlocal snapshot
         if snapshot is not None:
             raise BacktestError("PLUS_ADMISSION_ALREADY_RECORDED")
-        if strategy_id == BD_STRATEGY and (
-            native.get("execution_policy_version") != request["execution_policy"]
-            or native.get("research_profile_id") != request["research_profile_id"]
-        ):
-            raise BacktestError("BD_NATIVE_POLICY_IDENTITY_MISMATCH")
         snapshot = {**native, **request["identity"], "execution_policy": request["execution_policy"],
                     "research_profile_id": request["research_profile_id"]}
         send("admission.json", snapshot)
@@ -58,10 +52,7 @@ def main(scratch: Path, bundle: Path) -> None:
     try:
         if code_digest(strategy_id) != request["identity"]["code_sha256"]:
             raise BacktestError("BACKTEST_ENGINE_CODE_IDENTITY_MISMATCH")
-        if strategy_id == BD_STRATEGY:
-            from app.backtest_center.bd_native import execute
-        else:
-            from app.backtest_center.native_plus import execute
+        from app.backtest_center.native_plus import execute
 
         profile_path = Path(request["cost_profile"]) if request.get("cost_profile") else None
         continuation = scratch / "continuation.json"
@@ -70,8 +61,7 @@ def main(scratch: Path, bundle: Path) -> None:
         if "signal_publications" in request:
             publication_options.update(signal_publications=tuple(request["signal_publications"][0]),
                                        signal_through=date.fromisoformat(request["signal_through"][0]))
-        if strategy_id != BD_STRATEGY:
-            publication_options["sessions"] = request.get("sessions")
+        publication_options["sessions"] = request.get("sessions")
         result = execute(
             request["config"], request["run_id"], bundle, request["expected"], admit,
             cost_profile=profile_path, source=source, checkpoint_out=lambda data: send("checkpoint.json", data),
