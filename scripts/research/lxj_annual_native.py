@@ -39,6 +39,7 @@ from lxj_native import (
     NativeConfig,
     preflight,
     terms,
+    execution_calendar,
     _require,
     digest,
     encode,
@@ -156,8 +157,11 @@ def prepare(p, year, freq):
                     ]
                 )
 
+    counts = Counter(v[0] for v in pins)
+    repeats = {key: n for key, n in counts.items() if n > 1}
+    expected = {"SI2506": 2, "SI2507": 2} if (p, year) == ("si", 2025) else {}
     _require(
-        sorted(seen) == sorted(owners) and len(set(v[0] for v in pins)) == len(pins),
+        sorted(seen) == sorted(owners) and repeats == expected,
         "NATIVE_DRIFT",
     )
     src = dict(
@@ -179,6 +183,40 @@ def prepare(p, year, freq):
     )
     write_once(dest / freq / "signals" / f"{p}.gz", dict(data=src, sha=digest(src)))
     return s, specs, data, src
+
+
+def contract_costs(specs):
+    """One route per contract, one execution calendar per distinct primary segment."""
+    from app.backtest_center.plus_costs import DatedCosts
+
+    costs = {c.contract: t for c, _, t in specs}
+    for key in costs:
+        pieces = [(c, m, t) for c, m, t in specs if c.contract == key]
+        if len(pieces) == 1:
+            continue
+        days = [d for c, m, _ in pieces for d in execution_calendar(c, m)]
+        _require(days == sorted(set(days)), "OWNERSHIP_OVERLAP")
+        sessions = sorted(
+            {w for _, m, _ in pieces for w in m.sessions}, key=lambda w: w.start
+        )
+        combined = DatedCosts.load(
+            bundle.parent / "historical-terms-2023-2026-v2" / "index.json",
+            key,
+            days,
+            signal_frequency="1m",
+            minimum_order_size=True,
+            verified_sessions=tuple(sessions),
+        )
+        for c, m, t in pieces:
+            for d in execution_calendar(c, m):
+                _require(
+                    t.rows[d] == combined.rows[d]
+                    and t.margin_at_settlement[d] == combined.margin_at_settlement[d]
+                    and t.minimum_market_bounds[d] == combined.minimum_market_bounds[d],
+                    "REPEATED_DATED_TERMS_MISMATCH",
+                )
+        costs[key] = combined
+    return costs
 
 
 def study(p, year, freq, args):
@@ -218,6 +256,12 @@ def study(p, year, freq, args):
         counts=src["stats"],
         capacity_proof="15m_count" if p in BOUNDED else "1m",
     )
+    costs = contract_costs(specs)
+    if len(costs) < len(specs):
+        base.update(
+            segment_keys=[(x["contract"], x["start"], x["end"]) for x in s["segments"]],
+            merged_terms={k: t.rows_sha256 for k, t in costs.items()},
+        )
     for mode in ["managed", "control"]:
         for tick in args.ticks:
             for k in args.models:
@@ -237,7 +281,6 @@ def study(p, year, freq, args):
                         for c, m, t in specs
                     ]
                     cfg = replace(triples[0][0], end=DAY(s["through"]))
-                    costs = {c.contract: t for c, _, t in triples}
                     snap = dict(
                         base,
                         decision_policy=f"lxj_{freq}_size10_{mode}_v1",
