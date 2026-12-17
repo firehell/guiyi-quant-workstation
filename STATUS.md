@@ -1,3 +1,9 @@
+## 2026-12-17 19:42｜工作站 v2.0.93 发布
+
+- [PR #804](https://github.com/firehell/guiyi-quant-workstation/pull/804) 已合入 main。合并提交 `50fb037ab4` 和[发布版本](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.93) `477e568da8` 的源码树一致。已从 GitHub 读回[八中心清单](https://github.com/firehell/guiyi-quant-workstation/releases/download/v2.0.93/release-manifest.json)、11 个组件引用和计算包摘要。7 个组件更新，4 个沿用原版。
+- 火天大有 26 份报告可核验。使用独立 Plus 历史包重跑 D1，原 Run `b4eb0f4031` 与新 Run `1fcc816403` 的 3,169 笔成交经济字段、726 日日结和 332,790 条分钟记录一致。新增身份和暂停字段保留在新记录中。原三组本地 Paper 只读，苏冰 V5 和 BD 路遥保持研究身份。
+- 首次交接预检为 `MINUTE_RELEASE_NEXT_DAY_RANK1_PENDING`。19:42 查得下一交易日 0/43，等原有 Feed 准备。此时 API 与 Web 仍为 v2.0.92，行情和指标归档保持原绑定。
+
 ## 2026-12-16 22:10｜苏冰 V5 独立研究策略
 
 - [工作站 v2.0.92](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.92) 已发布，[PR #803](https://github.com/firehell/guiyi-quant-workstation/pull/803) 合入 main。工作站、策略中心 v0.1.10、回测中心 v0.1.22 的注释标签均指向 `0c459e1343`，合并后源码树一致。已读回八中心清单及全部 11 个组件标签。
