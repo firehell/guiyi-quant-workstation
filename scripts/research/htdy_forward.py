@@ -10,13 +10,14 @@ import subprocess
 import sys
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal as D
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile, mkdtemp
 from threading import Event
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from app.market_data.observation_stream import FORWARD_MAX_DELAY
 from app.runtime_handover import runtime_directory
@@ -28,6 +29,8 @@ from guiyi_quant.htdy_paper.session import Account
 BASE = runtime_directory() / "htdy-forward"
 ROOT = BASE / "accounts"
 GROUPS = ("A", "B", "B_SECTOR")
+LIMIT_CONTRACTS = {"PK2703", "UR2703"}
+VERIFIED_LIMITS = ("LIMIT_DIRECT", "LIMIT_MATCH")
 MINUTE = timedelta(minutes=1)
 PROFILE = dict(
     version="htdy_prefix32_live_minimum_v1",
@@ -105,6 +108,20 @@ def identity(root):
         "FORWARD_PROFILE_MISMATCH",
     )
     return data
+
+
+def check_run_binding(profile, revision, pins):
+    """A different runtime requires explicit activation and source/target pins."""
+    activated = profile["revision"]
+    require(
+        re.fullmatch("[0-9a-f]{40}", activated or "")
+        and re.fullmatch("[0-9a-f]{40}", revision)
+        and (
+            (not pins and activated == revision)
+            or tuple(pins) == (profile["id"], activated, revision)
+        ),
+        "FORWARD_REVISION_MISMATCH",
+    )
 
 
 def books(root, profile):
@@ -231,7 +248,32 @@ def recent_value(db, state):
     )
 
 
+def limit_checks(provider, root, day, mapping, now):
+    checks = {}
+    for p, c in mapping.items():
+        if c not in LIMIT_CONTRACTS:
+            continue
+        try:
+            status = provider.limit_check(root.parent / "terms", day, c, now)
+            require(
+                status
+                in (
+                    *VERIFIED_LIMITS,
+                    "LIMIT_PENDING",
+                    "LIMIT_DIFFERENCE",
+                    "NO_TRADING_TERMS",
+                ),
+                "FORWARD_LIMIT_STATUS_INVALID",
+            )
+            checks[p] = status
+        except Exception:
+            checks[p] = "LIMIT_PENDING"
+    return checks
+
+
 def report(root):
+    from scripts.research import htdy_forward_terms as provider
+
     profile = identity(root)
     with closing(open_db(root, profile, readonly=True)) as db:
         result = {}
@@ -251,18 +293,35 @@ def report(root):
         row = db.execute("SELECT * FROM days ORDER BY day DESC LIMIT 1").fetchone()
         streak = 0
         for q in db.execute(
-            "SELECT qualified FROM days WHERE settled=1 ORDER BY day DESC"
+            "SELECT qualified,day,scope FROM days WHERE settled=1 ORDER BY day DESC"
         ):
-            if not q[0]:
+            if not q["qualified"]:
+                break
+            checks = limit_checks(
+                provider,
+                root,
+                date.fromisoformat(q["day"]),
+                json.loads(q["scope"])["contracts"],
+                utc(),
+            )
+            if any(status not in VERIFIED_LIMITS for status in checks.values()):
                 break
             streak += 1
         path = root / "heartbeat.json"
         hb = json.loads(safe_file(path).read_bytes()) if path.exists() else {}
-        require(not hb or hb["id"] == profile["id"], "FORWARD_HEARTBEAT_MISMATCH")
+        require(
+            not hb
+            or (
+                hb["id"] == profile["id"]
+                and hb.get("activated_revision", hb["revision"]) == profile["revision"]
+            ),
+            "FORWARD_HEARTBEAT_MISMATCH",
+        )
         return dict(
             id=profile["id"],
             activated=profile["activated"],
-            revision=profile["revision"],
+            revision=hb.get("revision", profile["revision"]),
+            activated_revision=profile["revision"],
             policy=PROFILE,
             accounts=result,
             paired_days=streak,
@@ -288,9 +347,10 @@ def candidate(ends, now):
 
 
 class Forward:
-    def __init__(self, root, feed, provider, clock=utc):
+    def __init__(self, root, feed, provider, clock=utc, *, revision=None):
         self.root, self.feed, self.provider, self.clock = root, feed, provider, clock
         self.profile = identity(root)
+        self.revision = revision or self.profile["revision"]
         self.start = datetime.fromisoformat(self.profile["activated"])
         self.books = books(root, self.profile)
         self.db = open_db(root, self.profile)
@@ -425,6 +485,9 @@ class Forward:
                 ):
                     reason = observed
                 self.ready[p] = reason
+        self.latest["limit_checks"] = limit_checks(
+            self.provider, self.root, self.day, self.mapping, self.clock()
+        )
         if now >= self.end:
             self.latest["fee_checks"] = {
                 p: self.provider.fee_check(
@@ -683,6 +746,14 @@ class Forward:
     def settle(self, now):
         if now < self.end + timedelta(minutes=3) or self.settled:
             return
+        # A flat book can settle before the exchange publishes its closing tables.
+        # Allow the same window as the first dated margin check, even when flat.
+        checks = limit_checks(self.provider, self.root, self.day, self.mapping, now)
+        self.latest["limit_checks"] = checks
+        if "LIMIT_PENDING" in checks.values() and now < datetime.combine(
+            self.day, time(18, 35), ZoneInfo("Asia/Shanghai")
+        ):
+            return
         for p in PRODUCTS:
             if self.ready.get(p) != "READY":
                 self.fail(p + ":TERMS_INCOMPLETE")
@@ -701,6 +772,9 @@ class Forward:
             key = "settle/" + str(self.day)
             if key not in self.commands[g]:
                 self.mark(g, now, key, True)
+        for p, check in checks.items():
+            if check not in VERIFIED_LIMITS:
+                self.fail(p + ":" + check)
         self.db.execute(
             "UPDATE days SET settled=1,qualified=? WHERE day=?",
             (int(not self.issues), str(self.day)),
@@ -760,7 +834,8 @@ class Forward:
                 id=self.profile["id"],
                 pid=os.getpid(),
                 boot=self.boot,
-                revision=self.profile["revision"],
+                revision=self.revision,
+                activated_revision=self.profile["revision"],
                 at=stamp(utc()),
                 latest=last[0] if last else None,
                 terms=self.ready,
@@ -771,15 +846,15 @@ class Forward:
         )
 
 
-def run(root):
-    import htdy_forward_terms as provider
+def run(root, revision):
     from htdy_forward_feed import Feed
+    from scripts.research import htdy_forward_terms as provider
 
     stop = Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     feed = Feed()
-    host = Forward(root, feed, provider)
+    host = Forward(root, feed, provider, revision=revision)
     try:
         while not stop.is_set():
             try:
@@ -797,8 +872,9 @@ def run(root):
         feed.close()
 
 
-def main(cmd):
+def main(cmd, *pins):
     os.umask(0o077)
+    require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
     if cmd == "status":
         print(json.dumps(report(ROOT), ensure_ascii=False))
         return
@@ -814,7 +890,7 @@ def main(cmd):
         if cmd == "init":
             print(json.dumps(setup(ROOT, revision)))
         elif cmd == "run":
-            require(identity(ROOT)["revision"] == revision, "FORWARD_REVISION_MISMATCH")
+            check_run_binding(identity(ROOT), revision, pins)
             require(
                 not subprocess.check_output(
                     [
@@ -828,13 +904,13 @@ def main(cmd):
                 ),
                 "FORWARD_TREE_DIRTY",
             )
-            run(ROOT)
+            run(ROOT, revision)
         else:
             raise ValueError("FORWARD_COMMAND_INVALID")
 
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1])
+        main(*sys.argv[1:])
     except Exception as exc:
         raise SystemExit(code(exc)) from None

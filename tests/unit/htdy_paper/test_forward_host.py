@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from guiyi_quant.htdy_paper.session import Terms
 from guiyi_quant.paper import FeeSchedule
 
 from scripts.research import htdy_forward as h
+from scripts.research import htdy_forward_terms
 
 T = datetime(2026, 12, 16, 14, 0, tzinfo=UTC)
 DAY = date(2026, 12, 17)
@@ -209,3 +211,117 @@ def test_partial_setup_and_repeated_schedule_failure(sim):
     with pytest.raises((ValueError, FileNotFoundError)):
         h.Forward(host.root, f, f, lambda: f.now)
     assert not (host.root / "A.sqlite").exists()
+
+
+def test_run_does_not_attach_before_binding_and_tree_checks(tmp_path, monkeypatch):
+    root = tmp_path / "accounts"
+    tmp_path.chmod(0o700)
+    original, running = "1" * 40, "2" * 40
+    profile = h.setup(root, original)
+    pins = (profile["id"], original, running)
+    monkeypatch.setattr(h, "ROOT", root)
+    monkeypatch.setattr(h, "BASE", tmp_path)
+    monkeypatch.setattr(h.os, "umask", lambda *_: 0o077)
+    started = []
+    monkeypatch.setattr(h, "run", lambda *args: started.append(args))
+    dirty = True
+
+    def git(command, **kwargs):
+        if "rev-parse" in command:
+            return running
+        assert "status" in command
+        return b" M sample" if dirty else b""
+
+    monkeypatch.setattr(h.subprocess, "check_output", git)
+    with pytest.raises(ValueError, match="FORWARD_REVISION_MISMATCH"):
+        h.main("run")
+    with pytest.raises(ValueError, match="FORWARD_TREE_DIRTY"):
+        h.main("run", *pins)
+    assert started == []
+    dirty = False
+    h.main("run", *pins)
+    assert started == [(root, running)]
+    assert h.identity(root) == profile
+
+
+def test_resume_requires_exact_profile_and_revisions(tmp_path):
+    root = tmp_path / "accounts"
+    original, running = "a" * 40, "b" * 40
+    profile = h.setup(root, original)
+    activation = profile["id"]
+    h.check_run_binding(profile, original, ())
+    h.check_run_binding(profile, running, (activation, original, running))
+    for pins in (
+        (),
+        (activation, original),
+        ("e" * 32, original, running),
+        (activation, running, running),
+        (activation, original, original),
+        (activation, original, running, "extra"),
+    ):
+        with pytest.raises(ValueError, match="FORWARD_REVISION_MISMATCH"):
+            h.check_run_binding(profile, running, pins)
+    f = Fixture()
+    host = h.Forward(root, f, f, revision=running)
+    host.heartbeat("RUNNING")
+    host.db.close()
+    assert h.identity(root) == profile
+    report = h.report(root)
+    for entry in (report, report["heartbeat"]):
+        assert entry["id"] == activation
+        assert entry["revision"] == running
+        assert entry["activated_revision"] == original
+    assert all(not account["ledger_entries"] for account in report["accounts"].values())
+
+
+@pytest.mark.parametrize(
+    "outcome", ["LIMIT_MATCH", "LIMIT_DIFFERENCE", "LIMIT_PENDING"]
+)
+def test_flat_books_wait_for_limits_before_final_pairing(sim, monkeypatch, outcome):
+    f, host = sim
+    monkeypatch.setitem(CONTRACTS, "pk", "PK2703")
+    monkeypatch.setitem(CONTRACTS, "ur", "UR2703")
+    status = {"PK2703": "LIMIT_DIRECT", "UR2703": "LIMIT_PENDING"}
+    checked = set()
+
+    def check(root, day, contract, now):
+        checked.add(contract)
+        if status[contract] == "LIMIT_PENDING":
+            raise ValueError("CORRUPT_EVIDENCE")
+        return status[contract]
+
+    f.limit_check = check
+    monkeypatch.setattr(htdy_forward_terms, "limit_check", check, raising=False)
+    f.signal = lambda *args: replace(Fixture.signal(f, *args), directions=())
+    for p in PRODUCTS:
+        f.event(p, "60m")
+    f.event("zn", "5m")
+    for i in range(4):
+        for p in PRODUCTS:
+            f.event(p, "1m", T + i * ONE)
+        f.now = T + i * ONE + 4 * SEC
+        host.step()
+    f.now = datetime(2026, 12, 17, 7, 5, tzinfo=UTC)
+    host.step()
+    host.heartbeat(host.status())
+    assert not host.settled
+    assert checked == set(status)
+    assert h.report(host.root)["heartbeat"]["limit_checks"] == {
+        "pk": "LIMIT_DIRECT",
+        "ur": "LIMIT_PENDING",
+    }
+    status["UR2703"] = outcome
+    f.now = datetime(2026, 12, 17, 10, 35, tzinfo=UTC)
+    host.step()
+    assert host.settled
+    r = h.report(host.root)
+    assert r["paired_days"] == r["day"]["qualified"] == int(outcome == "LIMIT_MATCH")
+    if outcome != "LIMIT_MATCH":
+        assert "ur:" + outcome in r["day"]["issues"]
+    # A later correction cannot promote an incomplete day or erase a settlement.
+    status["UR2703"] = "LIMIT_MATCH"
+    host.step()
+    assert h.report(host.root)["day"] == r["day"]
+    status["UR2703"] = "LIMIT_PENDING"
+    assert h.report(host.root)["paired_days"] == 0
+    host.db.close()

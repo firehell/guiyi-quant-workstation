@@ -244,3 +244,152 @@ def test_exchange_empty_cap_requires_both_exact_day_witnesses(monkeypatch, chang
             8,
             {DAY: (1, 1, 200)},
         )
+
+
+@pytest.fixture
+def czce(site, monkeypatch):
+    prior = DAY - timedelta(days=1)
+    state = Obj(
+        prior=prior,
+        mode="404",
+        prior_limit="",
+        current_limit="",
+        control=10000,
+        date=DAY,
+        settlement="7562.00",
+        calls=[],
+    )
+    site.params.update(
+        order_book_id="PK2703", min_order_quantity=1, max_order_quantity=float("nan")
+    )
+    site.observed.update(order_book_id="PK2703")
+    site.quote.order_book_id = "PK2703"
+    site.quote.prev_settlement = 7562
+    site.quote.limit_down = 7108
+    site.quote.limit_up = 8016
+    site.client.api.instruments = lambda c: Obj(
+        order_book_id=c, tick_size=2, contract_multiplier=5
+    )
+
+    def params(ids, fields, **kwargs):
+        if kwargs:
+            return []
+        return [
+            site.params,
+            dict(
+                order_book_id="OI2705",
+                trading_date=state.date,
+                max_order_quantity=state.control,
+            ),
+            dict(order_book_id="TA2703", trading_date=DAY, max_order_quantity=30000),
+        ]
+
+    site.client.api.futures.get_trading_parameters = params
+
+    def metadata(*args, previous=False, **kwargs):
+        if previous:
+            return {"pk": prior}
+        return {
+            "pk": [
+                Obj(start=NOW.replace(minute=0), end=NOW.replace(hour=11, minute=30)),
+                Obj(
+                    start=NOW.replace(hour=13, minute=30),
+                    end=NOW.replace(hour=15, minute=0),
+                ),
+            ]
+        }
+
+    monkeypatch.setattr(m, "_metadata", metadata)
+
+    def read(url):
+        state.calls.append(url)
+        is_prior = url in m._urls(prior)
+        if not is_prior and state.mode != "ok":
+            if state.mode == "timeout":
+                raise TimeoutError()
+            if state.mode != "partial" or url.endswith(".xml"):
+                raise m.HTTPError(url, 404, "missing", None, None)
+        day = prior if is_prior else DAY
+        cap = state.prior_limit if is_prior else state.current_limit
+        txt = [f"郑州商品交易所期货结算参数表({day})", "合约代码|当日结算价|交易限额"]
+        xml = []
+        for c, v in (("PK703", cap), ("OI705", "10000"), ("TA703", "30000")):
+            txt.append(f"{c}|{state.settlement}|{v}")
+            xml.append(
+                f"<Contract><CtrCd>{c}</CtrCd><YrCd>2027</YrCd><MnthCd>{c[-2:]}</MnthCd>"
+                f"<PrdCd>{c[:2]}</PrdCd><ExchCd>XZCE</ExchCd><PrdTp>期货</PrdTp>"
+                f"<MaxOrdSz>限价指令1000手|市价指令200手</MaxOrdSz><TradingLimit>{v}</TradingLimit></Contract>"
+            )
+        return (
+            "\n".join(txt)
+            if url.endswith(".txt")
+            else "<Contracts>" + "".join(xml) + "</Contracts>"
+        ).encode()
+
+    monkeypatch.setattr(m, "_czce_read", read)
+    state.refresh = lambda: m.refresh(site.root, DAY, {"pk": "PK2703"}, site.clock[0])[
+        "pk"
+    ]
+    state.check = lambda: m.limit_check(site.root, DAY, "PK2703", site.clock[0])
+    state.load = lambda: m.load_terms(site.root, DAY, "PK2703", site.clock[0])
+    return state
+
+
+@pytest.mark.parametrize(
+    "cap,expected", [("", "LIMIT_MATCH"), ("2000", "LIMIT_DIFFERENCE")]
+)
+def test_pending_limits_reconciled_without_rewriting(site, czce, cap, expected):
+    assert czce.refresh() == czce.refresh() == "READY"
+    assert len(czce.calls) == 4
+    first = czce.load()
+    assert first.minimum == 1 and first.source_id.startswith(m.AS_OF + ":")
+    assert czce.check() == "LIMIT_PENDING"
+    meta = m._load(site.root, DAY, "PK2703", NOW, "trading")
+    assert meta["parameters"]["max_order_quantity"] is None
+    assert list(meta["opening_limit_evidence"]["prior"]["trading_days"]) == [
+        "2026-12-16"
+    ]
+    site.clock[0] = NOW.replace(hour=15, minute=30)
+    czce.refresh()
+    assert czce.check() == "LIMIT_PENDING"
+    site.clock[0] = NOW.replace(hour=16)
+    czce.mode = "ok"
+    czce.current_limit = cap
+    czce.refresh()
+    assert czce.check() == expected
+    assert czce.load() == first
+    assert m.limit_check(site.root, DAY, "PK2703", NOW) == "LIMIT_PENDING"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(control=0),
+        dict(control=None),
+        dict(date=DAY - timedelta(days=1)),
+        dict(prior_limit="2000"),
+        dict(mode="timeout"),
+        dict(mode="partial"),
+        dict(settlement="7500"),
+        dict(mode="ok", current_limit="1000"),
+    ],
+)
+def test_czce_not_a_generic_null_fallback(czce, changes):
+    vars(czce).update(changes)
+    assert czce.refresh() != "READY"
+    assert czce.check() == "NO_TRADING_TERMS"
+
+
+@pytest.mark.parametrize("maximum", [None, "nan", float("inf"), "absent"])
+def test_czce_field_must_be_present_and_explicit(site, czce, maximum):
+    if maximum == "absent":
+        site.params.pop("max_order_quantity")
+    else:
+        site.params["max_order_quantity"] = maximum
+    assert czce.refresh() != "READY"
+
+
+def test_czce_prefer_direct_same_day(czce):
+    czce.mode = "ok"
+    assert czce.refresh() == "READY" and czce.check() == "LIMIT_DIRECT"
+    assert len(czce.calls) == 2

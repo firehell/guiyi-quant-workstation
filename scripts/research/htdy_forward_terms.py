@@ -9,6 +9,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 from hashlib import sha256
 import json
+import math
+from urllib.error import HTTPError
 import os
 from pathlib import Path
 import re
@@ -47,6 +49,9 @@ from scripts.research.subing_model_facts import (
 )
 
 VERSION = "htdy_forward_terms_v2"
+AS_OF = "htdy_local_minimum_czce_pending_v1"
+AS_OF_CONTRACTS = {"PK2703", "UR2703"}
+CONTROLS = ("OI2705", "TA2703")
 FEE_POLICY = "rqdata_observed_simulation_fee_v1"
 FEE_SOURCE = "futures.get_commission_margin"
 FEE_KEYS = [
@@ -223,6 +228,8 @@ def _terms(data):
             D(values["max_order_quantity"]) >= lo * data["opening_slots"],
             "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT",
         )
+    elif (data.get("opening_limit_evidence") or {}).get("source") == AS_OF:
+        _verify_pending(data, lo)
     else:
         require(data.get("opening_limit_evidence"), "PAPER_DAILY_OPEN_LIMIT_MISSING")
         _verify_czce_daily_limits(
@@ -250,7 +257,8 @@ def _terms(data):
     )
     known = datetime.fromisoformat(data["known"])
     require(datetime.fromisoformat(data["quote_at"]) <= known, "PAPER_QUOTE_CLOCK")
-    source = VERSION + ":" + _digest(data)
+    policy = (data.get("opening_limit_evidence") or {}).get("source")
+    source = (AS_OF if policy == AS_OF else VERSION) + ":" + _digest(data)
     parts = []
     for key in FIELDS[3:]:
         amount = D(values[key])
@@ -353,7 +361,7 @@ def _next_session(calendar, day):
     raise ValueError("PAPER_SETTLEMENT_CALENDAR")
 
 
-def _metadata(settings, day, contracts, *, successors=False):
+def _metadata(settings, day, contracts, *, successors=False, previous=False):
     engine = create_engine(
         normalize_database_url(settings["DATABASE_URL"]),
         connect_args={"connect_timeout": 5},
@@ -373,6 +381,9 @@ def _metadata(settings, day, contracts, *, successors=False):
                     len(maps) == 1 and maps[0].contract.upper() == c,
                     "PAPER_MAPPING_CHANGED",
                 )
+                if previous:
+                    windows[p] = mds.previous_trading_day(p, day)
+                    continue
                 if successors:
                     windows[p] = _next_session(
                         catalog.calendar_days(p, day, day + timedelta(days=30)), day
@@ -418,7 +429,14 @@ def _trading(client, c, day, windows, params, audit, observed, bounds_proof):
         len(found) == 1 and _row_date(found[0]) == day,
         "PAPER_CURRENT_PARAMETERS_MISSING",
     )
+    require("max_order_quantity" in found[0], "PAPER_DAILY_OPEN_LIMIT_FIELD_MISSING")
     values = {k: public_value(found[0].get(k)) for k in PARAMS}
+    if values["max_order_quantity"] is None:
+        raw = found[0]["max_order_quantity"]
+        require(
+            raw is None or (isinstance(raw, float) and math.isnan(raw)),
+            "PAPER_MAXIMUM_INVALID",
+        )
     audit["parameters"] = values
     rule = (
         _bounds(c, day, values)[2]
@@ -455,7 +473,6 @@ def _trading(client, c, day, windows, params, audit, observed, bounds_proof):
         quote_at=when,
         **limits,
     )
-    _terms(data)
     return data
 
 
@@ -521,15 +538,33 @@ def _czce_read(url):
         return raw
 
 
-def _clear_proofs(day, contracts):
+def _urls(day):
+    base = f"https://www.czce.com.cn/cn/DFSStaticFiles/Future/{day:%Y}/{day:%Y%m%d}/FutureData"
+    return [base + "ClearParams.txt", base + "ReferenceData.xml"]
+
+
+def _fetch(url):
+    try:
+        return "OK", _czce_read(url)
+    except HTTPError as exc:
+        return f"HTTP_{exc.code}", None
+    except Exception as exc:
+        return _code(exc), None
+
+
+def _clear_proofs(day, contracts, audit=None, *, include_numeric=False):
     # Exactly two public documents per slot across all missing CZCE contracts.
     if not contracts:
         return {}
-    base = f"https://www.czce.com.cn/cn/DFSStaticFiles/Future/{day:%Y}/{day:%Y%m%d}/FutureData"
-    urls = [base + "ClearParams.txt", base + "ReferenceData.xml"]
+    urls = _urls(day)
+    info = {} if audit is None else audit.setdefault(str(day), {})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(_fetch, urls))
+    info["responses"] = [code for code, _ in responses]
+    clearing, reference = (raw for _, raw in responses)
+    if not clearing or not reference:
+        return {}
     try:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            clearing, reference = pool.map(_czce_read, urls)
         title, columns, *lines = clearing.decode("utf-8-sig").splitlines()
         require(
             title.strip() == f"郑州商品交易所期货结算参数表({day})"
@@ -539,7 +574,8 @@ def _clear_proofs(day, contracts):
         )
         contracts_xml = ElementTree.fromstring(reference)
         require(contracts_xml.tag == "Contracts", "PAPER_CZCE_REFERENCE")
-    except Exception:
+    except Exception as exc:
+        info["error"] = _code(exc)
         return {}
     proofs = {}
     for c in contracts:
@@ -557,17 +593,27 @@ def _clear_proofs(day, contracts):
             or node.findtext("ExchCd") != "XZCE"
             or node.findtext("PrdTp") != "期货"
             or node.findtext("MaxOrdSz") != "限价指令1000手|市价指令200手"
-            or node.findtext("TradingLimit") != ""
-            or rows[0][-1].strip() != ""
+            or len(node.findall("TradingLimit")) != 1
+            or len(node.find("TradingLimit")) != 0
+            or node.findtext("TradingLimit") is None
         ):
+            continue
+        amount = rows[0][-1].strip()
+        reference_amount = node.findtext("TradingLimit")
+        if amount != reference_amount or (
+            amount and not (include_numeric and re.fullmatch(r"[1-9][0-9]*", amount))
+        ):
+            info[c] = "LIMIT_CONFLICT_OR_NONEMPTY"
             continue
         proof = dict(
             exchange_contract=key,
-            clearing_limit="",
-            reference_limit="",
+            clearing_limit=amount,
+            reference_limit=reference_amount,
             clearing_sha256=sha256(clearing).hexdigest(),
             reference_sha256=sha256(reference).hexdigest(),
         )
+        if columns.split("|")[1] == "当日结算价":
+            proof["settlement"] = rows[0][1].strip().replace(",", "")
         proofs[c] = dict(
             source=CZCE_DATED_DAILY_LIMIT,
             physical_contract=c,
@@ -575,7 +621,180 @@ def _clear_proofs(day, contracts):
             urls=urls,
             capture_at=_clock().isoformat(),
         )
+    info["unverified"] = sorted(set(contracts) - proofs.keys())
     return proofs
+
+
+def _witness(record, contract, day, known):
+    require(
+        record["source"] == CZCE_DATED_DAILY_LIMIT
+        and record["physical_contract"] == contract
+        and record["urls"] == _urls(day)
+        and datetime.fromisoformat(record["capture_at"]) <= known
+        and list(record["trading_days"]) == [str(day)],
+        "PAPER_CZCE_IDENTITY",
+    )
+    row = record["trading_days"][str(day)]
+    require(
+        row["exchange_contract"] == contract[:-4] + contract[-3:]
+        and all(
+            re.fullmatch("[0-9a-f]{64}", row[k])
+            for k in ("clearing_sha256", "reference_sha256")
+        )
+        and row["clearing_limit"] == row["reference_limit"],
+        "PAPER_CZCE_CONFLICT",
+    )
+    return row
+
+
+def _verify_pending(data, minimum):
+    # A bounded local simulation, never a dated exchange assertion. One deferred
+    # opening plus at most one minimum-size entry per 60m bucket (including tails).
+    proof = data["opening_limit_evidence"]
+    day = date.fromisoformat(data["day"])
+    previous = date.fromisoformat(proof["previous"])
+    known = datetime.fromisoformat(data["known"])
+    c = data["contract"]
+    require(
+        c in AS_OF_CONTRACTS
+        and previous < day == known.astimezone(CST).date()
+        and known.astimezone(CST).hour < 15
+        and proof["target"] == str(day)
+        and proof["responses"] == ["HTTP_404"] * 2
+        and proof["parameter"] == "NaN"
+        and minimum == 1
+        and data["opening_slots"] <= 6
+        and set(proof["controls"]) == set(CONTROLS),
+        "PAPER_CZCE_PENDING_UNPROVEN",
+    )
+    row = _witness(proof["prior"], c, previous, known)
+    require(
+        row["clearing_limit"] == ""
+        and D(row["settlement"]) == D(data["prev_settlement"]) > 0,
+        "PAPER_CZCE_PRIOR_CONFLICT",
+    )
+    for name, control in proof["controls"].items():
+        other = _witness(control["prior"], name, previous, known)
+        require(
+            all(other[k] == row[k] for k in ("clearing_sha256", "reference_sha256"))
+            and control["day"] == str(day)
+            and re.fullmatch("[1-9][0-9]*", other["clearing_limit"])
+            and D(other["clearing_limit"]) == D(control["current"]),
+            "PAPER_CZCE_CONTROL_CONFLICT",
+        )
+
+
+def _intraday_limits(settings, day, pending, params, audit):
+    missing = [
+        r["order_book_id"]
+        for r in params
+        if r.get("order_book_id") in pending.values()
+        and product(r["order_book_id"]) in CZCE_MARKET
+        and "max_order_quantity" in r
+        and public_value(r["max_order_quantity"]) is None
+        and _row_date(r) == day
+    ]
+    if not missing:
+        return {}
+    log = audit["czce"] = {}
+    proofs = _clear_proofs(day, missing, log)
+    eligible = {product(c): c for c in missing if c in AS_OF_CONTRACTS}
+    responses = log[str(day)]["responses"]
+    if not eligible or responses != ["HTTP_404"] * 2:
+        return proofs
+
+    # The prior table remains dated to its own session. A missing field,
+    # outage, mixed publication, positive prior limit or changed control
+    # must never be interpreted as an unrestricted contract.
+    try:
+        dates = _metadata(settings, day, eligible, previous=True)
+        require(len(set(dates.values())) == 1, "PAPER_CZCE_CALENDAR")
+        previous = next(iter(dates.values()))
+        prior = _clear_proofs(
+            previous, [*eligible.values(), *CONTROLS], log, include_numeric=True
+        )
+        controls = {}
+        for c in CONTROLS:
+            rows = [r for r in params if r.get("order_book_id") == c]
+            require(
+                len(rows) == 1 and _row_date(rows[0]) == day and c in prior,
+                "PAPER_CZCE_CONTROL_MISSING",
+            )
+            controls[c] = dict(
+                day=str(day),
+                current=public_value(rows[0]["max_order_quantity"]),
+                prior=prior[c],
+            )
+        for c in eligible.values():
+            rows = [r for r in params if r.get("order_book_id") == c]
+            if len(rows) != 1 or c not in prior:
+                continue
+            raw = rows[0]["max_order_quantity"]
+            if isinstance(raw, float) and math.isnan(raw):
+                proofs[c] = dict(
+                    source=AS_OF,
+                    target=str(day),
+                    previous=str(previous),
+                    parameter="NaN",
+                    responses=responses,
+                    controls=controls,
+                    prior=prior[c],
+                )
+    except Exception as exc:
+        log["pending_error"] = _code(exc)
+    return proofs
+
+
+def limit_check(root, day, contract, now):
+    folder = _folder(root, day)
+    product(contract)
+    if not (folder / f"{contract}-trading.json").exists():
+        return "NO_TRADING_TERMS"
+    data = _load(root, day, contract, now, "trading")
+    _terms(data)
+    if (data.get("opening_limit_evidence") or {}).get("source") != AS_OF:
+        return "LIMIT_DIRECT"
+    if not (folder / f"{contract}-dated_limit.json").exists():
+        return "LIMIT_PENDING"
+    try:
+        check = _load(root, day, contract, now, "dated_limit")
+    except ValueError as exc:
+        if _code(exc) == "PAPER_TERMS_NOT_KNOWN":
+            return "LIMIT_PENDING"
+        raise
+    require(check["original"] == _digest(data), "PAPER_CZCE_IDENTITY")
+    row = _witness(
+        check["proof"], contract, day, datetime.fromisoformat(check["known"])
+    )
+    return "LIMIT_MATCH" if row["clearing_limit"] == "" else "LIMIT_DIFFERENCE"
+
+
+def _limit_compare(root, day, contracts, now, audit):
+    pending = [
+        c
+        for c in contracts
+        if c in AS_OF_CONTRACTS and limit_check(root, day, c, now) == "LIMIT_PENDING"
+    ]
+    if not pending:
+        return
+    folder = _folder(root, day)
+    proofs = _clear_proofs(
+        day, pending, audit.setdefault("czce", {}), include_numeric=True
+    )
+    for c, proof in proofs.items():
+        original = _load(root, day, c, now, "trading")
+        _publish(
+            folder / f"{c}-dated_limit.json",
+            dict(
+                version=VERSION,
+                kind="dated_limit",
+                contract=c,
+                day=str(day),
+                known=_clock().isoformat(),
+                original=_digest(original),
+                proof=proof,
+            ),
+        )
 
 
 def _fee_compare(client, folder, day, contracts):
@@ -634,7 +853,8 @@ def fee_check(root, day, contract, now):
 def attempts(root, day):
     directory = _folder(root, day, create=True)
     return sum(
-        (directory / f"v2-{tag}.start").exists()
+        (directory / f"{version}-{tag}.start").exists()
+        for version in ("v2", "v3")
         for tag in ("night1", "night2", *DAY_SLOTS, *SETTLE_SLOTS)
     )
 
@@ -656,8 +876,8 @@ def refresh(
         return dict.fromkeys(contracts, "PAPER_WAITING_FIRST_SESSION")
     if kind == "closed":
         return dict.fromkeys(contracts, "PAPER_SETTLEMENT_PENDING")
-    start = folder / f"v2-{tag}.start"
-    done = folder / f"v2-{tag}.done"
+    start = folder / f"v3-{tag}.start"
+    done = folder / f"v3-{tag}.done"
     if start.exists():
         if not done.exists():
             return dict.fromkeys(contracts, "PAPER_CAPTURE_INCOMPLETE")
@@ -670,6 +890,11 @@ def refresh(
     )
     statuses = {}
     audit = {}
+    if kind == "settlement":
+        try:
+            _limit_compare(root, day, contracts.values(), now, audit)
+        except Exception as exc:
+            audit["limit_error"] = _code(exc)
     try:
         settings, _ = load_private_execution_settings(
             runtime_directory() / "project.env"
@@ -706,23 +931,15 @@ def refresh(
                 "PAPER_QUOTA_INSUFFICIENT",
             )
             if kind == "trading":
-                params = _records(
-                    client.api.futures.get_trading_parameters(
-                        list(pending.values()), fields=PARAMS
-                    )
-                )
+                query = list(pending.values())
+                if AS_OF_CONTRACTS.intersection(query):
+                    query.extend(c for c in CONTROLS if c not in query)
+                raw = client.api.futures.get_trading_parameters(query, fields=PARAMS)
+                # Do not let DataFrame construction turn absent keys in sparse
+                # record lists into an apparently observed numerical NaN.
+                params = tuple(raw) if isinstance(raw, (list, tuple)) else _records(raw)
                 observed = _observed_fees(client, set(pending.values()))
-                proofs = _clear_proofs(
-                    day,
-                    [
-                        r["order_book_id"]
-                        for r in params
-                        if r.get("order_book_id") in pending.values()
-                        and product(r["order_book_id"]) in CZCE_MARKET
-                        and public_value(r.get("max_order_quantity")) is None
-                        and _row_date(r) == day
-                    ],
-                )
+                proofs = _intraday_limits(settings, day, pending, params, audit)
             results = {}
             for p, c in pending.items():
                 audit[p] = {}
@@ -747,8 +964,13 @@ def refresh(
             )
             for p, data in results.items():
                 data["known"] = _clock().isoformat()
-                _publish(folder / f"{pending[p]}-{kind}.json", data)
-                statuses[p] = "READY"
+                try:
+                    if kind == "trading":
+                        _terms(data)
+                    _publish(folder / f"{pending[p]}-{kind}.json", data)
+                    statuses[p] = "READY"
+                except Exception as exc:
+                    statuses[p] = _code(exc)
             if comparisons:
                 try:
                     _fee_compare(client, folder, day, comparisons)
