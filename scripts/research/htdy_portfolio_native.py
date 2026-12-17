@@ -53,7 +53,8 @@ from app.backtest_center.rollover_trial import (
 )
 from app.backtest_center.native_plus import CheckedRun, LicenseChannel, SubmissionPrice
 from app.backtest_center.plus_reconcile import money, raw_money, MONEY_CONTEXT
-from app.backtest_center.bd_account import BDWitness
+from app.backtest_center.provenance import code_digest
+from app.backtest_center.signed_account import SignedWitness
 from app.backtest_center.codec import encode
 from app.backtest_center.rollover_native import NativeRollover
 from app.backtest_center.plus_costs import _minimum_order_bounds, _verify_order_budgets
@@ -62,30 +63,30 @@ from app.backtest_center import ao_delivery
 # SHA-256 over [signal identity, per-contract minute/cost identities, bundle, engine, rollover].
 # These cover the previous 24 independently audited histories, no prior single-run results required.
 PINS = {
-    "al.5m": "82fefe83f6f950829ee9d0fc3b908c1afa09dc0e46eb86022a547201c23a30f5",
-    "al.15m": "505a34848a994f3ac72717241319ac0c86a9a57806e0e001dce18fac9bcc7368",
-    "al.30m": "17a19e53c39afba01c47a5b09f4aeeb5f394d39135a741930728499899b94fa3",
-    "al.60m": "2e920eb003ef023dc3b81a319bff6d6313782c20ad58fd5d29b3fa284ad8c4c0",
-    "oi.5m": "92ef3eb7dc53d307be5293c72d95c85515afb0e7ac12f1a8b1f36f0ad3bf96cf",
-    "oi.15m": "9b2f7a892d94a240951120e189d8489706f7c34cbbc15cc6bacf5048634d480e",
-    "oi.30m": "bb157bbd2c8db81cdcdbfb4e48cdf6641cfdaeadfb552900039f8442cb4044e6",
-    "oi.60m": "9005ca4e05494bd4227ebded275ef883940f8db85dc2f50c25ab10f23826a347",
-    "pk.5m": "04387a7e6f9f0444a2635d5c030191d80781591120dd4386c0c902020ea935f0",
-    "pk.15m": "e669a93f68cbbe2a90c43485d1015063e37317bdaac6bd8868496c6958a0a524",
-    "pk.30m": "34172bfe5ea0e2e70306a313a86d518442380ad7841eb11e7fae6f0f2b27bbb2",
-    "pk.60m": "ab540e1401da0e30e45f894c4f22a2ab219830c648fff34a7364cee314bd0984",
-    "ta.5m": "854b8641d0fb8748ff4266bfcdabeced1bc6ae5db4d0a937cd770433dc6337dc",
-    "ta.15m": "c9a6d34975c71e6e869223c3a07ec1d51cce8b0202cbe2200d6d20c59bfe2efd",
-    "ta.30m": "1631f6efdb87e170c0145638648641ac6d3d375d862c947970df34caff237ae4",
-    "ta.60m": "b9e2795809ff6880758cbc77f9bc5407e98e73d3a96ff726f19325937f3159dd",
-    "ur.5m": "81ebd6243ec286f1f6f38f070cd5e7854553666ede046d1b92756bed5e4d2ff4",
-    "ur.15m": "55fede9e68e54cf168bb2fc65a11bbe2c43528e53f352c6aa44700eeadb6c067",
-    "ur.30m": "0667a2f3cfc0b3178f5bec9bf64f0b060dcca518a72f07cffc7c951fae12e03e",
-    "ur.60m": "8bcd38cc3af8fd6430efd0ffffa6d72deaa6f73d0e00a222c8c75cdccda53c33",
-    "zn.5m": "794ba3c2df8038e8bddf8b408b0be085a60d9dd481f6a56fda6fbfb015253803",
-    "zn.15m": "9e629d12fd25a01277cccbacf64df0b13670affe51db59b4081b435e75b6b4ce",
-    "zn.30m": "5cea430aace8c79122c3e24ac5f3fe45881eefcaeca7c7728a891d708c2f16af",
-    "zn.60m": "19e849f33e8001aaef67b18369e2a4b0aedd21fa7d1c5132cf192a589f6c632e",
+    "al.5m": "da772e6c5e3cbb201fea0225e1e6d0c81fb4dd4c816c4e7a6e54942eea7231a8",
+    "al.15m": "d98e3d041b9f0581c78ad75c5d1c12557d3f911dcdbe1766f637d94030bdf6e7",
+    "al.30m": "386f99b9ef78cd86a839397681dcd7c5b1e98e2673921dc022a7d2aede798423",
+    "al.60m": "44a78814a8de9aafa4ef7e32736f2c3f4dba00b3d9f9e34e2e309177572b20c7",
+    "oi.5m": "c3047427b4a8348cdfca55b2412ef2ee2ebb7a1922a32764129f0fd715716917",
+    "oi.15m": "058c2be05ecba41d7f2fa03c5dc8c26a71ebb3efad49d4e0ac30a5d2bb5644e9",
+    "oi.30m": "2da400229c2d6ac0d5af6ff91487792e83e81018c15342b4bd94ab1d01c33e8a",
+    "oi.60m": "1c901fb3800ee89b903277540bb319647b3ae83d56e5b502e04e3c3901d96e2d",
+    "pk.5m": "ad0f1e668ddc9bd1e9d624997dc3c0b18e711746b76558f13e631beb1e5bf03c",
+    "pk.15m": "df85323554623483e65b15a2f69d15f03e974c0776b43dc776d67bc50dfa9265",
+    "pk.30m": "fbc43d066c7b9fc14ee88f110ac5341ab46bd5fbc829eec23b5bb2f4a88f1e81",
+    "pk.60m": "685e7e7d61822e8d8123f131c40781279bf5c86ee94d9af4f5cb6b784597936d",
+    "ta.5m": "e4721750a6a87a4c7ce0375f7677e06b85bb8cedc5a7d3548631b6fe39cf129b",
+    "ta.15m": "e7e377b5082e481294c1ea2b334991b492632e1d23e76fd22d3c2faa1735985c",
+    "ta.30m": "4a88a4f564eadc16e86bcc503ccddbcda0c6174c6e825f2f437816b2b9b7a91c",
+    "ta.60m": "db2a374821b68fbefd2dd42314de49b27bdd9cc436937bf1bce45d447a094431",
+    "ur.5m": "763848e07e4fe7d4325f98175ae470315a26e241a519e38c919603cbd5cfbd81",
+    "ur.15m": "45586ca1565eb98e499478454b75c29308f5b502dcf4114552ea0dd8fe56146a",
+    "ur.30m": "aee44a833c490754bf79236c831f2039e6d605cf2f361fb711f5309002fdf243",
+    "ur.60m": "cefc523f021ba84ce97d33164114eabe84aa660d0fee184d73bc770ff8512a32",
+    "zn.5m": "3023c302b65cd2d2c276e80ee386af62be74034c0e34b0ea49dc523b34f7ab79",
+    "zn.15m": "56be75e0b88b1263a15f0bcc90e3808d2fe6cb644960a84ea4186ae56df5fda6",
+    "zn.30m": "7168f48d3e9e192b35c487b1b5b14ac14207209306ec534f13ffdfd518270380",
+    "zn.60m": "a3f6769d776afaaa475fc3128274f000998033d765ba98684c1f01fd67755d04",
 }
 INPUT = ROOT / "output/htdy-six-periods-20261216"
 TERMS = ROOT / "output/htdy60-43-3y-20261215"
@@ -544,7 +545,7 @@ class Shared(CheckedRun):
             _require(b.account is self.account, "SHARED_ACCOUNT")
             for leg in b.legs:
                 leg.board = self.board
-                leg.witness = BDWitness(self.capital, leg.contract, leg.multiplier)
+                leg.witness = SignedWitness(self.capital, leg.contract, leg.multiplier)
         self.started = True
         print("init", len(self.legs), self.engine_start, len(self.schedules))
 
@@ -946,6 +947,7 @@ def main():
             )
         },
         terms_code=TERMS_SHA,
+        native_code_sha256=code_digest("signed_futures"),
         rollover=rollover_code_digest(),
     )
     configs = json.loads(sys.argv[1])

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref, watch } from 'vue'
 import { mountChartHost, type ChartHost } from '@guiyi/quant-chart'
-import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineSeries, type AutoscaleInfo, type IPriceLine, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts'
+import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, LineSeries, type SeriesMarker, type UTCTimestamp } from 'lightweight-charts'
 import type { Equity, ReplayBar, ReplayMarker } from '@/api/backtestCenter'
-import type { BlindBar } from '@/api/luyaoBlind'
 import { formatChartAxisTimeInShanghai, formatChartTimeInShanghai } from '@/utils/barTime'
 import { resolveChartTheme } from '@/styles/chartTheme'
 
@@ -11,13 +10,11 @@ import { replayMarkerLabel } from './backtestDisplay'
 
 const props = defineProps<{
   label?: string
-  blindLevels?: {price: number; label: string}[]
-  series: { kind: 'equity'; rows: Equity[] } | { kind: 'blind'; bars: BlindBar[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }>; levels?: { price: number; label: string }[] }
+  series: { kind: 'equity'; rows: Equity[] } | { kind: 'trades'; bars: ReplayBar[]; markers: Array<ReplayMarker & { selected: boolean }>; levels?: { price: number; label: string }[] }
 }>()
 const canvas = ref<HTMLElement | null>(null)
 const failed = ref(false)
 let host: ChartHost | undefined
-let updateBlindLevels: (() => void) | undefined
 
 function stamp(value: string) {
   return Math.floor(Date.parse(value) / 1000) as UTCTimestamp
@@ -25,7 +22,6 @@ function stamp(value: string) {
 
 function render() {
   if (!canvas.value) return
-  updateBlindLevels = undefined
   host?.dispose()
   host = undefined
   failed.value = false
@@ -37,8 +33,8 @@ function render() {
       layout: { background: { type: ColorType.Solid, color: theme.background }, textColor: theme.text, fontSize: 12, fontFamily: theme.fontFamily },
       grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
       rightPriceScale: { borderColor: theme.axis },
-      timeScale: { borderColor: theme.axis, timeVisible: series.kind !== 'equity', tickMarkFormatter: series.kind === 'blind' ? (index: Time) => String(index) : formatChartAxisTimeInShanghai },
-      localization: { timeFormatter: series.kind === 'blind' ? (index: Time) => `第 ${index} 根` : formatChartTimeInShanghai },
+      timeScale: { borderColor: theme.axis, timeVisible: series.kind !== 'equity', tickMarkFormatter: formatChartAxisTimeInShanghai },
+      localization: { timeFormatter: formatChartTimeInShanghai },
     }, createChart)
     host = chartHost
     if (series.kind === 'equity') {
@@ -52,36 +48,11 @@ function render() {
         priceLineColor: theme.lastPrice,
       })
       chartHost.own(() => chartHost.chart.removeSeries(prices))
-      const rows = series.kind === 'blind' ? series.bars.map(bar => ({
-        time: bar.i as UTCTimestamp, open: Number(bar.o), high: Number(bar.h), low: Number(bar.l), close: Number(bar.c),
-      })) : series.bars.map(bar => ({
+      const rows = series.bars.map(bar => ({
         time: stamp(bar.at), open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close),
       }))
       if (!rows.length || rows.some(row => !Object.values(row).every(Number.isFinite))) throw new Error('REPLAY_BARS_INVALID')
       prices.setData(rows)
-      if (series.kind === 'blind') {
-        let lines: IPriceLine[] = []
-        updateBlindLevels = () => {
-          lines.forEach(line => prices.removePriceLine(line))
-          lines = (props.blindLevels ?? []).map(level => prices.createPriceLine({
-            price: level.price, title: level.label, color: theme.ema10, lineStyle: 2, lineWidth: 1,
-          }))
-        }
-        prices.applyOptions({
-          autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
-            const info = original()
-            if (!info?.priceRange || !props.blindLevels?.length) return info
-            const values = props.blindLevels.map(level => level.price)
-            return { ...info, priceRange: {
-              minValue: Math.min(info.priceRange.minValue, ...values),
-              maxValue: Math.max(info.priceRange.maxValue, ...values),
-            } }
-          },
-        })
-        updateBlindLevels()
-        chartHost.chart.timeScale().fitContent()
-        return
-      }
       for (const level of series.levels ?? []) {
         prices.createPriceLine({ price: level.price, title: level.label, color: theme.ema10, lineStyle: 2, lineWidth: 1 })
       }
@@ -136,13 +107,11 @@ function render() {
 
 onMounted(render)
 watch(() => props.series, render)
-watch(() => props.blindLevels, () => updateBlindLevels?.())
 onScopeDispose(() => host?.dispose())
 </script>
 
 <template>
   <div ref="canvas" class="backtest-chart" :class="{ 'bt-equity-chart': series.kind === 'equity' }"
-       :aria-description="blindLevels?.map(l => l.label + ' ' + l.price).join('，') || undefined"
        role="img" :aria-label="label ?? (series.kind === 'equity' ? '本 Run 的资金曲线' : '同 Run 的成交回放')" />
   <p v-if="failed" class="bt-alert" role="alert">无法绘制已归档图窗，请查阅明细。</p>
 </template>

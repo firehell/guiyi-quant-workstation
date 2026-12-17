@@ -22,12 +22,8 @@ def code_digest(strategy_id: str = "newow_trend") -> str:
     adapter = Path(__file__).resolve().parent
     core = Path(guiyi_quant.__file__).resolve().parent
     names = _EXECUTION_FILES
-    if strategy_id == "bd_dual_tranche":
-        names += ("bd_account.py", "bd_inputs.py", "bd_native.py")
-    if strategy_id == "bd_luyao":
-        names += ("bd_luyao_native.py", "bd_luyao_terms.py")
-    if strategy_id in ("luyao_mechanical", "bd_luyao"):
-        names += ("luyao_native.py", "bd_account.py", "bd_native.py")
+    if strategy_id == "signed_futures":
+        names += ("signed_account.py", "signed_futures.py")
     files = {
         **{f"adapter/{name}": adapter / name for name in names},
         **{f"market_data/{name}": adapter.parent / "market_data" / name for name in ("aggregation.py", "domain.py")},

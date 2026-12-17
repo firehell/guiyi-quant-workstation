@@ -537,14 +537,9 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
     request = dict(strategy_id="subing_v5", product="jm", signal_frequency="15m", start="2023-01-03", end="2024-03-29")
     check = client.post("/api/v1/backtests/preflight", json=request).json()
     assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == v5["reason"]
-    assert len({item["strategy_id"] for item in items}) == 7
-    fusion, = (item for item in items if item["strategy_id"] == "bd_luyao")
-    assert (fusion["formula_version"], fusion["signal_frequency"], fusion["status"]) == (
-        "bd_luyao_trend_30m_v1", "30m", "TRIAL")
+    assert len({item["strategy_id"] for item in items}) == 6
     choices = client.get("/api/v1/backtests/eligibility").json()["guided"]
-    assert [(row["product"], row["frequencies"]) for row in choices
-            if row["strategy_id"] == "bd_luyao"] == [(p, ["30m"]) for p in ("rb", "ur", "i", "jm")]
-    for key in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical"):
+    for key in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "bd_luyao"):
         assert not any(x["strategy_id"] == key for x in choices + items)
         request = {"strategy_id": key, "product": "jm", "signal_frequency": "30m",
                    "start": "2025-03-03", "end": "2025-04-11"}
@@ -654,15 +649,12 @@ def test_delay_parameter_is_named_and_bounded(client, store):
     assert admission_code(unsupported) == "STRATEGY_PARAMETERS_UNSUPPORTED"
 
 
-def test_archive_readable_cannot_create_or_rerun(client, store):
+def test_offline_archive_cannot_be_read_overwritten_or_rerun(client, store):
     from app.backtest_center.contracts import admission_code
-    for old in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical"):
+    for old in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical", "bd_luyao"):
         config = dict(CONFIG, strategy_id=old, product="jm", contract="JM2601", signal_frequency="30m")
         archived = RunConfig.model_validate(config)
         assert admission_code(archived) == "STRATEGY_ARCHIVED"
-        if old == "bd_dual_tranche":
-            assert archived.formula_version == "bd_dual_tranche_30m_v1"
-            assert archived.profile_id == "bd_lecture_research_v1"
         response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": old})
         assert response.status_code == 409 and response.json()["detail"]["code"] == "STRATEGY_ARCHIVED"
         assert client.put("/api/v1/backtests/templates/" + old, json={"name": old, "config": config}).status_code == 409
@@ -670,54 +662,19 @@ def test_archive_readable_cannot_create_or_rerun(client, store):
         with store.connection(write=True) as db:
             db.execute("UPDATE bt_templates SET config=? WHERE template_id=?", (archived.model_dump_json(), old))
         assert client.put("/api/v1/backtests/templates/" + old, json={"name": old, "config": CONFIG}).status_code == 409
-        assert next(t for t in store.templates() if t["template_id"] == old)["config"]["strategy_id"] == old
+        assert not any(t["template_id"] == old for t in store.templates())
         # Seed a terminal row representing a pre-retirement archive.
         key = store.submit("fixture-" + old, CONFIG)["run_id"]
         store.claim()
         store.finish_stopped(key, "OLD_RUN")
         with store.connection(write=True) as db:
             db.execute("UPDATE bt_runs SET config=? WHERE run_id=?", (archived.model_dump_json(), key))
-        assert client.get(f"/api/v1/backtests/runs/{key}").json()["config"]["strategy_id"] == old
-        assert client.post(f"/api/v1/backtests/runs/{key}/rerun", json={"request_key": "rerun-" + old}).status_code == 409
+        assert client.get(f"/api/v1/backtests/runs/{key}").status_code == 404
+        assert client.post(f"/api/v1/backtests/runs/{key}/rerun", json={"request_key": "rerun-" + old}).status_code == 404
+        with store.connection() as db:
+            assert db.execute("SELECT config FROM bt_runs WHERE run_id=?", (key,)).fetchone()[0] == archived.model_dump_json()
+            assert db.execute("SELECT config FROM bt_templates WHERE template_id=?", (old,)).fetchone()[0] == archived.model_dump_json()
     assert not store.has_active_runs()
-
-
-def test_bd_luyao_admission_requires_exact_scope_and_guided_proof(client):
-    from app.backtest_center.contracts import admission_code
-    config = dict(CONFIG, strategy_id="bd_luyao", product="i", contract="I2605", signal_frequency="30m",
-                  initial_capital="1000000", slippage_ticks=1)
-    assert admission_code(RunConfig.model_validate(config)) is None
-    response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": "no-proof"})
-    assert response.json()["detail"]["code"] == "PLUS_SIGNAL_SELECTION_REQUIRED"
-    assert client.put("/api/v1/backtests/templates/fusion", json={"name": "F", "config": config}).status_code == 409
-    for override in ({"signal_frequency": "5m"}, {"product": "fu", "contract": "FU2603"},
-                     {"profile_id": "unverified"}, {"parameters": {"execution_delay_minutes": 1}},
-                     {"initial_capital": "500000"}, {"slippage_ticks": 0}, {"commission_multiplier": 0}):
-        assert admission_code(RunConfig.model_validate({**config, **override})) in (
-            "STRATEGY_COMBINATION_UNVERIFIED", "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
-
-
-def test_bd_rollover_requires_every_open_lot_to_reconcile():
-    from app.backtest_center.codec import digest
-    from app.backtest_center.contracts import BD_EXECUTION_POLICY
-    from app.backtest_center.worker import _interruption
-
-    marked_at = "2026-05-15T15:30:00+08:00"
-    entered = "2026-05-14T10:01:00+08:00"
-    snapshot = {"execution_policy": BD_EXECUTION_POLICY, "physical_contract": "RB2605",
-                "contract_expiry": "2026-05-15", "evaluation_trading_days": ["2026-05-15"], "contract_multiplier": 10}
-    lot = {"contract": "RB2605", "direction": "SHORT", "mark_price": "3000", "marked_at": marked_at,
-           "status": "OPEN", "entry_at": entered, "sleeve": "core", "quantity": 2, "entry_price": "3001",
-           "unrealized_pnl": "20", "native_entry_id": "a"}
-    other = {**lot, "native_entry_id": "b", "sleeve": "tactical", "quantity": 1, "entry_price": "3002"}
-    evidence = {"status": "ROLLOVER_INTERRUPTED", "contract": "RB2605", "trading_day": "2026-05-15",
-                "mark_price": "3000", "marked_at": marked_at, "quantity": 3, "direction": "SHORT", "entry_at": entered,
-                "entry_price": "3001.33333333", "unrealized_pnl": "40", "lots": [lot, other]}
-    message = {"run_id": "x", "snapshot_sha256": digest(snapshot), "interruption": evidence}
-    assert _interruption(message, "x", snapshot) == evidence
-    other["native_entry_id"] = "a"
-    with pytest.raises(BacktestError, match="BACKTEST_INTERRUPTION_EVIDENCE_INVALID"):
-        _interruption(message, "x", snapshot)
 
 
 def test_performance_filter_orders_exact_positive_returns_with_closed_trades(store):

@@ -30,7 +30,8 @@ if __name__ == "__main__" and "--native" not in sys.argv:
 
 
 from app.backtest_center.codec import digest, encode
-from app.backtest_center.bd_account import fee_per_lot
+from app.backtest_center.provenance import code_digest
+from app.backtest_center.signed_account import fee_per_lot
 from lxj_management import Management, Context, initial_size
 from lxj_model import group, exit_reason
 from lxj_native import (
@@ -432,6 +433,7 @@ class ManagedRun(Run):
 
 
 def study(s, specs, args):
+    native_code = code_digest("signed_futures")
     p = s["product"]
     dest = DEST / "accounts"
     dest.mkdir(exist_ok=True, parents=True)
@@ -514,6 +516,7 @@ def study(s, specs, args):
                         model=sha256(
                             Path(__file__).with_name("lxj_model.py").read_bytes()
                         ).hexdigest(),
+                        native_code_sha256=native_code,
                         rollover=rollover_code_digest(),
                         engine=specs[0][1].compatibility,
                         native=[

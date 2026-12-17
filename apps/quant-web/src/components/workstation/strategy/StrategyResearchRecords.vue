@@ -5,7 +5,7 @@ import { readStrategyResearchRecords, type StrategyCandidateReview, type Strateg
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { metricValue, runSampleLabel, statusLabel } from '@/components/backtest/backtestDisplay'
 
-const props = defineProps<{ strategy: string; view: 'validation' | 'candidate' | 'performance' }>()
+const props = defineProps<{ strategy: string; view: 'validation' | 'candidate' }>()
 const chunk = 10
 const runOffset = ref(0)
 const runTotal = ref(0)
@@ -46,7 +46,7 @@ watch(() => [props.strategy, props.view, runOffset.value, fixedOos.value] as con
   runs.value = []
   try {
     const result = await readRuns({
-      strategy_id: strategy, sample_type: holdout ? 'fixed_oos' : strategy === 'bd_luyao' ? 'historical' : undefined, status: 'SUCCEEDED',
+      strategy_id: strategy, sample_type: holdout ? 'fixed_oos' : undefined, status: 'SUCCEEDED',
       product: '', signal_frequency: '', start: '', end: '',
     }, offset, chunk, controller.signal)
     if (!controller.signal.aborted) { runs.value = result.items; runTotal.value = result.total }
@@ -57,12 +57,11 @@ watch(() => [props.strategy, props.view, runOffset.value, fixedOos.value] as con
   }
 }, { immediate: true })
 
-watch(() => [props.strategy, props.view] as const, async ([strategy, view], _, onCleanup) => {
+watch(() => props.strategy, async (strategy, _, onCleanup) => {
   reviews.value = []
   shadow.value = []
   reviewsError.value = false
   reviewsBusy.value = false
-  if (view === 'performance') return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   reviewsBusy.value = true
@@ -79,8 +78,7 @@ watch(() => [props.strategy, props.view] as const, async ([strategy, view], _, o
   }
 }, { immediate: true })
 
-watch(() => [props.strategy, props.view, experimentPage.value] as const, async ([strategy, view, offset], _, onCleanup) => {
-  if (view === 'performance') return
+watch(() => [props.strategy, experimentPage.value] as const, async ([strategy, offset], _, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   experimentBusy.value = true
@@ -123,9 +121,9 @@ function experimentLink(experiment: Experiment) {
 
 <template>
   <div class="research-evidence">
-    <template v-if="view !== 'candidate'">
+    <template v-if="view === 'validation'">
       <h4>{{ fixedOos ? '固定样本外 Run' : '归档回测 Run' }}</h4>
-      <label v-if="view === 'validation'"><input v-model="fixedOos" type="checkbox" @change="runOffset = 0"> 只看固定样本外</label>
+      <label><input v-model="fixedOos" type="checkbox" @change="runOffset = 0"> 只看固定样本外</label>
       <p v-if="runBusy" role="status">正在读取回测记录…</p>
       <p v-else-if="runsError" role="alert">回测存储读取失败。</p>
       <p v-else-if="!runs.length">该策略暂无符合条件的已归档 Run。</p>
@@ -202,12 +200,10 @@ function experimentLink(experiment: Experiment) {
       </details>
     </template>
 
-    <template v-if="view !== 'performance'">
-      <p v-if="experimentBusy" role="status">正在读取实验档案…</p>
-      <p v-else-if="experimentIncomplete" role="alert">部分实验档案读取失败。</p>
-      <button v-if="loadedExperiments < experimentTotal" type="button" :disabled="experimentBusy" @click="experimentPage = loadedExperiments">继续查阅实验</button>
-      <small v-if="experimentTotal">已查阅 {{ loadedExperiments }} / {{ experimentTotal }} 项实验</small>
-    </template>
+    <p v-if="experimentBusy" role="status">正在读取实验档案…</p>
+    <p v-else-if="experimentIncomplete" role="alert">部分实验档案读取失败。</p>
+    <button v-if="loadedExperiments < experimentTotal" type="button" :disabled="experimentBusy" @click="experimentPage = loadedExperiments">继续查阅实验</button>
+    <small v-if="experimentTotal">已查阅 {{ loadedExperiments }} / {{ experimentTotal }} 项实验</small>
   </div>
 </template>
 

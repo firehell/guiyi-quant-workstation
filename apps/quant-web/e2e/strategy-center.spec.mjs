@@ -6,11 +6,10 @@ test('opens the strategy directory and preserves domain evidence during partial 
     ['newow_oscillation', 'newow', '震荡', 'BASE', []],
     ['newow_main_rise', 'newow', '主升浪', 'BASE', []],
     ['newow_dual_fusion', 'newow', '双策略融合', 'COMPOSITE', ['newow_trend', 'newow_oscillation']],
-    ['bd_luyao', 'bd_luyao', 'BD 路遥趋势策略', 'DOMAIN_STRATEGY', []],
     ['htdy_60m', 'htdy', '火天大有 60m', 'DOMAIN_STRATEGY', []],
     ['subing_v5', 'subing', '苏冰 V5', 'DOMAIN_STRATEGY', []],
   ].map(([strategy_id, domain, name, kind, dependencies]) => ({
-    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: ['bd_luyao', 'subing'].includes(domain) ? 'RESEARCH' : 'ACTIVE',
+    strategy_id, domain, name, kind, dependencies, description: name, lifecycle: domain === 'subing' ? 'RESEARCH' : 'ACTIVE',
   }))
   const seen = []
   let firstBusy = true
@@ -24,7 +23,6 @@ test('opens the strategy directory and preserves domain evidence during partial 
     if (id === 'runtime') {
       return route.fulfill({ json: { domains: {
         newow: status('WAITING', 'ReferenceTrading', { domain_status: 'waiting_archive' }),
-        bd_luyao: status('RESEARCH_ONLY', '历史研究'),
         htdy: status('STALE', 'TQKQ simulation monitor', { readback_status: 'stale' }),
         subing: status('UNAVAILABLE', '历史研究', { diagnostic: 'SOURCE_TIMEOUT' }),
       } } })
@@ -40,23 +38,6 @@ test('opens the strategy directory and preserves domain evidence during partial 
         { product: 'lc', label: '碳酸锂 · LC', start: '2024-01-03', end: '2025-03-29', status: 'ROLL_EXIT_UNFILLED' },
       ] }) })
       return route.fulfill({ json: status('RESEARCH_ONLY', '回测中心') })
-    }
-    if (id === 'bd_luyao') {
-      if (!resource) return route.fulfill({ json: { strategy, source: '历史研究',
-        capability: { '30m': ['rb', 'ur', 'i', 'jm'] }, research_notes: ['已确认形态的突破与回踩'] } })
-      if (resource === 'evidence') return route.fulfill({ json: status('HISTORICAL_RESULT', '历史研究', { study: {
-        study: 'bd_luyao_v1', start: '2025-11-01', end: '2026-10-31', items: [
-          { product: 'jm', stage: 'F', direction: 'BOTH', slippage_ticks: 1, status: 'COMPLETE',
-            net_pnl: '555.23', linked: true, run_id: 'fusion' },
-          { product: 'rb', stage: 'C', direction: 'BOTH', slippage_ticks: 2, status: 'BLOCKED', reason: 'MISSING_INPUT' },
-        ] } }) })
-      if (resource === 'archive') return route.fulfill({ json: status('RESEARCH_SAMPLE', '历史形态观察', { samples: [{
-        physical_contract: 'AP2701', segment_id: 'sample', since: '2026-11-02', through: '2026-11-30',
-        bars: 168, warmup_bars: 288, source_revision: 'sample-revision', setups: [{
-          pattern_id: 'test', kind: 'double_bottom', trigger: 'BREAKOUT', side: 'LONG', available_at: stamp, reference_price: '6000.0',
-        }],
-      }], intraday_research: { status: 'UNAVAILABLE' } }) })
-      return route.fulfill({ json: status('RESEARCH_ONLY', '路遥形态研究') })
     }
     const source = strategy.domain === 'newow' ? 'ReferenceTrading' : 'TQKQ simulation monitor'
     if (!resource) {
@@ -91,14 +72,17 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await page.goto('/workstation')
   await page.getByRole('link', { name: '策略中心', exact: true }).click()
   const directory = page.getByLabel('策略目录')
-  await expect(directory.getByRole('link')).toHaveCount(7)
+  await expect(directory.getByRole('article')).toHaveCount(6)
+  await expect(directory.getByText('2 个品种 · 1 个完成')).toBeVisible()
+  await page.getByRole('button', { name: '对照表' }).click()
+  await expect(directory.getByRole('link')).toHaveCount(6)
   await expect(directory.getByRole('link', { name: '苏冰 V5' })).toHaveCount(1)
   await expect(directory.getByText(/共享 Paper|15 品种共享/)).toHaveCount(0)
   await expect(directory.getByText('读取失败')).toBeVisible()
   await directory.getByRole('link', { name: /双策略融合/ }).click()
-  await page.getByRole('link', { name: /查看策略详情/ }).click()
-  const detail = page.getByLabel('策略详情')
+  const detail = page.getByRole('article', { name: '策略详情', exact: true })
   await expect(detail.getByText('当前盘后凭证尚无已发布结果')).toBeVisible()
+  await detail.getByText('技术详情').click()
   await detail.getByLabel('策略详情分区').getByRole('link', { name: '版本与证据' }).click()
   await expect(detail.getByText('newow-formula-test')).toBeVisible()
   await detail.getByRole('link', { name: '运行状态' }).click()
@@ -116,7 +100,7 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await detail.getByRole('link', { name: '运行状态' }).click()
   await expect(detail.getByText('原生读回', { exact: true })).toBeVisible()
   await expect(detail.getByText(/SimNow · shared.*已停止.*JM2701/)).toBeVisible()
-  await detail.getByRole('link', { name: '策略概览' }).click()
+  await detail.getByRole('link', { name: '策略介绍' }).click()
   await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('subing_v5')
   await detail.getByRole('link', { name: '查看分品种回测' }).click()
   await expect(detail.getByRole('row', { name: /焦煤.*1 跳.*2.37%/ })).toBeVisible()
@@ -125,34 +109,17 @@ test('opens the strategy directory and preserves domain evidence during partial 
   await expect(detail.getByRole('row', { name: /焦煤.*2 跳.*2.63%/ })).toBeVisible()
   await detail.getByText(/未完成的 1 个品种/).click()
   await expect(detail.getByText(/碳酸锂.*换月未平旧仓/)).toBeVisible()
+  await detail.getByText('技术详情').click()
   await detail.getByRole('link', { name: '策略逻辑' }).click()
   await expect(detail.getByText(/牛哇 60 分钟趋势为蓝色/)).toBeVisible()
   await detail.getByRole('link', { name: '运行状态' }).click()
   await expect(detail.getByText(/SimNow|共享 Paper/)).toHaveCount(0)
-  await detail.getByRole('link', { name: '策略概览' }).click()
-  await detail.getByRole('combobox', { name: '策略', exact: true }).selectOption('bd_luyao')
-  await expect(detail.getByText('研究策略')).toBeVisible()
-  await expect(detail.getByRole('link', { name: '新建融合策略回测' })).toHaveAttribute('href', /view=new.*strategy=bd_luyao.*frequency=30m/)
-  await detail.getByRole('link', { name: '品种与周期' }).click()
-  await expect(detail.getByText('支持品种 · RB / UR / I / JM')).toBeVisible()
-  await detail.getByRole('link', { name: '策略逻辑' }).click()
-  await expect(detail.getByText('已确认形态的突破与回踩')).toBeVisible()
-  await detail.getByRole('link', { name: '策略表现' }).click()
-  const comparison = detail.getByRole('region', { name: 'BD 路遥分步对照' })
-  await expect(comparison.getByRole('row', { name: /焦煤.*555.23/ })).toBeVisible()
-  await expect(comparison.getByRole('link', { name: '逐笔复盘' })).toHaveAttribute('href', /backtests\/fusion/)
-  await comparison.getByLabel('方案').selectOption('C')
-  await comparison.getByLabel('单边滑点').selectOption('2')
-  await expect(comparison.getByText(/受阻.*MISSING_INPUT/)).toBeVisible()
-  await comparison.getByText('原路遥形态与分时研究样本').click()
-  await expect(detail.getByRole('row', { name: /双底.*已突破.*6000/ })).toBeVisible()
-  await expect(detail.getByText('分时样本暂不可读。')).toBeVisible()
   expect(seen.every(method => method === 'GET')).toBe(true)
 })
 
 const fixtures = [
   { strategy_id: 'newow_trend', domain: 'newow', name: '趋势', kind: 'BASE', owner_key: 'trend' },
-  { strategy_id: 'bd_luyao', domain: 'bd_luyao', name: 'BD 路遥趋势策略', kind: 'DOMAIN_STRATEGY', owner_key: 'bd_luyao', lifecycle: 'RESEARCH' },
+  { strategy_id: 'subing_v5', domain: 'subing', name: '苏冰 V5', kind: 'DOMAIN_STRATEGY', owner_key: 'subing_v5', lifecycle: 'RESEARCH' },
 ].map(item => ({ lifecycle: 'ACTIVE', dependencies: [], description: item.name, ...item }))
 
 test('strategy navigation retains scope and archived reference endpoint identity', async ({ page }) => {
@@ -161,7 +128,7 @@ test('strategy navigation retains scope and archived reference endpoint identity
     const [, , , , id, view] = url.pathname.split('/')
     const item = fixtures.find(value => value.strategy_id === id)
     if (!id) return route.fulfill({ json: { version: 'test', items: fixtures } })
-    if (id === 'runtime') return route.fulfill({ json: { domains: { bd_luyao: { status: 'RESEARCH_ONLY' } } } })
+    if (id === 'runtime') return route.fulfill({ json: { domains: { subing: { status: 'RESEARCH_ONLY' } } } })
     if (!view) return route.fulfill({ json: { strategy: item, source: '测试', capability: { '1d': ['jm', 'rb'], '60m': ['jm', 'rb'], '5m': ['jm'] } } })
     if (id !== 'newow_trend' || view === 'bindings') return route.fulfill({ json: { source: '测试', status: 'NOT_REGISTERED' } })
     const product = url.searchParams.get('product')
@@ -198,9 +165,10 @@ test('strategy navigation retains scope and archived reference endpoint identity
   await expect(page).toHaveURL(/product=rb/)
   await page.getByRole('combobox', { name: '周期' }).selectOption('5m')
   await expect(page.getByLabel('品种', { exact: false })).toHaveValue('jm')
-  await page.getByRole('link', { name: '策略总览' }).click()
-  await page.getByRole('searchbox', { name: '搜索策略' }).fill('BD')
-  await expect(page.getByRole('row', { name: /BD 路遥趋势策略/ })).toBeVisible()
+  await page.getByRole('link', { name: /策略库/ }).click()
+  await page.getByRole('button', { name: '对照表' }).click()
+  await page.getByRole('searchbox', { name: '搜索策略' }).fill('苏冰')
+  await expect(page.getByRole('row', { name: /苏冰 V5/ })).toBeVisible()
   await expect(page.getByRole('row', { name: /牛哇趋势/ })).toHaveCount(0)
 })
 
@@ -222,18 +190,21 @@ test('switching strategy during a pending read keeps only the selected source', 
       await route.fulfill({ json: { source: '旧策略结果', status: 'PUBLISHED' } }).catch(() => {})
       return
     }
-    return route.fulfill({ json: { source: '当前策略结果', status: 'HISTORICAL_RESULT', run_id: 'bd-test-run' } })
+    return route.fulfill({ json: { source: '当前策略结果', status: 'HISTORICAL_RESULT' } })
   })
   try {
     await page.goto('/strategies/newow_trend')
     await requested
-    await page.getByRole('combobox', { name: '策略', exact: true }).selectOption('bd_luyao')
-    await expect(page.getByRole('link', { name: '查看最近成功的历史回测' })).toHaveAttribute('href', /bd-test-run/)
+    await page.getByRole('combobox', { name: '策略', exact: true }).selectOption('subing_v5')
+    await page.getByRole('link', { name: '历史表现', exact: true }).click()
+    await expect(page.getByText(/当前策略结果/)).toBeVisible()
     finish()
     await expect(page.getByText('旧策略结果')).toHaveCount(0)
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.getByRole('link', { name: '策略总览' }).click()
-    await expect(page.getByRole('row', { name: /BD 路遥趋势策略/ })).toBeVisible()
+    await page.getByRole('link', { name: /策略库/ }).click()
+    await expect(page.getByRole('link', { name: '苏冰 V5', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '对照表' }).click()
+    await expect(page.getByRole('row', { name: /苏冰 V5/ })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   } finally {
     finish()
@@ -339,4 +310,77 @@ test('shows exact experimental members and separately registered research eviden
   await page.getByText(/继续研究 ·/).click()
   await expect(page.getByText('继续独立窗口验证', { exact: true })).toBeVisible()
   await expect(page.getByText('unrelated', { exact: true })).toHaveCount(0)
+})
+
+test('strategy cards link to audited Paper, separate incomplete accounts and keep history independent', async ({ page }) => {
+  const strategy = { strategy_id: 'htdy_60m', name: '火天大有 60m', domain:'htdy', dependencies:[], lifecycle:'ACTIVE' }
+  await page.route('**/api/v1/strategies**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/strategies')) return route.fulfill({ json:{ items:[strategy] } })
+    if (path.endsWith('/runtime')) return route.fulfill({ json:{ domains:{} } })
+    if (path.endsWith('/prefix32')) return route.fulfill({ json:{
+      status:'HISTORICAL_RESULT', study:'htdy60-43-3y-20261215', start:'2023-12-03', first_settlement:'2023-12-04', end:'2026-12-02',
+      items:[{ product:'zn', label:'沪锌', status:'COMPLETE',
+        primary:{run_id:'primary', net_pnl:'99', max_drawdown_pct:'2', closed:1},
+        stress:{run_id:'stress', net_pnl:'-73', max_drawdown_pct:'3', closed:2} }],
+    } })
+    return route.fulfill({ json:{ strategy, capability:{'60m':null}, status:'NOT_CONFIGURED' } })
+  })
+  let mismatch = false
+  await page.route('**/api/v1/simulations/htdy-paper/**', route => {
+    const url = new URL(route.request().url())
+    const id = url.pathname.split('/').pop()
+    const entry = { contract:'ZN2701', price:'100', signed_quantity:1, trading_day:'2026-12-17', fill_at:'2026-12-17T01:05:00Z', fee:'3' }
+    const exit = { ...entry, price:'110', signed_quantity:-1, fill_at:'2026-12-17T01:06:00Z' }
+    return route.fulfill({ json:{
+      account:id === 'A' ? 'invalid' : id, source:'HTDY_LOCAL_PAPER', run_id:mismatch && id === 'B_SECTOR' ? 'other' : 'first',
+      trading_day:'2026-12-17', capital:'200000', frequencies:{zn:'5m'}, valuation:'SETTLEMENT', fill_count:2,
+      positions:[], metrics:{ equity:'200044', net:'44', return_pct:'0.022' },
+      example:url.searchParams.get('include_example') ? { entry, exit, net:'44', points:[entry,exit].map(f=>({at:f.fill_at,close:f.price})) } : null,
+    } })
+  })
+  await page.goto('/strategies')
+  await page.getByRole('link', { name:'火天大有', exact:true }).click()
+  await expect(page.getByText('为什么分成三个账户？')).toBeVisible()
+  await page.getByRole('link',{ name:'图解交易' }).click()
+  await expect(page.getByRole('img',{ name:/ZN2701/ })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await page.getByRole('button',{ name:'卖出平今' }).click()
+  await expect(page.getByText(/成交价 110/)).toBeVisible()
+  await page.getByRole('link',{ name:'历史表现', exact:true }).click()
+  await expect(page.getByText('+99.00')).toBeVisible()
+  await page.getByRole('button',{ name:/单边 2 跳/ }).click()
+  await expect(page.getByText('-73.00')).toBeVisible()
+  await page.getByRole('link',{ name:'模拟表现' }).click()
+  await expect(page.getByText('账本读取或核验失败')).toBeVisible()
+  await page.getByRole('button',{ name:'B_SECTOR' }).click()
+  await expect(page.getByRole('link',{ name:/成交 ↗/ })).toHaveAttribute('href',/source=htdy-paper&account=B_SECTOR&view=fills/)
+  await expect(page.getByText('+44.00')).toHaveCount(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  mismatch = true
+  await page.getByRole('button',{ name:'刷新', exact:true }).click()
+  await expect(page.getByText(/暂停对照/)).toBeVisible()
+  await expect(page.getByText('+44.00')).toHaveCount(0)
+})
+
+test('offline strategy bookmarks cannot open an archive or select a different strategy', async ({ page }) => {
+  const ids = ['bd_dual_tranche', 'luyao_price_action', 'luyao_mechanical', 'bd_luyao']
+  const stale = ids.map(strategy_id => ({ strategy_id, name: strategy_id, domain: strategy_id }))
+  const detailReads = []
+  await page.route('**/api/v1/strategies**', route => {
+    const [, path] = new URL(route.request().url()).pathname.split('/strategies')
+    if (!path) return route.fulfill({ json: { version: 'test', items: [...stale, ...fixtures] } })
+    if (path === '/runtime') return route.fulfill({ json: { domains: {} } })
+    detailReads.push(path)
+    return route.fulfill({ status: 404 })
+  })
+  for (const id of ids) {
+    await page.goto('/strategies/' + id)
+    await expect(page.getByText('策略不存在')).toBeVisible()
+    await expect(page.getByLabel('策略详情')).toHaveCount(0)
+    await expect(page.locator('a[href*="/backtests?"]')).toHaveCount(0)
+    expect(new URL(page.url()).pathname).toBe('/strategies/' + id)
+  }
+  expect(detailReads).toEqual([])
 })

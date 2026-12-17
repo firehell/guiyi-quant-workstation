@@ -17,6 +17,7 @@ from app.backtest_center.contracts import BacktestError, Key, RunConfig
 from app.backtest_center.native_products import require_backtest_product
 from app.backtest_center.plus_reconcile import ACCOUNT_BINARY_TOLERANCE
 from app.backtest_center.replay import crosses_main_contracts
+from app.services.strategy_center.catalog import RETIRED_STRATEGIES
 
 Axis = Literal["parameters", "strategy", "product", "frequency", "commission", "slippage"]
 Metric = Literal["net_return", "max_drawdown"]
@@ -91,12 +92,8 @@ class ExperimentRequest(BaseModel):
 
     @model_validator(mode="after")
     def budget_and_order(self):
-        from app.services.strategy_center.catalog import RETIRED_STRATEGIES
         if any(c.strategy_id in RETIRED_STRATEGIES for c in self.configs):
             raise ValueError("STRATEGY_ARCHIVED")
-        if any(c.strategy_id == "bd_luyao" for c in self.configs):
-            # Experiments do not carry the per-leg guided selection proof.
-            raise ValueError("PLUS_SIGNAL_SELECTION_REQUIRED")
         if self.baseline_run_id is not None and (
             self.kind != "comparison" or self.axes not in (["parameters"], ["slippage"]) or len(self.configs) != 2
         ):
@@ -122,10 +119,17 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _visible_experiment(state):
+    # A mixed comparison or fold cannot be shown or advanced with members removed.
+    return (not any(config["strategy_id"] in RETIRED_STRATEGIES for config in state["definition"]["configs"])
+            and not any(member["research_config"]["strategy_id"] in RETIRED_STRATEGIES for member in state["members"]))
+
+
 def _connect(path: Path, *, readonly: bool = False):
     target = path.as_uri() + "?mode=ro" if readonly else path
     db = sqlite3.connect(target, timeout=5, isolation_level=None, uri=readonly)
     db.row_factory = sqlite3.Row
+    db.create_function("visible_experiment", 1, lambda raw: _visible_experiment(json.loads(raw)), deterministic=True)
     return db
 
 
@@ -236,7 +240,7 @@ def create_experiment(store, request: ExperimentRequest) -> dict:
         existing = db.execute("SELECT state FROM experiments WHERE request_key = ?", (request.request_key,)).fetchone()
         if existing:
             original = json.loads(existing["state"])
-            if original["definition"] != state["definition"]:
+            if original["definition"] != state["definition"] or not _visible_experiment(original):
                 raise BacktestError("EXPERIMENT_REQUEST_KEY_CONFLICT")
             return original
         if request.baseline_run_id is not None:
@@ -251,7 +255,7 @@ def create_experiment(store, request: ExperimentRequest) -> dict:
                 raise BacktestError(member["diagnostic"])
             if member["status"] != "SUCCEEDED":
                 raise BacktestError("EXPERIMENT_BASELINE_COMPARISON_INVALID")
-        count = db.execute("SELECT COUNT(*) FROM experiments WHERE status IN ('QUEUED', 'RUNNING')").fetchone()[0]
+        count = db.execute("SELECT COUNT(*) FROM experiments WHERE status IN ('QUEUED', 'RUNNING') AND visible_experiment(state)").fetchone()[0]
         if count >= MAX_ACTIVE_EXPERIMENTS:
             raise BacktestError("EXPERIMENT_QUEUE_FULL")
         db.execute(
@@ -275,7 +279,7 @@ def read_experiment(store, experiment_id: str) -> dict | None:
     if not path.is_file():
         return None
     with closing(_connect(path, readonly=True)) as db:
-        row = db.execute("SELECT state FROM experiments WHERE experiment_id = ?", (experiment_id,)).fetchone()
+        row = db.execute("SELECT state FROM experiments WHERE experiment_id = ? AND visible_experiment(state)", (experiment_id,)).fetchone()
     if not row:
         return None
     state = json.loads(row["state"])
@@ -294,7 +298,7 @@ def experiment_id_for_request(store, request_key: str) -> str | None:
     if not path.is_file():
         return None
     with closing(_connect(path, readonly=True)) as db:
-        row = db.execute("SELECT experiment_id FROM experiments WHERE request_key = ?", (request_key,)).fetchone()
+        row = db.execute("SELECT experiment_id FROM experiments WHERE request_key = ? AND visible_experiment(state)", (request_key,)).fetchone()
     return row["experiment_id"] if row else None
 
 
@@ -304,10 +308,11 @@ def list_experiments(store, *, kind: str | None, limit: int, offset: int) -> dic
         return {"items": [], "total": 0}
     with closing(_connect(path, readonly=True)) as db:
         db.execute("BEGIN")
-        total = db.execute("SELECT COUNT(*) FROM experiments WHERE kind = ? OR ? IS NULL", (kind, kind)).fetchone()[0]
+        scope = " FROM experiments WHERE (kind = ? OR ? IS NULL) AND visible_experiment(state)"
+        total = db.execute("SELECT COUNT(*)" + scope, (kind, kind)).fetchone()[0]
         rows = db.execute(
-            "SELECT experiment_id, kind, status, created_at, updated_at FROM experiments "
-            "WHERE kind = ? OR ? IS NULL ORDER BY created_at DESC, experiment_id DESC LIMIT ? OFFSET ?",
+            "SELECT experiment_id, kind, status, created_at, updated_at" + scope
+            + " ORDER BY created_at DESC, experiment_id DESC LIMIT ? OFFSET ?",
             (kind, kind, limit, offset),
         ).fetchall()
     return {"items": [dict(row) for row in rows], "total": total}
@@ -667,13 +672,13 @@ def advance_experiments(store) -> None:
         return
     with closing(_connect(path)) as db:
         ids = db.execute(
-            "SELECT experiment_id FROM experiments WHERE status IN ('QUEUED', 'RUNNING') ORDER BY created_at",
+            "SELECT experiment_id FROM experiments WHERE status IN ('QUEUED', 'RUNNING') AND visible_experiment(state) ORDER BY created_at",
         ).fetchall()
     for row in ids:
         with closing(_connect(path)) as db:
             db.execute("BEGIN IMMEDIATE")
             record = db.execute(
-                "SELECT state, status FROM experiments WHERE experiment_id = ?", (row["experiment_id"],)
+                "SELECT state, status FROM experiments WHERE experiment_id = ? AND visible_experiment(state)", (row["experiment_id"],)
             ).fetchone()
             if record is None or record["status"] in TERMINAL:
                 continue

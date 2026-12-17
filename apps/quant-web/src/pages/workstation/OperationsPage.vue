@@ -81,7 +81,7 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有', bd_luyao: 'BD 路遥' }
+const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有' }
 const paperVerified = computed(() => subing.status.value === 'ready' && subingAccount.value.verified)
 function latest(values: (string | null | undefined)[]) {
   return values.filter((at): at is string => Number.isFinite(instant(at)))

@@ -60,7 +60,55 @@ def _returns(equity):
     return dict(equity=str(equity), net=str(net), return_pct=str(net * 100 / CAPITAL))
 
 
-def read_paper(group: str, before: int | None = None):
+def _intraday_example(db, entries, fills):
+    """Last flat-to-flat same-day trade in the audited single-lot-per-contract journal."""
+    held = {}
+    pair = None
+    for fill in fills:
+        contract = fill["contract"]
+        if fill["effect"] == "open":
+            require(contract not in held, "FORWARD_DUPLICATE_OPEN")
+            held[contract] = fill
+        else:
+            leg = held.pop(contract)
+            require(leg["signed_quantity"] == -fill["signed_quantity"], "FORWARD_SIZE_MISMATCH")
+            if fill["effect"] == "close_today":
+                pair = leg, fill
+    if not pair:
+        return None
+    entry, exit_fill = pair
+    day, symbol = entry["trading_day"], product(entry["contract"])
+    require(day == exit_fill["trading_day"], "FORWARD_DAY_MISMATCH")
+    scope = json.loads(db.execute("SELECT scope FROM days WHERE day=?", (day,)).fetchone()["scope"])
+    require(scope["contracts"][symbol] == entry["contract"], "FORWARD_CONTRACT_MISMATCH")
+    session = scope["sessions"][symbol]
+    lo, hi = (session.index(leg["fill_at"]) for leg in pair)
+    require(lo < hi, "FORWARD_ORDER_INVALID")
+    rows = db.execute(
+        "SELECT endpoint, source, price FROM bars WHERE day=? AND symbol=? AND period='1m' "
+        "AND endpoint BETWEEN ? AND ? ORDER BY endpoint",
+        (day, symbol, session[max(0, lo - 25)], session[min(len(session) - 1, hi + 12)]),
+    ).fetchall()
+    sources = {row["endpoint"]: row["source"] for row in rows}
+    bars = []
+    for leg in pair:
+        event = entries[leg["sequence"] - 1][1]
+        require(sources.get(leg["fill_at"]) == event["effect"]["source"], "FORWARD_SOURCE_PENDING")
+        bars.append(_restore(event["facts"]["bar"]))
+    require(bars[0].multiplier == bars[1].multiplier, "FORWARD_MULTIPLIER_MISMATCH")
+    points = []
+    for row in rows:
+        price = Decimal(row["price"])
+        require(price.is_finite() and price > 0 and row["endpoint"] in session, "FORWARD_MARK_INVALID")
+        points.append(dict(at=row["endpoint"], close=str(price)))
+    with localcontext() as ctx:
+        ctx.prec = 38
+        gross = (Decimal(exit_fill["price"]) - Decimal(entry["price"])) * entry["signed_quantity"] * bars[0].multiplier
+        net = gross - Decimal(entry["fee"]) - Decimal(exit_fill["fee"])
+    return dict(entry=entry, exit=exit_fill, net=str(net), points=points)
+
+
+def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
     require(group in GROUPS, "FORWARD_GROUP_INVALID")
     root = runtime_directory() / "htdy-forward" / "accounts"
     profile = identity(root)
@@ -85,6 +133,7 @@ def read_paper(group: str, before: int | None = None):
                 "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=?",
                 (event["effect"]["source"], last["trading_day"], product(last["contract"]), last["fill_at"]),
             ).fetchone(), "FORWARD_SOURCE_PENDING")
+        extra = {"example": _intraday_example(db, entries, fills)} if include_example else {}
         with journal(book.path, readonly=True) as ledger:
             require(ledger.execute("SELECT event_count FROM paper_binding").fetchall() == [(len(entries),)],
                     "FORWARD_SNAPSHOT_CHANGED")
@@ -112,5 +161,5 @@ def read_paper(group: str, before: int | None = None):
             fills=page[:PAGE_SIZE], next_before=page[PAGE_SIZE - 1]["sequence"] if len(page) > PAGE_SIZE else None,
             settlements=[dict(day=d, qualified=settled[d], **_returns(Decimal(value)))
                          for d, value in list(totals["daily_equity"].items())[-60:]],
-            frequencies=frequencies(group),
+            frequencies=frequencies(group), **extra,
         )

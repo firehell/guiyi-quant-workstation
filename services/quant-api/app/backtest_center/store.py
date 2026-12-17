@@ -110,6 +110,11 @@ SELECT bt_runs.*,
 FROM bt_runs
 """
 
+# Apply this scope in SQL, before counting, sorting, paging or changing state.
+_VISIBLE = "NOT retired_strategy(json_extract(config, '$.strategy_id'))"
+_BY_ID = f" WHERE run_id=? AND {_VISIBLE}"
+_ACTIVE = f" WHERE status IN ('QUEUED','RUNNING','CANCELING') AND {_VISIBLE}"
+
 QUEUE_LIMIT = 64
 STATUSES = ("QUEUED", "RUNNING", "CANCELING", "SUCCEEDED", "FAILED", "CANCELED")
 _RESULT_FIELDS = ("trades", "equity", "bars", "markers")
@@ -208,29 +213,6 @@ def _rollover_clock(value) -> datetime:
     return at
 
 
-def verify_fusion_messages(report: dict, sessions: dict) -> int:
-    """Charge a submission and a possible cancellation to every child, including retries."""
-    from bisect import bisect_right
-
-    windows = sorted((datetime.fromisoformat(a), datetime.fromisoformat(b), day)
-                     for day, spans in sessions.items() for a, b in spans)
-    starts = [w[0] for w in windows]
-    messages = Counter()
-    for attempt in report["attempts"]:
-        for order in attempt["orders"]:
-            # A persistent close attempt can span multiple trading days.
-            at = datetime.fromisoformat(order["candidate_open_at"])
-            index = bisect_right(starts, at) - 1
-            if index < 0 or at >= windows[index][1]:
-                raise BacktestError("BD_LUYAO_ORDER_CLOCK_INVALID")
-            messages[attempt["contract"], windows[index][2]] += 2
-    maximum = max(messages.values(), default=0)
-    # Stay within the reviewed 345-minute profile even with two simultaneous sleeves.
-    if maximum > 1035:
-        raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
-    return maximum
-
-
 def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, selection_proof: dict) -> None:
     if "physical_contracts" not in snapshot and "contract_segments" not in snapshot:
         return
@@ -239,8 +221,6 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
         if any(row.get("contract") not in contracts for kind in ("trades", "bars", "markers") for row in result[kind]):
             raise ValueError
         report = result["report"]
-        if config.get("strategy_id") == "bd_luyao":
-            verify_fusion_messages(report, snapshot["selection_sessions"])
         fills = {identity: fill for _, _, identity, fill in _fill_index(report)}
         if len(fills) != len(report["native_fills"]) or any(fill["contract"] not in contracts for fill in fills.values()):
             raise ValueError
@@ -255,20 +235,15 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                            for row in selection_proof.get("rank1_proof", ())}
         if len(switches) != len(segments) - 1:
             raise ValueError
-        mechanical = config.get("strategy_id") in ("luyao_mechanical", "bd_luyao")
         dated_minimum = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
-        valid_directions = {"LONG", "SHORT"} if mechanical else {"LONG"}
 
-        def signed_lots(fill, *, closing):
-            if not mechanical and not dated_minimum:
+        def rollover_lots(fill):
+            if not dated_minimum:
                 return 1
             qty = fill["quantity"]
-            direction = fill["direction"]
-            long = direction == "LONG"
-            if (type(qty) is not int or qty <= 0 or direction not in valid_directions
-                    or fill["side"] != ("BUY" if long != closing else "SELL")):
+            if type(qty) is not int or qty <= 0 or fill["direction"] != "LONG":
                 raise ValueError
-            return qty if long else -qty
+            return qty
 
         linked_switch_fills = set()
         for i, (switch, old, new) in enumerate(zip(switches, segments[:-1], segments[1:], strict=True)):
@@ -285,9 +260,9 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                 if flat_at != boundary:
                     raise ValueError
             elif (old_close["contract"] != old["contract"] or old_close["trading_day"] != new["start"]
-                  or old_close["role"] != "ROLL_CLOSE_OLD" or (not mechanical and old_close["side"] != "SELL")
+                  or old_close["role"] != "ROLL_CLOSE_OLD" or old_close["side"] != "SELL"
                   or old_close["position_effect"] not in {"CLOSE", "CLOSE_TODAY"}
-                  or old_close["positions_before"] != {old["contract"]: signed_lots(old_close, closing=True)} or old_close["positions_after"] != {}
+                  or old_close["positions_before"] != {old["contract"]: rollover_lots(old_close)} or old_close["positions_after"] != {}
                   or not boundary < flat_at == _rollover_clock(old_close["native_fill_at"])):
                 raise ValueError
             if switch["outcome"] != ("REOPENED" if new_entry is not None else "FLAT"):
@@ -296,8 +271,8 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                 entry_at = _rollover_clock(new_entry["native_fill_at"])
                 next_boundary = _rollover_clock(switches[i + 1]["switch_at"]) if i + 1 < len(switches) else None
                 if (new_entry["contract"] != new["contract"] or new_entry["role"] != "ROLL_OPEN_NEW"
-                        or (not mechanical and new_entry["side"] != "BUY") or new_entry["position_effect"] != "OPEN"
-                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: signed_lots(new_entry, closing=False)}
+                        or new_entry["side"] != "BUY" or new_entry["position_effect"] != "OPEN"
+                        or new_entry["positions_before"] != {} or new_entry["positions_after"] != {new["contract"]: rollover_lots(new_entry)}
                         or not new["start"] <= new_entry["trading_day"] <= new["end"]
                         or not flat_at < _rollover_clock(new_entry["signal_available_at"]) < entry_at
                         or next_boundary is not None and entry_at >= next_boundary):
@@ -326,7 +301,6 @@ def _run(row):
     for name in ("config", "submission_identity", "snapshot", "summary", "incremental", "interruption"):
         data[name] = json.loads(data[name]) if data[name] is not None else None
     data["can_extend"] = (bool(data.pop("has_checkpoint")) and data["status"] == "SUCCEEDED"
-                          and data["config"]["strategy_id"] not in RETIRED_STRATEGIES
                           and data["config"]["sample_type"] == "historical"
                           and not backtest_product_retired(data["config"]["product"]))
     data["qualification"] = (data["snapshot"] or {}).get("qualification", "UNVERIFIED")
@@ -336,7 +310,14 @@ def _run(row):
 
 
 def _read_run(db, run_id):
-    return _run(db.execute(_RUN_SELECT + " WHERE run_id=?", (run_id,)).fetchone())
+    return _run(db.execute(_RUN_SELECT + _BY_ID, (run_id,)).fetchone())
+
+
+def _require_run_config(db, run_id):
+    row = db.execute("SELECT config FROM bt_runs" + _BY_ID, (run_id,)).fetchone()
+    if row is None:
+        raise BacktestError("BACKTEST_RUN_NOT_FOUND")
+    return json.loads(row["config"])
 
 
 def _checkpoint_digest(row, checkpoint):
@@ -378,6 +359,7 @@ def _sqlite_connection(location, *, uri=False, timeout=10):
     with _RUN_STORE_SQLITE_LOCK, closing(
         sqlite3.connect(location, uri=uri, timeout=timeout, isolation_level=None)
     ) as db:
+        db.create_function("retired_strategy", 1, RETIRED_STRATEGIES.__contains__, deterministic=True)
         yield db
 
 
@@ -419,7 +401,7 @@ class RunStore:
 
     def get(self, run_id: str) -> dict | None:
         with self.connection() as db:
-            row = db.execute(_RUN_SELECT + " WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute(_RUN_SELECT + _BY_ID, (run_id,)).fetchone()
             result = _run(row)
             if result is not None and result["can_extend"]:
                 result["can_extend"] = self._checkpoint(db, row) is not None
@@ -434,7 +416,7 @@ class RunStore:
             "start": ("json_extract(config,'$.end')", ">="),
             "end": ("json_extract(config,'$.start')", "<="),
         }
-        clauses, values = [], []
+        clauses, values = [_VISIBLE], []
         for name, (column, operator) in columns.items():
             if (value := filters.get(name)) is not None:
                 if name == "sample_type" and value == "fixed_oos":
@@ -442,7 +424,7 @@ class RunStore:
                     value = "oos"
                 clauses.append(f"{column}{operator}?")
                 values.append(value)
-        where = " WHERE " + " AND ".join(clauses) if clauses else " WHERE 1"
+        where = " WHERE " + " AND ".join(clauses)
         with self.connection() as db:
             counts = dict.fromkeys(STATUSES, 0)
             counts.update({row[0]: row[1] for row in db.execute(
@@ -475,15 +457,13 @@ class RunStore:
     def templates(self) -> list[dict]:
         with self.connection() as db:
             return [
-                template for row in db.execute("SELECT * FROM bt_templates ORDER BY updated_at DESC")
+                template for row in db.execute(f"SELECT * FROM bt_templates WHERE {_VISIBLE} ORDER BY updated_at DESC")
                 if not backtest_product_retired((template := _template(row))["config"]["product"])
             ]
 
     def save_template(self, template_id: str, name: str, config: RunConfig) -> dict:
         if config.strategy_id in RETIRED_STRATEGIES:
             raise BacktestError("STRATEGY_ARCHIVED")
-        if config.strategy_id == "bd_luyao":
-            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         require_backtest_product(config.product)
         now = _now()
         with self.connection(write=True) as db:
@@ -512,6 +492,7 @@ class RunStore:
 
     def selected_extension_retry(self, run_id: str, end: date, request_key: str) -> dict | None:
         with self.connection() as db:
+            _require_run_config(db, run_id)
             return self._retry(db, request_key, digest(self._selected_extension_request(run_id, end.isoformat())))
 
     @staticmethod
@@ -521,8 +502,7 @@ class RunStore:
     def holdout_retry(self, run_id: str, start: date, end: date, request_key: str, previously_reviewed: bool) -> dict | None:
         expected = self._holdout_request(run_id, start.isoformat(), end.isoformat(), previously_reviewed)
         with self.connection() as db:
-            if source := db.execute("SELECT config FROM bt_runs WHERE run_id=?", (run_id,)).fetchone():
-                require_backtest_product(json.loads(source["config"])["product"])
+            require_backtest_product(_require_run_config(db, run_id)["product"])
             return self._retry(db, request_key, digest(expected))
 
     @staticmethod
@@ -545,10 +525,12 @@ class RunStore:
     @staticmethod
     def _retry(db, request_key, identity, *, selection=None):
         row = db.execute("""
-            SELECT run_id, request_digest, source_run_id, submission_identity FROM bt_runs WHERE request_key=?
+            SELECT run_id, request_digest, source_run_id, submission_identity, config FROM bt_runs WHERE request_key=?
             """, (request_key,)).fetchone()
         if row is None:
             return None
+        if json.loads(row["config"])["strategy_id"] in RETIRED_STRATEGIES:
+            raise BacktestError("BACKTEST_REQUEST_KEY_CONFLICT")
         if row["request_digest"] == identity:
             return _read_run(db, row["run_id"])
         if selection is not None and row["source_run_id"] is None and row["submission_identity"]:
@@ -568,10 +550,14 @@ class RunStore:
     def has_active_runs(self) -> bool:
         with self.connection() as db:
             return db.execute(
-                "SELECT 1 FROM bt_runs WHERE status IN ('QUEUED','RUNNING','CANCELING') LIMIT 1"
+                "SELECT 1 FROM bt_runs" + _ACTIVE + " LIMIT 1"
             ).fetchone() is not None
 
     def _queue(self, db, request_key, config, source_run_id, *, extension_source=None, selection_proof=None):
+        if config["strategy_id"] in RETIRED_STRATEGIES:
+            raise BacktestError("STRATEGY_ARCHIVED")
+        if source_run_id is not None:
+            _require_run_config(db, source_run_id)
         request = {"source_run_id": source_run_id}
         selection = None
         if selection_proof is None:
@@ -592,10 +578,6 @@ class RunStore:
         identity = digest(request)
         if (previous := self._retry(db, request_key, identity, selection=selection)) is not None:
             return previous
-        if config["strategy_id"] in RETIRED_STRATEGIES:
-            raise BacktestError("STRATEGY_ARCHIVED")
-        if config["strategy_id"] == "bd_luyao" and not (selection_proof or {}).get("rollover"):
-            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         incremental = None
         if extension_source is not None:
             checkpoint = self._checkpoint(db, extension_source)
@@ -603,7 +585,7 @@ class RunStore:
                 raise BacktestError("BACKTEST_EXTENSION_SOURCE_UNAVAILABLE")
             incremental = {"source_run_id": source_run_id, "through": checkpoint["through"]}
         active = db.execute(
-            "SELECT COUNT(*) FROM bt_runs WHERE status IN ('QUEUED','RUNNING','CANCELING')"
+            "SELECT COUNT(*) FROM bt_runs" + _ACTIVE
         ).fetchone()[0]
         if active >= QUEUE_LIMIT:
             raise BacktestError("BACKTEST_QUEUE_FULL")
@@ -627,15 +609,13 @@ class RunStore:
 
     def extend(self, run_id: str, end: date, request_key: str, *, extension_plan=None) -> dict:
         with bundle_access(self.bundle), self.connection(write=True) as db:
-            source = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
+            source = db.execute("SELECT * FROM bt_runs" + _BY_ID, (run_id,)).fetchone()
             if source is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             config = json.loads(source["config"])
             require_backtest_product(config["product"])
             if config["sample_type"] == "oos":
                 raise BacktestError("BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE")
-            if config["strategy_id"] in RETIRED_STRATEGIES:
-                raise BacktestError("STRATEGY_ARCHIVED")
             if end <= date.fromisoformat(config["end"]):
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
             submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
@@ -657,8 +637,6 @@ class RunStore:
         if run is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
         require_backtest_product(run["config"]["product"])
-        if run["config"]["strategy_id"] == "bd_luyao" and run["config"]["sample_type"] == "experiment":
-            raise BacktestError("BD_LUYAO_STUDY_READ_ONLY")
         if run["status"] not in ("SUCCEEDED", "FAILED", "CANCELED"):
             raise BacktestError("BACKTEST_RERUN_REQUIRES_TERMINAL")
         if run["incremental"] is not None:
@@ -668,15 +646,15 @@ class RunStore:
 
     def cancel(self, run_id: str) -> dict:
         with self.connection(write=True) as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 UPDATE bt_runs SET status=CASE status WHEN 'QUEUED' THEN 'CANCELED' ELSE 'CANCELING' END,
                     phase=CASE status WHEN 'QUEUED' THEN 'CANCELED' ELSE 'STOPPING_ENGINE' END, updated_at=?
-                WHERE run_id=? AND status IN ('QUEUED','RUNNING') RETURNING *
+                WHERE run_id=? AND status IN ('QUEUED','RUNNING') AND {_VISIBLE} RETURNING *
                 """, (_now(), run_id)).fetchone()
             if row is not None:
                 _record_event(db, row)
             else:
-                row = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
+                row = db.execute("SELECT * FROM bt_runs" + _BY_ID, (run_id,)).fetchone()
             if row is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
             return _read_run(db, run_id)
@@ -684,19 +662,20 @@ class RunStore:
     def recover(self) -> None:
         """Called under the exclusive worker lock after the previous engine has exited."""
         with self.connection(write=True) as db:
-            rows = db.execute("""
+            rows = db.execute(f"""
                 UPDATE bt_runs SET status=CASE status WHEN 'CANCELING' THEN 'CANCELED' ELSE 'FAILED' END,
                     diagnostic='BACKTEST_INTERRUPTED_BEFORE_PUBLICATION', phase='RECOVERY', updated_at=?
-                WHERE status IN ('RUNNING','CANCELING') RETURNING *
+                WHERE status IN ('RUNNING','CANCELING') AND {_VISIBLE} RETURNING *
                 """, (_now(),)).fetchall()
             for row in rows:
                 _record_event(db, row)
 
     def claim(self) -> dict | None:
         with self.connection(write=True) as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 UPDATE bt_runs SET status='RUNNING', phase='CHECKING_INPUT', updated_at=?
-                WHERE seq=(SELECT MIN(seq) FROM bt_runs WHERE status='QUEUED') RETURNING *
+                WHERE seq=(SELECT MIN(seq) FROM bt_runs WHERE status='QUEUED'
+                           AND {_VISIBLE}) RETURNING *
                 """, (_now(),)).fetchone()
             if row is not None:
                 _record_event(db, row)
@@ -704,9 +683,10 @@ class RunStore:
 
     def admit(self, run_id: str, snapshot: dict) -> bool:
         with self.connection(write=True) as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 UPDATE bt_runs SET snapshot=?,phase='EXECUTING_PLUS',updated_at=?
-                WHERE run_id=? AND status='RUNNING' AND snapshot IS NULL RETURNING *
+                WHERE run_id=? AND {_VISIBLE}
+                    AND status='RUNNING' AND snapshot IS NULL RETURNING *
                 """, (encode(snapshot), _now(), run_id)).fetchone()
             if row is None:
                 return False
@@ -715,18 +695,19 @@ class RunStore:
 
     def phase(self, run_id: str, phase: str) -> None:
         with self.connection(write=True) as db:
-            row = db.execute("""
-                UPDATE bt_runs SET phase=?,updated_at=? WHERE run_id=? AND status='RUNNING' AND phase<>? RETURNING *
+            row = db.execute(f"""
+                UPDATE bt_runs SET phase=?,updated_at=? WHERE run_id=? AND {_VISIBLE}
+                    AND status='RUNNING' AND phase<>? RETURNING *
                 """, (phase, _now(), run_id, phase)).fetchone()
             if row is not None:
                 _record_event(db, row)
 
     def finish_stopped(self, run_id: str, diagnostic: str, *, interruption: dict | None = None) -> None:
         with self.connection(write=True) as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 UPDATE bt_runs SET status=CASE status WHEN 'CANCELING' THEN 'CANCELED' ELSE 'FAILED' END,
                     phase='ENGINE_STOPPED', diagnostic=?, updated_at=?
-                WHERE run_id=? AND status IN ('RUNNING','CANCELING') RETURNING *
+                WHERE run_id=? AND status IN ('RUNNING','CANCELING') AND {_VISIBLE} RETURNING *
                 """, (diagnostic, _now(), run_id)).fetchone()
             if row is None:
                 return
@@ -757,7 +738,7 @@ class RunStore:
 
     def extension_source(self, run_id: str) -> dict | None:
         with self.connection() as db:
-            row = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT * FROM bt_runs" + _BY_ID, (run_id,)).fetchone()
             checkpoint = self._checkpoint(db, row) if row is not None else None
             if checkpoint is None:
                 return None
@@ -802,9 +783,10 @@ class RunStore:
         result_digest = digest(result)
         summary, report = encode(result["summary"]), encode(result["report"])
         with self.connection(write=True) as db:
-            row = db.execute("""
+            row = db.execute(f"""
                 UPDATE bt_runs SET status='SUCCEEDED',phase='PUBLISHED',updated_at=?,result_digest=?,summary=?,report=?
-                WHERE run_id=? AND status='RUNNING' AND snapshot IS NOT NULL RETURNING *
+                WHERE run_id=? AND {_VISIBLE}
+                    AND status='RUNNING' AND snapshot IS NOT NULL RETURNING *
                 """, (_now(), result_digest, summary, report, run_id)).fetchone()
             if row is None:
                 return False
@@ -850,6 +832,7 @@ class RunStore:
 
     def events(self, run_id: str) -> dict:
         with self.connection() as db:
+            _require_run_config(db, run_id)
             rows = db.execute("""
                 SELECT at,status,phase,diagnostic FROM bt_events WHERE run_id=? ORDER BY seq DESC LIMIT 32
                 """, (run_id,)).fetchall()
@@ -864,7 +847,7 @@ class RunStore:
             return {"run_id": run_id, "items": [dict(row) for row in reversed(rows)]}
 
     def _succeeded(self, db, run_id):
-        row = db.execute("SELECT * FROM bt_runs WHERE run_id=?", (run_id,)).fetchone()
+        row = db.execute("SELECT * FROM bt_runs" + _BY_ID, (run_id,)).fetchone()
         if row is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
         if row["status"] != "SUCCEEDED":
@@ -912,6 +895,8 @@ class RunStore:
 
     def latest_chart_run(self, product: str, strategy_id: str, signal_frequency: str) -> dict | None:
         """Return the newest completed publication for the exact chart identity."""
+        if strategy_id in RETIRED_STRATEGIES:
+            return None
         with self.connection() as db:
             rows = db.execute("""
                 SELECT run_id, config, snapshot, result_digest,
@@ -958,7 +943,7 @@ class RunStore:
         start_key, end_key = _fill_time_key(after), _fill_time_key(through)
         with self.connection() as db:
             row = db.execute(
-                "SELECT status,config,snapshot,result_digest FROM bt_runs WHERE run_id=?", (run_id,)
+                "SELECT status,config,snapshot,result_digest FROM bt_runs" + _BY_ID, (run_id,)
             ).fetchone()
             if row is None:
                 raise BacktestError("BACKTEST_RUN_NOT_FOUND")
@@ -1100,15 +1085,24 @@ def _read_publication(path: Path):
         yield db
 
 
+def retired_run_ids(path: Path, run_ids: set[str]) -> set[str]:
+    """Resolve saved external references without reading the underlying results."""
+    with _read_publication(path) as db:
+        return {row[0] for row in db.execute("""
+            SELECT run_id FROM bt_runs WHERE run_id IN (SELECT value FROM json_each(?))
+                AND retired_strategy(json_extract(config, '$.strategy_id'))
+        """, (encode(sorted(run_ids)),))}
+
+
 def read_published_runs(path: Path, day: date, contract: str) -> list[tuple[str, str]]:
     """List successful publications for one physical contract and trading day."""
     from .rollover_identity import product_policy
 
     key = day.isoformat()
     with _read_publication(path) as db:
-        return db.execute("""
+        return db.execute(f"""
             SELECT run_id, json_extract(config, '$.strategy_id')
-            FROM bt_runs WHERE status='SUCCEEDED'
+            FROM bt_runs WHERE status='SUCCEEDED' AND {_VISIBLE}
                 AND json_extract(config, '$.start')<=? AND json_extract(config, '$.end')>=?
                 AND CASE WHEN json_type(snapshot, '$.contract_segments') IS NULL
                          THEN upper(json_extract(config, '$.contract'))=?
@@ -1136,6 +1130,7 @@ def read_published_trades(path: Path, run_id: str, day: date, trade_id: str | No
                      OR json_extract(fills.value, '$.contract')=COALESCE(json_extract(trades.payload, '$.contract'),
                                                                          json_extract(runs.config, '$.contract')))
             WHERE runs.run_id=? AND runs.status='SUCCEEDED'
+                AND NOT retired_strategy(json_extract(runs.config, '$.strategy_id'))
                 AND json_extract(fills.value, '$.trading_day')=?
                 AND (? IS NULL OR COALESCE(json_extract(trades.payload, '$.contract'),
                                            json_extract(runs.config, '$.contract'))=?)

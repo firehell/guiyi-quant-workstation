@@ -147,7 +147,7 @@ def test_trade_archive_requires_exact_contract_leg_and_unique_owner():
     fills = [dict(contract="JM2701", native_trade_id=key, trading_day="2026-12-01",
                   position_effect="OPEN" if key == "A" else "CLOSE") for key in "ABC"]
     pub = dict(run_id="archive", result_digest="original", trades=[trade],
-               config=dict(contract_selection="physical", contract="JM2701", strategy_id="luyao_mechanical",
+               config=dict(contract_selection="physical", contract="JM2701", strategy_id="newow_trend",
                            formula_version="example"), snapshot={},
                report=dict(native_analysis_source="rqalpha-plus/sys_analyser", native_fills=fills))
     result = archive_evidence(pub, 0, 1)

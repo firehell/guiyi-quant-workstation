@@ -1,4 +1,5 @@
 import request, { type ConditionalRequestConfig } from './request'
+import { isRetiredStrategy } from '../utils/retiredStrategies'
 import type { AxiosResponse } from 'axios'
 import { newowBacktestStrategyId, type NewowChartFill, type NewowChartRun, type NewowFillSelection, type NewowFillWindow } from '../utils/newowBacktestFills'
 import { READ_PRIORITY } from '../utils/readAdmission'
@@ -377,19 +378,31 @@ export interface GuidedBacktestChoice {
   frequencies: string[]
 }
 
-export const readEligibility = (signal: AbortSignal) =>
-  request.get<unknown, { items: Eligibility[]; guided?: GuidedBacktestChoice[] }>(`${root}/eligibility`, { signal })
+export async function readEligibility(signal: AbortSignal) {
+  const result = await request.get<unknown, { items: Eligibility[]; guided?: GuidedBacktestChoice[] }>(`${root}/eligibility`, { signal })
+  return {
+    items: result.items.filter(row => !isRetiredStrategy(row.strategy_id)),
+    guided: result.guided?.filter(row => !isRetiredStrategy(row.strategy_id)),
+  }
+}
 
-export const readTemplates = (signal: AbortSignal) =>
-  request.get<unknown, { items: Template[] }>(`${root}/templates`, { signal })
+export async function readTemplates(signal: AbortSignal) {
+  const result = await request.get<unknown, { items: Template[] }>(`${root}/templates`, { signal })
+  return { items: result.items.filter(item => !isRetiredStrategy(item.config.strategy_id)) }
+}
 
 export const saveTemplate = (id: string, name: string, config: RunConfig) =>
   request.put<unknown, Template>(`${root}/templates/${encodeURIComponent(id)}`, { name, config })
 
-export const readRuns = (filters: RunFilters, offset: number, limit: number, signal: AbortSignal) =>
-  request.get<unknown, RunPage>(`${root}/runs`, {
+export async function readRuns(filters: RunFilters, offset: number, limit: number, signal: AbortSignal) {
+  const page = await request.get<unknown, RunPage>(`${root}/runs`, {
     params: { ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), offset, limit }, signal,
   })
+  // Counts, pagination and latest links must come from one consistent server-side scope.
+  if ([...page.items, page.latest_attempt, page.latest_success].some(run =>
+    run && typeof run !== 'string' && isRetiredStrategy(run.config?.strategy_id))) throw Error('BACKTEST_SCOPE_MISMATCH')
+  return page
+}
 
 export const readBacktestPreflight = (selection: BacktestSelection, signal: AbortSignal) =>
   request.post<unknown, BacktestPreflight>(`${root}/preflight`, selection, { signal, timeout: 55_000 })
@@ -409,8 +422,11 @@ export const submitRun = (request_key: string, config: RunConfig) =>
 export const submitSelection = (request_key: string, selection: BacktestSelection, preflight_id: string) =>
   acceptRun(`${root}/runs`, { request_key, selection, preflight_id })
 
-export const readRun = (id: string, signal: AbortSignal) =>
-  request.get<unknown, Run>(runPath(id), { signal })
+export async function readRun(id: string, signal: AbortSignal) {
+  const run = await request.get<unknown, Run>(runPath(id), { signal })
+  if (isRetiredStrategy(run.config.strategy_id)) throw Error('BACKTEST_RUN_NOT_FOUND')
+  return run
+}
 
 interface ChartFillPage extends NewowFillWindow {
   run_id: string

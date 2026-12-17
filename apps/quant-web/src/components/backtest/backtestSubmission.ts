@@ -1,3 +1,4 @@
+import { isRetiredStrategy } from '@/utils/retiredStrategies'
 import type { BacktestSelection } from '@/api/backtestCenter'
 
 const storagePrefix = 'guiyi.backtest.pending.'
@@ -22,7 +23,7 @@ export function readSelectionSubmission(): SelectionSubmission | undefined {
     if (typeof request.request_key !== 'string' || !/^[a-f0-9-]{36}$/.test(request.request_key)
       || typeof request.preflight_id !== 'string' || !/^[a-f0-9]{64}$/.test(request.preflight_id)
       || !input || typeof input.product !== 'string' || !/^[a-zA-Z]{1,8}$/.test(input.product)
-      || typeof input.strategy_id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.strategy_id)
+      || isRetiredStrategy(input.strategy_id) || typeof input.strategy_id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(input.strategy_id)
       || typeof input.signal_frequency !== 'string' || !/^[0-9]+[mdw]$/.test(input.signal_frequency)
       || typeof input.start !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.start)
       || typeof input.end !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.end) || input.start > input.end) return

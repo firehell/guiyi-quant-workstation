@@ -335,7 +335,7 @@ def execution_code():
              here.with_name("phase1_donchian_model.py"),
              Path(cffex_reporting.__file__).resolve())
     return {"code": {path.name: sha256(path.read_bytes()).hexdigest() for path in files},
-            "native_code_sha256": code_digest("luyao_mechanical"),
+            "native_code_sha256": code_digest("signed_futures"),
             "rollover_code_sha256": rollover_code_digest(), "signal_authority_sha256": signal_authority_digest()}
 
 

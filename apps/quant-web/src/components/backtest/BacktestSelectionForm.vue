@@ -5,7 +5,7 @@ import {
   backtestDiagnostic, diagnosticCode, readBacktestPreflight, readEligibility, readRun, submitSelection,
   type BacktestPreflight, type BacktestSelection, type GuidedBacktestChoice,
 } from '@/api/backtestCenter'
-import { isArchivedStrategy, previewOnly, diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
+import { previewOnly, diagnosticLabel, formatBacktestDiagnostic, formatCny } from './backtestDisplay'
 import { clearSelectionSubmission, pendingRunRequest, readSelectionSubmission, rememberSelectionSubmission } from './backtestSubmission'
 import { isRetiredProduct } from '@/utils/retiredProducts'
 
@@ -66,6 +66,7 @@ watch(sourceRun, async (id, previousId, onCleanup) => {
   if (unresolved.value) return
   if (previousId) Object.assign(draft, blankSelection())
   if (!id) return
+  Object.assign(draft, { product: '', strategy_id: '', signal_frequency: '' })
   if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
     error.value = 'BACKTEST_RUN_NOT_FOUND'
     return
@@ -77,12 +78,6 @@ watch(sourceRun, async (id, previousId, onCleanup) => {
     const run = await readRun(id, controller.signal)
     if (controller.signal.aborted) return
     if (run.run_id !== id) throw new Error('BACKTEST_RUN_IDENTITY_MISMATCH')
-    if (isArchivedStrategy(run.config.strategy_id)
-      || (run.config.strategy_id === 'bd_luyao' && run.config.sample_type === 'experiment')) {
-      Object.assign(draft, { product: '', strategy_id: '', signal_frequency: '' })
-      error.value = 'STRATEGY_ARCHIVED'
-      return
-    }
     if (isRetiredProduct(run.config.product)) {
       error.value = 'PRODUCT_RETIRED'
       return
@@ -177,7 +172,6 @@ async function advance() {
       <p v-if="!loadingChoices && !choices.length && !unresolved" class="bt-alert" role="alert">未读到回测资格，暂停新建。</p>
       <p v-else-if="selectionIssue" class="bt-alert" role="alert">{{ selectionIssue }}</p>
       <RouterLink :to="{ name: 'backtests', query: { view: 'config' } }">查看全部策略资格与独立回放入口</RouterLink>
-      <p v-if="draft.strategy_id === 'bd_luyao'" class="bt-note">独立账户 100 万元 · 单笔风险预算 1% · 保证金上限 20% · 每边 1 跳</p>
       <form class="bt-form" @submit.prevent="advance">
         <fieldset class="bt-form-wide bt-form bt-selection-fields" :disabled="loadingChoices || submitting || loadingSource || !!unresolved">
           <legend class="bt-visually-hidden">回测范围</legend>
