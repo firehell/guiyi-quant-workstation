@@ -61,7 +61,7 @@ Web 产品支持范围仅为 PC 浏览器；显示与交互验收遵循 [开发�
 
 ## 苏冰独立量化与 L.M.S 研究
 
-策略中心仅登记苏冰 V5。既有 15 品种共享资金 Paper 仍按原身份单独读回。`/research/subing-decision`
+苏冰系列在策略中心仅登记 V5。既有 15 品种共享资金 Paper 仍按原身份单独读回。`/research/subing-decision`
 通过只读的 `/api/v1/subing-portfolio/status` 与 `/history` 展示持续观察及按原范围登记的历史回放。
 新苏冰 V1/V2、焦煤日线及环境—需求等旧研究已经退役，原件供历史审计。苏冰同花顺预警继续使用独立的 Alert 合同。
 

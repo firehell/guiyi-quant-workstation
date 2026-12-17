@@ -115,7 +115,7 @@
   旧 Redis 的 Live、Alert 和 Reference 仍注册 11/26。Live 和 Alert 已达尾部，Reference 游标仍在 `0-0`，
   对应保留的完成流有 27,085 条。Feed 需要旧消费者先达尾，11/27 因此未建立 Live 订阅。
   11/30 Catalog rank1 截至核验时为 0。诊断修订区分快照缺失与实际不匹配，保留现有发布、清理、消费者和凭证门槛。
-  [同日证据](openspec/changes/guiyi-v2-market-foundation/evidence/tick/CU2701-canonical-20261127.json)
+  [同日证据](https://github.com/firehell/guiyi-quant-workstation/blob/46cdeb06c8d16a1780af96791558b6cfa1ad66af/openspec/changes/guiyi-v2-market-foundation/evidence/tick/CU2701-canonical-20261127.json)
 - **计算覆盖。** 历史 60 × 7 矩阵的 418/420 是严格取数结果。RS 日线保留 `PRICE_UNAVAILABLE`，
   周线保留 `MAPPED_CONTRACT_DATASET_MISSING`。PD、PT 最后核验各 51 根周线，EMA60 尚在预热，两品种已退出 V2
   正式 58 品种范围。Core 0.4.1 和 Chart 0.1.7 继续使用原制品和原公式，正式消费者接管及全范围实时 READY 仍待核验。
