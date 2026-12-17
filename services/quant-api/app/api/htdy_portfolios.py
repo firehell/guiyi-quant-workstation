@@ -18,6 +18,7 @@ from app.research_center.htdy_portfolios import (
     PRODUCTS,
     READ_ERRORS,
     PortfolioConfig,
+    frozen_bundle,
     publish,
     reports,
     require,
@@ -38,6 +39,7 @@ _jobs: dict[str, dict] = {}
 def can_create():
     # Only a local checkout with the frozen data and the dedicated Plus wrapper.
     try:
+        frozen_bundle(OUTPUT)
         safe_result_root(OUTPUT / NATIVE)
         root = safe_result_root(OUTPUT / ARCHIVE).parent
         archive = safe_result_root(OUTPUT / "htdy60-43-3y-20261215")

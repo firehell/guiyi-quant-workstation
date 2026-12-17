@@ -36,6 +36,20 @@ OUTPUT = PROJECT_ROOT / "output"
 ARCHIVE = "htdy-six-periods-20261216/portfolio20"
 STAGE = "htdy-stage2-20261216"
 NATIVE = STAGE + "/native"
+BUNDLE_REVISION = "1ccc2cd78667d8dba16ee128f147197279e9a7686622b0d6256aa1460afc7ef3"
+
+
+def frozen_bundle(output):
+    """Only the registered historical bundle, never a rotating current or previous path."""
+    from app.backtest_center.plus_inputs import BASE_FILES, _bundle_file, _hash
+
+    root = safe_result_root(output / STAGE / "frozen" / "bundle")
+    hashes = [_hash(_bundle_file(root, name, "HTDY_BUNDLE_MISSING")) for name in BASE_FILES]
+    if sha256("\n".join(hashes).encode()).hexdigest() != BUNDLE_REVISION:
+        raise ValueError("HTDY_BUNDLE_DRIFT")
+    return root
+
+
 # The initial study predates the CLI. Lock both identity and compressed original.
 BASELINES = {
     "A1": (

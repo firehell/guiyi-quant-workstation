@@ -213,3 +213,24 @@ def test_paper_cash_divergence_is_not_verified(monkeypatch):
     )
     reports, unavailable = core.reports(core.OUTPUT, core.BASELINES["B1"][0])
     assert not unavailable and reports[0]["diagnostics"]["paper"] is None
+
+
+def test_frozen_bundle_is_exact_and_never_follows_links(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from app.backtest_center.plus_inputs import BASE_FILES
+
+    root = tmp_path / core.STAGE / "frozen" / "bundle"
+    root.mkdir(parents=True)
+    for name in BASE_FILES:
+        (root / name).write_bytes(name.encode())
+    revision = sha256("\n".join(sha256(n.encode()).hexdigest() for n in BASE_FILES).encode()).hexdigest()
+    monkeypatch.setattr(core, "BUNDLE_REVISION", revision)
+    assert core.frozen_bundle(tmp_path) == root
+    path = root / BASE_FILES[0]
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="HTDY_BUNDLE_DRIFT"):
+        core.frozen_bundle(tmp_path)
+    path.rename(tmp_path / path.name)
+    path.symlink_to(tmp_path / path.name)
+    with pytest.raises(ValueError, match="HTDY_BUNDLE_MISSING"):
+        core.frozen_bundle(tmp_path)
