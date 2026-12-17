@@ -181,3 +181,7 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 显式 HTDY builder 只保留每物理段全部 owned bars 及首个 owned Bar 前至少31根的整交易日上下文；
 预算预检和读取共用权威 endpoint，不改变完整历史计算区间、质量校验或普通查询默认行为。
 闭合参考收益摘要和曲线统一按退出时间及交易ID累计 Decimal，避免不同展示顺序产生尾差误报。
+
+### 工作站研究与发布验证
+
+研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)、[BD 路遥](research/bd-luyao.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。

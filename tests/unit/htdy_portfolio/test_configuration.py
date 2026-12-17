@@ -150,3 +150,19 @@ def test_only_accepted_current_native_order_consumes_same_minute_opening_budget(
     assert submitted_at({"orders": [rejected, accepted]}, at)
     assert not submitted_at({"orders": [accepted]}, at + timedelta(minutes=1))
     assert not submitted_at({"orders": [accepted, rejected]}, at)
+
+def test_native_rollover_identity_matches_reviewed_research_inputs():
+    """Any change needs verification against all archived contracts before research."""
+    import ast
+    from pathlib import Path
+    from app.backtest_center.codec import digest
+    from app.backtest_center.rollover_identity import rollover_code_digest
+
+    path = Path(__file__).resolve().parents[3] / "scripts/research/htdy_portfolio_native.py"
+    pins, = (ast.literal_eval(node.value) for node in ast.parse(path.read_text()).body
+             if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id == "PINS")
+    assert set(pins) == {f"{symbol}.{freq}" for symbol in ("al", "oi", "pk", "ta", "ur", "zn")
+                          for freq in ("5m", "15m", "30m", "60m")}
+    assert rollover_code_digest() == "9a892ca9bead7d04df1309f5689815b92567c6c50951c9e14db9da71a7143587"
+    assert digest(pins) == "2edf6ab7b18d6f2cb11336d6509e686ac12a1300bb3213084803588a545965a3"

@@ -2348,7 +2348,7 @@ PYTHONPATH=services/quant-api:packages/quant-core \
   services/quant-api/tests/newow/test_research_backtest.py
 ```
 
-RQAlpha 试验按 [禁网说明](services/newow-rqalpha/README.md) 运行。将
+历史 RQAlpha 试验按[原版禁网说明](https://github.com/firehell/guiyi-quant-workstation/blob/ee0eeaec1bc07c3f5dbd88f557814753f51f570b/services/newow-rqalpha/README.md)复核。该入口已退役。将
 `GUIYI_P3_FROZEN_PACKET` 指向手工入口输出的内容寻址输入包，禁网复验完整 FU2603
 的 P2 动作时点、8 笔成交、4 次平仓、4.923 元费用与 9,765.077 元结算权益。
 隔离库或冻结原件缺失时相关跳过项单列，现场验收须提供实际证据。
@@ -2405,3 +2405,12 @@ API、图表和实验边界。
   设置 `GUIYI_TRADE_JOURNAL_E2E=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:5191` 后，
   运行 `pnpm -C apps/quant-web exec playwright test e2e/trade-journal.spec.mjs`。
   验收使用隔离仿真证据。自然成交和正式环境发布后的验证按各来源单独记录。
+
+## 组合研究和服务巡检
+
+在隔离的 API 测试环境运行以下命令。火天大有的 24 项输入锁另需用原始 Run 逐一核验，见[组合研究](docs/research/htdy-shared-study.md)。
+
+```bash
+PYTHONPATH=.:services/quant-api:scripts/research services/quant-api/.venv/bin/python -m pytest -q services/quant-api/tests/test_htdy_portfolios.py services/quant-api/tests/test_strategy_center.py services/quant-api/tests/backtest_center tests/unit/htdy_portfolio tests/unit/htdy_paper tests/engineering/test_business_status.py
+(cd apps/quant-web && pnpm test:e2e e2e/htdy-portfolios.spec.mjs e2e/strategy-center.spec.mjs e2e/simulation-center.spec.mjs)
+```

@@ -34,18 +34,24 @@ record_failure() {
 
 printf '[local-services-status] readonly=true\n'
 printf '[local-services-status] inspector_repo=%s\n' "$PROJECT_ROOT"
-runtime_root="$(plist_root "$API_LABEL")"
-printf '[local-services-status] supervised_runtime_root=%s\n' "$runtime_root"
-
-# A present registry is authoritative, including corruption; never fall back to
-# the legacy same-root inspector to hide an invalid per-service deployment.
+# Resolve the registered API before inspecting legacy labels. Never execute a
+# registry-provided path. The inspector's isolated interpreter verifies each binding.
 registry="$HOME/Library/Application Support/GuiyiQuant/service-bindings.json"
 if [[ -e "$registry" || -L "$registry" ]]; then
-  [[ "$runtime_root" == /* && -x "$runtime_root/services/quant-api/.venv/bin/python" ]] || {
-    printf '[local-services-status] registry=unknown overall=failed\n'; exit 1;
-  }
-  exec "$runtime_root/services/quant-api/.venv/bin/python" -m app.runtime_deployment status
+  inspector="$PROJECT_ROOT/services/quant-api/.venv/bin/python"
+  if [[ ! -x "$inspector" ]] || ! runtime_root="$("$inspector" -IB -c '
+from app.runtime_bindings import read_bindings
+print(read_bindings().services["api"].root)
+' 2>/dev/null)"; then
+    printf '[local-services-status] registry=unknown overall=failed\n'
+    exit 1
+  fi
+  printf '[local-services-status] supervised_runtime_root=%s\n' "$runtime_root"
+  exec "$inspector" -IB -m app.runtime_deployment status
 fi
+
+runtime_root="$(plist_root "$API_LABEL")"
+printf '[local-services-status] supervised_runtime_root=%s\n' "$runtime_root"
 
 runtime_checkout_commit=unknown
 runtime_checkout_detached=unknown
