@@ -1,9 +1,9 @@
-import type { RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
+import type { RuntimeLiveMarketHealth, PreparationRow, RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
 export const systemOperationsVersion = 'system-operations-center/v0.1.0'
 
 const labels: Record<string, string> = {
-  ok: '正常', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
+  ok: '正常', closed: '休市', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
   unverified: '待核验', unknown: '未知', not_due: '未到期', lagging: '滞后', stale: '已过期',
   passed: '通过', findings: '有质量问题', missed: '错过执行', stuck: '停滞', not_run: '尚未运行',
   running: '运行中', idle: '空闲', matched: '身份一致', mismatch: '身份不一致',
@@ -80,4 +80,34 @@ export function coverageWindowLink(product: string, fact: NonNullable<RuntimeHea
     endpoint: point, endpoint_kind: 'minute',
     month: fact.trading_day.slice(0, 7), coverage_day: fact.trading_day, coverage_frequency: '1m',
   } }
+}
+
+export function displayCoverage(live?: RuntimeLiveMarketHealth) {
+  const rows = live?.coverage ?? {}
+  if (!live || live.error_type || !live.configured_enabled || !['ok', 'degraded'].includes(live.status)) return rows
+  return Object.fromEntries(Object.entries(rows).map(([product, row]) => [
+    product, live.phase_by_product?.[product] === 'CLOSED' && row.state === 'unverified'
+      && !row.expected_bar_end && !row.first_missing_bar_end ? { ...row, state: 'closed' } : row,
+  ])) as Record<string, RuntimeMarketCoverage>
+}
+
+export function coverageLabel(live?: RuntimeLiveMarketHealth) {
+  const rows = Object.values(displayCoverage(live))
+  if (!live || live.coverage_state !== 'unverified' || !rows.length || rows.length !== live.operational_count
+    || !rows.some(row => row.state === 'closed') || rows.some(row => liveCoverageIssue(row))) return live?.coverage_state
+  if (rows.every(row => row.state === 'closed')) return 'closed'
+  if (rows.some(row => row.state === 'pending')) return 'pending'
+  return rows.some(row => row.state === 'ok') ? 'ok' : 'not_due'
+}
+
+export function preparationStatus(row: PreparationRow) {
+  const values = Object.values(row.units)
+  if (values.some(item => ['READBACK_REQUIRED', 'BUDGET_EXCEEDED', 'ADMISSION_TIME_EXCEEDED'].includes(item.status))) return 'blocked'
+  return values.length === 7 && values.every(item => item.status === 'READY') ? 'ready' : 'pending'
+}
+
+export function orderPreparation(rows: PreparationRow[]) {
+  const weight = (row: PreparationRow) => ({ blocked: 0, pending: 2, ready: 4 })[preparationStatus(row)]
+    + (row.previous && row.previous !== row.contract ? 0 : 1)
+  return [...rows].sort((a, b) => weight(a) - weight(b) || a.product.localeCompare(b.product))
 }

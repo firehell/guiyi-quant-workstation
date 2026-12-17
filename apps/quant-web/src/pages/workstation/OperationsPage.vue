@@ -8,7 +8,7 @@ import { readSimulationWorkspace, simulationAccountLabel, simulationFailureLabel
 import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { componentRows, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, liveCoverageLocation, needsAttention } from '@/utils/workstationHealth'
+import { displayCoverage, componentRows, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, liveCoverageLocation, needsAttention } from '@/utils/workstationHealth'
 import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
@@ -38,12 +38,12 @@ const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const services = computed(() => serviceProgress(health.value))
 const coverage = computed(() => coverageProgress(health.value))
-const coverageIssues = computed(() => liveCoverageBreakdown(live.value?.coverage))
+const coverageIssues = computed(() => liveCoverageBreakdown(displayCoverage(live.value)))
 const coverageReadCurrent = computed(() => !!live.value?.coverage && !live.value.error_type
   && ['ok', 'degraded'].includes(live.value.status))
 const marketRows = computed(() => {
   const priority: Record<string, number> = { lagging: 0, pending: 1, unverified: 2, ok: 3, not_due: 4 }
-  return Object.entries(live.value?.coverage ?? {}).sort(([a, left], [b, right]) =>
+  return Object.entries(displayCoverage(live.value)).sort(([a, left], [b, right]) =>
     (priority[left.state] ?? 5) - (priority[right.state] ?? 5) || a.localeCompare(b))
     .map(([product, fact]) => {
       const minutes = completedMinuteStrip(fact)

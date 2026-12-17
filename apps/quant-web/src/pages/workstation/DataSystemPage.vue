@@ -19,6 +19,7 @@ const { value: api, state: apiState, refresh: refreshApi } = useWorkstationRead(
 const { value: strategies, state: strategyState, refresh: refreshStrategies } = useWorkstationRead(readStrategies)
 const dependencies = computed(() => componentRows(health.value).filter(row => row.key === 'db' || row.key === 'redis'))
 const live = computed(() => health.value?.components.live_market)
+const prepared = computed(() => live.value?.contract_preparation?.current)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
 const indicatorArchive = computed(() => health.value?.components.reference_worker)
@@ -192,6 +193,7 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
           <h2>数据链路</h2>
           <p class="ws-subtle">盘中观察与盘后归档各自读回。</p>
           <dl><dt>盘中行情 Runtime</dt><dd>{{ healthLabel(live?.status) }} · <RouterLink :to="{ name: 'system', hash: '#quality' }">查看实时覆盖</RouterLink></dd>
+            <dt>主力历史准备</dt><dd><template v-if="prepared">{{ prepared.ready }} / {{ live?.operational_count }} 已就绪 · {{ prepared.blocked }} 待处理</template><template v-else>待核验</template> · <RouterLink :to="{ name: 'system', hash: '#maintenance' }">查看合约</RouterLink></dd>
             <dt>盘后归档</dt><dd>{{ healthLabel(archive?.run_state) }} · <RouterLink :to="{ name: 'system', hash: '#maintenance' }">查看维护任务</RouterLink></dd>
             <dt>牛哇指标归档</dt><dd>{{ indicatorArchiveLabel(indicatorArchive) }}<template v-if="indicatorArchive?.indicator_archive_unavailable"> · {{ indicatorArchive.indicator_archive_unavailable }} 个品种与周期组合未归档</template></dd>
           </dl>

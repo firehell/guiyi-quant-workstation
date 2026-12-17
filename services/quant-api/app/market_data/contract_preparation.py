@@ -46,6 +46,43 @@ def _safe_code(error):
     return code if isinstance(code, str) and re.fullmatch(r"[A-Z_]{1,100}", code) else "CONTRACT_PREPARATION_FAILED"
 
 
+def _diagnostic(error):
+    # Keep driver text, connection details and third-party exceptions private.
+    from sqlalchemy.exc import OperationalError, SQLAlchemyError, TimeoutError as PoolTimeout
+    if isinstance(error, (PoolTimeout, TimeoutError)):
+        return "PREPARATION_TIMEOUT"
+    if isinstance(error, (OperationalError, ConnectionError)):
+        return "PREPARATION_CONNECTION_FAILED"
+    if isinstance(error, OSError):
+        return "PREPARATION_IO_FAILED"
+    if isinstance(error, SQLAlchemyError):
+        return "PREPARATION_DATABASE_FAILED"
+    if isinstance(error, (KeyError, TypeError)):
+        return "PREPARATION_INPUT_INVALID"
+    return _safe_code(error)
+
+
+def _unresolved_dependency(requests, record, frequency):
+    # A fresh cutoff may supersede a preflight failure, never an unsettled write.
+    family = FREQUENCIES[:5] if frequency in FREQUENCIES[:5] else FREQUENCIES[5:]
+    for other in requests:
+        if other["identity"]["contract"] != record["identity"]["contract"]:
+            continue
+        for prior, unit in other["units"].items():
+            if prior not in family or (other is record and prior == frequency):
+                continue
+            status = unit["status"]
+            if status in {"INFLIGHT", "WAITING_SOURCE"}:
+                return True
+            if status == "READBACK_REQUIRED" and (unit["attempts"] or other is record):
+                return True
+            if status == "WAITING_LEASE" and unit["attempts"]:
+                return True
+            if status == "PENDING" and unit.get("retry_at"):
+                return True
+    return False
+
+
 @dataclass(frozen=True)
 class PreparationDemand:
     product: str
@@ -83,6 +120,8 @@ class PreparationPlan:
     plan_sha256: str
     provider_requests: int
     expected_bars: int
+    missing_months: tuple[str, ...] = ()
+    missing_bars: int = 0
 
     def __post_init__(self):
         if (not re.fullmatch(r"[a-f0-9]{64}", self.plan_sha256)
@@ -124,7 +163,7 @@ def enqueue_request(state_path, product, contract, trading_day, frequencies):
 
 class ContractPreparation:
     def __init__(self, *, state_path, binding_id, discover, plan, apply, readback, monotonic=None, on_write=None,
-                 retained_products=frozenset()):
+                 retained_products=frozenset(), event_clock=None):
         self.path = Path(state_path)
         self.binding_id = binding_id
         self.archive_root = Path(str(self.path) + ".archives")
@@ -132,6 +171,7 @@ class ContractPreparation:
         self.monotonic = monotonic or system_monotonic
         self.on_write = on_write
         self.retained_products = retained_products
+        self.event_clock = event_clock
 
     def request(self, product, contract, trading_day, frequencies):
         return enqueue_request(self.path, product, contract, trading_day, frequencies)
@@ -364,6 +404,29 @@ class ContractPreparation:
             day["contracts"][demand.contract_key] = contract
             state["budgets"][demand.trading_day.isoformat()] = day
 
+    def _event_time(self, now):
+        # Admission can take many minutes across the list. Time retries from
+        # the observed failure, not the start of the discovery pass.
+        return self.event_clock() if self.event_clock is not None else now
+
+    def _inspect_blocked(self, demand, frequency, unit, now, check):
+        """A stalled dependency can already be complete. No lease, apply or retry here."""
+        if demand.frequencies != FREQUENCIES:
+            return
+        last = unit.get("checked_at")
+        if last and now < datetime.fromisoformat(last) + timedelta(minutes=15):
+            return
+        unit["checked_at"] = now.isoformat()
+        try:
+            frozen = self.plan(demand, frequency, check)
+            unit.update(missing_months=list(frozen.missing_months), missing_bars=frozen.missing_bars)
+            unit.pop("inspection_error", None)
+            if not unit["attempts"] and frozen.expected_bars == 0 and self.readback(demand, frequency):
+                unit["verified_from"] = {"status": unit["status"], "reason": unit.pop("reason", None)}
+                unit.update(status="READY", validated_at=self._event_time(now).isoformat(), stage="READBACK")
+        except Exception as error:
+            unit["inspection_error"] = _diagnostic(error)
+
     def tick(self, now):
         if now.tzinfo is None or now.utcoffset() is None:
             return "CONTRACT_PREPARATION_CLOCK_INVALID"
@@ -372,6 +435,7 @@ class ContractPreparation:
                 if not locked:
                     return "CONTRACT_PREPARATION_BUSY"
                 state = self.snapshot()
+                protected = retention.retained_reservations(state)
                 hints = self._hints()
                 consumed = set()
                 for demand in self.discover(now):
@@ -389,6 +453,8 @@ class ContractPreparation:
                             raise PreparationError("CONTRACT_PREPARATION_ADMISSION_TIME_EXCEEDED")
                     for frequency in demand.frequencies:
                         unit = record["units"].setdefault(frequency, {"status": "PENDING", "attempts": 0})
+                        if (demand.key, frequency) in protected:
+                            continue
                         if unit["status"] == "INFLIGHT":
                             unit.update(status="READBACK_REQUIRED", reason="PROCESS_INTERRUPTED")
                             self._write(state)
@@ -398,72 +464,82 @@ class ContractPreparation:
                             try:
                                 if not self.readback(demand, frequency):
                                     raise ValueError("CONTRACT_PREPARATION_READY_INPUT_DRIFT")
-                                unit["validated_at"] = now.isoformat()
+                                unit["validated_at"] = self._event_time(now).isoformat()
                             except Exception:
                                 unit.update(status="READBACK_REQUIRED", reason="CONTRACT_PREPARATION_READY_INPUT_DRIFT")
                             self._write(state)
-                        if unit["status"] in {"READY", "READBACK_REQUIRED", "BUDGET_EXCEEDED", "ADMISSION_TIME_EXCEEDED"}:
+                        if unit["status"] == "READBACK_REQUIRED":
+                            self._inspect_blocked(demand, frequency, unit, now, check)
                             continue
-                        if unit["status"] == "WAITING_SOURCE" and now < datetime.fromisoformat(unit["retry_at"]):
+                        if unit["status"] in {"READY", "BUDGET_EXCEEDED", "ADMISSION_TIME_EXCEEDED"}:
                             continue
-                        # An advancing cutoff/scope cannot hide an unresolved prior attempt.
-                        family = set(FREQUENCIES[:5]) if frequency in FREQUENCIES[:5] else {"1d", "1w"}
-                        unresolved = any(other["identity"]["contract"] == demand.contract
-                                         and any((other is not record or prior_frequency != frequency)
-                                                 and prior_frequency in family
-                                                 and prior_unit["status"] in {"INFLIGHT", "READBACK_REQUIRED", "WAITING_SOURCE"}
-                                                 for prior_frequency, prior_unit in other["units"].items())
-                                         for other in state["requests"].values())
-                        if unresolved:
+                        if unit.get("retry_at") and now < datetime.fromisoformat(unit["retry_at"]):
+                            continue
+                        if _unresolved_dependency(state["requests"].values(), record, frequency):
                             unit.update(status="WAITING_DEPENDENCY", reason="PRIOR_ATTEMPT_UNRESOLVED")
-                            self._write(state)
+                            self._inspect_blocked(demand, frequency, unit, now, check)
                             continue
                         reserved = False
+                        stage = "PLAN"
                         try:
                             check()
                             frozen = self.plan(demand, frequency, check)
+                            unit.update(missing_months=list(frozen.missing_months), missing_bars=frozen.missing_bars)
+                            stage = "ADMISSION"
                             self._budget(state, demand, frozen)
                             def reserve():
-                                nonlocal reserved
+                                nonlocal reserved, stage
                                 if reserved:
                                     raise ValueError("CONTRACT_PREPARATION_DUPLICATE_RESERVATION")
                                 check()
                                 self._budget(state, demand, frozen, reserve=True)
-                                for stale in ("reason", "retry_at", "validated_at"):
+                                for stale in ("reason", "retry_at", "validated_at", "inspection_error"):
                                     unit.pop(stale, None)
-                                unit.update(status="INFLIGHT", attempts=unit["attempts"] + 1,
-                                            started_at=now.isoformat(), plan_sha256=frozen.plan_sha256,
+                                stage = "RESERVATION"
+                                started_at = self._event_time(now).isoformat()
+                                unit.update(status="INFLIGHT", stage=stage, attempts=unit["attempts"] + 1,
+                                            started_at=started_at, plan_sha256=frozen.plan_sha256,
                                             reserved_requests=frozen.provider_requests, reserved_bars=frozen.expected_bars)
                                 unit.setdefault("history", []).append({
-                                    "status": "INFLIGHT", "started_at": now.isoformat(),
+                                    "status": "INFLIGHT", "started_at": started_at,
                                     "plan_sha256": frozen.plan_sha256,
                                     "reserved_requests": frozen.provider_requests, "reserved_bars": frozen.expected_bars,
                                 })
                                 self._write(state)
                                 reserved = True
+                                stage = "APPLY"
                             result = self.apply(demand, frequency, frozen, reserve, check)
                             if result.get("status") == "busy" and not reserved:
-                                unit.update(status="WAITING_LEASE")
+                                if not unit["attempts"]:
+                                    unit.update(status="WAITING_LEASE")
                             elif not reserved:
                                 raise ValueError("CONTRACT_PREPARATION_RESERVATION_MISSING")
                             elif result.get("status") in {"passed", "noop"}:
                                 # Executor's transaction has ended. readback opens a fresh one.
+                                stage = "READBACK"
                                 if not self.readback(demand, frequency):
                                     raise ValueError("CONTRACT_PREPARATION_READBACK_FAILED")
-                                unit.update(status="READY", validated_at=now.isoformat())
+                                unit.update(status="READY", validated_at=self._event_time(now).isoformat(), missing_bars=0, missing_months=[])
                             elif (result.get("reason") in RETRYABLE and result.get("applied") == 0
                                   and type(result.get("applied")) is int and unit["attempts"] == 1):
                                 unit.update(status="WAITING_SOURCE", reason=result["reason"],
-                                            retry_at=(now + timedelta(hours=1)).isoformat())
+                                            retry_at=(self._event_time(now) + timedelta(hours=1)).isoformat())
                             else:
                                 unit.update(status="READBACK_REQUIRED", reason=(result.get("reason")
                                             if isinstance(result.get("reason"), str) and re.fullmatch(r"[A-Z_]{1,100}", result["reason"])
                                             else "CONTRACT_PREPARATION_APPLY_FAILED"))
                         except Exception as error:
-                            reason = _safe_code(error)
+                            reason = _diagnostic(error)
                             status = {"CONTRACT_PREPARATION_BUDGET_EXCEEDED": "BUDGET_EXCEEDED",
                                       "CONTRACT_PREPARATION_ADMISSION_TIME_EXCEEDED": "ADMISSION_TIME_EXCEEDED"}.get(reason, "READBACK_REQUIRED")
                             unit.update(status="READBACK_REQUIRED" if reserved else status, reason=reason)
+                            if (not unit["attempts"] and stage in {"PLAN", "ADMISSION"}
+                                    and reason in {"PREPARATION_TIMEOUT", "PREPARATION_CONNECTION_FAILED",
+                                                   "CONTRACT_WARMUP_PLAN_CHANGED", "CONTRACT_PREPARATION_AUTHORITY_DRIFT"}
+                                    and not unit.get("admission_retry")):
+                                unit.update(status="PENDING", admission_retry=reason,
+                                            retry_at=(self._event_time(now) + timedelta(minutes=1)).isoformat())
+                        unit["stage"] = stage
                         if reserved:
                             unit["history"][-1].update({field: unit[field] for field in
                                 ("status", "reason", "retry_at", "validated_at") if field in unit})

@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import type { RuntimeAfterMarketHealth } from '@/api/runtime'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { healthLabel } from '@/utils/workstationHealth'
+import ContractPreparation from './ContractPreparation.vue'
 import DataSystemContractMonth from './DataSystemContractMonth.vue'
 
 const props = defineProps<{ archive?: RuntimeAfterMarketHealth; loading: boolean; refreshRevision: number }>()
@@ -27,6 +28,7 @@ const retainedRuns = computed(() => [props.archive?.retained_success, props.arch
 
 <template>
   <div class="system-grid">
+    <ContractPreparation :refresh-revision="refreshRevision" />
     <section v-if="origin" class="ws-panel system-wide">
       <h2>待核对端点</h2>
       <p>{{ origin.contract }} · 交易日 {{ origin.trading_day }} · 首缺 {{ formatBeijingInstant(origin.endpoint) }}</p>

@@ -58,6 +58,7 @@ def build_runtime_health(
     weekly_audit_enabled: bool | None = None,
     after_market_status_path: Path | None = DEFAULT_AFTER_MARKET_STATUS_PATH,
     weekly_audit_status_path: Path | None = PROJECT_ROOT / ".run" / "weekly-audit-status.json",
+    preparation_details: bool = False,
 ) -> dict[str, Any]:
     """构建 Runtime 健康快照字典（供 HTTP 与 CLI 共用）。
 
@@ -173,6 +174,7 @@ def build_runtime_health(
         if feed_identity is not None:
             components["market_feed"] = _collect_market_feed_health(live_connection, feed_identity, current_time,
                                                                      expected_products=active_scope)
+    _scope_preparation(components["live_market"], details=preparation_details)
     components["reference_worker"] = _collect_reference_owner_health(now, runtime_identity)
     observed_overall = _overall_status(
         {"status": _service_health_status(name, components[name])}
@@ -373,6 +375,25 @@ def _weekly_audit_activation_enabled() -> bool:
         return False
 
 
+def _scope_preparation(live, *, details):
+    """Validate the same scope for the compact and expanded views."""
+    preparation = live.get("contract_preparation")
+    if not preparation:
+        return
+    coverage = live.get("coverage", {})
+    products = [row["product"] for row in preparation.get("rows", [])]
+    products.extend(item["product"] for item in preparation.get("authority_waiting", []))
+    if (not live.get("configured_enabled") or live.get("error_type")
+            or not preparation["running"] or preparation.get("error")
+            or not coverage or len(coverage) != live.get("operational_count")
+            or len(set(products)) != len(products) or not set(products).issubset(coverage)):
+        preparation.pop("current", None)
+        preparation.pop("authority_waiting", None)
+        preparation.pop("authority_waiting_truncated", None)
+    if not details or "current" not in preparation:
+        preparation.pop("rows", None)
+
+
 def _public_contract_preparation(raw):
     """Bounded non-secret background status; never reread preparation files here."""
     import re
@@ -407,6 +428,10 @@ def _public_contract_preparation(raw):
             public_budgets[day] = {key:item[key] for key in ("requests","bars")}
         result = {"running": raw["running"], "error": raw.get("error"), "counts": counts,
                   "active":public,"active_truncated":raw.get("active_truncated") is True,"budgets":public_budgets}
+        if "rows" in raw:
+            from app.market_data.preparation_status import public_rows, summarize
+            result["rows"] = public_rows(raw["rows"])
+            result["current"] = summarize(result["rows"])
         if "authority_waiting" in raw:
             waiting = raw["authority_waiting"]
             if not isinstance(waiting, list) or len(waiting) > 16:
