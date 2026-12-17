@@ -1,3 +1,11 @@
+## 2026-12-17 21:02｜工作站 v2.0.94 已发布，本机交接受阻
+
+- [PR #805](https://github.com/firehell/guiyi-quant-workstation/pull/805) 合入 main，合并提交 `1ea6c5ae66` 与[工作站 v2.0.94](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.94) 的 `e0a5b524a1` 源码树一致。已读回[八中心清单](https://github.com/firehell/guiyi-quant-workstation/releases/download/v2.0.94/release-manifest.json)和全部 11 个组件引用，8 个更新，3 个沿用。六项策略库、火天大有 Paper 成交实例和 BD、路遥策略退役已纳入发布。
+- 本机八项服务绑定匹配。API 与 Web 仍为 v2.0.92，行情 v0.2.29，指标归档 v2.0.90。正式端口尚无本地 Paper 和火天大有末端信号研究接口。公式包共享合同不同，无法单独切换端口。扩展浏览器回归有 22 项行情详情用例在前版同样失败，另 2 项单独复测均通过。
+- 12 月 17 日盘后归档完成，牛哇指标归档已更新。12 月 18 日主力映射和时段已核对 43/43。开盘前按原需求独立读回 30 个夜盘合约的七周期历史，189/210 项完整，ZN2702、FU2703、FG2703 各七项不完整。预热任务状态与物理覆盖分开记录。
+- ZN2702 的 1m 预热已登记一次尝试，2 至 7 月的 49,500 根可读，8 至 12 月仍有五个待补窗口。交接报 `CONTRACT_PREPARATION_READBACK_REQUIRED`，保留原预算和进度，未重试或改写账本。须先处置原尝试并在共同休市窗口重新预检。
+- 21:01 和 21:02 正式订阅映射与 43 个品种的 rank1 一致。30 个夜盘合约逐一核对了两根按时完成的 1m 原件，来源流和完成流各 60 条，Live 游标追平。其余 13 个品种休市，汇总覆盖显示 `unverified`。上述结果来自原运行版本。
+
 ## 2026-12-17 19:42｜工作站 v2.0.93 发布
 
 - [PR #804](https://github.com/firehell/guiyi-quant-workstation/pull/804) 已合入 main。合并提交 `50fb037ab4` 和[发布版本](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.93) `477e568da8` 的源码树一致。已从 GitHub 读回[八中心清单](https://github.com/firehell/guiyi-quant-workstation/releases/download/v2.0.93/release-manifest.json)、11 个组件引用和计算包摘要。7 个组件更新，4 个沿用原版。
