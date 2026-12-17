@@ -537,10 +537,22 @@ def test_workspace_api_keeps_template_snapshot_and_result_identity(client, store
     request = dict(strategy_id="subing_v5", product="jm", signal_frequency="15m", start="2023-01-03", end="2024-03-29")
     check = client.post("/api/v1/backtests/preflight", json=request).json()
     assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == v5["reason"]
-    assert [(x["product"], x["signal_frequency"], x["status"]) for x in items
-            if x["strategy_id"] == "bd_dual_tranche"] == [
-                ("rb", "30m", "TRIAL"), ("i", "30m", "UNAVAILABLE"), ("ur", "30m", "TRIAL"),
-            ]
+    assert len({item["strategy_id"] for item in items}) == 7
+    fusion, = (item for item in items if item["strategy_id"] == "bd_luyao")
+    assert (fusion["formula_version"], fusion["signal_frequency"], fusion["status"]) == (
+        "bd_luyao_trend_30m_v1", "30m", "TRIAL")
+    choices = client.get("/api/v1/backtests/eligibility").json()["guided"]
+    assert [(row["product"], row["frequencies"]) for row in choices
+            if row["strategy_id"] == "bd_luyao"] == [(p, ["30m"]) for p in ("rb", "ur", "i", "jm")]
+    for key in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical"):
+        assert not any(x["strategy_id"] == key for x in choices + items)
+        request = {"strategy_id": key, "product": "jm", "signal_frequency": "30m",
+                   "start": "2025-03-03", "end": "2025-04-11"}
+        preflight = client.post("/api/v1/backtests/preflight", json=request).json()
+        assert preflight["status"] == "BLOCKED" and preflight["diagnostic"]["code"] == "STRATEGY_ARCHIVED"
+    v5 = dict(request, strategy_id="subing_v5", product="jm", signal_frequency="15m")
+    check = client.post("/api/v1/backtests/preflight", json=v5).json()
+    assert check["status"] == "BLOCKED" and check["diagnostic"]["code"] == "SUBING_V5_RESEARCH_ONLY"
     assert client.put("/api/v1/backtests/templates/fu", json={"name": "原", "config": CONFIG},
                       headers={"Origin": "http://127.0.0.1:5175"}).status_code == 200
     original = client.post("/api/v1/backtests/runs", json={"config": CONFIG, "request_key": "first"}).json()
@@ -642,28 +654,47 @@ def test_delay_parameter_is_named_and_bounded(client, store):
     assert admission_code(unsupported) == "STRATEGY_PARAMETERS_UNSUPPORTED"
 
 
-def test_bd_config_pins_strategy_scope_and_rejects_incremental(client):
-    from app.backtest_center.contracts import RunConfig, admission_code
+def test_archive_readable_cannot_create_or_rerun(client, store):
+    from app.backtest_center.contracts import admission_code
+    for old in ("bd_dual_tranche", "luyao_price_action", "luyao_mechanical"):
+        config = dict(CONFIG, strategy_id=old, product="jm", contract="JM2601", signal_frequency="30m")
+        archived = RunConfig.model_validate(config)
+        assert admission_code(archived) == "STRATEGY_ARCHIVED"
+        if old == "bd_dual_tranche":
+            assert archived.formula_version == "bd_dual_tranche_30m_v1"
+            assert archived.profile_id == "bd_lecture_research_v1"
+        response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": old})
+        assert response.status_code == 409 and response.json()["detail"]["code"] == "STRATEGY_ARCHIVED"
+        assert client.put("/api/v1/backtests/templates/" + old, json={"name": old, "config": config}).status_code == 409
+        store.save_template(old, "old", RunConfig.model_validate(CONFIG))
+        with store.connection(write=True) as db:
+            db.execute("UPDATE bt_templates SET config=? WHERE template_id=?", (archived.model_dump_json(), old))
+        assert client.put("/api/v1/backtests/templates/" + old, json={"name": old, "config": CONFIG}).status_code == 409
+        assert next(t for t in store.templates() if t["template_id"] == old)["config"]["strategy_id"] == old
+        # Seed a terminal row representing a pre-retirement archive.
+        key = store.submit("fixture-" + old, CONFIG)["run_id"]
+        store.claim()
+        store.finish_stopped(key, "OLD_RUN")
+        with store.connection(write=True) as db:
+            db.execute("UPDATE bt_runs SET config=? WHERE run_id=?", (archived.model_dump_json(), key))
+        assert client.get(f"/api/v1/backtests/runs/{key}").json()["config"]["strategy_id"] == old
+        assert client.post(f"/api/v1/backtests/runs/{key}/rerun", json={"request_key": "rerun-" + old}).status_code == 409
+    assert not store.has_active_runs()
 
-    config = dict(CONFIG, strategy_id="bd_dual_tranche", product="i", contract="I2605", signal_frequency="30m")
-    response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": "bd-independent"})
-    assert response.status_code == 202
-    run = response.json()
-    assert run["config"]["formula_version"] == "bd_dual_tranche_30m_v1"
-    assert run["config"]["profile_id"] == "bd_lecture_research_v1"
-    assert admission_code(RunConfig.model_validate(config)) == "PLUS_POINT_IN_TIME_TRADING_PARAMETERS_UNAVAILABLE"
-    assert admission_code(RunConfig.model_validate(dict(config, product="rb", contract="RB2605"))) is None
-    assert admission_code(RunConfig.model_validate(dict(config, product="ur", contract="UR2605"))) is None
-    for override, diagnostic in (
-        ({"signal_frequency": "5m"}, "STRATEGY_COMBINATION_UNVERIFIED"),
-        ({"product": "fu", "contract": "FU2603"}, "STRATEGY_COMBINATION_UNVERIFIED"),
-        ({"profile_id": "unverified"}, "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED"),
-        ({"parameters": {"execution_delay_minutes": 1}}, "STRATEGY_PARAMETERS_UNSUPPORTED"),
-    ):
-        assert admission_code(RunConfig.model_validate({**config, **override})) == diagnostic
-    error = client.post(f"/api/v1/backtests/runs/{run['run_id']}/extend",
-                        json={"end": "2026-01-10", "request_key": "bd-extend"})
-    assert error.json()["detail"]["code"] == "BD_INCREMENTAL_UNSUPPORTED"
+
+def test_bd_luyao_admission_requires_exact_scope_and_guided_proof(client):
+    from app.backtest_center.contracts import admission_code
+    config = dict(CONFIG, strategy_id="bd_luyao", product="i", contract="I2605", signal_frequency="30m",
+                  initial_capital="1000000", slippage_ticks=1)
+    assert admission_code(RunConfig.model_validate(config)) is None
+    response = client.post("/api/v1/backtests/runs", json={"config": config, "request_key": "no-proof"})
+    assert response.json()["detail"]["code"] == "PLUS_SIGNAL_SELECTION_REQUIRED"
+    assert client.put("/api/v1/backtests/templates/fusion", json={"name": "F", "config": config}).status_code == 409
+    for override in ({"signal_frequency": "5m"}, {"product": "fu", "contract": "FU2603"},
+                     {"profile_id": "unverified"}, {"parameters": {"execution_delay_minutes": 1}},
+                     {"initial_capital": "500000"}, {"slippage_ticks": 0}, {"commission_multiplier": 0}):
+        assert admission_code(RunConfig.model_validate({**config, **override})) in (
+            "STRATEGY_COMBINATION_UNVERIFIED", "STRATEGY_FORMULA_OR_PROFILE_UNVERIFIED")
 
 
 def test_bd_rollover_requires_every_open_lot_to_reconcile():

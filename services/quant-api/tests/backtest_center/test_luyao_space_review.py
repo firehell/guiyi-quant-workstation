@@ -11,9 +11,13 @@ from app.backtest_center.store import RunStore
 
 def test_bound_case_set_and_immutable_readback(tmp_path, monkeypatch):
     store = RunStore(tmp_path / "runs.sqlite3")
-    run_id = store.submit("fixture", dict(strategy_id="luyao_mechanical", product="jm", contract="JM2505",
-                          start="2025-01-02", end="2025-01-02", warmup_start="2024-12-18",
-                          signal_frequency="30m", slippage_ticks=1))["run_id"]
+    from app.backtest_center.contracts import RunConfig
+    legacy = RunConfig(strategy_id="luyao_mechanical", product="jm", contract="JM2505",
+                       start="2025-01-02", end="2025-01-02", warmup_start="2024-12-18",
+                       signal_frequency="30m", slippage_ticks=1)
+    run_id = store.submit("fixture", dict(legacy.model_dump(), strategy_id="newow_trend"))["run_id"]
+    with store.connection(write=True) as db:
+        db.execute("UPDATE bt_runs SET config=? WHERE run_id=?", (legacy.model_dump_json(), run_id))
     store.claim()
     store.admit(run_id, {"data_revision": "a" * 64})
     publication = dict(summary={}, bars=[], equity=[], trades=[], markers=[], report={

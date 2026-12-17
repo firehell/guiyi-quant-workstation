@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { diagnosticCode, readExperiments, readRuns, runInProgress, type Experiment, type Run, type RunFilters, type RunPage } from '@/api/backtestCenter'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
 import { diagnosticLabel, metricValue, runSampleLabel, statusLabel } from './backtestDisplay'
 
-const filters = reactive<RunFilters>({ strategy_id: '', product: '', signal_frequency: '', start: '', end: '', status: '', sort: '' })
+const route = useRoute()
+const filters = reactive<RunFilters>({ strategy_id: typeof route.query.strategy === 'string' ? route.query.strategy : '', product: '', signal_frequency: '', start: '', end: '', status: '', sort: '' })
 const applied = shallowRef({ ...filters })
 const state = shallowRef<RunPage>()
 const recent = shallowRef<Experiment[]>([])

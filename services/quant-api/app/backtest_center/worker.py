@@ -101,8 +101,11 @@ class Settings:
 
     def costs_for(self, contract: str, strategy_id: str = "newow_trend", *,
                   minimum_order_size: bool = False) -> Path | None:
-        if strategy_id.startswith("newow_") and self.cost_profile and self.cost_profile.name == "index.json":
+        if (strategy_id.startswith("newow_") or strategy_id == "bd_luyao") and self.cost_profile and self.cost_profile.name == "index.json":
             return self.cost_profile
+        if strategy_id == "bd_luyao" and contract[:-4] in ("RB", "UR"):
+            bundle = self.bundle_path()
+            return bundle.parent / "historical-terms-2023-2026-v2" / "index.json" if bundle else None
         if reviewed := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
             return reviewed
         product = contract.rstrip("0123456789")
@@ -124,7 +127,10 @@ class Settings:
             paths.append(("dated_cost_profile", costs))
             if costs.name == "index.json":
                 paths.append(("historical_cost_member", costs.with_name(f"{contract}.json.gz")))
-                if order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
+                if strategy_id == "bd_luyao" and contract.startswith("UR"):
+                    from .bd_luyao_terms import limit_file
+                    paths.append(("historical_order_terms", limit_file(contract)))
+                elif order_terms := reviewed_cost_path(contract, minimum_order_size=minimum_order_size):
                     paths.append(("historical_order_terms", order_terms))
         identities = []
         for label, path in paths:
@@ -404,7 +410,7 @@ class Worker:
         code = admission_code(config)
         if code:
             raise BacktestError(code)
-        if config.strategy_id == "luyao_mechanical" and (not rollover or not proof.get("selection") or holdout):
+        if config.strategy_id in ("luyao_mechanical", "bd_luyao") and (not rollover or not proof.get("selection") or holdout):
             raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         python, bundle = self.settings.python, self.settings.bundle_path()
         if not python or not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
@@ -448,6 +454,8 @@ class Worker:
                     plan = holdout_plan(plan, RunConfig.model_validate(baseline["config"]))
                 else:
                     plan = plan.with_capital_policy(proof.get("initial_capital_policy"))
+                if config.strategy_id == "bd_luyao" and config.sample_type == "experiment":
+                    plan = plan.with_fusion_study(config.profile_id, config.slippage_ticks)
                 if (plan.config != config or plan.mapping_sha256 != proof["mapping_sha256"]
                         or digest(plan.sessions) != proof["sessions_sha256"]):
                     raise BacktestError("BACKTEST_PREFLIGHT_INPUT_CHANGED")

@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from guiyi_quant.compute.patterns import DEFAULT_PIVOT_WINDOW
 from guiyi_quant.compute.price_action import strict_pivot
-from app.backtest_center.luyao_strategy import opposing_pivot_space
+from guiyi_quant.luyao_strategy import opposing_pivot_space
 
 
 OUTCOMES = ("STOP_FIRST", "TARGET_FIRST", "SAME_MINUTE_AMBIGUOUS", "UNRESOLVED")

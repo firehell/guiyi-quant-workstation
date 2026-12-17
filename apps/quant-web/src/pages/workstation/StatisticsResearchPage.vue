@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { readResearchTasks, type ResearchTaskSummary } from '@/api/statisticsResearch'
 import { readExperiment, type Experiment } from '@/api/backtestCenter'
 
+const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 type Kind = 'backtest' | 'case' | 'factor' | 'event' | 'fills' | 'panel' | 'event_test' | 'search' | 'assistant'
 import ResearchRunArchive from '@/components/research/ResearchRunArchive.vue'
 type Run = { run_id: string; rollover?: boolean; product: string; contract: string; strategy_id: string; frequency: string;
@@ -372,7 +373,11 @@ async function cancel() {
 
 <template>
   <div class="research">
-    <main v-if="!route.params.taskId && typeof route.query.archive === 'string'">
+    <main v-if="!route.params.taskId && route.query.view === 'htdy-portfolios'">
+      <RouterLink to="/research">研究</RouterLink>
+      <HtdyPortfolios />
+    </main>
+    <main v-else-if="!route.params.taskId && typeof route.query.archive === 'string'">
       <ResearchRunArchive :key="route.fullPath" :run-id="route.query.archive"
         :digest="typeof route.query.digest === 'string' ? route.query.digest : undefined" />
     </main>

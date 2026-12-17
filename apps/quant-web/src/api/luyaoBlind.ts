@@ -122,19 +122,6 @@ export const readBlindStudies = (offset: number, limit: number, signal: AbortSig
   request.get<unknown, { items: BlindSummary[]; total: number }>(root, { params: { offset, limit }, signal })
 export const readBlindStudy = (id: string, signal: AbortSignal) =>
   request.get<unknown, BlindStudy>(studyPath(id), { signal })
-export const prepareBlindStudy = (request_key: string, windows: BlindWindow[]) =>
-  request.post<unknown, BlindStudy>(root, { request_key, windows, review_mode: 'ENTRY_MANAGEMENT' }, { timeout: 120_000 })
-export const submitBlindLabels = (id: string, reviewer: Reviewer, prefix_digest: string, labels: BlindLabel[]) =>
-  request.post<unknown, BlindStudy>(`${studyPath(id)}/labels/${reviewer}`, { prefix_digest, labels })
-export const revealBlindStudy = (id: string) =>
-  request.post<unknown, BlindStudy>(`${studyPath(id)}/reveal`, undefined, { timeout: 120_000 })
-
-export const submitManagement = (id: string, caseId: string, reviewer: Reviewer, step: number, action: ManagementAction, reason: string) =>
-  request.post<unknown, BlindStudy>(`${studyPath(id)}/management/${encodeURIComponent(caseId)}/${reviewer}`, { step, action, reason })
-
-export const sampleBlindStudy = () =>
-  request.post<unknown, BlindStudy>(`${root}/sampling/entry-v1`, undefined, { timeout: 600_000 })
-
 export interface ReviewerHistory { reviewer: Reviewer; decisions: NonNullable<ManagementProgress['decisions']>; protected: boolean }
 export const readManagementHistory = (id: string, caseId: string, reviewer: Reviewer, signal: AbortSignal) =>
   request.get<unknown, ReviewerHistory>(`${studyPath(id)}/management/${encodeURIComponent(caseId)}/${reviewer}`, { signal })

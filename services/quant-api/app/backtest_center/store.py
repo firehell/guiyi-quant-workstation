@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from guiyi_quant.bd_strategy import STRATEGY_ID as BD_STRATEGY
+from app.services.strategy_center.catalog import RETIRED_STRATEGIES
 
 from .codec import digest, encode
 from .contracts import BacktestError, RunConfig
@@ -208,6 +208,29 @@ def _rollover_clock(value) -> datetime:
     return at
 
 
+def verify_fusion_messages(report: dict, sessions: dict) -> int:
+    """Charge a submission and a possible cancellation to every child, including retries."""
+    from bisect import bisect_right
+
+    windows = sorted((datetime.fromisoformat(a), datetime.fromisoformat(b), day)
+                     for day, spans in sessions.items() for a, b in spans)
+    starts = [w[0] for w in windows]
+    messages = Counter()
+    for attempt in report["attempts"]:
+        for order in attempt["orders"]:
+            # A persistent close attempt can span multiple trading days.
+            at = datetime.fromisoformat(order["candidate_open_at"])
+            index = bisect_right(starts, at) - 1
+            if index < 0 or at >= windows[index][1]:
+                raise BacktestError("BD_LUYAO_ORDER_CLOCK_INVALID")
+            messages[attempt["contract"], windows[index][2]] += 2
+    maximum = max(messages.values(), default=0)
+    # Stay within the reviewed 345-minute profile even with two simultaneous sleeves.
+    if maximum > 1035:
+        raise BacktestError("PLUS_ORDER_REPORT_FEE_UNVERIFIED")
+    return maximum
+
+
 def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, selection_proof: dict) -> None:
     if "physical_contracts" not in snapshot and "contract_segments" not in snapshot:
         return
@@ -216,6 +239,8 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
         if any(row.get("contract") not in contracts for kind in ("trades", "bars", "markers") for row in result[kind]):
             raise ValueError
         report = result["report"]
+        if config.get("strategy_id") == "bd_luyao":
+            verify_fusion_messages(report, snapshot["selection_sessions"])
         fills = {identity: fill for _, _, identity, fill in _fill_index(report)}
         if len(fills) != len(report["native_fills"]) or any(fill["contract"] not in contracts for fill in fills.values()):
             raise ValueError
@@ -230,7 +255,7 @@ def _validate_rollover_publication(config: dict, snapshot: dict, result: dict, s
                            for row in selection_proof.get("rank1_proof", ())}
         if len(switches) != len(segments) - 1:
             raise ValueError
-        mechanical = config.get("strategy_id") == "luyao_mechanical"
+        mechanical = config.get("strategy_id") in ("luyao_mechanical", "bd_luyao")
         dated_minimum = snapshot.get("order_size_policy") == MINIMUM_SIZE_EXECUTION_POLICY
         valid_directions = {"LONG", "SHORT"} if mechanical else {"LONG"}
 
@@ -301,6 +326,7 @@ def _run(row):
     for name in ("config", "submission_identity", "snapshot", "summary", "incremental", "interruption"):
         data[name] = json.loads(data[name]) if data[name] is not None else None
     data["can_extend"] = (bool(data.pop("has_checkpoint")) and data["status"] == "SUCCEEDED"
+                          and data["config"]["strategy_id"] not in RETIRED_STRATEGIES
                           and data["config"]["sample_type"] == "historical"
                           and not backtest_product_retired(data["config"]["product"]))
     data["qualification"] = (data["snapshot"] or {}).get("qualification", "UNVERIFIED")
@@ -454,9 +480,16 @@ class RunStore:
             ]
 
     def save_template(self, template_id: str, name: str, config: RunConfig) -> dict:
+        if config.strategy_id in RETIRED_STRATEGIES:
+            raise BacktestError("STRATEGY_ARCHIVED")
+        if config.strategy_id == "bd_luyao":
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         require_backtest_product(config.product)
         now = _now()
         with self.connection(write=True) as db:
+            existing = db.execute("SELECT config FROM bt_templates WHERE template_id=?", (template_id,)).fetchone()
+            if existing and json.loads(existing["config"])["strategy_id"] in RETIRED_STRATEGIES:
+                raise BacktestError("STRATEGY_ARCHIVED")
             row = db.execute("""
                 INSERT INTO bt_templates VALUES (?,?,?,?,?)
                 ON CONFLICT(template_id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at,
@@ -559,6 +592,10 @@ class RunStore:
         identity = digest(request)
         if (previous := self._retry(db, request_key, identity, selection=selection)) is not None:
             return previous
+        if config["strategy_id"] in RETIRED_STRATEGIES:
+            raise BacktestError("STRATEGY_ARCHIVED")
+        if config["strategy_id"] == "bd_luyao" and not (selection_proof or {}).get("rollover"):
+            raise BacktestError("PLUS_SIGNAL_SELECTION_REQUIRED")
         incremental = None
         if extension_source is not None:
             checkpoint = self._checkpoint(db, extension_source)
@@ -597,8 +634,8 @@ class RunStore:
             require_backtest_product(config["product"])
             if config["sample_type"] == "oos":
                 raise BacktestError("BACKTEST_HOLDOUT_EXTENSION_UNAVAILABLE")
-            if config["strategy_id"] == BD_STRATEGY:
-                raise BacktestError("BD_INCREMENTAL_UNSUPPORTED")
+            if config["strategy_id"] in RETIRED_STRATEGIES:
+                raise BacktestError("STRATEGY_ARCHIVED")
             if end <= date.fromisoformat(config["end"]):
                 raise BacktestError("BACKTEST_EXTENSION_WINDOW_INVALID")
             submitted = json.loads(source["submission_identity"]) if source["submission_identity"] else {}
@@ -620,6 +657,8 @@ class RunStore:
         if run is None:
             raise BacktestError("BACKTEST_RUN_NOT_FOUND")
         require_backtest_product(run["config"]["product"])
+        if run["config"]["strategy_id"] == "bd_luyao" and run["config"]["sample_type"] == "experiment":
+            raise BacktestError("BD_LUYAO_STUDY_READ_ONLY")
         if run["status"] not in ("SUCCEEDED", "FAILED", "CANCELED"):
             raise BacktestError("BACKTEST_RERUN_REQUIRES_TERMINAL")
         if run["incremental"] is not None:

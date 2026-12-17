@@ -4,6 +4,7 @@
       <h1>研究中心</h1>
       <nav aria-label="研究入口">
         <RouterLink to="/backtests?view=archive"><strong>牛哇历史实验 P3/P4</strong><small>已归档 Run、逐笔和结算权益</small></RouterLink>
+        <RouterLink to="/research/statistics?view=htdy-portfolios"><strong>火天大有组合</strong><small>六品种共享资金、组合风险与逐笔复盘</small></RouterLink>
         <RouterLink to="/research/statistics?mode=backtest"><strong>回测统计</strong><small>已发布 Run、净收益与逐笔回放</small></RouterLink>
         <RouterLink to="/research/statistics?mode=factor"><strong>因子与事件研究</strong><small>固定窗口、因子分组与事件样本</small></RouterLink>
         <RouterLink to="/research/statistics?mode=case"><strong>交易案例研究</strong><small>关联交易计划、操作与复盘证据</small></RouterLink>

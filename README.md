@@ -7,6 +7,8 @@
 - `/market` 提供行情列表、扫描和合约视图，品种目录与分钟行情独立更新。
 - `/market/chart` 查看行情、指标与牛哇四副图。
 - `/workstation` 查看任务和异常，`/system#runtime` 核对服务版本、盘后归档及牛哇指标归档。
+- `/strategies` 查看苏冰 V5 及 BD 路遥研究，`/backtests?view=htdy-portfolios` 和 `/research/statistics?view=htdy-portfolios` 共享[火天大有组合](docs/research/htdy-shared-study.md)。
+- `/simulations?source=htdy-paper` 只读查看三组本地 Paper，`/trade-journal` 用于交易日志与复盘。
 - 命令行入口为 `guiyi data ...` 和 `guiyi runtime ...`。
 
 各视角、指标及参考交易的身份与开放边界统一见 [稳定产品面](PROJECT_SOURCE.md)。

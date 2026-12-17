@@ -55,7 +55,7 @@ watch(() => [props.strategy, props.stream?.code, props.stream?.product, props.st
     busy.value = true
     const results = await Promise.allSettled([
       code && product && frequency ? getReferenceStreams({ strategy: code, product, frequency }, { signal: controller.signal }) : Promise.resolve([]),
-      readRuns({ strategy_id: strategy, status: 'SUCCEEDED', product: '', signal_frequency: '', start: '', end: '' }, 0, 15, controller.signal),
+      readRuns({ strategy_id: strategy, sample_type: strategy === 'bd_luyao' ? 'historical' : undefined, status: 'SUCCEEDED', product: '', signal_frequency: '', start: '', end: '' }, 0, 15, controller.signal),
     ] as const)
     if (controller.signal.aborted) return
     const [archives, runs] = results

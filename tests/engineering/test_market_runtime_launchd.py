@@ -1090,6 +1090,17 @@ def test_runtime_services_launch_the_thin_internal_module(tmp_path: Path) -> Non
         assert result.stdout.strip() == f"-IB {repo}/services/market-foundation/launch.py app.runtime_entry {service}"
 
 
+def test_local_status_never_falls_back_to_legacy_when_registry_is_invalid(tmp_path: Path) -> None:
+    repo, home, fake_bin, _ = _status_fixture(tmp_path)
+    registry = home / "Library/Application Support/GuiyiQuant/service-bindings.json"
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    registry.write_text("{broken")
+    result = _run_status(repo, home, fake_bin)
+    assert result.returncode != 0
+    assert "registry=unknown overall=failed" in result.stdout
+    assert "runtime_checkout_detached" not in result.stdout
+
+
 def test_local_status_is_read_only_and_accepts_idle_after_market(tmp_path: Path) -> None:
     repo, home, fake_bin, calls = _status_fixture(tmp_path)
 

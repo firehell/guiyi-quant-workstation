@@ -120,7 +120,7 @@ flowchart LR
 
 ## 策略中心
 
-策略中心通过三个领域适配器投影已保存内容。目录与能力查询可独立于运行来源读取。每个 API 进程对每个领域最多发起一笔运行或结果读取，领域超时后保留独立状态并等待原读取释放资源。牛哇正式结果沿用盘后凭证校验，历史审计引用保留原计算序号和截止时间。Compute Registry、市场读数和领域状态推进继续由其原有模块负责。
+策略中心从牛哇、火天大有、苏冰及 BD 路遥四个领域读取已保存内容。Quant Core 负责 BD 路遥形态、信号和保护状态，回测中心负责实月执行、双仓成交归属与日结。火天大有共享资金实验归统计与研究中心，模拟交易中心只读校验本地三组 Paper 账本。目录与能力查询可独立于运行来源读取。每个 API 进程对每个领域最多发起一笔运行或结果读取，领域超时后保留独立状态并等待原读取释放资源。牛哇正式结果沿用盘后凭证校验，历史审计引用保留原计算序号和截止时间。Compute Registry、市场读数和领域状态推进继续由其原有模块负责。
 
 ## 统一参考交易的独立生命周期
 
@@ -219,7 +219,7 @@ JM Paper CLI 复用 MarketDataService 的 verified Canonical 与既有 Newow 原
 `app.simulation_center` 从专用 PostgreSQL 读取柜台证据。独立 `services/newow-vnpy/simulation_observer.py`
 复用 VeighNa EventEngine、MainEngine 和锁定版 CTP TD 接口。每个 SimNow 账户对应一个原生目录和账户写入者。
 市场事实、回测及旧模拟归档沿用各自入口。当前候选为账户观察，执行和迁移条件见
-[模拟交易中心设计](../openspec/changes/add-simulation-center/design.md)。
+[模拟交易中心合同](../openspec/specs/simulation-center/spec.md)。
 
 ## 快期历史证据
 

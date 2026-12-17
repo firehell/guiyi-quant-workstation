@@ -75,7 +75,8 @@ const services = computed(() => {
     }
   })
 })
-const attentionCount = computed(() => services.value.filter(row => needsAttention(row.identity?.status)
+const runtimeRows = computed(() => services.value.filter(row => row.id !== 'weekly_audit'))
+const attentionCount = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
   || (row.business && needsAttention(row.business))).length)
 const route = useRoute()
 const tabs = [
@@ -140,12 +141,12 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
         <section class="ws-panel system-wide">
           <h2>服务运行情况</h2>
           <p v-if="!health" :role="healthState === 'error' ? 'alert' : 'status'">{{ healthState === 'error' ? '正式 Runtime 状态来源不可用' : '正在读取 Runtime 快照' }}</p>
-          <p v-else-if="!services.length" class="ws-subtle">服务状态待核验。</p>
+          <p v-else-if="!runtimeRows.length" class="ws-subtle">服务状态待核验。</p>
           <div v-else class="service-table">
             <table aria-label="服务运行情况">
               <thead><tr><th>服务</th><th>进程状态</th><th>PID</th><th>业务健康</th><th>最近心跳</th><th>部署身份与诊断</th></tr></thead>
               <tbody>
-                <tr v-for="row in services" :key="row.id">
+                <tr v-for="row in runtimeRows" :key="row.id">
                   <th scope="row">{{ row.title }}</th>
                   <td>{{ row.process }}</td>
                   <td>{{ row.identity?.loaded_pid ?? '—' }}</td>

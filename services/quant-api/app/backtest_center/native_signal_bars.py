@@ -66,7 +66,9 @@ _DECIMAL_FIELDS = ("open", "high", "low", "close", "volume", "turnover", "open_i
 
 
 def execution_days(config: NativeConfig, packet: InputSlice) -> tuple[date, ...]:
-    if config.signal_frequency in PUBLISHED_FREQUENCIES:
+    from .bd_luyao_terms import dated_account
+
+    if config.signal_frequency in PUBLISHED_FREQUENCIES or dated_account(config):
         # Archived physical bars warm the strategy. The flat native account
         # starts at evaluation, including an outgoing leg's close-only day.
         return tuple(day for day in packet.days if day >= config.start)

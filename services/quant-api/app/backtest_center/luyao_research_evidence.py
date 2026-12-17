@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from app.backtest_center.luyao_strategy import opposing_pivot_space
+from guiyi_quant.luyao_strategy import opposing_pivot_space
 
 from .luyao_blind import list_studies, read_study
 

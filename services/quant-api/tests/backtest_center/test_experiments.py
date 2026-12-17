@@ -429,8 +429,10 @@ def test_mechanical_strategy_requires_guided_selection_before_submission():
     from app.backtest_center.native_strategy import strategy_for
     mechanical = dict(BASE, strategy_id="luyao_mechanical", product="jm", contract="JM2601",
                       signal_frequency="30m", slippage_ticks=1)
-    with pytest.raises(ValueError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
+    with pytest.raises(ValueError, match="STRATEGY_ARCHIVED"):
         request(configs=[BASE, mechanical])
+    with pytest.raises(ValueError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
+        request(configs=[BASE, dict(mechanical, strategy_id="bd_luyao")])
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
         native_plus.execute(mechanical, "unselected", None, None, None)
     with pytest.raises(BacktestError, match="PLUS_SIGNAL_SELECTION_REQUIRED"):
