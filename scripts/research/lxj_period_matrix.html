@@ -1,0 +1,75 @@
+<style>
+#matrix {padding:18px;background:#fff;border:1px solid #dce7ee;border-radius:8px}
+#matrix label {display:inline-block;color:#466574;font-size:13px;margin:0 14px 10px 0}
+#matrix select {display:block;font:inherit;font-size:14px;padding:6px 9px;border:1px solid #afc7d1;border-radius:4px;background:#f8fbfc;color:#153d52}
+#matrix .scroll{max-height:620px}
+#matrix th{position:sticky;top:0;z-index:1}
+#matrix td:first-child{background:white;position:sticky;left:0}
+#matrix th:first-child{z-index:2;left:0}
+#matrix td{min-width:95px}
+#matrix tbody tr:hover td{box-shadow:inset 0 -2px #149280}
+#matrix small{display:block;margin-bottom:9px}
+#matrixTitle{font-size:18px;font-weight:600;color:#17465d}
+</style>
+<h2>41 个品种与九套策略 · 交叉对照</h2>
+<div id="matrix">
+<label>退出方式<select id="mode"><option value="managed">分批管理</option><option value="control">一次退出</option></select></label>
+<label>单边滑点<select id="ticks"><option value="1">1 跳</option><option value="2">2 跳</option></select></label>
+<label>策略<select id="strategy"></select></label>
+<label>指标<select id="metric"></select></label>
+<label>降序排列<select id="order"><option value="">按品种代码</option></select></label>
+<div id="matrixTitle"></div>
+<small>同一退出方式和滑点取五周期交集。总计列在品种名旁显示配对策略数。选择单套策略可查看该策略。深绿为盈利，深红为亏损。将鼠标移到数字上可查看轮数、计划数和手续费。</small>
+<div class="scroll"><table><thead><tr id="gridHead"></tr></thead><tbody id="gridBody"></tbody></table></div>
+<p>“缺依据”表示缺历史报单规则，“未配对”表示至少一个周期中断。无成交的完整账户计零。无亏损轮时利润因子不定义，显示为横线。原始信号数覆盖全部 41 个品种，与成交统计范围不同。</p>
+</div>
+<script>
+(() => {
+ const {periods,strategies,products,metrics,values}=__LXJ_DATA__;
+ const byId=id=>document.getElementById(id);
+ const fields=['mode','ticks','strategy','metric','order'].map(byId);
+ const [mode,ticks,strategy,metric,order]=fields;
+ const option=(sel,label,key)=>sel.add(new Option(label,key));
+ strategies.forEach((s,i)=>option(strategy,i?i+' · '+s:s,i));
+ metrics.forEach((m,i)=>option(metric,m,i));
+ periods.forEach((p,i)=>option(order,p,i));
+ function cells(row,tag,text){
+   const el=document.createElement(tag);
+   el.textContent=text;
+   row.append(el);
+   return el;
+ }
+ ['品种 · 配对数',...periods].forEach(label=>cells(byId('gridHead'),'th',label));
+ const money=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ function renderMatrix(){
+   const g=values[mode.value+ticks.value][strategy.value],i=Number(metric.value);
+   const names=Object.keys(products);
+   const value=(p,j)=>g[p][j][i];
+   if(order.value!==''){
+     const j=Number(order.value);
+     names.sort((a,b)=>Number(value(b,j)??-Infinity)-Number(value(a,j)??-Infinity));
+   }
+   const peak=Math.max(1,...names.flatMap(p=>g[p].map(v=>Math.abs(Number(v[i])))));
+   const body=byId('gridBody');
+   body.replaceChildren();
+   byId('matrixTitle').textContent=[strategy.selectedOptions[0].text,metrics[i],i===7?'全部信号':'五周期共同样本'].join('　·　');
+   for(const code of names){
+     const row=document.createElement('tr');
+     cells(row,'td',code+' '+products[code]+' · '+g[code][0][8]);
+     for(const v of g[code]){
+       const x=v[i];
+       const label=x==null?(v[8]?'—':v[9]):[1,7].includes(i)?String(x):i===3?Number(x).toFixed(4):money.format(x);
+       const td=cells(row,'td',label);
+       if(v[8])td.title='原始计划 '+v[7]+' ｜ 成交 '+v[1]+' 轮 ｜ 手续费 '+money.format(v[5])+' 元';
+       if(x!=null && Number(x)!==0 && [0,4].includes(i)){
+         td.style.backgroundColor='rgba('+(Number(x)>0?'6,142,112':'208,74,48')+','+(.04+.26*Math.sqrt(Math.abs(Number(x))/peak))+')';
+         td.className=Number(x)>0?'pos':'neg';
+       }
+     }
+     body.append(row);
+   }
+ }
+ fields.forEach(el=>el.addEventListener('change',renderMatrix));
+ renderMatrix();
+})();
+</script>

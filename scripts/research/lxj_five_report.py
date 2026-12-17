@@ -33,8 +33,8 @@ CURRENT = dict(
 )
 
 
-def checks(p, freq):
-    src = read(HOME / freq / "signals" / f"{p}.gz")
+def checks(p, freq, *, home=HOME):
+    src = read(home / freq / "signals" / f"{p}.gz")
     r = src["data"]
     orig = json.loads((BASE / "selection" / f"{p}.json").read_bytes())
     require(
@@ -65,14 +65,14 @@ def checks(p, freq):
     return src, owners, plans
 
 
-def load_account(path, source, owners, plans):
+def load_account(path, source, owners, plans, *, versions=CURRENT, endpoints=None):
     x = read(path)
     s = x["snapshot"]
     r = x["result"]
     uid = x["run_id"]
     data = source["data"]
     require(
-        all(s[key] == v for key, v in CURRENT.items())
+        all(s[key] == v for key, v in versions.items())
         and uid == digest(s)
         and x["sha"] == digest(r)
         and path.name
@@ -91,6 +91,12 @@ def load_account(path, source, owners, plans):
         and [v[:2] for v in s["native"]] == data["native"],
         "RUN_INPUT",
     )
+    if endpoints is not None:
+        for a in r.get("report", r)["attempts"]:
+            require(
+                a["role"] == "SESSION_CLOSE" or DT(a["signal_bar_end"]) in endpoints,
+                "DECISION_OUTSIDE_SESSION_GRID",
+            )
     if s["frequency"] == "5m":
         for a in r.get("report", r)["attempts"]:
             require(
@@ -104,7 +110,17 @@ def load_account(path, source, owners, plans):
         {
             k: v
             for k, v in s.items()
-            if k not in ("frequency", "source", "counts", "decision_policy", "mode")
+            if k
+            not in (
+                "frequency",
+                "source",
+                "counts",
+                "decision_policy",
+                "mode",
+                "runner",
+                "period",
+                "five_runner",
+            )
         }
     )
     return dict(meta, 账户ID=uid, 回报数=len(records)), list(cycles.values()), common
