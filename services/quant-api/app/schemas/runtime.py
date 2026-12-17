@@ -58,6 +58,8 @@ class RuntimeLiveMarketHealth(BaseModel):
     last_heartbeat_at: str | None = None
     last_bar_at: str | None = None
     phase_counts: dict[str, int] = Field(default_factory=dict)
+    phase_by_product: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    contract_preparation: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
     coverage_state: str = "unverified"
     coverage: dict[str, dict[str, object]] = Field(default_factory=dict)
     error_type: str | None = None

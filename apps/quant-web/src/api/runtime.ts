@@ -28,6 +28,8 @@ export interface RuntimeLiveMarketHealth {
   last_heartbeat_at: string | null
   last_bar_at: string | null
   phase_counts: Record<string, number>
+  phase_by_product?: Record<string, string>
+  contract_preparation?: { running: boolean; error?: string | null; current?: PreparationSummary }
   coverage_state?: string
   coverage?: Record<string, RuntimeMarketCoverage>
   error_type: string | null
@@ -162,4 +164,53 @@ export async function readWorkstationHealth(signal: AbortSignal) {
 
 export function getRuntimeHealth(signal?: AbortSignal) {
   return request.get<never, RuntimeHealthResponse>('/api/runtime/health', { signal })
+}
+
+export interface PreparationSummary {
+  trading_day: string | null
+  confirmed: number
+  changed: number
+  ready: number
+  blocked: number
+  pending: number
+}
+
+export interface PreparationUnit {
+  status: string
+  stage?: string
+  reason?: string
+  inspection_error?: string
+  missing_bars?: number
+  missing_months?: string[]
+  validated_at?: string
+  checked_at?: string
+  retry_at?: string
+  recovered_at?: string
+  receipt_sha256?: string
+  plan_sha256?: string
+}
+
+export interface PreparationRow {
+  product: string
+  contract: string
+  previous: string | null
+  trading_day: string
+  through: string
+  units: Record<string, PreparationUnit>
+}
+
+export interface PreparationSnapshot {
+  as_of: string | null
+  operational_count: number
+  current: PreparationSummary | null
+  rows: PreparationRow[]
+  waiting: { product: string; reason: string }[]
+  waiting_truncated: boolean
+  error: string | null
+}
+
+export async function readContractPreparation(signal: AbortSignal) {
+  const data = await request.get<never, PreparationSnapshot>('/api/runtime/contract-preparation', { signal })
+  if (!Array.isArray(data?.rows) || !Array.isArray(data?.waiting)) throw new Error('PREPARATION_UNAVAILABLE')
+  return data
 }

@@ -599,3 +599,78 @@ def test_active_preparation_drain_failure_is_not_suppressed():
     with pytest.raises(RuntimeError, match="CONTRACT_PREPARATION_DRAIN_PENDING"):
         service.run_forever(should_stop=lambda: next(stopped))
     assert calls == ["start", "poll", "stop pending", "close quote"]
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_advance_day_only_once_rank_and_session_confirmed(confirmed):
+    from datetime import timedelta
+    opening = NOW + timedelta(hours=12, minutes=45)
+    class Resolver:
+        def resolve(self, product, instant):
+            return SimpleNamespace(phase=MarketPhase.TRADING if instant == opening else MarketPhase.CLOSED,
+                                   trading_day=DAY if instant == opening else NOW.date(), next_session_start=opening)
+
+        def completed_observation_trading_day(self, product, instant):
+            return NOW.date()
+
+    def discover():
+        return discover_demands(now=NOW, products=("ic",), resolver=Resolver(),
+            scopes={"ic": (("1m",), "formal")}, completed_day=lambda symbol: NOW.date(),
+            confirmed=lambda symbol, day: confirmed and symbol == "ic" and day == DAY,
+            dominant=lambda symbol, day: "IC2703",
+            contract_fact=lambda symbol, contract: SimpleNamespace(
+                listed_date=date(2026, 7, 20), expired_date=date(2027, 3, 19)))
+    if not confirmed:
+        with pytest.raises(ValueError, match="NEXT_DAY_PENDING"):
+            discover()
+        return
+    only, = discover()
+    assert (only.contract, only.trading_day, only.through) == ("IC2703", DAY, NOW.date())
+
+
+def test_projection_validates_current_scope_and_excludes_historical_waiters():
+    from app.market_data.contract_preparation import FREQUENCIES, PreparationDemand
+    from app.services.runtime_health import _public_contract_preparation
+    from app.schemas.runtime import RuntimeLiveMarketHealth
+
+    item = PreparationDemand("ic", "IC2703", DAY, date(2026, 7, 20), date(2027, 3, 19),
+                             NOW.date(), FREQUENCIES, "formal")
+    worker = ContractPreparationWorker(SimpleNamespace(current=((item, "IC2612"),)))
+    units = {frequency: {"status": "READY", "validated_at": NOW.isoformat()} for frequency in FREQUENCIES}
+    units["1m"] = {"status": "READBACK_REQUIRED", "stage": "APPLY", "missing_months": ["2026-10"],
+                   "missing_bars": 200, "internal": "private"}
+    record = {"identity": {"product": "ic", "contract": item.contract, "trading_day": DAY.isoformat()}, "units": units}
+    worker._cache_state({"requests": {item.key: record, "older": record}, "budgets": {}})
+    snapshot = worker.snapshot()
+    snapshot["rows"][0]["units"]["1m"]["missing_months"].clear()
+    data = _public_contract_preparation(worker.snapshot())
+    assert data["rows"][0]["units"]["1m"]["missing_months"] == ["2026-10"]
+    assert data["current"] == {"trading_day": DAY.isoformat(), "ready": 0, "blocked": 1,
+                                "changed": 1, "pending": 0, "confirmed": 1}
+    assert data["counts"] == {"READY": 6, "READBACK_REQUIRED": 1}
+    assert data["rows"][0]["units"]["1m"]["missing_bars"] == 200
+    assert "private" not in str(data)
+    assert RuntimeLiveMarketHealth(status="ok", contract_preparation=data).model_dump()["contract_preparation"] == data
+    data["rows"][0]["units"]["1m"]["reason"] = "private detail"
+    assert _public_contract_preparation(data)["error"] == "CONTRACT_PREPARATION_STATUS_INVALID"
+
+
+@pytest.mark.parametrize("details", [True, False])
+@pytest.mark.parametrize("case", ["ok", "disabled", "foreign", "empty", "expired", "duplicate"])
+def test_preparation_scope_is_verified_before_summarizing(details, case):
+    from app.services.runtime_health import _scope_preparation
+
+    prep = {"current": {"ready": 1}, "rows": [{"product": "ic"}], "running": True}
+    live = {"configured_enabled": case != "disabled", "coverage": {"ic": {}}, "operational_count": 1,
+            "contract_preparation": prep}
+    if case == "foreign":
+        live["coverage"] = {"im": {}}
+    if case == "empty":
+        live["operational_count"] = 0
+    if case == "expired":
+        live["error_type"] = "stale"
+    if case == "duplicate":
+        prep["authority_waiting"] = [{"product": "ic"}]
+    _scope_preparation(live, details=details)
+    assert ("current" in prep) == (case == "ok")
+    assert ("rows" in prep) == (case == "ok" and details)

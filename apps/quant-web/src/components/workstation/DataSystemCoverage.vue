@@ -7,7 +7,7 @@ import DevelopNightRepair from './DevelopNightRepair.vue'
 import { useDetailOverlay } from '@/components/market/detail/overlay/useDetailOverlay'
 import { MARKET_FREQUENCIES } from '@/types/market'
 import { formatBeijingInstant } from '@/utils/marketDisplay'
-import { coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, needsAttention, type LiveCoverageFilter } from '@/utils/workstationHealth'
+import { displayCoverage, coverageLabel, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, needsAttention, type LiveCoverageFilter } from '@/utils/workstationHealth'
 
 const props = defineProps<{
   live?: RuntimeLiveMarketHealth
@@ -28,7 +28,8 @@ const selected = ref('')
 const dialog = useTemplateRef<HTMLDialogElement>('evidence')
 const coverageHeading = useTemplateRef<HTMLElement>('coverageHeading')
 const list = useTemplateRef<HTMLElement>('coverageList')
-const coverage = computed(() => Object.entries(props.live?.coverage ?? {}))
+const displayed = computed(() => displayCoverage(props.live))
+const coverage = computed(() => Object.entries(displayed.value))
 const sourceIssue = computed(() => {
   const live = props.live
   if (!live) return null
@@ -43,8 +44,8 @@ const sourceIssue = computed(() => {
   }
   return null
 })
-const coverageStatus = computed(() => sourceIssue.value?.status ?? props.live?.coverage_state)
-const counts = computed(() => liveCoverageBreakdown(props.live?.coverage))
+const coverageStatus = computed(() => sourceIssue.value?.status ?? coverageLabel(props.live))
+const counts = computed(() => liveCoverageBreakdown(displayed.value))
 const rows = computed(() => {
   const query = filter.value.trim().toLowerCase()
   return coverage.value
@@ -52,7 +53,7 @@ const rows = computed(() => {
     .filter(([product, row]) => product.toLowerCase().includes(query) || row.contract?.toLowerCase().includes(query))
     .sort(([a, left], [b, right]) => Number(!!right.first_missing_bar_end) - Number(!!left.first_missing_bar_end) || a.localeCompare(b))
 })
-const fact = computed(() => props.live?.coverage?.[selected.value])
+const fact = computed(() => displayed.value[selected.value])
 const historyLink = computed(() => {
   const target = fact.value && coverageWindowLink(selected.value, fact.value)
   return target && { ...target, query: { ...target.query, live_coverage: mode.value || undefined, live_search: filter.value || undefined } }

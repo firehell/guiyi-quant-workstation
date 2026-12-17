@@ -445,3 +445,64 @@ def test_formal_handoff_cannot_adopt_another_ledger(tmp_path):
     service.tick(NOW)
     with pytest.raises(ValueError, match="CONTRACT_PREPARATION_RETENTION_UNPROVEN"):
         preparation_handoff_digest(service.path, expected_binding_id="a different formal binding", require_state=True)
+
+
+def test_transient_preflight_failure_can_reenter_once_without_reserving(tmp_path):
+    service, calls = system(tmp_path)
+    original = service.plan
+    def fail(*args):
+        raise TimeoutError("sensitive")
+    service.plan = fail
+    service.tick(NOW)
+    assert not service.snapshot()["budgets"]
+    service.plan = original
+    service.tick(NOW + timedelta(seconds=55))
+    assert not calls
+    service.tick(NOW + timedelta(minutes=1))
+    unit = next(iter(service.snapshot()["requests"].values()))["units"]["5m"]
+    assert unit["status"] == "READY" and unit["attempts"] == 1
+    assert unit["admission_retry"] == "PREPARATION_TIMEOUT"
+    assert "sensitive" not in str(unit)
+
+
+def test_complete_coverage_releases_only_zero_attempt_waiters(tmp_path):
+    from app.market_data.contract_preparation import FREQUENCIES
+    selected = demand(FREQUENCIES)
+    service, calls = system(tmp_path, demands=[selected], costs=(0, 0))
+    state = service.snapshot()
+    state["requests"][selected.key] = {
+        "identity": json.loads(json.dumps(asdict(selected), default=str)),
+        "units": {k: {"attempts": 0, "status": "READBACK_REQUIRED", "reason": "CONTRACT_PREPARATION_FAILED"}
+                  for k in FREQUENCIES}}
+    state["requests"][selected.key]["units"]["1m"]["attempts"] = 1
+    service._write(state)
+    service.tick(NOW)
+    units = service.snapshot()["requests"][selected.key]["units"]
+    assert units["1m"]["status"] == "READBACK_REQUIRED"
+    assert units["1d"]["status"] == "READY"
+    assert units["1d"]["verified_from"]["reason"] == "CONTRACT_PREPARATION_FAILED"
+    assert ("plan", "1m") in calls
+    assert not any(op == "apply" or (op == "readback" and freq == "1m") for op, freq in calls)
+    assert not service.snapshot()["budgets"]
+
+
+def test_source_retry_lease_busy_cannot_admit_sibling(tmp_path):
+    service, _ = system(tmp_path, demands=[demand(("1m", "5m"))])
+    calls = []
+    def apply(item, frequency, frozen, reserve, check):
+        calls.append(frequency)
+        if len(calls) == 2:
+            return {"status": "busy"}
+        reserve()
+        if len(calls) == 1:
+            return {"status": "failed", "applied": 0, "reason": "RQDATA_NOT_READY"}
+        return {"status": "passed", "applied": 1}
+    service.apply = apply
+    service.tick(NOW)
+    service.tick(NOW + timedelta(hours=1))
+    assert calls == ["1m", "1m"]
+    units = next(iter(service.snapshot()["requests"].values()))["units"]
+    assert units["1m"]["status"] == "WAITING_SOURCE"
+    assert units["5m"]["status"] == "WAITING_DEPENDENCY"
+    service.tick(NOW + timedelta(hours=1, minutes=1))
+    assert calls == ["1m", "1m", "1m", "5m"]
