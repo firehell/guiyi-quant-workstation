@@ -247,7 +247,7 @@ def test_simnow_arguments_are_checked_as_references_without_ignoring_its_label(t
 
 @pytest.mark.parametrize("service", [
     "simnow", "subing-development-model", "subing-paper", "market-target-redis",
-    "market-minute-redis", "simulation-observer", "simnow-jm-shared",
+    "market-minute-redis", "simulation-observer", "simnow-jm-shared", "htdy-local-forward",
 ])
 def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(tmp_path, monkeypatch, service):
     import subprocess
@@ -263,7 +263,8 @@ def test_native_reader_allows_known_standalone_label_and_still_rejects_unknown(t
     before = len(calls)
     with pytest.raises(identity.RuntimeIdentityError):
         identity.read_launchd_service("com.guiyi.quant-unrecognized", root=tmp_path)
-    for standalone in ("market-target-redis", "market-minute-redis", "simulation-observer", "simnow-jm-shared"):
+    for standalone in ("market-target-redis", "market-minute-redis", "simulation-observer",
+                       "simnow-jm-shared", "htdy-local-forward"):
         with pytest.raises(identity.RuntimeIdentityError):
             identity.read_launchd_service(f"com.guiyi.quant-{standalone}-candidate-" + "a" * 32, root=tmp_path)
     assert len(calls) == before
@@ -898,3 +899,54 @@ def test_standalone_service_read_requires_explicit_absence(tmp_path, monkeypatch
             read_launchd_service(label, root=tmp_path)
     else:
         assert read_launchd_service(label, root=tmp_path) == ("definition" if status == "loaded" else None)
+
+
+@pytest.mark.parametrize("damage", [None, "extra_arg", "bad_pin", "extra_path", "unknown_env", "changed_path"])
+def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypatch, damage):
+    import plistlib
+    from app.runtime_retention import HTDY_FORWARD_LABEL as label, RetentionBackend
+
+    home = tmp_path.resolve()
+    monkeypatch.setattr("app.core.env.PROJECT_ROOT", home)
+    source, python_root, alias = (home / n for n in ("forward", "dev", "package"))
+    for path in (source, python_root, alias):
+        path.mkdir()
+    (source / "packages").mkdir()
+    (source / "packages/quant-core").symlink_to(alias, target_is_directory=True)
+    args = [str(python_root / "services/quant-api/.venv/bin/python"), "-B", "-u",
+            str(source / "scripts/research/htdy_forward.py"), "run", "a" * 32, "b" * 40, "c" * 40]
+    default_path = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env = {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": default_path + ":/opt/homebrew/bin",
+           "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
+           "PYTHONPATH": f"{source}:{source}/services/quant-api:{source}/packages/quant-core:{source}/scripts/research"}
+    if damage == "bad_pin":
+        args[-1] = "invalid"
+    if damage == "extra_path":
+        env["PYTHONPATH"] += ":/unverified"
+    agents = home / "Library/LaunchAgents"
+    agents.mkdir(parents=True)
+    (agents / (label + ".plist")).write_bytes(plistlib.dumps(dict(
+        Label=label, ProgramArguments=args, WorkingDirectory=str(source), EnvironmentVariables=env,
+        ProcessType="Background", ThrottleInterval=20)))
+    if damage == "extra_arg":
+        args.append("--unknown")
+    if damage == "unknown_env":
+        env["PYTHONHOME"] = "/unknown"
+    if damage == "changed_path":
+        default_path = "/unknown"
+    observed = (f"{label} = {{\n\tprogram = {args[0]}\n\tworking directory = {source}\n"
+                "\targuments = {\n" + "\n".join(args) + "\n}\n"
+                f"default environment = {{\nPATH => {default_path}\n}}\nenvironment = {{\n"
+                + "\n".join(f"{k} => {v}" for k, v in env.items()) + "\n}\n}")
+    backend = RetentionBackend(home=home)
+    monkeypatch.setattr("app.runtime_identity.read_launchd_service", lambda *a, **kw: observed)
+    monkeypatch.setattr(backend, "_command", lambda cmd: (
+        f"PID\tStatus\tLabel\n-\t0\t{label}" if cmd[0] == "/bin/launchctl"
+        else "p3\nfcwd\nn/unrelated" if cmd[0] == "/usr/sbin/lsof" else "3 fixture"))
+    roots = (source, python_root, alias)
+    if damage:
+        with pytest.raises(ValueError, match="DEFINITION_UNPROVEN"):
+            backend.references_by_root(roots)
+    else:
+        assert backend.references_by_root(roots) == {
+            str(root): [f"plist:{label}", f"loaded:{label}"] for root in roots}
