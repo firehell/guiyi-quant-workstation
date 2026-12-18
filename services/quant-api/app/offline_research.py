@@ -24,7 +24,7 @@ THREAD_LIMITS = (
 WORKER_FLAGS = {"newow_period_inputs.py", "newow_period_native.py", "newow_period_verify.py"}
 TWO_WORKERS = {"newow_period_reentry_native.py", "regime_ml_train.py", "regime_ml_benchmark.py", "regime_ml_sector.py"}
 NON_BATCH = {"htdy_forward.py", "htdy_forward_feed.py", "htdy_forward_terms.py", "htdy_paper_observe.py",
-             "start_develop_preview.py", "jm_paper.py", "subing_original_forward93.py"}
+             "start_develop_preview.py", "jm_paper.py", "subing_original_forward93.py", "subing_model_facts.py"}
 FROZEN_MARKERS = ("services/quant-api/app/backtest_center/__init__.py",
                   "packages/quant-core/guiyi_quant/__init__.py")
 

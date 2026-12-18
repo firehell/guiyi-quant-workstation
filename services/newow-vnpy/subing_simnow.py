@@ -466,14 +466,47 @@ class Pilot:
             checkpoint=json.loads(row[0]), at=now.isoformat(),
         ), key=f"query-resume:{acknowledgement}")
 
-    def _apply_query_close(self, proof):
+    def seal_delayed_session(self, acknowledgement, target, market, now):
+        """Seal a flat interruption without synthesizing the missing strategy minutes."""
+        old = self.ledger.db.execute("SELECT payload FROM pilot_checkpoint WHERE slot=1").fetchone()
+        tail = self.ledger.db.execute(
+            "SELECT payload FROM cabinet_samples ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        if not old or not tail or not self.latest or not self.baseline:
+            raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+        sample = json.loads(tail[0])
+        if (market.contract != self.identity["contract"] or str(market.day) != max(self.day_equity)
+                or market.context["sessions"] != self.latest["sessions"]
+                or not timedelta(0) <= now - datetime.fromisoformat(sample["observed_at"]) <= MAX_AGE):
+            raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+        proof = dict(hold=acknowledgement, identity=target, previous_code=self.identity["code"],
+                     previous_checkpoint=json.loads(old[0]), checkpoint=self.checkpoint_state(sample),
+                     observed_through=self.latest["technical"]["at"], session_end=market.context["day_end"],
+                     metadata_hash=market.context["metadata_hash"], at=now.isoformat())
+        day, resume_after, recovery = self._validate_close(proof, interrupted=True)
+        # The unique close and its projection must agree even after a process crash.
+        with self.ledger.db:
+            changed = self.ledger.db.execute(
+                "UPDATE pilot_checkpoint SET payload=? WHERE slot=1 AND payload=?",
+                (json.dumps(proof["checkpoint"], sort_keys=True), old[0]),
+            )
+            if changed.rowcount != 1:
+                raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+            self.ledger.db.execute(
+                "INSERT INTO events(kind,payload,identity) VALUES(?,?,?)",
+                ("delayed_close", json.dumps(_wire(proof), sort_keys=True), f"delayed-close:{acknowledgement}"),
+            )
+        self._accept_close(day, target, resume_after, recovery)
+
+    def _validate_close(self, proof, *, interrupted=False):
         held = self.recovery
         target, checkpoint = proof["identity"], proof["checkpoint"]
         failure = held.get("failure") or {}
         if (not self.baseline or not proof["hold"] or held.get("hold") != proof["hold"]
                 or held["phase"] != "MANUAL_REQUIRED"
-                or failure.get("reason") != "SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT"
-                or failure.get("section") != "account" or failure.get("recovered_at")
+                or failure.get("reason") != ("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION" if interrupted
+                                             else "SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
+                or (not interrupted and failure.get("section") != "account") or failure.get("recovered_at")
                 or proof["previous_code"] != self.identity["code"]
                 or not re.fullmatch(r"[0-9a-f]{64}", target["code"])
                 or dict(self.identity, code=target["code"]) != target
@@ -494,12 +527,39 @@ class Pilot:
                (SELECT sequence FROM cabinet_samples WHERE observed_at=?)
                ORDER BY sequence DESC LIMIT 2""", (checkpoint["observed_at"],)
         ).fetchall()
-        if (len(rows) != 2 or self.finished_day == day
-                or technical["trading_day"] != day or datetime.fromisoformat(technical["at"]) != end
-                or failure.get("trading_day") != day.replace("-", "")
-                or technical["reconciled"] or technical["admission"]):
+        if (len(rows) != 2 or self.finished_day == day or technical["trading_day"] != day
+                or failure.get("trading_day") != day.replace("-", "")):
             raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
         second, first = (json.loads(row[0]) for row in rows)
+        if interrupted:
+            old = proof["previous_checkpoint"]
+            if (proof["observed_through"] != technical["at"]
+                    or datetime.fromisoformat(proof["session_end"]) != end
+                    or not re.fullmatch(r"[0-9a-f]{64}", proof["metadata_hash"])
+                    or not datetime.fromisoformat(technical["at"]) <= datetime.fromisoformat(failure["failed_at"])
+                    <= datetime.fromisoformat(held["changed_at"]) <= end
+                    or failure["generation"] != held["generation"]
+                    or self.pending_signal or self.htdy_target or self.htdy_signal or self.audit_through
+                    or old["run_id"] != target["run_id"] or old["contract"] != target["contract"]
+                    or old["quantity"] or any(old[k] is not None for k in ("side", "owner", "opening_order"))
+                    or datetime.fromisoformat(old["observed_at"]) > datetime.fromisoformat(held["changed_at"])
+                    or checkpoint != self.checkpoint_state(second)):
+                raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+            interval = self.ledger.db.execute(
+                """SELECT payload FROM cabinet_samples WHERE sequence BETWEEN
+                   (SELECT sequence FROM cabinet_samples WHERE observed_at=?) AND
+                   (SELECT sequence FROM cabinet_samples WHERE observed_at=?) ORDER BY sequence""",
+                (old["observed_at"], second["observed_at"]),
+            ).fetchall()
+            if len(interval) < 3:
+                raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+            samples = [json.loads(row[0]) for row in interval]
+            for a, b in zip(samples, samples[1:]):
+                check_order_prefix(a, b)
+        else:
+            if datetime.fromisoformat(technical["at"]) != end or technical["reconciled"] or technical["admission"]:
+                raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+            samples = (first, second)
         if (not datetime.fromisoformat(held["changed_at"]) <= end
                 <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(first["observed_at"])
                 < datetime.fromisoformat(second["started_at"]) <= datetime.fromisoformat(second["observed_at"])
@@ -509,7 +569,7 @@ class Pilot:
                        ("generation", "watermark", "account", "positions", "orders", "fills"))):
             raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
         expected = {k for k in self.known_orders - self.unsent_orders if k.startswith(day + ":")}
-        for sample in (first, second):
+        for sample in samples:
             verify_flat_account(sample, day, self.day_equity[day])
             funds = sample["account"]
             if (D(funds["previous_balance"]) != self.day_equity[day]
@@ -520,13 +580,17 @@ class Pilot:
                            or row["contract"] != target["contract"] for row in sample["orders"])
                     or not self.cabinet(sample)):
                 raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
+        recovery = dict(phase="WAITING_SESSION", generation=second["generation"],
+                        connections=0, queries=0, hold=None, changed_at=proof["at"],
+                        failure=dict(failure, recovered_at=proof["at"]), resume_after=proof["at"])
+        return day, datetime.fromisoformat(proof["at"]), recovery
+
+    def _accept_close(self, day, target, resume_after, recovery):
         self.finished_day = day
         self.query_recheck = True
         self.identity = target
-        self.resume_after = datetime.fromisoformat(proof["at"])
-        self.recovery = dict(phase="WAITING_SESSION", generation=second["generation"],
-                             connections=0, queries=0, hold=None, changed_at=proof["at"],
-                             failure=dict(failure, recovered_at=proof["at"]), resume_after=proof["at"])
+        self.resume_after = resume_after
+        self.recovery = recovery
 
     def can_resume_flat(self, identity):
         return (
@@ -554,8 +618,9 @@ class Pilot:
         )
 
     def _apply(self, kind, payload):
-        if kind == "query_resume":
-            self._apply_query_close(payload)
+        if kind in {"query_resume", "delayed_close"}:
+            day, resume_after, recovery = self._validate_close(payload, interrupted=kind == "delayed_close")
+            self._accept_close(day, payload["identity"], resume_after, recovery)
             return
         if kind == "connection":
             self.recovery = payload
@@ -1213,9 +1278,8 @@ class Pilot:
             )
         return subing or htdy
 
-    def checkpoint(self, sample):
-        """Only a reconciled execution cycle can attest to position ownership."""
-        state = dict(
+    def checkpoint_state(self, sample):
+        return dict(
             observed_at=sample["observed_at"], contract=self.identity["contract"],
             run_id=self.identity["run_id"], strategies=[SUBING, HTDY],
             opening_order=self.opening_order, owner=self.position_owner,
@@ -1225,6 +1289,10 @@ class Pilot:
             resume_after=self.resume_after.isoformat() if self.resume_after else None,
             day_locked=sample["trading_day"] in self.halted_days,
         )
+
+    def checkpoint(self, sample):
+        """Only a reconciled execution cycle can attest to position ownership."""
+        state = self.checkpoint_state(sample)
         with self.ledger.db:
             self.ledger.db.execute(
                 "INSERT INTO pilot_checkpoint VALUES(1, ?) ON CONFLICT(slot) DO UPDATE SET payload=excluded.payload",

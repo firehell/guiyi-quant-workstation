@@ -364,3 +364,118 @@ def test_day_only_open_holding_keeps_asof_and_pauses_risk_until_real_day_mark():
     portfolio.marks['JM2701'] = SimpleNamespace(bar=SimpleNamespace(trading_day=day))
     journal.apply_current_knowledge({'lc':raw}, day, now)
     assert portfolio.unproven_marks == set()
+
+
+@pytest.mark.parametrize("case", ["sealed", "committed", "stale", "unrelated", "no_proof", "unbound", "revoked"])
+def test_restart_resolves_sealed_predecessor_before_active_restore(monkeypatch, tmp_path, case):
+    from contextlib import nullcontext
+    from app import subing_portfolio_worker as worker
+
+    old, new = {"run_id": "old16"}, {"run_id": "next15"}
+    predecessor = dict(run_id="old16", missing_day="2026-11-27", sequence=776)
+    head = new if case in {"committed", "unrelated"} else old
+    proof_path = tmp_path / "proof.json"
+    owner = SimpleNamespace(scalar=lambda *a: True)
+    engine = SimpleNamespace(connect=lambda: nullcontext(owner), dispose=lambda: None)
+    existing = predecessor if case == "committed" else {}
+    store = SimpleNamespace(engine=engine, load=lambda key: ({"identity": {"predecessor": existing}}, []))
+    monkeypatch.setattr(worker, "STATE_ROOT", tmp_path)
+    monkeypatch.setattr(worker, "settings_and_redis", lambda: ({"DATABASE_URL": "test"}, SimpleNamespace(close=lambda: None)))
+    monkeypatch.setattr(worker, "normalize_database_url", lambda x: x)
+    monkeypatch.setattr(worker, "create_engine", lambda *a, **k: engine)
+    monkeypatch.setattr(worker, "ModelStore", lambda *a: store)
+    monkeypatch.setattr(worker, "read_private_settings_content", lambda path: b"private")
+    def registration(path):
+        if path == proof_path:
+            return None if case == "revoked" and "missing" in calls else predecessor
+        return None if case in {"unbound", "revoked"} else old
+    monkeypatch.setattr(worker, "read_registration", registration)
+    monkeypatch.setattr(worker, "recover_registration", lambda *a: head)
+    monkeypatch.setattr(worker, "completed_stream", lambda *a: object())
+    calls = []
+    def validate(*args):
+        calls.append("proof")
+        if case == "stale":
+            raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
+        return predecessor
+    def restore(store, key, *, active):
+        assert active
+        calls.append(key)
+        if key == "old16":
+            raise ValueError("PORTFOLIO_SCOPE_HANDOFF_PENDING")
+        return SimpleNamespace(day=None)
+    monkeypatch.setattr(worker, "validate_predecessor", validate)
+    monkeypatch.setattr(worker, "require_missing_prefix", lambda *a: calls.append("missing"))
+    monkeypatch.setattr(worker, "retire_binding", lambda *a: calls.append("retired"))
+    monkeypatch.setattr(worker.PortfolioJournal, "restore", restore)
+    monkeypatch.setattr(worker.PortfolioJournal, "create", lambda *a, **k: pytest.fail("duplicate cash"))
+    monkeypatch.setattr(worker, "atomic", lambda path, value: calls.append(
+        value["run_id"] + "-bound" if path == worker.ACTIVE_PORTFOLIO else value["status"]))
+    now = datetime.now(UTC)
+    monkeypatch.setattr(worker, "trading_day", lambda *a: (now.date(), now + timedelta(hours=3)))
+    monkeypatch.setattr(worker, "prepare_day", lambda *a, **k: (
+        {"jm": {"first_open": (now + timedelta(hours=3)).isoformat()}}, {}))
+    argv = ["worker", "--start", "15", "--once"]
+    if case != "no_proof":
+        argv.extend(["--restart-from-proof", str(proof_path)])
+    monkeypatch.setattr("sys.argv", argv)
+    if case == "revoked":
+        monkeypatch.setattr(worker, "prepare_day", lambda *a, **k: (
+            {"jm": {"first_open": (now - timedelta(hours=1)).isoformat()}}, {}))
+        monkeypatch.setattr(worker, "preflight_prefix", lambda *a, **k: ({}, "0-0"))
+        monkeypatch.setattr(worker, "registered_facts", lambda *a, **k: {})
+    if case in {"stale", "unrelated", "no_proof", "revoked"}:
+        with pytest.raises(SystemExit, match="SCOPE_HANDOFF_PENDING" if case == "no_proof" else "PROOF_STALE"):
+            worker.main()
+        assert "next15-bound" not in calls
+    else:
+        worker.main()
+        if case == "unbound":
+            assert calls == ["WARMING_UP", "proof", "missing", "WAITING_EXECUTION_FACTS"]
+            return
+        assert calls == (["WARMING_UP", "proof", "missing", "retired", "WAITING_EXECUTION_FACTS"] if case == "sealed"
+                         else ["WARMING_UP", "proof", "next15", "next15-bound", "SESSION_CLOSED"])
+
+
+def test_paper_uses_formal_stream_and_checks_collector_identity(monkeypatch, tmp_path):
+    from app import subing_portfolio_worker as worker
+    from app.market_data import market_foundation_scope as scope
+    import redis
+    formal = b"# guiyi-market-source: rqdata_minute"
+    project = {"DATABASE_URL": "postgresql://localhost/test", "GUIYI_CANONICAL_DATA_ROOT": str(tmp_path),
+               "REDIS_URL": "redis://localhost/0"}
+    minute = dict(project, REDIS_URL="redis://localhost/1")
+    monkeypatch.setattr(worker, "read_private_settings_content",
+                        lambda path: formal if path.name == "market-minute.env" else b"project")
+    monkeypatch.setattr(worker, "runtime_dependency_settings", lambda raw: minute if raw == formal else project)
+    calls = []
+    monkeypatch.setattr(redis.Redis, "from_url", lambda url, **kw: calls.append(url) or object())
+    monkeypatch.setattr(scope, "require_formal_minute_binding", lambda *a: calls.append("binding"))
+    settings, client = worker.settings_and_redis()
+    stream = worker.completed_stream(settings, client, worker.normalize_database_url(settings["DATABASE_URL"]))
+    assert isinstance(stream.redis, scope.FormalMarketReadRedis)
+    assert calls == [minute["REDIS_URL"], "binding"]
+    for key in ("GUIYI_CANONICAL_DATA_ROOT", "DATABASE_URL"):
+        with monkeypatch.context() as patch:
+            patch.setitem(project, key, project[key] + "/other")
+            with pytest.raises(ValueError, match="FORMAL_MARKET_SETTINGS_UNPROVEN"):
+                worker.settings_and_redis()
+    monkeypatch.setattr(worker, "read_private_settings_content", lambda path: b"project")
+    with pytest.raises(ValueError, match="FORMAL_MARKET_SETTINGS_UNPROVEN"):
+        worker.settings_and_redis()
+    assert len(calls) == 2
+
+
+def test_retire_only_matching_pointer_and_keep_immutable_proof(monkeypatch, tmp_path):
+    from app import subing_portfolio_worker as worker
+    active, path = tmp_path / "active.json", tmp_path / "proof.json"
+    monkeypatch.setattr(worker, "ACTIVE_PORTFOLIO", active)
+    old = {"run_id": "old"}
+    proof = dict(old, sequence=776)
+    worker.atomic(active, old)
+    worker.atomic(path, proof)
+    with pytest.raises(ValueError, match="PROOF_STALE"):
+        worker.retire_binding(old, path, dict(proof, sequence=775))
+    assert worker.read_registration(active) == old
+    worker.retire_binding(old, path, proof)
+    assert not active.exists() and worker.read_registration(path) == proof
