@@ -38,6 +38,8 @@ PRODUCT = "jm"
 POLICY = portfolio_policy(LEGACY_EXPANDED_PORTFOLIO_PRODUCTS)
 MAX_AGE = timedelta(seconds=25)
 TERMINAL_CANCEL = {"4", "5"}
+MARKET_DELAYS = {"SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION", "SUBING_SIMNOW_COMPLETED_GAP",
+                 "SIMNOW_SHARED_RECOVERY_AFTER_ACTIVATION", "SIMNOW_SHARED_COMPLETED_PREFIX_PENDING"}
 
 
 class PilotError(ValueError):
@@ -280,6 +282,7 @@ class Pilot:
         self.target_identity = identity
         self.resume_flat_from = resume_flat_from
         self.query_recheck = False
+        self.statement_day = self.market_pause = None
         self.baseline = self.model = self.claim = self.latest = self.finished_day = (
             self.halt
         ) = None
@@ -392,6 +395,7 @@ class Pilot:
         close, first, second = rows[0], rows[-2], rows[-1]
         day = proof["day"]
         if (close["trading_day"] != previous or day <= previous
+                or self.statement_day and day != self.statement_day
                 or close["observed_at"] != checkpoint["observed_at"]
                 or first["observed_at"] != proof["first"] or second["observed_at"] != proof["second"]
                 or first["generation"] != second["generation"]
@@ -421,6 +425,7 @@ class Pilot:
     def _apply_flat_day(self, proof):
         equity = self._verify_flat_day(proof)
         self.query_recheck = False
+        self.statement_day = None
         self.identity = proof["identity"]
         # The strategy's sequence starts at one for each rebuilt model.
         # Keep the account run stable but never reuse an old decision ID.
@@ -483,7 +488,12 @@ class Pilot:
                      previous_checkpoint=json.loads(old[0]), checkpoint=self.checkpoint_state(sample),
                      observed_through=self.latest["technical"]["at"], session_end=market.context["day_end"],
                      metadata_hash=market.context["metadata_hash"], at=now.isoformat())
-        day, resume_after, recovery = self._validate_close(proof, interrupted=True)
+
+        self._commit_close(proof, old, target, acknowledgement, statement=False)
+
+    def _commit_close(self, proof, old, target, acknowledgement, *, statement):
+        day, resume_after, recovery = self._validate_close(proof, interrupted=True, statement=statement)
+        kind = "statement_close" if statement else "delayed_close"
         # The unique close and its projection must agree even after a process crash.
         with self.ledger.db:
             changed = self.ledger.db.execute(
@@ -494,11 +504,36 @@ class Pilot:
                 raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
             self.ledger.db.execute(
                 "INSERT INTO events(kind,payload,identity) VALUES(?,?,?)",
-                ("delayed_close", json.dumps(_wire(proof), sort_keys=True), f"delayed-close:{acknowledgement}"),
+                (kind, json.dumps(_wire(proof), sort_keys=True), f"delayed-close:{acknowledgement}"),
             )
         self._accept_close(day, target, resume_after, recovery)
+        self.statement_day = proof.get("next_day")
 
-    def _validate_close(self, proof, *, interrupted=False):
+    def reconcile_statement(self, acknowledgement, target, market, statement, now):
+        """A previous-day statement and a NEW-day pair are separate evidence."""
+        day = max(self.day_equity)
+        old = self.ledger.db.execute("SELECT payload FROM pilot_checkpoint WHERE slot=1").fetchone()
+        last_old = self.ledger.db.execute(
+            """SELECT payload FROM cabinet_samples WHERE json_extract(payload,'$.trading_day')=?
+               ORDER BY sequence DESC LIMIT 1""", (day,)
+        ).fetchone()
+        tail = self.ledger.db.execute(
+            "SELECT payload FROM cabinet_samples ORDER BY sequence DESC LIMIT 2"
+        ).fetchall()
+        if (not old or not last_old or len(tail) != 2 or day != market.context["previous"]
+                or market.contract != self.identity["contract"]):
+            raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
+        second, first = (json.loads(row[0]) for row in tail)
+        previous = json.loads(last_old[0])
+        proof = dict(hold=acknowledgement, identity=target, previous_code=self.identity["code"],
+                     previous_checkpoint=json.loads(old[0]), checkpoint=self.checkpoint_state(previous),
+                     observed_through=self.latest["technical"]["at"], session_end=self.latest["sessions"][-1][1],
+                     metadata_hash=market.context["metadata_hash"], at=now.isoformat(),
+                     next_day=str(market.day), first_open=market.context["first_open"],
+                     first=first["observed_at"], second=second["observed_at"], statement=statement)
+        self._commit_close(proof, old, target, acknowledgement, statement=True)
+
+    def _validate_close(self, proof, *, interrupted=False, statement=False):
         held = self.recovery
         target, checkpoint = proof["identity"], proof["checkpoint"]
         failure = held.get("failure") or {}
@@ -551,7 +586,7 @@ class Pilot:
                    (SELECT sequence FROM cabinet_samples WHERE observed_at=?) ORDER BY sequence""",
                 (old["observed_at"], second["observed_at"]),
             ).fetchall()
-            if len(interval) < 3:
+            if len(interval) < (1 if statement else 3):
                 raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
             samples = [json.loads(row[0]) for row in interval]
             for a, b in zip(samples, samples[1:]):
@@ -560,6 +595,45 @@ class Pilot:
             if datetime.fromisoformat(technical["at"]) != end or technical["reconciled"] or technical["admission"]:
                 raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
             samples = (first, second)
+        if statement:
+            from simnow_statement import verify_statement
+            balance = self.day_equity[day]
+            verify_statement(proof["statement"], day, target["account_key"], balance)
+            # A crash can leave earlier complete pairs persisted under the same hold.
+            # Recheck all of them; never skip an intervening discrepancy.
+            newer = [json.loads(row[0]) for row in self.ledger.db.execute(
+                """SELECT payload FROM cabinet_samples WHERE sequence >
+                   (SELECT sequence FROM cabinet_samples WHERE observed_at=?) AND sequence <=
+                   (SELECT sequence FROM cabinet_samples WHERE observed_at=?) ORDER BY sequence""",
+                (checkpoint["observed_at"], proof["second"]),
+            )]
+            if not newer or len(newer) % 2 or proof["next_day"] <= day:
+                raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
+            previous = samples[-1]
+            for first, second in zip(newer[::2], newer[1::2], strict=True):
+                if (first["generation"] <= previous["generation"]
+                        or not end <= datetime.fromisoformat(first["started_at"])
+                        <= datetime.fromisoformat(first["observed_at"])
+                        < datetime.fromisoformat(second["started_at"]) <= datetime.fromisoformat(second["observed_at"])
+                        or any(first[k] != second[k] for k in
+                               ("generation", "watermark", "account", "positions", "orders", "fills"))):
+                    raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
+                check_order_prefix(previous, first)
+                check_order_prefix(first, second)
+                previous = second
+            when = datetime.fromisoformat(proof["at"])
+            if (first["observed_at"] != proof["first"] or second["observed_at"] != proof["second"]
+                    or when >= datetime.fromisoformat(proof["first_open"])
+                    or datetime.fromisoformat(samples[-1]["observed_at"]) > datetime.fromisoformat(held["changed_at"])
+                    or when - datetime.fromisoformat(second["observed_at"]) > MAX_AGE):
+                raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
+            for row in newer:
+                verify_baseline(row, proof["next_day"], balance)
+                funds = row["account"]
+                if (funds["currency"] != samples[-1]["account"]["currency"] or funds["currency"] != "CNY"
+                        or D(funds["previous_balance"]) != balance
+                        or D(funds["deposits"]) or D(funds["withdrawals"])):
+                    raise PilotError("SIMNOW_ROLL_FUNDS_CONFLICT")
         if (not datetime.fromisoformat(held["changed_at"]) <= end
                 <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(first["observed_at"])
                 < datetime.fromisoformat(second["started_at"]) <= datetime.fromisoformat(second["observed_at"])
@@ -617,10 +691,102 @@ class Pilot:
             and all(previous[key] == identity[key] for key in previous if key != "code")
         )
 
+    def pause_market(self, reason, day, now):
+        if (reason not in MARKET_DELAYS or self.recovery.get("hold") or self.halt
+                or self.claim or self.deferred or str(day) not in self.day_equity):
+            raise PilotError(reason)
+        if self.market_pause is None:
+            anchor = self.ledger.db.execute("SELECT max(sequence) FROM cabinet_samples").fetchone()[0]
+            self.record("market_pause", dict(day=str(day), reason=reason, at=now.isoformat(), anchor=anchor))
+
+    def check_pause_sample(self, sample, *, replay=False):
+        day, funds = sample["trading_day"], sample["account"]
+        equity = D(funds["equity"])
+        if (self.claim or not self.cabinet(sample) or funds["currency"] != "CNY"
+                or D(funds["previous_balance"]) != self.day_equity[day]
+                or any(D(funds[k]) for k in ("deposits", "withdrawals", "frozen_margin", "frozen_fee"))
+                or not equity.is_finite() or equity <= 0 or not D(funds["available"]).is_finite()
+                or D(funds["available"]) < 0 or not D(funds["margin"]).is_finite()
+                or D(funds["margin"]) < 0 or not self.position_quantity and D(funds["margin"])):
+            raise PilotError("SIMNOW_MARKET_ACCOUNT_CONFLICT")
+        if not self.position_quantity:
+            verify_flat_account(sample, day, equity if sample["fills"] else self.day_equity[day])
+        if self.day_equity[day] - equity >= D(POLICY["daily_loss_budget"]) and day not in self.halted_days:
+            if replay:
+                raise PilotError("SIMNOW_MARKET_RISK_CONFLICT")
+            self.record("daily_loss", dict(day=day, equity=str(equity), observed_at=sample["observed_at"]),
+                        key=f"daily-loss:{day}")
+
+    def resume_market(self, bars, first, second, now):
+        proof = dict(paused=self.market_pause, bars=[at.isoformat() for at in bars],
+                     first=first["observed_at"], second=second["observed_at"], at=now.isoformat())
+        self._verify_market_resume(proof)
+        self.ledger.append("market_resume", proof, key=f"market-resume:{proof['second']}")
+        self._accept_market_resume(proof)
+
+    def _verify_market_resume(self, proof):
+        if (not self.market_pause or self.market_pause != proof["paused"]
+                or self.recovery.get("hold") or self.halt or self.claim or self.deferred
+                or self.query_recheck or self.market_pause["reason"] not in MARKET_DELAYS
+                or not self.position_owner and (self.opening_order or self.position_quantity or self.position_side
+                    or self.htdy_exit_signal or self.model and self.model.pending and self.model.pending["kind"] != "OPEN")):
+            raise PilotError("SIMNOW_MARKET_RESUME_CONFLICT")
+        rows = self.ledger.db.execute(
+            """SELECT payload FROM cabinet_samples WHERE sequence <=
+               (SELECT sequence FROM cabinet_samples WHERE observed_at=?)
+               ORDER BY sequence DESC LIMIT 2""", (proof["second"],)
+        ).fetchall()
+        if len(rows) != 2:
+            raise PilotError("SIMNOW_MARKET_PAIR_UNPROVEN")
+        second, first = (json.loads(row[0]) for row in rows)
+        a, b = map(datetime.fromisoformat, proof["bars"])
+        observed, now = map(datetime.fromisoformat, (proof["second"], proof["at"]))
+        day = second["trading_day"]
+        if (day != max(self.day_equity) or day < self.market_pause["day"]
+                or first["trading_day"] != day or first["observed_at"] != proof["first"]
+                or second["observed_at"] != proof["second"]
+                or first["generation"] != self.recovery["generation"]
+                or any(first[k] != second[k] for k in
+                       ("generation", "watermark", "account", "positions", "orders", "fills"))
+                or b - a != timedelta(minutes=1) or now - b > timedelta(minutes=2)
+                or not datetime.fromisoformat(self.market_pause["at"]) < a < b
+                <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(proof["first"])
+                < datetime.fromisoformat(second["started_at"]) <= observed <= now
+                or now - observed > MAX_AGE):
+            raise PilotError("SIMNOW_MARKET_PAIR_UNPROVEN")
+        for raw, in self.ledger.db.execute(
+            """SELECT payload FROM cabinet_samples WHERE sequence > ? AND sequence <=
+               (SELECT sequence FROM cabinet_samples WHERE observed_at=?) ORDER BY sequence""",
+            (self.market_pause["anchor"] or 0, proof["second"]),
+        ):
+            self.check_pause_sample(json.loads(raw), replay=True)
+
+    def _accept_market_resume(self, proof):
+        # Never clear an exit, an allocation, a loss limit or the original run.
+        if self.position_owner is None:
+            volume, day = self.volume, self.volume_day
+            self._reset_flat_strategy(carry_risk=True)
+            self.volume, self.volume_day = volume, day
+            self.decision_run_id = f"{self.identity['run_id']}:market:{proof['second']}"
+        self.market_pause = None
+        self.activation_after = self.resume_after = datetime.fromisoformat(proof["at"])
+
     def _apply(self, kind, payload):
-        if kind in {"query_resume", "delayed_close"}:
-            day, resume_after, recovery = self._validate_close(payload, interrupted=kind == "delayed_close")
+        if kind == "market_pause":
+            if self.market_pause or payload["reason"] not in MARKET_DELAYS:
+                raise PilotError("SIMNOW_MARKET_PAUSE_CONFLICT")
+            self.market_pause = payload
+            return
+        if kind == "market_resume":
+            self._verify_market_resume(payload)
+            self._accept_market_resume(payload)
+            return
+        if kind in {"query_resume", "delayed_close", "statement_close"}:
+            day, resume_after, recovery = self._validate_close(
+                payload, interrupted=kind != "query_resume", statement=kind == "statement_close"
+            )
             self._accept_close(day, payload["identity"], resume_after, recovery)
+            self.statement_day = payload.get("next_day")
             return
         if kind == "connection":
             self.recovery = payload
@@ -1256,7 +1422,7 @@ class Pilot:
         )
 
     def prepare(self, sample, now):
-        if self.claim or not self.latest:
+        if self.market_pause or self.claim or not self.latest:
             return None
         if self.resume_after and datetime.fromisoformat(self.latest["technical"]["at"]) <= self.resume_after:
             return None
@@ -1322,6 +1488,8 @@ class Pilot:
         )
 
     def claim_order(self, action, now):
+        if self.market_pause:
+            raise PilotError("SIMNOW_MARKET_PAUSED")
         if (
             action["strategy"] == HTDY
             and self.model

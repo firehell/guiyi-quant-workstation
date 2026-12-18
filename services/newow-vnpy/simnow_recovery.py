@@ -6,7 +6,7 @@ from time import monotonic
 from uuid import uuid4
 
 from app.simulation_center.readback import ReadbackError
-from subing_simnow import PilotError
+from subing_simnow import MARKET_DELAYS, PilotError
 
 QUERY_DELAYS = (3, 10)
 CONNECTION_DELAYS = (15, 60, 180)
@@ -104,15 +104,32 @@ class Recovery:
             if datetime.now(UTC) - claimed > UNKNOWN_ORDER_TIMEOUT:
                 raise PilotError("SUBING_SIMNOW_UNKNOWN_ORDER")
 
+    def pause_market(self, reason, now):
+        self.pilot.pause_market(reason, self.market.day, now)
+        diagnostic("MARKET_PAUSED", reason=reason, day=str(self.market.day))
+        self.report("RECONCILING")
+
+    def poll(self, now, after):
+        if self.pilot.market_pause:
+            return
+        try:
+            yield from self.market.poll(now, after, self.registry, capture=self.capture)
+        except PilotError as exc:
+            if str(exc) not in MARKET_DELAYS or self.watch_only or self.pilot.recovery.get("hold"):
+                raise
+            self.pause_market(str(exc), now)
+
     def observe(self):
-        if self.after is None or monotonic() < self.next_poll:
+        if (self.after is None or monotonic() < self.next_poll or self.pilot.market_pause
+                or self.pilot.recovery.get("hold") and self.failure
+                and self.failure["reason"] in MARKET_DELAYS):
             return
         self.next_poll = monotonic() + 1
         now = datetime.now(UTC)
         # A new flat segment has no eligible signals before its own handoff.
         # Later delayed confirmations during bounded retries are still warmup.
         warmup = self.watch_only and not self.pilot.recovery.get("hold") and self.pilot.needs_flat_day(self.market)
-        for body in self.market.poll(now, now if warmup else self.after, self.registry, capture=self.capture):
+        for body in self.poll(now, now if warmup else self.after):
             if self.watch_only:
                 self.pilot.watch(body)
             else:

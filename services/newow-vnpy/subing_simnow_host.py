@@ -38,6 +38,7 @@ from subing_simnow import (
     EXECUTION_PROFILE,
     InstrumentVolume,
     Ledger,
+    MARKET_DELAYS,
     MAX_AGE,
     Pilot,
     PilotError,
@@ -358,6 +359,47 @@ class Cabinet:
         return first, second
 
 
+def try_resume_market(cabinet, writer, pilot, market, projection):
+    now = datetime.now(UTC)
+    if not market.active(now) or cabinet.stop.is_set():
+        return None
+    since = datetime.fromisoformat(pilot.market_pause["at"])
+    try:
+        bars = market.recovery_prefix(now, since)
+        if not bars:
+            return None
+        first, second = cabinet.stable_sample()
+        writer.publish(first, second)
+        projection.flush("RECONCILING")
+        for sample in (first, second):
+            pilot.check_pause_sample(sample)
+        # The prefix must still hold after the native queries. Drain through
+        # the activation boundary without emitting a decision or capturing facts.
+        cutoff = datetime.now(UTC)
+        if not market.active(cutoff) or market.recovery_prefix(cutoff, since) != bars:
+            return None
+        if list(market.poll(cutoff, cutoff, None)):
+            raise PilotError("SIMNOW_MARKET_WARMUP_CONFLICT")
+        if market.index < len(market.minutes) and market.minutes[market.index] <= cutoff:
+            return None
+        market.require_recovery_before(cutoff)
+    except PilotError as exc:
+        if str(exc) in MARKET_DELAYS:
+            return None
+        raise
+    cabinet.gateway.check_fence(cabinet.sample_fence)
+    activated = datetime.now(UTC)
+    if (cabinet.stop.is_set() or not market.active(activated)
+            or activated.replace(second=0, microsecond=0) != cutoff.replace(second=0, microsecond=0)
+            or not timedelta(0) <= activated - datetime.fromisoformat(second["observed_at"]) <= MAX_AGE):
+        return None
+    pilot.resume_market(bars, first, second, activated)
+    cabinet.recovery.ready(activated)
+    pilot.checkpoint(second)
+    diagnostic("MARKET_RESUMED", day=str(market.day), after=activated.isoformat())
+    return activated
+
+
 def run_session(
     cabinet, writer, pilot, market, registry, expected_balance, *, capture=False, projection=None
 ):
@@ -406,13 +448,22 @@ def run_session(
         diagnostic(reason, contract=market.contract, day=str(market.day))
     else:
         pilot.start(second)
-    market.require_recovery_before(pilot.activation_after)
     pilot.begin_market_day(market, second)
+    if not pilot.market_pause:
+        try:
+            market.require_recovery_before(pilot.activation_after)
+        except PilotError as exc:
+            if str(exc) not in MARKET_DELAYS:
+                raise
+            cabinet.recovery.pause_market(str(exc), datetime.now(UTC))
     while not pilot.cabinet(second):
         cabinet.recovery.check_claim()
         first, second = cabinet.stable_sample()
         writer.publish(first, second)
         projection.flush("RECONCILING")
+    if pilot.market_pause:
+        for sample in (first, second):
+            pilot.check_pause_sample(sample)
     if pilot.finished_day == str(market.day):
         raise PilotError("SUBING_SIMNOW_TRADING_DAY_ALREADY_CLOSED")
     if instrument is None:
@@ -427,10 +478,15 @@ def run_session(
         after = max(after, datetime.fromisoformat(pilot.latest["technical"]["at"]))
     else:
         after = max(after, datetime.now(UTC))
-    if cabinet.recovery.recovering:
-        wait_recovery_prefix(market, cabinet.recovery)
+    if cabinet.recovery.recovering and not pilot.market_pause:
+        try:
+            wait_recovery_prefix(market, cabinet.recovery)
+            market.require_recovery_before(pilot.activation_after)
+        except PilotError as exc:
+            if str(exc) not in MARKET_DELAYS:
+                raise
+            cabinet.recovery.pause_market(str(exc), datetime.now(UTC))
         market.verify_session()
-        market.require_recovery_before(pilot.activation_after)
     cabinet.gateway.check_fence(cabinet.sample_fence)
     cabinet.recovery.ready(after)
     print(f"SUBING_SIMNOW_EXECUTION_STARTED {market.contract}", flush=True)
@@ -480,7 +536,7 @@ def run_session(
                     flush=True,
                 )
             now = datetime.now(UTC)
-            for body in market.poll(now, after, registry, capture=capture):
+            for body in cabinet.recovery.poll(now, after):
                 terms = body["execution"]["facts"]
                 if Decimal(terms["tick_size"]) != Decimal(
                     str(instrument["PriceTick"])
@@ -489,17 +545,34 @@ def run_session(
                 pilot.observe(body, sample, datetime.now(UTC))
             now = datetime.now(UTC)
             cabinet.gateway.check_fence(fence)
+            if pilot.market_pause:
+                pilot.check_pause_sample(sample)
             pilot.checkpoint(sample)
             reconciled = True
         finally:
             # Even a conflict must leave the last native round visible. No retry on PG failure.
             if projection:
-                status = None if reconciled and market.active(now) else (
-                    "WAITING_SESSION" if reconciled else "RECONCILING"
-                )
+                status = "RECONCILING"
+                if reconciled and not pilot.market_pause:
+                    status = None if market.active(now) else "WAITING_SESSION"
                 projection.flush(status)
         if cabinet.stop.is_set():
             return
+        if pilot.market_pause:
+            resumed = try_resume_market(cabinet, writer, pilot, market, projection)
+            if resumed:
+                after = resumed
+                continue
+            if not market.active(now):
+                # A late final minute cannot be traded. Keep the pause across the break.
+                try:
+                    market.recovery_prefix(now, datetime.fromisoformat(pilot.market_pause["at"]))
+                    list(market.poll(now, now, registry))
+                except PilotError as exc:
+                    if str(exc) not in MARKET_DELAYS:
+                        raise
+                    if now >= datetime.fromisoformat(market.context["day_end"]) + timedelta(minutes=2):
+                        raise
         if now >= datetime.fromisoformat(
             market.context["day_end"]
         ) and market.index == len(market.minutes):
@@ -572,7 +645,10 @@ def verify_live_prefix(market):
     ):
         raise PilotError("PORTFOLIO_OBSERVATION_FROM_FUTURE")
     missing = expected - rows.keys()
-    market.load_recovered_warmup(missing, now)
+    if isinstance(market, MarketDay):
+        market.load_prefix(missing, now, rows)
+    else:
+        market.load_recovered_warmup(missing, now)
     market.delayed_through = max(
         (event.confirmed_at for event in rows.values() if not event.notification_eligible),
         default=None,
@@ -690,26 +766,32 @@ def execution_code():
         "simnow_pilot_projection.py",
         "simnow_continuous.py",
         "simnow_recovery.py",
+        "simnow_statement.py",
     ):
         code[name] = sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
     return _digest(code)
 
 
-def close_interruption(pilot, target, market, acknowledgement, projection, factory, stop):
-    """One fresh same-day pair. No settlement, trading loop or order submission."""
+def close_interruption(pilot, target, market, acknowledgement, projection, factory, stop, *, cross_day=False):
+    """Read-only cabinet handoff, never confirm settlement or run the order loop."""
     held = pilot.recovery
     if (not acknowledgement or held.get("hold") != acknowledgement
             or held.get("phase") != "MANUAL_REQUIRED"
             or (held.get("failure") or {}).get("reason") != "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"
             or not pilot.latest or market.contract != pilot.identity["contract"]
-            or str(market.day) != pilot.latest["technical"]["trading_day"]
+            or (market.context["previous"] if cross_day else str(market.day)) != pilot.latest["technical"]["trading_day"]
             or pilot.halt or pilot.claim or pilot.deferred or pilot.known_fills or pilot.position_quantity
             or pilot.opening_order or pilot.position_owner or pilot.position_side or pilot.htdy_side
             or pilot.htdy_exit_signal or pilot.htdy_signal or pilot.htdy_target or pilot.pending_signal
             or (pilot.model and pilot.model.pending) or stop.is_set()):
         raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
     now = datetime.now(UTC)
-    if (now.astimezone(SHANGHAI).date() != market.day
+    if cross_day:
+        deadline = datetime.fromisoformat(market.context["first_open"])
+        if not (datetime.fromisoformat(pilot.latest["sessions"][-1][1]) < now < deadline
+                and deadline - now <= timedelta(hours=2)):
+            raise PilotError("SIMNOW_STATEMENT_WINDOW_INVALID")
+    elif (now.astimezone(SHANGHAI).date() != market.day
             or not datetime.fromisoformat(market.context["day_end"]) <= now
             < datetime.fromisoformat(market.context["next_open"])):
         raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
@@ -720,27 +802,38 @@ def close_interruption(pilot, target, market, acknowledgement, projection, facto
     engine, cabinet = factory(generation)
     try:
         cabinet.login()
+        if cross_day:
+            while monotonic() < cabinet.query_after:
+                cabinet.receive(0.05)
+            statement = cabinet.gateway.previous_statement(date.fromisoformat(market.context["previous"]), stop)
+            cabinet.query_after = monotonic() + QUERY_INTERVAL
         first, second = cabinet.stable_sample()
         cabinet.gateway.check_fence(cabinet.sample_fence)
         pilot.ledger.publish(first, second)
         projection.flush("MANUAL_REQUIRED")
         market.verify_session()
         cabinet.gateway.check_fence(cabinet.sample_fence)
-        if stop.is_set() or datetime.now(UTC) >= datetime.fromisoformat(market.context["next_open"]):
-            raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
-        pilot.seal_delayed_session(acknowledgement, target, market, datetime.now(UTC))
+        if stop.is_set():
+            raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
+        if cross_day:
+            pilot.reconcile_statement(acknowledgement, target, market, statement, datetime.now(UTC))
+        else:
+            if datetime.now(UTC) >= datetime.fromisoformat(market.context["next_open"]):
+                raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
+            pilot.seal_delayed_session(acknowledgement, target, market, datetime.now(UTC))
         projection.flush("WAITING_SESSION")
     finally:
         engine.close()
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--market-check", action="store_true")
     modes.add_argument("--verify-reset", action="store_true")
     modes.add_argument("--run", action="store_true")
     modes.add_argument("--seal-delayed-from", help="exact held execution digest for one flat close")
+    modes.add_argument("--reconcile-statement-from", help="held execution digest, before the next session")
     parser.add_argument("--day", type=date.fromisoformat, required=True)
     parser.add_argument("--expected-balance", type=Decimal)
     parser.add_argument("--account-config", type=Path)
@@ -766,7 +859,10 @@ def main():
         type=datetime.fromisoformat,
         help="read-only pre-open watch, then start only with complete input",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    cross_day = args.reconcile_statement_from is not None
+    if cross_day:
+        args.seal_delayed_from = args.reconcile_statement_from
     if args.seal_delayed_from is not None and (
         not args.seal_delayed_from or not args.acknowledge_hold or args.capture_facts or args.wait_market_until
     ):
@@ -870,7 +966,8 @@ def main():
                     return engine, cabinet
 
                 if args.seal_delayed_from:
-                    close_interruption(pilot, identity, market, args.acknowledge_hold, projection, factory, stop)
+                    close_interruption(pilot, identity, market, args.acknowledge_hold, projection, factory, stop,
+                                       cross_day=cross_day)
                     return
                 if pilot is None:
                     engine, cabinet = factory(1)

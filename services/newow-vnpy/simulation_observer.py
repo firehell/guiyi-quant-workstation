@@ -3,7 +3,7 @@
 import argparse
 from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 import fcntl
 from importlib.metadata import version
 import json
@@ -23,6 +23,7 @@ from app.simulation_center.readback import Readback, ReadbackError, SECTIONS
 from app.private_settings import read_private_settings_content
 from app.simulation_center.store import Writer, preflight_writer
 from guiyi_quant.simnow_execution.supervisor import global_account_lock
+from simnow_statement import StatementReader
 
 EVENT = "eGuiyiSimulationObserver"
 QUERY_METHODS = {
@@ -125,6 +126,9 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             if subing_contract:
                 self.gateway.emit("instrument", reqid, data, error.get("ErrorID", 0), last)
 
+        def onRspQrySettlementInfo(self, data, error, reqid, last):
+            self.gateway.statements.reply(data, error, reqid, last)
+
         def onRspQrySettlementInfoConfirm(self, data, error, reqid, last):
             if subing_contract:
                 self.gateway.emit("settlement", reqid, data, error.get("ErrorID", 0), last)
@@ -160,6 +164,8 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             self.gateway.emit("reply", "fills", reqid, data, error.get("ErrorID", 0), last)
 
         def onRspError(self, error, reqid, last):
+            if self.gateway.statements.reply(None, error, reqid, last):
+                return
             code = error.get("ErrorID")
             if type(code) is int and code != 0:
                 self.gateway.emit("response_error", reqid, code, last)
@@ -176,6 +182,7 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
             self.td_api = ObservationTd(self)
             self.fence = 0
             self.fence_lock = RLock()
+            self.statements = StatementReader()
             self.settled = False
             self.pilot_request = None
             self.pilot_volume = None
@@ -224,6 +231,20 @@ def build_gateway(messages: Queue, overflow: Flag, *, single_connection: bool = 
                 _query_diagnostic("submitted", section=section, request_id=request_id, return_code=code)
             if code != 0:
                 raise ReadbackError("NATIVE_QUERY_REJECTED")
+
+        def previous_statement(self, day: date, stop: Flag) -> dict:
+            with self.fence_lock:
+                self._require_pilot()
+                if type(day) is not date or day.isoformat() >= self.pilot_day or overflow.is_set():
+                    raise ReadbackError("SIMNOW_STATEMENT_UNPROVEN")
+                fence = self.fence
+            proof = self.statements.query(self.td_api, day, stop, QUERY_TIMEOUT)
+            with self.fence_lock:
+                self._require_pilot()
+                self.check_fence(fence)
+                if stop.is_set() or overflow.is_set():
+                    raise ReadbackError("SIMNOW_STATEMENT_UNPROVEN")
+                return proof
 
         def pilot_settlement(self, *, confirm=False):
             self._require_pilot()
