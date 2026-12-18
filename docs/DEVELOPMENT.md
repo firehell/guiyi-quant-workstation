@@ -158,4 +158,52 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 
 ### 工作站研究与发布验证
 
-研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。
+#### 离线批量研究
+
+从仓库根目录运行，保留原脚本的品种、日期和实验参数。可用多周期研究的帮助入口检查解释器交接。
+
+```sh
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/newow_period_native.py --help
+```
+
+同一用户的各工作区共享 `~/Library/Application Support/GuiyiQuant/research-slots` 下的两个计算名额。
+排队时尚未读取行情或取得 Plus 共享锁。普通研究使用一个名额，固定双进程或双线程任务同时取两个。
+启动器设置 nice 19 和单线程计算库环境，代管支持 `--workers` 的脚本。不要传内部解释器切换参数。
+入口文件排队期间变更会停止，重新确认研究版本后再启动。进程退出由系统释放名额，勿删除占用中的锁文件。
+
+开发环境也可以直接运行研究。每份工作区新建或重建 API 虚拟环境后，在该工作区执行一次安装并核对状态。
+
+```sh
+services/quant-api/.venv/bin/python scripts/research_env.py install
+services/quant-api/.venv/bin/python scripts/research_env.py status
+```
+
+安装器仅写本工作区 API 开发虚拟环境的 `guiyi_offline_research.pth`。用同一命令的 `remove` 可卸载。
+旧版显示 `upgrade-required` 时再次执行 `install`。安装器只升级内容完全匹配的旧检查。
+显示 `installed` 后，该解释器直接启动本工作区或可识别冻结副本 `scripts/research` 中的离线 Python 文件或用 `-m` 启动对应模块，
+会在研究代码执行前自动排队。普通库导入、测试、实时观察、Paper 观察和预览服务保持原有入口。
+切换到没有启动器的分支前先卸载检查，否则离线研究启动会失败。安装不修改系统 Python、用户配置或已发布环境。
+
+**冻结副本**与开发工作区共用上述两个名额。在开发工作区运行以下命令，将路径换成本人持有的可信副本真实绝对路径。
+
+```sh
+services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /private/tmp/my-study scripts/research/newow_period_native.py --help
+```
+
+副本需保留 `scripts/research`、`services/quant-api/app/backtest_center` 与 `packages/quant-core/guiyi_quant`，
+后两个包需包含原有的 `__init__.py`。启动器不要求副本自带限流代码。排队前后复核根目录身份和入口摘要，
+以副本为工作目录，按副本路径导入研究、API 和计算包。相对参数从副本根目录解析，外部输入建议传绝对路径。
+只有调度从开发工作区加载，不向副本复制文件。冻结内容和输入的完整性继续由各实验校验。
+批量派发时每个计算进程单独调用上述入口。不要把整批研究包装成一个名额再自行并行，也不要直接派发 `--native`。
+
+独立解释器从本仓启动研究模块，或离线脚本首次导入本仓研究包、回测中心时，也会检查名额。
+这些入口共用 `app/offline_research.py`，只有开发虚拟环境的启动检查能在脚本第一行之前覆盖独立文件。
+同进程切换解释器会验证继承的锁文件描述符，不重复占位。同步校验子进程核实父进程 PID 和持锁记录后，
+沿用原名额，每级只允许一个同步子任务，最多三级。父进程退出后独立存活的子进程不再受根名额约束。
+已启动的进程不会被重新排队。绕开这些入口直接使用外部解释器、禁用 site 初始化或以内联代码计算，没有自动限流保障。
+这里不改变正式服务、Web 任务队列、策略参数或计算身份。实时行情受压时先核对 Feed、Live 心跳、消费游标及逐分钟确认时间，
+优先降低离线研究的资源占用。恢复缓存只用于补齐观察历史，不能回放为当时的实时决策。
+
+#### 研究与发布资料
+
+研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。

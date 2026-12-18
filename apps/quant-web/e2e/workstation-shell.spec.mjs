@@ -525,3 +525,30 @@ test('verified SimNow break leaves exceptions and expires when the next session 
   await expect(account).toContainText('读回已过期')
   await expect(strategy).toContainText('状态过期')
 })
+
+test('历史准备按合约展示待补窗口、核验进度及维护凭证', async ({ page }) => {
+  await mockSources(page)
+  const frequencies = ['1m', '5m', '15m', '30m', '60m', '1d', '1w']
+  const ready = Object.fromEntries(frequencies.map(f => [f, {status: 'READY', validated_at: '2026-12-17T14:35:30Z'}]))
+  const common = { trading_day: '2026-12-18', through: '2026-12-17' }
+  await page.route('**/api/runtime/contract-preparation', route => route.fulfill({json: {
+    readonly: true, as_of: '2026-12-17T14:35:30Z', operational_count: 2, waiting: [],
+    current: {trading_day: '2026-12-18', confirmed: 2, changed: 1, ready: 1, blocked: 1, pending: 0},
+    rows: [
+      {...common, product: 'a', previous: 'A2703', contract: 'A2703', units: ready},
+      {...common, product: 'zn', previous: 'ZN2701', contract: 'ZN2702', units: {
+        ...ready, '1m': {status: 'READBACK_REQUIRED', missing_bars: 42765, missing_months: ['2026-08'], stage: 'APPLY'},
+      }},
+    ],
+  }}))
+  await page.goto('/system#maintenance')
+  const panel = page.locator('section.prep')
+  await expect(panel).toContainText('ZN2701')
+  await expect(panel).not.toContainText('A2703')
+  await panel.getByRole('button', {name:'查看 ZN2702 准备详情'}).click()
+  await expect(panel).toContainText('2026-08')
+  await expect(panel).toContainText('6 / 7')
+  await expect(panel.getByRole('link', {name:'查询维护回执'})).toHaveAttribute('href', /contract=ZN2702/)
+  await panel.getByRole('button', {name:/查看全部/}).click()
+  await expect(panel).toContainText('A2703')
+})

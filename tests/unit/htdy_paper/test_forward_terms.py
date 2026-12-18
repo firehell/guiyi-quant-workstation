@@ -393,3 +393,57 @@ def test_czce_prefer_direct_same_day(czce):
     czce.mode = "ok"
     assert czce.refresh() == "READY" and czce.check() == "LIMIT_DIRECT"
     assert len(czce.calls) == 2
+
+
+def test_dated_fee_review_preserves_cash_and_reprices_only_real_fills(site):
+    from guiyi_quant.htdy_paper.local import _wire
+    from guiyi_quant.htdy_paper import ExecutionMinute
+
+    assert site.refresh() == "READY"
+    terms = site.load()
+    contract = terms.contract
+    bar = ExecutionMinute(
+        contract,
+        DAY,
+        NOW,
+        NOW,
+        D("5500"),
+        D("5400"),
+        D("5600"),
+        D(10),
+        terms.limit_down,
+        terms.limit_up,
+        terms.tick,
+        1,
+        terms.multiplier,
+        True,
+        "test",
+        terms.source_id,
+    )
+    fill = dict(
+        contract=contract,
+        price=D("5500"),
+        effect="open",
+        signed_quantity=-3,
+        fee=D("9"),
+    )
+    entries = [
+        (
+            "execute",
+            dict(operation="execute", facts=dict(bar=_wire(bar)), effect=_wire(fill)),
+        )
+    ]
+
+    def review():
+        return m.fee_review(site.root, DAY, {"ta": contract}, entries, site.clock[0])[
+            contract
+        ]
+
+    assert review()["difference"] is None
+    site.params["open_commission"] = 4
+    site.clock[0] = NOW.replace(hour=16)
+    assert site.refresh() == "READY"
+    assert review() == dict(
+        fills=1, posted="9", dated="12", difference="3", status="FEE_DIFFERENCE"
+    )
+    assert site.load() == terms and fill["fee"] == 9

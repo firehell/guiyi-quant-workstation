@@ -23,3 +23,16 @@ def runtime_health(session: Session = Depends(get_db)) -> dict:
 
 
 router.include_router(strategy_center_router)
+
+
+@router.get("/api/runtime/contract-preparation", tags=["runtime"])
+def contract_preparation(session: Session = Depends(get_db)) -> dict:
+    """Only the current bounded Live snapshot; no planner, provider or ledger scans."""
+    health = build_runtime_health(session, preparation_details=True)
+    live = health["components"]["live_market"]
+    preparation = live.get("contract_preparation") or {}
+    return {"readonly": True, "as_of": live.get("last_heartbeat_at"),
+            "operational_count": live.get("operational_count", 0), "current": preparation.get("current"),
+            "rows": preparation.get("rows", []), "waiting": preparation.get("authority_waiting", []),
+            "waiting_truncated": preparation.get("authority_waiting_truncated", False),
+            "error": live.get("error_type") or preparation.get("error")}

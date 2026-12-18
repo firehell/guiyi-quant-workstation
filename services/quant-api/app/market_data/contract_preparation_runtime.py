@@ -1,6 +1,7 @@
 """Normal Market-process historical preparation; no Reference/provider coupling."""
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
@@ -141,18 +142,21 @@ def build_contract_preparation_requester(*, state_path=None):
     return request
 
 
-def discover_demands(*, now, products, resolver, scopes, dominant, contract_fact, completed_day):
-    """Current/near Session plus its closed observation owner; no guessed rank."""
+def discover_demands(*, now, products, resolver, scopes, dominant, contract_fact, completed_day,
+                     confirmed=None):
+    """Use the next actual Session only after the previous owner is complete."""
     demands = []
     for product in products:
         if product not in scopes:
             continue
         days = set()
         closed_now = False
+        opening = None
         for instant in (now, now + timedelta(minutes=30)):
             phase = resolver.resolve(product, instant)
             if instant == now:
                 closed_now = phase.phase is MarketPhase.CLOSED
+                opening = getattr(phase, "next_session_start", None)
             if phase.phase is MarketPhase.UNKNOWN:
                 raise ValueError("CONTRACT_PREPARATION_AUTHORITY_UNAVAILABLE")
             if phase.phase in {MarketPhase.TRADING, MarketPhase.BREAK}:
@@ -173,7 +177,15 @@ def discover_demands(*, now, products, resolver, scopes, dominant, contract_fact
                     raise ValueError("CONTRACT_PREPARATION_AUTHORITY_UNAVAILABLE")
                 if cutoff < owner:
                     days.add(owner)
-                # cutoff == owner is a completed close, not a next-day demand.
+                elif not days and confirmed is not None and opening and opening > now:
+                    # Resolve the opening itself: an evening or Friday night may
+                    # belong to another civil date. Never advance metadata here.
+                    next_phase = resolver.resolve(product, opening)
+                    day = next_phase.trading_day
+                    if (next_phase.phase is not MarketPhase.TRADING or day is None
+                            or day <= cutoff or not confirmed(product, day)):
+                        raise PreparationError("CONTRACT_PREPARATION_NEXT_DAY_PENDING")
+                    days.add(day)
         for day in sorted(days):
             if cutoff is None:
                 cutoff = completed_day(product)
@@ -224,6 +236,7 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
         return MarketDataService(MarketCatalog(session, root), CanonicalMonthlyStore(root))
 
     def admitted(session, now, selected_products):
+        from app.market_data.day_preparation import catalog_day_ready
         catalog = MarketCatalog(session, root)
         coverage = build_database_coverage_source(session)
         data = read_service(session)
@@ -233,19 +246,29 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
             dominant=lambda product, day: data.dominant_segment_for_day(product, day).contract,
             contract_fact=catalog.contract_fact,
             completed_day=lambda product: coverage.latest_complete_day_with_refresh_at((product,), now=now)[0],
+            confirmed=lambda product, day: catalog_day_ready(session, (product,), day),
         )
 
     waiting_authority = {}
 
     def discover(now):
         demands, waiting = [], {}
+        previous = {}
         for product in products:
             # Normal discovery isolates independent operational products. A
             # missing published rank1/Session/contract fact grants no attempt and
             # cannot prevent another product's proved identity from preparing.
             try:
                 with session_factory() as session:
-                    demands.extend(admitted(session, now, (product,)))
+                    selected = admitted(session, now, (product,))
+                    demands.extend(selected)
+                    for item in selected:
+                        try:
+                            previous[item.key] = read_service(session).dominant_segment_for_day(
+                                product, item.through).contract
+                        except Exception:
+                            # Comparison is optional; never use it as the new rank.
+                            previous[item.key] = None
             except Exception as error:
                 code = _safe_code(error)
                 waiting[product] = {"product": product, "status": "WAITING_AUTHORITY",
@@ -253,7 +276,9 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
                                     else "CONTRACT_PREPARATION_AUTHORITY_UNAVAILABLE"}
         waiting_authority.clear()
         waiting_authority.update(waiting)
-        return tuple(demands)
+        preparation.current = tuple((item, previous[item.key]) for item in demands)
+        # Reserve the short preparation window for changed contracts first.
+        return tuple(sorted(demands, key=lambda item: previous[item.key] == item.contract))
 
     def native_request(demand, frequency, *, apply=False, plan_sha256=None):
         return ContractWarmupRequest(demand.product, demand.contract, demand.through,
@@ -266,7 +291,10 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
             if (frozen.listed_date != demand.listed_date or frozen.expired_date != demand.expired_date
                     or frozen.requested_through != demand.through):
                 raise ValueError("CONTRACT_PREPARATION_IDENTITY_DRIFT")
-            return PreparationPlan(frozen.plan_sha256, frozen.provider_request_count, frozen.expected_bar_count)
+            targets = [t for t in frozen.target_windows if t["dataset"][3] == frequency]
+            return PreparationPlan(frozen.plan_sha256, frozen.provider_request_count, frozen.expected_bar_count,
+                                   tuple(sorted({f"{t['year']:04}-{t['month']:02}" for t in targets})),
+                                   sum(t["missing_bar_count"] for t in targets))
 
     def apply(demand, frequency, frozen, reserve, check):
         with session_factory() as session:
@@ -308,7 +336,8 @@ def build_contract_preparation(session_factory, *, canonical_root, products, sta
 
     preparation = ContractPreparation(state_path=path, binding_id=binding_id,
                                       discover=discover, plan=plan, apply=apply, readback=readback,
-                                      retained_products=retired)
+                                      retained_products=retired, event_clock=lambda: datetime.now(UTC))
+    preparation.current = ()
     preparation.authority_waiting = lambda: tuple(dict(waiting_authority[product]) for product in sorted(waiting_authority))
     return preparation
 
@@ -366,9 +395,14 @@ class ContractPreparationWorker:
 
     def _cache_state(self, state):
         """Background-only in-memory summary; durable publication calls this per unit."""
+        from app.market_data.preparation_status import current_rows
         counts, active = {}, []
         retained_products = getattr(self.preparation, "retained_products", frozenset())
-        for request in state["requests"].values():
+        current = getattr(self.preparation, "current", None)
+        rows = current_rows(current, state) if current is not None else None
+        requests = (state["requests"].values() if rows is None else
+                    ({"identity": row, "units": row["units"]} for row in rows))
+        for request in requests:
             identity = request.get("identity", {})
             if identity.get("product") in retained_products:
                 continue
@@ -393,6 +427,7 @@ class ContractPreparationWorker:
         if authority_waiting:
             counts["WAITING_AUTHORITY"] = len(authority_waiting)
         self._summary = {"error": self.error, "counts": counts, "active": active[:16],
+                         **({"rows": rows} if rows is not None else {}),
                          "active_truncated": len(active) > 16, "budgets": budgets,
                          "authority_waiting": [dict(item) for item in authority_waiting[:16]],
                          "authority_waiting_truncated": len(authority_waiting) > 16}
@@ -402,6 +437,7 @@ class ContractPreparationWorker:
         # Catalog, archive, provider or cross-process lock access is permitted.
         summary = self._summary
         return {"running": self._thread is not None and self._thread.is_alive(),
+                **({"rows": deepcopy(summary["rows"])} if "rows" in summary else {}),
                 "error": summary["error"], "counts": dict(summary["counts"]),
                 "active": [dict(item) for item in summary["active"]],
                 "active_truncated": summary["active_truncated"],

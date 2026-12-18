@@ -9,6 +9,7 @@ from app.runtime_handover import runtime_directory
 from guiyi_quant.htdy_paper import CAPITAL, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
+from guiyi_quant.htdy_paper.session import ROLL_EVIDENCE
 
 from .htdy_forward_store import GROUPS, books, identity, minute_account, open_db, stamp, summary
 
@@ -129,10 +130,25 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
         if fills:
             last = fills[-1]
             event = entries[last["sequence"] - 1][1]
-            require(db.execute(
-                "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=?",
-                (event["effect"]["source"], last["trading_day"], product(last["contract"]), last["fill_at"]),
-            ).fetchone(), "FORWARD_SOURCE_PENDING")
+            if event["effect"].get("role") == "ROLL_CLOSE":
+                # The exact old-contract minute lives in the replayed command, not
+                # in the symbol-indexed stream of the new main contract.
+                minute = _restore(event["facts"]["bar"])
+                row = db.execute("SELECT scope FROM days WHERE day=?", (last["trading_day"],)).fetchone()
+                require(row, "FORWARD_SOURCE_PENDING")
+                scope = json.loads(row["scope"])
+                p = product(last["contract"])
+                require(last["effect"] == "close" and minute.contract == last["contract"]
+                        and ROLL_EVIDENCE.fullmatch(minute.source_id)
+                        and minute.source_id == event["effect"]["source"]
+                        and event["effect"]["successor"] == scope["contracts"][p]
+                        and stamp(minute.bar_end) == last["fill_at"] in scope["sessions"][p],
+                        "FORWARD_SOURCE_PENDING")
+            else:
+                require(db.execute(
+                    "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=?",
+                    (event["effect"]["source"], last["trading_day"], product(last["contract"]), last["fill_at"]),
+                ).fetchone(), "FORWARD_SOURCE_PENDING")
         extra = {"example": _intraday_example(db, entries, fills)} if include_example else {}
         with journal(book.path, readonly=True) as ledger:
             require(ledger.execute("SELECT event_count FROM paper_binding").fetchall() == [(len(entries),)],

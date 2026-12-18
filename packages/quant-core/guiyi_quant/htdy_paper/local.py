@@ -45,7 +45,8 @@ def _restore(value):
 
 
 def _reduce(state, operation, facts):
-    require(operation in ("plan", "execute", "mark", "defer"), "PAPER_OPERATION_UNKNOWN")
+    require(operation in ("plan", "execute", "mark", "defer", "roll_close", "expire"),
+            "PAPER_OPERATION_UNKNOWN")
     with localcontext() as ctx:
         ctx.prec = 38
         updated, effect = getattr(state, operation)(**facts)

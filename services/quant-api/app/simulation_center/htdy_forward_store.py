@@ -124,8 +124,16 @@ def minute_account(db, state, day):
     """Revalue only an in-memory copy. Each position needs its own physical mark."""
     if not state.positions or not day:
         return None
+    daily = db.execute("SELECT scope FROM days WHERE day=?", (str(day),)).fetchone()
+    if daily is None:
+        return None
+    mapping = json.loads(daily["scope"])["contracts"]
     positions, endpoints = [], {}
     for lot in state.positions:
+        # bars is indexed by symbol and contains only that day's rank-1 contract.
+        # An old lot awaiting a roll must not be marked with its successor price.
+        if mapping.get(product(lot.contract)) != lot.contract:
+            return None
         row = db.execute(
             "SELECT endpoint, price FROM bars WHERE day=? AND symbol=? AND period='1m' "
             "ORDER BY endpoint DESC LIMIT 1",

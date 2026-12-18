@@ -9,7 +9,7 @@ import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
-import { componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { displayCoverage, componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
 import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
@@ -43,7 +43,7 @@ const services = computed(() => serviceProgress(health.value))
 const coverage = computed(() => coverageProgress(health.value))
 const marketRows = computed(() => {
   const priority: Record<string, number> = { lagging: 0, pending: 1, unverified: 2, ok: 3, not_due: 4 }
-  return Object.entries(live.value?.coverage ?? {}).sort(([a, left], [b, right]) =>
+  return Object.entries(displayCoverage(live.value)).sort(([a, left], [b, right]) =>
     (priority[left.state] ?? 5) - (priority[right.state] ?? 5) || a.localeCompare(b))
     .map(([product, fact]) => {
       const minutes = completedMinuteStrip(fact)
