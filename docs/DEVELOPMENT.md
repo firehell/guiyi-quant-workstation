@@ -189,7 +189,7 @@ JM优先，其余按清单顺序。每品种600秒只读构建，进度在 `.run
 从仓库根目录运行，保留原脚本的品种、日期和实验参数。可用多周期研究的帮助入口检查解释器交接。
 
 ```sh
-services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/lxj_period_native.py --help
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/newow_period_native.py --help
 ```
 
 同一用户的各工作区共享 `~/Library/Application Support/GuiyiQuant/research-slots` 下的两个计算名额。
@@ -213,7 +213,7 @@ services/quant-api/.venv/bin/python scripts/research_env.py status
 **冻结副本**与开发工作区共用上述两个名额。在开发工作区运行以下命令，将路径换成本人持有的可信副本真实绝对路径。
 
 ```sh
-services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /private/tmp/my-study scripts/research/lxj_period_native.py --help
+services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /private/tmp/my-study scripts/research/newow_period_native.py --help
 ```
 
 副本需保留 `scripts/research`、`services/quant-api/app/backtest_center` 与 `packages/quant-core/guiyi_quant`，
@@ -232,4 +232,4 @@ services/quant-api/.venv/bin/python scripts/run_research.py --frozen-root /priva
 
 #### 研究与发布资料
 
-研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)和[雷行健持仓研究](research/lxj-position-management.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。
+研究优先跟踪[火天大有共享资金](research/htdy-shared-study.md)和[苏冰 V5](https://github.com/firehell/guiyi-quant-workstation/blob/82236ab79d76da1ad5cb259ec6b90215b994cd2b/docs/research/subing-v5-revision.md)。[牛哇止损研究](research/newow-loss-atr.md)保留独立的验证口径。发布树须使用锁定计算包，核对每个现役组件的源码、消费锁和实际部署身份。共享计算包改变时，按[部署合同](../deploy/README.md)核对行情依赖和交接窗口。

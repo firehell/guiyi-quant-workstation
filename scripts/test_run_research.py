@@ -35,7 +35,7 @@ def test_script_boundary(tmp_path, monkeypatch):
 @pytest.mark.parametrize("flag", ["--native", "--native-colors"])
 def test_internal_entry_cannot_bypass_profile(flag):
     with pytest.raises(ValueError, match="INTERNAL"):
-        launcher.command("scripts/research/lxj_native.py", [flag])
+        launcher.command("scripts/research/newow_period_native.py", [flag])
 
 
 def test_recheck_script_after_wait(monkeypatch, tmp_path, capsys):
