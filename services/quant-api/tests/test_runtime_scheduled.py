@@ -154,6 +154,13 @@ def test_archive_handoff_preserves_completed_history_and_consumed_late_claim(tmp
     candidate = SimpleNamespace(root=str(new))
     backend = ScheduledBackend()
     backend.preserve_after_market(previous, candidate, check_only=True)
+    with pytest.raises(ScheduledUpdateError, match="ALREADY_ATTEMPTED"):
+        backend.preserve_after_market(previous, candidate, check_only=True, unpublished_day="2026-09-30")
+    with monkeypatch.context() as patch:
+        patch.setattr("app.market_data.late_provider_recovery._read", lambda _: {
+            "runs": {"2026-09-29": {"state": "claimed", "stage": "apply", "archive_mode": "rqdata_minute"}}})
+        with pytest.raises(ScheduledUpdateError, match="COMMIT_READBACK_REQUIRED"):
+            backend.preserve_after_market(previous, candidate, check_only=True, unpublished_day="2026-10-01")
     assert not (new / ".run" / NAME).exists() and not (new / ".run" / late.name).exists()
     backend.preserve_after_market(previous, candidate)
     backend.preserve_after_market(previous, candidate)

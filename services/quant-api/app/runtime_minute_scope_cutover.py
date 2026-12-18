@@ -383,7 +383,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             # Check under the maintenance guards, before recording a drain or
             # parking any service. Stage verifies again before copying history.
             ScheduledBackend().preserve_after_market(
-                old.services["after-market"], registry(plan["new"]).services["after-market"], check_only=True)
+                old.services["after-market"], registry(plan["new"]).services["after-market"],
+                check_only=True, unpublished_day=plan["day"])
         drains_path = attempt / "scope-drains.json"
         exits_path = attempt / "scope-exits.json"
         drains, exits = _read(drains_path) or {}, _read(exits_path) or {}
@@ -445,7 +446,8 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
 
             old = self.bindings().services["after-market"]
             new = registry(plan["new"]).services["after-market"]
-            ScheduledBackend().preserve_after_market(old, new)
+            ScheduledBackend().preserve_after_market(
+                old, new, unpublished_day=plan["day"] if self.before_archive else None)
 
     def verify_staged(self, plan, settings):
         self._check_retained(plan, settings)

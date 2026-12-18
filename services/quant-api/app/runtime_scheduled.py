@@ -141,7 +141,7 @@ class ScheduledBackend:
             stack.callback(lease.release)
             yield
 
-    def preserve_after_market(self, previous, candidate, *, check_only=False):
+    def preserve_after_market(self, previous, candidate, *, check_only=False, unpublished_day=None):
         from datetime import UTC, datetime
         from app.market_data.after_market_history import NAME, publish_history, read_history, select_terminal_history
         from app.market_data.late_provider_recovery import _read as read_late_state, _write as write_late_state
@@ -160,6 +160,14 @@ class ScheduledBackend:
         retained = read_history(new / NAME, products=products, now=now)
         late_name = "late-provider-recovery-status.json"
         late = read_late_state(old / late_name)
+        if unpublished_day is not None:
+            from app.market_data.late_provider_recovery import _unresolved_archive_commit
+
+            if _unresolved_archive_commit(late):
+                raise ScheduledUpdateError("SCHEDULED_ARCHIVE_COMMIT_READBACK_REQUIRED")
+            if (history and history["status"]["last_run"]["trading_day"] >= unpublished_day
+                    or any(day >= unpublished_day for day in late["runs"])):
+                raise ScheduledUpdateError("SCHEDULED_ARCHIVE_ALREADY_ATTEMPTED")
         if (
             retained is not None and (history is None or any(
                 retained.get(key) != value for key, value in history.items() if key != "retained_at"
