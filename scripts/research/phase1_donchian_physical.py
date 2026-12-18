@@ -83,8 +83,9 @@ def verify_physical(run, payload, bundle, multiplier):
         )
         for item in snapshot["inputs"]
     }
-    slip = snapshot["stress"] + 1
-    scale = (D(1), D("1.5"), D(2))[snapshot["stress"]]
+    stress = snapshot["stress"]
+    check(type(stress) is int and 0 <= stress <= 3, "stress identity")
+    slip, scale = ((1, D(1)), (2, D("1.5")), (3, D(2)), (2, D(1)))[stress]
     orders = {
         o["native_order_id"]: (a, o)
         for a in report["attempts"]
