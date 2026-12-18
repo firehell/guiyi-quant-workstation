@@ -24,10 +24,11 @@ def test_script_boundary(tmp_path, monkeypatch):
     (root / "outside.py").touch()
     (base / "alias.py").symlink_to(root / "outside.py")
     (base / "htdy_forward.py").touch()
+    (base / "subing_model_facts.py").touch()
     (base / "case.py").touch()
     os.link(root / "outside.py", base / "linked.py")
     for name in ("scripts/research/CASE.py", "scripts/research/linked.py", "outside.py", "scripts/research/alias.py", "scripts/research/htdy_forward.py",
-                 "scripts/research/../../outside.py", "scripts/research/absent.py"):
+                 "scripts/research/subing_model_facts.py", "scripts/research/../../outside.py", "scripts/research/absent.py"):
         with pytest.raises(ValueError):
             launcher.command(name, [])
 

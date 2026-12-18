@@ -28,7 +28,7 @@ from app.private_settings import read_private_settings_content, runtime_dependen
 from app.subing_model.factors import Factors
 from app.subing_model.pipeline import SH, bar
 from app.subing_model.store import ModelStore, runs
-from app.subing_model.worker import atomic, facts_for, settings_and_redis
+from app.subing_model.worker import atomic, facts_for
 from app.subing_portfolio_paths import DB_PATH, FACTS_REGISTRY, STATE_ROOT
 from app.subing_portfolio_restart import require_new_day, validate_predecessor
 from app.subing_portfolio_supervision import trading_day, refresh_facts
@@ -348,17 +348,41 @@ def startup_wait_status(code):
     return None
 
 
-def completed_stream(settings, redis, database):
-    from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_bar_writer_namespace
+def formal_settings():
+    """The facts collector and formal minute stream must share a catalog and lake."""
+    from sqlalchemy.exc import ArgumentError
 
-    raw_settings = read_private_settings_content(STATE_ROOT.parent / "project.env")
-    if runtime_dependency_settings(raw_settings) != settings:
+    try:
+        raw = read_private_settings_content(STATE_ROOT.parent / "market-minute.env")
+        settings = runtime_dependency_settings(raw)
+        facts = runtime_dependency_settings(read_private_settings_content(STATE_ROOT.parent / "project.env"))
+        markers = [line for line in raw.splitlines() if line.lstrip().startswith(b"# guiyi-market-source:")]
+        if (markers != [b"# guiyi-market-source: rqdata_minute"]
+                or not settings["REDIS_URL"]
+                or make_url(normalize_database_url(settings["DATABASE_URL"]))
+                != make_url(normalize_database_url(facts["DATABASE_URL"]))
+                or Path(settings["GUIYI_CANONICAL_DATA_ROOT"]) != Path(facts["GUIYI_CANONICAL_DATA_ROOT"])):
+            raise ValueError
+        return settings
+    except (ArgumentError, KeyError, ValueError, OSError):
+        raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN") from None
+
+
+def settings_and_redis():
+    from redis import Redis
+
+    settings = formal_settings()
+    return settings, Redis.from_url(settings["REDIS_URL"], socket_timeout=5, socket_connect_timeout=5)
+
+
+def completed_stream(settings, redis, database):
+    from app.market_data.market_foundation_scope import FormalMarketReadRedis, require_formal_minute_binding
+
+    if settings != formal_settings() or make_url(database) != make_url(normalize_database_url(settings["DATABASE_URL"])):
         raise ValueError("PORTFOLIO_FORMAL_MARKET_SETTINGS_UNPROVEN")
-    if b"# guiyi-market-source: rqdata_minute" in raw_settings.splitlines():
-        redis = FormalMarketReadRedis(redis, make_url(database), Path(settings["GUIYI_CANONICAL_DATA_ROOT"]))
-    else:
-        require_bar_writer_namespace(redis)
-    return ObservationStream(redis, kind="completed")
+    root = Path(settings["GUIYI_CANONICAL_DATA_ROOT"])
+    require_formal_minute_binding(redis, make_url(database), root)
+    return ObservationStream(FormalMarketReadRedis(redis, make_url(database), root), kind="completed")
 
 
 def require_missing_prefix(settings, sql, stream, predecessor, now):
@@ -372,6 +396,17 @@ def require_missing_prefix(settings, sql, stream, predecessor, now):
     except ObservationGap:
         return
     raise ValueError("PORTFOLIO_RESTART_ORIGINAL_PREFIX_AVAILABLE")
+
+
+def retire_binding(old, proof_path, proof):
+    """Retire only the pointer. The sealed journal remains recoverable from the DB."""
+    from app.subing_model_service import fsync_directory
+
+    if (read_registration(ACTIVE_PORTFOLIO) != old or read_registration(proof_path) != proof
+            or old != {"run_id": proof["run_id"]}):
+        raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
+    ACTIVE_PORTFOLIO.unlink()
+    fsync_directory(ACTIVE_PORTFOLIO.parent)
 
 
 def main():
@@ -426,7 +461,8 @@ def main():
             if recovered:
                 active = recover_registration(store)
             journal = None
-            if active:
+            # Resolve a sealed predecessor before activating only its successor.
+            if active and not args.restart_from_proof:
                 run_id = active["run_id"]
                 journal = PortfolioJournal.restore(store, run_id, active=True)
             stream = completed_stream(settings, redis, database)
@@ -448,6 +484,8 @@ def main():
                     active, recovered = head, True
                 elif active == old:
                     require_missing_prefix(settings, sql, stream, predecessor, datetime.now(UTC))
+                    if not recovered:
+                        retire_binding(old, args.restart_from_proof, proof)
                     active = None
                 else:
                     raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
@@ -513,7 +551,11 @@ def main():
                 initial_observations = (observations, cursor, primed_through)
                 if predecessor:
                     require_missing_prefix(settings, sql, stream, predecessor, datetime.now(UTC))
-                    if validate_predecessor(store, proof, predecessor["run_id"]) != predecessor:
+                    old = {"run_id": predecessor["run_id"]}
+                    if (recover_registration(store) != old
+                            or read_registration(ACTIVE_PORTFOLIO) is not None
+                            or read_registration(args.restart_from_proof) != proof
+                            or validate_predecessor(store, proof, predecessor["run_id"]) != predecessor):
                         raise ValueError("PORTFOLIO_RESTART_PROOF_STALE")
                 now = datetime.now(UTC)
                 actual_day, _ = trading_day(settings, sql, now)

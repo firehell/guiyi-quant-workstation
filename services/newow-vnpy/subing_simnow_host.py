@@ -695,12 +695,52 @@ def execution_code():
     return _digest(code)
 
 
+def close_interruption(pilot, target, market, acknowledgement, projection, factory, stop):
+    """One fresh same-day pair. No settlement, trading loop or order submission."""
+    held = pilot.recovery
+    if (not acknowledgement or held.get("hold") != acknowledgement
+            or held.get("phase") != "MANUAL_REQUIRED"
+            or (held.get("failure") or {}).get("reason") != "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"
+            or not pilot.latest or market.contract != pilot.identity["contract"]
+            or str(market.day) != pilot.latest["technical"]["trading_day"]
+            or pilot.halt or pilot.claim or pilot.deferred or pilot.known_fills or pilot.position_quantity
+            or pilot.opening_order or pilot.position_owner or pilot.position_side or pilot.htdy_side
+            or pilot.htdy_exit_signal or pilot.htdy_signal or pilot.htdy_target or pilot.pending_signal
+            or (pilot.model and pilot.model.pending) or stop.is_set()):
+        raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
+    now = datetime.now(UTC)
+    if (now.astimezone(SHANGHAI).date() != market.day
+            or not datetime.fromisoformat(market.context["day_end"]) <= now
+            < datetime.fromisoformat(market.context["next_open"])):
+        raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
+    market.verify_session()
+    generation = max(held["generation"], pilot.ledger.db.execute(
+        "SELECT max(json_extract(payload, '$.generation')) FROM cabinet_samples"
+    ).fetchone()[0]) + 1
+    engine, cabinet = factory(generation)
+    try:
+        cabinet.login()
+        first, second = cabinet.stable_sample()
+        cabinet.gateway.check_fence(cabinet.sample_fence)
+        pilot.ledger.publish(first, second)
+        projection.flush("MANUAL_REQUIRED")
+        market.verify_session()
+        cabinet.gateway.check_fence(cabinet.sample_fence)
+        if stop.is_set() or datetime.now(UTC) >= datetime.fromisoformat(market.context["next_open"]):
+            raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
+        pilot.seal_delayed_session(acknowledgement, target, market, datetime.now(UTC))
+        projection.flush("WAITING_SESSION")
+    finally:
+        engine.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--market-check", action="store_true")
     modes.add_argument("--verify-reset", action="store_true")
     modes.add_argument("--run", action="store_true")
+    modes.add_argument("--seal-delayed-from", help="exact held execution digest for one flat close")
     parser.add_argument("--day", type=date.fromisoformat, required=True)
     parser.add_argument("--expected-balance", type=Decimal)
     parser.add_argument("--account-config", type=Path)
@@ -727,6 +767,10 @@ def main():
         help="read-only pre-open watch, then start only with complete input",
     )
     args = parser.parse_args()
+    if args.seal_delayed_from is not None and (
+        not args.seal_delayed_from or not args.acknowledge_hold or args.capture_facts or args.wait_market_until
+    ):
+        parser.error("a delayed close requires an explicit incident and no live options")
     if (args.adopt_empty_run_from or args.resume_flat_run_from) and not args.run:
         parser.error("ledger continuation requires --run")
     if not args.market_check and (
@@ -781,15 +825,17 @@ def main():
         signal.signal(signal.SIGINT, lambda *_: stop.set())
         signal.signal(signal.SIGTERM, lambda *_: stop.set())
         previous_book = args.workdir / "subing-simnow.sqlite3"
-        if args.run and (previous_book.exists() or previous_book.is_symlink()):
+        if (args.run or args.seal_delayed_from) and (previous_book.exists() or previous_book.is_symlink()):
             raise PilotError("SIMNOW_SHARED_PREVIOUS_PILOT_LEDGER_PRESENT")
+        if args.seal_delayed_from and not (args.workdir / "jm-shared-simnow.sqlite3").is_file():
+            raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
         identity = dict(
             version=VERSION,
             run_id=f"{VERSION}:{EFFECTIVE_DAY}",
             day=str(EFFECTIVE_DAY),
             account_key=_digest(config.account_id),
             contract=market.contract,
-            code=execution_code() if args.run else _digest({}),
+            code=execution_code() if args.run or args.seal_delayed_from else _digest({}),
             balance=format(args.expected_balance.normalize(), "f"),
             execution_profile=EXECUTION_PROFILE,
         )
@@ -804,11 +850,11 @@ def main():
             pilot = (
                 Pilot(
                     ledger,
-                    identity,
+                    dict(identity, code=args.seal_delayed_from) if args.seal_delayed_from else identity,
                     adopt_empty_from=args.adopt_empty_run_from,
                     resume_flat_from=args.resume_flat_run_from,
                 )
-                if args.run
+                if args.run or args.seal_delayed_from
                 else None
             )
             with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance,
@@ -823,6 +869,9 @@ def main():
                     cabinet.generation = generation
                     return engine, cabinet
 
+                if args.seal_delayed_from:
+                    close_interruption(pilot, identity, market, args.acknowledge_hold, projection, factory, stop)
+                    return
                 if pilot is None:
                     engine, cabinet = factory(1)
                     try:

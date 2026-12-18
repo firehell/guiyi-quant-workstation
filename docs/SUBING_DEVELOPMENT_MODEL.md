@@ -39,6 +39,8 @@ run identity、政策、原输入、当时执行事实、真实知识时间、�
 先核对现役及保留的原始流和归档，再从旧源码执行 `scripts/ops/macos/prove-subing-paper-restart.py`，显式绑定缺失交易日。
 新 worker 在写入前重新核对旧账本序号、尾哈希和投影，证明缺失交易日紧接旧账本，并用正式完成流检查缺口。
 仅在后续交易日的 15 品种预检通过后建立新 run。`--restart-from-proof` 经 `install-subing-paper.py --restart-proof` 传给 worker。
+验证证明、数据库唯一链头及正式流缺口后，先移除匹配的旧活动指针，等待期间按未建账展示。中断后由同一证明重新核验，提交后丢失指针时只恢复已存在的后继。建账前再次核对证明、前序、链头和登记。
+完成流只读 `market-minute.env` 绑定的正式分钟库，必须与执行事实采集的 `project.env` 共用数据库和 Canonical 根。实时执行事实采集不占用离线研究名额。
 配置文件留在私有目录并保持 0600。旧 run 保留其账本身份、资金、收益和估值时间，新 run 记录前序身份并使用独立资金起点。
 
 私有运行状态独立于发布树：`~/Library/Application Support/GuiyiQuant/subing-paper`。

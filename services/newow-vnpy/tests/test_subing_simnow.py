@@ -1200,3 +1200,168 @@ def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_
             return
         pilot.resume_flat_day(pilot.flat_day_proof(market, *pair))
         assert not Pilot(ledger, target).needs_flat_day(market)
+
+
+@pytest.mark.parametrize("fault", ["ok", "wrong_hold", "stale", "next_day", "frozen", "gap", "pending",
+                                  "claim", "wrong_reason", "code", "duplicate", "wrong_session", "missing_order",
+                                  "insert_failed"])
+def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault):
+    from types import SimpleNamespace
+    from app.subing_model.account import encode_execution
+    from simnow_continuous import continuation
+    from subing_simnow import Pilot, VERSION, HTDY
+    from tests.unit.subing_one_lot.test_policy import fixture
+
+    executions, tech, schedule, structures = fixture([100, 101, 80], {})
+    last = executions[0]
+    at, day = last.bar.bar_end, last.bar.trading_day
+    end = executions[-1].bar.bar_end
+    key = "a" * 64
+    identity = dict(version=VERSION, run_id="shared", account_key=key, day=str(day), balance="100000",
+                    contract=last.bar.physical_contract, code="b" * 64, execution_profile=EXECUTION_PROFILE)
+    target = dict(identity, code="c" * 64)
+    windows = [[schedule[str(day)]["first_open"], end.isoformat()]]
+    market = SimpleNamespace(day=day, contract=identity["contract"], context=dict(
+        sessions=windows, day_end=end.isoformat(), metadata_hash="e" * 64))
+    def snapshot(offset, generation=2):
+        row = sample(trading_day=str(day), watermark=2, generation=generation,
+                     started_at=(end + timedelta(seconds=offset)).isoformat(),
+                     observed_at=(end + timedelta(seconds=offset+1)).isoformat())
+        row["account"].update(previous_balance="100000", deposits="0", withdrawals="0", currency="CNY")
+        return row
+    path = tmp_path.resolve() / "interrupted.db"
+    with Ledger(path, account_key=key) as ledger:
+        pilot = Pilot(ledger, identity)
+        baseline = snapshot(-300, 1)
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        pilot.observe_offline(dict(execution=encode_execution(last), technical=tech[at],
+                                   structure=structures[at.isoformat()], schedule=schedule[str(day)],
+                                   sessions=windows), at + timedelta(seconds=1))
+        pilot.record("instrument_volume", dict(day=str(day), minimum=1, maximum=10))
+        order = claim(native_id=f"{day}:DCE:1:2:3", contract=market.contract, strategy=HTDY,
+                      bar_end=at.isoformat(), claimed_at=at.isoformat())
+        pilot.record("claim", order)
+        pilot.record("resolution", dict(fill=None, known_at=(at+timedelta(seconds=2)).isoformat()))
+        final_order = dict(id=order["native_id"], contract=market.contract, status="5", filled=0,
+                           system_id="fixture", direction="LONG", offset="OPEN", quantity=1, price=order["price"])
+        old = snapshot(-110, 1)
+        old["orders"] = [final_order]
+        ledger.publish(old)
+        pilot.checkpoint(old)
+        locked = (at+timedelta(seconds=20)).isoformat()
+        pilot.record("connection", dict(hold="incident", generation=1, phase="MANUAL_REQUIRED", changed_at=locked,
+            failure=dict(reason="other" if fault == "wrong_reason" else "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION",
+                         failed_at=locked, generation=1, trading_day=day.strftime("%Y%m%d"))))
+        if fault == "gap":
+            interim = snapshot(-60, 1)
+            interim["orders"] = [final_order]
+            interim["account"]["frozen_fee"] = "1"
+            ledger.publish(interim)
+        pair = [snapshot(i) for i in (5, 9)]
+        for row in pair:
+            if fault == "next_day":
+                row["trading_day"] = str(day+timedelta(days=1))
+            if fault == "frozen":
+                row["account"]["frozen_margin"] = "1"
+            row["orders"] = [final_order]
+        ledger.publish(*pair)
+        if fault == "pending":
+            pilot.pending_signal = {"id": "pending"}
+        if fault == "claim":
+            pilot.claim = order
+        if fault == "code":
+            target["run_id"] = "other"
+        if fault == "wrong_session":
+            market.context["day_end"] = at.isoformat()
+        if fault == "missing_order":
+            pilot.known_orders.add(f"{day}:DCE:1:2:4")
+        now = end + timedelta(seconds=50 if fault == "stale" else 12)
+        if fault == "insert_failed":
+            import sqlite3
+            saved = ledger.db.execute("SELECT payload FROM pilot_checkpoint").fetchone()
+            ledger.db.execute("""CREATE TRIGGER fail_seal BEFORE INSERT ON events
+                              BEGIN SELECT RAISE(ABORT,'blocked'); END""")
+            with pytest.raises(sqlite3.IntegrityError):
+                pilot.seal_delayed_session("incident", target, market, now)
+            assert ledger.db.execute("SELECT payload FROM pilot_checkpoint").fetchone() == saved
+            assert pilot.recovery["hold"] == Pilot(ledger, identity).recovery["hold"] == "incident"
+            return
+        if fault not in ("ok", "duplicate"):
+            with pytest.raises(PilotError):
+                pilot.seal_delayed_session("other" if fault == "wrong_hold" else "incident", target, market, now)
+            assert Pilot(ledger, identity).recovery["hold"] == "incident"
+            return
+        pilot.seal_delayed_session("incident", target, market, now)
+        if fault == "duplicate":
+            with pytest.raises(PilotError):
+                pilot.seal_delayed_session("incident", target, market, now)
+        restored = Pilot(ledger, target)
+        assert restored.latest["technical"]["at"] == at.isoformat()
+        assert restored.recovery["phase"] == "WAITING_SESSION" and restored.query_recheck
+        assert len(restored.known_orders) == 1 and not restored.known_fills
+        assert continuation(path, identity["code"]) == ("100000", [])
+        assert [kind for kind, _ in ledger.events()].count("delayed_close") == 1
+        assert "day_end" not in [kind for kind, _ in ledger.events()]
+        tomorrow = day + timedelta(days=1)
+        fresh = [snapshot(i, 3) for i in (86400, 86410)]
+        for row in fresh:
+            row["trading_day"] = str(tomorrow)
+        ledger.publish(*fresh)
+        next_market = SimpleNamespace(day=tomorrow, contract=market.contract, delayed_through=None,
+                                      context={"previous": str(day), "metadata_hash": "f" * 64})
+        restored.resume_flat_day(restored.flat_day_proof(next_market, *fresh))
+        reopened = Pilot(ledger, target)
+        assert not reopened.query_recheck and reopened.latest is None
+        assert reopened.activation_after == datetime.fromisoformat(fresh[-1]["observed_at"])
+
+
+@pytest.mark.parametrize("fault", ["login", "fence", "projection", "stop", "wrong_hold", "ok"])
+def test_delayed_close_host_is_query_only(monkeypatch, fault):
+    from types import SimpleNamespace as NS
+    from threading import Event
+    import subing_simnow_host as host
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+    monkeypatch.setattr(host, "datetime", Clock)
+    calls, stop = [], Event()
+    def step(key):
+        calls.append(key)
+        if fault == key:
+            raise PilotError(key)
+    def factory(generation):
+        assert generation == 3
+        def pair():
+            if fault == "stop":
+                stop.set()
+            return {}, {}
+        # A settlement, order, or strategy method is deliberately absent.
+        return NS(close=lambda: step("closed")), NS(
+            login=lambda: step("login"), stable_sample=pair, sample_fence=1,
+            gateway=NS(check_fence=lambda fence: step("fence")))
+    held = dict(phase="MANUAL_REQUIRED", hold="incident", generation=1,
+                failure=dict(reason="SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"))
+    pilot = NS(recovery=held, latest={"technical": {"trading_day": str(DAY)}}, identity={"contract": "JM2701"},
+               halt=None, claim=None, deferred={}, known_fills=set(), position_quantity=0, opening_order=None,
+               position_owner=None, position_side=None, htdy_side=None, htdy_exit_signal=None, htdy_signal=None,
+               htdy_target=None, pending_signal=None, model=None, seal_delayed_session=lambda *a: step("seal"),
+               ledger=NS(db=NS(execute=lambda q: NS(fetchone=lambda: (2,))), publish=lambda *a: step("publish")))
+    market = NS(day=DAY, contract="JM2701", verify_session=lambda: step("verify"),
+                context=dict(day_end=(NOW-timedelta(minutes=2)).isoformat(),
+                             next_open=(NOW+timedelta(hours=2)).isoformat()))
+    def run():
+        host.close_interruption(pilot, {}, market, "wrong" if fault=="wrong_hold" else "incident",
+                                NS(flush=lambda phase: step("projection")), factory, stop)
+    if fault == "ok":
+        run()
+        assert calls.count("seal") == 1 and calls.index("projection") < calls.index("seal")
+    else:
+        with pytest.raises(PilotError):
+            run()
+        assert "seal" not in calls
+    if fault == "wrong_hold":
+        assert not calls
+    else:
+        assert calls[-1] == "closed"
