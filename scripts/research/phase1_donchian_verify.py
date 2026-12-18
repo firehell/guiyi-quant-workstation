@@ -101,6 +101,12 @@ def verify(run_file, input_file, bundle, *, trend_actions=None):
             <= datetime.fromisoformat(a["intent_created_at"]),
             "intent callback before signal",
         )
+        if snapshot.get("execution_policy_version") == "donchian_physical_next_minute_v2":
+            for prev, retry in zip(a["orders"], a["orders"][1:]):
+                require(prev["position_effect"] != "OPEN" and
+                        datetime.fromisoformat(prev["candidate_bar_end"]) + timedelta(seconds=2)
+                        <= datetime.fromisoformat(retry["ready_after"])
+                        < datetime.fromisoformat(retry["candidate_open_at"]), "exit retry clearance")
         for child in a["orders"]:
             require(
                 datetime.fromisoformat(a["intent_created_at"])

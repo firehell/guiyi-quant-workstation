@@ -185,3 +185,15 @@ def test_cash_control_reconciles_native_zero_exposure_and_cash():
     settlement["after"]["native_frozen_cash"]["repr"] = "1"
     with pytest.raises(BacktestError, match="DONCHIAN_CASH_CONTROL_SETTLEMENT"):
         verify_cash_reference(result, D(1000000))
+
+
+@pytest.mark.parametrize('seconds,accepted', [(0, False), (2, False), (60, True), (3600, True)])
+def test_v2_waits_for_previous_minute_outcome(monkeypatch, seconds, accepted):
+    from phase1_donchian_native import ChannelRun
+    calls = []
+    leg = ChannelRun.leg_type.__new__(ChannelRun.leg_type)
+    monkeypatch.setattr(ChannelLeg, 'submit', lambda self, m, a, o: calls.append(a['ready_after']))
+    attempt = dict(orders=[dict(candidate_bar_end=START.isoformat(), position_effect='CLOSE', filled=0)],
+                   ready_after=(START - MIN).isoformat())
+    leg.submit(NS(end=START+timedelta(seconds=seconds)), attempt, False)
+    assert calls == ([(START+timedelta(seconds=2)).isoformat()] if accepted else [])

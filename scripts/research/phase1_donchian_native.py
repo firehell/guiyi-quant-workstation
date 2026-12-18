@@ -27,7 +27,7 @@ from app.backtest_center.rollover_identity import rollover_code_digest
 from phase1_donchian_model import Bar, Channel, quote, size
 
 STRATEGY = "donchian_breakout_v1"
-POLICY = "donchian_physical_next_minute_v1"
+POLICY = "donchian_physical_next_minute_v2"
 VARIANTS = ((20, 10), (18, 10), (22, 10), (20, 9), (20, 11))
 COSTS = ((1, "1"), (2, "1.5"), (3, "2"), (2, "1"))
 
@@ -256,8 +256,24 @@ class ChannelLeg(SignedLeg):
         self.previous_quote = at+AVAILABILITY, minute.close
 
 
+class DonchianLeg(ChannelLeg):
+    """Do not use the outcome of the just-finished physical minute in that same callback."""
+
+    def submit(self, minute, attempt, opening):
+        if not opening and attempt["orders"]:
+            previous = attempt["orders"][-1]
+            end = datetime.fromisoformat(previous["candidate_bar_end"])
+            _require(end <= minute.end and previous["position_effect"] != "OPEN",
+                     "DONCHIAN_EXIT_RETRY_UNBOUND")
+            ready = max(datetime.fromisoformat(attempt["ready_after"]), end + AVAILABILITY)
+            if minute.end <= ready:
+                return
+            attempt["ready_after"] = ready.isoformat()
+        super().submit(minute, attempt, opening)
+
+
 class ChannelRun(SignedRollover):
-    leg_type = ChannelLeg
+    leg_type = DonchianLeg
 
     def __init__(self, *args, params, direction, inputs):
         self.params, self.direction, self.inputs = params, direction, inputs
