@@ -527,6 +527,7 @@ def archived_indicators(request: Request, product: str, frequency: ProductFreque
     from app.market_data.market_foundation_scope import formal_minute_requested
     from app.market_data.newow.indicator_archive import read_indicator_archive
     from app.market_data.product_retirement import ProductRetiredError
+    from app.reference_trading.recording_scope import FREQUENCIES
     from app.services.newow_reference_mode import after_market_only
 
     if (not formal_minute_requested() or after_market_only()
@@ -536,15 +537,14 @@ def archived_indicators(request: Request, product: str, frequency: ProductFreque
     if len(keys) != 2 or set(keys) != {"product", "frequency"}:
         raise HTTPException(422, detail={"code": "NEWOW_INVALID_QUERY"})
     product = _normalize_public_product(product)
+    # Use the same scope as the receipt writer, independent of chart preview.
+    if frequency.value not in FREQUENCIES:
+        raise HTTPException(409, detail={"code": "NEWOW_FREQUENCY_NOT_OPEN"})
     try:
-        _enforce_product_frequency(request, product, frequency.value)
         return read_indicator_archive(formal_archive_root(), product, frequency, now=datetime.now(UTC))
     except ProductRetiredError:
         raise HTTPException(409, detail={"code": "PRODUCT_RETIRED"}) from None
-    except (OSError, ValueError) as error:
-        code = str(error)
-        if isinstance(error, ValueError) and code == "NEWOW_FREQUENCY_NOT_OPEN":
-            raise HTTPException(409, detail={"code": code}) from None
+    except (OSError, ValueError):
         raise HTTPException(503, detail={"code": "NEWOW_INDICATOR_ARCHIVE_UNAVAILABLE"}) from None
 
 
