@@ -1204,7 +1204,10 @@ def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_
 
 @pytest.mark.parametrize("fault", ["ok", "wrong_hold", "stale", "next_day", "frozen", "gap", "pending",
                                   "claim", "wrong_reason", "code", "duplicate", "wrong_session", "missing_order",
-                                  "insert_failed"])
+                                  "insert_failed", "statement_ok", "statement_currency", "statement_funds",
+                                  "statement_hash", "statement_day", "statement_orders", "statement_late",
+                                  "statement_generation", "statement_wrong_previous", "statement_restart",
+                                  "statement_restart_frozen"])
 def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault):
     from types import SimpleNamespace
     from app.subing_model.account import encode_execution
@@ -1253,6 +1256,68 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
         pilot.record("connection", dict(hold="incident", generation=1, phase="MANUAL_REQUIRED", changed_at=locked,
             failure=dict(reason="other" if fault == "wrong_reason" else "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION",
                          failed_at=locked, generation=1, trading_day=day.strftime("%Y%m%d"))))
+        if fault.startswith("statement_"):
+            from simnow_statement import _BALANCES, _ZERO
+            from guiyi_quant.subing_decision import _digest
+            seq = ledger.db.execute("SELECT max(sequence) FROM events").fetchone()[0]
+            assert continuation(path, identity["code"]) == (None, [])
+            assert continuation(path, None, incident=seq)[1][-1] == "incident"
+            with pytest.raises(ValueError, match="INCIDENT_MISMATCH"):
+                continuation(path, None, incident=seq - 1)
+            tomorrow = day + timedelta(days=1)
+            statement = dict(schema="simnow_ctp_daily_mtm_v1", trading_day=str(day), account_key=key,
+                             currency="CNY", settlement_id=1, fragments=2, content_sha256="a" * 64,
+                             balance="100000.00", detail_sections=[],
+                             funds={**dict.fromkeys(_BALANCES, "100000.00"), **dict.fromkeys(_ZERO, "0.00")})
+            statement["digest"] = _digest(statement)
+            if fault == "statement_hash":
+                statement["content_sha256"] = "b" * 64
+            new = SimpleNamespace(day=tomorrow, contract=market.contract, delayed_through=None, context=dict(
+                previous=str(day), first_open=(end + timedelta(hours=1)).isoformat(), metadata_hash="e" * 64))
+            pair = [snapshot(i) for i in (5, 9)]
+            for row in pair:
+                row["trading_day"] = str(tomorrow if fault != "statement_day" else day)
+                if fault == "statement_restart_frozen":
+                    row["account"]["frozen_fee"] = "1"
+                if fault == "statement_currency":
+                    row["account"]["currency"] = "USD"
+                if fault == "statement_funds":
+                    row["account"]["previous_balance"] = "99999"
+                if fault in {"statement_orders", "statement_day"}:
+                    row["orders"] = [final_order]
+            if fault == "statement_generation":
+                pair[1]["generation"] += 1
+            if fault == "statement_wrong_previous":
+                new.context["previous"] = str(day - timedelta(days=1))
+            ledger.publish(*pair)
+            if fault.startswith("statement_restart"):
+                pilot = Pilot(ledger, identity)
+                retry = [snapshot(i, 3) for i in (14, 17)]
+                for row in retry:
+                    row["trading_day"] = str(tomorrow)
+                ledger.publish(*retry)
+            now = end + timedelta(seconds=4000 if fault == "statement_late" else 20)
+            if fault not in ("statement_ok", "statement_restart"):
+                with pytest.raises(ValueError):
+                    pilot.reconcile_statement("incident", target, new, statement, now)
+                assert Pilot(ledger, identity).recovery["hold"] == "incident"
+                return
+            pilot.reconcile_statement("incident", target, new, statement, now)
+            restored = Pilot(ledger, target)
+            assert restored.query_recheck and restored.statement_day == str(tomorrow)
+            assert continuation(path, identity["code"]) == ("100000", [])
+            assert restored.latest["technical"]["at"] == at.isoformat()
+            with pytest.raises(PilotError):
+                restored.reconcile_statement("incident", target, new, statement, now)
+            fresh = [snapshot(i, 3) for i in (3700, 3710)]
+            for row in fresh:
+                row["trading_day"] = str(tomorrow)
+            ledger.publish(*fresh)
+            restored.resume_flat_day(restored.flat_day_proof(new, *fresh))
+            replay = Pilot(ledger, target)
+            assert replay.activation_after == datetime.fromisoformat(fresh[1]["observed_at"])
+            assert replay.statement_day is None and not replay.query_recheck and replay.latest is None
+            return
         if fault == "gap":
             interim = snapshot(-60, 1)
             interim["orders"] = [final_order]
@@ -1317,7 +1382,8 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
 
 
 @pytest.mark.parametrize("fault", ["login", "fence", "projection", "stop", "wrong_hold", "ok"])
-def test_delayed_close_host_is_query_only(monkeypatch, fault):
+@pytest.mark.parametrize("cross_day", [False, True])
+def test_delayed_close_host_is_query_only(monkeypatch, fault, cross_day):
     from types import SimpleNamespace as NS
     from threading import Event
     import subing_simnow_host as host
@@ -1340,7 +1406,8 @@ def test_delayed_close_host_is_query_only(monkeypatch, fault):
         # A settlement, order, or strategy method is deliberately absent.
         return NS(close=lambda: step("closed")), NS(
             login=lambda: step("login"), stable_sample=pair, sample_fence=1,
-            gateway=NS(check_fence=lambda fence: step("fence")))
+            query_after=0, gateway=NS(check_fence=lambda fence: step("fence"),
+                                      previous_statement=lambda day, stop: step("statement")))
     held = dict(phase="MANUAL_REQUIRED", hold="incident", generation=1,
                 failure=dict(reason="SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"))
     pilot = NS(recovery=held, latest={"technical": {"trading_day": str(DAY)}}, identity={"contract": "JM2701"},
@@ -1351,12 +1418,19 @@ def test_delayed_close_host_is_query_only(monkeypatch, fault):
     market = NS(day=DAY, contract="JM2701", verify_session=lambda: step("verify"),
                 context=dict(day_end=(NOW-timedelta(minutes=2)).isoformat(),
                              next_open=(NOW+timedelta(hours=2)).isoformat()))
+    if cross_day:
+        market.day += timedelta(days=1)
+        market.context.update(previous=str(DAY), first_open=(NOW + timedelta(minutes=15)).isoformat())
+        pilot.latest["sessions"] = [[None, (NOW - timedelta(hours=5)).isoformat()]]
+        pilot.seal_delayed_session = lambda *a: pytest.fail("wrong close")
+        pilot.reconcile_statement = lambda *a: step("seal")
     def run():
         host.close_interruption(pilot, {}, market, "wrong" if fault=="wrong_hold" else "incident",
-                                NS(flush=lambda phase: step("projection")), factory, stop)
+                                NS(flush=lambda phase: step("projection")), factory, stop, cross_day=cross_day)
     if fault == "ok":
         run()
         assert calls.count("seal") == 1 and calls.index("projection") < calls.index("seal")
+        assert calls.count("statement") == int(cross_day)
     else:
         with pytest.raises(PilotError):
             run()
@@ -1365,3 +1439,146 @@ def test_delayed_close_host_is_query_only(monkeypatch, fault):
         assert not calls
     else:
         assert calls[-1] == "closed"
+
+
+@pytest.mark.parametrize("fault", ["ok", "claim", "wrong_day", "generation", "frozen", "balance", "gap",
+                                   "watermark", "future", "stale", "foreign", "exposed"])
+def test_market_pause_fenced_resume_and_restart(tmp_path, fault):
+    from subing_simnow import Pilot, HTDY
+    from app.simulation_center.readback import ReadbackError
+    identity = dict(day=str(DAY), contract="JM2701", run_id="pilot", balance="100000")
+    def snapshot(sec):
+        row = sample(watermark=2, started_at=(NOW+timedelta(seconds=sec)).isoformat(),
+                     observed_at=(NOW+timedelta(seconds=sec+2)).isoformat())
+        row["account"].update(previous_balance="100000", currency="CNY", deposits="0", withdrawals="0")
+        return row
+    with Ledger(tmp_path / "pause.sqlite") as ledger:
+        pilot = Pilot(ledger, identity)
+        baseline = snapshot(-10)
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        pilot.bind_volume(DAY, InstrumentVolume(1, 10))
+        pilot.record("connection", dict(generation=1, phase="RECONCILING"))
+        if fault == "claim":
+            pilot.claim = claim()
+            with pytest.raises(PilotError):
+                pilot.pause_market("SUBING_SIMNOW_COMPLETED_GAP", DAY, NOW)
+            return
+        pilot.pause_market("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION", DAY, NOW)
+        pilot = Pilot(ledger, identity)
+        assert pilot.market_pause and not pilot.prepare(baseline, NOW)
+        with pytest.raises(PilotError, match="PAUSED"):
+            pilot.claim_order(claim(), NOW)
+        first, second = snapshot(125), snapshot(130)
+        if fault == "generation":
+            second["generation"] += 1
+        if fault == "watermark":
+            second["watermark"] += 1
+        for row in (first, second):
+            if fault == "frozen":
+                row["account"]["frozen_margin"] = "10"
+            if fault == "balance":
+                row["account"]["equity"] = "80000"
+            if fault == "wrong_day":
+                row["trading_day"] = str(DAY + timedelta(days=1))
+            if fault == "foreign":
+                row["orders"] = [dict(id="foreign", status="5", filled=0, system_id="f", quantity=1,
+                                      contract="JM2701", direction="LONG", offset="OPEN", price="100")]
+            if fault == "exposed":
+                row["positions"] = [dict(quantity=1, frozen=0, exchange="DCE", hedge_flag="1",
+                                         direction="LONG", contract="JM2701")]
+        ledger.publish(first, second)
+        bars = (NOW + timedelta(seconds=10 if fault == "gap" else 60),
+                NOW + timedelta(seconds=180 if fault == "future" else 120))
+        now = NOW + timedelta(seconds=175 if fault == "stale" else 133)
+        if fault == "exposed":
+            pilot.position_owner, pilot.position_quantity, pilot.htdy_side = HTDY, 1, "LONG"
+            pilot.htdy_exit_signal = {"source_id": "protect"}
+            pilot.resume_market(bars, first, second, now)
+            assert pilot.htdy_exit_signal and pilot.position_side == "LONG"
+        elif fault != "ok":
+            with pytest.raises((PilotError, ReadbackError)):
+                pilot.resume_market(bars, first, second, now)
+            assert Pilot(ledger, identity).market_pause
+        else:
+            pilot.resume_market(bars, first, second, now)
+            replay = Pilot(ledger, identity)
+            assert not replay.market_pause and replay.resume_after == now
+            assert replay.volume.minimum == 1 and replay.decision_run_id != identity["run_id"]
+            assert replay.prepare(second, now) is None
+            with pytest.raises(PilotError):
+                replay.resume_market(bars, first, second, now)
+
+
+@pytest.mark.parametrize("fault", ["ok", "missing", "crossed", "aged", "lost_fence", "loss"])
+def test_pause_host_rechecks_after_pair_and_ignores_stale_signals(tmp_path, monkeypatch, fault):
+    from threading import Event
+    from types import SimpleNamespace as NS
+    import subing_simnow_host as host
+    from simnow_recovery import Recovery
+    from subing_simnow import Pilot, HTDY
+    identity = dict(day=str(DAY), contract="JM2701", run_id="pilot", balance="100000")
+    def snapshot(offset):
+        row = sample(watermark=1, started_at=(NOW+timedelta(seconds=offset)).isoformat(),
+                     observed_at=(NOW+timedelta(seconds=offset+2)).isoformat())
+        row["account"].update(previous_balance="100000", currency="CNY", deposits="0", withdrawals="0")
+        return row
+    now = NOW + timedelta(seconds=133)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    monkeypatch.setattr(host, "datetime", Clock)
+    calls = []
+    def poll(at, after, registry, **kwargs):
+        if after < at:
+            raise PilotError("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION")
+        calls.append("warm")
+        return []
+    def prefix(at, since):
+        assert since == NOW
+        calls.append("prefix")
+        if fault == "missing" or fault == "crossed" and calls.count("prefix") > 1:
+            return None
+        return NOW + timedelta(minutes=1), NOW + timedelta(minutes=2)
+    def fence(_):
+        nonlocal now
+        if fault == "lost_fence":
+            raise PilotError("FENCE")
+        if fault == "aged":
+            now += timedelta(seconds=28)
+    with Ledger(tmp_path / "pause") as ledger:
+        pilot = Pilot(ledger, identity)
+        baseline = snapshot(-10)
+        ledger.publish(baseline)
+        pilot.start(baseline)
+        pilot.record("connection", dict(generation=1, phase="RECONCILING"))
+        market = NS(day=DAY, active=lambda _: True, recovery_prefix=prefix, poll=poll,
+                    index=0, minutes=[], require_recovery_before=lambda _: None)
+        projection = NS(status=lambda *_: None, flush=lambda *_: calls.append("flush"))
+        stop = Event()
+        recovery = Recovery(pilot, market, projection, stop, None, False)
+        assert list(recovery.poll(NOW, NOW-timedelta(seconds=1))) == []
+        assert pilot.market_pause and not pilot.recovery.get("hold")
+        if fault == "loss":
+            pilot.position_owner, pilot.position_quantity, pilot.htdy_side = HTDY, 1, "LONG"
+            row = snapshot(1)
+            row["account"].update(equity="100", available="50", margin="50")
+            row["positions"] = [dict(quantity=1, frozen=0, exchange="DCE", hedge_flag="1",
+                                     direction="LONG", contract="JM2701")]
+            pilot.check_pause_sample(row)
+            assert str(DAY) in pilot.halted_days
+            return
+        cabinet = NS(stop=stop, recovery=recovery, stable_sample=lambda: (snapshot(125), snapshot(130)),
+                     sample_fence=7, gateway=NS(check_fence=fence))
+        if fault == "lost_fence":
+            with pytest.raises(PilotError, match="FENCE"):
+                host.try_resume_market(cabinet, ledger, pilot, market, projection)
+        else:
+            result = host.try_resume_market(cabinet, ledger, pilot, market, projection)
+            if fault == "ok":
+                assert result == now and calls == ["prefix", "flush", "prefix", "warm"]
+                assert pilot.activation_after == now and not pilot.claim
+            else:
+                assert result is None
+        assert bool(Pilot(ledger, identity).market_pause) == (fault != "ok")
