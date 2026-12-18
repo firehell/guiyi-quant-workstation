@@ -1,3 +1,9 @@
+## 2026-12-18 17:16｜JM SimNow 进程已切换，原事件等待盘前核账
+
+- [工作站 v2.0.98](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.98) 和 [模拟中心 v0.1.19](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.19) 对应 `64d8177382`。只切换独立 JM 共享 SimNow 守护进程，已核对 launchd、PID 79201、实际工作目录及 SDK。其余服务保持原绑定。隔离 PostgreSQL 和锁定版 SDK 回归 262 项通过。正式 JM2705 的 345 个分钟点预热完成，3 根补线及其派生周期均不触发交易。
+- 一般迟到或缺口保留柜台读回和风险状态，要求完整行情、两根连续及时分钟线与新双轮对账。原事件 914 仍为 `MANUAL_REQUIRED`，SQLite 和模拟库尾部一致，样本 3148 后未新增读回，原账本无持仓或未决委托。此前缺少原日收盘快照，盘前须核对原日盯市结算单和新日两轮柜台证据，不能单靠新日余额恢复。
+- 17:15 第一套前置仍拒绝 TCP 连接。今晚 21:00 的正式时段属于 12 月 21 日，JM 主力与 12 月 22 日日历暂缺。盘前复核、结算单实际格式、开盘新原件及自然执行均待验。
+
 ## 2026-12-18 16:09｜苏冰共享 Paper 已交接托管，JM SimNow 保持人工锁定
 
 - [工作站 v2.0.97](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.97) 已发布，模拟中心 v0.1.18、回测中心 v0.1.26。苏冰共享 Paper 从 `87e0e32cd1` 托管，原八项服务未重启。旧 16 品种组合序号 776 的链头、空仓和缺日前序证明已重验，移除旧活动指针，历史事件和封存证明保留。正式 API 显示 15 品种、尚未建账、`auto_order=false`，进程心跳持续。
