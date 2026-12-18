@@ -1,3 +1,10 @@
+## 2026-12-18 20:51｜工作站 v2.0.99 已统一应用服务
+
+- [工作站 v2.0.99](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.99) 经 [#810](https://github.com/firehell/guiyi-quant-workstation/pull/810) 合入 `49fd869983`，已核对远端发布清单。市场中心 v0.1.30、模拟中心 v0.1.20、系统运维中心 v0.3.25。API 和 Web 为第 173 代，归档进程为第 174 代。苏冰 Paper 和 JM 守护也从该提交运行。行情底座 v0.2.33 与 HTDY `f225b96177` 未重启，连同 develop 共保留四棵工作树。v2.0.87、.96、.97、.98 的旧工作树已移除，标签保留。
+- 12 月 18 日盘后回执对应 43 个品种六周期，258 份归档均有四个副图，文件修改时间均早于交接，清理后复核归档状态为 current，不可用数为零。IC、IM 的 12 个正式 API 组合可读，1m 保持拒绝。共享合同一致，未迁移生产数据库。端口升级预检在归档进程已同版时会拒绝重复升级，当前状态按绑定、运行进程、端口归属和 HTTP 读回核验。
+- 苏冰原组合 776 条事件链和重启证明未变，无新活动组合，`auto_order=false`。Paper 在交接前后均为 `WAITING_EXECUTION_FACTS`，新组合最早可进入初始化检查的时间为北京时间 12 月 21 日 09:01。JM 事件 914 保持 `MANUAL_REQUIRED`，账户绑定、事件和 3,148 份柜台样本摘要未变，未执行登录、对账或解除暂停。
+- 隔离发布检查通过，另行抽查的三个牛哇诊断栏用例、历史链接和光标定位在 v2.0.98 与本版均失败，仍待单独处理。
+
 ## 2026-12-18 17:16｜JM SimNow 进程已切换，原事件等待盘前核账
 
 - [工作站 v2.0.98](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.98) 和 [模拟中心 v0.1.19](https://github.com/firehell/guiyi-quant-workstation/releases/tag/simulation-center/v0.1.19) 对应 `64d8177382`。只切换独立 JM 共享 SimNow 守护进程，已核对 launchd、PID 79201、实际工作目录及 SDK。其余服务保持原绑定。隔离 PostgreSQL 和锁定版 SDK 回归 262 项通过。正式 JM2705 的 345 个分钟点预热完成，3 根补线及其派生周期均不触发交易。
