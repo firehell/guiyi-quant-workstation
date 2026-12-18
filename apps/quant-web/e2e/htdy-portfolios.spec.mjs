@@ -14,7 +14,8 @@ const summary = {
   avg_margin: '4000', peak_margin: '8000', peak_usage: '0.04', avg_usage: '0.02', min_cash: '192000',
   max_held: 1, fees: '2', closed: 1, win_rate: '1', contribution: { al: '0', oi: '0', pk: '0', ta: '0', ur: '0', zn: '100' },
 }
-const second = { ...summary, run_id: b, label: 'U2', config: { ...config, slip: 2, risk_policy: 'sector', max_margin: '0.4' } }
+const second = { ...summary, run_id: b, label: 'U2', execution_policy: 'htdy_independent_cost_v2',
+  fees: '102', commission: '2', execution_cost: '100', config: { ...config, slip: 2, risk_policy: 'sector', max_margin: '0.4' } }
 const report = {
   diagnostics: {
     rolling_days: 60, net: '-200', previous_net: '300', drawdown: '0.01', loss_days: 18, underwater_days: 7,
@@ -61,6 +62,8 @@ test('shared portfolio review compares runs, filters trades and submits an expli
   await page.getByRole('button', { name: /对照 U2/ }).click()
   await expect(page.locator('.hp-chart polyline')).toHaveCount(2)
   await expect(page.locator('.hp-series.hp-contrast')).toContainText(limit)
+  await expect(page.locator('.hp-series.hp-contrast')).toContainText('滑点独立扣费')
+  await expect(page.getByRole('table', { name: '主组交易记录' })).toContainText('已计入成交价')
   const recent = page.getByRole('table', { name: '近期表现' })
   await expect(recent).toContainText('近 60 日净亏损 · 净损益低于前 60 日 · 期末未回到前高')
   await expect(recent).toContainText('-200.00')

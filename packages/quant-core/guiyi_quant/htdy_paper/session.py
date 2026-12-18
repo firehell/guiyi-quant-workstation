@@ -11,6 +11,7 @@ import re
 from guiyi_quant.paper import FeeSchedule
 from . import CAPITAL, SECTOR, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
 from . import _priced_fill, positive, product, require
+from .execution import LEGACY, INDEPENDENT, can_submit, slippage_cost
 
 ROLL_SOURCE = "htdy_roll_exit_v1:"
 ROLL_EVIDENCE = re.compile(ROLL_SOURCE + "[a-f0-9]{64}")
@@ -88,12 +89,23 @@ class Account:
     settled_day: date | None = None
     reverse: tuple[Observation, ...] = ()
     deferred: tuple[Observation, ...] = ()
+    execution_policy: str = LEGACY
 
     def __post_init__(self):
         frequencies(self.group)
-        require(self.activated.utcoffset() is not None and positive(self.margin_limit)
+        require(self.execution_policy in (LEGACY, INDEPENDENT)
+                and self.activated.utcoffset() is not None and positive(self.margin_limit)
                 and self.margin_limit <= 1 and type(self.slippage) is int and 1 <= self.slippage <= 3,
                 "PAPER_PROFILE_INVALID")
+
+    def switch_execution(self, *, now: datetime, policy: str):
+        """A one-way journal boundary, retaining the basis and charges of all old fills."""
+        require(policy == INDEPENDENT and self.execution_policy == LEGACY
+                and now.utcoffset() is not None and now >= (self.last_event or self.activated)
+                and not (self.pending or self.reverse or self.deferred),
+                "PAPER_EXECUTION_BOUNDARY_INVALID")
+        return replace(self, execution_policy=policy, last_event=now), dict(
+            previous=LEGACY, execution_policy=policy, at=now)
 
     @property
     def unrealized(self):
@@ -180,6 +192,8 @@ class Account:
         # Upper exchange limit bounds both long and short opening notional.
         amount = terms.limit_up * terms.multiplier * terms.minimum * terms.margin_rate
         fee = terms.fees.amount("open", terms.limit_up, terms.multiplier) * terms.minimum
+        if self.execution_policy == INDEPENDENT:
+            fee += slippage_cost(self.slippage, terms.tick, terms.multiplier, terms.minimum)
         decision = decide(signal, activation=self.activated, position=old.signed if old else 0,
                           pending=any(x.terms.contract == c for x in self.pending),
                           minimum=terms.minimum, maximum=terms.maximum, equity=self.equity,
@@ -262,7 +276,7 @@ class Account:
             require(match.created < match.expected_end - timedelta(minutes=1)
                     and match.expected_end == bar.bar_end <= bar.confirmed_at
                     and received - bar.bar_end <= timedelta(seconds=30), "PAPER_ORDER_CLOCK")
-            fill = _priced_fill(bar, match.decision.delta, None, terms.fees, old.entered)
+            fill = _priced_fill(bar, match.decision.delta, None, terms.fees, old.entered, self.execution_policy)
             if fill:
                 fill.update(role=match.decision.role, policy=match.decision.policy,
                             successor=match.decision.successor)
@@ -270,14 +284,14 @@ class Account:
             fill = local_fill(match.decision, bar, intent_at=match.created,
                               ordered_at=match.expected_end - timedelta(minutes=1),
                               expected_end=match.expected_end, fees=terms.fees,
-                              entry_day=old.entered if old else None)
+                              entry_day=old.entered if old else None, execution_policy=self.execution_policy)
         other = tuple(x for x in self.pending if x != match)
         settled = replace(self, pending=other, last_event=received)
         if fill is None:
             if old and (not rolling or retry_end is not None):
                 require(retry_end is not None and retry_end.utcoffset() is not None
                         and (not rolling or retry_end.second == retry_end.microsecond == 0)
-                        and retry_end - timedelta(minutes=1) > received,
+                        and can_submit(retry_end - timedelta(minutes=1), received),
                         "PAPER_EXIT_REQUIRES_NEXT_CANDIDATE")
                 retry = replace(match, created=received, expected_end=retry_end)
                 return replace(settled, pending=other + (retry,)), None

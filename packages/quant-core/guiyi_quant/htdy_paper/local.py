@@ -11,6 +11,7 @@ from guiyi_quant.paper import FeeSchedule
 from . import VERSION, Observation, ExecutionMinute, require
 from .journal import canonical, fingerprint, inspect, journal, private_parent
 from .session import Account, Terms
+from .execution import LEGACY
 
 _FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, ExecutionMinute, Terms)}
 
@@ -21,6 +22,8 @@ def _wire(value):
         values = {f.name: _wire(getattr(value, f.name)) for f in fields(value)}
         if isinstance(value, Account) and not value.deferred:
             values.pop("deferred")
+        if isinstance(value, Account) and value.execution_policy == LEGACY:
+            values.pop("execution_policy")
         return [type(value).__name__, values]
     if type(value) in (date, datetime, Decimal):
         return [type(value).__name__, str(value)]
@@ -45,7 +48,7 @@ def _restore(value):
 
 
 def _reduce(state, operation, facts):
-    require(operation in ("plan", "execute", "mark", "defer", "roll_close", "expire"),
+    require(operation in ("plan", "execute", "mark", "defer", "roll_close", "expire", "switch_execution"),
             "PAPER_OPERATION_UNKNOWN")
     with localcontext() as ctx:
         ctx.prec = 38

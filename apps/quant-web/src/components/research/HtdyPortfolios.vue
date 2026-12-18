@@ -180,6 +180,7 @@ watch([ids, retry], async ([keys], _, cleanup) => {
               <option v-for="(text,key) in policies" :key="key" :value="key">{{ text }}</option>
             </select></label>
           </div>
+          <p>新回测按候选分钟开盘价成交，滑点逐笔独立扣费。平仓未成交时，等确认后再选尚未开始的分钟重试。</p>
           <p>{{ policyNotes[config.risk_policy] }} 限制仅拦截新开仓，不缩减最低手数或阻止平仓。</p>
           <p>保证金比例填 1 时沿用原生账户资金检查。低于 1 时，开仓前用上次标记权益计算限额，首次标记前使用本金。预估占用包含持仓保证金、冻结资金和本次及同一时刻已提交开仓的预留金额。</p>
           <div class="hp-legs">
@@ -237,7 +238,7 @@ watch([ids, retry], async ([keys], _, cleanup) => {
             </td>
             <th :title="row.run_id">{{ title(row) }}<small class="hp-wrap">{{ describe(row.config) }}</small>
               <small v-if="conditions(row.config)" class="hp-wrap">{{ conditions(row.config) }}</small></th>
-            <td>{{ money(row.config.capital) }}</td><td>{{ row.config.slip }} 跳</td>
+            <td>{{ money(row.config.capital) }}</td><td>{{ row.config.slip }} 跳<small>{{ row.execution_policy === 'htdy_independent_cost_v2' ? '独立扣费' : '计入成交价' }}</small></td>
             <td>{{ money(row.net) }}</td><td>{{ pct(row.return_rate) }}</td><td>{{ pct(row.drawdown) }}</td>
             <td>{{ pct(row.minute_drawdown) }}</td><td>{{ pct(row.avg_usage) }}</td><td>{{ pct(row.peak_usage) }}</td>
             <td><button :disabled="posting" @click="copy(row)">套用配置</button></td>

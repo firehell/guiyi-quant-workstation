@@ -4,6 +4,10 @@
 
 ## 比较约定
 
+新建六品种组合使用 `shared_htdy_prefix_research_v3`。Plus 仍以实月下一可执行分钟开盘价撮合，零量、无法整单成交及买入涨停或卖出跌停仍拦截。引擎价格滑点设为零，单边滑点通过原生账户的其他交易费用扣除。每笔 `execution_cost` 为跳数乘最小变动价位、合约乘数及成交手数，`commission` 为原始手续费，`fee` 已含两项。当前规则与[本地前向模拟](htdy-paper.md)共享滑点公式和重试条件。原始研究与 v2 的滑点已计入成交价，按原编号读回，禁止补扣或替换历史成交。
+
+反向平仓与换月退出未成交时，须在收到该分钟结果后才能再次提交。回测以分钟结束后 2 秒为可知时刻，下一次提交使用其后首个可提交的实月分钟回调。13:56 结束的失败分钟最早用 13:58 结束的分钟重试。遇休市跳过没有提交回调的开盘点。当日无后续候选时，反向平仓未成则原持仓保留、反开失效，换月未能清仓则停止跨合约接续。
+
 这些品种、方向和周期已看过 2023-12-03 至 2026-12-02 的收益。以下是对已见样本的稳健性诊断，不计入未见样本外成绩。保留原始研究的三年、726 个交易日、六品种共享 20 万、交易日最低允许手数及清仓规则。没有外部现金流。每档重新撮合。
 
 - A 全部 60 分钟双向。B 仅把沪锌改为 5 分钟。C 在 B 上把 PTA 改为 30 分钟。D 在 B 上将沪铝、菜籽油限定为仅多，尿素、花生限定为仅空。D 的另两组试验只改变沪锌方向。
@@ -23,11 +27,11 @@
 ```sh
 export PYTHONPATH=.:services/quant-api:packages/quant-core:scripts/research
 py=services/quant-api/.venv/bin/python
-"$py" scripts/research/register_htdy_research.py --original
-"$py" scripts/research/htdy_portfolio.py --group D --ticks 1 2
-"$py" scripts/research/register_htdy_research.py --native D1 b4eb0f4031a05608f36e0b281e6166f6dee7595bc9bf2486673a9e0b277aad46
-"$py" scripts/research/register_htdy_research.py --native D2 48bacfdda30747e93a9cbecd4d3d295be5a649aa1b157ae10d1838286c8ab634
-"$py" scripts/research/htdy_study.py
+"$py" scripts/run_research.py scripts/research/register_htdy_research.py --original
+"$py" scripts/run_research.py scripts/research/htdy_portfolio.py --group D --ticks 1 2
+"$py" scripts/run_research.py scripts/research/register_htdy_research.py --register-run D1 b4eb0f4031a05608f36e0b281e6166f6dee7595bc9bf2486673a9e0b277aad46
+"$py" scripts/run_research.py scripts/research/register_htdy_research.py --register-run D2 48bacfdda30747e93a9cbecd4d3d295be5a649aa1b157ae10d1838286c8ab634
+"$py" scripts/run_research.py scripts/research/htdy_study.py
 ```
 
 上方登记命令指向原研究的 D1、D2。新实验以 CLI 返回的组别与 Run ID 单独登记。通过页面执行的任务核验成功后自动登记。汇总从 `output/htdy-stage2-20261216/reports` 写到同级 `study`。全部已登记实验进对照表，滚动和归因仅选研究指定的原始 Run。历史样本以外的数据不得混入该表。

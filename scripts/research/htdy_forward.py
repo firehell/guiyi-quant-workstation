@@ -35,6 +35,7 @@ from app.simulation_center.htdy_forward_store import (
 from guiyi_quant.htdy_paper import PRODUCTS, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import _restore, _wire
+from guiyi_quant.htdy_paper.execution import INDEPENDENT, can_submit
 
 BASE = runtime_directory() / "htdy-forward"
 ROOT = BASE / "accounts"
@@ -159,11 +160,13 @@ def report(root):
     profile = identity(root)
     with closing(open_db(root, profile, readonly=True)) as db:
         result = {}
+        boundaries = set()
         last = db.execute(
             "SELECT day,scope FROM days WHERE settled=1 ORDER BY day DESC LIMIT 1"
         ).fetchone()
         for g, b in books(root, profile).items():
             state, entries = b.audit()
+            boundaries.add(execution_start(entries))
             counts = dict(
                 db.execute(
                     "SELECT status,count(*) FROM observations WHERE book=? GROUP BY status",
@@ -184,11 +187,16 @@ def report(root):
                     utc(),
                 )
         row = db.execute("SELECT * FROM days ORDER BY day DESC LIMIT 1").fetchone()
+        require(len(boundaries) == 1, "FORWARD_EXECUTION_HISTORY_DIVERGED")
+        boundary = boundaries.pop()
         streak = 0
         for q in db.execute(
             "SELECT qualified,day,scope FROM days WHERE settled=1 ORDER BY day DESC"
         ):
-            if not q["qualified"]:
+            if not q["qualified"] or (boundary and boundary >= min(
+                datetime.fromisoformat(times[0]) - MINUTE
+                for times in json.loads(q["scope"])["sessions"].values()
+            )):
                 break
             checks = limit_checks(
                 provider,
@@ -216,6 +224,7 @@ def report(root):
             revision=hb.get("revision", profile["revision"]),
             activated_revision=profile["revision"],
             policy=PROFILE,
+            execution_started=stamp(boundary) if boundary else None,
             accounts=result,
             paired_days=streak,
             day={k: row[k] for k in row.keys() if k != "scope"} if row else None,
@@ -235,8 +244,52 @@ def report(root):
         )
 
 
-def candidate(ends, now):
-    return next((x for x in ends if x - MINUTE > now), None)
+def execution_start(entries):
+    return next((_restore(event["facts"]["now"]) for _, event in entries
+                 if event["operation"] == "switch_execution"), None)
+
+
+def candidate(ends, now, *, retry=False):
+    # A retry also needs an actual submission callback within the session.
+    # A session restart does not create a synthetic callback at its opening.
+    return next((x for x in ends if can_submit(x - MINUTE, now)
+                 and (not retry or x - MINUTE in ends)), None)
+
+
+def execution_boundary(root, now, *, apply=False):
+    """Preflight all three journals before appending. Only run() holds the writer lock."""
+    profile = identity(root)
+    bindings = books(root, profile)
+    current = {g: b.audit() for g, b in bindings.items()}
+    key = "execution/" + INDEPENDENT
+    changed = {g for g, (state, _) in current.items() if state.execution_policy == INDEPENDENT}
+    if changed == set(GROUPS):
+        return {g: state.execution_policy for g, (state, _) in current.items()}
+    # If the host stopped between journals, finish exactly the same boundary
+    # before consuming another observation. Never reset or truncate a journal.
+    times = set()
+    for g in changed:
+        state, entries = current[g]
+        require(entries[-1][0] == key, "FORWARD_EXECUTION_HISTORY_DIVERGED")
+        times.add(state.last_event)
+    require(len(times) <= 1, "FORWARD_EXECUTION_HISTORY_DIVERGED")
+    at = next(iter(times), now)
+    require(at <= now, "FORWARD_EXECUTION_CLOCK_INVALID")
+    with closing(open_db(root, profile, readonly=True)) as db:
+        require(not db.execute("SELECT 1 FROM observations WHERE status='WAIT' LIMIT 1").fetchone(),
+                "FORWARD_EXECUTION_INTENT_PENDING")
+    facts = dict(now=at, policy=INDEPENDENT)
+    expected = {}
+    for g, (state, events) in current.items():
+        if g not in changed:
+            require(all(k != key for k, _ in events), "FORWARD_EXECUTION_HISTORY_DIVERGED")
+            expected[g], _ = state.switch_execution(**facts)
+    if apply:
+        for g, target in expected.items():
+            state, _ = bindings[g].commit(key, "switch_execution", **facts)
+            require(state == target == bindings[g].read(), "FORWARD_EXECUTION_SWITCH_FAILED")
+        return dict.fromkeys(GROUPS, INDEPENDENT)
+    return {g: state.execution_policy for g, (state, _) in current.items()}
 
 
 class Forward:
@@ -251,10 +304,14 @@ class Forward:
         self.db = open_db(root, self.profile)
         self.states = {}
         self.commands = {}
+        boundaries = set()
         for g, b in self.books.items():
             state, events = b.audit()
+            boundaries.add(execution_start(events))
             self.states[g] = state
             self.commands[g] = {k: v["effect"] for k, v in events}
+        require(len(boundaries) == 1, "FORWARD_EXECUTION_HISTORY_DIVERGED")
+        self.execution_started = boundaries.pop()
         self.restored_reverse = {
             (g, obs.source_id)
             for g, state in self.states.items()
@@ -354,6 +411,9 @@ class Forward:
 
         # A journal append can survive a rollback of the observation transaction.
         with self.db:
+            if (not self.settled and self.execution_started
+                    and self.execution_started >= min(v[0] - MINUTE for v in clocks.values())):
+                self.fail("PARTIAL_EXECUTION_POLICY_DAY")
             for g, commands in self.commands.items():
                 if any(key.startswith(f"expire/{day}/") for key in commands):
                     self.fail(f"{g}:EXPIRED_INTENT")
@@ -433,14 +493,18 @@ class Forward:
         if order is None:
             if now < ends[0] - MINUTE:
                 return "WAITING_SESSION"
-            if not candidate(ends, now):
+            retrying = self.states[g].execution_policy == INDEPENDENT and any(
+                k.startswith(f"execute/roll/{self.day}/{c}/") and v is None
+                for k, v in self.commands[g].items()
+            )
+            if not candidate(ends, now, retry=retrying):
                 return "CARRY_UNFILLED"
             terms = self.roll.load_terms(self.terms_root, self.day, c, now)
             require(
                 terms.day == self.day and terms.contract == c, "PAPER_ROLL_TERMS_DRIFT"
             )
             now = self.clock()
-            end = candidate(ends, now)
+            end = candidate(ends, now, retry=retrying)
             if not end:
                 return "CARRY_UNFILLED"
             self.commit(
@@ -473,7 +537,8 @@ class Forward:
             f"execute/roll/{self.day}/{c}/{stamp(end)}",
             "execute",
             bar=minute,
-            retry_end=None,
+            retry_end=(candidate(ends, now, retry=True)
+                       if self.states[g].execution_policy == INDEPENDENT else None),
             now=now,
         )
         if effect is not None:
@@ -727,7 +792,7 @@ class Forward:
             if now > end + FORWARD_MAX_DELAY:
                 self.fail(f"{g}:{p}:MISSED_EXECUTION")
                 continue
-            retry = candidate(self.clocks[p], now)
+            retry = candidate(self.clocks[p], now, retry=state.execution_policy == INDEPENDENT)
             try:
                 self.commit(
                     g,
@@ -1030,6 +1095,7 @@ class Forward:
                 boot=self.boot,
                 revision=self.revision,
                 activated_revision=self.profile["revision"],
+                execution_policies={g: s.execution_policy for g, s in self.states.items()},
                 at=stamp(utc()),
                 latest=last[0] if last else None,
                 terms=self.ready,
@@ -1050,6 +1116,7 @@ def run(root, revision):
     feed = Feed()
     from scripts.research import htdy_forward_roll as roll
 
+    execution_boundary(root, utc(), apply=True)
     host = Forward(root, feed, provider, revision=revision, roll=roll)
     try:
         while not stop.is_set():
@@ -1073,6 +1140,9 @@ def main(cmd, *pins):
     require(not pins or cmd == "run", "FORWARD_COMMAND_INVALID")
     if cmd == "status":
         print(json.dumps(report(ROOT), ensure_ascii=False))
+        return
+    if cmd == "preview-execution":
+        print(json.dumps(dict(current=execution_boundary(ROOT, utc()), target=INDEPENDENT)))
         return
     private(BASE)
     fd = os.open(BASE / "owner.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)

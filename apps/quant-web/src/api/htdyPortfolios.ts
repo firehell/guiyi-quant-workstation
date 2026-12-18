@@ -29,6 +29,7 @@ export interface PortfolioConfig extends PortfolioLimits {
 }
 
 export interface PortfolioSummary {
+  execution_policy?: 'htdy_range_v1' | 'htdy_independent_cost_v2'
   run_id: string
   label: string
   config: PortfolioConfig
@@ -44,6 +45,8 @@ export interface PortfolioSummary {
   min_cash: string
   max_held: number
   fees: string
+  commission?: string
+  execution_cost?: string
   closed: number
   win_rate: string | null
   contribution: Record<Product, string>
@@ -74,6 +77,8 @@ interface PortfolioTrade {
   entry_price: string
   exit_price: string
   fees: string
+  commission?: string
+  execution_cost?: string
   net: string
   role: string
 }

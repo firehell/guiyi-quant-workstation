@@ -221,12 +221,15 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
       source: 'HTDY_LOCAL_PAPER', account, run_id: 'fixture-run', activated: now, observed_at: now,
       trading_day: '2026-11-30', partial_day: false, last_command_at: now, capital: '200000',
       valuation: account === 'A' ? 'MISSING' : 'MINUTE', metrics: account === 'A' ? null : metrics,
-      fees: '8', fill_count: 2, closed: 1, next_before: earlier ? null : 4,
+      fees: '33', commission: '8', execution_cost: '25', execution_policy: 'htdy_independent_cost_v2',
+      fill_count: 2, closed: 1, next_before: earlier ? null : 4,
       frequencies: { zn: account === 'A' ? '60m' : '5m' },
       positions: [{ contract, entered: '2026-11-30', signed_quantity: -1, basis: '23595',
         mark: account === 'A' ? null : '23730', mark_at: account === 'A' ? null : now, floating: account === 'A' ? null : '-675' }],
       fills: [{ sequence: earlier ? 2 : 4, trading_day: '2026-11-30', contract, signed_quantity: earlier ? 1 : -1,
-        effect: earlier ? 'open' : 'close_today', price: '23245', fee: '0', fill_at: now, known_at: now }],
+        effect: earlier ? 'open' : 'close_today', price: '23245', fee: earlier ? '4' : '29', commission: '4',
+        execution_policy: earlier ? 'htdy_range_v1' : 'htdy_independent_cost_v2', execution_cost: earlier ? '0' : '25',
+        fill_at: now, known_at: now }],
       settlements: account === 'B_SECTOR' ? [{ day: '2026-11-27', equity: '200050', net: '50', return_pct: '0.025', qualified: false }] : [],
     } })
   })
@@ -241,7 +244,11 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   await expect(page.getByText('-0.2315%')).toBeVisible()
   await page.getByRole('link', { name: '成交', exact: true }).click()
   await expect(page.getByText('卖出 · 平今')).toBeVisible()
+  const paperFills = page.getByRole('region', { name: 'Paper 成交' })
+  await expect(paperFills).toContainText('¥ 25.00')
+  await expect(paperFills).toContainText('¥ 4.00')
   await page.getByRole('button', { name: '更早成交' }).click()
+  await expect(paperFills).toContainText('已计入成交价')
   await expect(page.getByText('买入 · 开仓')).toBeVisible()
   await accounts.getByText('B_SECTOR').click()
   await expect(page.getByText('卖出 · 平今')).toBeVisible()

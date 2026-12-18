@@ -46,7 +46,7 @@ watch(requested, (request, _, cleanup) => {
     </template>
     <p v-else-if="mismatch" role="alert">账户所处交易日、运行身份或初始资金不一致，暂停对照，请刷新后重试。</p>
     <template v-else>
-      <p>各账户独立核算，累计净收益已扣模拟手续费。{{ snapshots.some(a => a.partial_day) ? '启动日未覆盖全天。' : '' }}</p>
+      <p>各账户独立核算，累计净收益已计手续费和滑点。{{ snapshots.some(a => a.partial_day) ? '启动日未覆盖全天。' : '' }}</p>
       <div class="scroll">
         <table>
           <thead><tr><th>账户</th><th>周期设置</th><th>权益口径</th><th>权益（元）</th><th>净收益（元）</th><th>收益率</th><th>累计成交</th></tr></thead>

@@ -86,10 +86,11 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     <p v-if="!metrics" class="sim-warning" role="status">持仓缺少当日分钟估值，暂不计算当前权益与收益。</p>
     <dl class="sim-metrics" aria-label="Paper 账户摘要">
       <div><dt>账户权益</dt><dd>{{ money(metrics?.equity) }}</dd><small>初始 {{ money(snapshot.capital) }}</small></div>
-      <div><dt>累计净收益</dt><dd :class="color(metrics?.net)">{{ money(metrics?.net) }}</dd><small>已扣模拟手续费</small></div>
+      <div><dt>累计净收益</dt><dd :class="color(metrics?.net)">{{ money(metrics?.net) }}</dd><small>已计手续费和滑点</small></div>
       <div><dt>累计收益率</dt><dd :class="color(metrics?.net)">{{ pct(metrics?.return_pct) }}</dd><small>相对初始资金</small></div>
       <div><dt>浮动盈亏</dt><dd :class="color(metrics?.floating)">{{ money(metrics?.floating) }}</dd><small>按持仓成本基准</small></div>
-      <div><dt>累计手续费</dt><dd>{{ money(snapshot.fees) }}</dd><small>成交 {{ snapshot.fill_count }} 笔 · 平仓 {{ snapshot.closed }} 笔</small></div>
+      <div><dt>累计手续费</dt><dd>{{ money(snapshot.commission ?? snapshot.fees) }}</dd><small>成交 {{ snapshot.fill_count }} 笔 · 平仓 {{ snapshot.closed }} 笔</small></div>
+      <div v-if="snapshot.execution_policy === 'htdy_independent_cost_v2'"><dt>累计独立滑点</dt><dd>{{ money(snapshot.execution_cost ?? null) }}</dd><small>历史价内滑点不重复扣费</small></div>
     </dl>
     <section v-if="view === 'overview' || view === 'positions'" class="sim-panel">
       <div class="sim-panel-head"><h2>当前持仓</h2><span>保证金占用 {{ money(metrics?.margin) }}</span></div>
@@ -115,11 +116,12 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
       <p v-if="!snapshot.fills.length">暂无模拟成交。</p>
       <div v-else class="sim-table" tabindex="0" role="region" aria-label="Paper 成交">
         <table>
-          <thead><tr><th>成交时间（北京）</th><th>交易日</th><th>合约</th><th>买卖 · 开平</th><th>手数</th><th>成交价</th><th>手续费</th><th>账本序号</th></tr></thead>
+          <thead><tr><th>成交时间（北京）</th><th>交易日</th><th>合约</th><th>买卖 · 开平</th><th>手数</th><th>成交价</th><th>手续费</th><th>滑点</th><th>账本序号</th></tr></thead>
           <tbody><tr v-for="f in (view === 'overview' ? snapshot.fills.slice(0, 5) : snapshot.fills)" :key="f.sequence">
             <td :title="'确认时间 ' + formatBeijingInstant(f.known_at, true)">{{ formatBeijingInstant(f.fill_at, true).slice(0, 19) }}</td>
             <td>{{ f.trading_day }}</td><td>{{ f.contract }}</td><td>{{ f.signed_quantity > 0 ? '买入' : '卖出' }} · {{ effects[f.effect] }}</td>
-            <td>{{ Math.abs(f.signed_quantity) }}</td><td>{{ f.price }}</td><td>{{ money(f.fee) }}</td><td>{{ f.sequence }}</td>
+            <td>{{ Math.abs(f.signed_quantity) }}</td><td>{{ f.price }}</td><td>{{ money(f.commission ?? f.fee) }}</td>
+            <td>{{ f.execution_policy === 'htdy_independent_cost_v2' ? money(f.execution_cost ?? null) : '已计入成交价' }}</td><td>{{ f.sequence }}</td>
           </tr></tbody>
         </table>
       </div>

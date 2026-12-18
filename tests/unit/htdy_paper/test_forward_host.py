@@ -325,6 +325,11 @@ def test_flat_books_wait_for_limits_before_final_pairing(sim, monkeypatch, outco
     status["UR2703"] = "LIMIT_PENDING"
     assert h.report(host.root)["paired_days"] == 0
     host.db.close()
+    status["UR2703"] = "LIMIT_MATCH"
+    h.execution_boundary(host.root, f.now + SEC, apply=True)
+    after = h.report(host.root)
+    assert after["paired_days"] == 0 and after["day"] == r["day"]
+    assert after["execution_started"] == h.stamp(f.now + SEC)
 
 
 @pytest.fixture

@@ -27,6 +27,10 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 
 ## 三组持续前向模拟
 
+持续运行在原三本账内用 `switch_execution` 标记从 `htdy_range_v1` 到 `htdy_independent_cost_v2` 的单向切换。先更新能读新旧账的 API，再在交接窗口运行 `htdy_forward.py preview-execution` 只读预检。有挂单、反开、递延或未处理意图时先由旧进程处理。停止旧进程后，新进程在持有独占锁时再次核验三本账，逐本追加同一时刻的边界。首次追加后只能由新版接续，若中途退出，用同一版本重启补完剩余边界。预检失败且尚未追加时可由原进程继续。禁止初始化或回写旧事件。切换当日已有交易时段开始则不计连续配对日，旧配对日不计入新版本。
+
+切换前的持仓沿用原成本与历史手续费。后续每笔按实月开盘价成交，逐笔扣除手续费和独立滑点，开仓预占包含两者，盘后费率复核仅比较手续费。滑点计算与[组合回测](htdy-shared-study.md)一致。未成交不扣费，开仓不追单。反向平仓和换月退出按实际接收时刻，选择开盘尚未到来、且有时段内提交回调的首个分钟重试。旧实月未平妥时禁止接入新合约。一次性历史演练保留原口径。
+
 独立本机任务 `com.guiyi.quant-htdy-local-forward` 只运行 `scripts/research/htdy_forward.py run`。它和上面的单次演练分开。A、B、B_SECTOR 各以人民币 200,000 元空仓开始，不占用 `simnow-first` 的任何资金或持仓。B_SECTOR 沿用 B 周期，沪铝与沪锌、菜籽油与花生、PTA 与尿素各只允许一个品种持仓或预占。单边一跳，按当日最低允许手数，平仓先清仓，反向再独立检查。无柜台下单、自动晋升和外发通知。
 
 - 本机 `~/Library/Application Support/GuiyiQuant/htdy-forward` 的 `accounts` 保存三本独立 SQLite 日志、共同起点、正式完成线水位、信号、拒因和心跳，`terms` 保存实月执行输入和采集状态。只有首次用 `init` 原子创建，已有账户拒绝重复初始化。之后只用 `run` 读回并接续。丢失、回放冲突、持仓未能按旧合约退出或跨日未结算时停止受影响的处理。不得用重新初始化解决故障。

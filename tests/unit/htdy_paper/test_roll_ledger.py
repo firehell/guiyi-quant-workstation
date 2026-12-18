@@ -355,13 +355,15 @@ def test_abandoned_reverse_is_not_an_automatic_reopen(opened):
     assert not expired.pending and not expired.reverse and not expired.deferred
 
 
-@pytest.mark.parametrize("fault", ["unavailable", "stale", "normal"])
+@pytest.mark.parametrize("fault", ["unavailable", "stale", "normal", "retry"])
 def test_forward_roll_isolated_restart(carried, fault):
     from types import SimpleNamespace
 
     times = [NOW + i * MIN for i in range(7)]
     mapping = {p: p.upper() + "2702" for p in host.PRODUCTS}
     at = [NOW + 3 * SEC]
+    if fault == "retry":
+        host.execution_boundary(carried.path.parent, NOW, apply=True)
     feed = SimpleNamespace(
         schedule=lambda now: (NOW.date(), mapping, dict.fromkeys(mapping, times)),
         signal_ends=lambda *args: [times[-1]],
@@ -384,7 +386,8 @@ def test_forward_roll_isolated_restart(carried, fault):
         ends=ends,
         load_terms=lambda *args: ROLL,
         minute=lambda root, terms, end, now, slip: replace(
-            minute(terms, end), confirmed_at=now
+            minute(terms, end), confirmed_at=now,
+            volume=D(0) if fault == "retry" and end == END else D(2)
         ),
     )
 
@@ -409,6 +412,16 @@ def test_forward_roll_isolated_restart(carried, fault):
     engine = resume()
     at[0] = END + 7 * SEC
     engine.step()
+    if fault == "retry":
+        state = engine.states["B"]
+        assert len(state.pending) == 1 and state.pending[0].expected_end == END + 2 * MIN
+        assert state.positions[0].signed == -1 and not engine.roll_done
+        assert "PARTIAL_EXECUTION_POLICY_DAY" in engine.issues
+        engine.db.close()
+        engine = resume()
+        at[0] = END + 2 * MIN + 6 * SEC
+        engine.step()
+        assert engine.states["B"].balance == state.balance + (23390 - 23600) * 5 - 29
     if fault == "stale":
         assert engine.states["B"].positions[0].contract == OLD
         assert engine.states["B"].pending[0].expected_end == END + 2 * MIN
@@ -431,5 +444,63 @@ def test_forward_roll_isolated_restart(carried, fault):
     engine = resume()
     engine.step()
     assert carried.audit() == before
-    assert bool(engine.roll_done) == (fault == "normal")
+    assert bool(engine.roll_done) == (fault in ("normal", "retry"))
     engine.db.close()
+
+
+def test_cost_switch_is_append_only_and_recovers_between_books(carried, monkeypatch):
+    from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
+    from guiyi_quant.htdy_paper.local import LocalPaper, _restore
+
+    root = carried.path.parent
+    old, entries = carried.audit()
+    assert set(host.execution_boundary(root, NOW).values()) == {LEGACY}
+    assert carried.audit() == (old, entries)
+    actual_commit = LocalPaper.commit
+
+    def interrupted(book, *args, **kwargs):
+        if book.initial.group == "B":
+            raise OSError("simulated interruption")
+        return actual_commit(book, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(LocalPaper, "commit", interrupted)
+        with pytest.raises(OSError):
+            host.execution_boundary(root, NOW, apply=True)
+    assert set(host.execution_boundary(root, NOW + SEC, apply=True).values()) == {INDEPENDENT}
+    host.execution_boundary(root, NOW + SEC * 2, apply=True)
+    for book in host.books(root, host.identity(root)).values():
+        current, rows = book.audit()
+        assert current.execution_policy == INDEPENDENT and current.last_event == NOW
+        assert sum(r["operation"] == "switch_execution" for _, r in rows) == 1
+    revised, history = carried.audit()
+    assert revised == replace(old, last_event=NOW, execution_policy=INDEPENDENT)
+    assert history[:-1] == entries
+    carried.commit("roll", "roll_close", **ORDER)
+    # One-sided range: the old buy-to-close price exceeded this high.
+    bar = replace(minute(ROLL, END), high=D(23600))
+    flat, event = carried.commit("fill", "execute", bar=bar)
+    fill = _restore(event)
+    assert fill["price"] == bar.open and fill["commission"] == 4
+    assert fill["execution_cost"] == 25 and fill["fee"] == 29
+    assert flat.balance == old.balance + (23390 - 23600) * 5 - 29
+    assert not flat.positions and flat == carried.read()
+    assert carried.commit("fill", "execute", bar=bar) == (flat, None)
+    assert host.execution_boundary(root, END + 5 * SEC, apply=True)["B"] == INDEPENDENT
+
+
+def test_no_partial_switch_when_there_is_a_pending_order(carried):
+    root = carried.path.parent
+    carried.commit("roll", "roll_close", **ORDER)
+    books = host.books(root, host.identity(root))
+    before = [book.audit() for book in books.values()]
+    with pytest.raises(ValueError, match="EXECUTION_BOUNDARY_INVALID"):
+        host.execution_boundary(root, NOW, apply=True)
+    assert [book.audit() for book in books.values()] == before
+
+
+def test_retry_first_future_callback_through_session_break():
+    ends = (NOW, NOW + MIN, NOW + 2 * MIN, NOW + 18 * MIN, NOW + 19 * MIN)
+    assert host.candidate(ends, NOW, retry=True) == NOW + 2 * MIN
+    assert host.candidate(ends, NOW + 2 * MIN + 2 * SEC, retry=True) == NOW + 19 * MIN
+    assert host.candidate(ends, NOW + 18 * MIN, retry=True) is None
