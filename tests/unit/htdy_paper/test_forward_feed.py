@@ -151,3 +151,90 @@ def test_distinguish_window_and_strategy_faults(monkeypatch):
         monkeypatch.setattr(module, "observe", fail)
         with pytest.raises(ValueError, match=expected):
             f.signal(event("5m"), "B", END + SEC * 6)
+
+
+def multi_feed(*rows):
+    f = feed(*rows)
+    ends = (END, END + 60 * SEC)
+    f.days[DAY] = _Day(DAY, {"zn": CONTRACT, "al": "AL2702"},
+                       {("zn", "1m"): ends, ("zn", "5m"): (END,), ("al", "1m"): ends})
+    return f
+
+
+def aluminum(seq, **kw):
+    from dataclasses import replace
+    return replace(event(seq=seq, contract="AL2702", **kw), channel="live:bar:al:1m")
+
+
+def test_isolated_immediate_healthy_route_and_reordered_same_minute_survive_restart():
+    first = aluminum(1, delay=5)
+    signal = event("5m", 2)
+    after = END - SEC
+    f = multi_feed(first, signal)
+    # A missing zinc minute holds only the zinc strategy endpoint.
+    batch, issues, cursor = f.poll_isolated(DAY, after, END + 6 * SEC, set())
+    assert batch == [first] and not issues and cursor == after
+    seen = {first.observation_id}
+    assert f.poll_isolated(DAY, cursor, END + 7 * SEC, seen) == ([], [], after)
+    m = event(seq=3, delay=3)
+    resumed = multi_feed(first, signal, m)
+    batch, issues, cursor = resumed.poll_isolated(DAY, cursor, END + 9 * SEC, seen)
+    assert batch == [m, signal] and not issues and cursor == first.confirmed_at
+    assert resumed.poll_isolated(DAY, cursor, END + 10 * SEC, set()) == ([], [], cursor)
+
+
+def test_isolated_gap_expiry_does_not_drop_next_minute_or_replay_late_row():
+    after = END - SEC
+    first = aluminum(1)
+    f = multi_feed(first)
+    batch, issues, cursor = f.poll_isolated(DAY, after, END + 4 * SEC, set())
+    assert batch == [first] and not issues and cursor == after
+    batch, issues, cursor = f.poll_isolated(DAY, after, END + 31 * SEC, {first.observation_id})
+    assert not batch and issues == ["zn:1m:STREAM_GAP", "zn:5m:STREAM_GAP"]
+    assert cursor == first.confirmed_at
+    fresh = [event(seq=3, end=END + 60 * SEC), aluminum(4, end=END + 60 * SEC)]
+    f.stream.rows.extend([event(seq=2, delay=62), *fresh])
+    batch, issues, cursor = f.poll_isolated(DAY, cursor, END + 65 * SEC, {first.observation_id})
+    assert batch == fresh[::-1] and not issues and cursor == fresh[0].confirmed_at
+
+
+def test_isolated_recovery_rejects_backdated_execution_and_preboot_signal():
+    old = [event(), event("5m", 2), aluminum(3, delay=66)]
+    fresh = event(seq=4, end=END + 60 * SEC)
+    f = multi_feed(*old, fresh)
+    now = END + 68 * SEC
+    batch, issues, cursor = f.poll_isolated(DAY, END - SEC, now, set())
+    assert batch == [fresh]
+    assert set(issues) == {"zn:1m:EXPIRED", "zn:5m:EXPIRED", "al:1m:INELIGIBLE"}
+    assert cursor == old[0].confirmed_at  # The ineligible late confirmation never jumps over the second slot.
+    f = multi_feed(*old, fresh)
+    batch, issues, cursor = f.poll_isolated(DAY, END - SEC, now, set(), resume_at=now)
+    assert not batch and "al:1m:STREAM_GAP" in issues and cursor == fresh.confirmed_at
+    with pytest.raises(ValueError, match="PAPER_POLL_CLOCK"):
+        f.poll_isolated(DAY, cursor, now, set(), resume_at=now + SEC)
+
+
+@pytest.mark.parametrize("case", ["bad_provenance", "ineligible", "bad_bar", "duplicate", "bad_index"])
+def test_isolated_original_fault_never_admits_bad_route_or_blocks_healthy_one(case):
+    bad = event(contract="ZN2702" if case == "bad_provenance" else CONTRACT, eligible=case != "ineligible")
+    good = aluminum(2)
+    f = multi_feed(bad, good, event("5m", 3))
+    if case == "bad_bar":
+        bad.data["open"] = "NaN"
+    if case == "duplicate":
+        f.stream.rows.append(event(seq=4))
+    if case == "bad_index":
+        f.stream.read_original = lambda day, source: good
+    batch, issues, cursor = f.poll_isolated(DAY, END - SEC, END + 5 * SEC, set())
+    assert batch == [good] and any(s.startswith("zn:1m:") for s in issues)
+    assert cursor == END - SEC
+    batch, issues, cursor = f.poll_isolated(DAY, cursor, END + 31 * SEC, {good.observation_id})
+    assert not batch and cursor >= END
+
+
+def test_isolated_stream_reset_still_fails_closed():
+    f = feed(event())
+    f.poll_isolated(DAY, END - SEC, END + 4 * SEC, set())
+    f.stream.rows.clear()
+    with pytest.raises(ValueError, match="PAPER_STREAM_RESET"):
+        f.poll_isolated(DAY, END - SEC, END + 5 * SEC, set())

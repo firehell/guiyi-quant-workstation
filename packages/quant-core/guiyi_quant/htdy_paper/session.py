@@ -6,10 +6,14 @@ settlements. A missing exit blocks settlement rather than dropping the position.
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal as D
+import re
 
 from guiyi_quant.paper import FeeSchedule
 from . import CAPITAL, SECTOR, Decision, ExecutionMinute, Observation, decide, frequencies, local_fill
-from . import positive, product, require
+from . import _priced_fill, positive, product, require
+
+ROLL_SOURCE = "htdy_roll_exit_v1:"
+ROLL_EVIDENCE = re.compile(ROLL_SOURCE + "[a-f0-9]{64}")
 
 
 @dataclass(frozen=True)
@@ -49,8 +53,19 @@ class Lot:
 
 
 @dataclass(frozen=True)
+class RollClose:
+    """An administrative close with no strategy observation or opening leg."""
+    contract: str
+    successor: str
+    delta: int
+    target: int = 0
+    role: str = "ROLL_CLOSE"
+    policy: str = "htdy_roll_close_v1"
+
+
+@dataclass(frozen=True)
 class Pending:
-    decision: Decision
+    decision: Decision | RollClose
     terms: Terms
     created: datetime
     expected_end: datetime
@@ -141,6 +156,7 @@ class Account:
 
     def plan(self, signal: Observation, terms: Terms, *, now: datetime, expected_end: datetime):
         self._clock(now, terms.day)
+        require(not terms.source_id.startswith(ROLL_SOURCE), "PAPER_ROLL_CLOSE_ONLY")
         c = signal.contract
         p = product(c)
         watermarks = dict(self.watermarks)
@@ -184,6 +200,48 @@ class Account:
                        deferred=tuple(s for s in self.deferred if s != signal),
                        last_event=now, open_day=terms.day), decision
 
+    def roll_close(self, *, terms: Terms, successor: str, now: datetime, expected_end: datetime):
+        """Reserve only the exact carried lot. The host proves the successor and session."""
+        self._clock(now, terms.day)
+        contract = terms.contract
+        p = product(contract)
+        lot = self._position(contract)
+        require(lot and self.settled_day and lot.entered <= self.settled_day < terms.day
+                and product(successor) == p and successor != contract
+                and terms.multiplier == lot.multiplier and 0 < abs(lot.signed) <= terms.maximum
+                and ROLL_EVIDENCE.fullmatch(terms.source_id), "PAPER_ROLL_UNBOUND")
+        require(terms.known <= now and expected_end.utcoffset() is not None
+                and expected_end.second == expected_end.microsecond == 0
+                and expected_end - timedelta(minutes=1) > now, "PAPER_ORDER_CLOCK")
+        require(not any(product(x.terms.contract) == p for x in self.pending)
+                and not any(product(x.contract) == p for x in (*self.reverse, *self.deferred)),
+                "PAPER_ROLL_OCCUPIED")
+        decision = RollClose(contract, successor, -lot.signed)
+        intent = Pending(decision, terms, now, expected_end, D(0))
+        return replace(self, pending=self.pending + (intent,), last_event=now, open_day=terms.day), decision
+
+    def expire(self, *, contract: str, day: date, now: datetime,
+               expected_end: datetime | None = None, source_id: str | None = None):
+        """Record a missed candidate or invalidated intent without a fill or a new signal."""
+        self._clock(now, day)
+        product(contract)
+        require((expected_end is None) != (source_id is None), "PAPER_EXPIRY_UNBOUND")
+        if expected_end is not None:
+            require(expected_end.utcoffset() is not None and expected_end <= now, "PAPER_EXPIRY_EARLY")
+            match = [x for x in self.pending if x.terms.contract == contract and x.terms.day == day
+                     and x.expected_end == expected_end]
+            require(len(match) == 1, "PAPER_EXPIRY_UNBOUND")
+            kind, item = "pending", match[0]
+        else:
+            matches = [(key, x) for key in ("deferred", "reverse") for x in getattr(self, key)
+                       if x.contract == contract and x.source_id == source_id and x.day <= day]
+            require(len(matches) == 1, "PAPER_EXPIRY_UNBOUND")
+            kind, item = matches[0]
+        remaining = tuple(x for x in getattr(self, kind) if x != item)
+        state = replace(self, **{kind: remaining}, last_event=now, open_day=day)
+        return state, dict(role="EXPIRE", contract=contract, kind=kind, expected_end=expected_end,
+                           source_id=source_id, policy="htdy_expire_unfilled_v1")
+
     def execute(self, bar: ExecutionMinute, *, retry_end: datetime | None = None, now: datetime | None = None):
         received = bar.confirmed_at if now is None else now
         self._clock(received, bar.day)
@@ -197,15 +255,28 @@ class Account:
                 and terms.limit_down == bar.limit_down and terms.limit_up == bar.limit_up,
                 "PAPER_TERMS_DRIFT")
         old = self._position(bar.contract)
-        fill = local_fill(match.decision, bar, intent_at=match.created,
-                          ordered_at=match.expected_end - timedelta(minutes=1),
-                          expected_end=match.expected_end, fees=terms.fees,
-                          entry_day=old.entered if old else None)
+        rolling = isinstance(match.decision, RollClose)
+        if rolling:
+            require(old and old.signed == -match.decision.delta and old.entered < bar.day
+                    and ROLL_EVIDENCE.fullmatch(bar.source_id), "PAPER_ROLL_UNBOUND")
+            require(match.created < match.expected_end - timedelta(minutes=1)
+                    and match.expected_end == bar.bar_end <= bar.confirmed_at
+                    and received - bar.bar_end <= timedelta(seconds=30), "PAPER_ORDER_CLOCK")
+            fill = _priced_fill(bar, match.decision.delta, None, terms.fees, old.entered)
+            if fill:
+                fill.update(role=match.decision.role, policy=match.decision.policy,
+                            successor=match.decision.successor)
+        else:
+            fill = local_fill(match.decision, bar, intent_at=match.created,
+                              ordered_at=match.expected_end - timedelta(minutes=1),
+                              expected_end=match.expected_end, fees=terms.fees,
+                              entry_day=old.entered if old else None)
         other = tuple(x for x in self.pending if x != match)
         settled = replace(self, pending=other, last_event=received)
         if fill is None:
-            if old:
+            if old and (not rolling or retry_end is not None):
                 require(retry_end is not None and retry_end.utcoffset() is not None
+                        and (not rolling or retry_end.second == retry_end.microsecond == 0)
                         and retry_end - timedelta(minutes=1) > received,
                         "PAPER_EXIT_REQUIRES_NEXT_CANDIDATE")
                 retry = replace(match, created=received, expected_end=retry_end)
@@ -213,9 +284,10 @@ class Account:
             return settled, None
         balance = self.balance - fill["fee"]
         if old:
-            signal = match.decision.observation
-            if dict(self.watermarks)[product(bar.contract)] == signal.end:
-                settled = replace(settled, reverse=self.reverse + (signal,))
+            if not rolling:
+                signal = match.decision.observation
+                if dict(self.watermarks)[product(bar.contract)] == signal.end:
+                    settled = replace(settled, reverse=self.reverse + (signal,))
             balance += old.signed * old.multiplier * (fill["price"] - old.basis)
             lots = tuple(x for x in self.positions if x != old)
         else:

@@ -132,6 +132,12 @@ def local_fill(decision: Decision, minute: ExecutionMinute, *, intent_at: dateti
             and signal.seen <= intent_at < ordered_at == minute.bar_end - timedelta(minutes=1)
             and expected_end == minute.bar_end <= minute.confirmed_at and signal.day <= minute.day,
             "PAPER_ORDER_CLOCK")
+    return _priced_fill(minute, decision.delta, signal.source_id, fees, entry_day)
+
+
+def _priced_fill(minute: ExecutionMinute, delta: int, signal_id: str | None,
+                 fees: FeeSchedule, entry_day: date | None) -> dict | None:
+    """Shared physical execution for a validated strategy order or a close-only roll."""
     require(all(positive(x) for x in (minute.open, minute.high, minute.low, minute.limit_up,
                                        minute.limit_down, minute.tick_size, minute.multiplier))
             and minute.limit_down <= minute.low <= minute.open <= minute.high <= minute.limit_up
@@ -139,12 +145,12 @@ def local_fill(decision: Decision, minute: ExecutionMinute, *, intent_at: dateti
             and type(minute.slippage_ticks) is int and minute.slippage_ticks >= 0,
             "PAPER_MINUTE_INVALID")
     # The JM helper names the buying leg OPEN and the selling leg CLOSE.
-    price = execution_fill_price("OPEN" if decision.delta > 0 else "CLOSE", minute)
-    quantity = abs(decision.delta)
+    price = execution_fill_price("OPEN" if delta > 0 else "CLOSE", minute)
+    quantity = abs(delta)
     if price is None or not minute.low <= price <= minute.high or quantity > minute.volume:
         return None
-    kind = "open" if opening else ("close_today" if entry_day == minute.day else "close")
-    return dict(source=minute.source_id, signal=signal.source_id, contract=minute.contract,
-                signed_quantity=decision.delta, price=price, effect=kind, terms=minute.terms_id,
+    kind = "open" if entry_day is None else ("close_today" if entry_day == minute.day else "close")
+    return dict(source=minute.source_id, signal=signal_id, contract=minute.contract,
+                signed_quantity=delta, price=price, effect=kind, terms=minute.terms_id,
                 fee=fees.amount(kind, price, minute.multiplier) * quantity,
                 fee_source=fees.source_id, fill_at=minute.bar_end, known_at=minute.confirmed_at)
