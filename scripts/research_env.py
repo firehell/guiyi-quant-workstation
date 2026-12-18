@@ -13,7 +13,7 @@ VENV = ROOT / "services/quant-api/.venv"
 NAME = "guiyi_offline_research.pth"
 
 
-def contents():
+def contents(*, previous=False):
     # CPython executes .pth imports before the target script (including -m).
     # Avoid importing project code for API, test, interpreter and service starts.
     research = str(ROOT / "scripts/research")
@@ -30,14 +30,21 @@ except (Exception, KeyboardInterrupt) as error:
     print(message, file=sys.stderr, flush=True)
     os._exit(2)
 """
+    # Recognize the exact earlier installation for an atomic in-place upgrade.
+    file_match = "os.path.dirname(os.path.realpath(_gq_arg)) == _gq_dir"
+    module_match = "os.path.isfile(os.path.join(_gq_dir, _gq_mod + '.py'))"
+    if not previous:
+        file_match = "os.path.dirname(os.path.realpath(_gq_arg)).endswith('/scripts/research')"
+        module_match = ("any(os.path.realpath(p).endswith('/scripts/research') "
+                        "for p in [os.curdir, *sys.path])")
     return (
         f"import sys, os; _gq_dir = {research!r}; "
         "_gq_arg = sys.argv[0] if sys.argv else ''; "
         "_gq_mod = sys.orig_argv[-len(sys.argv)] if _gq_arg == '-m' else ''; "
         f"sys.prefix == {str(VENV)!r} and ("
-        "(_gq_arg.endswith('.py') and os.path.dirname(os.path.realpath(_gq_arg)) == _gq_dir) or "
+        f"(_gq_arg.endswith('.py') and {file_match}) or "
         "(_gq_mod.startswith(('scripts.research.', 'research.')) or (_gq_mod.isidentifier() and "
-        "os.path.isfile(os.path.join(_gq_dir, _gq_mod + '.py'))))) and "
+        f"{module_match}))) and "
         f"exec({guarded!r})\n"
     ).encode()
 
@@ -57,20 +64,32 @@ def configure(action):
         raise ValueError("RESEARCH_GUARD_CONFLICT")
     if action != "remove" and not (ROOT / "scripts/run_research.py").is_file():
         raise ValueError("RESEARCH_LAUNCHER_MISSING")
+    upgrade = False
     if target.exists():
-        if not target.is_file() or target.read_bytes() != raw:
+        current = target.read_bytes() if target.is_file() else None
+        upgrade = current == contents(previous=True)
+        if current != raw and not upgrade:
             raise ValueError("RESEARCH_GUARD_CONFLICT")
         if action == "remove":
             target.unlink()
             return "removed"
-        return "installed"
+        if not upgrade:
+            return "installed"
+        if action == "status":
+            return "upgrade-required"
     if action != "install":
         return "absent"
-    with tempfile.NamedTemporaryFile(dir=directory) as tmp:
-        tmp.write(raw)
-        tmp.flush()
-        os.fsync(tmp.fileno())
-        os.link(tmp.name, target)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        candidate = Path(tmp) / NAME
+        with candidate.open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if upgrade:
+            os.replace(candidate, target)
+        else:
+            os.link(candidate, target)
     return "installed"
 
 

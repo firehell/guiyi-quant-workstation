@@ -186,3 +186,151 @@ if __name__ == '__main__':
         assert p.exitcode == 0
 """)
     job(str(script))
+
+
+def archive(root, name):
+    """A pre-limiter archive with no launcher, research package or venv."""
+    tree = root.parent / name
+    for package in ("services/quant-api/app/backtest_center", "packages/quant-core/guiyi_quant"):
+        folder = tree / package
+        folder.mkdir(parents=True)
+        (folder / "__init__.py").write_text(f"origin = {name!r}")
+    folder = tree / "scripts/research"
+    folder.mkdir(parents=True)
+    (folder / "old.py").write_text("""
+import os, sys, time
+from pathlib import Path
+import app.backtest_center, guiyi_quant
+base = Path(__file__).resolve().parents[2]
+assert Path.cwd() == base
+assert app.backtest_center.origin == guiyi_quant.origin == base.name
+assert sys.dont_write_bytecode
+assert os.getpriority(0, 0) == 19 and os.environ['OMP_NUM_THREADS'] == '1'
+assert all(Path(p).is_relative_to(base) for p in os.environ['PYTHONPATH'].split(os.pathsep))
+assert all(not Path(p).name == 'project' for p in sys.path)
+assert not any((Path(p) / 'app/offline_research.py').exists() for p in sys.path)
+if 'switch' in sys.argv:
+    assert Path.cwd() == base
+    os.execve(sys.executable, [sys.executable, __file__, sys.argv[1], 'held'], os.environ)
+Path(sys.argv[1]).write_text(str(os.getpid()))
+if 'held' in sys.argv:
+    time.sleep(30)
+""")
+    return tree
+
+
+def test_frozen_and_current_share_slots_before_import(workspace):
+    root, job = workspace
+    first, second = (archive(root, name) for name in ('old-a', 'old-b'))
+    path = 'scripts/research/old.py'
+
+    def arrived(proc, name):
+        until = time.monotonic() + 6
+        while not (root / name).exists():
+            assert time.monotonic() < until
+            if proc.poll() is not None:
+                pytest.fail(proc.communicate()[1])
+            time.sleep(.03)
+        assert str(proc.pid) in (root / name).read_text()
+
+    plain = job("scripts/research/study.py", "a", "wait", wait=False)
+    arrived(plain, 'a')
+    launched = job("scripts/run_research.py", "--frozen-root", first, path, root / 'b', 'switch',
+                   wait=False, PYTHONPATH=str(root))
+    arrived(launched, 'b')
+    shadow = os.pathsep.join(map(str, [root, root / "services/quant-api"]))
+    direct = job(second / path, root / 'c', 'held', wait=False, PYTHONPATH=shadow)
+    time.sleep(.6)
+    assert direct.poll() is None and not (root / 'c').exists()
+    launched.kill()
+    launched.wait(timeout=5)
+    arrived(direct, 'c')
+    module = job('-m', 'scripts.research.old', root / 'd', cwd=first, wait=False)
+    time.sleep(.6)
+    assert module.poll() is None and not (root / 'd').exists()
+    plain.terminate()
+    plain.wait(timeout=5)
+    assert module.communicate(timeout=5)[1] == '' and module.returncode == 0
+    assert (root / 'd').read_text() == str(module.pid)
+    job('-m', 'old', root / 'e', cwd=first / 'scripts/research')
+    job('-m', 'research.old', root / 'f', PYTHONPATH=str(first / 'scripts'))
+    job('../old-a/scripts/research/old.py', root / 'g')
+    assert not any(first.rglob('*.pyc')) and not any(second.rglob('*.pyc'))
+
+
+def test_frozen_boundary_and_foreign_scripts(workspace):
+    root, job = workspace
+    tree = archive(root, 'old')
+    args = ['scripts/run_research.py', '--frozen-root']
+    path = 'scripts/research/old.py'
+    alias = root.parent / 'alias'
+    alias.symlink_to(tree)
+    (tree / 'scripts/research/link.py').symlink_to(root / 'scripts/research/study.py')
+    for command in ([*args], [*args, tree, path, '--native'], [*args, alias, path],
+                    [*args, tree, root / 'scripts/research/study.py'],
+                    [*args, tree, 'scripts/research/link.py'], [*args, tree, '../project/scripts/research/study.py']):
+        code, _, err = job(*command, check=False)
+        assert code == 2 and 'RESEARCH_' in err
+    (tree / 'packages/quant-core/guiyi_quant/__init__.py').unlink()
+    assert 'FROZEN_ROOT_INVALID' in job(tree / path, check=False)[2]
+    other = root.parent / 'other/scripts/research/script.py'
+    other.parent.mkdir(parents=True)
+    other.write_text("import os; print(os.environ['OPENBLAS_NUM_THREADS'])")
+    assert job(other)[1] == '9'
+
+
+def test_upgrade_only_recognized_guard(workspace):
+    _, job = workspace
+    job('-c', """import scripts.research_env as guard
+from pathlib import Path
+p = Path(guard.sysconfig.get_path('purelib')) / guard.NAME
+p.write_bytes(guard.contents(previous=True))
+assert guard.configure('status') == 'upgrade-required'
+assert guard.configure('install') == 'installed' and p.read_bytes() == guard.contents()
+p.write_bytes(b'# unrelated')
+""")
+    assert 'GUARD_CONFLICT' in job('scripts/research_env.py', 'install', check=False)[2]
+
+
+def test_clean_environment_verifier_cannot_deadlock_full_queue(workspace):
+    root, job = workspace
+    old = archive(root, 'old')
+    (root / 'scripts/research/regime_ml_sector.py').write_text("""
+import os, subprocess, sys
+from pathlib import Path
+tree = Path(sys.argv[1])
+subprocess.run([sys.executable, '-m', 'scripts.research.old', tree / 'done'], cwd=tree,
+               env={'HOME': os.environ['HOME'], 'PYTHONPATH': str(tree)}, check=True, timeout=4)
+""")
+    job('scripts/research/regime_ml_sector.py', old)
+    assert (old / 'done').is_file()
+
+
+def test_frozen_launcher_requires_isolated_imports(workspace):
+    root, job = workspace
+    old = archive(root, 'old')
+    job('scripts/research_env.py', 'remove')
+    result = job('scripts/run_research.py', '--frozen-root', old,
+                 'scripts/research/old.py', root / 'done', check=False)
+    assert result[0] == 2 and 'FROZEN_GUARD_REQUIRED' in result[2]
+    assert not (root / 'done').exists()
+
+
+def test_replaced_frozen_tree_cannot_start_after_wait(workspace):
+    root, job = workspace
+    old = archive(root, 'old')
+    parent = job('scripts/research/regime_ml_sector.py', 'busy', 'wait', wait=False)
+    until = time.monotonic() + 5
+    while not (root / 'busy').exists():
+        assert parent.poll() is None and time.monotonic() < until
+        time.sleep(.03)
+    waiting = job('scripts/run_research.py', '--frozen-root', old, 'scripts/research/old.py',
+                  root / 'done', wait=False)
+    time.sleep(.6)
+    assert waiting.poll() is None
+    old.rename(root.parent / 'replaced')
+    archive(root, 'old')
+    parent.terminate()
+    parent.wait(timeout=4)
+    assert 'SCRIPT_CHANGED_WHILE_WAITING' in waiting.communicate(timeout=5)[1]
+    assert waiting.returncode == 2 and not (root / 'done').exists()
