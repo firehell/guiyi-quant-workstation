@@ -1,0 +1,79 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>雷行健 · 初始止损后走势</title>
+<style>
+*{box-sizing:border-box}body{max-width:1270px;margin:auto;background:#f2f5f5;color:#173747;padding:22px 2vw 50px;font:15px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{padding:22px 26px;color:white;background:#103646;border-radius:12px}header small{color:#a4e3d0}h1{font-size:clamp(23px,4vw,32px);margin:4px 0}h2{margin:24px 0 8px;font-size:19px}
+section{background:white;border-radius:10px;border:1px solid #d2dfe1;margin-top:15px;padding:16px}
+label{font-size:14px;color:#36566a;display:inline-block;margin:0 16px 9px 0}select{display:block;padding:8px 12px;font-size:14px;color:#163e4e;background:white;border:1px solid #b1cbd3;border-radius:7px;max-width:100%}
+p{margin:8px 0;color:#456276}.wrap{overflow:auto;max-height:575px;background:white;border:1px solid #d2dfe1;border-radius:8px}
+table{width:100%;text-align:right;font-size:14px;border-spacing:0;white-space:nowrap}td,th{padding:9px;border-bottom:1px solid #e5eced}
+th{background:#1b485c;color:#fff;font-weight:500;position:sticky;top:0;z-index:1}td:first-child,th:first-child{position:sticky;left:0;text-align:left}td:first-child{background:#fff;font-weight:600}th:first-child{z-index:2}tbody tr:hover td{box-shadow:inset 0 -2px #517994}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px}article{padding:9px;background:#ebf4f4;border-radius:7px;font-size:13px}article b{display:block;color:#095b61;font-size:23px}
+#chart{display:grid;gap:10px}.bars{display:grid;grid-template-columns:68px 1fr;align-items:center}.lines{display:grid;gap:3px}.line{height:23px;position:relative;background:#f2f5f6;border-radius:4px}.line span{display:block;height:100%;border-radius:4px}.line b{position:absolute;right:6px;top:1px;font-size:13px;color:#113242;background:#ffffffbd;padding:0 3px;border-radius:4px}
+i{display:inline-block;width:12px;height:12px;margin-right:5px;border-radius:3px}#legend{margin:8px 0 13px}#legend span{display:inline-block;margin-right:20px;font-size:14px}
+details,footer{margin-top:20px}summary{font-weight:600;cursor:pointer}a{display:inline-block;margin-right:16px;color:#006878}
+@media(max-width:620px){body{padding:10px}section,header{padding:13px}#cards{grid-template-columns:1fr 1fr}td,th{font-size:13px;padding:8px}label{max-width:100%}}
+</style></head><body>
+<header><small>归一回测中心　/　雷行健 · 三年历史研究</small>
+<h1>止损之后，价格走到了哪里？</h1>
+<div>2023.12.03 — 2026.12.02　·　36 个品种　·　九套策略　·　50,014 轮初始止损</div></header>
+<section>
+<strong>全样本结论 · 入场时的价格和原计划有明显错位，止损后一度回升也很常见。</strong>
+<p>在全部 66,964 轮入场中，11,187 轮入场分钟开盘已触及或越过止损位，其中 99.62% 最终因初始止损退出。其余入场的对应比例为 69.69%。</p>
+<p>对 41,958 轮净亏损单，以平仓分钟开盘为中心，向两侧各量一个原始风险距离（1R）。58.17% 先向不利方向走完 1R，37.95% 先向有利方向走完 1R。在额外逆行 1R 之前到达原第一目标的占 8.27%。这些路径不能证明更改止损能挽回多少损失。</p>
+</section><section>
+<label>观察样本<select id="cohort"></select></label>
+<p id="note"></p><div id="cards"></div>
+<p>上方比例取截至该场结束的走势。原入场价为模拟成交价，达到此价尚未覆盖手续费及退出成本。</p></section>
+<h2>途中触及和窗口末收盘有何差别？</h2>
+<section><div id="legend"></div><div id="chart"></div>
+<p>按多空原方向计算。各窗口只统计同场剩余时间足够的交易，场末为同一日盘或夜盘的最后收盘。勾选下方固定样本可对照完全相同的一批交易。</p>
+<label><input type="checkbox" id="equal"> 只看止损后同场还剩至少 60 分钟的交易</label>
+<div id="windows" class="wrap"></div></section>
+<h2>到场末之前，反弹要经历多少额外风险？</h2>
+<p>1R 等于原始信号收盘价与初始止损位之差的绝对值。以平仓分钟开盘价为起点，先看原目标和再逆行 1R 哪一个先到。金额沿用原交易结果，仅用于识别各组损失。</p>
+<div class="wrap" id="routes"></div>
+<h2>分年度、策略与品种比较</h2>
+<section>
+<label>观察时间<select id="window"><option value="场末">场末</option><option value="5">5 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
+<label>分组<select id="dim"></select></label>
+<label>指标<select id="view"><option>价格恢复</option><option>后续风险</option></select></label>
+<p>每行的比例分母为可观察轮数。各分组采用上方样本的全部可用交易，固定 60 分钟选项仅影响第一张图和窗口表。无交易的分组不展示。</p>
+<div class="wrap" id="groups"></div></section>
+<details open><summary>样本、时间与边界</summary>
+<p>源自分批管理、单边 1 跳的三年五周期共同账户。41 个原始品种中 4 个缺历史报单依据，多晶硅缺前两年完整主力映射，中断账户未计入。2024 年度指 2023 年 12 月 3 日至 2024 年 12 月 2 日，后续年度依次类推。</p>
+<p>从模拟平仓所在分钟开盘计时，该分钟收盘为第 1 分钟。休市不计，日夜盘不互延。顺向表示窗口末价格相对平仓分钟开盘价向原交易方向变化，反向表示继续走坏。以含滑点的模拟平仓价为基准会额外产生 1 跳的差异。</p>
+<p>曾触指分钟高低点触及或超过，期末指窗口结束时的收盘。平仓时若已达到相应价位，全部样本会计入触及。观察“剔除已越界等情况”样本可单独考察平仓后才收复入场价和首次到达目标的情况。</p>
+<p>对称比较以平仓分钟开盘价为中心，向原方向和反方向各取 1R，统计先触顺序。先触入场指先于额外逆行 1R 触及入场价。两个价格同分钟触及保留为不确定。每个触价时刻以交易分钟序号记录。所有走势只用于事后观察，没有模拟继续持有、调整止损、再入场或改变原有成交。</p></details>
+<footer><a href="逐轮止损路径.csv">逐轮路径 CSV</a><a href="五窗口对照.csv">五窗口对照 CSV</a><a href="场末路径分解.csv">场末路径分解 CSV</a><a href="全体入场对照.csv">全体入场对照 CSV</a></footer>
+<script>
+const d=__DATA__,q=id=>document.getElementById(id),num=n=>Number(n).toLocaleString('zh-CN'),pct=n=>n==null?'—':Number(n).toFixed(2)+'%',label=h=>h==='场末'?h:h+' 分钟';
+const look=(s,g='全部')=>d.groups[s+'|'+g]||[];
+['全部初始止损','其中模拟净亏损','剔除已越界等情况'].forEach((a,i)=>q('cohort').add(new Option(a,d.samples[i])));
+const dims=Object.keys(d.groups).filter(k=>k.startsWith('全部止损|')).map(k=>k.split('|')[1]).filter(a=>a!=='全部');
+dims.forEach(a=>q('dim').add(new Option(a,a)));
+const fields=['曾触入场','期末收复入场','曾触目标','先于逆行 1R 到目标'],colors=['#7db5c7','#108581','#e5b561','#a57691'];
+for(let j=0;j<4;j++){let item=document.createElement('span'),icon=document.createElement('i');icon.style.background=colors[j];item.append(icon,fields[j]);q('legend').append(item)}
+function table(id,headers,rows){
+ const t=document.createElement('table'),head=t.createTHead().insertRow(),body=t.createTBody();
+ for(const h of headers){const th=document.createElement('th');th.textContent=h;head.append(th)}
+ for(const v of rows){const row=body.insertRow();for(let x of v)row.insertCell().textContent=x}
+ q(id).replaceChildren(t)
+}
+function render(){
+ let s=q('cohort').value,w=q('window').value,dim=q('dim').value,eq=q('equal').checked;
+ let fixed={'全部止损':'全部且满60分钟','净亏损':'净亏损且满60分钟','可判别':'可判别且满60分钟'};
+ q('note').textContent={'全部止损':'初始止损按最后一次退出指令识别，包括净盈利和持平交易。','净亏损':'只保留扣除手续费和滑点后仍净亏损的止损交易。','可判别':'仅看净亏损，且信号后至入场前未触计划边界，入场参考价和成交价均在原止损与目标之间，持仓期间没有到目标，平仓参考价仍不及入场价。'}[s];
+ const end=look(s).at(-1);
+ q('cards').replaceChildren(...[['轮数',num(end[3])],['曾触入场',pct(end[7])],['场末收复入场',pct(end[8])],['曾触目标',pct(end[9])],['先于逆行 1R 到目标',pct(end[10])]].map(([title,value])=>{let box=document.createElement('article'),n=document.createElement('b');n.textContent=value;box.append(title,n);return box}));
+ const win=look(eq?fixed[s]:s),chart=q('chart');chart.replaceChildren();
+ for(let r of win){let block=document.createElement('div'),lines=document.createElement('div');block.className='bars';lines.className='lines';block.append(label(r[1]),lines);for(let i=0;i<4;i++){const line=document.createElement('div'),bar=document.createElement('span'),text=document.createElement('b');line.className='line';bar.style.width=(+r[i+7])+'%';bar.style.background=colors[i];text.textContent=pct(r[i+7]);line.title=fields[i];line.append(bar,text);lines.append(line)}chart.append(block)}
+ const renderTable=(id,values,cols)=>table(id,[id==='windows'?'观察窗口':dim,'可观察',...cols.map(i=>d.fields[i])],values.map(r=>[id==='windows'?label(r[1]):r[0],num(r[3]),...cols.map(i=>i===14||i===15?r[i]==null?'—':Number(r[i]).toFixed(2):pct(r[i]))]));
+ renderTable('windows',win,[4,5,6,7,8,9,10,11,14,15,12,13,21,22,23]);
+ table('routes',['场末前路径','轮数','占比','原净额 · 万元'],d.parts.filter(r=>r.样本===s&&r.维度==='场末路径').sort((a,b)=>b.轮数-a.轮数).map(r=>[r.分组,num(r.轮数),pct(r.轮数/end[3]*100),(Number(r.原净额)/10000).toFixed(2)]));
+ let group=look(s,dim).filter(r=>String(r[1])===w);
+ if(dim==='周期')group.sort((a,b)=>parseInt(a[0])-parseInt(b[0]));
+ renderTable('groups',group,q('view').selectedIndex?[12,13,16,21,22,23,10,9,11,14,15]:[4,5,6,7,17,8,9,11,18,19,20]);
+}
+document.querySelectorAll('select,input').forEach(el=>el.addEventListener('change',render));render();
+</script></body></html>
