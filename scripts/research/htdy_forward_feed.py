@@ -69,8 +69,10 @@ class _Day:
         self.cursor = None
         self.count = 0
         self.first_after = None
+        self.invalid = set()
+        self.stream_issues = set()
 
-    def update(self, stream, after):
+    def update(self, stream, after, *, isolated=False):
         # On initial attachment, do not let known pre-start observations participate
         # in today's activation. A later update cannot silently rewind our fence.
         if self.first_after is None:
@@ -85,8 +87,14 @@ class _Day:
             require(self.count + len(fresh) <= DAILY_LIMIT, "PAPER_TOO_MANY_OBSERVATIONS")
             staged = {}
             for raw_id, fields in fresh:
-                event = ObservationEnvelope.from_json(fields.get(b"envelope", fields.get("envelope")),
-                                                       stream_id=_text(raw_id))
+                try:
+                    event = ObservationEnvelope.from_json(fields.get(b"envelope", fields.get("envelope")),
+                                                           stream_id=_text(raw_id))
+                except (KeyError, ValueError, TypeError, OverflowError):
+                    if not isolated:
+                        raise
+                    self.stream_issues.add("PAPER_MALFORMED_ENVELOPE")
+                    continue
                 if event.channel not in ROUTES:
                     continue
                 if event.confirmed_at is not None and event.confirmed_at <= self.first_after:
@@ -95,9 +103,19 @@ class _Day:
                 try:
                     end = verify_minute_provenance(event, p, self.contracts[p], f, self.day)
                 except ValueError as exc:
+                    if isolated:
+                        self.stream_issues.add(f"{p}:{f}:ORIGINAL_INVALID")
+                        continue
                     raise ValueError(f"PAPER_ORIGINAL_INVALID_{p.upper()}_{f.upper()}") from exc
+                if isolated and end not in self.ends[p, f]:
+                    self.stream_issues.add(f"{p}:{f}:OFF_SESSION")
+                    continue
                 require(end in self.ends[p, f], f"PAPER_OFF_SESSION_{p.upper()}_{f.upper()}")
                 key = (end, p, f)
+                if isolated and (key in staged or key in self.rows):
+                    self.invalid.add(key)
+                    self.stream_issues.add(f"{p}:{f}:DUPLICATE_ENDPOINT")
+                    continue
                 require(key not in staged and key not in self.rows, "PAPER_DUPLICATE_ENDPOINT")
                 staged[key] = event
             self.rows.update(staged)
@@ -134,6 +152,64 @@ class _Day:
                 bar(event.data)
                 result.append(event)
         return sorted(result, key=lambda e: (e.confirmed_at, ROUTES[e.channel][1] != "1m", e.channel))
+
+    def isolated(self, stream, after, now, seen, resume_at):
+        # Keep the durable cursor before an incomplete minute until its deadline.
+        # Other routes can already commit their original IDs in the bars table.
+        # This survives restart even if the missing row confirms earlier or ties.
+        cursor = after
+        issues = self.stream_issues.copy()
+        events = []
+        for end, keys in self.by_end:
+            if end <= after:
+                continue
+            if end > now:
+                break
+            expired = now > end + FORWARD_MAX_DELAY or (resume_at is not None and end <= resume_at)
+            complete = True
+            through = end
+            minute_ok = set()
+            for p, f in sorted(keys, key=lambda key: key[1] != "1m"):
+                key = (end, p, f)
+                event = self.rows.get(key)
+                if key in self.invalid:
+                    continue
+                if not event or event.confirmed_at > now:
+                    if expired:
+                        issues.add(f"{p}:{f}:STREAM_GAP")
+                    else:
+                        complete = False
+                    continue
+                # A recovery publication can confirm hours after its endpoint.
+                # Never advance the cursor over adjacent minutes on that timestamp.
+                try:
+                    verify_minute_original(event, p, self.contracts[p], f, self.day)
+                except ValueError:
+                    issues.add(f"{p}:{f}:INELIGIBLE")
+                    continue
+                through = max(through, event.confirmed_at)
+                if event.observation_id not in seen:
+                    if expired:
+                        issues.add(f"{p}:{f}:EXPIRED")
+                        continue
+                    if f != "1m" and p not in minute_ok:
+                        complete = False
+                        continue
+                    try:
+                        require(stream.read_original(self.day, event.observation_id) == event,
+                                "PAPER_ORIGINAL_MISMATCH")
+                        bar(event.data)
+                    except (KeyError, ValueError, TypeError, ArithmeticError):
+                        issues.add(f"{p}:{f}:ORIGINAL_INVALID")
+                        continue
+                    events.append(event)
+                if f == "1m":
+                    minute_ok.add(p)
+            if not complete:
+                break
+            cursor = through
+        events.sort(key=lambda e: (e.confirmed_at, ROUTES[e.channel][1] != "1m", e.channel))
+        return events, sorted(issues), cursor
 
 
 class Feed:
@@ -217,6 +293,17 @@ class Feed:
         active = self._day(day)
         active.update(self.stream, after)
         return active.eligible(self.stream, after, now)
+
+    def poll_isolated(self, day: date, after: datetime, now: datetime, seen: set[str],
+                      *, resume_at: datetime | None = None):
+        """Commit returned events, exclusion reasons and cursor together or retry with unchanged inputs."""
+        require(after.utcoffset() is not None and now.utcoffset() is not None and after <= now,
+                "PAPER_POLL_CLOCK")
+        require(resume_at is None or (resume_at.utcoffset() is not None and resume_at <= now),
+                "PAPER_POLL_CLOCK")
+        active = self._day(day)
+        active.update(self.stream, after, isolated=True)
+        return active.isolated(self.stream, after, now, seen, resume_at)
 
     def signal(self, event, group, now):
         p, f = ROUTES[event.channel]

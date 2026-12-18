@@ -6,7 +6,7 @@ fallback. A fact can only be used after its receipt under the exact day/contract
 """
 
 from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 from hashlib import sha256
 import json
 import math
@@ -63,7 +63,8 @@ FEE_KEYS = [
 CST = ZoneInfo("Asia/Shanghai")
 PARAMS = [*FIELDS, "min_order_quantity", "max_order_quantity"]
 DAY_SLOTS = (900, 905, 930, 1030, 1330, 1430)
-SETTLE_SLOTS = (1505, 1530, 1600, 1700, 1835, 1900, 2000, 2030)
+MARGIN_START = 1835
+SETTLE_SLOTS = (1505, 1530, 1600, 1700, MARGIN_START, 1900, 2000, 2030)
 # 上期发〔2026〕242号，2026-07-06起。研究的限价腿不使用市价单的60手上限。
 SHFE_LIMIT = "https://www.shfe.com.cn/publicnotice/notice/202606/t20260618_832171.html"
 # 郑商所各品种期货业务细则第七条。以当日通用下限和指令下限中较高者开仓。
@@ -191,7 +192,8 @@ def _bounds(c, day, values):
     return lower, maximum, CZCE_MARKET[p]
 
 
-def _terms(data):
+def _terms(data, *, exit_only=False):
+    require(data.get("exit_only", False) is exit_only, "PAPER_ROLL_SCOPE")
     contract, day = data["contract"], date.fromisoformat(data["day"])
     p = product(contract)
     values = data["parameters"]
@@ -223,7 +225,10 @@ def _terms(data):
                 prior == raw if field == "commission_type" else D(prior) == D(raw),
                 "PAPER_CURRENT_FEE_CONFLICT",
             )
-    if values["max_order_quantity"] is not None:
+    if exit_only:
+        # The order can only liquidate an existing physical lot.
+        require(data.get("exit_only") is True, "PAPER_ROLL_SCOPE")
+    elif values["max_order_quantity"] is not None:
         require(
             D(values["max_order_quantity"]) >= lo * data["opening_slots"],
             "PAPER_DAILY_OPEN_LIMIT_INSUFFICIENT",
@@ -850,6 +855,71 @@ def fee_check(root, day, contract, now):
         raise ValueError(_code(exc)) from None
 
 
+def fee_review(root, day, mapping, entries, now):
+    """Reprice the exact executed legs with dated rates, never mutate posted cash."""
+    from guiyi_quant.htdy_paper.local import _restore
+
+    legs = {c: [] for c in mapping.values()}
+    for _, event in entries:
+        if event["operation"] != "execute" or not event["effect"]:
+            continue
+        bar = _restore(event["facts"]["bar"])
+        if bar.day == day:
+            fill = _restore(event["effect"])
+            legs.setdefault(fill["contract"], []).append((fill, bar))
+    result = {}
+    for c, rows in legs.items():
+        folder = root if c in mapping.values() else root / "roll"
+        posted = sum((fill["fee"] for fill, _ in rows), D(0))
+        item = result[c] = dict(
+            fills=len(rows),
+            posted=str(posted),
+            dated=None,
+            difference=None,
+            status="FEE_UNVERIFIED",
+        )
+        try:
+            status = fee_check(folder, day, c, now)
+            if status not in ("FEE_MATCH", "FEE_DIFFERENCE"):
+                item["status"] = status
+                continue
+            evidence = _load(folder, day, c, now, "dated_fees")
+            require(
+                evidence["source"] == "futures.get_trading_parameters",
+                "PAPER_FEE_SOURCE_INVALID",
+            )
+            fees = evidence["fees"]
+            amount = D(0)
+            with localcontext() as ctx:
+                ctx.prec = 38
+                for fill, bar in rows:
+                    field = {
+                        "open": FIELDS[3],
+                        "close": FIELDS[4],
+                        "close_today": FIELDS[5],
+                    }[fill["effect"]]
+                    rate = D(fees[field])
+                    require(
+                        rate.is_finite()
+                        and rate >= 0
+                        and fees["commission_type"] in ("by_money", "by_volume"),
+                        "PAPER_FEE_TYPE_INVALID",
+                    )
+                    unit = (
+                        fill["price"] * bar.multiplier
+                        if fees["commission_type"] == "by_money"
+                        else D(1)
+                    )
+                    amount += unit * rate * abs(fill["signed_quantity"])
+                item.update(
+                    status=status, dated=str(amount), difference=str(amount - posted)
+                )
+        except (ArithmeticError, KeyError, TypeError, ValueError, OSError):
+            # A corrupt or absent comparison is not evidence of a zero fee.
+            continue
+    return result
+
+
 def attempts(root, day):
     directory = _folder(root, day, create=True)
     return sum(
@@ -902,7 +972,7 @@ def refresh(
         windows = _metadata(settings, day, contracts)
         pending = {}
         margins = {}
-        check_margin = kind == "settlement" and int(tag) >= 1835
+        check_margin = kind == "settlement" and int(tag) >= MARGIN_START
         for p, c in contracts.items():
             if check_margin:
                 if (folder / f"{c}-margin.json").exists():

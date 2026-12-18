@@ -22,7 +22,15 @@ from zoneinfo import ZoneInfo
 from app.market_data.observation_stream import FORWARD_MAX_DELAY
 from app.runtime_handover import runtime_directory
 from app.simulation_center.htdy_forward_store import (
-    GROUPS, PROFILE, books, identity, open_db, recent_value, safe_file, stamp, summary,
+    GROUPS,
+    PROFILE,
+    books,
+    identity,
+    open_db,
+    recent_value,
+    safe_file,
+    stamp,
+    summary,
 )
 from guiyi_quant.htdy_paper import PRODUCTS, frequencies, product, require
 from guiyi_quant.htdy_paper.journal import canonical
@@ -151,6 +159,9 @@ def report(root):
     profile = identity(root)
     with closing(open_db(root, profile, readonly=True)) as db:
         result = {}
+        last = db.execute(
+            "SELECT day,scope FROM days WHERE settled=1 ORDER BY day DESC LIMIT 1"
+        ).fetchone()
         for g, b in books(root, profile).items():
             state, entries = b.audit()
             counts = dict(
@@ -164,6 +175,14 @@ def report(root):
                 "observations": counts,
                 "minute_estimate": recent_value(db, state),
             }
+            if last:
+                result[g]["last_settlement_fees"] = provider.fee_review(
+                    root.parent / "terms",
+                    date.fromisoformat(last["day"]),
+                    json.loads(last["scope"])["contracts"],
+                    entries,
+                    utc(),
+                )
         row = db.execute("SELECT * FROM days ORDER BY day DESC LIMIT 1").fetchone()
         streak = 0
         for q in db.execute(
@@ -221,7 +240,9 @@ def candidate(ends, now):
 
 
 class Forward:
-    def __init__(self, root, feed, provider, clock=utc, *, revision=None):
+    def __init__(self, root, feed, provider, clock=utc, *, revision=None, roll=None):
+        self.roll = roll
+        self.resume_at = clock()
         self.root, self.feed, self.provider, self.clock = root, feed, provider, clock
         self.profile = identity(root)
         self.revision = revision or self.profile["revision"]
@@ -234,6 +255,11 @@ class Forward:
             state, events = b.audit()
             self.states[g] = state
             self.commands[g] = {k: v["effect"] for k, v in events}
+        self.restored_reverse = {
+            (g, obs.source_id)
+            for g, state in self.states.items()
+            for obs in state.reverse
+        }
         self.since = None
         self.ready = {}
         self.refresh_at = None
@@ -309,17 +335,172 @@ class Forward:
             for f in {frequencies(g)[p] for g in GROUPS}
         }
         require(all(self.expected.values()), "FORWARD_SIGNAL_SCHEDULE_UNPROVEN")
-        for state in self.states.values():
-            for lot in (*state.positions, *state.deferred):
-                require(
-                    mapping[product(lot.contract)] == lot.contract,
-                    "PAPER_OLD_CONTRACT_NEEDS_EXIT",
-                )
+        self.seen = {
+            r[0]
+            for r in self.db.execute("SELECT source FROM bars WHERE day=?", (str(day),))
+        }
+        self.roll_ends = {}
+        self.roll_retry = {}
+        self.roll_done = {}
+        self.old_contracts = set()
+        for group, state in self.states.items():
+            for key, effect in self.commands[group].items():
+                if key.startswith(f"execute/roll/{day}/") and effect:
+                    self.record_exit(group, effect)
+            self.old_contracts.update(lot.contract for lot in self.old_positions(group))
             require(
                 all(x.terms.day == day for x in state.pending), "FORWARD_STALE_ORDER"
             )
 
+        # A journal append can survive a rollback of the observation transaction.
+        with self.db:
+            for g, commands in self.commands.items():
+                if any(key.startswith(f"expire/{day}/") for key in commands):
+                    self.fail(f"{g}:EXPIRED_INTENT")
         self.since = datetime.fromisoformat(row["after_stamp"])
+
+    @property
+    def terms_root(self):
+        return self.root.parent / "terms"
+
+    def old_positions(self, group):
+        return [
+            lot
+            for lot in self.states[group].positions
+            if self.mapping[product(lot.contract)] != lot.contract
+        ]
+
+    def record_exit(self, group, effect):
+        fill = _restore(effect)
+        self.old_contracts.add(fill["contract"])
+        self.roll_done[group, product(fill["contract"])] = fill["known_at"]
+
+    def expire_missed(self):
+        now = self.clock()
+        for g, state in self.states.items():
+            for order in state.pending:
+                end = order.expected_end
+                if now > end + FORWARD_MAX_DELAY or end <= self.resume_at:
+                    c = order.terms.contract
+                    self.commit(
+                        g,
+                        f"expire/{self.day}/{c}/{stamp(end)}",
+                        "expire",
+                        contract=c,
+                        day=self.day,
+                        now=now,
+                        expected_end=end,
+                    )
+                    self.fail(f"{g}:{c}:MISSED_EXECUTION")
+            for obs in (*state.deferred, *state.reverse):
+                p = product(obs.contract)
+                late = (
+                    obs.day < self.day and now > self.clocks[p][0] + FORWARD_MAX_DELAY
+                )
+                if (g, obs.source_id) in self.restored_reverse:
+                    self.expire_signal(g, obs, "INTERRUPTED_REVERSE")
+                elif obs.contract != self.mapping[p] or late:
+                    self.expire_signal(
+                        g, obs, "CONTRACT_CHANGED" if not late else "MISSED_INTENT"
+                    )
+
+    def expire_signal(self, g, obs, reason):
+        self.commit(
+            g,
+            f"expire/{self.day}/{obs.source_id}",
+            "expire",
+            contract=obs.contract,
+            day=self.day,
+            now=self.clock(),
+            source_id=obs.source_id,
+        )
+        self.fail(f"{g}:{obs.contract}:{reason}")
+
+    def reduce_old(self, g, c):
+        # A roll is an exit only. Reserve before the assigned minute opens.
+        now = self.clock()
+        key = (g, c)
+        if key in self.roll_retry and now < self.roll_retry[key]:
+            return "WAITING_EVIDENCE"
+        if c not in self.roll_ends:
+            self.roll_ends[c] = self.roll.ends(self.day, c)
+        ends = self.roll_ends[c]
+        require(
+            ends and tuple(ends) == tuple(self.clocks[product(c)]),
+            "PAPER_ROLL_SESSION_DRIFT",
+        )
+        order = next((x for x in self.states[g].pending if x.terms.contract == c), None)
+        if order is None:
+            if now < ends[0] - MINUTE:
+                return "WAITING_SESSION"
+            if not candidate(ends, now):
+                return "CARRY_UNFILLED"
+            terms = self.roll.load_terms(self.terms_root, self.day, c, now)
+            require(
+                terms.day == self.day and terms.contract == c, "PAPER_ROLL_TERMS_DRIFT"
+            )
+            now = self.clock()
+            end = candidate(ends, now)
+            if not end:
+                return "CARRY_UNFILLED"
+            self.commit(
+                g,
+                f"roll/{c}/{stamp(end)}",
+                "roll_close",
+                terms=terms,
+                successor=self.mapping[product(c)],
+                now=now,
+                expected_end=end,
+            )
+            return "ORDERED"
+        end = order.expected_end
+        require(
+            order.decision.role == "ROLL_CLOSE"
+            and end in ends
+            and order.decision.successor == self.mapping[product(c)],
+            "PAPER_ROLL_ORDER_DRIFT",
+        )
+        if now < end + timedelta(seconds=5):
+            return "WAITING_MINUTE"
+        if now > end + FORWARD_MAX_DELAY:
+            return "MISSED_MINUTE"
+        minute = self.roll.minute(self.terms_root, order.terms, end, now, slip=1)
+        now = self.clock()
+        if now > end + FORWARD_MAX_DELAY:
+            return "MISSED_MINUTE"
+        effect = self.commit(
+            g,
+            f"execute/roll/{self.day}/{c}/{stamp(end)}",
+            "execute",
+            bar=minute,
+            retry_end=None,
+            now=now,
+        )
+        if effect is not None:
+            self.record_exit(g, effect)
+            return "CLOSED"
+        return "NO_FILL"
+
+    def process_rolls(self):
+        pending = {}
+        for g in GROUPS:
+            for lot in self.old_positions(g):
+                c = lot.contract
+                try:
+                    status = self.reduce_old(g, c)
+                except ValueError as exc:
+                    reason = code(exc)
+                    if not reason.startswith("PAPER_ROLL_"):
+                        raise
+                    status = reason
+                    if reason != "PAPER_ROLL_MINUTE_PENDING":
+                        self.roll_retry[g, c] = self.clock() + timedelta(seconds=10)
+                if status != "CLOSED":
+                    pending[f"{g}/{c}"] = status
+        self.latest["roll_pending"] = pending
+        self.latest["roll_closed"] = {
+            f"{g}/{p}": stamp(t) for (g, p), t in self.roll_done.items()
+        }
 
     def terms(self, p, now):
         spec = self.provider.load_terms(
@@ -363,12 +544,24 @@ class Forward:
             self.provider, self.root, self.day, self.mapping, self.clock()
         )
         if now >= self.end:
-            self.latest["fee_checks"] = {
-                p: self.provider.fee_check(
-                    self.root.parent / "terms", self.day, c, self.clock()
-                )
-                for p, c in self.mapping.items()
-            }
+            self.latest["fee_checks"] = {}
+            for p, c in self.mapping.items():
+                try:
+                    result = self.provider.fee_check(
+                        self.terms_root, self.day, c, self.clock()
+                    )
+                except Exception as exc:
+                    result = code(exc)
+                self.latest["fee_checks"][p] = result
+
+            for c in sorted(self.old_contracts):
+                try:
+                    result = self.roll.compare_fees(
+                        self.terms_root, self.day, c, self.clock()
+                    )
+                except Exception as exc:
+                    result = code(exc)
+                self.latest["fee_checks"][c] = result
 
     def mark(self, g, now, key, settlement=False):
         values = {}
@@ -392,15 +585,39 @@ class Forward:
                     [lot.contract, "previous_settlement", str(state.settled_day)]
                 )
                 continue
-            spec = self.terms(p, now)
+            old = lot.contract != self.mapping[p]
+            provider = self.roll if old else self.provider
+            if old and settlement:
+                source = "old_contract_settlement"
+            elif old:
+                spec = self.roll.load_terms(
+                    self.terms_root, self.day, lot.contract, now
+                )
+                now = self.clock()
+                end = next(
+                    (
+                        x
+                        for x in reversed(self.clocks[p])
+                        if x + timedelta(seconds=2) <= now
+                    ),
+                    None,
+                )
+                require(end is not None, "FORWARD_NO_POSITION_MARK")
+                price, source = self.roll.mark(self.terms_root, spec, end, now)
+                values[lot.contract] = (price, spec.margin_rate)
+                sources.append([source, spec.source_id])
+                continue
+            else:
+                spec = self.terms(p, now)
+                source = spec.source_id
             if settlement:
-                price = self.provider.load_settlement(
+                price = provider.load_settlement(
                     self.root.parent / "terms", self.day, lot.contract, now
                 )
-                rate = self.provider.load_settlement_margin(
+                rate = provider.load_settlement_margin(
                     self.root.parent / "terms", self.day, lot.contract, now, lot.signed
                 )
-                sources.append([lot.contract, str(price), str(rate), spec.source_id])
+                sources.append([lot.contract, str(price), str(rate), source])
             else:
                 row = self.db.execute(
                     "SELECT endpoint,price,source FROM bars WHERE day=? AND symbol=? AND period='1m' ORDER BY endpoint DESC LIMIT 1",
@@ -422,7 +639,7 @@ class Forward:
                 key,
                 "mark",
                 day=self.day,
-                at=now,
+                at=self.clock(),
                 marks=values,
                 source_id=sha256(
                     canonical([str(self.day), sources]).encode()
@@ -439,14 +656,15 @@ class Forward:
         if "defer/" + key in self.commands[g]:
             return self.commands[g]["defer/" + key][1]["role"]
         require(self.mapping[p] == obs.contract, "FORWARD_SWITCH_UNPROVEN")
+        if any(product(lot.contract) == p for lot in self.old_positions(g)) or (
+            (g, p) in self.roll_done and obs.end <= self.roll_done[g, p]
+        ):
+            self.fail(f"{g}:{p}:ROLL_BARRIER")
+            return "BLOCKED:ROLL_BARRIER"
         end = candidate(self.clocks[p], now)
         try:
             spec = self.terms(p, now)
         except ValueError as exc:
-            if stage != "signal" or any(
-                lot.contract == obs.contract for lot in state.positions
-            ):
-                raise
             reason = code(exc)
             if reason == "PAPER_TERMS_MISSING" and self.ready.get(p) not in (
                 None,
@@ -459,7 +677,33 @@ class Forward:
             return self.commit(g, "defer/" + key, "defer", signal=obs, now=now)[1][
                 "role"
             ]
-        self.mark(g, now, "mark/" + key)
+        try:
+            self.mark(g, now, "mark/" + key)
+        except ValueError as exc:
+            reason = code(exc)
+            if not (
+                reason.startswith(
+                    (
+                        "PAPER_ROLL_",
+                        "PAPER_TERMS_",
+                        "FORWARD_POSITION_MARK_",
+                        "FORWARD_NO_POSITION_MARK",
+                    )
+                )
+            ):
+                raise
+            self.fail(f"{g}:{p}:" + reason)
+            # An unavailable mark elsewhere cannot authorize any new risk.
+            # A held leg can still flatten its own exact contract.
+            held = next(
+                (x for x in state.positions if x.contract == obs.contract), None
+            )
+            if not held or (held.signed > 0) == (obs.directions == ("buy",)):
+                return "BLOCKED:" + reason
+        now = self.clock()
+        if end - MINUTE <= now:
+            self.fail(f"{g}:{p}:MISSED_ORDER_WINDOW")
+            return "BLOCKED:MISSED_ORDER_WINDOW"
         role = self.commit(
             g, key, "plan", signal=obs, terms=spec, now=now, expected_end=end
         )[1]["role"]
@@ -472,20 +716,43 @@ class Forward:
             )
             if not pending:
                 continue
-            require(end <= pending.expected_end, "FORWARD_EXECUTION_MINUTE_MISSING")
             if end != pending.expected_end:
                 continue
-            bar = self.feed.minute(event, pending.terms, 1)
+            try:
+                bar = self.feed.minute(event, pending.terms, 1)
+            except ValueError as exc:
+                self.fail(f"{g}:{p}:" + code(exc))
+                continue
             now = self.clock()
+            if now > end + FORWARD_MAX_DELAY:
+                self.fail(f"{g}:{p}:MISSED_EXECUTION")
+                continue
             retry = candidate(self.clocks[p], now)
-            self.commit(
-                g,
-                "execute/" + event.observation_id,
-                "execute",
-                bar=bar,
-                retry_end=retry,
-                now=now,
-            )
+            try:
+                self.commit(
+                    g,
+                    "execute/" + event.observation_id,
+                    "execute",
+                    bar=bar,
+                    retry_end=retry,
+                    now=now,
+                )
+            except ValueError as exc:
+                if (
+                    code(exc) != "PAPER_EXIT_REQUIRES_NEXT_CANDIDATE"
+                    or retry is not None
+                ):
+                    raise
+                self.commit(
+                    g,
+                    f"expire/{self.day}/{pending.terms.contract}/{stamp(end)}",
+                    "expire",
+                    contract=pending.terms.contract,
+                    day=self.day,
+                    expected_end=end,
+                    now=self.clock(),
+                )
+                self.fail(f"{g}:{p}:EXIT_UNFILLED")
 
     def receive(self, event):
         now = self.clock()
@@ -499,6 +766,9 @@ class Forward:
             "FORWARD_ORIGINAL_UNBOUND",
         )
         if end <= self.start:
+            return
+        if f == "1m" and now > end + FORWARD_MAX_DELAY:
+            self.fail(f"{p}:1m:LATE_RECEIPT")
             return
         require(
             end in (self.clocks[p] if f == "1m" else self.expected[p, f]),
@@ -577,15 +847,21 @@ class Forward:
     def decisions(self):
         for g, state in self.states.items():
             for obs in state.reverse:
-                self.plan(g, obs, self.clock(), "reverse")
+                result = self.plan(g, obs, self.clock(), "reverse")
+                if result.startswith("BLOCKED:"):
+                    self.expire_signal(g, obs, result)
             for obs in self.states[g].deferred:
                 if obs.day < self.day:
                     p = product(obs.contract)
                     at = self.clock()
                     intent = self.clocks[p][0]
-                    require(at <= intent + FORWARD_MAX_DELAY, "FORWARD_DEFERRED_MISSED")
-                    if self.intent_received(p, intent, at):
-                        self.plan(g, obs, at, "next")
+                    if (
+                        self.intent_received(p, intent, at)
+                        and at <= intent + FORWARD_MAX_DELAY
+                    ):
+                        result = self.plan(g, obs, at, "next")
+                        if result.startswith("BLOCKED:"):
+                            self.expire_signal(g, obs, result)
         rows = self.db.execute(
             "SELECT book,source,signal FROM observations WHERE status='WAIT' ORDER BY rowid"
         ).fetchall()
@@ -624,10 +900,33 @@ class Forward:
         # Allow the same window as the first dated margin check, even when flat.
         checks = limit_checks(self.provider, self.root, self.day, self.mapping, now)
         self.latest["limit_checks"] = checks
-        if "LIMIT_PENDING" in checks.values() and now < datetime.combine(
-            self.day, time(18, 35), ZoneInfo("Asia/Shanghai")
-        ):
+        traded = set()
+        for commands in self.commands.values():
+            for key, effect in commands.items():
+                if effect and key.startswith(
+                    (f"execute/{self.day}:", f"execute/roll/{self.day}/")
+                ):
+                    c = effect["contract"]
+                    traded.add(c if c in self.old_contracts else product(c))
+        fees = self.latest.get("fee_checks", {})
+        if (
+            "LIMIT_PENDING" in checks.values()
+            or any(fees.get(p) == "FEE_PENDING" for p in traded)
+        ) and now < datetime.combine(self.day, time(18, 35), ZoneInfo("Asia/Shanghai")):
             return
+        margin_start = getattr(self.provider, "MARGIN_START", None)
+        if (
+            margin_start
+            and any(s.positions for s in self.states.values())
+            and now
+            < datetime.combine(
+                self.day, time(*divmod(margin_start, 100)), ZoneInfo("Asia/Shanghai")
+            )
+        ):
+            # The first dated successor margin capture is scheduled at 18:35.
+            self.latest["settlement_wait"] = "AWAITING_DATED_MARGIN"
+            return
+        self.latest.pop("settlement_wait", None)
         for p in PRODUCTS:
             if self.ready.get(p) != "READY":
                 self.fail(p + ":TERMS_INCOMPLETE")
@@ -643,9 +942,14 @@ class Forward:
                 if set(expected) != actual:
                     self.fail(p + ":" + f + ":COVERAGE_GAP")
         for g in GROUPS:
+            for lot in self.old_positions(g):
+                self.fail(f"{g}:{lot.contract}:ROLL_UNRESOLVED")
             key = "settle/" + str(self.day)
             if key not in self.commands[g]:
                 self.mark(g, now, key, True)
+        for p in traded:
+            if fees.get(p) != "FEE_MATCH":
+                self.fail(f"{p}:" + fees.get(p, "FEE_UNVERIFIED"))
         for p, check in checks.items():
             if check not in VERIFIED_LIMITS:
                 self.fail(p + ":" + check)
@@ -666,17 +970,29 @@ class Forward:
         self.refresh(now)
         if self.settled:
             return
-        batch = self.feed.poll(day, self.since, self.clock())
         with self.db:
+            self.expire_missed()
+            self.process_rolls()
+        if hasattr(self.feed, "poll_isolated"):
+            batch, issues, cursor = self.feed.poll_isolated(
+                day, self.since, self.clock(), self.seen, resume_at=self.resume_at
+            )
+        else:
+            batch = self.feed.poll(day, self.since, self.clock())
+            issues, cursor = [], batch[-1].confirmed_at if batch else self.since
+        require(self.since <= cursor <= self.clock(), "FORWARD_CURSOR_INVALID")
+        with self.db:
+            for reason in set(issues) - self.issues:
+                self.fail(reason)
             for event in batch:
                 self.receive(event)
-            if batch:
+            if cursor != self.since:
                 self.db.execute(
                     "UPDATE days SET after_stamp=? WHERE day=?",
-                    (stamp(batch[-1].confirmed_at), str(day)),
+                    (stamp(cursor), str(day)),
                 )
-        if batch:
-            self.since = batch[-1].confirmed_at
+        self.since = cursor
+        self.seen.update(e.observation_id for e in batch)
         with self.db:
             self.decisions()
             self.settle(self.clock())
@@ -685,6 +1001,10 @@ class Forward:
     def status(self):
         if self.settled:
             return "SETTLED"
+        if self.latest.get("settlement_wait"):
+            return "WAITING_SETTLEMENT"
+        if self.latest.get("roll_pending"):
+            return "RUNNING_ROLL_PENDING"
         if all(value == "READY" for value in self.ready.values()):
             return "RUNNING"
         if any(value == "READY" for value in self.ready.values()):
@@ -728,7 +1048,9 @@ def run(root, revision):
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     feed = Feed()
-    host = Forward(root, feed, provider, revision=revision)
+    from scripts.research import htdy_forward_roll as roll
+
+    host = Forward(root, feed, provider, revision=revision, roll=roll)
     try:
         while not stop.is_set():
             try:
