@@ -141,7 +141,7 @@ class ScheduledBackend:
             stack.callback(lease.release)
             yield
 
-    def preserve_after_market(self, previous, candidate):
+    def preserve_after_market(self, previous, candidate, *, check_only=False):
         from datetime import UTC, datetime
         from app.market_data.after_market_history import NAME, publish_history, read_history, select_terminal_history
         from app.market_data.late_provider_recovery import _read as read_late_state, _write as write_late_state
@@ -167,6 +167,8 @@ class ScheduledBackend:
             or os.path.lexists(new / late_name) and read_late_state(new / late_name) != late
         ):
             raise ScheduledUpdateError("SCHEDULED_ARCHIVE_TARGET_DRIFT")
+        if check_only:
+            return
         if history is not None and retained is None:
             publish_history(new / NAME, history)
             if read_history(new / NAME, products=products, now=now) != history:

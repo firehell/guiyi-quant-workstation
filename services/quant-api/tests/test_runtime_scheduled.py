@@ -153,6 +153,8 @@ def test_archive_handoff_preserves_completed_history_and_consumed_late_claim(tmp
     previous = SimpleNamespace(root=str(old), commit="a" * 40)
     candidate = SimpleNamespace(root=str(new))
     backend = ScheduledBackend()
+    backend.preserve_after_market(previous, candidate, check_only=True)
+    assert not (new / ".run" / NAME).exists() and not (new / ".run" / late.name).exists()
     backend.preserve_after_market(previous, candidate)
     backend.preserve_after_market(previous, candidate)
     target = new / ".run"
@@ -167,3 +169,5 @@ def test_archive_handoff_preserves_completed_history_and_consumed_late_claim(tmp
     status.write_text(json.dumps(failed))
     with pytest.raises(ScheduledUpdateError, match="SCHEDULED_ARCHIVE_COMMIT_READBACK_REQUIRED"):
         backend.preserve_after_market(previous, candidate)
+    with pytest.raises(ScheduledUpdateError, match="SCHEDULED_ARCHIVE_COMMIT_READBACK_REQUIRED"):
+        backend.preserve_after_market(previous, candidate, check_only=True)

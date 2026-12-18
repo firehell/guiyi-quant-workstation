@@ -223,3 +223,80 @@ def test_after_archive_cannot_restart_after_window():
     host = cutover.RetainedMinuteStartHost(same_scope=True, after_archive=True)
     with pytest.raises(CohortError, match=cutover._WINDOW):
         host.start_new({}, verify_running_only=True)
+
+
+@pytest.mark.parametrize("defect", [
+    None, "break", "grace", "stale", "not_final", "unknown", "different_day",
+    "current", "later_start", "no_calendar", "too_late", "past_archive",
+])
+def test_before_archive_requires_whole_scope_final_close(monkeypatch, tmp_path, defect):
+    now = datetime(2026, 12, 11, 15, 10, tzinfo=cutover.SHANGHAI)
+    if defect in {"too_late", "past_archive"}:
+        now = now.replace(hour=17, minute=54) if defect == "too_late" else now.replace(hour=18, minute=6)
+    day = now.date()
+    following = day + timedelta(days=3)
+    next_starts = {"rb": now.replace(hour=21, minute=0),
+                   "if": now.replace(hour=9, minute=30) + timedelta(days=3)}
+    host = cutover.RetainedMinuteStartHost(same_scope=True, before_archive=True)
+    session = SimpleNamespace(scalars=lambda _: SimpleNamespace(all=lambda: ["schema"]))
+    monkeypatch.setattr(host, "now", lambda: now)
+    monkeypatch.setattr(host, "_catalog_session", lambda _: nullcontext((session, tmp_path)))
+    monkeypatch.setattr(cutover, "load_operational_products", lambda: tuple(next_starts))
+    monkeypatch.setattr(cutover, "ScriptDirectory", lambda _: SimpleNamespace(get_heads=lambda: ["schema"]))
+    monkeypatch.setattr(cutover, "catalog_day_ready", lambda *_: True)
+    monkeypatch.setattr(cutover, "catalog_day_fingerprint", lambda *_: "catalog")
+
+    def resolve(product, at):
+        fault = defect if product == "if" else None
+        start = next_starts[product]
+        if at == now:
+            return SimpleNamespace(phase=cutover.MarketPhase.BREAK if fault == "break" else cutover.MarketPhase.CLOSED,
+                                   current_session=None, trading_day=day,
+                                   next_session_start=None if fault == "no_calendar" else start)
+        assert at == start
+        owner = {"current": day, "different_day": following + timedelta(days=1)}.get(fault, following)
+        return SimpleNamespace(phase=cutover.MarketPhase.UNKNOWN if fault == "unknown" else cutover.MarketPhase.TRADING,
+                               current_session=SimpleNamespace(start=start + timedelta(seconds=int(fault == "later_start"))),
+                               trading_day=owner)
+
+    def windows(*, symbol, trading_day):
+        assert trading_day == day
+        closed = now - timedelta(seconds=59 if defect == "grace" else 60)
+        if defect == "not_final":
+            closed = now + timedelta(minutes=15)
+        return [SimpleNamespace(start=now - timedelta(hours=2), end=closed)]
+
+    monkeypatch.setattr(cutover, "MarketPhaseResolver", lambda _: SimpleNamespace(
+        resolve=resolve, completed_observation_trading_day=lambda *_: OLD if defect == "stale" else day))
+    monkeypatch.setattr(cutover, "MarketDataService", lambda *_: SimpleNamespace(
+        session_windows=windows, dominant_segment_for_day=lambda p, d: SimpleNamespace(contract=p.upper() + "2701")))
+    if defect:
+        with pytest.raises(CohortError, match=cutover._WINDOW):
+            host._quiet_authority({}, tmp_path, day)
+        return
+    proof = host._quiet_authority({}, tmp_path, day)
+    assert proof["before_archive"] and proof["first_session"] == next_starts["rb"].isoformat()
+    assert proof["next_sessions"]["if"] == [following.isoformat(), next_starts["if"].isoformat()]
+    assert proof["subscriptions"] == {"rb": "RB2701", "if": "IF2701"}
+    plan = {"authority": proof, "day": day.isoformat()}
+    assert cutover.RetainedMinuteStartHost(same_scope=True, plan=plan).before_archive
+    with pytest.raises(CohortError, match=cutover._WINDOW):
+        cutover.RetainedMinuteStartHost(same_scope=True)._quiet_authority({}, tmp_path, day)
+    monkeypatch.setattr(host, "now", lambda: now.replace(hour=18, minute=5))
+    with pytest.raises(CohortError, match=cutover._WINDOW):
+        host.start_new(plan, verify_running_only=False)
+
+
+def test_before_archive_preserves_only_unpublished_registered_day(monkeypatch, tmp_path):
+    host = cutover.RetainedMinuteStartHost(same_scope=True, before_archive=True)
+    monkeypatch.setattr(host, "_quiet_authority", lambda *_: {"subscriptions": {"rb": "RB2701"}})
+    monkeypatch.setattr(host, "bindings", lambda: None)
+    monkeypatch.setattr(host, "_archive_owner", lambda _: ("original", ("rb",)))
+    monkeypatch.setattr(cutover, "formal_archive_root", lambda: tmp_path)
+    monkeypatch.setattr(cutover, "current_retained_receipt", lambda *a, **kw: SimpleNamespace(trading_day=NEXT))
+    with pytest.raises(CohortError, match=cutover._WINDOW):
+        host.authority({}, tmp_path, NEXT)
+    with pytest.raises(CohortError, match=cutover._WINDOW):
+        cutover.RetainedMinuteStartHost(before_archive=True)
+    with pytest.raises(CohortError, match=cutover._WINDOW):
+        cutover.RetainedMinuteStartHost(same_scope=True, before_archive=True, after_archive=True)

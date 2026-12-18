@@ -13,6 +13,7 @@ from urllib.request import urlopen
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
+from app.market_data.canonical_publication import before_daily_publication
 from app.market_data.catalog import MarketCatalog
 from app.market_data.contract_preparation_runtime import verify_live_preparation_handoff
 from app.market_data.day_preparation import catalog_day_fingerprint, catalog_day_ready
@@ -84,12 +85,15 @@ def _matches_archive(state, authority):
 
 
 class RetainedMinuteStartHost(MarketDirectStartHost):
-    def __init__(self, *, plan=None, same_scope=False, after_archive=False):
+    def __init__(self, *, plan=None, same_scope=False, after_archive=False, before_archive=False):
         super().__init__()
         self.plan = plan
         self.same_scope = same_scope
         self.after_archive = after_archive if plan is None else plan["authority"].get("after_archive", False)
+        self.before_archive = before_archive if plan is None else plan["authority"].get("before_archive", False)
         require(type(self.after_archive) is bool and (not self.after_archive or same_scope), _WINDOW)
+        require(type(self.before_archive) is bool and
+                (not self.before_archive or (same_scope and not self.after_archive)), _WINDOW)
         if plan is not None and same_scope:
             prior = date.fromisoformat(plan["authority"]["prior_day"])
             day = date.fromisoformat(plan["day"])
@@ -146,6 +150,9 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         require(now.astimezone(SHANGHAI).date() == day, _WINDOW)
         products = load_operational_products()
         phases, subscriptions, windows, next_starts = {}, {}, {}, []
+        next_sessions = {}
+        if self.before_archive:
+            require(before_daily_publication(day, now + timedelta(seconds=660)), _WINDOW)
         with self._catalog_session(settings) as (session, canonical):
             installed = session.scalars(text("SELECT version_num FROM alembic_version")).all()
             heads = ScriptDirectory(str(root / "services/quant-api/alembic")).get_heads()
@@ -157,19 +164,35 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 phase = resolver.resolve(product, now)
                 sessions = market.session_windows(symbol=product, trading_day=day)
                 require(phase.phase in {MarketPhase.CLOSED, MarketPhase.BREAK} and phase.current_session is None
-                        and phase.trading_day == day and phase.next_session_start in {window.start for window in sessions}
+                        and phase.trading_day == day and phase.next_session_start is not None
                         and phase.next_session_start > now + timedelta(seconds=660)
                         and not any(window.end <= now < window.end + timedelta(seconds=60) for window in sessions),
                         _WINDOW)
+                if self.before_archive:
+                    # The registered day's physical contracts remain authoritative.
+                    # Prove the next boundary from Session, without selecting its contracts.
+                    require(phase.phase is MarketPhase.CLOSED and sessions
+                            and max(w.end for w in sessions) + timedelta(seconds=60) <= now
+                            and resolver.completed_observation_trading_day(product, now) == day, _WINDOW)
+                    opening = resolver.resolve(product, phase.next_session_start)
+                    require(opening.phase is MarketPhase.TRADING and opening.trading_day is not None
+                            and opening.trading_day > day and opening.current_session is not None
+                            and opening.current_session.start == phase.next_session_start, _WINDOW)
+                    next_sessions[product] = [opening.trading_day.isoformat(), phase.next_session_start.isoformat()]
+                else:
+                    require(phase.next_session_start in {window.start for window in sessions}, _WINDOW)
                 phases[product] = {"phase": phase.phase.value}
                 subscriptions[product] = market.dominant_segment_for_day(product, day).contract
                 windows[product] = [[window.start.isoformat(), window.end.isoformat()] for window in sessions]
                 next_starts.append(phase.next_session_start)
             catalog = catalog_day_fingerprint(session, products, day)
+        if self.before_archive:
+            require(len({row[0] for row in next_sessions.values()}) == 1, _WINDOW)
         next_start = min(next_starts).isoformat()
         return {"prior_day": day.isoformat(), "subscriptions": subscriptions, "phases": phases,
                 "sessions_sha256": digest(windows), "catalog_sha256": catalog, "mode": "closed_idle",
-                "first_session": next_start, "window_end": next_start}
+                "first_session": next_start, "window_end": next_start,
+                **({"before_archive": True, "next_sessions": next_sessions} if self.before_archive else {})}
 
     def _retained_scope_release(self, settings, day, commit, products, subscriptions):
         database, canonical = self._storage(settings)
@@ -253,6 +276,10 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
             retained = self.plan["authority"]["retained_minute"]
             commit, products = retained["archive_commit"], tuple(retained["products"])
         if intraday:
+            if self.before_archive:
+                # Do not admit an already published or cleaned day as pre-archive.
+                receipt = current_retained_receipt(formal_archive_root(), now=self.now())
+                require(receipt is None or receipt.trading_day < day, _WINDOW)
             proof = self._retained_scope_release(settings, day, commit, products, authority["subscriptions"])
         else:
             prior_day = date.fromisoformat(authority["prior_day"])
@@ -350,6 +377,13 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
         retained = plan["authority"]["retained_minute"]
         require(self._archive_owner(old) == (retained["archive_commit"], tuple(retained["products"])), _SCOPE)
         self._check_retained(plan, settings)
+        if self.before_archive:
+            from app.runtime_scheduled import ScheduledBackend
+
+            # Check under the maintenance guards, before recording a drain or
+            # parking any service. Stage verifies again before copying history.
+            ScheduledBackend().preserve_after_market(
+                old.services["after-market"], registry(plan["new"]).services["after-market"], check_only=True)
         drains_path = attempt / "scope-drains.json"
         exits_path = attempt / "scope-exits.json"
         drains, exits = _read(drains_path) or {}, _read(exits_path) or {}
@@ -501,6 +535,10 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
 
     def start_new(self, plan, *, verify_running_only):
         require(not (self.same_scope and verify_running_only), _WINDOW)
+        if self.before_archive:
+            # Admission already reserved the full budget immediately before
+            # binding. Starting consumes that budget, it must not reserve it again.
+            require(before_daily_publication(date.fromisoformat(plan["day"]), self.now()), _WINDOW)
         settings, _ = self.settings()
         if verify_running_only:
             day = date.fromisoformat(plan["day"])
