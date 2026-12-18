@@ -1,3 +1,9 @@
+## 2026-12-18 15:42｜工作站 v2.0.96 已在归档前切换
+
+- [v2.0.95](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.95) 与 [v2.0.96](https://github.com/firehell/guiyi-quant-workstation/releases/tag/v2.0.96) 已发布。正式 API、Web、指标归档采用 v2.0.96，行情五项采用 Market Foundation v0.2.33，均指向 `928be15d8`。首次交接遇到 Feed 进程变化，已取消未提交的交接并恢复旧服务。按新预检于 15:39 切至第 172 代，八项身份匹配，五项运行，三项定时待命。
+- 已核对原 Redis、来源与完成流、订阅、索引、游标和预热记录。12 月 18 日 43 个品种共 301 项就绪。正式 Web 全部 82 个文件匹配发布清单，策略目录有 6 项，火天大有 Paper 的 A、B、B_SECTOR 分别读到 1、5、5 笔成交。
+- 盘后最近成功交易日为 12 月 17 日。今日 18:05 归档、下一交易日正式主力确认及夜盘自然消费待验。独立 SimNow 未切换，检查时进程已退出，无新成功读回证据。苏冰共享 Paper 仍返回 `PORTFOLIO_SCOPE_HANDOFF_PENDING`。
+
 ## 2026-12-18 08:50｜冻结研究副本共享离线名额
 
 - 本工作区 API 开发虚拟环境已升级[直跑检查](docs/DEVELOPMENT.md#离线批量研究)。普通研究和冻结副本合计两个计算名额。已验证满额排队、进程退出释放及清空环境的同步子进程。未修改冻结源码或切换正式服务。
