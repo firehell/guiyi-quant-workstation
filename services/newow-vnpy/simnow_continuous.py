@@ -39,7 +39,7 @@ def active_day(now):
         sql.dispose()
 
 
-def continuation(book, approved_previous):
+def continuation(book, approved_previous, *, incident=None):
     info = book.lstat()
     if (book.resolve() != book or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
             or info.st_uid != os.getuid() or info.st_mode & 0o077):
@@ -47,12 +47,24 @@ def continuation(book, approved_previous):
     db = sqlite3.connect(book.as_uri() + "?mode=ro", uri=True)
     try:
         events = db.execute("""SELECT kind,payload FROM events
-            WHERE kind IN ('baseline','execution_revision','flat_resume','contract_roll','delayed_warmup','query_resume','query_warmup','delayed_close')
+            WHERE kind IN ('baseline','execution_revision','flat_resume','contract_roll','delayed_warmup','query_resume','query_warmup','delayed_close','statement_close')
             ORDER BY sequence""").fetchall()
         if not events or events[0][0] != "baseline":
             raise ValueError("BASELINE_REQUIRED")
         before = json.loads(events[-1][1])["identity"]
-        if events[-1][0] in {"flat_resume", "contract_roll", "delayed_warmup", "query_resume", "query_warmup", "delayed_close"} and before["code"] != approved_previous:
+        seq, kind, raw = db.execute(
+            "SELECT sequence,kind,payload FROM events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        last = json.loads(raw)
+        held = kind == "connection" and last.get("phase") == "MANUAL_REQUIRED" and last.get("hold")
+        if incident is not None:
+            if (not held or seq != incident or
+                    (last.get("failure") or {}).get("reason") != "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"):
+                raise ValueError("SIMNOW_INCIDENT_MISMATCH")
+            return before["balance"], ["--reconcile-statement-from", before["code"], "--acknowledge-hold", held]
+        if held:
+            return None, []
+        if events[-1][0] in {"flat_resume", "contract_roll", "delayed_warmup", "query_resume", "query_warmup", "delayed_close", "statement_close"} and before["code"] != approved_previous:
             return before["balance"], []
         if before["code"] != approved_previous:
             raise ValueError("UNEXPECTED_EXECUTION_VERSION")
@@ -63,10 +75,25 @@ def continuation(book, approved_previous):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--previous-code", required=True)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--previous-code")
+    modes.add_argument("--reconcile-incident", type=int, help="one reviewed delayed event sequence")
+    parser.add_argument("--day", help="authoritative next trading day for the statement check")
     args = parser.parse_args()
     root = runtime_directory()
     workdir = root / "simnow-jm-shared-pilot"
+    if args.reconcile_incident is not None:
+        if not args.day:
+            parser.error("--day required for reconciliation")
+        from subing_simnow_host import main as check_statement
+        balance, options = continuation(workdir / "jm-shared-simnow.sqlite3", None,
+                                        incident=args.reconcile_incident)
+        # Keep the incident token in-process, never in the launch agent or process list.
+        return check_statement([*options, "--day", args.day, "--expected-balance", balance,
+                                "--workdir", str(workdir), "--account-config",
+                                str(root / "simulation-center-local" / "observer.json")])
+    if args.day:
+        parser.error("--day requires --reconcile-incident")
     stop = Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
@@ -77,6 +104,9 @@ def main():
             stop.wait(30)
             continue
         balance, resume = continuation(workdir / "jm-shared-simnow.sqlite3", args.previous_code)
+        if balance is None:
+            stop.wait(30)
+            continue
         command = [
             sys.executable, "-B", "-u", str(Path(__file__).with_name("subing_simnow_host.py")),
             "--run", "--day", str(day), "--expected-balance", balance,

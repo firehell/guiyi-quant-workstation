@@ -16,13 +16,15 @@ from app.compute_runtime.owned_live import verify_minute_original, verify_minute
 from app.db.readonly import readonly_transaction
 from app.db.url import normalize_database_url
 from app.htdy_execution import signal_from_window
+from app.market_data.aggregation import SessionWindow, aggregate_from_1m, bucket_window_for_bar
 from app.market_data.catalog import MarketCatalog
 from app.market_data.domain import BarFrequency, SeriesKind, SeriesPageQuery
 from app.market_data.htdy_observation import HtdyEvaluationError
-from app.market_data.live_market import RedisLiveStore
+from app.market_data.live_market import MINUTE_GAP_FILL_POLICY, RedisLiveStore
 from app.market_data.market_data_service import MarketDataService
 from app.market_data.market_foundation_scope import (
     FormalMarketReadRedis,
+    LIVE_FINALIZATION_DELAY,
     require_formal_minute_binding,
 )
 from app.market_data.market_phase import MarketPhaseResolver
@@ -52,6 +54,58 @@ from guiyi_quant.subing_decision import _wire
 from subing_simnow import PRODUCT, PilotError
 
 
+def _bucket(context, frequency, end_at):
+    sessions = [
+        SessionWindow(stamp(start), stamp(end)) for start, end in context["sessions"]
+        if stamp(start) < end_at <= stamp(end)
+    ]
+    if len(sessions) != 1:
+        raise PilotError("SIMNOW_SHARED_SESSION_CHANGED")
+    bucket = bucket_window_for_bar(sessions[0], frequency, end_at)
+    if end_at != bucket.end:
+        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+    return bucket
+
+
+def _verify_recovered_bucket(store, day, context, frequency, bar, originals, state, *, derived_gap=False):
+    """Reproduce the feed's session bucket, proving the origin of every minute."""
+    contract = context["contract"]
+    bucket = _bucket(context, frequency, bar.bar_end)
+    minutes = store.bar_observations(
+        day, PRODUCT, "1m", bucket.start, bucket.end,
+        inclusive_after=False, expected_contract=contract,
+    )
+    recovered = False
+    for item in minutes:
+        end = item.bar.bar_end
+        original = originals.get((end, PRODUCT, "1m"))
+        if (
+            item.contract != contract or item.bar.trading_day != day
+            or item.recovery_policy not in (None, MINUTE_GAP_FILL_POLICY)
+            or original is not None and decode_bar(original.data) != item.bar
+        ):
+            raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+        if item.recovery_policy == MINUTE_GAP_FILL_POLICY:
+            if state is None or state.recovered_through < end or (
+                original is not None and original.notification_eligible
+            ):
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+            recovered = True
+        elif original is None:
+            raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+    ends = tuple(item.bar.bar_end for item in minutes)
+    if tuple(sorted(set(ends))) != ends or any(not bucket.start < at <= bucket.end for at in ends):
+        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+    if len(minutes) < (bucket.end - bucket.start) // timedelta(minutes=1):
+        raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+    if not recovered and not derived_gap:
+        raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+    if aggregate_from_1m(
+        tuple(item.bar for item in minutes), target_frequency=frequency, sessions=(bucket,)
+    ) != (bar,):
+        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+
+
 def read_completed(stream, day, contexts, after):
     """Keep delayed originals identifiable for warmup. Never change their eligibility."""
     context = contexts[PRODUCT]
@@ -62,6 +116,7 @@ def read_completed(stream, day, contexts, after):
     if len(rows) > DAILY_LIMIT:
         raise PilotError("PORTFOLIO_OBSERVATION_LIMIT")
     result = {}
+    warmup = []
     for identifier, fields in rows:
         event = ObservationEnvelope.from_json(
             fields.get(b"envelope", fields.get("envelope")), stream_id=_text(identifier)
@@ -76,13 +131,28 @@ def read_completed(stream, day, contexts, after):
         else:
             end = verify_minute_provenance(event, PRODUCT, contract, frequency, day)
             if event.timely_for_forward(end, event.confirmed_at):
-                raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+                if frequency == "1m":
+                    raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
+                warmup.append((frequency, decode_bar(event.data)))
         if end not in ends[frequency] or decode_bar(event.data).bar_end != end:
             raise PilotError("PORTFOLIO_OBSERVATION_INVALID")
         key = (end, PRODUCT, frequency)
         if key in result:
             raise PilotError("PORTFOLIO_OBSERVATION_DUPLICATE")
         result[key] = event
+    if warmup:
+        # An incremental read may start in the middle of the affected bucket.
+        if after != "0-0":
+            complete, _ = read_completed(stream, day, contexts, "0-0")
+            if any(complete.get(key) != event for key, event in result.items()):
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+        else:
+            store = RedisLiveStore(stream.redis)
+            state = store.recovery_state(day, PRODUCT, contract)
+            for frequency, bar in warmup:
+                _verify_recovered_bucket(store, day, context, frequency, bar, result, state)
+            if state != store.recovery_state(day, PRODUCT, contract):
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
     return result, _text(rows[-1][0]) if rows else after
 
 
@@ -144,6 +214,9 @@ class MarketDay:
             self.minutes = sorted(self.ends["1m"])
             self.resources = resources.pop_all()
         self.rows, self.cursor = {}, "0-0"
+        self._seen = {}
+        self._verified = {}
+        self._primed = {}
         self.recovered_warmup = {}
         self.recovery_through = None
         self.delayed_through = None
@@ -177,7 +250,7 @@ class MarketDay:
             live_store=RedisLiveStore(self.stream.redis),
         )
 
-    def load_recovered_warmup(self, missing, now):
+    def load_recovered_warmup(self, missing, now, *, originals=None):
         self.recovered_warmup = {}
         self.recovery_through = None
         if not missing:
@@ -185,11 +258,10 @@ class MarketDay:
         store = RedisLiveStore(self.stream.redis)
         try:
             state = store.recovery_state(self.day, PRODUCT, self.contract)
-            if (
-                state is None
-                or not max(at for at, _, _ in missing) <= state.recovered_through <= now
-            ):
-                raise ValueError
+            if state is not None and state.recovered_through > now:
+                raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
+            if state is None or max(at for at, _, _ in missing) > state.recovered_through:
+                raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
             recovered = {}
             with (
                 Session(self.sql, autoflush=False) as db,
@@ -217,37 +289,123 @@ class MarketDay:
                         or window.cutoff != end
                     ):
                         raise ValueError
-                    live = {
-                        item.bar.bar_end: item.bar
-                        for item in store.bar_observations(
-                            self.day,
-                            PRODUCT,
-                            frequency,
-                            first,
-                            end,
-                            inclusive_after=True,
-                            expected_contract=self.contract,
-                        )
-                    }
+                    observations = store.bar_observations(
+                        self.day, PRODUCT, frequency, first, end,
+                        inclusive_after=True, expected_contract=self.contract,
+                    )
+                    live = {item.bar.bar_end: item for item in observations}
+                    if len(live) != len(observations):
+                        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
                     for bar, owner in zip(
                         window.bars, window.bar_contracts, strict=True
                     ):
+                        if bar.bar_end not in gaps or bar.bar_end not in live:
+                            continue
+                        item = live[bar.bar_end]
                         if (
-                            bar.bar_end in gaps
-                            and bar.trading_day == self.day
-                            and owner == self.contract
-                            and live.get(bar.bar_end) == bar
+                            bar.trading_day != self.day or owner != self.contract
+                            or item.contract != self.contract or item.bar != bar
                         ):
-                            recovered[bar.bar_end, PRODUCT, frequency] = bar
-            if (
-                recovered.keys() != missing
-                or store.recovery_state(self.day, PRODUCT, self.contract) != state
-            ):
+                            raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                        if originals is not None:
+                            if item.recovery_policy != MINUTE_GAP_FILL_POLICY:
+                                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                            if frequency != "1m":
+                                _verify_recovered_bucket(
+                                    store, self.day, self.context, frequency, bar,
+                                    originals, state, derived_gap=True,
+                                )
+                        recovered[bar.bar_end, PRODUCT, frequency] = bar
+            if recovered.keys() != missing:
+                raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING")
+            if store.recovery_state(self.day, PRODUCT, self.contract) != state:
                 raise ValueError
-        except (MarketReadWindowError, ValueError, RedisError):
+        except PilotError:
+            raise
+        except (MarketReadWindowError, RedisError):
+            raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING") from None
+        except ValueError:
+            if originals is not None:
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT") from None
             raise PilotError("SIMNOW_SHARED_COMPLETED_PREFIX_PENDING") from None
         self.recovered_warmup = recovered
         self.recovery_through = state.recovered_through
+
+    def load_prefix(self, missing, now, rows):
+        if any(end > now or event.confirmed_at > now for (end, _, _), event in rows.items()):
+            raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
+        if any(rows.get(key) != event for known in (self._seen, self._verified)
+               for key, event in known.items()):
+            raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+        self.load_recovered_warmup(missing, now, originals=rows)
+        for key, bar in self._primed.items():
+            event = rows.get(key)
+            if event is not None:
+                if event.notification_eligible or decode_bar(event.data) != bar:
+                    raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+            elif self.recovered_warmup.get(key) != bar:
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+        repaired = {at for at, _, period in missing if period == "1m"}
+        if repaired:
+            store = RedisLiveStore(self.stream.redis)
+            state = store.recovery_state(self.day, PRODUCT, self.contract)
+            if state is None or state.recovered_through != self.recovery_through:
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+            for (end, _, period), event in rows.items():
+                if period == "1m":
+                    continue
+                bucket = _bucket(self.context, period, end)
+                if not any(bucket.start < at <= end for at in repaired):
+                    continue
+                if event.notification_eligible:
+                    raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                if not event.timely_for_forward(end, event.confirmed_at):
+                    _verify_recovered_bucket(
+                        store, self.day, self.context, period, decode_bar(event.data), rows, state,
+                    )
+        self._verified = rows
+        self._primed.update(self.recovered_warmup)
+        self.delayed_through = max(
+            (event.confirmed_at for event in rows.values() if not event.notification_eligible),
+            default=None,
+        )
+
+    def recovery_prefix(self, now: datetime, since: datetime) -> tuple[datetime, datetime] | None:
+        """Prove the entire due prefix without consuming bars or moving the trading cursor."""
+        self.verify_session()
+        due = now - LIVE_FINALIZATION_DELAY
+        expected = {
+            (end, PRODUCT, frequency) for frequency, scheduled in self.ends.items()
+            for end in scheduled if end <= due
+        }
+        try:
+            rows, _ = read_completed(self.stream, self.day, self.contexts, "0-0")
+            self.load_prefix(expected - rows.keys(), now, rows)
+        except PilotError as exc:
+            if str(exc) == "SIMNOW_SHARED_COMPLETED_PREFIX_PENDING":
+                return None
+            raise
+        minutes = [end for end in self.minutes if end <= due]
+        if len(minutes) < 2:
+            return None
+        first, last = minutes[-2:]
+        if (
+            first <= max(since, self.delayed_through or since, self.recovery_through or since)
+            or last - first != timedelta(minutes=1)
+            or now - first > timedelta(minutes=2)
+            or not any(stamp(start) < first < last <= now < stamp(end)
+                       for start, end in self.context["sessions"])
+        ):
+            return None
+        left, right = (rows.get((at, PRODUCT, "1m")) for at in (first, last))
+        if (
+            left is None or right is None
+            or not left.notification_eligible or not right.notification_eligible
+            or left.confirmed_at >= right.raw_received_at
+            or int(left.stream_id.split("-")[0]) >= int(right.stream_id.split("-")[0])
+        ):
+            return None
+        return first, last
 
     def require_recovery_before(self, activation):
         if self.recovery_through is not None and self.recovery_through > activation:
@@ -299,7 +457,7 @@ class MarketDay:
 
     def poll(self, now, after, registry, *, capture=False):
         try:
-            fresh, self.cursor = read_completed(
+            fresh, cursor = read_completed(
                 self.stream, self.day, self.contexts, self.cursor
             )
         except RedisError:
@@ -311,13 +469,24 @@ class MarketDay:
             }:
                 raise PilotError("SUBING_SIMNOW_FORMAL_MINUTE_BINDING_UNPROVEN") from None
             raise
-        if (
-            fresh.keys() & self.rows.keys()
-            or self.index
-            and any(at <= self.minutes[self.index - 1] for at, _, _ in fresh)
-        ):
+        pending = {}
+        if any(self._seen.get(key, fresh.get(key)) != event for key, event in self._verified.items()):
             raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
-        self.rows.update(fresh)
+        for key, event in fresh.items():
+            if key in self._seen:
+                raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+            if self.index and key[0] <= self.minutes[self.index - 1]:
+                if event.confirmed_at > now:
+                    raise PilotError("SUBING_SIMNOW_COMPLETED_FROM_FUTURE")
+                if event.notification_eligible or self._primed.get(key) != decode_bar(event.data):
+                    raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                # A matching late original proves the already primed value only.
+                continue
+            pending[key] = event
+        self._seen.update(fresh)
+        self._verified = {}
+        self.rows.update(pending)
+        self.cursor = cursor
         for end in self.minutes[self.index :]:
             if end > now:
                 return
@@ -342,16 +511,28 @@ class MarketDay:
                 for key in keys if key in self.rows
             ):
                 raise PilotError("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION")
+            if end > after and self._primed:
+                # A repaired minute can precede activation while its bucket ends later.
+                # A contradictory eligibility flag cannot promote that bucket.
+                for key in keys:
+                    if key in self._primed:
+                        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                    if key[-1] != "1m":
+                        bucket = _bucket(self.context, key[-1], end)
+                        if any(period == "1m" and bucket.start < at <= end
+                               for at, _, period in self._primed):
+                            raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
             if end <= after:
+                for key in keys:
+                    if key in self.recovered_warmup and key in self.rows:
+                        event = self.rows[key]
+                        if event.notification_eligible or decode_bar(event.data) != self.recovered_warmup[key]:
+                            raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
                 for key in keys:
                     event = self.rows.pop(key, None)
                     recovered = self.recovered_warmup.get(key)
-                    if (
-                        event is not None
-                        and recovered is not None
-                        and decode_bar(event.data) != recovered
-                    ):
-                        raise PilotError("SUBING_SIMNOW_COMPLETED_CONFLICT")
+                    if recovered is not None:
+                        self._primed[key] = recovered
                     if key[-1] != "1m":
                         self.factor.step(
                             key[-1], decode_bar(event.data) if event else recovered
