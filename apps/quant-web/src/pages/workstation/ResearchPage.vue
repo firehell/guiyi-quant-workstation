@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
 import { readResearchDefinitions, readResearchSources, readResearchTasks,
@@ -22,6 +22,7 @@ type Highlight = {
     quantiles?: Record<string, { mean_label: number | null; member_observations: number }> }
 }
 
+const ProductMatrix = defineAsyncComponent(() => import('@/components/research/ProductMatrix.vue'))
 const HtdyPortfolios = defineAsyncComponent(() => import('@/components/research/HtdyPortfolios.vue'))
 const route = useRoute()
 const router = useRouter()
@@ -73,7 +74,11 @@ async function loadTasks(offset = 0) {
 function failure(error: unknown) {
   return (error as { response?: { data?: { detail?: { code?: string } } } })?.response?.data?.detail?.code ?? '请求失败'
 }
-onMounted(async () => {
+const newOpen = ref(false)
+let catalogRequested = false
+watch(() => view.value.id !== 'product-matrix' || newOpen.value, async needed => {
+  if (!needed || catalogRequested) return
+  catalogRequested = true
   void loadTasks()
   try {
     const result = await readResearchSources(controller.signal)
@@ -82,7 +87,7 @@ onMounted(async () => {
     version.value = result.version
     worker.value = result.worker
   } catch (error) { if (!controller.signal.aborted) catalogError.value = failure(error) }
-})
+}, { immediate: true })
 watch(() => ['panel', 'factor-catalog', 'factor-detail', 'factor', 'factor-correlations', 'event', 'event-test'].includes(view.value.id),
   async (needed, _, cleanup) => {
     if (!needed || definitions.value) return
@@ -132,7 +137,6 @@ function showReplay(task: ResearchTaskSummary) {
   replayOpen.value = true
 }
 
-const newOpen = ref(false)
 const newView = ref('factor')
 const newQuestion = ref('')
 const analysisQuestion = ref('')
@@ -142,7 +146,7 @@ const newOptions = [
   ['attribution', '策略归因'], ['environment', '市场环境'], ['oos', 'OOS 研究方案'], ['assistant', 'AI 研究'],
 ]
 function viewLocation(id: string, query: Record<string, string> = {}) {
-  if (id === 'paired' || id === 'htdy-portfolios') return { name: 'statistics-research', query: { view: id, ...query } }
+  if (id === 'paired' || id === 'htdy-portfolios' || id === 'product-matrix') return { name: 'statistics-research', query: { view: id, ...query } }
   return { name: 'research', query: { view: id === 'workspace' ? undefined : id, ...query } }
 }
 function navigate(id: string) { void router.push(viewLocation(id)) }
@@ -215,6 +219,7 @@ const sideNotes = computed(() => {
       </nav>
 
       <ResearchPairedComparison v-if="view.id === 'paired'" />
+      <ProductMatrix v-else-if="view.id === 'product-matrix'" />
       <HtdyPortfolios v-else-if="view.id === 'htdy-portfolios'" />
       <ResearchRunArchive v-else-if="view.id === 'backtest' && !route.params.taskId && typeof route.query.archive === 'string'"
         :key="route.fullPath" :run-id="route.query.archive" :digest="typeof route.query.digest === 'string' ? route.query.digest : undefined" />

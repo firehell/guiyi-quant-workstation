@@ -20,7 +20,7 @@ from app.backtest_center.worker import Settings
 from app.db.session import get_db
 from app.market_data.domain import ContractError
 from app.market_data.market_data_service import MarketDataError
-from app.research_center import VERSION
+from app.research_center import VERSION, product_matrix
 from app.research_center.advanced import (
     alignment_member_origin, alignment_request, owner_path, run_binding, create_request, event_input, panel_input, search_input, verified_search_owner, verified_task,
 )
@@ -163,6 +163,29 @@ def fail(exc):
 
 
 EVIDENCE_ERRORS = (ResearchError, BacktestError, JournalError, ContractError, MarketDataError)
+
+
+@router.get("/product-matrix")
+@router.get("/product-matrix/{run_id}")
+def product_matrix_result(request: Request, run_id: str = ""):
+    from decimal import DecimalException
+    from zlib import error as CompressionError
+
+    root = DEVELOP_ARCHIVE_ROOT.parent if getattr(request.app.state, "develop_readonly", False) else artifact_root()
+    try:
+        if run_id == "paper":
+            from app.research_center.sprint_paper import review
+            return review(root)
+        if run_id == "portfolios-v2":
+            return product_matrix.portfolios(root, "v2")
+        if run_id == "portfolios":
+            return product_matrix.portfolios(root)
+        if run_id:
+            return product_matrix.evidence(root, run_id)
+        return product_matrix.matrix(root)
+    except (KeyError, ValueError, TypeError, IndexError, OSError, EOFError, DecimalException,
+            AttributeError, RecursionError, CompressionError):
+        raise HTTPException(422, detail={"code": "PRODUCT_MATRIX_UNAVAILABLE"}) from None
 
 
 @router.get("/paired-comparisons")
