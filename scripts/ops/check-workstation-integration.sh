@@ -50,7 +50,9 @@ PY
     "$api/tests/reference_trading/test_reference_cli.py" \
     "$root/tests/test_reference_retirement_ops.py" \
     "$api/tests/test_market_messages.py" \
-    "$api/tests/test_captured_recovery_cli.py" \
+    "$api/tests/data_foundation/test_minute_night_recovery.py" \
+    "$api/tests/test_newow_indicator_archive.py" \
+    "$api/tests/test_subing_paper_formal_source.py" \
     "$api/tests/test_simnow_controlled_market.py" \
     "$api/tests/test_runtime_workstation_forward.py" \
     "$api/tests/test_workstation_port_release.py"
@@ -69,6 +71,6 @@ if [[ $# -eq 1 ]]; then
     PLAYWRIGHT_BASE_URL=http://127.0.0.1:5182 PLAYWRIGHT_PORT=5182 \
         PLAYWRIGHT_SKIP_WEBSERVER= PLAYWRIGHT_CANDIDATE_PREVIEW=0 \
         pnpm --dir "$web" test:e2e e2e/pc-workstation.spec.mjs \
-        --grep 'free chart|Free chart|execution layer diagnostics|operations separates'
+        --grep 'free chart|Free chart|execution layer diagnostics|operations lists'
     uv build --project "$api" --no-sources --offline --out-dir "$scratch/api-dist"
 fi

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import asdict
+from datetime import datetime, timedelta
 from hashlib import sha256
 import http.client
 import json
@@ -13,6 +13,7 @@ from pathlib import Path
 import plistlib
 import re
 import socket
+import subprocess
 import sys
 import time
 
@@ -75,6 +76,59 @@ def same_declarations(output, expected):
     )
 
 
+def _paper_process_output(arguments):
+    # macOS ps and lsof escape non-ASCII paths differently in the C locale.
+    result = subprocess.run(
+        arguments, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        env={"PATH": "/usr/bin:/bin", "LC_ALL": "en_US.UTF-8"}, encoding="utf-8", timeout=5,
+    )
+    require(result.returncode == 0, "WORKSTATION_PAPER_PEER_UNPROVEN")
+    return result.stdout.rstrip("\n")
+
+
+def running_paper_peer(home, candidate, raw, output):
+    """Prove a live, independent Paper owner without taking over its account."""
+    from app.runtime_bindings import verify_release
+    from app.runtime_market_cohort_host import _pid_has_lock
+    from app.runtime_repository import repository_common_dir
+
+    error = "WORKSTATION_PAPER_PEER_UNPROVEN"
+    plist = plistlib.loads(raw)
+    args = plist.get("ProgramArguments", [])
+    require(plist.get("Label") == EXTERNAL[0] and plist.get("WorkingDirectory") == str(home)
+            and not ({"Program", "EnvironmentVariables", "RootDirectory"} & plist.keys())
+            and isinstance(args, list) and len(args) in (3, 4)
+            and all(isinstance(x, str) for x in args) and args[0] == "/bin/bash"
+            and launchd_arguments(output) == tuple(args), error)
+    root = Path(args[2])
+    match = re.fullmatch(r"release-(v[0-9]+\.[0-9]+\.[0-9]+)", root.parent.name)
+    require(match and root.is_absolute() and root.resolve(strict=True) == root
+            and root.name == candidate.name and root.parent.parent == candidate.parent.parent
+            and args[1] == str(root / "scripts/ops/macos/run-subing-paper.sh")
+            and repository_common_dir(root) == repository_common_dir(candidate), error)
+    commit = read_command(["/usr/bin/git", "-c", "core.fsmonitor=false", "rev-parse", "HEAD"], root=root)
+    verify_release(root, match[1], commit)
+    pids = re.findall(r"^\tpid = ([1-9][0-9]*)$", output, re.M)
+    require(len(pids) == 1 and re.findall(r"^\tstate = (.+)$", output, re.M) == ["running"]
+            and re.findall(r"^\tprogram = (.+)$", output, re.M) == ["/bin/bash"]
+            and re.findall(r"^\tworking directory = (.+)$", output, re.M) == [str(home)], error)
+    pid = pids[0]
+    state = home / "Library/Application Support/GuiyiQuant/subing-paper"
+    proof = None
+    command = [str(root / "services/quant-api/.venv/bin/python"), "-m", "app.subing_portfolio_worker",
+               "--start", "15", "--refresh-facts"]
+    if len(args) == 4:
+        path = Path(args[3])
+        require(path.parent == state and path.resolve(strict=True) == path, error)
+        proof = sha256(file_snapshot(path, private=True)[0]).hexdigest()
+        command.extend(["--restart-from-proof", str(path)])
+    require(_paper_process_output(["/bin/ps", "-ww", "-p", pid, "-o", "command="]) == " ".join(command)
+            and _paper_process_output(["/usr/sbin/lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"])
+            .splitlines() == ["p" + pid, "fcwd", "n" + str(root)]
+            and _pid_has_lock(int(pid), state / "owner.lock"), error)
+    return {"pid": int(pid), "commit": commit, "proof_sha256": proof}
+
+
 class WorkstationHost(MarketDirectStartHost):
     def inventory(self):
         return market_start_preimage(home=self.home)
@@ -87,7 +141,7 @@ class WorkstationHost(MarketDirectStartHost):
         return disabled, known
 
     def evidence(self, previous, root, *, peers_only=False, skip_names=(), prepared_port=None,
-                 retained_names=frozenset()):
+                 retained_names=frozenset(), verify_paper=False):
         require(REQUIRED_SERVICES <= previous.services.keys(), "WORKSTATION_INVENTORY_INCOMPLETE")
         disabled, loaded = self.authorities(root)
         permitted = {b.label for b in previous.services.values()}
@@ -189,6 +243,12 @@ class WorkstationHost(MarketDirectStartHost):
             output = read_launchd_service(label, root=root)
             path = self.home / "Library/LaunchAgents" / (label + ".plist")
             raw = file_snapshot(path)[0] if os.path.lexists(path) else None
+            if verify_paper and peers_only and label == EXTERNAL[0] and raw and output and not idle(output):
+                require(disabled.get(label) is not True, "WORKSTATION_PAPER_PEER_DISABLED")
+                rows[label] = {"loaded": True, "disabled": disabled.get(label),
+                               "plist": sha256(raw).hexdigest(),
+                               "owner": running_paper_peer(self.home, root, raw, output)}
+                continue
             if raw is not None or output:
                 require(raw and label == EXTERNAL[0], "WORKSTATION_EXTERNAL_ACCOUNT_PRESENT")
                 args = plistlib.loads(raw).get("ProgramArguments", [])

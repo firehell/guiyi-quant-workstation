@@ -17,7 +17,7 @@ from guiyi_quant.newow.product_identity import InputQualityPolicy
 from app.market_data.domain import BarFrequency
 from app.middleware.request_timing import RequestTimingMiddleware
 
-from app.api import market_newow
+from app.api import market_newow, newow_presentation
 from app.db.session import get_db
 from app.market_data.market_data_service import MarketDataError
 from app.market_data.newow.product_release import (
@@ -762,7 +762,7 @@ def test_quality_policy_is_omitted_for_v1_and_explicit_for_weekly_v2(product_cas
     )
     trade = reference.reference.value.items[0]
 
-    legacy_payload = market_newow._trade(trade, 0)
+    legacy_payload = newow_presentation._trade(trade, 0)
     assert "input_quality_policy" not in legacy_payload
     assert "input_quality_policy" not in ReferenceTradeOut.model_validate(
         legacy_payload
@@ -772,7 +772,7 @@ def test_quality_policy_is_omitted_for_v1_and_explicit_for_weekly_v2(product_cas
         input_quality_policy=InputQualityPolicy.WEEKLY_V2,
         futures_adaptation_version="newow_futures_weekly_quality_segment_v2",
     )
-    candidate_payload = market_newow._trade(candidate, 0)
+    candidate_payload = newow_presentation._trade(candidate, 0)
     assert candidate_payload["input_quality_policy"] == (
         "newow_weekly_input_quality_v2"
     )
@@ -1247,7 +1247,7 @@ def test_mirror_subplot_wire_does_not_leak_internal_peak_events():
         values, values, values, values, values, values, (0, 1), (0, 0),
         confirmed_peak_events=((0, 1),),
     )
-    payload = market_newow._auxiliary_data_value("zhaoyao_mirror", result)
+    payload = newow_presentation._auxiliary_data_value("zhaoyao_mirror", result)
     ZhaoyaoMirrorDataOut.model_validate(payload)
     assert "confirmed_peak_events" not in payload
     assert result.confirmed_peak_events == ((0, 1),)

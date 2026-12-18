@@ -11,6 +11,7 @@ exec /usr/bin/env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" \
   cd "$1"
   shift
   umask 077
+  "$PWD/services/quant-api/.venv/bin/python" -IB -m app.subing_paper_preflight
   if [[ "$#" -eq 1 ]]; then
    exec "$PWD/services/quant-api/.venv/bin/python" -m app.subing_portfolio_worker --start 15 --refresh-facts --restart-from-proof "$1"
   fi

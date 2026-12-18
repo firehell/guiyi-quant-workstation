@@ -1,7 +1,6 @@
 """Desktop-only cold deployment: isolated filesystem and injected launchd failure modes."""
 
 from dataclasses import asdict
-from datetime import UTC, datetime
 import json
 from pathlib import Path
 
@@ -13,7 +12,6 @@ from app.runtime_bindings import (
     CONTRACTS,
     RuntimeBindingError,
     ServiceBinding,
-    market_start_preimage,
     read_bindings,
     registry_path,
     resolve_service_binding,
@@ -347,3 +345,51 @@ def test_port_release_can_verify_retained_idle_calendar_without_changing_retirem
     plist_path.write_bytes(plistlib.dumps({**definition, "Program": "/unexpected/bash"}))
     with pytest.raises(CohortError, match="WORKSTATION_INSTALLED_IDENTITY_UNPROVEN"):
         evidence(host, disabled_registry, candidate, peers_only=True, skip_names=skip, retained_names={binding.service})
+
+
+@pytest.mark.parametrize("fault", [
+    None, "cwd", "pid", "command", "lock", "args", "program", "proof", "other_repository",
+])
+def test_only_exact_live_paper_can_remain_during_port_handover(tmp_path, monkeypatch, fault):
+    import plistlib
+    from app import runtime_bindings, runtime_market_cohort_host, runtime_repository
+
+    home = tmp_path.resolve()
+    owner = home / "扩展盘/release-v2.0.97/guiyi-quant-workstation"
+    owner.mkdir(parents=True)
+    candidate = owner.parent.parent / "release-v2.0.99" / owner.name
+    state = home / "Library/Application Support/GuiyiQuant/subing-paper"
+    state.mkdir(parents=True, mode=0o700)
+    proof = (home if fault == "proof" else state) / "proof.json"
+    proof.write_text("{}")
+    proof.chmod(0o600)
+    args = ["/bin/bash", str(owner / "scripts/ops/macos/run-subing-paper.sh"), str(owner), str(proof)]
+    raw = plistlib.dumps(dict(Label=forward.EXTERNAL[0], ProgramArguments=args, WorkingDirectory=str(home)))
+    output = f"\tstate = running\n\tprogram = /bin/bash\n\tworking directory = {home}\n\tpid = 704\n"
+    if fault == "program":
+        output += "\tprogram = /bin/sh\n"
+    if fault == "pid":
+        output += "\tpid = 705\n"
+    monkeypatch.setattr(forward, "launchd_arguments", lambda _: tuple(args[:-1] if fault == "args" else args))
+    monkeypatch.setattr(runtime_repository, "repository_common_dir",
+                        lambda root: root if fault == "other_repository" else home)
+    monkeypatch.setattr(runtime_bindings, "verify_release", lambda *args: None)
+    monkeypatch.setattr(forward, "read_command", lambda *a, **kw: "f" * 40)
+    monkeypatch.setattr(runtime_market_cohort_host, "_pid_has_lock", lambda pid, path:
+                        pid == 704 and path == state / "owner.lock" and fault != "lock")
+
+    def inspect(argv):
+        if argv[0] == "/bin/ps":
+            return (f"{owner}/services/quant-api/.venv/bin/python -m app.subing_portfolio_worker "
+                    f"--start 15 --refresh-facts --restart-from-proof {proof}" + (" extra" if fault == "command" else ""))
+        return "p704\nfcwd\nn" + str(candidate if fault == "cwd" else owner)
+
+    monkeypatch.setattr(forward, "_paper_process_output", inspect)
+    if fault:
+        with pytest.raises(CohortError, match="PAPER_PEER_UNPROVEN"):
+            forward.running_paper_peer(home, candidate, raw, output)
+    else:
+        first = forward.running_paper_peer(home, candidate, raw, output)
+        assert first["pid"] == 704 and first["commit"] == "f" * 40
+        proof.write_text('{"changed":true}')
+        assert first != forward.running_paper_peer(home, candidate, raw, output)

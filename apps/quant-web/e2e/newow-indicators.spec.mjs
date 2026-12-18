@@ -30,26 +30,12 @@ const archiveDay = archivedBars.at(-1).trading_day
 const archivedSnapshot = { trading_day: archiveDay, cutoff: archivedBars.at(-1).bar_end,
   revision: 'c'.repeat(64), bars: archivedBars, pane_data: archivedPanes }
 
-test('market chart shows four independent panes, browses a historical date and reads the separate archive', async ({ page }) => {
+test('indicator browser clients read four independent panes, a historical date and the separate archive', async ({ page }) => {
   let currentReads = 0, archiveReads = 0
   const oldReads = []
   await page.route(url => url.pathname.startsWith('/api/'), route => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (/\/reference-trading|newow\/(historical-chart|after-close|product|messages)|\/market\/messages/.test(pathname)) oldReads.push(pathname)
-    if (pathname.endsWith('/product-directory')) return route.fulfill({ json: {
-      items: [{ product: 'rb', product_name: '螺纹钢', exchange: 'SHFE', sector: '黑色' }],
-    } })
-    if (pathname.endsWith('/market/bars/page')) {
-      const selected = searchParams.get('before') === archivedSnapshot.cutoff ? archivedBars : bars
-      return route.fulfill({ json: {
-        request: { symbol: 'rb', frequency: searchParams.get('frequency'), series_kind: searchParams.get('series_kind'),
-          contract: searchParams.get('contract'), before: searchParams.get('before'), limit: Number(searchParams.get('limit')) },
-        canonical_coverage: { start: archivedBars[0].bar_end, end: bars.at(-1).bar_end },
-        bars: selected, page: { has_more_before: false, next_before: null },
-        resolved_contract_segments: [{ contract: selected[0].physical_contract, start_trading_day: selected[0].trading_day,
-          end_trading_day: selected.at(-1).trading_day }],
-      } })
-    }
     if (pathname.endsWith('/newow/indicators')) {
       currentReads++
       expect(searchParams.has('strategy')).toBe(false)
@@ -72,26 +58,32 @@ test('market chart shows four independent panes, browses a historical date and r
   })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('/market/chart?view=newow&symbol=rb&strategy=trend&newow_mode=dual&newow_source=after-market&frequency=1d')
-  await expect(page.getByRole('tab', { name: '牛哇指标' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('tab', { name: '火天大有' })).toHaveCount(0)
-  await expect(page.getByTestId('newow-indicator-source')).toContainText('Canonical 指标')
-  expect(new URL(page.url()).searchParams.has('strategy')).toBe(false)
+  // Load the real Vite clients without the retired standalone indicators tab.
+  await page.goto('/src/api/newowIndicators.ts')
+  const current = await page.evaluate(async () => {
+    const { readNewowIndicators } = await import('/src/api/newowIndicators.ts')
+    const result = await readNewowIndicators({ product: 'rb', frequency: '1d' }, new AbortController().signal)
+    return { day: result.trading_day, components: Array.from(result.panes.keys()) }
+  })
+  expect(current.day).toBe(day)
+  expect(current.components.sort()).toEqual(components.map(([component]) => component).sort())
   expect(archiveReads).toBe(0)
-  for (const [component, label] of components) {
-    await page.getByRole('group', { name: '切换首个副图' }).getByRole('button', { name: label }).click()
-    await expect(page.locator(`[data-workstation-pane="newow.${component}"]`)).toBeVisible()
-  }
-  await page.getByRole('button', { name: '盘后归档副图' }).click()
-  await expect(page.getByTestId('newow-independent-indicator-archive')).toContainText('盘后归档 · 截至 ' + archiveDay)
+  const result = await page.evaluate(async oldDay => {
+    const { readNewowIndicators, parseIndicatorPanes } = await import('/src/api/newowIndicators.ts')
+    const { readNewowIndicatorArchive } = await import('/src/api/newowIndicatorArchive.ts')
+    const signal = new AbortController().signal
+    const archive = await readNewowIndicatorArchive('rb', '1d', signal)
+    const historical = trading_day => readNewowIndicators({ product: 'rb', frequency: '1d', trading_day }, signal)
+    const archived = await historical(archive.trading_day)
+    const old = await historical(oldDay)
+    return { receipt: archive.receipt, day: archive.trading_day, sameRevision: archived.revision === archive.revision,
+      components: Array.from(parseIndicatorPanes(archive.pane_data, archived.bars, archive.cutoff).keys()),
+      previous: old.trading_day, previousBars: old.bars.length, previousPanes: old.panes.size }
+  }, oldDay)
+  expect(result.components.sort()).toEqual(current.components)
+  expect(result).toMatchObject({ day: archiveDay, receipt, sameRevision: true, previous: oldDay, previousBars: 1, previousPanes: 0 })
   expect(archiveReads).toBe(1)
-  await page.getByRole('button', { name: '历史回看' }).click()
-  await expect(page.getByRole('group', { name: '历史回看' })).toBeVisible()
-  await page.getByLabel('历史交易日').fill(oldDay)
-  await expect(page).toHaveURL(new RegExp('trading_day=' + oldDay))
-  await expect(page.getByTestId('kline-shell')).toBeVisible()
-  await expect(page.getByRole('button', { name: '盘后归档副图' })).toHaveCount(0)
-  expect(currentReads).toBeGreaterThan(1)
+  expect(currentReads).toBe(3)
   expect(oldReads).toEqual([])
   expect(errors).toEqual([])
 })

@@ -30,7 +30,7 @@ from app.runtime_deployment import (
 )
 from app.runtime_handover import deployment_lock, owner_lock_available, read_service_state
 from app.runtime_identity import (
-    file_snapshot, launchd_arguments, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
+    file_snapshot, launchd_environments, read_command, read_launchd_service, verify_loaded_service,
 )
 from app.runtime_market_recovery import RecoveryHost
 from app.runtime_workstation_forward import PAIR
@@ -287,7 +287,7 @@ def protected(host, registry, root, *, prepared_port=None, reference_drain=None)
     retained = {name for name in legacy if os.path.lexists(registry.services[name].root)}
     old_peers = host.evidence(
         registry, root, peers_only=True, skip_names=registry.services.keys() - legacy, prepared_port=prepared_port,
-        retained_names=retained,
+        retained_names=retained, verify_paper=True,
     )
     for name in sorted(LIVE_PEERS):
         item = registry.services[name]
