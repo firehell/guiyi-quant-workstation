@@ -958,8 +958,11 @@ def main(argv=None):
     mode.add_argument("--active-session", action="store_true")
     mode.add_argument("--retire-from-formal-minute", action="store_true")
     mode.add_argument("--upgrade-formal-minute", action="store_true")
-    plan_parser.add_argument("--after-archive", action="store_true",
-                             help="Upgrade after the previous day was archived, before the target day opens")
+    archive = plan_parser.add_mutually_exclusive_group()
+    archive.add_argument("--after-archive", action="store_true",
+                         help="Upgrade after the previous day was archived, before the target day opens")
+    archive.add_argument("--before-archive", action="store_true",
+                         help="Keep the registered day after its final close and before daily publication")
     apply_parser = sub.add_parser("apply")
     apply_parser.add_argument("--plan", required=True, type=Path)
     apply_parser.add_argument("--resume", action="store_true")
@@ -968,8 +971,8 @@ def main(argv=None):
     cancel_parser = sub.add_parser("cancel-uncommitted")
     cancel_parser.add_argument("--plan", required=True, type=Path)
     args = parser.parse_args(argv)
-    if args.mode == "plan" and args.after_archive and not args.upgrade_formal_minute:
-        parser.error("--after-archive requires --upgrade-formal-minute")
+    if args.mode == "plan" and (args.after_archive or args.before_archive) and not args.upgrade_formal_minute:
+        parser.error("archive window requires --upgrade-formal-minute")
     try:
         require(sys.platform == "darwin", "MARKET_DIRECT_START_MACOS_REQUIRED")
         host = MarketDirectStartHost()
@@ -977,7 +980,8 @@ def main(argv=None):
             if args.retire_from_formal_minute or args.upgrade_formal_minute:
                 from app.runtime_minute_scope_cutover import RetainedMinuteStartHost
 
-                host = RetainedMinuteStartHost(same_scope=args.upgrade_formal_minute, after_archive=args.after_archive)
+                host = RetainedMinuteStartHost(same_scope=args.upgrade_formal_minute,
+                                               after_archive=args.after_archive, before_archive=args.before_archive)
             result = freeze_market_direct_start(host, root=args.candidate_root, tag=args.tag,
                                                 commit=args.commit, day=args.trading_day, active_session=args.active_session)
         else:
