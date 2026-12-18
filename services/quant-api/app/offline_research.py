@@ -25,23 +25,50 @@ WORKER_FLAGS = {"newow_period_inputs.py", "newow_period_native.py", "newow_perio
 TWO_WORKERS = {"newow_period_reentry_native.py", "regime_ml_train.py", "regime_ml_benchmark.py", "regime_ml_sector.py"}
 NON_BATCH = {"htdy_forward.py", "htdy_forward_feed.py", "htdy_forward_terms.py", "htdy_paper_observe.py",
              "start_develop_preview.py", "jm_paper.py", "subing_original_forward93.py"}
+FROZEN_MARKERS = ("services/quant-api/app/backtest_center/__init__.py",
+                  "packages/quant-core/guiyi_quant/__init__.py")
 
 
-def script_digest(script):
-    if (script.parent != RESEARCH or script.suffix != ".py" or script.name in NON_BATCH
-            or script.name not in os.listdir(RESEARCH) or script.resolve() != script):
+def frozen_identity(source):
+    """Accept owned workstation trees, including archives predating the launcher."""
+    if not source.is_absolute() or source == ROOT or source.resolve() != source:
+        raise ValueError("RESEARCH_FROZEN_ROOT_INVALID")
+    directory = source / "scripts/research"
+    markers = [source / name for name in FROZEN_MARKERS]
+    if not directory.is_dir() or not all(path.is_file() for path in markers):
+        raise ValueError("RESEARCH_FROZEN_ROOT_INVALID")
+    for path in (directory, *markers):
+        if path.resolve() != path:
+            raise ValueError("RESEARCH_FROZEN_ROOT_INVALID")
+        while path != source.parent:
+            info = path.stat()
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise ValueError("RESEARCH_FROZEN_ROOT_INVALID")
+            path = path.parent
+    root = source.stat()
+    return root.st_dev, root.st_ino
+
+
+def script_digest(script, source=None):
+    source = source or ROOT
+    directory = source / "scripts/research"
+    if (script.parent != directory or script.suffix != ".py" or script.name in NON_BATCH
+            or script.name not in os.listdir(directory) or script.resolve() != script):
         raise ValueError("OFFLINE_RESEARCH_SCRIPT_REQUIRED")
+    identity = frozen_identity(source) if source != ROOT else None
     fd = os.open(script, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as source:
+    with os.fdopen(fd, "rb") as stream:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1
+                or (identity and (st.st_uid != os.getuid() or st.st_mode & 0o022))):
             raise ValueError("OFFLINE_RESEARCH_SCRIPT_REQUIRED")
-        return sha256(source.read()).digest()
+        return identity, sha256(stream.read()).digest()
 
 
-def command(path, args, *, inherited=False):
-    script = ROOT / path
-    digest = script_digest(script)
+def command(path, args, *, inherited=False, source=None):
+    source = source or ROOT
+    script = source / path
+    digest = script_digest(script, source)
     if not inherited and any(a in {"--native", "--native-colors"} for a in args):
         raise ValueError("RESEARCH_INTERNAL_ARGUMENT")
     if script.name in WORKER_FLAGS:
@@ -124,14 +151,17 @@ def slot_names():
 
 
 @contextmanager
-def child_capacity(root, count):
+def child_capacity(root, count, *, frozen=False):
     """A synchronous verifier must not queue behind its blocked parent.
 
     Each occupied slot permits only one verifier per level. Check the kernel
     parent PID and a locked owner record, never trust an environment flag alone.
     """
     parent = os.getppid()
-    if not os.environ.get(SLOT_ENV, "").startswith(f"{parent}:"):
+    # Historical verifiers can start with a clean environment. Look for a
+    # kernel-verified parent even if they only pass PYTHONPATH.
+    claimed = os.environ.get(SLOT_ENV, "").startswith(f"{parent}:")
+    if not claimed and (not frozen or not root.exists()):
         with capacity(root, count) as fds:
             yield fds
         return
@@ -139,6 +169,9 @@ def child_capacity(root, count):
         raise ValueError("RESEARCH_DIRECTORY_INVALID")
     directory = os.open(root, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
+        info = os.fstat(directory)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("RESEARCH_DIRECTORY_INVALID")
         with ExitStack() as stack:
             borrowed = []
             for name in slot_names():
@@ -164,9 +197,12 @@ def child_capacity(root, count):
                 if len(borrowed) == count:
                     yield tuple(borrowed)
                     return
-            raise ValueError("RESEARCH_PARENT_UNVERIFIED")
+            if borrowed or claimed:
+                raise ValueError("RESEARCH_PARENT_UNVERIFIED")
     finally:
         os.close(directory)
+    with capacity(root, count) as fds:
+        yield fds
 
 
 def slot_root():
@@ -222,17 +258,24 @@ def direct_script():
         script = Path(spec.origin).resolve()
     else:
         script = Path(sys.argv[0]).resolve()
-    if (script.parent != RESEARCH or script.suffix != ".py" or script.name in NON_BATCH
+    if (script.parent.parts[-2:] != ("scripts", "research")
+            or script.suffix != ".py" or script.name in NON_BATCH
             or script.name.startswith("test_")):
+        return None
+    if script.parent != RESEARCH and not any(
+            (script.parents[2] / marker).exists() for marker in FROZEN_MARKERS):
         return None
     return script
 
 
-def study_environment(env):
+def study_environment(env, source):
     """Keep the project import roots across the handoff to a native interpreter."""
     env.update(dict.fromkeys(THREAD_LIMITS, "1"))
-    paths = [ROOT, RESEARCH, ROOT / "services/quant-api", ROOT / "packages/quant-core"]
-    if env.get("PYTHONPATH"):
+    paths = [source, source / "scripts/research", source / "services/quant-api", source / "packages/quant-core"]
+    if source != ROOT:
+        paths.append(source / "scripts")
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+    elif env.get("PYTHONPATH"):
         paths.extend(Path(p).absolute() for p in env["PYTHONPATH"].split(os.pathsep) if p)
     entries = list(dict.fromkeys(map(str, paths)))
     env["PYTHONPATH"] = os.pathsep.join(entries)
@@ -244,19 +287,30 @@ def admit_direct(*, native=False):
     script = direct_script()
     if script is None:
         return
+    source = script.parents[2]
     root = slot_root()
     inherited = inherited_slots(root)
-    cmd, count, digest = command(script, sys.argv[1:], inherited=bool(inherited) or native)
+    cmd, count, digest = command(script, sys.argv[1:], inherited=bool(inherited) or native, source=source)
     os.setpriority(os.PRIO_PROCESS, 0, 19)
-    entries = study_environment(os.environ)
-    sys.path.extend(path for path in entries if path not in sys.path)
+    previous = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    entries = study_environment(os.environ, source)
+    if source != ROOT:
+        # The development venv adds editable roots during site initialization.
+        # Never complete a partial historical namespace from the live checkout.
+        sys.dont_write_bytecode = True
+        exclude = {Path(p).resolve() for p in previous if p}
+        exclude.update((ROOT, RESEARCH, ROOT / "services/quant-api", ROOT / "packages/quant-core"))
+        sys.path[:] = entries + [p for p in sys.path if p not in entries and Path(p).resolve() not in exclude]
+        os.chdir(source)
+    else:
+        sys.path.extend(path for path in entries if path not in sys.path)
     if inherited:
         if inherited < count:
             raise ValueError("RESEARCH_INHERITANCE_INVALID")
     else:
         with ExitStack() as stack:
-            fds = stack.enter_context(child_capacity(root, count))
-            if script_digest(script) != digest:
+            fds = stack.enter_context(child_capacity(root, count, frozen=source != ROOT))
+            if script_digest(script, source) != digest:
                 raise ValueError("RESEARCH_SCRIPT_CHANGED_WHILE_WAITING")
             os.environ[SLOT_ENV] = slot_identity(fds)
             atexit.register(stack.pop_all().close)
@@ -265,21 +319,36 @@ def admit_direct(*, native=False):
 
 def main(argv):
     if not argv or argv[0] in {"-h", "--help"}:
-        print("usage: python scripts/run_research.py scripts/research/STUDY.py [study arguments]")
+        print("usage: python scripts/run_research.py [--frozen-root ABS_ROOT] scripts/research/STUDY.py [study arguments]")
         return 0 if argv else 2
     stage = "INPUT"
     try:
-        cmd, count, digest = command(argv[0], argv[1:])
+        source = ROOT
+        if argv[0] == "--frozen-root":
+            if len(argv) < 3 or Path(argv[2]).is_absolute():
+                raise ValueError("RESEARCH_FROZEN_ROOT_INVALID")
+            source = Path(argv[1])
+            frozen_identity(source)
+            # In the API venv, site also loads editable development packages.
+            # The direct-start guard removes those before the first study import.
+            if Path(sys.prefix) == ROOT / "services/quant-api/.venv":
+                import runpy
+
+                guard = runpy.run_path(str(ROOT / "scripts/research_env.py"))
+                if guard["configure"]("status") != "installed":
+                    raise ValueError("RESEARCH_FROZEN_GUARD_REQUIRED")
+            argv = argv[2:]
+        cmd, count, digest = command(argv[0], argv[1:], source=source)
         env = os.environ.copy()
-        study_environment(env)
+        study_environment(env, source)
         stage = "PRIORITY"
         os.setpriority(os.PRIO_PROCESS, 0, 19)
         root = slot_root()
         stage = "QUEUE"
-        with child_capacity(root, count) as fds:
+        with child_capacity(root, count, frozen=source != ROOT) as fds:
             stage = "EXEC"
-            os.chdir(ROOT)
-            if script_digest(Path(cmd[3])) != digest:
+            os.chdir(source)
+            if script_digest(Path(cmd[3]), source) != digest:
                 raise ValueError("RESEARCH_SCRIPT_CHANGED_WHILE_WAITING")
             env[SLOT_ENV] = slot_identity(fds)
             os.execve(cmd[0], cmd, env)
