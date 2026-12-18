@@ -423,6 +423,9 @@ class CostDecider:
 
 
 class Leg(HTDYLeg):
+    def opening_quantity(self, day, attempt):
+        return self.limits[day][0]
+
     def guard(self, at):
         super().guard(at)
         for order, child, _ in self.orders.values():
@@ -482,6 +485,9 @@ class Sleeve(ChannelRun):
 
 
 class Shared(CheckedRun):
+    expected_days = 726
+    lead_product = "al"
+
     def __init__(self, books, snap, stream):
         self.delay = timedelta(seconds=snap["delay"])
         self.capital = self.risk_equity = D(snap["capital"])
@@ -499,7 +505,7 @@ class Shared(CheckedRun):
         self.books = books
         self.snapshot = snap
         self.stream = stream
-        lead = books["al"]
+        lead = books[self.lead_product]
         self.config, self.packet, self.engine_start = (
             lead.config,
             lead.packet,
@@ -530,7 +536,7 @@ class Shared(CheckedRun):
             _require(
                 b.execution_days == lead.execution_days
                 and list(b.days) == list(lead.days)
-                and len(b.days) == 726,
+                and len(b.days) == self.expected_days,
                 "DAY_SET",
             )
             for leg in b.legs:
@@ -659,7 +665,7 @@ class Shared(CheckedRun):
             if opening:
                 # Only the preceding account mark and prior quote are eligible for sizing.
                 # Same-clock entries reserve sequentially. A requested exit frees no capital yet.
-                qty = leg.limits[day][0]
+                qty = leg.opening_quantity(day, a)
                 price = q[1] + leg.tick * leg.config.slippage_ticks
                 rate = leg.rates[day]["margin" if a["side"] == 1 else "short_margin"]
                 reason = open_risk(
@@ -840,7 +846,7 @@ class Shared(CheckedRun):
     def result(self, native):
         analysis = NativeRollover._verify_analysis(self, native)
         _require(
-            len(self.daily) == 726
+            len(self.daily) == self.expected_days
             and all(
                 next(leg.visited, None) is None and not leg.orders for leg in self.legs
             ),
