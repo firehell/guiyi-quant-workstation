@@ -78,7 +78,7 @@ def _unresolved_dependency(requests, record, frequency):
                 return True
             if status == "WAITING_LEASE" and unit["attempts"]:
                 return True
-            if status == "PENDING" and unit.get("retry_at"):
+            if status == "PENDING" and unit.get("retry_at") and (unit["attempts"] or other is record):
                 return True
     return False
 

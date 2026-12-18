@@ -62,7 +62,15 @@ def test_recheck_script_after_wait(monkeypatch, tmp_path, capsys):
     assert "SCRIPT_CHANGED" in capsys.readouterr().err
 
 
-def test_nested_concurrency():
+def test_nested_concurrency(tmp_path, monkeypatch):
+    # A published tree need not ship every historical study in the policy.
+    root = tmp_path.resolve()
+    research = root / "scripts/research"
+    research.mkdir(parents=True)
+    monkeypatch.setattr(launcher, "ROOT", root)
+    monkeypatch.setattr(launcher, "RESEARCH", research)
+    for name in launcher.WORKER_FLAGS | launcher.TWO_WORKERS:
+        (research / name).touch()
     for name in launcher.WORKER_FLAGS:
         cmd, slots, _ = launcher.command(launcher.RESEARCH / name, ["input.json"])
         assert slots == 1 and cmd[-3:] == ["--workers", "1", "input.json"]

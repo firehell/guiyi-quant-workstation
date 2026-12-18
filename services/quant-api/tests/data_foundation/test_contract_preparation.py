@@ -152,6 +152,26 @@ def test_shared_minute_source_failure_cannot_retry_via_other_consumer_frequency(
     assert units["15m"]["reason"] == "PRIOR_ATTEMPT_UNRESOLVED"
 
 
+def test_advancing_cutoff_supersedes_unreserved_admission_retry(tmp_path):
+    original = demand(("1m", "5m"))
+    service, calls = system(tmp_path, demands=[original])
+
+    def drift(*args):
+        raise ValueError("CONTRACT_PREPARATION_AUTHORITY_DRIFT")
+
+    service.apply = drift
+    assert service.tick(NOW) is None
+    prior = service.snapshot()["requests"][original.key]["units"]
+    assert prior["1m"]["status"] == "PENDING" and prior["1m"]["attempts"] == 0
+    assert prior["5m"]["status"] == "WAITING_DEPENDENCY"
+    assert not service.snapshot()["budgets"]
+    advanced = replace(original, trading_day=DAY + timedelta(days=1), through=DAY)
+    restarted, calls = system(tmp_path, demands=[advanced])
+    assert restarted.tick(NOW + timedelta(days=1)) is None
+    assert [freq for action, freq in calls if action == "apply"] == ["1m", "5m"]
+    assert all(unit["status"] == "READY" for unit in restarted.snapshot()["requests"][advanced.key]["units"].values())
+
+
 def test_advancing_cutoff_cannot_clear_unknown_attempt(tmp_path):
     original = demand()
     service, _ = system(tmp_path, demands=[original], result={"status": "failed"})
