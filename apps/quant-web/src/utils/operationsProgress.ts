@@ -30,8 +30,12 @@ export function sharedHtdyHold(fact?: StrategyProjection, simulation?: Simulatio
     && a.failed_at === b.failed_at && a.unresolved_order === false && b.unresolved_order === false) return account
 }
 
+// Weekly audit findings remain visible in logs and exceptions.
+export const listedService = (id: string) => id !== 'weekly_audit'
+
 export function serviceProgress(health?: RuntimeHealthResponse) {
-  const states = Object.values(health?.runtime_identity?.services ?? {}).map(service => service.process_state)
+  const states = Object.entries(health?.runtime_identity?.services ?? {})
+    .filter(([id]) => listedService(id)).map(([, service]) => service.process_state)
   const known = states.filter(state => state === 'running' || state === 'idle' || state === 'unloaded')
   return { running: known.filter(state => state === 'running').length, known: known.length, unknown: states.length - known.length }
 }

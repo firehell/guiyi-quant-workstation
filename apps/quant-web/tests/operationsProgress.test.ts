@@ -21,7 +21,7 @@ test('first gap and last observation prove specific minutes, leaving intervening
 
 test('online services do not mask delayed business, and closed products are outside the denominator', () => {
   const health = {
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, unknown: {} } },
+    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' }, unknown: {} } },
     components: { live_market: { operational_count: 4, coverage: {
       JM: row, CU: { state: 'ok', expected_bar_end: at(31), last_observed_bar_end: at(31) },
       RB: { state: 'not_due', expected_bar_end: at(29) }, AU: { state: 'unverified' },

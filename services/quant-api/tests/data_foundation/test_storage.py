@@ -44,6 +44,17 @@ def test_bounded_catalog_reader_matches_tuple_reader(tmp_path) -> None:
     assert tuple(bar for chunk in chunks for bar in chunk) == store.read_catalog_partition(partition)
 
 
+def test_physical_daily_price_limits_round_trip_in_both_readers(tmp_path) -> None:
+    bar = replace(_bar(1), limit_up=Decimal("120"), limit_down=Decimal("80"))
+    store = CanonicalMonthlyStore(tmp_path)
+    request = PublishRequest(DatasetKey("contract", "jm", "JM2505", "1d"), 2025, 1, (bar,), (bar.bar_end,))
+    partition = _partition(store.publish(request))
+    assert store.read_catalog_partition(partition) == (bar,)
+    assert tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1)) == ((bar,),)
+    with pytest.raises(StorageError, match="PRICE_LIMIT_OWNER_INVALID"):
+        store.publish(_request((bar,)))
+
+
 @pytest.mark.parametrize("extension", ["limit_down", "unknown_field"])
 def test_both_readers_validate_price_limit_extension(tmp_path, extension):
     store = CanonicalMonthlyStore(tmp_path)
@@ -54,7 +65,7 @@ def test_both_readers_validate_price_limit_extension(tmp_path, extension):
     )
     bars = pq.ParquetFile(published.parquet_path).read()
     prices = pa.array([Decimal("110")], type=pa.decimal128(38, 18))
-    bars = bars.append_column("limit_up", prices).append_column(extension, prices)
+    bars = bars.append_column("limit_up", prices).append_column(extension, pa.array([Decimal("90")], type=prices.type))
     temporary = tmp_path / "extended.parquet"
     pq.write_table(bars, temporary)
     digest = sha256(temporary.read_bytes()).hexdigest()
@@ -62,6 +73,7 @@ def test_both_readers_validate_price_limit_extension(tmp_path, extension):
     temporary.rename(target)
     partition = _partition(replace(published, parquet_path=target))
     if extension == "limit_down":
+        expected = (replace(expected[0], limit_up=Decimal("110"), limit_down=Decimal("90")),)
         assert store.read_catalog_partition(partition) == expected
         assert tuple(store.iter_catalog_partition_quality_chunks(partition, max_rows=1)) == (expected,)
     else:
@@ -539,3 +551,19 @@ def test_releasing_read_caches_preserves_pinned_facts_and_revalidates(tmp_path, 
     monkeypatch.setattr(store, "_validate", checked)
     assert store.read_catalog_partition(partition) == pinned
     assert len(validations) == 1
+
+
+def test_limits_require_matching_contract_and_unique_date():
+    from types import SimpleNamespace
+    from app.market_data.rqdata_adapter import InfrastructureError, RQDataClient
+
+    day = date(2025, 1, 2)
+    row = dict(date=day, order_book_id="JM2505", limit_up="110", limit_down="90")
+    rows = [row]
+    client = object.__new__(RQDataClient)
+    client.api = SimpleNamespace(get_price=lambda *args, **kwargs: rows)
+    assert client.daily_price_limits("JM2505", (day,)) == {day: (Decimal("110"), Decimal("90"))}
+    for invalid in ([row, row], [dict(row, order_book_id="JM2509")], [dict(row, limit_down="111")]):
+        rows[:] = invalid
+        with pytest.raises(InfrastructureError):
+            client.daily_price_limits("JM2505", (day,))

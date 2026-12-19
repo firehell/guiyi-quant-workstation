@@ -8,8 +8,7 @@ import { readSimulationWorkspace, simulationAccountLabel, simulationFailureLabel
 import { readRuns } from '@/api/backtestCenter'
 import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
-import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
-import { liveCoverageBreakdown, liveCoverageLocation, displayCoverage, componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
+import { displayCoverage, componentRows, coverageWindowLink, healthLabel, liveCoverageBreakdown, liveCoverageIssue, liveCoverageLocation, needsAttention } from '@/utils/workstationHealth'
 import { completedMinuteStrip, coverageProgress, delayedMarketHold, instant, serviceProgress, sharedHtdyHold } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
@@ -34,9 +33,7 @@ const backtests = useWorkstationRead(signal => readRuns({
   strategy_id: '', product: '', signal_frequency: '', start: '', end: '', status: '',
 }, 0, 10, signal), taskView)
 const research = useWorkstationRead(readResearchTasks, taskView)
-const { subing, subingAccount, rows } = useWorkstationAccounts(() => showStrategyData.value)
 const health = healthRead.value
-const model = subing.value
 const live = computed(() => health.value?.components.live_market)
 const archive = computed(() => health.value?.components.after_market)
 const services = computed(() => serviceProgress(health.value))
@@ -84,35 +81,16 @@ const tone = (status?: string | null) => {
   if (status && ['AVAILABLE', 'RUNNING', 'SUCCEEDED', 'ok', 'current'].includes(status)) return 'ok'
   return 'muted'
 }
-const domainNames: Record<StrategyDomain, string> = { newow: '牛哇', subing: '苏冰', htdy: '火天大有' }
-const paperVerified = computed(() => subing.status.value === 'ready' && subingAccount.value.verified)
-function latest(values: (string | null | undefined)[]) {
-  return values.filter((at): at is string => Number.isFinite(instant(at)))
-    .reduce<string | undefined>((result, at) => !result || instant(at) > instant(result) ? at : result, undefined)
-}
-const paperStatus = computed(() => subing.status.value === 'error' ? '模型读取失败'
-  : subing.status.value === 'loading' ? '正在读取' : label(model.value?.status))
-const paperProgress = computed(() => {
-  const journal = model.value?.sequence
-  const waiting = model.value?.missing_observations?.length
-  return [journal != null && `账本序号 ${journal}`, waiting && `${waiting} 条输入待到`].filter(Boolean).join(' · ') || '—'
-})
-const signals = computed(() => (model.value?.products ?? []).flatMap(product => product.accounts.flatMap(account => {
-  const contract = physicalContract(product.product, account.contract)
-  const at = latest((account.decisions_with_actions ?? []).filter(decision => decision.actions?.length).map(decision => decision.at))
-  return contract && at ? [{ product: product.product, contract, at }] : []
-})).sort((a, b) => instant(b.at) - instant(a.at)))
-const latestDecision = computed(() => latest(model.value?.products.flatMap(product =>
-  product.accounts.map(account => account.latest_decision?.at)) ?? []))
+type RuntimeStrategyDomain = Exclude<StrategyDomain, 'newow' | 'subing'>
+const domainNames: Record<RuntimeStrategyDomain, string> = { htdy: '火天大有' }
 
-const strategyRows = computed(() => (Object.keys(domainNames) as StrategyDomain[]).map(domain => {
+const strategyRows = computed(() => (Object.keys(domainNames) as RuntimeStrategyDomain[]).map(domain => {
   const fact = strategyRead.value.value?.domains[domain]
   const definitions = directoryRead.value.value?.items.filter(item => item.domain === domain) ?? []
   const to: RouteLocationRaw = { name: 'strategies', params: { strategyId: definitions[0]?.strategy_id } }
   return { domain, fact, definitions, to, name: domainNames[domain],
-    status: domain === 'subing' && model.value ? model.value.status
-      : fact && problemStates.has(fact.status) ? fact.status : fact?.domain_status ?? fact?.status,
-    at: domain === 'subing' ? latestDecision.value ?? model.value?.observed_at ?? fact?.source_as_of : fact?.source_as_of }
+    status: fact && problemStates.has(fact.status) ? fact.status : fact?.domain_status ?? fact?.status,
+    at: fact?.source_as_of }
 }))
 
 const simNow = simulation.value
@@ -131,11 +109,11 @@ function simEvidence(account: string) {
   const at = account === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined
   return at ? { name: 'simulation-evidence', query: { source: 'simnow', account, at } } : simLink(account)
 }
-function contractChart(contract: string, frequency: '15m' | '30m', at?: string) {
+function contractChart(contract: string) {
   const product = contract.replace(/\d+$/, '')
   if (!physicalContract(product, contract)) return undefined
   return workstationChartLink({ view: 'free', symbol: product.toLowerCase(), contract: contract.toUpperCase(),
-    seriesKind: 'contract', frequency, focusBarEnd: at })
+    seriesKind: 'contract', frequency: '30m' })
 }
 
 interface Issue {
@@ -147,7 +125,7 @@ interface Issue {
   gaps?: MarketGap[]
 }
 
-const marketGaps = computed(() => marketRows.value.filter(row => row.fact.state === 'lagging')
+const marketGaps = computed(() => marketRows.value.filter(row => liveCoverageIssue(row.fact) === 'gap')
   .sort((left, right) => (instant(left.fact.first_missing_bar_end) || Infinity)
     - (instant(right.fact.first_missing_bar_end) || Infinity) || left.product.localeCompare(right.product))
   .map(({ product, fact, to }) => ({
@@ -156,8 +134,6 @@ const marketGaps = computed(() => marketRows.value.filter(row => row.fact.state 
     firstMissing: fact.first_missing_bar_end,
     expected: fact.expected_bar_end,
     observed: fact.last_observed_bar_end,
-    waitingInputs: (model.value?.missing_observations ?? [])
-      .filter(([, symbol]) => symbol.toLowerCase() === product.toLowerCase()),
     to,
   })))
 type MarketGap = (typeof marketGaps.value)[number]
@@ -201,7 +177,6 @@ const issues = computed<Issue[]>(() => {
     ['health', '运行健康', healthRead.state.value, '/system#runtime'],
     ['strategy', '策略运行状态', strategyRead.state.value, '/strategies'],
     ['directory', '策略目录', directoryRead.state.value, '/strategies'],
-    ['paper', '苏冰 Paper', subing.status.value, '/research/subing-decision'],
     ['sim', 'SimNow 柜台读回', simulation.state.value, '/simulations'],
   ]
   for (const [id, title, state, to] of sources) {
@@ -231,9 +206,8 @@ const issues = computed<Issue[]>(() => {
   for (const row of strategyRows.value) {
     if (row.domain === 'htdy' && sharedHold.value) continue
     if (!row.status || (!problemStates.has(row.status) && !problemStates.has(row.fact?.status ?? ''))) continue
-    if (row.domain === 'subing' && subing.status.value === 'error') continue
     result.push({ id: 'strategy-' + row.domain, title: `${row.name}策略运行`, detail: label(row.status), to: row.to,
-      fields: [['来源', row.fact?.source ?? '苏冰模型账本'], ['最近核验', time(row.at)], ['诊断', row.fact?.diagnostic ?? '—']] })
+      fields: [['来源', row.fact?.source ?? '—'], ['最近核验', time(row.at)], ['诊断', row.fact?.diagnostic ?? '—']] })
   }
   return result
 })
@@ -248,12 +222,7 @@ const taskRows = computed(() => {
       progress: current?.current_symbol ?? archive.value?.last_successful_trading_day ?? '—',
       at: current?.updated_at ?? archive.value?.last_run?.finished_at, to: '/system#maintenance' },
   ]
-  return [...base, ...strategyRows.value.filter(row => row.domain === 'newow' || row.domain === 'subing').map(row => ({
-    id: row.domain, name: '策略计算', source: row.name, status: row.status,
-    progress: row.domain === 'subing' ? paperProgress.value : label(row.fact?.domain_status),
-    at: row.domain === 'subing' ? latestDecision.value : typeof row.fact?.watermark === 'string' ? row.fact.watermark : undefined,
-    to: row.to,
-  })), ...(backtests.value.value?.items ?? []).map(run => ({
+  return [...base, ...(backtests.value.value?.items ?? []).map(run => ({
     id: 'backtest-' + run.run_id, name: '回测运行', source: [run.config.product, run.config.contract === run.config.product ? null : run.config.contract].filter(Boolean).join(' · '),
     status: run.status, progress: run.phase ?? '—', at: run.updated_at,
     to: { name: 'backtests', params: { runId: run.run_id } },
@@ -274,11 +243,9 @@ async function openIssue(row: Issue) {
 watch(() => route.fullPath, () => drawer.value?.close())
 const activeReaders = computed(() => showStrategyData.value
   ? [healthRead, directoryRead, strategyRead, simulation] : [healthRead, simulation])
-const loading = computed(() => activeReaders.value.some(read => read.state.value === 'loading')
-  || (showStrategyData.value && subing.status.value === 'loading'))
+const loading = computed(() => activeReaders.value.some(read => read.state.value === 'loading'))
 function refresh() {
   for (const reader of activeReaders.value) void reader.refresh()
-  if (showStrategyData.value) void subing.refresh()
   if (taskView.value) {
     void backtests.refresh()
     void research.refresh()
@@ -331,7 +298,7 @@ function refresh() {
         </div>
       </div>
       <section class="op-card">
-        <header><h2>行情与策略推进</h2><RouterLink to="/system#quality">行情质量 ›</RouterLink></header>
+        <header><h2>行情推进</h2><RouterLink to="/system#quality">行情质量 ›</RouterLink></header>
         <div class="op-body">
           <p v-if="!marketPreview.length" class="op-empty">{{ healthRead.state.value === 'error' ? '行情健康读取失败' : '当前暂无品种分钟覆盖证据' }}</p>
           <template v-else>
@@ -347,38 +314,24 @@ function refresh() {
               <span class="op-status" :class="tone(fact.state)">{{ fact.state === 'lagging' && instant(fact.last_observed_bar_end) >= instant(fact.expected_bar_end) ? '有历史缺口' : label(fact.state) }}</span>
             </div>
           </template>
-          <div class="op-track op-paper-track">
-            <RouterLink :to="tab('strategy')">苏冰策略计算</RouterLink>
-            <small>{{ latestDecision ? `最近决策 ${time(latestDecision)}` : paperProgress }}</small>
-            <span class="op-status" :class="tone(model?.status)">{{ paperStatus }}</span>
-          </div>
         </div>
       </section>
     </template>
 
-    <div v-if="!view || taskView && showIssues" :class="{ 'op-dual': !view }">
-      <section class="op-card">
-        <header><h2>{{ view ? '异常中心' : '需关注事项' }}</h2>
-          <nav v-if="taskView" class="op-toggle" aria-label="任务分类">
-            <RouterLink :to="tab('tasks')">任务监控</RouterLink>
-            <RouterLink :to="tab('tasks', 'exceptions')" aria-current="page">异常中心 · {{ issues.length }}</RouterLink>
-          </nav>
-          <RouterLink v-else :to="tab('tasks', 'exceptions')">查看全部 ›</RouterLink>
-        </header>
-        <p v-if="!issues.length" class="op-empty">{{ loading ? '正在核对数据来源…' : '本次读回未报告异常' }}</p>
-        <button v-for="row in view ? issues : issues.slice(0, 3)" :key="row.id" class="op-listrow" type="button" @click="openIssue(row)">
-          <span class="op-alert-icon" aria-hidden="true"><UiIcon name="bell" :size="17" /></span>
-          <span><strong>{{ row.title }}</strong><small>{{ row.detail }}</small></span><span aria-hidden="true">›</span>
-        </button>
-      </section>
-      <section v-if="!view" class="op-card">
-        <header><h2>策略运行</h2><RouterLink :to="tab('strategy')">查看策略 ›</RouterLink></header>
-        <RouterLink v-for="row in strategyRows.filter(row => ['newow', 'subing'].includes(row.domain))" :key="row.domain" class="op-listrow" :to="row.to">
-          <span><strong>{{ row.name }}</strong><small>{{ row.domain === 'subing' ? paperProgress : '策略域状态' }}</small></span>
-          <span class="op-status" :class="tone(row.status)">{{ label(row.status) }}</span>
-        </RouterLink>
-      </section>
-    </div>
+    <section v-if="!view || taskView && showIssues" class="op-card">
+      <header><h2>{{ view ? '异常中心' : '需关注事项' }}</h2>
+        <nav v-if="taskView" class="op-toggle" aria-label="任务分类">
+          <RouterLink :to="tab('tasks')">任务监控</RouterLink>
+          <RouterLink :to="tab('tasks', 'exceptions')" aria-current="page">异常中心 · {{ issues.length }}</RouterLink>
+        </nav>
+        <RouterLink v-else :to="tab('tasks', 'exceptions')">查看全部 ›</RouterLink>
+      </header>
+      <p v-if="!issues.length" class="op-empty">{{ loading ? '正在核对数据来源…' : '本次读回未报告异常' }}</p>
+      <button v-for="row in view ? issues : issues.slice(0, 3)" :key="row.id" class="op-listrow" type="button" @click="openIssue(row)">
+        <span class="op-alert-icon" aria-hidden="true"><UiIcon name="bell" :size="17" /></span>
+        <span><strong>{{ row.title }}</strong><small>{{ row.detail }}</small></span><span aria-hidden="true">›</span>
+      </button>
+    </section>
 
     <template v-if="view === 'strategy'">
       <section class="op-card">
@@ -391,35 +344,18 @@ function refresh() {
           <tbody><tr v-for="row in strategyRows" :key="row.domain">
             <th scope="row">
               <RouterLink :to="row.to">{{ row.name }}</RouterLink>
-              <small>{{ row.domain === 'htdy' && sharedHold ? '共享 SimNow 账户' : row.domain === 'subing' ? '共享 Paper' : '策略域状态' }}</small>
+              <small>{{ sharedHold ? '共享 SimNow 账户' : '策略域状态' }}</small>
               <small v-if="row.definitions.length > 1" class="op-definitions">
                 <RouterLink v-for="definition in row.definitions" :key="definition.strategy_id" :to="{ name: 'strategies', params: { strategyId: definition.strategy_id } }">{{ definition.name }}</RouterLink>
               </small>
             </th>
-            <td><span class="op-status" :class="tone(row.status)">{{ row.domain === 'subing' && model ? paperStatus : label(row.status) }}</span></td>
-            <template v-if="row.domain === 'htdy' && sharedHold">
-              <td>暂停报单</td><td>{{ time(sharedHold.observed_at ?? row.at) }}</td>
-              <td><RouterLink :to="simLink(sharedHold.alias)">{{ sharedHold.alias }} · 行情迟到，待人工核账</RouterLink></td>
-            </template>
-            <template v-else>
-            <td>{{ row.domain === 'subing' ? paperProgress : label(row.fact?.domain_status) }}</td>
-            <td>{{ time(row.at) }}</td>
-            <td>{{ row.domain === 'subing' && paperVerified ? rows.flatMap(row => row.actions).length + ' 项模型动作' : row.fact?.diagnostic ?? '—' }}</td>
-            </template>
+            <td><span class="op-status" :class="tone(row.status)">{{ label(row.status) }}</span></td>
+            <td>{{ sharedHold ? '暂停报单' : label(row.fact?.domain_status) }}</td>
+            <td>{{ time(sharedHold?.observed_at ?? row.at) }}</td>
+            <td><RouterLink v-if="sharedHold" :to="simLink(sharedHold.alias)">{{ sharedHold.alias }} · 行情迟到，待人工核账</RouterLink>
+              <template v-else>{{ row.fact?.diagnostic ?? '—' }}</template></td>
           </tr></tbody>
         </table></div>
-      </section>
-      <section class="op-card">
-        <header><h2>最近信号</h2><RouterLink :to="strategyRows.find(row => row.domain === 'subing')?.to ?? '/strategies'">苏冰策略详情 ›</RouterLink></header>
-        <div v-if="signals.length" class="op-scroll"><table aria-label="最近信号">
-          <thead><tr><th>决策时间</th><th>策略／来源</th><th>物理合约</th><th>信号性质</th><th>行情</th></tr></thead>
-          <tbody><tr v-for="signal in signals.slice(0, 10)" :key="signal.contract">
-            <td>{{ time(signal.at) }}</td><td>苏冰共享 Paper<small v-if="!paperVerified">最近快照 · 待核验</small></td>
-            <td>{{ signal.contract }}</td><td>模型决策</td>
-            <td><RouterLink :to="contractChart(signal.contract, '30m', signal.at) ?? '/market'">看图 · 30m</RouterLink></td>
-          </tr></tbody>
-        </table></div>
-        <p v-else class="op-empty">{{ subing.status.value === 'error' ? '苏冰决策读取失败' : '暂无可定位的苏冰决策记录' }}</p>
       </section>
     </template>
 
@@ -459,7 +395,7 @@ function refresh() {
             <td>{{ 'status' in row ? '—' : `${row.direction === 'LONG' ? '多' : row.direction === 'SHORT' ? '空' : row.direction} ${row.quantity} 手` }}</td>
             <td v-if="showActions">{{ 'status' in row ? `${simOrderLabels[row.status]} · ${row.filled}/${row.quantity} 手` : '—' }}</td>
             <td>{{ time(simSnapshot?.observed_at) }}</td>
-            <td><RouterLink v-if="contractChart(row.contract, '30m')" :to="contractChart(row.contract, '30m')!">看图</RouterLink><span v-else>—</span></td>
+            <td><RouterLink v-if="contractChart(row.contract)" :to="contractChart(row.contract)!">看图</RouterLink><span v-else>—</span></td>
           </tr>
           <tr v-if="!accountActivity.length">
             <td :colspan="showActions ? 6 : 5">{{ simWaiting ? (showActions ? '收盘时无待处理动作' : '收盘时无持仓') : simVerified ? (showActions ? '已核验账户暂无待处理动作' : '已核验账户暂无持仓') : '暂无可核验明细' }}</td>
@@ -506,9 +442,6 @@ function refresh() {
                 <div><dt>首个缺失分钟</dt><dd>{{ time(gap.firstMissing) }}</dd></div>
                 <div><dt>应到端点</dt><dd>{{ time(gap.expected) }}</dd></div>
                 <div><dt>实际端点</dt><dd>{{ time(gap.observed) }}</dd></div>
-                <div v-if="gap.waitingInputs.length"><dt>苏冰同品种待输入</dt>
-                  <dd v-for="[at, , frequency] in gap.waitingInputs" :key="at + frequency">{{ time(at) }} · {{ frequency }}</dd>
-                </div>
               </dl>
             </article>
           </section>
@@ -554,7 +487,6 @@ small, .op-heading p, .op-controls, .op-legend, .op-notes { color: var(--gy-text
 .op-metric > span { display: flex; align-items: center; gap: 7px; color: var(--gy-text-secondary); }
 .op-metric strong { display: block; margin: 6px 0 4px; font-size: clamp(20px, 2vw, 29px); font-weight: 650; overflow-wrap: anywhere; }
 .op-metric strong small { color: var(--gy-text-secondary); font-size: var(--gy-font-size-sm); }
-.op-dual { display: grid; grid-template-columns: minmax(0, 1.34fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .op-listrow {
   display: flex;
   align-items: center;
@@ -581,7 +513,6 @@ small, .op-heading p, .op-controls, .op-legend, .op-notes { color: var(--gy-text
 .muted { color: var(--gy-text-secondary); }
 .op-track { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto 88px; gap: 10px; align-items: center; min-height: 36px; }
 .op-track > :last-child { grid-column: 4; }
-.op-paper-track { border-top: 1px solid var(--gy-border-subtle); margin-top: 7px; padding-top: 6px; }
 .op-legend { margin-bottom: 6px; }
 .op-strip { display: flex; gap: 4px; }
 .op-strip > span { flex: 1; height: 13px; border: 1px solid var(--gy-border-strong); border-radius: 2px; }
@@ -630,7 +561,6 @@ small { display: block; }
 .op-drawer dd { margin: 0; overflow-wrap: anywhere; }
 .op-destination { display: block; margin-top: 16px; padding: 11px 12px; border: 1px solid var(--gy-border-strong); border-radius: var(--gy-radius-sm); background: var(--gy-bg-panel); }
 @media (max-width: 870px) {
-  .op-dual { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .op-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 550px) {

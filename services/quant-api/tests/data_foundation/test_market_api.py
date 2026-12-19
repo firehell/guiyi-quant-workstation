@@ -230,3 +230,27 @@ def test_hour_diagnosis_distinguishes_partial_minutes_and_unknown_partition():
     unknown = MarketDataService.contract_hour_coverage(service, **args)
     assert unknown["status"] == "partition_unavailable"
     assert unknown["first_missing"] is None and unknown["verified"] == unknown["missing"] == []
+
+
+def test_only_completed_contract_daily_page_exposes_exchange_limits(monkeypatch):
+    from dataclasses import replace
+
+    class LimitService(FakeService):
+        def query_page(self, request):
+            result = super().query_page(request)
+            bar = replace(result.bars[0], limit_up=Decimal("110"), limit_down=Decimal("90"))
+            return replace(result, bars=(bar,))
+
+    monkeypatch.setattr("app.api.market.build_market_data_service", lambda _session: LimitService())
+    client = TestClient(app)
+    for kind, frequency in (("contract", "1d"), ("actual_dominant", "1d"), ("contract", "1m")):
+        params = {"series_kind": kind, "symbol": "jm", "frequency": frequency}
+        if kind == "contract":
+            params["contract"] = "JM2509"
+        response = client.get("/api/v1/market/bars/page", params=params)
+        assert response.status_code == 200
+        bar = response.json()["bars"][0]
+        if kind == "contract" and frequency == "1d":
+            assert (bar["limit_up"], bar["limit_down"]) == ("110", "90")
+        else:
+            assert "limit_up" not in bar and "limit_down" not in bar

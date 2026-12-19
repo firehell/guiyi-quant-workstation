@@ -40,6 +40,7 @@ export function useNewowMinuteMarket(identity: Readonly<Ref<MarketDetailIdentity
   const detailError = ref('')
   const previousClose = ref<number | null>(null)
   const baselineRestricted = ref(false)
+  const priceLimits = shallowRef<{upper: number; lower: number} | null>(null)
   const metadata = shallowRef<MinuteSession | null>(null)
   const grid = shallowRef<ReturnType<typeof minuteSessionGrid> | null>(null)
   const selectedSession = shallowRef<MinuteSession | null>(null)
@@ -150,9 +151,41 @@ export function useNewowMinuteMarket(identity: Readonly<Ref<MarketDetailIdentity
       return { ...observed, times: grid.value.times, contract: owner.value.contract, day: owner.value.day,
         asOf: observed.observedEnd === null ? null : grid.value.times[observed.observedEnd],
         baseline: previousClose.value ?? points[0]?.price, fallback: previousClose.value === null, baselineRestricted: baselineRestricted.value,
+        priceLimits: priceLimits.value,
         live: usableBars.value.some(b => b.trading_day === owner.value!.day && b.marketSource === 'completed_live') }
     } catch { return null }
   })
+  const sessionEnd = computed(() => Date.parse(metadata.value?.windows.at(-1)?.end ?? ''))
+  const sessionCloseObserved = computed(() => Date.parse(usableBars.value.at(-1)?.time ?? '') >= sessionEnd.value)
+  watch(() => [owner.value?.symbol, owner.value?.day, owner.value?.contract,
+    metadata.value, cutoff.value, sessionCloseObserved.value, retry.value] as const, async (_, __, onCleanup) => {
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    priceLimits.value = null
+    const target = owner.value
+    const session = metadata.value
+    if (!target || !session || session.trading_day !== target.day) return
+    const dayEnd = sessionEnd.value
+    if (!Number.isFinite(dayEnd) || dayEnd > Math.min(Date.now(), cutoff.value)) return
+    const previewEnd = candidatePreview.enabled ? previewInstant(candidatePreview.asOf) : null
+    const endNanos = BigInt(dayEnd) * 1_000_000n
+    if (previewEnd !== null && previewEnd <= endNanos) return
+    const before = previewEnd !== null && previewEnd < endNanos + 1_000_000n
+      ? candidatePreview.asOf : new Date(dayEnd + 1).toISOString()
+    try {
+      const page = await checkedPage({ symbol: target.symbol, contract: target.contract, series_kind: 'contract',
+        frequency: '1d', limit: 1, before }, abort.signal)
+      if (abort.signal.aborted) return
+      const bar = page.bars.at(-1)
+      if (bar?.trading_day === target.day && Date.parse(bar.bar_end) === dayEnd &&
+          bar.limit_up !== undefined && bar.limit_down !== undefined &&
+          Number.isFinite(bar.limit_up) && bar.limit_up > bar.limit_down && bar.limit_down > 0) {
+        priceLimits.value = { upper: bar.limit_up, lower: bar.limit_down }
+      }
+    } catch {
+      // Limits are optional. The minute series and its prior-close baseline stay available.
+    }
+  }, { immediate: true, flush: 'sync' })
   const message = computed(() => error.value || detailError.value || (loading.value || detailsLoading.value
     ? '正在读取分时行情…' : !owner.value ? '暂无对应交易日的分钟行情' : !result.value
     ? '分钟行情与交易时段或合约身份不一致' : !result.value.points.length ? '等待已完成的分钟行情' : ''))

@@ -11,6 +11,7 @@ export const PRODUCT_SECTORS = [
   { id: 'chemical', label: '化工' },
   { id: 'new_energy', label: '新能源' },
   { id: 'agriculture', label: '农产品' },
+  { id: 'stock_index', label: '股指' },
   { id: 'other', label: '航运/其他' },
 ] as const
 

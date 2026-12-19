@@ -45,16 +45,19 @@ export function minuteSessionGrid(session: MinuteSession, symbol: string, day: s
 
 export function checkMinutePage(page: MarketBarsPageResponse, request: MarketBarsPageRequest) {
   const echo = page.request
+  const before = echo.before ? previewInstant(echo.before) : null
+  const requestedBefore = request.before ? previewInstant(request.before) : null
   if (echo.symbol !== request.symbol || echo.frequency !== request.frequency ||
     echo.series_kind !== request.series_kind || echo.contract !== (request.contract ?? null) || echo.limit !== request.limit ||
-    (echo.before ? instant(echo.before) : null) !== (request.before ? instant(request.before) : null) ||
+    (echo.before && before === null) || (request.before && requestedBefore === null) ||
+    before !== requestedBefore ||
     page.bars.length > echo.limit) throw new Error('MINUTE_PAGE_IDENTITY_INVALID')
   let lastTime = -Infinity, lastDay = ''
   for (const bar of page.bars) {
     const time = instant(bar.bar_end)
     const contract = resolveHistoricalPhysicalContract(page, bar)
     if (!physicalMinuteOwner(request.symbol, contract) || !dayPattern.test(bar.trading_day)
-      || time <= lastTime || bar.trading_day < lastDay || (echo.before && time >= instant(echo.before)) ||
+      || time <= lastTime || bar.trading_day < lastDay || (before !== null && previewInstant(bar.bar_end)! >= before) ||
       !Number.isFinite(bar.close) || bar.close < 0 || !Number.isFinite(bar.volume) || bar.volume < 0) {
       throw new Error('MINUTE_PAGE_BAR_INVALID')
     }
