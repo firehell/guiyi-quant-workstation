@@ -401,3 +401,70 @@ def test_failed_health_exposes_safe_diagnostics(tmp_path, session):
     health = weekly_audit_health(path, identity=IDENTITY, products=("au",), now=NOW)
     assert health["status"] == "failed" and health["error_type"] == "TIMEOUT"
     assert health["findings_complete"] is False and health["partial_finding_count"] == 0
+
+
+def _handover(path, **changes):
+    from hashlib import sha256
+    from app.market_data.weekly_audit import _new_payload
+    original = _new_payload(products=("au",), identity={"runtime_root": "/previous", "runtime_commit": "b" * 40},
+                            started=NOW, trigger="scheduled", scheduled_for=NOW)
+    original.update(status="passed", through="2026-09-11", completed=1, findings_complete=True,
+                    finished_at=NOW.isoformat())
+    original.update(changes)
+    content = json.dumps(original)
+    history = path.with_name("weekly-audit-history.json")
+    history.write_text(json.dumps({"target": IDENTITY, "original": content, "sha256": sha256(content.encode()).hexdigest()}))
+    return history
+
+
+def test_weekly_handover_is_separate_and_only_consumes_this_week(tmp_path):
+    from app.market_data.weekly_audit import run_scheduled_weekly_audit, weekly_audit_health
+    from app.schemas.runtime import RuntimeWeeklyAuditHealth
+    path = tmp_path.resolve() / "weekly-audit-status.json"
+    history = _handover(path)
+    before = history.read_bytes()
+    args = dict(products=("au",), identity=IDENTITY)
+    result = RuntimeWeeklyAuditHealth(**weekly_audit_health(path, now=NOW, **args))
+    assert result.status == "not_run" and result.error_type == "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT"
+    assert result.completed is result.through is result.finding_count is None
+    assert result.predecessor.model_dump() == dict(status="passed", finished_at=NOW.isoformat(),
+        through="2026-09-11", completed=1, total=1, finding_count=0)
+    assert run_scheduled_weekly_audit(None, status_path=path, now=lambda: NOW, **args)["status"] == "already_attempted"
+    assert not path.exists() and before == history.read_bytes()
+    assert weekly_audit_health(path, now=NOW + timedelta(days=2), **args).get("predecessor") is None
+    assert weekly_audit_health(path, now=NOW + timedelta(days=7), **args)["status"] == "missed"
+    manager = SimpleNamespace(catalog=SimpleNamespace(acquire_maintenance_lock=lambda: None))
+    next_week = run_scheduled_weekly_audit(manager, status_path=path, now=lambda: NOW + timedelta(days=7), **args)
+    assert next_week["status"] == "skipped_busy"
+
+
+def test_weekly_handover_keeps_incomplete_result_and_prefers_current_status(tmp_path):
+    from app.market_data.weekly_audit import weekly_audit_health
+    path = tmp_path.resolve() / "weekly-audit-status.json"
+    _handover(path, status="skipped_busy", completed=0, findings_complete=False, through=None)
+    args = dict(products=("au",), identity=IDENTITY, now=NOW)
+    result = weekly_audit_health(path, **args)
+    assert result["predecessor"]["status"] == "skipped_busy"
+    assert result["predecessor"]["finding_count"] is None
+    path.write_text("{}")
+    assert weekly_audit_health(path, **args)["status"] == "invalid"
+
+
+@pytest.mark.parametrize("fault", ["digest", "target", "products", "running", "writes", "symlink"])
+def test_invalid_handover_neither_clears_alert_nor_rearms_schedule(tmp_path, fault):
+    from app.market_data.weekly_audit import run_scheduled_weekly_audit, weekly_audit_health
+    path = tmp_path.resolve() / "weekly-audit-status.json"
+    changes = {"products": {"products": ["ag"]}, "running": {"status": "running", "finished_at": None,
+               "findings_complete": False}, "writes": {"data_writes": 1}}
+    history = _handover(path, **changes.get(fault, {}))
+    if fault in {"digest", "target"}:
+        record = json.loads(history.read_text())
+        record["sha256" if fault == "digest" else "target"] = "invalid"
+        history.write_text(json.dumps(record))
+    elif fault == "symlink":
+        history.symlink_to(history.rename(history.with_suffix(".other")))
+    args = dict(products=("au",), identity=IDENTITY)
+    assert weekly_audit_health(path, now=NOW, **args)["status"] == "invalid"
+    with pytest.raises(RuntimeError, match="WEEKLY_AUDIT_FAILED"):
+        run_scheduled_weekly_audit(None, status_path=path, now=lambda: NOW, **args)
+    assert not path.exists()

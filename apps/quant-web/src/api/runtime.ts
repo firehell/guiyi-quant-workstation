@@ -100,6 +100,14 @@ export interface RuntimeRetainedAfterMarketRun {
 }
 
 export interface RuntimeWeeklyAuditHealth {
+  predecessor?: {
+    status: 'passed' | 'findings' | 'failed' | 'skipped_busy'
+    finished_at: string
+    through: string | null
+    completed: number
+    total: number
+    finding_count: number | null
+  } | null
   status: 'disabled' | 'not_run' | 'missed' | 'running' | 'passed' | 'findings' | 'failed' | 'skipped_busy' | 'stuck' | 'stale' | 'invalid'
   configured_enabled: boolean
   scheduled_for: string | null

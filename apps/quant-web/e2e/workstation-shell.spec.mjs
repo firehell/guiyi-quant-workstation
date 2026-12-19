@@ -629,3 +629,31 @@ test('历史准备按合约展示待补窗口、核验进度及维护凭证', as
   await panel.getByRole('button', {name:/查看全部/}).click()
   await expect(panel).toContainText('A2703')
 })
+
+test('weekly audit distinguishes a retained result from a missed run and keeps failures visible', async ({ page }) => {
+  const predecessor = { status: 'passed', completed: 43, total: 43, through: '2026-12-18',
+    finding_count: 0, finished_at: '2026-12-19T10:02:16+08:00' }
+  let audit = { status: 'not_run', error_type: 'WEEKLY_AUDIT_PREDECESSOR_ATTEMPT', predecessor }
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-19T11:00:00Z', components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'ok' },
+      after_market: { status: 'ok' }, weekly_audit: audit,
+    },
+  } }))
+  const url = '/workstation?view=tasks&section=exceptions'
+  const issue = page.getByRole('button', { name: /历史质量审计/ })
+  await page.goto(url)
+  await expect(page.getByText(/健康快照.*2026-12-19/)).toBeVisible()
+  await expect(issue).toHaveCount(0)
+  await page.goto('/system#logs')
+  const card = page.locator('#logs section').filter({ has: page.getByRole('heading', { name: '历史质量审计' }) })
+  await expect(card).toContainText('本周结果（旧版本）通过')
+  await expect(card).toContainText('43 / 43')
+  await expect(card).toContainText('2026-12-18')
+  audit = { ...audit, predecessor: { ...predecessor, status: 'failed', finding_count: null } }
+  await page.goto(url)
+  await expect(issue).toContainText('本周旧版本 · 失败')
+  audit = { status: 'missed' }
+  await page.reload()
+  await expect(issue).toContainText('错过执行')
+})

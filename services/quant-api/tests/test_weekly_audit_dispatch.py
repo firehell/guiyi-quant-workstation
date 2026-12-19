@@ -75,7 +75,7 @@ def test_first_topology_writer_uses_same_scheduled_arguments(tmp_path, monkeypat
 def test_formal_weekly_launch_reaches_scheduled_runtime_entry(tmp_path):
     root = tmp_path / 'release'
     ops = root / 'scripts/ops/macos'
-    python = root / 'services/quant-api/.venv/bin/python'
+    python = root / 'services/market-foundation/.venv/bin/python'
     ops.mkdir(parents=True)
     python.parent.mkdir(parents=True)
     launcher = ops / 'run-local-service.sh'
@@ -87,4 +87,4 @@ def test_formal_weekly_launch_reaches_scheduled_runtime_entry(tmp_path):
            'GUIYI_RUNTIME_ENV': str(tmp_path / 'absent.env'), 'POSTGRES_PASSWORD': 'isolated_test_only'}
     result = subprocess.run(['/bin/bash', str(launcher), arguments[-1]], env=env, capture_output=True, text=True)
     assert result.returncode == 0
-    assert result.stdout.splitlines() == ['-m', 'app.runtime_entry', 'weekly-audit-scheduled']
+    assert result.stdout.splitlines() == ['-IB', str(root / 'services/market-foundation/launch.py'), 'app.runtime_entry', 'weekly-audit-scheduled']

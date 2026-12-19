@@ -166,6 +166,12 @@ const issues = computed<Issue[]>(() => {
           ['最近成功交易日', archive.value?.last_successful_trading_day ?? '—'],
           ['最近更新', time(archive.value?.current_run?.updated_at ?? archive.value?.last_run?.finished_at)]] as [string, string][] : [])] })
   }
+  const audit = health.value?.components.weekly_audit
+  if (audit?.status === 'not_run' && audit.predecessor && audit.predecessor.status !== 'passed') {
+    const prior = audit.predecessor
+    result.push({ id: 'weekly_audit', title: '历史质量审计', detail: '本周旧版本 · ' + healthLabel(prior.status),
+      to: { name: 'system', hash: '#logs' }, fields: [['完成时刻', time(prior.finished_at)]] })
+  }
   const sources: [string, string, string, RouteLocationRaw][] = [
     ['health', '运行健康', healthRead.state.value, '/system#runtime'],
     ['strategy', '策略运行状态', strategyRead.state.value, '/strategies'],
