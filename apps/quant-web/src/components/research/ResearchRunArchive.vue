@@ -56,7 +56,7 @@ watch(offset, async (start, _, cleanup) => {
         </p>
         <p>{{ result.contracts.join(' → ') }}</p>
         <p v-if="result.rollover" class="research-muted">按物理合约列示已平仓交易。换月 Run 不进入单合约统计，日结权益以原始账户为准。</p>
-        <p v-else><RouterLink :to="{ name: 'statistics-research', query: { mode: 'backtest', run: runId } }">查看回测统计</RouterLink></p>
+        <p v-else><RouterLink :to="{ name: 'research', query: { view: 'attribution', run: runId } }">配置策略归因</RouterLink></p>
         <table class="research-table" aria-label="实月合约交易汇总">
           <thead><tr><th>合约</th><th>方向</th><th>已平仓</th><th>其他状态</th><th>已平仓净盈亏（元）</th></tr></thead>
           <tbody><tr v-for="g in result.groups" :key="g.contract + g.direction">

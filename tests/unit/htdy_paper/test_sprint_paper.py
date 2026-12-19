@@ -68,10 +68,8 @@ def test_settled_attribution_both_versions_and_restart(feed, new):
     assert set(b["fee_alerts"]) == {"AL2701", "ZN2701"}
     assert b["products"]["zn"]["net"] == -28
     assert b["products"]["zn"]["signals"] == {"buy": 1}
-    assert result["accounts"]["B_SECTOR"]["products"]["zn"]["rejections"] == {
-        "SECTOR_ALREADY_RESERVED": 1
-    }
-    assert "SECTOR_ALREADY_RESERVED" in review.markdown(result)
+    assert set(result["accounts"]) == {"A", "B"}
+    assert "B_SECTOR" not in review.markdown(result)
     assert json.loads(json.dumps(result, default=str))["accounts"]["B"]["fills"] == 2
 
 
@@ -126,9 +124,7 @@ def test_published_snapshot_is_read_only_and_detached(feed, tmp_path, new):
     (day,) = snapshot["days"]
     assert not day["qualified_at_close"]
     assert day["accounts"]["B"]["daily_change"] == "-56"
-    assert day["accounts"]["B_SECTOR"]["products"]["zn"]["rejections"] == {
-        "SECTOR_ALREADY_RESERVED": 1
-    }
+    assert set(day["accounts"]) == {"A", "B"}
     assert "attempts" not in day["accounts"]["B"]["products"]["zn"]
     assert review.publish(root, output) == info
     with closing(h.open_db(root, h.identity(root))) as db, db:
@@ -197,8 +193,10 @@ def test_api_reads_only_the_verified_local_file(feed, tmp_path, monkeypatch):
             review, "review", lambda *_: pytest.fail("GET cannot access journals")
         )
         response = client.get(endpoint)
-    assert response.status_code == 200 and response.json()["sha256"] == info["sha256"]
-    assert set(response.json()["days"][0]["accounts"]) == {"A", "B", "B_SECTOR"}
+    assert response.status_code == 200 and response.json()["source_sha256"] == info["sha256"]
+    assert response.json()["sha256"] == review.digest(response.json()["days"])
+    assert response.json()["days"][0]["pair"]["verified"] == review.web.verified(response.json()["days"][0])
+    assert set(response.json()["days"][0]["accounts"]) == {"A", "B"}
     assert client.post(endpoint).status_code == 405
     assert path.read_bytes() == raw and digests(root) == before
     path.write_bytes(raw.replace(b"htdy_range_v1", b"stale"))

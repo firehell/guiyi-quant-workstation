@@ -250,11 +250,12 @@ test('system follows a live gap through historical evidence and the archive read
   await expect(row.getByText('2026-11-27 21:10')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:08')).toBeVisible()
   await expect(row.getByText('2026-11-27 21:01')).toBeVisible()
-  const coverageFilter = page.getByRole('combobox', { name: '实时覆盖', exact: true })
+  const coverageFilter = page.getByRole('combobox', { name: '覆盖筛选', exact: true })
   await coverageFilter.selectOption('unverified')
   await expect(table.getByRole('row', { name: /I2701/ })).toBeVisible()
   await expect(row).toHaveCount(0)
   await coverageFilter.selectOption('gap')
+  await expect(page).toHaveURL(/live_coverage=gap/)
   await expect(row).toBeVisible()
   await expect(table.getByRole('row', { name: /RB2701|I2701/ })).toHaveCount(0)
   const opener = row.getByRole('button', { name: '查看 JM 覆盖证据' })
@@ -306,7 +307,7 @@ test('system labels stale live coverage and gaps without a verified contract or 
   const refresh = page.getByRole('button', { name: '刷新读回' })
   await expect(page.getByText(/盘中行情心跳已过期.*最近心跳.*2026-12-02 21:01/)).toBeVisible()
   await expect(metrics.filter({ hasText: '盘中覆盖状态' })).toContainText('待核验')
-  for (const label of ['分钟缺口', '覆盖待核验']) {
+  for (const label of ['缺口品种', '覆盖待核验']) {
     await expect(metrics.filter({ hasText: label }).locator('strong')).toHaveText('—')
   }
   await expect(table.getByRole('columnheader', { name: '上次报告覆盖' })).toBeVisible()
@@ -374,14 +375,21 @@ test('research links retain the selected run and case without starting a task', 
     return route.fulfill({ status: 503, json: {} })
   })
   await page.goto('/research/statistics?mode=case&case=case-identity')
-  await expect(page.getByRole('button', { name: '交易案例', exact: true })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.locator('#statistics-analysis-form input[required]').first()).toHaveValue('case-identity')
+  await expect(page.getByRole('button', { name: '交易案例统计', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
+  await page.getByRole('button', { name: '策略配对比较' }).click()
+  await expect(page).toHaveURL(/statistics\?view=paired$/)
+  await expect(page.getByRole('heading', { name: '牛哇趋势与 Donchian 配对比较' })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
+  await page.getByRole('button', { name: '因子研究', exact: true }).click()
   await page.getByRole('button', { name: '因子实验', exact: true }).click()
-  await expect(page).toHaveURL(/statistics\?mode=factor$/)
+  await expect(page).toHaveURL(/research\?view=factor$/)
   await page.reload()
   await expect(page.getByRole('button', { name: '因子实验', exact: true })).toHaveAttribute('aria-pressed', 'true')
   await page.goBack()
-  await expect(page.locator('#statistics-analysis-form input[required]').first()).toHaveValue('case-identity')
+  await page.goBack()
+  await expect(page.getByLabel('案例 ID', { exact: true })).toHaveValue('case-identity')
   expect(reads).not.toContain('/api/v1/statistics-research/backtests')
   await page.goto('/research/statistics?mode=backtest&run=run-identity')
   await expect(page.getByLabel('已发布 Run')).toHaveValue('run-identity')
@@ -552,3 +560,33 @@ test('历史准备按合约展示待补窗口、核验进度及维护凭证', as
   await panel.getByRole('button', {name:/查看全部/}).click()
   await expect(panel).toContainText('A2703')
 })
+
+for (const kind of ['factor', 'event']) {
+  test('research uses the physical contract and registered observation policy for ' + kind, async ({ page }) => {
+    let request
+    await page.route('**/api/v1/statistics-research/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (route.request().method() === 'POST') {
+        request = route.request().postDataJSON()
+        return route.fulfill({ status: 409, json: {} })
+      }
+      if (path.endsWith('/sources')) return route.fulfill({ json: { sources: [], worker: true } })
+      if (path.endsWith('/definitions')) return route.fulfill({ json: {
+        factors: [{ id: 'atr', label: 'ATR', frequencies: ['60m'] }],
+        events: [{ id: 'breakout', label: '区间突破', frequencies: ['60m'] }], label_policies: [],
+      } })
+      return route.fulfill({ json: { items: [] } })
+    })
+    await page.goto('/research?view=' + kind)
+    const form = page.locator('#statistics-analysis-form')
+    await form.getByLabel('品种', { exact: true }).fill('zn')
+    await form.getByLabel('起始交易日').fill('2025-01-02')
+    await form.getByLabel('结束交易日').fill('2025-01-03')
+    await expect(form.getByLabel('物理合约')).toHaveAttribute('required', '')
+    await form.getByLabel('物理合约').fill('ZN2701')
+    await form.getByRole('button', { name: '运行分析' }).click()
+    await expect.poll(() => request?.source).toEqual({
+      kind, feature: 'atr', frequency: '60m', product: 'zn', contract: 'ZN2701', since: '2025-01-02', through: '2025-01-03',
+    })
+  })
+}

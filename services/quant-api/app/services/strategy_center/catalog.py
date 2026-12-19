@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 RETIRED_STRATEGIES = frozenset({"bd_luyao", "bd_dual_tranche", "luyao_price_action", "luyao_mechanical"})
 
-VERSION = "0.1.13"
+VERSION = "0.1.14"
 SUBING_V5 = "subing_v5"
 
 

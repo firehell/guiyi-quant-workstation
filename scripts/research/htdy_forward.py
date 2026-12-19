@@ -1,4 +1,4 @@
-"""Three local forward accounts. No broker or outbound order adapter."""
+"""Two active local forward accounts. No broker or outbound order adapter."""
 
 import fcntl
 import json
@@ -223,7 +223,8 @@ def report(root):
             activated=profile["activated"],
             revision=hb.get("revision", profile["revision"]),
             activated_revision=profile["revision"],
-            policy=PROFILE,
+            policy=profile["policy"],
+            active_groups=list(result),
             execution_started=stamp(boundary) if boundary else None,
             accounts=result,
             paired_days=streak,
@@ -302,6 +303,10 @@ class Forward:
         self.start = datetime.fromisoformat(self.profile["activated"])
         self.books = books(root, self.profile)
         self.db = open_db(root, self.profile)
+        waiting = self.db.execute("SELECT DISTINCT book FROM observations WHERE status='WAIT'")
+        if any(group not in self.books for (group,) in waiting):
+            self.db.close()
+            raise ValueError("INACTIVE_FORWARD_GROUP_PENDING")
         self.states = {}
         self.commands = {}
         boundaries = set()

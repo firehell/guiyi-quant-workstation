@@ -14,7 +14,7 @@ from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import LocalPaper
 from guiyi_quant.htdy_paper.session import Account
 
-GROUPS = ("A", "B", "B_SECTOR")
+GROUPS = ("A", "B")
 PROFILE = dict(
     version="htdy_prefix32_live_minimum_v1",
     capital=str(CAPITAL),
@@ -25,6 +25,14 @@ PROFILE = dict(
     fee_policy="rqdata_observed_simulation_fee_v1",
 )
 
+
+# Old profile.json and signals.metadata are immutable. Validate the full original
+# binding, but only open the two continuing journals for projection and execution.
+ORIGINAL_GROUPS = (*GROUPS, "B_SECTOR")
+ORIGINAL_PROFILE = {
+    **PROFILE,
+    "frequencies": {g: frequencies(g) for g in ORIGINAL_GROUPS},
+}
 
 SHARED_PROFILE = {
     **PROFILE,
@@ -56,7 +64,8 @@ def safe_file(p):
 def identity(root, *, shared=False):
     data = json.loads(safe_file(root / "profile.json").read_bytes())
     require(
-        data["policy"] == (SHARED_PROFILE if shared else PROFILE) and re.fullmatch("[0-9a-f]{32}", data["id"]),
+        data["policy"] in ((SHARED_PROFILE,) if shared else (PROFILE, ORIGINAL_PROFILE))
+        and re.fullmatch("[0-9a-f]{32}", data["id"]),
         "FORWARD_PROFILE_MISMATCH",
     )
     return data
@@ -73,7 +82,7 @@ def books(root, profile):
             )
             for g, cap in SHARED_LIMITS.items()
         }
-    require(profile["policy"] == PROFILE, "FORWARD_PROFILE_MISMATCH")
+    require(profile["policy"] in (PROFILE, ORIGINAL_PROFILE), "FORWARD_PROFILE_MISMATCH")
     return {
         g: LocalPaper(
             root / (g + ".sqlite"), Account(g, start, D(1), 1), strict_existing=True
