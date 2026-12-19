@@ -34,7 +34,7 @@ def native_facts(product, day, packet, costs):
                           FeeSchedule(*pairs,source_id=identity),identity)
 
 
-def attach(product, item, specs, rank, *, directory=OUT):
+def attach(product, item, specs, rank, *, directory=OUT, expected_days=300):
     from guiyi_quant.subing_original_risk23 import InstrumentDay, SessionProof
     from guiyi_quant.subing_original.account import ExecutionMinute
     from guiyi_quant.subing_inputs import ExecutionBar, StrategyBar
@@ -89,7 +89,7 @@ def attach(product, item, specs, rank, *, directory=OUT):
                                             True,lower,upper)
         minute_pins[key]=payload_hash(rows)
         check(minute_pins[key]==data['minute_prices'],'MINUTE_MISMATCH_'+key)
-    check(len(owners)==300 and len(physical)==len(specs),'ACCOUNT_SCOPE')
+    check(len(owners)==len(rank)==expected_days and len(physical)==len(specs),'ACCOUNT_SCOPE')
     return minutes,tuple(calendar),physical,minute_pins
 
 

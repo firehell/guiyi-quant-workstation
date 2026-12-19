@@ -92,9 +92,15 @@ def source(p, item):
 
 
 def factors(p, item, *, market_context=None, destination=OUT):
+    rank, _, _, _ = source(p, item)
+    return factors_for_rank(p, item, rank, market_context=market_context, destination=destination)
+
+
+def factors_for_rank(p, item, rank, *, market_context, destination):
     from scripts.research import subing_adaptive_universe47 as u
     from app.market_data.domain import BarFrequency
-    rank, _, _, _ = source(p, item)
+    check(digest(rank) == item['rank'] and (rank[0]['trading_day'],rank[-1]['trading_day']) ==
+          (item['start'],item['end']), 'FACTOR_RANK_SCOPE')
     days = defaultdict(list)
     for d in rank:
         days[d['contract']].append(DAY(d['trading_day']))
