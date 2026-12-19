@@ -591,7 +591,7 @@ def limit_pairs(books):
     return pairs
 
 
-def _collect(root, shared):
+def _collect(root, shared, *, moves=False):
     """Reconcile each posted day. A failed or interrupted refresh leaves the old file intact."""
     profile = identity(root, shared=shared)
     with closing(open_db(root, profile, readonly=True)) as db:
@@ -626,7 +626,7 @@ def _collect(root, shared):
                     if event["fill"]
                 )
             for row in account["products"].values():
-                if shared:
+                if shared or moves:
                     row["moves"] = [
                         [a["contract"], a["fill"]["signed_quantity"]]
                         for a in row["attempts"]
@@ -678,6 +678,53 @@ def publish(root, output, *, shared_root=None):
     )
 
 
+def bind_calendar(days):
+    """Make omitted posted days break the active sample even when no gap row exists."""
+    targets = [item for item in days[:-1]
+               if item["accounts"]["A"]["policy_at_settlement"] == INDEPENDENT]
+    if not targets:
+        return
+    from scripts.research.htdy_forward_feed import Feed
+
+    with closing(Feed()) as feed, feed._market() as (market, _):
+        for item in targets:
+            day = date.fromisoformat(item["trading_day"])
+            previous = {market.previous_trading_day(p, day) for p in PRODUCTS}
+            require(len(previous) == 1 and max(previous) < day, "PAPER_CALENDAR_MISMATCH")
+            item["previous_market_day"] = str(previous.pop())
+
+
+def publish_active(root, output):
+    """Refresh A/B only. Keep the five-account and retirement archives immutable."""
+    import fcntl
+
+    path = output / web.ACTIVE_FILE
+    safe_result_root(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lockfile = path.parent / ".active.lock"
+    require(not lockfile.is_symlink(), "PAPER_UNSAFE_SNAPSHOT")
+    with lockfile.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _, days = _collect(root, False, moves=True)
+        bind_calendar(days)
+        web.active_sample(days)
+        snapshot = dict(version=web.VERSION, days=days, sha256=digest(days))
+        web.active_projection(snapshot)
+        old = web.active_review(output)["days"]
+        require(len(old) <= len(days), "PAPER_SNAPSHOT_REGRESSION")
+        for a, b in zip(reversed(old), reversed(days)):
+            require(a["trading_day"] == b["trading_day"] and a["profile"] == b["profile"]
+                    and all(a["accounts"][g]["settlement_digest"] == b["accounts"][g]["settlement_digest"]
+                            for g in GROUPS), "PAPER_SNAPSHOT_FORK")
+        raw = encode(snapshot).encode()
+        require(len(raw) <= web.MAX_SIZE and not path.is_symlink(), "PAPER_UNSAFE_SNAPSHOT")
+        with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            tmp.write(raw)
+        Path(tmp.name).replace(path)
+        require(web.active_review(output)["sha256"] == snapshot["sha256"], "PAPER_SNAPSHOT_CHANGED")
+        return dict(days=len(days), latest=days[0]["trading_day"], pair=days[0]["pair"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -700,10 +747,9 @@ def main():
         if args.publish:
             print(
                 encode(
-                    publish(
+                    publish_active(
                         host.ROOT,
                         Path(__file__).resolve().parents[2] / "output",
-                        shared_root=shared_root,
                     )
                 )
             )

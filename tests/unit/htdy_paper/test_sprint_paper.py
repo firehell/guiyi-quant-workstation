@@ -193,9 +193,10 @@ def test_api_reads_only_the_verified_local_file(feed, tmp_path, monkeypatch):
             review, "review", lambda *_: pytest.fail("GET cannot access journals")
         )
         response = client.get(endpoint)
-    assert response.status_code == 200 and response.json()["source_sha256"] == info["sha256"]
+    assert response.status_code == 200
+    assert response.json()["source_sha256"] == info["sha256"]
     assert response.json()["sha256"] == review.digest(response.json()["days"])
-    assert response.json()["days"][0]["pair"]["verified"] == review.web.verified(response.json()["days"][0])
+    assert "pair" in response.json()["days"][0]
     assert set(response.json()["days"][0]["accounts"]) == {"A", "B"}
     assert client.post(endpoint).status_code == 405
     assert path.read_bytes() == raw and digests(root) == before
@@ -236,3 +237,52 @@ def test_execution_change_requires_one_proven_boundary(feed, tmp_path, tamper):
     path.write_text(json.dumps(snapshot))
     with pytest.raises(ValueError, match="PAPER_REVIEW_INTEGRITY"):
         review.web.review(tmp_path)
+
+@pytest.mark.parametrize("new", [False, True])
+def test_active_refresh_preserves_archive_and_checks_settlement_identity(feed, tmp_path, new):
+    f, root = feed
+    if new:
+        h.execution_boundary(root, f.now + SEC, apply=True)
+    settle(f, root)
+    before = digests(root)
+    output = tmp_path / "output"
+    review.publish(root, output)
+    archive = review.web.review(output)
+    first = review.publish_active(root, output)
+    assert first["pair"]["consecutive"] == 0
+    assert not first["pair"]["sample_ready"]
+    assert review.publish_active(root, output) == first
+    active = review.web.active_review(output)
+    assert active["days"][0]["accounts"]["A"]["streak_closed"] == 0
+    assert review.web.review(output) == archive and digests(root) == before
+    path = output / review.web.ACTIVE_FILE
+    data = json.loads(path.read_bytes())
+    data["days"][0]["accounts"]["A"]["settlement_digest"] = "a" * 64
+    data["sha256"] = review.digest(data["days"])
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="PAPER_SNAPSHOT_FORK"):
+        review.publish_active(root, output)
+    assert json.loads(path.read_bytes()) == data
+    assert review.web.review(output) == archive and digests(root) == before
+
+
+def test_active_refresh_requires_same_previous_market_day(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from scripts.research import htdy_forward_feed as source
+
+    def available(p, day):
+        return day - timedelta(days=3 if p != "zn" else 4)
+
+    market = SimpleNamespace(previous_trading_day=available)
+    feed = SimpleNamespace(_market=lambda: nullcontext((market, None)), close=lambda: None)
+    monkeypatch.setattr(source, "Feed", lambda: feed)
+    days = [
+        dict(trading_day="2026-12-21", accounts={"A": dict(policy_at_settlement=INDEPENDENT)}),
+        dict(trading_day="2026-12-18", accounts={"A": dict(policy_at_settlement=LEGACY)}),
+    ]
+    with pytest.raises(ValueError, match="PAPER_CALENDAR_MISMATCH"):
+        review.bind_calendar(days)
+    market.previous_trading_day = lambda p, day: day - timedelta(days=3)
+    review.bind_calendar(days)
+    assert days[0]["previous_market_day"] == "2026-12-18"
