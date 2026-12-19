@@ -16,7 +16,7 @@ from app.market_release_identity import valid_release_tag
 from app.runtime_bindings import _git, read_bindings, verify_release
 from app.runtime_identity import (
     MARKET_MINUTE_REDIS_LABEL, MARKET_TARGET_REDIS_LABEL, SIMULATION_OBSERVER_LABEL,
-    SIMNOW_JM_SHARED_LABEL, HTDY_FORWARD_LABEL, file_snapshot, is_known_launchd_label,
+    SIMNOW_JM_SHARED_LABEL, HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, file_snapshot, is_known_launchd_label,
 )
 
 
@@ -25,7 +25,8 @@ class RetentionError(ValueError):
 
 
 _MARKET_REDIS_LABELS = {MARKET_TARGET_REDIS_LABEL, MARKET_MINUTE_REDIS_LABEL}
-_STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL, HTDY_FORWARD_LABEL}
+_FORWARD_LABELS = {HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL}
+_STANDALONE_LABELS = {*_MARKET_REDIS_LABELS, SIMULATION_OBSERVER_LABEL, SIMNOW_JM_SHARED_LABEL, *_FORWARD_LABELS}
 _DEFAULT_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 _FORWARD_PATH = _DEFAULT_PATH + ":/opt/homebrew/bin"
 _LAUNCHD_ENV_KEYS = {"PATH", "SSH_AUTH_SOCK", "OSLogRateLimit", "XPC_SERVICE_NAME"}
@@ -56,16 +57,16 @@ def _standalone_loaded_definition(label, output):
     env = {}
     for block in launchd_environments(output):
         # This job declares its own PATH alongside launchd's default scope.
-        if label == HTDY_FORWARD_LABEL and block == {"PATH": _DEFAULT_PATH}:
+        if label in _FORWARD_LABELS and block == {"PATH": _DEFAULT_PATH}:
             continue
         if env.keys() & block.keys():
             raise RetentionError(error)
         env.update(block)
-    if ("PATH" in env and env["PATH"] != (_FORWARD_PATH if label == HTDY_FORWARD_LABEL else _DEFAULT_PATH)
+    if ("PATH" in env and env["PATH"] != (_FORWARD_PATH if label in _FORWARD_LABELS else _DEFAULT_PATH)
             or "XPC_SERVICE_NAME" in env and env["XPC_SERVICE_NAME"] != label):
         raise RetentionError(error)
     environment = {key: value for key, value in env.items() if key not in _LAUNCHD_ENV_KEYS}
-    if label == HTDY_FORWARD_LABEL and "PATH" in env:
+    if label in _FORWARD_LABELS and "PATH" in env:
         environment["PATH"] = env["PATH"]
     return arguments, environment, _standalone_loaded_paths(output, arguments[0], error)
 
@@ -78,10 +79,12 @@ def _simulation_paths(label, arguments, directory, environment, home):
     root = Path(directory)
     python = Path(arguments[0])
     runtime = home / "Library/Application Support/GuiyiQuant"
-    if label == HTDY_FORWARD_LABEL:
+    if label in _FORWARD_LABELS:
+        shared = label == SHARED_FORWARD_LABEL
+        account_dir = runtime / ("shared-forward" if shared else "htdy-forward")
         modules = (root, root / "services/quant-api", root / "packages/quant-core", root / "scripts/research")
         script = root / "scripts/research/htdy_forward.py"
-        if (len(arguments) not in (5, 8) or tuple(arguments[1:5]) != ("-B", "-u", str(script), "run")
+        if (len(arguments) not in (5, 8) or tuple(arguments[1:5]) != ("-B", "-u", str(script), "shared-run" if shared else "run")
                 or python.parts[-5:] != ("services", "quant-api", ".venv", "bin", "python")
                 or len(arguments) == 8 and (not re.fullmatch("[0-9a-f]{32}", arguments[5])
                     or not all(re.fullmatch("[0-9a-f]{40}", value) for value in arguments[6:]))
@@ -89,7 +92,7 @@ def _simulation_paths(label, arguments, directory, environment, home):
                                    "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",
                                    "PYTHONPATH": os.pathsep.join(map(str, modules))}):
             raise RetentionError("CLEANUP_HTDY_FORWARD_DEFINITION_UNPROVEN")
-        return list(map(str, (python, script, *modules, runtime / "htdy-forward/accounts", runtime / "htdy-forward/terms")))
+        return list(map(str, (python, script, *modules, account_dir / "accounts", account_dir / "terms")))
     sdk_root = runtime / "simulation-center-sdk"
     if not python.is_relative_to(sdk_root):
         raise RetentionError(error)
@@ -737,7 +740,7 @@ class RetentionBackend:
                     else:
                         error = "CLEANUP_SIMULATION_OBSERVER_DEFINITION_UNPROVEN"
                         extra_keys = {"ProcessType", "EnvironmentVariables"}
-                        if label == HTDY_FORWARD_LABEL:
+                        if label in _FORWARD_LABELS:
                             extra_keys.add("ThrottleInterval")
                         if (not arguments or payload.keys() - (_REDIS_PLIST_KEYS | extra_keys)
                                 or payload.get("Program", arguments[0]) != arguments[0]):

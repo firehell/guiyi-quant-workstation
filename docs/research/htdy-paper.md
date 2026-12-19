@@ -43,3 +43,22 @@ services/quant-api/.venv/bin/python -m pytest -q tests/unit/htdy_paper
 - `status` 的 `last_settlement_fees` 以最近日结各腿实际成交量和成交价，按开、平、平今逐笔复算带日期的费用。差额按带日期金额减去当时入账金额计算。旧约退出同样核对。未取得带日期费率时保留待验，不用零代替。日结时有成交且费率不一致或未核实则不计有效日。无成交合约的费率差异仅提示。
 - 从启动副本目录使用上方 PYTHONPATH 和工作站 Python 运行 `scripts/research/htdy_forward.py status`，只读核对账本、有效配对天数、每组信号、成交及最新标记。核对 LaunchAgent 的 PID 与 heartbeat、原件时间及账户命令，心跳不能证明有成交。持仓期间 `minute_estimate` 只按各腿最近实月分钟估值。对比收益和日结回撤用已核实日结，缺口日与启动当日不计入完整连续天数。目标为连续 60 个有效配对交易日且每组至少 30 笔闭合交易。
 - 仅停止本任务可用 `launchctl bootout "gui/$(id -u)/com.guiyi.quant-htdy-local-forward"`。确认旧进程退出再通过原专用 plist 执行 bootstrap。跨版本时使用 `run <原启动ID> <原启动提交> <本次运行提交>`，校验两份完整提交号及干净的受控文件，心跳分别保留两项身份。使用原账本和原策略身份，禁止双进程持有。未收到的自然原件不能靠重跑历史补入。
+
+## 第七批 · 火天 A 与苏冰 V5 共享资金
+
+两组独立本地 Paper 各以 200,000 元空仓启动。每组内火天 A（AL、OI、PK、TA、UR、ZN，60 分钟，最低合规手数）与苏冰 V5（JM，15 分钟入场，4 手）共用现金、预占、保证金和日结。每边另扣 1 跳。两组共用实月行情和当日执行参数，按各自成交管理持仓。原 A、B、B_SECTOR 及柜台账户不参与，不推送、不连柜台。
+
+- CAP30 在开仓前检查预估保证金是否超过权益的 30%。UNCAPPED 不加该上限，两组都检查可用资金及策略自身风控。未成交的退出不释放资金。持仓期间实际占用可能超过 30%。
+- 火天用提交前最新已收实月分钟价，焦煤用信号参考价。已持仓按当前可核验分钟估值，开仓同时按涨停价加费用保守预占现金。[共享历史回测](strategy-batch.md)由 Plus 处理冻结资金。前向以实际收线时间、可用余额和当时可知的费率为准，逐笔结果可能不同。
+- 7 路实月分钟、6 路火天小时和 JM 的 15、30、60 分钟合计 16 路。收线后等齐同刻原件，20 秒仍缺路则记录缺口并放行已核验路线，超过 30 秒不补交易。开仓按品种排序预占，先处理已有退出义务。火天信号等待下一分钟确认意图。JM 在收到信号时形成意图，候选开盘必须在其后且具备时段内提交时点。
+- JM 独立日损计算仅使用本组焦煤贡献。预热摘要按交易日锁定，持仓重放逐根比对实收输入。减仓不算完整平仓，未成交退出保留至重新提交或换月处理。若首个跨日持仓分钟早于当日执行参数可知时刻，JM 决策以 `PAPER_JM_TERMS_UNPROVEN` 阻断，不能用晚到参数倒填。缺失或修订输入、未解决换月、费率差异、未覆盖完整时段均影响样本资格。
+- 两本 SQLite 账、共同水位、输入证明与心跳位于 `~/Library/Application Support/GuiyiQuant/shared-forward/accounts`，参数在同级 `terms`。账户身份为共同启动 ID 和组名。宿主 `com.guiyi.quant-shared-local-forward` 运行独立干净提交的 `htdy_forward.py shared-run`，只有它持有新组写锁。原宿主和原目录保持独立。开发版模拟交易中心的「本地 Paper」可切换至两组，只读查询，不触发初始化或运行。
+
+在对应工作树设置上方 PYTHONPATH，以下命令只读。第一个核对当日主力和焦煤历史预热，第二个重放账本、核对心跳、观察缺口、连续合格配对天数和费用。
+
+```sh
+services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-probe
+services/quant-api/.venv/bin/python scripts/research/htdy_forward.py shared-status
+```
+
+只有首次建账使用 `shared-init`，已存在目录时拒绝。停止这两组可用 `launchctl bootout "gui/$(id -u)/com.guiyi.quant-shared-local-forward"`。确认退出后仅用该标签的 plist 重新 bootstrap，按原始身份与提交接续。跨版本时显式传入原启动 ID、原提交和运行提交。任何冲突先查原件，禁止重置账户或从旧三组复制持仓。

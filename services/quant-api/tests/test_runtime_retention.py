@@ -902,9 +902,11 @@ def test_standalone_service_read_requires_explicit_absence(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("damage", [None, "extra_arg", "bad_pin", "extra_path", "unknown_env", "changed_path"])
-def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypatch, damage):
+@pytest.mark.parametrize("shared", [False, True])
+def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypatch, damage, shared):
     import plistlib
-    from app.runtime_retention import HTDY_FORWARD_LABEL as label, RetentionBackend
+    from app.runtime_retention import HTDY_FORWARD_LABEL, SHARED_FORWARD_LABEL, RetentionBackend
+    label = SHARED_FORWARD_LABEL if shared else HTDY_FORWARD_LABEL
 
     home = tmp_path.resolve()
     monkeypatch.setattr("app.core.env.PROJECT_ROOT", home)
@@ -914,7 +916,7 @@ def test_htdy_forward_pins_installed_and_loaded_dependencies(tmp_path, monkeypat
     (source / "packages").mkdir()
     (source / "packages/quant-core").symlink_to(alias, target_is_directory=True)
     args = [str(python_root / "services/quant-api/.venv/bin/python"), "-B", "-u",
-            str(source / "scripts/research/htdy_forward.py"), "run", "a" * 32, "b" * 40, "c" * 40]
+            str(source / "scripts/research/htdy_forward.py"), "shared-run" if shared else "run", "a" * 32, "b" * 40, "c" * 40]
     default_path = "/usr/bin:/bin:/usr/sbin:/sbin"
     env = {"LANG": "en_US.UTF-8", "OPENBLAS_NUM_THREADS": "1", "PATH": default_path + ":/opt/homebrew/bin",
            "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1",

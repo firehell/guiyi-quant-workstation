@@ -8,18 +8,20 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from guiyi_quant.paper import FeeSchedule
-from . import VERSION, Observation, ExecutionMinute, require
+from . import VERSION, SHARED_LIMITS, JMObservation, Observation, ExecutionMinute, require
 from .journal import canonical, fingerprint, inspect, journal, private_parent
 from .session import Account, Terms
-from .execution import LEGACY
+from .execution import INDEPENDENT, LEGACY
 
-_FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, ExecutionMinute, Terms)}
+_FACTS = {cls.__name__: cls for cls in (FeeSchedule, Observation, JMObservation, ExecutionMinute, Terms)}
 
 
 def _wire(value):
     if is_dataclass(value):
         # Preserve existing historical drill identities and state frames exactly.
         values = {f.name: _wire(getattr(value, f.name)) for f in fields(value)}
+        if isinstance(value, Observation) and value.reference_price is None:
+            values.pop("reference_price")
         if isinstance(value, Account) and not value.deferred:
             values.pop("deferred")
         if isinstance(value, Account) and value.execution_policy == LEGACY:
@@ -61,7 +63,9 @@ class LocalPaper:
 
     def __init__(self, path: Path, initial: Account, *, strict_existing: bool = False):
         require(type(strict_existing) is bool, "PAPER_PROFILE_INVALID")
-        require(initial == Account(initial.group, initial.activated, initial.margin_limit, initial.slippage),
+        execution = INDEPENDENT if initial.group in SHARED_LIMITS else LEGACY
+        require(initial == Account(initial.group, initial.activated, initial.margin_limit, initial.slippage,
+                                   execution_policy=execution),
                 "PAPER_INITIAL_STATE_NOT_EMPTY")
         self.path = path
         self.initial = initial

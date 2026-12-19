@@ -238,3 +238,84 @@ def test_isolated_stream_reset_still_fails_closed():
     f.stream.rows.clear()
     with pytest.raises(ValueError, match="PAPER_STREAM_RESET"):
         f.poll_isolated(DAY, END - SEC, END + 5 * SEC, set())
+
+
+def test_shared_schedule_waits_for_verified_reopen_and_leaves_legacy_routes_intact():
+    from contextlib import nullcontext
+    from scripts.research.htdy_forward_feed import SharedFeed
+
+    assert len(Feed.routes) == 13 and "live:bar:zn:5m" in Feed.routes
+    assert len(SharedFeed.routes) == 16 and "live:bar:zn:5m" not in SharedFeed.routes
+    f = SharedFeed.__new__(SharedFeed)
+    f.latest, f.days = None, {}
+    calls = []
+
+    def started(p, now):
+        calls.append(p)
+        return DAY
+
+    f._market = lambda: nullcontext((Calendar(), SimpleNamespace(completed_observation_trading_day=started)))
+    day, owners, clocks = f.schedule(END + SEC)
+    assert day == DAY and owners["jm"] == "JM2701" and len(clocks["jm"]) == 9
+    for period in ("15m", "30m", "60m"):
+        assert f.signal_ends(DAY, "jm", period) == [END, END + SEC * 300]
+    assert len(calls) == 7
+    assert f.poll_isolated(DAY, END + SEC, END + 15 * SEC, set()) == ([], [], END + SEC)
+    assert f.schedule(END + SEC * 60)[1] == owners
+    assert len(calls) == 14
+
+
+def test_shared_weekend_break_uses_same_bound_day_until_session_reopens():
+    from contextlib import nullcontext
+    from scripts.research.htdy_forward_feed import SharedFeed
+
+    calls = []
+    market = Calendar()
+    reopen = END + timedelta(days=2)
+    market.session_windows = lambda **kwargs: (
+        SessionWindow(END - 300 * SEC, END), SessionWindow(reopen, reopen + 300 * SEC)
+    )
+    resolver = SimpleNamespace(completed_observation_trading_day=lambda p, now: calls.append(p) or DAY)
+    f = SharedFeed.__new__(SharedFeed)
+    f.latest, f.days = None, {}
+    f._market = lambda: nullcontext((market, resolver))
+    current = f.schedule(END)
+    assert f.schedule(END + timedelta(days=1)) == current and len(calls) == 7
+    assert f.schedule(reopen) == current and len(calls) == 14
+
+
+def test_shared_fence_prioritizes_physical_minutes_then_symbol_regardless_of_confirmation():
+    from dataclasses import replace
+    from scripts.research.htdy_forward_feed import SharedFeed
+
+    jm = replace(event(seq=1, contract="JM2705"), channel="live:bar:jm:1m")
+    jm15 = replace(event("15m", 2, delay=4, contract="JM2705"), channel="live:bar:jm:15m")
+    al = aluminum(3, delay=7)
+    f = SharedFeed.__new__(SharedFeed)
+    routes = {("jm", "1m"): (END,), ("jm", "15m"): (END,), ("al", "1m"): (END,)}
+    f.days = {DAY: _Day(DAY, {"jm": "JM2705", "al": "AL2702"}, routes, synchronize=True)}
+    f.stream = ReadOnly([jm, jm15, al])
+    after = END - SEC
+    assert f.poll_isolated(DAY, after, END + 5 * SEC, set()) == ([], [], after)
+    assert f.poll_isolated(DAY, after, END + 8 * SEC, set()) == ([al, jm, jm15], [], al.confirmed_at)
+    with pytest.raises(ValueError, match="PAPER_SIGNAL_SCOPE"):
+        f.signal(jm15, "CAP30", END + 8 * SEC)
+
+
+def test_shared_missing_route_marks_gap_without_losing_other_executions_or_replaying_late():
+    from dataclasses import replace
+    from scripts.research.htdy_forward_feed import SharedFeed
+
+    jm = replace(event(seq=1, contract="JM2705"), channel="live:bar:jm:1m")
+    jm15 = replace(event("15m", 2, delay=21, contract="JM2705"), channel="live:bar:jm:15m")
+    f = SharedFeed.__new__(SharedFeed)
+    routes = {("jm", "1m"): (END,), ("jm", "15m"): (END,)}
+    f.days = {DAY: _Day(DAY, {"jm": "JM2705"}, routes, synchronize=True)}
+    f.stream = ReadOnly([jm])
+    after = END - SEC
+    assert f.poll_isolated(DAY, after, END + 19 * SEC, set()) == ([], [], after)
+    batch, issues, cursor = f.poll_isolated(DAY, after, END + 20 * SEC, set())
+    assert batch == [jm] and issues == ["jm:15m:STREAM_GAP"] and cursor == jm.confirmed_at
+    f.stream.rows.append(jm15)
+    assert f.poll_isolated(DAY, cursor, END + 22 * SEC, set()) == ([], [], cursor)
+    assert not f.poll_isolated(DAY, after, END + 31 * SEC, set())[0]
