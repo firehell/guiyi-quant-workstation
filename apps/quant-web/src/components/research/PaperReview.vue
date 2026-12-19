@@ -21,7 +21,7 @@ type Account = {
 type Day = {
   trading_day: string; checked_at: string; issues: string[]; qualified_at_close: boolean
   accounts: Record<Group, Account>
-  pair?: { verified: boolean; consecutive: number; cumulative: number }
+  pair?: { verified: boolean; consecutive: number; cumulative: number; sample_ready?: boolean }
 }
 const reasons: Record<string, string> = {
   PARTIAL_EXECUTION_POLICY_DAY: '切换日不完整', ESTIMATED_MARGIN_LIMIT: '预估保证金超限',
@@ -128,6 +128,10 @@ onMounted(async () => {
         <span v-else>旧快照 · {{ history.length }} 个日结日</span>
       </div>
       <p class="research-muted">北京时间 {{ time(current.checked_at) }} 核验。仅列已结算的模拟账户，金额单位为元，不含后续夜盘。</p>
+      <p v-if="!archived && current.pair?.sample_ready !== undefined" class="research-muted">
+        连续期内完整开平 · A {{ current.accounts.A.streak_closed }} 笔 · B {{ current.accounts.B.streak_closed }} 笔。
+        {{ current.pair.sample_ready ? '已达到首轮复核样本量' : '目标为新版连续 60 个有效配对日且每组至少 30 笔' }}。期前持仓与未平仓不计。
+      </p>
       <p v-if="legacy" class="paper-note">旧版滑点已计入成交价，超出该分钟价格范围会导致未成交。此日无法验证新版独立扣费规则。</p>
       <p v-else-if="account.execution_boundary">北京时间 {{ time(account.execution_boundary) }} 起独立扣滑点。所选账户当日旧版成交 {{ account.fills_by_policy?.htdy_range_v1 ?? 0 }} 笔，新版成交 {{ account.fills_by_policy?.htdy_independent_cost_v2 ?? 0 }} 笔。</p>
       <div class="research-table-wrap">

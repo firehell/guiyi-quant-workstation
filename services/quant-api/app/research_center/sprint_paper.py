@@ -15,6 +15,7 @@ from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
 VERSION = "htdy_paper_close_v1"
 FIVE = "five_local_paper_close_v2"
 FILE = "sprint43/paper/review.json"
+ACTIVE_FILE = "sprint9/active.json"
 MAX_SIZE = 16 * 1024 * 1024
 
 
@@ -204,10 +205,11 @@ def closed_today(book, inventory, eligible, valid):
     return closed
 
 
-def compare(days):
+def compare(days, *, active=False):
     """Compute only within a cohort, preserving each settlement and excluding unverified dates."""
     streak = total = 0
     previous_boundary = None
+    previous_day = None
     inventory = {g: {} for g in SHARED_LIMITS}
     eligible = {g: set() for g in SHARED_LIMITS}
     closed = dict.fromkeys(SHARED_LIMITS, 0)
@@ -220,6 +222,12 @@ def compare(days):
                 streak = total = 0
             previous_boundary = boundary
             valid = verified(day)
+            if active and books["A"]["policy_at_settlement"] == INDEPENDENT:
+                if any(book.get("fills_by_policy", {}).get(LEGACY, 0) for book in books.values()):
+                    valid = False
+                if previous_day and day.get("previous_market_day") != previous_day:
+                    streak = 0
+            previous_day = day["trading_day"]
             total += int(valid)
             streak = streak + 1 if valid else 0
             day["pair"] = dict(verified=valid, cumulative=total, consecutive=streak)
@@ -292,8 +300,45 @@ def review(root: Path):
     return validate(json.loads(raw))
 
 
+def active_sample(days):
+    """Replay from inception. A carried position does not count as a new round trip."""
+    compare(days, active=True)
+    inventory = {g: {} for g in GROUPS}
+    eligible = {g: set() for g in GROUPS}
+    closed = dict.fromkeys(GROUPS, 0)
+    for day in reversed(days):
+        check(set(day["accounts"]) == set(GROUPS))
+        pair = day["pair"]
+        for g, book in day["accounts"].items():
+            if pair["consecutive"] <= 1:
+                closed[g] = 0
+                eligible[g].clear()
+            closed[g] += closed_today(book, inventory[g], eligible[g], pair["verified"])
+            book["streak_closed"] = closed[g]
+        pair["sample_ready"] = (
+            pair["consecutive"] >= 60 and min(closed.values()) >= 30
+            and day["accounts"]["A"]["policy_at_settlement"] == INDEPENDENT
+        )
+
+
+def active_projection(snapshot):
+    validate(snapshot)
+    check(snapshot["version"] == VERSION)
+    days = snapshot["days"]
+    active_sample(days)
+    check(digest(days) == snapshot["sha256"])
+    return {"version": "htdy_ab_close_v1", "days": days,
+            "source_sha256": snapshot["sha256"], "sha256": digest(days)}
+
+
 def active_review(root: Path):
     """Validate the complete archive before projecting the current accounts."""
+    path = root / ACTIVE_FILE
+    safe_result_root(path.parent)
+    if path.is_symlink() or path.exists():
+        raw = read_result_file(path)
+        check(len(raw) <= MAX_SIZE)
+        return active_projection(json.loads(raw))
     snapshot = review(root)
     days = snapshot["days"]
     for day in days:

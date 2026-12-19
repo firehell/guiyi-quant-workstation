@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import SprintNine from './SprintNine.vue'
 import SprintEight from './SprintEight.vue'
 import PaperReview from './PaperReview.vue'
 import request from '@/api/request'
 
 const endpoint = '/statistics-research/product-matrix'
-const tabs = { htdy: '火天大有 · 60m', subing: '苏冰 V5 · 15m', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '第八批复核', paper: '模拟复盘' }
+const tabs = { htdy: '火天大有 · 60m', subing: '苏冰 V5 · 15m', donchian: 'Donchian · 60m', portfolios: '共享资金', sprint8: '第八批复核', sprint9: '第九批研究', paper: '模拟复盘' }
 const groups = { ht: '火天六品种', jm: '苏冰焦煤', both: '共同账户', risk: '共同账户 · 限开' }
 const reasons: Record<string,string> = {
   INDEX_NOT_ADMITTED: '股指组合未获执行资格', LIMIT_ONLY: '仅支持限价委托', ORDER_RULES_UNVERIFIED: '委托规则待核实',
@@ -44,7 +45,7 @@ type Detail = {
   fills: { trading_day: string; modeled_fill_at: string; native_fill_at:string; role:string; contract: string; direction: string; position_effect: string; price: string; quantity: number; fee: string }[]
 }
 const initialTab = useRoute().query.tab
-const tab = ref<keyof typeof tabs>(initialTab === 'paper' || initialTab === 'sprint8' ? initialTab : 'htdy')
+const tab = ref<keyof typeof tabs>(initialTab === 'paper' || initialTab === 'sprint8' || initialTab === 'sprint9' ? initialTab : 'htdy')
 const rows = ref<Row[]>()
 const portfolio = ref<Shared>()
 const version = ref('v1')
@@ -148,6 +149,7 @@ function line(equity: number[]) {
           <button v-for="(label,key) in tabs" :key="key" type="button" :aria-current="tab === key ? 'page' : undefined" @click="switchTab(key)">{{ label }}</button>
         </div>
         <PaperReview v-if="tab === 'paper'" />
+        <SprintNine v-else-if="tab === 'sprint9'" />
         <SprintEight v-else-if="tab === 'sprint8'" />
         <template v-else-if="tab === 'portfolios'">
           <p>2023-12-04 至 2026-03-31，561 个交易日。统一独立扣滑点，焦煤沿用 4 手。限开组仅在开仓预估保证金超 30% 时限制新增风险。持仓期间的实际占用可能超过 30%。</p>
@@ -251,7 +253,7 @@ function line(equity: number[]) {
         <p v-else>核验原始账户中…</p>
       </div>
     </section>
-    <div v-if="tab !== 'portfolios' && tab !== 'paper' && tab !== 'sprint8' && rows" class="research-card research-table-wrap grid">
+    <div v-if="tab !== 'portfolios' && tab !== 'paper' && tab !== 'sprint8' && tab !== 'sprint9' && rows" class="research-card research-table-wrap grid">
       <table class="research-table" aria-label="品种两档对照">
         <thead><tr><th>品种</th><th>评价</th><th>研究窗口</th><template v-for="n in [1,2]" :key="n"><th>{{ n }} 跳净损益</th><th>日结回撤</th><th>已平 / 未平</th></template></tr></thead>
         <tbody><tr v-for="pair in visible" :key="pair[0]!.product">
