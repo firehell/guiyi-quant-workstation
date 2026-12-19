@@ -174,6 +174,7 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
             trading_day=day["day"] if day else None, observed_at=stamp(datetime.now(UTC)),
             last_command_at=totals["last_command_at"], capital=str(CAPITAL),
             partial_day=bool(day and "PARTIAL_ACTIVATION_DAY" in json.loads(day["issues"])),
+            execution_transition_day=bool(day and "PARTIAL_EXECUTION_POLICY_DAY" in json.loads(day["issues"])),
             valuation=kind, metrics=dict(
                 **_returns(marked.equity), floating=str(marked.unrealized), margin=str(marked.margin),
             ) if marked else None,

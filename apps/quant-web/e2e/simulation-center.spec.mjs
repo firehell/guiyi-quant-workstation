@@ -219,7 +219,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
     const metrics = { equity: '199537', net: '-463', return_pct: '-0.2315', floating: '-855', margin: '19511.8' }
     return route.fulfill({ json: {
       source: 'HTDY_LOCAL_PAPER', account, run_id: 'fixture-run', activated: now, observed_at: now,
-      trading_day: '2026-11-30', partial_day: false, last_command_at: now, capital: '200000',
+      trading_day: '2026-11-30', partial_day: false, execution_transition_day: true, last_command_at: now, capital: '200000',
       valuation: account === 'A' ? 'MISSING' : 'MINUTE', metrics: account === 'A' ? null : metrics,
       fees: '33', commission: '8', execution_cost: '25', execution_policy: 'htdy_independent_cost_v2',
       fill_count: 2, closed: 1, next_before: earlier ? null : 4,
@@ -235,6 +235,7 @@ test('HTDY Paper separates account, minute valuation, fills and settlement from 
   })
   await page.goto('/simulations?source=htdy-paper&account=A&view=positions')
   await expect(page.getByRole('status').filter({ hasText: '暂不计算当前权益与收益' })).toBeVisible()
+  await expect(page.getByText(/撮合切换日，不计入配对样本/)).toBeVisible()
   const positions = page.getByRole('region', { name: 'Paper 持仓' })
   await expect(positions).toContainText('OI2705')
   const accounts = page.getByRole('navigation', { name: '本地 Paper 账户' })

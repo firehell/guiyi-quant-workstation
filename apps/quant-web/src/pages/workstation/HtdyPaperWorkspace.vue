@@ -71,7 +71,7 @@ const curve = computed(() => returnCurveLayout(performance.value.map(row => ({
     </div>
     <dl v-if="snapshot" class="sim-snapshot">
       <div><dt>账户来源</dt><dd>本地 Paper · 独立模拟账本</dd></div>
-      <div><dt>交易日</dt><dd>{{ snapshot.trading_day ?? '尚未开始' }}{{ snapshot.partial_day ? ' · 启动日未覆盖全天' : '' }}</dd></div>
+      <div><dt>交易日</dt><dd>{{ snapshot.trading_day ?? '尚未开始' }}{{ snapshot.execution_transition_day ? ' · 撮合切换日，不计入配对样本' : snapshot.partial_day ? ' · 启动日未覆盖全天' : '' }}</dd></div>
       <div><dt>权益口径</dt><dd>{{ labels[snapshot.valuation] }}
         <template v-if="marks.length === 1"> · {{ formatBeijingInstant(marks[0]) }}</template>
         <template v-else-if="marks.length > 1"> · 各合约时点见持仓</template>

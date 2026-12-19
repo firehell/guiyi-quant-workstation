@@ -213,6 +213,7 @@ export interface HtdyPaperAccount extends PaperCosts {
   last_command_at: string | null
   capital: string
   partial_day: boolean
+  execution_transition_day: boolean
   valuation: 'INITIAL' | 'MINUTE' | 'SETTLEMENT' | 'LEDGER' | 'MISSING'
   metrics: (PaperReturn & { floating: string; margin: string }) | null
   positions: Array<{

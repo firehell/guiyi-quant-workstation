@@ -300,6 +300,11 @@ def test_api_never_marks_old_with_new_and_validates_roll_source(carried):
         and snapshot["fees"] == "7"
     )
     assert snapshot["fill_count"] == 2 and snapshot["closed"] == 1
+    assert not snapshot["execution_transition_day"]
+    with closing(host.open_db(root, host.identity(root))) as db, db:
+        db.execute("UPDATE days SET issues=? WHERE day=?",
+                   (json.dumps(["PARTIAL_EXECUTION_POLICY_DAY"]), str(NOW.date())))
+    assert view.read_paper("B")["execution_transition_day"]
     assert snapshot["fills"][0]["contract"] == OLD and snapshot["example"] is None
     with closing(host.open_db(root, host.identity(root))) as db, db:
         db.execute(
