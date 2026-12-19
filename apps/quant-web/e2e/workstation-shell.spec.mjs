@@ -630,6 +630,37 @@ test('历史准备按合约展示待补窗口、核验进度及维护凭证', as
   await expect(panel).toContainText('A2703')
 })
 
+test('主力准备区分日线源价异常、周线依赖与普通待核验', async ({ page }) => {
+  await mockSources(page)
+  const minutes = Object.fromEntries(['1m', '5m', '15m', '30m', '60m'].map(f => [f, { status: 'READY' }]))
+  const row = (product, contract, reason) => ({
+    product, contract, previous: contract, trading_day: '2026-12-21', through: '2026-12-18',
+    units: { ...minutes, '1d': { status: 'READBACK_REQUIRED', reason, missing_bars: 0 },
+      '1w': { status: 'WAITING_DEPENDENCY', reason: 'PRIOR_ATTEMPT_UNRESOLVED',
+        inspection_error: 'DATASET_OR_PARTITION_MISSING' } },
+  })
+  await page.route('**/api/runtime/contract-preparation', route => route.fulfill({ json: {
+    readonly: true, as_of: '2026-12-19T12:48:00Z', operational_count: 2, waiting: [],
+    current: { trading_day: '2026-12-21', confirmed: 2, changed: 0, ready: 0, blocked: 2, pending: 0 },
+    rows: [row('eg', 'EG2702', 'PRICE_UNAVAILABLE'), row('cu', 'CU2702', 'READBACK_FAILED')],
+  } }))
+  await page.goto('/system#maintenance')
+  const panel = page.locator('section.prep')
+  const eg = panel.getByRole('row').filter({ hasText: 'EG2702' })
+  await expect(eg).toContainText('源价异常')
+  await expect(eg).toContainText('等日线核验')
+  await expect(eg).toContainText('待处理')
+  const cu = panel.getByRole('row').filter({ hasText: 'CU2702' })
+  await expect(cu).toContainText('待核验')
+  await expect(cu).toContainText('等依赖')
+  await eg.getByRole('button').click()
+  await expect(panel).toContainText('5 / 7')
+  await expect(panel).toContainText('待源端更正后重新核验')
+  await expect(panel).toContainText('暂不能生成完整周线')
+  await expect(panel).toContainText('PRICE_UNAVAILABLE')
+  await expect(panel).toContainText('DATASET_OR_PARTITION_MISSING')
+})
+
 test('weekly audit distinguishes a retained result from a missed run and keeps failures visible', async ({ page }) => {
   const predecessor = { status: 'passed', completed: 43, total: 43, through: '2026-12-18',
     finding_count: 0, finished_at: '2026-12-19T10:02:16+08:00' }
