@@ -6,7 +6,7 @@ from decimal import Decimal, localcontext
 import json
 
 from app.runtime_handover import runtime_directory
-from guiyi_quant.htdy_paper import CAPITAL, frequencies, product, require
+from guiyi_quant.htdy_paper import CAPITAL, SHARED_LIMITS, frequencies, product, require
 from guiyi_quant.htdy_paper.execution import LEGACY
 from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
@@ -114,9 +114,10 @@ def _intraday_example(db, entries, fills):
 
 
 def read_paper(group: str, before: int | None = None, *, include_example: bool = False):
-    require(group in GROUPS, "FORWARD_GROUP_INVALID")
-    root = runtime_directory() / "htdy-forward" / "accounts"
-    profile = identity(root)
+    shared = group in SHARED_LIMITS
+    require(shared or group in GROUPS, "FORWARD_GROUP_INVALID")
+    root = runtime_directory() / ("shared-forward" if shared else "htdy-forward") / "accounts"
+    profile = identity(root, shared=shared)
     book = books(root, profile)[group]
     state, entries = book.audit()
     fills = list(_fills(entries))
@@ -153,7 +154,16 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
                     "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=?",
                     (event["effect"]["source"], last["trading_day"], product(last["contract"]), last["fill_at"]),
                 ).fetchone(), "FORWARD_SOURCE_PENDING")
-        extra = {"example": _intraday_example(db, entries, fills)} if include_example else {}
+        # The HTDY example requires one opening and one full closing fill.
+        # JM may scale out across multiple closing fills.
+        extra = {"example": None if shared else _intraday_example(db, entries, fills)} if include_example else {}
+        if shared:
+            extra.update(
+                margin_cap=str(state.margin_limit) if state.margin_limit < 1 else None,
+                margin_rejections=totals["margin_rejections"], rejected=totals["rejected"],
+                pending=totals["pending"], frozen=totals["frozen"],
+                paired_days=sum(settled.values()),
+            )
         with journal(book.path, readonly=True) as ledger:
             require(ledger.execute("SELECT event_count FROM paper_binding").fetchall() == [(len(entries),)],
                     "FORWARD_SNAPSHOT_CHANGED")
@@ -170,7 +180,7 @@ def read_paper(group: str, before: int | None = None, *, include_example: bool =
                 floating=str((lot.mark - lot.basis) * lot.signed * lot.multiplier) if marked else None,
             ))
         return dict(
-            source="HTDY_LOCAL_PAPER", account=group, run_id=profile["id"], activated=profile["activated"],
+            source="SHARED_LOCAL_PAPER" if shared else "HTDY_LOCAL_PAPER", account=group, run_id=profile["id"], activated=profile["activated"],
             trading_day=day["day"] if day else None, observed_at=stamp(datetime.now(UTC)),
             last_command_at=totals["last_command_at"], capital=str(CAPITAL),
             partial_day=bool(day and "PARTIAL_ACTIVATION_DAY" in json.loads(day["issues"])),

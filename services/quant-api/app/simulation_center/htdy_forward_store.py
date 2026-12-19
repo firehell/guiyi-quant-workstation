@@ -1,4 +1,4 @@
-"""Shared bindings and projections for the three HTDY forward journals."""
+"""Shared bindings and projections for local Paper forward journals."""
 
 import json
 import os
@@ -8,8 +8,8 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal as D, localcontext
 
-from guiyi_quant.htdy_paper import CAPITAL, frequencies, product, require
-from guiyi_quant.htdy_paper.execution import LEGACY
+from guiyi_quant.htdy_paper import CAPITAL, SHARED_LIMITS, frequencies, product, require
+from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import LocalPaper
 from guiyi_quant.htdy_paper.session import Account
@@ -24,6 +24,16 @@ PROFILE = dict(
     mode="LOCAL_PAPER_FORWARD",
     fee_policy="rqdata_observed_simulation_fee_v1",
 )
+
+
+SHARED_PROFILE = {
+    **PROFILE,
+    "version": "htdy_a_subing_v5_shared_paper_v1",
+    "frequencies": {g: frequencies(g) for g in SHARED_LIMITS},
+    "execution_policy": INDEPENDENT,
+    "jm_open_lots": 4,
+    "opening_margin_fraction": {g: str(cap) for g, cap in SHARED_LIMITS.items()},
+}
 
 
 def stamp(t):
@@ -43,10 +53,10 @@ def safe_file(p):
     return p
 
 
-def identity(root):
+def identity(root, *, shared=False):
     data = json.loads(safe_file(root / "profile.json").read_bytes())
     require(
-        data["policy"] == PROFILE and re.fullmatch("[0-9a-f]{32}", data["id"]),
+        data["policy"] == (SHARED_PROFILE if shared else PROFILE) and re.fullmatch("[0-9a-f]{32}", data["id"]),
         "FORWARD_PROFILE_MISMATCH",
     )
     return data
@@ -54,6 +64,16 @@ def identity(root):
 
 def books(root, profile):
     start = datetime.fromisoformat(profile["activated"])
+    if profile["policy"] == SHARED_PROFILE:
+        return {
+            g: LocalPaper(
+                root / (g + ".sqlite"),
+                Account(g, start, cap, 1, execution_policy=INDEPENDENT),
+                strict_existing=True,
+            )
+            for g, cap in SHARED_LIMITS.items()
+        }
+    require(profile["policy"] == PROFILE, "FORWARD_PROFILE_MISMATCH")
     return {
         g: LocalPaper(
             root / (g + ".sqlite"), Account(g, start, D(1), 1), strict_existing=True
@@ -115,6 +135,10 @@ def summary(state, entries):
             e["operation"] == "plan" and e["effect"][1]["role"] == "REJECT"
             for _, e in entries
         ),
+        margin_rejections=sum(
+            e["operation"] == "plan" and e["effect"][1]["reason"] == "ESTIMATED_MARGIN_LIMIT"
+            for _, e in entries
+        ),
         no_fill=sum(
             e["operation"] == "execute" and e["effect"] is None for _, e in entries
         ),
@@ -128,7 +152,13 @@ def summary(state, entries):
         deferred=len(state.deferred),
         ledger_entries=len(entries),
         fills=len(fills),
-        closed=sum(f["effect"] != "open" for f in fills),
+        # Only the shared JM policy permits partial exits.
+        closed=sum(f["effect"] != "open" for f in fills) if state.group in GROUPS else sum(
+            e["operation"] == "execute" and bool(e["effect"]) and e["effect"]["effect"] != "open"
+            and not any(lot[1]["contract"] == e["effect"]["contract"]
+                        for lot in e["state"][1]["positions"][1])
+            for _, e in entries
+        ),
         settled=str(state.settled_day) if state.settled_day else None,
     )
 
