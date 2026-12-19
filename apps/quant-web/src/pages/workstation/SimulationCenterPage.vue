@@ -499,7 +499,7 @@ onScopeDispose(() => evidenceRequest?.abort())
             <td>{{ formatBeijingInstant(row.occurred_at) }}</td><td>{{ row.fee ?? '未提供' }}</td><td>{{ traceLabel(row.attribution) }}
               <RouterLink v-if="selected" :to="{ name: 'trade-journal', query: { day: row.id.split(':')[0], tab: 'cases',
                 caseMode: 'fills', fillSource: 'SIMNOW', fillScope: selected.alias, fillId: row.id } }">逐笔复盘</RouterLink>
-              <RouterLink v-if="selected" :to="{ name: 'statistics-research', query: { mode: 'fills', simnow: selected.alias,
+              <RouterLink v-if="selected" :to="{ name: 'research', query: { view: 'accounts', simnow: selected.alias,
                 day: row.id.split(':')[0], contract: row.contract } }">成交研究</RouterLink>
             </td>
           </tr></tbody>

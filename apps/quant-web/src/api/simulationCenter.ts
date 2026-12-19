@@ -195,9 +195,8 @@ export const readNativeFillSample = (account: string, fill: string, signal: Abor
 export const readPortfolioCommit = (run: string, sequence: number, signal: AbortSignal) =>
   request.get<unknown, PortfolioCommit>(`/subing-portfolio/runs/${encodeURIComponent(run)}/commits/${sequence}`, { signal })
 
-export const paperGroups = ['A', 'B', 'B_SECTOR'] as const
-export const allPaperGroups = [...paperGroups, 'CAP30', 'UNCAPPED'] as const
-export type PaperGroup = typeof allPaperGroups[number]
+export const paperGroups = ['A', 'B'] as const
+export type PaperGroup = typeof paperGroups[number]
 interface PaperReturn { equity: string; net: string; return_pct: string }
 interface PaperCosts {
   execution_policy?: 'htdy_range_v1' | 'htdy_independent_cost_v2'

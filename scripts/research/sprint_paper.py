@@ -21,7 +21,7 @@ from app.backtest_center.codec import digest, encode
 from app.research_center import sprint_paper as web
 from app.research_result_files import safe_result_root
 from app.simulation_center.htdy_forward_store import (
-    GROUPS,
+    GROUPS as GROUPS,
     books,
     identity,
     open_db,
@@ -29,7 +29,15 @@ from app.simulation_center.htdy_forward_store import (
     summary,
 )
 from app.simulation_center.htdy_paper import _fills
-from guiyi_quant.htdy_paper import CAPITAL, PRODUCTS, frequencies, product, require
+from guiyi_quant.htdy_paper import (
+    CAPITAL,
+    PRODUCTS,
+    SHARED_PRODUCTS,
+    SHARED_LIMITS,
+    frequencies,
+    product,
+    require,
+)
 from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
 from guiyi_quant.htdy_paper.journal import journal
 from guiyi_quant.htdy_paper.local import _restore
@@ -38,7 +46,7 @@ from guiyi_quant.paper import execution_fill_price
 from scripts.research import htdy_forward as host, htdy_forward_terms as terms
 
 
-def _unfilled(bar, delta, policy):
+def _unfilled(bar, delta, policy, *, jm_open=False):
     """Classify an audited no-fill only, retaining the actual pricing policy."""
     if not bar.session_open:
         return "SESSION_CLOSED"
@@ -48,6 +56,9 @@ def _unfilled(bar, delta, policy):
     price = execution_fill_price("OPEN" if delta > 0 else "CLOSE", quote)
     if price is None:
         return "PRICE_LIMIT"
+    if jm_open and bar.low <= price <= bar.high:
+        # Replay has already checked the stop and strategy budget at this open.
+        return "JM_OPEN_RECHECK"
     require(not bar.low <= price <= bar.high, "PAPER_UNEXPLAINED_NO_FILL")
     return "OUTSIDE_MINUTE_RANGE"
 
@@ -67,31 +78,43 @@ def _observations(db, day, group, contracts, rows, commands):
         symbol, status, source = item["symbol"], item["status"], item["source"]
         require(status != "WAIT", "PAPER_UNRESOLVED_OBSERVATION")
         require(
-            symbol in rows and item["period"] == rows[symbol]["period"],
+            symbol in rows
+            and item["period"] == ("1m" if symbol == "jm" else rows[symbol]["period"]),
             "PAPER_SIGNAL_SOURCE_MISSING",
         )
         row = rows[symbol]
         row["observations"][status] += 1
         if not item["signal"]:
-            require(status.startswith("BLOCKED:"), "PAPER_SIGNAL_MISSING")
+            require(
+                status.startswith("BLOCKED:")
+                or (symbol == "jm" and status == "NO_SIGNAL"),
+                "PAPER_SIGNAL_MISSING",
+            )
             continue
         raw = json.loads(item["signal"])
         obs = _restore(raw)
+        confirmed = item["confirmed"]
+        if symbol == "jm":
+            # The joint V5 observation is available only once every coincident timeframe is known.
+            confirmed = db.execute(
+                "SELECT max(confirmed) FROM bars WHERE day=? AND symbol='jm' AND endpoint=? AND period IN ('1m','15m','30m','60m')",
+                (day, item["endpoint"]),
+            ).fetchone()[0]
         require(
             obs.group == group
             and str(obs.day) == day
             and obs.contract == contracts[symbol]
-            and obs.period == item["period"]
+            and obs.period == row["period"]
             and obs.source_id == source
             and stamp(obs.end) == item["endpoint"]
-            and stamp(obs.confirmed) == item["confirmed"]
+            and stamp(obs.confirmed) == confirmed
             and stamp(obs.seen) == item["received"],
             "PAPER_SIGNAL_UNBOUND",
         )
         require(
             bool(obs.directions) == (status != "NO_SIGNAL"), "PAPER_DIRECTION_MISMATCH"
         )
-        if obs.directions:
+        if obs.directions and (symbol != "jm" or obs.action == "OPEN"):
             row["signals"][obs.directions[0]] += 1
         if status != "NO_SIGNAL" and not status.startswith("BLOCKED:"):
             signals.discard(source)
@@ -108,7 +131,7 @@ def _observations(db, day, group, contracts, rows, commands):
     for symbol, row in rows.items():
         count = db.execute(
             "SELECT count(*) FROM bars WHERE day=? AND symbol=? AND period=?",
-            (day, symbol, row["period"]),
+            (day, symbol, "1m" if symbol == "jm" else row["period"]),
         ).fetchone()[0]
         require(count == sum(row["observations"].values()), "PAPER_OBSERVATION_MISSING")
 
@@ -128,11 +151,12 @@ def _execution(db, scope, entries, seq, fills, rows):
     event = entries[seq - 1][1]
     bar = _restore(event["facts"]["bar"])
     prior = entries[seq - 2][1]["state"][1]
-    decision = next(
-        x[1]["decision"][1]
+    pending = next(
+        x[1]
         for x in prior["pending"][1]
         if x[1]["terms"][1]["contract"] == bar.contract
     )
+    decision = pending["decision"][1]
     policy = prior.get("execution_policy", LEGACY)
     p, at = product(bar.contract), stamp(bar.bar_end)
     row = rows[p]
@@ -153,7 +177,40 @@ def _execution(db, scope, entries, seq, fills, rows):
             "PAPER_MINUTE_MISSING",
         )
     fill = fills.get(seq)
+    signal = decision.get("observation")
+    created = _restore(pending["created"])
+    submitted = bar.bar_end - host.MINUTE
+    require(
+        created < submitted and _restore(pending["expected_end"]) == bar.bar_end,
+        "PAPER_EXECUTION_CLOCK",
+    )
+    if signal:
+        obs = _restore(signal)
+        require(
+            obs.seen <= created and obs.contract == bar.contract,
+            "PAPER_ATTEMPT_UNBOUND",
+        )
     attempt = dict(
+        signal_id=obs.source_id if signal else None,
+        signal_end=stamp(obs.end) if signal else None,
+        confirmed=stamp(obs.confirmed) if signal else None,
+        received=stamp(obs.seen) if signal else None,
+        created=stamp(created),
+        submitted=stamp(submitted),
+        known=stamp(bar.confirmed_at),
+        terms=bar.terms_id,
+        minute={
+            k: str(getattr(bar, k))
+            for k in (
+                "open",
+                "low",
+                "high",
+                "volume",
+                "tick_size",
+                "multiplier",
+                "slippage_ticks",
+            )
+        },
         sequence=seq,
         contract=bar.contract,
         role=decision["role"],
@@ -172,7 +229,12 @@ def _execution(db, scope, entries, seq, fills, rows):
             fill["fee"]
         )
     else:
-        attempt["reason"] = _unfilled(bar, decision["delta"], policy)
+        attempt["reason"] = _unfilled(
+            bar,
+            decision["delta"],
+            policy,
+            jm_open=p == "jm" and decision["role"] == "SIGNAL_OPEN",
+        )
         row["no_fill"][attempt["reason"]] += 1
     row["attempts"].append(attempt)
 
@@ -217,10 +279,11 @@ def _account(db, book, day, previous, scope, root, now):
             commission=D(0),
             execution_cost=D(0),
         )
-        for p in PRODUCTS
+        for p in frequencies(group)
     }
     _observations(db, day, group, contracts, rows, dict(entries[start:end]))
     fills = {f["sequence"]: f for f in _fills(entries[:end]) if f["trading_day"] == day}
+    plans = []
     for seq in range(start + 1, end + 1):
         event = entries[seq - 1][1]
         op = event["operation"]
@@ -234,6 +297,27 @@ def _account(db, book, day, previous, scope, root, now):
             )
             row = rows[product(contract)]
             row["decisions"][decision["role"]] += 1
+            if op == "plan":
+                facts = _restore(event["facts"])
+                signal = facts["signal"]
+                terms_at = facts["terms"]
+                plans.append(
+                    dict(
+                        sequence=seq,
+                        contract=contract,
+                        source=signal.source_id,
+                        signal_end=stamp(signal.end),
+                        confirmed=stamp(signal.confirmed),
+                        received=stamp(signal.seen),
+                        created=stamp(facts["now"]),
+                        candidate=stamp(facts["expected_end"]),
+                        terms=terms_at.source_id,
+                        side=signal.directions[0] if signal.directions else None,
+                        role=decision["role"],
+                        delta=decision["delta"],
+                        reason=decision["reason"],
+                    )
+                )
             if decision["role"] == "REJECT":
                 row["rejections"][decision["reason"]] += 1
         elif op == "expire":
@@ -274,7 +358,10 @@ def _account(db, book, day, previous, scope, root, now):
     return dict(
         settlement_sequence=end,
         settlement_digest=tip,
-        execution_boundary=host.execution_start(entries[:end]),
+        execution_boundary=book.initial.activated
+        if group in SHARED_LIMITS
+        else host.execution_start(entries[:end]),
+        plans=plans,
         policy_at_settlement=entries[end - 1][1]["state"][1].get(
             "execution_policy", LEGACY
         ),
@@ -292,8 +379,8 @@ def _account(db, book, day, previous, scope, root, now):
     )
 
 
-def review(root, requested=None):
-    profile = identity(root)
+def review(root, requested=None, *, shared=False):
+    profile = identity(root, shared=shared)
     with closing(open_db(root, profile, readonly=True)) as db, localcontext() as ctx:
         ctx.prec = 38
         db.execute("BEGIN")
@@ -322,7 +409,7 @@ def review(root, requested=None):
         )
         scope = json.loads(day["scope"])
         require(
-            set(scope["contracts"]) == set(PRODUCTS)
+            set(scope["contracts"]) == set(SHARED_PRODUCTS if shared else PRODUCTS)
             and all(product(c) == p for p, c in scope["contracts"].items()),
             "PAPER_SCOPE_INVALID",
         )
@@ -352,7 +439,7 @@ def review(root, requested=None):
             terms, root, date.fromisoformat(trading_day), scope["contracts"], now
         )
         return dict(
-            source="HTDY_LOCAL_PAPER",
+            source="SHARED_LOCAL_PAPER" if shared else "HTDY_LOCAL_PAPER",
             profile=profile["id"],
             trading_day=trading_day,
             checked_at=stamp(now),
@@ -376,6 +463,9 @@ def markdown(data):
         "日结时计入连续配对样本。"
         if data["qualified_at_close"]
         else "**日结时未计入连续配对样本。**",
+        "事后检查通过。"
+        if web.verified(day=data)
+        else "事后复核未计入有效样本，详见日结异常、手续费及限额检查。",
         "限额复核 "
         + (
             "、".join(f"{p.upper()} {v}" for p, v in data["limit_checks"].items())
@@ -385,7 +475,7 @@ def markdown(data):
         "按异常类型汇总" if groups else "未记录异常",
         *(f"- {reason} {'、'.join(paths)}" for reason, paths in groups.items()),
     ]
-    for group in GROUPS:
+    for group in data["accounts"]:
         account = data["accounts"][group]
         lines.extend(
             [
@@ -445,21 +535,88 @@ def markdown(data):
     return "\n".join(lines)
 
 
-def publish(root, output):
+def limit_pairs(books):
+    """A rejected intent is not a missed trade. Bind to the same signal and eligible minute."""
+    free = books["UNCAPPED"]
+    pairs = []
+    for plan in books["CAP30"]["plans"]:
+        if plan["reason"] != "ESTIMATED_MARGIN_LIMIT":
+            continue
+        fields = (
+            "source",
+            "contract",
+            "signal_end",
+            "confirmed",
+            "side",
+            "terms",
+            "candidate",
+        )
+        matches = [
+            other
+            for other in free["plans"]
+            if all(plan[k] == other[k] for k in fields)
+            and other["role"] == "SIGNAL_OPEN"
+        ]
+        require(len(matches) <= 1, "AMBIGUOUS_FREE_PLAN")
+        outcome = "NO_MATCHING_OPEN"
+        if matches:
+            (other,) = matches
+            attempts = [
+                a
+                for a in free["products"][product(plan["contract"])]["attempts"]
+                if a["signal_id"] == plan["source"]
+                and a["contract"] == plan["contract"]
+                and a["role"] == other["role"]
+                and a["delta"] == other["delta"]
+                and a["created"] == other["created"]
+                and a["endpoint"] == other["candidate"]
+            ]
+            require(len(attempts) <= 1, "AMBIGUOUS_FREE_ATTEMPT")
+            outcome = (
+                "NO_ATTEMPT"
+                if not attempts
+                else "FILLED"
+                if attempts[0]["fill"]
+                else "UNFILLED"
+            )
+        pairs.append(
+            dict(
+                contract=plan["contract"],
+                side=plan["side"],
+                signal_end=plan["signal_end"],
+                candidate=plan["candidate"],
+                outcome=outcome,
+            )
+        )
+    return pairs
+
+
+def _collect(root, shared):
     """Reconcile each posted day. A failed or interrupted refresh leaves the old file intact."""
-    with closing(open_db(root, identity(root), readonly=True)) as db:
+    profile = identity(root, shared=shared)
+    with closing(open_db(root, profile, readonly=True)) as db:
         days = [
             r["day"]
             for r in db.execute(
                 "SELECT day FROM days WHERE settled=1 ORDER BY day DESC"
             )
         ]
-    require(days, "PAPER_DAY_MISSING")
+    require(days or shared, "PAPER_DAY_MISSING")
     items = []
     for day in days:
-        item = review(root, day)
+        item = review(root, day, shared=shared)
+        require(item["profile"] == profile["id"], "PAPER_PROFILE_CHANGED")
+        applies = [
+            p
+            for p, row in next(iter(item["accounts"].values()))["products"].items()
+            if row["contract"] in host.LIMIT_CONTRACTS
+        ]
+        require(set(applies) == set(item["limit_checks"]), "PAPER_LIMIT_CHECK_MISSING")
+        if shared:
+            item["limits"] = limit_pairs(item["accounts"])
         for account in item["accounts"].values():
             del account["dated_fee_checks"]
+            del account["plans"]
             # A switch can occur after old-policy fills in an incomplete trading day.
             if account["policy_at_settlement"] == INDEPENDENT:
                 account["fills_by_policy"] = Counter(
@@ -469,20 +626,56 @@ def publish(root, output):
                     if event["fill"]
                 )
             for row in account["products"].values():
+                if shared:
+                    row["moves"] = [
+                        [a["contract"], a["fill"]["signed_quantity"]]
+                        for a in row["attempts"]
+                        if a["fill"]
+                    ]
                 del row["attempts"]
         items.append(item)
-    items = json.loads(json.dumps(items, default=str, allow_nan=False))
-    snapshot = web.validate(dict(version=web.VERSION, days=items, sha256=digest(items)))
+    with closing(open_db(root, identity(root, shared=shared), readonly=True)) as db:
+        actual = [
+            r["day"]
+            for r in db.execute(
+                "SELECT day FROM days WHERE settled=1 ORDER BY day DESC"
+            )
+        ]
+    require(
+        days == actual and profile == identity(root, shared=shared),
+        "FORWARD_SNAPSHOT_CHANGED",
+    )
+    return profile["id"], json.loads(json.dumps(items, default=str, allow_nan=False))
+
+
+def publish(root, output, *, shared_root=None):
+    _, items = _collect(root, False)
+    if shared_root is not None:
+        profile, shared = _collect(shared_root, True)
+        web.compare(items)
+        web.compare(shared)
+        payload = dict(days=items, shared=dict(profile=profile, days=shared))
+        snapshot = web.validate(
+            dict(version=web.FIVE, **payload, sha256=digest(payload))
+        )
+    else:
+        snapshot = web.validate(
+            dict(version=web.VERSION, days=items, sha256=digest(items))
+        )
     raw = encode(snapshot).encode()
     require(len(raw) <= web.MAX_SIZE, "PAPER_SNAPSHOT_TOO_LARGE")
     path = output / web.FILE
     safe_result_root(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     require(not path.is_symlink(), "PAPER_UNSAFE_SNAPSHOT")
+    if shared_root is None and path.exists():
+        require(web.review(output)["version"] == web.VERSION, "PAPER_FIVE_REQUIRED")
     with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
         tmp.write(raw)
     Path(tmp.name).replace(path)
-    return dict(days=len(items), latest=days[0], sha256=snapshot["sha256"])
+    return dict(
+        days=len(items), latest=items[0]["trading_day"], sha256=snapshot["sha256"]
+    )
 
 
 def main():
@@ -492,22 +685,32 @@ def main():
     )
     parser.add_argument("--markdown", action="store_true")
     parser.add_argument(
+        "--shared", action="store_true", help="inspect just the two shared accounts"
+    )
+    parser.add_argument(
         "--publish",
         action="store_true",
         help="refresh all settled days in the local research page",
     )
     args = parser.parse_args()
-    if args.publish and (args.markdown or args.day):
+    if args.publish and (args.markdown or args.day or args.shared):
         parser.error("--publish requires all settled days and JSON output")
+    shared_root = host.BASE.parent / "shared-forward" / "accounts"
     try:
         if args.publish:
             print(
                 encode(
-                    publish(host.ROOT, Path(__file__).resolve().parents[2] / "output")
+                    publish(
+                        host.ROOT,
+                        Path(__file__).resolve().parents[2] / "output",
+                        shared_root=shared_root,
+                    )
                 )
             )
             return 0
-        result = review(host.ROOT, args.day)
+        result = review(
+            shared_root if args.shared else host.ROOT, args.day, shared=args.shared
+        )
         print(
             markdown(result)
             if args.markdown

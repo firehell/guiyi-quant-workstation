@@ -36,7 +36,7 @@ watch(requested, (request, _, cleanup) => {
 <template>
   <section aria-label="火天大有本地模拟">
     <header>
-      <h2>本地 Paper · {{ diagram ? '最近一笔日内平仓' : '三账户对照' }}</h2>
+      <h2>本地 Paper · {{ diagram ? '最近一笔日内平仓' : 'A、B 账户对照' }}</h2>
       <div v-if="diagram"><button v-for="id in paperGroups" :key="id" :aria-pressed="selected === id" @click="selected = id">{{ id }}</button></div>
       <small v-else-if="snapshots.length && !mismatch">交易日 {{ snapshots[0].trading_day ?? '尚未开始' }} · 每户初始 {{ money(snapshots[0].capital) }} 元</small>
     </header>
@@ -54,7 +54,7 @@ watch(requested, (request, _, cleanup) => {
             <tr v-for="id in paperGroups" :key="id" :class="{ active: selected === id }">
               <th><button :aria-pressed="selected === id" @click="selected = id">{{ id }}</button></th>
               <template v-if="accounts[id]">
-                <td>{{ accounts[id].frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}<small v-if="id === 'B_SECTOR'">同板块限一个品种</small></td>
+                <td>{{ accounts[id].frequencies.zn === '5m' ? '沪锌 5 分钟，其余 60 分钟' : '全部 60 分钟' }}</td>
                 <td>{{ labels[accounts[id].valuation] }}</td>
                 <td>{{ money(accounts[id].metrics?.equity) }}</td>
                 <td :class="tone(accounts[id].metrics?.net)">{{ money(accounts[id].metrics?.net, true) }}</td>

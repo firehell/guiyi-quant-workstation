@@ -133,8 +133,9 @@ def test_independent_reservations_restart_and_first_intent_minute(sim):
         f.event(p, "1m", T + ONE)
     f.now += 4 * SEC
     host.step()
-    assert [len(s.pending) for s in host.states.values()] == [1, 2, 1]
-    assert host.states["B_SECTOR"].pending[0].terms.contract == "AL2701"
+    assert [len(s.pending) for s in host.states.values()] == [1, 2]
+    assert set(host.states) == {"A", "B"}
+    assert not (host.root / "B_SECTOR.sqlite").exists()
     assert host.states["B"].pending[1].expected_end == T + 3 * ONE
     host.db.close()
     host = h.Forward(host.root, f, f, lambda: f.now)
@@ -145,7 +146,7 @@ def test_independent_reservations_restart_and_first_intent_minute(sim):
         host.step()
     host.step()
     r = h.report(host.root)
-    assert [s["fills"] for s in r["accounts"].values()] == [1, 2, 1]
+    assert [s["fills"] for s in r["accounts"].values()] == [1, 2]
     assert r["accounts"]["B"]["positions"] == {"ZN2701": 1, "AL2701": 1}
     f.now = T + timedelta(minutes=7)
     host.step()
@@ -174,11 +175,9 @@ def test_missing_fees_not_retroactive_or_shared(sim):
     host.step()
     r = h.report(host.root)
     assert not r["accounts"]["A"]["observations"]
-    for g in ("B", "B_SECTOR"):
-        assert r["accounts"][g]["observations"] == {
-            "BLOCKED:PAPER_CURRENT_FEES_MISSING": 1
-        }
-        assert r["accounts"][g]["ledger_entries"] == 0
+    assert r["active_groups"] == ["A", "B"]
+    assert r["accounts"]["B"]["observations"] == {"BLOCKED:PAPER_CURRENT_FEES_MISSING": 1}
+    assert r["accounts"]["B"]["ledger_entries"] == 0
     host.db.close()
 
 
@@ -385,10 +384,10 @@ def test_paper_api_replays_exact_book_and_separates_minutes_from_settlement(pape
         f.now = T + i * ONE + 5 * SEC
         host.step()
     files = {p: p.read_bytes() for p in root.iterdir()}
-    a, b, sector = [client.get(g).json() for g in h.GROUPS]
+    a, b = [client.get(g).json() for g in h.GROUPS]
     assert "example" not in b
     assert client.get("B?include_example=true").json()["example"] is None
-    assert [x["fill_count"] for x in (a, b, sector)] == [1, 2, 1]
+    assert [x["fill_count"] for x in (a, b)] == [1, 2]
     assert b["source"] == "HTDY_LOCAL_PAPER" and b["run_id"] == profile["id"]
     assert b["account"] == "B" and b["valuation"] == "MINUTE"
     assert len(b["positions"]) == 2 and b["settlements"] == []
@@ -447,3 +446,48 @@ def test_intraday_chart_uses_exact_legs_and_bound_minutes(direction):
         db.execute("UPDATE bars SET source='unbound' WHERE endpoint=?", (stamps[0],))
         with pytest.raises(ValueError, match="FORWARD_SOURCE_PENDING"):
             _intraday_example(db, entries, fills)
+
+
+def test_original_profile_resumes_only_ab_and_preserves_archive(tmp_path, monkeypatch):
+    from app.simulation_center import htdy_forward_store as store
+
+    root = tmp_path / "accounts"
+    f = Fixture()
+    monkeypatch.setattr(h, "utc", lambda: f.now)
+    with monkeypatch.context() as old:
+        old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
+        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
+        old.setattr(h, "PROFILE", store.ORIGINAL_PROFILE)
+        original = h.setup(root)
+        prior = h.Forward(root, f, f, lambda: f.now)
+        f.event("zn", "5m")
+        f.now = T + 5 * SEC
+        prior.step()
+        assert prior.db.execute("SELECT count(*) FROM observations WHERE status='WAIT'").fetchone()[0] == 2
+        prior.db.close()
+    with pytest.raises(ValueError, match="INACTIVE_FORWARD_GROUP_PENDING"):
+        h.Forward(root, f, f, lambda: f.now)
+    f.event("zn", "1m", T + ONE)
+    f.now += ONE
+    with monkeypatch.context() as old:
+        old.setattr(store, "GROUPS", store.ORIGINAL_GROUPS)
+        old.setattr(h, "GROUPS", store.ORIGINAL_GROUPS)
+        prior = h.Forward(root, f, f, lambda: f.now)
+        prior.step()
+        for i in (2, 3):
+            f.event("zn", "1m", T + i * ONE)
+            f.now = T + i * ONE + 5 * SEC
+            prior.step()
+        assert prior.states["B_SECTOR"].positions
+        prior.db.close()
+    saved = {p: p.read_bytes() for p in (root / "profile.json", root / "B_SECTOR.sqlite")}
+    host = h.Forward(root, f, f, lambda: f.now)
+    assert host.profile == original and set(host.states) == {"A", "B"}
+    assert host.states["B"].positions
+    f.now = T + 7 * ONE
+    host.step()
+    host.db.close()
+    after = h.report(root)
+    assert after["active_groups"] == ["A", "B"] and after["day"]["settled"]
+    assert after["accounts"]["B"]["fills"] == 1
+    assert all(p.read_bytes() == raw for p, raw in saved.items())

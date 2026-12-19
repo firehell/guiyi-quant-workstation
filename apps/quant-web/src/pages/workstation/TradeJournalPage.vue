@@ -1130,7 +1130,7 @@ onScopeDispose(() => {
                     :placeholder="evidenceSearch.source === 'SUBING_PAPER' ? '留空查当前持续 Paper' : '留空查询可选来源'">
                   <datalist id="journal-source-scopes"><option v-for="scope in evidence?.scopes ?? []" :key="scope" :value="scope" :label="evidence?.scope_labels[scope]" /></datalist>
                 </label>
-                <label>成交或回测交易 ID<input v-model="evidenceSearch.nativeId" maxlength="256" placeholder="可选"></label>
+                <label>{{ isExecutionSource ? '成交 ID' : '回测交易 ID' }}<input v-model="evidenceSearch.nativeId" maxlength="256" placeholder="可选"></label>
               </div>
               <button type="submit" :disabled="evidenceLoading || saving">查询证据</button>
             </form>
@@ -1144,7 +1144,7 @@ onScopeDispose(() => {
               <label v-for="row in eligibleEvidence" :key="row.native_id" class="evidence-choice">
                 <input v-model="selectedEvidence" type="checkbox" :value="row.native_id"
                   :disabled="saving || detail.timeline.some(event => !event.removed_at && event.source === evidenceSearch.source && event.scope === visibleEvidence?.scope && event.native_id === row.native_id)">
-                <span>{{ row.contract }} · {{ formatBeijingInstant(row.occurred_at) }} · {{ actions[row.action] ?? row.action }} · {{ row.price ?? '未提供' }}<small>{{ row.native_id }}</small></span>
+                <span>{{ row.contract }} · {{ formatBeijingInstant(row.occurred_at) }} · {{ actions[row.action] ?? row.action }} · {{ row.price ?? '未提供' }}<small>{{ sources[evidenceSearch.source] }} · {{ visibleEvidence?.scope }} · {{ isExecutionSource ? '成交 ID' : '回测交易 ID' }} {{ row.native_id }}</small></span>
               </label>
               <p v-if="visibleEvidence?.has_more" class="quiet">结果已达上限，可按精确 ID 查询。</p>
               <label v-if="selectedEvidence.length === 1 && isExecutionSource && manualCandidates.length">对应人工操作

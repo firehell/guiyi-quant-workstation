@@ -490,7 +490,7 @@ watch(() => [selected.value?.strategy_id, view.value], async (_, __, cleanup) =>
                 <RouterLink :to="locationFor('detail', selected, 'logic')">查看原版规则</RouterLink>
                 <RouterLink :to="locationFor('detail', selected, 'performance')">查看分品种回测</RouterLink>
               </template>
-              <RouterLink v-else-if="selected.strategy_id === 'htdy_60m'" :to="locationFor('detail', selected, 'simulation')">对照三个账户 →</RouterLink>
+              <RouterLink v-else-if="selected.strategy_id === 'htdy_60m'" :to="locationFor('detail', selected, 'simulation')">对照 A、B 账户 →</RouterLink>
               <RouterLink v-else-if="selected.domain !== 'newow' || selectedChart" :to="{ name: 'backtests', query: backtestQuery }">查看回测资格与配置</RouterLink>
             </div>
         </section>

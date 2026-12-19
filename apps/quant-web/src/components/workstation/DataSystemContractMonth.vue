@@ -41,7 +41,8 @@ const selection = computed(() => {
 })
 const title = computed(() => ({ assets: 'Catalog 分区', quality: '历史覆盖', maintenance: '人工维护记录' })[props.view])
 const identity = computed(() => target.value && [target.value.symbol, target.value.contract, target.value.month].join('/'))
-const monthQuery = computed(() => ({ ...target.value, coverage_day: route.query.coverage_day, coverage_frequency: route.query.coverage_frequency }))
+const liveQuery = computed(() => ({ live_coverage: route.query.live_coverage, live_search: route.query.live_search }))
+const monthQuery = computed(() => ({ ...target.value, coverage_day: route.query.coverage_day, coverage_frequency: route.query.coverage_frequency, ...liveQuery.value }))
 
 function refresh() {
   if (!target.value) return
@@ -50,7 +51,7 @@ function refresh() {
 }
 watch(() => props.refreshRevision, refresh)
 watch(identity, refresh, { immediate: true })
-watch(() => [route.query.symbol, route.query.contract, route.query.month], ([nextSymbol, nextContract, nextMonth]) => {
+watch([() => route.query.symbol, () => route.query.contract, () => route.query.month], ([nextSymbol, nextContract, nextMonth]) => {
   symbol.value = typeof nextSymbol === 'string' ? nextSymbol.toUpperCase() : ''
   contract.value = typeof nextContract === 'string' ? nextContract : ''
   month.value = typeof nextMonth === 'string' ? nextMonth : ''
@@ -58,12 +59,12 @@ watch(() => [route.query.symbol, route.query.contract, route.query.month], ([nex
 
 function submit() {
   const query = { symbol: symbol.value.toLowerCase(), contract: contract.value.toUpperCase(), month: month.value }
-  if (Object.values(query).join('/') === identity.value) refresh()
-  void router.push({ name: 'system', hash: route.hash || '#assets', query })
+  if ([query.symbol, query.contract, query.month].join('/') === identity.value) refresh()
+  void router.push({ name: 'system', hash: route.hash || '#assets', query: { ...query, ...liveQuery.value } })
 }
 
 async function selectCell(day: string, frequency: MarketFrequency) {
-  await router.replace({ name: 'system', hash: '#quality', query: { ...target.value, coverage_day: day, coverage_frequency: frequency } })
+  await router.replace({ name: 'system', hash: '#quality', query: { ...target.value, coverage_day: day, coverage_frequency: frequency, ...liveQuery.value } })
   await nextTick()
   detail.value?.focus({ preventScroll: true })
   detail.value?.scrollIntoView({ block: 'nearest' })
@@ -118,7 +119,7 @@ async function selectCell(day: string, frequency: MarketFrequency) {
               </tbody>
             </table>
           </div>
-          <RouterLink :to="{ name: 'system', hash: '#quality', query: target }">查看该合约历史覆盖</RouterLink>
+          <RouterLink :to="{ name: 'system', hash: '#quality', query: { ...target, ...liveQuery } }">查看该合约历史覆盖</RouterLink>
         </template>
         <template v-else>
           <p class="ws-subtle">{{ coverage.contract }} · Catalog / Canonical · 核验时刻 {{ formatBeijingInstant(coverage.as_of) }}</p>

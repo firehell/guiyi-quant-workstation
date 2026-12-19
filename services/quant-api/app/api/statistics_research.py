@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 import sqlite3
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -30,8 +30,12 @@ from app.research_center.assistant import assistant_input, check_report, followu
 from app.research_center.inputs import ResearchError, archive_evidence, backtest_input, comparison_differences, published_runs
 from app.research_center.journal import fills_input, journal_input
 from app.research_center.market import market_input
+from app.research_center.paired import (
+    ARCHIVE_DIRECTORY, DEVELOP_ARCHIVE_ROOT, SHA256, EvidenceKind, PairId, PairSide, PairedArchive, PairedEvidenceError,
+)
 from app.research_center.store import Store, artifact_root, compute, input_digest, worker_python, worker_revision
 from app.trade_journal.store import JournalError
+from guiyi_quant.compute import REGISTRY, FeatureRequest
 
 router = APIRouter(prefix="/api/v1/statistics-research", tags=["statistics-research"])
 Database = Annotated[Session, Depends(get_db)]
@@ -48,8 +52,8 @@ def product_matrix_result(request: Request, run_id: str = ""):
     root = PROJECT_ROOT / "output" if getattr(request.app.state, "develop_readonly", False) else artifact_root()
     try:
         if run_id == "paper":
-            from app.research_center.sprint_paper import review
-            return review(root)
+            from app.research_center.sprint_paper import active_review
+            return active_review(root)
         if run_id == "portfolios-v2":
             return product_matrix.portfolios(root, "v2")
         if run_id == "portfolios":
@@ -186,6 +190,28 @@ def fail(exc):
 EVIDENCE_ERRORS = (ResearchError, BacktestError, JournalError, ContractError, MarketDataError)
 
 
+@router.get("/paired-comparisons")
+def paired_comparisons(request: Request):
+    try:
+        return paired_archive(request).list()
+    except PairedEvidenceError as exc:
+        raise fail(exc) from None
+
+
+@router.get("/paired-comparisons/{pair_id}/{side}/{kind}")
+def paired_comparison_evidence(request: Request, pair_id: PairId, side: PairSide, kind: EvidenceKind, run_id: SHA256,
+                               day: date | None = None, offset: Offset = 0, limit: Limit = 50):
+    try:
+        return paired_archive(request).evidence(pair_id, side, kind, run_id, day, offset, limit)
+    except PairedEvidenceError as exc:
+        raise fail(exc) from None
+
+
+def paired_archive(request: Request) -> PairedArchive:
+    root = DEVELOP_ARCHIVE_ROOT if getattr(request.app.state, "develop_readonly", False) else artifact_root() / ARCHIVE_DIRECTORY
+    return PairedArchive(root)
+
+
 @router.get("/sources")
 def sources():
     configured = Settings.local().path.is_file()
@@ -199,6 +225,26 @@ def sources():
         {"kind": "paper", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
         {"kind": "simnow", "status": "VERIFIED_ACCOUNT_SETTLEMENT_REQUIRED"},
     ]}
+
+
+@router.get("/definitions")
+def definitions():
+    frequencies = get_args(Market.model_fields['frequency'].annotation)
+    labels = {'trend_direction': '趋势方向', 'atr': 'ATR', 'volume_ratio': '量比', 'obv': 'OBV',
+              'ema10': 'EMA10', 'ema21': 'EMA21', 'ema60': 'EMA60', 'macd': 'MACD', 'stddev': '标准差'}
+    factors = []
+    for feature in get_args(Market.model_fields['feature'].annotation):
+        definition = REGISTRY.definition(feature)
+        factors.append({'id': feature, 'label': labels.get(feature, feature), 'category': definition.category,
+                        'version': definition.formula_version, 'lookback': definition.lookback(definition.resolve(FeatureRequest(feature))),
+                        'frequencies': [freq for freq in frequencies if freq in definition.supported_frequencies]})
+    return {
+        'factors': factors,
+        'events': [{'id': 'breakout', 'label': '区间突破', 'version': REGISTRY.definition('breakout').formula_version,
+                    'frequencies': frequencies}],
+        'label_policies': [{'id': 'same_session_price_observation_v1', 'label': '同一时段价格观察',
+                            'horizon': 2, 'executable': False}],
+    }
 
 
 @router.get("/backtests")

@@ -1,6 +1,6 @@
 import type { RuntimeLiveMarketHealth, PreparationRow, RuntimeHealthResponse, RuntimeMarketCoverage } from '../api/runtime.ts'
 
-export const systemOperationsVersion = 'system-operations-center/v0.3.27'
+export const systemOperationsVersion = 'system-operations-center/v0.3.28'
 
 const labels: Record<string, string> = {
   ok: '正常', closed: '休市', pending: '等待', disabled: '已停用', failed: '失败', degraded: '降级',
@@ -56,6 +56,10 @@ export function liveCoverageBreakdown(coverage?: Record<string, RuntimeMarketCov
   return counts
 }
 
+export function liveCoverageLocation(filter: LiveCoverageFilter, search?: string) {
+  return { name: 'system', hash: '#quality', query: { live_coverage: filter, live_search: search || undefined } }
+}
+
 export function marketGapGroups(health?: RuntimeHealthResponse) {
   const groups = new Map<string, number>()
   for (const row of Object.values(health?.components.live_market?.coverage ?? {})) {
@@ -74,6 +78,7 @@ export function coverageWindowLink(product: string, fact: NonNullable<RuntimeHea
   return { name: 'system', hash: '#quality', query: {
     symbol: product.toLowerCase(), contract: fact.contract, trading_day: fact.trading_day,
     endpoint: point, endpoint_kind: 'minute',
+    month: fact.trading_day.slice(0, 7), coverage_day: fact.trading_day, coverage_frequency: '1m',
   } }
 }
 
