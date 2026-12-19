@@ -92,15 +92,17 @@ export function getMarketBarsPage(params: MarketBarsPageRequest, signal?: AbortS
     .then(normalizeMarketBarsPageResponse)
 }
 
+const CHART_STUDY_TIMEOUT_MS = 22_000
+
 export function getMarketChartStudyDisplay(params: MarketChartStudyQuery, signal: AbortSignal): Promise<unknown> {
   return retryMarketStudyWhenBusy(() => request.get<never, unknown>('/market/indicators/chart-window', {
-    params, signal, timeout: 10_000, readPriority: READ_PRIORITY.visibleDetail,
+    params, signal, timeout: CHART_STUDY_TIMEOUT_MS, readPriority: READ_PRIORITY.visibleDetail,
   }), signal)
 }
 
 export function getMarketChartStudyTail(params: MarketChartStudyTailQuery, signal: AbortSignal): Promise<unknown> {
   return request.get<never, unknown>('/market/indicators/chart-tail', {
-    params, signal, timeout: 10_000, readPriority: READ_PRIORITY.visibleDetail,
+    params, signal, timeout: CHART_STUDY_TIMEOUT_MS, readPriority: READ_PRIORITY.visibleDetail,
   })
 }
 

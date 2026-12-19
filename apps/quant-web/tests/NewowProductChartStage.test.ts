@@ -566,7 +566,7 @@ test('signed MACD bars share the selected auxiliary pane and switch/invalidated 
   const root = element('root')
   app.mount(root); await nextTick()
   const histogram = records.find(record => record.pane === 1 && record.definition.type === 'Histogram')!
-  assert.deepEqual(histogram.data.map(point => [point.value, point.color]), [[-2, '#80DCA1'], [3, '#FF8383']])
+  assert.deepEqual(histogram.data.map(point => [point.value, point.color]), [[-2, '#408679'], [3, '#9e5864']])
   const candleTimes = records.find(record => record.definition.type === 'Candlestick')!.data.map(point => point.time)
   assert.deepEqual(histogram.data.map(point => point.time), candleTimes)
   const pure = findCheckbox(root, '纯净模式')!
@@ -1310,7 +1310,7 @@ test('independent caution layer survives auxiliary selection and clears on strat
   const fakeChart={addSeries:()=>({setData(){},createPriceLine(){},attachPrimitive(){},detachPrimitive(){},priceToCoordinate:(price:number)=>price*2}),removeSeries(){},panes:()=>[400,100,100].map(height=>({getHeight:()=>height,setStretchFactor(){}})),timeScale:()=>scale,subscribeClick(){},unsubscribeClick(){},resize(){},remove(){}}
   const app=createRenderer(nodeOperations()).createApp(defineComponent({setup:()=>()=>h(Stage,{response:response.value,strategy:'oscillation',selectedSignalId:null,strategySwitching:switching.value})}))
   app.provide(NEWOW_PRODUCT_CHART_ADAPTER_KEY,adapter(fakeChart));const root=element('root');app.mount(root);await nextTick();await nextTick()
-  const layer=()=>findNode(root,n=>n.props.class==='newow-caution-overlay')!
+  const layer=()=>findNode(root,n=>String(n.props.class).split(' ').includes('newow-caution-overlay'))!
   assert.match(textContent(layer()),/小心/)
   const trigger=findNode(root,n=>n.props['data-testid']==='newow-caution-trigger')!
   const capsule=findNode(trigger,n=>n.type==='rect')!
@@ -1349,7 +1349,7 @@ test('independent caution layer survives auxiliary selection and clears on strat
   app.unmount()
 })
 
-test('page theme repaints breakout volume without a market request and disconnects observers',async()=>{
+test('breakout volume stays dark without watching theme changes',async()=>{
   const previousDocument=globalThis.document,previousObserver=globalThis.MutationObserver
   let theme='light',observations=0,disconnected=0
   const callbacks:Array<()=>void>=[]
@@ -1367,7 +1367,7 @@ test('page theme repaints breakout volume without a market request and disconnec
     const fakeChart={addSeries:(_definition:unknown,options:any)=>({setData(data:any){if(options?.priceScaleId==='volume')volumes=data},update(row:any){if(options?.priceScaleId==='volume'){const i=volumes.findIndex(v=>(v as any).time===row.time);if(i<0)volumes.push(row);else volumes[i]=row}},createPriceLine(){},attachPrimitive(){},detachPrimitive(){},priceToCoordinate:(p:number)=>p*2}),removeSeries(){},panes:()=>[400,100,100].map(height=>({getHeight:()=>height,setStretchFactor(){}})),timeScale:()=>scale,subscribeClick(){},unsubscribeClick(){},resize(){},remove(){}}
     const app=createRenderer(nodeOperations()).createApp(defineComponent({setup:()=>()=>h(Stage,{response,strategy:'oscillation',selectedSignalId:null})}))
     app.provide(NEWOW_PRODUCT_CHART_ADAPTER_KEY,adapter(fakeChart));app.mount(element('root'));await nextTick();await nextTick()
-    assert.equal(volumes.at(-1)?.color,'#D9A400');assert.ok(observations>=2)
+    assert.equal(volumes.at(-1)?.color,'#FFD60A');assert.equal(observations,0)
     theme='dark';for(const callback of callbacks)callback();await nextTick();await nextTick()
     assert.equal(volumes.at(-1)?.color,'#FFD60A')
     app.unmount();assert.equal(disconnected,callbacks.length)
