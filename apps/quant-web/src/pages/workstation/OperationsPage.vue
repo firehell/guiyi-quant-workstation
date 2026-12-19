@@ -10,7 +10,7 @@ import { readResearchTasks } from '@/api/statisticsResearch'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
 import { useWorkstationAccounts } from '@/composables/useWorkstationAccounts'
 import { liveCoverageBreakdown, liveCoverageLocation, displayCoverage, componentRows, coverageWindowLink, healthLabel, needsAttention } from '@/utils/workstationHealth'
-import { completedMinuteStrip, coverageProgress, instant, serviceProgress } from '@/utils/operationsProgress'
+import { completedMinuteStrip, coverageProgress, delayedMarketHold, instant, serviceProgress, sharedHtdyHold } from '@/utils/operationsProgress'
 import { formatBeijingInstant as time } from '@/utils/marketDisplay'
 import { monitorMoney } from '@/utils/simulationPresentation'
 import { workstationChartLink } from '@/utils/workstationRoutes'
@@ -116,6 +116,7 @@ const strategyRows = computed(() => (Object.keys(domainNames) as StrategyDomain[
 }))
 
 const simNow = simulation.value
+const sharedHold = computed(() => sharedHtdyHold(strategyRead.value.value?.domains.htdy, simNow.value))
 const simAccounts = computed(() => simNow.value?.accounts ?? [])
 const simSnapshot = computed(() => simNow.value?.readback)
 const selectedSim = computed(() => simAccounts.value.find(account => account.alias === simNow.value?.selected))
@@ -190,6 +191,12 @@ const issues = computed<Issue[]>(() => {
           ['最近成功交易日', archive.value?.last_successful_trading_day ?? '—'],
           ['最近更新', time(archive.value?.current_run?.updated_at ?? archive.value?.last_run?.finished_at)]] as [string, string][] : [])] })
   }
+  const audit = health.value?.components.weekly_audit
+  if (audit?.status === 'not_run' && audit.predecessor && audit.predecessor.status !== 'passed') {
+    const prior = audit.predecessor
+    result.push({ id: 'weekly_audit', title: '历史质量审计', detail: '本周旧版本 · ' + healthLabel(prior.status),
+      to: { name: 'system', hash: '#logs' }, fields: [['完成时刻', time(prior.finished_at)]] })
+  }
   const sources: [string, string, string, RouteLocationRaw][] = [
     ['health', '运行健康', healthRead.state.value, '/system#runtime'],
     ['strategy', '策略运行状态', strategyRead.state.value, '/strategies'],
@@ -203,16 +210,26 @@ const issues = computed<Issue[]>(() => {
   for (const account of simAccounts.value.filter(account => !['OBSERVING', 'WAITING_SESSION'].includes(account.status))) {
     const observedAt = account.observed_at ?? (account.alias === selectedSim.value?.alias ? simSnapshot.value?.observed_at : undefined)
     const failure = account.last_readback_failure
-    const currentFailure = failure && (!observedAt || Date.parse(failure.failed_at) >= Date.parse(observedAt))
+    const currentFailure = failure && !failure.recovered_at && (!observedAt || Date.parse(failure.failed_at) >= Date.parse(observedAt))
+    const delayed = delayedMarketHold(account)
+    const linked = sharedHold.value === account
     result.push({ id: 'sim-' + account.alias, title: `SimNow · ${account.alias}`,
-      detail: simulationAccountLabel(account.status), to: simLink(account.alias), fields: [
+      detail: delayed ? [account.pilot?.contract, linked && '火天大有 60m', '行情迟到，已暂停报单，待人工核账'].filter(Boolean).join(' · ')
+        : simulationAccountLabel(account.status), to: simLink(account.alias), fields: [
         ['状态时间', time(account.status_at)], ['最近读回', time(observedAt)],
         ...(currentFailure ? [
           ['失败原因', simulationFailureLabel(failure.reason)], ['失败时间', time(failure.failed_at)],
         ] as [string, string][] : []),
+        ...(linked ? [['关联策略', '火天大有 60m · 共享 SimNow 账户，与本地 Paper A、B 分开核算']] as [string, string][] : []),
+        ...(delayed ? [
+          ['恢复条件', '核对原交易日收盘或结算证据、资金、持仓和未决委托，取得两轮一致的柜台读回，并核验行情连续性。'],
+          ['休市期间', '保留人工锁定，开盘不会自动解锁。'],
+        ] as [string, string][] : []),
+        ...(currentFailure && failure.unresolved_order ? [['委托状态', '存在未决委托，须先核对']] as [string, string][] : []),
       ] })
   }
   for (const row of strategyRows.value) {
+    if (row.domain === 'htdy' && sharedHold.value) continue
     if (!row.status || (!problemStates.has(row.status) && !problemStates.has(row.fact?.status ?? ''))) continue
     if (row.domain === 'subing' && subing.status.value === 'error') continue
     result.push({ id: 'strategy-' + row.domain, title: `${row.name}策略运行`, detail: label(row.status), to: row.to,
@@ -374,15 +391,21 @@ function refresh() {
           <tbody><tr v-for="row in strategyRows" :key="row.domain">
             <th scope="row">
               <RouterLink :to="row.to">{{ row.name }}</RouterLink>
-              <small>{{ row.domain === 'subing' ? '共享 Paper' : '策略域状态' }}</small>
+              <small>{{ row.domain === 'htdy' && sharedHold ? '共享 SimNow 账户' : row.domain === 'subing' ? '共享 Paper' : '策略域状态' }}</small>
               <small v-if="row.definitions.length > 1" class="op-definitions">
                 <RouterLink v-for="definition in row.definitions" :key="definition.strategy_id" :to="{ name: 'strategies', params: { strategyId: definition.strategy_id } }">{{ definition.name }}</RouterLink>
               </small>
             </th>
             <td><span class="op-status" :class="tone(row.status)">{{ row.domain === 'subing' && model ? paperStatus : label(row.status) }}</span></td>
+            <template v-if="row.domain === 'htdy' && sharedHold">
+              <td>暂停报单</td><td>{{ time(sharedHold.observed_at ?? row.at) }}</td>
+              <td><RouterLink :to="simLink(sharedHold.alias)">{{ sharedHold.alias }} · 行情迟到，待人工核账</RouterLink></td>
+            </template>
+            <template v-else>
             <td>{{ row.domain === 'subing' ? paperProgress : label(row.fact?.domain_status) }}</td>
             <td>{{ time(row.at) }}</td>
             <td>{{ row.domain === 'subing' && paperVerified ? rows.flatMap(row => row.actions).length + ' 项模型动作' : row.fact?.diagnostic ?? '—' }}</td>
+            </template>
           </tr></tbody>
         </table></div>
       </section>

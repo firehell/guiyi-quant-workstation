@@ -1,4 +1,5 @@
 import request from './request'
+import type { SimulationWorkspace } from './simulationCenter'
 import { isRetiredStrategy } from '@/utils/retiredStrategies'
 
 export type StrategyDomain = 'newow' | 'htdy' | 'subing'
@@ -40,6 +41,7 @@ export interface SubingV5Item {
 }
 
 export interface StrategyProjection {
+  accounts?: SimulationWorkspace['accounts']
   items?: SubingV5Item[]
   source: string
   status: string

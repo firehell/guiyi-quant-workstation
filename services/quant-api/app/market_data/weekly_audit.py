@@ -15,8 +15,8 @@ import stat
 from typing import Any
 
 from app.db.readonly import readonly_transaction
-from app.market_data.after_market_history import publish_history
 from app.market_data.after_market_limits import MAX_HISTORY_BYTES, MAX_STATUS_BYTES
+from app.market_data.after_market_history import publish_history
 from app.runtime_identity import file_snapshot, safe_directory
 from app.market_data.weekly_worker_policy import safe_error_type
 from app.market_data.after_market import _atomic_write_status, _local_timestamp, _public_timestamp
@@ -199,8 +199,8 @@ def _has_scheduled_attempt(
         return False
     try:
         with path.open("rb") as source:
-            content = source.read(16 * 1024 * 1024 + 1)
-        if len(content) > 16 * 1024 * 1024:
+            content = source.read(MAX_STATUS_BYTES + 1)
+        if len(content) > MAX_STATUS_BYTES:
             raise ValueError
         raw = json.loads(content)
         if (
@@ -292,16 +292,18 @@ def weekly_audit_health(
         return empty
     try:
         if not os.path.lexists(path):
-            if _retained_attempt(path, identity, products, local_now) is not None:
+            prior = _retained_attempt(path, identity, products, local_now)
+            if prior is not None:
                 # The attempt belongs to an earlier release. Do not project its
                 # findings or success as a natural run of the current service.
-                return {**empty, "status": "not_run", "error_type": "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT"}
+                return {**empty, "status": "not_run", "error_type": "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT",
+                        "predecessor": _predecessor_summary(prior)}
             return empty
         if path.is_symlink():
             raise ValueError
         with path.open("rb") as source:
-            content = source.read(16 * 1024 * 1024 + 1)
-        if len(content) > 16 * 1024 * 1024:
+            content = source.read(MAX_STATUS_BYTES + 1)
+        if len(content) > MAX_STATUS_BYTES:
             raise ValueError
         return _project_status(json.loads(content), identity, products, local_now, empty)
     except (OSError, ValueError, TypeError, KeyError):
@@ -417,6 +419,8 @@ def _retained_attempt(path, identity, products, now):
     history = path.with_name(_HISTORY)
     if now < _current_week_schedule(now) or not os.path.lexists(history):
         return None
+    if not _identity_valid(identity):
+        raise ValueError
     value = json.loads(file_snapshot(history, limit=MAX_HISTORY_BYTES)[0])
     target = {k: identity[k] for k in ("runtime_root", "runtime_commit")}
     if (not isinstance(value, dict) or value.get("target") != target
@@ -429,6 +433,16 @@ def _retained_attempt(path, identity, products, now):
     if not isinstance(raw, dict) or not _identity_valid(raw) or raw["runtime_root"] == target["runtime_root"]:
         raise ValueError
     return _terminal_attempt(content, raw, products, now)
+
+
+def _predecessor_summary(content: bytes) -> dict[str, object]:
+    """Keep handover bytes intact and expose only the previous service's validated result."""
+    raw = json.loads(content)
+    return {
+        "status": raw["status"], "finished_at": raw["finished_at"],
+        "through": raw.get("through"), "completed": raw["completed"], "total": raw["total"],
+        "finding_count": raw["finding_count"] if raw["status"] in {"passed", "findings"} else None,
+    }
 
 
 def preserve_weekly_attempt(previous, candidate, products, now, *, check_only):

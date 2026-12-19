@@ -561,6 +561,82 @@ test('历史准备按合约展示待补窗口、核验进度及维护凭证', as
   await expect(panel).toContainText('A2703')
 })
 
+test('weekly audit distinguishes a retained result from a missed run and keeps failures visible', async ({ page }) => {
+  const predecessor = { status: 'passed', completed: 43, total: 43, through: '2026-12-18',
+    finding_count: 0, finished_at: '2026-12-19T10:02:16+08:00' }
+  let audit = { status: 'not_run', error_type: 'WEEKLY_AUDIT_PREDECESSOR_ATTEMPT', predecessor }
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-19T11:00:00Z', components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'ok' },
+      after_market: { status: 'ok' }, weekly_audit: audit,
+    },
+  } }))
+  const url = '/workstation?view=tasks&section=exceptions'
+  const issue = page.getByRole('button', { name: /历史质量审计/ })
+  await page.goto(url)
+  await expect(page.getByText(/健康快照.*2026-12-19/)).toBeVisible()
+  await expect(issue).toHaveCount(0)
+  await page.goto('/system#logs')
+  const card = page.locator('#logs section').filter({ has: page.getByRole('heading', { name: '历史质量审计' }) })
+  await expect(card).toContainText('本周结果（旧版本）通过')
+  await expect(card).toContainText('43 / 43')
+  await expect(card).toContainText('2026-12-18')
+  audit = { ...audit, predecessor: { ...predecessor, status: 'failed', finding_count: null } }
+  await page.goto(url)
+  await expect(issue).toContainText('本周旧版本 · 失败')
+  audit = { status: 'missed' }
+  await page.reload()
+  await expect(issue).toContainText('错过执行')
+})
+
+test('one SimNow hold explains HTDY, but separate incidents remain visible during a break', async ({ page }) => {
+  const account = {
+    alias: 'trial-a', status: 'MANUAL_REQUIRED', status_at: '2026-12-18T08:09:22Z',
+    observed_at: '2026-12-17T14:10:57Z',
+    pilot: { status: 'MANUAL_REQUIRED', contract: 'JM2705', current: false, strategies: ['htdy_60m'] },
+    last_readback_failure: {
+      reason: 'SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION', generation: 11,
+      failed_at: '2026-12-17T14:10:58.514687Z', unresolved_order: false,
+    },
+  }
+  const bound = structuredClone(account)
+  await mockSources(page, route => route.fulfill({ json: {
+    status: 'ok', generated_at: '2026-12-19T12:00:00Z', components: {
+      db: { status: 'ok' }, redis: { status: 'ok' }, live_market: { status: 'closed' }, after_market: { status: 'ok' },
+    },
+  } }))
+  await page.route('**/api/v1/strategies/runtime', route => route.fulfill({ json: {
+    domains: { htdy: { status: 'UNVERIFIED', accounts: [bound] } },
+  } }))
+  await page.route('**/api/v1/simulations**', route => route.fulfill({ json: {
+    source: 'SIMNOW_CTP', status: 'AVAILABLE', selected: account.alias, accounts: [account], readback: null,
+  } }))
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  const issue = page.getByRole('button', { name: /SimNow · trial-a/ })
+  const strategy = page.getByRole('button', { name: /火天大有策略运行/ })
+  await expect(issue).toContainText('JM2705 · 火天大有 60m · 行情迟到，已暂停报单，待人工核账')
+  await expect(strategy).toHaveCount(0)
+  await issue.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('共享策略运行期间行情确认迟到')
+  await expect(dialog).toContainText('两轮一致的柜台读回')
+  await expect(dialog).toContainText('开盘不会自动解锁')
+  await expect(dialog.getByRole('link')).toHaveAttribute('href', /simulations.*account=trial-a/)
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', { name: '策略运行', exact: true }).click()
+  await expect(page.getByRole('row', { name: /火天大有/ })).toContainText('trial-a · 行情迟到，待人工核账')
+  bound.last_readback_failure.failed_at = '2026-12-17T14:10:58.514688Z'
+  await page.goto('/workstation?view=tasks&section=exceptions')
+  await expect(strategy).toBeVisible()
+  await expect(issue).toBeVisible()
+  bound.last_readback_failure.failed_at = account.last_readback_failure.failed_at
+  bound.last_readback_failure.unresolved_order = account.last_readback_failure.unresolved_order = true
+  await page.reload()
+  await expect(strategy).toBeVisible()
+  await issue.click()
+  await expect(dialog).toContainText('存在未决委托')
+})
+
 for (const kind of ['factor', 'event']) {
   test('research uses the physical contract and registered observation policy for ' + kind, async ({ page }) => {
     let request

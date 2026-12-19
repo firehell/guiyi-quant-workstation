@@ -23,6 +23,8 @@ const live = computed(() => health.value?.components.live_market)
 const prepared = computed(() => live.value?.contract_preparation?.current)
 const archive = computed(() => health.value?.components.after_market)
 const audit = computed(() => health.value?.components.weekly_audit)
+const priorAudit = computed(() => audit.value?.status === 'not_run' ? audit.value.predecessor : null)
+const auditResult = computed(() => priorAudit.value ?? audit.value)
 const indicatorArchive = computed(() => health.value?.components.indicator_archive)
 const appVersion = import.meta.env.VITE_APP_VERSION
 const serviceNames: Record<string, string> = {
@@ -48,6 +50,7 @@ const diagnosticLabels: Record<string, string> = {
   newow_indicator_archive_unavailable: '牛哇指标归档不可用',
   after_market_run_missed: '应执行的盘后归档缺少完成记录',
   after_market_predecessor_scope_archived: '当日旧范围已归档，现范围暂无完成凭证',
+  WEEKLY_AUDIT_PREDECESSOR_ATTEMPT: '本周已有旧版本的审计记录，当前版本不重复执行',
 }
 const services = computed(() => {
   const snapshot = health.value
@@ -259,8 +262,10 @@ function sourceState(state: string) { return state === 'error' ? '读取失败' 
       </section>
       <section class="ws-panel">
         <h2>历史质量审计</h2>
-        <dl><dt>结果</dt><dd>{{ healthLabel(audit?.status) }}</dd><dt>覆盖截至</dt><dd>{{ audit?.through ?? '—' }}</dd>
-          <dt>问题数</dt><dd>{{ audit?.finding_count ?? '—' }}</dd><dt>完成时刻（北京）</dt><dd>{{ formatBeijingInstant(audit?.finished_at) }}</dd>
+        <dl><dt>{{ priorAudit ? '本周结果（旧版本）' : '结果' }}</dt><dd>{{ healthLabel(auditResult?.status) }}</dd>
+          <template v-if="priorAudit"><dt>已审计品种</dt><dd>{{ priorAudit.completed }} / {{ priorAudit.total }}</dd></template>
+          <dt>覆盖截至</dt><dd>{{ auditResult?.through ?? '—' }}</dd>
+          <dt>问题数</dt><dd>{{ auditResult?.finding_count ?? '—' }}</dd><dt>完成时刻（北京）</dt><dd>{{ formatBeijingInstant(auditResult?.finished_at) }}</dd>
         </dl>
         <RouterLink :to="{ name: 'system', hash: '#quality' }">查看历史质量</RouterLink>
       </section>
