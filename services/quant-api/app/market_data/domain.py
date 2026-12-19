@@ -498,6 +498,8 @@ class CanonicalBar:
     volume: Decimal
     turnover: Decimal | None
     open_interest: Decimal | None
+    limit_up: Decimal | None = None
+    limit_down: Decimal | None = None
 
     @property
     def is_strict_no_trade(self) -> bool:
@@ -518,6 +520,13 @@ class CanonicalBar:
             "turnover": _decimal(self.turnover, field="turnover", optional=True),
             "open_interest": _decimal(self.open_interest, field="open_interest", optional=True),
         }
+        upper = _decimal(self.limit_up, field="limit_up", optional=True)
+        lower = _decimal(self.limit_down, field="limit_down", optional=True)
+        if (upper is None) != (lower is None) or (
+            upper is not None and lower is not None and not 0 < lower < upper
+        ):
+            raise ContractError(field="price_limits", reason="price_limits_invalid")
+        values.update(limit_up=upper, limit_down=lower)
         low = values["low"]
         high = values["high"]
         open_value = values["open"]
@@ -539,7 +548,10 @@ class CanonicalBar:
 
     def as_record(self) -> dict[str, object]:
         """转为与 Parquet schema 列名一致的字典，供 ``pyarrow`` 写盘。"""
-        return asdict(self)
+        record = asdict(self)
+        if self.limit_up is None:
+            del record["limit_up"], record["limit_down"]
+        return record
 
 
 def canonical_bar_source_sha256(bar: CanonicalBar) -> str:

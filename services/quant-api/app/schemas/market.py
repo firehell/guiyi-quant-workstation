@@ -19,6 +19,8 @@ class MarketBarOut(BaseModel):
     volume: Decimal
     turnover: Decimal | None
     open_interest: Decimal | None
+    limit_up: Decimal | None = Field(None, exclude_if=lambda value: value is None)
+    limit_down: Decimal | None = Field(None, exclude_if=lambda value: value is None)
     source_bar_sha256: str | None = Field(None, exclude_if=lambda value: value is None)
 
 

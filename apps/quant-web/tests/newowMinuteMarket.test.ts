@@ -62,6 +62,15 @@ test('frozen cutoff counts missing tail slots; the moving feed stops at its actu
   assert.equal(frozen.observedEnd,1)
   assert.equal(minutePoints(rows, session, 'AG2612', grid.slots, Infinity).missing,0)
 })
+
+test('an exclusive close plus one microsecond admits the closing bar', () => {
+  const request: MarketBarsPageRequest = { symbol:'ag', series_kind:'contract', contract:'AG2612',
+    frequency:'1d', limit:1, before:'2026-11-30T03:30:00.000001Z' }
+  const close = page(request, [row('2026-11-30T03:30:00Z')])
+  assert.equal(checkMinutePage(close, request), close)
+  const future = page(request, [row(request.before!)])
+  assert.throws(() => checkMinutePage(future, request), /MINUTE_PAGE_BAR_INVALID/)
+})
 test('reads the complete trading day across pages and exact prior physical D1; frozen mode never opens Live', async () => {
   const queries: MarketBarsPageRequest[] = []
   let states = 0
@@ -102,6 +111,31 @@ test('bad baseline identity stays unavailable; verified absence falls back to th
     corrupt = false; result.refresh(); await settle()
     assert.equal(result.result.value?.fallback,true)
     assert.equal(result.result.value?.baseline,100)
+  } finally { scope.stop() }
+})
+
+test('shows limits only from the completed daily bar of the minute owner', async () => {
+  const scope = effectScope()
+  const cutoff = ref(grid.times[2])
+  const close = grid.times.at(-1)!
+  const completedDaily = {...row(close), limit_up: 120, limit_down: 80}
+  const value = scope.run(() => useNewowMinuteMarket(ref(id), cutoff, {
+    fetchSession: async () => session,
+    fetchPage: async request => {
+      if (request.frequency === '1m') return page(request, [row(grid.times[0])])
+      assert.equal(request.contract, 'AG2612')
+      return request.before === session.windows[0].start
+        ? page(request, [row(previous+'T15:00:00+08:00', previous, 95)])
+        : page(request, [completedDaily])
+    },
+  }))!
+  try {
+    await settle()
+    assert.equal(value.result.value?.priceLimits, null)
+    cutoff.value = close
+    await settle()
+    assert.deepEqual(value.result.value?.priceLimits, {upper:120, lower:80})
+    assert.equal(value.result.value?.baseline, 95)
   } finally { scope.stop() }
 })
 test('changing product during a pending metadata read drops that response on return', async () => {

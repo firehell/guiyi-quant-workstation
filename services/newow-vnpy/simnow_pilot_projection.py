@@ -344,7 +344,10 @@ class PilotProjection:
                 ), key=f"handover-revision:{acknowledgement}")
             self.anchor = tail
         else:
-            sync(writer, samples, evidence=evidence, follow=True, first=True, now=datetime.now(UTC))
+            with writer.connection.transaction():
+                sync(writer, samples, evidence=evidence, follow=True, first=True, now=datetime.now(UTC))
+                if acknowledgement and pilot.recovery.get("phase") == "MANUAL_REQUIRED":
+                    writer.status("MANUAL_REQUIRED")
 
     def status(self, phase, failure):
         with self.writer.connection.transaction():
@@ -393,7 +396,7 @@ def execution_projection(config, workdir, ledger, pilot, balance, *, acknowledge
             yield PilotProjection(writer, ledger, workdir / "jm-shared-simnow.sqlite3",
                                   _digest(config.account_id), pilot, balance, acknowledgement=acknowledgement)
         finally:
-            if pilot.recovery.get("phase") == "MANUAL_REQUIRED":
+            if pilot.recovery.get("phase") == "MANUAL_REQUIRED" or getattr(pilot, "morning_pending", None):
                 writer.status("MANUAL_REQUIRED")
             elif pilot.recovery.get("phase") != "WAITING_SESSION":
                 writer.status("STOPPED")

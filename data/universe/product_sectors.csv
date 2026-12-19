@@ -15,8 +15,8 @@ eg,乙二醇,chemical
 fg,玻璃,building
 fu,燃料油,energy
 i,铁矿石,black
-ic,中证500,other
-im,中证1000,other
+ic,中证500,stock_index
+im,中证1000,stock_index
 j,焦炭,black
 jd,鸡蛋,agriculture
 jm,焦煤,black

@@ -6,6 +6,12 @@
 
 ## Requirements
 
+### Requirement: 分时展示的物理日线涨跌停
+
+历史分页 MAY 在同一物理合约的 D1 Bar 上返回 `limit_up` 和 `limit_down`。分时展示 SHALL
+以分钟序列证明的物理合约和交易日读取该日已完成的 D1，并遵守当前快照截止。该日 D1
+尚未发布、身份不符或字段缺失时，两个展示值均留空。
+
 ### Requirement: Shared chart history remains independent of strategy records
 
 HTDY, SuBing and free chart workspaces SHALL use the same authoritative paged market

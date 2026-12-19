@@ -8,6 +8,7 @@ import DataSystemMaintenance from '@/components/workstation/DataSystemMaintenanc
 import { readWorkstationHealth } from '@/api/runtime'
 import { readStrategies } from '@/api/strategyCenter'
 import { useWorkstationRead } from '@/composables/useWorkstationRead'
+import { listedService } from '@/utils/operationsProgress'
 import { systemOperationsVersion, componentRows, healthLabel, indicatorArchiveLabel, marketGapGroups, needsAttention } from '@/utils/workstationHealth'
 import { marketCenterVersion } from '@/utils/workstationRoutes'
 import { workstationUiVersion } from '@/utils/workstationNavigation'
@@ -79,7 +80,7 @@ const services = computed(() => {
     }
   })
 })
-const runtimeRows = computed(() => services.value.filter(row => row.id !== 'weekly_audit'))
+const runtimeRows = computed(() => services.value.filter(row => listedService(row.id)))
 const attentionCount = computed(() => runtimeRows.value.filter(row => needsAttention(row.identity?.status)
   || (row.business && needsAttention(row.business))).length)
 const route = useRoute()

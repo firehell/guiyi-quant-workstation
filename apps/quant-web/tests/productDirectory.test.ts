@@ -8,7 +8,7 @@ describe('productDirectory', () => {
   it('keeps only sector labels and does not duplicate the active product directory', () => {
     assert.equal('PRODUCT_DIRECTORY' in productDirectory, false)
     assert.equal('describeProduct' in productDirectory, false)
-    assert.equal(productDirectory.PRODUCT_SECTORS.length, 10)
+    assert.equal(productDirectory.PRODUCT_SECTORS.length, 11)
   })
 
   it('accepts known backend sectors and safely groups unknown values as other', () => {
@@ -23,6 +23,7 @@ describe('productDirectory', () => {
     assert.equal(typeof productDirectory.productSectorLabel, 'function')
     assert.equal(productDirectory.productSectorLabel('black'), '黑色系')
     assert.equal(productDirectory.productSectorLabel('agriculture'), '农产品')
+    assert.equal(productDirectory.productSectorLabel('stock_index'), '股指')
     assert.equal(productDirectory.productSectorLabel('unknown'), '航运/其他')
   })
 

@@ -6,6 +6,13 @@
 
 ## Requirements
 
+### Requirement: 物理日线涨跌停字段
+
+物理合约 D1 分区 MAY 使用含可空 Decimal `limit_up` 和 `limit_down` 的 Parquet schema。两字段
+MUST 按同一 RQData 未复权日线记录成对出现，记录的物理合约与交易日 MUST 匹配目标 Bar，且
+`0 < limit_down < limit_up`。缺值保留为缺值。旧分区可读，其他周期与连续合约沿用原 schema。
+涨跌停随同一文件内容哈希和 Catalog 指针发布。既有 OHLCV 策略输入指纹保持独立口径。
+
 ### Requirement: 四字段 DatasetKey 与单月 active Catalog pointer
 物理 DatasetKey SHALL 精确为 `(kind, symbol, series_or_contract, frequency)`；kind 仅允许
 `continuous|contract`，frequency 仅允许七个正式周期。每 Dataset 每自然月 SHALL 只有一个 active

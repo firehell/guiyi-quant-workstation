@@ -23,6 +23,7 @@ _ALLOWED_SECTORS = frozenset(
         "chemical",
         "new_energy",
         "agriculture",
+        "stock_index",
         "other",
     }
 )

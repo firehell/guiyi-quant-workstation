@@ -402,7 +402,7 @@ test('operations keeps verified coverage and task links when other sources fail'
   let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
+    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' } } },
     components: { db: { status: 'ok' }, redis: { status: 'ok' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
       live_market: { status: 'degraded', operational_count: 3, coverage: {
@@ -434,7 +434,8 @@ test('operations keeps verified coverage and task links when other sources fail'
   const gap = page.getByRole('button', { name: /行情完成分钟缺口/ })
   await expect(gap).toHaveCount(1)
   await expect(gap).toContainText('影响 2 个品种')
-  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('4 项')
+  await expect(page.getByLabel('运行读回摘要').locator('.op-metric').last()).toContainText('3 项')
+  expect(paperReads).toBe(0)
   await gap.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('1 / 2 个受影响品种')
@@ -448,7 +449,9 @@ test('operations keeps verified coverage and task links when other sources fail'
   await expect(page.getByRole('row', { name: /回测运行 JM/ }).getByRole('link')).toHaveAttribute('href', '/backtests/recent-run')
   await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
   await page.goBack()
-  await expect(page.getByRole('heading', { name: '行情与策略推进' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '行情推进' })).toBeVisible()
+  expect(paperReads).toBe(0)
+  await expect(page.getByText(/苏冰策略计算|苏冰策略运行|牛哇策略运行/)).toHaveCount(0)
   const previousPaperReads = paperReads
   await page.goto('/workstation?view=account&section=actions')
   await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
@@ -559,6 +562,37 @@ test('历史准备按合约展示待补窗口、核验进度及维护凭证', as
   await expect(panel.getByRole('link', {name:'查询维护回执'})).toHaveAttribute('href', /contract=ZN2702/)
   await panel.getByRole('button', {name:/查看全部/}).click()
   await expect(panel).toContainText('A2703')
+})
+
+test('主力准备区分日线源价异常、周线依赖与普通待核验', async ({ page }) => {
+  await mockSources(page)
+  const minutes = Object.fromEntries(['1m', '5m', '15m', '30m', '60m'].map(f => [f, { status: 'READY' }]))
+  const row = (product, contract, reason) => ({
+    product, contract, previous: contract, trading_day: '2026-12-21', through: '2026-12-18',
+    units: { ...minutes, '1d': { status: 'READBACK_REQUIRED', reason, missing_bars: 0 },
+      '1w': { status: 'WAITING_DEPENDENCY', reason: 'PRIOR_ATTEMPT_UNRESOLVED',
+        inspection_error: 'DATASET_OR_PARTITION_MISSING' } },
+  })
+  await page.route('**/api/runtime/contract-preparation', route => route.fulfill({ json: {
+    readonly: true, as_of: '2026-12-19T12:48:00Z', operational_count: 2, waiting: [],
+    current: { trading_day: '2026-12-21', confirmed: 2, changed: 0, ready: 0, blocked: 2, pending: 0 },
+    rows: [row('eg', 'EG2702', 'PRICE_UNAVAILABLE'), row('cu', 'CU2702', 'READBACK_FAILED')],
+  } }))
+  await page.goto('/system#maintenance')
+  const panel = page.locator('section.prep')
+  const eg = panel.getByRole('row').filter({ hasText: 'EG2702' })
+  await expect(eg).toContainText('源价异常')
+  await expect(eg).toContainText('等日线核验')
+  await expect(eg).toContainText('待处理')
+  const cu = panel.getByRole('row').filter({ hasText: 'CU2702' })
+  await expect(cu).toContainText('待核验')
+  await expect(cu).toContainText('等依赖')
+  await eg.getByRole('button').click()
+  await expect(panel).toContainText('5 / 7')
+  await expect(panel).toContainText('待源端更正后重新核验')
+  await expect(panel).toContainText('暂不能生成完整周线')
+  await expect(panel).toContainText('PRICE_UNAVAILABLE')
+  await expect(panel).toContainText('DATASET_OR_PARTITION_MISSING')
 })
 
 test('weekly audit distinguishes a retained result from a missed run and keeps failures visible', async ({ page }) => {
