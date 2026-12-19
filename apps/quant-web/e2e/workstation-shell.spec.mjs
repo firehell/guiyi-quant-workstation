@@ -443,7 +443,7 @@ test('operations keeps verified coverage and task links when other sources fail'
   let paperReads = 0
   await mockSources(page, route => route.fulfill({ json: {
     status: 'degraded', generated_at: bar(32),
-    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' } } },
+    runtime_identity: { services: { api: { process_state: 'running' }, archive: { process_state: 'idle' }, weekly_audit: { process_state: 'idle' } } },
     components: { db: { status: 'ok' }, redis: { status: 'ok' },
       after_market: { status: 'ok', last_successful_trading_day: '2026-11-26' },
       live_market: { status: 'degraded', operational_count: 3, coverage: {
@@ -495,6 +495,8 @@ test('operations keeps verified coverage and task links when other sources fail'
   await expect(page.getByRole('row', { name: /研究任务 读取失败/ })).toBeVisible()
   await page.goBack()
   await expect(page.getByRole('heading', { name: '行情推进' })).toBeVisible()
+  expect(paperReads).toBe(0)
+  await expect(page.getByText(/苏冰策略计算|苏冰策略运行|牛哇策略运行/)).toHaveCount(0)
   await page.goto('/workstation?view=account&section=actions')
   await expect(page.getByRole('link', { name: '待处理动作', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('table', { name: '账户快照' }).getByRole('row')).toHaveCount(2)

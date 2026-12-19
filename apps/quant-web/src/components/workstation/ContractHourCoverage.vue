@@ -62,7 +62,11 @@ function selectWindow() {
     observed_at: fields.observed_at.trim() || undefined,
     live_coverage: route.query.live_coverage, live_search: route.query.live_search,
   } }
-  if (router.resolve(window).fullPath === route.fullPath) retry.value += 1
+  // Filter parameters and query order do not change the requested historical window.
+  const current = windowFromRoute()
+  const sameWindow = (Object.keys(current) as Array<keyof typeof current>)
+    .every(key => current[key] === (window.query[key] ?? ''))
+  if (sameWindow && route.hash === '#quality' && route.query.frequency == null) retry.value += 1
   else void router.push(window)
 }
 const retry = ref(0)
