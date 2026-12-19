@@ -576,6 +576,9 @@ metadata writer/Redis，`provider_requests=0`、`data_writes=0`，只报告 find
 它绑定 exact Runtime root/40 位 commit、operational 顺序、scope 和 `through`；运行超过 2h 映射 `stuck`，终态超过 8 天映射
 `stale`，身份、计数、时序或只读计数不符合合同则映射 `invalid`。独立 `weekly-audit-enabled` marker 缺失时为
 `disabled`；已启用但本周时点未到且无本周尝试为 `not_run`；已过本周时点仍无本周尝试为 `missed`。
+同周切换版本后，当前状态文件缺失时校验 `weekly-audit-history.json` 的目标身份、原件摘要、范围与本周终态。
+有效记录阻止本周重复调度。当前版本仍为 `not_run`，旧版结果单列于 `predecessor`，未通过时保留异常提示。
+交接记录校验失败显示 `invalid`，不据此重试。上周记录不能抵扣本周任务。
 `missed` 只诊断漏跑，不授权补数、重跑或通知。`passed` 必须有已审计 cutoff、全部品种完成且 finding 为零。
 Runtime health 先独立计算现有服务 overall，再附加可选 `components.weekly_audit`摘要；旧状态缺字段不得推导历史健康，
 历史 finding 也不改写当前数据新鲜度或 Runtime overall。

@@ -2,7 +2,9 @@
 import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import request from '@/api/request'
 
-const labels = { A: 'A · 全部 60m', B: 'B · 沪锌 5m' }
+const active = { A: 'A · 全部 60m', B: 'B · 沪锌 5m' }
+const sector = { B_SECTOR: 'B_SECTOR · 停用归档' }
+const labels = { ...active, ...sector }
 type Group = keyof typeof labels
 type Counts = Record<string, number>
 type Product = {
@@ -30,7 +32,21 @@ const reasons: Record<string, string> = {
   VOLUME_INSUFFICIENT: '成交量不足', MISSED_INTENT: '错过决策时点', FEE_DIFFERENCE: '手续费有差异',
 }
 const controller = new AbortController()
-const history = ref<Day[]>([])
+type Archive = {
+  days: Day[]
+  shared: Record<'CAP30' | 'UNCAPPED', { capital: string; fills: number; positions: Counts }>
+  sector_stop: { at: string; positions: Counts; fills: number }
+}
+const closed = ref<Archive>()
+const archiveError = ref(false)
+const regular = ref<Day[]>([])
+const archived = computed(() => selected.value === 'B_SECTOR')
+const history = computed(() => archived.value ? closed.value?.days ?? [] : regular.value)
+const visible = computed(() => archived.value ? sector : active)
+function choose(id: Group) {
+  if (archived.value !== (id === 'B_SECTOR')) index.value = 0
+  selected.value = id
+}
 const index = ref(0)
 const selected = ref<Group>('A')
 const error = ref(false)
@@ -62,40 +78,64 @@ const blocked = (values: Counts) => Object.entries(values).filter(([key]) => key
 onScopeDispose(() => controller.abort())
 onMounted(async () => {
   try {
+    closed.value = await request.get<unknown, Archive>('/statistics-research/product-matrix/retired', { signal: controller.signal })
+  } catch { if (!controller.signal.aborted) archiveError.value = true }
+})
+onMounted(async () => {
+  try {
     const data = await request.get<unknown, { days: Day[] }>('/statistics-research/product-matrix/paper', { signal: controller.signal })
     if (!data?.days?.length) throw Error()
-    history.value = data.days
+    regular.value = data.days
   } catch { if (!controller.signal.aborted) error.value = true }
 })
 </script>
 
 <template>
   <section class="paper-review" aria-label="火天大有本地模拟复盘">
-    <p v-if="error" role="status">日结快照缺失或核验未通过，暂时无法展示模拟账户数据。</p>
+    <h3>五组模拟复盘</h3>
+    <div class="research-subnav" aria-label="模拟账户分组">
+      <button v-for="(name, id) in active" :key="id" type="button" :aria-pressed="selected === id" @click="choose(id)">{{ name }} · 在用</button>
+      <button v-if="closed" type="button" :aria-pressed="archived" @click="choose('B_SECTOR')">B_SECTOR · 停用归档</button>
+    </div>
+    <p v-if="archiveError" role="status">停用账户归档不可用，请核查复盘原件。</p>
+    <template v-if="closed">
+      <p v-if="archived" class="paper-note">B_SECTOR 停用前最后记录（北京时间 {{ time(closed.sector_stop.at) }}） · {{ positions(closed.sector_stop.positions) }} · 累计成交 {{ closed.sector_stop.fills }} 笔。下表按所选交易日日结展示。</p>
+      <div class="research-table-wrap">
+        <table class="research-table" aria-label="停用共享账户归档">
+          <thead><tr><th>火天 A + 苏冰 V5 · 已停用</th><th>初始本金</th><th>成交</th><th>持仓</th><th>日结</th></tr></thead>
+          <tbody><tr v-for="(book, id) in closed.shared" :key="id">
+            <th scope="row">{{ id }} · {{ id === 'CAP30' ? '30% 限开' : '不限开' }}</th>
+            <td>{{ fmt(book.capital) }}</td><td>{{ book.fills }} 笔</td><td>{{ positions(book.positions) }}</td><td>未日结，不计收益</td>
+          </tr></tbody>
+        </table>
+      </div>
+    </template>
+    <p v-if="error && !archived" role="status">日结快照缺失或核验未通过，暂时无法展示模拟账户数据。</p>
     <p v-else-if="!current || !account" role="status">正在读取本地模拟日结快照…</p>
     <template v-else>
       <div class="paper-toolbar">
-        <h3>火天大有 · 本地模拟日结</h3>
+        <h3>火天大有 · {{ archived ? 'B_SECTOR 历史日结' : 'A、B 本地模拟日结' }}</h3>
         <label>交易日
           <select v-model="index">
             <option v-for="(day, i) in history" :key="day.trading_day" :value="i">{{ day.trading_day }}</option>
           </select>
         </label>
-        <span class="research-status" :data-status="verified ? 'SUCCEEDED' : 'FAILED'">
+        <span v-if="!archived" class="research-status" :data-status="verified ? 'SUCCEEDED' : 'FAILED'">
           {{ verified ? '计入配对样本' : '未计入配对样本' }}
         </span>
-        <span v-if="current.pair">截至所选日 · 当前版本累计有效 {{ current.pair.cumulative }} 日 · 连续 {{ current.pair.consecutive }} 日</span>
+        <span v-if="archived">停用留档 · 不参与现行配对</span>
+        <span v-else-if="current.pair">截至所选日 · 当前版本累计有效 {{ current.pair.cumulative }} 日 · 连续 {{ current.pair.consecutive }} 日</span>
         <span v-else>旧快照 · {{ history.length }} 个日结日</span>
       </div>
       <p class="research-muted">北京时间 {{ time(current.checked_at) }} 核验。仅列已结算的模拟账户，金额单位为元，不含后续夜盘。</p>
       <p v-if="legacy" class="paper-note">旧版滑点已计入成交价，超出该分钟价格范围会导致未成交。此日无法验证新版独立扣费规则。</p>
       <p v-else-if="account.execution_boundary">北京时间 {{ time(account.execution_boundary) }} 起独立扣滑点。所选账户当日旧版成交 {{ account.fills_by_policy?.htdy_range_v1 ?? 0 }} 笔，新版成交 {{ account.fills_by_policy?.htdy_independent_cost_v2 ?? 0 }} 笔。</p>
       <div class="research-table-wrap">
-        <table class="research-table" aria-label="A、B 模拟账户日结">
+        <table class="research-table" :aria-label="archived ? 'B_SECTOR 历史日结' : 'A、B 模拟账户日结'">
           <thead><tr><th>账户 · 选择查看品种</th><th>当日净变动</th><th>日结权益</th><th>保证金</th><th>可用资金</th><th>成交笔数</th><th>手续费</th><th>独立滑点</th></tr></thead>
           <tbody>
-            <tr v-for="(name, id) in labels" :key="id" :class="{ chosen: selected === id }">
-              <td><button type="button" class="research-text-button" :aria-pressed="selected === id" @click="selected = id">{{ name }}</button></td>
+            <tr v-for="(name, id) in visible" :key="id" :class="{ chosen: selected === id }">
+              <td><button type="button" class="research-text-button" :aria-pressed="selected === id" @click="choose(id)">{{ name }}</button></td>
               <td><strong>{{ fmt(current.accounts[id].daily_change) }}</strong></td><td>{{ fmt(current.accounts[id].closing_equity) }}</td>
               <td>{{ fmt(current.accounts[id].margin) }}</td><td>{{ fmt(current.accounts[id].available) }}</td>
               <td>{{ current.accounts[id].fills }}</td><td>{{ fmt(current.accounts[id].commission) }}</td>

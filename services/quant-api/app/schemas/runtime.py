@@ -93,10 +93,20 @@ class RuntimeAfterMarketCurrentRun(BaseModel):
     retry_at: str | None = None
 
 
+class WeeklyAuditPredecessor(BaseModel):
+    status: Literal["passed", "findings", "failed", "skipped_busy"]
+    finished_at: str
+    through: str | None
+    completed: int
+    total: int
+    finding_count: int | None
+
+
 class RuntimeWeeklyAuditHealth(BaseModel):
     """Optional full-history observation; independent of operational service health."""
 
     status: Literal["disabled", "not_run", "missed", "running", "passed", "findings", "failed", "skipped_busy", "stuck", "stale", "invalid", "unknown"]
+    predecessor: WeeklyAuditPredecessor | None = None
     configured_enabled: bool = False
     error_type: str | None = None
     scheduled_for: str | None = None

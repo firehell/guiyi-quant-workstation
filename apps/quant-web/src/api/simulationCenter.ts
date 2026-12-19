@@ -155,6 +155,7 @@ const readbackFailureLabels: Record<string, string> = {
   SUBING_SIMNOW_UNKNOWN_ORDER: '委托结果未知，禁止报单',
   SUBING_SIMNOW_LOGIN_TIMEOUT: '柜台登录超时',
   SIMNOW_SHARED_CONTRACT_CHANGED: '焦煤主力已变更，等待确认',
+  SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION: '共享策略运行期间行情确认迟到',
   NATIVE_QUERY_BACKLOG: '未完成的柜台查询已达上限',
   NATIVE_QUERY_RATE_LIMIT: '柜台每秒查询次数已达上限',
   NATIVE_QUERY_REJECTED: '柜台查询提交被拒',
