@@ -1211,7 +1211,8 @@ def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_
                                   "statement_morning_order", "statement_morning_day", "statement_morning_prefix",
                                   "statement_morning_stop", "statement_morning_frozen", "statement_morning_timeout",
                                   "statement_morning_projection", "statement_morning_tamper",
-                                  "statement_morning_close", "statement_morning_foreign", "statement_morning_fast"])
+                                  "statement_morning_close", "statement_morning_foreign", "statement_morning_fast",
+                                  "statement_morning_replaced"])
 def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault, monkeypatch):
     from types import SimpleNamespace
     from app.subing_model.account import encode_execution
@@ -1351,7 +1352,7 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                     assert Pilot(ledger, target).morning_pending
                     assert continuation(path, identity["code"]) == (None, [])
                     return
-                if fault not in {"statement_morning_ok", "statement_morning_tamper"}:
+                if fault not in {"statement_morning_ok", "statement_morning_tamper", "statement_morning_replaced"}:
                     with pytest.raises(ValueError):
                         morning()
                     assert Pilot(ledger, identity).recovery["hold"] == "incident"
@@ -1371,9 +1372,24 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                     with pytest.raises(PilotError):
                         Pilot(ledger, target)
                     return
-                fresh = factory(4)[1].stable_sample()
-                ledger.publish(*fresh)
-                restored.resume_flat_day(restored.flat_day_proof(new, *fresh))
+                cabinet = factory(4)[1]
+                fresh = cabinet.stable_sample()
+                cabinet.stable_sample = lambda: fresh
+                cabinet.state = SimpleNamespace(day=None)
+                cabinet.stop = stop
+                cabinet.recovery = SimpleNamespace(recovering=False, stop=stop, report=lambda phase: None)
+                cabinet.instrument = lambda: (object(), InstrumentVolume(1, 10))
+                cabinet.gateway.bind_pilot_volume = lambda day, volume: stop.set()
+                new.active = lambda now: True
+                new.require_recovery_before = lambda activation: None
+                if fault == "statement_morning_replaced":
+                    new._verified[bars[0], "jm", "1m"].to_json = lambda: "replaced"
+                    with pytest.raises(PilotError, match="MORNING_HANDOFF_INVALID"):
+                        host.run_session(cabinet, ledger, pilot, new, None, Decimal("100000"))
+                    assert continuation(path, identity["code"]) == (None, [])
+                    return
+                host.run_session(cabinet, ledger, pilot, new, None, Decimal("100000"))
+                assert stop.is_set()
                 replay = Pilot(ledger, target)
                 assert not replay.query_recheck and replay.latest is None
                 assert continuation(path, identity["code"]) == ("100000", [])
