@@ -52,26 +52,36 @@ class PilotError(ValueError):
 
 
 MORNING_POLICY = "simnow_jm_night_to_day_v1"
+AUTO_MORNING = "simnow_jm_market_interruption_v1"
 
 
-def morning_open(day, sessions, first_open, expected_open):
-    """JM has one night window before the first daytime session."""
-    night, start = sessions[:2]
+def morning_deadline(evidence):
+    return datetime.fromisoformat(evidence["sessions"][evidence.get("day_index", 1)][0]) + timedelta(minutes=8)
+
+
+def morning_open(day, sessions, first_open, expected_open, *, day_index=1):
+    """Authoritative JM sessions can omit the night before a holiday reopening."""
+    if day_index not in (0, 1) or len(sessions) <= day_index:
+        raise PilotError("SIMNOW_MORNING_SESSION_INVALID")
+    night, start = sessions[0], sessions[day_index]
     opened = datetime.fromisoformat(start[0])
     local = opened.astimezone(ZoneInfo("Asia/Shanghai"))
     if (night[0] != first_open or first_open != expected_open
             or local.date().isoformat() != str(day) or local.time().isoformat() != "09:00:00"
-            or not datetime.fromisoformat(night[0]) < datetime.fromisoformat(night[1])
-            < opened - timedelta(minutes=15) < opened + timedelta(minutes=8) <= datetime.fromisoformat(start[1])):
+            or opened + timedelta(minutes=8) > datetime.fromisoformat(start[1])
+            or day_index and not datetime.fromisoformat(night[0]) < datetime.fromisoformat(night[1])
+            < opened - timedelta(minutes=15)):
         raise PilotError("SIMNOW_MORNING_SESSION_INVALID")
     return opened
 
 
 def verify_morning(proof, newer, expected_open, preflight):
     evidence = proof["morning"]
-    opened = morning_open(proof["next_day"], evidence["sessions"], proof["first_open"], expected_open)
+    index = evidence["day_index"] if evidence["policy"] == AUTO_MORNING else 1
+    opened = morning_open(proof["next_day"], evidence["sessions"], proof["first_open"], expected_open,
+                          day_index=index)
     when = datetime.fromisoformat(proof["at"])
-    if (evidence["policy"] != MORNING_POLICY or len(newer) != (2 if preflight else 4)
+    if (evidence["policy"] not in {MORNING_POLICY, AUTO_MORNING} or len(newer) != (2 if preflight else 4)
             or not opened - timedelta(minutes=15) <= datetime.fromisoformat(newer[0]["started_at"])
             < datetime.fromisoformat(newer[1]["observed_at"]) < opened
             or evidence["preopen"] != [item["observed_at"] for item in newer[:2]]):
@@ -455,7 +465,7 @@ class Pilot:
             if (target != self.identity or evidence["metadata_hash"] != proof["metadata_hash"]
                     or datetime.fromisoformat(first["started_at"]) <= self.resume_after
                     or datetime.fromisoformat(second["observed_at"]) >=
-                    datetime.fromisoformat(evidence["sessions"][1][0]) + timedelta(minutes=8)):
+                    morning_deadline(evidence)):
                 raise PilotError("SIMNOW_MORNING_HANDOFF_INVALID")
         if (close["trading_day"] != previous or day <= previous
                 or self.statement_day and day != self.statement_day
@@ -487,6 +497,8 @@ class Pilot:
 
     def _apply_flat_day(self, proof):
         equity = self._verify_flat_day(proof)
+        if self.morning_pending and self.morning_pending["policy"] == AUTO_MORNING:
+            self.market_pause = None
         self.query_recheck = False
         self.statement_day = self.morning_pending = None
         self.identity = proof["identity"]
@@ -604,20 +616,56 @@ class Pilot:
             return
         self._commit_close(proof, old, target, acknowledgement, statement=True)
 
+    def auto_morning_eligible(self, held=None):
+        """Only a service-recorded technical interruption of this flat, inactive day."""
+        held = self.recovery if held is None else held
+        failure = held.get("failure") or {}
+        if (held.get("morning_policy") != AUTO_MORNING or not held.get("hold")
+                or held.get("phase") != "MANUAL_REQUIRED" or failure.get("reason") not in MARKET_DELAYS
+                or failure.get("recovered_at") or failure.get("generation") != held.get("generation")
+                or not self.baseline or not self.latest or not self.day_equity
+                or self.query_recheck or self.morning_pending
+                or self.halt or self.claim or self.deferred or self.position_side or self.position_quantity
+                or self.position_owner or self.opening_order or self.htdy_side or self.htdy_exit_signal
+                or self.audit_through or (self.htdy_target and not self.htdy_signal)
+                or self.model and (self.model.pending or self.model.loss_pause_day)
+                or self.carried_risk.get("loss_pause_day") and not self.model):
+            return False
+        day = max(self.day_equity)
+        # Signal attribution outlives the corresponding order. Never carry an
+        # actionable signal, but an earlier day's attribution is not an obligation.
+        start = datetime.fromisoformat(self.latest["schedule"]["first_open"])
+        if (self.pending_signal and datetime.fromisoformat(self.pending_signal["processed_at"]) >= start
+                or self.htdy_signal and datetime.fromisoformat(self.htdy_signal["observed_at"]) >= start
+                and self.htdy_attempt_bar != self.htdy_signal["bar_end"]):
+            return False
+        # Native fill IDs include the trading day. An earlier, already reconciled
+        # flat day must not disable this policy for the lifetime of the account.
+        return (day not in self.halted_days and self.finished_day != day
+                and failure.get("trading_day") == day.replace("-", "")
+                and self.latest["technical"]["trading_day"] == day
+                and (not self.market_pause or self.market_pause["day"] == day
+                     and self.market_pause["reason"] in MARKET_DELAYS)
+                and all(re.fullmatch(r"\d{4}-\d{2}-\d{2}:.+", key)
+                        and key[:10] in self.day_equity and key[:10] < day for key in self.known_fills))
+
     def _validate_close(self, proof, *, interrupted=False, statement=False, preflight=False):
         held = self.recovery
         target, checkpoint = proof["identity"], proof["checkpoint"]
         failure = held.get("failure") or {}
+        automatic = statement and proof.get("morning", {}).get("policy") == AUTO_MORNING
+        if automatic and (not self.auto_morning_eligible() or target != self.identity):
+            raise PilotError("SIMNOW_MORNING_INELIGIBLE")
         if (not self.baseline or not proof["hold"] or held.get("hold") != proof["hold"]
                 or held["phase"] != "MANUAL_REQUIRED"
-                or failure.get("reason") != ("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION" if interrupted
+                or not automatic and failure.get("reason") != ("SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION" if interrupted
                                              else "SUBING_SIMNOW_NATIVE_QUERY_TIMEOUT")
                 or (not interrupted and failure.get("section") != "account") or failure.get("recovered_at")
                 or proof["previous_code"] != self.identity["code"]
                 or not re.fullmatch(r"[0-9a-f]{64}", target["code"])
                 or dict(self.identity, code=target["code"]) != target
                 or target.get("execution_profile") != EXECUTION_PROFILE
-                or self.halt or self.deferred or self.claim or self.known_fills
+                or self.halt or self.deferred or self.claim or (self.known_fills and not automatic)
                 or self.opening_order or self.position_side or self.position_quantity
                 or self.position_owner or self.htdy_side or self.htdy_exit_signal
                 or (self.model and self.model.pending) or not self.latest
@@ -626,6 +674,8 @@ class Pilot:
                 or any(checkpoint[k] is not None for k in ("side", "owner", "opening_order"))):
             raise PilotError("SIMNOW_QUERY_CLOSE_UNPROVEN")
         end = datetime.fromisoformat(self.latest["sessions"][-1][1])
+        # The final endpoint can only be confirmed after the close.
+        hold_limit = end + timedelta(minutes=5) if automatic else end
         day = max(self.day_equity)
         technical = self.latest["technical"]
         rows = self.ledger.db.execute(
@@ -643,9 +693,10 @@ class Pilot:
                     or datetime.fromisoformat(proof["session_end"]) != end
                     or not re.fullmatch(r"[0-9a-f]{64}", proof["metadata_hash"])
                     or not datetime.fromisoformat(technical["at"]) <= datetime.fromisoformat(failure["failed_at"])
-                    <= datetime.fromisoformat(held["changed_at"]) <= end
+                    <= datetime.fromisoformat(held["changed_at"]) <= hold_limit
                     or failure["generation"] != held["generation"]
-                    or self.pending_signal or self.htdy_target or self.htdy_signal or self.audit_through
+                    or (not automatic and (self.pending_signal or self.htdy_target or self.htdy_signal))
+                    or self.audit_through
                     or old["run_id"] != target["run_id"] or old["contract"] != target["contract"]
                     or old["quantity"] or any(old[k] is not None for k in ("side", "owner", "opening_order"))
                     or datetime.fromisoformat(old["observed_at"]) > datetime.fromisoformat(held["changed_at"])
@@ -710,8 +761,8 @@ class Pilot:
                         or D(funds["previous_balance"]) != balance
                         or D(funds["deposits"]) or D(funds["withdrawals"])):
                     raise PilotError("SIMNOW_ROLL_FUNDS_CONFLICT")
-        if (not datetime.fromisoformat(held["changed_at"]) <= end
-                <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(first["observed_at"])
+        if (datetime.fromisoformat(held["changed_at"]) > hold_limit
+                or not end <= datetime.fromisoformat(first["started_at"]) <= datetime.fromisoformat(first["observed_at"])
                 < datetime.fromisoformat(second["started_at"]) <= datetime.fromisoformat(second["observed_at"])
                 <= datetime.fromisoformat(proof["at"])
                 or first["generation"] <= held["generation"]

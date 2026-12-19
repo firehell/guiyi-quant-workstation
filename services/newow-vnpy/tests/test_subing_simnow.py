@@ -1212,7 +1212,10 @@ def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_
                                   "statement_morning_stop", "statement_morning_frozen", "statement_morning_timeout",
                                   "statement_morning_projection", "statement_morning_tamper",
                                   "statement_morning_close", "statement_morning_foreign", "statement_morning_fast",
-                                  "statement_morning_replaced"])
+                                  "statement_morning_replaced", "statement_morning_auto",
+                                  "statement_morning_auto_no_night", "statement_morning_auto_risk",
+                                  "statement_morning_auto_pending", "statement_morning_auto_fills",
+                                  "statement_morning_auto_old_fills", "statement_morning_auto_manual"])
 def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault, monkeypatch):
     from types import SimpleNamespace
     from app.subing_model.account import encode_execution
@@ -1227,7 +1230,8 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
     key = "a" * 64
     identity = dict(version=VERSION, run_id="shared", account_key=key, day=str(day), balance="100000",
                     contract=last.bar.physical_contract, code="b" * 64, execution_profile=EXECUTION_PROFILE)
-    target = dict(identity, code="c" * 64)
+    auto = fault.startswith("statement_morning_auto")
+    target = identity if auto else dict(identity, code="c" * 64)
     windows = [[schedule[str(day)]["first_open"], end.isoformat()]]
     market = SimpleNamespace(day=day, contract=identity["contract"], context=dict(
         sessions=windows, day_end=end.isoformat(), metadata_hash="e" * 64))
@@ -1239,7 +1243,10 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
         return row
     if fault.startswith("statement_morning"):
         schedule[str(day)]["next_open"] = (end + timedelta(hours=1)).isoformat()
-    path = tmp_path.resolve() / "interrupted.db"
+    if fault == "statement_morning_auto_no_night":
+        schedule[str(day)]["next_open"] = datetime.combine(
+            day + timedelta(days=1), datetime.min.time(), UTC).replace(hour=1).isoformat()
+    path = tmp_path.resolve() / ("jm-shared-simnow.sqlite3" if auto else "interrupted.db")
     with Ledger(path, account_key=key) as ledger:
         pilot = Pilot(ledger, identity)
         baseline = snapshot(-300, 1)
@@ -1260,15 +1267,59 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
         ledger.publish(old)
         pilot.checkpoint(old)
         locked = (at+timedelta(seconds=20)).isoformat()
-        pilot.record("connection", dict(hold="incident", generation=1, phase="MANUAL_REQUIRED", changed_at=locked,
-            failure=dict(reason="other" if fault == "wrong_reason" else "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION",
-                         failed_at=locked, generation=1, trading_day=day.strftime("%Y%m%d"))))
+        reason = "other" if fault == "wrong_reason" else "SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION"
+        flags = {}
+        if auto:
+            from subing_simnow import AUTO_MORNING
+            reason = "SUBING_SIMNOW_COMPLETED_GAP"
+            pilot.pause_market(reason, day, at + timedelta(seconds=20))
+            locked = (end + timedelta(seconds=8)).isoformat()
+            flags["morning_policy"] = AUTO_MORNING
+        state = dict(hold="incident", generation=1, phase="MANUAL_REQUIRED", changed_at=locked,
+                     **flags, failure=dict(reason=reason, failed_at=locked, generation=1,
+                                           trading_day=day.strftime("%Y%m%d")))
+        if fault == "statement_morning_auto":
+            from threading import Event
+            import json
+            import simnow_recovery
+            import simnow_continuous as supervisor
+            import subing_simnow_host as runtime
+            class CloseClock(datetime):
+                @classmethod
+                def now(cls, tz=None):
+                    return datetime.fromisoformat(locked)
+            monkeypatch.setattr(simnow_recovery, "datetime", CloseClock)
+            monkeypatch.setattr(simnow_recovery, "uuid4", lambda: SimpleNamespace(hex="incident"))
+            recovery = simnow_recovery.Recovery(pilot, market, SimpleNamespace(status=lambda *a: None),
+                                                Event(), None, False)
+            recovery.auto_morning = True
+            recovery.ready(at)
+            def fail(cabinet):
+                cabinet.state.login(1, day.strftime("%Y%m%d"))
+                raise PilotError(reason)
+            def session_factory(generation):
+                return SimpleNamespace(close=lambda: None), SimpleNamespace(
+                    state=runtime.Readback(), failed=False, native_code=None)
+            with pytest.raises(PilotError, match=reason):
+                recovery.run(session_factory, fail)
+            assert pilot.recovery["morning_policy"] == AUTO_MORNING
+            monkeypatch.setattr(runtime, "execution_code", lambda: identity["code"])
+            monkeypatch.setattr(supervisor, "following_day", lambda previous, first: day + timedelta(days=1))
+            supervisor.save_once(path.parent / "morning-policy.json", json.dumps(dict(
+                schema=AUTO_MORNING, account_key=key, run_id="shared", code=identity["code"],
+                after=1, pending_sha256="d"*64)))
+            plan, due = supervisor.scheduled_request(path.parent, end + timedelta(seconds=30))
+            assert plan["policy"] == AUTO_MORNING
+            assert supervisor.scheduled_request(path.parent, due, claim=True) == (plan, due)
+            assert supervisor.scheduled_request(path.parent, due, claim=True) is None
+        else:
+            pilot.record("connection", state)
         if fault.startswith("statement_"):
             from simnow_statement import _BALANCES, _ZERO
             from guiyi_quant.subing_decision import _digest
             seq = ledger.db.execute("SELECT max(sequence) FROM events").fetchone()[0]
             assert continuation(path, identity["code"]) == (None, [])
-            assert continuation(path, None, incident=seq)[1][-1] == "incident"
+            assert continuation(path, None, incident=seq, automatic=auto)[1][-1] == "incident"
             with pytest.raises(ValueError, match="INCIDENT_MISMATCH"):
                 continuation(path, None, incident=seq - 1)
             tomorrow = day + timedelta(days=1)
@@ -1303,6 +1354,24 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                 new.context["sessions"] = [
                     [new.context["first_open"], (end + timedelta(hours=3)).isoformat()],
                     [opened.isoformat(), (opened + timedelta(hours=1)).isoformat()]]
+                if fault == "statement_morning_auto_no_night":
+                    new.context["first_open"] = opened.isoformat()
+                    new.context["sessions"] = new.context["sessions"][1:]
+                    new.minutes = [opened + timedelta(minutes=1)]
+                if fault == "statement_morning_auto_risk":
+                    pilot.halted_days.add(str(day))
+                if fault == "statement_morning_auto_pending":
+                    pilot.claim = {"native_id": "unknown"}
+                if fault == "statement_morning_auto_manual":
+                    pilot.recovery.pop("morning_policy")
+                if fault == "statement_morning_auto_fills":
+                    pilot.known_fills.add(f"{day}:DCE:1")
+                if fault == "statement_morning_auto_old_fills":
+                    assert pilot.auto_morning_eligible()
+                    pilot.day_equity[str(day - timedelta(days=1))] = Decimal("100000")
+                    pilot.known_fills.add(f"{day - timedelta(days=1)}:DCE:1")
+                    assert pilot.auto_morning_eligible()
+                    pilot = Pilot(ledger, identity)
                 if fault == "statement_morning_day":
                     new.context["first_open"] = opened.isoformat()
                 new.verify_session = lambda: None
@@ -1345,18 +1414,22 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                         raise PilotError("projection")
                 def morning():
                     host.close_interruption(pilot, target, new, "incident", SimpleNamespace(flush=flush),
-                                            factory, stop, cross_day=True, morning=True)
+                                            factory, stop, cross_day=True, morning=True, automatic=auto)
                 if fault == "statement_morning_close":
                     with pytest.raises(PilotError, match="close"):
                         morning()
                     assert Pilot(ledger, target).morning_pending
                     assert continuation(path, identity["code"]) == (None, [])
                     return
-                if fault not in {"statement_morning_ok", "statement_morning_tamper", "statement_morning_replaced"}:
+                if fault not in {"statement_morning_ok", "statement_morning_tamper", "statement_morning_replaced",
+                                 "statement_morning_auto", "statement_morning_auto_no_night",
+                                 "statement_morning_auto_old_fills"}:
                     with pytest.raises(ValueError):
                         morning()
                     assert Pilot(ledger, identity).recovery["hold"] == "incident"
                     assert "WAITING_SESSION" not in phases
+                    if auto:
+                        assert not generations
                     return
                 morning()
                 assert generations == [2, 3] and phases == ["MANUAL_REQUIRED"] * 2
@@ -1392,7 +1465,10 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                 assert stop.is_set()
                 replay = Pilot(ledger, target)
                 assert not replay.query_recheck and replay.latest is None
-                assert continuation(path, identity["code"]) == ("100000", [])
+                assert not replay.market_pause
+                if auto:
+                    assert Pilot(ledger, dict(target, contract="JM2999")).rolling
+                assert continuation(path, "d" * 64) == ("100000", [])
                 assert replay.activation_after == datetime.fromisoformat(fresh[-1]["observed_at"])
                 return
             pair = [snapshot(i) for i in (5, 9)]

@@ -6,7 +6,7 @@ from time import monotonic
 from uuid import uuid4
 
 from app.simulation_center.readback import ReadbackError
-from subing_simnow import MARKET_DELAYS, PilotError
+from subing_simnow import AUTO_MORNING, MARKET_DELAYS, PilotError
 
 QUERY_DELAYS = (3, 10)
 CONNECTION_DELAYS = (15, 60, 180)
@@ -50,6 +50,7 @@ class Recovery:
         self.queries = previous.get("queries", 0)
         self.failure = previous.get("failure")
         self.next_poll = 0
+        self.auto_morning = False
         self.manual_claim_check = None
         self.after = None
         if pilot.activation_after and not pilot.resume_flat_from and not pilot.needs_flat_day(market):
@@ -71,6 +72,10 @@ class Recovery:
                      queries=self.queries, failure=self.failure, hold=hold,
                      changed_at=datetime.now(UTC).isoformat(),
                      resume_after=self.pilot.resume_after.isoformat() if self.pilot.resume_after else None)
+        if (self.auto_morning and hold and self.failure and self.failure.get("reason") in MARKET_DELAYS
+                and not self.watch_only and not self.pilot.rolling
+                and self.pilot.auto_morning_eligible(dict(state, morning_policy=AUTO_MORNING))):
+            state["morning_policy"] = AUTO_MORNING
         self.pilot.record("connection", state)
         diagnostic(phase, generation=self.generation, connections=self.connections,
                    queries=self.queries, retry_at=retry_at, failure=self.failure, hold=hold)
