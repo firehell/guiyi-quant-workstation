@@ -51,6 +51,9 @@ def product_matrix_result(request: Request, run_id: str = ""):
 
     root = PROJECT_ROOT / "output" if getattr(request.app.state, "develop_readonly", False) else artifact_root()
     try:
+        if run_id == "sprint9":
+            from app.research_center.sprint_nine import results
+            return results(root)
         if run_id in ("sprint8", "retired"):
             from app.research_center.sprint_eight import results, retired
             return results(root) if run_id == "sprint8" else retired(root)
