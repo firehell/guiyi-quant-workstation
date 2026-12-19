@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, time, timedelta
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ import stat
 from typing import Any
 
 from app.db.readonly import readonly_transaction
+from app.market_data.after_market_history import publish_history
+from app.market_data.after_market_limits import MAX_HISTORY_BYTES, MAX_STATUS_BYTES
+from app.runtime_identity import file_snapshot, safe_directory
 from app.market_data.weekly_worker_policy import safe_error_type
 from app.market_data.after_market import _atomic_write_status, _local_timestamp, _public_timestamp
 from app.market_data.domain import DatasetKey
@@ -133,10 +137,13 @@ def run_scheduled_weekly_audit(
     with _status_writer_guard(status_path) as owned:
         if not owned:
             return _schedule_noop("skipped_busy", scheduled_for)
-        if _has_scheduled_attempt(
-            status_path, identity=identity, products=products, scheduled_for=scheduled_for,
-        ):
-            return _schedule_noop("already_attempted", scheduled_for)
+        try:
+            if _has_scheduled_attempt(
+                status_path, identity=identity, products=products, scheduled_for=scheduled_for,
+            ) or _retained_attempt(status_path, identity, products, started) is not None:
+                return _schedule_noop("already_attempted", scheduled_for)
+        except (OSError, ValueError, TypeError, KeyError):
+            raise RuntimeError("WEEKLY_AUDIT_FAILED") from None
         payload = _new_payload(
             products=products, identity=identity, started=started,
             trigger="scheduled", scheduled_for=scheduled_for,
@@ -281,16 +288,30 @@ def weekly_audit_health(
              "through": None, "scope": "operational_full_history"}
     if not configured_enabled:
         return {**empty, "status": "disabled"}
-    if path is None or not path.exists():
+    if path is None:
         return empty
     try:
+        if not os.path.lexists(path):
+            if _retained_attempt(path, identity, products, local_now) is not None:
+                # The attempt belongs to an earlier release. Do not project its
+                # findings or success as a natural run of the current service.
+                return {**empty, "status": "not_run", "error_type": "WEEKLY_AUDIT_PREDECESSOR_ATTEMPT"}
+            return empty
         if path.is_symlink():
             raise ValueError
         with path.open("rb") as source:
             content = source.read(16 * 1024 * 1024 + 1)
         if len(content) > 16 * 1024 * 1024:
             raise ValueError
-        raw = json.loads(content)
+        return _project_status(json.loads(content), identity, products, local_now, empty)
+    except (OSError, ValueError, TypeError, KeyError):
+        return {**empty, "status": "invalid"}
+
+
+def _project_status(raw, identity, products, now, empty):
+    local_now = _local_timestamp(now)
+    scheduled_for = _current_week_schedule(local_now)
+    try:
         if (not isinstance(raw, Mapping) or not _identity_valid(identity)
                 or type(raw.get("schema_version")) is not int or raw["schema_version"] not in {1, 2}
                 or raw.get("command") != "data.weekly-audit" or raw.get("readonly") is not True
@@ -371,3 +392,74 @@ def weekly_audit_health(
                 "total": total, "current_symbol": raw.get("current_symbol"), "through": through, **diagnostics}
     except (OSError, ValueError, TypeError, KeyError):
         return {**empty, "status": "invalid"}
+
+
+_HISTORY = "weekly-audit-history.json"
+
+
+def _terminal_attempt(content, identity, products, now):
+    raw = json.loads(content)
+    if not isinstance(raw, dict):
+        raise ValueError
+    projected = _project_status(raw, identity, products, now, {"status": "missed"})
+    if projected["status"] in {"missed", "stale"}:
+        return None
+    if projected["status"] not in {"passed", "findings", "failed", "skipped_busy"}:
+        raise ValueError
+    slot = _current_week_schedule(now)
+    if (datetime.fromisoformat(projected["started_at"]) < slot
+            or raw.get("trigger") == "scheduled" and raw["scheduled_for"] != slot.isoformat()):
+        raise ValueError
+    return content
+
+
+def _retained_attempt(path, identity, products, now):
+    history = path.with_name(_HISTORY)
+    if now < _current_week_schedule(now) or not os.path.lexists(history):
+        return None
+    value = json.loads(file_snapshot(history, limit=MAX_HISTORY_BYTES)[0])
+    target = {k: identity[k] for k in ("runtime_root", "runtime_commit")}
+    if (not isinstance(value, dict) or value.get("target") != target
+            or not isinstance(value.get("original"), str)):
+        raise ValueError
+    content = value["original"].encode()
+    if len(content) > MAX_STATUS_BYTES or sha256(content).hexdigest() != value.get("sha256"):
+        raise ValueError
+    raw = json.loads(content)
+    if not isinstance(raw, dict) or not _identity_valid(raw) or raw["runtime_root"] == target["runtime_root"]:
+        raise ValueError
+    return _terminal_attempt(content, raw, products, now)
+
+
+def preserve_weekly_attempt(previous, candidate, products, now, *, check_only):
+    """Under the deployment and maintenance guards, carry only the consumed Saturday slot."""
+    now = _local_timestamp(now)
+    if now < _current_week_schedule(now):
+        return
+    source = Path(previous.root) / ".run/weekly-audit-status.json"
+    target = Path(candidate.root) / ".run/weekly-audit-status.json"
+    owner = {"runtime_root": previous.root, "runtime_commit": previous.commit}
+    successor = {"runtime_root": candidate.root, "runtime_commit": candidate.commit}
+    if (not _identity_valid(owner) or not _identity_valid(successor) or source == target
+            or target.parent.resolve() != target.parent or os.path.lexists(target)):
+        raise ValueError
+    if os.path.lexists(target.parent):
+        with safe_directory(target.parent):
+            pass
+    with safe_directory(source.parent):
+        if os.path.lexists(source):
+            raw = file_snapshot(source, limit=MAX_STATUS_BYTES)[0]
+            content = _terminal_attempt(raw, owner, products, now)
+        else:
+            content = _retained_attempt(source, owner, products, now)
+    history = target.with_name(_HISTORY)
+    if os.path.lexists(history):
+        if content is None or _retained_attempt(target, successor, products, now) != content:
+            raise ValueError
+        return
+    if check_only or content is None:
+        return
+    publish_history(history, {"original": content.decode(), "sha256": sha256(content).hexdigest(),
+                              "target": successor}, compact=True)
+    if _retained_attempt(target, successor, products, now) != content:
+        raise ValueError

@@ -1,3 +1,3 @@
 """Workstation statistics and research contracts."""
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"

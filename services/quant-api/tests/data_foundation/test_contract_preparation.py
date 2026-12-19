@@ -526,3 +526,30 @@ def test_source_retry_lease_busy_cannot_admit_sibling(tmp_path):
     assert units["5m"]["status"] == "WAITING_DEPENDENCY"
     service.tick(NOW + timedelta(hours=1, minutes=1))
     assert calls == ["1m", "1m", "1m", "5m"]
+
+
+def test_retained_daily_quality_binds_everything_except_review_clock(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from app.market_data import contract_preparation_retention as retention
+
+    now = datetime.now(UTC)
+    identity = {"contract": "EG2702", "trading_day": "2026-12-21"}
+    key = retention._digest({"contract": "EG2702"})
+    unit = {"status": "READBACK_REQUIRED", "reason": "PRICE_UNAVAILABLE",
+            "attempts": 1, "reserved_bars": 202, "history": [{"reserved_requests": 11}]}
+    digest = retention.reservation_digest(identity, "1d", unit)
+    monkeypatch.setattr(retention, "EG2702_DAILY", digest)
+    monkeypatch.setattr(retention, "EG2702_REVIEWED_AT", now - timedelta(hours=1))
+    monkeypatch.setattr(retention, "RETAINED_RESERVATIONS", frozenset({digest}))
+    state = {"binding_id": retention.RETAINED_BINDING_ID,
+             "requests": {key: {"identity": identity, "units": {"1d": unit}}}}
+    for minutes in (30, 15):
+        unit["checked_at"] = (now - timedelta(minutes=minutes)).isoformat()
+        assert retention.retained_reservations(state) == {(key, "1d")}
+    for change in ({"history": []}, {"reserved_bars": 0}, {"reason": "other"},
+                   {"checked_at": now.replace(tzinfo=None).isoformat()},
+                   {"checked_at": (now - timedelta(days=1)).isoformat()},
+                   {"checked_at": (now + timedelta(days=1)).isoformat()}):
+        state["requests"][key]["units"]["1d"] = unit | change
+        with pytest.raises(ValueError):
+            retention.retained_reservations(state)

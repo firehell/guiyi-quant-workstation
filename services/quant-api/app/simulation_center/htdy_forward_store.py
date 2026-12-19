@@ -6,9 +6,10 @@ import re
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
-from decimal import Decimal as D
+from decimal import Decimal as D, localcontext
 
 from guiyi_quant.htdy_paper import CAPITAL, frequencies, product, require
+from guiyi_quant.htdy_paper.execution import LEGACY
 from guiyi_quant.htdy_paper.journal import canonical
 from guiyi_quant.htdy_paper.local import LocalPaper
 from guiyi_quant.htdy_paper.session import Account
@@ -93,11 +94,23 @@ def summary(state, entries):
         value = D(item["equity"][1])
         peak = max(peak, value)
         dd = max(dd, (peak - value) / peak)
+    # Legacy fills already include their slippage in the trade price.
+    with localcontext() as ctx:
+        ctx.prec = 38
+        fees = sum((D(x["fee"][1]) for x in fills), D(0))
+        commission = sum((D(x.get("commission", x["fee"])[1]) for x in fills), D(0))
+        execution_cost = sum(
+            (D(x["execution_cost"][1]) for x in fills if x.get("execution_policy", LEGACY) != LEGACY), D(0)
+        )
+        require(fees == commission + execution_cost, "FORWARD_COST_MISMATCH")
     return dict(
         last_command_at=stamp(state.last_event) if state.last_event else None,
         daily_drawdown=str(dd),
         daily_equity={x["day"][1]: x["equity"][1] for x in daily},
-        fees=str(sum((D(x["fee"][1]) for x in fills), D(0))),
+        execution_policy=state.execution_policy,
+        commission=str(commission),
+        execution_cost=str(execution_cost),
+        fees=str(fees),
         rejected=sum(
             e["operation"] == "plan" and e["effect"][1]["role"] == "REJECT"
             for _, e in entries

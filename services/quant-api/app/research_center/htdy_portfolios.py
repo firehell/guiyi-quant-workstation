@@ -22,16 +22,21 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 
 from app.backtest_center.codec import digest
+from app.backtest_center.execution_ticks import execution_tick
 from app.backtest_center.native_products import GUIDED_PRODUCTS
 from app.backtest_center.rollover_trial import settlement_attribution
 from app.core.env import PROJECT_ROOT
 from app.research_result_files import MAX_BYTES, read_result_file, safe_result_root
 from guiyi_quant.htdy_paper import VERSION as PAPER_VERSION
+from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY, slippage_cost
 from guiyi_quant.htdy_paper.journal import inspect as inspect_journal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PRODUCTS = ("al", "oi", "pk", "ta", "ur", "zn")
 VERSION = "htdy_shared_research_report_v1"
+COST_REPORT = "htdy_shared_research_report_v2"
+LEGACY_NATIVE_POLICY = "shared_htdy_prefix_research_v2"
+NATIVE_POLICY = "shared_htdy_prefix_research_v3"
 OUTPUT = PROJECT_ROOT / "output"
 ARCHIVE = "htdy-six-periods-20261216/portfolio20"
 STAGE = "htdy-stage2-20261216"
@@ -143,7 +148,7 @@ def ratio_drop(peak, value):
     return (peak - value) / peak
 
 
-def verify_trades(result, config):
+def verify_trades(result, config, *, independent=False):
     fills = {}
     flow = defaultdict(list)
     inventory = {}
@@ -185,6 +190,18 @@ def verify_trades(result, config):
         fills[identity] = item
         fee = money(item["fee"])
         require(fee >= 0)
+        if independent:
+            tick = execution_tick(p, date.fromisoformat(item["trading_day"]))
+            expected = slippage_cost(config["slip"], tick, GUIDED_PRODUCTS[p].multiplier, qty)
+            commission = money(item["commission"])
+            require(
+                money(item["price"]) == money(item["reference_open"]) > 0
+                and money(item["price"]) % tick == 0
+                and money(item["execution_cost"]) == expected
+                and commission >= 0 and fee == commission + expected
+            )
+        else:
+            require("execution_cost" not in item)
         costs += fee
 
     unused = dict(fills)
@@ -233,6 +250,9 @@ def verify_trades(result, config):
             and (close - price) * size * GUIDED_PRODUCTS[p].multiplier - fee == pnl
         )
         net += pnl
+        execution_cost = sum(
+            (money(f["execution_cost"]) for f in (entry, end) if f is not None), D(0)
+        ) if independent else D(0)
         trades.append(
             dict(
                 contract=contract,
@@ -246,6 +266,8 @@ def verify_trades(result, config):
                 entry_price=price,
                 exit_price=close,
                 fees=fee,
+                commission=fee - execution_cost,
+                execution_cost=execution_cost,
                 net=pnl,
                 role=end["role"] if end else "MARK",
                 entry_id=entry["native_trade_id"],
@@ -253,9 +275,12 @@ def verify_trades(result, config):
             )
         )
     require(not unused and costs == sum(t["fees"] for t in trades))
+    execution_total = sum((t["execution_cost"] for t in trades), D(0))
     return (
         dict(
             fees=costs,
+            commission=costs - execution_total,
+            execution_cost=execution_total,
             net=net,
             closed=closed,
             win_rate=D(wins) / closed if closed else None,
@@ -454,14 +479,11 @@ def project(output, label, uid, origin):
     data = json.loads(unpack(raw))
     s, r = data["snapshot"], data["result"]
     require(digest(s) == data["run_id"] == uid and digest(r) == data["sha"])
-    require(
-        s["policy"]
-        == (
-            "shared_htdy_multiperiod_v1"
-            if origin == ARCHIVE
-            else "shared_htdy_prefix_research_v2"
-        )
-    )
+    if origin == ARCHIVE:
+        require(s["policy"] == "shared_htdy_multiperiod_v1")
+    else:
+        require(s["policy"] in (LEGACY_NATIVE_POLICY, NATIVE_POLICY))
+    independent = s["policy"] == NATIVE_POLICY
     require(
         sha256(stream).hexdigest() == r["minute_sha"]
         and label == s["group"] + str(s["slip"])
@@ -476,14 +498,15 @@ def project(output, label, uid, origin):
     with localcontext() as ctx:
         ctx.prec = 38
         capital = D(config["capital"])
-        trade, flow, inventory = verify_trades(r, config)
+        trade, flow, inventory = verify_trades(r, config, independent=independent)
         risk, peaks = minutes(stream, r, capital, flow)
         performance = settlements(r, capital, peaks, inventory)
         require(trade["net"] == sum(performance["contribution"].values()))
         for p, net in performance["contribution"].items():
             require(net == sum(t["net"] for t in trade["trades"] if t["product"] == p))
     return dict(
-        version=VERSION,
+        version=COST_REPORT if independent else VERSION,
+        execution_policy=INDEPENDENT if independent else LEGACY,
         origin=origin,
         label=label,
         run_id=uid,
@@ -503,7 +526,8 @@ def project(output, label, uid, origin):
 
 def publish(output, label, uid, origin, expected=None):
     report = project(output, label, uid, origin)
-    require(expected is None or expected == report["config"])
+    if expected is not None:
+        require(expected == report["config"] and report["execution_policy"] == INDEPENDENT)
     data = json.dumps(
         report, ensure_ascii=False, default=str, allow_nan=False, separators=(",", ":")
     ).encode()
@@ -530,7 +554,7 @@ def read_verified(output, path):
         v, ensure_ascii=False, allow_nan=False, separators=(",", ":")
     ).encode()
     require(sha256(data).hexdigest() == envelope["sha"])
-    require(v["version"] == VERSION and v["run_id"] == uid)
+    require(v["version"] in (VERSION, COST_REPORT) and v["run_id"] == uid)
     source, stream = source_bytes(output, v["label"], uid, v["origin"])
     require(
         v["sha"] == sha256(source).hexdigest()
@@ -538,6 +562,20 @@ def read_verified(output, path):
     )
     if v["origin"] == ARCHIVE:
         require(BASELINES[v["label"]] == (uid, v["sha"]))
+    else:
+        data = json.loads(unpack(source))
+        snapshot = data["snapshot"]
+        policy = NATIVE_POLICY if v["version"] == COST_REPORT else LEGACY_NATIVE_POLICY
+        require(snapshot["policy"] == policy and digest(snapshot) == data["run_id"] == uid)
+    if v["version"] == COST_REPORT:
+        require(v["origin"] == NATIVE and v["execution_policy"] == INDEPENDENT)
+        require(money(v["fees"]) == money(v["commission"]) + money(v["execution_cost"]))
+    else:
+        require(v.get("execution_policy", LEGACY) == LEGACY)
+        # Old reports are immutable. Present split costs in memory only.
+        v.update(execution_policy=LEGACY, commission=v["fees"], execution_cost="0")
+        for row in v["trades"]:
+            row.update(commission=row["fees"], execution_cost="0")
     return v
 
 

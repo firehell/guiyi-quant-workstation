@@ -27,9 +27,9 @@ from app.backtest_center.rollover_identity import rollover_code_digest
 from phase1_donchian_model import Bar, Channel, quote, size
 
 STRATEGY = "donchian_breakout_v1"
-POLICY = "donchian_physical_next_minute_v1"
+POLICY = "donchian_physical_next_minute_v2"
 VARIANTS = ((20, 10), (18, 10), (22, 10), (20, 9), (20, 11))
-COSTS = ((1, "1"), (2, "1.5"), (3, "2"))
+COSTS = ((1, "1"), (2, "1.5"), (3, "2"), (2, "1"))
 
 
 def bars_for(config, packet, source):
@@ -256,8 +256,24 @@ class ChannelLeg(SignedLeg):
         self.previous_quote = at+AVAILABILITY, minute.close
 
 
+class DonchianLeg(ChannelLeg):
+    """Do not use the outcome of the just-finished physical minute in that same callback."""
+
+    def submit(self, minute, attempt, opening):
+        if not opening and attempt["orders"]:
+            previous = attempt["orders"][-1]
+            end = datetime.fromisoformat(previous["candidate_bar_end"])
+            _require(end <= minute.end and previous["position_effect"] != "OPEN",
+                     "DONCHIAN_EXIT_RETRY_UNBOUND")
+            ready = max(datetime.fromisoformat(attempt["ready_after"]), end + AVAILABILITY)
+            if minute.end <= ready:
+                return
+            attempt["ready_after"] = ready.isoformat()
+        super().submit(minute, attempt, opening)
+
+
 class ChannelRun(SignedRollover):
-    leg_type = ChannelLeg
+    leg_type = DonchianLeg
 
     def __init__(self, *args, params, direction, inputs):
         self.params, self.direction, self.inputs = params, direction, inputs
@@ -319,6 +335,7 @@ def simulate(source, input_sha, params, direction, stress, bundle):
     _require(direction in {"both", "long_only", "cash"}, "DONCHIAN_DIRECTION_INVALID")
     _require(direction != "cash" or (params == VARIANTS[0] and stress == 0),
              "DONCHIAN_CASH_CONTROL_REQUIRES_BASELINE")
+    _require(type(stress) is int and 0 <= stress < len(COSTS), "DONCHIAN_COST_INVALID")
     slip, fee = COSTS[stress]
     options = dict(params=params, direction=direction, stress=stress)
     specs, terms = [], {}
@@ -372,7 +389,7 @@ def main():
     directions.add_argument("--cash-only", dest="direction", action="store_const", const="cash",
                             help="run the native account flat at baseline costs and channel parameters")
     parser.set_defaults(direction="both")
-    parser.add_argument("--stress", type=int, choices=range(3), default=0)
+    parser.add_argument("--stress", type=int, choices=range(len(COSTS)), default=0)
     parser.add_argument("--variant", type=int, choices=range(len(VARIANTS)), default=0)
     args = parser.parse_args()
     source = json.loads(args.input.read_bytes())

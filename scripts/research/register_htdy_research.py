@@ -15,13 +15,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options = parser.add_mutually_exclusive_group(required=True)
     options.add_argument("--original", action="store_true")
-    options.add_argument("--native", nargs=2, metavar=("LABEL", "RUN_ID"))
+    # --native is reserved for interpreter handoff by scripts/run_research.py.
+    options.add_argument("--register-run", nargs=2, metavar=("LABEL", "RUN_ID"))
     args = parser.parse_args()
     if args.original:
         for label, (uid, _) in BASELINES.items():
             print(label, publish(OUTPUT, label, uid, ARCHIVE).name, flush=True)
     else:
-        print(publish(OUTPUT, *args.native, NATIVE).name)
+        print(publish(OUTPUT, *args.register_run, NATIVE).name)
 
 
 if __name__ == "__main__":

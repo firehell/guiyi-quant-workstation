@@ -1,0 +1,523 @@
+"""Read-only HTDY local Paper day review. Defaults to the last posted settlement.
+
+With PYTHONPATH=.:services/quant-api:packages/quant-core:scripts/research use
+services/quant-api/.venv/bin/python scripts/run_research.py scripts/research/sprint_paper.py
+[--day YYYY-MM-DD] [--markdown]. Use --publish alone for the local web snapshot.
+No service, trading or notification writes.
+"""
+
+import argparse
+from collections import Counter
+from contextlib import closing
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal as D, localcontext
+import json
+from pathlib import Path
+import sys
+from tempfile import NamedTemporaryFile
+
+from app.backtest_center.codec import digest, encode
+from app.research_center import sprint_paper as web
+from app.research_result_files import safe_result_root
+from app.simulation_center.htdy_forward_store import (
+    GROUPS,
+    books,
+    identity,
+    open_db,
+    stamp,
+    summary,
+)
+from app.simulation_center.htdy_paper import _fills
+from guiyi_quant.htdy_paper import CAPITAL, PRODUCTS, frequencies, product, require
+from guiyi_quant.htdy_paper.execution import INDEPENDENT, LEGACY
+from guiyi_quant.htdy_paper.journal import journal
+from guiyi_quant.htdy_paper.local import _restore
+from guiyi_quant.htdy_paper.session import ROLL_EVIDENCE
+from guiyi_quant.paper import execution_fill_price
+from scripts.research import htdy_forward as host, htdy_forward_terms as terms
+
+
+def _unfilled(bar, delta, policy):
+    """Classify an audited no-fill only, retaining the actual pricing policy."""
+    if not bar.session_open:
+        return "SESSION_CLOSED"
+    if abs(delta) > bar.volume:
+        return "VOLUME_INSUFFICIENT"
+    quote = replace(bar, slippage_ticks=0) if policy == INDEPENDENT else bar
+    price = execution_fill_price("OPEN" if delta > 0 else "CLOSE", quote)
+    if price is None:
+        return "PRICE_LIMIT"
+    require(not bar.low <= price <= bar.high, "PAPER_UNEXPLAINED_NO_FILL")
+    return "OUTSIDE_MINUTE_RANGE"
+
+
+def _observations(db, day, group, contracts, rows, commands):
+    query = """
+        SELECT o.source, o.status, o.signal, b.symbol, b.period, b.endpoint, b.confirmed, b.received
+        FROM observations o LEFT JOIN bars b ON o.day=b.day AND o.source=b.source
+        WHERE o.day=? AND o.book=? ORDER BY o.source
+    """
+    signals = {
+        key.split("signal/", 1)[1]
+        for key in commands
+        if key.startswith(("signal/", "defer/signal/"))
+    }
+    for item in db.execute(query, (day, group)):
+        symbol, status, source = item["symbol"], item["status"], item["source"]
+        require(status != "WAIT", "PAPER_UNRESOLVED_OBSERVATION")
+        require(
+            symbol in rows and item["period"] == rows[symbol]["period"],
+            "PAPER_SIGNAL_SOURCE_MISSING",
+        )
+        row = rows[symbol]
+        row["observations"][status] += 1
+        if not item["signal"]:
+            require(status.startswith("BLOCKED:"), "PAPER_SIGNAL_MISSING")
+            continue
+        raw = json.loads(item["signal"])
+        obs = _restore(raw)
+        require(
+            obs.group == group
+            and str(obs.day) == day
+            and obs.contract == contracts[symbol]
+            and obs.period == item["period"]
+            and obs.source_id == source
+            and stamp(obs.end) == item["endpoint"]
+            and stamp(obs.confirmed) == item["confirmed"]
+            and stamp(obs.seen) == item["received"],
+            "PAPER_SIGNAL_UNBOUND",
+        )
+        require(
+            bool(obs.directions) == (status != "NO_SIGNAL"), "PAPER_DIRECTION_MISMATCH"
+        )
+        if obs.directions:
+            row["signals"][obs.directions[0]] += 1
+        if status != "NO_SIGNAL" and not status.startswith("BLOCKED:"):
+            signals.discard(source)
+            event = commands.get("signal/" + source) or commands.get(
+                "defer/signal/" + source
+            )
+            require(
+                event
+                and event["facts"]["signal"] == raw
+                and event["effect"][1]["role"] == status,
+                "PAPER_DECISION_UNBOUND",
+            )
+    require(not signals, "PAPER_OBSERVATION_MISSING")
+    for symbol, row in rows.items():
+        count = db.execute(
+            "SELECT count(*) FROM bars WHERE day=? AND symbol=? AND period=?",
+            (day, symbol, row["period"]),
+        ).fetchone()[0]
+        require(count == sum(row["observations"].values()), "PAPER_OBSERVATION_MISSING")
+
+
+def _settlement(entries, day):
+    for index, (_, event) in enumerate(entries):
+        if (
+            event["operation"] == "mark"
+            and event["effect"]["settlement"]
+            and event["effect"]["day"][1] == day
+        ):
+            return index + 1, _restore(event["effect"])
+    raise ValueError("PAPER_SETTLEMENT_MISSING")
+
+
+def _execution(db, scope, entries, seq, fills, rows):
+    event = entries[seq - 1][1]
+    bar = _restore(event["facts"]["bar"])
+    prior = entries[seq - 2][1]["state"][1]
+    decision = next(
+        x[1]["decision"][1]
+        for x in prior["pending"][1]
+        if x[1]["terms"][1]["contract"] == bar.contract
+    )
+    policy = prior.get("execution_policy", LEGACY)
+    p, at = product(bar.contract), stamp(bar.bar_end)
+    row = rows[p]
+    require(at in scope["sessions"][p], "PAPER_SESSION_UNBOUND")
+    if decision["role"] == "ROLL_CLOSE":
+        require(
+            ROLL_EVIDENCE.fullmatch(bar.source_id)
+            and decision["successor"] == scope["contracts"][p],
+            "PAPER_ROLL_SOURCE_MISSING",
+        )
+    else:
+        require(
+            scope["contracts"][p] == bar.contract
+            and db.execute(
+                "SELECT 1 FROM bars WHERE source=? AND day=? AND symbol=? AND period='1m' AND endpoint=? AND confirmed=?",
+                (bar.source_id, str(bar.day), p, at, stamp(bar.confirmed_at)),
+            ).fetchone(),
+            "PAPER_MINUTE_MISSING",
+        )
+    fill = fills.get(seq)
+    attempt = dict(
+        sequence=seq,
+        contract=bar.contract,
+        role=decision["role"],
+        endpoint=at,
+        delta=decision["delta"],
+        policy=policy,
+        source=bar.source_id,
+        fill=fill,
+    )
+    if fill:
+        require(fill["execution_policy"] == policy, "PAPER_POLICY_MISMATCH")
+        row["commission"] += D(fill["commission"])
+        row["execution_cost"] += D(fill["execution_cost"])
+        row["fills"] += 1
+        row["net"] -= D(fill["price"]) * fill["signed_quantity"] * bar.multiplier + D(
+            fill["fee"]
+        )
+    else:
+        attempt["reason"] = _unfilled(bar, decision["delta"], policy)
+        row["no_fill"][attempt["reason"]] += 1
+    row["attempts"].append(attempt)
+
+
+def _account(db, book, day, previous, scope, root, now):
+    group = book.initial.group
+    state, entries = book.audit()
+    totals = summary(state, entries)
+    end, closing_mark = _settlement(entries, day)
+    start = 0
+    opening, carried = CAPITAL, ()
+    if previous:
+        start, prior = _settlement(entries, previous)
+        opening, carried = prior["equity"], prior["positions"]
+    recorded = [
+        r["day"]
+        for r in db.execute(
+            "SELECT day FROM days WHERE settled=1 AND day<=? ORDER BY day", (day,)
+        )
+    ]
+    require(
+        [d for d in totals["daily_equity"] if d <= day] == recorded
+        and start < end
+        and D(totals["daily_equity"][day]) == closing_mark["equity"],
+        "PAPER_MARK_CONFLICT",
+    )
+    contracts = scope["contracts"]
+    rows = {
+        p: dict(
+            contract=contracts[p],
+            period=frequencies(group)[p],
+            signals=Counter(),
+            observations=Counter(),
+            decisions=Counter(),
+            rejections=Counter(),
+            no_fill=Counter(),
+            attempts=[],
+            fills=0,
+            expired=0,
+            positions={},
+            net=D(0),
+            commission=D(0),
+            execution_cost=D(0),
+        )
+        for p in PRODUCTS
+    }
+    _observations(db, day, group, contracts, rows, dict(entries[start:end]))
+    fills = {f["sequence"]: f for f in _fills(entries[:end]) if f["trading_day"] == day}
+    for seq in range(start + 1, end + 1):
+        event = entries[seq - 1][1]
+        op = event["operation"]
+        if op == "execute":
+            require(event["facts"]["bar"][1]["day"][1] == day, "PAPER_DAY_MISMATCH")
+            _execution(db, scope, entries, seq, fills, rows)
+        elif op in {"plan", "defer", "roll_close"}:
+            decision = event["effect"][1]
+            contract = (
+                decision.get("contract") or decision["observation"][1]["contract"]
+            )
+            row = rows[product(contract)]
+            row["decisions"][decision["role"]] += 1
+            if decision["role"] == "REJECT":
+                row["rejections"][decision["reason"]] += 1
+        elif op == "expire":
+            rows[product(event["effect"]["contract"])]["expired"] += 1
+    # Reconcile the day's change from signed fills and the two physical settlement inventories.
+    for sign, positions in ((-1, carried), (1, closing_mark["positions"])):
+        for lot in positions:
+            row = rows[product(lot["contract"])]
+            row["net"] += sign * lot["mark"] * lot["signed"] * lot["multiplier"]
+            if sign > 0:
+                row["positions"][lot["contract"]] = lot["signed"]
+    change = closing_mark["equity"] - opening
+    require(
+        sum(r["net"] for r in rows.values()) == change
+        and sum(r["fills"] for r in rows.values()) == len(fills),
+        "PAPER_DAILY_RECONCILIATION_FAILED",
+    )
+    dated = terms.fee_review(
+        root.parent / "terms",
+        date.fromisoformat(day),
+        contracts,
+        entries[start:end],
+        now,
+    )
+    warnings = {
+        c: detail["status"]
+        for c, detail in dated.items()
+        if detail["fills"]
+        and (detail["status"] != "FEE_MATCH" or D(detail["difference"]) != 0)
+    }
+    with journal(book.path, readonly=True) as source:
+        tip = source.execute("SELECT sha FROM events WHERE seq=?", (end,)).fetchone()[0]
+        require(
+            source.execute("SELECT event_count FROM paper_binding").fetchall()
+            == [(len(entries),)],
+            "FORWARD_SNAPSHOT_CHANGED",
+        )
+    return dict(
+        settlement_sequence=end,
+        settlement_digest=tip,
+        execution_boundary=host.execution_start(entries[:end]),
+        policy_at_settlement=entries[end - 1][1]["state"][1].get(
+            "execution_policy", LEGACY
+        ),
+        opening_equity=opening,
+        closing_equity=closing_mark["equity"],
+        daily_change=change,
+        margin=closing_mark["margin"],
+        available=closing_mark["available"],
+        commission=sum(r["commission"] for r in rows.values()),
+        execution_cost=sum(r["execution_cost"] for r in rows.values()),
+        fills=len(fills),
+        dated_fee_checks=dated,
+        fee_alerts=warnings,
+        products=rows,
+    )
+
+
+def review(root, requested=None):
+    profile = identity(root)
+    with closing(open_db(root, profile, readonly=True)) as db, localcontext() as ctx:
+        ctx.prec = 38
+        db.execute("BEGIN")
+        now = host.utc()
+        day = db.execute(
+            "SELECT * FROM days WHERE (? IS NULL AND settled=1) OR day=? ORDER BY day DESC LIMIT 1",
+            (requested, requested),
+        ).fetchone()
+        require(day is not None, "PAPER_DAY_MISSING")
+        require(day["settled"] == 1, "PAPER_SETTLEMENT_PENDING")
+        issues = json.loads(day["issues"])
+        require(
+            isinstance(issues, list)
+            and all(isinstance(issue, str) and issue for issue in issues)
+            and day["qualified"] == int(not issues),
+            "PAPER_QUALIFICATION_MISMATCH",
+        )
+        trading_day = day["day"]
+        previous = db.execute(
+            "SELECT day, settled FROM days WHERE day<? ORDER BY day DESC LIMIT 1",
+            (trading_day,),
+        ).fetchone()
+        require(
+            not previous or previous["settled"] == 1,
+            "PAPER_PREVIOUS_SETTLEMENT_PENDING",
+        )
+        scope = json.loads(day["scope"])
+        require(
+            set(scope["contracts"]) == set(PRODUCTS)
+            and all(product(c) == p for p, c in scope["contracts"].items()),
+            "PAPER_SCOPE_INVALID",
+        )
+        accounts = {
+            g: _account(
+                db,
+                b,
+                trading_day,
+                previous["day"] if previous else None,
+                scope,
+                root,
+                now,
+            )
+            for g, b in books(root, profile).items()
+        }
+        require(
+            len(
+                {
+                    (v["policy_at_settlement"], v["execution_boundary"])
+                    for v in accounts.values()
+                }
+            )
+            == 1,
+            "PAPER_BOUNDARY_MISMATCH",
+        )
+        checks = host.limit_checks(
+            terms, root, date.fromisoformat(trading_day), scope["contracts"], now
+        )
+        return dict(
+            source="HTDY_LOCAL_PAPER",
+            profile=profile["id"],
+            trading_day=trading_day,
+            checked_at=stamp(now),
+            issues=issues,
+            qualified_at_close=bool(day["qualified"]),
+            limit_checks=checks,
+            accounts=accounts,
+        )
+
+
+def markdown(data):
+    groups = {}
+    for issue in data["issues"]:
+        path, _, reason = issue.rpartition(":")
+        groups.setdefault(reason, []).append(path.upper())
+    lines = [
+        f"# 火天大有本地 Paper 日复盘 · {data['trading_day']}",
+        "",
+        f"核验时间 {data['checked_at']}，账户组 {data['profile']}。",
+        "按账本日结核算。旧版滑点已在价格中，新版独立扣费。下表金额均为元。",
+        "日结时计入连续配对样本。"
+        if data["qualified_at_close"]
+        else "**日结时未计入连续配对样本。**",
+        "限额复核 "
+        + (
+            "、".join(f"{p.upper()} {v}" for p, v in data["limit_checks"].items())
+            or "无适用合约"
+        ),
+        "",
+        "按异常类型汇总" if groups else "未记录异常",
+        *(f"- {reason} {'、'.join(paths)}" for reason, paths in groups.items()),
+    ]
+    for group in GROUPS:
+        account = data["accounts"][group]
+        lines.extend(
+            [
+                "",
+                f"## {group} · {account['policy_at_settlement']}",
+                "",
+                f"日结权益 {account['closing_equity']}，当日增减 {account['daily_change']}，保证金 {account['margin']}。",
+                f"手续费 {account['commission']}，独立滑点 {account['execution_cost']}。"
+                + (
+                    "成交费率待核或有差异 " + str(account["fee_alerts"])
+                    if account["fee_alerts"]
+                    else (
+                        "当日成交手续费复核一致。"
+                        if account["fills"]
+                        else "当日无成交。"
+                    )
+                ),
+                "",
+                "净贡献按品种汇总，含换月时旧合约的盈亏。多空信号按已记录的观察统计，缺口期间信号未知。",
+                "",
+                "|当日主力|周期|观察|多/空信号|拒绝|未成交|成交|期末持仓|品种净贡献|",
+                "|---|---|---:|---:|---:|---:|---:|---|---:|",
+            ]
+        )
+        for row in account["products"].values():
+            held = (
+                "、".join(f"{c} {n:+} 手" for c, n in row["positions"].items()) or "空"
+            )
+            lines.append(
+                f"|{row['contract']}|{row['period']}|{sum(row['observations'].values())}|"
+                f"{row['signals']['buy']}/{row['signals']['sell']}|{sum(row['rejections'].values())}|"
+                f"{sum(row['no_fill'].values())}|{row['fills']}|{held}|{row['net']}|"
+            )
+        for row in account["products"].values():
+            for attempt in row["attempts"]:
+                fill = attempt["fill"]
+                result = (
+                    f"{fill['effect']} {fill['signed_quantity']} 手 @ {fill['price']}"
+                    if fill
+                    else attempt["reason"]
+                )
+                lines.append(
+                    f"\n- #{attempt['sequence']} {attempt['contract']} {attempt['role']} {result}"
+                )
+            if (
+                row["rejections"]
+                or row["expired"]
+                or any(s.startswith("BLOCKED:") for s in row["observations"])
+            ):
+                lines.append(
+                    f"\n- {row['contract']} 拒绝 {dict(row['rejections'])}，过期 {row['expired']}，"
+                    f"观察状态 {dict(row['observations'])}"
+                )
+        lines.append(
+            f"\n日结序号 {account['settlement_sequence']}，摘要 `{account['settlement_digest']}`。"
+        )
+    return "\n".join(lines)
+
+
+def publish(root, output):
+    """Reconcile each posted day. A failed or interrupted refresh leaves the old file intact."""
+    with closing(open_db(root, identity(root), readonly=True)) as db:
+        days = [
+            r["day"]
+            for r in db.execute(
+                "SELECT day FROM days WHERE settled=1 ORDER BY day DESC"
+            )
+        ]
+    require(days, "PAPER_DAY_MISSING")
+    items = []
+    for day in days:
+        item = review(root, day)
+        for account in item["accounts"].values():
+            del account["dated_fee_checks"]
+            # A switch can occur after old-policy fills in an incomplete trading day.
+            if account["policy_at_settlement"] == INDEPENDENT:
+                account["fills_by_policy"] = Counter(
+                    event["policy"]
+                    for row in account["products"].values()
+                    for event in row["attempts"]
+                    if event["fill"]
+                )
+            for row in account["products"].values():
+                del row["attempts"]
+        items.append(item)
+    items = json.loads(json.dumps(items, default=str, allow_nan=False))
+    snapshot = web.validate(dict(version=web.VERSION, days=items, sha256=digest(items)))
+    raw = encode(snapshot).encode()
+    require(len(raw) <= web.MAX_SIZE, "PAPER_SNAPSHOT_TOO_LARGE")
+    path = output / web.FILE
+    safe_result_root(path.parent)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    require(not path.is_symlink(), "PAPER_UNSAFE_SNAPSHOT")
+    with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(raw)
+    Path(tmp.name).replace(path)
+    return dict(days=len(items), latest=days[0], sha256=snapshot["sha256"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--day", type=lambda value: date.fromisoformat(value).isoformat()
+    )
+    parser.add_argument("--markdown", action="store_true")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="refresh all settled days in the local research page",
+    )
+    args = parser.parse_args()
+    if args.publish and (args.markdown or args.day):
+        parser.error("--publish requires all settled days and JSON output")
+    try:
+        if args.publish:
+            print(
+                encode(
+                    publish(host.ROOT, Path(__file__).resolve().parents[2] / "output")
+                )
+            )
+            return 0
+        result = review(host.ROOT, args.day)
+        print(
+            markdown(result)
+            if args.markdown
+            else json.dumps(result, default=str, ensure_ascii=False, indent=2)
+        )
+    except Exception as exc:
+        print(host.code(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

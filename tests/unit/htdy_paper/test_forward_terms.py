@@ -447,3 +447,5 @@ def test_dated_fee_review_preserves_cash_and_reprices_only_real_fills(site):
         fills=1, posted="9", dated="12", difference="3", status="FEE_DIFFERENCE"
     )
     assert site.load() == terms and fill["fee"] == 9
+    entries[0][1]["effect"] = _wire(dict(fill, fee=D(39), commission=D(9), execution_cost=D(30)))
+    assert review()["posted"] == "9" and review()["difference"] == "3"

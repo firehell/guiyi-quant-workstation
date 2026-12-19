@@ -130,6 +130,18 @@ def freeze_market_direct_start(host, *, root, tag, commit, day, active_session=F
     return plan
 
 
+def _preserve_weekly(old, new, authority, now, *, check_only):
+    if authority.get("scope_change") != MINUTE_SAME_SCOPE_RELEASE:
+        return
+    from app.market_data.weekly_audit import preserve_weekly_attempt
+
+    try:
+        preserve_weekly_attempt(old.services["weekly-audit"], new.services["weekly-audit"],
+                                load_operational_products(), now, check_only=check_only)
+    except (OSError, ValueError, KeyError, TypeError):
+        raise CohortError("MINUTE_WEEKLY_ATTEMPT_UNPROVEN") from None
+
+
 def apply_market_direct_start(host, plan, *, resume=False):
     _validate_plan(plan)
     with deployment_lock(runtime_dir=host.directory):
@@ -204,6 +216,7 @@ def apply_market_direct_start(host, plan, *, resume=False):
                             "MARKET_DIRECT_START_AUTHORITY_DRIFT")
                     if not resume:
                         host.check_predecessor_quiescent(old, plan, settings, attempt)
+                        _preserve_weekly(old, new, authority, host.now(), check_only=True)
                 if "retained_tick" in authority or authority.get("scope_change") in {
                     MINUTE_RETIREMENT, MINUTE_SAME_SCOPE_RELEASE,
                 }:
@@ -235,6 +248,7 @@ def apply_market_direct_start(host, plan, *, resume=False):
                     stage_may_exist = phase in {"staging", "installing", "committing"}
                     persist("staging")
                     host.stage(plan, settings, may_exist=stage_may_exist)
+                    _preserve_weekly(old, new, authority, host.now(), check_only=False)
                     persist("installing")
                     host.install_new(new, attempt, plan["installed"])
                     host.assert_ready_to_bind(plan, new, settings)

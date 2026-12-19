@@ -147,7 +147,10 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
 
     def _quiet_authority(self, settings, root, day):
         now = self.now()
-        require(now.astimezone(SHANGHAI).date() == day, _WINDOW)
+        civil = now.astimezone(SHANGHAI).date()
+        between_sessions = civil < day and self.same_scope and not (self.before_archive or self.after_archive)
+        require(civil == day or between_sessions, _WINDOW)
+        night_closed = False
         products = load_operational_products()
         phases, subscriptions, windows, next_starts = {}, {}, {}, []
         next_sessions = {}
@@ -164,11 +167,28 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 phase = resolver.resolve(product, now)
                 sessions = market.session_windows(symbol=product, trading_day=day)
                 require(phase.phase in {MarketPhase.CLOSED, MarketPhase.BREAK} and phase.current_session is None
-                        and phase.trading_day == day and phase.next_session_start is not None
+                        and phase.trading_day == (None if between_sessions else day) and phase.next_session_start is not None
                         and phase.next_session_start > now + timedelta(seconds=660)
                         and not any(window.end <= now < window.end + timedelta(seconds=60) for window in sessions),
                         _WINDOW)
-                if self.before_archive:
+                if between_sessions:
+                    # A non-trading civil date has no trading_day. Keep the registered
+                    # journal only across its own completed night and first day session.
+                    prior = market.previous_trading_day(product, day)
+                    start = phase.next_session_start
+                    require(phase.phase is MarketPhase.CLOSED and prior < civil
+                            and start.astimezone(SHANGHAI).date() == day
+                            and start == min((w.start for w in sessions if w.start > now), default=None), _WINDOW)
+                    opening = resolver.resolve(product, start)
+                    require(opening.phase is MarketPhase.TRADING and opening.trading_day == day
+                            and opening.current_session is not None and opening.current_session.start == start, _WINDOW)
+                    past = [w for w in sessions if w.start <= now]
+                    if past:
+                        require(all(w.start.astimezone(SHANGHAI).date() == prior
+                                    and w.end + timedelta(seconds=60) <= now for w in past)
+                                and resolver.completed_observation_trading_day(product, now) == day, _WINDOW)
+                        night_closed = True
+                elif self.before_archive:
                     # The registered day's physical contracts remain authoritative.
                     # Prove the next boundary from Session, without selecting its contracts.
                     require(phase.phase is MarketPhase.CLOSED and sessions
@@ -186,6 +206,7 @@ class RetainedMinuteStartHost(MarketDirectStartHost):
                 windows[product] = [[window.start.isoformat(), window.end.isoformat()] for window in sessions]
                 next_starts.append(phase.next_session_start)
             catalog = catalog_day_fingerprint(session, products, day)
+        require(not between_sessions or night_closed, _WINDOW)
         if self.before_archive:
             require(len({row[0] for row in next_sessions.values()}) == 1, _WINDOW)
         next_start = min(next_starts).isoformat()

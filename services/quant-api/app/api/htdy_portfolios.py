@@ -14,6 +14,7 @@ from app.core.env import PROJECT_ROOT
 from app.research_center.htdy_portfolios import (
     ARCHIVE,
     NATIVE,
+    NATIVE_POLICY,
     OUTPUT,
     PRODUCTS,
     READ_ERRORS,
@@ -153,7 +154,7 @@ def submit(request: Request, body: PortfolioConfig):
     if not can_create():
         raise HTTPException(409, detail={"code": "HTDY_INPUTS_UNAVAILABLE"})
     config = body.model_dump()
-    key = digest(config)
+    key = digest([NATIVE_POLICY, config])
     with _guard:
         if (prior := _jobs.get(key)) and prior["status"] == "running":
             return dict(prior)
