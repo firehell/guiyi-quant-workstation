@@ -8,11 +8,16 @@ import os
 import re
 import sqlite3
 import stat
+from zoneinfo import ZoneInfo
+
+from app.market_data.observation_stream import FORWARD_MAX_DELAY
+from app.market_data.market_foundation_scope import LIVE_FINALIZATION_DELAY
 
 from app.simulation_center.store import check_order_prefix
 from app.subing_model.account import decode_execution
 from guiyi_quant.htdy_execution import FORMULA_VERSION as HTDY_FORMULA
 from guiyi_quant.subing_decision import (
+    _digest,
     REGIME_PROFILE,
     REGIME_RESEARCH_VERSION,
     _wire,
@@ -44,6 +49,56 @@ MARKET_DELAYS = {"SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION", "SUBING_SIMNOW_COMPLE
 
 class PilotError(ValueError):
     pass
+
+
+MORNING_POLICY = "simnow_jm_night_to_day_v1"
+
+
+def morning_open(day, sessions, first_open, expected_open):
+    """JM has one night window before the first daytime session."""
+    night, start = sessions[:2]
+    opened = datetime.fromisoformat(start[0])
+    local = opened.astimezone(ZoneInfo("Asia/Shanghai"))
+    if (night[0] != first_open or first_open != expected_open
+            or local.date().isoformat() != str(day) or local.time().isoformat() != "09:00:00"
+            or not datetime.fromisoformat(night[0]) < datetime.fromisoformat(night[1])
+            < opened - timedelta(minutes=15) < opened + timedelta(minutes=8) <= datetime.fromisoformat(start[1])):
+        raise PilotError("SIMNOW_MORNING_SESSION_INVALID")
+    return opened
+
+
+def verify_morning(proof, newer, expected_open, preflight):
+    evidence = proof["morning"]
+    opened = morning_open(proof["next_day"], evidence["sessions"], proof["first_open"], expected_open)
+    when = datetime.fromisoformat(proof["at"])
+    if (evidence["policy"] != MORNING_POLICY or len(newer) != (2 if preflight else 4)
+            or not opened - timedelta(minutes=15) <= datetime.fromisoformat(newer[0]["started_at"])
+            < datetime.fromisoformat(newer[1]["observed_at"]) < opened
+            or evidence["preopen"] != [item["observed_at"] for item in newer[:2]]):
+        raise PilotError("SIMNOW_MORNING_PAIR_INVALID")
+    if preflight:
+        if when >= opened or evidence["bars"]:
+            raise PilotError("SIMNOW_MORNING_SESSION_INVALID")
+        return
+    left, right = evidence["bars"]
+    first, second = [datetime.fromisoformat(row["end"]) for row in (left, right)]
+    if (not opened < first < second <= datetime.fromisoformat(newer[2]["started_at"])
+            <= when < opened + timedelta(minutes=8)
+            or second - first != timedelta(minutes=1) or when - first > timedelta(minutes=2)
+            or not left["id"] or not right["id"] or left["id"] == right["id"]
+            or int(left["stream"].split("-")[0]) >= int(right["stream"].split("-")[0])
+            or datetime.fromisoformat(left["confirmed"]) >= datetime.fromisoformat(right["received"])
+            or evidence["digest"] != _digest({k: v for k, v in evidence.items() if k != "digest"})):
+        raise PilotError("SIMNOW_MORNING_PREFIX_INVALID")
+    for bar, end in ((left, first), (right, second)):
+        expected = f"{proof['next_day']}:{proof['identity']['contract']}:1m:{bar['end']}"
+        if (bar["eligible"] is not True or bar["id"] != expected
+                or not re.fullmatch(r"[0-9a-f]{64}", bar["original"])
+                or datetime.fromisoformat(bar["confirmed"]) < end + LIVE_FINALIZATION_DELAY
+                or not end <= datetime.fromisoformat(bar["received"])
+                <= datetime.fromisoformat(bar["confirmed"]) <= end + FORWARD_MAX_DELAY
+                or datetime.fromisoformat(bar["confirmed"]) > datetime.fromisoformat(newer[2]["started_at"])):
+            raise PilotError("SIMNOW_MORNING_PREFIX_INVALID")
 
 
 @dataclass(frozen=True)
@@ -282,6 +337,7 @@ class Pilot:
         self.target_identity = identity
         self.resume_flat_from = resume_flat_from
         self.query_recheck = False
+        self.morning_pending = None
         self.statement_day = self.market_pause = None
         self.baseline = self.model = self.claim = self.latest = self.finished_day = (
             self.halt
@@ -394,6 +450,13 @@ class Pilot:
             raise PilotError("SIMNOW_ROLL_PAIR_UNPROVEN")
         close, first, second = rows[0], rows[-2], rows[-1]
         day = proof["day"]
+        if self.morning_pending:
+            evidence = self.morning_pending
+            if (target != self.identity or evidence["metadata_hash"] != proof["metadata_hash"]
+                    or datetime.fromisoformat(first["started_at"]) <= self.resume_after
+                    or datetime.fromisoformat(second["observed_at"]) >=
+                    datetime.fromisoformat(evidence["sessions"][1][0]) + timedelta(minutes=8)):
+                raise PilotError("SIMNOW_MORNING_HANDOFF_INVALID")
         if (close["trading_day"] != previous or day <= previous
                 or self.statement_day and day != self.statement_day
                 or close["observed_at"] != checkpoint["observed_at"]
@@ -425,7 +488,7 @@ class Pilot:
     def _apply_flat_day(self, proof):
         equity = self._verify_flat_day(proof)
         self.query_recheck = False
-        self.statement_day = None
+        self.statement_day = self.morning_pending = None
         self.identity = proof["identity"]
         # The strategy's sequence starts at one for each rebuilt model.
         # Keep the account run stable but never reuse an old decision ID.
@@ -508,8 +571,11 @@ class Pilot:
             )
         self._accept_close(day, target, resume_after, recovery)
         self.statement_day = proof.get("next_day")
+        self.morning_pending = proof.get("morning")
+        if self.morning_pending:
+            self.target_identity = target
 
-    def reconcile_statement(self, acknowledgement, target, market, statement, now):
+    def reconcile_statement(self, acknowledgement, target, market, statement, now, *, morning=None, preflight=False):
         """A previous-day statement and a NEW-day pair are separate evidence."""
         day = max(self.day_equity)
         old = self.ledger.db.execute("SELECT payload FROM pilot_checkpoint WHERE slot=1").fetchone()
@@ -531,9 +597,14 @@ class Pilot:
                      metadata_hash=market.context["metadata_hash"], at=now.isoformat(),
                      next_day=str(market.day), first_open=market.context["first_open"],
                      first=first["observed_at"], second=second["observed_at"], statement=statement)
+        if morning is not None:
+            proof["morning"] = morning
+        if preflight:
+            self._validate_close(proof, interrupted=True, statement=True, preflight=True)
+            return
         self._commit_close(proof, old, target, acknowledgement, statement=True)
 
-    def _validate_close(self, proof, *, interrupted=False, statement=False):
+    def _validate_close(self, proof, *, interrupted=False, statement=False, preflight=False):
         held = self.recovery
         target, checkpoint = proof["identity"], proof["checkpoint"]
         failure = held.get("failure") or {}
@@ -622,8 +693,13 @@ class Pilot:
                 check_order_prefix(first, second)
                 previous = second
             when = datetime.fromisoformat(proof["at"])
+            if "morning" in proof:
+                if proof["morning"]["metadata_hash"] != proof["metadata_hash"]:
+                    raise PilotError("SIMNOW_MORNING_SESSION_INVALID")
+                verify_morning(proof, newer, self.latest["schedule"]["next_open"], preflight)
+            elif when >= datetime.fromisoformat(proof["first_open"]):
+                raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
             if (first["observed_at"] != proof["first"] or second["observed_at"] != proof["second"]
-                    or when >= datetime.fromisoformat(proof["first_open"])
                     or datetime.fromisoformat(samples[-1]["observed_at"]) > datetime.fromisoformat(held["changed_at"])
                     or when - datetime.fromisoformat(second["observed_at"]) > MAX_AGE):
                 raise PilotError("SIMNOW_STATEMENT_CLOSE_UNPROVEN")
@@ -787,6 +863,7 @@ class Pilot:
             )
             self._accept_close(day, payload["identity"], resume_after, recovery)
             self.statement_day = payload.get("next_day")
+            self.morning_pending = payload.get("morning")
             return
         if kind == "connection":
             self.recovery = payload

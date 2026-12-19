@@ -1207,8 +1207,12 @@ def test_manual_query_close_requires_latest_flat_pair_then_rechecks_new_day(tmp_
                                   "insert_failed", "statement_ok", "statement_currency", "statement_funds",
                                   "statement_hash", "statement_day", "statement_orders", "statement_late",
                                   "statement_generation", "statement_wrong_previous", "statement_restart",
-                                  "statement_restart_frozen"])
-def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault):
+                                  "statement_restart_frozen", "statement_morning_ok", "statement_morning_late",
+                                  "statement_morning_order", "statement_morning_day", "statement_morning_prefix",
+                                  "statement_morning_stop", "statement_morning_frozen", "statement_morning_timeout",
+                                  "statement_morning_projection", "statement_morning_tamper",
+                                  "statement_morning_close", "statement_morning_foreign", "statement_morning_fast"])
+def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_path, fault, monkeypatch):
     from types import SimpleNamespace
     from app.subing_model.account import encode_execution
     from simnow_continuous import continuation
@@ -1232,6 +1236,8 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                      observed_at=(end + timedelta(seconds=offset+1)).isoformat())
         row["account"].update(previous_balance="100000", deposits="0", withdrawals="0", currency="CNY")
         return row
+    if fault.startswith("statement_morning"):
+        schedule[str(day)]["next_open"] = (end + timedelta(hours=1)).isoformat()
     path = tmp_path.resolve() / "interrupted.db"
     with Ledger(path, account_key=key) as ledger:
         pilot = Pilot(ledger, identity)
@@ -1274,6 +1280,105 @@ def test_post_close_seal_keeps_interrupted_prefix_and_requires_fresh_pair(tmp_pa
                 statement["content_sha256"] = "b" * 64
             new = SimpleNamespace(day=tomorrow, contract=market.contract, delayed_through=None, context=dict(
                 previous=str(day), first_open=(end + timedelta(hours=1)).isoformat(), metadata_hash="e" * 64))
+            if fault.startswith("statement_morning"):
+                from threading import Event
+                import subing_simnow_host as host
+                stop = Event()
+                opened = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 1, tzinfo=UTC)
+                check = opened - timedelta(minutes=15)
+                current = check
+                class Clock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return current
+                monkeypatch.setattr(host, "datetime", Clock)
+                def advance(seconds):
+                    nonlocal current
+                    assert Pilot(ledger, identity).recovery["hold"] == "incident"
+                    if fault == "statement_morning_stop":
+                        stop.set()
+                    current = opened + timedelta(seconds=140 if fault != "statement_morning_timeout" else 480)
+                monkeypatch.setattr(stop, "wait", advance)
+                new.context["sessions"] = [
+                    [new.context["first_open"], (end + timedelta(hours=3)).isoformat()],
+                    [opened.isoformat(), (opened + timedelta(hours=1)).isoformat()]]
+                if fault == "statement_morning_day":
+                    new.context["first_open"] = opened.isoformat()
+                new.verify_session = lambda: None
+                monkeypatch.setattr(host, "verify_live_prefix", lambda m: None)
+                bars = [opened + timedelta(minutes=i) for i in (1, 2)]
+                new._verified = {(t, "jm", "1m"): SimpleNamespace(
+                    observation_id=f"{tomorrow}:{market.contract}:1m:{t.isoformat()}", stream_id=f"{i+1}-0",
+                    raw_received_at=t + timedelta(seconds=1), confirmed_at=t + timedelta(seconds=6),
+                    notification_eligible=fault != "statement_morning_late", to_json=lambda: "{}") for i, t in enumerate(bars)}
+                if fault == "statement_morning_foreign":
+                    new._verified[bars[0], "jm", "1m"].observation_id = "foreign"
+                if fault == "statement_morning_fast":
+                    new._verified[bars[0], "jm", "1m"].confirmed_at = bars[0] + timedelta(seconds=1)
+                new.recovery_prefix = lambda now, start: (
+                    None if fault == "statement_morning_prefix" and now > opened + timedelta(seconds=140) else bars)
+                generations, phases = [], []
+                def factory(generation):
+                    generations.append(generation)
+                    def read_pair():
+                        nonlocal current
+                        offset = int((current - end).total_seconds())
+                        result = [snapshot(offset + i, generation) for i in (1, 5)]
+                        for row in result:
+                            row["trading_day"] = str(tomorrow)
+                            if fault == "statement_morning_order" and generation == 2:
+                                row["orders"] = [final_order]
+                            if fault == "statement_morning_frozen" and generation == 3:
+                                row["account"]["frozen_fee"] = "1"
+                        current += timedelta(seconds=9)
+                        return result
+                    def close():
+                        if fault == "statement_morning_close" and generation == 3:
+                            raise PilotError("close")
+                    return SimpleNamespace(close=close), SimpleNamespace(
+                        login=lambda: None, stable_sample=read_pair, sample_fence=1, query_after=0,
+                        gateway=SimpleNamespace(check_fence=lambda f: None, previous_statement=lambda d, s: statement))
+                def flush(phase):
+                    phases.append(phase)
+                    if fault == "statement_morning_projection" and len(phases) == 2:
+                        raise PilotError("projection")
+                def morning():
+                    host.close_interruption(pilot, target, new, "incident", SimpleNamespace(flush=flush),
+                                            factory, stop, cross_day=True, morning=True)
+                if fault == "statement_morning_close":
+                    with pytest.raises(PilotError, match="close"):
+                        morning()
+                    assert Pilot(ledger, target).morning_pending
+                    assert continuation(path, identity["code"]) == (None, [])
+                    return
+                if fault not in {"statement_morning_ok", "statement_morning_tamper"}:
+                    with pytest.raises(ValueError):
+                        morning()
+                    assert Pilot(ledger, identity).recovery["hold"] == "incident"
+                    assert "WAITING_SESSION" not in phases
+                    return
+                morning()
+                assert generations == [2, 3] and phases == ["MANUAL_REQUIRED"] * 2
+                restored = Pilot(ledger, target)
+                assert restored.query_recheck and restored.statement_day == str(tomorrow)
+                assert continuation(path, identity["code"]) == (None, [])
+                assert pilot.target_identity == target
+                if fault == "statement_morning_tamper":
+                    import json
+                    proof = list(ledger.events())[-1][1]
+                    proof["morning"]["bars"][1]["id"] = "changed"
+                    ledger.db.execute("UPDATE events SET payload=? WHERE kind='statement_close'", (json.dumps(proof),))
+                    with pytest.raises(PilotError):
+                        Pilot(ledger, target)
+                    return
+                fresh = factory(4)[1].stable_sample()
+                ledger.publish(*fresh)
+                restored.resume_flat_day(restored.flat_day_proof(new, *fresh))
+                replay = Pilot(ledger, target)
+                assert not replay.query_recheck and replay.latest is None
+                assert continuation(path, identity["code"]) == ("100000", [])
+                assert replay.activation_after == datetime.fromisoformat(fresh[-1]["observed_at"])
+                return
             pair = [snapshot(i) for i in (5, 9)]
             for row in pair:
                 row["trading_day"] = str(tomorrow if fault != "statement_day" else day)
@@ -1582,3 +1687,36 @@ def test_pause_host_rechecks_after_pair_and_ignores_stale_signals(tmp_path, monk
             else:
                 assert result is None
         assert bool(Pilot(ledger, identity).market_pause) == (fault != "ok")
+
+@pytest.mark.parametrize("fault", ["ok", "early", "expired", "book", "code", "incident", "public"])
+def test_morning_schedule_single_use(tmp_path, monkeypatch, fault):
+    import json
+    from hashlib import sha256
+    import subing_simnow_host as host
+    from simnow_continuous import scheduled_request
+    workdir = tmp_path.resolve()
+    book = workdir / "jm-shared-simnow.sqlite3"
+    with Ledger(book) as ledger:
+        ledger.append("baseline", dict(identity=dict(balance="100000", code="a" * 64)))
+        ledger.append("connection", dict(hold="test", phase="MANUAL_REQUIRED",
+                      failure=dict(reason="SIMNOW_SHARED_DELAYED_AFTER_ACTIVATION")))
+    monkeypatch.setattr(host, "execution_code", lambda: "b" * 64)
+    due = datetime(2026, 12, 21, 0, 45, tzinfo=UTC)
+    request = dict(day="2026-12-21", incident=2, book=sha256(book.read_bytes()).hexdigest(), code="b" * 64)
+    path = workdir / "morning-reconciliation.json"
+    assert scheduled_request(workdir, due) is None
+    if fault in {"code", "book", "incident"}:
+        request[fault] = 1 if fault == "incident" else "c" * 64
+    path.write_text(json.dumps(request))
+    path.chmod(0o644 if fault == "public" else 0o600)
+    if fault == "expired":
+        assert scheduled_request(workdir, due + timedelta(minutes=1), claim=True) is None
+    elif fault == "ok":
+        assert scheduled_request(workdir, NOW) == (request, due)
+        assert scheduled_request(workdir, due, claim=True) == (request, due)
+        assert scheduled_request(workdir, due, claim=True) is None
+        return
+    else:
+        with pytest.raises(ValueError):
+            scheduled_request(workdir, due - timedelta(seconds=int(fault == "early")), claim=True)
+    assert not list(workdir.glob("*.claimed"))

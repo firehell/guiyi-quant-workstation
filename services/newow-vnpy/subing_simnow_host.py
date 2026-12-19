@@ -40,6 +40,8 @@ from subing_simnow import (
     Ledger,
     MARKET_DELAYS,
     MAX_AGE,
+    MORNING_POLICY,
+    morning_open,
     Pilot,
     PilotError,
     VERSION,
@@ -444,6 +446,13 @@ def run_session(
         reason = "CONTRACT_ROLLED" if pilot.rolling else (
             "QUERY_RECHECKED" if pilot.query_recheck else "DELAYED_PREFIX_WARMED"
         )
+        if getattr(pilot, "morning_pending", None):
+            evidence = pilot.morning_pending
+            if (market.context["sessions"] != evidence["sessions"]
+                    or now >= datetime.fromisoformat(evidence["sessions"][1][0]) + timedelta(minutes=8)
+                    or any(morning_bar(market, datetime.fromisoformat(bar["end"])) != bar
+                           for bar in evidence["bars"])):
+                raise PilotError("SIMNOW_MORNING_HANDOFF_INVALID")
         pilot.resume_flat_day(proof)
         diagnostic(reason, contract=market.contract, day=str(market.day))
     else:
@@ -772,7 +781,55 @@ def execution_code():
     return _digest(code)
 
 
-def close_interruption(pilot, target, market, acknowledgement, projection, factory, stop, *, cross_day=False):
+def morning_bar(market, end):
+    event = market._verified.get((end, "jm", "1m"))
+    if not event:
+        raise PilotError("SIMNOW_MORNING_PREFIX_CHANGED")
+    return dict(end=end.isoformat(), id=event.observation_id, stream=event.stream_id,
+                received=event.raw_received_at.isoformat(), confirmed=event.confirmed_at.isoformat(),
+                eligible=event.notification_eligible, original=_digest(event.to_json()))
+
+
+def finish_morning(pilot, target, market, acknowledgement, projection, factory, stop,
+                   generation, opened, statement, evidence):
+    # Remain under the original account lock. The pre-open connection is already closed.
+    limit = opened + timedelta(minutes=8)
+    until = monotonic() + (limit - datetime.now(UTC)).total_seconds()
+    bars = None
+    while not stop.is_set() and monotonic() < until:
+        now = datetime.now(UTC)
+        if now >= limit:
+            break
+        if now >= opened + timedelta(minutes=2) + LIVE_FINALIZATION_DELAY:
+            bars = market.recovery_prefix(now, opened)
+            if bars:
+                break
+        stop.wait(2)
+    if not bars or stop.is_set() or datetime.now(UTC) >= limit:
+        raise PilotError("SIMNOW_MORNING_PREFIX_TIMEOUT")
+    engine, cabinet = factory(generation)
+    try:
+        cabinet.login()
+        first, second = cabinet.stable_sample()
+        cabinet.gateway.check_fence(cabinet.sample_fence)
+        pilot.ledger.publish(first, second)
+        projection.flush("MANUAL_REQUIRED")
+        if market.recovery_prefix(datetime.now(UTC), opened) != bars:
+            raise PilotError("SIMNOW_MORNING_PREFIX_CHANGED")
+        evidence["bars"] = [morning_bar(market, end) for end in bars]
+        evidence["digest"] = _digest(evidence)
+        cabinet.gateway.check_fence(cabinet.sample_fence)
+        if stop.is_set():
+            raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
+        pilot.reconcile_statement(acknowledgement, target, market, statement, datetime.now(UTC),
+                                  morning=evidence)
+        print("SIMNOW_MORNING_CLOSE_VERIFIED", flush=True)
+    finally:
+        engine.close()
+
+
+def close_interruption(pilot, target, market, acknowledgement, projection, factory, stop, *,
+                       cross_day=False, morning=False):
     """Read-only cabinet handoff, never confirm settlement or run the order loop."""
     held = pilot.recovery
     if (not acknowledgement or held.get("hold") != acknowledgement
@@ -786,7 +843,15 @@ def close_interruption(pilot, target, market, acknowledgement, projection, facto
             or (pilot.model and pilot.model.pending) or stop.is_set()):
         raise PilotError("SIMNOW_DELAYED_CLOSE_UNPROVEN")
     now = datetime.now(UTC)
-    if cross_day:
+    if morning:
+        opened = morning_open(market.day, market.context["sessions"], market.context["first_open"],
+                              pilot.latest["schedule"]["next_open"])
+        if (not cross_day or not opened - timedelta(minutes=15) <= now < opened
+                or datetime.fromisoformat(pilot.latest["sessions"][-1][1])
+                >= datetime.fromisoformat(market.context["first_open"])):
+            raise PilotError("SIMNOW_STATEMENT_WINDOW_INVALID")
+        verify_live_prefix(market)
+    elif cross_day:
         deadline = datetime.fromisoformat(market.context["first_open"])
         if not (datetime.fromisoformat(pilot.latest["sessions"][-1][1]) < now < deadline
                 and deadline - now <= timedelta(hours=2)):
@@ -799,6 +864,8 @@ def close_interruption(pilot, target, market, acknowledgement, projection, facto
     generation = max(held["generation"], pilot.ledger.db.execute(
         "SELECT max(json_extract(payload, '$.generation')) FROM cabinet_samples"
     ).fetchone()[0]) + 1
+    if morning and (stop.is_set() or datetime.now(UTC) >= opened):
+        raise PilotError("SIMNOW_STATEMENT_WINDOW_INVALID")
     engine, cabinet = factory(generation)
     try:
         cabinet.login()
@@ -815,18 +882,29 @@ def close_interruption(pilot, target, market, acknowledgement, projection, facto
         cabinet.gateway.check_fence(cabinet.sample_fence)
         if stop.is_set():
             raise PilotError("SUBING_SIMNOW_SESSION_INTERRUPTED")
-        if cross_day:
+        if morning:
+            evidence = dict(policy=MORNING_POLICY, sessions=market.context["sessions"], bars=[],
+                            metadata_hash=market.context["metadata_hash"],
+                            preopen=[first["observed_at"], second["observed_at"]])
+            pilot.reconcile_statement(acknowledgement, target, market, statement, datetime.now(UTC),
+                                      morning=evidence, preflight=True)
+            print("SIMNOW_MORNING_PREOPEN_VERIFIED_LOCKED", flush=True)
+        elif cross_day:
             pilot.reconcile_statement(acknowledgement, target, market, statement, datetime.now(UTC))
         else:
             if datetime.now(UTC) >= datetime.fromisoformat(market.context["next_open"]):
                 raise PilotError("SIMNOW_DELAYED_CLOSE_WINDOW_INVALID")
             pilot.seal_delayed_session(acknowledgement, target, market, datetime.now(UTC))
-        projection.flush("WAITING_SESSION")
+        if not morning:
+            projection.flush("WAITING_SESSION")
     finally:
         engine.close()
+    if morning:
+        finish_morning(pilot, target, market, acknowledgement, projection, factory, stop,
+                       generation + 1, opened, statement, evidence)
 
 
-def main(argv=None):
+def main(argv=None, *, morning_request=None):
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--market-check", action="store_true")
@@ -861,6 +939,8 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     cross_day = args.reconcile_statement_from is not None
+    if morning_request is not None and not cross_day:
+        parser.error("morning check requires statement reconciliation")
     if cross_day:
         args.seal_delayed_from = args.reconcile_statement_from
     if args.seal_delayed_from is not None and (
@@ -953,6 +1033,15 @@ def main(argv=None):
                 if args.run or args.seal_delayed_from
                 else None
             )
+            if pilot and pilot.morning_pending:
+                raise PilotError("SIMNOW_MORNING_HANDOFF_INTERRUPTED")
+            if morning_request is not None:
+                if (identity["code"] != morning_request["code"] or str(market.day) != morning_request["day"]
+                        or ledger.db.execute("SELECT max(sequence) FROM events").fetchone()[0]
+                        != morning_request["incident"]
+                        or sha256((args.workdir / "jm-shared-simnow.sqlite3").read_bytes()).hexdigest()
+                        != morning_request["book"]):
+                    raise PilotError("SIMNOW_MORNING_APPROVAL_CHANGED")
             with execution_projection(config, args.workdir, ledger, pilot, args.expected_balance,
                                       acknowledgement=args.acknowledge_hold) as projection:
                 print(f"SIMNOW_CABINET_READBACK_START {args.day}", flush=True)
@@ -967,8 +1056,15 @@ def main(argv=None):
 
                 if args.seal_delayed_from:
                     close_interruption(pilot, identity, market, args.acknowledge_hold, projection, factory, stop,
-                                       cross_day=cross_day)
-                    return
+                                       cross_day=cross_day, morning=morning_request is not None)
+                    if morning_request is None:
+                        return
+                    # Continue under the same account, projection and workdir locks with the
+                    # same verified market prefix. A crash before query_warmup is fail-closed.
+                    if not pilot.morning_pending or stop.is_set():
+                        raise PilotError("SIMNOW_MORNING_HANDOFF_INTERRUPTED")
+                    args.acknowledge_hold = None
+                    args.capture_facts = True
                 if pilot is None:
                     engine, cabinet = factory(1)
                     try:
